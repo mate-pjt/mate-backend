@@ -19,6 +19,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.time.Clock;
 import java.time.Year;
 
 @Entity
@@ -78,11 +79,13 @@ public class Company extends BaseEntity {
     /**
      * 업력(년 수)을 계산합니다.
      * 설립 연도가 없는 경우 null을 반환합니다.
+     *
+     * @param clock 시간 기준 (테스트 시 Clock.fixed()로 고정 가능)
      */
-    public Integer calculateBusinessYears() {
+    public Integer calculateBusinessYears(Clock clock) {
         if (establishedYear == null) {
             return null;
         }
-        return Year.now().getValue() - establishedYear;
+        return Year.now(clock).getValue() - establishedYear;
     }
 }

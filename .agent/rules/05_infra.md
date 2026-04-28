@@ -1,4 +1,20 @@
-# ⚙️ 제10장. 가상 스레드 & 제11장. 데이터베이스/Flyway
+# ⚙️ 제10장. 가상 스레드 & 제11장. 데이터베이스/Flyway & 시간 관리
+
+## 9.5 시간 관리 (Time Management)
+
+### 9.5.1 절대 규칙
+- **`LocalDateTime.now()`, `Instant.now()`, `Year.now()` 등 파라미터 없이 직접 호출 금지.**
+- 반드시 `Clock`을 주입받아 `LocalDateTime.now(clock)`, `Year.now(clock)` 형태로 사용한다.
+- `TimeConfig`에서 제공하는 `Clock` Bean(`Asia/Seoul`)을 사용한다.
+
+### 9.5.2 시간대 정책
+- **DB**: `TIMESTAMPTZ` (TIMESTAMP WITH TIME ZONE) 사용 → PostgreSQL이 UTC로 저장
+- **Hibernate**: `hibernate.jdbc.time_zone=Asia/Seoul` 설정 → 자동 KST↔UTC 변환
+- **Java**: `Clock.system(ZoneId.of("Asia/Seoul"))` → 코드에서는 항상 KST로 작업
+
+### 9.5.3 테스트
+- 테스트에서는 `Clock.fixed(...)` 를 사용하여 시간을 고정한다.
+- 시간 의존 로직은 반드시 **다른 연도의 Clock**으로도 검증한다.
 
 ## 10. 가상 스레드 (Virtual Thread) 호환성
 

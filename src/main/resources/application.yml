@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: mate-api
+
+  profiles:
+    active: local
+
+  threads:
+    virtual:
+      enabled: true
+
+  config:
+    import:
+      - classpath:config/application-db.yml
+      - classpath:config/application-mail.yml
+      - classpath:config/application-api.yml
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, metrics

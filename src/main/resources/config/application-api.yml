@@ -1,0 +1,11 @@
+mate:
+  api:
+    nara-market:
+      base-url: https://apis.data.go.kr/1230000
+      service-key: ${NARA_MARKET_SERVICE_KEY:test-key}
+      page-size: 100
+
+  jwt:
+    secret: ${JWT_SECRET:local-dev-secret-key-must-be-at-least-256-bits-long-for-hs256}
+    access-token-expiry: 1800000
+    refresh-token-expiry: 604800000

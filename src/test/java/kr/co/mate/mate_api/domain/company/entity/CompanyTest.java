@@ -8,18 +8,30 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
-import java.time.Year;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class CompanyTest {
 
+    private static final ZoneId ZONE_SEOUL = ZoneId.of("Asia/Seoul");
     private static final BusinessNumber VALID_BN = BusinessNumber.of("1248100998");
     private static final Address VALID_ADDRESS = Address.builder()
             .zipCode("06134")
             .baseAddress("서울특별시 강남구 테헤란로")
             .detailAddress("메이트빌딩 3층")
             .build();
+
+    /**
+     * 2026-04-28 고정 시계 — 테스트에서 시간을 제어하기 위해 사용
+     */
+    private static final Clock FIXED_CLOCK = Clock.fixed(
+            LocalDate.of(2026, 4, 28).atStartOfDay().toInstant(ZoneOffset.ofHours(9)),
+            ZONE_SEOUL
+    );
 
     @Nested
     @DisplayName("Builder 생성")
@@ -68,12 +80,12 @@ class CompanyTest {
     }
 
     @Nested
-    @DisplayName("비즈니스 메서드")
+    @DisplayName("비즈니스 메서드 — calculateBusinessYears(Clock)")
     class BusinessMethod {
 
-        @DisplayName("설립 연도가 있으면 업력(년)을 정확히 계산한다")
+        @DisplayName("2020년 설립 회사의 업력은 6년이다 (2026년 기준)")
         @Test
-        void calculateBusinessYears_withEstablishedYear_returnsCorrectYears() {
+        void calculateBusinessYears_established2020_returns6() {
             Company company = Company.builder()
                     .type(CompanyType.CLIENT)
                     .companyName("테스트건설")
@@ -82,8 +94,21 @@ class CompanyTest {
                     .establishedYear(2020)
                     .build();
 
-            int expectedYears = Year.now().getValue() - 2020;
-            assertThat(company.calculateBusinessYears()).isEqualTo(expectedYears);
+            assertThat(company.calculateBusinessYears(FIXED_CLOCK)).isEqualTo(6);
+        }
+
+        @DisplayName("2026년 설립 회사의 업력은 0년이다 (2026년 기준)")
+        @Test
+        void calculateBusinessYears_establishedThisYear_returns0() {
+            Company company = Company.builder()
+                    .type(CompanyType.CLIENT)
+                    .companyName("신설건설")
+                    .businessNumber(VALID_BN)
+                    .representativeName("최대표")
+                    .establishedYear(2026)
+                    .build();
+
+            assertThat(company.calculateBusinessYears(FIXED_CLOCK)).isEqualTo(0);
         }
 
         @DisplayName("설립 연도가 없으면 null을 반환한다")
@@ -96,7 +121,26 @@ class CompanyTest {
                     .representativeName("박대표")
                     .build();
 
-            assertThat(company.calculateBusinessYears()).isNull();
+            assertThat(company.calculateBusinessYears(FIXED_CLOCK)).isNull();
+        }
+
+        @DisplayName("다른 연도의 Clock을 사용하면 그 기준으로 업력을 계산한다")
+        @Test
+        void calculateBusinessYears_differentClock_usesClockYear() {
+            Clock clock2030 = Clock.fixed(
+                    LocalDate.of(2030, 1, 1).atStartOfDay().toInstant(ZoneOffset.ofHours(9)),
+                    ZONE_SEOUL
+            );
+
+            Company company = Company.builder()
+                    .type(CompanyType.CLIENT)
+                    .companyName("테스트건설")
+                    .businessNumber(VALID_BN)
+                    .representativeName("박대표")
+                    .establishedYear(2020)
+                    .build();
+
+            assertThat(company.calculateBusinessYears(clock2030)).isEqualTo(10);
         }
     }
 }
