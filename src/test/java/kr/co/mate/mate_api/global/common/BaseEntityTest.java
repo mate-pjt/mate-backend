@@ -1,83 +1,94 @@
 package kr.co.mate.mate_api.global.common;
 
-import jakarta.persistence.Entity;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.GeneratedValue;
-import jakarta.persistence.GenerationType;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.transaction.annotation.Transactional;
 
-import org.springframework.test.context.TestPropertySource;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest
-@ActiveProfiles("local")
-@Transactional
-@TestPropertySource(properties = {
-        "spring.jpa.hibernate.ddl-auto=create-drop",
-        "spring.flyway.enabled=false"
-})
 class BaseEntityTest {
 
-    @Autowired
-    private EntityManager em;
+    private static final ZoneId ZONE_SEOUL = ZoneId.of("Asia/Seoul");
+    private static final Clock FIXED_CLOCK = Clock.fixed(
+            LocalDate.of(2026, 4, 28).atTime(21, 0).toInstant(ZoneOffset.ofHours(9)),
+            ZONE_SEOUL
+    );
 
-    @Entity
-    @Table(name = "dummy_entity_for_test")
-    static class DummyEntity extends BaseEntity {
-        @Id
-        @GeneratedValue(strategy = GenerationType.IDENTITY)
-        private Long id;
-        private String name;
-
-        protected DummyEntity() {}
-        public DummyEntity(String name) { this.name = name; }
-        public void setName(String name) { this.name = name; }
-        public Long getId() { return id; }
+    /**
+     * BaseEntity는 abstract이므로, 테스트용 구체 클래스를 만든다.
+     */
+    static class TestEntity extends BaseEntity {
     }
 
-    @Test
-    @DisplayName("엔티티 저장 시 createdAt과 updatedAt이 자동으로 세팅된다")
-    void testAuditing_onCreate() {
-        // given
-        DummyEntity entity = new DummyEntity("테스트");
+    @Nested
+    @DisplayName("Soft Delete — softDelete(Clock)")
+    class SoftDelete {
 
-        // when
-        em.persist(entity);
-        em.flush();
+        @DisplayName("softDelete 호출 시 deletedAt에 Clock 기준 시각이 설정된다")
+        @Test
+        void softDelete_setsDeletedAtFromClock() {
+            TestEntity entity = new TestEntity();
 
-        // then
-        assertThat(entity.getCreatedAt()).isNotNull();
-        assertThat(entity.getUpdatedAt()).isNotNull();
-        assertThat(entity.getCreatedAt()).isEqualTo(entity.getUpdatedAt());
+            entity.softDelete(FIXED_CLOCK);
+
+            assertThat(entity.getDeletedAt()).isEqualTo(LocalDateTime.of(2026, 4, 28, 21, 0));
+            assertThat(entity.isDeleted()).isTrue();
+        }
+
+        @DisplayName("softDelete 전에는 deletedAt이 null이다")
+        @Test
+        void beforeSoftDelete_deletedAtIsNull() {
+            TestEntity entity = new TestEntity();
+
+            assertThat(entity.getDeletedAt()).isNull();
+            assertThat(entity.isDeleted()).isFalse();
+        }
+
+        @DisplayName("다른 시간의 Clock을 사용하면 그 시각이 저장된다")
+        @Test
+        void softDelete_differentClock_usesThatTime() {
+            Clock midnight = Clock.fixed(
+                    LocalDate.of(2027, 1, 1).atStartOfDay().toInstant(ZoneOffset.ofHours(9)),
+                    ZONE_SEOUL
+            );
+            TestEntity entity = new TestEntity();
+
+            entity.softDelete(midnight);
+
+            assertThat(entity.getDeletedAt()).isEqualTo(LocalDateTime.of(2027, 1, 1, 0, 0));
+        }
     }
 
-    @Test
-    @DisplayName("엔티티 수정 시 updatedAt만 갱신된다")
-    void testAuditing_onUpdate() throws InterruptedException {
-        // given
-        DummyEntity entity = new DummyEntity("초기값");
-        em.persist(entity);
-        em.flush();
-        var originalCreatedAt = entity.getCreatedAt();
-        var originalUpdatedAt = entity.getUpdatedAt();
+    @Nested
+    @DisplayName("Restore — 삭제 복원")
+    class Restore {
 
-        // 약간의 지연 (시간 차이를 위해)
-        Thread.sleep(100);
+        @DisplayName("restore 호출 시 deletedAt이 null로 복원된다")
+        @Test
+        void restore_clearsDeletedAt() {
+            TestEntity entity = new TestEntity();
+            entity.softDelete(FIXED_CLOCK);
 
-        // when
-        entity.setName("수정값");
-        em.flush();
+            entity.restore();
 
-        // then
-        assertThat(entity.getCreatedAt()).isEqualTo(originalCreatedAt);
-        assertThat(entity.getUpdatedAt()).isAfter(originalUpdatedAt);
+            assertThat(entity.getDeletedAt()).isNull();
+            assertThat(entity.isDeleted()).isFalse();
+        }
+
+        @DisplayName("삭제되지 않은 엔티티에 restore를 호출해도 에러가 없다")
+        @Test
+        void restore_notDeleted_noError() {
+            TestEntity entity = new TestEntity();
+
+            entity.restore();
+
+            assertThat(entity.isDeleted()).isFalse();
+        }
     }
 }

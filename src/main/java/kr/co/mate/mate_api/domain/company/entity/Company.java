@@ -18,6 +18,7 @@ import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.SQLRestriction;
 
 import java.time.Clock;
 import java.time.Year;
@@ -26,6 +27,7 @@ import java.time.Year;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Table(name = "companies")
+@SQLRestriction("deleted_at IS NULL")
 public class Company extends BaseEntity {
 
     @Id

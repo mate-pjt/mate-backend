@@ -10,11 +10,13 @@ import kr.co.mate.mate_api.global.common.BaseEntity;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.SQLRestriction;
 
 @Entity
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Table(name = "roles")
+@SQLRestriction("deleted_at IS NULL")
 public class Role extends BaseEntity {
     @Id 
     @GeneratedValue(strategy = GenerationType.IDENTITY)
