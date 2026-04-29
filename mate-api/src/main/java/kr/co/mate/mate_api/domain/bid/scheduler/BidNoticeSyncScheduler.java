@@ -8,6 +8,7 @@ import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 
 @Slf4j
@@ -16,6 +17,7 @@ import java.time.LocalDateTime;
 public class BidNoticeSyncScheduler {
 
     private final BidNoticeSyncUseCase bidNoticeSyncUseCase;
+    private final Clock clock;
 
     /**
      * 매 5분 정각마다 입찰공고 데이터를 수집합니다.
@@ -31,7 +33,7 @@ public class BidNoticeSyncScheduler {
     public void syncBidNotices() {
         AppLog.info(log, "BID_SYNC_SCHEDULER_START", "입찰공고 스케줄러 작동 시작");
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime from = now.minusMinutes(30);
 
         try {
