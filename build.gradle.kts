@@ -2,6 +2,7 @@ plugins {
 	java
 	id("org.springframework.boot") version "4.0.6"
 	id("io.spring.dependency-management") version "1.1.7"
+	jacoco
 }
 
 group = "kr.co.mate"
@@ -30,10 +31,13 @@ dependencies {
 	implementation("org.flywaydb:flyway-database-postgresql")
 	implementation("net.javacrumbs.shedlock:shedlock-spring:6.2.0")
 	implementation("net.javacrumbs.shedlock:shedlock-provider-jdbc-template:6.2.0")
+	implementation("org.springframework.retry:spring-retry:2.0.5")
+	implementation("org.springframework.boot:spring-boot-starter-aop:3.2.4")
 	compileOnly("org.projectlombok:lombok")
 	runtimeOnly("org.postgresql:postgresql")
 	annotationProcessor("org.projectlombok:lombok")
 	testImplementation("org.springframework.boot:spring-boot-starter-test")
+	testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 	testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
 	testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
 	testImplementation("org.springframework.boot:spring-boot-starter-flyway-test")
@@ -46,6 +50,7 @@ dependencies {
 	testImplementation("org.springframework.boot:spring-boot-testcontainers")
 	testImplementation("org.testcontainers:testcontainers-junit-jupiter")
 	testImplementation("org.testcontainers:testcontainers-postgresql")
+	testImplementation("com.tngtech.archunit:archunit-junit5:1.3.0")
 	testCompileOnly("org.projectlombok:lombok")
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 	testAnnotationProcessor("org.projectlombok:lombok")
@@ -53,4 +58,54 @@ dependencies {
 
 tasks.withType<Test> {
 	useJUnitPlatform()
+	finalizedBy(tasks.jacocoTestReport)
+}
+
+tasks.jacocoTestReport {
+	dependsOn(tasks.test)
+	reports {
+		xml.required.set(true)
+		html.required.set(true)
+	}
+	classDirectories.setFrom(
+		files(classDirectories.files.map {
+			fileTree(it) {
+				exclude(
+					"**/Q*.class",
+					"**/*Dto*.class",
+					"**/*Request*.class",
+					"**/*Response*.class",
+					"**/exception/**",
+					"**/global/config/**",
+					"**/global/common/**",
+					"**/global/logging/AppLog.class",
+					"**/MateApiApplication.class"
+				)
+			}
+		})
+	)
+}
+
+tasks.jacocoTestCoverageVerification {
+	violationRules {
+		rule {
+			element = "CLASS"
+			limit {
+				counter = "LINE"
+				value = "COVEREDRATIO"
+				minimum = "0.80".toBigDecimal()
+			}
+			excludes = listOf(
+				"*.Q*",
+				"*.*Dto*",
+				"*.*Request*",
+				"*.*Response*",
+				"*.exception.*",
+				"*.global.config.*",
+				"*.global.common.*",
+				"*.global.logging.AppLog",
+				"*.MateApiApplication"
+			)
+		}
+	}
 }

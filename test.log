@@ -1,0 +1,40 @@
+> Task :compileJava UP-TO-DATE
+> Task :processResources UP-TO-DATE
+> Task :classes UP-TO-DATE
+> Task :compileTestJava UP-TO-DATE
+> Task :processTestResources NO-SOURCE
+> Task :testClasses UP-TO-DATE
+
+> Task :test FAILED
+
+NaraMarketClientTest > HTTP 500 에러 발생 시 최대 3회 재시도 후 예외가 전파된다 FAILED
+    java.lang.IllegalStateException at DefaultCacheAwareContextLoaderDelegate.java:195
+        Caused by: org.springframework.beans.factory.BeanCreationException at AbstractBeanFactory.java:322
+            Caused by: org.springframework.beans.factory.BeanCreationException at AbstractAutowireCapableBeanFactory.java:1817
+                Caused by: org.flywaydb.core.api.exception.FlywayValidateException at Flyway.java:199
+
+NaraMarketClientTest > HTTP 500 에러 발생 후 3번째 재시도에 성공하면 정상 반환한다 FAILED
+    java.lang.IllegalStateException at DefaultCacheAwareContextLoaderDelegate.java:157
+
+NaraMarketClientTest > API 응답 resultCode가 22이면 재시도 없이 API_RATE_LIMIT_EXCEEDED 예외를 즉시 던진다 FAILED
+    java.lang.IllegalStateException at DefaultCacheAwareContextLoaderDelegate.java:157
+
+NaraMarketClientTest > 정상 API 응답 시 DTO 리스트가 반환된다 FAILED
+    java.lang.IllegalStateException at DefaultCacheAwareContextLoaderDelegate.java:157
+
+NaraMarketClientTest > HTTP 400 Bad Request 시 재시도 없이 즉시 예외를 던진다 FAILED
+    java.lang.IllegalStateException at DefaultCacheAwareContextLoaderDelegate.java:157
+
+5 tests completed, 5 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':test'.
+> There were failing tests. See the report at: file:///Users/sanghoon/Desktop/shoon/project/mate/mate-api/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 5s
+4 actionable tasks: 1 executed, 3 up-to-date

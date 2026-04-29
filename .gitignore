@@ -35,3 +35,6 @@ out/
 
 ### VS Code ###
 .vscode/
+
+# 학습 메모 (개인용)
+.study/

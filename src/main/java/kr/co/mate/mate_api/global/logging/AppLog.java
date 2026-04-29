@@ -23,4 +23,24 @@ public class AppLog {
     public static void unhandledException(Logger log, String errorCode, Exception ex) {
         log.error("[Unhandled Exception] code={}", errorCode, ex);
     }
+
+    public static void info(Logger log, String eventCode, String message) {
+        log.info("[{}] {}", eventCode, message);
+    }
+
+    public static void warn(Logger log, String eventCode, String message, Throwable ex) {
+        if (ex != null) {
+            log.warn("[{}] {}", eventCode, message, ex);
+        } else {
+            log.warn("[{}] {}", eventCode, message);
+        }
+    }
+
+    public static void error(Logger log, String eventCode, String message, Throwable ex) {
+        if (ex != null) {
+            log.error("[{}] {}", eventCode, message, ex);
+        } else {
+            log.error("[{}] {}", eventCode, message);
+        }
+    }
 }
