@@ -1,111 +1,136 @@
 plugins {
-	java
-	id("org.springframework.boot") version "4.0.6"
-	id("io.spring.dependency-management") version "1.1.7"
-	jacoco
+    java
+    id("org.springframework.boot") version "4.0.6"
+    id("io.spring.dependency-management") version "1.1.7"
+    kotlin("jvm") version "2.2.0"
+    kotlin("plugin.spring") version "2.2.0"
+    kotlin("plugin.jpa") version "2.2.0"
+    kotlin("plugin.allopen") version "2.2.0"
+    kotlin("plugin.lombok") version "2.2.0"
+    id("org.jlleitschuh.gradle.ktlint") version "12.1.2"
+    jacoco
 }
 
 group = "kr.co.mate"
 version = "0.0.1-SNAPSHOT"
 
 java {
-	toolchain {
-		languageVersion = JavaLanguageVersion.of(25)
-	}
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+ktlint {
+    version.set("1.4.1")
+    verbose.set(true)
+    android.set(false)
+    outputToConsole.set(true)
+}
+
+allOpen {
+    annotation("jakarta.persistence.Entity")
+    annotation("jakarta.persistence.MappedSuperclass")
+    annotation("jakarta.persistence.Embeddable")
 }
 
 repositories {
-	mavenCentral()
+    mavenCentral()
 }
 
 dependencies {
-	implementation("org.springframework.boot:spring-boot-micrometer-tracing-brave")
-	implementation("org.springframework.boot:spring-boot-starter-actuator")
-	implementation("org.springframework.boot:spring-boot-starter-data-jpa")
-	implementation("org.springframework.boot:spring-boot-starter-flyway")
-	implementation("org.springframework.boot:spring-boot-starter-mail")
-	implementation("org.springframework.boot:spring-boot-starter-security")
-	implementation("org.springframework.boot:spring-boot-starter-validation")
-	implementation("org.springframework.boot:spring-boot-starter-webmvc")
-	implementation("org.springframework.boot:spring-boot-starter-websocket")
-	implementation("org.flywaydb:flyway-database-postgresql")
-	implementation("net.javacrumbs.shedlock:shedlock-spring:6.2.0")
-	implementation("net.javacrumbs.shedlock:shedlock-provider-jdbc-template:6.2.0")
-	implementation("org.springframework.retry:spring-retry:2.0.5")
-	implementation("org.springframework.boot:spring-boot-starter-aop:3.2.4")
-	compileOnly("org.projectlombok:lombok")
-	runtimeOnly("org.postgresql:postgresql")
-	annotationProcessor("org.projectlombok:lombok")
-	testImplementation("org.springframework.boot:spring-boot-starter-test")
-	testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
-	testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-flyway-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-mail-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-security-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-validation-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
-	testImplementation("org.springframework.boot:spring-boot-starter-websocket-test")
-	testImplementation("org.springframework.security:spring-security-test")
-	testImplementation("org.springframework.boot:spring-boot-testcontainers")
-	testImplementation("org.testcontainers:testcontainers-junit-jupiter")
-	testImplementation("org.testcontainers:testcontainers-postgresql")
-	testImplementation("com.tngtech.archunit:archunit-junit5:1.3.0")
-	testCompileOnly("org.projectlombok:lombok")
-	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-	testAnnotationProcessor("org.projectlombok:lombok")
+    implementation("org.springframework.boot:spring-boot-micrometer-tracing-brave")
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
+    implementation("org.springframework.boot:spring-boot-starter-data-jpa")
+    implementation("org.springframework.boot:spring-boot-starter-flyway")
+    implementation("org.springframework.boot:spring-boot-starter-mail")
+    implementation("org.springframework.boot:spring-boot-starter-security")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
+    implementation("org.springframework.boot:spring-boot-starter-webmvc")
+    implementation("org.springframework.boot:spring-boot-starter-websocket")
+    implementation("org.flywaydb:flyway-database-postgresql")
+    implementation("net.javacrumbs.shedlock:shedlock-spring:6.2.0")
+    implementation("net.javacrumbs.shedlock:shedlock-provider-jdbc-template:6.2.0")
+    implementation("org.springframework.retry:spring-retry:2.0.5")
+    implementation("org.springframework.boot:spring-boot-starter-aop:3.2.4")
+    implementation("org.jetbrains.kotlin:kotlin-reflect")
+    implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
+    compileOnly("org.projectlombok:lombok")
+    implementation("org.jetbrains.kotlin:kotlin-lombok:2.2.0")
+    runtimeOnly("org.postgresql:postgresql")
+    annotationProcessor("org.projectlombok:lombok")
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("org.springframework.boot:spring-boot-starter-actuator-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-flyway-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-mail-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-security-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-validation-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-websocket-test")
+    testImplementation("org.springframework.security:spring-security-test")
+    testImplementation("org.springframework.boot:spring-boot-testcontainers")
+    testImplementation("org.testcontainers:testcontainers-junit-jupiter")
+    testImplementation("org.testcontainers:testcontainers-postgresql")
+    testImplementation("com.tngtech.archunit:archunit-junit5:1.3.0")
+    testCompileOnly("org.projectlombok:lombok")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    testAnnotationProcessor("org.projectlombok:lombok")
 }
 
 tasks.withType<Test> {
-	useJUnitPlatform()
-	finalizedBy(tasks.jacocoTestReport)
+    useJUnitPlatform()
+    finalizedBy(tasks.jacocoTestReport)
 }
 
 tasks.jacocoTestReport {
-	dependsOn(tasks.test)
-	reports {
-		xml.required.set(true)
-		html.required.set(true)
-	}
-	classDirectories.setFrom(
-		files(classDirectories.files.map {
-			fileTree(it) {
-				exclude(
-					"**/Q*.class",
-					"**/*Dto*.class",
-					"**/*Request*.class",
-					"**/*Response*.class",
-					"**/exception/**",
-					"**/global/config/**",
-					"**/global/common/**",
-					"**/global/logging/AppLog.class",
-					"**/MateApiApplication.class"
-				)
-			}
-		})
-	)
+    dependsOn(tasks.test)
+    reports {
+        xml.required.set(true)
+        html.required.set(true)
+    }
+    classDirectories.setFrom(
+        files(
+            classDirectories.files.map {
+                fileTree(it) {
+                    exclude(
+                        "**/Q*.class",
+                        "**/*Dto*.class",
+                        "**/*Request*.class",
+                        "**/*Response*.class",
+                        "**/exception/**",
+                        "**/global/config/**",
+                        "**/global/common/**",
+                        "**/global/logging/AppLog.class",
+                        "**/MateApiApplication.class",
+                    )
+                }
+            },
+        ),
+    )
 }
 
 tasks.jacocoTestCoverageVerification {
-	violationRules {
-		rule {
-			element = "CLASS"
-			limit {
-				counter = "LINE"
-				value = "COVEREDRATIO"
-				minimum = "0.80".toBigDecimal()
-			}
-			excludes = listOf(
-				"*.Q*",
-				"*.*Dto*",
-				"*.*Request*",
-				"*.*Response*",
-				"*.exception.*",
-				"*.global.config.*",
-				"*.global.common.*",
-				"*.global.logging.AppLog",
-				"*.MateApiApplication"
-			)
-		}
-	}
+    violationRules {
+        rule {
+            element = "CLASS"
+            limit {
+                counter = "LINE"
+                value = "COVEREDRATIO"
+                minimum = "0.80".toBigDecimal()
+            }
+            excludes =
+                listOf(
+                    "*.Q*",
+                    "*.*Dto*",
+                    "*.*Request*",
+                    "*.*Response*",
+                    "*.exception.*",
+                    "*.global.config.*",
+                    "*.global.common.*",
+                    "*.global.logging.AppLog",
+                    "*.MateApiApplication",
+                )
+        }
+    }
 }
