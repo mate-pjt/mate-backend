@@ -1,84 +1,25 @@
 ---
 name: to-issues
-description: Break a plan, spec, or PRD into independently-grabbable issues on the project issue tracker using tracer-bullet vertical slices. Use when user wants to convert a plan into issues, create implementation tickets, or break down work into issues.
+description: Use when converting an approved plan, spec, PRD, or test matrix into independently implementable vertical slices in task.md.
 ---
 
 # To Issues
 
-## Instructions
+Break approved work into small, verifiable slices that the implement or test workflow can execute safely.
 
-### Step 0: 헌법 규칙 리마인드 (필수)
-동작을 시작하기 전에 반드시 `scripts/refresh-rules.sh`를 실행하여 헌법 규칙을 읽어라.
+## Workflow
 
-Break a plan into independently-grabbable tasks in `task.md` using vertical slices (tracer bullets).
+1. Run `scripts/refresh-rules.sh`.
+2. Read the approved `implementation_plan.md`, spec, or test matrix.
+3. Inspect the relevant codebase area when needed to avoid speculative tasks.
+4. Create slices that are independently verifiable and ordered by dependency.
+5. Prefer thin vertical slices over horizontal layer-only chunks, except when test workflow explicitly groups by layer.
+6. Write or update `task.md` using `[ ]`, `[/]`, and `[x]` task markers.
+7. Read `references/original-guidance.md` only when deeper tracer-bullet or issue-writing guidance is needed.
 
-## Process
+## Slice Rules
 
-### 1. Gather context
-
-Work from whatever is already in the conversation context. If the user passes an issue reference (issue number, URL, or path) as an argument, fetch it from the issue tracker and read its full body and comments.
-
-### 2. Explore the codebase (optional)
-
-If you have not already explored the codebase, do so to understand the current state of the code. Issue titles and descriptions should use the project's domain glossary vocabulary, and respect ADRs in the area you're touching.
-
-### 3. Draft vertical slices
-
-Break the plan into **tracer bullet** issues. Each issue is a thin vertical slice that cuts through ALL integration layers end-to-end, NOT a horizontal slice of one layer.
-
-Slices may be 'HITL' or 'AFK'. HITL slices require human interaction, such as an architectural decision or a design review. AFK slices can be implemented and merged without human interaction. Prefer AFK over HITL where possible.
-
-<vertical-slice-rules>
-- Each slice delivers a narrow but COMPLETE path through every layer (schema, API, UI, tests)
-- A completed slice is demoable or verifiable on its own
-- Prefer many thin slices over few thick ones
-</vertical-slice-rules>
-
-### 4. Quiz the user
-
-Present the proposed breakdown as a numbered list. For each slice, show:
-
-- **Title**: short descriptive name
-- **Type**: HITL / AFK
-- **Blocked by**: which other slices (if any) must complete first
-- **User stories covered**: which user stories this addresses (if the source material has them)
-
-Ask the user:
-
-- Does the granularity feel right? (too coarse / too fine)
-- Are the dependency relationships correct?
-- Should any slices be merged or split further?
-- Are the correct slices marked as HITL and AFK?
-
-Iterate until the user approves the breakdown.
-
-### 5. Write the issues to task.md
-
-For each approved slice, write a new task to the `task.md` file. Use the template below. 
-
-Write issues in dependency order (blockers first).
-
-<issue-template>
-## Parent
-
-A reference to the parent issue on the issue tracker (if the source was an existing issue, otherwise omit this section).
-
-## What to build
-
-A concise description of this vertical slice. Describe the end-to-end behavior, not layer-by-layer implementation.
-
-## Acceptance criteria
-
-- [ ] Criterion 1
-- [ ] Criterion 2
-- [ ] Criterion 3
-
-## Blocked by
-
-- A reference to the blocking ticket (if any)
-
-Or "None - can start immediately" if no blockers.
-
-</issue-template>
-
-Do NOT close or modify any parent issue.
+- Each slice has a clear outcome and validation command.
+- Each slice respects the active workflow's file and approval limits.
+- HITL slices are used only for decisions that genuinely require user input.
+- AFK slices are preferred when the work can be verified mechanically.

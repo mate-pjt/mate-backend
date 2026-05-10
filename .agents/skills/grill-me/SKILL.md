@@ -1,17 +1,21 @@
 ---
 name: grill-me
-description: Interview the user relentlessly about a plan or design until reaching shared understanding, resolving each branch of the decision tree. Use when user wants to stress-test a plan, get grilled on their design, or mentions "grill me".
+description: Use when interviewing the user to clarify a plan, design, requirement, or decision tree before implementation; ask one question at a time and include a recommended answer.
 ---
 
-## Instructions
+# Grill Me
 
-### Step 0: 헌법 규칙 리마인드 (필수)
-인터뷰를 시작하기 전에 반드시 `scripts/refresh-rules.sh`를 실행하여 헌법 핵심 규칙을 다시 읽는다. 유저의 설계가 헌법을 위반하지 않는지 인터뷰 과정에서 점검하라.
+Use this skill during design workflow to reach shared understanding before writing an implementation plan.
 
-### Interview Process
+## Workflow
 
-Interview me relentlessly about every aspect of this plan until we reach a shared understanding. Walk down each branch of the design tree, resolving dependencies between decisions one-by-one. For each question, provide your recommended answer.
+1. Run `scripts/refresh-rules.sh`.
+2. If the answer can be discovered from the codebase, inspect the code instead of asking.
+3. Ask one question at a time.
+4. For each question, include the recommended answer and why it fits Mate conventions.
+5. Continue until requirements, data shape, APIs, edge cases, and approval criteria are settled.
+6. Read `references/original-guidance.md` only if the original interview wording is needed.
 
-Ask the questions one at a time.
+## Stop Condition
 
-If a question can be answered by exploring the codebase, explore the codebase instead.
+Stop asking when the remaining choices are implementation details already governed by Mate rules or the user explicitly approves the design direction.
