@@ -4,7 +4,7 @@ spring:
       on-profile: local
 
   datasource:
-    url: jdbc:postgresql://localhost:5432/mate
+    url: jdbc:postgresql://localhost:5432/mate_app
     username: mate
     password: mate1234
     driver-class-name: org.postgresql.Driver
