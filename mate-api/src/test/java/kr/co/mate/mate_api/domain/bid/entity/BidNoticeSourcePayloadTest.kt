@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.domain.bid.entity
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -29,6 +30,7 @@ class BidNoticeSourcePayloadTest {
 
             assertThat(payload.source).isEqualTo("NARA")
             assertThat(payload.operation).isEqualTo(NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK)
+            assertThat(payload.collectionMode).isEqualTo(SourceCollectionMode.INCREMENTAL)
             assertThat(payload.requestKey).isEqualTo("NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:20260519:page=1")
             assertThat(payload.requestParams).isEqualTo(requestParams)
             assertThat(payload.payloadJson).isEqualTo(payloadJson)
@@ -52,6 +54,14 @@ class BidNoticeSourcePayloadTest {
             val payload = createPayload(itemCount = 37)
 
             assertThat(payload.itemCount).isEqualTo(37)
+        }
+
+        @DisplayName("collectionMode가 BACKFILL이면 해당 값이 보존된다")
+        @Test
+        fun constructor_backfillCollectionMode_preservesValue() {
+            val payload = createPayload(collectionMode = SourceCollectionMode.BACKFILL)
+
+            assertThat(payload.collectionMode).isEqualTo(SourceCollectionMode.BACKFILL)
         }
 
         @DisplayName("itemCount를 0으로 명시하면 0이 보존된다")
@@ -209,12 +219,26 @@ class BidNoticeSourcePayloadTest {
                     SourcePayloadStatus.FAILED,
                 )
         }
+
+        @DisplayName("source collection mode 필수 계약값이 존재한다")
+        @Test
+        fun sourceCollectionMode_contractValues_exist() {
+            assertThat(SourceCollectionMode.entries)
+                .contains(
+                    SourceCollectionMode.BACKFILL,
+                    SourceCollectionMode.INCREMENTAL,
+                )
+        }
     }
 
-    private fun createPayload(itemCount: Int = 0): BidNoticeSourcePayload =
+    private fun createPayload(
+        itemCount: Int = 0,
+        collectionMode: SourceCollectionMode = SourceCollectionMode.INCREMENTAL,
+    ): BidNoticeSourcePayload =
         BidNoticeSourcePayload(
             source = "NARA",
             operation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
+            collectionMode = collectionMode,
             requestKey = "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:20260519:page=1",
             requestParams = requestParams,
             payloadJson = payloadJson,

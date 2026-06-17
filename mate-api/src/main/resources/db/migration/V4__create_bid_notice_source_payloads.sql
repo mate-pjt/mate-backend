@@ -2,6 +2,7 @@ CREATE TABLE bid_notice_source_payloads (
     id BIGSERIAL PRIMARY KEY,
     source VARCHAR(30) NOT NULL,
     operation VARCHAR(100) NOT NULL,
+    collection_mode VARCHAR(30) NOT NULL,
     request_key VARCHAR(200) NOT NULL,
     request_params JSONB NOT NULL,
     payload_json JSONB NOT NULL,

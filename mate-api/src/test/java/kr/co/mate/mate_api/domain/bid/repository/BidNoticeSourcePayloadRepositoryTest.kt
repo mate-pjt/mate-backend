@@ -6,6 +6,7 @@ import jakarta.persistence.EntityManager
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeSourcePayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -74,9 +75,27 @@ class BidNoticeSourcePayloadRepositoryTest {
             val found = repository.findById(saved.id!!).orElseThrow()
 
             assertThat(found.operation).isEqualTo(NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK)
+            assertThat(found.collectionMode).isEqualTo(SourceCollectionMode.INCREMENTAL)
             assertThat(found.status).isEqualTo(SourcePayloadStatus.RECEIVED)
             assertThat(found.fetchedAt).isEqualTo(LocalDateTime.of(2026, 5, 19, 2, 30))
             assertThat(found.itemCount).isEqualTo(25)
+        }
+
+        @DisplayName("BACKFILL collectionMode를 저장 후 조회하면 값이 유지된다")
+        @Test
+        fun save_backfillCollectionMode_preservesCollectionMode() {
+            val saved =
+                repository.saveAndFlush(
+                    createPayload(
+                        requestKey = "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:20260519:backfill",
+                        collectionMode = SourceCollectionMode.BACKFILL,
+                    ),
+                )
+            entityManager.clear()
+
+            val found = repository.findById(saved.id!!).orElseThrow()
+
+            assertThat(found.collectionMode).isEqualTo(SourceCollectionMode.BACKFILL)
         }
     }
 
@@ -90,12 +109,34 @@ class BidNoticeSourcePayloadRepositoryTest {
 
             val row =
                 jdbcTemplate.queryForMap(
-                    "SELECT operation, status FROM bid_notice_source_payloads WHERE request_key = ?",
+                    "SELECT operation, collection_mode, status FROM bid_notice_source_payloads WHERE request_key = ?",
                     REQUEST_KEY,
                 )
 
             assertThat(row["operation"]).isEqualTo("GET_BID_PBLANC_LIST_INFO_CNSTWK")
+            assertThat(row["collection_mode"]).isEqualTo("INCREMENTAL")
             assertThat(row["status"]).isEqualTo("RECEIVED")
+        }
+
+        @DisplayName("BACKFILL collectionMode는 enum 이름 문자열로 저장된다")
+        @Test
+        fun save_backfillCollectionMode_storesEnumName() {
+            val requestKey = "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:20260519:backfill-raw"
+            repository.saveAndFlush(
+                createPayload(
+                    requestKey = requestKey,
+                    collectionMode = SourceCollectionMode.BACKFILL,
+                ),
+            )
+
+            val collectionMode =
+                jdbcTemplate.queryForObject(
+                    "SELECT collection_mode FROM bid_notice_source_payloads WHERE request_key = ?",
+                    String::class.java,
+                    requestKey,
+                )
+
+            assertThat(collectionMode).isEqualTo("BACKFILL")
         }
 
         @DisplayName("request_params와 payload_json 컬럼은 PostgreSQL jsonb 타입이다")
@@ -236,6 +277,7 @@ class BidNoticeSourcePayloadRepositoryTest {
                     INSERT INTO bid_notice_source_payloads (
                         source,
                         operation,
+                        collection_mode,
                         request_key,
                         request_params,
                         payload_json,
@@ -243,6 +285,7 @@ class BidNoticeSourcePayloadRepositoryTest {
                         status,
                         item_count
                     ) VALUES (
+                        ?,
                         ?,
                         ?,
                         ?,
@@ -255,6 +298,7 @@ class BidNoticeSourcePayloadRepositoryTest {
                     """.trimIndent(),
                     "NARA",
                     NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK.name,
+                    SourceCollectionMode.INCREMENTAL.name,
                     "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:20260519:negative-item-count",
                     """{"pageNo":1}""",
                     """{"response":{"body":{"items":{"item":[]}}}}""",
@@ -277,6 +321,7 @@ class BidNoticeSourcePayloadRepositoryTest {
                           AND column_name IN (
                               'source',
                               'operation',
+                              'collection_mode',
                               'request_key',
                               'request_params',
                               'payload_json',
@@ -292,6 +337,8 @@ class BidNoticeSourcePayloadRepositoryTest {
             assertThat(columns["source"]?.get("character_maximum_length")).isEqualTo(30)
             assertThat(columns["operation"]?.get("is_nullable")).isEqualTo("NO")
             assertThat(columns["operation"]?.get("character_maximum_length")).isEqualTo(100)
+            assertThat(columns["collection_mode"]?.get("is_nullable")).isEqualTo("NO")
+            assertThat(columns["collection_mode"]?.get("character_maximum_length")).isEqualTo(30)
             assertThat(columns["request_key"]?.get("is_nullable")).isEqualTo("NO")
             assertThat(columns["request_key"]?.get("character_maximum_length")).isEqualTo(200)
             assertThat(columns["request_params"]?.get("is_nullable")).isEqualTo("NO")
@@ -380,10 +427,12 @@ class BidNoticeSourcePayloadRepositoryTest {
         source: String = "NARA",
         requestKey: String = REQUEST_KEY,
         itemCount: Int = 3,
+        collectionMode: SourceCollectionMode = SourceCollectionMode.INCREMENTAL,
     ): BidNoticeSourcePayload =
         BidNoticeSourcePayload(
             source = source,
             operation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
+            collectionMode = collectionMode,
             requestKey = requestKey,
             requestParams = requestParams,
             payloadJson = payloadJson,

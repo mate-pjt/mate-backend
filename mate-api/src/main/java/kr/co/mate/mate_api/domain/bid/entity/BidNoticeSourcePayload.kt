@@ -10,6 +10,7 @@ import jakarta.persistence.GenerationType
 import jakarta.persistence.Id
 import jakarta.persistence.Table
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
 import kr.co.mate.mate_api.global.common.BaseEntity
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -29,6 +30,9 @@ class BidNoticeSourcePayload(
     @Enumerated(EnumType.STRING)
     @Column(name = "operation", length = 100, nullable = false)
     val operation: NaraSourceOperation,
+    @Enumerated(EnumType.STRING)
+    @Column(name = "collection_mode", length = 30, nullable = false)
+    val collectionMode: SourceCollectionMode,
     @Column(name = "request_key", length = 200, nullable = false, unique = true)
     val requestKey: String,
     @JdbcTypeCode(SqlTypes.JSON)
