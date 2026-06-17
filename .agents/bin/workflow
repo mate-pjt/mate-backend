@@ -73,7 +73,7 @@ workflow_contract() {
       PHASE="slicing"
       SKILLS="to-issues, caveman, mate-conventions-check, diagnose"
       FIRST_ACTION=".agents/skills/mate-conventions-check/scripts/refresh-rules.sh"
-      GATES="Require approved implementation_plan.md; get approval for vertical slices; edit at most 3 files per turn; ask before next slice."
+      GATES="Require approved implementation_plan.md; get approval for vertical slices; report detailed implementation strategy before edits; keep slices logically small and reviewable; do not distort structure for file-count targets; ask before next slice."
       VALIDATION="Run relevant Gradle tests per slice from mate-api; run ./gradlew test after meaningful completion."
       STOP_CONDITION="Stop if no approved implementation_plan.md exists, or after each completed slice until user approves continuing."
       ;;

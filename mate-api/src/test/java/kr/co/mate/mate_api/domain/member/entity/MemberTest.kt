@@ -97,6 +97,47 @@ class MemberTest {
     }
 
     @Nested
+    @DisplayName("명시 상태값 검증")
+    inner class ExplicitValues {
+        @DisplayName("생성 시 isEmailVerified를 true로 지정하면 true로 저장된다")
+        @Test
+        fun isEmailVerified_explicitTrue_preserved() {
+            val member = createDefaultMember(isEmailVerified = true)
+
+            assertThat(member.isEmailVerified).isTrue()
+        }
+
+        @DisplayName("생성 시 isTwoFactorEnabled를 true로 지정하면 true로 저장된다")
+        @Test
+        fun isTwoFactorEnabled_explicitTrue_preserved() {
+            val member = createDefaultMember(isTwoFactorEnabled = true)
+
+            assertThat(member.isTwoFactorEnabled).isTrue()
+        }
+
+        @DisplayName("생성 시 이메일 인증과 2FA를 모두 true로 지정하면 둘 다 true로 저장된다")
+        @Test
+        fun booleanFlags_explicitTrueTogether_preserved() {
+            val member =
+                createDefaultMember(
+                    isEmailVerified = true,
+                    isTwoFactorEnabled = true,
+                )
+
+            assertThat(member.isEmailVerified).isTrue()
+            assertThat(member.isTwoFactorEnabled).isTrue()
+        }
+
+        @DisplayName("생성 시 status를 명시하면 해당 상태로 저장된다")
+        @Test
+        fun status_explicitValue_preserved() {
+            val member = createDefaultMember(status = MemberStatus.SUSPENDED)
+
+            assertThat(member.status).isEqualTo(MemberStatus.SUSPENDED)
+        }
+    }
+
+    @Nested
     @DisplayName("Email VO 소문자 정규화 연동")
     inner class EmailNormalization {
         @DisplayName("대문자 이메일로 Member를 생성해도 소문자로 저장된다")
@@ -115,12 +156,19 @@ class MemberTest {
         }
     }
 
-    private fun createDefaultMember(): Member =
+    private fun createDefaultMember(
+        isEmailVerified: Boolean = false,
+        isTwoFactorEnabled: Boolean = false,
+        status: MemberStatus = MemberStatus.ACTIVE,
+    ): Member =
         Member(
             company = company,
             email = Email.of("test@mate.co.kr"),
             password = "encodedPassword",
             name = "테스트",
             phone = PhoneNumber.of("01012345678"),
+            isEmailVerified = isEmailVerified,
+            isTwoFactorEnabled = isTwoFactorEnabled,
+            status = status,
         )
 }

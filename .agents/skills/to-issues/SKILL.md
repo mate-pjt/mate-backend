@@ -20,6 +20,7 @@ Break approved work into small, verifiable slices that the implement or test wor
 ## Slice Rules
 
 - Each slice has a clear outcome and validation command.
-- Each slice respects the active workflow's file and approval limits.
+- Each slice respects the active workflow's approval gates and remains small enough for user review.
+- File count is a review-size signal, not the goal. Do not split or merge files in ways that distort the domain/package structure.
 - HITL slices are used only for decisions that genuinely require user input.
 - AFK slices are preferred when the work can be verified mechanically.

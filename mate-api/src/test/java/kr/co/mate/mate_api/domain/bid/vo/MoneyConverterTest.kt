@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.domain.bid.vo
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.math.BigDecimal
 
 class MoneyConverterTest {
     private val converter = MoneyConverter()
@@ -29,6 +30,17 @@ class MoneyConverterTest {
         val money = converter.convertToEntityAttribute(dbValue)
         assertThat(money).isNotNull()
         assertThat(money?.longValue()).isEqualTo(10000L)
+    }
+
+    @Test
+    @DisplayName("scale만 다른 같은 금액은 DB 변환 후에도 동일한 Money로 복원된다")
+    fun roundTrip_SameAmountWithDifferentScale_RestoresEquivalentMoney() {
+        val money = Money.wons(BigDecimal("1000.0"))
+
+        val restored = converter.convertToEntityAttribute(converter.convertToDatabaseColumn(money))
+
+        assertThat(restored).isEqualTo(1000L.wons)
+        assertThat(restored?.amount).isEqualTo(BigDecimal("1000.00"))
     }
 
     @Test

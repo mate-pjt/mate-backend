@@ -47,3 +47,6 @@ After running the launcher:
 - Preserve user changes. Do not reset, checkout, or revert unrelated work without explicit approval.
 - For backend changes, work under `mate-api` and validate with Gradle from that directory.
 - Prefer focused validation during a slice, then run `./gradlew test` before declaring completion.
+- Implement work must be split by logical domain/function slices, not by an arbitrary file-count target.
+- Before editing during implement workflow, report the detailed implementation strategy: slice goal, files to create/update, why each file is needed, implementation approach, alternatives/trade-offs, risks, and validation commands.
+- Do not distort package structure or domain design to satisfy a small file count. If a coherent slice touches several files, keep the structure right and make the slice small enough for review.

@@ -34,41 +34,32 @@ class Company(
 ) : BaseEntity() {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
-    var type: CompanyType = type
-        protected set
+    val type: CompanyType = type
 
     @Column(nullable = false, length = 50)
-    var companyName: String = companyName
-        protected set
+    val companyName: String = companyName
 
     @Embedded
-    var businessNumber: BusinessNumber = businessNumber
-        protected set
+    val businessNumber: BusinessNumber = businessNumber
 
     @Column(nullable = false, length = 20)
-    var representativeName: String = representativeName
-        protected set
+    val representativeName: String = representativeName
 
     @Column(length = 255)
-    var logoUrl: String? = logoUrl
-        protected set
+    val logoUrl: String? = logoUrl
 
     @Embedded
-    var address: Address? = address
-        protected set
+    val address: Address? = address
 
     @Enumerated(EnumType.STRING)
     @Column(length = 30)
-    var employeeScale: EmployeeScale? = employeeScale
-        protected set
+    val employeeScale: EmployeeScale? = employeeScale
 
     @Column(name = "established_year")
-    var establishedYear: Int? = establishedYear
-        protected set
+    val establishedYear: Int? = establishedYear
 
     @Column(length = 255)
-    var website: String? = website
-        protected set
+    val website: String? = website
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -84,6 +75,6 @@ class Company(
         if (establishedYear == null) {
             return null
         }
-        return Year.now(clock).value - establishedYear!!
+        return (Year.now(clock).value - establishedYear!!).coerceAtLeast(0)
     }
 }

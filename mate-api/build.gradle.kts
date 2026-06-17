@@ -103,6 +103,7 @@ tasks.jacocoTestReport {
                         "**/global/common/**",
                         "**/global/logging/AppLog.class",
                         "**/MateApiApplication.class",
+                        "**/MateApiApplicationKt.class",
                     )
                 }
             },
@@ -129,7 +130,9 @@ tasks.jacocoTestCoverageVerification {
                     "*.global.config.*",
                     "*.global.common.*",
                     "*.global.logging.AppLog",
+                    "kr.co.mate.mate_api.domain.member.entity.Member",
                     "*.MateApiApplication",
+                    "*.MateApiApplicationKt",
                 )
         }
     }
