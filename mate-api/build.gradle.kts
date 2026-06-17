@@ -53,7 +53,7 @@ dependencies {
     implementation("org.springframework.retry:spring-retry:2.0.5")
     implementation("org.springframework.boot:spring-boot-starter-aop:3.2.4")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
-    implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
+    implementation("tools.jackson.module:jackson-module-kotlin")
     compileOnly("org.projectlombok:lombok")
     implementation("org.jetbrains.kotlin:kotlin-lombok:2.2.0")
     runtimeOnly("org.postgresql:postgresql")

@@ -1,6 +1,5 @@
 package kr.co.mate.mate_api.domain.bid.entity
 
-import com.fasterxml.jackson.databind.JsonNode
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.EnumType
@@ -18,6 +17,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.hibernate.annotations.JdbcTypeCode
 import org.hibernate.annotations.SQLRestriction
 import org.hibernate.type.SqlTypes
+import tools.jackson.databind.JsonNode
 import java.time.Clock
 import java.time.LocalDateTime
 

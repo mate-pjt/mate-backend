@@ -1,7 +1,5 @@
 package kr.co.mate.mate_api.domain.bid.repository
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.persistence.EntityManager
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeSourcePayload
@@ -21,6 +19,8 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.TestPropertySource
 import org.springframework.transaction.annotation.Transactional
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import java.time.Clock
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -449,9 +449,9 @@ class BidNoticeSourcePayloadRepositoryTest {
                 LocalDate.of(2026, 5, 19).atTime(4, 0).toInstant(ZoneOffset.ofHours(9)),
                 ZONE_SEOUL,
             )
-        private val objectMapper = ObjectMapper()
+        private val jsonMapper = JsonMapper.builder().build()
         private val requestParams: JsonNode =
-            objectMapper.readTree(
+            jsonMapper.readTree(
                 """
                 {
                   "inqryDiv": "1",
@@ -465,7 +465,7 @@ class BidNoticeSourcePayloadRepositoryTest {
                 """.trimIndent(),
             )
         private val payloadJson: JsonNode =
-            objectMapper.readTree(
+            jsonMapper.readTree(
                 """
                 {
                   "response": {

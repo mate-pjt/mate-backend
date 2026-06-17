@@ -229,6 +229,105 @@ data class NaraSourcePayloadIngestResponse(
 - request JSON deserialize 테스트를 추가한다.
 - 잘못된 `operation`, `collectionMode` 요청이 실패하는지 controller 테스트에서 확인한다.
 
+## B2 test workflow slices
+
+### [x] B2-T1. DTO 및 Hibernate JSON mapper 단위 테스트
+
+#### Goal
+
+Spring context와 DB 없이 B2 DTO의 필드 계약과 `Jackson3JsonFormatMapper`의 양방향 변환 및 실패 동작을 검증한다.
+
+#### Expected test files
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/dto/NaraSourcePayloadIngestDtoTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/Jackson3JsonFormatMapperTest.kt`
+
+#### Scenarios
+
+- Request DTO 직접 생성 시 enum, 중첩 JSON, timezone offset 포함 `fetchedAt`이 보존된다.
+- Response DTO 직접 생성 시 신규 요청의 `duplicate=false`와 중복 요청의 `duplicate=true`가 각각 보존된다.
+- Hibernate JSON mapper가 중첩 `JsonNode`를 JSON 문자열로 직렬화한다.
+- Hibernate JSON mapper가 JSON 문자열의 객체와 배열을 `JsonNode`로 복원한다.
+- 잘못된 JSON 문자열은 parsing 예외로 실패한다.
+
+#### Why
+
+- Kotlin DTO 필드와 Airflow 계약의 구조적 변경을 조기에 발견한다.
+- Jackson 3 전환 후 Hibernate JSONB 저장/조회 양방향이 독립적으로 동작하는지 확인한다.
+- 손상된 JSON이 빈 객체나 정상 데이터처럼 처리되는 회귀를 방지한다.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests 'kr.co.mate.mate_api.domain.bid.dto.NaraSourcePayloadIngestDtoTest' \
+  --tests 'kr.co.mate.mate_api.global.config.Jackson3JsonFormatMapperTest'
+```
+
+### [x] B2-T2. Spring Jackson 요청/응답 계약 통합 테스트
+
+#### Goal
+
+Spring Boot가 실제 구성한 Jackson 3 `JsonMapper`로 Airflow 요청을 역직렬화하고 backend 응답을 직렬화하는 계약을 검증한다.
+
+#### Expected test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/dto/NaraSourcePayloadIngestJsonTest.kt`
+
+#### Scenarios
+
+- 완전한 `INCREMENTAL` 요청 JSON이 모든 필드를 가진 Request DTO로 변환된다.
+- `BACKFILL` 요청 JSON이 `SourceCollectionMode.BACKFILL`로 변환된다.
+- `requestParams`, `payloadJson`의 중첩 객체와 배열 구조가 보존된다.
+- 잘못된 `operation`, 잘못된 `collectionMode`, 소문자 enum 계약값은 각각 역직렬화에 실패한다.
+- 필수 필드 7종을 하나씩 누락하면 각각 역직렬화에 실패한다.
+- 일반 필수 필드 5종에 `null`을 하나씩 전달하면 각각 역직렬화에 실패한다.
+- `requestParams`, `payloadJson`의 JSON `null`은 Jackson `NullNode`로 변환됨을 확인하고 B4 validation 대상으로 남긴다.
+- `+09:00`과 UTC `Z`를 포함한 `fetchedAt`은 offset을 보존한다.
+- offset 없는 시각과 존재하지 않는 날짜는 각각 역직렬화에 실패한다.
+- Response DTO는 `id`, `requestKey`, enum 이름 `status`, boolean `duplicate`를 JSON으로 출력한다.
+- 신규 및 중복 응답은 `duplicate=false/true`로 구분된다.
+
+#### Why
+
+- 단순 `JsonMapper`가 아니라 운영 Spring 설정, Kotlin module, 날짜 module의 결합을 검증한다.
+- 잘못된 Airflow 입력이 Service나 DB까지 전달되기 전에 JSON binding 단계에서 차단되는지 확인한다.
+- enum ordinal, 문자열 boolean, timezone 손실 같은 API 계약 회귀를 방지한다.
+
+#### Deferred
+
+- 실제 HTTP 400 응답은 production controller가 추가되는 B4에서 `MockMvc`로 검증한다.
+- 빈 `source`, 빈 `requestKey` 정책은 validation annotation과 함께 B4에서 결정한다.
+- `requestParams`, `payloadJson`의 `NullNode` 차단도 B4 request validation에서 결정한다.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests 'kr.co.mate.mate_api.domain.bid.dto.NaraSourcePayloadIngestJsonTest'
+```
+
+### [x] B2-T3. Jackson 3 JSONB 및 전체 회귀 검증
+
+#### Goal
+
+새 DTO/Jackson 테스트 통과 후 기존 JSONB 저장 계약과 전체 backend 테스트에 회귀가 없는지 확인한다.
+
+#### Existing tests reused
+
+- `BidNoticeSourcePayloadRepositoryTest`: PostgreSQL JSONB 저장/조회, enum 문자열, DB 제약
+- `CommonResponseTest`: Jackson 3 기반 공통 응답 JSON
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests 'kr.co.mate.mate_api.domain.bid.repository.BidNoticeSourcePayloadRepositoryTest' \
+  --tests 'kr.co.mate.mate_api.global.common.CommonResponseTest'
+./gradlew ktlintCheck
+./gradlew test
+```
+
 ---
 
 ## Slice B3. NaraSourcePayloadIngestionService 구현

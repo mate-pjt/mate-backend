@@ -1,7 +1,5 @@
 package kr.co.mate.mate_api.domain.bid.entity
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
@@ -13,6 +11,8 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 import java.time.Clock
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -259,9 +259,9 @@ class BidNoticeSourcePayloadTest {
                 LocalDate.of(2026, 5, 19).atTime(5, 10).toInstant(ZoneOffset.ofHours(9)),
                 ZONE_SEOUL,
             )
-        private val objectMapper = ObjectMapper()
+        private val jsonMapper = JsonMapper.builder().build()
         private val requestParams: JsonNode =
-            objectMapper.readTree(
+            jsonMapper.readTree(
                 """
                 {
                   "inqryDiv": "1",
@@ -271,7 +271,7 @@ class BidNoticeSourcePayloadTest {
                 """.trimIndent(),
             )
         private val payloadJson: JsonNode =
-            objectMapper.readTree(
+            jsonMapper.readTree(
                 """
                 {
                   "response": {
