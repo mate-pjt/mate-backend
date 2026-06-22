@@ -18,7 +18,7 @@ Break approved work into small, verifiable slices that the implement or test wor
    - implementation slices: `tasks/implement.md`
    - test slices: `tasks/test.md`
    - review follow-ups: `tasks/review.md`
-   - inspect/QC notes: `tasks/inspect.md`
+   - inspect preflight criteria or current QC queue: `tasks/inspect.md`
 7. Read `references/original-guidance.md` only when deeper tracer-bullet or issue-writing guidance is needed.
 
 ## Slice Rules
