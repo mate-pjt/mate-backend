@@ -1,6 +1,5 @@
 package kr.co.mate.mate_api.domain.bid.service
 
-import kr.co.mate.mate_api.domain.bid.dto.NaraSourcePayloadIngestRequest
 import kr.co.mate.mate_api.domain.bid.dto.NaraSourcePayloadIngestResponse
 import kr.co.mate.mate_api.domain.bid.repository.BidNoticeSourcePayloadIngestionRepository
 import kr.co.mate.mate_api.domain.bid.repository.BidNoticeSourcePayloadInsertCommand
@@ -22,8 +21,8 @@ class NaraSourcePayloadIngestionService(
     private val clock: Clock,
 ) {
     @Transactional
-    fun ingest(request: NaraSourcePayloadIngestRequest): NaraSourcePayloadIngestResponse {
-        val result = repository.insertIfAbsent(request.toInsertCommand())
+    fun ingest(command: NaraSourcePayloadIngestCommand): NaraSourcePayloadIngestResponse {
+        val result = repository.insertIfAbsent(command.toInsertCommand())
 
         return result.toResponse()
     }
@@ -52,7 +51,7 @@ class NaraSourcePayloadIngestionService(
      */
     private fun OffsetDateTime.toApplicationOffsetDateTime(): OffsetDateTime = atZoneSameInstant(clock.zone).toOffsetDateTime()
 
-    private fun NaraSourcePayloadIngestRequest.toInsertCommand(): BidNoticeSourcePayloadInsertCommand =
+    private fun NaraSourcePayloadIngestCommand.toInsertCommand(): BidNoticeSourcePayloadInsertCommand =
         BidNoticeSourcePayloadInsertCommand(
             source = source,
             operation = operation,

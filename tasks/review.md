@@ -16,6 +16,47 @@ status: active
 
 ---
 
+## Review. B4 internal ingestion controller
+
+### Context preflight
+
+- `tasks/implement.md`는 B4를 implemented/pending commit approval로 기록하고, 실제 working tree도 controller, request/response DTO, service command, validation, OpenAPI config, exception handler 변경을 포함한다.
+- `tasks/test.md`는 B4-T1~T3 통과를 기록하고, B5 실제 token authentication/authorization 테스트는 제외 범위라고 명시한다.
+- 실제 diff에는 tracked 파일 외 untracked controller/OpenAPI/validation/test 파일이 포함되어 있어 review 범위에 함께 포함했다.
+- B4 문서상 실제 internal token 검증은 B5 책임이므로, token 미구현 자체는 이번 finding으로 보지 않는다.
+
+### [x] P2. internal ingestion endpoint가 실제 Spring Security chain에서 막힘
+
+#### Finding
+
+`NaraSourcePayloadController`는 `/internal/v1/nara/source-payloads` endpoint를 추가했지만, 기존 `SecurityConfig`는 `/internal/**`를 permit하지 않고 `anyRequest().authenticated()`로 처리한다. 동시에 form login과 http basic은 비활성화되어 있고 B5 bearer token filter도 아직 없다.
+
+B4 controller test는 `@AutoConfigureMockMvc(addFilters = false)`로 security filter를 끄고 HTTP success/validation만 검증한다. 따라서 테스트는 `201 Created`/`200 OK`를 통과하지만, 실제 애플리케이션 security chain에서는 Airflow가 이 endpoint를 호출해도 인증된 principal을 만들 경로가 없어 요청이 인증 단계에서 막힐 수 있다.
+
+#### Proposed fix
+
+- B5를 바로 이어서 구현해 `/internal/**`에 대한 bearer token filter와 설정 기반 token 정책을 붙인다.
+- 또는 B5 전까지 B4 endpoint를 실제로 열어둘 의도라면 `SecurityConfig`에서 local/dev fallback 정책을 명시적으로 반영한다.
+- 어느 쪽이든 filter가 켜진 Spring context/MockMvc 테스트로 `token 없음`, `잘못된 token`, `정상 token 또는 local fallback` 경계를 검증한다.
+
+#### Fix status
+
+- 사용자 확인에 따라 B5 전까지 source payload ingestion endpoint는 열어두는 정책으로 확정했다.
+- `SecurityConfig`에서 `POST /internal/v1/nara/source-payloads`만 `permitAll`로 열었다. `/internal/**` 전체를 열지는 않았다.
+- `NaraSourcePayloadControllerTest`가 security filter를 켠 상태로 실행되도록 바꿔 실제 Spring Security chain에서 B4 HTTP 계약이 통과하는지 검증하게 했다.
+
+#### Review validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*NaraSourcePayloadControllerTest' --tests '*OpenApiConfigTest' --tests '*NaraSourcePayloadIngestionServiceTest'
+```
+
+- focused B4 controller/OpenAPI/service tests: passed
+- review-fix focused tests: passed
+
+---
+
 ## Review. B3 NaraSourcePayloadIngestionService
 
 ### [x] P2. Soft-deleted requestKey breaks duplicate success

@@ -1,7 +1,6 @@
 package kr.co.mate.mate_api.domain.bid.service
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
-import kr.co.mate.mate_api.domain.bid.dto.NaraSourcePayloadIngestRequest
 import kr.co.mate.mate_api.domain.bid.dto.NaraSourcePayloadIngestResponse
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
@@ -55,7 +54,7 @@ class NaraSourcePayloadUniqueConflictIntegrationTest {
                             check(startGate.await(10, TimeUnit.SECONDS)) {
                                 "동시 요청 시작 신호를 기다리다 timeout이 발생했습니다."
                             }
-                            service.ingest(createRequest())
+                            service.ingest(createCommand())
                         },
                     )
                 }
@@ -79,8 +78,8 @@ class NaraSourcePayloadUniqueConflictIntegrationTest {
             REQUEST_KEY,
         ) ?: 0
 
-    private fun createRequest(): NaraSourcePayloadIngestRequest =
-        NaraSourcePayloadIngestRequest(
+    private fun createCommand(): NaraSourcePayloadIngestCommand =
+        NaraSourcePayloadIngestCommand(
             source = "NARA",
             operation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
             collectionMode = SourceCollectionMode.INCREMENTAL,
