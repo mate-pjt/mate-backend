@@ -1,7 +1,12 @@
 package kr.co.mate.mate_api.global.config
 
+import kr.co.mate.mate_api.global.security.DomainAuthorizationConfigurer
+import kr.co.mate.mate_api.global.security.InternalApiSecurityConfiguration
+import kr.co.mate.mate_api.global.security.InternalApiSecurityConfigurer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
+import org.springframework.security.config.Customizer
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
 import org.springframework.security.config.http.SessionCreationPolicy
@@ -11,16 +16,25 @@ import org.springframework.security.web.SecurityFilterChain
 
 @Configuration
 @EnableWebSecurity
+@Import(InternalApiSecurityConfiguration::class)
 class SecurityConfig {
     @Bean
-    fun securityFilterChain(http: HttpSecurity): SecurityFilterChain {
+    fun securityFilterChain(
+        http: HttpSecurity,
+        internalApiSecurityConfigurer: InternalApiSecurityConfigurer,
+        domainAuthorizationConfigurers: List<DomainAuthorizationConfigurer>,
+    ): SecurityFilterChain {
         http
             .csrf { it.disable() }
             .sessionManagement { session ->
                 session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
             }.formLogin { it.disable() }
             .httpBasic { it.disable() }
+            .with(internalApiSecurityConfigurer, Customizer.withDefaults())
             .authorizeHttpRequests { auth ->
+                // 도메인/영역별 접근 정책은 각 configurer가 소유하게 해서 SecurityConfig 비대화를 막는다.
+                domainAuthorizationConfigurers.forEach { it.configureAuthorization(auth) }
+
                 auth
                     .requestMatchers("/api/v1/auth/**")
                     .permitAll()

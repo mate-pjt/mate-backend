@@ -1,6 +1,5 @@
 package kr.co.mate.mate_api.domain.bid.service
 
-import kr.co.mate.mate_api.domain.bid.dto.NaraSourcePayloadIngestRequest
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
@@ -37,21 +36,21 @@ class NaraSourcePayloadIngestionServiceTest {
     @Test
     fun ingest_newRequest_convertsRequestToInsertCommand() {
         repository.result = insertResult(duplicate = false)
-        val request =
-            createRequest(
+        val command =
+            createCommand(
                 payloadJson = payloadWithItem("""[{"id":1},{"id":2}]"""),
                 fetchedAt = "2026-06-17T18:00:00Z",
                 collectionMode = SourceCollectionMode.BACKFILL,
             )
 
-        val response = service.ingest(request)
+        val response = service.ingest(command)
 
-        assertThat(repository.command.source).isEqualTo(request.source)
-        assertThat(repository.command.operation).isEqualTo(request.operation)
+        assertThat(repository.command.source).isEqualTo(command.source)
+        assertThat(repository.command.operation).isEqualTo(command.operation)
         assertThat(repository.command.collectionMode).isEqualTo(SourceCollectionMode.BACKFILL)
-        assertThat(repository.command.requestKey).isEqualTo(request.requestKey)
-        assertThat(repository.command.requestParams).isEqualTo(request.requestParams)
-        assertThat(repository.command.payloadJson).isEqualTo(request.payloadJson)
+        assertThat(repository.command.requestKey).isEqualTo(command.requestKey)
+        assertThat(repository.command.requestParams).isEqualTo(command.requestParams)
+        assertThat(repository.command.payloadJson).isEqualTo(command.payloadJson)
         assertThat(repository.command.itemCount).isEqualTo(2)
         assertThat(repository.command.fetchedAt).isEqualTo(OffsetDateTime.parse("2026-06-18T03:00:00+09:00"))
         assertThat(response.id).isEqualTo(11L)
@@ -65,7 +64,7 @@ class NaraSourcePayloadIngestionServiceTest {
     fun ingest_duplicateResult_returnsDuplicateResponse() {
         repository.result = insertResult(id = 12L, status = SourcePayloadStatus.RECEIVED, duplicate = true)
 
-        val response = service.ingest(createRequest())
+        val response = service.ingest(createCommand())
 
         assertThat(response.id).isEqualTo(12L)
         assertThat(response.requestKey).isEqualTo(REQUEST_KEY)
@@ -82,7 +81,7 @@ class NaraSourcePayloadIngestionServiceTest {
     fun ingest_duplicateResult_preservesExistingStatus(status: SourcePayloadStatus) {
         repository.result = insertResult(id = 13L, status = status, duplicate = true)
 
-        val response = service.ingest(createRequest())
+        val response = service.ingest(createCommand())
 
         assertThat(response.status).isEqualTo(status)
         assertThat(response.duplicate).isTrue()
@@ -92,7 +91,7 @@ class NaraSourcePayloadIngestionServiceTest {
     @ParameterizedTest
     @ValueSource(strings = ["{}", """{"id":1}"""])
     fun ingest_objectItem_calculatesItemCountOne(itemJson: String) {
-        service.ingest(createRequest(payloadJson = payloadWithItem(itemJson)))
+        service.ingest(createCommand(payloadJson = payloadWithItem(itemJson)))
 
         assertThat(repository.command.itemCount).isEqualTo(1)
     }
@@ -100,7 +99,7 @@ class NaraSourcePayloadIngestionServiceTest {
     @DisplayName("item이 빈 배열이면 itemCount를 0으로 계산한다")
     @Test
     fun ingest_emptyArrayItem_calculatesItemCountZero() {
-        service.ingest(createRequest(payloadJson = payloadWithItem("[]")))
+        service.ingest(createCommand(payloadJson = payloadWithItem("[]")))
 
         assertThat(repository.command.itemCount).isZero()
     }
@@ -120,7 +119,7 @@ class NaraSourcePayloadIngestionServiceTest {
         ],
     )
     fun ingest_nonCollectionItem_calculatesItemCountZero(payload: String) {
-        service.ingest(createRequest(payloadJson = jsonMapper.readTree(payload)))
+        service.ingest(createCommand(payloadJson = jsonMapper.readTree(payload)))
 
         assertThat(repository.command.itemCount).isZero()
     }
@@ -135,17 +134,17 @@ class NaraSourcePayloadIngestionServiceTest {
         ],
     )
     fun ingest_sameInstantWithDifferentOffsets_passesSameApplicationFetchedAt(fetchedAt: String) {
-        service.ingest(createRequest(fetchedAt = fetchedAt))
+        service.ingest(createCommand(fetchedAt = fetchedAt))
 
         assertThat(repository.command.fetchedAt).isEqualTo(OffsetDateTime.parse("2026-06-18T03:00:00+09:00"))
     }
 
-    private fun createRequest(
+    private fun createCommand(
         payloadJson: JsonNode = payloadWithItem("[]"),
         fetchedAt: String = "2026-06-18T03:00:00+09:00",
         collectionMode: SourceCollectionMode = SourceCollectionMode.INCREMENTAL,
-    ): NaraSourcePayloadIngestRequest =
-        NaraSourcePayloadIngestRequest(
+    ): NaraSourcePayloadIngestCommand =
+        NaraSourcePayloadIngestCommand(
             source = "NARA",
             operation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
             collectionMode = collectionMode,

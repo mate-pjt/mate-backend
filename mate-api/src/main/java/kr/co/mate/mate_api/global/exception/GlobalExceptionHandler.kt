@@ -7,6 +7,7 @@ import org.slf4j.MDC
 import org.springframework.context.MessageSource
 import org.springframework.context.i18n.LocaleContextHolder
 import org.springframework.http.ResponseEntity
+import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.HttpRequestMethodNotSupportedException
 import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.ExceptionHandler
@@ -66,6 +67,18 @@ class GlobalExceptionHandler(
         return ResponseEntity
             .status(errorCode.httpStatus)
             .body(CommonResponse.fail(errorCode.code, errorMessage, traceId))
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException::class)
+    fun handleHttpMessageNotReadable(ex: HttpMessageNotReadableException): ResponseEntity<CommonResponse<Unit>> {
+        val traceId = MDC.get("traceId")
+        val errorCode = GlobalErrorCode.INVALID_INPUT_VALUE
+
+        AppLog.validationFailed(log, errorCode.code, 1, errorCode.message)
+
+        return ResponseEntity
+            .status(errorCode.httpStatus)
+            .body(CommonResponse.fail(errorCode.code, errorCode.message, traceId))
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException::class)

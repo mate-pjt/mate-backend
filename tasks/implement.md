@@ -978,7 +978,7 @@ cd mate-api
 
 ## Status
 
-Ready after B2, B3
+Implemented, pending commit approval
 
 ## What to build
 
@@ -1005,15 +1005,86 @@ Controller는 `Repository`를 직접 호출하지 않는다.
 
 ## Acceptance criteria
 
-- [ ] 신규 payload 요청에 `201 Created`와 `duplicate=false`를 반환한다.
-- [ ] 중복 payload 요청에 `200 OK`와 `duplicate=true`를 반환한다.
-- [ ] response `requestKey`는 request `requestKey`와 동일하다.
+- [x] 신규 payload 요청에 `201 Created`와 `duplicate=false`를 반환한다.
+- [x] 중복 payload 요청에 `200 OK`와 `duplicate=true`를 반환한다.
+- [x] response `requestKey`는 request `requestKey`와 동일하다.
+
+## Changed files
+
+- `mate-api/build.gradle.kts`
+  - Spring Boot 4 WebMVC Swagger/OpenAPI 문서 생성을 위해 `springdoc-openapi-starter-webmvc-ui:3.0.3`을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/controller/NaraSourcePayloadController.kt`
+  - `POST /internal/v1/nara/source-payloads` endpoint를 추가했다.
+  - 신규 저장은 `201 Created`, 중복 요청은 `200 OK`와 `CommonResponse<NaraSourcePayloadIngestResponse>`를 반환한다.
+  - controller는 request DTO를 service command로 변환하고 service만 호출한다.
+  - `@Tag`, `@Operation`만 남겨 핵심 HTTP 흐름이 보이도록 Swagger annotation을 최소화했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/dto/NaraSourcePayloadIngestRequest.kt`
+  - Bean Validation과 Swagger `@Schema`를 추가했다.
+  - DB 컬럼 제약과 맞춰 `source`, `requestKey` 길이와 `source=NARA` 정책을 검증한다.
+  - `requestParams`, `payloadJson`이 JSON 객체인지 검증한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/dto/NaraSourcePayloadIngestResponse.kt`
+  - 응답 필드 Swagger `@Schema`를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/service/NaraSourcePayloadIngestCommand.kt`
+  - HTTP request DTO가 service 경계로 직접 들어가지 않도록 service command를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/service/NaraSourcePayloadIngestionService.kt`
+  - `NaraSourcePayloadIngestRequest` 대신 `NaraSourcePayloadIngestCommand`를 받도록 변경했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/validation/JsonObject.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/validation/JsonObjectValidator.kt`
+  - `JsonNode` 필드가 null, JSON null, 배열, scalar가 아니라 객체인지 검증하는 공통 validation을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/exception/GlobalExceptionHandler.kt`
+  - enum 오류, 필수 필드 누락, 잘못된 JSON처럼 역직렬화 단계에서 실패한 요청도 `400/C001`로 반환하도록 처리했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/OpenApiConfig.kt`
+  - 공통 `400/500` 응답과 internal API `401/403` 응답을 OpenAPI customizer로 분리했다.
+  - Bearer 보안 스키마를 OpenAPI components에 등록하고 `/internal/**` controller에 자동 적용한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/SecurityConfig.kt`
+  - B5 전까지 Airflow local/dev 연동이 막히지 않도록 `POST /internal/v1/nara/source-payloads`만 임시로 열었다.
+  - `/internal/**` 전체 permit은 하지 않는다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/controller/NaraSourcePayloadControllerTest.kt`
+  - 신규/중복 성공 응답과 validation 실패 응답을 WebMvcTest로 검증했다.
+  - Spring Security filter를 켠 상태에서 B4 HTTP 계약이 통과하는지 검증한다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/OpenApiConfigTest.kt`
+  - `/v3/api-docs`에 공통 응답과 internal API Bearer 보안 스키마가 반영되는지 검증했다.
+- source payload service tests
+  - service 입력을 DTO가 아닌 command 기준으로 수정했다.
+
+## Behavior changed
+
+- Airflow가 호출할 raw source payload HTTP endpoint가 추가됐다.
+- request DTO는 API 경계에서 validation과 OpenAPI 문서 책임을 가진다.
+- service는 더 이상 HTTP request DTO를 직접 받지 않고 use case command를 받는다.
+- 잘못된 enum, 누락 필드, 깨진 JSON body는 전역 예외 처리에서 `400 Bad Request`로 응답한다.
+- Swagger의 공통 응답/보안 문서 정책은 controller가 아니라 `OpenApiConfig`에서 관리한다.
+
+## Acceptance criteria result
+
+- PASS: 신규 payload HTTP 요청은 `201 Created`, `duplicate=false`를 반환한다.
+- PASS: 중복 payload HTTP 요청은 `200 OK`, `duplicate=true`를 반환한다.
+- PASS: 응답 `requestKey`는 service 결과의 requestKey를 그대로 반환한다.
+- PASS: 필수 필드 누락, 잘못된 enum, blank/길이 초과 문자열, JSON 객체가 아닌 `requestParams`는 `400/C001`로 실패한다.
 
 ## Test handoff
 
-- MockMvc 또는 WebMvcTest로 신규 저장 응답 확인.
-- 중복 저장 응답 확인.
-- 필수 필드 누락/잘못된 enum에 대한 실패 응답 확인.
+- B5에서 security filter를 붙이면 controller test의 `@AutoConfigureMockMvc(addFilters = false)`와 별도로 token 활성/비활성 테스트를 추가해야 한다.
+- Swagger/OpenAPI는 `/v3/api-docs` smoke test로 공통 응답과 security scheme 반영까지 확인했다.
+- B5 전까지는 `SecurityConfig`의 정확한 endpoint permit으로 Airflow 호출 경로를 열어둔다. B5 구현 시 이 permit은 token filter 정책으로 교체하거나 재검토한다.
+
+## Review focus
+
+- B4는 OpenAPI 보안 문서만 추가하고 실제 internal API token 검증은 의도적으로 구현하지 않았다. 보안 정책은 B5 책임이다.
+- B5 전까지 `POST /internal/v1/nara/source-payloads`만 임시 permit하는 정책이 실제 운영 노출 범위와 맞는지 확인한다.
+- controller가 repository를 직접 호출하지 않고 service만 호출하는지 확인한다.
+- service command 분리로 DTO가 service/repository 경계에 새지 않는지 확인한다.
+- `HttpMessageNotReadableException`을 `400/C001`로 매핑한 전역 예외 처리 범위가 과도하지 않은지 확인한다.
+- `OpenApiConfig`가 internal API에만 `401/403`과 Bearer security requirement를 붙이는지 확인한다.
+
+## Validation run
+
+- PASS: `./gradlew compileKotlin compileTestKotlin`
+- PASS: `./gradlew test --tests '*NaraSourcePayloadControllerTest' --tests '*NaraSourcePayloadIngestionServiceTest' --tests '*NaraSourcePayloadIngest*Test'`
+- PASS: `./gradlew test --tests '*NaraSourcePayloadIngestionServiceIntegrationTest' --tests '*NaraSourcePayloadUniqueConflictIntegrationTest' --tests '*NaraSourcePayloadControllerTest'`
+- PASS: `./gradlew test --tests '*OpenApiConfigTest'`
+- PASS: `./gradlew ktlintCheck`
+- PASS: `./gradlew test`
 
 ---
 
@@ -1021,7 +1092,7 @@ Controller는 `Repository`를 직접 호출하지 않는다.
 
 ## Status
 
-Ready after B4
+Implemented
 
 ## What to build
 
@@ -1049,16 +1120,65 @@ mate.internal-api.ingestion-token 설정값이 있으면 Authorization: Bearer <
 
 ## Acceptance criteria
 
-- [ ] token이 비어 있는 local/dev 설정에서는 로컬 E2E가 가능하다.
-- [ ] token이 설정되어 있으면 올바른 Bearer token만 통과한다.
-- [ ] 잘못된 token은 401 또는 403으로 실패한다.
-- [ ] `/internal/**` 외 사용자 API 보안 정책과 충돌하지 않는다.
+- [x] token이 비어 있는 local/dev 설정에서는 로컬 E2E가 가능하다.
+- [x] token이 설정되어 있으면 올바른 Bearer token만 통과한다.
+- [x] 잘못된 token은 401 또는 403으로 실패한다.
+- [x] `/internal/**` 외 사용자 API 보안 정책과 충돌하지 않는다.
+
+## Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/SecurityConfig.kt`
+  - B4에서 임시로 열어둔 internal source payload endpoint `permitAll`을 제거했다.
+  - internal API 세부 보안 정책은 `InternalApiSecurityConfigurer`로 분리하고, 공통 security 뼈대만 남겼다.
+  - 도메인/영역별 URL 인가 규칙은 `DomainAuthorizationConfigurer` 목록을 순회해 등록하게 했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/security/DomainAuthorizationConfigurer.kt`
+  - 도메인 또는 API 영역별 URL 인가 규칙을 분리 등록하기 위한 확장 지점을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/security/InternalApiSecurityConfiguration.kt`
+  - internal API 보안에 필요한 filter/configurer bean 조립을 담당하게 했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/security/InternalApiSecurityConfigurer.kt`
+  - internal API 경로 권한 규칙과 `InternalApiTokenFilter` 등록 위치를 소유하게 했다.
+  - filter chain 조립은 `AbstractHttpConfigurer`, URL 인가 규칙은 `DomainAuthorizationConfigurer` 구현으로 나눴다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/properties/InternalApiProperties.kt`
+  - `mate.internal-api.ingestion-token`, `mate.internal-api.token-required` 설정 바인딩을 추가했다.
+  - 고정 shared secret 정책과 local/dev 예외 의도를 한국어 주석으로 남겼다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/security/InternalApiTokenFilter.kt`
+  - `/internal/**` 요청만 대상으로 Bearer token을 검사한다.
+  - token 미설정 + `tokenRequired=false`이면 local/dev E2E를 위해 내부 권한을 부여한다.
+  - token 설정 시 `Authorization: Bearer <token>`이 일치해야 내부 권한을 부여한다.
+  - 실패 응답은 token 값을 노출하지 않고 `401`, `C004` 공통 응답 형태로 반환한다.
+  - 인증 흐름, local/dev 예외, token 비노출 정책을 한국어 주석으로 남겼다.
+- `mate-api/src/main/resources/config/application-api.yml`
+  - `MATE_BACKEND_INGESTION_TOKEN`, `MATE_INTERNAL_API_TOKEN_REQUIRED` 환경변수 연결을 추가했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/controller/NaraSourcePayloadControllerSecurityTest.kt`
+  - token 활성 상태에서 성공/누락/오류 token 동작을 검증한다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/PropertiesBindingTest.kt`
+  - 내부 API 설정 바인딩 기본값을 검증한다.
+
+## Behavior changed
+
+- local/dev 기본값에서는 기존처럼 Airflow E2E 호출이 token 없이 가능하다.
+- `mate.internal-api.ingestion-token`이 설정되면 `/internal/**` 요청은 올바른 Bearer token이 있어야 통과한다.
+- 잘못된 internal token 또는 누락된 token은 controller/service에 도달하지 않고 `401`로 종료된다.
+- 사용자 API, actuator health/info, Swagger/OpenAPI permit 정책은 유지된다.
 
 ## Test handoff
 
-- token 비활성 local 테스트.
-- token 활성 성공 테스트.
-- token 활성 실패 테스트.
+- token 비활성 local 테스트는 기존 `NaraSourcePayloadControllerTest`가 담당한다.
+- token 활성 성공/실패 테스트는 `NaraSourcePayloadControllerSecurityTest`가 담당한다.
+- 운영 profile에서 `MATE_INTERNAL_API_TOKEN_REQUIRED=true`를 켰을 때 token 미설정이면 internal API가 막히는지는 배포 설정 검증에서 다시 확인한다.
+
+## Review focus
+
+- B5는 고정 shared secret 최소 구현이다. OIDC/JWT 임시 토큰 방식은 운영 인프라가 확정된 뒤 별도 slice로 확장한다.
+- 이후 bid/member/admin API 권한 규칙은 `SecurityConfig`에 직접 추가하지 않고 `DomainAuthorizationConfigurer` 구현체로 분리한다.
+- `InternalApiTokenFilter`는 token 값을 로그, 예외 메시지, 응답에 노출하지 않는다.
+- `InternalApiSecurityConfigurer`의 internal API 보호가 Swagger/actuator/user API permit 규칙과 충돌하지 않는지 확인한다.
+
+## Validation run
+
+- PASS: `./gradlew test --tests '*NaraSourcePayloadControllerSecurityTest' --tests '*NaraSourcePayloadControllerTest' --tests '*PropertiesBindingTest'`
+- PASS: `./gradlew ktlintCheck`
+- PASS: `./gradlew test`
 
 ---
 

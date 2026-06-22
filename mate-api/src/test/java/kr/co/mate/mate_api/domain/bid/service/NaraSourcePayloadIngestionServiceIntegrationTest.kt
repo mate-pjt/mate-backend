@@ -1,7 +1,6 @@
 package kr.co.mate.mate_api.domain.bid.service
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
-import kr.co.mate.mate_api.domain.bid.dto.NaraSourcePayloadIngestRequest
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
@@ -36,15 +35,15 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
     @Test
     fun ingest_newBackfillRequest_persistsPayloadFieldsAndReturnsNewResponse() {
         val requestKey = "$REQUEST_KEY_PREFIX:new-backfill"
-        val request =
-            createRequest(
+        val command =
+            createCommand(
                 requestKey = requestKey,
                 collectionMode = SourceCollectionMode.BACKFILL,
                 payloadJson = payloadWithItems("202606180001", "202606180002"),
                 fetchedAt = "2026-06-17T18:00:00Z",
             )
 
-        val response = service.ingest(request)
+        val response = service.ingest(command)
         val found = findPayloadRow(response.id)
 
         assertThat(response.requestKey).isEqualTo(requestKey)
@@ -66,10 +65,10 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
     @Test
     fun ingest_sameRequestTwice_returnsDuplicateAndKeepsSingleRow() {
         val requestKey = "$REQUEST_KEY_PREFIX:duplicate"
-        val request = createRequest(requestKey = requestKey)
+        val command = createCommand(requestKey = requestKey)
 
-        val firstResponse = service.ingest(request)
-        val secondResponse = service.ingest(request)
+        val firstResponse = service.ingest(command)
+        val secondResponse = service.ingest(command)
         val rowCount = countRowsByRequestKey(requestKey)
 
         assertThat(firstResponse.duplicate).isFalse()
@@ -84,12 +83,12 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
     fun ingest_sameRequestKeyWithChangedPayload_preservesOriginalPayload() {
         val requestKey = "$REQUEST_KEY_PREFIX:immutable-original"
         val firstRequest =
-            createRequest(
+            createCommand(
                 requestKey = requestKey,
                 payloadJson = payloadWithItems("202606180001", "202606180002"),
             )
         val changedRequest =
-            createRequest(
+            createCommand(
                 requestKey = requestKey,
                 payloadJson = payloadWithItems("CHANGED"),
             )
@@ -111,14 +110,14 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
     @Test
     fun ingest_softDeletedRequestKey_returnsDuplicateWithoutRestoring() {
         val requestKey = "$REQUEST_KEY_PREFIX:restore-soft-deleted"
-        val firstResponse = service.ingest(createRequest(requestKey = requestKey))
+        val firstResponse = service.ingest(createCommand(requestKey = requestKey))
         jdbcTemplate.update(
             "UPDATE bid_notice_source_payloads SET deleted_at = ? WHERE id = ?",
             OffsetDateTime.parse("2026-06-18T04:00:00+09:00"),
             firstResponse.id,
         )
 
-        val restoredResponse = service.ingest(createRequest(requestKey = requestKey, payloadJson = payloadWithItems("CHANGED")))
+        val restoredResponse = service.ingest(createCommand(requestKey = requestKey, payloadJson = payloadWithItems("CHANGED")))
 
         val deletedAt =
             jdbcTemplate.queryForObject(
@@ -181,13 +180,13 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
             requestKey,
         ) ?: 0
 
-    private fun createRequest(
+    private fun createCommand(
         requestKey: String,
         collectionMode: SourceCollectionMode = SourceCollectionMode.INCREMENTAL,
         payloadJson: JsonNode = payloadWithItems("202606180001", "202606180002"),
         fetchedAt: String = "2026-06-18T03:00:00+09:00",
-    ): NaraSourcePayloadIngestRequest =
-        NaraSourcePayloadIngestRequest(
+    ): NaraSourcePayloadIngestCommand =
+        NaraSourcePayloadIngestCommand(
             source = "NARA",
             operation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
             collectionMode = collectionMode,
