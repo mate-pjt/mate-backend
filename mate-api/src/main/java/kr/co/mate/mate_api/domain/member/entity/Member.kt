@@ -76,11 +76,11 @@ class Member(
     var profileImageUrl: String? = profileImageUrl
         protected set
 
-    @Column(nullable = false)
+    @Column(name = "email_verified", nullable = false)
     var isEmailVerified: Boolean = isEmailVerified
         protected set
 
-    @Column(nullable = false)
+    @Column(name = "two_factor_enabled", nullable = false)
     var isTwoFactorEnabled: Boolean = isTwoFactorEnabled
         protected set
 

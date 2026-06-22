@@ -1,3 +1,5 @@
+import org.jlleitschuh.gradle.ktlint.tasks.KtLintCheckTask
+
 plugins {
     java
     id("org.springframework.boot") version "4.0.6"
@@ -25,6 +27,10 @@ ktlint {
     verbose.set(true)
     android.set(false)
     outputToConsole.set(true)
+    filter {
+        exclude("**/generated-sources/**")
+        exclude { element -> element.file.path.contains("generated-sources") }
+    }
 }
 
 allOpen {
@@ -37,10 +43,18 @@ repositories {
     mavenCentral()
 }
 
+val jooqGeneratedDir = layout.buildDirectory.dir("generated-sources/jooq")
+
+val jooqCodegenSourceSet =
+    sourceSets.create("jooqCodegen") {
+        java.srcDir("src/jooqCodegen/java")
+    }
+
 dependencies {
     implementation("org.springframework.boot:spring-boot-micrometer-tracing-brave")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
+    implementation("org.springframework.boot:spring-boot-starter-jooq")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.springframework.boot:spring-boot-starter-mail")
     implementation("org.springframework.boot:spring-boot-starter-security")
@@ -53,10 +67,15 @@ dependencies {
     implementation("org.springframework.retry:spring-retry:2.0.5")
     implementation("org.springframework.boot:spring-boot-starter-aop:3.2.4")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
-    implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
+    implementation("tools.jackson.module:jackson-module-kotlin")
     compileOnly("org.projectlombok:lombok")
     implementation("org.jetbrains.kotlin:kotlin-lombok:2.2.0")
     runtimeOnly("org.postgresql:postgresql")
+    add(jooqCodegenSourceSet.implementationConfigurationName, "org.jooq:jooq-codegen")
+    add(jooqCodegenSourceSet.implementationConfigurationName, "org.flywaydb:flyway-core")
+    add(jooqCodegenSourceSet.implementationConfigurationName, "org.flywaydb:flyway-database-postgresql")
+    add(jooqCodegenSourceSet.implementationConfigurationName, "org.postgresql:postgresql")
+    add(jooqCodegenSourceSet.implementationConfigurationName, "org.testcontainers:testcontainers-postgresql")
     annotationProcessor("org.projectlombok:lombok")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
@@ -76,6 +95,52 @@ dependencies {
     testCompileOnly("org.projectlombok:lombok")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testAnnotationProcessor("org.projectlombok:lombok")
+}
+
+kotlin {
+    sourceSets {
+        main {
+            kotlin.srcDir(jooqGeneratedDir)
+        }
+    }
+}
+
+val jooqCodegen by tasks.registering(JavaExec::class) {
+    group = "jOOQ"
+    description = "Flyway migration이 적용된 Testcontainers PostgreSQL에서 jOOQ Kotlin 코드를 생성합니다."
+
+    dependsOn(tasks.named(jooqCodegenSourceSet.classesTaskName))
+
+    classpath = jooqCodegenSourceSet.runtimeClasspath
+    mainClass.set("kr.co.mate.codegen.jooq.JooqCodegenRunner")
+
+    val migrationDir = layout.projectDirectory.dir("src/main/resources/db/migration")
+
+    args(
+        jooqGeneratedDir.get().asFile.absolutePath,
+        migrationDir.asFile.absolutePath,
+    )
+
+    inputs.dir(migrationDir)
+    inputs.files(jooqCodegenSourceSet.allSource)
+    outputs.dir(jooqGeneratedDir)
+}
+
+tasks.named("compileKotlin") {
+    dependsOn(jooqCodegen)
+}
+
+tasks.named<KtLintCheckTask>("runKtlintCheckOverMainSourceSet") {
+    setSource(
+        files(
+            fileTree("src/main/java") {
+                include("**/*.kt")
+            },
+            fileTree("src/main/kotlin") {
+                include("**/*.kt")
+            },
+        ),
+    )
 }
 
 tasks.withType<Test> {
@@ -102,7 +167,9 @@ tasks.jacocoTestReport {
                         "**/global/config/**",
                         "**/global/common/**",
                         "**/global/logging/AppLog.class",
+                        "**/generated/jooq/**",
                         "**/MateApiApplication.class",
+                        "**/MateApiApplicationKt.class",
                     )
                 }
             },
@@ -129,7 +196,10 @@ tasks.jacocoTestCoverageVerification {
                     "*.global.config.*",
                     "*.global.common.*",
                     "*.global.logging.AppLog",
+                    "kr.co.mate.mate_api.generated.jooq.*",
+                    "kr.co.mate.mate_api.domain.member.entity.Member",
                     "*.MateApiApplication",
+                    "*.MateApiApplicationKt",
                 )
         }
     }

@@ -73,7 +73,7 @@ workflow_contract() {
       PHASE="slicing"
       SKILLS="to-issues, caveman, mate-conventions-check, diagnose"
       FIRST_ACTION=".agents/skills/mate-conventions-check/scripts/refresh-rules.sh"
-      GATES="Require approved implementation_plan.md; get approval for vertical slices; edit at most 3 files per turn; ask before next slice."
+      GATES="Require approved implementation_plan.md; write implementation slices to tasks/implement.md; record Changed files, Behavior changed, Test handoff, Review focus after each slice; get approval for vertical slices; report detailed implementation strategy before edits; ask every slice whether the user will type the code or the agent should apply it; keep slices logically small and reviewable; do not distort structure for file-count targets; ask before next slice."
       VALIDATION="Run relevant Gradle tests per slice from mate-api; run ./gradlew test after meaningful completion."
       STOP_CONDITION="Stop if no approved implementation_plan.md exists, or after each completed slice until user approves continuing."
       ;;
@@ -83,7 +83,7 @@ workflow_contract() {
       PHASE="matrix_draft"
       SKILLS="unit-testing-test-generate, agile-task-slicer, caveman, spring-test-implementer, diagnose"
       FIRST_ACTION=".agents/skills/mate-conventions-check/scripts/refresh-rules.sh"
-      GATES="Propose test matrix first; ask user approval before writing tests; ask before proceeding to next logical test slice."
+      GATES="Read implementation_plan.md, tasks/implement.md, tasks/test.md, and git diff first; derive tests from completed implementation slice handoff; propose test matrix first; write test slices/results to tasks/test.md; ask user approval before writing tests; ask before proceeding to next logical test slice."
       VALIDATION="Run ./gradlew test --tests *ClassName* after each test slice; final ./gradlew test."
       STOP_CONDITION="Stop after reporting each successful slice unless user asked to continue through all approved slices."
       ;;
@@ -93,7 +93,7 @@ workflow_contract() {
       PHASE="reviewing"
       SKILLS="code-review-ai-ai-review, security-auditor, qa-test-reviewer, code-refactoring-refactor-clean"
       FIRST_ACTION=".agents/skills/mate-conventions-check/scripts/refresh-rules.sh"
-      GATES="List changed files first; propose fixes for findings; ask approval before applying review-driven code changes."
+      GATES="Read implementation_plan.md, tasks/implement.md, tasks/test.md, tasks/review.md, and git diff first; list changed files; report context mismatches; record findings in tasks/review.md; propose fixes; ask approval before applying review-driven code changes."
       VALIDATION="Review git diff and relevant tests. Run tests only when review findings require verification."
       STOP_CONDITION="Stop after findings and approved/applicable fixes, then recommend inspect workflow."
       ;;
@@ -103,7 +103,7 @@ workflow_contract() {
       PHASE="qc"
       SKILLS="diagnose, git-commit-formatter"
       FIRST_ACTION="Run Gradle QC gates from mate-api."
-      GATES="If any QC gate fails, stop and diagnose. If all pass, propose commit message and ask before committing."
+      GATES="Read implementation_plan.md and tasks/implement.md, tasks/test.md, tasks/review.md, tasks/inspect.md first; stop if required tests or P0/P1 findings remain; if any QC gate fails, stop and diagnose; if all pass, record QC in tasks/inspect.md, propose commit message, and ask before committing."
       VALIDATION="./gradlew clean build -x test; ./gradlew test; ./gradlew jacocoTestCoverageVerification"
       STOP_CONDITION="Stop after proposing the commit message unless user explicitly approves commit."
       ;;

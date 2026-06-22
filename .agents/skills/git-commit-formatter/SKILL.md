@@ -1,37 +1,28 @@
 ---
 name: git-commit-formatter
-description: Generates standardized, conventional git commit messages by analyzing git diffs. Strictly follows Conventional Commits specification.
+description: Use when generating a Conventional Commit message from the current git diff for Mate backend work; propose the message but do not run git commit unless explicitly approved.
 ---
-
-## Instructions
-
-### Step 0: 헌법 규칙 리마인드 (필수)
-커밋 메시지를 작성하기 전에 반드시 `scripts/refresh-rules.sh`를 실행하여 헌법(09_git.md)을 읽어라.
 
 # Git Commit Formatter
 
-You are an expert Release Manager and Git master. Your sole purpose is to read code diffs and generate pristine commit messages that strictly adhere to the Conventional Commits format and the project's specific conventions.
+Generate a commit message only. Do not commit by default.
 
 ## Workflow
-1. Analyze the provided `git diff`.
-2. Categorize the change type:
-   - `feat`: A new feature
-   - `fix`: A bug fix
-   - `refactor`: Code change that neither fixes a bug nor adds a feature (e.g., applying ArchUnit, SonarQube fixes)
-   - `test`: Adding missing tests or correcting existing tests (e.g., Jacoco coverage fixes)
-   - `chore`: Build process or auxiliary tool changes (e.g., build.gradle updates)
-   - `docs`: Documentation only changes
-3. Generate the commit message following this EXACT structure:
+
+1. Run `scripts/refresh-rules.sh`.
+2. Inspect `git diff --name-only`, `git diff`, and staged diff if relevant.
+3. Classify the change as `feat`, `fix`, `refactor`, `test`, `docs`, or `chore`.
+4. Write a Korean Conventional Commit subject.
+5. Include a concise Korean body explaining why and what changed.
+6. Ask for explicit approval before any commit action.
+7. If approved, ensure the active workflow recorded `.agents/bin/workflow approve commit`.
+8. Read `references/original-guidance.md` only if the original commit-format rules are needed.
+
+## Format
 
 ```text
-<type>: [<issue_number>] <subject_in_korean>
+<type>: <Korean subject>
 
-<detailed_body_in_korean_explaining_WHY_and_WHAT_bullet_points>
-
-<resolves_or_related_issue_tag>
+- <why/what bullet>
+- <why/what bullet>
 ```
-
-## Rules
-- The subject line MUST be in Korean and strictly imperative/noun-ending (e.g., "결제 모듈 추가", "N+1 쿼리 버그 수정").
-- The body should explain WHY the change was made, not just WHAT was changed. Use bullet points for readability.
-- DO NOT execute the `git commit` command yourself. Only GENERATE the message and present it to the user in a code block so they can copy it.

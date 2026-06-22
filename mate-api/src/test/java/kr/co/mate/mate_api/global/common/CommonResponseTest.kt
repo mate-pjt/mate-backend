@@ -1,12 +1,12 @@
 package kr.co.mate.mate_api.global.common
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import tools.jackson.databind.json.JsonMapper
 
 class CommonResponseTest {
-    private val objectMapper = ObjectMapper()
+    private val jsonMapper = JsonMapper.builder().build()
 
     @Test
     @DisplayName("데이터가 있는 성공 응답 생성 시 success=true, data가 포함된다")
@@ -20,7 +20,7 @@ class CommonResponseTest {
         assertThat(response.message).isNull()
         assertThat(response.traceId).isNull()
 
-        val json = objectMapper.writeValueAsString(response)
+        val json = jsonMapper.writeValueAsString(response)
         assertThat(json).contains("\"success\":true")
         assertThat(json).contains("\"data\":\"테스트 데이터\"")
         assertThat(json).doesNotContain("\"code\"")
@@ -36,7 +36,7 @@ class CommonResponseTest {
         assertThat(response.isSuccess).isTrue()
         assertThat(response.data).isNull()
 
-        val json = objectMapper.writeValueAsString(response)
+        val json = jsonMapper.writeValueAsString(response)
         assertThat(json).isEqualTo("{\"success\":true}")
     }
 
@@ -55,7 +55,7 @@ class CommonResponseTest {
         assertThat(response.message).isEqualTo(message)
         assertThat(response.traceId).isEqualTo(traceId)
 
-        val json = objectMapper.writeValueAsString(response)
+        val json = jsonMapper.writeValueAsString(response)
         assertThat(json).contains("\"success\":false")
         assertThat(json).contains("\"code\":\"C001\"")
         assertThat(json).contains("\"message\":\"잘못된 요청입니다.\"")

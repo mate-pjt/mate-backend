@@ -76,6 +76,24 @@ class CompanyTest {
             assertThat(company.establishedYear).isEqualTo(2015)
             assertThat(company.website).isEqualTo("https://example.com")
         }
+
+        @DisplayName("선택 필드를 생략하면 nullable 필드는 null이다")
+        @Test
+        fun optionalFieldsOmitted_setsNullableFieldsToNull() {
+            val company =
+                Company(
+                    type = CompanyType.CLIENT,
+                    companyName = "메이트건설",
+                    businessNumber = VALID_BN,
+                    representativeName = "김대표",
+                )
+
+            assertThat(company.logoUrl).isNull()
+            assertThat(company.address).isNull()
+            assertThat(company.employeeScale).isNull()
+            assertThat(company.establishedYear).isNull()
+            assertThat(company.website).isNull()
+        }
     }
 
     @Nested
@@ -144,6 +162,21 @@ class CompanyTest {
                 )
 
             assertThat(company.calculateBusinessYears(clock2030)).isEqualTo(10)
+        }
+
+        @DisplayName("설립 연도가 기준 연도보다 미래이면 업력을 0년으로 보정한다")
+        @Test
+        fun calculateBusinessYears_futureEstablishedYear_returns0() {
+            val company =
+                Company(
+                    type = CompanyType.CLIENT,
+                    companyName = "예정건설",
+                    businessNumber = VALID_BN,
+                    representativeName = "박대표",
+                    establishedYear = 2028,
+                )
+
+            assertThat(company.calculateBusinessYears(FIXED_CLOCK)).isEqualTo(0)
         }
     }
 }
