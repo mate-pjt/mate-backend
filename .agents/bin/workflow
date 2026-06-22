@@ -103,7 +103,7 @@ workflow_contract() {
       PHASE="qc"
       SKILLS="diagnose, git-commit-formatter"
       FIRST_ACTION="Run Gradle QC gates from mate-api."
-      GATES="Read implementation_plan.md and tasks/implement.md, tasks/test.md, tasks/review.md, tasks/inspect.md first; stop if required tests or P0/P1 findings remain; if any QC gate fails, stop and diagnose; if all pass, record QC in tasks/inspect.md, propose commit message, and ask before committing."
+      GATES="Read implementation_plan.md and tasks/implement.md, tasks/test.md, tasks/review.md, tasks/inspect.md first; stop if required tests or P0/P1 findings remain; if any QC gate fails, stop and diagnose; if all pass, report QC results, remaining risks, and proposed commit message in the final response; ask before committing; do not edit files during inspect."
       VALIDATION="./gradlew clean build -x test; ./gradlew test; ./gradlew jacocoTestCoverageVerification"
       STOP_CONDITION="Stop after proposing the commit message unless user explicitly approves commit."
       ;;

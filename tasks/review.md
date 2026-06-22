@@ -12,8 +12,7 @@ status: active
 
 ## 현재 리뷰 대기
 
-- [ ] P2. `findByBidNtceNo`가 복수 차수 공고에서 단건 조회 예외를 낼 수 있음
-- [ ] P3. `BidNoticeJooqRepository.upsertAll`의 명시적 transaction 경계가 누락됨
+- 없음
 
 ---
 
@@ -166,7 +165,7 @@ cd mate-api
 - 이번 리뷰 전 `tasks/review.md`에는 M2-M6 결과가 없었으므로 아래 findings를 신규 기록한다.
 - staged 변경은 없으며 신규 `BidNoticeJooqRepository`와 command/result/test 파일은 untracked 상태다.
 
-### [ ] P2. `findByBidNtceNo`가 복수 차수 공고에서 단건 조회 예외를 낼 수 있음
+### [x] P2. `findByBidNtceNo`가 복수 차수 공고에서 단건 조회 예외를 낼 수 있음
 
 #### Finding
 
@@ -180,7 +179,13 @@ cd mate-api
 - 공고번호만으로 조회할 실제 요구가 있다면 반환형을 `List<BidNotice>`로 바꾸거나 최신 차수 선택 규칙을 명시한다.
 - 동일 공고번호/서로 다른 차수 두 건을 저장한 뒤 조회 계약을 검증하는 repository integration test를 추가한다.
 
-### [ ] P3. `BidNoticeJooqRepository.upsertAll`의 명시적 transaction 경계가 누락됨
+#### Fix status
+
+- RF1에서 단건 조회 계약을 `findByBidNtceNoAndBidNtceOrd`로 변경했다.
+- jOOQ 조회 조건에 공고차수를 추가했다.
+- 복수 차수, 존재하지 않는 차수, soft-delete 차수 경계 테스트를 추가했다.
+
+### [x] P3. `BidNoticeJooqRepository.upsertAll`의 명시적 transaction 경계가 누락됨
 
 #### Finding
 
@@ -194,6 +199,12 @@ M4 설계와 acceptance criteria는 외부 나라장터 API 호출을 transactio
 - repository integration test에서 중간 command가 DB 제약으로 실패할 때 같은 batch의 앞선 command도 남지 않는 rollback 동작을 검증한다.
 - `tasks/implement.md`의 M4 acceptance result는 실제 transaction 검증 후 완료 상태를 유지한다.
 
+#### Fix status
+
+- RF1에서 `BidNoticeJooqRepository.upsertAll`에 `@Transactional`을 적용했다.
+- insert/update 이후 후속 DB 제약 위반이 발생하면 앞선 변경도 롤백되는 통합 테스트를 추가했다.
+- 외부 API를 호출하는 `BidNoticeSyncService.syncNotices`에는 transaction을 적용하지 않았다.
+
 #### Review validation
 
 ```bash
@@ -204,3 +215,69 @@ cd mate-api
 - focused repository/service/architecture tests: passed
 - 위 두 경계에 대한 테스트는 현재 없음
 - security review: 신규 인증/인가, secret, 동적 SQL 문자열, 민감 로그 노출 finding 없음
+
+---
+
+## Review. RF1 composite-key lookup and transactional upsert
+
+### Context preflight
+
+- `tasks/implement.md`와 `tasks/test.md`의 RF1 production/test 범위는 실제 repository diff와 일치한다.
+- `.idea/gradle.xml`의 Gradle JVM 변경은 RF1 Changed files에 기록되지 않은 별도 working-tree 변경이다.
+- mandatory launcher와 skill shell scripts는 git index에서는 LF지만 현재 working tree에서는 CRLF다. `core.autocrlf=true`이고 EOL을 고정하는 attribute가 없어 workflow launcher를 직접 실행할 수 없다.
+
+### [x] P2. mandatory workflow shell scripts가 CRLF로 checkout되어 직접 실행되지 않음
+
+#### Finding
+
+`.agents/bin/workflow`의 shebang이 working tree에서 `#!/usr/bin/env bash\r`가 되어 `.agents/bin/workflow review`가 `env: bash\r: No such file or directory`로 실패한다. 같은 상태의 executable/refresh shell script가 16개 확인되었다.
+
+이 저장소는 모든 workflow 요청에서 launcher 직접 실행을 강제하므로, 현재 상태에서는 review/inspect를 포함한 표준 workflow 진입 자체가 깨진다. git index는 LF지만 `core.autocrlf=true`, `.gitattributes` EOL 정책 부재 조합으로 checkout된 script가 CRLF가 된 상태다.
+
+#### Proposed fix
+
+- 루트 `.gitattributes`에서 `*.sh`, `.agents/bin/*`, `gradlew` 같은 실행 스크립트를 `text eol=lf`로 고정한다.
+- 현재 CRLF로 checkout된 executable shell scripts를 LF로 정규화한다.
+- `.agents/bin/workflow check`와 대표 `refresh-rules.sh`를 직접 실행해 회귀를 검증한다.
+
+#### Fix status
+
+- 루트 `.gitattributes`에 `*.sh`, `.agents/bin/*`, `gradlew`의 `text eol=lf` 정책을 추가했다.
+- CRLF였던 workflow/skill executable shell scripts 16개를 LF로 정규화했다.
+- 우회 없이 `.agents/bin/workflow check`와 `mate-conventions-check/scripts/refresh-rules.sh`가 직접 실행되는 것을 확인했다.
+- 대상 shell script CRLF scan 결과가 0건임을 확인했다.
+
+### [x] P3. RF1 범위 밖 IntelliJ Gradle JVM 25 변경이 포함됨
+
+#### Finding
+
+`.idea/gradle.xml`의 `gradleJvm`이 `openjdk-21`에서 `openjdk-25`로 변경됐지만 RF1 작업 문서에는 이 변경이 없다. 프로젝트 Gradle Java toolchain은 21이므로 이 IDE 설정을 함께 커밋하면 JDK 25 SDK가 등록되지 않은 개발자의 Gradle import가 실패할 수 있다.
+
+#### Proposed fix
+
+- 의도하지 않은 로컬 IDE 변경이면 RF1 커밋에서 제외한다.
+- 프로젝트 표준을 JDK 25로 올리려는 변경이면 Gradle toolchain과 CI 지원 범위를 별도 설계/검증한다.
+
+#### Fix status
+
+- 사용자 승인에 따라 IntelliJ Gradle JVM 설정을 프로젝트 표준과 같은 `openjdk-21`로 복원했다.
+- `.idea/gradle.xml`의 content diff가 더 이상 남지 않는 것을 확인했다.
+
+### Review result
+
+- RF1 production code: 신규 correctness/security finding 없음.
+- 복합키 조회는 DB unique key와 일치한다.
+- repository transaction은 Spring proxy를 통해 적용되며 insert/update rollback 테스트가 통과한다.
+- source payload 정규화 계획의 정책과도 일치한다: item 데이터 오류는 repository 호출 전에 분리하고, repository에 도달한 DB/SQL 시스템 오류는 page write transaction 전체를 rollback한다.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests 'kr.co.mate.mate_api.domain.bid.repository.BidNoticeJooqRepositoryTest' \
+  --tests 'kr.co.mate.mate_api.domain.bid.service.BidNoticeSyncServiceTest' \
+  --tests 'kr.co.mate.mate_api.architecture.ArchitectureTest'
+```
+
+- focused RF1 regression: passed
+- `git diff --check`: passed; LF-to-CRLF conversion warnings remain

@@ -648,6 +648,95 @@ cd mate-api
 
 ---
 
+## Active. RF1 composite-key lookup and transactional upsert workflow
+
+### Matrix source
+
+- Approval: user approved the RF1 matrix and all slices on 2026-06-22.
+- Implementation slice: `tasks/implement.md` Slice RF1.
+- Production files:
+  - `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeRepository.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeJooqRepository.kt`
+- Excluded: concurrent `insertedCount` and `updatedCount` accuracy; this requires a separate policy decision.
+
+### [x] RF1-T1. Composite-key active lookup boundaries
+
+#### Goal
+
+Verify that single-row lookup uses the complete `(bidNtceNo, bidNtceOrd)` key and never substitutes another order or a soft-deleted row.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeJooqRepositoryTest.kt`
+
+#### Scenarios
+
+- Multiple orders under one notice number return the requested order.
+- A missing order returns null even when another order exists under the same notice number.
+- A soft-deleted requested order returns null while an active sibling order remains queryable.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*BidNoticeJooqRepositoryTest'
+```
+
+#### Result
+
+- `BidNoticeJooqRepositoryTest`: passed.
+
+### [x] RF1-T2. Transactional batch rollback and proxy contract
+
+#### Goal
+
+Prove that repository upsert runs through a Spring transaction proxy and rolls back both insert and update changes when a later command violates a database constraint.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeJooqRepositoryTest.kt`
+
+#### Scenarios
+
+- A constraint violation rolls back an earlier insert in the same batch.
+- A constraint violation after an existing-row update restores the original row values.
+- The injected repository bean is an AOP proxy with a transaction advisor.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*BidNoticeJooqRepositoryTest'
+```
+
+#### Result
+
+- `BidNoticeJooqRepositoryTest`: passed with update rollback and transaction proxy coverage.
+
+### [x] RF1-T3. Focused and full regression validation
+
+#### Scope
+
+- Re-run bid sync service and architecture tests.
+- Run Kotlin style and the complete Gradle test suite.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*BidNoticeSyncServiceTest' --tests '*ArchitectureTest'
+./gradlew ktlintCheck
+./gradlew test
+```
+
+#### Result
+
+- `BidNoticeSyncServiceTest` and `ArchitectureTest`: passed.
+- `ktlintCheck`: passed.
+- Full `./gradlew test`: passed.
+
+---
+
 ## Active. M2-M6 jOOQ-only migration test workflow
 
 ### Matrix source

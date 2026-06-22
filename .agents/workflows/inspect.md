@@ -31,7 +31,11 @@ description:
 
 5. **최종 통과 및 커밋 메시지 작성**
    - 위 3개의 게이트를 모두 통과했다면, 이번 작업에서 변경된 파일(`git diff --cached` 또는 `git diff`)을 추출하라.
-   - 최종 QC 결과와 남은 위험은 `tasks/inspect.md`에 기록하라.
    - `git-commit-formatter` 스킬을 활성화하여 변경 사항을 분석하고 완벽한 Conventional Commits 메시지를 생성하라.
    - 유저에게 다음과 같이 안내하라:
      "QC 파이프라인(빌드, 테스트, 아키텍처, 커버리지)을 완벽하게 통과했습니다! `git-commit-formatter`가 제안하는 커밋 메시지는 다음과 같습니다. 이대로 커밋할까요?"
+
+6. **보고 원칙**
+   - inspect workflow는 코드와 작업 문서를 수정하지 않는다.
+   - 최종 QC 결과, 변경 요약, 남은 위험, 커밋 메시지 제안은 final response로 보고한다.
+   - `tasks/inspect.md`는 실행 로그를 누적하는 파일이 아니라, 커밋 전 점검 기준과 현재 점검 대기 항목을 확인하는 preflight 문서로만 사용한다.

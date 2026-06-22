@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.Query
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -21,11 +22,15 @@ class BidNoticeJooqRepository(
     private val dsl: DSLContext,
     private val clock: Clock,
 ) : BidNoticeRepository {
-    override fun findByBidNtceNo(bidNtceNo: String): BidNotice? =
+    override fun findByBidNtceNoAndBidNtceOrd(
+        bidNtceNo: String,
+        bidNtceOrd: String,
+    ): BidNotice? =
         dsl
             .selectFrom(BID_NOTICES)
             .where(activeCondition())
             .and(BID_NOTICES.BID_NTCE_NO.eq(bidNtceNo))
+            .and(BID_NOTICES.BID_NTCE_ORD.eq(bidNtceOrd))
             .fetchOne { it.toDomain() }
 
     override fun findByBidNtceNoIn(bidNtceNos: List<String>): List<BidNotice> {
@@ -52,6 +57,7 @@ class BidNoticeJooqRepository(
             .fetch { it.toDomain() }
     }
 
+    @Transactional
     override fun upsertAll(commands: List<BidNoticeUpsertCommand>): BidNoticeUpsertResult {
         if (commands.isEmpty()) return BidNoticeUpsertResult.EMPTY
 

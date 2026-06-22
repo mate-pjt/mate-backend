@@ -6,17 +6,22 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.bid.vo.Money
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.springframework.aop.framework.Advised
+import org.springframework.aop.support.AopUtils
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.transaction.interceptor.TransactionInterceptor
 import java.math.BigDecimal
 import java.sql.Timestamp
 import java.time.Clock
@@ -98,6 +103,54 @@ class BidNoticeJooqRepositoryTest {
     }
 
     @Test
+    @DisplayName("복수 차수 공고는 공고번호와 차수로 정확히 단건 조회된다")
+    fun findByBidNtceNoAndBidNtceOrd_multipleOrders_returnsExactOrder() {
+        bidNoticeRepository.upsertAll(
+            listOf(
+                command(bidNtceOrd = "00", noticeName = "최초 공고"),
+                command(bidNtceOrd = "01", noticeName = "변경 공고"),
+            ),
+        )
+
+        val found = bidNoticeRepository.findByBidNtceNoAndBidNtceOrd("2024001", "01")
+
+        assertThat(found?.bidNtceOrd).isEqualTo("01")
+        assertThat(found?.noticeName).isEqualTo("변경 공고")
+    }
+
+    @Test
+    @DisplayName("같은 공고번호의 다른 차수가 있어도 존재하지 않는 차수는 null을 반환한다")
+    fun findByBidNtceNoAndBidNtceOrd_missingOrder_returnsNull() {
+        bidNoticeRepository.upsertAll(listOf(command(bidNtceOrd = "00")))
+
+        val found = bidNoticeRepository.findByBidNtceNoAndBidNtceOrd("2024001", "99")
+
+        assertThat(found).isNull()
+    }
+
+    @Test
+    @DisplayName("요청한 차수가 soft-delete되면 같은 번호의 active 차수로 대체하지 않는다")
+    fun findByBidNtceNoAndBidNtceOrd_softDeletedOrder_returnsNullWithoutSubstitution() {
+        bidNoticeRepository.upsertAll(
+            listOf(
+                command(bidNtceOrd = "00", noticeName = "active 공고"),
+                command(bidNtceOrd = "01", noticeName = "삭제 공고"),
+            ),
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notices SET deleted_at = CURRENT_TIMESTAMP WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
+            "2024001",
+            "01",
+        )
+
+        val deletedOrder = bidNoticeRepository.findByBidNtceNoAndBidNtceOrd("2024001", "01")
+        val activeOrder = bidNoticeRepository.findByBidNtceNoAndBidNtceOrd("2024001", "00")
+
+        assertThat(deletedOrder).isNull()
+        assertThat(activeOrder?.noticeName).isEqualTo("active 공고")
+    }
+
+    @Test
     @DisplayName("빈 command 목록은 DB를 변경하지 않고 빈 결과를 반환한다")
     fun upsertAll_emptyCommands_returnsEmptyResultWithoutRows() {
         val result = bidNoticeRepository.upsertAll(emptyList())
@@ -127,13 +180,60 @@ class BidNoticeJooqRepositoryTest {
     }
 
     @Test
+    @DisplayName("batch upsert 중 제약 위반이 발생하면 앞선 저장도 롤백된다")
+    fun upsertAll_constraintViolation_rollsBackEntireBatch() {
+        val commands =
+            listOf(
+                command(bidNtceNo = "VALID", noticeName = "정상 공고"),
+                command(bidNtceNo = "INVALID", noticeName = "가".repeat(501)),
+            )
+
+        assertThatThrownBy { bidNoticeRepository.upsertAll(commands) }
+            .isInstanceOf(DataIntegrityViolationException::class.java)
+
+        assertThat(countRows()).isZero()
+    }
+
+    @Test
+    @DisplayName("기존 row update 후 제약 위반이 발생하면 원래 값으로 롤백된다")
+    fun upsertAll_updateThenConstraintViolation_restoresOriginalRow() {
+        bidNoticeRepository.upsertAll(listOf(command(bidNtceNo = "EXISTING", noticeName = "원래 공고")))
+        val commands =
+            listOf(
+                command(bidNtceNo = "EXISTING", noticeName = "수정 공고"),
+                command(bidNtceNo = "INVALID", noticeName = "가".repeat(501)),
+            )
+
+        assertThatThrownBy { bidNoticeRepository.upsertAll(commands) }
+            .isInstanceOf(DataIntegrityViolationException::class.java)
+
+        assertThat(countRows()).isEqualTo(1)
+        assertThat(findRow("EXISTING", "00")["notice_name"]).isEqualTo("원래 공고")
+    }
+
+    @Test
+    @DisplayName("repository bean은 transaction advisor를 가진 Spring AOP proxy이다")
+    fun repositoryBean_springContext_hasTransactionAdvisor() {
+        assertThat(AopUtils.isAopProxy(bidNoticeRepository)).isTrue()
+
+        val advices = (bidNoticeRepository as Advised).advisors.map { it.advice }
+        assertThat(advices).anyMatch { it is TransactionInterceptor }
+    }
+
+    @Test
     @DisplayName("전체 공고 필드는 insert와 domain 조회에서 보존된다")
     fun upsertAll_completeCommand_roundTripsAllFields() {
         val completeCommand = completeCommand()
 
         bidNoticeRepository.upsertAll(listOf(completeCommand))
 
-        val found = requireNotNull(bidNoticeRepository.findByBidNtceNo(completeCommand.bidNtceNo))
+        val found =
+            requireNotNull(
+                bidNoticeRepository.findByBidNtceNoAndBidNtceOrd(
+                    completeCommand.bidNtceNo,
+                    completeCommand.bidNtceOrd,
+                ),
+            )
         assertThat(found.bidNtceOrd).isEqualTo(completeCommand.bidNtceOrd)
         assertThat(found.noticeName).isEqualTo(completeCommand.noticeName)
         assertThat(found.bidType).isEqualTo(BidType.SERVICE)
@@ -202,7 +302,7 @@ class BidNoticeJooqRepositoryTest {
         assertThat(result.updatedCount).isEqualTo(1)
         assertThat(row["notice_name"]).isEqualTo("삭제 후 수정 공고")
         assertThat(row["deleted_at"]).isNotNull()
-        assertThat(bidNoticeRepository.findByBidNtceNo("2024001")).isNull()
+        assertThat(bidNoticeRepository.findByBidNtceNoAndBidNtceOrd("2024001", "00")).isNull()
     }
 
     @Test
@@ -237,8 +337,8 @@ class BidNoticeJooqRepositoryTest {
         )
         jdbcTemplate.update("UPDATE bid_notices SET deleted_at = CURRENT_TIMESTAMP WHERE bid_ntce_no = ?", "DELETED")
 
-        assertThat(bidNoticeRepository.findByBidNtceNo("ACTIVE")).isNotNull()
-        assertThat(bidNoticeRepository.findByBidNtceNo("DELETED")).isNull()
+        assertThat(bidNoticeRepository.findByBidNtceNoAndBidNtceOrd("ACTIVE", "00")).isNotNull()
+        assertThat(bidNoticeRepository.findByBidNtceNoAndBidNtceOrd("DELETED", "00")).isNull()
         assertThat(bidNoticeRepository.findByBidNtceNoIn(emptyList())).isEmpty()
         assertThat(bidNoticeRepository.findByBidNtceNoIn(listOf("ACTIVE", "DELETED")))
             .extracting<String> { it.bidNtceNo }

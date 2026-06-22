@@ -1145,6 +1145,69 @@ None
 
 ---
 
+## Slice RF1. 입찰공고 복합키 조회와 upsert 트랜잭션 보강
+
+## Status
+
+Implemented, pending commit approval
+
+## What changed
+
+입찰공고 단건 조회 기준을 DB 유일키와 동일한 `(bidNtceNo, bidNtceOrd)`로 바로잡고, 공고 batch upsert를 짧은 Spring transaction으로 묶었다.
+
+## Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeRepository.kt`
+  - 공고번호만 받던 단건 조회 계약을 공고번호와 차수를 함께 받는 복합키 조회 계약으로 변경했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeJooqRepository.kt`
+  - 단건 조회 조건에 `bid_ntce_ord`를 추가했다.
+  - `upsertAll()`에 `@Transactional`을 적용해 기존키 조회와 batch upsert를 하나의 짧은 transaction으로 묶었다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeJooqRepositoryTest.kt`
+  - 같은 공고번호에 복수 차수가 있어도 지정한 차수를 정확히 조회하는 테스트를 추가했다.
+  - batch 중 DB 제약 위반이 발생하면 앞서 처리된 row까지 롤백되는 통합 테스트를 추가했다.
+  - 기존 단건 조회 호출을 복합키 계약에 맞게 변경했다.
+
+## Behavior changed
+
+- 단건 공고 조회는 공고번호만으로 임의의 row를 고르지 않고 공고번호와 차수가 모두 일치하는 active row만 반환한다.
+- `upsertAll()`의 기존키 조회와 batch upsert 중 하나라도 실패하면 해당 호출의 DB 변경 전체가 롤백된다.
+- 외부 나라장터 API 호출은 repository transaction 밖에 유지된다.
+- 동시 요청에서 사전 조회 기반 `insertedCount`와 `updatedCount`의 완전한 정확성은 이번 slice에서 변경하지 않았다.
+
+## Acceptance criteria result
+
+- [x] 복수 차수 공고가 존재해도 단건 조회에서 `TooManyRowsException`이 발생하지 않는다.
+- [x] 단건 조회가 `(bidNtceNo, bidNtceOrd)` 복합키를 사용한다.
+- [x] `upsertAll()`의 DB 작업이 명시적인 Spring transaction 안에서 실행된다.
+- [x] batch 중 DB 제약 위반 시 앞선 저장도 남지 않는다.
+- [x] 외부 API 호출을 포함한 `syncNotices()` 전체에는 transaction을 적용하지 않는다.
+
+## Test handoff
+
+- test workflow는 복합키 조회에서 존재하지 않는 차수와 soft-delete 차수 조합을 추가 경계로 검토한다.
+- transaction 검증은 test-level `@Transactional` 없이 Spring proxy를 통해 repository를 호출해야 한다.
+- 동시 upsert의 `insertedCount`와 `updatedCount` 정확성은 별도 정책 결정 후 테스트한다.
+
+## Review focus
+
+- repository 구현 메서드의 `@Transactional`이 Spring proxy를 통해 실제 적용되는지 확인한다.
+- 외부 API 호출이 transaction 안으로 들어가지 않았는지 확인한다.
+- 공고번호 단독 단건 조회 계약이 production과 test 코드에 남아 있지 않은지 확인한다.
+- 사전 조회 기반 집계의 동시성 한계가 이번 수정 범위 밖으로 유지됐는지 확인한다.
+
+## Validation run
+
+- `2026-06-22 18:58 KST` `./gradlew test --tests 'kr.co.mate.mate_api.domain.bid.repository.BidNoticeJooqRepositoryTest'` - pass, 12 tests
+- `2026-06-22 18:59 KST` `./gradlew test --tests 'kr.co.mate.mate_api.domain.bid.service.BidNoticeSyncServiceTest' --tests 'kr.co.mate.mate_api.architecture.ArchitectureTest'` - pass
+- `2026-06-22 18:59 KST` `./gradlew ktlintCheck` - pass
+- `2026-06-22 19:00 KST` `./gradlew test` - pass
+
+## Blocked by
+
+None
+
+---
+
 ## Slice QC-1. BidNotice coverage gate 보정
 
 ## Status
