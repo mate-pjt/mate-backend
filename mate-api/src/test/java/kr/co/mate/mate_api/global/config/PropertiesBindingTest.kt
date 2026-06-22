@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.global.config
 
+import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
 import kr.co.mate.mate_api.global.config.properties.JwtProperties
 import kr.co.mate.mate_api.global.config.properties.NaraMarketProperties
 import org.assertj.core.api.Assertions.assertThat
@@ -40,5 +41,31 @@ class PropertiesBindingTest {
             assertThat(naraMarketProperties.serviceKey).isNotBlank()
             assertThat(naraMarketProperties.pageSize).isEqualTo(100)
         }
+    }
+
+    @Test
+    @DisplayName("내부 API 설정이 application-api.yml에서 정상적으로 바인딩된다")
+    fun internalApiPropertiesBinding() {
+        contextRunner.run { context ->
+            val internalApiProperties = context.getBean(InternalApiProperties::class.java)
+
+            assertThat(internalApiProperties.ingestionToken).isEmpty()
+            assertThat(internalApiProperties.tokenRequired).isFalse()
+        }
+    }
+
+    @Test
+    @DisplayName("내부 API 설정 override 값이 정상적으로 바인딩된다")
+    fun internalApiPropertiesOverrideBinding() {
+        contextRunner
+            .withPropertyValues(
+                "mate.internal-api.ingestion-token=override-token",
+                "mate.internal-api.token-required=true",
+            ).run { context ->
+                val internalApiProperties = context.getBean(InternalApiProperties::class.java)
+
+                assertThat(internalApiProperties.ingestionToken).isEqualTo("override-token")
+                assertThat(internalApiProperties.tokenRequired).isTrue()
+            }
     }
 }

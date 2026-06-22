@@ -1092,7 +1092,7 @@ Controller는 `Repository`를 직접 호출하지 않는다.
 
 ## Status
 
-Ready after B4
+Implemented
 
 ## What to build
 
@@ -1120,16 +1120,65 @@ mate.internal-api.ingestion-token 설정값이 있으면 Authorization: Bearer <
 
 ## Acceptance criteria
 
-- [ ] token이 비어 있는 local/dev 설정에서는 로컬 E2E가 가능하다.
-- [ ] token이 설정되어 있으면 올바른 Bearer token만 통과한다.
-- [ ] 잘못된 token은 401 또는 403으로 실패한다.
-- [ ] `/internal/**` 외 사용자 API 보안 정책과 충돌하지 않는다.
+- [x] token이 비어 있는 local/dev 설정에서는 로컬 E2E가 가능하다.
+- [x] token이 설정되어 있으면 올바른 Bearer token만 통과한다.
+- [x] 잘못된 token은 401 또는 403으로 실패한다.
+- [x] `/internal/**` 외 사용자 API 보안 정책과 충돌하지 않는다.
+
+## Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/SecurityConfig.kt`
+  - B4에서 임시로 열어둔 internal source payload endpoint `permitAll`을 제거했다.
+  - internal API 세부 보안 정책은 `InternalApiSecurityConfigurer`로 분리하고, 공통 security 뼈대만 남겼다.
+  - 도메인/영역별 URL 인가 규칙은 `DomainAuthorizationConfigurer` 목록을 순회해 등록하게 했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/security/DomainAuthorizationConfigurer.kt`
+  - 도메인 또는 API 영역별 URL 인가 규칙을 분리 등록하기 위한 확장 지점을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/security/InternalApiSecurityConfiguration.kt`
+  - internal API 보안에 필요한 filter/configurer bean 조립을 담당하게 했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/security/InternalApiSecurityConfigurer.kt`
+  - internal API 경로 권한 규칙과 `InternalApiTokenFilter` 등록 위치를 소유하게 했다.
+  - filter chain 조립은 `AbstractHttpConfigurer`, URL 인가 규칙은 `DomainAuthorizationConfigurer` 구현으로 나눴다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/properties/InternalApiProperties.kt`
+  - `mate.internal-api.ingestion-token`, `mate.internal-api.token-required` 설정 바인딩을 추가했다.
+  - 고정 shared secret 정책과 local/dev 예외 의도를 한국어 주석으로 남겼다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/security/InternalApiTokenFilter.kt`
+  - `/internal/**` 요청만 대상으로 Bearer token을 검사한다.
+  - token 미설정 + `tokenRequired=false`이면 local/dev E2E를 위해 내부 권한을 부여한다.
+  - token 설정 시 `Authorization: Bearer <token>`이 일치해야 내부 권한을 부여한다.
+  - 실패 응답은 token 값을 노출하지 않고 `401`, `C004` 공통 응답 형태로 반환한다.
+  - 인증 흐름, local/dev 예외, token 비노출 정책을 한국어 주석으로 남겼다.
+- `mate-api/src/main/resources/config/application-api.yml`
+  - `MATE_BACKEND_INGESTION_TOKEN`, `MATE_INTERNAL_API_TOKEN_REQUIRED` 환경변수 연결을 추가했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/controller/NaraSourcePayloadControllerSecurityTest.kt`
+  - token 활성 상태에서 성공/누락/오류 token 동작을 검증한다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/PropertiesBindingTest.kt`
+  - 내부 API 설정 바인딩 기본값을 검증한다.
+
+## Behavior changed
+
+- local/dev 기본값에서는 기존처럼 Airflow E2E 호출이 token 없이 가능하다.
+- `mate.internal-api.ingestion-token`이 설정되면 `/internal/**` 요청은 올바른 Bearer token이 있어야 통과한다.
+- 잘못된 internal token 또는 누락된 token은 controller/service에 도달하지 않고 `401`로 종료된다.
+- 사용자 API, actuator health/info, Swagger/OpenAPI permit 정책은 유지된다.
 
 ## Test handoff
 
-- token 비활성 local 테스트.
-- token 활성 성공 테스트.
-- token 활성 실패 테스트.
+- token 비활성 local 테스트는 기존 `NaraSourcePayloadControllerTest`가 담당한다.
+- token 활성 성공/실패 테스트는 `NaraSourcePayloadControllerSecurityTest`가 담당한다.
+- 운영 profile에서 `MATE_INTERNAL_API_TOKEN_REQUIRED=true`를 켰을 때 token 미설정이면 internal API가 막히는지는 배포 설정 검증에서 다시 확인한다.
+
+## Review focus
+
+- B5는 고정 shared secret 최소 구현이다. OIDC/JWT 임시 토큰 방식은 운영 인프라가 확정된 뒤 별도 slice로 확장한다.
+- 이후 bid/member/admin API 권한 규칙은 `SecurityConfig`에 직접 추가하지 않고 `DomainAuthorizationConfigurer` 구현체로 분리한다.
+- `InternalApiTokenFilter`는 token 값을 로그, 예외 메시지, 응답에 노출하지 않는다.
+- `InternalApiSecurityConfigurer`의 internal API 보호가 Swagger/actuator/user API permit 규칙과 충돌하지 않는지 확인한다.
+
+## Validation run
+
+- PASS: `./gradlew test --tests '*NaraSourcePayloadControllerSecurityTest' --tests '*NaraSourcePayloadControllerTest' --tests '*PropertiesBindingTest'`
+- PASS: `./gradlew ktlintCheck`
+- PASS: `./gradlew test`
 
 ---
 

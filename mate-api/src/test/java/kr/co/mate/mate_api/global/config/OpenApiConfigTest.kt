@@ -12,6 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
@@ -25,6 +26,12 @@ import org.springframework.web.method.HandlerMethod
 @ActiveProfiles("local")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration::class)
+@TestPropertySource(
+    properties = [
+        "mate.internal-api.ingestion-token=test-ingestion-token",
+        "mate.internal-api.token-required=true",
+    ],
+)
 class OpenApiConfigTest {
     @Autowired
     private lateinit var mockMvc: MockMvc

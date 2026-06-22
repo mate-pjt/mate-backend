@@ -648,6 +648,101 @@ cd mate-api
 
 ---
 
+## Active. B5 internal API security workflow
+
+### Matrix source
+
+- Approval: user approved the B5 matrix on 2026-06-23.
+- Implementation slice: `tasks/implement.md` Slice B5.
+- Production files:
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/config/SecurityConfig.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/config/properties/InternalApiProperties.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/security/DomainAuthorizationConfigurer.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/security/InternalApiSecurityConfiguration.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/security/InternalApiSecurityConfigurer.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/security/InternalApiTokenFilter.kt`
+  - `mate-api/src/main/resources/config/application-api.yml`
+- Excluded: OIDC/JWT internal auth and mate-pipelines real DAG calls; B5 is a fixed shared-secret minimum structure.
+
+### [x] B5-T1. Internal API token authentication boundaries
+
+#### Goal
+
+Verify token-enabled success/failure, local token-disabled pass-through, token-required misconfiguration failure, Bearer format boundaries, service non-invocation on auth failure, and token non-disclosure.
+
+#### Target test files
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/controller/NaraSourcePayloadControllerSecurityTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/controller/NaraSourcePayloadControllerTest.kt`
+
+#### Scenarios
+
+- Empty token with `tokenRequired=false` allows local/dev internal API calls.
+- Empty token with `tokenRequired=true` returns `401/C004` and does not call the service.
+- Non-Bearer and blank Bearer Authorization headers return `401/C004` and do not call the service.
+- Wrong-token failure responses do not expose either the configured token or request token.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*NaraSourcePayloadControllerSecurityTest' --tests '*NaraSourcePayloadControllerTest'
+```
+
+#### Result
+
+- `NaraSourcePayloadControllerSecurityTest` and `NaraSourcePayloadControllerTest`: passed with token-enabled success/failure, local token-disabled pass-through, token-required missing-token failure, Bearer format boundaries, service non-invocation on auth failure, and token non-disclosure coverage.
+
+### [x] B5-T2. Security permit and property binding boundaries
+
+#### Goal
+
+Verify that B5 internal API protection does not block permitted framework endpoints and that internal API properties bind both defaults and overrides.
+
+#### Target test files
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/PropertiesBindingTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/OpenApiConfigTest.kt`
+
+#### Scenarios
+
+- Internal API properties default to empty token and `tokenRequired=false`.
+- Property overrides bind a configured token and `tokenRequired=true`.
+- OpenAPI docs remain accessible without an internal token.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*PropertiesBindingTest' --tests '*OpenApiConfigTest'
+```
+
+#### Result
+
+- `PropertiesBindingTest` and `OpenApiConfigTest`: passed with default/override internal API property binding and OpenAPI docs access under token-enabled configuration.
+
+### [x] B5-T3. Final regression validation
+
+#### Scope
+
+- Run Kotlin style and the complete Gradle test suite.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew ktlintCheck
+./gradlew test
+```
+
+#### Result
+
+- `ktlintCheck`: passed.
+- Full `./gradlew test`: passed.
+- B5 final result: internal token auth boundaries, local bypass, property binding, OpenAPI permit behavior, style, and full regression passed.
+
+---
+
 ## Active. B4 internal ingestion controller workflow
 
 ### Matrix source

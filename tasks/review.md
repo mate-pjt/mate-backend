@@ -16,6 +16,35 @@ status: active
 
 ---
 
+## Review. B5 internal API security
+
+### Context preflight
+
+- `tasks/implement.md`는 B5를 implemented로 기록하고, 실제 working tree도 `SecurityConfig`, internal API properties, internal API security configurer/filter, `application-api.yml`, controller security/property/OpenAPI tests 변경을 포함한다.
+- `tasks/test.md`는 B5-T1~T3 통과를 기록하고, 실제 변경 범위의 token 성공/실패, local token-disabled pass-through, property binding, OpenAPI permit 경계를 포함한다.
+- `git diff --name-only`는 untracked 신규 security/test 파일을 제외하므로, `global/security`, `global/config/properties/InternalApiProperties.kt`, `NaraSourcePayloadControllerSecurityTest`까지 함께 리뷰 범위에 포함했다.
+
+### Review result
+
+- 신규 correctness/security/QA finding 없음.
+- `InternalApiTokenFilter`는 `/internal/**`에만 적용되고, token 값은 로그/응답에 노출하지 않는다.
+- token 설정 시 올바른 `Authorization: Bearer ...` 요청만 controller까지 도달하고, 실패 시 service를 호출하지 않는다.
+- token 미설정 + `tokenRequired=false` local/dev pass-through는 B5 설계와 일치한다.
+- 운영에서 `MATE_INTERNAL_API_TOKEN_REQUIRED=true`와 `MATE_BACKEND_INGESTION_TOKEN` 설정을 빠뜨리면 fail-open이 될 수 있으므로, 이는 code finding이 아니라 배포/inspect 체크 리스크로 남긴다.
+
+### Review validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*NaraSourcePayloadControllerSecurityTest' --tests '*NaraSourcePayloadControllerTest' --tests '*PropertiesBindingTest' --tests '*OpenApiConfigTest'
+git diff --check
+```
+
+- focused B5 security/property/OpenAPI tests: passed
+- `git diff --check`: passed; LF-to-CRLF conversion warnings remain
+
+---
+
 ## Review. B4 internal ingestion controller
 
 ### Context preflight
