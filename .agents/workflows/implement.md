@@ -13,7 +13,7 @@ description:
 3. **작업 분할 (Vertical Slicing)**:
    - `to-issues` 스킬을 활성화하여 설계안을 독립적으로 구현 가능한 수직적 조각(Vertical Slices)들로 쪼개라.
    - 쪼갠 조각들을 유저에게 보여주고 승인을 받아라. (이때는 아직 caveman 모드를 켜지 않는다)
-   - 승인받은 조각들을 `task.md`에 의존성 순서대로 기록하라.
+   - 승인받은 조각들을 `tasks/implement.md`에 의존성 순서대로 기록하라.
    - 조각의 기준은 파일 개수가 아니라 논리적 완결성이다. 유저가 피드백하기 쉬운 도메인/기능/검증 단위로 자른다.
 
 4. **상세 구현 전략 보고 (필수)**:
@@ -42,8 +42,16 @@ description:
    d. **정밀 진단 (에러 발생 시)**:
       - 에러가 나면 절대 무지성으로 코드를 고치지 마라!
       - 즉시 `diagnose` 스킬을 활성화하여 [재현 -> 3가지 가설 설정 -> 계측(로그) -> 수정]의 과학적 절차를 밟아라. (최대 3회까지만 허용)
-   e. **커밋 승인 대기**: 하나의 조각이 에러 없이 완성되면 `git-commit-formatter` 스킬로 커밋 메시지를 제안하고, 유저가 명시적으로 승인할 때까지 `git commit`을 실행하지 마라. 승인을 받으면 `.agents/bin/workflow approve commit`으로 기록한 뒤 커밋하라.
-   f. 유저에게 "다음 조각 진행할까?" 확인을 받아라.
+   e. **handoff 기록**: 하나의 조각이 완료되면 `tasks/implement.md`의 해당 slice에 아래 내용을 반드시 기록하라.
+      - `Status`
+      - `Changed files`
+      - `Behavior changed`
+      - `Acceptance criteria result`
+      - `Test handoff`
+      - `Review focus`
+      - `Validation run`
+   f. **커밋 승인 대기**: 하나의 조각이 에러 없이 완성되면 `git-commit-formatter` 스킬로 커밋 메시지를 제안하고, 유저가 명시적으로 승인할 때까지 `git commit`을 실행하지 마라. 승인을 받으면 `.agents/bin/workflow approve commit`으로 기록한 뒤 커밋하라.
+   g. 유저에게 "다음 조각 진행할까?" 확인을 받아라.
 
 6. **완료**:
    - 모든 조각이 완료되면 원시인 모드(`caveman`)를 끄고 정상 말투로 돌아와라.

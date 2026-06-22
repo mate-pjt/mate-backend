@@ -10,7 +10,7 @@ description: Break a plan, spec, or PRD into independently-grabbable issues on t
 ### Step 0: 헌법 규칙 리마인드 (필수)
 동작을 시작하기 전에 반드시 `scripts/refresh-rules.sh`를 실행하여 헌법 규칙을 읽어라.
 
-Break a plan into independently-grabbable tasks in `task.md` using vertical slices (tracer bullets).
+Break a plan into independently-grabbable tasks in the workflow task document using vertical slices (tracer bullets). In this repository, use `tasks/implement.md` for implementation slices and `tasks/test.md` for test slices.
 
 ## Process
 
@@ -52,9 +52,9 @@ Ask the user:
 
 Iterate until the user approves the breakdown.
 
-### 5. Write the issues to task.md
+### 5. Write the issues to the workflow task document
 
-For each approved slice, write a new task to the `task.md` file. Use the template below. 
+For each approved slice, write a new task to the appropriate task document. Use the template below.
 
 Write issues in dependency order (blockers first).
 

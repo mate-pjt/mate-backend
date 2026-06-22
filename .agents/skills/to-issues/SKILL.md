@@ -1,6 +1,6 @@
 ---
 name: to-issues
-description: Use when converting an approved plan, spec, PRD, or test matrix into independently implementable vertical slices in task.md.
+description: Use when converting an approved plan, spec, PRD, or test matrix into independently implementable vertical slices in the workflow-specific task document.
 ---
 
 # To Issues
@@ -14,7 +14,11 @@ Break approved work into small, verifiable slices that the implement or test wor
 3. Inspect the relevant codebase area when needed to avoid speculative tasks.
 4. Create slices that are independently verifiable and ordered by dependency.
 5. Prefer thin vertical slices over horizontal layer-only chunks, except when test workflow explicitly groups by layer.
-6. Write or update `task.md` using `[ ]`, `[/]`, and `[x]` task markers.
+6. Write or update the correct workflow task document using `[ ]`, `[/]`, and `[x]` task markers:
+   - implementation slices: `tasks/implement.md`
+   - test slices: `tasks/test.md`
+   - review follow-ups: `tasks/review.md`
+   - inspect/QC notes: `tasks/inspect.md`
 7. Read `references/original-guidance.md` only when deeper tracer-bullet or issue-writing guidance is needed.
 
 ## Slice Rules

@@ -1,6 +1,6 @@
 ---
 name: spring-test-implementer
-description: Use when implementing one approved Spring Boot test slice from task.md with the proper JUnit, Mockito, MockMvc, DataJpaTest, RestClientTest, or SpringBootTest scope.
+description: Use when implementing one approved Spring Boot test slice from tasks/test.md with the proper JUnit, Mockito, MockMvc, DataJpaTest, RestClientTest, or SpringBootTest scope.
 ---
 
 # Spring Test Implementer
@@ -10,7 +10,7 @@ Implement exactly one approved test slice at a time.
 ## Workflow
 
 1. Run `scripts/refresh-rules.sh`.
-2. Read `task.md` and find the current `[/]` slice.
+2. Read `tasks/test.md` and find the current `[/]` slice.
 3. Choose the narrowest Spring test scope that proves the behavior.
 4. Write tests only for that slice.
 5. Run `./gradlew test --tests *ClassName*` from `mate-api`.
