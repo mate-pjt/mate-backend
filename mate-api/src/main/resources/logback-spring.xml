@@ -31,8 +31,7 @@
             <appender-ref ref="CONSOLE"/>
         </root>
         <logger name="kr.co.mate" level="DEBUG"/>
-        <logger name="org.hibernate.SQL" level="DEBUG"/>
-        <logger name="org.hibernate.orm.jdbc.bind" level="TRACE"/>
+        <logger name="org.jooq.tools.LoggerListener" level="DEBUG"/>
     </springProfile>
 
     <springProfile name="dev">

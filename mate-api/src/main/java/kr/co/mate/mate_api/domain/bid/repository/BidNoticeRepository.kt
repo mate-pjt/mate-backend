@@ -1,9 +1,8 @@
 package kr.co.mate.mate_api.domain.bid.repository
 
 import kr.co.mate.mate_api.domain.bid.entity.BidNotice
-import org.springframework.data.jpa.repository.JpaRepository
 
-interface BidNoticeRepository : JpaRepository<BidNotice, Long> {
+interface BidNoticeRepository {
     fun findByBidNtceNo(bidNtceNo: String): BidNotice?
 
     fun findByBidNtceNoIn(bidNtceNos: List<String>): List<BidNotice>
@@ -12,4 +11,6 @@ interface BidNoticeRepository : JpaRepository<BidNotice, Long> {
         bidNtceNos: List<String>,
         bidNtceOrds: List<String>,
     ): List<BidNotice>
+
+    fun upsertAll(commands: List<BidNoticeUpsertCommand>): BidNoticeUpsertResult
 }

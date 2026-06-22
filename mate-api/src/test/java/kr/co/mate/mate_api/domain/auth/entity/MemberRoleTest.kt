@@ -50,7 +50,6 @@ class MemberRoleTest {
 
             assertThat(memberRole.member).isEqualTo(member)
             assertThat(memberRole.role).isEqualTo(role)
-            assertThat(memberRole.id).isNull()
         }
     }
 }

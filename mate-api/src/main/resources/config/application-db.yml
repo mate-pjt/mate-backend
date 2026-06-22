@@ -12,16 +12,6 @@ spring:
       maximum-pool-size: 10
       minimum-idle: 5
 
-  jpa:
-    hibernate:
-      ddl-auto: validate
-    properties:
-      hibernate:
-        format_sql: true
-        default_batch_fetch_size: 100
-        jdbc:
-          time_zone: Asia/Seoul
-
   flyway:
     enabled: true
     baseline-on-migrate: true
@@ -40,10 +30,6 @@ spring:
       maximum-pool-size: 20
       minimum-idle: 10
 
-  jpa:
-    hibernate:
-      ddl-auto: validate
-
   flyway:
     enabled: true
 
@@ -60,11 +46,6 @@ spring:
     hikari:
       maximum-pool-size: 30
       minimum-idle: 15
-
-  jpa:
-    hibernate:
-      ddl-auto: none
-    show-sql: false
 
   flyway:
     enabled: true

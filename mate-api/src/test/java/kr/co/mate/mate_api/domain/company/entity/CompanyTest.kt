@@ -49,7 +49,6 @@ class CompanyTest {
             assertThat(company.companyName).isEqualTo("메이트건설")
             assertThat(company.businessNumber.value).isEqualTo("1248100998")
             assertThat(company.representativeName).isEqualTo("김대표")
-            assertThat(company.id).isNull()
         }
 
         @DisplayName("모든 필드를 포함하여 Company를 생성한다")

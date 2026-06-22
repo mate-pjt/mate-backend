@@ -24,7 +24,6 @@ class BidNoticeAttachmentTest {
             assertThat(attachment.bidNotice).isEqualTo(bidNotice)
             assertThat(attachment.fileName).isEqualTo("공고문.pdf")
             assertThat(attachment.fileUrl).isEqualTo("https://example.com/files/notice.pdf")
-            assertThat(attachment.id).isNull()
         }
     }
 

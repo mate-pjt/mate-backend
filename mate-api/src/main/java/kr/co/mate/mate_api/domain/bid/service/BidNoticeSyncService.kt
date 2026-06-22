@@ -1,10 +1,9 @@
 package kr.co.mate.mate_api.domain.bid.service
 
-import kr.co.mate.mate_api.domain.bid.entity.BidNotice
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
-import kr.co.mate.mate_api.domain.bid.repository.BidNoticeBulkRepository
 import kr.co.mate.mate_api.domain.bid.repository.BidNoticeRepository
+import kr.co.mate.mate_api.domain.bid.repository.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.domain.bid.usecase.BidNoticeSyncUseCase
 import kr.co.mate.mate_api.domain.bid.vo.Money
 import kr.co.mate.mate_api.global.client.nara.NaraMarketClient
@@ -12,7 +11,6 @@ import kr.co.mate.mate_api.global.client.nara.dto.NaraBidNoticeDto
 import kr.co.mate.mate_api.global.logging.AppLog
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
-import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.util.StringUtils
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -21,14 +19,7 @@ import java.time.format.DateTimeFormatter
 class BidNoticeSyncService(
     private val naraMarketClient: NaraMarketClient,
     private val bidNoticeRepository: BidNoticeRepository,
-    private val bidNoticeBulkRepository: BidNoticeBulkRepository,
-    private val transactionTemplate: TransactionTemplate,
 ) : BidNoticeSyncUseCase {
-    private data class BidNoticeKey(
-        val bidNtceNo: String,
-        val bidNtceOrd: String,
-    )
-
     override fun syncNotices(
         from: LocalDateTime,
         to: LocalDateTime,
@@ -51,39 +42,10 @@ class BidNoticeSyncService(
                 continue
             }
 
-            val counts =
-                transactionTemplate.execute { status: org.springframework.transaction.TransactionStatus? ->
-                    val bidNtceNos = dtos.mapNotNull { it.bidNtceNo }.distinct()
-                    val bidNtceOrds = dtos.mapNotNull { it.bidNtceOrd }.distinct()
-                    val existingNotices =
-                        bidNoticeRepository
-                            .findByBidNtceNoInAndBidNtceOrdIn(bidNtceNos, bidNtceOrds)
-                            .associateBy { BidNoticeKey(it.bidNtceNo, it.bidNtceOrd) }
+            val upsertResult = bidNoticeRepository.upsertAll(dtos.map { it.toUpsertCommand() })
 
-                    val newNotices = mutableListOf<BidNotice>()
-                    var updated = 0
-
-                    for (dto in dtos) {
-                        val mappedNotice = mapToEntity(dto)
-                        val existing = bidNoticeKeyOf(dto)?.let { existingNotices[it] }
-
-                        if (existing != null) {
-                            existing.update(mappedNotice)
-                            updated++
-                        } else {
-                            newNotices.add(mappedNotice)
-                        }
-                    }
-
-                    if (newNotices.isNotEmpty()) {
-                        bidNoticeBulkRepository.bulkInsert(newNotices)
-                    }
-
-                    intArrayOf(newNotices.size, updated)
-                }
-
-            savedCount += counts[0]
-            updatedCount += counts[1]
+            savedCount += upsertResult.insertedCount
+            updatedCount += upsertResult.updatedCount
 
             pageNo++
         }
@@ -91,33 +53,27 @@ class BidNoticeSyncService(
         AppLog.info(log, "BID_SYNC_END", "bid notice sync completed. saved=$savedCount updated=$updatedCount pages=${pageNo - 1}")
     }
 
-    private fun mapToEntity(dto: NaraBidNoticeDto): BidNotice =
-        BidNotice(
-            bidNtceNo = dto.bidNtceNo ?: "",
-            bidNtceOrd = dto.bidNtceOrd ?: "",
-            noticeName = dto.bidNtceNm ?: "",
+    private fun NaraBidNoticeDto.toUpsertCommand(): BidNoticeUpsertCommand =
+        BidNoticeUpsertCommand(
+            bidNtceNo = bidNtceNo ?: "",
+            bidNtceOrd = bidNtceOrd ?: "",
+            noticeName = bidNtceNm ?: "",
             bidType = BidType.CONSTRUCTION,
             status = BidNoticeStatus.NORMAL,
-            bidBeginDate = parseDate(dto.bidBeginDt),
-            bidEndDate = parseDate(dto.bidClseDt),
-            openDate = parseDate(dto.opengDt),
-            orderAgencyName = dto.ntceInsttNm ?: "",
-            demandAgencyName = dto.dminsttNm ?: "",
-            orderingRegionName = if (dto.rgnDutyJntcontrctYn != null) "기타(API 추가조회 필요)" else null,
-            budgetAmount = if (dto.asignBdgtAmt != null) Money.wons(dto.asignBdgtAmt) else Money.ZERO,
-            estimatedPrice = if (dto.presmptPrce != null) Money.wons(dto.presmptPrce) else Money.ZERO,
-            isLocalRestricted = "Y" == dto.bidPrtcptLmtYn,
-            isPqRequired = "Y" == dto.pqEvalYn,
-            isJointVentureMandatory = "Y" == dto.rgnDutyJntcontrctYn,
-            isDetailedBid = "Y" == dto.dtlsBidYn,
-            bidMethod = dto.bidMethdNm ?: "",
+            bidBeginDate = parseDate(bidBeginDt),
+            bidEndDate = parseDate(bidClseDt),
+            openDate = parseDate(opengDt),
+            orderAgencyName = ntceInsttNm ?: "",
+            demandAgencyName = dminsttNm ?: "",
+            orderingRegionName = if (rgnDutyJntcontrctYn != null) "기타(API 추가조회 필요)" else null,
+            budgetAmount = if (asignBdgtAmt != null) Money.wons(asignBdgtAmt) else Money.ZERO,
+            estimatedPrice = if (presmptPrce != null) Money.wons(presmptPrce) else Money.ZERO,
+            isLocalRestricted = "Y" == bidPrtcptLmtYn,
+            isPqRequired = "Y" == pqEvalYn,
+            isJointVentureMandatory = "Y" == rgnDutyJntcontrctYn,
+            isDetailedBid = "Y" == dtlsBidYn,
+            bidMethod = bidMethdNm ?: "",
         )
-
-    private fun bidNoticeKeyOf(dto: NaraBidNoticeDto): BidNoticeKey? {
-        val bidNtceNo = dto.bidNtceNo ?: return null
-        val bidNtceOrd = dto.bidNtceOrd ?: return null
-        return BidNoticeKey(bidNtceNo, bidNtceOrd)
-    }
 
     private fun parseDate(dateStr: String?): LocalDateTime? {
         if (!StringUtils.hasText(dateStr)) {

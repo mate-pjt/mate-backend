@@ -12,7 +12,8 @@ status: active
 
 ## 현재 리뷰 대기
 
-- 없음
+- [ ] P2. `findByBidNtceNo`가 복수 차수 공고에서 단건 조회 예외를 낼 수 있음
+- [ ] P3. `BidNoticeJooqRepository.upsertAll`의 명시적 transaction 경계가 누락됨
 
 ---
 
@@ -153,3 +154,53 @@ cd mate-api
 - focused J2/J3 integration tests: passed
 - ktlintCheck: passed
 - `git diff --check`: failed only on `.agents/skills/to-issues/references/original-guidance.md:57` trailing whitespace
+
+---
+
+## Review. M2-M6 jOOQ-only migration foundation
+
+### Context preflight
+
+- `tasks/implement.md`는 M2-M6을 구현 완료로 기록하고 있고 실제 working tree도 bid domain/repository/service, company/member/auth/common model, global JPA 제거 변경을 포함한다.
+- `tasks/test.md`는 M-T1부터 M-T4까지 focused/full regression 통과를 기록한다.
+- 이번 리뷰 전 `tasks/review.md`에는 M2-M6 결과가 없었으므로 아래 findings를 신규 기록한다.
+- staged 변경은 없으며 신규 `BidNoticeJooqRepository`와 command/result/test 파일은 untracked 상태다.
+
+### [ ] P2. `findByBidNtceNo`가 복수 차수 공고에서 단건 조회 예외를 낼 수 있음
+
+#### Finding
+
+`bid_notices`의 유일키와 upsert 기준은 `(bid_ntce_no, bid_ntce_ord)`이고, 같은 공고번호에 서로 다른 차수를 별도 row로 저장하는 동작도 integration test로 고정했다. 하지만 `BidNoticeRepository.findByBidNtceNo`는 공고번호만 받아 단건을 반환하며 jOOQ 구현은 조건에 맞는 row에 `fetchOne`을 호출한다.
+
+같은 공고번호의 active 차수가 두 건 이상이면 이 메서드는 어떤 차수를 반환할지 결정할 수 없고 `TooManyRowsException`을 발생시킨다. 현재 테스트는 `findByBidNtceNo`를 호출할 때 항상 차수가 하나인 데이터만 준비해 이 경계를 놓친다.
+
+#### Proposed fix
+
+- 단건 조회 계약을 `findByBidNtceNoAndBidNtceOrd`처럼 composite key 기반으로 바꾼다.
+- 공고번호만으로 조회할 실제 요구가 있다면 반환형을 `List<BidNotice>`로 바꾸거나 최신 차수 선택 규칙을 명시한다.
+- 동일 공고번호/서로 다른 차수 두 건을 저장한 뒤 조회 계약을 검증하는 repository integration test를 추가한다.
+
+### [ ] P3. `BidNoticeJooqRepository.upsertAll`의 명시적 transaction 경계가 누락됨
+
+#### Finding
+
+M4 설계와 acceptance criteria는 외부 나라장터 API 호출을 transaction 밖에 두고 DB upsert만 짧은 transaction 안에서 수행하도록 정했다. 기존 구현도 페이지별 저장 블록을 `TransactionTemplate`로 감쌌다. 그러나 현재 service는 `upsertAll`을 직접 호출하고 repository/service 어디에도 `@Transactional` 또는 `TransactionTemplate` 경계가 없다.
+
+이 때문에 기존 key 조회, batch upsert, insert/update count 산정이 하나의 명시적 Spring transaction 계약으로 묶이지 않는다. 문서에는 해당 기준이 완료로 체크되어 있어 구현과 acceptance result도 어긋난다. 동시 count 오차는 별도 결정으로 deferred되어 있더라도, 페이지 단위 DB 작업의 transaction 경계 자체는 설계대로 고정할 필요가 있다.
+
+#### Proposed fix
+
+- 외부 API 호출을 포함한 `syncNotices` 전체가 아니라 `BidNoticeJooqRepository.upsertAll` 또는 별도 persistence executor의 page 단위 저장 메서드에 `@Transactional`을 적용한다.
+- repository integration test에서 중간 command가 DB 제약으로 실패할 때 같은 batch의 앞선 command도 남지 않는 rollback 동작을 검증한다.
+- `tasks/implement.md`의 M4 acceptance result는 실제 transaction 검증 후 완료 상태를 유지한다.
+
+#### Review validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*BidNoticeJooqRepositoryTest' --tests '*BidNoticeSyncServiceTest' --tests '*ArchitectureTest'
+```
+
+- focused repository/service/architecture tests: passed
+- 위 두 경계에 대한 테스트는 현재 없음
+- security review: 신규 인증/인가, secret, 동적 SQL 문자열, 민감 로그 노출 finding 없음
