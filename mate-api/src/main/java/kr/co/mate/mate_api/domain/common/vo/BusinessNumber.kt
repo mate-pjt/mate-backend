@@ -1,14 +1,10 @@
 package kr.co.mate.mate_api.domain.common.vo
 
-import jakarta.persistence.Column
-import jakarta.persistence.Embeddable
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import java.util.regex.Pattern
 
-@Embeddable
 class BusinessNumber(
-    @Column(name = "business_number", nullable = false, unique = true, length = 10)
     val value: String,
 ) {
     companion object {

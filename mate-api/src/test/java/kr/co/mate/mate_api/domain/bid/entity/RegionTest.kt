@@ -23,7 +23,6 @@ class RegionTest {
             assertThat(region.name).isEqualTo("서울특별시")
             assertThat(region.depth).isEqualTo(1)
             assertThat(region.parent).isNull()
-            assertThat(region.id).isNull()
         }
 
         @DisplayName("하위 Region을 생성하면 parent가 보존된다")
@@ -43,7 +42,6 @@ class RegionTest {
             assertThat(child.name).isEqualTo("강남구")
             assertThat(child.depth).isEqualTo(2)
             assertThat(child.parent).isEqualTo(parent)
-            assertThat(child.id).isNull()
         }
     }
 }

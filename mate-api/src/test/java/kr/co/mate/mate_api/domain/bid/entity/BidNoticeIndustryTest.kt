@@ -25,7 +25,6 @@ class BidNoticeIndustryTest {
             assertThat(bidNoticeIndustry.bidNotice).isEqualTo(bidNotice)
             assertThat(bidNoticeIndustry.industry).isEqualTo(industry)
             assertThat(bidNoticeIndustry.isMain).isFalse()
-            assertThat(bidNoticeIndustry.id).isNull()
         }
 
         @DisplayName("isMain을 true로 명시하면 true로 생성된다")
@@ -44,7 +43,6 @@ class BidNoticeIndustryTest {
             assertThat(bidNoticeIndustry.bidNotice).isEqualTo(bidNotice)
             assertThat(bidNoticeIndustry.industry).isEqualTo(industry)
             assertThat(bidNoticeIndustry.isMain).isTrue()
-            assertThat(bidNoticeIndustry.id).isNull()
         }
     }
 

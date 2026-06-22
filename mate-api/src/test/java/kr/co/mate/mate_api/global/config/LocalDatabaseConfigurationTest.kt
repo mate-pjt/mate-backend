@@ -9,7 +9,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class LocalDatabaseConfigurationTest {
-    @DisplayName("local DB profile은 mate_app을 바라보고 Flyway validate 모드로 동작한다")
+    @DisplayName("local DB profile은 mate_app을 바라보고 Flyway를 사용하며 JPA 설정이 없다")
     @Test
     fun applicationDbLocalProfile_targetsMateAppWithFlywayValidation() {
         val localProperties =
@@ -21,7 +21,7 @@ class LocalDatabaseConfigurationTest {
             .isEqualTo("jdbc:postgresql://localhost:5432/mate_app")
         assertThat(localProperties.getProperty("spring.datasource.username")).isEqualTo("mate")
         assertThat(localProperties.getProperty("spring.flyway.enabled")).isEqualTo(true)
-        assertThat(localProperties.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate")
+        assertThat(localProperties.containsProperty("spring.jpa.hibernate.ddl-auto")).isFalse()
     }
 
     @DisplayName("docker-compose의 기본 PostgreSQL DB는 mate_app이다")

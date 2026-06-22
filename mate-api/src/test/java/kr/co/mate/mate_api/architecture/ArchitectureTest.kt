@@ -5,10 +5,7 @@ import com.tngtech.archunit.junit.AnalyzeClasses
 import com.tngtech.archunit.junit.ArchTest
 import com.tngtech.archunit.lang.ArchRule
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
-import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.fields
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
-import jakarta.persistence.Entity
-import jakarta.persistence.OneToMany
 import org.springframework.web.bind.annotation.RestController
 
 @AnalyzeClasses(packages = ["kr.co.mate.mate_api"], importOptions = [ImportOption.DoNotIncludeTests::class])
@@ -27,15 +24,15 @@ class ArchitectureTest {
 
     @ArchTest
     @JvmField
-    val controllersShouldNotDependOnEntities: ArchRule =
+    val controllersShouldNotDependOnDomainModels: ArchRule =
         noClasses()
             .that()
             .resideInAPackage("..controller..")
             .should()
             .dependOnClassesThat()
-            .areAnnotatedWith(Entity::class.java)
+            .resideInAPackage("..domain..entity..")
             .allowEmptyShould(true)
-            .because("Controller는 Entity를 직접 다루지 않고 DTO를 사용해야 합니다. (헌법 제2장)")
+            .because("Controller는 도메인 모델을 직접 다루지 않고 DTO를 사용해야 합니다. (헌법 제2장)")
 
     @ArchTest
     @JvmField
@@ -51,40 +48,39 @@ class ArchitectureTest {
 
     @ArchTest
     @JvmField
-    val entitiesShouldNotHaveSetters: ArchRule =
+    val domainModelsShouldNotDependOnDtos: ArchRule =
         noClasses()
             .that()
-            .areAnnotatedWith(Entity::class.java)
-            .should()
-            .beAnnotatedWith("lombok.Setter")
-            .orShould()
-            .beAnnotatedWith("lombok.Data")
-            .allowEmptyShould(true)
-            .because("Entity에는 @Setter나 @Data를 절대 사용할 수 없습니다. (헌법 제3장)")
-
-    @ArchTest
-    @JvmField
-    val entitiesShouldNotDependOnDtos: ArchRule =
-        noClasses()
-            .that()
-            .areAnnotatedWith(Entity::class.java)
+            .resideInAPackage("..domain..entity..")
             .should()
             .dependOnClassesThat()
             .resideInAPackage("..dto..")
             .allowEmptyShould(true)
-            .because("Entity는 DTO에 의존해서는 안 됩니다. 변환은 Service나 DTO 내에서 수행해야 합니다. (헌법 제2장)")
+            .because("도메인 모델은 API DTO에 의존해서는 안 됩니다. (헌법 제2장)")
 
     @ArchTest
     @JvmField
-    val noOneToManyInEntities: ArchRule =
-        fields()
+    val productionCodeShouldNotDependOnJpaOrHibernate: ArchRule =
+        noClasses()
             .that()
-            .areDeclaredInClassesThat()
-            .areAnnotatedWith(Entity::class.java)
+            .resideInAPackage("kr.co.mate.mate_api..")
             .should()
-            .notBeAnnotatedWith(OneToMany::class.java)
+            .dependOnClassesThat()
+            .resideInAnyPackage("jakarta.persistence..", "org.hibernate..", "org.springframework.data.jpa..")
             .allowEmptyShould(true)
-            .because("컬렉션 조회가 필요하면 자식 Repository에서 findBy로 해결해야 하며, @OneToMany는 금지됩니다. (헌법 제3장)")
+            .because("영속성은 Flyway와 jOOQ를 사용하며 JPA/Hibernate에 의존하지 않습니다.")
+
+    @ArchTest
+    @JvmField
+    val generatedJooqTypesShouldStayOutOfUpperAndDomainLayers: ArchRule =
+        noClasses()
+            .that()
+            .resideInAnyPackage("..controller..", "..service..", "..dto..", "..usecase..", "..entity..", "..vo..")
+            .should()
+            .dependOnClassesThat()
+            .resideInAPackage("..generated.jooq..")
+            .allowEmptyShould(true)
+            .because("jOOQ generated 타입은 repository 구현 내부에서만 사용해야 합니다.")
 
     @ArchTest
     @JvmField

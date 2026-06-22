@@ -1,11 +1,12 @@
 package kr.co.mate.mate_api.domain.bid.service
 
-import kr.co.mate.mate_api.domain.bid.entity.BidNotice
-import kr.co.mate.mate_api.domain.bid.repository.BidNoticeBulkRepository
 import kr.co.mate.mate_api.domain.bid.repository.BidNoticeRepository
+import kr.co.mate.mate_api.domain.bid.repository.BidNoticeUpsertCommand
+import kr.co.mate.mate_api.domain.bid.repository.BidNoticeUpsertResult
 import kr.co.mate.mate_api.global.client.nara.NaraMarketClient
 import kr.co.mate.mate_api.global.client.nara.dto.NaraBidNoticeDto
-import org.junit.jupiter.api.Assertions.assertEquals
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
@@ -14,18 +15,13 @@ import org.mockito.ArgumentMatchers.anyList
 import org.mockito.ArgumentMatchers.anyString
 import org.mockito.InjectMocks
 import org.mockito.Mock
-import org.mockito.Mockito.any
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.eq
-import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.mockito.junit.jupiter.MockitoExtension
-import org.springframework.transaction.TransactionStatus
-import org.springframework.transaction.support.TransactionCallback
-import org.springframework.transaction.support.TransactionTemplate
 import java.time.LocalDateTime
 
 @ExtendWith(MockitoExtension::class)
@@ -36,346 +32,216 @@ class BidNoticeSyncServiceTest {
     @Mock
     private lateinit var bidNoticeRepository: BidNoticeRepository
 
-    @Mock
-    private lateinit var bidNoticeBulkRepository: BidNoticeBulkRepository
-
-    @Mock
-    private lateinit var transactionTemplate: TransactionTemplate
-
     @InjectMocks
     private lateinit var bidNoticeSyncService: BidNoticeSyncService
 
-    private fun setupTransactionTemplate() {
-        val mockStatus = mock(TransactionStatus::class.java)
-        `when`(transactionTemplate.execute(any(TransactionCallback::class.java))).thenAnswer { invocation ->
-            val callback = invocation.getArgument<TransactionCallback<*>>(0)
-            callback.doInTransaction(mockStatus)
-        }
+    @Test
+    @DisplayName("신규 공고 수집 시 upsert repository를 호출한다")
+    fun syncNotices_newNotices_callsUpsertRepository() {
+        val dto = bidNoticeDto(bidNtceNo = "202401", bidNtceOrd = "00", bidNtceNm = "공고1")
+
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1))).thenReturn(listOf(dto))
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(2))).thenReturn(emptyList())
+        `when`(bidNoticeRepository.upsertAll(anyList())).thenReturn(BidNoticeUpsertResult(insertedCount = 1, updatedCount = 0))
+
+        bidNoticeSyncService.syncNotices(FROM, TO)
+
+        verify(naraMarketClient).getBidNotices("1", "202606220900", "202606221000", 1)
+        verify(bidNoticeRepository, times(1)).upsertAll(anyList())
     }
 
     @Test
-    @DisplayName("신규_공고수집_정상적으로_BulkInsert됨")
-    fun syncNotices_NewNotices_BulkInsertsProperly() {
-        // given
-        setupTransactionTemplate()
-        val from = LocalDateTime.now().minusMinutes(30)
-        val to = LocalDateTime.now()
+    @DisplayName("페이지가 여러 개면 각 페이지마다 upsert를 호출한다")
+    fun syncNotices_multiplePages_callsUpsertPerPage() {
+        val page1 = bidNoticeDto(bidNtceNo = "P1", bidNtceOrd = "00", bidNtceNm = "공고1")
+        val page2 = bidNoticeDto(bidNtceNo = "P2", bidNtceOrd = "00", bidNtceNm = "공고2")
 
-        val mockDto1 =
-            NaraBidNoticeDto(
-                "202401",
-                "00",
-                "공고1",
-                "일반",
-                "일반",
-                "일반",
-                "2024-01-01 10:00:00",
-                "2024-01-02 10:00:00",
-                "2024-01-02 11:00:00",
-                "기관1",
-                "수요1",
-                1000L,
-                1000L,
-                "100.0",
-                "Y",
-                "N",
-                "N",
-                "N",
-                "N",
-                "N",
-                "N",
-                "1",
-                "url",
-                "file",
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1))).thenReturn(listOf(page1))
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(2))).thenReturn(listOf(page2))
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(3))).thenReturn(emptyList())
+        `when`(bidNoticeRepository.upsertAll(anyList()))
+            .thenReturn(
+                BidNoticeUpsertResult(insertedCount = 1, updatedCount = 0),
+                BidNoticeUpsertResult(insertedCount = 0, updatedCount = 1),
             )
 
-        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1)))
-            .thenReturn(listOf(mockDto1))
-        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(2)))
-            .thenReturn(emptyList())
+        bidNoticeSyncService.syncNotices(FROM, TO)
 
-        `when`(bidNoticeRepository.findByBidNtceNoInAndBidNtceOrdIn(anyList(), anyList())).thenReturn(emptyList())
-
-        // when
-        bidNoticeSyncService.syncNotices(from, to)
-
-        // then
-        verify(bidNoticeBulkRepository, times(1)).bulkInsert(anyList())
-    }
-
-    @Test
-    @DisplayName("기존_공고수집_정상적으로_DirtyChecking으로_Update됨")
-    fun syncNotices_ExistingNotices_UpdatesProperly() {
-        // given
-        setupTransactionTemplate()
-        val from = LocalDateTime.now().minusMinutes(30)
-        val to = LocalDateTime.now()
-
-        val mockDto1 =
-            NaraBidNoticeDto(
-                "202401",
-                "01",
-                "업데이트공고",
-                "일반",
-                "일반",
-                "일반",
-                "2024-01-01 10:00:00",
-                "2024-01-02 10:00:00",
-                "2024-01-02 11:00:00",
-                "기관1",
-                "수요1",
-                1000L,
-                1000L,
-                "100.0",
-                "Y",
-                "N",
-                "N",
-                "N",
-                "N",
-                "N",
-                "N",
-                "1",
-                "url",
-                "file",
-            )
-
-        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1)))
-            .thenReturn(listOf(mockDto1))
-        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(2)))
-            .thenReturn(emptyList())
-
-        val existingNotice =
-            BidNotice(
-                bidNtceNo = "202401",
-                bidNtceOrd = "01",
-                noticeName = "구 공고명",
-            )
-        `when`(bidNoticeRepository.findByBidNtceNoInAndBidNtceOrdIn(anyList(), anyList())).thenReturn(listOf(existingNotice))
-
-        // when
-        bidNoticeSyncService.syncNotices(from, to)
-
-        // then
-        assertEquals("업데이트공고", existingNotice.noticeName)
-        verify(bidNoticeBulkRepository, never()).bulkInsert(anyList())
-    }
-
-    @Test
-    @DisplayName("페이지네이션_순회_여러페이지를_정상조회함")
-    fun syncNotices_MultiplePages_IteratesCorrectly() {
-        // given
-        setupTransactionTemplate()
-        val from = LocalDateTime.now().minusMinutes(30)
-        val to = LocalDateTime.now()
-
-        val dtoPage1 =
-            NaraBidNoticeDto(
-                "P1",
-                "00",
-                "공고1",
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-            )
-        val dtoPage2 =
-            NaraBidNoticeDto(
-                "P2",
-                "00",
-                "공고2",
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-            )
-
-        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1)))
-            .thenReturn(listOf(dtoPage1))
-        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(2)))
-            .thenReturn(listOf(dtoPage2))
-        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(3)))
-            .thenReturn(emptyList())
-
-        `when`(bidNoticeRepository.findByBidNtceNoInAndBidNtceOrdIn(anyList(), anyList())).thenReturn(emptyList())
-
-        // when
-        bidNoticeSyncService.syncNotices(from, to)
-
-        // then
         verify(naraMarketClient, times(3)).getBidNotices(anyString(), anyString(), anyString(), anyInt())
-        verify(bidNoticeBulkRepository, times(2)).bulkInsert(anyList())
+        verify(bidNoticeRepository, times(2)).upsertAll(anyList())
     }
 
     @Test
-    @DisplayName("빈응답반환시_에러없이_정상종료됨")
-    fun syncNotices_EmptyResponse_TerminatesGracefully() {
-        // given
-        val from = LocalDateTime.now().minusMinutes(30)
-        val to = LocalDateTime.now()
+    @DisplayName("빈 응답이면 upsert를 호출하지 않고 종료한다")
+    fun syncNotices_emptyResponse_terminatesGracefully() {
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1))).thenReturn(emptyList())
 
-        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1)))
-            .thenReturn(emptyList())
+        bidNoticeSyncService.syncNotices(FROM, TO)
 
-        // when
-        bidNoticeSyncService.syncNotices(from, to)
-
-        // then
         verify(naraMarketClient, times(1)).getBidNotices(anyString(), anyString(), anyString(), anyInt())
-        verify(bidNoticeBulkRepository, never()).bulkInsert(anyList())
+        verify(bidNoticeRepository, never()).upsertAll(anyList())
     }
 
     @Test
-    @DisplayName("비정상날짜형식반환시_파싱에러발생하지않고_Null저장됨")
-    fun syncNotices_InvalidDate_ParsesAsNull() {
-        // given
-        setupTransactionTemplate()
-        val from = LocalDateTime.now().minusMinutes(30)
-        val to = LocalDateTime.now()
-
-        val mockDto1 =
-            NaraBidNoticeDto(
-                "202401",
-                "00",
-                "공고1",
-                "일반",
-                "일반",
-                "일반",
-                "잘못된날짜형식",
-                null,
-                null,
-                "기관1",
-                "수요1",
-                1000L,
-                1000L,
-                "100.0",
-                "Y",
-                "N",
-                "N",
-                "N",
-                "N",
-                "N",
-                "N",
-                "1",
-                "url",
-                "file",
+    @DisplayName("비정상 날짜 형식은 null로 변환해 upsert command에 담는다")
+    fun syncNotices_invalidDate_mapsDateFieldsToNull() {
+        val dto =
+            bidNoticeDto(
+                bidNtceNo = "202401",
+                bidNtceOrd = "00",
+                bidNtceNm = "공고1",
+                bidBeginDt = "잘못된날짜형식",
+                bidClseDt = "2026-06-23 18:00:00",
+                opengDt = "2026-06-24 10:30:00",
             )
+        var capturedCommands: List<BidNoticeUpsertCommand>? = null
 
-        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1)))
-            .thenReturn(listOf(mockDto1))
-        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(2)))
-            .thenReturn(emptyList())
-
-        `when`(bidNoticeRepository.findByBidNtceNoInAndBidNtceOrdIn(anyList(), anyList())).thenReturn(emptyList())
-
-        var capturedNotices: List<BidNotice>? = null
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1))).thenReturn(listOf(dto))
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(2))).thenReturn(emptyList())
         doAnswer { invocation ->
-            capturedNotices = invocation.getArgument(0)
-            null
-        }.`when`(bidNoticeBulkRepository).bulkInsert(anyList())
+            capturedCommands = invocation.getArgument(0)
+            BidNoticeUpsertResult(insertedCount = 1, updatedCount = 0)
+        }.`when`(bidNoticeRepository).upsertAll(anyList())
 
-        // when
-        bidNoticeSyncService.syncNotices(from, to)
+        bidNoticeSyncService.syncNotices(FROM, TO)
 
-        // then
-        assertEquals(1, capturedNotices?.size)
-        val notice = capturedNotices!![0]
-        assertEquals(null, notice.bidBeginDate)
-        assertEquals(null, notice.bidEndDate)
-        assertEquals(null, notice.openDate)
+        val command = requireNotNull(capturedCommands).single()
+        assertThat(command.bidBeginDate).isNull()
+        assertThat(command.bidEndDate).isEqualTo(LocalDateTime.of(2026, 6, 23, 18, 0))
+        assertThat(command.openDate).isEqualTo(LocalDateTime.of(2026, 6, 24, 10, 30))
     }
 
     @Test
-    @DisplayName("주요필드Null반환시_기본값으로_안전하게처리됨")
-    fun syncNotices_NullFields_UsesDefaults() {
-        // given
-        setupTransactionTemplate()
-        val from = LocalDateTime.now().minusMinutes(30)
-        val to = LocalDateTime.now()
+    @DisplayName("주요 필드가 null이면 기본값으로 변환해 upsert command에 담는다")
+    fun syncNotices_nullFields_usesDefaults() {
+        val dto = bidNoticeDto(bidNtceNo = "202401", bidNtceOrd = "00", bidNtceNm = "공고1")
+        var capturedCommands: List<BidNoticeUpsertCommand>? = null
 
-        val mockDto1 =
-            NaraBidNoticeDto(
-                "202401",
-                "00",
-                "공고1",
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-            )
-
-        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1)))
-            .thenReturn(listOf(mockDto1))
-        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(2)))
-            .thenReturn(emptyList())
-
-        `when`(bidNoticeRepository.findByBidNtceNoInAndBidNtceOrdIn(anyList(), anyList())).thenReturn(emptyList())
-
-        var capturedNotices: List<BidNotice>? = null
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1))).thenReturn(listOf(dto))
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(2))).thenReturn(emptyList())
         doAnswer { invocation ->
-            capturedNotices = invocation.getArgument(0)
-            null
-        }.`when`(bidNoticeBulkRepository).bulkInsert(anyList())
+            capturedCommands = invocation.getArgument(0)
+            BidNoticeUpsertResult(insertedCount = 1, updatedCount = 0)
+        }.`when`(bidNoticeRepository).upsertAll(anyList())
 
-        // when
-        bidNoticeSyncService.syncNotices(from, to)
+        bidNoticeSyncService.syncNotices(FROM, TO)
 
-        // then
-        assertEquals(1, capturedNotices?.size)
-        val notice = capturedNotices!![0]
-        assertEquals(0, notice.budgetAmount?.amount?.toInt())
-        assertEquals(0, notice.estimatedPrice?.amount?.toInt())
-        assertEquals(false, notice.isLocalRestricted)
-        assertEquals(false, notice.isPqRequired)
+        val command = requireNotNull(capturedCommands).single()
+        assertThat(command.budgetAmount?.longValue()).isEqualTo(0L)
+        assertThat(command.estimatedPrice?.longValue()).isEqualTo(0L)
+        assertThat(command.isLocalRestricted).isFalse()
+        assertThat(command.isPqRequired).isFalse()
+    }
+
+    @Test
+    @DisplayName("나라장터 DTO의 저장 대상 필드를 upsert command로 변환한다")
+    fun syncNotices_completeDto_mapsAllPersistedFields() {
+        val dto =
+            bidNoticeDto(
+                bidNtceNo = "20260622-001",
+                bidNtceOrd = "03",
+                bidNtceNm = "전체 필드 공고",
+                bidMethdNm = "전자입찰",
+                bidBeginDt = "2026-06-22 09:00:00",
+                bidClseDt = "2026-06-23 18:00:00",
+                opengDt = "2026-06-24 10:30:00",
+                ntceInsttNm = "공고기관",
+                dminsttNm = "수요기관",
+                asignBdgtAmt = 100_000L,
+                presmptPrce = 90_000L,
+                bidPrtcptLmtYn = "Y",
+                rgnDutyJntcontrctYn = "Y",
+                pqEvalYn = "Y",
+                dtlsBidYn = "Y",
+            )
+        var capturedCommands: List<BidNoticeUpsertCommand>? = null
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1))).thenReturn(listOf(dto))
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(2))).thenReturn(emptyList())
+        doAnswer { invocation ->
+            capturedCommands = invocation.getArgument(0)
+            BidNoticeUpsertResult(insertedCount = 1, updatedCount = 0)
+        }.`when`(bidNoticeRepository).upsertAll(anyList())
+
+        bidNoticeSyncService.syncNotices(FROM, TO)
+
+        val command = requireNotNull(capturedCommands).single()
+        assertThat(command.bidNtceNo).isEqualTo("20260622-001")
+        assertThat(command.bidNtceOrd).isEqualTo("03")
+        assertThat(command.noticeName).isEqualTo("전체 필드 공고")
+        assertThat(command.bidBeginDate).isEqualTo(LocalDateTime.of(2026, 6, 22, 9, 0))
+        assertThat(command.bidEndDate).isEqualTo(LocalDateTime.of(2026, 6, 23, 18, 0))
+        assertThat(command.openDate).isEqualTo(LocalDateTime.of(2026, 6, 24, 10, 30))
+        assertThat(command.orderAgencyName).isEqualTo("공고기관")
+        assertThat(command.demandAgencyName).isEqualTo("수요기관")
+        assertThat(command.orderingRegionName).isEqualTo("기타(API 추가조회 필요)")
+        assertThat(command.budgetAmount?.longValue()).isEqualTo(100_000L)
+        assertThat(command.estimatedPrice?.longValue()).isEqualTo(90_000L)
+        assertThat(command.isLocalRestricted).isTrue()
+        assertThat(command.isJointVentureMandatory).isTrue()
+        assertThat(command.isPqRequired).isTrue()
+        assertThat(command.isDetailedBid).isTrue()
+        assertThat(command.bidMethod).isEqualTo("전자입찰")
+    }
+
+    @Test
+    @DisplayName("repository 저장이 실패하면 예외를 전파하고 다음 페이지를 요청하지 않는다")
+    fun syncNotices_repositoryFailure_propagatesAndStopsPagination() {
+        val dto = bidNoticeDto(bidNtceNo = "FAIL-001", bidNtceOrd = "00", bidNtceNm = "실패 공고")
+        val failure = IllegalStateException("repository failure")
+        `when`(naraMarketClient.getBidNotices(anyString(), anyString(), anyString(), eq(1))).thenReturn(listOf(dto))
+        `when`(bidNoticeRepository.upsertAll(anyList())).thenThrow(failure)
+
+        assertThatThrownBy { bidNoticeSyncService.syncNotices(FROM, TO) }.isSameAs(failure)
+
+        verify(naraMarketClient, never()).getBidNotices(anyString(), anyString(), anyString(), eq(2))
+    }
+
+    private fun bidNoticeDto(
+        bidNtceNo: String,
+        bidNtceOrd: String,
+        bidNtceNm: String,
+        bidMethdNm: String? = null,
+        bidBeginDt: String? = null,
+        bidClseDt: String? = null,
+        opengDt: String? = null,
+        ntceInsttNm: String? = null,
+        dminsttNm: String? = null,
+        asignBdgtAmt: Long? = null,
+        presmptPrce: Long? = null,
+        bidPrtcptLmtYn: String? = null,
+        rgnDutyJntcontrctYn: String? = null,
+        pqEvalYn: String? = null,
+        dtlsBidYn: String? = null,
+    ): NaraBidNoticeDto =
+        NaraBidNoticeDto(
+            bidNtceNo = bidNtceNo,
+            bidNtceOrd = bidNtceOrd,
+            bidNtceNm = bidNtceNm,
+            ntceKindNm = null,
+            bidMethdNm = bidMethdNm,
+            cntrctCnclsMthdNm = null,
+            bidBeginDt = bidBeginDt,
+            bidClseDt = bidClseDt,
+            opengDt = opengDt,
+            ntceInsttNm = ntceInsttNm,
+            dminsttNm = dminsttNm,
+            asignBdgtAmt = asignBdgtAmt,
+            presmptPrce = presmptPrce,
+            sucsfbidLwltRate = null,
+            bidPrtcptLmtYn = bidPrtcptLmtYn,
+            ntceDscrptYn = null,
+            rgnDutyJntcontrctYn = rgnDutyJntcontrctYn,
+            pqEvalYn = pqEvalYn,
+            arsltCmptYn = null,
+            mtltyAdvcPsblYn = null,
+            dtlsBidYn = dtlsBidYn,
+            cmmnSpldmdMethdCd = null,
+            ntceSpecDocUrl1 = null,
+            ntceSpecFileNm1 = null,
+        )
+
+    companion object {
+        private val FROM: LocalDateTime = LocalDateTime.of(2026, 6, 22, 9, 0)
+        private val TO: LocalDateTime = LocalDateTime.of(2026, 6, 22, 10, 0)
     }
 }

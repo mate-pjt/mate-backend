@@ -23,7 +23,6 @@ class BidNoticeParticipationRegionTest {
 
             assertThat(participationRegion.bidNotice).isEqualTo(bidNotice)
             assertThat(participationRegion.region).isEqualTo(region)
-            assertThat(participationRegion.id).isNull()
         }
     }
 

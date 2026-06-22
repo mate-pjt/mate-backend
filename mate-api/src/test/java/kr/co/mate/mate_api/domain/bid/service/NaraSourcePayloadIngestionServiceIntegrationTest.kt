@@ -13,7 +13,6 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
-import org.springframework.test.context.TestPropertySource
 import org.springframework.transaction.annotation.Transactional
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -24,7 +23,6 @@ import java.time.OffsetDateTime
 @ActiveProfiles("local")
 @Transactional
 @Import(TestcontainersConfiguration::class)
-@TestPropertySource(properties = ["spring.jpa.hibernate.ddl-auto=none"])
 class NaraSourcePayloadIngestionServiceIntegrationTest {
     @Autowired
     private lateinit var service: NaraSourcePayloadIngestionService

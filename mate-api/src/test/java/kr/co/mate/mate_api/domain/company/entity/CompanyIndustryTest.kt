@@ -37,7 +37,6 @@ class CompanyIndustryTest {
 
             assertThat(ci.company).isEqualTo(company)
             assertThat(ci.industry).isEqualTo(industry)
-            assertThat(ci.id).isNull()
         }
     }
 }

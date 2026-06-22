@@ -648,6 +648,134 @@ cd mate-api
 
 ---
 
+## Active. M2-M6 jOOQ-only migration test workflow
+
+### Matrix source
+
+- Approval: user approved the revised M2-M6 matrix on 2026-06-22.
+- Implementation slices: `tasks/implement.md` Slice M2, M3, M4, M5, and M6.
+- Scope adjustment: no new global JPA-removal test slice; existing architecture rules remain part of final regression validation.
+
+### [x] M-T1. BidNotice jOOQ repository integration tests
+
+#### Goal
+
+Strengthen the PostgreSQL contract for empty input, duplicate commands, complete field mapping, audit timestamps, active reads, and soft-deleted rows.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeJooqRepositoryTest.kt`
+
+#### Scenarios
+
+- Empty commands return zero counts without inserting rows.
+- Duplicate keys in one batch converge to the last command and one inserted row.
+- Insert and update preserve all enum, money, nullable, boolean, and time fields.
+- Update preserves `created_at` and advances `updated_at` using a fixed `Clock`.
+- Upserting a soft-deleted row does not restore `deleted_at` or expose it through active reads.
+- All three read methods handle empty input and exclude soft-deleted rows.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*BidNoticeJooqRepositoryTest'
+```
+
+#### Result
+
+- `BidNoticeJooqRepositoryTest`: passed (17 tests).
+
+### [x] M-T2. BidNotice sync service unit tests
+
+#### Goal
+
+Verify request-window formatting, complete DTO-to-command mapping, isolated invalid-date handling, and failure boundaries without Spring or a database.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/service/BidNoticeSyncServiceTest.kt`
+
+#### Scenarios
+
+- `from` and `to` are formatted as `yyyyMMddHHmm`, and pagination starts at page 1.
+- Valid dates, amounts, agency names, and Y/N flags map to the expected upsert command.
+- Only an invalid date field becomes null while valid date fields remain parsed.
+- A repository failure is propagated and prevents the next page request.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*BidNoticeSyncServiceTest'
+```
+
+#### Result
+
+- `BidNoticeSyncServiceTest`: passed.
+
+### [x] M-T3. Plain domain model and value object regression
+
+#### Goal
+
+Confirm that removing JPA annotations and converters did not change existing domain construction, state, validation, normalization, or Clock-based behavior.
+
+#### Existing tests reused
+
+- bid relation and `Money` tests
+- company, member, auth domain tests
+- common value object tests
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*RegionTest' --tests '*BidNoticeAttachmentTest' \
+  --tests '*BidNoticeIndustryTest' --tests '*BidNoticeParticipationRegionTest' \
+  --tests '*MoneyTest' --tests '*CompanyTest' --tests '*CompanyIndustryTest' \
+  --tests '*MemberTest' --tests '*MemberRoleTest' --tests '*EmailTest' \
+  --tests '*AddressTest' --tests '*PhoneNumberTest' --tests '*BusinessNumberTest'
+```
+
+#### Result
+
+- Focused bid relation, Money, company, member, auth, and common value object tests: passed.
+
+### [x] M-T4. Final regression validation
+
+#### Scope
+
+- Reuse the existing `ArchitectureTest`; do not add new global JPA-removal tests.
+- Re-run source payload integration tests affected by Spring context changes.
+- Run Kotlin style and the complete Gradle test suite.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*ArchitectureTest' --tests '*LocalDatabaseConfigurationTest' \
+  --tests '*MateApiApplicationTests' --tests '*BidNoticeSourcePayloadJooqRepositoryTest' \
+  --tests '*NaraSourcePayloadIngestionServiceIntegrationTest' \
+  --tests '*NaraSourcePayloadUniqueConflictIntegrationTest'
+./gradlew ktlintCheck
+./gradlew test
+```
+
+#### Result
+
+- Existing architecture, local configuration, application context, and source payload regression tests: passed.
+- `ktlintCheck`: passed.
+- Full `./gradlew test`: passed.
+
+### Excluded and deferred
+
+- B4 controller HTTP and validation tests: controller is not implemented.
+- B5 internal API security tests: security policy is not implemented.
+- Company/member/auth database constraints: defer until their jOOQ repositories exist.
+- Concurrent insert/update count accuracy: pre-query-based counts are not a concurrency guarantee; requires a separate product and implementation decision.
+
+---
+
 ## Active. J2/J3 jOOQ source payload persistence workflow
 
 ### Matrix source
