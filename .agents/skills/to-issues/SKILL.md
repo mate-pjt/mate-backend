@@ -19,7 +19,11 @@ Break approved work into small, verifiable slices that the implement or test wor
    - test slices: `tasks/test.md`
    - review follow-ups: `tasks/review.md`
    - inspect preflight criteria or current QC queue: `tasks/inspect.md`
-7. Read `references/original-guidance.md` only when deeper tracer-bullet or issue-writing guidance is needed.
+7. Compare `implementation_plan.md` `active_track` with the target task document `track` before writing:
+   - preserve completed slices when the track is unchanged.
+   - when a different previous track is fully closed, replace only the current workflow's task document and set its `track` to the new value.
+   - never create a task archive; use Git history.
+8. Read `references/original-guidance.md` only when deeper tracer-bullet or issue-writing guidance is needed.
 
 ## Slice Rules
 

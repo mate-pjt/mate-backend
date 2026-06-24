@@ -1,5 +1,7 @@
 # mate-backend jOOQ-only 전환 및 나라장터 수집 1차 설계안
 
+active_track: source-payload-normalization
+
 ## 0. 결정 사항 요약
 
 이번 1차 목표는 **JPA/Hibernate 의존을 먼저 제거하고, mate-backend를 Flyway + jOOQ 중심 구조로 정리한 뒤, Airflow가 수집한 나라장터 공사 공고 원본 JSON을 Spring Boot가 받아 PostgreSQL JSONB와 도메인 테이블에 저장하는 최소 파이프라인**을 만드는 것이다.

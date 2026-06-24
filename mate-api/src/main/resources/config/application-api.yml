@@ -13,3 +13,13 @@ mate:
   internal-api:
     ingestion-token: ${MATE_BACKEND_INGESTION_TOKEN:}
     token-required: ${MATE_INTERNAL_API_TOKEN_REQUIRED:false}
+
+  source-payload:
+    async-concurrency: ${MATE_SOURCE_PAYLOAD_ASYNC_CONCURRENCY:4}
+    processing-timeout: ${MATE_SOURCE_PAYLOAD_PROCESSING_TIMEOUT:5m}
+    retry-delay: ${MATE_SOURCE_PAYLOAD_RETRY_DELAY:1m}
+    max-processing-attempts: ${MATE_SOURCE_PAYLOAD_MAX_PROCESSING_ATTEMPTS:3}
+    recovery-fixed-delay: ${MATE_SOURCE_PAYLOAD_RECOVERY_FIXED_DELAY:1m}
+    recovery-batch-size: ${MATE_SOURCE_PAYLOAD_RECOVERY_BATCH_SIZE:100}
+    recovery-lock-at-least-for: ${MATE_SOURCE_PAYLOAD_RECOVERY_LOCK_AT_LEAST_FOR:5s}
+    recovery-lock-at-most-for: ${MATE_SOURCE_PAYLOAD_RECOVERY_LOCK_AT_MOST_FOR:5m}

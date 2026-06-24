@@ -1,6 +1,7 @@
 # Backend 테스트 작업표
 
 status: active
+track: source-payload-normalization
 
 이 문서는 `mate-backend` test workflow가 관리한다. 구현 작업표는 `tasks/implement.md`에 둔다.
 
@@ -19,6 +20,741 @@ status: active
 - 이 문서는 테스트 계획, 테스트 slice, 검증 명령, 완료 상태만 관리한다.
 
 ---
+
+## Active. S8-1 event envelope and async executor workflow
+
+### Matrix source
+
+- Approval: user approved the S8-1 matrix on 2026-06-24.
+- Active track: `source-payload-normalization`.
+- Context mismatch: this file header still says `legacy-mixed-history`; previous completed test history is preserved and this S8 section records the current track without deleting old history.
+- Workboard: `../mate-docs/workboard/source-payload-normalization.md` says S8-1 Implement Done and Test Done.
+- Implementation slice: `tasks/implement.md` Slice S8-1.
+- Production files:
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/event/MateEvent.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/event/MateEventPayload.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/event/MateEventType.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/config/AsyncConfig.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/config/properties/SourcePayloadProperties.kt`
+  - `mate-api/src/main/resources/config/application-api.yml`
+- Existing coverage: `PropertiesBindingTest` verifies default `SourcePayloadProperties` values; ingestion/event listener tests use `MateEvent` indirectly.
+- Excluded: actual source payload event listener routing is covered in S8-6; recovery behavior is covered in S8-7; load/connection-pool saturation is operational testing.
+
+### [x] S8-1-T1. MateEvent envelope contract
+
+#### Goal
+
+Verify that `MateEvent` preserves concrete payload generic type, delegates event type to payload, and uses injected `Clock`/version values.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/event/MateEventTest.kt`
+
+#### Scenarios
+
+- Events created from two different payload classes expose different `ResolvableType` generic payload types.
+- Event type is read from the payload.
+- `occurredAt` uses the fixed test `Clock`.
+- Default version is `1`; custom version is preserved.
+- Event ID is generated.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*MateEventTest'
+```
+
+#### Result
+
+- `MateEventTest`: passed with concrete payload `ResolvableType`, payload-owned event type, fixed-clock `occurredAt`, generated event ID, default version, and custom version coverage.
+
+### [x] S8-1-T2. Source payload async executor contract
+
+#### Goal
+
+Verify that `AsyncConfig` creates the named source payload executor with virtual-thread execution, source payload thread prefix, and concurrency-limit rejection.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/AsyncConfigTest.kt`
+
+#### Scenarios
+
+- `sourcePayloadTaskExecutor` executes work on a virtual thread whose name starts with `source-payload-`.
+- With `asyncConcurrency=1`, a second task submitted while the first task is blocked is rejected.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*AsyncConfigTest'
+```
+
+#### Result
+
+- `AsyncConfigTest`: passed with source payload virtual-thread execution, `source-payload-` thread name prefix, and concurrency-limit rejection coverage.
+
+### [x] S8-1-T3. Source payload property override binding
+
+#### Goal
+
+Verify that source payload async and recovery settings can be overridden by properties, not only by defaults from `application-api.yml`.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/PropertiesBindingTest.kt`
+
+#### Scenarios
+
+- Override `async-concurrency`, `processing-timeout`, `retry-delay`, `max-processing-attempts`, `recovery-fixed-delay`, `recovery-batch-size`, and recovery lock durations.
+- Bound `SourcePayloadProperties` values exactly match override values.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*PropertiesBindingTest'
+```
+
+#### Result
+
+- `PropertiesBindingTest`: passed with default and override binding for source payload async, processing, retry, recovery batch, and recovery lock settings.
+
+### S8-1 final result
+
+- `MateEventTest`: passed.
+- `AsyncConfigTest`: passed.
+- `PropertiesBindingTest`: passed.
+- Focused S8-1 validation passed:
+
+```bash
+cd mate-api
+./gradlew test --tests '*MateEventTest' --tests '*AsyncConfigTest' --tests '*PropertiesBindingTest'
+```
+
+## Active. S8-2 source payload processing persistence workflow
+
+### Matrix source
+
+- Approval: user approved the S8-2 matrix on 2026-06-24.
+- Active track: `source-payload-normalization`.
+- Workboard: `../mate-docs/workboard/source-payload-normalization.md` says S8-2 Implement Done and Test Done.
+- Implementation slice: `tasks/implement.md` Slice S8-2.
+- Production files:
+  - `mate-api/src/main/resources/db/migration/V5__add_source_payload_processing.sql`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/entity/enums/SourcePayloadStatus.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/entity/enums/SourcePayloadFailureResolutionStatus.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/SourcePayloadProcessingPort.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/command/SourcePayloadClaimCommand.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/command/SourcePayloadFailureSaveCommand.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/result/SourcePayloadClaimResult.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/SourcePayloadProcessingPersistenceAdapter.kt`
+- Existing coverage: `SourcePayloadProcessingPersistenceAdapterTest` verifies recovery candidate filtering and limit behavior.
+- Excluded: page writer stale-token rollback is covered by S8-5; scheduler resubmission is covered by S8-7; real multi-server ShedLock E2E is replaced by DB claim/fencing integration coverage.
+
+### [x] S8-2-T1. Claim and fencing integration contract
+
+#### Goal
+
+Verify that source payload processing claim is atomic, status-aware, soft-delete-aware, and protected by processing-token fencing.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/SourcePayloadProcessingPersistenceAdapterTest.kt`
+
+#### Scenarios
+
+- `RECEIVED` row claim changes DB row to `PROCESSING`, stores token/startedAt, increments attempt count, clears retry time, and returns a claim snapshot.
+- Claiming the same payload twice only succeeds once.
+- Due `RETRY_WAIT` and stale `PROCESSING` can be claimed; future retry and fresh processing cannot.
+- Current processing token can read `findClaimForUpdate`; wrong token, completed row, and soft-deleted row return null.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*SourcePayloadProcessingPersistenceAdapterTest'
+```
+
+#### Result
+
+- `SourcePayloadProcessingPersistenceAdapterTest`: passed with `RECEIVED` claim state transition, concurrent duplicate claim fencing, due retry/stale processing reclaim, fresh/future claim exclusion, token-based `findClaimForUpdate`, completed-row exclusion, and soft-delete exclusion coverage.
+
+### [x] S8-2-T2. Failure record upsert and schema contract
+
+#### Goal
+
+Verify that item-level parse/normalization failures are stored with raw JSONB and enforce FK, unique, and check constraints.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/SourcePayloadProcessingPersistenceAdapterTest.kt`
+
+#### Scenarios
+
+- Failure command stores item index, source item key, error code/field/message, raw item JSONB, and `OPEN` resolution status.
+- Saving the same `(source_payload_id, item_index)` again updates the existing row, resets resolution status to `OPEN`, and clears `resolved_at`.
+- Missing parent source payload and negative item index are rejected by DB constraints.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*SourcePayloadProcessingPersistenceAdapterTest'
+```
+
+#### Result
+
+- `SourcePayloadProcessingPersistenceAdapterTest`: passed with raw JSONB persistence, error metadata persistence, `(source_payload_id, item_index)` upsert, resolution reset, FK rejection, and negative `item_index` check constraint coverage.
+
+### [x] S8-2-T3. S8-2 focused regression
+
+#### Goal
+
+Run the full S8-2 persistence adapter integration test class after claim/fencing/failure coverage is added.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*SourcePayloadProcessingPersistenceAdapterTest'
+```
+
+#### Result
+
+- Focused S8-2 validation passed:
+
+```bash
+cd mate-api
+./gradlew test --tests '*SourcePayloadProcessingPersistenceAdapterTest'
+```
+
+### S8-2 final result
+
+- `SourcePayloadProcessingPersistenceAdapterTest`: passed 10 tests.
+- Claim/fencing coverage now verifies atomic claim behavior, concurrent duplicate claim exclusion, stale processing reclaim, retry timing gates, processing-token fencing, completed row exclusion, and soft-delete exclusion.
+- Failure persistence coverage now verifies raw JSONB/error field storage, `(source_payload_id, item_index)` upsert, resolution reset, FK enforcement, and item index check enforcement.
+
+## Active. S8-3 Nara bid notice payload parser workflow
+
+### Matrix source
+
+- Approval: user approved the S8-3 matrix on 2026-06-24.
+- Active track: `source-payload-normalization`.
+- Context mismatch: S8-3 implementation handoff still references the original `domain/bid/service` parser path, but S8-R moved the parser to `application/service/bid/sourcepayload/parser`; this test slice targets the current production path.
+- Workboard: `../mate-docs/workboard/source-payload-normalization.md` says S8-3 Implement Done and Test Done.
+- Implementation slice: `tasks/implement.md` Slice S8-3.
+- Production files:
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/parser/NaraBidNoticePayloadParser.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/parser/NaraBidNoticeParseResult.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/parser/NaraBidNoticeParsedItem.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/parser/NaraBidNoticeParseFailure.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/parser/NaraBidNoticeBatchFailure.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/parser/NaraBidNoticeParseErrorCode.kt`
+- Existing coverage: no parser-specific unit test exists; processing-service integration tests cover parser behavior only indirectly.
+- Excluded: parser-to-upsert mapping is covered by S8-4; parser result persistence/status transition is covered by S8-5; recovery/retry routing is covered by S8-7.
+
+### [x] S8-3-T1. Parser envelope, resultCode, item extraction, item failure, and raw JSON contract
+
+#### Goal
+
+Verify the pure parser contract for Nara response envelope failures, resultCode policy, item shape variants, item-level data-quality failures, partial success, and raw item JSON preservation.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/parser/NaraBidNoticePayloadParserTest.kt`
+
+#### Scenarios
+
+- Missing `response` and scalar `response.body.items` return `INVALID_ENVELOPE` batch failure.
+- `resultCode=03` is treated as a successful empty result; non-success result code returns `NARA_RESULT_ERROR`.
+- `items.item` array, `items.item` object, and direct `body.items` array are parsed while preserving item index and source item key.
+- Missing `bidNtceNo`, missing `bidNtceOrd`, invalid date, invalid number, and non-object item are isolated as item failures.
+- Mixed valid and invalid items keep parsing valid items after failures.
+- Failure `rawItemJson` preserves the original item content.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*NaraBidNoticePayloadParserTest'
+```
+
+#### Result
+
+- `NaraBidNoticePayloadParserTest`: passed with envelope batch failure, resultCode success/failure policy, `items.item` array/object parsing, direct `body.items` array parsing, item-level required-key/date/number/non-object failures, partial success, and raw JSON preservation coverage.
+
+### S8-3 final result
+
+- `NaraBidNoticePayloadParserTest`: passed 13 tests.
+- Parser coverage now verifies batch failure versus item failure boundaries, Nara resultCode policy, item shape compatibility, source item key/index preservation, item failure isolation, and raw item JSON preservation.
+
+## Active. S8-R hexagonal package boundary regression workflow
+
+### Matrix source
+
+- Approval: user approved the S8-R matrix on 2026-06-24.
+- Active track: `source-payload-normalization`.
+- Workboard: `../mate-docs/workboard/source-payload-normalization.md` says S8-R Implement Done and Test Done.
+- Implementation slice: `tasks/implement.md` Slice S8-R.
+- Production files:
+  - `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/*`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/scheduler/bid/BidNoticeSyncScheduler.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/nara/*`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/*`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/*`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/*`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/nara/*`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/*`
+- Existing coverage: controller, service, and Nara client behavior tests already verify the moved classes at runtime; `ArchitectureTest` has older package rules for controller/repository/JPA/jOOQ boundaries.
+- Excluded: S8-R2 port subpackage responsibility split, S8-R3 legacy package cleanup, and S8-R4 Money VO relocation are separate slices.
+
+### [x] S8-R-T1. Hexagonal package boundary architecture regression
+
+#### Goal
+
+Verify that S8-R's adapter/application/domain boundaries stay enforced after the package move.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/architecture/ArchitectureTest.kt`
+
+#### Scenarios
+
+- `application.service` does not depend on inbound adapters, outbound Nara adapter DTOs, or generated jOOQ types.
+- `adapter.input.web` does not depend on outbound adapters, output ports, or generated jOOQ types.
+- outbound Nara DTOs do not leak into `application`, `domain`, or inbound adapters.
+- `application`, `adapter.input`, and `domain` do not depend on generated jOOQ types under the new hexagonal package names.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*ArchitectureTest'
+```
+
+#### Result
+
+- `ArchitectureTest`: passed with application service adapter/jOOQ isolation, inbound web adapter outbound-detail isolation, outbound Nara DTO leak prevention, and generated jOOQ isolation under the new hexagonal package names.
+
+### S8-R final result
+
+- `ArchitectureTest`: passed.
+- S8-R architecture regression now enforces the package boundary introduced by the hexagonal refactor.
+
+## Active. S8-R2 input/output port responsibility split regression workflow
+
+### Matrix source
+
+- Approval: user approved the S8-R2 matrix on 2026-06-24.
+- Active track: `source-payload-normalization`.
+- Workboard: `../mate-docs/workboard/source-payload-normalization.md` says S8-R2 Implement Done and Test Done.
+- Implementation slice: `tasks/implement.md` Slice S8-R2.
+- Production files:
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/BidNoticeSyncUseCase.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/sourcepayload/*`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/*`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/*`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/*`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/*`
+- Existing coverage: persistence adapter and service tests compile and run through the new port packages; `ArchitectureTest` already covers broad hexagonal boundaries from S8-R.
+- Excluded: S8-R3 legacy test package cleanup, S8-R4 Money VO relocation, and S8-4 mapper behavior are separate slices.
+
+### [x] S8-R2-T1. Input/output bid port subpackage architecture regression
+
+#### Goal
+
+Verify that bid input/output ports stay split by `notice` and `sourcepayload` responsibility and that output port contract types remain in role-specific subpackages.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/architecture/ArchitectureTest.kt`
+
+#### Scenarios
+
+- No production class is declared directly in `application.port.input.bid`.
+- No production class is declared directly in `application.port.out.bid`.
+- `application.port.input.bid.notice` does not depend on `application.port.input.bid.sourcepayload`.
+- `application.port.out.bid.notice` does not depend on `application.port.out.bid.sourcepayload`.
+- `application.port.out.bid.sourcepayload` does not depend on `application.port.out.bid.notice`.
+- Output port `*Command`, `*Result`, and `*Key` types live in `command`, `result`, and `model` subpackages.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*ArchitectureTest'
+```
+
+#### Result
+
+- `ArchitectureTest`: passed with bid input/output port root package guards, notice/sourcepayload port independence, and output port command/result/model package placement coverage.
+
+### S8-R2 final result
+
+- `ArchitectureTest`: passed.
+- S8-R2 architecture regression now enforces bid input/output port subpackage responsibility split.
+
+## Active. S8-R3 legacy test package layout regression workflow
+
+### Matrix source
+
+- Approval: user approved the S8-R3 matrix on 2026-06-24.
+- Active track: `source-payload-normalization`.
+- Workboard: `../mate-docs/workboard/source-payload-normalization.md` says S8-R3 Implement Done and Test Done.
+- Implementation slice: `tasks/implement.md` Slice S8-R3.
+- Current source layout:
+  - adapter tests live under `mate-api/src/test/java/kr/co/mate/mate_api/adapter/*`.
+  - application orchestration tests live under `mate-api/src/test/java/kr/co/mate/mate_api/application/service/*`.
+  - `domain/bid` test source currently contains entity tests only.
+  - legacy `global/client/nara` test path is absent.
+- Existing coverage: implementation validation used `rg`/full Gradle checks; no automated test prevents legacy test package paths from returning.
+- Excluded: production architecture boundary is covered by S8-R/S8-R2; Money test relocation is covered by S8-R4.
+
+### [x] S8-R3-T1. Test source legacy package layout regression
+
+#### Goal
+
+Verify that test source files stay in the hexagonal package layout and do not return to legacy `domain/bid/*` layer packages or `global/client/nara`.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/architecture/TestSourcePackageLayoutTest.kt`
+
+#### Scenarios
+
+- Test source has no legacy `domain/bid/controller`, `domain/bid/dto`, `domain/bid/repository`, `domain/bid/scheduler`, `domain/bid/service`, or `domain/bid/usecase` path/package.
+- Test source has no legacy `global/client/nara` path/package.
+- `domain/bid` test source contains only `entity` or `vo` packages.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*TestSourcePackageLayoutTest'
+```
+
+#### Result
+
+- `TestSourcePackageLayoutTest`: passed with legacy domain bid layer package/path absence, legacy global client Nara package/path absence, and domain bid test source scope coverage.
+
+### S8-R3 final result
+
+- `TestSourcePackageLayoutTest`: passed.
+- S8-R3 regression now prevents test source files from returning to legacy domain/global package layout.
+
+## Active. S8-R4 Money common value object regression workflow
+
+### Matrix source
+
+- Approval: user approved the S8-R4 matrix on 2026-06-24.
+- Active track: `source-payload-normalization`.
+- Workboard: `../mate-docs/workboard/source-payload-normalization.md` says S8-R4 Implement Done and Test Done.
+- Implementation slice: `tasks/implement.md` Slice S8-R4.
+- Production files:
+  - `mate-api/src/main/java/kr/co/mate/mate_api/domain/common/vo/Money.kt`
+  - Money import users under bid entity, mapper, command, and persistence adapter code.
+- Existing coverage: `MoneyTest` already verifies Money creation, normalization, equality/hashCode, exception policy, `ZERO`, and boundary values.
+- Excluded: bid-specific money wrapper types and S8-4 mapper amount conversion are separate design/feature concerns.
+
+### [x] S8-R4-T1. Money common VO behavior and legacy bid Money regression
+
+#### Goal
+
+Verify that Money behavior is preserved after moving to common VO and that production/test source does not return to the legacy `domain.bid.vo` package.
+
+#### Target test files
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/common/vo/MoneyTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/architecture/TestSourcePackageLayoutTest.kt`
+
+#### Scenarios
+
+- Existing `MoneyTest` focused regression passes under `domain.common.vo`.
+- Source scan rejects `domain.bid.vo.Money`, `domain.bid.vo.wons`, and `kr.co.mate.mate_api.domain.bid.vo` imports/packages.
+- Source scan rejects production/test `domain/bid/vo` path.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*MoneyTest' --tests '*TestSourcePackageLayoutTest'
+```
+
+#### Result
+
+- `MoneyTest`: passed with common Money creation, normalization, equality/hashCode, exception policy, `ZERO`, and boundary value coverage.
+- `TestSourcePackageLayoutTest`: passed with legacy bid Money import/package/path absence coverage.
+
+### S8-R4 final result
+
+- `MoneyTest`: passed.
+- `TestSourcePackageLayoutTest`: passed.
+- S8-R4 regression now preserves common Money behavior and prevents returning to the legacy `domain.bid.vo` package/path.
+
+## Active. S8-4 parser result to bid notice upsert command workflow
+
+### Matrix source
+
+- Approval: user approved the S8-4 matrix on 2026-06-24.
+- Active track: `source-payload-normalization`.
+- Workboard: `../mate-docs/workboard/source-payload-normalization.md` says S8-4 Implement Done and Test Done.
+- Implementation slice: `tasks/implement.md` Slice S8-4.
+- Production files:
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/NaraBidNoticeUpsertCommandMapper.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/BidNoticeSyncService.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/command/BidNoticeUpsertCommand.kt`
+- Existing coverage: `NaraBidNoticeUpsertCommandMapperTest` verifies direct Nara model mapping, parsed item raw JSON mapping, null/default direct mapping, and parsed item order preservation.
+- Excluded: page writer connection is S8-5; parser data-quality filtering is S8-3; persistence upsert behavior is covered by persistence adapter tests and S8-5.
+
+### [x] S8-4-T1. Mapper key, default, date, amount, and flag boundary regression
+
+#### Goal
+
+Verify mapper boundaries for composite keys, parsed-item key precedence, invalid/blank date handling, missing amount defaults, and strict Y/N flag conversion.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/NaraBidNoticeUpsertCommandMapperTest.kt`
+
+#### Scenarios
+
+- Same `bidNtceNo` with different `bidNtceOrd` creates different command keys.
+- Parsed item command identity comes from `NaraBidNoticeParsedItem`, not raw JSON key fields.
+- Direct Nara model invalid/blank dates map to null while valid date fields still parse.
+- Parsed item blank date and missing amount fields map to null and `Money.ZERO`.
+- Non-`Y` flag values map to false.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*NaraBidNoticeUpsertCommandMapperTest'
+```
+
+#### Result
+
+- `NaraBidNoticeUpsertCommandMapperTest`: passed with composite-key boundaries, parsed item key precedence, invalid/blank date handling, missing amount defaults, and strict non-`Y` flag conversion coverage.
+
+### S8-4 final result
+
+- `NaraBidNoticeUpsertCommandMapperTest`: passed.
+- S8-4 mapper regression now covers key identity, source payload parser identity handoff, date/amount defaults, and Y/N flag boundaries.
+
+## Active. S8-5 page processing transaction and status transition workflow
+
+### Matrix source
+
+- Approval: user approved the S8-5 matrix on 2026-06-24.
+- Active track: `source-payload-normalization`.
+- Workboard: `../mate-docs/workboard/source-payload-normalization.md` says S8-5 Implement Done and Test Done.
+- Implementation slice: `tasks/implement.md` Slice S8-5.
+- Production files:
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadProcessingService.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadPageWriter.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadFailureRecorder.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadClaimService.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/SourcePayloadProcessingPort.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/config/properties/SourcePayloadProperties.kt`
+- Existing coverage: `NaraSourcePayloadProcessingServiceIntegrationTest` verifies full success, item failure partial success, batch failure, and page-write transaction rollback followed by `RETRY_WAIT`.
+- Excluded: recovery scheduler re-submission and `FAILED` exclusion are covered by S8-7; stale claim/token fencing is covered by S8-2 persistence tests and S8-5 page-writer behavior.
+
+### [x] S8-5-T1. Page-write system failure final-attempt regression
+
+#### Goal
+
+Verify that a page-write system failure rolls back page effects and marks the source payload `FAILED`, not `RETRY_WAIT`, once the claim reaches `maxProcessingAttempts`.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadProcessingServiceIntegrationTest.kt`
+
+#### Scenarios
+
+- A source payload whose `processing_attempt_count` is one below the configured maximum is claimed and then fails during bid notice upsert.
+- The page-write transaction rolls back inserted notices and item failure rows.
+- The independent failure-record transaction marks the source payload `FAILED`, sets `processed_at`, keeps `next_retry_at` null, and records the system failure message.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*NaraSourcePayloadProcessingServiceIntegrationTest'
+```
+
+#### Result
+
+- `NaraSourcePayloadProcessingServiceIntegrationTest`: passed with last-attempt page-write failure coverage.
+- The new regression verifies that the source payload moves to `FAILED`, `next_retry_at` remains null, the attempt count reaches the configured maximum, and page-write effects are rolled back.
+
+### S8-5 final result
+
+- `NaraSourcePayloadProcessingServiceIntegrationTest`: passed 5 tests.
+- S8-5 now covers success, partial item failure, batch failure, retryable page-write system failure, and final-attempt page-write system failure.
+
+## Active. S8-6 event based immediate processing workflow
+
+### Matrix source
+
+- Approval: user approved the S8-6 matrix on 2026-06-24.
+- Active track: `source-payload-normalization`.
+- Workboard: `../mate-docs/workboard/source-payload-normalization.md` says S8-6 Implement Done and Test Done.
+- Implementation slice: `tasks/implement.md` Slice S8-6.
+- Production files:
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadIngestionService.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/event/SourcePayloadReceivedPayload.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/event/SourcePayloadReceivedEventListener.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadProcessingDispatcher.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/global/config/AsyncConfig.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/NaraSourcePayloadController.kt`
+- Existing coverage: service unit tests verify new-save event publication and duplicate no-publication; listener integration tests verify commit/rollback event timing; dispatcher unit tests verify ID forwarding and exception swallowing; async config tests verify executor prefix/concurrency behavior.
+- Excluded: recovery after event loss or async submission failure is covered by S8-7; operational executor saturation/load testing is out of scope.
+
+### [x] S8-6-T1. HTTP response and actual async executor integration regression
+
+#### Goal
+
+Verify that a new source payload HTTP ingest request returns before normalization completes and that the processing use case runs through the actual source payload async executor.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadAsyncIntegrationTest.kt`
+
+#### Scenarios
+
+- A new HTTP ingest request returns `201 Created`, `duplicate=false`, and `RECEIVED` while the processing use case is blocked.
+- The processing use case is called after commit with the saved source payload ID.
+- Processing runs on a different thread whose name starts with `source-payload-`.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*SourcePayloadAsyncIntegrationTest'
+```
+
+#### Result
+
+- `SourcePayloadAsyncIntegrationTest`: passed with actual HTTP ingest, transaction event, dispatcher proxy, and source payload async executor wiring.
+- The regression verifies that the HTTP response returns while normalization is still blocked, processing receives the saved source payload ID after commit, and execution happens on a `source-payload-` thread.
+
+### S8-6 final result
+
+- `SourcePayloadAsyncIntegrationTest`: passed 1 test.
+- S8-6 now covers service event publication, duplicate no-publication, commit/rollback listener timing, dispatcher exception isolation, HTTP non-blocking response behavior, and actual async executor dispatch.
+
+## Active. S8-7 recovery scheduler and bounded retry workflow
+
+### Matrix source
+
+- Approval: user approved the S8-7 matrix on 2026-06-24.
+- Active track: `source-payload-normalization`.
+- Workboard: `../mate-docs/workboard/source-payload-normalization.md` says S8-7 Implement Done and Test Done.
+- Implementation slice: `tasks/implement.md` Slice S8-7.
+- Production files:
+  - `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/scheduler/bid/SourcePayloadRecoveryScheduler.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadRecoveryService.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadProcessingDispatcher.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadClaimService.kt`
+  - `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/SourcePayloadProcessingPersistenceAdapter.kt`
+- Existing coverage: scheduler unit tests verify use case invocation and exception isolation; recovery service unit tests verify candidate query and submission counts; persistence adapter tests verify candidate filtering, limit, stale/due claim eligibility, and concurrent claim single-winner behavior; S8-5 verifies final-attempt `FAILED` transition.
+- Excluded: true multi-JVM ShedLock contention and load tuning are operational tests; S8-5 owns max-attempt failure transition.
+
+### [x] S8-7-T1. Event and recovery duplicate submission claim fencing integration
+
+#### Goal
+
+Verify that an event-driven dispatch and a recovery dispatch can submit the same source payload concurrently, but DB claim fencing still grants processing ownership to only one worker.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadRecoveryConcurrencyIntegrationTest.kt`
+
+#### Scenarios
+
+- A new HTTP ingest request publishes the event-driven dispatch.
+- The first processing call waits before claim so recovery still sees the row as `RECEIVED`.
+- Recovery submits the same source payload ID.
+- Both processing calls attempt claim; exactly one claim succeeds, one call skips, and the row is completed with a single processing attempt.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*SourcePayloadRecoveryConcurrencyIntegrationTest'
+```
+
+#### Result
+
+- `SourcePayloadRecoveryConcurrencyIntegrationTest`: passed with event-driven dispatch and recovery dispatch submitting the same source payload concurrently.
+- The regression verifies that recovery finds the still-`RECEIVED` payload, submits the same ID, two processing calls run, exactly one DB claim succeeds, one claim skips, and the row completes with `processing_attempt_count=1`.
+
+### S8-7 final result
+
+- `SourcePayloadRecoveryConcurrencyIntegrationTest`: passed 1 test.
+- S8-7 now covers scheduler/use-case submission behavior, recovery candidate filtering, claim eligibility, concurrent duplicate claim fencing, and event/recovery duplicate submission through the integrated path.
+
+## QC follow-up. S8 coverage gate closure
+
+### Matrix source
+
+- Trigger: inspect `jacocoTestCoverageVerification` failed for `SourcePayloadFailureResolutionStatus` and `SourcePayloadRecoveryService`.
+- Active track: `source-payload-normalization`.
+- Implementation slices: S8-2 failure record schema and S8-7 recovery scheduler.
+
+### [x] S8-QC-T1. Failure resolution enum database contract
+
+#### Goal
+
+Verify that failure resolution status enum names remain stable for database persistence.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/entity/enums/SourcePayloadFailureResolutionStatusTest.kt`
+
+#### Result
+
+- `SourcePayloadFailureResolutionStatusTest`: passed with `OPEN`, `RESOLVED`, and `IGNORED` contract coverage.
+
+### [x] S8-QC-T2. Recovery dispatcher submission failure path
+
+#### Goal
+
+Verify that recovery dispatch submission failure is counted and does not stop later candidates from being submitted.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadRecoveryServiceTest.kt`
+
+#### Result
+
+- `SourcePayloadRecoveryServiceTest`: passed with dispatcher submission failure count and continue-after-failure coverage.
+
+### S8-QC final result
+
+```bash
+cd mate-api
+./gradlew test --tests '*SourcePayloadRecoveryServiceTest' --tests '*SourcePayloadFailureResolutionStatusTest'
+```
+
+- Focused QC coverage follow-up tests passed.
+
+## Final validation. Source payload normalization test workflow
+
+### [x] Full backend test regression
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test
+```
+
+#### Result
+
+- Full backend test regression passed.
+- Test result summary: 303 tests, 0 skipped, 0 failures, 0 errors.
 
 ## Completed. Source payload model and baseline verification
 

@@ -1,6 +1,7 @@
 # Backend 리뷰 작업표
 
 status: active
+track: source-payload-normalization
 
 이 문서는 `mate-backend` review workflow가 관리한다.
 
@@ -351,3 +352,42 @@ cd mate-api
 
 - focused RF1 regression: passed
 - `git diff --check`: passed; LF-to-CRLF conversion warnings remain
+
+---
+
+## Review. S8 source payload normalization
+
+### Context preflight
+
+- `implementation_plan.md`, `tasks/implement.md`, `tasks/test.md`, and `../mate-docs/workboard/source-payload-normalization.md` all point to active track `source-payload-normalization`.
+- Before this review section, `tasks/review.md` still had the legacy `legacy-mixed-history` track header. The historical B/RF review contents were preserved and the review header was rolled forward to the current track.
+- Review scope covered S8-1 through S8-7 changes: source payload eventing, async executor, processing claim/fencing, parser, mapper, page writer transaction, recovery scheduler, hexagonal package move, and related tests.
+
+### [x] P3. source payload 운영 설정값 검증 누락
+
+#### Finding
+
+`SourcePayloadProperties` binds `asyncConcurrency`, processing/retry durations, `maxProcessingAttempts`, `recoveryBatchSize`, and recovery lock durations without validation.
+
+If an operator sets `mate.source-payload.async-concurrency=0`, event-triggered processing can reject all work. If `recovery-batch-size=0`, recovery will keep scanning zero candidates. Zero or invalid retry/recovery durations can also create confusing retry/recovery behavior instead of failing fast at startup.
+
+#### Fix status
+
+- Added Bean Validation to `SourcePayloadProperties`.
+- Enforced positive numeric values for async concurrency, max processing attempts, and recovery batch size.
+- Enforced positive duration values for processing timeout, retry delay, recovery delay, and recovery lock windows.
+- Enforced `recoveryLockAtMostFor >= recoveryLockAtLeastFor`.
+- Added `PropertiesBindingTest` invalid binding cases for non-positive numbers, non-positive durations, and invalid recovery lock ranges.
+- Fixed test-source ktlint formatting violations surfaced by inspect QC.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*PropertiesBindingTest'
+./gradlew test --tests '*PropertiesBindingTest' --tests '*AsyncConfigTest' --tests '*SourcePayloadRecoveryServiceTest' ktlintCheck
+```
+
+- `PropertiesBindingTest`: passed
+- focused properties/async/recovery tests: passed
+- `ktlintTestSourceSetCheck`: passed after formatting S8 test sources

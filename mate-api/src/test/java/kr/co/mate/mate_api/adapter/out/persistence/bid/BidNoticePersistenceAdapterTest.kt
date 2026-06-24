@@ -1,0 +1,430 @@
+package kr.co.mate.mate_api.adapter.out.persistence.bid
+
+import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.domain.common.vo.Money
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.springframework.aop.framework.Advised
+import org.springframework.aop.support.AopUtils
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.context.ActiveProfiles
+import org.springframework.transaction.interceptor.TransactionInterceptor
+import java.math.BigDecimal
+import java.sql.Timestamp
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+
+@SpringBootTest
+@ActiveProfiles("test")
+@Import(BidNoticePersistenceAdapter::class, TestcontainersConfiguration::class, FixedClockConfiguration::class)
+class BidNoticePersistenceAdapterTest {
+    @Autowired
+    private lateinit var bidNoticePersistencePort: BidNoticePersistencePort
+
+    @Autowired
+    private lateinit var jdbcTemplate: JdbcTemplate
+
+    @BeforeEach
+    fun setUp() {
+        jdbcTemplate.execute("TRUNCATE TABLE bid_notices RESTART IDENTITY CASCADE")
+    }
+
+    @Test
+    @DisplayName("신규 공고는 insert된다")
+    fun upsertAll_newNotice_insertsRow() {
+        val result = bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "신규 공고")))
+
+        val row = findRow("2024001", "00")
+
+        assertThat(result.insertedCount).isEqualTo(1)
+        assertThat(result.updatedCount).isZero()
+        assertThat(row["notice_name"]).isEqualTo("신규 공고")
+        assertThat(row["budget_amount"]).isEqualTo(1000L)
+        assertThat(row["created_at"]).isNotNull()
+        assertThat(row["updated_at"]).isNotNull()
+    }
+
+    @Test
+    @DisplayName("같은 공고번호와 차수는 기존 row를 update한다")
+    fun upsertAll_sameNoticeKey_updatesRow() {
+        bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "기존 공고", budgetAmount = Money.wons(1000L))))
+
+        val result =
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(
+                        noticeName = "수정 공고",
+                        budgetAmount = Money.wons(2000L),
+                        isLocalRestricted = true,
+                    ),
+                ),
+            )
+        val row = findRow("2024001", "00")
+        val count = countRows()
+
+        assertThat(result.insertedCount).isZero()
+        assertThat(result.updatedCount).isEqualTo(1)
+        assertThat(count).isEqualTo(1)
+        assertThat(row["notice_name"]).isEqualTo("수정 공고")
+        assertThat(row["budget_amount"]).isEqualTo(2000L)
+        assertThat(row["is_local_restricted"]).isEqualTo(true)
+    }
+
+    @Test
+    @DisplayName("같은 공고번호라도 차수가 다르면 별도 row로 insert된다")
+    fun upsertAll_sameNoticeNoDifferentOrder_insertsSeparateRows() {
+        val result =
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(bidNtceNo = "2024001", bidNtceOrd = "00"),
+                    command(bidNtceNo = "2024001", bidNtceOrd = "01"),
+                ),
+            )
+
+        assertThat(result.insertedCount).isEqualTo(2)
+        assertThat(result.updatedCount).isZero()
+        assertThat(countRows()).isEqualTo(2)
+    }
+
+    @Test
+    @DisplayName("복수 차수 공고는 공고번호와 차수로 정확히 단건 조회된다")
+    fun findByBidNtceNoAndBidNtceOrd_multipleOrders_returnsExactOrder() {
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(bidNtceOrd = "00", noticeName = "최초 공고"),
+                command(bidNtceOrd = "01", noticeName = "변경 공고"),
+            ),
+        )
+
+        val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "01")
+
+        assertThat(found?.bidNtceOrd).isEqualTo("01")
+        assertThat(found?.noticeName).isEqualTo("변경 공고")
+    }
+
+    @Test
+    @DisplayName("같은 공고번호의 다른 차수가 있어도 존재하지 않는 차수는 null을 반환한다")
+    fun findByBidNtceNoAndBidNtceOrd_missingOrder_returnsNull() {
+        bidNoticePersistencePort.upsertAll(listOf(command(bidNtceOrd = "00")))
+
+        val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "99")
+
+        assertThat(found).isNull()
+    }
+
+    @Test
+    @DisplayName("요청한 차수가 soft-delete되면 같은 번호의 active 차수로 대체하지 않는다")
+    fun findByBidNtceNoAndBidNtceOrd_softDeletedOrder_returnsNullWithoutSubstitution() {
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(bidNtceOrd = "00", noticeName = "active 공고"),
+                command(bidNtceOrd = "01", noticeName = "삭제 공고"),
+            ),
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notices SET deleted_at = CURRENT_TIMESTAMP WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
+            "2024001",
+            "01",
+        )
+
+        val deletedOrder = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "01")
+        val activeOrder = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "00")
+
+        assertThat(deletedOrder).isNull()
+        assertThat(activeOrder?.noticeName).isEqualTo("active 공고")
+    }
+
+    @Test
+    @DisplayName("빈 command 목록은 DB를 변경하지 않고 빈 결과를 반환한다")
+    fun upsertAll_emptyCommands_returnsEmptyResultWithoutRows() {
+        val result = bidNoticePersistencePort.upsertAll(emptyList())
+
+        assertThat(result.insertedCount).isZero()
+        assertThat(result.updatedCount).isZero()
+        assertThat(countRows()).isZero()
+    }
+
+    @Test
+    @DisplayName("한 batch의 동일 key는 마지막 command 값으로 한 번 저장된다")
+    fun upsertAll_duplicateKeyInBatch_persistsLastCommandOnce() {
+        val result =
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(noticeName = "첫 번째 공고"),
+                    command(noticeName = "마지막 공고", budgetAmount = Money.wons(3000L)),
+                ),
+            )
+
+        val row = findRow("2024001", "00")
+        assertThat(result.insertedCount).isEqualTo(1)
+        assertThat(result.updatedCount).isZero()
+        assertThat(countRows()).isEqualTo(1)
+        assertThat(row["notice_name"]).isEqualTo("마지막 공고")
+        assertThat(row["budget_amount"]).isEqualTo(3000L)
+    }
+
+    @Test
+    @DisplayName("batch upsert 중 제약 위반이 발생하면 앞선 저장도 롤백된다")
+    fun upsertAll_constraintViolation_rollsBackEntireBatch() {
+        val commands =
+            listOf(
+                command(bidNtceNo = "VALID", noticeName = "정상 공고"),
+                command(bidNtceNo = "INVALID", noticeName = "가".repeat(501)),
+            )
+
+        assertThatThrownBy { bidNoticePersistencePort.upsertAll(commands) }
+            .isInstanceOf(DataIntegrityViolationException::class.java)
+
+        assertThat(countRows()).isZero()
+    }
+
+    @Test
+    @DisplayName("기존 row update 후 제약 위반이 발생하면 원래 값으로 롤백된다")
+    fun upsertAll_updateThenConstraintViolation_restoresOriginalRow() {
+        bidNoticePersistencePort.upsertAll(listOf(command(bidNtceNo = "EXISTING", noticeName = "원래 공고")))
+        val commands =
+            listOf(
+                command(bidNtceNo = "EXISTING", noticeName = "수정 공고"),
+                command(bidNtceNo = "INVALID", noticeName = "가".repeat(501)),
+            )
+
+        assertThatThrownBy { bidNoticePersistencePort.upsertAll(commands) }
+            .isInstanceOf(DataIntegrityViolationException::class.java)
+
+        assertThat(countRows()).isEqualTo(1)
+        assertThat(findRow("EXISTING", "00")["notice_name"]).isEqualTo("원래 공고")
+    }
+
+    @Test
+    @DisplayName("repository bean은 transaction advisor를 가진 Spring AOP proxy이다")
+    fun repositoryBean_springContext_hasTransactionAdvisor() {
+        assertThat(AopUtils.isAopProxy(bidNoticePersistencePort)).isTrue()
+
+        val advices = (bidNoticePersistencePort as Advised).advisors.map { it.advice }
+        assertThat(advices).anyMatch { it is TransactionInterceptor }
+    }
+
+    @Test
+    @DisplayName("전체 공고 필드는 insert와 domain 조회에서 보존된다")
+    fun upsertAll_completeCommand_roundTripsAllFields() {
+        val completeCommand = completeCommand()
+
+        bidNoticePersistencePort.upsertAll(listOf(completeCommand))
+
+        val found =
+            requireNotNull(
+                bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd(
+                    completeCommand.bidNtceNo,
+                    completeCommand.bidNtceOrd,
+                ),
+            )
+        assertThat(found.bidNtceOrd).isEqualTo(completeCommand.bidNtceOrd)
+        assertThat(found.noticeName).isEqualTo(completeCommand.noticeName)
+        assertThat(found.bidType).isEqualTo(BidType.SERVICE)
+        assertThat(found.status).isEqualTo(BidNoticeStatus.MODIFIED)
+        assertThat(found.bidBeginDate).isEqualTo(completeCommand.bidBeginDate)
+        assertThat(found.bidEndDate).isEqualTo(completeCommand.bidEndDate)
+        assertThat(found.openDate).isEqualTo(completeCommand.openDate)
+        assertThat(found.orderAgencyName).isEqualTo(completeCommand.orderAgencyName)
+        assertThat(found.demandAgencyName).isEqualTo(completeCommand.demandAgencyName)
+        assertThat(found.orderingRegionName).isEqualTo(completeCommand.orderingRegionName)
+        assertThat(found.budgetAmount).isEqualTo(completeCommand.budgetAmount)
+        assertThat(found.estimatedPrice).isEqualTo(completeCommand.estimatedPrice)
+        assertThat(found.basePrice).isEqualTo(completeCommand.basePrice)
+        assertThat(found.contractMethod).isEqualTo(completeCommand.contractMethod)
+        assertThat(found.successfulBidMethod).isEqualTo(completeCommand.successfulBidMethod)
+        assertThat(found.lowerBoundRate).isEqualByComparingTo(completeCommand.lowerBoundRate)
+        assertThat(found.isHasAValue).isTrue()
+        assertThat(found.pureConstructionCost).isEqualTo(completeCommand.pureConstructionCost)
+        assertThat(found.isLocalRestricted).isTrue()
+        assertThat(found.isIndustryRestricted).isTrue()
+        assertThat(found.isSiteExplanationRequired).isTrue()
+        assertThat(found.isJointVentureMandatory).isTrue()
+        assertThat(found.isPqRequired).isTrue()
+        assertThat(found.isPerformanceRecordRequired).isTrue()
+        assertThat(found.isCrossMarketAllowed).isTrue()
+        assertThat(found.isDetailedBid).isTrue()
+        assertThat(found.bidMethod).isEqualTo(completeCommand.bidMethod)
+        assertThat(found.jointVentureMethod).isEqualTo(completeCommand.jointVentureMethod)
+        assertThat(found.noticeUrl).isEqualTo(completeCommand.noticeUrl)
+    }
+
+    @Test
+    @DisplayName("기존 공고 update는 created_at을 유지하고 updated_at만 갱신한다")
+    fun upsertAll_existingNotice_preservesCreatedAtAndUpdatesUpdatedAt() {
+        bidNoticePersistencePort.upsertAll(listOf(command()))
+        val oldTimestamp = OffsetDateTime.parse("2025-01-01T00:00:00Z")
+        jdbcTemplate.update(
+            "UPDATE bid_notices SET created_at = ?, updated_at = ? WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
+            oldTimestamp,
+            oldTimestamp,
+            "2024001",
+            "00",
+        )
+
+        bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "수정 공고")))
+
+        val row = findRow("2024001", "00")
+        assertThat(row["created_at"].toInstant()).isEqualTo(oldTimestamp.toInstant())
+        assertThat(row["updated_at"].toInstant()).isEqualTo(FIXED_INSTANT)
+    }
+
+    @Test
+    @DisplayName("soft-delete된 공고를 upsert해도 삭제 상태를 복원하지 않는다")
+    fun upsertAll_softDeletedNotice_keepsDeletedAndExcludedFromActiveReads() {
+        bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "삭제 전 공고")))
+        jdbcTemplate.update(
+            "UPDATE bid_notices SET deleted_at = CURRENT_TIMESTAMP WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
+            "2024001",
+            "00",
+        )
+
+        val result = bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "삭제 후 수정 공고")))
+
+        val row = findRow("2024001", "00")
+        assertThat(result.insertedCount).isZero()
+        assertThat(result.updatedCount).isEqualTo(1)
+        assertThat(row["notice_name"]).isEqualTo("삭제 후 수정 공고")
+        assertThat(row["deleted_at"]).isNotNull()
+        assertThat(bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "00")).isNull()
+    }
+
+    @Test
+    @DisplayName("active 조회는 deleted_at이 없는 공고만 반환한다")
+    fun findByBidNtceNoInAndBidNtceOrdIn_excludesSoftDeletedRows() {
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(bidNtceNo = "2024001", bidNtceOrd = "00"),
+                command(bidNtceNo = "2024001", bidNtceOrd = "01"),
+            ),
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notices SET deleted_at = CURRENT_TIMESTAMP WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
+            "2024001",
+            "00",
+        )
+
+        val found = bidNoticePersistencePort.findByBidNtceNoInAndBidNtceOrdIn(listOf("2024001"), listOf("00", "01"))
+
+        assertThat(found).hasSize(1)
+        assertThat(found.single().bidNtceOrd).isEqualTo("01")
+    }
+
+    @Test
+    @DisplayName("조회 API는 빈 입력을 빈 결과로 반환하고 soft-delete된 공고를 제외한다")
+    fun findMethods_emptyAndSoftDeletedInput_returnOnlyActiveRows() {
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(bidNtceNo = "ACTIVE", bidNtceOrd = "00"),
+                command(bidNtceNo = "DELETED", bidNtceOrd = "00"),
+            ),
+        )
+        jdbcTemplate.update("UPDATE bid_notices SET deleted_at = CURRENT_TIMESTAMP WHERE bid_ntce_no = ?", "DELETED")
+
+        assertThat(bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("ACTIVE", "00")).isNotNull()
+        assertThat(bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("DELETED", "00")).isNull()
+        assertThat(bidNoticePersistencePort.findByBidNtceNoIn(emptyList())).isEmpty()
+        assertThat(bidNoticePersistencePort.findByBidNtceNoIn(listOf("ACTIVE", "DELETED")))
+            .extracting<String> { it.bidNtceNo }
+            .containsExactly("ACTIVE")
+        assertThat(bidNoticePersistencePort.findByBidNtceNoInAndBidNtceOrdIn(emptyList(), listOf("00"))).isEmpty()
+        assertThat(bidNoticePersistencePort.findByBidNtceNoInAndBidNtceOrdIn(listOf("ACTIVE"), emptyList())).isEmpty()
+    }
+
+    private fun command(
+        bidNtceNo: String = "2024001",
+        bidNtceOrd: String = "00",
+        noticeName: String = "테스트 공고",
+        budgetAmount: Money? = Money.wons(1000L),
+        isLocalRestricted: Boolean = false,
+    ): BidNoticeUpsertCommand =
+        BidNoticeUpsertCommand(
+            bidNtceNo = bidNtceNo,
+            bidNtceOrd = bidNtceOrd,
+            noticeName = noticeName,
+            budgetAmount = budgetAmount,
+            isLocalRestricted = isLocalRestricted,
+        )
+
+    private fun completeCommand(): BidNoticeUpsertCommand =
+        BidNoticeUpsertCommand(
+            bidNtceNo = "COMPLETE-001",
+            bidNtceOrd = "02",
+            noticeName = "전체 필드 공고",
+            bidType = BidType.SERVICE,
+            status = BidNoticeStatus.MODIFIED,
+            bidBeginDate = LocalDateTime.of(2026, 6, 22, 9, 0),
+            bidEndDate = LocalDateTime.of(2026, 6, 23, 18, 0),
+            openDate = LocalDateTime.of(2026, 6, 24, 10, 30),
+            orderAgencyName = "공고기관",
+            demandAgencyName = "수요기관",
+            orderingRegionName = "서울특별시",
+            budgetAmount = Money.wons(100_000L),
+            estimatedPrice = Money.wons(90_000L),
+            basePrice = Money.wons(80_000L),
+            contractMethod = ContractMethod.LIMITED,
+            successfulBidMethod = "적격심사",
+            lowerBoundRate = BigDecimal("87.745"),
+            isHasAValue = true,
+            pureConstructionCost = Money.wons(70_000L),
+            isLocalRestricted = true,
+            isIndustryRestricted = true,
+            isSiteExplanationRequired = true,
+            isJointVentureMandatory = true,
+            isPqRequired = true,
+            isPerformanceRecordRequired = true,
+            isCrossMarketAllowed = true,
+            isDetailedBid = true,
+            bidMethod = "전자입찰",
+            jointVentureMethod = "공동이행",
+            noticeUrl = "https://example.com/notices/COMPLETE-001",
+        )
+
+    private fun findRow(
+        bidNtceNo: String,
+        bidNtceOrd: String,
+    ): Map<String, Any?> =
+        jdbcTemplate.queryForMap(
+            "SELECT * FROM bid_notices WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
+            bidNtceNo,
+            bidNtceOrd,
+        )
+
+    private fun countRows(): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM bid_notices", Int::class.java) ?: 0
+
+    private fun Any?.toInstant(): Instant =
+        when (this) {
+            is OffsetDateTime -> toInstant()
+            is Timestamp -> toInstant()
+            else -> error("Unsupported timestamp value: $this")
+        }
+
+    companion object {
+        private val FIXED_INSTANT: Instant = Instant.parse("2026-06-22T00:00:00Z")
+    }
+}
+
+@TestConfiguration(proxyBeanMethods = false)
+class FixedClockConfiguration {
+    @Bean
+    @Primary
+    fun fixedClock(): Clock = Clock.fixed(Instant.parse("2026-06-22T00:00:00Z"), ZoneId.of("Asia/Seoul"))
+}

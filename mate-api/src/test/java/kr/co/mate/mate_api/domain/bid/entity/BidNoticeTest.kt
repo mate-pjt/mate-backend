@@ -3,7 +3,7 @@ package kr.co.mate.mate_api.domain.bid.entity
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
-import kr.co.mate.mate_api.domain.bid.vo.wons
+import kr.co.mate.mate_api.domain.common.vo.wons
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
