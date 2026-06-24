@@ -3,7 +3,7 @@ package kr.co.mate.mate_api.domain.bid.entity
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
-import kr.co.mate.mate_api.domain.bid.vo.Money
+import kr.co.mate.mate_api.domain.common.vo.Money
 import java.math.BigDecimal
 import java.time.LocalDateTime
 

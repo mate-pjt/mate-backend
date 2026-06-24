@@ -10,14 +10,22 @@ description:
 
 2. **Upstream context preflight (필수)**:
    - 리뷰 전에 아래 문서를 반드시 읽어라.
+     - `../mate-docs/llms.md`
+     - `../mate-docs/workboard/{active_track}.md` (존재할 때)
      - `implementation_plan.md`
      - `tasks/implement.md`
      - `tasks/test.md`
      - `tasks/review.md`
+   - workboard에서 Implement/Test 상태를 확인하고, Review Pending 또는 In Progress인 slice를 리뷰 범위의 출발점으로 삼아라.
+   - workboard, task 문서, 실제 git diff가 서로 다른 진행 상태를 말하면 리뷰 findings 전에 context mismatch로 보고하라.
    - `tasks/implement.md`에서 완료된 구현 slice의 `Changed files`, `Behavior changed`, `Acceptance criteria result`, `Test handoff`, `Review focus`를 확인하라.
    - `tasks/test.md`에서 해당 구현 slice에 대해 실제로 작성/실행된 테스트와 남은 테스트 공백을 확인하라.
    - `git status`, `git diff --name-only`, 필요하면 `git diff`로 실제 변경 범위를 확인하라.
    - 구현 작업표, 테스트 작업표, 실제 diff가 서로 맞지 않으면 리뷰 findings 전에 "context mismatch"로 먼저 보고하라.
+   - `implementation_plan.md`, `tasks/implement.md`, `tasks/test.md`의 track이 모두 같은지 확인하라. 다르면 현재 track의 구현/테스트 handoff가 완성되지 않은 것이므로 중단하라.
+   - `tasks/review.md`의 track만 다르고 이전 review finding이 모두 해결·커밋됐다면 `tasks/review.md`만 현재 track의 빈 작업표로 교체하라.
+   - 이전 track에 미해결 finding이나 uncommitted review fix가 있으면 기존 내용을 보존하고 blocker를 보고하라.
+   - 같은 track이면 해결된 finding도 현재 큰 작업 범위가 끝날 때까지 유지하고 archive 파일은 만들지 마라.
 
 3. 이번 작업에서 변경된 모든 파일을 나열하라 (`git diff --name-only`).
 
@@ -39,6 +47,11 @@ description:
    - 제안한 코드가 기존 헌법(Mate Conventions)을 위반하지 않는지 교차 검증하라.
    - 리뷰 findings와 후속 수정 상태는 `tasks/review.md`에 기록하라.
    - 제안 내용을 유저에게 보여주고 "수정 코드를 적용할까요?"라고 물어 승인을 받아라.
+   - Wiki Update Check를 수행하라.
+     - `../mate-docs/workboard/{active_track}.md`의 Review 상태를 갱신해야 하는지 확인하라.
+     - 같은 리뷰 지적이 반복될 가능성이 있으면 `../mate-docs/docs/lessons`에 방지 원칙으로 남겨라.
+     - 장기 아키텍처 결정이 바뀌었으면 `../mate-docs/docs/decisions` 또는 architecture 문서를 갱신하라.
+     - 단순 finding 목록 전체를 wiki에 복사하지 마라.
 
 8. **완료**:
    - 위반 항목이나 수정할 사항이 없으면 "완벽합니다! 코드 리뷰를 통과했습니다. `/inspect` 워크플로우로 품질 게이트(QC)를 통과한 후 커밋하세요."라고 안내하라.

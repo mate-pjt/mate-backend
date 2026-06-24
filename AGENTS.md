@@ -43,21 +43,17 @@ After running the launcher:
 
 ## Project Rules
 
+- Shared Mate domain and architecture context lives in `../mate-docs/llms.md`. Read it before work that crosses backend, pipelines, product domain, or long-lived design decisions.
+- Before workflow-specific planning, read `../mate-docs/llms.md`, find `active_track` from `implementation_plan.md`, and read `../mate-docs/workboard/{active_track}.md` when it exists. Use the workboard as the current slice status board, and report mismatches between workboard, task docs, and git diff before continuing.
+- Before finishing design, implement, test, or review work, run a Wiki Update Check using `../mate-docs/docs/architecture/llm-wiki-operating-system.md` as the standard.
+- Keep `AGENTS.md` as a high-level harness contract. Put detailed domain, feature, study, lessons, and decision-writing standards in `mate-docs`, not here.
 - Before architecture-sensitive work, run `.agents/skills/mate-conventions-check/scripts/refresh-rules.sh`.
 - Preserve user changes. Do not reset, checkout, or revert unrelated work without explicit approval.
 - For backend changes, work under `mate-api` and validate with Gradle from that directory.
 - Prefer focused validation during a slice, then run `./gradlew test` before declaring completion.
 - Implement work must be split by logical domain/function slices, not by an arbitrary file-count target.
-- Workflow task documents are split by responsibility:
-  - `tasks/implement.md` for implementation slices.
-  - `tasks/test.md` for test matrices and test slices.
-  - `tasks/review.md` for review findings and follow-up status.
-  - `tasks/inspect.md` for final QC/checklist notes.
-- Workflow documents are linked, not isolated:
-  - implement must record changed files, behavior changes, test handoff, review focus, and validation results in `tasks/implement.md`.
-  - test must read `implementation_plan.md`, `tasks/implement.md`, and git diff before proposing tests, then record test slices/results in `tasks/test.md`.
-  - review must read `tasks/implement.md`, `tasks/test.md`, and git diff before findings, then record findings/status in `tasks/review.md`.
-  - inspect must read all task documents and stop if required tests or P0/P1 findings remain unresolved.
+- The implement workflow does not propose commit messages and does not run `git add`, `git commit`, `git push`, or create pull requests. Commit preparation belongs to the inspect workflow.
+- Workflow task documents are split by responsibility under `tasks/`, use `active_track`/`track`, and are linked by handoff rules defined in the workflow files.
 - Before editing during implement workflow, report the detailed implementation strategy: slice goal, files to create/update, why each file is needed, implementation approach, alternatives/trade-offs, risks, and validation commands.
 - After the user approves an implementation strategy, ask every slice whether the user wants to type the code directly or wants the agent to apply the edits. If the user chooses direct typing, provide file-by-file code and do not edit files.
 - Do not distort package structure or domain design to satisfy a small file count. If a coherent slice touches several files, keep the structure right and make the slice small enough for review.

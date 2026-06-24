@@ -10,13 +10,23 @@ description:
 
 2. **Upstream context preflight (필수)**:
    - 테스트 계획을 세우기 전에 아래 문서를 반드시 읽어라.
+     - `../mate-docs/llms.md`
+     - `../mate-docs/workboard/{active_track}.md` (존재할 때)
      - `implementation_plan.md`
      - `tasks/implement.md`
      - `tasks/test.md`
+   - workboard에서 Implement Done 또는 In Progress인데 Test Pending인 slice를 우선 테스트 후보로 삼아라.
+   - workboard, `tasks/implement.md`, `tasks/test.md`, 실제 git diff가 서로 다른 진행 상태를 말하면 테스트 매트릭스 전에 context mismatch로 보고하라.
    - `tasks/implement.md`에서 `Status: Done`, `Implemented`, 또는 방금 완료된 slice를 찾고, 해당 slice의 `Changed files`, `Behavior changed`, `Acceptance criteria`, `Test handoff`를 테스트 범위의 출발점으로 삼아라.
    - `git status`와 `git diff --name-only`로 실제 변경 파일을 확인하고, 구현 작업표의 `Changed files`와 불일치하면 먼저 불일치 내용을 유저에게 보고하라.
    - 구현 handoff가 없거나 불충분하면 테스트를 추측해서 작성하지 말고, 필요한 보완 정보를 먼저 요청하라.
    - 테스트 매트릭스에는 어떤 implementation slice를 검증하는지 명시하라.
+   - `implementation_plan.md`의 `active_track`, `tasks/implement.md`의 `track`, `tasks/test.md`의 `track`을 비교하라.
+   - plan과 implement track이 다르면 구현 handoff가 준비되지 않은 것이므로 중단하라.
+   - test track만 다르고 이전 test track이 커밋·검증 완료됐다면 `tasks/test.md`만 현재 track의 빈 작업표로 교체한 뒤 매트릭스를 작성하라.
+   - 이전 test track에 미완료 테스트가 있거나 uncommitted 변경이 있으면 삭제하지 말고 blocker를 보고하라.
+   - 같은 track이면 완료된 테스트 slice도 유지하여 해당 큰 작업 범위의 회귀 맥락으로 사용하라.
+   - archive 파일은 만들지 않는다.
 
 3. **테스트 계획 수립 (QA 모드)**:
    - 프로덕션 코드를 분석한 후, `unit-testing-test-generate` 스킬을 활용하여 유저에게 **테스트 매트릭스(테스트할 시나리오 목록)**를 먼저 제안하라.
@@ -120,6 +130,10 @@ description:
    - `spring-test-implementer` 스킬을 활성화하여 `tasks/test.md`의 현재 `[/]` 항목(논리적 시나리오 그룹)에 대한 테스트 코드를 작성하라.
    - 테스트를 작성하자마자 즉시 `./gradlew test --tests *ClassName*`을 실행하여 그룹 내 테스트들을 검증하라.
    - 실패 시 즉시 `diagnose` 스킬을 활성화하여 [재현 -> 가설 설정 -> 계측 -> 수정]을 진행하라 (최대 3회).
+   - 성공 시 Wiki Update Check를 수행하라.
+     - `../mate-docs/workboard/{active_track}.md`의 Test 상태를 갱신해야 하는지 확인하라.
+     - 반복될 테스트 전략, flaky 회피 원칙, repo 간 계약 검증 방식이 생겼다면 `../mate-docs/docs/lessons` 또는 architecture 문서에 남겨라.
+     - 단순 테스트 실행 로그는 기록하지 마라.
    - 성공 시 **커밋하지 말고**, 유저에게 결과를 보고한 뒤 다음 그룹으로 진행할지 물어라. (커밋은 전체 테스트가 완료된 후 한 번에 한다.)
 
 7. **완료**:

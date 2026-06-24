@@ -1,0 +1,28 @@
+package kr.co.mate.mate_api.application.port.out.nara
+
+data class NaraBidNotice(
+    val bidNtceNo: String?,
+    val bidNtceOrd: String?,
+    val bidNtceNm: String?,
+    val ntceKindNm: String?,
+    val bidMethdNm: String?,
+    val cntrctCnclsMthdNm: String?,
+    val bidBeginDt: String?,
+    val bidClseDt: String?,
+    val opengDt: String?,
+    val ntceInsttNm: String?,
+    val dminsttNm: String?,
+    val asignBdgtAmt: Long?,
+    val presmptPrce: Long?,
+    val sucsfbidLwltRate: String?,
+    val bidPrtcptLmtYn: String?,
+    val ntceDscrptYn: String?,
+    val rgnDutyJntcontrctYn: String?,
+    val pqEvalYn: String?,
+    val arsltCmptYn: String?,
+    val mtltyAdvcPsblYn: String?,
+    val dtlsBidYn: String?,
+    val cmmnSpldmdMethdCd: String?,
+    val ntceSpecDocUrl1: String?,
+    val ntceSpecFileNm1: String?,
+)

@@ -1,0 +1,10 @@
+package kr.co.mate.mate_api.global.event
+
+/**
+ * Mate 애플리케이션 내부에서 발행하는 이벤트 종류다.
+ *
+ * 외부 메시지 브로커 계약이 아니라 Spring ApplicationEvent 안에서 이벤트 의미를 식별하는 값이다.
+ */
+enum class MateEventType {
+    SOURCE_PAYLOAD_RECEIVED,
+}

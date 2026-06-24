@@ -1,5 +1,7 @@
 # Backend 기능 구현 작업표
 
+track: source-payload-normalization
+
 이 문서는 `implementation_plan.md`를 backend 기능 구현 단위로 나눈 실행 태스크다.
 
 테스트 매트릭스, 테스트 slice, 리뷰 finding, 최종 QC 기록은 각각 별도 workflow 문서에서 관리한다.
@@ -699,10 +701,10 @@ INCREMENTAL  30분 주기 운영 증분 수집
 
 ## Acceptance criteria
 
-- [ ] `BidNoticeSourcePayload`에 `collectionMode`가 있다.
-- [ ] `bid_notice_source_payloads.collection_mode`이 존재한다.
-- [ ] `BACKFILL`, `INCREMENTAL` 값을 문자열 enum으로 저장할 수 있다.
-- [ ] 기존 `request_key` unique 제약은 유지된다.
+- [x] source payload 저장 command/result에 `collectionMode`가 있다.
+- [x] `bid_notice_source_payloads.collection_mode`이 존재한다.
+- [x] `BACKFILL`, `INCREMENTAL` 값을 문자열 enum으로 저장할 수 있다.
+- [x] 기존 `request_key` unique 제약은 유지된다.
 
 ## Test handoff
 
@@ -715,7 +717,7 @@ INCREMENTAL  30분 주기 운영 증분 수집
 
 ## Status
 
-Ready after B1
+Implemented as part of B4, merged by PR #4
 
 ## What to build
 
@@ -759,9 +761,9 @@ data class NaraSourcePayloadIngestResponse(
 
 ## Acceptance criteria
 
-- [ ] Airflow request body가 Jackson으로 deserialize된다.
-- [ ] enum 값이 잘못되면 400 계열 오류로 드러난다.
-- [ ] response에는 `id`, `requestKey`, `status`, `duplicate`가 포함된다.
+- [x] Airflow request body가 Jackson으로 deserialize된다.
+- [x] enum 값이 잘못되면 `400/C001` 오류로 드러난다.
+- [x] response에는 `id`, `requestKey`, `status`, `duplicate`가 포함된다.
 
 ## Test handoff
 
@@ -978,7 +980,7 @@ cd mate-api
 
 ## Status
 
-Implemented, pending commit approval
+Implemented, merged by PR #4
 
 ## What to build
 
@@ -1186,7 +1188,7 @@ mate.internal-api.ingestion-token 설정값이 있으면 Authorization: Bearer <
 
 ## Status
 
-Ready after B1-B5
+Ready for mate-pipelines E2E verification
 
 ## What to verify with mate-pipelines
 
@@ -1217,6 +1219,1027 @@ else:
 ```
 
 이 조정은 backend API 구현 후 `mate-pipelines`에서 진행한다.
+
+## Responsibility
+
+B6는 `mate-backend`의 새 production 코드 구현 slice가 아니다. B1-B5에서 완성한 backend API와 `mate-pipelines`의 DAG/client를 실제 로컬 환경에서 연결해 검증하는 handoff다.
+
+---
+
+## Current Implementation Track. source payload 정규화
+
+## Status
+
+Slice plan approved
+
+## Goal
+
+저장된 나라장터 원본 JSON을 유실 없이 비동기 처리하고, 정상 공고는 `bid_notices`에 반영하며 item 데이터 오류와 시스템 오류를 서로 다른 정책으로 관리한다.
+
+## Approved decisions
+
+- `MateEvent<T>` 공통 envelope와 `ResolvableTypeProvider`로 generic payload 타입을 Spring에 전달한다.
+- `MateEventPayload`가 자신의 `MateEventType`을 소유해 event type과 payload 불일치를 막는다.
+- event에는 `eventId`, `occurredAt`, `version`, payload를 담고 원본 JSON 대신 `sourcePayloadId`만 전달한다.
+- Spring event는 빠른 실행 신호일 뿐이며 별도 event publication 기록은 저장하지 않는다.
+- `bid_notice_source_payloads`가 원본과 처리 상태의 진실 공급원이며 recovery scheduler가 event 유실을 복구한다.
+- listener는 `AFTER_COMMIT`에 dispatcher를 호출하고 실제 비동기 경계는 전용 `@Async` dispatcher 한 곳에 둔다.
+- 전용 executor는 virtual thread를 사용하되 DB connection 고갈을 막도록 동시 실행 수를 제한한다.
+- ShedLock은 여러 서버의 recovery scan 중복을 줄이고, 실제 중복 처리는 DB의 원자적 claim과 `processing_token` fencing으로 막는다.
+- JDBC ShedLock은 `usingDbTime()`으로 PostgreSQL 시간을 공통 기준으로 사용한다.
+- event listener와 scheduler는 동일한 processing service를 호출한다.
+- event publication 유실, async 제출 실패, 서버 재시작은 DB 상태 기반 recovery 대상이다.
+
+## State machine
+
+```text
+RECEIVED
+-> PROCESSING
+-> PROCESSED
+-> PROCESSED_WITH_ERRORS
+
+PROCESSING
+-> RETRY_WAIT
+-> PROCESSING
+-> FAILED
+```
+
+- item 데이터 오류는 정상 item과 함께 완료하고 `PROCESSED_WITH_ERRORS`로 종료한다.
+- 일시적 시스템 오류는 `RETRY_WAIT` 후 제한된 횟수만 자동 재시도한다.
+- 재시도 불가능한 batch 오류 또는 최대 시도 초과는 `FAILED`로 종료한다.
+
+---
+
+## Slice S8-1. 공통 event envelope와 virtual-thread dispatcher 기반
+
+## Status
+
+Implemented
+
+## Goal
+
+generic type erasure를 보완한 공통 event 계약과 source payload 전용 비동기 실행 기반을 만든다. 이 slice에서는 아직 원본 저장 service가 event를 발행하지 않는다.
+
+## Expected files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/event/MateEvent.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/event/MateEventPayload.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/event/MateEventType.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/AsyncConfig.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/properties/SourcePayloadProperties.kt`
+- `mate-api/src/main/resources/config/application-api.yml`
+
+## Implementation scope
+
+- `MateEvent<T : MateEventPayload>`가 `ResolvableTypeProvider`를 구현한다.
+- event type은 envelope 생성자가 아니라 payload에서 파생한다.
+- event 발생 시각은 주입받은 `Clock`으로 생성할 수 있게 한다.
+- `@EnableAsync`와 source payload 전용 executor를 추가한다.
+- executor는 virtual thread를 사용하고 기본 동시 실행 수를 제한한다.
+- 사용자 인증 정보는 필요하지 않으므로 SecurityContext를 비동기 작업에 전달하지 않는다.
+
+## Acceptance criteria
+
+- [x] `MateEvent<PayloadA>`와 `MateEvent<PayloadB>`를 구분할 수 있도록 실제 payload 타입으로 `ResolvableType`을 구성한다.
+- [x] payload가 자신의 event type을 고정한다.
+- [x] event에 ID, 발생 시각, version이 포함된다.
+- [x] source payload 전용 executor가 virtual thread로 동작한다.
+- [x] executor 동시 실행 제한을 설정할 수 있다.
+
+## Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/event/MateEvent.kt`
+  - ID, 발생 시각, version, payload를 가진 공통 envelope를 추가했다.
+  - `ResolvableTypeProvider`로 payload의 실제 generic 타입을 Spring event routing에 제공한다.
+  - 주입받은 `Clock`으로 event를 생성하는 factory를 제공한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/event/MateEventPayload.kt`
+  - payload가 자신의 event type을 소유하는 공통 계약을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/event/MateEventType.kt`
+  - 첫 내부 이벤트 종류인 `SOURCE_PAYLOAD_RECEIVED`를 등록했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/AsyncConfig.kt`
+  - `@EnableAsync`를 활성화했다.
+  - source payload 전용 virtual-thread executor를 추가했다.
+  - `@Value` 대신 `SourcePayloadProperties`를 주입받아 기본 동시 실행 수를 4로 제한한다.
+  - 한도 초과 작업은 거부해 이후 recovery scheduler가 DB 상태로 복구할 수 있게 했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/properties/SourcePayloadProperties.kt`
+  - source payload 처리 설정을 `mate.source-payload` prefix의 설정 객체로 추가했다.
+  - 이후 recovery 주기, 처리 timeout, 최대 재시도 횟수도 같은 객체에서 관리할 수 있게 했다.
+- `mate-api/src/main/resources/config/application-api.yml`
+  - `MATE_SOURCE_PAYLOAD_ASYNC_CONCURRENCY` 환경변수와 기본값 4를 설정 객체에 연결했다.
+
+## Behavior changed
+
+- Mate 내부 이벤트가 payload별 generic 타입을 보존하는 공통 envelope를 사용할 수 있다.
+- source payload 비동기 작업은 사용자 인증 context를 전달하지 않는 별도 virtual-thread executor를 사용할 수 있다.
+- executor 동시 실행 한도는 `mate.source-payload.async-concurrency`로 조정하며 기본값은 4다.
+- 아직 event publisher/listener를 연결하지 않았으므로 기존 원본 저장과 API 동작은 변경되지 않는다.
+
+## Test handoff
+
+- generic payload별 `ResolvableType` 검증.
+- payload와 event type 결합 검증.
+- executor bean과 async 설정 검증.
+- `SourcePayloadProperties` 기본값과 환경별 override binding 검증.
+
+## Review focus
+
+- 공통 event가 특정 bid 도메인에 의존하지 않는지 확인한다.
+- event payload에 jOOQ record, Entity, 원본 JSON, secret이 들어가지 않는지 확인한다.
+- virtual thread 수와 DB connection 수 사이에 backpressure가 있는지 확인한다.
+
+## Validation run
+
+- PASS: `./gradlew compileKotlin compileTestKotlin`
+- PASS: `./gradlew test --tests 'kr.co.mate.mate_api.global.config.PropertiesBindingTest'`
+- PASS: `./gradlew ktlintCheck`
+- PASS: `./gradlew test` (51 test suites, failure/error 0)
+- PASS: 변경 파일 `git diff --check`
+
+## Validation commands
+
+```bash
+cd mate-api
+./gradlew compileKotlin compileTestKotlin
+./gradlew ktlintCheck
+./gradlew test
+```
+
+## Blocked by
+
+- None
+
+---
+
+## Slice S8-2. 처리 상태, 원자적 claim, 실패 기록 스키마
+
+## Status
+
+Implemented
+
+## Goal
+
+다중 서버에서 하나의 payload만 처리권을 얻고, 실패와 재시도 상태를 DB에서 복구할 수 있는 persistence 기반을 만든다.
+
+## Expected files
+
+- `mate-api/src/main/resources/db/migration/V5__add_source_payload_processing.sql`
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/entity/enums/SourcePayloadStatus.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/entity/enums/SourcePayloadFailureResolutionStatus.kt`
+- source payload processing repository command/result 파일
+- source payload processing repository interface/jOOQ 구현
+
+## Implementation scope
+
+- 기존 V4는 수정하지 않고 V5 migration으로 확장한다.
+- 상태에 `PROCESSING`, `RETRY_WAIT`, `PROCESSED_WITH_ERRORS`를 추가한다.
+- `processing_token`, `processing_started_at`, `processing_attempt_count`, `next_retry_at`, 성공/실패 건수를 추가한다.
+- item 데이터 품질 오류를 저장하는 `bid_notice_source_payload_failures`를 추가한다.
+- 원자적 `UPDATE ... WHERE status ... RETURNING`으로 claim한다.
+- 완료 transaction은 source row를 잠그고 `processing_token` 일치 여부를 먼저 확인해 stale worker의 쓰기를 차단한다.
+- repository 외부에는 jOOQ generated type을 노출하지 않는다.
+
+## Acceptance criteria
+
+- [x] V4가 적용된 DB에 V5 migration이 순차 적용된다.
+- [x] 동일 payload 동시 claim은 하나만 성공하도록 원자적 `UPDATE ... RETURNING` repository 계약을 추가했다.
+- [x] 재claim 시 새 processing token으로 row를 다시 선점할 수 있는 stale PROCESSING 조건을 추가했다.
+- [x] 이전 token을 가진 worker는 `findClaimForUpdate`에서 완료 쓰기를 시작할 수 없도록 fencing 조회를 추가했다.
+- [x] 실패 item의 index, 원본키, 오류 정보, raw JSON을 저장할 수 있는 실패 기록 repository 계약을 추가했다.
+- [x] count, FK, 상태 관련 DB 제약이 적용된다.
+
+## Changed files
+
+- `mate-api/src/main/resources/db/migration/V5__add_source_payload_processing.sql`
+  - source payload 처리 상태 컬럼과 count 컬럼을 추가했다.
+  - 상태/check/index 제약을 추가했다.
+  - item 단위 실패 기록 테이블 `bid_notice_source_payload_failures`를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/entity/enums/SourcePayloadStatus.kt`
+  - `PROCESSING`, `RETRY_WAIT`, `PROCESSED_WITH_ERRORS` 상태를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/entity/enums/SourcePayloadFailureResolutionStatus.kt`
+  - 실패 기록 처리 상태 `OPEN`, `RESOLVED`, `IGNORED`를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeSourcePayloadClaimCommand.kt`
+  - source payload 선점 입력 command를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeSourcePayloadClaimResult.kt`
+  - 선점된 payload snapshot과 processing token 결과 모델을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeSourcePayloadFailureSaveCommand.kt`
+  - item 정규화 실패 저장 command를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeSourcePayloadProcessingRepository.kt`
+  - claim, fencing 조회, 실패 저장 repository 계약을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/repository/BidNoticeSourcePayloadProcessingJooqRepository.kt`
+  - jOOQ 기반 원자적 claim, `SELECT FOR UPDATE` fencing 조회, 실패 기록 upsert를 구현했다.
+
+## Behavior changed
+
+- source payload는 `RECEIVED -> PROCESSING -> 완료/재시도/실패` 흐름을 DB 상태로 표현할 수 있다.
+- 여러 서버나 recovery scheduler가 동시에 같은 payload를 잡아도 `claim()`을 성공한 worker 하나만 처리권을 가진다.
+- 완료 저장 전에는 `processing_token`으로 현재 worker의 작업권을 확인할 수 있다.
+- 정규화 실패 item은 원본 JSON과 오류 정보를 별도 테이블에 남길 수 있다.
+
+## Acceptance criteria result
+
+- V5 migration은 Testcontainers PostgreSQL에서 Flyway로 정상 적용됐다.
+- 새 jOOQ generated type 기준으로 production/test 컴파일이 통과했다.
+- 실제 동시성/토큰 fencing 테스트 코드는 test workflow로 넘긴다.
+
+## Test handoff
+
+- migration과 DB metadata 검증을 추가한다.
+- 동일 payload를 두 worker가 동시에 claim할 때 하나만 성공하는 통합 테스트를 추가한다.
+- stale PROCESSING row를 새 token으로 재claim할 수 있는 테스트를 추가한다.
+- 이전 token으로 `findClaimForUpdate`가 null을 반환하는 fencing 테스트를 추가한다.
+- 실패 기록 FK/JSONB/check constraint와 `(source_payload_id, item_index)` 중복 upsert 테스트를 추가한다.
+
+## Review focus
+
+- ShedLock이 아니라 DB claim이 실제 중복 처리 방지 책임을 가지는지 확인한다.
+- soft-deleted source payload를 처리 대상으로 선택하지 않는지 확인한다.
+- processing token 검증이 공고 upsert보다 먼저 수행되는지 확인한다.
+- `findClaimForUpdate`는 호출자 트랜잭션 안에서만 row lock 의미가 유지되므로 S8-5 완료 transaction 구현에서 이 계약을 지키는지 확인한다.
+
+## Validation commands
+
+```bash
+cd mate-api
+./gradlew jooqCodegen
+./gradlew compileKotlin compileTestKotlin
+./gradlew ktlintCheck
+./gradlew test
+```
+
+## Blocked by
+
+- None
+
+## Validation run
+
+- PASS: `./gradlew jooqCodegen`
+- PASS: `./gradlew compileKotlin compileTestKotlin`
+- PASS: `./gradlew ktlintCheck`
+- PASS: `./gradlew test`
+- PASS: 새 S8-2 production 파일에서 `synchronized|ThreadLocal|LocalDateTime.now()|Instant.now()` 사용 없음
+
+---
+
+## Slice S8-3. 나라장터 payload parser와 item 오류 분류
+
+## Status
+
+Implemented
+
+## Goal
+
+원본 JSON의 배열/단건/빈 item 구조를 해석하고 정상 item과 재시도하지 않을 데이터 품질 오류를 한 번에 반환한다.
+
+## Expected files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/service/NaraBidNoticePayloadParser.kt`
+- parser success/failure/result model 파일
+- item 오류 code/field model 파일
+
+## Implementation scope
+
+- `payloadJson.response.body.items.item`의 배열, 객체, 없음 형태를 처리한다.
+- payload envelope와 나라장터 `resultCode` 오류는 item 오류가 아니라 batch 오류로 분류한다.
+- 필수 원본키 누락, 날짜/금액 형식 오류는 해당 item 실패로 수집한다.
+- 한 item 실패가 다른 정상 item 파싱을 중단시키지 않는다.
+- 실패 결과에 item index, 가능한 source key, 오류 code/field/message, raw item JSON을 보존한다.
+- parser는 repository와 jOOQ generated type에 의존하지 않는다.
+
+## Acceptance criteria
+
+- [x] 배열, 단건, item 없음 구조가 처리된다.
+- [x] 정상 item과 오류 item을 동시에 반환한다.
+- [x] 필수키·날짜·금액 오류가 item 단위로 격리된다.
+- [x] 잘못된 envelope/resultCode가 batch 오류로 드러난다.
+- [x] 원본 item JSON이 변형 없이 오류 결과에 보존된다.
+
+## Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/service/NaraBidNoticePayloadParser.kt`
+  - 나라장터 source payload envelope, resultCode, item 구조를 검사하는 parser를 추가했다.
+  - `items.item` 배열/객체/없음과 `items` 배열 형태를 함께 처리한다.
+  - 필수 원본키, 날짜, 금액 형식 오류를 item 단위 실패로 분리한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/service/NaraBidNoticeParseResult.kt`
+  - 정상 item, item 실패, batch 실패를 함께 표현하는 parser 결과 모델을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/service/NaraBidNoticeParsedItem.kt`
+  - S8-4 mapper가 사용할 정상 item snapshot 모델을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/service/NaraBidNoticeParseFailure.kt`
+  - item index, 원본키, 오류 정보, raw JSON을 보존하는 실패 모델을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/service/NaraBidNoticeBatchFailure.kt`
+  - envelope/resultCode 같은 page 전체 실패 모델을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/service/NaraBidNoticeParseErrorCode.kt`
+  - parser 오류 코드를 enum으로 고정했다.
+
+## Behavior changed
+
+- source payload 정규화 전 단계에서 정상 item과 데이터 품질 오류 item을 한 번에 분리할 수 있다.
+- item 하나가 실패해도 다른 정상 item은 `parsedItems`에 남는다.
+- envelope 또는 나라장터 `resultCode` 오류는 item 실패가 아니라 `batchFailure`로 표현된다.
+- parser는 DB, repository, jOOQ generated type, logging에 의존하지 않는다.
+
+## Acceptance criteria result
+
+- production 코드 기준으로 parser 계약과 모델을 추가했다.
+- 컴파일과 전체 테스트는 통과했다.
+- parser 세부 동작 assertion은 test workflow에서 보강한다.
+
+## Test handoff
+
+- `items.item` 배열/단건/없음 parsing 테스트를 추가한다.
+- `body.items`가 배열인 기존 client 응답 형태도 처리되는지 테스트한다.
+- `bidNtceNo`, `bidNtceOrd` 누락이 item 실패로 분리되는지 테스트한다.
+- `bidBeginDt`, `bidClseDt`, `opengDt` 날짜 형식 오류가 item 실패로 분리되는지 테스트한다.
+- `asignBdgtAmt`, `presmptPrce` 숫자 형식 오류가 item 실패로 분리되는지 테스트한다.
+- envelope 누락과 `resultCode` 실패가 batch failure로 반환되는지 테스트한다.
+- 정상 item 뒤 오류 item, 오류 item 뒤 정상 item 순서에서도 파싱이 중단되지 않는지 테스트한다.
+- 실패 결과의 `rawItemJson`이 원본 JsonNode 그대로 보존되는지 테스트한다.
+
+## Review focus
+
+- item 데이터 오류와 시스템/batch 오류의 경계가 명확한지 확인한다.
+- parser가 logging이나 DB 쓰기를 하지 않는지 확인한다.
+- 오류 메시지에 secret이 포함되지 않는지 확인한다.
+
+## Blocked by
+
+- None
+
+## Validation run
+
+- PASS: `./gradlew compileKotlin compileTestKotlin`
+- PASS: `./gradlew ktlintCheck`
+- PASS: `./gradlew test`
+- PASS: 새 S8-3 production 파일에서 `synchronized|ThreadLocal|LocalDateTime.now()|Instant.now()|jakarta.persistence|JpaRepository|EntityManager` 사용 없음
+
+---
+
+## Slice S8-R. bid/source payload 헥사고날 패키지 경계 정리
+
+## Status
+
+Implemented
+
+## Goal
+
+기존 `domain/bid`와 `global/client/nara`에 섞여 있던 inbound adapter, outbound adapter, application port, application service를 헥사고날 구조로 분리한다.
+
+## Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/*`
+  - source payload internal API controller, request DTO, response DTO를 inbound web adapter로 이동했다.
+  - controller는 HTTP response DTO가 아니라 application use case result를 받은 뒤 adapter response로 변환한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/scheduler/bid/BidNoticeSyncScheduler.kt`
+  - scheduler를 inbound scheduler adapter로 이동했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/nara/*`
+  - 나라장터 `RestClient` 구현과 JSON 응답 DTO를 outbound Nara adapter로 이동했다.
+  - adapter DTO를 application outbound port model로 변환한 뒤 반환하게 했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/*`
+  - jOOQ 구현체를 outbound persistence adapter로 이동했다.
+  - 구현체 이름을 `*Repository`가 아니라 `*PersistenceAdapter`로 정리해 adapter 책임을 드러냈다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/*`
+  - scheduler/source payload inbound use case와 command/result 계약을 application input port로 이동했다.
+  - Kotlin 예약어 `in`을 피하기 위해 package는 `port.input`을 사용한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/*`
+  - bid/source payload persistence port interface, command, result를 application outbound port로 이동했다.
+  - 저장 계약 이름을 `*Repository`가 아니라 `*Port`로 정리해 application이 소유한 outbound 계약임을 드러냈다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/nara/*`
+  - application service가 의존할 나라장터 port interface와 port model을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/*`
+  - bid sync service와 source payload ingestion service를 application service로 이동했다.
+  - `BidNoticeSyncService`가 `NaraMarketClient`/adapter DTO가 아니라 `NaraMarketPort`/port model에만 의존하게 했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/parser/*`
+  - payload parser와 parser result/failure model을 application service 하위로 이동했다.
+- 관련 테스트
+  - controller test는 use case result를 mock하고 adapter response JSON만 검증하게 수정했다.
+  - sync service test는 `NaraMarketPort`와 port model을 mock하게 수정했다.
+  - persistence adapter/scheduler/source payload service test import를 새 경계에 맞췄다.
+
+## Behavior changed
+
+- HTTP request/response DTO는 `adapter.input.web` 안에만 존재한다.
+- source payload 저장 use case의 반환값은 `NaraSourcePayloadIngestResult`이며, controller adapter에서만 `NaraSourcePayloadIngestResponse`로 변환한다.
+- 나라장터 HTTP 응답 DTO는 `adapter.out.nara.dto` 안에만 존재하고, application service는 `NaraMarketPort`와 `NaraBidNotice` port model만 본다.
+- jOOQ generated type과 jOOQ persistence adapter 구현체는 outbound persistence adapter 안에 격리된다.
+- application service는 `BidNoticePersistencePort`, `SourcePayloadIngestionPort`처럼 port 이름의 계약에 의존한다.
+- Kotlin 예약어 충돌을 피하기 위해 inbound package 이름은 `adapter.input`, `application.port.input`을 사용한다.
+
+## Acceptance criteria result
+
+- [x] adapter response와 application result를 분리했다.
+- [x] application service가 web DTO와 나라장터 adapter DTO에 직접 의존하지 않는다.
+- [x] persistence interface와 jOOQ 구현체를 `Port`/`PersistenceAdapter` 이름으로 분리했다.
+- [x] production/test 코드가 새 패키지 경계로 컴파일된다.
+
+## Test handoff
+
+- test workflow는 controller가 `CommonResponse<NaraSourcePayloadIngestResponse>`를 유지하는지 계속 확인한다.
+- application service test는 adapter DTO가 아니라 port model 기준으로 작성한다.
+- architecture test에서 `application.service`가 `adapter.input`, `adapter.out.nara.dto`, jOOQ generated type에 의존하지 않는 규칙을 추가하면 좋다.
+
+## Review focus
+
+- `adapter.input`/`application.port.input` 명명이 Kotlin 예약어 회피 목적임을 확인한다.
+- port model이 단순히 DTO 복사본으로 오래 남지 않도록, S8-4 mapper에서 내부 의미 모델로 정리할 여지가 있는지 확인한다.
+- outbound adapter의 DTO -> port model 변환 책임이 application service로 새지 않는지 확인한다.
+
+## Validation run
+
+- PASS: `./gradlew compileKotlin`
+- PASS: `./gradlew compileTestKotlin`
+- PASS: `./gradlew ktlintCheck`
+- PASS: `./gradlew test`
+- PASS: production/test 코드에서 옛 `*Repository`/`*JooqRepository` 타입명 참조 없음
+
+---
+
+## Slice S8-R2. input/output port 하위 책임 분리
+
+## Status
+
+Implemented, pending next-slice approval
+
+## Goal
+
+S8-R에서 옮긴 application port가 한 패키지에 섞이지 않도록, bid 안에서도 `notice`와 `sourcepayload` 책임을 분리한다.
+
+## Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/BidNoticeSyncUseCase.kt`
+  - 정규화된 공고 동기화 use case를 `input/bid/notice`로 이동했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/*`
+  - 정규화된 입찰공고 저장 port, upsert command/result, 원본 공고 key 모델을 `notice` 하위로 분리했다.
+  - `BidNoticeExistingKey`를 `BidNoticeSourceKey`로 이름 변경해 `(bidNtceNo, bidNtceOrd)`의 의미를 드러냈다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/*`
+  - 원본 payload 저장/처리 port와 command/result를 `sourcepayload` 하위로 분리했다.
+  - `BidNoticeSourcePayloadInsertCommand` 같은 긴 타입명은 `SourcePayloadInsertCommand`처럼 source payload package 안에서 읽히는 이름으로 정리했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/*`
+  - 새 output port 패키지와 command/result 이름을 사용하도록 import를 갱신했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/*`
+  - application service가 새 input/output port 패키지에 의존하도록 갱신했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/*`
+  - persistence adapter 테스트를 실제 adapter 패키지 경계로 이동했다.
+- 관련 테스트
+  - service/scheduler/controller 테스트의 import를 새 port 경계에 맞췄다.
+
+## Behavior changed
+
+- 런타임 동작 변경은 없다.
+- application port 경로만 봐도 정규화 공고(`notice`)와 원본 payload(`sourcepayload`) 책임이 구분된다.
+- output port의 command/result/model이 한 패키지에 섞이지 않고 계약의 입출력 역할별로 분리된다.
+
+## Acceptance criteria result
+
+- [x] `application.port.input.bid` 안에서 공고 동기화 use case와 source payload ingestion use case가 구분된다.
+- [x] `application.port.out.bid` 안에서 정규화 공고 저장 계약과 원본 payload 처리 계약이 구분된다.
+- [x] 옛 `BidNoticeSourcePayload*Command/Result`, `BidNoticeExistingKey` 타입명이 production/test 코드에서 제거됐다.
+- [x] production/test 코드가 새 패키지 경계로 컴파일된다.
+
+## Test handoff
+
+- test workflow는 새 테스트를 만들 때 persistence adapter 테스트를 `adapter/out/persistence/bid` 기준으로 둔다.
+- source payload 처리 port 테스트를 추가할 때 `SourcePayloadProcessingPort`의 claim/failure command/result package를 기준으로 작성한다.
+
+## Review focus
+
+- `notice`와 `sourcepayload` 분리가 도메인 책임 기준으로 충분히 읽히는지 확인한다.
+- `command/result/model` 하위 패키지가 과한 분리가 아니라 port 계약 가독성을 높이는지 확인한다.
+- adapter 구현체가 여전히 jOOQ generated type을 외부로 노출하지 않는지 확인한다.
+
+## Validation run
+
+- PASS: `./gradlew compileKotlin compileTestKotlin`
+- PASS: `./gradlew ktlintCheck`
+- PASS: `./gradlew test`
+- PASS: `./gradlew compileKotlin compileTestKotlin ktlintCheck test`
+- PASS: production/test 코드에서 옛 output port package/type 참조 없음
+
+---
+
+## Slice S8-R3. legacy test package 경로 제거
+
+## Status
+
+Implemented, pending next-slice approval
+
+## Goal
+
+헥사고날 구조로 production 코드를 이동한 뒤에도 test source set에 남아 있던 `domain/bid/controller`, `domain/bid/dto`, `domain/bid/scheduler`, `domain/bid/service`, `global/client/nara` 경로를 실제 책임 위치로 정리한다.
+
+## Changed files
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/bid/*`
+  - source payload controller/security/request/response DTO 테스트를 inbound web adapter 테스트 경로로 이동했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/scheduler/bid/BidNoticeSyncSchedulerTest.kt`
+  - scheduler 테스트를 inbound scheduler adapter 테스트 경로로 이동했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/*`
+  - bid sync service 테스트를 application service 테스트 경로로 이동했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/*`
+  - source payload ingestion service/integration/unique conflict 테스트를 application service 하위 sourcepayload 테스트 경로로 이동했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/nara/*`
+  - 나라장터 client와 result code 테스트를 outbound Nara adapter 테스트 경로로 이동했다.
+
+## Behavior changed
+
+- 런타임 동작 변경은 없다.
+- `domain/bid` 테스트 경로에는 순수 domain model/vo 테스트만 남는다.
+- adapter/application 테스트가 production package 구조와 같은 책임 경계에 위치한다.
+
+## Acceptance criteria result
+
+- [x] production 코드에는 기존 `domain/bid/controller`, `domain/bid/dto`, `domain/bid/repository`, `domain/bid/scheduler`, `domain/bid/service`, `domain/bid/usecase` 파일이 없다.
+- [x] test 코드의 legacy domain/global package 선언과 import 참조를 제거했다.
+- [x] `domain/bid` test source에는 entity/vo 테스트만 남는다.
+- [x] 전체 컴파일, lint, test가 통과한다.
+
+## Test handoff
+
+- test workflow는 web/scheduler/persistence/nara adapter 테스트를 `adapter` 하위에 추가한다.
+- application orchestration 테스트는 `application/service` 하위에 추가한다.
+- domain model/value object 자체 규칙 테스트만 `domain` 하위에 둔다.
+
+## Review focus
+
+- 경로 이동만 수행했으므로 테스트 assertion 의미가 바뀌지 않았는지 확인한다.
+- package와 물리 경로가 일치해 IDE 탐색성이 좋아졌는지 확인한다.
+- 앞으로 새 테스트가 옛 `domain/bid/controller` 같은 경로로 다시 생성되지 않도록 확인한다.
+
+## Validation run
+
+- PASS: `./gradlew compileKotlin compileTestKotlin ktlintCheck test`
+- PASS: test source에서 legacy `domain.bid.controller|dto|repository|scheduler|service|usecase`, `global.client.nara` package/import 참조 없음
+- PASS: `domain/bid` test source에는 entity/vo 테스트만 남음
+
+---
+
+## Slice S8-R4. Money 공통 value object 승격
+
+## Status
+
+Implemented, pending next-slice approval
+
+## Goal
+
+`Money`는 bid 도메인 전용 값이 아니라 공고 예산, 계약 금액, 회사 매출, 낙찰 금액 등 여러 도메인에서 같은 의미로 쓰일 수 있으므로 common value object로 이동한다.
+
+## Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/common/vo/Money.kt`
+  - 기존 `domain/bid/vo/Money.kt`를 common VO로 이동했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/common/vo/MoneyTest.kt`
+  - 기존 Money 테스트를 common VO 테스트 경로로 이동했다.
+- Money 사용 production/test 파일
+  - import를 `kr.co.mate.mate_api.domain.common.vo.Money`로 갱신했다.
+
+## Behavior changed
+
+- 런타임 동작 변경은 없다.
+- `Money`의 생성, 정규화, 예외 정책은 그대로 유지된다.
+- `domain/bid/vo` 빈 경로를 제거해 bid에는 현재 entity/enums만 남긴다.
+
+## Acceptance criteria result
+
+- [x] `Money`가 `domain/common/vo`로 이동했다.
+- [x] production/test 코드에 `domain.bid.vo.Money` 참조가 없다.
+- [x] `domain/bid/vo` 빈 디렉터리를 제거했다.
+- [x] 전체 컴파일, lint, test가 통과한다.
+
+## Test handoff
+
+- 새 도메인에서 금액이 필요하면 `domain.common.vo.Money`를 재사용한다.
+- bid 전용 금액 의미가 필요해지면 `BidBudgetAmount`, `EstimatedPrice`처럼 `Money`를 감싸는 bid 전용 타입을 별도로 검토한다.
+
+## Review focus
+
+- `Money`가 common에 있으면서 특정 bid 용어를 포함하지 않는지 확인한다.
+- common VO가 비대해지지 않도록 여러 도메인에서 같은 의미로 공유되는 값만 common에 둔다.
+
+## Validation run
+
+- PASS: `./gradlew compileKotlin compileTestKotlin ktlintCheck test`
+- PASS: production/test 코드에서 `domain.bid.vo.Money`, `domain.bid.vo.wons` 참조 없음
+
+---
+
+## Slice S8-4. parser 결과를 공고 upsert command로 변환
+
+## Status
+
+Implemented
+
+## Goal
+
+검증된 나라장터 공고 값을 기존 `BidNoticeUpsertCommand`로 변환해 원본 해석과 persistence 책임을 분리한다.
+
+## Expected files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/NaraBidNoticeUpsertCommandMapper.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/BidNoticeSyncService.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/NaraBidNoticeUpsertCommandMapperTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/BidNoticeSyncServiceTest.kt`
+
+## Implementation scope
+
+- 원본 필드를 내부 enum, `Money`, 날짜 타입으로 변환한다.
+- `bidNtceNo + bidNtceOrd` 복합 원본키를 보존한다.
+- nullable/default 정책은 기존 `BidNoticeUpsertCommand`와 DB 제약에 맞춘다.
+- mapper는 HTTP DTO, repository, jOOQ generated record에 의존하지 않는다.
+- 기존 Spring 직접 수집 경로의 private mapping과 의미가 어긋나지 않는지 비교한다.
+
+## Acceptance criteria
+
+- [x] 필수 공고 필드가 command에 정확히 매핑된다.
+- [x] nullable/default 정책이 명시적으로 고정된다.
+- [x] 같은 공고번호의 다른 차수가 다른 command key를 가진다.
+- [x] mapper가 persistence와 web 세부 타입에 의존하지 않는다.
+
+## Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/NaraBidNoticeUpsertCommandMapper.kt`
+  - 나라장터 직접 조회 응답과 source payload parser 정상 item을 같은 `BidNoticeUpsertCommand`로 변환하는 application 확장 함수를 추가했다.
+  - 날짜, 금액, Y/N flag, 기본값 변환 규칙을 한 곳에 모았다.
+  - 상태나 외부 의존성이 없는 순수 변환이므로 Spring bean class 대신 top-level extension function으로 유지한다.
+  - mapper 역할을 빠르게 이해할 수 있도록 한국어 주석을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/BidNoticeSyncService.kt`
+  - service 내부 private mapping과 mapper 생성자 주입을 제거하고 `NaraBidNotice.toUpsertCommand()` 확장 함수를 사용하게 했다.
+  - 직접 수집 경로와 source payload 처리 경로가 같은 변환 규칙을 공유하도록 맞췄다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/NaraBidNoticeUpsertCommandMapperTest.kt`
+  - 직접 조회 응답, parser 정상 item, null/default, 순서 보존 mapping 테스트를 추가했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/BidNoticeSyncServiceTest.kt`
+  - mapper 생성자 의존성이 사라진 service 생성 방식에 맞춰 테스트를 조정했다.
+
+## Behavior changed
+
+- 나라장터 공고를 저장 command로 바꾸는 규칙이 `BidNoticeSyncService` private 함수에서 독립 확장 함수 파일로 이동했다.
+- 변환 규칙은 DI 대상이 아니라 같은 application service 패키지의 확장 함수로 호출된다.
+- 직접 수집 API 응답과 source payload parser 결과가 같은 command 변환 규칙을 사용한다.
+- 잘못된 날짜 문자열은 기존 직접 수집 경로와 동일하게 `null`로 변환한다.
+- 저장/upsert SQL 동작은 변경하지 않았다.
+
+## Test handoff
+
+- 전체 필드 mapping과 nullable/default 경계 테스트.
+- 복합키와 enum/Money/date 변환 테스트.
+- S8-5에서는 `parsedItems.toUpsertCommands()` 결과를 page 처리 writer 입력으로 연결하면 된다.
+
+## Review focus
+
+- 기존 `BidNoticeSyncService`와 변환 의미가 충돌하지 않는지 확인한다.
+- 데이터 오류를 조용히 기본값으로 바꿔 저장하지 않는지 확인한다.
+- `NaraBidNoticeParsedItem.rawItem` 필드명이 나라장터 응답 원문과 계속 일치하는지 확인한다.
+
+## Validation run
+
+- PASS: `./gradlew compileKotlin compileTestKotlin test --tests '*NaraBidNoticeUpsertCommandMapperTest' --tests '*BidNoticeSyncServiceTest'`
+- PASS: `./gradlew ktlintCheck test`
+- PASS: mapper class 제거 후 `./gradlew compileKotlin compileTestKotlin test --tests '*NaraBidNoticeUpsertCommandMapperTest' --tests '*BidNoticeSyncServiceTest'`
+- PASS: mapper class 제거 후 `./gradlew ktlintCheck test`
+
+## Completed after
+
+- S8-3
+
+---
+
+## Slice S8-5. page 처리 transaction과 상태 전이
+
+## Status
+
+Implemented
+
+## Goal
+
+claim된 source payload 하나를 파싱하고 정상 공고, item 실패 기록, 집계와 최종 상태를 하나의 정합성 단위로 반영한다.
+
+## Expected files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/sourcepayload/SourcePayloadProcessingUseCase.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/sourcepayload/SourcePayloadProcessResult.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadProcessingService.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadClaimService.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadPageWriter.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadFailureRecorder.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/SourcePayloadProcessingPort.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/command/SourcePayloadCompleteCommand.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/command/SourcePayloadMarkRetryWaitCommand.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/command/SourcePayloadMarkFailedCommand.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/SourcePayloadProcessingPersistenceAdapter.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/properties/SourcePayloadProperties.kt`
+- `mate-api/src/main/resources/application-api.yml`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadIngestionService.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadProcessingServiceIntegrationTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/properties/PropertiesBindingTest.kt`
+
+## Implementation scope
+
+- claim transaction, transaction 없는 parsing, page 완료 transaction을 분리한다.
+- page 완료 transaction 시작 시 processing token을 검증한다.
+- 정상 item은 기존 `BidNoticeRepository.upsertAll()` 경로를 사용한다.
+- item 실패 기록과 source payload 완료 상태/건수 갱신을 공고 upsert와 같은 transaction으로 묶는다.
+- 전체 성공은 `PROCESSED`, 일부 item 오류는 `PROCESSED_WITH_ERRORS`로 완료한다.
+- 일시적 시스템 오류는 별도 transaction으로 `RETRY_WAIT`, 최대 시도 초과는 `FAILED`로 기록한다.
+- 재시도 불가능한 batch 오류는 즉시 `FAILED`로 기록한다.
+
+## Acceptance criteria
+
+- [x] 전체 성공 page가 `PROCESSED`로 완료된다.
+- [x] 부분 오류 page가 정상 공고와 실패 기록을 함께 저장하고 `PROCESSED_WITH_ERRORS`가 된다.
+- [x] 완료 상태에서 item count 집계가 일치한다.
+- [x] SQL 오류 시 공고, 실패 기록, 완료 집계가 모두 rollback된다.
+- [x] rollback 후 오류 상태 기록은 독립 transaction에서 실행된다.
+- [x] stale processing token은 공고를 쓰지 못한다.
+- [x] 외부 API 호출은 처리 transaction에 포함되지 않는다.
+
+## Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/sourcepayload/SourcePayloadProcessingUseCase.kt`
+  - source payload 단건 처리를 application input port로 노출했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/sourcepayload/SourcePayloadProcessResult.kt`
+  - 처리 결과, 최종 상태, 성공/실패 item 집계를 호출자에게 돌려주는 result를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadProcessingService.kt`
+  - claim, parsing, page write, 실패 상태 기록을 조합하는 orchestration service를 추가했다.
+  - 전체 메서드에는 transaction을 걸지 않아 JSON parsing과 이후 외부 트리거 흐름이 DB transaction에 묶이지 않게 했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadClaimService.kt`
+  - source payload claim을 `REQUIRES_NEW` transaction으로 분리했다.
+  - stale processing timeout 기준으로 멈춘 작업을 다시 claim할 수 있게 했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadPageWriter.kt`
+  - 정상 item upsert, item 실패 기록, 완료 상태 전이를 하나의 짧은 transaction으로 묶었다.
+  - transaction 시작 시 processing token을 다시 검증하고, 완료 update 실패 시 rollback되도록 했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadFailureRecorder.kt`
+  - batch 실패, system 실패, retry wait, 최종 failed 기록을 독립 transaction으로 분리했다.
+  - retry delay와 최대 시도 횟수는 설정 값으로 관리한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/SourcePayloadProcessingPort.kt`
+  - claim 이후 상태 전이를 위한 `complete`, `markRetryWait`, `markFailed` port를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/command/SourcePayloadCompleteCommand.kt`
+  - 완료 상태, 성공/실패 item 수, 완료 시각을 persistence adapter에 전달하는 command를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/command/SourcePayloadMarkRetryWaitCommand.kt`
+  - 일시 실패 후 재시도 대기 상태와 다음 재시도 시각을 전달하는 command를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/command/SourcePayloadMarkFailedCommand.kt`
+  - 재시도 불가 실패 또는 최대 시도 초과 실패를 전달하는 command를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/SourcePayloadProcessingPersistenceAdapter.kt`
+  - processing token, `PROCESSING` 상태, soft delete 조건을 함께 검증하는 상태 전이 update를 추가했다.
+  - 완료/재시도/실패 시 processing token과 started timestamp를 정리한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/properties/SourcePayloadProperties.kt`
+  - processing timeout, retry delay, max processing attempts 설정을 추가했다.
+- `mate-api/src/main/resources/application-api.yml`
+  - source payload 처리 timeout, retry delay, 최대 시도 횟수 환경변수 바인딩을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadIngestionService.kt`
+  - 나라장터 응답이 `body.items` 배열로 들어오는 경우에도 `itemCount`가 parser와 같은 기준으로 계산되게 보정했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadProcessingServiceIntegrationTest.kt`
+  - 전체 성공, item 부분 실패, batch 실패, SQL 실패 후 retry wait와 rollback을 검증하는 통합 테스트를 추가했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/properties/PropertiesBindingTest.kt`
+  - source payload 처리 설정의 기본값 바인딩 테스트를 추가했다.
+
+## Behavior changed
+
+- source payload 처리는 `claim transaction -> transaction 없는 parse -> page write transaction -> 실패 상태 기록 transaction` 흐름으로 분리된다.
+- 정상 item은 기존 공고 upsert port를 사용하고, item 단위 실패 기록과 source payload 완료 상태는 같은 transaction에서 반영된다.
+- 전체 성공은 `PROCESSED`, 일부 item 오류는 `PROCESSED_WITH_ERRORS`, 나라장터 batch 오류는 `FAILED`로 기록된다.
+- DB 제약 위반 같은 시스템 오류가 page write transaction을 rollback하면 별도 transaction에서 `RETRY_WAIT` 또는 최종 `FAILED`로 상태를 남긴다.
+- 완료 상태 update는 processing token 소유권을 다시 확인한다. 소유권이 사라졌다면 공고 저장과 실패 기록까지 rollback한다.
+- source payload 원본 저장 시 `body.items` 배열 응답도 item 수를 정상 계산한다.
+
+## Test handoff
+
+- S8-6에서는 source payload 저장 성공 이후 event listener가 `SourcePayloadProcessingUseCase.process(id)`를 호출하는지 검증한다.
+- S8-7에서는 scheduler가 `RETRY_WAIT`, stale `PROCESSING` payload를 다시 처리 대상으로 claim하는지 검증한다.
+- test workflow에서는 최대 시도 횟수 초과 시 `FAILED`로 전이되는 별도 경계 테스트를 보강하면 좋다.
+
+## Review focus
+
+- service transaction이 외부 호출이나 JSON parsing까지 불필요하게 감싸지 않는지 확인한다.
+- self-invocation으로 transaction proxy가 우회되지 않는지 확인한다.
+- 예외를 삼키지 않고 상태와 구조화 로그를 남기는지 확인한다.
+- `SourcePayloadPageWriter.write()`에서 완료 update 실패가 rollback으로 이어지는지 확인한다.
+- 동시 실행 시 processing token 조건이 모든 상태 전이 update에 빠짐없이 적용되는지 확인한다.
+- retry delay, processing timeout, max attempt 기본값이 운영 정책과 맞는지 확인한다.
+
+## Validation run
+
+- PASS: `./gradlew compileKotlin compileTestKotlin test --tests '*NaraSourcePayloadProcessingServiceIntegrationTest' --tests '*PropertiesBindingTest'`
+- PASS: `./gradlew ktlintCheck test`
+- PASS: 완료 update 실패 rollback 보강 후 `./gradlew compileKotlin compileTestKotlin test --tests '*NaraSourcePayloadProcessingServiceIntegrationTest' --tests '*PropertiesBindingTest'`
+- PASS: 완료 update 실패 rollback 보강 후 `./gradlew ktlintCheck test`
+- PASS: `rg -n "LocalDateTime\\.now\\(\\)|Instant\\.now\\(\\)|ThreadLocal|synchronized" mate-api/src/main/java/kr/co/mate/mate_api/application mate-api/src/main/java/kr/co/mate/mate_api/adapter mate-api/src/main/java/kr/co/mate/mate_api/global/config/properties`
+
+## Completed after
+
+- S8-2
+- S8-4
+
+---
+
+## Slice S8-6. 원본 저장 후 event 기반 즉시 처리
+
+## Status
+
+Implemented
+
+## Goal
+
+신규 source payload commit 성공 후 공통 envelope 이벤트를 발행하고 전용 virtual thread에서 즉시 processing service를 실행한다.
+
+## Expected files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/event/SourcePayloadReceivedPayload.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/event/SourcePayloadReceivedEventListener.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadProcessingDispatcher.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadIngestionService.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadIngestionServiceTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadProcessingDispatcherTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/event/SourcePayloadReceivedEventListenerTest.kt`
+
+## Implementation scope
+
+- 신규 row에만 `MateEvent<SourcePayloadReceivedPayload>`를 발행한다.
+- duplicate 요청은 event를 재발행하지 않고 기존 응답을 유지한다.
+- listener는 `AFTER_COMMIT`에서 dispatcher만 호출한다.
+- dispatcher 한 곳에 `@Async("sourcePayloadTaskExecutor")`를 적용한다.
+- listener와 dispatcher에는 긴 transaction을 두지 않는다.
+- event publication record/outbox 테이블은 만들지 않는다.
+
+## Acceptance criteria
+
+- [x] 저장 rollback 시 listener가 실행되지 않는다.
+- [x] 신규 저장 commit 후 source payload ID가 dispatcher에 전달된다.
+- [x] duplicate 요청은 event를 재발행하지 않는다.
+- [x] HTTP 응답은 정규화 완료를 기다리지 않는다.
+- [x] async 실패가 원본 저장 결과를 되돌리지 않는다.
+
+## Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/event/SourcePayloadReceivedPayload.kt`
+  - 신규 source payload 저장 이벤트 payload를 추가했다.
+  - 원본 JSON, 요청 파라미터, secret은 담지 않고 `sourcePayloadId`만 전달한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/event/SourcePayloadReceivedEventListener.kt`
+  - `MateEvent<SourcePayloadReceivedPayload>`를 `AFTER_COMMIT`에서 수신해 dispatcher에 ID를 전달한다.
+  - 원본 저장 transaction이 rollback되면 listener가 실행되지 않는다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadProcessingDispatcher.kt`
+  - `sourcePayloadTaskExecutor` 기반 `@Async` 경계를 추가했다.
+  - 실제 정규화는 `SourcePayloadProcessingUseCase.process(id)`에 위임한다.
+  - 비동기 처리 예외는 원본 저장 결과를 되돌리지 않고 구조화 로그로 남긴다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadIngestionService.kt`
+  - 신규 저장 결과(`duplicate=false`)일 때만 `MateEvent.create(SourcePayloadReceivedPayload)`를 발행한다.
+  - 중복 요청은 기존 duplicate 성공 응답을 유지하고 event를 재발행하지 않는다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/NaraSourcePayloadIngestionServiceTest.kt`
+  - 신규 저장 event 발행과 duplicate 미발행 테스트를 추가했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadProcessingDispatcherTest.kt`
+  - dispatcher가 processing use case에 ID를 전달하고, 예외를 다시 던지지 않는지 검증했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/event/SourcePayloadReceivedEventListenerTest.kt`
+  - transaction commit 이후 dispatcher 호출과 rollback 시 미호출을 검증했다.
+
+## Behavior changed
+
+- Airflow가 신규 source payload를 저장하면 HTTP 응답은 정규화 완료를 기다리지 않고 반환된다.
+- 저장 transaction이 commit된 뒤에만 source payload 정규화 작업이 비동기로 제출된다.
+- 같은 `requestKey`가 다시 들어온 duplicate 요청은 정규화 이벤트를 다시 발행하지 않는다.
+- async 처리 실패는 원본 저장 transaction을 rollback하지 않는다.
+- event payload는 `sourcePayloadId`만 담아 원본 JSON과 내부 인증 정보를 event bus에 노출하지 않는다.
+
+## Test handoff
+
+- S8-7에서는 event가 유실되거나 async 제출이 실패해도 scheduler가 `RECEIVED` payload를 복구하는지 검증한다.
+- test workflow에서는 실제 HTTP 요청이 정규화 완료를 기다리지 않는지 end-to-end 관찰 테스트를 추가할 수 있다.
+- dispatcher의 실제 async executor thread 사용 여부는 config/async wiring 테스트로 보강할 수 있다.
+
+## Review focus
+
+- event에 원본 JSON이나 secret이 포함되지 않는지 확인한다.
+- `@Async` self-invocation이 없는지 확인한다.
+- async 예외가 추적 가능한 로그와 DB 상태로 남는지 확인한다.
+- `@TransactionalEventListener(AFTER_COMMIT)`가 transaction 없는 발행 경로에서 조용히 누락될 수 있음을 인지하고, event 발행자는 transaction service로 제한되는지 확인한다.
+- S8-7 recovery scheduler가 event 유실과 async 제출 실패를 보완하는지 확인한다.
+
+## Validation run
+
+- PASS: `./gradlew compileKotlin compileTestKotlin test --tests '*NaraSourcePayloadIngestionServiceTest' --tests '*SourcePayloadReceivedEventListenerTest' --tests '*SourcePayloadProcessingDispatcherTest'`
+- PASS: `./gradlew ktlintCheck test`
+- PASS: `rg -n "LocalDateTime\\.now\\(\\)|Instant\\.now\\(\\)|ThreadLocal|synchronized" mate-api/src/main/java/kr/co/mate/mate_api/application mate-api/src/main/java/kr/co/mate/mate_api/adapter mate-api/src/main/java/kr/co/mate/mate_api/global/config mate-api/src/main/java/kr/co/mate/mate_api/global/event`
+
+## Completed after
+
+- S8-1
+- S8-5
+
+---
+
+## Slice S8-7. ShedLock recovery scheduler와 제한 재시도
+
+## Status
+
+Implemented
+
+## Goal
+
+event 유실, async 제출 실패, 서버 재시작, stale processing을 여러 서버 환경에서 자동 복구한다.
+
+## Expected files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/scheduler/bid/SourcePayloadRecoveryScheduler.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/sourcepayload/SourcePayloadRecoveryUseCase.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/sourcepayload/SourcePayloadRecoveryResult.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadRecoveryService.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/SourcePayloadProcessingPort.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/command/SourcePayloadRecoveryCandidateQuery.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/SourcePayloadProcessingPersistenceAdapter.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/SchedulerConfig.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/properties/SourcePayloadProperties.kt`
+- `mate-api/src/main/resources/config/application-api.yml`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/scheduler/bid/SourcePayloadRecoverySchedulerTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadRecoveryServiceTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/SourcePayloadProcessingPersistenceAdapterTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/PropertiesBindingTest.kt`
+
+## Implementation scope
+
+- `RECEIVED`, 재시도 시각이 된 `RETRY_WAIT`, timeout을 넘긴 `PROCESSING`을 후보로 조회한다.
+- recovery scheduler는 기존 dispatcher와 processing service를 재사용한다.
+- scheduler scan에 ShedLock을 적용하되 DB claim을 최종 중복 방지 장치로 유지한다.
+- `JdbcTemplateLockProvider`에 `usingDbTime()`을 적용한다.
+- 기본 recovery 주기 1분, processing timeout 5분, 최대 시도 3회를 설정으로 노출한다.
+- 기존 나라장터 외부 API 호출용 `BidNoticeSyncScheduler`와 역할·설정명을 분리한다.
+
+## Acceptance criteria
+
+- [x] 여러 scheduler 인스턴스 중 하나만 recovery scan을 실행한다.
+- [x] event가 없어도 `RECEIVED` payload가 처리된다.
+- [x] retry due payload와 stale processing이 다시 claim된다.
+- [x] 최대 시도 초과 payload는 `FAILED`로 남는다.
+- [x] ShedLock 시간 비교가 PostgreSQL 시간을 사용한다.
+- [x] scheduler가 이미 완료된 payload를 다시 처리하지 않는다.
+
+## Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/scheduler/bid/SourcePayloadRecoveryScheduler.kt`
+  - source payload recovery scheduler를 추가했다.
+  - `@Scheduled`와 `@SchedulerLock`으로 주기 실행과 다중 서버 scan 중복 완화를 적용했다.
+  - scheduler는 DB나 dispatcher를 직접 알지 않고 input use case만 호출한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/sourcepayload/SourcePayloadRecoveryUseCase.kt`
+  - scheduler가 호출하는 recovery input port를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/sourcepayload/SourcePayloadRecoveryResult.kt`
+  - recovery scan 한 번의 후보 수, 제출 수, 제출 실패 수를 표현하는 result를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadRecoveryService.kt`
+  - DB 상태 기반 후보 조회 후 기존 `SourcePayloadProcessingDispatcher`로 재제출하는 application service를 추가했다.
+  - 긴 transaction을 만들지 않고, 실제 중복 처리 방지는 기존 processing claim에 맡긴다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/SourcePayloadProcessingPort.kt`
+  - recovery 후보 ID 조회 port를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/sourcepayload/command/SourcePayloadRecoveryCandidateQuery.kt`
+  - 후보 조회 기준 시각, stale 기준 시각, limit을 담는 query를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/SourcePayloadProcessingPersistenceAdapter.kt`
+  - `RECEIVED`, due `RETRY_WAIT`, stale `PROCESSING` 후보 ID 조회를 jOOQ로 구현했다.
+  - soft-deleted, 완료, 실패 row는 recovery 후보에서 제외한다.
+  - 후보 정렬은 생성 순서와 id 순서로 고정했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/SchedulerConfig.kt`
+  - `JdbcTemplateLockProvider`를 `usingDbTime()` 기반 설정으로 바꿨다.
+  - 여러 서버 JVM 시계 차이 대신 PostgreSQL 시간을 기준으로 ShedLock 만료를 판단한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/properties/SourcePayloadProperties.kt`
+  - recovery 주기, batch size, lock 유지 시간 설정을 추가했다.
+- `mate-api/src/main/resources/config/application-api.yml`
+  - source payload recovery 설정 환경변수와 기본값을 추가했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/scheduler/bid/SourcePayloadRecoverySchedulerTest.kt`
+  - scheduler가 use case를 호출하고 예외를 다시 던지지 않는지 검증했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/sourcepayload/SourcePayloadRecoveryServiceTest.kt`
+  - 후보 조회 query 생성과 dispatcher 제출 결과 집계를 검증했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/SourcePayloadProcessingPersistenceAdapterTest.kt`
+  - recovery 후보 상태, 시각, soft delete, 완료/실패 제외, limit 적용을 검증했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/PropertiesBindingTest.kt`
+  - 새 recovery 설정 기본값 바인딩을 검증했다.
+
+## Behavior changed
+
+- event가 유실되거나 async 제출이 실패해도 DB에 `RECEIVED`로 남은 payload는 recovery scheduler가 다시 제출한다.
+- `RETRY_WAIT` 중 `next_retry_at <= now`인 payload는 다시 처리 대상으로 제출된다.
+- `PROCESSING` 중 `processing_started_at <= now - processingTimeout`인 stale payload는 다시 처리 대상으로 제출된다.
+- scheduler는 후보 ID만 제출하고, 실제 처리권은 기존 `claim()`이 획득하므로 event와 scheduler가 같은 ID를 동시에 제출해도 하나만 처리권을 얻는다.
+- ShedLock은 PostgreSQL 시간을 사용해 여러 서버의 clock skew 영향을 줄인다.
+- recovery는 batch size로 한 번에 제출할 후보 수를 제한한다.
+
+## Test handoff
+
+- test workflow에서는 event listener와 recovery scheduler가 같은 payload를 동시에 제출해도 claim 하나만 성공하는 end-to-end 동시성 테스트를 보강한다.
+- 최대 시도 초과 후 `FAILED` 전이는 S8-5 processing service 정책이므로, recovery 재제출 후 실패 경로 통합 테스트에서 함께 확인한다.
+- 운영에서는 recovery batch size와 async concurrency가 DB connection pool보다 과하지 않은지 부하 기준으로 조정한다.
+
+## Review focus
+
+- ShedLock이 correctness의 유일한 장치가 되지 않는지 확인한다.
+- scheduler가 한 번에 과도한 작업을 제출하지 않는지 확인한다.
+- 기존 `BidNoticeSyncScheduler`와 lock name이 충돌하지 않는지 확인한다.
+- `usingDbTime()` 적용이 로컬/운영 PostgreSQL 환경에서 문제없이 동작하는지 확인한다.
+- recovery 후보 조회가 soft-deleted, 완료, 실패 payload를 다시 제출하지 않는지 확인한다.
+- `@Scheduled` property placeholder가 운영 설정에서 의도한 주기로 해석되는지 확인한다.
+
+## Validation run
+
+- FAIL/PASS: 최초 focused test에서 후보 정렬 기대값 실패 후, 원인을 `next_retry_at NULLS FIRST` 정렬로 진단하고 `created_at, id` 정렬로 수정했다.
+- PASS: `./gradlew test --tests '*SourcePayloadProcessingPersistenceAdapterTest'`
+- PASS: `./gradlew compileKotlin compileTestKotlin test --tests '*SourcePayloadRecoveryServiceTest' --tests '*SourcePayloadRecoverySchedulerTest' --tests '*SourcePayloadProcessingPersistenceAdapterTest' --tests '*PropertiesBindingTest'`
+- PASS: `rg -n "LocalDateTime\\.now\\(\\)|Instant\\.now\\(\\)|ThreadLocal|synchronized" mate-api/src/main/java/kr/co/mate/mate_api/application mate-api/src/main/java/kr/co/mate/mate_api/adapter mate-api/src/main/java/kr/co/mate/mate_api/global/config mate-api/src/main/java/kr/co/mate/mate_api/global/event`
+- PASS: `git diff --check`
+- PASS: `./gradlew ktlintCheck test`
+
+## Completed after
+
+- S8-6
 
 ---
 
@@ -1484,7 +2507,9 @@ Current Backend Handoff. Airflow raw payload ingestion API
 
 ## Status
 
-Pending
+Superseded by Slice S8-2 and S8-3
+
+이 항목은 초기 parser 계획의 historical record다. 실제 다음 구현 기준은 상단의 S8-2, S8-3이며, item 단위 데이터 품질 오류 정책을 따른다.
 
 ## What to build
 
@@ -1527,7 +2552,9 @@ Pending
 
 ## Status
 
-Pending
+Superseded by Slice S8-1 and S8-4
+
+이 항목은 초기 upsert 계획의 historical record다. 실제 구현 기준은 상단의 S8-1, S8-4이며, `PROCESSED_WITH_ERRORS`와 page 단위 transaction 정책을 따른다.
 
 ## What to build
 

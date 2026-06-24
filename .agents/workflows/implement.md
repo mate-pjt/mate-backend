@@ -10,13 +10,23 @@ description:
 
 2. 유저가 승인한 설계안(`implementation_plan.md`)을 읽어라. 승인된 설계안이 없으면 "먼저 `/설계`를 실행해주세요."라고 안내하고 멈춰라.
 
-3. **작업 분할 (Vertical Slicing)**:
+3. **Track lifecycle preflight (필수)**:
+   - `implementation_plan.md`의 `active_track`과 `tasks/implement.md`의 `track`을 비교하라.
+   - `../mate-docs/llms.md`를 읽고, `../mate-docs/workboard/{active_track}.md`가 있으면 반드시 읽어 현재 slice 상태를 확인하라.
+   - workboard와 `tasks/implement.md`, 실제 git diff가 서로 다른 진행 상태를 말하면 구현 계획 전에 context mismatch로 보고하라.
+   - 값이 같으면 같은 큰 작업 범위이므로 완료된 slice를 포함한 기존 내용을 보존하고 이어서 작업하라.
+   - 값이 다르면 새 작업 범위다. 이전 track이 커밋됐고 필수 test/review/inspect에 미해결 사항이 없는지 확인하라.
+   - 이전 track이 미완료이거나 uncommitted이면 기존 문서를 지우지 말고 blocker를 보고하라.
+   - 이전 track이 닫혔다면 `tasks/implement.md`만 새 track의 빈 작업표로 교체하라. 다른 workflow의 task 문서는 수정하지 마라.
+   - 이전 내용을 archive 파일로 옮기지 마라. 이력은 Git에서 조회한다.
+
+4. **작업 분할 (Vertical Slicing)**:
    - `to-issues` 스킬을 활성화하여 설계안을 독립적으로 구현 가능한 수직적 조각(Vertical Slices)들로 쪼개라.
    - 쪼갠 조각들을 유저에게 보여주고 승인을 받아라. (이때는 아직 caveman 모드를 켜지 않는다)
    - 승인받은 조각들을 `tasks/implement.md`에 의존성 순서대로 기록하라.
    - 조각의 기준은 파일 개수가 아니라 논리적 완결성이다. 유저가 피드백하기 쉬운 도메인/기능/검증 단위로 자른다.
 
-4. **상세 구현 전략 보고 (필수)**:
+5. **상세 구현 전략 보고 (필수)**:
    - 각 조각을 구현하기 전에, 코드 수정 없이 먼저 아래 내용을 유저에게 보고하라.
      - 이번 slice 목표
      - 생성/수정할 파일 목록
@@ -33,7 +43,7 @@ description:
      - 이 선택은 slice마다 다시 물어야 한다. 이전 slice의 선택을 다음 slice에 자동 적용하지 마라.
    - 유저가 명시적으로 진행 승인과 구현 방식 선택을 모두 마친 뒤에만 파일을 수정하라.
 
-5. **수직적 구현 루프 (조각 하나당 반복)**:
+6. **수직적 구현 루프 (조각 하나당 반복)**:
    a. **변경 범위 원칙**: 한 번에 한 논리적 slice만 구현하라. 파일 수를 맞추려고 구조를 비틀지 마라. 좋은 패키지 구조와 도메인 모델을 우선하되, 변경 범위는 유저가 리뷰 가능한 크기로 유지하라.
    b. **헌법 체크**: 파일 작성 후 `mate-conventions-check` 스킬을 돌려라.
       - Entity: `@Setter`/`@Data` 없음, 양방향 매핑 없음 (`@ManyToOne` 단방향만)
@@ -50,9 +60,14 @@ description:
       - `Test handoff`
       - `Review focus`
       - `Validation run`
-   f. **커밋 승인 대기**: 하나의 조각이 에러 없이 완성되면 `git-commit-formatter` 스킬로 커밋 메시지를 제안하고, 유저가 명시적으로 승인할 때까지 `git commit`을 실행하지 마라. 승인을 받으면 `.agents/bin/workflow approve commit`으로 기록한 뒤 커밋하라.
-   g. 유저에게 "다음 조각 진행할까?" 확인을 받아라.
+   f. **Wiki Update Check**: slice 완료 후 아래를 판단하라.
+      - `../mate-docs/workboard/{active_track}.md`의 Implement 상태를 갱신해야 하는가?
+      - backend/pipelines 공통 계약, 장기 설계 이유, 반복될 장애/혼동이 생겼는가?
+      - 필요하면 `../mate-docs/docs/decisions`, `../mate-docs/docs/lessons`, domain/architecture 문서를 갱신하라.
+      - 단순 명령 실행 결과나 Git diff로 충분한 내용은 기록하지 마라.
+   g. **Git 작업 금지**: 기능 구현 agent는 커밋 메시지를 제안하지 않고, `git add`, `git commit`, `git push`, PR 생성도 실행하지 않는다. 커밋 메시지 제안과 커밋 승인은 `inspect` workflow의 책임으로 둔다.
+   h. 유저에게 "다음 조각 진행할까?" 확인을 받아라.
 
-6. **완료**:
+7. **완료**:
    - 모든 조각이 완료되면 원시인 모드(`caveman`)를 끄고 정상 말투로 돌아와라.
    - "모든 수직적 구현이 완료되었습니다. `/test`로 테스트 코드를 보강하거나, `/review`로 자가 검토를 진행하세요."라고 안내하라.
