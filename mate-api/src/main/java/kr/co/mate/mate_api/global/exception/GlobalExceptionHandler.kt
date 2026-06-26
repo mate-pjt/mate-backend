@@ -8,10 +8,12 @@ import org.springframework.context.MessageSource
 import org.springframework.context.i18n.LocaleContextHolder
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
+import org.springframework.validation.BindException
 import org.springframework.web.HttpRequestMethodNotSupportedException
 import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import org.springframework.web.servlet.resource.NoResourceFoundException
 
 @RestControllerAdvice
@@ -55,22 +57,34 @@ class GlobalExceptionHandler(
                 LocaleContextHolder.getLocale(),
             ) ?: errorCode.message
 
-        val errorMessage =
+        val logMessage =
             ex.bindingResult
                 .fieldErrors
                 .firstOrNull()
                 ?.let { "${it.field}: ${it.defaultMessage}" }
                 ?: defaultI18nMessage
 
-        AppLog.validationFailed(log, errorCode.code, ex.bindingResult.errorCount, errorMessage)
+        AppLog.validationFailed(log, errorCode.code, ex.bindingResult.errorCount, logMessage)
 
         return ResponseEntity
             .status(errorCode.httpStatus)
-            .body(CommonResponse.fail(errorCode.code, errorMessage, traceId))
+            .body(CommonResponse.fail(errorCode.code, defaultI18nMessage, traceId))
     }
 
     @ExceptionHandler(HttpMessageNotReadableException::class)
     fun handleHttpMessageNotReadable(ex: HttpMessageNotReadableException): ResponseEntity<CommonResponse<Unit>> {
+        val traceId = MDC.get("traceId")
+        val errorCode = GlobalErrorCode.INVALID_INPUT_VALUE
+
+        AppLog.validationFailed(log, errorCode.code, 1, errorCode.message)
+
+        return ResponseEntity
+            .status(errorCode.httpStatus)
+            .body(CommonResponse.fail(errorCode.code, errorCode.message, traceId))
+    }
+
+    @ExceptionHandler(BindException::class, MethodArgumentTypeMismatchException::class)
+    fun handleQueryBindingException(ex: Exception): ResponseEntity<CommonResponse<Unit>> {
         val traceId = MDC.get("traceId")
         val errorCode = GlobalErrorCode.INVALID_INPUT_VALUE
 

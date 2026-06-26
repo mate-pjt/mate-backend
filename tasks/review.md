@@ -1,7 +1,7 @@
 # Backend 리뷰 작업표
 
 status: active
-track: source-payload-normalization
+track: bid-notice-query-api
 
 이 문서는 `mate-backend` review workflow가 관리한다.
 
@@ -14,6 +14,137 @@ track: source-payload-normalization
 ## 현재 리뷰 대기
 
 - 없음
+
+---
+
+## Review. Q1/Q2 bid notice list query API
+
+### Context preflight
+
+- `implementation_plan.md`, `tasks/implement.md`, `tasks/test.md`, and `../mate-docs/workboard/bid-notice-query-api.md` all point to active track `bid-notice-query-api`.
+- `tasks/review.md` still pointed to previous track `source-payload-normalization`; the historical review entries below are preserved and this header was rolled forward to the current track.
+- Workboard says Q1 and Q2 are Implement Done, Test Done, Review Pending, Inspect Pending. Q3 and Q4 remain pending and are outside this review scope.
+- Actual git status includes Q1/Q2 query API production/test files as untracked files, plus `implementation_plan.md`, `tasks/implement.md`, and `tasks/test.md` rewrites for the new active track.
+
+### [x] P2. 목록 query DTO가 `@Valid` 검증 흐름을 타지 않음
+
+#### Finding
+
+`BidNoticeQueryController.getBidNotices` receives `BidNoticeListRequest` through `@ModelAttribute`, but the parameter is not annotated with `@Valid`. `BidNoticeListRequest` also does not use Bean Validation annotations such as `@Min` and `@Max` for `page` and `size`.
+
+The current code calls `request.toQuery()` and manually validates already-bound values, so `page=-1`, `size=101`, and date range reversal are covered. However, controller input DTO validation is not expressed at the web boundary, and malformed request values such as `page=abc`, `size=abc`, or an invalid date can fail during Spring MVC model binding before `toQuery()` runs.
+
+`GlobalExceptionHandler` currently handles `MateException`, `MethodArgumentNotValidException`, unreadable request bodies, method-not-allowed, no-resource, and the generic `Exception` fallback, but it does not explicitly handle MVC binding/type mismatch exceptions for query parameters. In that path, invalid public API query parameters can be reported as `500 INTERNAL_SERVER_ERROR` instead of the Q2 API contract's `400 INVALID_INPUT_VALUE`.
+
+#### Proposed fix
+
+- Add `@Valid` to the `@ModelAttribute BidNoticeListRequest` parameter.
+- Add Bean Validation annotations to simple field constraints, for example `@Min(0)` on `page`, `@Min(1)` and `@Max(100)` on `size`.
+- Keep cross-field validation such as `bidCloseFrom <= bidCloseTo` and sort support validation in explicit code or move it to a class-level validator.
+- Add a focused controller test for malformed query values such as `page=abc` and invalid `bidCloseFrom`.
+- Add a global handler for query/model binding failures, for example Spring MVC `BindException` / type mismatch exceptions used by the current Spring version, and map them to `GlobalErrorCode.INVALID_INPUT_VALUE`.
+- Keep response detail safe and consistent with existing validation responses.
+
+#### Fix status
+
+- Added `@Valid @ModelAttribute` to `BidNoticeQueryController.getBidNotices`.
+- Added `@Min` / `@Max` constraints to `BidNoticeListRequest.page` and `size`.
+- Kept date range, sort, and offset overflow policies in explicit request validation.
+- Added query binding error handling for `BindException` and `MethodArgumentTypeMismatchException`.
+- Added controller tests for non-numeric page and invalid date format.
+- Standardized validation responses to return the public `INVALID_INPUT_VALUE` message while logging field-level detail.
+
+### [x] P3. large page values can overflow offset calculation
+
+#### Finding
+
+`BidNoticePageQuery.offset` is calculated as `page * size` using `Int`. The controller only validates `page >= 0` and `size <= 100`, so very large `page` values can overflow to a negative or otherwise incorrect offset before `BidNoticeQueryPersistenceAdapter` passes it to jOOQ.
+
+This is unlikely in normal UI use, but the endpoint is public and the API should reject impossible pagination requests instead of producing DB-level errors or incorrect pages.
+
+#### Proposed fix
+
+- Add an upper bound for page or calculate offset with `Long` plus a checked max before passing to jOOQ.
+- Add controller or query-level tests for an overflow-sized page value.
+
+#### Fix status
+
+- Added request validation that rejects `page * size > Int.MAX_VALUE`.
+- Added controller coverage for overflow-sized page/size combinations.
+
+### [x] P3. ktlintCheck fails on Q2 controller test import order
+
+#### Finding
+
+`./gradlew ktlintCheck` fails on `BidNoticeQueryControllerTest.kt:3` because the imports are not in ktlint lexicographic order. `tasks/implement.md` records ktlint as passed for Q2, but the current working tree fails the style gate.
+
+#### Proposed fix
+
+- Reorder imports in `BidNoticeQueryControllerTest`.
+- Rerun `./gradlew ktlintCheck`.
+
+#### Fix status
+
+- Reordered imports and cleaned ktlint issues introduced during review fixes.
+
+### [x] P3. query API 코드에 의도 설명 주석이 부족함
+
+#### Finding
+
+Q1/Q2 query API introduces several policy-heavy details: `@ModelAttribute` query DTO binding, service-level read model/result mapping, KST date boundary conversion, count query and page query condition reuse, public read authorization, and Q3 detail placeholder behavior. Most code is readable, but there are too few comments around the non-obvious policy points.
+
+This makes future Q3/Q4 work more likely to accidentally change API semantics, especially date filtering and count/page condition consistency.
+
+#### Proposed fix
+
+- Add short comments only around policy-bearing code, not line-by-line narration.
+- Candidate locations:
+  - `BidNoticeQueryController.getBidNotices`: why `@ModelAttribute` is used for GET query parameters.
+  - `BidNoticeListRequest`: which validation stays in Bean Validation vs cross-field/manual validation.
+  - `BidNoticeQueryService`: service owns use case orchestration and delegates shape conversion to mapper helpers.
+  - `BidNoticeQueryPersistenceAdapter.findPage`: count/page query must share the same condition.
+  - `BidNoticeQueryPersistenceAdapter.startOfDay` / `nextDayStart`: KST date range is inclusive by date and exclusive at next-day start.
+  - `BidNoticeAuthorizationConfigurer`: public GET scope is intentional and limited to read endpoints.
+
+#### Fix status
+
+- Added short policy comments for GET query binding, validation responsibility, service boundary, count/page condition reuse, and KST date range conversion.
+
+### [x] P3. service 내부 확장 함수가 use case 흐름을 가림
+
+#### Finding
+
+`BidNoticeQueryService` contains the use case methods and multiple private extension mapping functions in the same class. The mapping code is currently longer than the orchestration logic, so the main service flow is harder to scan.
+
+This will get worse in Q3 when detail response mapping grows. Keeping all conversion helpers inside the service makes the class look like a mapper plus service combined, even though the service responsibility should be query orchestration, not DTO/read-model shape conversion.
+
+#### Proposed fix
+
+- Move application mapping helpers out of `BidNoticeQueryService` into a focused mapper file in the application service package, for example `BidNoticeQueryResultMapper.kt`.
+- Keep the service methods short and readable:
+  - `findPage(query.toPageQuery()).toListResult()`
+  - `findDetail(...).toDetailResultOrThrow(...)` or equivalent small helper
+- Add short service comments for the orchestration boundary, especially that web DTOs and jOOQ records must not cross into the service.
+- Avoid moving these mappers to web or persistence packages; they convert between output port read models and input port results, so application layer is the right owner.
+
+#### Fix status
+
+- Moved read-model/result conversion helpers from `BidNoticeQueryService` to `BidNoticeQueryResultMapper`.
+- Kept `BidNoticeQueryService` focused on use case orchestration and not-found conversion.
+
+### Review validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*BidNoticeQueryControllerTest' --tests '*BidNoticeQueryPersistenceAdapterTest' --tests '*BidNoticeQueryServiceTest'
+./gradlew ktlintCheck
+git diff --check
+```
+
+- focused Q1/Q2 tests: passed
+- review-fix focused Q1/Q2 tests: passed
+- `ktlintCheck`: passed
+- `git diff --check`: passed; LF-to-CRLF conversion warnings remain
 
 ---
 

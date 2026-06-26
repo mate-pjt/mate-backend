@@ -8,7 +8,6 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import org.assertj.core.api.Assertions.assertThat
-import org.hamcrest.Matchers.containsString
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -101,7 +100,7 @@ class NaraSourcePayloadControllerTest {
             ).andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.isSuccess").value(false))
             .andExpect(jsonPath("$.code").value("C001"))
-            .andExpect(jsonPath("$.message", containsString("source")))
+            .andExpect(jsonPath("$.message").value(INVALID_INPUT_MESSAGE))
     }
 
     @DisplayName("NARA가 아닌 source는 400 Bad Request를 반환한다")
@@ -115,7 +114,7 @@ class NaraSourcePayloadControllerTest {
             ).andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.isSuccess").value(false))
             .andExpect(jsonPath("$.code").value("C001"))
-            .andExpect(jsonPath("$.message", containsString("source")))
+            .andExpect(jsonPath("$.message").value(INVALID_INPUT_MESSAGE))
     }
 
     @DisplayName("requestKey가 200자를 넘으면 400 Bad Request를 반환한다")
@@ -131,7 +130,7 @@ class NaraSourcePayloadControllerTest {
             ).andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.isSuccess").value(false))
             .andExpect(jsonPath("$.code").value("C001"))
-            .andExpect(jsonPath("$.message", containsString("requestKey")))
+            .andExpect(jsonPath("$.message").value(INVALID_INPUT_MESSAGE))
     }
 
     @DisplayName("requestParams가 JSON 객체가 아니면 400 Bad Request를 반환한다")
@@ -144,7 +143,8 @@ class NaraSourcePayloadControllerTest {
                     .content(validRequestJson(requestParams = "[]")),
             ).andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.isSuccess").value(false))
-            .andExpect(jsonPath("$.message", containsString("requestParams")))
+            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.message").value(INVALID_INPUT_MESSAGE))
     }
 
     @DisplayName("payloadJson이 JSON 객체가 아니면 400 Bad Request를 반환한다")
@@ -159,7 +159,7 @@ class NaraSourcePayloadControllerTest {
             ).andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.isSuccess").value(false))
             .andExpect(jsonPath("$.code").value("C001"))
-            .andExpect(jsonPath("$.message", containsString("payloadJson")))
+            .andExpect(jsonPath("$.message").value(INVALID_INPUT_MESSAGE))
     }
 
     @DisplayName("깨진 JSON body는 400 Bad Request를 반환한다")
@@ -240,6 +240,7 @@ class NaraSourcePayloadControllerTest {
         """.trimIndent()
 
     companion object {
+        private const val INVALID_INPUT_MESSAGE = "잘못된 입력값입니다."
         private const val REQUEST_KEY =
             "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:div=1:from=202606131000:to=202606131029:page=1:rows=100"
     }

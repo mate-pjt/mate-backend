@@ -1,0 +1,211 @@
+package kr.co.mate.mate_api.application.service.bid
+
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
+import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.domain.common.vo.Money
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.LocalDateTime
+import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailPortQuery
+
+class BidNoticeQueryServiceTest {
+    @Test
+    @DisplayName("목록 조회 query를 persistence page query로 전달하고 결과를 반환한다")
+    fun getBidNotices_delegatesPageQueryAndReturnsResult() {
+        val port =
+            FakeBidNoticeQueryPort(
+                pageResult =
+                    BidNoticePageResult(
+                        items = listOf(summaryReadModel(id = 10L)),
+                        page = 1,
+                        size = 10,
+                        totalElements = 21,
+                    ),
+            )
+        val service = BidNoticeQueryService(port)
+        val query =
+            BidNoticeListQuery(
+                keyword = "대전",
+                bidCloseFrom = LocalDate.of(2026, 7, 1),
+                bidCloseTo = LocalDate.of(2026, 7, 31),
+                page = 1,
+                size = 10,
+                sort = BidNoticeListSort.BID_CLOSE_ASC,
+            )
+
+        val result = service.getBidNotices(query)
+
+        assertThat(port.pageQuery)
+            .isEqualTo(
+                BidNoticePageQuery(
+                    keyword = "대전",
+                    bidCloseFrom = LocalDate.of(2026, 7, 1),
+                    bidCloseTo = LocalDate.of(2026, 7, 31),
+                    page = 1,
+                    size = 10,
+                    sort = BidNoticeListSort.BID_CLOSE_ASC,
+                ),
+            )
+        assertThat(result.items).hasSize(1)
+        assertThat(result.items.single().id).isEqualTo(10L)
+        assertThat(result.page).isEqualTo(1)
+        assertThat(result.size).isEqualTo(10)
+        assertThat(result.totalElements).isEqualTo(21)
+        assertThat(result.totalPages).isEqualTo(3)
+        assertThat(result.hasNext).isTrue()
+    }
+
+    @Test
+    @DisplayName("목록 조회 결과가 비어도 빈 page 결과를 반환한다")
+    fun getBidNotices_emptyPage_returnsEmptyResult() {
+        val port =
+            FakeBidNoticeQueryPort(
+                pageResult = BidNoticePageResult(items = emptyList(), page = 0, size = 20, totalElements = 0),
+            )
+        val service = BidNoticeQueryService(port)
+
+        val result = service.getBidNotices(BidNoticeListQuery())
+
+        assertThat(result.items).isEmpty()
+        assertThat(result.totalPages).isZero()
+        assertThat(result.hasNext).isFalse()
+    }
+
+    @Test
+    @DisplayName("상세 조회 id를 persistence port에 전달하고 섹션 결과로 변환한다")
+    fun getBidNotice_existingDetail_returnsSectionResult() {
+        val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L))
+        val service = BidNoticeQueryService(port)
+
+        val result = service.getBidNotice(BidNoticeDetailQuery(id = 100L))
+
+        assertThat(port.detailQuery).isEqualTo(BidNoticeDetailPortQuery(id = 100L))
+        assertThat(result.id).isEqualTo(100L)
+        assertThat(result.sourceKey.bidNtceNo).isEqualTo("R25BK01252718")
+        assertThat(result.header.noticeName).isEqualTo("대전보건대학교 혁신지원사업 학과 환경개선공사")
+        assertThat(result.amount.budgetAmount?.longValue()).isEqualTo(83_100_000L)
+        assertThat(result.agencies.noticeAgencyName).isEqualTo("대전보건대학교")
+        assertThat(result.eligibility.isLocalRestricted).isTrue()
+        assertThat(result.eligibility.contractMethod).isEqualTo(ContractMethod.LIMITED)
+        assertThat(result.eligibility.industries).isEmpty()
+        assertThat(result.eligibility.participationRegions).isEmpty()
+        assertThat(result.schedule.bidCloseAt).isEqualTo(LocalDateTime.of(2026, 7, 1, 10, 0))
+        assertThat(result.attachments).isEmpty()
+        assertThat(result.originalNotice.available).isFalse()
+        assertThat(result.originalNotice.noticeUrl).isEqualTo("https://example.com/notice")
+    }
+
+    @Test
+    @DisplayName("상세 조회 대상이 없으면 404 MateException으로 변환한다")
+    fun getBidNotice_missingDetail_throwsNotFound() {
+        val port = FakeBidNoticeQueryPort(detailResult = null)
+        val service = BidNoticeQueryService(port)
+
+        assertThatThrownBy { service.getBidNotice(BidNoticeDetailQuery(id = 404L)) }
+            .isInstanceOf(MateException::class.java)
+            .hasMessage("입찰공고를 찾을 수 없습니다. id=404")
+            .extracting("errorCode")
+            .isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
+    }
+
+    @Test
+    @DisplayName("상세 결과의 후속 섹션 값 객체는 이름과 URL을 보존한다")
+    fun bidNoticeDetailResult_futureSectionValueObjects_preserveValues() {
+        val industry = BidNoticeDetailResult.Industry(name = "실내건축공사업")
+        val participationRegion = BidNoticeDetailResult.ParticipationRegion(name = "대전광역시")
+        val attachment = BidNoticeDetailResult.Attachment(name = "공고문.pdf", url = "https://example.com/notice.pdf")
+
+        assertThat(industry.name).isEqualTo("실내건축공사업")
+        assertThat(participationRegion.name).isEqualTo("대전광역시")
+        assertThat(attachment.name).isEqualTo("공고문.pdf")
+        assertThat(attachment.url).isEqualTo("https://example.com/notice.pdf")
+    }
+
+    private class FakeBidNoticeQueryPort(
+        private val pageResult: BidNoticePageResult = BidNoticePageResult(emptyList(), 0, 20, 0),
+        private val detailResult: BidNoticeDetailReadModel? = null,
+    ) : BidNoticeQueryPort {
+        var pageQuery: BidNoticePageQuery? = null
+        var detailQuery: BidNoticeDetailPortQuery? = null
+
+        override fun findPage(query: BidNoticePageQuery): BidNoticePageResult {
+            pageQuery = query
+            return pageResult
+        }
+
+        override fun findDetail(query: BidNoticeDetailPortQuery): BidNoticeDetailReadModel? {
+            detailQuery = query
+            return detailResult
+        }
+    }
+
+    private fun summaryReadModel(id: Long): BidNoticeSummaryReadModel =
+        BidNoticeSummaryReadModel(
+            id = id,
+            bidNtceNo = "R25BK01252718",
+            bidNtceOrd = "00",
+            noticeName = "대전보건대학교 혁신지원사업 학과 환경개선공사",
+            bidType = BidType.CONSTRUCTION,
+            status = BidNoticeStatus.NORMAL,
+            noticeAgencyName = "대전보건대학교",
+            demandAgencyName = "대전보건대학교",
+            bidBeginAt = LocalDateTime.of(2026, 6, 25, 10, 0),
+            bidCloseAt = LocalDateTime.of(2026, 7, 1, 10, 0),
+            openAt = LocalDateTime.of(2026, 7, 1, 11, 0),
+            budgetAmount = Money.wons(83_100_000L),
+            estimatedPrice = Money.wons(80_900_909L),
+            basePrice = null,
+            lowerBoundRate = BigDecimal("87.745"),
+        )
+
+    private fun detailReadModel(id: Long): BidNoticeDetailReadModel =
+        BidNoticeDetailReadModel(
+            id = id,
+            bidNtceNo = "R25BK01252718",
+            bidNtceOrd = "00",
+            noticeName = "대전보건대학교 혁신지원사업 학과 환경개선공사",
+            bidType = BidType.CONSTRUCTION,
+            status = BidNoticeStatus.NORMAL,
+            bidBeginAt = LocalDateTime.of(2026, 6, 25, 10, 0),
+            bidCloseAt = LocalDateTime.of(2026, 7, 1, 10, 0),
+            openAt = LocalDateTime.of(2026, 7, 1, 11, 0),
+            noticeAgencyName = "대전보건대학교",
+            demandAgencyName = "대전보건대학교",
+            orderingRegionName = null,
+            budgetAmount = Money.wons(83_100_000L),
+            estimatedPrice = Money.wons(80_900_909L),
+            basePrice = null,
+            contractMethod = ContractMethod.LIMITED,
+            successfulBidMethod = "적격심사",
+            lowerBoundRate = BigDecimal("87.745"),
+            hasAValue = false,
+            pureConstructionCost = Money.wons(10_355_375L),
+            isLocalRestricted = true,
+            isIndustryRestricted = false,
+            isSiteExplanationRequired = false,
+            isJointVentureMandatory = false,
+            isPqRequired = false,
+            isPerformanceRecordRequired = false,
+            isCrossMarketAllowed = false,
+            isDetailedBid = false,
+            bidMethod = "전자입찰",
+            jointVentureMethod = null,
+            noticeUrl = "https://example.com/notice",
+        )
+}
