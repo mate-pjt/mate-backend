@@ -1,0 +1,46 @@
+package kr.co.mate.mate_api.adapter.input.web.bid.response
+
+import io.swagger.v3.oas.annotations.media.Schema
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import java.math.BigDecimal
+import java.time.OffsetDateTime
+
+/**
+ * 목록 화면의 한 행 또는 카드에 필요한 공고 요약 응답이다.
+ *
+ * 상세 화면 전용 필드는 포함하지 않고, 현재 `bid_notices`에서 바로 보여줄 수 있는 값만 가진다.
+ */
+@Schema(description = "입찰공고 목록 항목")
+data class BidNoticeSummaryResponse(
+    @field:Schema(description = "backend 공고 ID", example = "123")
+    val id: Long,
+    @field:Schema(description = "나라장터 공고번호", example = "R25BK01252718")
+    val bidNtceNo: String,
+    @field:Schema(description = "나라장터 공고차수", example = "00")
+    val bidNtceOrd: String,
+    @field:Schema(description = "공고명", example = "대전보건대학교 혁신지원사업 학과 환경개선공사")
+    val noticeName: String,
+    @field:Schema(description = "공고 업무 구분", example = "CONSTRUCTION")
+    val bidType: BidType,
+    @field:Schema(description = "공고 상태", example = "NORMAL")
+    val status: BidNoticeStatus,
+    @field:Schema(description = "공고기관명", example = "대전보건대학교")
+    val noticeAgencyName: String?,
+    @field:Schema(description = "수요기관명", example = "대전보건대학교")
+    val demandAgencyName: String?,
+    @field:Schema(description = "입찰 시작일시", example = "2026-06-25T10:00:00+09:00")
+    val bidBeginAt: OffsetDateTime?,
+    @field:Schema(description = "투찰 마감일시", example = "2026-07-01T10:00:00+09:00")
+    val bidCloseAt: OffsetDateTime?,
+    @field:Schema(description = "개찰일시", example = "2026-07-01T11:00:00+09:00")
+    val openAt: OffsetDateTime?,
+    @field:Schema(description = "배정예산", example = "83100000")
+    val budgetAmount: Long?,
+    @field:Schema(description = "추정가격", example = "80900909")
+    val estimatedPrice: Long?,
+    @field:Schema(description = "기초금액", example = "null")
+    val basePrice: Long?,
+    @field:Schema(description = "낙찰하한율", example = "87.745")
+    val lowerBoundRate: BigDecimal?,
+)

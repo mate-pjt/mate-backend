@@ -1,0 +1,34 @@
+package kr.co.mate.mate_api.application.port.input.bid.notice.query
+
+import java.time.LocalDate
+
+/**
+ * 공고 목록 조회 use case 입력이다.
+ *
+ * Web request DTO에서 검증과 정규화를 거친 뒤 service로 전달된다.
+ */
+data class BidNoticeListQuery(
+    val keyword: String? = null,
+    val bidCloseFrom: LocalDate? = null,
+    val bidCloseTo: LocalDate? = null,
+    val page: Int = DEFAULT_PAGE,
+    val size: Int = DEFAULT_SIZE,
+    val sort: BidNoticeListSort = BidNoticeListSort.BID_CLOSE_ASC,
+) {
+    companion object {
+        const val DEFAULT_PAGE = 0
+        const val DEFAULT_SIZE = 20
+        const val MAX_SIZE = 100
+    }
+}
+
+/**
+ * 목록 조회에서 지원하는 정렬 옵션이다.
+ *
+ * Q2는 투찰 마감일 오름차순만 열어 두고, 이후 정렬 옵션은 enum entry를 추가해 확장한다.
+ */
+enum class BidNoticeListSort(
+    val parameterValue: String,
+) {
+    BID_CLOSE_ASC("bidCloseAt,asc"),
+}

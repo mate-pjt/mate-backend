@@ -1,0 +1,93 @@
+package kr.co.mate.mate_api.application.port.input.bid.notice.result
+
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.domain.common.vo.Money
+import java.math.BigDecimal
+import java.time.LocalDateTime
+
+/**
+ * 공고 상세 조회 use case 결과다.
+ *
+ * 화면 섹션 구조에 맞춰 header, amount, agencies, eligibility, schedule 등을 나누어 둔다.
+ */
+data class BidNoticeDetailResult(
+    val id: Long,
+    val sourceKey: SourceKey,
+    val header: Header,
+    val amount: Amount,
+    val agencies: Agencies,
+    val eligibility: Eligibility,
+    val schedule: Schedule,
+    val attachments: List<Attachment> = emptyList(),
+    val originalNotice: OriginalNotice,
+) {
+    data class SourceKey(
+        val bidNtceNo: String,
+        val bidNtceOrd: String,
+    )
+
+    data class Header(
+        val noticeName: String,
+        val bidType: BidType,
+        val status: BidNoticeStatus,
+        val noticeUrl: String?,
+    )
+
+    data class Amount(
+        val budgetAmount: Money?,
+        val estimatedPrice: Money?,
+        val basePrice: Money?,
+        val lowerBoundRate: BigDecimal?,
+        val pureConstructionCost: Money?,
+        val hasAValue: Boolean,
+    )
+
+    data class Agencies(
+        val noticeAgencyName: String?,
+        val demandAgencyName: String?,
+        val orderingRegionName: String?,
+    )
+
+    data class Eligibility(
+        val isLocalRestricted: Boolean,
+        val isIndustryRestricted: Boolean,
+        val isSiteExplanationRequired: Boolean,
+        val isJointVentureMandatory: Boolean,
+        val isPqRequired: Boolean,
+        val isPerformanceRecordRequired: Boolean,
+        val isCrossMarketAllowed: Boolean,
+        val isDetailedBid: Boolean,
+        val bidMethod: String?,
+        val contractMethod: ContractMethod?,
+        val successfulBidMethod: String?,
+        val jointVentureMethod: String?,
+        val industries: List<Industry> = emptyList(),
+        val participationRegions: List<ParticipationRegion> = emptyList(),
+    )
+
+    data class Schedule(
+        val bidBeginAt: LocalDateTime?,
+        val bidCloseAt: LocalDateTime?,
+        val openAt: LocalDateTime?,
+    )
+
+    data class Industry(
+        val name: String,
+    )
+
+    data class ParticipationRegion(
+        val name: String,
+    )
+
+    data class Attachment(
+        val name: String,
+        val url: String?,
+    )
+
+    data class OriginalNotice(
+        val available: Boolean,
+        val noticeUrl: String?,
+    )
+}

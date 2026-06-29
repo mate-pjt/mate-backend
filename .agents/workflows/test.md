@@ -15,14 +15,16 @@ description:
      - `implementation_plan.md`
      - `tasks/implement.md`
      - `tasks/test.md`
-   - workboard에서 Implement Done 또는 In Progress인데 Test Pending인 slice를 우선 테스트 후보로 삼아라.
+   - workboard에서 Implement Done 또는 In Progress인데 Test Pending인 slice를 테스트 범위 후보로 확인하되, 테스트 시나리오는 반드시 실제 production 코드와 git diff를 직접 분석해서 도출하라.
    - workboard, `tasks/implement.md`, `tasks/test.md`, 실제 git diff가 서로 다른 진행 상태를 말하면 테스트 매트릭스 전에 context mismatch로 보고하라.
-   - `tasks/implement.md`에서 `Status: Done`, `Implemented`, 또는 방금 완료된 slice를 찾고, 해당 slice의 `Changed files`, `Behavior changed`, `Acceptance criteria`, `Test handoff`를 테스트 범위의 출발점으로 삼아라.
+   - `tasks/implement.md`에서 `Status: Done`, `Implemented`, 또는 방금 완료된 slice를 찾고, 해당 slice의 `Changed files`, `Behavior changed`, `Acceptance criteria result`, `Validation run`은 범위 확인과 문맥 정합성 검사용으로만 사용하라.
+   - 구현자가 남긴 완료 기록을 테스트 설계의 정답으로 간주하지 마라.
    - `git status`와 `git diff --name-only`로 실제 변경 파일을 확인하고, 구현 작업표의 `Changed files`와 불일치하면 먼저 불일치 내용을 유저에게 보고하라.
-   - 구현 handoff가 없거나 불충분하면 테스트를 추측해서 작성하지 말고, 필요한 보완 정보를 먼저 요청하라.
+   - 변경된 production 코드, 기존 테스트, 도메인 규칙, 실패 가능성을 독립적으로 분석해서 테스트 매트릭스를 작성하라.
+   - 구현 완료 기록이 없거나 불충분하면 테스트를 추측해서 작성하지 말고, 필요한 보완 정보를 먼저 요청하라.
    - 테스트 매트릭스에는 어떤 implementation slice를 검증하는지 명시하라.
    - `implementation_plan.md`의 `active_track`, `tasks/implement.md`의 `track`, `tasks/test.md`의 `track`을 비교하라.
-   - plan과 implement track이 다르면 구현 handoff가 준비되지 않은 것이므로 중단하라.
+   - plan과 implement track이 다르면 구현 완료 기록이 준비되지 않은 것이므로 중단하라.
    - test track만 다르고 이전 test track이 커밋·검증 완료됐다면 `tasks/test.md`만 현재 track의 빈 작업표로 교체한 뒤 매트릭스를 작성하라.
    - 이전 test track에 미완료 테스트가 있거나 uncommitted 변경이 있으면 삭제하지 말고 blocker를 보고하라.
    - 같은 track이면 완료된 테스트 slice도 유지하여 해당 큰 작업 범위의 회귀 맥락으로 사용하라.
@@ -62,7 +64,7 @@ description:
    - `테스트 시나리오`는 하나의 셀 안에서 **사전 조건 → 실행 → 검증** 순서로 작성하라. `Given/When/Then`을 별도 열로 나누지 마라.
    - 시나리오를 짧게 만들기 위해 주어, 객체, 필드명을 생략하지 마라. `false→true`, `id 동일`, `row 1개`처럼 대상이 없는 표현은 금지하고, `첫 번째 응답의 duplicate=false`, `두 응답의 id가 동일`, `해당 requestKey의 DB row가 1개`처럼 정확히 적어라.
    - 가능하면 각 시나리오를 `tasks/implement.md` acceptance criterion과 연결하고, production 변경 필요 여부, flaky 위험, 후속 slice로 미룬 항목도 표시하라.
-   - 상세 매트릭스 뒤에는 기존 테스트 재사용 목록, 이번 범위의 제외/후속 테스트, 논리 slice와 focused 검증 명령을 제공하라.
+   - 상세 매트릭스 뒤에는 기존 테스트 재사용 목록, 이번 범위의 제외/후속 테스트, 논리 slice와 범위 제한 검증 명령을 제공하라.
    - 아래의 **카테고리별 전체 2단 예시 형식**을 기준으로 작성하라.
 
      **카테고리: requestKey 멱등 처리**

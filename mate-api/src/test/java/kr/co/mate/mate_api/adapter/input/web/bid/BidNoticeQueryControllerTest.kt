@@ -1,0 +1,546 @@
+package kr.co.mate.mate_api.adapter.input.web.bid
+
+import kr.co.mate.mate_api.application.port.input.bid.notice.BidNoticeQueryUseCase
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.domain.common.vo.Money
+import kr.co.mate.mate_api.global.config.SecurityConfig
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.assertj.core.api.Assertions.assertThat
+import org.hamcrest.Matchers.nullValue
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.any
+import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.context.annotation.Import
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+@WebMvcTest(BidNoticeQueryController::class)
+@AutoConfigureMockMvc
+@Import(SecurityConfig::class, BidNoticeAuthorizationConfigurer::class)
+class BidNoticeQueryControllerTest {
+    @Autowired
+    private lateinit var mockMvc: MockMvc
+
+    @MockitoBean
+    private lateinit var useCase: BidNoticeQueryUseCase
+
+    @Test
+    @DisplayName("공고 목록을 CommonResponse로 반환하고 query parameter를 use case query로 변환한다")
+    fun getBidNotices_validRequest_returnsListResponse() {
+        var capturedQuery: BidNoticeListQuery? = null
+        doAnswer { invocation ->
+            capturedQuery = invocation.getArgument(0)
+            listResult()
+        }.`when`(useCase).getBidNotices(anyListQuery())
+
+        mockMvc
+            .perform(
+                get("/api/v1/bid-notices")
+                    .param("keyword", " 환경개선 ")
+                    .param("bidCloseFrom", "2026-07-01")
+                    .param("bidCloseTo", "2026-07-31")
+                    .param("page", "1")
+                    .param("size", "10")
+                    .param("sort", "bidCloseAt,asc"),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.isSuccess").value(true))
+            .andExpect(jsonPath("$.data.items[0].id").value(101))
+            .andExpect(jsonPath("$.data.items[0].bidNtceNo").value("R25BK01252718"))
+            .andExpect(jsonPath("$.data.items[0].noticeName").value("대전보건대학교 혁신지원사업 학과 환경개선공사"))
+            .andExpect(jsonPath("$.data.items[0].bidType").value("CONSTRUCTION"))
+            .andExpect(jsonPath("$.data.items[0].status").value("NORMAL"))
+            .andExpect(jsonPath("$.data.items[0].bidBeginAt").value("2026-06-25T10:00:00+09:00"))
+            .andExpect(jsonPath("$.data.items[0].bidCloseAt").value("2026-07-01T10:00:00+09:00"))
+            .andExpect(jsonPath("$.data.items[0].budgetAmount").value(83_100_000))
+            .andExpect(jsonPath("$.data.page").value(1))
+            .andExpect(jsonPath("$.data.size").value(10))
+            .andExpect(jsonPath("$.data.totalElements").value(21))
+            .andExpect(jsonPath("$.data.totalPages").value(3))
+            .andExpect(jsonPath("$.data.hasNext").value(true))
+
+        val query = requireNotNull(capturedQuery)
+        assertThat(query.keyword).isEqualTo("환경개선")
+        assertThat(query.bidCloseFrom).isEqualTo(LocalDate.of(2026, 7, 1))
+        assertThat(query.bidCloseTo).isEqualTo(LocalDate.of(2026, 7, 31))
+        assertThat(query.page).isEqualTo(1)
+        assertThat(query.size).isEqualTo(10)
+        assertThat(query.sort).isEqualTo(BidNoticeListSort.BID_CLOSE_ASC)
+    }
+
+    @Test
+    @DisplayName("blank keyword는 검색어 없이 목록 조회한다")
+    fun getBidNotices_blankKeyword_passesNullKeyword() {
+        var capturedQuery: BidNoticeListQuery? = null
+        doAnswer { invocation ->
+            capturedQuery = invocation.getArgument(0)
+            BidNoticeListResult(items = emptyList(), page = 0, size = 20, totalElements = 0)
+        }.`when`(useCase).getBidNotices(anyListQuery())
+
+        mockMvc
+            .perform(get("/api/v1/bid-notices").param("keyword", "   "))
+            .andExpect(status().isOk)
+
+        assertThat(requireNotNull(capturedQuery).keyword).isNull()
+    }
+
+    @Test
+    @DisplayName("query parameter를 생략하면 목록 조회 기본값을 사용한다")
+    fun getBidNotices_noParams_usesDefaults() {
+        var capturedQuery: BidNoticeListQuery? = null
+        doAnswer { invocation ->
+            capturedQuery = invocation.getArgument(0)
+            BidNoticeListResult(items = emptyList(), page = 0, size = 20, totalElements = 0)
+        }.`when`(useCase).getBidNotices(anyListQuery())
+
+        mockMvc
+            .perform(get("/api/v1/bid-notices"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.items").isEmpty)
+            .andExpect(jsonPath("$.data.totalPages").value(0))
+            .andExpect(jsonPath("$.data.hasNext").value(false))
+
+        val query = requireNotNull(capturedQuery)
+        assertThat(query.keyword).isNull()
+        assertThat(query.bidCloseFrom).isNull()
+        assertThat(query.bidCloseTo).isNull()
+        assertThat(query.page).isZero()
+        assertThat(query.size).isEqualTo(20)
+        assertThat(query.sort).isEqualTo(BidNoticeListSort.BID_CLOSE_ASC)
+    }
+
+    @Test
+    @DisplayName("size가 0이면 400 Bad Request를 반환한다")
+    fun getBidNotices_zeroSize_returnsBadRequest() {
+        mockMvc
+            .perform(get("/api/v1/bid-notices").param("size", "0"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.isSuccess").value(false))
+            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.message").value("잘못된 입력값입니다."))
+
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
+    @DisplayName("size가 최대값이면 목록 조회에 사용한다")
+    fun getBidNotices_maxSize_passesMaxSize() {
+        var capturedQuery: BidNoticeListQuery? = null
+        doAnswer { invocation ->
+            capturedQuery = invocation.getArgument(0)
+            BidNoticeListResult(items = emptyList(), page = 0, size = 100, totalElements = 0)
+        }.`when`(useCase).getBidNotices(anyListQuery())
+
+        mockMvc
+            .perform(get("/api/v1/bid-notices").param("size", "100"))
+            .andExpect(status().isOk)
+
+        assertThat(requireNotNull(capturedQuery).size).isEqualTo(100)
+    }
+
+    @Test
+    @DisplayName("nullable 목록 필드는 JSON null로 반환한다")
+    fun getBidNotices_nullableSummaryFields_returnsJsonNulls() {
+        doAnswer {
+            BidNoticeListResult(
+                items =
+                    listOf(
+                        summaryResult(
+                            bidBeginAt = null,
+                            bidCloseAt = null,
+                            openAt = null,
+                            budgetAmount = null,
+                            estimatedPrice = null,
+                            basePrice = null,
+                        ),
+                    ),
+                page = 0,
+                size = 20,
+                totalElements = 1,
+            )
+        }.`when`(useCase).getBidNotices(anyListQuery())
+
+        mockMvc
+            .perform(get("/api/v1/bid-notices"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.items[0].bidBeginAt").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[0].bidCloseAt").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[0].openAt").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[0].budgetAmount").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[0].estimatedPrice").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[0].basePrice").value(nullValue()))
+    }
+
+    @Test
+    @DisplayName("목록 조회 API는 인증 없이 호출할 수 있다")
+    fun getBidNotices_withoutAuthentication_isPermitted() {
+        doAnswer { listResult() }.`when`(useCase).getBidNotices(anyListQuery())
+
+        mockMvc
+            .perform(get("/api/v1/bid-notices"))
+            .andExpect(status().isOk)
+
+        verify(useCase).getBidNotices(anyListQuery())
+    }
+
+    @Test
+    @DisplayName("공고 상세를 CommonResponse로 반환하고 path variable을 use case query로 변환한다")
+    fun getBidNotice_existingId_returnsDetailResponse() {
+        var capturedQuery: BidNoticeDetailQuery? = null
+        doAnswer { invocation ->
+            capturedQuery = invocation.getArgument(0)
+            detailResult()
+        }.`when`(useCase).getBidNotice(anyDetailQuery())
+
+        mockMvc
+            .perform(get("/api/v1/bid-notices/101"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.isSuccess").value(true))
+            .andExpect(jsonPath("$.data.id").value(101))
+            .andExpect(jsonPath("$.data.sourceKey.bidNtceNo").value("R25BK01252718"))
+            .andExpect(jsonPath("$.data.sourceKey.bidNtceOrd").value("00"))
+            .andExpect(jsonPath("$.data.header.noticeName").value("대전보건대학교 혁신지원사업 학과 환경개선공사"))
+            .andExpect(jsonPath("$.data.header.bidType").value("CONSTRUCTION"))
+            .andExpect(jsonPath("$.data.header.status").value("NORMAL"))
+            .andExpect(jsonPath("$.data.amount.budgetAmount").value(83_100_000))
+            .andExpect(jsonPath("$.data.amount.estimatedPrice").value(80_900_909))
+            .andExpect(jsonPath("$.data.amount.pureConstructionCost").value(10_355_375))
+            .andExpect(jsonPath("$.data.amount.hasAValue").value(false))
+            .andExpect(jsonPath("$.data.agencies.noticeAgencyName").value("대전보건대학교"))
+            .andExpect(jsonPath("$.data.eligibility.isLocalRestricted").value(true))
+            .andExpect(jsonPath("$.data.eligibility.contractMethod").value("LIMITED"))
+            .andExpect(jsonPath("$.data.eligibility.industries").isEmpty)
+            .andExpect(jsonPath("$.data.eligibility.participationRegions").isEmpty)
+            .andExpect(jsonPath("$.data.schedule.bidCloseAt").value("2026-07-01T10:00:00+09:00"))
+            .andExpect(jsonPath("$.data.attachments").isEmpty)
+            .andExpect(jsonPath("$.data.originalNotice.available").value(false))
+            .andExpect(jsonPath("$.data.originalNotice.noticeUrl").value("https://example.com/notice"))
+
+        assertThat(requireNotNull(capturedQuery).id).isEqualTo(101L)
+    }
+
+    @Test
+    @DisplayName("상세 조회 id가 숫자가 아니면 400 Bad Request를 반환한다")
+    fun getBidNotice_nonNumericId_returnsBadRequest() {
+        mockMvc
+            .perform(get("/api/v1/bid-notices/not-number"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.isSuccess").value(false))
+            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.message").value("잘못된 입력값입니다."))
+
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
+    @DisplayName("nullable 상세 필드는 JSON null과 빈 배열로 반환한다")
+    fun getBidNotice_nullableDetailFields_returnsJsonNullsAndEmptyArrays() {
+        doAnswer { nullableDetailResult() }.`when`(useCase).getBidNotice(anyDetailQuery())
+
+        mockMvc
+            .perform(get("/api/v1/bid-notices/101"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.header.noticeUrl").value(nullValue()))
+            .andExpect(jsonPath("$.data.amount.budgetAmount").value(nullValue()))
+            .andExpect(jsonPath("$.data.amount.estimatedPrice").value(nullValue()))
+            .andExpect(jsonPath("$.data.amount.basePrice").value(nullValue()))
+            .andExpect(jsonPath("$.data.amount.lowerBoundRate").value(nullValue()))
+            .andExpect(jsonPath("$.data.amount.pureConstructionCost").value(nullValue()))
+            .andExpect(jsonPath("$.data.amount.hasAValue").value(false))
+            .andExpect(jsonPath("$.data.agencies.noticeAgencyName").value(nullValue()))
+            .andExpect(jsonPath("$.data.agencies.demandAgencyName").value(nullValue()))
+            .andExpect(jsonPath("$.data.agencies.orderingRegionName").value(nullValue()))
+            .andExpect(jsonPath("$.data.eligibility.bidMethod").value(nullValue()))
+            .andExpect(jsonPath("$.data.eligibility.contractMethod").value(nullValue()))
+            .andExpect(jsonPath("$.data.eligibility.successfulBidMethod").value(nullValue()))
+            .andExpect(jsonPath("$.data.eligibility.jointVentureMethod").value(nullValue()))
+            .andExpect(jsonPath("$.data.eligibility.industries").isEmpty)
+            .andExpect(jsonPath("$.data.eligibility.participationRegions").isEmpty)
+            .andExpect(jsonPath("$.data.schedule.bidBeginAt").value(nullValue()))
+            .andExpect(jsonPath("$.data.schedule.bidCloseAt").value(nullValue()))
+            .andExpect(jsonPath("$.data.schedule.openAt").value(nullValue()))
+            .andExpect(jsonPath("$.data.attachments").isEmpty)
+            .andExpect(jsonPath("$.data.originalNotice.available").value(false))
+            .andExpect(jsonPath("$.data.originalNotice.noticeUrl").value(nullValue()))
+    }
+
+    @Test
+    @DisplayName("상세 조회 API는 인증 없이 호출할 수 있다")
+    fun getBidNotice_withoutAuthentication_isPermitted() {
+        doAnswer { detailResult() }.`when`(useCase).getBidNotice(anyDetailQuery())
+
+        mockMvc
+            .perform(get("/api/v1/bid-notices/101"))
+            .andExpect(status().isOk)
+
+        verify(useCase).getBidNotice(anyDetailQuery())
+    }
+
+    @Test
+    @DisplayName("상세 조회 대상이 없으면 404 공통 예외 응답을 반환한다")
+    fun getBidNotice_missingId_returnsNotFound() {
+        doAnswer {
+            throw MateException(GlobalErrorCode.RESOURCE_NOT_FOUND, "입찰공고를 찾을 수 없습니다. id=404")
+        }.`when`(useCase).getBidNotice(anyDetailQuery())
+
+        mockMvc
+            .perform(get("/api/v1/bid-notices/404"))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.isSuccess").value(false))
+            .andExpect(jsonPath("$.code").value("C003"))
+            .andExpect(jsonPath("$.message").value("리소스를 찾을 수 없습니다."))
+    }
+
+    @Test
+    @DisplayName("page가 음수이면 400 Bad Request를 반환한다")
+    fun getBidNotices_negativePage_returnsBadRequest() {
+        mockMvc
+            .perform(get("/api/v1/bid-notices").param("page", "-1"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.isSuccess").value(false))
+            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.message").value("잘못된 입력값입니다."))
+
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
+    @DisplayName("page가 숫자가 아니면 400 Bad Request를 반환한다")
+    fun getBidNotices_nonNumericPage_returnsBadRequest() {
+        mockMvc
+            .perform(get("/api/v1/bid-notices").param("page", "abc"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.isSuccess").value(false))
+            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.message").value("잘못된 입력값입니다."))
+
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
+    @DisplayName("투찰 마감일 형식이 올바르지 않으면 400 Bad Request를 반환한다")
+    fun getBidNotices_invalidBidCloseDateFormat_returnsBadRequest() {
+        mockMvc
+            .perform(get("/api/v1/bid-notices").param("bidCloseFrom", "not-a-date"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.isSuccess").value(false))
+            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.message").value("잘못된 입력값입니다."))
+
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
+    @DisplayName("size가 최대값을 넘으면 400 Bad Request를 반환한다")
+    fun getBidNotices_tooLargeSize_returnsBadRequest() {
+        mockMvc
+            .perform(get("/api/v1/bid-notices").param("size", "101"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.isSuccess").value(false))
+            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.message").value("잘못된 입력값입니다."))
+
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
+    @DisplayName("page와 size 조합이 offset 범위를 넘으면 400 Bad Request를 반환한다")
+    fun getBidNotices_offsetOverflow_returnsBadRequest() {
+        mockMvc
+            .perform(
+                get("/api/v1/bid-notices")
+                    .param("page", Int.MAX_VALUE.toString())
+                    .param("size", "100"),
+            ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.isSuccess").value(false))
+            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.message").value("잘못된 입력값입니다."))
+
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
+    @DisplayName("투찰 마감 시작일이 종료일보다 늦으면 400 Bad Request를 반환한다")
+    fun getBidNotices_invalidDateRange_returnsBadRequest() {
+        mockMvc
+            .perform(
+                get("/api/v1/bid-notices")
+                    .param("bidCloseFrom", "2026-08-01")
+                    .param("bidCloseTo", "2026-07-31"),
+            ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.isSuccess").value(false))
+            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.message").value("잘못된 입력값입니다."))
+
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
+    @DisplayName("지원하지 않는 sort는 400 Bad Request를 반환한다")
+    fun getBidNotices_unsupportedSort_returnsBadRequest() {
+        mockMvc
+            .perform(get("/api/v1/bid-notices").param("sort", "createdAt,desc"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.isSuccess").value(false))
+            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.message").value("잘못된 입력값입니다."))
+
+        verifyNoInteractions(useCase)
+    }
+
+    private fun anyListQuery(): BidNoticeListQuery = any(BidNoticeListQuery::class.java) ?: BidNoticeListQuery()
+
+    private fun anyDetailQuery(): BidNoticeDetailQuery = any(BidNoticeDetailQuery::class.java) ?: BidNoticeDetailQuery(id = 0L)
+
+    private fun listResult(): BidNoticeListResult =
+        BidNoticeListResult(
+            items = listOf(summaryResult()),
+            page = 1,
+            size = 10,
+            totalElements = 21,
+        )
+
+    private fun summaryResult(
+        bidBeginAt: LocalDateTime? = LocalDateTime.of(2026, 6, 25, 10, 0),
+        bidCloseAt: LocalDateTime? = LocalDateTime.of(2026, 7, 1, 10, 0),
+        openAt: LocalDateTime? = LocalDateTime.of(2026, 7, 1, 11, 0),
+        budgetAmount: Money? = Money.wons(83_100_000L),
+        estimatedPrice: Money? = Money.wons(80_900_909L),
+        basePrice: Money? = null,
+    ): BidNoticeSummaryResult =
+        BidNoticeSummaryResult(
+            id = 101L,
+            bidNtceNo = "R25BK01252718",
+            bidNtceOrd = "00",
+            noticeName = "대전보건대학교 혁신지원사업 학과 환경개선공사",
+            bidType = BidType.CONSTRUCTION,
+            status = BidNoticeStatus.NORMAL,
+            noticeAgencyName = "대전보건대학교",
+            demandAgencyName = "대전보건대학교",
+            bidBeginAt = bidBeginAt,
+            bidCloseAt = bidCloseAt,
+            openAt = openAt,
+            budgetAmount = budgetAmount,
+            estimatedPrice = estimatedPrice,
+            basePrice = basePrice,
+            lowerBoundRate = BigDecimal("87.745"),
+        )
+
+    private fun detailResult(): BidNoticeDetailResult =
+        BidNoticeDetailResult(
+            id = 101L,
+            sourceKey =
+                BidNoticeDetailResult.SourceKey(
+                    bidNtceNo = "R25BK01252718",
+                    bidNtceOrd = "00",
+                ),
+            header =
+                BidNoticeDetailResult.Header(
+                    noticeName = "대전보건대학교 혁신지원사업 학과 환경개선공사",
+                    bidType = BidType.CONSTRUCTION,
+                    status = BidNoticeStatus.NORMAL,
+                    noticeUrl = "https://example.com/notice",
+                ),
+            amount =
+                BidNoticeDetailResult.Amount(
+                    budgetAmount = Money.wons(83_100_000L),
+                    estimatedPrice = Money.wons(80_900_909L),
+                    basePrice = null,
+                    lowerBoundRate = BigDecimal("87.745"),
+                    pureConstructionCost = Money.wons(10_355_375L),
+                    hasAValue = false,
+                ),
+            agencies =
+                BidNoticeDetailResult.Agencies(
+                    noticeAgencyName = "대전보건대학교",
+                    demandAgencyName = "대전보건대학교",
+                    orderingRegionName = null,
+                ),
+            eligibility =
+                BidNoticeDetailResult.Eligibility(
+                    isLocalRestricted = true,
+                    isIndustryRestricted = false,
+                    isSiteExplanationRequired = false,
+                    isJointVentureMandatory = false,
+                    isPqRequired = false,
+                    isPerformanceRecordRequired = false,
+                    isCrossMarketAllowed = false,
+                    isDetailedBid = false,
+                    bidMethod = "전자입찰",
+                    contractMethod = ContractMethod.LIMITED,
+                    successfulBidMethod = "적격심사",
+                    jointVentureMethod = null,
+                ),
+            schedule =
+                BidNoticeDetailResult.Schedule(
+                    bidBeginAt = LocalDateTime.of(2026, 6, 25, 10, 0),
+                    bidCloseAt = LocalDateTime.of(2026, 7, 1, 10, 0),
+                    openAt = LocalDateTime.of(2026, 7, 1, 11, 0),
+                ),
+            originalNotice =
+                BidNoticeDetailResult.OriginalNotice(
+                    available = false,
+                    noticeUrl = "https://example.com/notice",
+                ),
+        )
+
+    private fun nullableDetailResult(): BidNoticeDetailResult {
+        val result = detailResult()
+
+        return result.copy(
+            header = result.header.copy(noticeUrl = null),
+            amount =
+                result.amount.copy(
+                    budgetAmount = null,
+                    estimatedPrice = null,
+                    basePrice = null,
+                    lowerBoundRate = null,
+                    pureConstructionCost = null,
+                    hasAValue = false,
+                ),
+            agencies =
+                result.agencies.copy(
+                    noticeAgencyName = null,
+                    demandAgencyName = null,
+                    orderingRegionName = null,
+                ),
+            eligibility =
+                result.eligibility.copy(
+                    bidMethod = null,
+                    contractMethod = null,
+                    successfulBidMethod = null,
+                    jointVentureMethod = null,
+                    industries = emptyList(),
+                    participationRegions = emptyList(),
+                ),
+            schedule =
+                result.schedule.copy(
+                    bidBeginAt = null,
+                    bidCloseAt = null,
+                    openAt = null,
+                ),
+            attachments = emptyList(),
+            originalNotice = result.originalNotice.copy(available = false, noticeUrl = null),
+        )
+    }
+}

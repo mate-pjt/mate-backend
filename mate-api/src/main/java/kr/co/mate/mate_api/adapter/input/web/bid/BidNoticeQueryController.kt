@@ -1,0 +1,58 @@
+package kr.co.mate.mate_api.adapter.input.web.bid
+
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.tags.Tag
+import jakarta.validation.Valid
+import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticeListRequest
+import kr.co.mate.mate_api.adapter.input.web.bid.request.toQuery
+import kr.co.mate.mate_api.adapter.input.web.bid.response.BidNoticeDetailResponse
+import kr.co.mate.mate_api.adapter.input.web.bid.response.BidNoticeListResponse
+import kr.co.mate.mate_api.adapter.input.web.bid.response.toResponse
+import kr.co.mate.mate_api.application.port.input.bid.notice.BidNoticeQueryUseCase
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery
+import kr.co.mate.mate_api.global.common.CommonResponse
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.ModelAttribute
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RestController
+
+/**
+ * 사용자 화면에서 사용하는 공고 조회 HTTP endpoint를 제공한다.
+ *
+ * Controller는 query parameter를 request DTO로 받고, application use case 결과를 web response DTO로 변환한다.
+ */
+@Tag(name = "입찰공고 조회 API", description = "사용자 화면에서 입찰공고 목록과 상세를 조회하는 API")
+@RestController
+@RequestMapping("/api/v1/bid-notices")
+class BidNoticeQueryController(
+    private val useCase: BidNoticeQueryUseCase,
+) {
+    @Operation(
+        summary = "입찰공고 목록 조회",
+        description = "적재된 입찰공고를 keyword, 투찰 마감일, pagination 조건으로 조회한다.",
+    )
+    @GetMapping(produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun getBidNotices(
+        @Valid @ModelAttribute request: BidNoticeListRequest,
+    ): ResponseEntity<CommonResponse<BidNoticeListResponse>> {
+        val result = useCase.getBidNotices(request.toQuery())
+
+        return ResponseEntity.ok(CommonResponse.success(result.toResponse()))
+    }
+
+    @Operation(
+        summary = "입찰공고 상세 조회",
+        description = "backend 공고 ID로 적재된 입찰공고 상세 정보를 조회한다.",
+    )
+    @GetMapping("/{id}", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun getBidNotice(
+        @PathVariable id: Long,
+    ): ResponseEntity<CommonResponse<BidNoticeDetailResponse>> {
+        val result = useCase.getBidNotice(BidNoticeDetailQuery(id = id))
+
+        return ResponseEntity.ok(CommonResponse.success(result.toResponse()))
+    }
+}

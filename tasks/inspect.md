@@ -1,7 +1,7 @@
 # Backend 최종 점검 작업표
 
 status: active
-track: source-payload-normalization
+track: bid-notice-query-api
 
 이 문서는 `mate-backend` inspect workflow가 관리한다.
 
@@ -13,10 +13,17 @@ track: source-payload-normalization
 - 커밋 메시지는 사용자 승인 전에는 실행하지 않는다.
 - inspect workflow는 이 파일을 수정하지 않는다. track rollover가 필요하면 inspect 시작 전에 workflow lifecycle preflight로 현재 track의 빈 점검표를 준비한다.
 
+## 현재 점검 대상
+
+- `bid-notice-query-api` track Q4
+- Q4: API 문서와 E2E 확인 handoff
+- Workflow contract update: implement/test/review workflow가 구현 handoff에 의존하지 않고 실제 코드와 git diff를 독립적으로 판단하도록 조정
+
 ## 현재 점검 대기
 
-- `source-payload-normalization` track 최종 QC
 - workboard/task 문서 정합성 확인
+- Q4 구현, 테스트, 리뷰 완료 상태 확인
+- workflow launcher와 AGENTS/workflow 문서 변경 확인
 - 미해결 P0/P1 review finding 확인
 - Gradle QC gates:
   - `./gradlew clean build -x test`

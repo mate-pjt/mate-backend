@@ -4,7 +4,7 @@ import java.time.LocalDateTime
 
 interface BidNoticeSyncUseCase {
     /**
-     * 지정된 시간 범위 내의 입찰 공고를 나라장터 API로부터 수집하여 DB에 동기화(Upsert)합니다.
+     * 지정된 시간 범위의 나라장터 공고 목록을 수집해 내부 공고 테이블에 동기화한다.
      *
      * @param from 조회 시작 일시
      * @param to 조회 종료 일시

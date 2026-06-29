@@ -50,10 +50,10 @@ After running the launcher:
 - Before architecture-sensitive work, run `.agents/skills/mate-conventions-check/scripts/refresh-rules.sh`.
 - Preserve user changes. Do not reset, checkout, or revert unrelated work without explicit approval.
 - For backend changes, work under `mate-api` and validate with Gradle from that directory.
-- Prefer focused validation during a slice, then run `./gradlew test` before declaring completion.
+- Prefer slice-scoped validation during a slice, then run `./gradlew test` before declaring completion.
 - Implement work must be split by logical domain/function slices, not by an arbitrary file-count target.
 - The implement workflow does not propose commit messages and does not run `git add`, `git commit`, `git push`, or create pull requests. Commit preparation belongs to the inspect workflow.
-- Workflow task documents are split by responsibility under `tasks/`, use `active_track`/`track`, and are linked by handoff rules defined in the workflow files.
+- Workflow task documents are split by responsibility under `tasks/`, use `active_track`/`track`, and are linked by workflow rules defined in the workflow files.
 - Before editing during implement workflow, report the detailed implementation strategy: slice goal, files to create/update, why each file is needed, implementation approach, alternatives/trade-offs, risks, and validation commands.
 - After the user approves an implementation strategy, ask every slice whether the user wants to type the code directly or wants the agent to apply the edits. If the user chooses direct typing, provide file-by-file code and do not edit files.
 - Do not distort package structure or domain design to satisfy a small file count. If a coherent slice touches several files, keep the structure right and make the slice small enough for review.

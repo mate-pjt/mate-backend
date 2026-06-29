@@ -52,14 +52,14 @@ description:
    d. **정밀 진단 (에러 발생 시)**:
       - 에러가 나면 절대 무지성으로 코드를 고치지 마라!
       - 즉시 `diagnose` 스킬을 활성화하여 [재현 -> 3가지 가설 설정 -> 계측(로그) -> 수정]의 과학적 절차를 밟아라. (최대 3회까지만 허용)
-   e. **handoff 기록**: 하나의 조각이 완료되면 `tasks/implement.md`의 해당 slice에 아래 내용을 반드시 기록하라.
+   e. **완료 기록**: 하나의 조각이 완료되면 `tasks/implement.md`의 해당 slice에 아래 내용을 반드시 기록하라.
       - `Status`
       - `Changed files`
       - `Behavior changed`
       - `Acceptance criteria result`
-      - `Test handoff`
-      - `Review focus`
       - `Validation run`
+      - 구현 agent는 테스트나 리뷰를 위한 안내를 작성하지 않는다.
+      - 후속 workflow는 변경된 코드와 실제 상태를 기준으로 독립적으로 판단한다.
    f. **Wiki Update Check**: slice 완료 후 아래를 판단하라.
       - `../mate-docs/workboard/{active_track}.md`의 Implement 상태를 갱신해야 하는가?
       - backend/pipelines 공통 계약, 장기 설계 이유, 반복될 장애/혼동이 생겼는가?
@@ -70,4 +70,4 @@ description:
 
 7. **완료**:
    - 모든 조각이 완료되면 원시인 모드(`caveman`)를 끄고 정상 말투로 돌아와라.
-   - "모든 수직적 구현이 완료되었습니다. `/test`로 테스트 코드를 보강하거나, `/review`로 자가 검토를 진행하세요."라고 안내하라.
+   - "모든 수직적 구현이 완료되었습니다. 다음 workflow는 사용자가 선택한 뒤 독립적으로 판단합니다."라고 안내하라.

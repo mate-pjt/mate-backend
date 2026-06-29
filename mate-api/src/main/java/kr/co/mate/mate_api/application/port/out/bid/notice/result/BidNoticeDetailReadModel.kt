@@ -1,0 +1,47 @@
+package kr.co.mate.mate_api.application.port.out.bid.notice.result
+
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.domain.common.vo.Money
+import java.math.BigDecimal
+import java.time.LocalDateTime
+
+/**
+ * `bid_notices` 상세 row를 화면 섹션 구조로 변환하기 전 단계의 read model이다.
+ *
+ * Q3 상세 API에서 persistence adapter가 이 타입을 채우고, service mapper가 `BidNoticeDetailResult`로 변환한다.
+ */
+data class BidNoticeDetailReadModel(
+    val id: Long,
+    val bidNtceNo: String,
+    val bidNtceOrd: String,
+    val noticeName: String,
+    val bidType: BidType,
+    val status: BidNoticeStatus,
+    val bidBeginAt: LocalDateTime?,
+    val bidCloseAt: LocalDateTime?,
+    val openAt: LocalDateTime?,
+    val noticeAgencyName: String?,
+    val demandAgencyName: String?,
+    val orderingRegionName: String?,
+    val budgetAmount: Money?,
+    val estimatedPrice: Money?,
+    val basePrice: Money?,
+    val contractMethod: ContractMethod?,
+    val successfulBidMethod: String?,
+    val lowerBoundRate: BigDecimal?,
+    val hasAValue: Boolean,
+    val pureConstructionCost: Money?,
+    val isLocalRestricted: Boolean,
+    val isIndustryRestricted: Boolean,
+    val isSiteExplanationRequired: Boolean,
+    val isJointVentureMandatory: Boolean,
+    val isPqRequired: Boolean,
+    val isPerformanceRecordRequired: Boolean,
+    val isCrossMarketAllowed: Boolean,
+    val isDetailedBid: Boolean,
+    val bidMethod: String?,
+    val jointVentureMethod: String?,
+    val noticeUrl: String?,
+)
