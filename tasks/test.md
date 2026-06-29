@@ -149,3 +149,94 @@ cd mate-api
 
 - `BidNoticeQueryServiceTest`: passed 5 tests.
 - Q1 detail result placeholder value objects for Q3 extension now have focused coverage.
+
+---
+
+## Active. Q3 bid notice detail query test workflow
+
+### Matrix source
+
+- Approval: user approved the Q3 matrix on 2026-06-29.
+- Active track: `bid-notice-query-api`.
+- Workboard: `../mate-docs/workboard/bid-notice-query-api.md` said Q3 Implement Done and Test Pending before this test workflow.
+- Implementation slice: `tasks/implement.md` Q3. 공고 상세 조회 API end-to-end.
+- Existing coverage:
+  - `BidNoticeQueryControllerTest` verifies detail success JSON, public access, and missing id 404.
+  - `BidNoticeQueryPersistenceAdapterTest` verifies active detail row mapping, soft-deleted exclusion, and missing id null.
+- Excluded for this workflow slice:
+  - Full API E2E `@SpringBootTest`; defer to Q4 or inspect if the controller/persistence slices expose a remaining integration gap.
+  - Swagger UI rendering; defer to Q4 API documentation checks.
+
+### [x] Q3-T1. Detail controller invalid id and nullable JSON contract regression
+
+#### Goal
+
+Verify HTTP boundary behavior for the bid notice detail endpoint, including path variable conversion failure and nullable detail section response shape.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeQueryControllerTest.kt`
+
+#### Scenarios
+
+- Non-numeric `{id}` is rejected with 400 `C001` and does not call the use case.
+- Nullable detail amount, agencies, schedule, eligibility method, and original notice fields are serialized as JSON null.
+- Detail `industries`, `participationRegions`, and `attachments` remain empty arrays when no source data exists.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*BidNoticeQueryControllerTest'
+```
+
+#### Result
+
+- `BidNoticeQueryControllerTest`: passed.
+- Added coverage for non-numeric detail id 400 response without use case invocation.
+- Added coverage for nullable detail section JSON nulls and empty arrays.
+
+### [x] Q3-T2. Detail persistence nullable DB row read model regression
+
+#### Goal
+
+Verify persistence-level nullable row handling for bid notice detail read models.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapterTest.kt`
+
+#### Scenarios
+
+- Active detail row with nullable agency, schedule, amount, eligibility method, and original notice fields maps to null read model fields.
+- Boolean restriction flags preserve false defaults on sparse detail rows.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*BidNoticeQueryPersistenceAdapterTest'
+```
+
+#### Result
+
+- `BidNoticeQueryPersistenceAdapterTest`: passed.
+- Added coverage for nullable DB row detail mapping across schedule, agencies, amount, eligibility method, original notice URL, and false restriction defaults.
+
+### Q3 final result
+
+- `BidNoticeQueryControllerTest`: passed.
+- `BidNoticeQueryPersistenceAdapterTest`: passed.
+- Focused Q3 validation passed:
+
+```bash
+cd mate-api
+./gradlew test --tests '*BidNoticeQueryControllerTest' --tests '*BidNoticeQueryPersistenceAdapterTest'
+```
+
+- Q3 detail API coverage now includes controller success/public access/404/invalid id/nullable JSON shape and persistence active detail/soft-delete/missing/nullable DB row boundaries.
+
+### Test workflow final validation
+
+- PASS: `./gradlew test`
+- Workboard updated: Q3 Test Done.

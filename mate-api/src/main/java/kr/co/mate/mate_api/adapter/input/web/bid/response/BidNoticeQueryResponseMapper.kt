@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.response
 
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
 import java.time.LocalDateTime
@@ -24,6 +25,72 @@ fun BidNoticeListResult.toResponse(): BidNoticeListResponse =
     )
 
 /**
+ * 상세 조회 use case 결과를 HTTP response DTO로 바꾼다.
+ *
+ * 1차에서 아직 수집하지 않는 업종, 지역, 첨부파일은 application result의 빈 컬렉션 정책을 그대로 따른다.
+ */
+fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
+    BidNoticeDetailResponse(
+        id = id,
+        sourceKey =
+            BidNoticeDetailResponse.SourceKeyResponse(
+                bidNtceNo = sourceKey.bidNtceNo,
+                bidNtceOrd = sourceKey.bidNtceOrd,
+            ),
+        header =
+            BidNoticeDetailResponse.HeaderResponse(
+                noticeName = header.noticeName,
+                bidType = header.bidType,
+                status = header.status,
+                noticeUrl = header.noticeUrl,
+            ),
+        amount =
+            BidNoticeDetailResponse.AmountResponse(
+                budgetAmount = amount.budgetAmount?.longValue(),
+                estimatedPrice = amount.estimatedPrice?.longValue(),
+                basePrice = amount.basePrice?.longValue(),
+                lowerBoundRate = amount.lowerBoundRate,
+                pureConstructionCost = amount.pureConstructionCost?.longValue(),
+                hasAValue = amount.hasAValue,
+            ),
+        agencies =
+            BidNoticeDetailResponse.AgenciesResponse(
+                noticeAgencyName = agencies.noticeAgencyName,
+                demandAgencyName = agencies.demandAgencyName,
+                orderingRegionName = agencies.orderingRegionName,
+            ),
+        eligibility =
+            BidNoticeDetailResponse.EligibilityResponse(
+                isLocalRestricted = eligibility.isLocalRestricted,
+                isIndustryRestricted = eligibility.isIndustryRestricted,
+                isSiteExplanationRequired = eligibility.isSiteExplanationRequired,
+                isJointVentureMandatory = eligibility.isJointVentureMandatory,
+                isPqRequired = eligibility.isPqRequired,
+                isPerformanceRecordRequired = eligibility.isPerformanceRecordRequired,
+                isCrossMarketAllowed = eligibility.isCrossMarketAllowed,
+                isDetailedBid = eligibility.isDetailedBid,
+                bidMethod = eligibility.bidMethod,
+                contractMethod = eligibility.contractMethod,
+                successfulBidMethod = eligibility.successfulBidMethod,
+                jointVentureMethod = eligibility.jointVentureMethod,
+                industries = eligibility.industries.map { it.toResponse() },
+                participationRegions = eligibility.participationRegions.map { it.toResponse() },
+            ),
+        schedule =
+            BidNoticeDetailResponse.ScheduleResponse(
+                bidBeginAt = schedule.bidBeginAt.toResponseOffsetDateTime(),
+                bidCloseAt = schedule.bidCloseAt.toResponseOffsetDateTime(),
+                openAt = schedule.openAt.toResponseOffsetDateTime(),
+            ),
+        attachments = attachments.map { it.toResponse() },
+        originalNotice =
+            BidNoticeDetailResponse.OriginalNoticeResponse(
+                available = originalNotice.available,
+                noticeUrl = originalNotice.noticeUrl,
+            ),
+    )
+
+/**
  * application summary result를 목록 item response로 바꾼다.
  *
  * application layer의 `LocalDateTime`은 API 응답에서 KST offset이 붙은 `OffsetDateTime`으로 노출한다.
@@ -45,6 +112,18 @@ private fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
         estimatedPrice = estimatedPrice?.longValue(),
         basePrice = basePrice?.longValue(),
         lowerBoundRate = lowerBoundRate,
+    )
+
+private fun BidNoticeDetailResult.Industry.toResponse(): BidNoticeDetailResponse.IndustryResponse =
+    BidNoticeDetailResponse.IndustryResponse(name = name)
+
+private fun BidNoticeDetailResult.ParticipationRegion.toResponse(): BidNoticeDetailResponse.ParticipationRegionResponse =
+    BidNoticeDetailResponse.ParticipationRegionResponse(name = name)
+
+private fun BidNoticeDetailResult.Attachment.toResponse(): BidNoticeDetailResponse.AttachmentResponse =
+    BidNoticeDetailResponse.AttachmentResponse(
+        name = name,
+        url = url,
     )
 
 private fun LocalDateTime?.toResponseOffsetDateTime(): OffsetDateTime? = this?.atZone(RESPONSE_ZONE)?.toOffsetDateTime()

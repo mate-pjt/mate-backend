@@ -15,16 +15,15 @@ track: bid-notice-query-api
 
 ## 현재 점검 대상
 
-- `bid-notice-query-api` track Q1/Q2
-- Q1: Query use case와 read model 뼈대
-- Q2: 공고 목록 조회 API end-to-end
+- `bid-notice-query-api` track Q3
+- Q3: 공고 상세 조회 API end-to-end
 
 ## 현재 점검 대기
 
 - workboard/task 문서 정합성 확인
-- Q1/Q2 구현, 테스트, 리뷰 완료 상태 확인
+- Q3 구현, 테스트, 리뷰 완료 상태 확인
 - 미해결 P0/P1 review finding 확인
-- Q3/Q4가 이번 inspect 범위 밖의 pending slice인지 확인
+- Q4가 이번 inspect 범위 밖의 pending slice인지 확인
 - Gradle QC gates:
   - `./gradlew clean build -x test`
   - `./gradlew test`

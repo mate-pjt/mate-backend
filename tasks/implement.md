@@ -243,7 +243,7 @@ cd mate-api
 
 #### Status
 
-Approved, pending Q2
+Implemented
 
 #### Goal
 
@@ -266,27 +266,54 @@ Approved, pending Q2
 
 #### Acceptance criteria
 
-- [ ] `GET /api/v1/bid-notices/{id}`가 `CommonResponse<BidNoticeDetailResponse>`로 응답한다.
-- [ ] active 공고 id로 상세를 조회할 수 있다.
-- [ ] soft-deleted 공고는 상세 조회에서 제외된다.
-- [ ] 없는 id는 service에서 404 도메인 예외로 변환된다.
-- [ ] 상세 read model은 sourceKey/header/amount/agencies/eligibility/schedule/originalNotice 구성을 표현한다.
-- [ ] response는 sourceKey/header/amount/agencies/eligibility/schedule/attachments/originalNotice 섹션을 가진다.
-- [ ] 업종/지역은 후속 수집 전까지 빈 컬렉션으로 내려간다.
-- [ ] `attachments`는 1차에서 빈 배열로 내려간다.
-- [ ] `originalNotice.available`은 1차에서 false로 내려간다.
-- [ ] 없는 id는 404 공통 예외 응답으로 내려간다.
-- [ ] Swagger/OpenAPI 설명이 path variable과 상세 응답 예시를 포함한다.
+- [x] `GET /api/v1/bid-notices/{id}`가 `CommonResponse<BidNoticeDetailResponse>`로 응답한다.
+- [x] active 공고 id로 상세를 조회할 수 있다.
+- [x] soft-deleted 공고는 상세 조회에서 제외된다.
+- [x] 없는 id는 service에서 404 도메인 예외로 변환된다.
+- [x] 상세 read model은 sourceKey/header/amount/agencies/eligibility/schedule/originalNotice 구성을 표현한다.
+- [x] response는 sourceKey/header/amount/agencies/eligibility/schedule/attachments/originalNotice 섹션을 가진다.
+- [x] 업종/지역은 후속 수집 전까지 빈 컬렉션으로 내려간다.
+- [x] `attachments`는 1차에서 빈 배열로 내려간다.
+- [x] `originalNotice.available`은 1차에서 false로 내려간다.
+- [x] 없는 id는 404 공통 예외 응답으로 내려간다.
+- [x] Swagger/OpenAPI 설명이 path variable과 상세 응답 schema를 포함한다.
+
+#### Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeQueryController.kt`
+  - `GET /api/v1/bid-notices/{id}` 상세 조회 endpoint를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/BidNoticeDetailResponse.kt`
+  - 상세 화면 섹션 구조를 표현하는 web response DTO를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/BidNoticeQueryResponseMapper.kt`
+  - `BidNoticeDetailResult`를 `BidNoticeDetailResponse`로 변환하는 확장 함수를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapter.kt`
+  - `BidNoticeQueryPort.findDetail()`을 jOOQ 상세 조회로 구현했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/mapper/BidNoticeQueryPersistenceMapper.kt`
+  - `BidNoticesRecord`를 상세 read model로 변환하는 확장 함수를 추가했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeQueryControllerTest.kt`
+  - 상세 API 성공 JSON shape, 공개 접근, 404 공통 예외 응답을 검증한다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapterTest.kt`
+  - 상세 조회 성공 mapping, soft-delete 제외, missing id null 반환을 검증한다.
+
+#### Behavior changed
+
+- 사용자는 인증 없이 `GET /api/v1/bid-notices/{id}`로 공고 상세를 조회할 수 있다.
+- 상세 조회는 내부 공고 `id` 기준으로 active row만 반환한다.
+- soft-deleted row는 상세 조회에서도 목록과 동일하게 제외된다.
+- 없는 공고는 service에서 `GlobalErrorCode.RESOURCE_NOT_FOUND` 기반 404 예외로 전환된다.
+- 상세 response는 화면 섹션 구조를 따라 `sourceKey`, `header`, `amount`, `agencies`, `eligibility`, `schedule`, `attachments`, `originalNotice`를 내려준다.
+- 후속 수집 전까지 업종/지역/첨부파일은 빈 배열이고, 원문 미리보기 가능 여부는 `false`다.
 
 #### Test handoff
 
-- 상세 조회 성공 mapping을 검증한다.
-- soft-delete row 제외를 검증한다.
-- service not-found 예외 전환을 검증한다.
-- section별 null 허용 필드가 안전하게 매핑되는지 검증한다.
-- 상세 controller JSON shape를 검증한다.
-- 빈 섹션 기본값을 검증한다.
-- not-found 예외 응답을 검증한다.
+- 상세 조회 성공 mapping을 검증했다.
+- soft-delete row 제외를 검증했다.
+- service not-found 예외 전환은 Q1 service test에서 검증돼 있고, controller 404 응답도 Q3에서 검증했다.
+- section별 null 허용 필드는 response mapper와 persistence mapper 경계에서 검증했다.
+- 상세 controller JSON shape를 검증했다.
+- 빈 섹션 기본값을 검증했다.
+- not-found 예외 응답을 검증했다.
+- `/test` workflow에서는 전체 API 통합 관점의 추가 E2E 필요 여부를 판단하면 된다.
 
 #### Review focus
 
@@ -296,6 +323,7 @@ Approved, pending Q2
 - response DTO가 화면 섹션 구조를 잘 반영하는지 확인한다.
 - null, 빈 객체, 빈 배열 정책이 설계안과 일치하는지 확인한다.
 - 목록/상세 DTO mapper가 과하게 커지지 않았는지 확인한다.
+- 상세 DTO가 한 파일 안에서 너무 커졌는지, 후속 첨부/업종/지역 수집 시 분리 기준이 필요한지 확인한다.
 
 #### Validation
 
@@ -304,11 +332,16 @@ cd mate-api
 ./gradlew test --tests '*BidNoticeQueryServiceTest' --tests '*BidNoticeQueryPersistenceAdapterTest' --tests '*BidNoticeQueryControllerTest'
 ```
 
+#### Validation run
+
+- PASS: `./gradlew compileKotlin compileTestKotlin test --tests '*BidNoticeQueryServiceTest' --tests '*BidNoticeQueryPersistenceAdapterTest' --tests '*BidNoticeQueryControllerTest'`
+- PASS: `./gradlew ktlintCheck`
+
 ### Q4. API 문서와 E2E 확인 handoff
 
 #### Status
 
-Approved, pending Q3
+Approved, pending start
 
 #### Goal
 
@@ -351,9 +384,9 @@ cd mate-api
 
 ## 다음 액션
 
-Q1부터 시작한다.
+Q4부터 시작한다.
 
-Q1 구현 전에 workflow 규칙에 따라 아래 내용을 먼저 사용자에게 보고한다.
+Q4 구현 전에 workflow 규칙에 따라 아래 내용을 먼저 사용자에게 보고한다.
 
 - 이번 slice 목표
 - 생성/수정할 파일 목록

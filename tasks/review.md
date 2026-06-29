@@ -17,6 +17,41 @@ track: bid-notice-query-api
 
 ---
 
+## Review. Q3 bid notice detail query API
+
+### Context preflight
+
+- `implementation_plan.md`, `tasks/implement.md`, `tasks/test.md`, and `../mate-docs/workboard/bid-notice-query-api.md` all point to active track `bid-notice-query-api`.
+- Workboard says Q3 is Implement Done, Test Pending, Review Pending. `tasks/test.md` also keeps Q3-T2 unchecked, so Q3 test workflow is not complete yet.
+- Actual git status includes Q3 detail endpoint, detail response DTO, response/persistence mapper changes, controller/persistence tests, and Q3 task document updates.
+- Context mismatch: `tasks/implement.md` marks Q3 acceptance and validation as fully passed, and says section nullability was verified at response and persistence mapper boundaries. However `tasks/test.md` still has Q3-T2 pending, and the persistence test does not yet cover nullable DB row/default boolean detail mapping.
+
+### [x] P3. Q3 nullable persistence mapping test is still pending while implement handoff says verified
+
+#### Finding
+
+`tasks/implement.md` records Q3 as implemented with all acceptance criteria checked and says section-level nullable fields were verified at both response mapper and persistence mapper boundaries. But `tasks/test.md` still has Q3-T2 unchecked, and `BidNoticeQueryPersistenceAdapterTest` currently covers only the fully populated detail row, soft-deleted exclusion, and missing id.
+
+This leaves `BidNoticeQueryPersistenceMapper.toDetailReadModel()` behavior for nullable agency/schedule/method/original notice fields and nullable boolean restriction flags unpinned at the DB row boundary. The controller nullable JSON test is useful, but it uses a mocked use case result, so it cannot catch a persistence mapper regression such as `has_a_value` or restriction flags no longer defaulting to `false`.
+
+#### Proposed fix
+
+- Add the Q3-T2 persistence test described in `tasks/test.md`.
+- Insert an active detail row with nullable detail columns and nullable boolean flags, then assert nullable read model fields stay null and boolean flags default to false.
+- Update `tasks/test.md`, `tasks/implement.md`, and the workboard only after the focused persistence test passes.
+
+#### Fix status
+
+- Added Q3-T2 persistence coverage for nullable optional detail columns and false boolean defaults.
+- Updated `tasks/test.md` and workboard so Q3 Test is Done.
+
+### Review validation
+
+- PASS: `./gradlew test --tests '*BidNoticeQueryControllerTest' --tests '*BidNoticeQueryPersistenceAdapterTest'`
+- PASS: `./gradlew ktlintCheck`
+- PASS: `git diff --check`; LF-to-CRLF conversion warnings remain.
+- No new Q3 architecture, security, QA, or refactoring findings.
+
 ## Review. Q1/Q2 bid notice list query API
 
 ### Context preflight

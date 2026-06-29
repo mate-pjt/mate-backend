@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toDetailReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toSummaryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery
@@ -56,11 +57,16 @@ class BidNoticeQueryPersistenceAdapter(
     }
 
     /**
-     * Q3 상세 조회 구현 자리다.
+     * 내부 공고 ID로 active 상세 row를 조회한다.
      *
-     * 아직 상세 endpoint가 열리지 않았으므로 Q1/Q2에서는 null을 반환한다.
+     * soft-deleted row는 사용자 화면에 노출하지 않기 위해 목록 조회와 같은 `deleted_at IS NULL` 조건을 사용한다.
      */
-    override fun findDetail(query: BidNoticeDetailQuery): BidNoticeDetailReadModel? = null
+    override fun findDetail(query: BidNoticeDetailQuery): BidNoticeDetailReadModel? =
+        dsl
+            .selectFrom(BID_NOTICES)
+            .where(BID_NOTICES.ID.eq(query.id))
+            .and(BID_NOTICES.DELETED_AT.isNull)
+            .fetchOne { it.toDetailReadModel(clock.zone) }
 
     private fun BidNoticePageQuery.toCondition(): Condition {
         var condition = BID_NOTICES.DELETED_AT.isNull
