@@ -1,7 +1,7 @@
 # Backend 기능 구현 작업표
 
 track: bid-notice-query-api
-status: slice-approved
+status: implemented
 
 이 문서는 `mate-backend` implement workflow가 관리한다.
 
@@ -108,21 +108,6 @@ Controller와 persistence 구현 전에 service가 사용할 input query, use ca
 - 상세 조회는 내부 `id` 기준으로 조회하며, 없는 id는 404 공통 예외로 전환된다.
 - 실제 jOOQ 조회 SQL과 web controller는 Q2/Q3 end-to-end slice에서 추가한다.
 
-#### Test handoff
-
-- service가 list query를 page query로 변환하는지 검증한다.
-- service가 detail id를 port에 전달하는지 검증한다.
-- port가 null을 반환하면 404 예외로 전환되는지 검증한다.
-- 아직 controller JSON shape와 jOOQ SQL 조건은 후속 slice에서 검증한다.
-- Q2는 `BidNoticePageQuery`를 그대로 받아 목록 조회 jOOQ, controller, response DTO를 end-to-end로 구현하면 된다.
-- Q3는 상세 조회 jOOQ, controller, response DTO를 end-to-end로 구현하면 된다.
-
-#### Review focus
-
-- input port와 output port의 책임이 섞이지 않았는지 확인한다.
-- Controller DTO나 jOOQ generated type이 application 계약에 새지 않는지 확인한다.
-- 상세 응답 섹션 구조를 너무 이르게 web DTO에 고정하지 않았는지 확인한다.
-
 #### Validation
 
 ```bash
@@ -205,27 +190,6 @@ request parameter validation, application query 변환, jOOQ 목록 조회, pagi
 - 목록 조회는 active 공고만 반환하고, 마감일 오름차순과 id 내림차순으로 정렬한다.
 - `bidCloseFrom`/`bidCloseTo`는 KST 날짜 기준으로 DB `TIMESTAMPTZ` 조건에 반영된다.
 
-#### Test handoff
-
-- controller JSON shape를 검증한다.
-- validation 실패별 400 응답을 검증한다.
-- service로 전달되는 query 변환을 검증한다.
-- keyword 검색 대상 필드별 hit/miss 테스트가 필요하다.
-- date range는 시작일 00:00:00 KST, 종료일 23:59:59.999999 KST 경계를 검증한다.
-- pagination metadata와 empty page를 검증한다.
-- soft-deleted row 제외를 검증한다.
-- Q3 상세 API에서는 기존 `BidNoticeQueryController`, response mapper, persistence adapter에 상세 조회를 이어 붙이면 된다.
-- 현재 공통 예외 핸들러는 `MateException` detail 대신 `ErrorCode` 기본 메시지를 내려준다. 상세 API 404 테스트도 이 정책을 기준으로 작성한다.
-
-#### Review focus
-
-- Controller가 persistence/read model을 직접 알지 않는지 확인한다.
-- Swagger 코드가 controller 본문 가독성을 과하게 해치지 않는지 확인한다.
-- response mapper가 확장 함수 기반으로 충분히 단순한지 확인한다.
-- 동적 condition 조립이 읽기 쉬운지 확인한다.
-- count query와 page query의 조건이 동일하게 유지되는지 확인한다.
-- 정렬 필드가 추후 sort 확장에 과하게 닫혀 있지 않은지 확인한다.
-
 #### Validation
 
 ```bash
@@ -304,27 +268,6 @@ Implemented
 - 상세 response는 화면 섹션 구조를 따라 `sourceKey`, `header`, `amount`, `agencies`, `eligibility`, `schedule`, `attachments`, `originalNotice`를 내려준다.
 - 후속 수집 전까지 업종/지역/첨부파일은 빈 배열이고, 원문 미리보기 가능 여부는 `false`다.
 
-#### Test handoff
-
-- 상세 조회 성공 mapping을 검증했다.
-- soft-delete row 제외를 검증했다.
-- service not-found 예외 전환은 Q1 service test에서 검증돼 있고, controller 404 응답도 Q3에서 검증했다.
-- section별 null 허용 필드는 response mapper와 persistence mapper 경계에서 검증했다.
-- 상세 controller JSON shape를 검증했다.
-- 빈 섹션 기본값을 검증했다.
-- not-found 예외 응답을 검증했다.
-- `/test` workflow에서는 전체 API 통합 관점의 추가 E2E 필요 여부를 판단하면 된다.
-
-#### Review focus
-
-- 목록 summary와 상세 read model의 중복이 허용 가능한 수준인지 확인한다.
-- 상세 section 구조가 현재 DB 컬럼과 후속 확장 사이에서 균형 있는지 확인한다.
-- not-found 예외가 프로젝트 ErrorCode 정책에 맞는지 확인한다.
-- response DTO가 화면 섹션 구조를 잘 반영하는지 확인한다.
-- null, 빈 객체, 빈 배열 정책이 설계안과 일치하는지 확인한다.
-- 목록/상세 DTO mapper가 과하게 커지지 않았는지 확인한다.
-- 상세 DTO가 한 파일 안에서 너무 커졌는지, 후속 첨부/업종/지역 수집 시 분리 기준이 필요한지 확인한다.
-
 #### Validation
 
 ```bash
@@ -337,15 +280,15 @@ cd mate-api
 - PASS: `./gradlew compileKotlin compileTestKotlin test --tests '*BidNoticeQueryServiceTest' --tests '*BidNoticeQueryPersistenceAdapterTest' --tests '*BidNoticeQueryControllerTest'`
 - PASS: `./gradlew ktlintCheck`
 
-### Q4. API 문서와 E2E 확인 handoff
+### Q4. API 문서와 E2E 확인
 
 #### Status
 
-Approved, pending start
+Implemented
 
 #### Goal
 
-구현된 목록/상세 API를 로컬 적재 데이터 기준으로 확인하고, test/review/inspect workflow로 넘길 handoff를 정리한다.
+구현된 목록/상세 API를 로컬 적재 데이터 기준으로 확인하고, 구현 완료 상태와 수동 확인 정보를 정리한다.
 
 이 slice는 큰 기능 추가보다 문서/검증 정합성을 맞추는 마감 slice다.
 
@@ -357,21 +300,43 @@ Approved, pending start
 
 #### Acceptance criteria
 
-- [ ] workboard의 Implement 상태가 Q1~Q3 완료 상태와 일치한다.
-- [ ] test workflow가 이어받을 누락 테스트 후보가 정리된다.
-- [ ] review workflow가 집중해서 볼 architecture/security/QA 포인트가 정리된다.
-- [ ] 로컬 수동 확인이 가능하도록 endpoint와 대표 query 예시가 남는다.
-- [ ] 후속 track 후보가 상세/첨부/추천 쪽으로 분리된다.
+- [x] workboard의 Implement 상태가 Q1~Q4 완료 상태와 일치한다.
+- [x] 구현 agent는 구현 사실과 검증 결과만 남긴다.
+- [x] 로컬 수동 확인이 가능하도록 endpoint와 대표 query 예시가 남는다.
+- [x] 후속 track 후보가 상세/첨부/추천 쪽으로 분리된다.
 
-#### Test handoff
+#### Changed files
 
-- 전체 목록/상세 API에 대한 controller/persistence/service 테스트 coverage를 점검한다.
-- `/test` workflow에서 E2E 성격의 SpringBootTest 또는 MockMvc 통합 테스트 필요 여부를 판단한다.
+- `tasks/implement.md`
+  - Q4 마감 결과, 전체 validation, 수동 확인 API 예시를 기록했다.
+- `../mate-docs/workboard/bid-notice-query-api.md`
+  - Q4 Implement 상태와 다음 workflow 안내를 갱신한다.
+- `../mate-docs/docs/features/backend/bid-notice-query-api.md`
+  - 공고 목록/상세 조회 API의 목적, 정책, 흐름, 테스트 전략, 후속 확장 후보를 장기 문서로 남겼다.
+- `../mate-docs/docs/features/README.md`
+  - Bid Notice Query API feature note 링크를 추가했다.
 
-#### Review focus
+#### Behavior changed
 
-- 구현 task, llm-wiki workboard, 실제 코드 상태가 서로 같은 완료 상태를 말하는지 확인한다.
-- API 1차 범위와 후속 범위가 섞이지 않았는지 확인한다.
+- `bid-notice-query-api` track의 implement workflow가 완료 상태가 됐다.
+- 코드 동작 변경은 없고, 구현 결과를 다음 workflow가 이어받을 수 있도록 문서와 진행판을 정리했다.
+- 공고 목록/상세 API의 수동 확인 endpoint와 후속 track 후보가 명시됐다.
+
+#### Manual check examples
+
+```http
+GET /api/v1/bid-notices?page=0&size=20&sort=bidCloseAt,asc
+GET /api/v1/bid-notices?keyword=환경개선&bidCloseFrom=2026-07-01&bidCloseTo=2026-07-31&page=0&size=20&sort=bidCloseAt,asc
+GET /api/v1/bid-notices/{id}
+```
+
+#### Follow-up track candidates
+
+- 공고 업종/면허 제한 수집과 필터
+- 공고 참가가능지역 수집과 필터
+- 회사 프로필 기반 추천 후보 API
+- 첨부파일 다운로드와 텍스트 추출
+- AI 자격조건 파싱
 
 #### Validation
 
@@ -382,18 +347,19 @@ cd mate-api
 ./gradlew ktlintCheck
 ```
 
+#### Validation run
+
+- PASS: `./gradlew compileKotlin compileTestKotlin test ktlintCheck`
+
+#### Wiki Update Check
+
+- Updated: `../mate-docs/workboard/bid-notice-query-api.md`
+- Added: `../mate-docs/docs/features/backend/bid-notice-query-api.md`
+- Updated: `../mate-docs/docs/features/README.md`
+- Reason: 공고 목록/상세 조회 API는 후속 추천, 업종/지역, 첨부파일 track의 기반 기능이므로 목적과 1차 범위, 빈 섹션 정책, 테스트 전략을 장기 문서로 남길 가치가 있다.
+
 ## 다음 액션
 
-Q4부터 시작한다.
+모든 구현 slice가 완료됐다.
 
-Q4 구현 전에 workflow 규칙에 따라 아래 내용을 먼저 사용자에게 보고한다.
-
-- 이번 slice 목표
-- 생성/수정할 파일 목록
-- 각 파일을 왜 건드리는지
-- 구현 방식
-- 대안과 선택 이유
-- 예상 리스크
-- 검증 명령
-
-그 다음 사용자가 직접 코드를 작성할지, agent가 파일에 적용할지 다시 확인한다.
+다음 단계는 사용자가 선택한 후속 workflow가 독립적으로 판단한다.

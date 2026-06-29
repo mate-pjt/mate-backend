@@ -17,6 +17,37 @@ track: bid-notice-query-api
 
 ---
 
+## Review. Q4 bid notice query API documentation and workflow contract
+
+### Context preflight
+
+- `implementation_plan.md`, `tasks/implement.md`, `tasks/test.md`, and `../mate-docs/workboard/bid-notice-query-api.md` all point to active track `bid-notice-query-api`.
+- Workboard says Q4 is Implement Done, Test Done, Review Pending, Inspect Pending.
+- Actual backend diff contains workflow harness changes and task document updates. There are no current Kotlin production/test code changes in the backend repo.
+- Actual `mate-docs` diff contains the new bid notice query API feature note, feature index/workboard updates, current workboard pointer, and domain/architecture wording changes around correction notice filtering.
+
+### [x] P3. Q4 feature note leaves E2E decision as future work after test workflow already decided it
+
+#### Finding
+
+`../mate-docs/docs/features/backend/bid-notice-query-api.md` says that after Q4, the test workflow should decide whether a full API E2E test is needed. But `tasks/test.md` already records the Q4 test workflow result: Q4 has no new production behavior, existing controller/service/persistence tests cover the endpoint behavior, and a new `@SpringBootTest` E2E test was intentionally excluded.
+
+Because the feature note is the long-lived document for follow-up agents, leaving the E2E decision as future work can make the next workflow reopen an already-decided Q4 test question.
+
+#### Proposed fix
+
+- Update the feature note test strategy to reflect the completed Q4 decision.
+- Keep the residual risk explicit: inspect or a dedicated API documentation automation track may still verify Swagger UI/manual docs, but no duplicate `@SpringBootTest` E2E was added for Q4.
+
+#### Fix status
+
+- Updated the feature note test strategy to reflect the completed Q4 decision.
+- Kept Swagger UI/document automation as an inspect or dedicated documentation automation concern.
+
+### Review validation
+
+- PASS: `git diff --check`; LF-to-CRLF conversion warnings remain.
+
 ## Review. Q3 bid notice detail query API
 
 ### Context preflight
@@ -26,7 +57,7 @@ track: bid-notice-query-api
 - Actual git status includes Q3 detail endpoint, detail response DTO, response/persistence mapper changes, controller/persistence tests, and Q3 task document updates.
 - Context mismatch: `tasks/implement.md` marks Q3 acceptance and validation as fully passed, and says section nullability was verified at response and persistence mapper boundaries. However `tasks/test.md` still has Q3-T2 pending, and the persistence test does not yet cover nullable DB row/default boolean detail mapping.
 
-### [x] P3. Q3 nullable persistence mapping test is still pending while implement handoff says verified
+### [x] P3. Q3 nullable persistence mapping test is still pending while implement record says verified
 
 #### Finding
 

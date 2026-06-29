@@ -8,7 +8,7 @@ track: bid-notice-query-api
 ## 운영 규칙
 
 - 테스트 매트릭스 승인 전에는 테스트 코드를 작성하지 않는다.
-- 구현 handoff는 `tasks/implement.md`의 현재 track slice를 기준으로 삼는다.
+- 구현 완료 기록은 `tasks/implement.md`의 현재 track slice를 기준으로 삼는다.
 - 각 test slice는 focused Gradle 검증을 통과한 뒤 `[x]`로 변경한다.
 - 전체 테스트 완료 시 `./gradlew test` 결과를 최종 검증으로 기록한다.
 
@@ -20,7 +20,7 @@ track: bid-notice-query-api
 
 - Approval: user approved the Q1/Q2 matrix on 2026-06-25.
 - Active track: `bid-notice-query-api`.
-- Workboard: `../mate-docs/workboard/bid-notice-query-api.md` says Q1 and Q2 Implement Done and Test focused-pass handoff.
+- Workboard: `../mate-docs/workboard/bid-notice-query-api.md` says Q1 and Q2 Implement Done and Test focused-pass status.
 - Implementation slices: `tasks/implement.md` Q1 and Q2.
 - Existing coverage:
   - `BidNoticeQueryServiceTest` verifies use case query delegation, empty page, detail mapping contract, and not-found conversion.
@@ -240,3 +240,67 @@ cd mate-api
 
 - PASS: `./gradlew test`
 - Workboard updated: Q3 Test Done.
+
+---
+
+## Active. Q4 bid notice query API documentation and final verification test workflow
+
+### Matrix source
+
+- Approval: user approved the Q4 matrix on 2026-06-29.
+- Active track: `bid-notice-query-api`.
+- Workboard: `../mate-docs/workboard/bid-notice-query-api.md` says Q4 Implement Done and Test Pending.
+- Implementation slice: `tasks/implement.md` Q4. API 문서와 E2E 확인.
+- Production code delta: none in Q4. Q4 changed task/workboard/feature documentation and manual endpoint examples.
+- Existing coverage:
+  - Q1/Q2 cover list controller, service, and persistence boundaries.
+  - Q3 covers detail controller and persistence boundaries.
+  - `OpenApiConfigTest` covers global OpenAPI customizer policy.
+- Excluded:
+  - New `@SpringBootTest` E2E test; no production behavior changed in Q4 and endpoint behavior is covered by existing focused tests.
+  - Swagger UI rendering automation; defer to inspect or a dedicated API documentation automation track if needed.
+
+### [x] Q4. Documentation/manual endpoint consistency and full regression verification
+
+#### Goal
+
+Verify that Q4 documentation and workboard state match the implemented bid notice query API, without adding duplicate tests for already-covered controller/service/persistence behavior.
+
+#### Target files
+
+- `tasks/implement.md`
+- `tasks/test.md`
+- `../mate-docs/workboard/bid-notice-query-api.md`
+- `../mate-docs/docs/features/backend/bid-notice-query-api.md`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeQueryController.kt`
+
+#### Scenarios
+
+- Q4 manual endpoint examples match the actual controller mapping:
+  - `GET /api/v1/bid-notices`
+  - `GET /api/v1/bid-notices?keyword=...&bidCloseFrom=...&bidCloseTo=...&page=...&size=...&sort=bidCloseAt,asc`
+  - `GET /api/v1/bid-notices/{id}`
+- Q4 remains a documentation/final-verification slice with no new production behavior.
+- Existing full regression suite passes.
+- ktlint passes after workflow/task/documentation updates.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test
+./gradlew ktlintCheck
+```
+
+#### Result
+
+- Q4 manual endpoint examples match the actual `BidNoticeQueryController` mapping.
+- Confirmed Q4 has no new production behavior requiring duplicate test code.
+- PASS: `./gradlew test`
+- PASS: `./gradlew ktlintCheck`
+
+### Q4 final result
+
+- Q4 test workflow completed without adding new test code.
+- Existing Q1~Q3 automated coverage remains the source of behavior verification.
+- Q4 final verification confirms documentation/manual endpoint consistency and full regression/format checks.
