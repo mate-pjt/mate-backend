@@ -6,7 +6,7 @@ status: implemented
 이 문서는 `mate-backend` implement workflow가 관리한다.
 
 현재 문서는 `implementation_plan.md`의 `active_track: bid-notice-query-api`에 맞춘 기능 개발 명세다.
-이전 track의 구현 이력은 Git history와 llm-wiki workboard에서 확인하고, 이 파일은 현재 개발할 기능만 유지한다.
+이전 track의 구현 이력은 Git history, GitHub PR, Linear에서 확인하고, 이 파일은 현재 개발할 기능만 유지한다.
 
 ## 현재 목표
 
@@ -295,12 +295,12 @@ Implemented
 #### Expected files
 
 - `tasks/implement.md`
-- `../mate-docs/workboard/bid-notice-query-api.md`
+- `../mate-docs/workboard/bid-notice-query-api.md` (archived workboard)
 - 필요 시 `../mate-docs/docs/features/backend/bid-notice-query-api.md`
 
 #### Acceptance criteria
 
-- [x] workboard의 Implement 상태가 Q1~Q4 완료 상태와 일치한다.
+- [x] 당시 archived workboard의 Implement 상태가 Q1~Q4 완료 상태와 일치한다.
 - [x] 구현 agent는 구현 사실과 검증 결과만 남긴다.
 - [x] 로컬 수동 확인이 가능하도록 endpoint와 대표 query 예시가 남는다.
 - [x] 후속 track 후보가 상세/첨부/추천 쪽으로 분리된다.
@@ -309,8 +309,8 @@ Implemented
 
 - `tasks/implement.md`
   - Q4 마감 결과, 전체 validation, 수동 확인 API 예시를 기록했다.
-- `../mate-docs/workboard/bid-notice-query-api.md`
-  - Q4 Implement 상태와 다음 workflow 안내를 갱신한다.
+- `../mate-docs/workboard/bid-notice-query-api.md` (archived workboard)
+  - 당시 Q4 Implement 상태와 다음 workflow 안내를 갱신했다.
 - `../mate-docs/docs/features/backend/bid-notice-query-api.md`
   - 공고 목록/상세 조회 API의 목적, 정책, 흐름, 테스트 전략, 후속 확장 후보를 장기 문서로 남겼다.
 - `../mate-docs/docs/features/README.md`
@@ -319,7 +319,7 @@ Implemented
 #### Behavior changed
 
 - `bid-notice-query-api` track의 implement workflow가 완료 상태가 됐다.
-- 코드 동작 변경은 없고, 구현 결과를 다음 workflow가 이어받을 수 있도록 문서와 진행판을 정리했다.
+- 코드 동작 변경은 없고, 당시 구현 결과를 다음 workflow가 이어받을 수 있도록 문서와 진행판을 정리했다.
 - 공고 목록/상세 API의 수동 확인 endpoint와 후속 track 후보가 명시됐다.
 
 #### Manual check examples
@@ -353,7 +353,7 @@ cd mate-api
 
 #### Wiki Update Check
 
-- Updated: `../mate-docs/workboard/bid-notice-query-api.md`
+- Updated: `../mate-docs/workboard/bid-notice-query-api.md` (archived workboard)
 - Added: `../mate-docs/docs/features/backend/bid-notice-query-api.md`
 - Updated: `../mate-docs/docs/features/README.md`
 - Reason: 공고 목록/상세 조회 API는 후속 추천, 업종/지역, 첨부파일 track의 기반 기능이므로 목적과 1차 범위, 빈 섹션 정책, 테스트 전략을 장기 문서로 남길 가치가 있다.
