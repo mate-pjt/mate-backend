@@ -110,7 +110,7 @@ workflow_contract() {
       PHASE="interviewing"
       SKILLS="grill-me, backend-architect, api-design-principles"
       FIRST_ACTION=".agents/skills/mate-conventions-check/scripts/refresh-rules.sh"
-      GATES="Interview until requirements are settled; write implementation_plan.md; stop until explicit approval; after approval run Wiki Update Check for workboard/ADR/lessons and update llms.md current workboard when the active_track changes; never implement inside design workflow."
+      GATES="Interview until requirements are settled; write implementation_plan.md; stop until explicit approval; after approval propose or identify the Linear issue/project track for execution; design/orchestrator owns current-focus, parent/child shape, and blocking relationships; run Wiki Update Check for ADR/lessons/domain/architecture changes; never implement inside design workflow."
       VALIDATION="No code validation expected. Validate the plan against Mate rules."
       STOP_CONDITION="Stop after approval guidance: 설계가 승인되었습니다. 구현은 implement workflow로 시작합니다."
       ;;
@@ -120,7 +120,7 @@ workflow_contract() {
       PHASE="slicing"
       SKILLS="to-issues, caveman, mate-conventions-check, diagnose"
       FIRST_ACTION=".agents/skills/mate-conventions-check/scripts/refresh-rules.sh"
-      GATES="Require approved implementation_plan.md; read ../mate-docs/llms.md and ../mate-docs/workboard/{active_track}.md when present before planning; compare active_track with tasks/implement.md track and roll over only this workflow document when a closed previous track differs; preserve completed slices while the track is unchanged; report workboard/task/git context mismatches before continuing; write implementation slices to tasks/implement.md; record Status, Changed files, Behavior changed, Acceptance criteria result, and Validation run after each slice; do not write testing or review guidance; run Wiki Update Check after each completed slice; get approval for vertical slices; report detailed implementation strategy before edits; ask every slice whether the user will type the code or the agent should apply it; keep slices logically small and reviewable; do not distort structure for file-count targets; never propose commit messages or perform git add, commit, push, or PR creation; ask before next slice."
+      GATES="Require approved implementation_plan.md; identify the Linear issue/project track before planning; if the user did not provide an issue, infer candidates in order from current branch MAT key, current-focus + repo:mate-backend + unblocked, then active project repo:mate-backend + unblocked; report the selected candidate and ask confirmation before code changes; read ../mate-docs/llms.md; compare Linear, active_track, tasks/implement.md track, and git state; roll over only this workflow document when a closed previous track differs; preserve completed slices while the track is unchanged; report Linear/task/git context mismatches before continuing; write implementation slices to tasks/implement.md; record Status, Changed files, Behavior changed, Acceptance criteria result, and Validation run after each slice; do not write testing or review guidance; run Wiki Update Check after each completed slice; get approval for vertical slices; report detailed implementation strategy before edits; ask every slice whether the user will type the code or the agent should apply it; keep slices logically small and reviewable; do not distort structure for file-count targets; ask before next slice."
       VALIDATION="Run relevant Gradle tests per slice from mate-api; run ./gradlew test after meaningful completion."
       STOP_CONDITION="Stop if no approved implementation_plan.md exists, or after each completed slice until user approves continuing."
       ;;
@@ -130,7 +130,7 @@ workflow_contract() {
       PHASE="matrix_draft"
       SKILLS="unit-testing-test-generate, agile-task-slicer, caveman, spring-test-implementer, diagnose"
       FIRST_ACTION=".agents/skills/mate-conventions-check/scripts/refresh-rules.sh"
-      GATES="Read ../mate-docs/llms.md, workboard for active_track when present, implementation_plan.md, tasks/implement.md, tasks/test.md, and git diff first; verify plan/implement track alignment and roll over only tasks/test.md when its closed previous track differs; preserve completed test slices while the track is unchanged; report workboard/task/git context mismatches before continuing; derive tests from completed implementation records, actual code changes, and Implement Done/Test Pending workboard rows; propose test matrix first; write test slices/results to tasks/test.md; run Wiki Update Check after completed test slices; ask user approval before writing tests; ask before proceeding to next logical test slice."
+      GATES="Identify the Linear issue/project track; if the user did not provide an issue, infer candidates in order from current branch MAT key, current-focus + repo:mate-backend, then git diff with same active_track; then read ../mate-docs/llms.md, implementation_plan.md, tasks/implement.md, tasks/test.md, and git diff first; verify Linear/plan/implement track alignment and roll over only tasks/test.md when its closed previous track differs; preserve completed test slices while the track is unchanged; report Linear/task/git context mismatches before continuing; derive tests by independently analyzing actual code changes, existing tests, runtime contracts, and implementation records; propose test matrix first; write test slices/results to tasks/test.md; run Wiki Update Check after completed test slices; ask user approval before writing tests; ask before proceeding to next logical test slice."
       VALIDATION="Run ./gradlew test --tests *ClassName* after each test slice; final ./gradlew test."
       STOP_CONDITION="Stop after reporting each successful slice unless user asked to continue through all approved slices."
       ;;
@@ -140,7 +140,7 @@ workflow_contract() {
       PHASE="reviewing"
       SKILLS="code-review-ai-ai-review, security-auditor, qa-test-reviewer, code-refactoring-refactor-clean"
       FIRST_ACTION=".agents/skills/mate-conventions-check/scripts/refresh-rules.sh"
-      GATES="Read ../mate-docs/llms.md, workboard for active_track when present, implementation_plan.md, tasks/implement.md, tasks/test.md, tasks/review.md, and git diff first; verify upstream track alignment and roll over only tasks/review.md when its closed previous track differs; preserve resolved findings while the track is unchanged; list changed files; report workboard/task/git context mismatches; record findings in tasks/review.md; run Wiki Update Check for repeated findings or decision changes; propose fixes; ask approval before applying review-driven code changes."
+      GATES="Identify the Linear issue/project track; if the user did not provide an issue, infer candidates in order from current branch MAT key, current-focus + repo:mate-backend, then git diff with same active_track; then read ../mate-docs/llms.md, implementation_plan.md, tasks/implement.md, tasks/test.md, tasks/review.md, and git diff first; verify upstream track alignment and roll over only tasks/review.md when its closed previous track differs; preserve resolved findings while the track is unchanged; list changed files; report Linear/task/git context mismatches; record findings in tasks/review.md; run Wiki Update Check for repeated findings or decision changes; propose fixes; ask approval before applying review-driven code changes."
       VALIDATION="Review git diff and relevant tests. Run tests only when review findings require verification."
       STOP_CONDITION="Stop after findings and approved/applicable fixes, then recommend inspect workflow."
       ;;
@@ -150,9 +150,9 @@ workflow_contract() {
       PHASE="qc"
       SKILLS="diagnose, git-commit-formatter"
       FIRST_ACTION="Run Gradle QC gates from mate-api."
-      GATES="Read ../mate-docs/llms.md, workboard for active_track when present, implementation_plan.md, and all task documents first; require every task track to match active_track; require workboard/task status consistency before QC; never perform track rollover in inspect; verify required wiki/workboard updates and report missing ones without editing; stop if required tests or P0/P1 findings remain; if any QC gate fails, stop and diagnose; if all pass, report QC results, remaining risks, and proposed commit message in the final response; ask before committing; do not edit files during inspect."
+      GATES="Identify the Linear issue/project track; if the user did not provide an issue, infer candidates in order from current branch MAT key, current-focus + repo:mate-backend, then git diff with same active_track; then read ../mate-docs/llms.md, implementation_plan.md, and all task documents first; require every task track to match active_track; require Linear/task/git status consistency before QC; never perform track rollover in inspect; verify required wiki updates and report missing ones without editing; stop if required tests or P0/P1 findings remain; if any QC gate fails, stop and diagnose; if all pass, report QC results, remaining risks, and proposed commit message in the final response; ask before commit/push/PR actions; use Fixes for completed child issues and Refs for parent issues in PR text; parent issue completion requires user approval; do not edit files during inspect."
       VALIDATION="./gradlew clean build -x test; ./gradlew test; ./gradlew jacocoTestCoverageVerification"
-      STOP_CONDITION="Stop after proposing the commit message unless user explicitly approves commit."
+      STOP_CONDITION="Stop after proposing the commit message unless user explicitly approves commit/push/PR actions."
       ;;
     *)
       usage
@@ -334,6 +334,10 @@ guard_edit() {
 
   case "$workflow" in
     design)
+      if [[ "${ALLOW_HARNESS_EDIT:-false}" == "true" ]]; then
+        echo "Edit guard passed for harness bootstrap: workflow=$workflow phase=$phase"
+        return 0
+      fi
       echo "ERROR: design workflow forbids code edits. Write or revise implementation_plan.md only." >&2
       exit 1
       ;;

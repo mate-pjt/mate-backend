@@ -10,14 +10,17 @@ description:
 
 2. **Upstream context preflight (필수)**:
    - 리뷰 전에 아래 문서를 반드시 읽어라.
+     - Linear issue/project track
      - `../mate-docs/llms.md`
-     - `../mate-docs/workboard/{active_track}.md` (존재할 때)
      - `implementation_plan.md`
      - `tasks/implement.md`
      - `tasks/test.md`
      - `tasks/review.md`
-   - workboard에서 Implement/Test 상태를 확인하고, Review Pending 또는 In Progress인 slice를 리뷰 범위 후보로 확인하되, 리뷰 findings는 반드시 실제 코드, 테스트, git diff를 직접 분석해서 도출하라.
-   - workboard, task 문서, 실제 git diff가 서로 다른 진행 상태를 말하면 리뷰 findings 전에 context mismatch로 보고하라.
+   - 사용자가 Linear issue를 직접 지정하지 않았다면 `현재 브랜치 MAT key` -> `current-focus + repo:mate-backend` -> `git diff와 같은 active_track의 repo:mate-backend issue` 순서로 리뷰 대상 후보를 식별하라.
+   - 후보 issue는 리뷰 범위를 좁히는 힌트일 뿐이다. findings는 반드시 실제 코드, 테스트, migration, 설정, git diff를 기준으로 판단하라.
+   - 후보가 여러 개면 변경 파일과 issue의 연결 근거를 보고하고, 리뷰 시작 전에 대상 issue 확인을 받아라.
+   - Linear issue에서 Implement/Test 상태를 확인하고 리뷰 범위 후보를 확인하되, 리뷰 findings는 반드시 실제 코드, 테스트, git diff를 직접 분석해서 도출하라.
+   - Linear issue, task 문서, 실제 git diff가 서로 다른 진행 상태를 말하면 리뷰 findings 전에 context mismatch로 보고하라.
    - `tasks/implement.md`에서 완료된 구현 slice의 `Changed files`, `Behavior changed`, `Acceptance criteria result`, `Validation run`은 범위 확인과 문맥 정합성 검사용으로만 확인하라.
    - 구현자가 남긴 완료 기록을 리뷰 관점이나 안전성 판단의 정답으로 간주하지 마라.
    - `tasks/test.md`에서 해당 구현 slice에 대해 실제로 작성/실행된 테스트와 남은 테스트 공백을 확인하라.
@@ -50,7 +53,7 @@ description:
    - 리뷰 findings와 후속 수정 상태는 `tasks/review.md`에 기록하라.
    - 제안 내용을 유저에게 보여주고 "수정 코드를 적용할까요?"라고 물어 승인을 받아라.
    - Wiki Update Check를 수행하라.
-     - `../mate-docs/workboard/{active_track}.md`의 Review 상태를 갱신해야 하는지 확인하라.
+     - Linear issue의 Review 상태 또는 코멘트를 갱신해야 하는지 확인하라.
      - 같은 리뷰 지적이 반복될 가능성이 있으면 `../mate-docs/docs/lessons`에 방지 원칙으로 남겨라.
      - 장기 아키텍처 결정이 바뀌었으면 `../mate-docs/docs/decisions` 또는 architecture 문서를 갱신하라.
      - 단순 finding 목록 전체를 wiki에 복사하지 마라.

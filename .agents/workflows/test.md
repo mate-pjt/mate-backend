@@ -10,13 +10,16 @@ description:
 
 2. **Upstream context preflight (필수)**:
    - 테스트 계획을 세우기 전에 아래 문서를 반드시 읽어라.
+     - Linear issue/project track
      - `../mate-docs/llms.md`
-     - `../mate-docs/workboard/{active_track}.md` (존재할 때)
      - `implementation_plan.md`
      - `tasks/implement.md`
      - `tasks/test.md`
-   - workboard에서 Implement Done 또는 In Progress인데 Test Pending인 slice를 테스트 범위 후보로 확인하되, 테스트 시나리오는 반드시 실제 production 코드와 git diff를 직접 분석해서 도출하라.
-   - workboard, `tasks/implement.md`, `tasks/test.md`, 실제 git diff가 서로 다른 진행 상태를 말하면 테스트 매트릭스 전에 context mismatch로 보고하라.
+   - 사용자가 Linear issue를 직접 지정하지 않았다면 `현재 브랜치 MAT key` -> `current-focus + repo:mate-backend` -> `git diff와 같은 active_track의 repo:mate-backend issue` 순서로 테스트 대상 후보를 식별하라.
+   - 후보 issue는 테스트 범위의 출발점일 뿐이다. 실제 테스트 시나리오는 production 코드, 기존 테스트, git diff를 독립적으로 분석해서 정하라.
+   - 후보가 여러 개면 어떤 변경 파일이 어떤 issue와 연결되는지 보고하고, 테스트 매트릭스 전에 대상 issue 확인을 받아라.
+   - Linear issue에서 테스트가 필요한 slice를 확인하되, 테스트 시나리오는 반드시 실제 production 코드와 git diff를 직접 분석해서 도출하라.
+   - Linear issue, `tasks/implement.md`, `tasks/test.md`, 실제 git diff가 서로 다른 진행 상태를 말하면 테스트 매트릭스 전에 context mismatch로 보고하라.
    - `tasks/implement.md`에서 `Status: Done`, `Implemented`, 또는 방금 완료된 slice를 찾고, 해당 slice의 `Changed files`, `Behavior changed`, `Acceptance criteria result`, `Validation run`은 범위 확인과 문맥 정합성 검사용으로만 사용하라.
    - 구현자가 남긴 완료 기록을 테스트 설계의 정답으로 간주하지 마라.
    - `git status`와 `git diff --name-only`로 실제 변경 파일을 확인하고, 구현 작업표의 `Changed files`와 불일치하면 먼저 불일치 내용을 유저에게 보고하라.
@@ -133,10 +136,10 @@ description:
    - 테스트를 작성하자마자 즉시 `./gradlew test --tests *ClassName*`을 실행하여 그룹 내 테스트들을 검증하라.
    - 실패 시 즉시 `diagnose` 스킬을 활성화하여 [재현 -> 가설 설정 -> 계측 -> 수정]을 진행하라 (최대 3회).
    - 성공 시 Wiki Update Check를 수행하라.
-     - `../mate-docs/workboard/{active_track}.md`의 Test 상태를 갱신해야 하는지 확인하라.
+     - Linear issue의 Test 상태 또는 코멘트를 갱신해야 하는지 확인하라.
      - 반복될 테스트 전략, flaky 회피 원칙, repo 간 계약 검증 방식이 생겼다면 `../mate-docs/docs/lessons` 또는 architecture 문서에 남겨라.
      - 단순 테스트 실행 로그는 기록하지 마라.
-   - 성공 시 **커밋하지 말고**, 유저에게 결과를 보고한 뒤 다음 그룹으로 진행할지 물어라. (커밋은 전체 테스트가 완료된 후 한 번에 한다.)
+   - 성공 시 유저에게 결과를 보고한 뒤 다음 그룹으로 진행할지 물어라.
 
 7. **완료**:
    - 모든 테스트 조각이 완료되면 `caveman` 모드를 끄고 정상 말투로 돌아와라.
