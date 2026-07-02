@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.domain.company.entity
 
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.company.enums.CompanyType
+import kr.co.mate.mate_api.domain.industry.entity.Industry
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -28,7 +29,7 @@ class CompanyIndustryTest {
         @DisplayName("Company와 Industry로 CompanyIndustry를 생성한다")
         @Test
         fun withCompanyAndIndustry_success() {
-            val industry = Industry(name = "IT")
+            val industry = Industry(code = "0037", name = "IT")
             val ci =
                 CompanyIndustry(
                     company = company,

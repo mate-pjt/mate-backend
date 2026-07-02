@@ -19,7 +19,9 @@ description:
    - 후보 issue는 테스트 범위의 출발점일 뿐이다. 실제 테스트 시나리오는 production 코드, 기존 테스트, git diff를 독립적으로 분석해서 정하라.
    - 후보가 여러 개면 어떤 변경 파일이 어떤 issue와 연결되는지 보고하고, 테스트 매트릭스 전에 대상 issue 확인을 받아라.
    - Linear issue에서 테스트가 필요한 slice를 확인하되, 테스트 시나리오는 반드시 실제 production 코드와 git diff를 직접 분석해서 도출하라.
+   - `../mate-docs/docs/architecture/agent-eval-checks.md`의 Start Gate를 확인하라.
    - Linear issue, `tasks/implement.md`, `tasks/test.md`, 실제 git diff가 서로 다른 진행 상태를 말하면 테스트 매트릭스 전에 context mismatch로 보고하라.
+   - 작업 시작 시 Linear issue가 `phase:test`인지 확인하고, 맞다면 `In Progress + phase:test`로 맞춘다. 맞지 않으면 먼저 context mismatch를 보고한다.
    - `tasks/implement.md`에서 `Status: Done`, `Implemented`, 또는 방금 완료된 slice를 찾고, 해당 slice의 `Changed files`, `Behavior changed`, `Acceptance criteria result`, `Validation run`은 범위 확인과 문맥 정합성 검사용으로만 사용하라.
    - 구현자가 남긴 완료 기록을 테스트 설계의 정답으로 간주하지 마라.
    - `git status`와 `git diff --name-only`로 실제 변경 파일을 확인하고, 구현 작업표의 `Changed files`와 불일치하면 먼저 불일치 내용을 유저에게 보고하라.
@@ -137,6 +139,8 @@ description:
    - 실패 시 즉시 `diagnose` 스킬을 활성화하여 [재현 -> 가설 설정 -> 계측 -> 수정]을 진행하라 (최대 3회).
    - 성공 시 Wiki Update Check를 수행하라.
      - Linear issue의 Test 상태 또는 코멘트를 갱신해야 하는지 확인하라.
+     - 테스트가 완료되면 Linear issue를 `In Progress + phase:review`로 넘긴다. Linear 도구를 사용할 수 없으면 최종 응답에 필요한 상태 업데이트를 명시한다.
+     - `../mate-docs/docs/architecture/agent-eval-checks.md`의 Finish Gate를 확인하라.
      - 반복될 테스트 전략, flaky 회피 원칙, repo 간 계약 검증 방식이 생겼다면 `../mate-docs/docs/lessons` 또는 architecture 문서에 남겨라.
      - 단순 테스트 실행 로그는 기록하지 마라.
    - 성공 시 유저에게 결과를 보고한 뒤 다음 그룹으로 진행할지 물어라.

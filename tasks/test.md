@@ -1,9 +1,12 @@
 # Backend 테스트 작업표
 
 status: active
-track: bid-notice-query-api
+track: MAT-7-industry-master-backend
 
 이 문서는 `mate-backend` test workflow가 관리한다. 구현 작업표는 `tasks/implement.md`에 둔다.
+
+현재 active track은 `MAT-7-industry-master-backend`다.
+아래 `bid-notice-query-api` 기록은 이전 track의 완료된 테스트 이력으로 보존한다.
 
 ## 운영 규칙
 
@@ -304,3 +307,109 @@ cd mate-api
 - Q4 test workflow completed without adding new test code.
 - Existing Q1~Q3 automated coverage remains the source of behavior verification.
 - Q4 final verification confirms documentation/manual endpoint consistency and full regression/format checks.
+
+---
+
+## Active. MAT-7 industry master backend test workflow
+
+### Matrix source
+
+- Approval: user approved the MAT-7 matrix on 2026-07-02.
+- Active track: `MAT-7-industry-master-backend`.
+- Linear issue: `MAT-7`.
+- Implementation slices: `tasks/implement.md` M1, M2, M3.
+- Context rollover: previous `bid-notice-query-api` test records are preserved above because they were still present in the same task document.
+- Existing coverage:
+  - `IndustryTest`, `CompanyIndustryTest`, and `BidNoticeIndustryTest` cover the domain entity package move and basic association behavior.
+  - `IndustryMasterServiceTest` covers service validation, port delegation, result mapping, empty bulk handling, and query helpers.
+  - `IndustryMasterPersistenceAdapterTest` covers insert, update, soft-delete skip, official inactive flag, duplicate command collapse, category mapping sync, unknown category rejection, active lookup, and category lookup.
+  - `IndustryMasterServiceIntegrationTest` covers rollback on invalid category and transaction proxy presence.
+
+### [x] MAT-7-T1. Industry master use case integration happy path
+
+#### Goal
+
+Verify that the real Spring `IndustryMasterUseCase` can store a Nara industry master command, read it back by code with the same application meaning, and expose seeded Mate industry categories.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterServiceIntegrationTest.kt`
+
+#### Scenarios
+
+- `IndustryMasterUseCase.upsertAll()` stores a sample industry with official classification, base law, related regulation, included license, active flag, source timestamps, and category code.
+- `IndustryMasterUseCase.getIndustryByCode(code)` returns the same application fields and `GENERAL_CONSTRUCTION` category code.
+- `IndustryMasterUseCase.getCategories()` returns the seeded `GENERAL_CONSTRUCTION` category with expected display fields.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*IndustryMasterServiceIntegrationTest'
+```
+
+#### Result
+
+- `IndustryMasterServiceIntegrationTest`: passed.
+- Added use case integration happy path coverage for `upsertAll()` -> `getIndustryByCode()`.
+- Added seed category lookup coverage for `getCategories()` and `GENERAL_CONSTRUCTION`.
+
+### [x] MAT-7-T2. Industry master regression suite verification
+
+#### Goal
+
+Verify the existing MAT-7 domain, service, persistence, and integration regression suite after the use case integration gap is closed.
+
+#### Target test files
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/industry/entity/IndustryTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/company/entity/CompanyIndustryTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/entity/BidNoticeIndustryTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterServiceTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/industry/IndustryMasterPersistenceAdapterTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterServiceIntegrationTest.kt`
+
+#### Scenarios
+
+- Domain association tests keep passing after the package move to `domain.industry`.
+- Service unit tests keep validating input, port delegation, empty bulk no-op, and mapping behavior.
+- Persistence integration tests keep validating upsert, soft-delete, mapping sync, lookup, and category policies.
+- Full MAT-7 focused regression command passes.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*Industry*Test'
+```
+
+#### Result
+
+- MAT-7 industry focused regression suite passed.
+- Covered domain association tests, service unit tests, persistence adapter integration tests, and use case integration tests.
+
+### [x] MAT-7-T3. Final full regression validation
+
+#### Goal
+
+Verify the full backend test suite after MAT-7 test workflow changes.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test
+```
+
+#### Result
+
+- PASS: `./gradlew test`
+
+### MAT-7 final result
+
+- `IndustryMasterServiceIntegrationTest`: passed.
+- MAT-7 focused regression suite passed.
+- Full backend test suite passed.
+- Wiki Update Check: no new long-lived lesson or architecture document needed. This workflow added test coverage and updated `tasks/test.md`.
+- Linear update: MAT-7 moved to `In Progress + phase:review` after test workflow completion.
+- Finish Gate: validation passed, no new dependency added, no new lesson/architecture note needed.

@@ -10,6 +10,7 @@ description:
    - 최종 점검 전에 아래 문서를 반드시 읽어라.
      - Linear issue/project track
      - `../mate-docs/llms.md`
+     - `../mate-docs/docs/architecture/agent-eval-checks.md`
      - `implementation_plan.md`
      - `tasks/implement.md`
      - `tasks/test.md`
@@ -24,6 +25,8 @@ description:
    - `implementation_plan.md`의 `active_track`과 모든 task 문서의 `track`이 같은지 확인하라.
    - track이 하나라도 다르면 오래된 작업 문서가 섞인 상태이므로 QC를 시작하지 말고 해당 workflow에서 lifecycle preflight를 먼저 수행하도록 보고하라.
    - 미해결 P0/P1 리뷰 finding이나 실행되지 않은 필수 테스트가 있으면 QC gate 전에 멈추고 유저에게 보고하라.
+   - 작업 시작 시 Linear issue가 `phase:inspect`인지 확인하고, 맞다면 `In Review + phase:inspect`로 맞춘다. 맞지 않으면 먼저 context mismatch를 보고한다.
+   - Agent Eval Checks의 Start Gate와 Finish Gate를 최종 확인하고 누락 항목이 있으면 QC gate 전에 보고하라.
 
 2. **무결성 게이트 1: 빌드 검증**
    - `./gradlew clean build -x test`를 실행하라.
@@ -53,3 +56,5 @@ description:
    - `tasks/inspect.md`는 실행 로그를 누적하는 파일이 아니라, 커밋 전 점검 기준과 현재 점검 대기 항목을 확인하는 preflight 문서로만 사용한다.
    - inspect는 track rollover를 수행하지 않는다. task 문서의 초기화는 implement/test/review workflow가 각자 담당한다.
    - Wiki Update Check를 검증하라. 필요한 Linear 상태 업데이트 또는 `../mate-docs/docs` 업데이트가 누락됐으면 파일을 직접 수정하지 말고 final response에 누락 항목으로 보고한다.
+   - QC 통과 후 Linear issue를 `In Review + phase:pr`로 넘긴다. PR merge 이후에만 Done 전환을 제안한다.
+   - inspect workflow는 PR 완료 후 task 파일을 자동 초기화하지 않는다. 다음 track 시작 시 각 workflow의 lifecycle preflight가 자기 task 파일만 정리한다.

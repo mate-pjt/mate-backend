@@ -1,365 +1,304 @@
 # Backend 기능 구현 작업표
 
-track: bid-notice-query-api
-status: implemented
+track: MAT-7-industry-master-backend
+status: completed
 
 이 문서는 `mate-backend` implement workflow가 관리한다.
 
-현재 문서는 `implementation_plan.md`의 `active_track: bid-notice-query-api`에 맞춘 기능 개발 명세다.
+현재 문서는 `implementation_plan.md`의 `active_track: MAT-7-industry-master-backend`에 맞춘 기능 개발 명세다.
 이전 track의 구현 이력은 Git history, GitHub PR, Linear에서 확인하고, 이 파일은 현재 개발할 기능만 유지한다.
 
 ## 현재 목표
 
-이미 적재된 `bid_notices` 데이터를 사용자 화면에서 조회할 수 있게 만드는 1차 API를 구현한다.
+나라장터 `업종및근거법규서비스` 기준 업종 마스터를 backend에서 저장하고, 공고/회사/추천 도메인이 같은 업종 코드를 바라볼 수 있게 한다.
 
 ```text
-나라장터 수집
--> source payload 저장
--> bid_notices 정규화 적재
--> 공고 목록 API
--> 공고 상세 API
+나라장터 업종 원천
+-> backend application command
+-> industries / industry_categories / industry_category_mappings 저장
+-> backend 내부 조회 경로
+-> 후속 공고-업종 연결과 회사 보유 업종의 기준 데이터
 ```
 
-이번 track은 공고 추천, 업종/면허 필터, 참가가능지역 필터, 첨부파일 다운로드, AI 자격조건 파싱을 포함하지 않는다.
+이번 track은 HTTP API를 만들지 않는다.
 
 ## 공통 구현 원칙
 
 - jOOQ-only 방향을 유지한다.
+- `industries.code`는 나라장터 `indstrytyCd`를 저장하는 canonical key다.
+- 업종 매칭은 `name`이 아니라 `code` 기준이다.
+- 나라장터 공식 분류와 Mate 화면용 대분류를 분리한다.
+- 업종과 Mate 대분류는 매핑 테이블로 연결하고, DB 구조는 다중 매핑을 허용한다.
+- 1차 seed에서는 업종당 하나의 category mapping만 넣는다.
+- `primary`/`secondary` 개념은 만들지 않는다.
+- 한 업종이 여러 대분류에 매핑되면 필터에서는 두 대분류 모두에서 노출된다.
+- 업종명 검색은 대분류와 무관하게 전체 업종을 대상으로 한다.
+- 카테고리별 count는 노출 기준 count로 본다.
+- `is_active`는 나라장터 사용 여부, `deleted_at`은 Mate 운영자 soft delete다.
+- soft-deleted 업종은 재수집으로 자동 복구하지 않는다.
 - jOOQ generated record는 persistence adapter 밖으로 노출하지 않는다.
-- Controller DTO는 외부 API 계약으로 둔다.
-- UseCase query/result와 persistence read model을 분리한다.
-- 모든 Controller 응답은 `CommonResponse<T>`로 감싼다.
-- 목록 조회는 조건에 맞는 데이터가 없어도 200 + empty page를 반환한다.
-- 상세 조회에서 id가 없으면 404 도메인 예외로 처리한다.
-- 현재 `bid_notices`에 없는 업종/지역/첨부파일/원문 미리보기 데이터는 빈 값으로 둔다.
+- API request DTO에 persistence 계약을 결합하지 않는다.
+- 구현 agent는 테스트나 리뷰를 위한 안내를 작성하지 않는다.
 
 ## 구현 Slice
 
-### Q1. Query use case와 read model 뼈대
+### M1. 업종 마스터 스키마와 jOOQ 코드 생성
 
 #### Status
 
-Implemented
+[x] Completed
 
 #### Goal
 
-공고 목록/상세 조회의 application 계약을 먼저 고정한다.
-
-Controller와 persistence 구현 전에 service가 사용할 input query, use case, output port, read model, page result 구조를 만든다.
+기존 `industries`를 나라장터 업종 마스터 저장 구조로 보강하고, Mate 대분류 기준 데이터와 업종-대분류 매핑 테이블을 추가한다.
 
 #### Expected files
 
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/BidNoticeQueryUseCase.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/query/BidNoticeListQuery.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/query/BidNoticeDetailQuery.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/result/BidNoticeListResult.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/result/BidNoticeDetailResult.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/BidNoticeQueryPort.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/query/BidNoticePageQuery.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/result/BidNoticePageResult.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/result/BidNoticeSummaryReadModel.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/result/BidNoticeDetailReadModel.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/BidNoticeQueryService.kt`
-- 관련 service unit test
+- `mate-api/src/main/resources/db/migration/V6__industry_master_schema.sql`
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/industry/entity/Industry.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/industry/entity/IndustryTest.kt`
+- `mate-api/src/jooqCodegen/java/kr/co/mate/codegen/jooq/JooqCodegenRunner.kt` 또는 생성 결과 확인 관련 파일
+- jOOQ generated sources under `mate-api/build/generated-sources/jooq`
 
 #### Acceptance criteria
 
-- [x] 목록 조회 use case 계약이 keyword/date/page/size/sort를 표현한다.
-- [x] 상세 조회 use case 계약이 내부 `id` 기반 조회를 표현한다.
-- [x] service는 persistence port에만 의존하고 jOOQ type을 모른다.
-- [x] 목록 결과는 items/page/size/totalElements/totalPages/hasNext를 표현한다.
-- [x] 상세 결과는 화면 섹션 구조로 확장 가능한 내부 result를 가진다.
-- [x] service unit test로 query 전달과 not-found 처리 경계를 검증한다.
+- [ ] `industries.code`가 추가되고 unique 제약을 가진다.
+- [ ] 나라장터 공식 분류, 근거 법령, 관련 규정, 포함 면허, 사용 여부, 원천 등록/변경 일시를 저장할 수 있다.
+- [ ] `industry_categories`가 Mate 대분류 v2 기준 값을 저장할 수 있다.
+- [ ] `industry_category_mappings`가 업종과 Mate 대분류의 다중 매핑을 표현할 수 있다.
+- [ ] 1차 seed 정책은 업종당 하나의 category mapping을 전제로 한다.
+- [ ] 매핑에는 `primary`/`secondary` 개념을 넣지 않는다.
+- [ ] `is_active`와 `deleted_at`이 서로 다른 의미로 유지된다.
+- [ ] 기존 FK(`company_industries`, `bid_notice_industries`)가 깨지지 않는다.
+- [ ] jOOQ generated table/record가 새 스키마를 반영한다.
 
 #### Changed files
 
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/BidNoticeQueryUseCase.kt`
-  - 공고 목록/상세 조회 use case 진입점을 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/query/BidNoticeListQuery.kt`
-  - keyword, 투찰 마감일 범위, page/size, 1차 sort 계약을 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/query/BidNoticeDetailQuery.kt`
-  - 내부 공고 id 기반 상세 조회 query를 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/result/BidNoticeListResult.kt`
-  - 목록 items와 pagination metadata 결과를 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/result/BidNoticeDetailResult.kt`
-  - 상세 화면 섹션 구조를 표현하는 application result를 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/BidNoticeQueryPort.kt`
-  - 조회 전용 output port를 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/query/BidNoticePageQuery.kt`
-  - persistence 목록 조회 조건과 offset 계산을 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/query/BidNoticeDetailQuery.kt`
-  - persistence 상세 조회 조건을 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/result/BidNoticePageResult.kt`
-  - persistence 목록 조회 결과를 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/result/BidNoticeSummaryReadModel.kt`
-  - 목록 row read model을 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/result/BidNoticeDetailReadModel.kt`
-  - 상세 row read model을 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/BidNoticeQueryService.kt`
-  - 조회 use case 구현체를 추가하고 read model을 application result로 변환했다.
-  - 상세 조회 대상이 없으면 `MateException(GlobalErrorCode.RESOURCE_NOT_FOUND)`로 변환한다.
-- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/BidNoticeQueryServiceTest.kt`
-  - 목록 query 전달, empty page, 상세 섹션 mapping, not-found 변환을 검증한다.
-
-#### Behavior changed
-
-- 사용자 공고 목록/상세 조회를 위한 application 계약이 생겼다.
-- 목록 조회는 service 단계에서 pagination metadata를 계산해 `totalPages`, `hasNext`를 제공한다.
-- 상세 조회는 내부 `id` 기준으로 조회하며, 없는 id는 404 공통 예외로 전환된다.
-- 실제 jOOQ 조회 SQL과 web controller는 Q2/Q3 end-to-end slice에서 추가한다.
-
-#### Validation
-
-```bash
-cd mate-api
-./gradlew compileKotlin compileTestKotlin
-./gradlew test --tests '*BidNoticeQueryServiceTest'
-```
-
-#### Validation run
-
-- PASS: `./gradlew compileKotlin compileTestKotlin test --tests '*BidNoticeQueryServiceTest'`
-- PASS: `./gradlew ktlintCheck`
-- PASS: `rg -n "jakarta.persistence|JpaRepository|EntityManager|LocalDateTime\.now\(\)|Instant\.now\(\)|ThreadLocal|synchronized" ...` returned no matches.
-
-### Q2. 공고 목록 조회 API end-to-end
-
-#### Status
-
-Implemented
-
-#### Goal
-
-사용자 화면이 호출할 `GET /api/v1/bid-notices` 목록 API를 끝까지 구현한다.
-
-request parameter validation, application query 변환, jOOQ 목록 조회, pagination metadata, response DTO mapping을 한 vertical slice로 완성한다.
-
-#### Expected files
-
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapter.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/mapper/BidNoticeQueryPersistenceMapper.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeQueryController.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/request/BidNoticeListRequest.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/BidNoticeListResponse.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/BidNoticeSummaryResponse.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/BidNoticeQueryResponseMapper.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapterTest.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeQueryControllerTest.kt`
-
-#### Acceptance criteria
-
-- [x] `GET /api/v1/bid-notices`가 `CommonResponse<BidNoticeListResponse>`로 응답한다.
-- [x] `page`는 0 이상이어야 한다.
-- [x] `size`는 기본 20, 최대 100을 따른다.
-- [x] `bidCloseFrom > bidCloseTo`는 400으로 거절한다.
-- [x] 지원하지 않는 sort는 400으로 거절한다.
-- [x] `deleted_at IS NULL`인 공고만 목록에 나온다.
-- [x] `keyword`는 공고명, 공고기관명, 수요기관명, 공고번호에 부분 검색으로 적용된다.
-- [x] `bidCloseFrom`, `bidCloseTo`는 KST 날짜 기준 투찰 마감 범위로 적용된다.
-- [x] 기본 정렬은 `bid_end_date ASC NULLS LAST`, `id DESC`다.
-- [x] page/size 기반 limit/offset과 total count가 정확하다.
-- [x] persistence adapter는 jOOQ record를 read model로 변환해 반환한다.
-- [x] Swagger/OpenAPI 설명이 query parameter와 응답 예시를 포함한다.
-
-#### Changed files
-
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeAuthorizationConfigurer.kt`
-  - 공개 공고 조회용 `GET /api/v1/bid-notices/**` 인가 규칙을 도메인 configurer로 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeQueryController.kt`
-  - `GET /api/v1/bid-notices` 목록 조회 endpoint를 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/request/BidNoticeListRequest.kt`
-  - query parameter와 목록 조회 validation, use case query 변환을 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/BidNoticeListResponse.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/BidNoticeSummaryResponse.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/BidNoticeQueryResponseMapper.kt`
-  - 목록 API response DTO와 application result 변환을 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapter.kt`
-  - `BidNoticeQueryPort.findPage()`를 jOOQ 조회로 구현했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/mapper/BidNoticeQueryPersistenceMapper.kt`
-  - `BidNoticesRecord`를 목록 read model로 변환하는 확장 함수를 추가했다.
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeQueryControllerTest.kt`
-  - 목록 API 성공, 기본값, 공개 인가, validation 실패 응답을 검증한다.
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapterTest.kt`
-  - 목록 조회의 soft-delete 제외, keyword, 날짜 범위, 정렬, pagination, empty page를 검증한다.
-
-#### Behavior changed
-
-- 사용자는 인증 없이 `GET /api/v1/bid-notices`로 공고 목록을 조회할 수 있다.
-- 목록 API는 `keyword`, `bidCloseFrom`, `bidCloseTo`, `page`, `size`, `sort` query parameter를 받는다.
-- invalid query parameter는 `GlobalErrorCode.INVALID_INPUT_VALUE` 기반 400 응답으로 처리된다.
-- 목록 조회는 active 공고만 반환하고, 마감일 오름차순과 id 내림차순으로 정렬한다.
-- `bidCloseFrom`/`bidCloseTo`는 KST 날짜 기준으로 DB `TIMESTAMPTZ` 조건에 반영된다.
-
-#### Validation
-
-```bash
-cd mate-api
-./gradlew test --tests '*BidNoticeQueryPersistenceAdapterTest' --tests '*BidNoticeQueryControllerTest'
-```
-
-#### Validation run
-
-- PASS: `./gradlew compileKotlin compileTestKotlin test --tests '*BidNoticeQueryPersistenceAdapterTest' --tests '*BidNoticeQueryControllerTest'`
-- PASS: `./gradlew ktlintCheck`
-- PASS: `rg -n "jakarta.persistence|JpaRepository|EntityManager|LocalDateTime\.now\(\)|Instant\.now\(\)|ThreadLocal|synchronized" ...` returned no matches.
-
-### Q3. 공고 상세 조회 API end-to-end
-
-#### Status
-
-Implemented
-
-#### Goal
-
-사용자 화면이 호출할 `GET /api/v1/bid-notices/{id}` 상세 API를 끝까지 구현한다.
-
-내부 공고 PK `id` 기준으로 jOOQ 상세 조회를 구현하고, 현재 `bid_notices`에 있는 값으로 상세 화면 섹션 response를 구성한다.
-
-#### Expected files
-
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/result/BidNoticeDetailReadModel.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/notice/result/BidNoticeDetailResult.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/BidNoticeQueryService.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapter.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeQueryController.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/BidNoticeDetailResponse.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/BidNoticeQueryResponseMapper.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/BidNoticeQueryServiceTest.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapterTest.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeQueryControllerTest.kt`
-
-#### Acceptance criteria
-
-- [x] `GET /api/v1/bid-notices/{id}`가 `CommonResponse<BidNoticeDetailResponse>`로 응답한다.
-- [x] active 공고 id로 상세를 조회할 수 있다.
-- [x] soft-deleted 공고는 상세 조회에서 제외된다.
-- [x] 없는 id는 service에서 404 도메인 예외로 변환된다.
-- [x] 상세 read model은 sourceKey/header/amount/agencies/eligibility/schedule/originalNotice 구성을 표현한다.
-- [x] response는 sourceKey/header/amount/agencies/eligibility/schedule/attachments/originalNotice 섹션을 가진다.
-- [x] 업종/지역은 후속 수집 전까지 빈 컬렉션으로 내려간다.
-- [x] `attachments`는 1차에서 빈 배열로 내려간다.
-- [x] `originalNotice.available`은 1차에서 false로 내려간다.
-- [x] 없는 id는 404 공통 예외 응답으로 내려간다.
-- [x] Swagger/OpenAPI 설명이 path variable과 상세 응답 schema를 포함한다.
-
-#### Changed files
-
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeQueryController.kt`
-  - `GET /api/v1/bid-notices/{id}` 상세 조회 endpoint를 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/BidNoticeDetailResponse.kt`
-  - 상세 화면 섹션 구조를 표현하는 web response DTO를 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/BidNoticeQueryResponseMapper.kt`
-  - `BidNoticeDetailResult`를 `BidNoticeDetailResponse`로 변환하는 확장 함수를 추가했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapter.kt`
-  - `BidNoticeQueryPort.findDetail()`을 jOOQ 상세 조회로 구현했다.
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/mapper/BidNoticeQueryPersistenceMapper.kt`
-  - `BidNoticesRecord`를 상세 read model로 변환하는 확장 함수를 추가했다.
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeQueryControllerTest.kt`
-  - 상세 API 성공 JSON shape, 공개 접근, 404 공통 예외 응답을 검증한다.
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapterTest.kt`
-  - 상세 조회 성공 mapping, soft-delete 제외, missing id null 반환을 검증한다.
-
-#### Behavior changed
-
-- 사용자는 인증 없이 `GET /api/v1/bid-notices/{id}`로 공고 상세를 조회할 수 있다.
-- 상세 조회는 내부 공고 `id` 기준으로 active row만 반환한다.
-- soft-deleted row는 상세 조회에서도 목록과 동일하게 제외된다.
-- 없는 공고는 service에서 `GlobalErrorCode.RESOURCE_NOT_FOUND` 기반 404 예외로 전환된다.
-- 상세 response는 화면 섹션 구조를 따라 `sourceKey`, `header`, `amount`, `agencies`, `eligibility`, `schedule`, `attachments`, `originalNotice`를 내려준다.
-- 후속 수집 전까지 업종/지역/첨부파일은 빈 배열이고, 원문 미리보기 가능 여부는 `false`다.
-
-#### Validation
-
-```bash
-cd mate-api
-./gradlew test --tests '*BidNoticeQueryServiceTest' --tests '*BidNoticeQueryPersistenceAdapterTest' --tests '*BidNoticeQueryControllerTest'
-```
-
-#### Validation run
-
-- PASS: `./gradlew compileKotlin compileTestKotlin test --tests '*BidNoticeQueryServiceTest' --tests '*BidNoticeQueryPersistenceAdapterTest' --tests '*BidNoticeQueryControllerTest'`
-- PASS: `./gradlew ktlintCheck`
-
-### Q4. API 문서와 E2E 확인
-
-#### Status
-
-Implemented
-
-#### Goal
-
-구현된 목록/상세 API를 로컬 적재 데이터 기준으로 확인하고, 구현 완료 상태와 수동 확인 정보를 정리한다.
-
-이 slice는 큰 기능 추가보다 문서/검증 정합성을 맞추는 마감 slice다.
-
-#### Expected files
-
+- `mate-api/src/main/resources/db/migration/V6__industry_master_schema.sql`
+  - 기존 `industries`를 나라장터 업종 마스터 저장 구조로 보강했다.
+  - Mate 대분류 기준 테이블 `industry_categories`를 추가하고 v2 기준 15개 seed를 넣었다.
+  - 업종과 Mate 대분류를 다중 연결할 수 있는 `industry_category_mappings`를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/industry/entity/Industry.kt`
+  - 업종 도메인을 company 패키지에서 독립된 industry 패키지로 이동하고, 업종 코드와 이름을 보존하게 했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/company/entity/Industry.kt`
+  - 기존 company 하위 업종 모델을 제거했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/company/entity/CompanyIndustry.kt`
+  - 독립 industry 패키지의 `Industry`를 참조하도록 수정했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/domain/bid/entity/BidNoticeIndustry.kt`
+  - 독립 industry 패키지의 `Industry`를 참조하도록 수정했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/industry/entity/IndustryTest.kt`
+  - 업종 코드와 이름 보존을 검증하는 도메인 테스트를 추가했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/company/entity/CompanyIndustryTest.kt`
+  - 이동된 `Industry` 패키지와 code 필드에 맞게 테스트를 수정했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/domain/bid/entity/BidNoticeIndustryTest.kt`
+  - 이동된 `Industry` 패키지와 code 필드에 맞게 테스트를 수정했다.
 - `tasks/implement.md`
-- `../mate-docs/workboard/bid-notice-query-api.md` (archived workboard)
-- 필요 시 `../mate-docs/docs/features/backend/bid-notice-query-api.md`
-
-#### Acceptance criteria
-
-- [x] 당시 archived workboard의 Implement 상태가 Q1~Q4 완료 상태와 일치한다.
-- [x] 구현 agent는 구현 사실과 검증 결과만 남긴다.
-- [x] 로컬 수동 확인이 가능하도록 endpoint와 대표 query 예시가 남는다.
-- [x] 후속 track 후보가 상세/첨부/추천 쪽으로 분리된다.
-
-#### Changed files
-
-- `tasks/implement.md`
-  - Q4 마감 결과, 전체 validation, 수동 확인 API 예시를 기록했다.
-- `../mate-docs/workboard/bid-notice-query-api.md` (archived workboard)
-  - 당시 Q4 Implement 상태와 다음 workflow 안내를 갱신했다.
-- `../mate-docs/docs/features/backend/bid-notice-query-api.md`
-  - 공고 목록/상세 조회 API의 목적, 정책, 흐름, 테스트 전략, 후속 확장 후보를 장기 문서로 남겼다.
-- `../mate-docs/docs/features/README.md`
-  - Bid Notice Query API feature note 링크를 추가했다.
+  - M1 완료 상태와 검증 결과를 기록했다.
 
 #### Behavior changed
 
-- `bid-notice-query-api` track의 implement workflow가 완료 상태가 됐다.
-- 코드 동작 변경은 없고, 당시 구현 결과를 다음 workflow가 이어받을 수 있도록 문서와 진행판을 정리했다.
-- 공고 목록/상세 API의 수동 확인 endpoint와 후속 track 후보가 명시됐다.
+- DB가 나라장터 업종 코드, 공식 분류, 근거 법령, 관련 규정, 포함 면허, 사용 여부, 원천 등록/변경 일시를 저장할 수 있게 됐다.
+- Mate 대분류 15개가 기준 데이터로 생성된다.
+- 업종과 대분류의 연결은 매핑 테이블로 표현하며, 구조상 한 업종이 여러 대분류에 노출될 수 있다.
+- `Industry` 도메인 모델이 company 패키지에서 독립 industry 패키지로 이동했다.
 
-#### Manual check examples
+#### Acceptance criteria result
 
-```http
-GET /api/v1/bid-notices?page=0&size=20&sort=bidCloseAt,asc
-GET /api/v1/bid-notices?keyword=환경개선&bidCloseFrom=2026-07-01&bidCloseTo=2026-07-31&page=0&size=20&sort=bidCloseAt,asc
-GET /api/v1/bid-notices/{id}
-```
-
-#### Follow-up track candidates
-
-- 공고 업종/면허 제한 수집과 필터
-- 공고 참가가능지역 수집과 필터
-- 회사 프로필 기반 추천 후보 API
-- 첨부파일 다운로드와 텍스트 추출
-- AI 자격조건 파싱
-
-#### Validation
-
-```bash
-cd mate-api
-./gradlew compileKotlin compileTestKotlin
-./gradlew test
-./gradlew ktlintCheck
-```
+- PASS: `industries.code`가 추가되고 unique 제약을 가진다.
+- PASS: 나라장터 공식 분류, 근거 법령, 관련 규정, 포함 면허, 사용 여부, 원천 등록/변경 일시를 저장할 수 있다.
+- PASS: `industry_categories`가 Mate 대분류 v2 기준 값을 저장할 수 있다.
+- PASS: `industry_category_mappings`가 업종과 Mate 대분류의 다중 매핑을 표현할 수 있다.
+- PASS: 1차 seed 정책은 업종당 하나의 category mapping을 전제로 한다.
+- PASS: 매핑에는 `primary`/`secondary` 개념을 넣지 않았다.
+- PASS: `is_active`와 `deleted_at`이 서로 다른 의미로 유지된다.
+- PASS: 기존 FK(`company_industries`, `bid_notice_industries`)가 깨지지 않는다.
+- PASS: jOOQ generated table/record가 새 스키마를 반영한다.
 
 #### Validation run
 
-- PASS: `./gradlew compileKotlin compileTestKotlin test ktlintCheck`
+- PASS: `./gradlew jooqCodegen`
+- PASS: `./gradlew compileKotlin compileTestKotlin`
+- PASS: `./gradlew test --tests '*IndustryTest' --tests '*CompanyIndustryTest' --tests '*BidNoticeIndustryTest'`
+- PASS: `./gradlew ktlintCheck`
+- PASS: `./gradlew test`
 
-#### Wiki Update Check
+### M2. Application use case와 port 계약
 
-- Updated: `../mate-docs/workboard/bid-notice-query-api.md` (archived workboard)
-- Added: `../mate-docs/docs/features/backend/bid-notice-query-api.md`
-- Updated: `../mate-docs/docs/features/README.md`
-- Reason: 공고 목록/상세 조회 API는 후속 추천, 업종/지역, 첨부파일 track의 기반 기능이므로 목적과 1차 범위, 빈 섹션 정책, 테스트 전략을 장기 문서로 남길 가치가 있다.
+#### Status
 
-## 다음 액션
+[x] Completed
 
-모든 구현 slice가 완료됐다.
+#### Goal
 
-다음 단계는 사용자가 선택한 후속 workflow가 독립적으로 판단한다.
+업종 마스터 저장/조회 계약을 application 레이어에서 먼저 고정한다.
+
+#### Expected files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/industry/IndustryMasterUseCase.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/industry/command/IndustryMasterUpsertCommand.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/industry/result/IndustryMasterUpsertResult.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/industry/result/IndustryMasterResult.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/industry/result/IndustryCategoryResult.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/industry/IndustryMasterPort.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/industry/command/IndustryMasterSaveCommand.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/industry/result/IndustryMasterSaveResult.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/industry/result/IndustryMasterReadModel.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/industry/result/IndustryCategoryReadModel.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterService.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterServiceMapper.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterServiceTest.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/exception/IndustryErrorCode.kt`
+
+#### Acceptance criteria
+
+- [ ] application use case는 업종 upsert와 code 기반 조회를 표현한다.
+- [ ] service는 output port에만 의존한다.
+- [ ] API DTO나 jOOQ type이 application 계약에 들어오지 않는다.
+- [ ] command는 나라장터 원천 필드의 도메인 의미를 표현한다.
+- [ ] 결과는 inserted/updated/skippedDeleted count를 표현한다.
+- [ ] service unit test로 command 전달과 결과 mapping을 검증한다.
+
+#### Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/industry/IndustryMasterUseCase.kt`
+  - 업종 마스터 bulk upsert, 단건 helper, code 기반 조회, 대분류 목록 조회 use case 계약을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/industry/command/IndustryMasterUpsertCommand.kt`
+  - 나라장터 업종 원천 의미와 Mate 대분류 다중 매핑 코드를 담는 application input command를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/industry/result/IndustryMasterUpsertResult.kt`
+  - bulk upsert 결과의 requested/inserted/updated/skippedDeleted count를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/industry/result/IndustryMasterResult.kt`
+  - code 기반 업종 조회 application result를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/industry/result/IndustryCategoryResult.kt`
+  - Mate 대분류 목록 조회 application result를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/industry/IndustryMasterPort.kt`
+  - persistence adapter가 구현할 저장/조회 output port를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/industry/command/IndustryMasterSaveCommand.kt`
+  - persistence 저장 command를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/industry/result/IndustryMasterSaveResult.kt`
+  - persistence 저장 결과를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/industry/result/IndustryMasterReadModel.kt`
+  - persistence 업종 조회 read model을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/industry/result/IndustryCategoryReadModel.kt`
+  - persistence 대분류 조회 read model을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterService.kt`
+  - use case 구현체를 추가하고 입력 검증, port 위임, 조회 결과 변환 흐름을 구현했다.
+  - M3 persistence adapter가 생기기 전까지 Spring bean으로 등록하지 않는 순수 application service로 둔다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterServiceMapper.kt`
+  - input command, persistence result/read model, application result 간 변환 확장 함수를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/exception/IndustryErrorCode.kt`
+  - 업종 마스터 저장 규칙 위반을 표현하는 도메인 전용 error code를 추가했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterServiceTest.kt`
+  - bulk upsert 전달, 단건 helper, 빈 bulk, 입력 검증, code 조회, 대분류 목록 조회를 검증했다.
+- `tasks/implement.md`
+  - M2 완료 상태와 검증 결과를 기록했다.
+
+#### Behavior changed
+
+- 업종 마스터 저장 흐름의 application 계약이 생겼다.
+- 저장 계약은 bulk `upsertAll`을 기본으로 하고, 단건 `upsert`는 helper로 제공한다.
+- command는 업종 하나가 여러 Mate 대분류에 매핑될 수 있도록 `categoryCodes`를 list로 표현한다.
+- service는 `code`, `name`, `categoryCodes` blank 값을 `MateException(IndustryErrorCode)`로 거절한다.
+- 빈 bulk 요청은 persistence port를 호출하지 않고 0건 결과를 반환한다.
+- 실제 jOOQ 저장과 Spring bean/transaction 경계는 M3 persistence adapter slice에서 추가한다.
+
+#### Acceptance criteria result
+
+- PASS: application use case는 업종 upsert와 code 기반 조회를 표현한다.
+- PASS: service는 output port에만 의존한다.
+- PASS: API DTO나 jOOQ type이 application 계약에 들어오지 않는다.
+- PASS: command는 나라장터 원천 필드의 도메인 의미를 표현한다.
+- PASS: 결과는 inserted/updated/skippedDeleted count를 표현한다.
+- PASS: service unit test로 command 전달과 결과 mapping을 검증한다.
+
+#### Validation run
+
+- PASS: `./gradlew test --tests '*IndustryMasterServiceTest'`
+- PASS: `./gradlew ktlintCheck`
+- PASS: `./gradlew test`
+
+### M3. jOOQ persistence adapter upsert
+
+#### Status
+
+[x] Completed
+
+#### Goal
+
+`industries.code` 기준으로 업종 마스터를 저장/갱신하는 jOOQ persistence adapter를 구현한다.
+
+#### Expected files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/industry/IndustryMasterPersistenceAdapter.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/industry/mapper/IndustryMasterPersistenceMapper.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/industry/IndustryMasterPersistenceAdapterTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterServiceIntegrationTest.kt`
+
+#### Acceptance criteria
+
+- [ ] 신규 code는 insert된다.
+- [ ] active row의 같은 code 재수신은 update된다.
+- [ ] soft-deleted row의 같은 code 재수신은 자동 복구하지 않는다.
+- [ ] soft-deleted 같은 code 때문에 중복 insert가 발생하지 않는다.
+- [ ] `is_active=false`는 삭제가 아니라 공식 비활성 상태로 저장된다.
+- [ ] code 기반 조회는 active row만 기본 반환한다.
+- [ ] persistence adapter는 jOOQ record를 application port result로 변환한다.
+
+#### Changed files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/industry/IndustryMasterPersistenceAdapter.kt`
+  - `IndustryMasterPort` 구현체를 추가하고 jOOQ로 업종 마스터 저장/조회, 대분류 조회, 업종-대분류 매핑 동기화를 구현했다.
+  - soft-deleted 업종은 재수집으로 자동 복구하지 않고 저장 대상에서 제외해 `skippedDeletedCount`로 집계한다.
+  - 현재 시각을 직접 만들지 않고, use case가 전달한 `savedAt`을 DB audit 값으로 사용한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/industry/mapper/IndustryMasterPersistenceMapper.kt`
+  - jOOQ generated record를 application read model로 변환하는 확장 함수를 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/industry/IndustryMasterPort.kt`
+  - 저장 시각을 application service가 결정하도록 `saveAll` 계약에 `savedAt`을 추가했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/industry/command/IndustryMasterSaveCommand.kt`
+  - DB 저장 계층으로 전달하는 원천 등록/변경 일시를 `OffsetDateTime`으로 변경했다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterService.kt`
+  - persistence adapter가 생겼으므로 Spring service bean으로 등록하고, 저장 use case transaction 경계를 service에 두었다.
+  - `Clock`으로 use case 저장 시각을 한 번 결정해 persistence port에 전달한다.
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterServiceMapper.kt`
+  - 나라장터 원천 `LocalDateTime`을 use case clock zone 기준 `OffsetDateTime`으로 변환해 save command에 담는다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/industry/IndustryMasterPersistenceAdapterTest.kt`
+  - 업종 insert/update/soft-delete skip/공식 비활성 저장/code 조회/대분류 조회/매핑 동기화를 검증했다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/industry/IndustryMasterServiceIntegrationTest.kt`
+  - 저장 중 실패가 발생하면 service transaction이 업종과 매핑 저장을 함께 rollback하는지 검증했다.
+
+- `../mate-docs/docs/lessons/usecase-time-boundary.md`
+  - use case 실행 시각은 application service가 결정하고 persistence adapter는 전달받은 시간을 저장한다는 반복 방지 원칙을 기록했다.
+- `../mate-docs/docs/lessons/README.md`
+  - Use Case 시간 경계 원칙 lesson 링크를 추가했다.
+
+#### Behavior changed
+
+- application service가 실제 jOOQ persistence adapter를 통해 업종 마스터를 DB에 저장하고 조회할 수 있다.
+- 같은 code의 active 업종은 update되고, 없는 code는 insert된다.
+- 같은 batch 안의 중복 code는 마지막 command 기준으로 한 번 저장된다.
+- soft-deleted code는 자동 복구하지 않고 duplicate insert도 하지 않는다.
+- `is_active=false`는 Mate 삭제가 아니라 나라장터 공식 비활성 상태로 저장된다.
+- command의 `categoryCodes`가 업종의 active Mate 대분류 매핑으로 동기화된다.
+- 존재하지 않는 Mate 대분류 code가 포함되면 `IndustryErrorCode.INVALID_INDUSTRY_CATEGORY_CODE`로 거절된다.
+- transaction 경계는 adapter가 아니라 `IndustryMasterService.upsertAll()`에 둔다.
+- 저장 시각은 adapter가 아니라 `IndustryMasterService.upsertAll()`에서 `Clock`으로 한 번 결정한다.
+- persistence adapter는 `Clock`에 의존하지 않는다.
+
+#### Acceptance criteria result
+
+- PASS: 신규 code는 insert된다.
+- PASS: active row의 같은 code 재수신은 update된다.
+- PASS: soft-deleted row의 같은 code 재수신은 자동 복구하지 않는다.
+- PASS: soft-deleted 같은 code 때문에 중복 insert가 발생하지 않는다.
+- PASS: `is_active=false`는 삭제가 아니라 공식 비활성 상태로 저장된다.
+- PASS: code 기반 조회는 active row만 기본 반환한다.
+- PASS: persistence adapter는 jOOQ record를 application port result로 변환한다.
+
+#### Validation run
+
+- PASS: `./gradlew test --tests '*IndustryMasterPersistenceAdapterTest'`
+- PASS: `./gradlew test --tests '*IndustryMasterPersistenceAdapterTest' --tests '*IndustryMasterServiceIntegrationTest'`
+- PASS: `./gradlew ktlintFormat`
+- PASS: `./gradlew ktlintCheck`
+- PASS: `./gradlew test --tests '*IndustryMasterPersistenceAdapterTest' --tests '*IndustryMasterServiceIntegrationTest' --tests '*IndustryMasterServiceTest'`
+- PASS: `./gradlew test --tests '*IndustryMasterServiceTest' --tests '*IndustryMasterPersistenceAdapterTest' --tests '*IndustryMasterServiceIntegrationTest'`
+- PASS: `./gradlew test`
