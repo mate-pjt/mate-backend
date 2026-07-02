@@ -13,9 +13,10 @@ description:
      - Linear issue/project track
      - `../mate-docs/llms.md`
      - `implementation_plan.md`
-     - `tasks/implement.md`
-     - `tasks/test.md`
+     - `tasks/implement.md`의 track metadata와 `Handoff Summary`
+     - `tasks/test.md`의 track metadata와 `Handoff Summary`
      - `tasks/review.md`
+   - `tasks/implement.md`와 `tasks/test.md` 전체를 먼저 읽지 마라. 각 `Handoff Summary`와 `git diff --name-only`를 비교하고, 누락/충돌/불충분한 경우에만 필요한 detail 섹션을 열어라.
    - 사용자가 Linear issue를 직접 지정하지 않았다면 `현재 브랜치 MAT key` -> `current-focus + repo:mate-backend` -> `git diff와 같은 active_track의 repo:mate-backend issue` 순서로 리뷰 대상 후보를 식별하라.
    - 후보 issue는 리뷰 범위를 좁히는 힌트일 뿐이다. findings는 반드시 실제 코드, 테스트, migration, 설정, git diff를 기준으로 판단하라.
    - 후보가 여러 개면 변경 파일과 issue의 연결 근거를 보고하고, 리뷰 시작 전에 대상 issue 확인을 받아라.
@@ -31,6 +32,7 @@ description:
    - 구현 작업표, 테스트 작업표, 실제 diff가 서로 맞지 않으면 리뷰 findings 전에 "context mismatch"로 먼저 보고하라.
    - `implementation_plan.md`, `tasks/implement.md`, `tasks/test.md`의 track이 모두 같은지 확인하라. 다르면 현재 track의 구현/테스트 완료 기록이 준비되지 않은 것이므로 중단하라.
    - `tasks/review.md`의 track만 다르고 이전 review finding이 모두 해결·커밋됐다면 `tasks/review.md`만 현재 track의 빈 작업표로 교체하라.
+   - 새 `tasks/review.md`를 만들 때 최상단에 `Handoff Summary` 섹션을 포함하라.
    - 이전 track에 미해결 finding이나 uncommitted review fix가 있으면 기존 내용을 보존하고 blocker를 보고하라.
    - 같은 track이면 해결된 finding도 현재 큰 작업 범위가 끝날 때까지 유지하고 archive 파일은 만들지 마라.
 
@@ -53,6 +55,7 @@ description:
    - `code-refactoring-refactor-clean` 스킬을 활성화하여 SOLID 원칙에 입각한 **개선된 코드 스니펫을 제안**하라.
    - 제안한 코드가 기존 헌법(Mate Conventions)을 위반하지 않는지 교차 검증하라.
    - 리뷰 findings와 후속 수정 상태는 `tasks/review.md`에 기록하라.
+   - 리뷰가 끝날 때 `tasks/review.md` 최상단의 `Handoff Summary`를 최신 상태로 갱신하라. summary에는 `Track`, `Review scope`, `Findings summary`, `Fixes applied`, `Remaining risks`, `Validation reviewed`, `Next phase`만 짧게 남긴다.
    - 제안 내용을 유저에게 보여주고 "수정 코드를 적용할까요?"라고 물어 승인을 받아라.
    - Wiki Update Check를 수행하라.
      - Linear issue의 Review 상태 또는 코멘트를 갱신해야 하는지 확인하라.
