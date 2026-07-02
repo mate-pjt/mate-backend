@@ -13,8 +13,9 @@ description:
      - Linear issue/project track
      - `../mate-docs/llms.md`
      - `implementation_plan.md`
-     - `tasks/implement.md`
+     - `tasks/implement.md`의 track metadata와 `Handoff Summary`
      - `tasks/test.md`
+   - `tasks/implement.md` 전체를 먼저 읽지 마라. `Handoff Summary`가 없거나 실제 `git diff --name-only`와 충돌하거나 테스트 범위를 정하기에 부족할 때만 해당 slice의 detail 섹션을 열어라.
    - 사용자가 Linear issue를 직접 지정하지 않았다면 `현재 브랜치 MAT key` -> `current-focus + repo:mate-backend` -> `git diff와 같은 active_track의 repo:mate-backend issue` 순서로 테스트 대상 후보를 식별하라.
    - 후보 issue는 테스트 범위의 출발점일 뿐이다. 실제 테스트 시나리오는 production 코드, 기존 테스트, git diff를 독립적으로 분석해서 정하라.
    - 후보가 여러 개면 어떤 변경 파일이 어떤 issue와 연결되는지 보고하고, 테스트 매트릭스 전에 대상 issue 확인을 받아라.
@@ -31,6 +32,7 @@ description:
    - `implementation_plan.md`의 `active_track`, `tasks/implement.md`의 `track`, `tasks/test.md`의 `track`을 비교하라.
    - plan과 implement track이 다르면 구현 완료 기록이 준비되지 않은 것이므로 중단하라.
    - test track만 다르고 이전 test track이 커밋·검증 완료됐다면 `tasks/test.md`만 현재 track의 빈 작업표로 교체한 뒤 매트릭스를 작성하라.
+   - 새 `tasks/test.md`를 만들 때 최상단에 `Handoff Summary` 섹션을 포함하라.
    - 이전 test track에 미완료 테스트가 있거나 uncommitted 변경이 있으면 삭제하지 말고 blocker를 보고하라.
    - 같은 track이면 완료된 테스트 slice도 유지하여 해당 큰 작업 범위의 회귀 맥락으로 사용하라.
    - archive 파일은 만들지 않는다.
@@ -142,7 +144,8 @@ description:
      - 테스트가 완료되면 Linear issue를 `In Progress + phase:review`로 넘긴다. Linear 도구를 사용할 수 없으면 최종 응답에 필요한 상태 업데이트를 명시한다.
      - `../mate-docs/docs/architecture/agent-eval-checks.md`의 Finish Gate를 확인하라.
      - 반복될 테스트 전략, flaky 회피 원칙, repo 간 계약 검증 방식이 생겼다면 `../mate-docs/docs/lessons` 또는 architecture 문서에 남겨라.
-     - 단순 테스트 실행 로그는 기록하지 마라.
+   - 단순 테스트 실행 로그는 기록하지 마라.
+   - 테스트 조각 완료 시 `tasks/test.md` 최상단의 `Handoff Summary`를 최신 상태로 갱신하라. summary에는 `Track`, `Test scope`, `Tests added/changed`, `Validation`, `Failures/blocked`, `Remaining gaps`, `Next phase`만 짧게 남긴다.
    - 성공 시 유저에게 결과를 보고한 뒤 다음 그룹으로 진행할지 물어라.
 
 7. **완료**:

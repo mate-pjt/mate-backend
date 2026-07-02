@@ -12,10 +12,11 @@ description:
      - `../mate-docs/llms.md`
      - `../mate-docs/docs/architecture/agent-eval-checks.md`
      - `implementation_plan.md`
-     - `tasks/implement.md`
-     - `tasks/test.md`
-     - `tasks/review.md`
+     - `tasks/implement.md`의 track metadata와 `Handoff Summary`
+     - `tasks/test.md`의 track metadata와 `Handoff Summary`
+     - `tasks/review.md`의 track metadata와 `Handoff Summary`
      - `tasks/inspect.md`
+   - inspect는 구현/테스트/리뷰 task 문서 전체를 먼저 읽지 않는다. 세 문서의 `Handoff Summary`, `git diff --name-only`, 필수 검증 결과만으로 QC 시작 여부를 판단하고, summary가 누락/충돌/불충분할 때만 detail 섹션을 연다.
    - 사용자가 Linear issue를 직접 지정하지 않았다면 `현재 브랜치 MAT key` -> `current-focus + repo:mate-backend` -> `git diff와 같은 active_track의 repo:mate-backend issue` 순서로 QC 대상 후보를 식별하라.
    - PR을 만들 때는 완료되는 child issue만 `Fixes MAT-xx`로 연결하고, parent issue는 `Refs MAT-yy`로만 연결하라.
    - parent issue 완료 여부는 자동 판단하지 말고, 모든 child 완료와 Done Criteria를 확인한 뒤 유저 승인으로 처리하라.

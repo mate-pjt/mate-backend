@@ -1,272 +1,328 @@
-# 업종 마스터 backend 설계안
+# 업종 마스터 internal bulk upsert API 설계안
 
 status: approved
-active_track: MAT-7-industry-master-backend
-linear_issue: MAT-7
+active_track: MAT-22-industry-master-internal-bulk-upsert-api
+linear_issue: MAT-22
 parent_issue: MAT-14
+depends_on: MAT-7
+enables: MAT-17
 
 ## 0. 목적
 
-이번 track의 목표는 나라장터 `업종및근거법규서비스` 기준 업종 마스터를 Mate backend에서 저장하고, backend 내부 도메인에서 같은 기준으로 조회할 수 있게 만드는 것이다.
+이번 track의 목표는 `mate-pipelines`가 수집한 나라장터 업종 마스터 데이터를 `mate-backend`에 bulk로 전달할 수 있는 internal HTTP API를 여는 것이다.
 
-업종 마스터는 화면 선택지만을 위한 테이블이 아니다.
+MAT-7에서 이미 업종 마스터의 핵심 저장 구조는 만들어졌다.
 
 ```text
-회사 보유 업종/면허
-공고 요구 업종/면허
-추천 조건
+IndustryMasterUseCase
+-> IndustryMasterPort
+-> jOOQ persistence adapter
+-> industries / industry_categories / industry_category_mappings
 ```
 
-이 세 가지가 같은 공식 업종 코드를 바라보게 만드는 기준 데이터다.
+하지만 MAT-7은 의도적으로 HTTP API를 만들지 않았다. 그래서 지금 `mate-pipelines`가 나라장터 `업종및근거법규서비스`를 호출해도 backend에 전달할 공식 계약이 없다.
+
+이번 track은 그 빈 칸을 채운다.
+
+```text
+mate-pipelines / Airflow
+-> backend internal bulk upsert API
+-> IndustryMasterUseCase.upsertAll()
+-> industries 저장/갱신
+```
 
 ## 1. 도메인 기준
 
+업종 마스터는 회사 보유 업종, 공고 요구 업종, 추천 조건이 함께 바라보는 공식 기준 데이터다.
+
 Mate에서 사용자에게는 `업종`이라고 말하지만, 도메인 의미는 `입찰 참가 자격 업종/면허`다.
 
-업종 매칭의 기준은 이름이 아니라 나라장터 공식 업종 코드다.
+매칭 기준은 업종명이 아니라 나라장터 공식 업종 코드다.
 
 ```text
-canonical key = 나라장터 indstrytyCd
-DB column     = industries.code
+canonical source field = indstrytyCd
+backend field          = code
+database column        = industries.code
 ```
 
-업종명은 표시값이다. 이름은 바뀔 수 있고, 표현도 달라질 수 있으므로 추천과 연결의 1차 기준으로 삼지 않는다.
+이번 API는 업종 마스터를 새로 해석하지 않는다. 나라장터 원천 필드를 HTTP DTO로 받아 application command로 변환하고, 기존 use case에 위임한다.
 
-## 2. 공식 원천
+## 2. 왜 internal API인가
 
-1차 공식 출처는 나라장터 `업종및근거법규서비스`다.
+Airflow가 직접 Mate 도메인 DB에 쓰는 방식은 피한다.
+
+이유는 다음과 같다.
+
+- 업종 코드 중복 처리와 soft delete 정책은 backend 도메인 규칙이다.
+- Mate 대분류 매핑 정책은 backend 기준 데이터와 연결된다.
+- pipelines가 DB schema를 알기 시작하면 backend와 pipelines가 같은 테이블 구조에 강하게 묶인다.
+- 나중에 validation, audit, auth, 실패 응답 정책을 backend에서 일관되게 다룰 수 있어야 한다.
+
+따라서 pipelines의 책임은 "수집한 원천 데이터를 backend 계약에 맞춰 전달"하는 데까지다.
+
+backend의 책임은 "그 데이터를 Mate 업종 마스터로 검증하고 저장"하는 것이다.
+
+## 3. API 후보
+
+1차 후보는 다음과 같다.
+
+```http
+POST /internal/v1/industries/bulk-upsert
+Content-Type: application/json
+```
+
+이 endpoint는 사용자 화면용 API가 아니다. Airflow/pipelines 또는 내부 운영 작업이 호출하는 시스템 간 계약이다.
+
+보안 정책은 현재 프로젝트의 internal API 관례를 따른다. 기존 internal source payload API가 별도 인증 없이 열려 있다면 이번 track도 같은 수준으로 맞추고, 별도 internal token은 후속 보안 track에서 다룬다.
+
+## 4. Request 계약
+
+request는 batch 단위 metadata와 item 목록을 분리한다.
+
+```json
+{
+  "requestKey": "nara-industry-master:2026-07-02:001",
+  "source": "NARA",
+  "operation": "getIndstrytyBaseLawrgltInfoList",
+  "collectedAt": "2026-07-02T21:20:00",
+  "items": [
+    {
+      "code": "0031",
+      "name": "전기공사업",
+      "classificationCode": "04",
+      "classificationName": "전기/통신/소방",
+      "baseLawName": "전기공사업법",
+      "baseLawArticle": "제4조",
+      "baseLawUrl": "https://...",
+      "relatedRegulation": "관련 규정 원문",
+      "includedLicenseText": "포함 면허 원문",
+      "active": true,
+      "registeredAt": "2020-01-01T00:00:00",
+      "changedAt": "2025-01-01T00:00:00",
+      "categoryCodes": ["ELECTRIC_COMM_FIRE"]
+    }
+  ]
+}
+```
+
+### 4.1 requestKey
+
+`requestKey`는 pipelines가 같은 batch를 재전송했을 때 추적할 수 있게 하는 값이다.
+
+이번 track에서는 `requestKey`를 별도 DB 테이블에 저장해 완전한 idempotency ledger로 만들지는 않는다. 업종 자체는 `industries.code` 기준 upsert라서 같은 item이 다시 들어와도 결과가 안정적이다.
+
+다만 `requestKey`는 로그와 응답에 포함해 장애 분석에 사용할 수 있게 한다.
+
+후속으로 "업종 마스터 수집 실행 이력" 테이블이 필요해지면 `requestKey` unique 정책을 추가한다.
+
+### 4.2 source / operation
+
+이번 API는 나라장터 업종 마스터 전용 internal endpoint다.
+
+그래도 request에 `source`, `operation`을 포함하면 로그와 테스트에서 이 payload가 어떤 원천에서 왔는지 분명해진다.
+
+1차 허용값은 다음으로 제한한다.
 
 ```text
+source = NARA
 operation = getIndstrytyBaseLawrgltInfoList
 ```
 
-주요 원천 필드와 Mate 의미는 다음과 같다.
+### 4.3 categoryCodes
 
-| 나라장터 필드 | Mate 의미 |
-|---|---|
-| `indstrytyCd` | 업종 코드 |
-| `indstrytyNm` | 업종명 |
-| `indstrytyClsfcCd` | 나라장터 업종분류코드 |
-| `indstrytyClsfcNm` | 나라장터 업종분류명 |
-| `baseLawordNm` | 근거 법령명 |
-| `baseLawordArtclClauseNm` | 근거 법령 조항명 |
-| `baseLawordUrl` | 근거 법령 URL |
-| `rltnRgltCntnts` | 관련 규정 내용 |
-| `inclsnLcns` | 포함 면허 또는 관련 면허 원문 |
-| `indstrytyUseYn` | 공식 사용 여부 |
-| `indstrytyRgstDt` | 나라장터 기준 등록 일시 |
-| `indstrytyChgDt` | 나라장터 기준 변경 일시 |
+`categoryCodes`는 Mate 화면용 대분류 코드다.
 
-`created_at`, `updated_at`은 Mate DB row 기준 시간이다. 나라장터 등록/변경 시간과 섞지 않는다.
+나라장터 API가 이 값을 직접 주는 것은 아니다. pipelines가 자동 매핑 결과를 넣을 수도 있고, backend가 기본값을 보정할 수도 있다.
 
-## 3. 분류 정책
-
-나라장터 공식 분류와 Mate 화면용 대분류는 분리한다.
-
-| 구분 | 의미 | 사용처 |
-|---|---|---|
-| 나라장터 업종분류 | 원천이 제공한 공식 분류 | 원천 추적, 감사, 디버깅 |
-| Mate 업종 대분류 | 사용자가 업종을 찾기 쉽게 돕는 UX 분류 | 필터, 회사 프로필 입력 UX |
-
-나라장터 공식 분류에는 `행정일반`, `외무`, `법무`, `통화,국채,금융`처럼 공사 추천 화면의 탐색 축으로 쓰기 어려운 값이 섞여 있다.
-
-따라서 DB에서는 나라장터 원천 분류(`classification_code/name`)와 Mate 대분류(`industry_categories`)를 분리한다.
-
-1차 Mate 업종 대분류는 도메인 문서의 v2 기준 15개로 시작한다.
+이번 track에서는 다음 정책을 추천한다.
 
 ```text
-GENERAL_CONSTRUCTION
-SPECIALTY_CONSTRUCTION
-ELECTRIC_COMM_FIRE
-MECHANICAL_FACILITY
-DESIGN_SUPERVISION
-ENGINEERING_TECHNICAL
-ENVIRONMENT_WASTE
-SAFETY_INSPECTION_DISASTER
-FOREST_LANDSCAPE_HERITAGE
-MAINTENANCE_OPERATION
-IT_SOFTWARE
-MANUFACTURING_SUPPLY
-TRANSPORT_LOGISTICS
-PROFESSIONAL_SERVICE
-ETC
+categoryCodes가 있으면 그대로 검증 후 저장한다.
+categoryCodes가 비어 있으면 ETC로 저장한다.
+존재하지 않는 categoryCode가 오면 요청을 실패시킨다.
 ```
 
-단, 참고 엑셀의 자동 매핑은 운영 확정값이 아니라 초안이다. 이번 track에서는 대분류 기준 데이터와 매핑 구조를 만든다. 모든 업종의 최종 수동 보정은 후속 운영/기획 판단으로 둔다.
+이렇게 하면 pipelines가 초기에 완벽한 대분류 매핑을 못 해도 전체 수집은 가능하고, 미분류 업종은 `ETC`에서 후속 검토할 수 있다.
 
-대분류 매핑은 다중 매핑을 허용한다.
+## 5. Response 계약
+
+응답은 batch 결과를 사람이 바로 이해할 수 있게 숫자로 준다.
+
+```json
+{
+  "requestKey": "nara-industry-master:2026-07-02:001",
+  "receivedCount": 100,
+  "insertedCount": 10,
+  "updatedCount": 90,
+  "skippedCount": 0
+}
+```
+
+`IndustryMasterUseCase.upsertAll()`의 결과가 이미 insert/update/skip을 제공한다면 그대로 매핑한다.
+
+만약 현재 result가 그보다 단순하다면 이번 track에서는 기존 result를 최대한 그대로 노출하고, 부족한 세부 count는 후속 개선으로 둔다.
+
+## 6. Validation 정책
+
+이번 API는 pipelines가 호출하는 내부 API지만, "내부니까 대충 받아도 된다"로 가지 않는다.
+
+필수값은 다음과 같다.
+
+- requestKey
+- source
+- operation
+- items
+- item.code
+- item.name
+
+`categoryCodes`는 비어 있을 수 있다. 비어 있으면 `ETC`로 보정한다.
+
+날짜 필드는 nullable로 둔다. 나라장터 값이 비어 있거나 형식이 바뀔 수 있기 때문이다.
+
+잘못된 요청은 400으로 응답한다.
+
+## 7. 부분 실패 정책
+
+이번 API는 "업종 마스터 batch 저장"이다. source payload처럼 원본 페이지에 여러 공고가 섞인 구조가 아니라, 기준 데이터 목록을 갱신하는 내부 계약에 가깝다.
+
+따라서 1차는 단순하게 간다.
 
 ```text
-industry_categories 1개 -> industries 여러 개
-industries 1개 -> industry_categories 여러 개 가능
+request DTO 자체가 잘못됨 -> 전체 400
+필수값이 비어 있는 item 존재 -> 전체 400
+존재하지 않는 categoryCode 존재 -> 전체 400
+DB/system 오류 -> 전체 500
+정상 요청 -> use case에 bulk 위임
 ```
 
-1차 seed에서는 업종당 하나의 category mapping만 넣는다. 하지만 DB 구조는 처음부터 다중 매핑을 허용한다.
+개별 item만 제외하고 나머지를 저장하는 `PARTIALLY_PROCESSED` 방식은 이번 track에서 하지 않는다.
 
-`primary`, `secondary` 개념은 만들지 않는다. 한 업종이 여러 대분류에 매핑되면 필터에서는 두 대분류 모두에서 노출한다.
+그 정책은 공고 source payload처럼 "외부 원본 페이지 하나에 정상/비정상 item이 섞여 들어오는 수집 데이터"에 더 적합하다.
 
-업종명 검색은 대분류와 무관하게 전체 업종을 대상으로 한다.
+업종 마스터 internal API는 pipelines 쪽에서 request를 만들기 전에 최소한의 item 정제가 가능하므로, 실패를 빠르게 드러내는 쪽이 낫다.
 
-카테고리별 count는 고유 업종 수가 아니라 노출 기준 count로 본다. 예를 들어 한 업종이 두 대분류에 매핑되어 있으면 각 대분류 count에 각각 포함된다.
+## 8. Layering 방향
 
-## 4. 저장 정책
-
-`industries.code`는 unique다.
-
-같은 업종 코드가 다시 들어오면 새 row를 만들지 않고 active row를 갱신한다.
+input web adapter는 얇게 둔다.
 
 ```text
-code 없음             -> insert
-active 같은 code 존재 -> update
-soft-deleted code 존재 -> 자동 복구하지 않음
+IndustryMasterInternalController
+-> IndustryMasterInternalRequestMapper
+-> IndustryMasterUseCase.upsertAll()
+-> IndustryMasterInternalResponseMapper
 ```
 
-`deleted_at`은 운영자가 명시적으로 숨기거나 삭제한 상태로 본다. 외부 재수집은 자동 작업이므로, soft-deleted row를 되살리면 운영자 의도를 깨뜨린다.
+controller는 DTO validation과 HTTP status 결정만 담당한다.
 
-삭제 취소가 필요하면 후속 관리자 기능에서 명시적 restore로 처리한다.
+도메인 의미 검증과 저장 정책은 기존 application service와 persistence adapter에 둔다.
 
-`is_active`와 `deleted_at`은 다른 의미다.
+jOOQ generated type은 web adapter에 노출하지 않는다.
 
-| 필드 | 의미 |
-|---|---|
-| `is_active` | 나라장터 공식 사용 여부 |
-| `deleted_at` | Mate 운영자 기준 soft delete |
+## 9. 파일/패키지 후보
 
-공식 데이터에서 비활성으로 내려와도 바로 삭제하지 않는다. 과거 공고와 회사 프로필 추적을 위해 상태로 보존한다.
-
-## 5. API 정책
-
-이번 track에서는 HTTP API를 만들지 않는다.
-
-Linear의 내부 확인 요구는 다음 방식으로 충족한다.
+기존 패키지 구조를 따라 다음 위치를 추천한다.
 
 ```text
-application use case
--> output port
--> jOOQ persistence adapter
--> focused integration test
+adapter/input/web/industry/
+  IndustryMasterInternalController.kt
+
+adapter/input/web/industry/request/
+  IndustryMasterBulkUpsertRequest.kt
+
+adapter/input/web/industry/response/
+  IndustryMasterBulkUpsertResponse.kt
+
+adapter/input/web/industry/mapper/
+  IndustryMasterInternalWebMapper.kt
 ```
 
-즉, backend 내부 조회 경로와 테스트로 샘플 업종 저장/조회 가능성을 검증한다.
+테스트는 existing backend style에 맞춘다.
 
-외부/내부 HTTP 조회 API는 화면 또는 운영자 도구 요구가 확정된 뒤 별도 track에서 만든다.
+```text
+src/test/java/.../adapter/input/web/industry/
+  IndustryMasterInternalControllerTest.kt
 
-## 6. 비범위
+src/test/java/.../application/service/industry/
+  existing IndustryMasterServiceIntegrationTest 보강 가능
+```
+
+실제 파일 수와 위치는 기존 `bid` web adapter 패턴을 먼저 보고 맞춘다.
+
+## 10. MAT-17과의 계약
+
+MAT-17 pipelines 구현은 이 API가 생긴 뒤 다음 흐름을 따른다.
+
+```text
+collect_nara_industry_master
+-> 나라장터 getIndstrytyBaseLawrgltInfoList 호출
+-> page/item을 backend request DTO 형태로 변환
+-> POST /internal/v1/industries/bulk-upsert
+-> response count 로깅
+```
+
+pipelines는 `industries` 테이블에 직접 쓰지 않는다.
+
+pipelines는 Mate 대분류를 최종 확정하는 주체도 아니다. 다만 초기 자동 매핑 결과를 `categoryCodes`로 전달할 수 있다.
+
+## 11. 비범위
 
 이번 track에서 하지 않는다.
 
-- 나라장터 업종 API 호출 구현
+- 나라장터 업종 API client 구현
 - Airflow DAG 구현
-- 공고별 면허제한 파싱
+- 사용자 화면용 업종 필터 조회 API
+- 관리자 수정/삭제/restore API
+- 관리자 대분류 수동 보정 API
+- 공고별 면허제한 API 수집
 - `bid_notice_industries` 저장
 - 회사 보유 업종 입력 모델
-- 업종 필터 API
-- 관리자 restore API
-- 전체 업종의 Mate 대분류 수동 보정 확정
-- 첨부파일 분석 또는 공고문 원문 분석
+- source payload 저장 테이블로 업종 마스터 원본을 보존하는 구조
 
-## 7. 스키마 방향
+## 12. 테스트 기준
 
-`industries`는 기존 단순 계층형 이름 테이블에서 나라장터 업종 마스터 테이블로 보강한다.
+focused test로 다음을 검증한다.
 
-저장 후보는 다음과 같다.
+- 정상 bulk request가 200/201 계열 성공 응답을 반환한다.
+- request item이 `IndustryMasterUpsertCommand`로 정확히 변환된다.
+- 같은 code를 다시 보내도 중복 row가 생기지 않는다.
+- categoryCodes가 비어 있으면 `ETC`로 저장된다.
+- 존재하지 않는 categoryCode가 오면 실패한다.
+- 필수값 누락 시 400 응답을 반환한다.
+- response에 requestKey와 처리 count가 포함된다.
 
-```text
-id
-code
-name
-classification_code
-classification_name
-base_law_name
-base_law_article
-base_law_url
-related_regulation
-included_license_text
-is_active
-registered_at
-changed_at
-created_at
-updated_at
-deleted_at
-```
+가능하면 controller slice test와 application integration test를 나눠서 본다.
 
-Mate 대분류는 별도 기준 데이터로 둔다.
+## 13. 승인 후 구현 순서
+
+승인되면 implement workflow는 다음 순서로 진행한다.
+
+1. 기존 industry use case/result 형태 확인
+2. internal request/response DTO 설계
+3. DTO -> command mapper 작성
+4. controller 추가
+5. focused test 추가
+6. MAT-17 agent가 사용할 샘플 request/response를 final report에 남김
+
+구현 agent는 작업 시작 전에 사용자에게 다음을 물어본다.
 
 ```text
-industry_categories
-id
-code
-name
-display_mode
-sort_order
-is_active
-created_at
-updated_at
-deleted_at
+이번 slice 코드는 사용자가 직접 칠까요, 아니면 agent가 완성할까요?
 ```
 
-업종과 Mate 대분류의 연결은 매핑 테이블로 둔다.
+## 14. 결정 필요 사항
+
+현재 설계 기준으로 구현 가능하지만, 승인 전에 다음 정책을 확인한다.
+
+- success status를 `200 OK`로 할지 `202 Accepted`로 할지
+- `categoryCodes`가 비어 있을 때 `ETC`로 보정하는 정책을 확정할지
+- internal API path를 `/internal/v1/industries/bulk-upsert`로 확정할지
+- requestKey를 이번 track에서 로그용으로만 둘지, DB execution log까지 만들지
+
+추천은 다음과 같다.
 
 ```text
-industry_category_mappings
-id
-industry_id
-category_id
-created_at
-updated_at
-deleted_at
+status = 200 OK
+empty categoryCodes = ETC
+path = /internal/v1/industries/bulk-upsert
+requestKey = 이번 track에서는 로그/응답용
 ```
-
-`display_mode`는 1차 UX 우선순위를 표현한다.
-
-```text
-VISIBLE
-SEARCH_ONLY
-HIDDEN_SEARCH
-```
-
-## 8. Application 계약 방향
-
-업종 마스터 저장은 API request DTO를 직접 받지 않는다.
-
-외부 수집 경로가 무엇이든 application service에는 persistence 전용 command를 넘긴다.
-
-```text
-IndustryMasterUpsertCommand
-IndustryMasterUpsertResult
-IndustryMasterUseCase
-IndustryMasterPort
-```
-
-레이어 방향은 다음을 따른다.
-
-```text
-adapter input 또는 batch caller
--> application use case
--> application output port
--> adapter out persistence
-```
-
-jOOQ generated record는 persistence adapter 밖으로 노출하지 않는다.
-
-## 9. 테스트 기준
-
-focused test로 다음을 고정한다.
-
-- `industries.code` unique
-- 신규 업종 insert
-- 같은 code 재수신 시 active row update
-- soft-deleted code 재수신 시 자동 restore 없음
-- `is_active`와 `deleted_at` 의미 분리
-- 나라장터 등록/변경 시간과 Mate 저장 시간 분리
-- Mate 대분류 기준 데이터 조회
-
-## 10. 완료 기준
-
-- `industries`가 나라장터 업종 마스터 필드를 저장할 수 있다.
-- `industry_categories`가 Mate 대분류 v2 기준 데이터를 저장할 수 있다.
-- `industry_category_mappings`가 업종과 Mate 대분류의 다중 매핑을 표현할 수 있다.
-- 업종 upsert는 `code` 기준으로 동작한다.
-- soft-deleted 업종은 재수집으로 자동 복구되지 않는다.
-- API 없이 application/persistence 조회 경로와 테스트로 샘플 업종 확인이 가능하다.
-- jOOQ-only 정책을 지킨다.

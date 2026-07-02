@@ -1,12 +1,12 @@
 # Backend 테스트 작업표
 
 status: active
-track: MAT-7-industry-master-backend
+track: MAT-22-industry-master-internal-bulk-upsert-api
 
 이 문서는 `mate-backend` test workflow가 관리한다. 구현 작업표는 `tasks/implement.md`에 둔다.
 
-현재 active track은 `MAT-7-industry-master-backend`다.
-아래 `bid-notice-query-api` 기록은 이전 track의 완료된 테스트 이력으로 보존한다.
+현재 active track은 `MAT-22-industry-master-internal-bulk-upsert-api`다.
+아래 `bid-notice-query-api`와 `MAT-7-industry-master-backend` 기록은 이전 track의 완료된 테스트 이력으로 보존한다.
 
 ## 운영 규칙
 
@@ -413,3 +413,130 @@ cd mate-api
 - Wiki Update Check: no new long-lived lesson or architecture document needed. This workflow added test coverage and updated `tasks/test.md`.
 - Linear update: MAT-7 moved to `In Progress + phase:review` after test workflow completion.
 - Finish Gate: validation passed, no new dependency added, no new lesson/architecture note needed.
+
+---
+
+## Active. MAT-22 industry master internal bulk upsert API test workflow
+
+### Matrix source
+
+- Approval: user approved the MAT-22 matrix on 2026-07-02.
+- Active track: `MAT-22-industry-master-internal-bulk-upsert-api`.
+- Linear issue: `MAT-22`.
+- Parent issue: `MAT-14`.
+- Depends on: `MAT-7`.
+- Implementation slice: `tasks/implement.md` I1. Internal bulk upsert API contract.
+- Context rollover: previous `bid-notice-query-api` and `MAT-7-industry-master-backend` test records are preserved above.
+- Existing coverage:
+  - `IndustryMasterServiceIntegrationTest` verifies `IndustryMasterUseCase.upsertAll()` -> `getIndustryByCode()` application meaning and seeded category lookup.
+  - `IndustryMasterServiceTest` and `IndustryMasterPersistenceAdapterTest` cover application and persistence industry master policies.
+  - `NaraSourcePayloadControllerTest` provides the internal controller `@WebMvcTest` pattern used for MAT-22.
+- New production surface:
+  - `IndustryMasterInternalController`
+  - `IndustryMasterBulkUpsertRequest`
+  - `IndustryMasterInternalWebMapper`
+  - `IndustryMasterBulkUpsertResponse`
+
+### [x] MAT-22-T1. Internal bulk upsert success contract and command mapping
+
+#### Goal
+
+Verify that the internal HTTP API accepts a valid Nara industry master bulk request, delegates to `IndustryMasterUseCase.upsertAll()`, preserves application field meaning in commands, applies the default `ETC` category for empty category codes, and returns the expected `CommonResponse` count contract.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/industry/IndustryMasterInternalControllerTest.kt`
+
+#### Scenarios
+
+- A valid bulk request returns 200 OK with `requestKey`, `receivedCount`, `insertedCount`, `updatedCount`, and `skippedCount`.
+- Request item fields map to `IndustryMasterUpsertCommand` with the same application meaning.
+- `active` maps to `isActive`.
+- Nullable `registeredAt` and `changedAt` remain null when omitted.
+- Empty `categoryCodes` maps to `ETC`.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*IndustryMasterInternalControllerTest'
+```
+
+#### Result
+
+- `IndustryMasterInternalControllerTest`: passed.
+- Added internal bulk upsert success contract coverage.
+- Added command mapping coverage for application fields, `active` -> `isActive`, nullable source timestamps, and empty `categoryCodes` -> `ETC`.
+- Wiki Update Check: no new long-lived lesson or architecture document needed. This slice added test coverage for the MAT-22 web adapter contract.
+
+### [x] MAT-22-T2. Internal bulk upsert request validation failures
+
+#### Goal
+
+Verify that invalid internal bulk upsert requests fail at the HTTP boundary and never call the use case.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/industry/IndustryMasterInternalControllerTest.kt`
+
+#### Scenarios
+
+- Unsupported `source` returns 400 `C001` and does not call `upsertAll`.
+- Unsupported `operation` returns 400 `C001` and does not call `upsertAll`.
+- Empty `items` returns 400 `C001` and does not call `upsertAll`.
+- Blank item `code` returns 400 `C001` and does not call `upsertAll`.
+- Blank item `name` returns 400 `C001` and does not call `upsertAll`.
+- Malformed JSON returns 400 `C001` and does not call `upsertAll`.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*IndustryMasterInternalControllerTest'
+```
+
+#### Result
+
+- `IndustryMasterInternalControllerTest`: passed.
+- Added validation failure coverage for unsupported `source`, unsupported `operation`, empty `items`, blank item `code`, blank item `name`, and malformed JSON.
+- Verified validation failures return 400 `C001` and do not call `IndustryMasterUseCase.upsertAll()`.
+- Wiki Update Check: no new long-lived lesson or architecture document needed. This slice added HTTP validation coverage for the MAT-22 web adapter contract.
+
+### [x] MAT-22-T3. Industry internal API focused and full regression
+
+#### Goal
+
+Verify MAT-22 tests together with the existing industry regression suite and then the full backend test suite.
+
+#### Target test files
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/industry/IndustryMasterInternalControllerTest.kt`
+- Existing `*Industry*Test` suite
+
+#### Scenarios
+
+- MAT-22 internal controller tests keep passing.
+- Existing MAT-7 industry master domain, service, persistence, and integration tests keep passing.
+- Full backend regression suite passes.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*Industry*Test'
+./gradlew test
+```
+
+#### Result
+
+- PASS: `./gradlew test --tests '*Industry*Test'`
+- PASS: `./gradlew test`
+
+### MAT-22 final result
+
+- `IndustryMasterInternalControllerTest`: passed.
+- MAT-22 internal API tests now cover success response contract, web DTO to application command mapping, `ETC` default category fallback, nullable timestamps, and validation failure boundaries.
+- Industry focused regression suite passed.
+- Full backend test suite passed.
+- Wiki Update Check: no new long-lived lesson or architecture document needed. This workflow added HTTP adapter test coverage and updated `tasks/test.md`.
+- Finish Gate: validation passed, scope limited to MAT-22 test workflow and existing MAT-22 implementation surface, no new dependency added, no secret/logging exposure identified.
