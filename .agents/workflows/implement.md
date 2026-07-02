@@ -23,6 +23,7 @@ description:
    - 값이 다르면 새 작업 범위다. 이전 track이 커밋됐고 필수 test/review/inspect에 미해결 사항이 없는지 확인하라.
    - 이전 track이 미완료이거나 uncommitted이면 기존 문서를 지우지 말고 blocker를 보고하라.
    - 이전 track이 닫혔다면 `tasks/implement.md`만 새 track의 빈 작업표로 교체하라. 다른 workflow의 task 문서는 수정하지 마라.
+   - 새 `tasks/implement.md`를 만들 때 최상단에 `Handoff Summary` 섹션을 포함하라. 이 섹션은 downstream workflow가 전체 구현 로그를 읽지 않고도 다음 단계를 시작할 수 있는 짧은 요약이다.
    - 이전 내용을 archive 파일로 옮기지 마라. 이력은 Git에서 조회한다.
 
 4. **작업 분할 (Vertical Slicing)**:
@@ -88,6 +89,7 @@ description:
       - `Validation run`
       - 구현 agent는 테스트나 리뷰를 위한 안내를 작성하지 않는다.
       - 후속 workflow는 변경된 코드와 실제 상태를 기준으로 독립적으로 판단한다.
+      - 파일 최상단의 `Handoff Summary`를 최신 상태로 갱신하라. summary에는 `Track`, `Implemented slices`, `Changed files`, `Behavior changed`, `Validation`, `Known gaps/risks`, `Next phase`만 짧게 남긴다.
    f. **Wiki Update Check**: slice 완료 후 아래를 판단하라.
       - Linear issue의 Implement 상태 또는 코멘트를 갱신해야 하는가?
       - 모든 구현 조각이 완료되면 Linear issue를 `In Progress + phase:test`로 넘긴다. Linear 도구를 사용할 수 없으면 최종 응답에 필요한 상태 업데이트를 명시한다.
