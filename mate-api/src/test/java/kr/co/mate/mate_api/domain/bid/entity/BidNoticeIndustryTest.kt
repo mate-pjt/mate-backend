@@ -1,6 +1,6 @@
 package kr.co.mate.mate_api.domain.bid.entity
 
-import kr.co.mate.mate_api.domain.company.entity.Industry
+import kr.co.mate.mate_api.domain.industry.entity.Industry
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
@@ -14,7 +14,7 @@ class BidNoticeIndustryTest {
         @Test
         fun isMainOmitted_defaultsToFalse() {
             val bidNotice = createBidNotice()
-            val industry = Industry(name = "토목")
+            val industry = Industry(code = "0001", name = "토목")
 
             val bidNoticeIndustry =
                 BidNoticeIndustry(
@@ -31,7 +31,7 @@ class BidNoticeIndustryTest {
         @Test
         fun isMainExplicitTrue_preserved() {
             val bidNotice = createBidNotice()
-            val industry = Industry(name = "건축")
+            val industry = Industry(code = "0002", name = "건축")
 
             val bidNoticeIndustry =
                 BidNoticeIndustry(

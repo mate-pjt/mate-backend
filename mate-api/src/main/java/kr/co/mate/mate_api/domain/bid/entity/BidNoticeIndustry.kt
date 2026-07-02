@@ -1,6 +1,6 @@
 package kr.co.mate.mate_api.domain.bid.entity
 
-import kr.co.mate.mate_api.domain.company.entity.Industry
+import kr.co.mate.mate_api.domain.industry.entity.Industry
 
 class BidNoticeIndustry(
     val bidNotice: BidNotice,
