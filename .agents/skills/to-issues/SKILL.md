@@ -1,6 +1,6 @@
 ---
 name: to-issues
-description: Use when converting an approved plan, spec, PRD, or test matrix into independently implementable vertical slices in the workflow-specific task document.
+description: Use when converting an approved plan, spec, PRD, or test matrix into independently implementable vertical slices for user approval.
 ---
 
 # To Issues
@@ -14,16 +14,9 @@ Break approved work into small, verifiable slices that the implement or test wor
 3. Inspect the relevant codebase area when needed to avoid speculative tasks.
 4. Create slices that are independently verifiable and ordered by dependency.
 5. Prefer thin vertical slices over horizontal layer-only chunks, except when test workflow explicitly groups by layer.
-6. Write or update the correct workflow task document using `[ ]`, `[/]`, and `[x]` task markers:
-   - implementation slices: `tasks/implement.md`
-   - test slices: `tasks/test.md`
-   - review follow-ups: `tasks/review.md`
-   - inspect preflight criteria or current QC queue: `tasks/inspect.md`
-7. Compare `implementation_plan.md` `active_track` with the target task document `track` before writing:
-   - preserve completed slices when the track is unchanged.
-   - when a different previous track is fully closed, replace only the current workflow's task document and set its `track` to the new value.
-   - never create a task archive; use Git history.
-8. Read `references/original-guidance.md` only when deeper tracer-bullet or issue-writing guidance is needed.
+6. Present the slices to the user for approval.
+7. If a persistent status update is needed, use a short Linear comment or final response summary.
+8. Do not create a task archive; use Git, PRs, Linear, and LLM Wiki for durable history.
 
 ## Slice Rules
 
