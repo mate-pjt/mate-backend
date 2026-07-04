@@ -9,32 +9,14 @@ description:
 1. `.agents/skills/mate-conventions-check/scripts/refresh-rules.sh`를 실행하여 헌법 규칙을 읽어라.
 
 2. **Upstream context preflight (필수)**:
-   - 리뷰 전에 아래 문서를 반드시 읽어라.
-     - Linear issue/project track
-     - `../mate-docs/llms.md`
-     - `implementation_plan.md`
-     - `tasks/implement.md`의 track metadata와 `Handoff Summary`
-     - `tasks/test.md`의 track metadata와 `Handoff Summary`
-     - `tasks/review.md`
-   - `tasks/implement.md`와 `tasks/test.md` 전체를 먼저 읽지 마라. 각 `Handoff Summary`와 `git diff --name-only`를 비교하고, 누락/충돌/불충분한 경우에만 필요한 detail 섹션을 열어라.
-   - 사용자가 Linear issue를 직접 지정하지 않았다면 `현재 브랜치 MAT key` -> `current-focus + repo:mate-backend` -> `git diff와 같은 active_track의 repo:mate-backend issue` 순서로 리뷰 대상 후보를 식별하라.
-   - 후보 issue는 리뷰 범위를 좁히는 힌트일 뿐이다. findings는 반드시 실제 코드, 테스트, migration, 설정, git diff를 기준으로 판단하라.
-   - 후보가 여러 개면 변경 파일과 issue의 연결 근거를 보고하고, 리뷰 시작 전에 대상 issue 확인을 받아라.
-   - Linear issue에서 Implement/Test 상태를 확인하고 리뷰 범위 후보를 확인하되, 리뷰 findings는 반드시 실제 코드, 테스트, git diff를 직접 분석해서 도출하라.
+   - 공통 Linear/track/source-of-truth 판단은 `../mate-docs/docs/architecture/workflow-preflight-policy.md`를 따른다.
+   - `../mate-docs/llms.md`는 목차로만 사용하고, 필요한 장기 문서 하나만 연다.
    - `../mate-docs/docs/architecture/agent-eval-checks.md`의 Start Gate를 확인하라.
-   - Linear issue, task 문서, 실제 git diff가 서로 다른 진행 상태를 말하면 리뷰 findings 전에 context mismatch로 보고하라.
-   - 작업 시작 시 Linear issue가 `phase:review`인지 확인하고, 맞다면 `In Progress + phase:review`로 맞춘다. 맞지 않으면 먼저 context mismatch를 보고한다.
-   - `tasks/implement.md`에서 완료된 구현 slice의 `Changed files`, `Behavior changed`, `Acceptance criteria result`, `Validation run`은 범위 확인과 문맥 정합성 검사용으로만 확인하라.
+   - `tasks/implement.md`, `tasks/test.md`의 `Handoff Summary`와 `git diff --name-only`로 리뷰 범위를 먼저 확인하라. detail 섹션은 summary가 없거나 충돌하거나 부족할 때만 연다.
    - 구현자가 남긴 완료 기록을 리뷰 관점이나 안전성 판단의 정답으로 간주하지 마라.
-   - `tasks/test.md`에서 해당 구현 slice에 대해 실제로 작성/실행된 테스트와 남은 테스트 공백을 확인하라.
-   - `git status`, `git diff --name-only`, 필요하면 `git diff`로 실제 변경 범위를 확인하라.
+   - 후보 issue와 task 문서는 범위 힌트일 뿐이다. findings는 반드시 실제 코드, 테스트, migration, 설정, git diff를 기준으로 판단하라.
    - 변경된 production 코드, 테스트 코드, 설정, DB migration, 문서 계약을 독립적으로 분석해서 리뷰 범위를 결정하라.
-   - 구현 작업표, 테스트 작업표, 실제 diff가 서로 맞지 않으면 리뷰 findings 전에 "context mismatch"로 먼저 보고하라.
-   - `implementation_plan.md`, `tasks/implement.md`, `tasks/test.md`의 track이 모두 같은지 확인하라. 다르면 현재 track의 구현/테스트 완료 기록이 준비되지 않은 것이므로 중단하라.
-   - `tasks/review.md`의 track만 다르고 이전 review finding이 모두 해결·커밋됐다면 `tasks/review.md`만 현재 track의 빈 작업표로 교체하라.
    - 새 `tasks/review.md`를 만들 때 최상단에 `Handoff Summary` 섹션을 포함하라.
-   - 이전 track에 미해결 finding이나 uncommitted review fix가 있으면 기존 내용을 보존하고 blocker를 보고하라.
-   - 같은 track이면 해결된 finding도 현재 큰 작업 범위가 끝날 때까지 유지하고 archive 파일은 만들지 마라.
 
 3. 이번 작업에서 변경된 모든 파일을 나열하라 (`git diff --name-only`).
 
