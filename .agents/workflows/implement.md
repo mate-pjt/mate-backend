@@ -11,6 +11,8 @@ description:
 2. 유저가 승인한 설계안(`implementation_plan.md`)을 읽어라. 승인된 설계안이 없으면 "먼저 `/설계`를 실행해주세요."라고 안내하고 멈춰라.
 
 3. **Track lifecycle preflight (필수)**:
+   - 공통 Linear/track/source-of-truth 판단은 `../mate-docs/docs/architecture/workflow-preflight-policy.md`를 따른다.
+   - Context Pack은 필수가 아니다. 이미 있거나 cross-repo/장기 작업처럼 반복 조회 비용이 큰 경우에만 `tasks/context/MAT-xx.md`를 읽거나 생성을 제안하라.
    - `implementation_plan.md`의 `active_track`과 `tasks/implement.md`의 `track`을 비교하라.
    - 사용자 메시지, 대화 맥락, 현재 브랜치명에서 Linear issue/project track을 확인하라. 브랜치명에 `MAT-123` 같은 key가 있으면 우선 사용하라.
    - 사용자가 Linear issue를 직접 지정하지 않았다면 스스로 후보를 찾되, 순서는 `현재 브랜치 MAT key` -> `current-focus + repo:mate-backend + unblocked` -> `active project 안의 repo:mate-backend + unblocked`이다.
@@ -52,28 +54,8 @@ description:
 6. **수직적 구현 루프 (조각 하나당 반복)**:
    a. **변경 범위 원칙**: 한 번에 한 논리적 slice만 구현하라. 파일 수를 맞추려고 구조를 비틀지 마라. 좋은 패키지 구조와 도메인 모델을 우선하되, 변경 범위는 유저가 리뷰 가능한 크기로 유지하라.
    a-1. **Code comment policy**:
-      - 새 코드 또는 의미가 바뀐 코드에는 한국어 주석을 남겨라.
-      - 주석은 파일을 처음 여는 사람이 역할을 바로 이해할 수 있게 쓴다.
-      - 주석은 현재 workflow 단계가 아니라 코드의 현재 책임, 사용 위치, 동작 방식, 값의 의미를 설명한다.
-      - 필요한 경우, 특히 처리 과정이 복잡하거나 유저와 논의해 정한 정책이라면 "어떻게 작동하는지"도 함께 적는다.
-      - 다음에는 class/interface/file 수준 KDoc 또는 SQL 주석을 반드시 남긴다:
-        - request/response DTO, command, result, read model
-        - use case, service, port, adapter
-        - migration에서 새로 추가되는 주요 table/column/constraint
-        - 외부 시스템 필드와 내부 도메인 의미가 달라지는 값
-        - soft delete, idempotency, unique constraint, bulk 처리 정책
-      - public/protected 함수와 interface 함수에는 간략한 KDoc을 남긴다.
-      - private 함수도 정책 판단, 검증, 변환, transaction 경계, 외부 시스템 의미, 복잡한 처리 과정을 담으면 간략한 KDoc을 남긴다.
-      - 주석 예시는 다음 톤을 따른다:
-        - "프로필 저장을 위해 외부에서 controller에 요청할 때 사용하는 DTO다."
-        - "업종 마스터 저장을 위해 application service가 DB 저장 계층에 전달하는 값이다."
-        - "DB에서 조회한 업종 마스터를 application service로 돌려줄 때 사용하는 read model이다."
-        - "업종 마스터 목록을 bulk로 저장하거나 갱신한다."
-        - "같은 업종-대분류 매핑이 중복 저장되지 않도록 categoryCodes 중복을 제거한다."
-      - "M1/M2/M3에서", "나중에", "후속 slice에서", "테스트를 위해" 같은 workflow 단계 의존 주석을 코드에 남기지 않는다.
-      - 단순 getter, 자명한 private helper, 반복되는 필드에는 기계적으로 주석을 달지 않는다.
-      - 단, 값의 의미가 헷갈리는 필드에는 KDoc 또는 가까운 주석으로 설명한다.
-      - 구현 완료 전 mate-conventions-check 단계에서 주석이 코드의 현재 동작과 어긋나지 않는지 확인한다.
+      - 새 코드와 의미가 바뀐 public API에는 역할 중심 주석/KDoc을 남긴다.
+      - 상세 기준은 `.agents/rules/10_code_comments.md`를 따른다.
    b. **헌법 체크**: 파일 작성 후 `mate-conventions-check` 스킬을 돌려라.
       - Entity: `@Setter`/`@Data` 없음, 양방향 매핑 없음 (`@ManyToOne` 단방향만)
       - Exception: `MateException` + `ErrorCode` 패턴 사용
