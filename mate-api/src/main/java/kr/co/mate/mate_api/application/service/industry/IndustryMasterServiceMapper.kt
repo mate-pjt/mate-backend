@@ -1,13 +1,21 @@
 package kr.co.mate.mate_api.application.service.industry
 
 import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterUpsertCommand
+import kr.co.mate.mate_api.application.port.input.industry.query.IndustrySearchQuery
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryCategoryResult
+import kr.co.mate.mate_api.application.port.input.industry.result.IndustryFilterCategoryResult
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryMasterResult
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryMasterUpsertResult
+import kr.co.mate.mate_api.application.port.input.industry.result.IndustrySearchItemResult
+import kr.co.mate.mate_api.application.port.input.industry.result.IndustrySearchResult
 import kr.co.mate.mate_api.application.port.out.industry.command.IndustryMasterSaveCommand
+import kr.co.mate.mate_api.application.port.out.industry.query.IndustrySearchPortQuery
 import kr.co.mate.mate_api.application.port.out.industry.result.IndustryCategoryReadModel
+import kr.co.mate.mate_api.application.port.out.industry.result.IndustryFilterCategoryReadModel
 import kr.co.mate.mate_api.application.port.out.industry.result.IndustryMasterReadModel
 import kr.co.mate.mate_api.application.port.out.industry.result.IndustryMasterSaveResult
+import kr.co.mate.mate_api.application.port.out.industry.result.IndustrySearchItemReadModel
+import kr.co.mate.mate_api.application.port.out.industry.result.IndustrySearchReadModel
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -78,4 +86,60 @@ fun IndustryCategoryReadModel.toResult(): IndustryCategoryResult =
         isActive = isActive,
     )
 
+/**
+ * 업종 검색 조건에서 blank 값을 제거한다.
+ *
+ * 화면의 `전체` 대분류 선택은 categoryCode를 보내지 않는 방식으로 표현하므로,
+ * 빈 문자열도 조건 없음과 동일하게 다룬다.
+ */
+fun IndustrySearchQuery.normalize(): IndustrySearchQuery =
+    IndustrySearchQuery(
+        categoryCode = categoryCode.normalizeBlank(),
+        keyword = keyword.normalizeBlank(),
+    )
+
+/**
+ * application 검색 조건을 persistence 검색 조건으로 변환한다.
+ */
+fun IndustrySearchQuery.toPortQuery(): IndustrySearchPortQuery =
+    IndustrySearchPortQuery(
+        categoryCode = categoryCode,
+        keyword = keyword,
+    )
+
+/**
+ * persistence 대분류 count read model을 application result로 변환한다.
+ */
+fun IndustryFilterCategoryReadModel.toResult(): IndustryFilterCategoryResult =
+    IndustryFilterCategoryResult(
+        code = code,
+        name = name,
+        displayMode = displayMode,
+        sortOrder = sortOrder,
+        industryCount = industryCount,
+    )
+
+/**
+ * persistence 업종 검색 결과를 application result로 변환한다.
+ */
+fun IndustrySearchReadModel.toResult(): IndustrySearchResult =
+    IndustrySearchResult(
+        items = items.map { it.toResult() },
+        totalCount = totalCount,
+    )
+
+/**
+ * persistence 업종 검색 item을 application result item으로 변환한다.
+ */
+fun IndustrySearchItemReadModel.toResult(): IndustrySearchItemResult =
+    IndustrySearchItemResult(
+        code = code,
+        name = name,
+        classificationCode = classificationCode,
+        classificationName = classificationName,
+        categoryCodes = categoryCodes,
+    )
+
 private fun LocalDateTime?.toApplicationOffsetDateTime(zoneId: ZoneId): OffsetDateTime? = this?.atZone(zoneId)?.toOffsetDateTime()
+
+private fun String?.normalizeBlank(): String? = this?.trim()?.takeIf { it.isNotEmpty() }

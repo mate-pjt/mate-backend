@@ -37,12 +37,13 @@ description:
      "QC 파이프라인(빌드, 테스트, 아키텍처, 커버리지)을 통과했습니다. 제안 커밋 메시지는 다음과 같습니다. 승인해주시면 commit/push/PR 생성을 진행하겠습니다."
 
 6. **보고 원칙**
-   - inspect workflow는 코드와 작업 문서를 수정하지 않는다.
+   - inspect workflow는 QC/PR 준비 중에는 코드와 작업 문서를 수정하지 않는다.
    - 최종 QC 결과, 변경 요약, 남은 위험, 커밋 메시지 제안은 final response로 보고한다.
    - 사용자 승인 전에는 `git add`, `git commit`, `git push`, PR 생성을 실행하지 않는다.
    - 사용자 승인 후에만 commit/push/PR 생성과 Linear issue PR 링크 업데이트를 수행한다.
    - `tasks/inspect.md`는 실행 로그를 누적하는 파일이 아니라, 커밋 전 점검 기준과 현재 점검 대기 항목을 확인하는 preflight 문서로만 사용한다.
-   - inspect는 track rollover를 수행하지 않는다. task 문서의 초기화는 implement/test/review workflow가 각자 담당한다.
+   - inspect는 QC 전에 track rollover를 수행하지 않는다.
    - Wiki Update Check를 검증하라. 필요한 Linear 상태 업데이트 또는 `../mate-docs/docs` 업데이트가 누락됐으면 파일을 직접 수정하지 말고 final response에 누락 항목으로 보고한다.
-   - QC 통과 후 Linear issue를 `In Review + phase:pr`로 넘긴다. PR merge 이후에만 Done 전환을 제안한다.
-   - inspect workflow는 PR 완료 후 task 파일을 자동 초기화하지 않는다. 다음 track 시작 시 각 workflow의 lifecycle preflight가 자기 task 파일만 정리한다.
+   - QC 통과 후 Linear issue는 `In Review`로 유지하고, PR merge 이후에만 Done 전환을 제안한다.
+   - 사용자가 "PR merge했다", "이 작업 끝났다", "정리해"라고 말하면 task 파일 초기화 여부를 먼저 물어본다.
+   - 사용자가 task 초기화를 승인하면 `.agents/bin/workflow approve task-reset` 후 `.agents/bin/workflow reset-tasks`를 실행해 `tasks/implement.md`, `tasks/test.md`, `tasks/review.md`, `tasks/inspect.md`를 빈 Handoff Summary 템플릿으로 교체한다.

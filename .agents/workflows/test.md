@@ -39,7 +39,7 @@ description:
    - 실패 시 즉시 `diagnose` 스킬을 활성화하여 [재현 -> 가설 설정 -> 계측 -> 수정]을 진행하라 (최대 3회).
    - 성공 시 Wiki Update Check를 수행하라.
      - Linear issue의 Test 상태 또는 코멘트를 갱신해야 하는지 확인하라.
-     - 테스트가 완료되면 Linear issue를 `In Progress + phase:review`로 넘긴다. Linear 도구를 사용할 수 없으면 최종 응답에 필요한 상태 업데이트를 명시한다.
+     - 테스트가 완료되면 Linear issue는 `In Progress`로 유지하고, `tasks/test.md` Handoff Summary와 최종 응답에 `Next phase: review`를 명시한다.
      - `../mate-docs/docs/architecture/agent-eval-checks.md`의 Finish Gate를 확인하라.
      - 반복될 테스트 전략, flaky 회피 원칙, repo 간 계약 검증 방식이 생겼다면 `../mate-docs/docs/lessons` 또는 architecture 문서에 남겨라.
    - 단순 테스트 실행 로그는 기록하지 마라.

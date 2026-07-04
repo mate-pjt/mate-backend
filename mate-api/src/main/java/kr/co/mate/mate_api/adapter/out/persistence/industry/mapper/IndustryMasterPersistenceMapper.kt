@@ -1,11 +1,16 @@
 package kr.co.mate.mate_api.adapter.out.persistence.industry.mapper
 
 import kr.co.mate.mate_api.application.port.out.industry.result.IndustryCategoryReadModel
+import kr.co.mate.mate_api.application.port.out.industry.result.IndustryFilterCategoryReadModel
 import kr.co.mate.mate_api.application.port.out.industry.result.IndustryMasterReadModel
+import kr.co.mate.mate_api.application.port.out.industry.result.IndustrySearchItemReadModel
 import kr.co.mate.mate_api.generated.jooq.tables.records.IndustriesRecord
 import kr.co.mate.mate_api.generated.jooq.tables.records.IndustryCategoriesRecord
+import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRY_CATEGORIES
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.Record
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 
@@ -42,6 +47,33 @@ fun IndustryCategoriesRecord.toIndustryCategoryReadModel(): IndustryCategoryRead
         sortOrder = required(sortOrder, "저장된 업종 대분류 정렬 순서가 없습니다."),
         isActive = isActive ?: false,
     )
+
+/**
+ * 대분류별 업종 수를 포함한 조회 record를 application read model로 변환한다.
+ */
+fun Record.toIndustryFilterCategoryReadModel(): IndustryFilterCategoryReadModel =
+    IndustryFilterCategoryReadModel(
+        code = required(this[INDUSTRY_CATEGORIES.CODE], "저장된 업종 대분류 코드가 없습니다."),
+        name = required(this[INDUSTRY_CATEGORIES.NAME], "저장된 업종 대분류명이 없습니다."),
+        displayMode = required(this[INDUSTRY_CATEGORIES.DISPLAY_MODE], "저장된 업종 대분류 노출 방식이 없습니다."),
+        sortOrder = required(this[INDUSTRY_CATEGORIES.SORT_ORDER], "저장된 업종 대분류 정렬 순서가 없습니다."),
+        industryCount = required(this.get("industry_count", Long::class.java), "업종 대분류 count가 없습니다."),
+    )
+
+/**
+ * 업종 필터 조회 record를 application read model로 변환한다.
+ */
+fun Record.toIndustrySearchItemReadModel(categoryCodesByIndustryId: Map<Long, List<String>>): IndustrySearchItemReadModel {
+    val industryId = required(this[INDUSTRIES.ID], "저장된 업종 id가 없습니다.")
+
+    return IndustrySearchItemReadModel(
+        code = required(this[INDUSTRIES.CODE], "저장된 업종 코드가 없습니다."),
+        name = required(this[INDUSTRIES.NAME], "저장된 업종명이 없습니다."),
+        classificationCode = this[INDUSTRIES.CLASSIFICATION_CODE],
+        classificationName = this[INDUSTRIES.CLASSIFICATION_NAME],
+        categoryCodes = categoryCodesByIndustryId[industryId].orEmpty(),
+    )
+}
 
 private fun OffsetDateTime?.toApplicationLocalDateTime(): LocalDateTime? = this?.atZoneSameInstant(DEFAULT_ZONE_ID)?.toLocalDateTime()
 

@@ -1,9 +1,12 @@
 package kr.co.mate.mate_api.application.port.input.industry
 
 import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterUpsertCommand
+import kr.co.mate.mate_api.application.port.input.industry.query.IndustrySearchQuery
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryCategoryResult
+import kr.co.mate.mate_api.application.port.input.industry.result.IndustryFilterCategoryListResult
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryMasterResult
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryMasterUpsertResult
+import kr.co.mate.mate_api.application.port.input.industry.result.IndustrySearchResult
 
 /**
  * 업종 마스터 저장과 조회를 담당하는 application 진입점이다.
@@ -39,4 +42,16 @@ interface IndustryMasterUseCase {
      * 대분류는 나라장터 공식 업종분류가 아니라 Mate가 정의한 UX용 분류다.
      */
     fun getCategories(): List<IndustryCategoryResult>
+
+    /**
+     * 사용자 업종 필터 화면에 보여줄 Mate 대분류 목록과 대분류별 업종 수를 조회한다.
+     */
+    fun getFilterCategories(): IndustryFilterCategoryListResult
+
+    /**
+     * 사용자 업종 필터 화면에 보여줄 업종 목록을 조회한다.
+     *
+     * categoryCode가 없으면 화면의 `전체` 선택으로 보고 전체 active 업종을 가나다순으로 반환한다.
+     */
+    fun searchIndustries(query: IndustrySearchQuery): IndustrySearchResult
 }

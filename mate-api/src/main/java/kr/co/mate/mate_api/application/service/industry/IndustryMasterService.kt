@@ -2,9 +2,12 @@ package kr.co.mate.mate_api.application.service.industry
 
 import kr.co.mate.mate_api.application.port.input.industry.IndustryMasterUseCase
 import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterUpsertCommand
+import kr.co.mate.mate_api.application.port.input.industry.query.IndustrySearchQuery
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryCategoryResult
+import kr.co.mate.mate_api.application.port.input.industry.result.IndustryFilterCategoryListResult
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryMasterResult
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryMasterUpsertResult
+import kr.co.mate.mate_api.application.port.input.industry.result.IndustrySearchResult
 import kr.co.mate.mate_api.application.port.out.industry.IndustryMasterPort
 import kr.co.mate.mate_api.global.exception.IndustryErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -68,6 +71,24 @@ class IndustryMasterService(
         industryMasterPort
             .findCategories()
             .map { it.toResult() }
+
+    /**
+     * 사용자 업종 필터 화면에 보여줄 Mate 대분류 목록과 대분류별 업종 수를 조회한다.
+     */
+    override fun getFilterCategories(): IndustryFilterCategoryListResult =
+        IndustryFilterCategoryListResult(
+            categories = industryMasterPort.findFilterCategories().map { it.toResult() },
+        )
+
+    /**
+     * 사용자 업종 필터 화면에 보여줄 업종 목록을 조회한다.
+     *
+     * categoryCode가 없으면 화면의 `전체` 선택으로 보고 전체 active 업종을 조회한다.
+     */
+    override fun searchIndustries(query: IndustrySearchQuery): IndustrySearchResult =
+        industryMasterPort
+            .searchIndustries(query.normalize().toPortQuery())
+            .toResult()
 
     /**
      * 업종 저장 요청의 필수 값을 검증한다.
