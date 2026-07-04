@@ -1,41 +1,92 @@
-# 업종 마스터 internal bulk upsert API 설계안
+# 업종 마스터 raw ingest 리팩터링 설계안
 
 status: approved
-active_track: MAT-22-industry-master-internal-bulk-upsert-api
-linear_issue: MAT-22
+active_track: MAT-23-industry-master-raw-ingest-refactor
+linear_issue: MAT-23
 parent_issue: MAT-14
-depends_on: MAT-7
-enables: MAT-17
+refactors: MAT-22
+blocks: MAT-17
 
-## 0. 목적
+## 0. 이번 Track의 목적
 
-이번 track의 목표는 `mate-pipelines`가 수집한 나라장터 업종 마스터 데이터를 `mate-backend`에 bulk로 전달할 수 있는 internal HTTP API를 여는 것이다.
+이번 track의 목표는 MAT-22에서 만든 업종 마스터 internal bulk upsert API를 `원문 ingest + 즉시 정규화` 구조로 리팩터링하는 것이다.
 
-MAT-7에서 이미 업종 마스터의 핵심 저장 구조는 만들어졌다.
-
-```text
-IndustryMasterUseCase
--> IndustryMasterPort
--> jOOQ persistence adapter
--> industries / industry_categories / industry_category_mappings
-```
-
-하지만 MAT-7은 의도적으로 HTTP API를 만들지 않았다. 그래서 지금 `mate-pipelines`가 나라장터 `업종및근거법규서비스`를 호출해도 backend에 전달할 공식 계약이 없다.
-
-이번 track은 그 빈 칸을 채운다.
+MAT-22는 다음 흐름을 만들었다.
 
 ```text
 mate-pipelines / Airflow
--> backend internal bulk upsert API
+-> 나라장터 업종 API 응답을 item 목록으로 정리
+-> backend bulk upsert API 호출
 -> IndustryMasterUseCase.upsertAll()
--> industries 저장/갱신
+-> industries / industry_category_mappings 저장
 ```
 
-## 1. 도메인 기준
+이 방식은 동작하지만 공고 수집 흐름과 다르다. 공고는 나라장터 원문 JSON을 backend가 저장하고, backend가 그 원문을 기준으로 정규화한다.
 
-업종 마스터는 회사 보유 업종, 공고 요구 업종, 추천 조건이 함께 바라보는 공식 기준 데이터다.
+업종 마스터도 공식 기준 데이터다. 따라서 나라장터 응답 원문을 보존해야 변경 추적, 재처리, 디버깅, 공식 데이터 근거 확인이 가능하다.
 
-Mate에서 사용자에게는 `업종`이라고 말하지만, 도메인 의미는 `입찰 참가 자격 업종/면허`다.
+이번 track에서 확정한 새 흐름은 다음과 같다.
+
+```text
+mate-pipelines / Airflow
+-> 나라장터 업종 및 근거법규 API 호출
+-> 응답 원문 JSON을 backend raw ingest API로 전달
+
+mate-backend
+-> 업종 source payload snapshot 저장
+-> 같은 요청 안에서 payloadJson 파싱
+-> IndustryMasterUseCase.upsertAll()
+-> industries / industry_category_mappings 저장
+-> 처리 결과 반환
+```
+
+중요한 결정은 하나다.
+
+```text
+업종은 Airflow가 별도 process API까지 호출하지 않는다.
+backend ingest API 하나가 원문 저장과 즉시 정규화를 함께 처리한다.
+```
+
+## 1. 왜 공고와 완전히 똑같이 나누지 않는가
+
+공고 source payload는 다음 특성이 있다.
+
+- 매일 계속 들어온다.
+- page가 많다.
+- page 안의 일부 공고만 깨질 수 있다.
+- 기초금액, 면허제한, 참가가능지역, 첨부파일, AI 파싱 같은 후속 작업이 이어진다.
+- 원본 저장과 정규화 처리를 분리하면 재시도와 운영 추적이 쉽다.
+
+반면 업종 마스터는 성격이 다르다.
+
+- 공식 기준 데이터다.
+- 변경 빈도가 낮다.
+- 전체 목록을 다시 받아도 부담이 작다.
+- 응답 구조가 공고보다 단순하다.
+- 후속 task chain이 길지 않다.
+
+그래서 업종까지 다음처럼 쪼개면 과하다.
+
+```text
+save_industry_source_payload
+-> process_industry_source_payload
+-> validate_industry_mapping
+```
+
+1차에서는 backend API 하나에서 처리한다.
+
+```text
+raw ingest request
+-> source payload 저장
+-> 즉시 정규화
+-> 결과 응답
+```
+
+단, 나중에 운영자가 특정 snapshot을 재처리해야 할 수 있으므로 내부 구조는 reprocess API를 추가할 수 있게 둔다.
+
+## 2. 도메인 기준
+
+Mate에서 사용자에게는 `업종`이라고 말하지만, 도메인 의미는 `입찰 참가 자격 업종/면허`에 가깝다.
 
 매칭 기준은 업종명이 아니라 나라장터 공식 업종 코드다.
 
@@ -45,284 +96,352 @@ backend field          = code
 database column        = industries.code
 ```
 
-이번 API는 업종 마스터를 새로 해석하지 않는다. 나라장터 원천 필드를 HTTP DTO로 받아 application command로 변환하고, 기존 use case에 위임한다.
+`industries`는 나라장터 공식 업종 마스터를 정규화한 테이블이다.
 
-## 2. 왜 internal API인가
+`industry_categories`와 `industry_category_mappings`는 Mate 화면 필터용 대분류를 위한 테이블이다. 나라장터가 직접 주는 분류와 1:1로 같지 않다.
 
-Airflow가 직접 Mate 도메인 DB에 쓰는 방식은 피한다.
+이번 track은 공고별 면허제한을 다루지 않는다. 공고별 면허제한은 나중에 `bid_notice_industries` 또는 자격조건 구조에서 다룬다.
 
-이유는 다음과 같다.
+## 3. API 계약
 
-- 업종 코드 중복 처리와 soft delete 정책은 backend 도메인 규칙이다.
-- Mate 대분류 매핑 정책은 backend 기준 데이터와 연결된다.
-- pipelines가 DB schema를 알기 시작하면 backend와 pipelines가 같은 테이블 구조에 강하게 묶인다.
-- 나중에 validation, audit, auth, 실패 응답 정책을 backend에서 일관되게 다룰 수 있어야 한다.
+### 3.1 Endpoint
 
-따라서 pipelines의 책임은 "수집한 원천 데이터를 backend 계약에 맞춰 전달"하는 데까지다.
-
-backend의 책임은 "그 데이터를 Mate 업종 마스터로 검증하고 저장"하는 것이다.
-
-## 3. API 후보
-
-1차 후보는 다음과 같다.
+추천 endpoint는 다음과 같다.
 
 ```http
-POST /internal/v1/industries/bulk-upsert
+POST /internal/v1/nara/industry-master/source-payloads/ingest
 Content-Type: application/json
 ```
 
-이 endpoint는 사용자 화면용 API가 아니다. Airflow/pipelines 또는 내부 운영 작업이 호출하는 시스템 간 계약이다.
+이 API는 사용자 화면용 API가 아니다. Airflow/pipelines가 호출하는 내부 수집 계약이다.
 
-보안 정책은 현재 프로젝트의 internal API 관례를 따른다. 기존 internal source payload API가 별도 인증 없이 열려 있다면 이번 track도 같은 수준으로 맞추고, 별도 internal token은 후속 보안 track에서 다룬다.
+기존 공고 source payload endpoint가 `/internal/v1/nara/source-payloads`를 쓰고 있으므로, 업종은 `nara` namespace 아래에서 더 구체적인 resource를 둔다.
 
-## 4. Request 계약
+### 3.2 Request
 
-request는 batch 단위 metadata와 item 목록을 분리한다.
+request는 원천 수집 metadata와 나라장터 원문 JSON을 함께 보낸다.
 
 ```json
 {
-  "requestKey": "nara-industry-master:2026-07-02:001",
   "source": "NARA",
   "operation": "getIndstrytyBaseLawrgltInfoList",
-  "collectedAt": "2026-07-02T21:20:00",
-  "items": [
-    {
-      "code": "0031",
-      "name": "전기공사업",
-      "classificationCode": "04",
-      "classificationName": "전기/통신/소방",
-      "baseLawName": "전기공사업법",
-      "baseLawArticle": "제4조",
-      "baseLawUrl": "https://...",
-      "relatedRegulation": "관련 규정 원문",
-      "includedLicenseText": "포함 면허 원문",
-      "active": true,
-      "registeredAt": "2020-01-01T00:00:00",
-      "changedAt": "2025-01-01T00:00:00",
-      "categoryCodes": ["ELECTRIC_COMM_FIRE"]
+  "requestKey": "nara-industry-master:getIndstrytyBaseLawrgltInfoList:2026-07-02",
+  "requestParams": {
+    "pageNo": 1,
+    "numOfRows": 3000,
+    "indstrytyUseYn": "Y"
+  },
+  "payloadJson": {
+    "response": {
+      "header": {
+        "resultCode": "00",
+        "resultMsg": "NORMAL SERVICE."
+      },
+      "body": {
+        "items": [
+          {
+            "indstrytyCd": "0031",
+            "indstrytyNm": "전기공사업",
+            "indstrytyClCd": "04",
+            "indstrytyClNm": "전기/통신/소방",
+            "bsisLawNm": "전기공사업법"
+          }
+        ],
+        "totalCount": 1
+      }
     }
-  ]
+  },
+  "fetchedAt": "2026-07-02T21:20:00"
 }
 ```
 
-### 4.1 requestKey
+필드 의미는 다음과 같다.
 
-`requestKey`는 pipelines가 같은 batch를 재전송했을 때 추적할 수 있게 하는 값이다.
+- `source`: 외부 원천. 1차는 `NARA`만 허용한다.
+- `operation`: 나라장터 operation 이름. 1차는 `getIndstrytyBaseLawrgltInfoList`만 허용한다.
+- `requestKey`: 같은 수집 결과를 중복 전달했는지 판단하기 위한 key.
+- `requestParams`: 나라장터 호출에 사용한 파라미터.
+- `payloadJson`: 나라장터 응답 원문.
+- `fetchedAt`: Airflow가 원천 API 응답을 받은 시각.
 
-이번 track에서는 `requestKey`를 별도 DB 테이블에 저장해 완전한 idempotency ledger로 만들지는 않는다. 업종 자체는 `industries.code` 기준 upsert라서 같은 item이 다시 들어와도 결과가 안정적이다.
+### 3.3 Response
 
-다만 `requestKey`는 로그와 응답에 포함해 장애 분석에 사용할 수 있게 한다.
-
-후속으로 "업종 마스터 수집 실행 이력" 테이블이 필요해지면 `requestKey` unique 정책을 추가한다.
-
-### 4.2 source / operation
-
-이번 API는 나라장터 업종 마스터 전용 internal endpoint다.
-
-그래도 request에 `source`, `operation`을 포함하면 로그와 테스트에서 이 payload가 어떤 원천에서 왔는지 분명해진다.
-
-1차 허용값은 다음으로 제한한다.
-
-```text
-source = NARA
-operation = getIndstrytyBaseLawrgltInfoList
-```
-
-### 4.3 categoryCodes
-
-`categoryCodes`는 Mate 화면용 대분류 코드다.
-
-나라장터 API가 이 값을 직접 주는 것은 아니다. pipelines가 자동 매핑 결과를 넣을 수도 있고, backend가 기본값을 보정할 수도 있다.
-
-이번 track에서는 다음 정책을 추천한다.
-
-```text
-categoryCodes가 있으면 그대로 검증 후 저장한다.
-categoryCodes가 비어 있으면 ETC로 저장한다.
-존재하지 않는 categoryCode가 오면 요청을 실패시킨다.
-```
-
-이렇게 하면 pipelines가 초기에 완벽한 대분류 매핑을 못 해도 전체 수집은 가능하고, 미분류 업종은 `ETC`에서 후속 검토할 수 있다.
-
-## 5. Response 계약
-
-응답은 batch 결과를 사람이 바로 이해할 수 있게 숫자로 준다.
+응답은 원문 저장 결과와 정규화 결과를 함께 반환한다.
 
 ```json
 {
-  "requestKey": "nara-industry-master:2026-07-02:001",
-  "receivedCount": 100,
-  "insertedCount": 10,
-  "updatedCount": 90,
+  "sourcePayloadId": 12,
+  "requestKey": "nara-industry-master:getIndstrytyBaseLawrgltInfoList:2026-07-02",
+  "status": "PROCESSED",
+  "receivedItemCount": 2916,
+  "processedItemCount": 2916,
+  "failedItemCount": 0,
+  "insertedCount": 12,
+  "updatedCount": 2904,
   "skippedCount": 0
 }
 ```
 
-`IndustryMasterUseCase.upsertAll()`의 결과가 이미 insert/update/skip을 제공한다면 그대로 매핑한다.
+`IndustryMasterUseCase.upsertAll()`이 insert/update/skip을 이미 반환하면 그대로 사용한다. 현재 result가 더 단순하면 `processedItemCount` 중심으로 먼저 반환하고 세부 count는 후속으로 둔다.
 
-만약 현재 result가 그보다 단순하다면 이번 track에서는 기존 result를 최대한 그대로 노출하고, 부족한 세부 count는 후속 개선으로 둔다.
+## 4. 저장 구조
 
-## 6. Validation 정책
+업종 원문 snapshot 테이블을 추가한다.
 
-이번 API는 pipelines가 호출하는 내부 API지만, "내부니까 대충 받아도 된다"로 가지 않는다.
-
-필수값은 다음과 같다.
-
-- requestKey
-- source
-- operation
-- items
-- item.code
-- item.name
-
-`categoryCodes`는 비어 있을 수 있다. 비어 있으면 `ETC`로 보정한다.
-
-날짜 필드는 nullable로 둔다. 나라장터 값이 비어 있거나 형식이 바뀔 수 있기 때문이다.
-
-잘못된 요청은 400으로 응답한다.
-
-## 7. 부분 실패 정책
-
-이번 API는 "업종 마스터 batch 저장"이다. source payload처럼 원본 페이지에 여러 공고가 섞인 구조가 아니라, 기준 데이터 목록을 갱신하는 내부 계약에 가깝다.
-
-따라서 1차는 단순하게 간다.
+추천 이름은 다음과 같다.
 
 ```text
-request DTO 자체가 잘못됨 -> 전체 400
-필수값이 비어 있는 item 존재 -> 전체 400
-존재하지 않는 categoryCode 존재 -> 전체 400
-DB/system 오류 -> 전체 500
-정상 요청 -> use case에 bulk 위임
+industry_source_payloads
 ```
 
-개별 item만 제외하고 나머지를 저장하는 `PARTIALLY_PROCESSED` 방식은 이번 track에서 하지 않는다.
+추천 컬럼은 다음과 같다.
 
-그 정책은 공고 source payload처럼 "외부 원본 페이지 하나에 정상/비정상 item이 섞여 들어오는 수집 데이터"에 더 적합하다.
+```sql
+id BIGSERIAL PRIMARY KEY
+source VARCHAR(30) NOT NULL
+operation VARCHAR(100) NOT NULL
+request_key VARCHAR(200) NOT NULL UNIQUE
+request_params JSONB NOT NULL
+payload_json JSONB NOT NULL
+status VARCHAR(30) NOT NULL
+fetched_at TIMESTAMPTZ NOT NULL
+processed_at TIMESTAMPTZ
+item_count INTEGER NOT NULL DEFAULT 0
+processed_item_count INTEGER NOT NULL DEFAULT 0
+failed_item_count INTEGER NOT NULL DEFAULT 0
+error_message VARCHAR(1000)
+created_at TIMESTAMPTZ NOT NULL
+updated_at TIMESTAMPTZ NOT NULL
+```
 
-업종 마스터 internal API는 pipelines 쪽에서 request를 만들기 전에 최소한의 item 정제가 가능하므로, 실패를 빠르게 드러내는 쪽이 낫다.
-
-## 8. Layering 방향
-
-input web adapter는 얇게 둔다.
+1차 상태값은 단순하게 간다.
 
 ```text
-IndustryMasterInternalController
--> IndustryMasterInternalRequestMapper
--> IndustryMasterUseCase.upsertAll()
--> IndustryMasterInternalResponseMapper
+RECEIVED
+PROCESSED
+FAILED
 ```
 
-controller는 DTO validation과 HTTP status 결정만 담당한다.
-
-도메인 의미 검증과 저장 정책은 기존 application service와 persistence adapter에 둔다.
-
-jOOQ generated type은 web adapter에 노출하지 않는다.
-
-## 9. 파일/패키지 후보
-
-기존 패키지 구조를 따라 다음 위치를 추천한다.
+업종은 공고처럼 page 안의 일부 item 실패를 별도 DB failure row로 관리하지 않는다. 대신 다음 정책을 쓴다.
 
 ```text
-adapter/input/web/industry/
-  IndustryMasterInternalController.kt
-
-adapter/input/web/industry/request/
-  IndustryMasterBulkUpsertRequest.kt
-
-adapter/input/web/industry/response/
-  IndustryMasterBulkUpsertResponse.kt
-
-adapter/input/web/industry/mapper/
-  IndustryMasterInternalWebMapper.kt
+payload envelope가 깨짐 -> FAILED
+필수 item 필드가 깨짐 -> FAILED
+정규화 성공 -> PROCESSED
+같은 requestKey 재전송 -> 기존 결과 반환 또는 idempotent no-op
 ```
 
-테스트는 existing backend style에 맞춘다.
+`PARTIALLY_PROCESSED`는 이번 track에서 쓰지 않는다. 업종 마스터는 실패하면 전체를 고쳐 다시 수집하는 편이 운영상 단순하다.
+
+## 5. Idempotency 정책
+
+`requestKey`는 unique로 둔다.
+
+같은 `requestKey`가 다시 오면 기본 정책은 다음을 추천한다.
 
 ```text
-src/test/java/.../adapter/input/web/industry/
-  IndustryMasterInternalControllerTest.kt
-
-src/test/java/.../application/service/industry/
-  existing IndustryMasterServiceIntegrationTest 보강 가능
+이미 PROCESSED -> 기존 sourcePayloadId와 결과 반환
+이미 FAILED -> 409 Conflict 또는 기존 실패 결과 반환
+처리 중 상태 없음 -> 이번 track에서는 고려하지 않음
 ```
 
-실제 파일 수와 위치는 기존 `bid` web adapter 패턴을 먼저 보고 맞춘다.
+업종 ingest는 한 요청 안에서 원문 저장과 즉시 정규화를 처리하므로 `PROCESSING` 상태는 1차에서 두지 않아도 된다.
 
-## 10. MAT-17과의 계약
+단, 구현 중 transaction 경계 때문에 `RECEIVED`가 남을 수 있다면 `RECEIVED` 재처리 정책을 명확히 해야 한다. 1차 추천은 한 transaction 안에서 저장과 정규화까지 완료해 중간 상태를 남기지 않는 것이다.
 
-MAT-17 pipelines 구현은 이 API가 생긴 뒤 다음 흐름을 따른다.
+## 6. 정규화 정책
+
+backend는 `payloadJson`에서 나라장터 item 목록을 파싱한다.
+
+추천 parser 이름은 다음과 같다.
+
+```text
+NaraIndustryMasterPayloadParser
+```
+
+parser는 다음을 수행한다.
+
+- 나라장터 resultCode/resultMsg 확인
+- body.items 배열 추출
+- item별 업종 코드/명/분류/근거법규 필드 추출
+- `IndustryMasterUpsertCommand`로 변환 가능한 중간 result 생성
+- item count 계산
+
+필수 필드는 다음이다.
+
+```text
+indstrytyCd -> code
+indstrytyNm -> name
+```
+
+nullable로 받을 수 있는 필드는 다음이다.
+
+```text
+classificationCode
+classificationName
+baseLawName
+baseLawArticle
+baseLawUrl
+relatedRegulation
+includedLicenseText
+registeredAt
+changedAt
+```
+
+Mate 대분류는 나라장터 원문에 직접 들어 있는 값이 아니다.
+
+따라서 이번 track의 대분류 매핑 정책은 다음 중 기존 MAT-7/MAT-22 구현과 호환되는 쪽으로 간다.
+
+```text
+1차 기본값: categoryCodes가 없으면 ETC
+자동 매핑 테이블/룰이 이미 있으면 parser 이후 application service에서 적용
+존재하지 않는 categoryCode가 생기는 흐름은 만들지 않음
+```
+
+pipelines는 대분류를 최종 확정하지 않는다.
+
+## 7. Layering 방향
+
+web adapter는 원문 ingest 요청을 application command로 넘기는 얇은 경계다.
+
+추천 흐름은 다음과 같다.
+
+```text
+IndustryMasterSourcePayloadController
+-> IndustryMasterSourcePayloadIngestRequest.toCommand()
+-> IndustryMasterSourcePayloadIngestionUseCase.ingest()
+-> industry source payload 저장
+-> NaraIndustryMasterPayloadParser.parse(payloadJson)
+-> IndustryMasterUseCase.upsertAll(commands)
+-> source payload 상태 PROCESSED/FAILED 기록
+-> IndustryMasterSourcePayloadIngestResponse
+```
+
+구현할 때 기존 MAT-22 파일을 그대로 살릴지, 이름을 바꿀지는 실제 코드 수정 slice에서 결정한다. 다만 최종 public class 이름은 bulk upsert가 아니라 source payload ingest 의미를 가져야 한다.
+
+## 8. 기존 MAT-22와의 관계
+
+MAT-22는 완료된 1차 구현 이력으로 둔다.
+
+이번 track은 MAT-22를 되돌리는 작업이 아니라, 새 이슈와 새 commit으로 API 계약을 더 나은 방향으로 리팩터링하는 작업이다.
+
+구현 agent는 다음을 확인한다.
+
+- MAT-22의 `/internal/v1/industries/bulk-upsert` API를 유지할지 제거할지.
+- 유지한다면 사용처가 없는 internal legacy API가 되어 혼란이 생기지 않는지.
+- 제거한다면 controller/request/response/test 이름과 OpenAPI 문서를 새 계약으로 정리할지.
+
+추천은 1차에서 제거 또는 교체다. 아직 pipelines가 bulk upsert API에 강하게 의존하기 전이므로, 두 internal API를 동시에 둘 이유가 약하다.
+
+## 9. MAT-17과의 계약
+
+MAT-17 pipelines 구현은 MAT-23 완료 후 다음 흐름으로 맞춘다.
 
 ```text
 collect_nara_industry_master
 -> 나라장터 getIndstrytyBaseLawrgltInfoList 호출
--> page/item을 backend request DTO 형태로 변환
--> POST /internal/v1/industries/bulk-upsert
--> response count 로깅
+-> response JSON 원문 보존
+-> POST /internal/v1/nara/industry-master/source-payloads/ingest
+-> response count/status 로깅
 ```
 
-pipelines는 `industries` 테이블에 직접 쓰지 않는다.
+pipelines가 하지 않는 일은 다음과 같다.
 
-pipelines는 Mate 대분류를 최종 확정하는 주체도 아니다. 다만 초기 자동 매핑 결과를 `categoryCodes`로 전달할 수 있다.
+- `industries` 테이블 직접 write
+- Mate 대분류 최종 확정
+- 나라장터 item을 backend command 형태로 직접 정규화
+- 별도 process API 호출
 
-## 11. 비범위
+pipelines는 수집과 전달에 집중한다.
+
+## 10. 비범위
 
 이번 track에서 하지 않는다.
 
-- 나라장터 업종 API client 구현
-- Airflow DAG 구현
+- Airflow DAG/client 구현
 - 사용자 화면용 업종 필터 조회 API
-- 관리자 수정/삭제/restore API
+- 관리자 업종 추가/수정/삭제/restore API
 - 관리자 대분류 수동 보정 API
 - 공고별 면허제한 API 수집
 - `bid_notice_industries` 저장
 - 회사 보유 업종 입력 모델
-- source payload 저장 테이블로 업종 마스터 원본을 보존하는 구조
+- 운영자용 reprocess API
+- 공고 source payload 구조 변경
 
-## 12. 테스트 기준
+## 11. 테스트 기준
 
 focused test로 다음을 검증한다.
 
-- 정상 bulk request가 200/201 계열 성공 응답을 반환한다.
-- request item이 `IndustryMasterUpsertCommand`로 정확히 변환된다.
-- 같은 code를 다시 보내도 중복 row가 생기지 않는다.
-- categoryCodes가 비어 있으면 `ETC`로 저장된다.
-- 존재하지 않는 categoryCode가 오면 실패한다.
-- 필수값 누락 시 400 응답을 반환한다.
-- response에 requestKey와 처리 count가 포함된다.
+- raw payload ingest request가 성공하면 source payload snapshot이 저장된다.
+- 저장된 payloadJson에서 업종 item이 파싱된다.
+- parser 결과가 `IndustryMasterUseCase.upsertAll()`로 전달된다.
+- 정상 요청 응답에 sourcePayloadId, requestKey, status, count가 포함된다.
+- 같은 requestKey 재전송 시 중복 snapshot이 생기지 않는다.
+- 나라장터 resultCode 실패 또는 envelope 오류는 FAILED로 기록된다.
+- 필수 업종 코드/명이 없는 payload는 실패한다.
+- 기존 industry master service/persistence regression이 계속 통과한다.
 
-가능하면 controller slice test와 application integration test를 나눠서 본다.
+가능하면 parser unit test, application service integration test, controller test를 분리한다.
 
-## 13. 승인 후 구현 순서
+## 12. 구현 Slice 제안
 
-승인되면 implement workflow는 다음 순서로 진행한다.
+implement workflow는 한 번에 크게 갈아엎지 말고 다음 slice로 나눠 진행한다.
 
-1. 기존 industry use case/result 형태 확인
-2. internal request/response DTO 설계
-3. DTO -> command mapper 작성
-4. controller 추가
-5. focused test 추가
-6. MAT-17 agent가 사용할 샘플 request/response를 final report에 남김
+### Slice 1. API 계약과 저장 테이블
 
-구현 agent는 작업 시작 전에 사용자에게 다음을 물어본다.
+- `industry_source_payloads` migration 추가
+- ingest request/response DTO 추가
+- controller path와 response skeleton 추가
+- 기존 MAT-22 bulk upsert API 제거/대체 여부 결정
+
+### Slice 2. 원문 저장 use case
+
+- `IndustryMasterSourcePayloadIngestionUseCase` 추가
+- requestKey idempotency 처리
+- 원문 snapshot 저장 adapter 추가
+- 저장 성공/중복 요청 테스트
+
+### Slice 3. 나라장터 업종 payload parser
+
+- `NaraIndustryMasterPayloadParser` 추가
+- 정상 payload, 빈 items, resultCode 실패, 필수 필드 누락 테스트
+- parser result를 application command로 변환
+
+### Slice 4. 즉시 정규화 연결
+
+- ingest service에서 parser와 `IndustryMasterUseCase.upsertAll()` 연결
+- 성공 시 status `PROCESSED`
+- 실패 시 status `FAILED`와 errorMessage 기록
+- controller/application regression 테스트
+
+### Slice 5. MAT-17 handoff 정리
+
+- pipelines agent가 호출할 endpoint, request sample, response sample 정리
+- `tasks/implement.md`의 Handoff Summary에 backend 계약을 짧게 남김
+
+## 13. 구현 Agent 시작 전 확인
+
+구현 agent는 작업 시작 전에 다음을 사용자에게 확인한다.
 
 ```text
 이번 slice 코드는 사용자가 직접 칠까요, 아니면 agent가 완성할까요?
 ```
 
-## 14. 결정 필요 사항
-
-현재 설계 기준으로 구현 가능하지만, 승인 전에 다음 정책을 확인한다.
-
-- success status를 `200 OK`로 할지 `202 Accepted`로 할지
-- `categoryCodes`가 비어 있을 때 `ETC`로 보정하는 정책을 확정할지
-- internal API path를 `/internal/v1/industries/bulk-upsert`로 확정할지
-- requestKey를 이번 track에서 로그용으로만 둘지, DB execution log까지 만들지
-
-추천은 다음과 같다.
+구현 agent는 사용자가 직접 코드를 치겠다고 하면 다음 형식으로 진행한다.
 
 ```text
-status = 200 OK
-empty categoryCodes = ETC
-path = /internal/v1/industries/bulk-upsert
-requestKey = 이번 track에서는 로그/응답용
+1. 수정할 파일
+2. 왜 필요한지
+3. 작성할 코드
+4. 작성 후 확인할 테스트
 ```
+
+## 14. 승인 상태
+
+사용자와 design workflow에서 다음 결정을 승인했다.
+
+- 업종은 raw payload 원문을 backend로 전달한다.
+- backend는 원문 snapshot을 저장한다.
+- backend는 같은 요청 안에서 즉시 정규화한다.
+- Airflow는 업종에 대해 별도 process API를 호출하지 않는다.
+- MAT-22는 완료 이력으로 유지하고, MAT-23에서 새 commit으로 리팩터링한다.

@@ -1,0 +1,94 @@
+package kr.co.mate.mate_api.application.service.industry.sourcepayload
+
+import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterUpsertCommand
+import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestCommand
+import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestResult
+import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.command.IndustrySourcePayloadInsertCommand
+import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.result.IndustrySourcePayloadResult
+import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParsedItem
+import tools.jackson.databind.JsonNode
+import java.time.OffsetDateTime
+import java.time.ZoneId
+
+/**
+ * 업종 원문 ingest 흐름에서 사용하는 값 변환 확장 함수 모음이다.
+ *
+ * service는 처리 순서를 읽기 쉽게 유지하고, DTO/command/result 사이의 값 이동은 이 파일에서 담당한다.
+ */
+fun IndustrySourcePayloadIngestCommand.toInsertCommand(zoneId: ZoneId): IndustrySourcePayloadInsertCommand =
+    IndustrySourcePayloadInsertCommand(
+        source = source,
+        operation = operation,
+        requestKey = requestKey,
+        requestParams = requestParams,
+        payloadJson = payloadJson,
+        fetchedAt = fetchedAt.toApplicationOffsetDateTime(zoneId),
+        itemCount = payloadJson.calculateIndustryItemCount(),
+    )
+
+/**
+ * parser가 읽은 업종 item을 업종 마스터 저장 command로 변환한다.
+ */
+fun NaraIndustryMasterParsedItem.toUpsertCommand(): IndustryMasterUpsertCommand =
+    IndustryMasterUpsertCommand(
+        code = code,
+        name = name,
+        classificationCode = classificationCode,
+        classificationName = classificationName,
+        baseLawName = baseLawName,
+        baseLawArticle = baseLawArticle,
+        baseLawUrl = baseLawUrl,
+        relatedRegulation = relatedRegulation,
+        includedLicenseText = includedLicenseText,
+        isActive = isActive,
+        registeredAt = registeredAt,
+        changedAt = changedAt,
+        categoryCodes = categoryCodes,
+    )
+
+/**
+ * 저장된 source payload 결과를 controller로 반환할 application result로 변환한다.
+ */
+fun IndustrySourcePayloadResult.toIngestResult(
+    insertedCount: Int = 0,
+    updatedCount: Int = 0,
+    skippedCount: Int = 0,
+    duplicate: Boolean,
+): IndustrySourcePayloadIngestResult =
+    IndustrySourcePayloadIngestResult(
+        sourcePayloadId = id,
+        requestKey = requestKey,
+        status = status,
+        receivedItemCount = itemCount,
+        processedItemCount = processedItemCount,
+        failedItemCount = failedItemCount,
+        insertedCount = insertedCount,
+        updatedCount = updatedCount,
+        skippedCount = skippedCount,
+        duplicate = duplicate,
+    )
+
+/**
+ * 나라장터 업종 API 원문에서 item 개수만 계산한다.
+ *
+ * 실제 item 의미 해석은 parser가 담당하고, 이 함수는 snapshot metadata용 count만 계산한다.
+ */
+private fun JsonNode.calculateIndustryItemCount(): Int {
+    val items =
+        path("response")
+            .path("body")
+            .path("items")
+    val item = items.path("item")
+
+    return when {
+        item.isArray -> item.size()
+        item.isObject -> 1
+        items.isArray -> items.size()
+        else -> 0
+    }
+}
+
+/**
+ * OffsetDateTime의 실제 순간을 유지한 채 애플리케이션 표준 시간대 기준 OffsetDateTime으로 변환한다.
+ */
+private fun OffsetDateTime.toApplicationOffsetDateTime(zoneId: ZoneId): OffsetDateTime = atZoneSameInstant(zoneId).toOffsetDateTime()

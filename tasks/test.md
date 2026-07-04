@@ -1,12 +1,22 @@
 # Backend 테스트 작업표
 
 status: active
-track: MAT-22-industry-master-internal-bulk-upsert-api
+track: MAT-23-industry-master-raw-ingest-refactor
 
 이 문서는 `mate-backend` test workflow가 관리한다. 구현 작업표는 `tasks/implement.md`에 둔다.
 
-현재 active track은 `MAT-22-industry-master-internal-bulk-upsert-api`다.
-아래 `bid-notice-query-api`와 `MAT-7-industry-master-backend` 기록은 이전 track의 완료된 테스트 이력으로 보존한다.
+## Handoff Summary
+
+- Track: `MAT-23-industry-master-raw-ingest-refactor`
+- Test scope: raw ingest parser, service orchestration, controller contract, source payload persistence, real ingest integration, regression
+- Tests added/changed: `NaraIndustryMasterPayloadParserTest`; `IndustrySourcePayloadIngestionServiceTest`; `IndustrySourcePayloadControllerTest`; `IndustrySourcePayloadPersistenceAdapterTest`; `IndustrySourcePayloadIngestionServiceIntegrationTest`; `NaraIndustryMasterPayloadParser` date-only parsing fix
+- Validation: PASS `./gradlew test --tests '*NaraIndustryMasterPayloadParserTest'`; PASS `./gradlew test --tests '*IndustrySourcePayloadIngestionServiceTest'`; PASS `./gradlew test --tests '*IndustrySourcePayloadControllerTest'`; PASS `./gradlew test --tests '*IndustrySourcePayload*Test'`; PASS `./gradlew test --tests '*Industry*Test'`; PASS `./gradlew test`
+- Failures/blocked: none
+- Remaining gaps: none
+- Next phase: review
+
+현재 active track은 `MAT-23-industry-master-raw-ingest-refactor`다.
+아래 `bid-notice-query-api`, `MAT-7-industry-master-backend`, `MAT-22-industry-master-internal-bulk-upsert-api` 기록은 이전 track의 완료된 테스트 이력으로 보존한다.
 
 ## 운영 규칙
 
@@ -540,3 +550,203 @@ cd mate-api
 - Full backend test suite passed.
 - Wiki Update Check: no new long-lived lesson or architecture document needed. This workflow added HTTP adapter test coverage and updated `tasks/test.md`.
 - Finish Gate: validation passed, scope limited to MAT-22 test workflow and existing MAT-22 implementation surface, no new dependency added, no secret/logging exposure identified.
+
+---
+
+## Active. MAT-23 industry master raw ingest refactor test workflow
+
+### Matrix source
+
+- Approval: user approved the MAT-23 matrix on 2026-07-03.
+- Active track: `MAT-23-industry-master-raw-ingest-refactor`.
+- Linear issue: `MAT-23`.
+- Parent issue: `MAT-14`.
+- Refactors: `MAT-22`.
+- Blocks: `MAT-17`.
+- Implementation slices: `tasks/implement.md` R1, R2, R3, R4.
+- Context rollover: previous `bid-notice-query-api`, `MAT-7-industry-master-backend`, and `MAT-22-industry-master-internal-bulk-upsert-api` test records are preserved above.
+- New production surface:
+  - `IndustrySourcePayloadController`
+  - `IndustrySourcePayloadIngestRequest`
+  - `IndustrySourcePayloadIngestResponse`
+  - `IndustrySourcePayloadIngestionService`
+  - `NaraIndustryMasterPayloadParser`
+  - `IndustrySourcePayloadPersistenceAdapter`
+  - `industry_source_payloads` migration
+
+### [x] MAT-23-T1. Nara industry master raw payload parser
+
+#### Goal
+
+Verify that the raw Nara industry master payload parser reads valid Nara envelopes and item shapes into Mate industry master meaning, while returning batch-level failures for invalid envelopes or required item fields.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/industry/sourcepayload/parser/NaraIndustryMasterPayloadParserTest.kt`
+
+#### Scenarios
+
+- `items.item` array with valid Nara fields parses to two items.
+- Single `items.item` object parses to one item.
+- Alternative Nara field names are accepted.
+- `indstrytyUseYn=N` maps to inactive.
+- Supported date formats parse to `LocalDateTime`.
+- Empty or missing `items` parses as an empty successful batch.
+- Missing `response`, non-success `resultCode`, non-object item, missing `indstrytyCd`, and missing `indstrytyNm` return batch failure.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*NaraIndustryMasterPayloadParserTest'
+```
+
+#### Result
+
+- `NaraIndustryMasterPayloadParserTest`: passed.
+- Added parser coverage for valid `items.item` arrays, single item object, alternative Nara field names, inactive use flag, supported date formats, empty/missing items, invalid envelope, non-success result code, non-object item, missing `indstrytyCd`, and missing `indstrytyNm`.
+- Fixed date-only `yyyyMMdd` parsing in `NaraIndustryMasterPayloadParser` so declared date format support returns start-of-day `LocalDateTime`.
+- Wiki Update Check: no new long-lived lesson or architecture document needed. The date-only parser regression is covered by T1 tests.
+
+### [x] MAT-23-T2. Industry source payload ingestion service orchestration
+
+#### Goal
+
+Verify that the application service coordinates raw snapshot insertion, parser execution, industry upsert, processed status update, duplicate short-circuit, parser failure status update, and upsert exception failure recording.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/industry/sourcepayload/IndustrySourcePayloadIngestionServiceTest.kt`
+
+#### Scenarios
+
+- New source payload is inserted, parsed, upserted, and marked `PROCESSED`.
+- Duplicate requestKey returns existing result and skips parser/upsert/status updates.
+- Parser batch failure marks source payload `FAILED` and skips industry upsert.
+- Industry upsert exception marks source payload `FAILED` and rethrows the original exception.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*IndustrySourcePayloadIngestionServiceTest'
+```
+
+#### Result
+
+- `IndustrySourcePayloadIngestionServiceTest`: passed.
+- Added orchestration coverage for new raw snapshot insert -> parser -> industry upsert -> `PROCESSED` update.
+- Added duplicate requestKey coverage that skips parser/upsert/status updates and returns `duplicate=true`.
+- Added parser batch failure coverage that marks source payload `FAILED` and skips industry upsert.
+- Added industry upsert exception coverage that marks source payload `FAILED` and rethrows the original exception.
+- Wiki Update Check: no new long-lived lesson or architecture document needed. This slice added service orchestration regression coverage for MAT-23.
+
+### [x] MAT-23-T3. Industry source payload controller contract and validation
+
+#### Goal
+
+Verify the internal raw ingest HTTP contract, request-to-command mapping, response shape, and validation failures for malformed Airflow payloads.
+
+#### Target test file
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/industry/IndustrySourcePayloadControllerTest.kt`
+
+#### Scenarios
+
+- Valid raw ingest request returns 200 OK and response counts.
+- Request DTO preserves `source`, `operation`, `requestKey`, `requestParams`, `payloadJson`, and `fetchedAt` in the use case command.
+- Unsupported `source` returns 400 `C001` and skips use case.
+- Unsupported `operation` returns 400 `C001` and skips use case.
+- Non-object `requestParams` returns 400 `C001` and skips use case.
+- Non-object `payloadJson` returns 400 `C001` and skips use case.
+- Missing `fetchedAt` and malformed JSON return 400 `C001` and skip use case.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*IndustrySourcePayloadControllerTest'
+```
+
+#### Result
+
+- `IndustrySourcePayloadControllerTest`: passed.
+- Added WebMvc contract coverage for the new `/internal/v1/nara/industry-master/source-payloads/ingest` endpoint.
+- Verified response count/status/duplicate shape and request DTO to command mapping for `source`, `operation`, `requestKey`, `requestParams`, `payloadJson`, and `fetchedAt`.
+- Added validation coverage for unsupported `source`, unsupported `operation`, non-object `requestParams`, non-object `payloadJson`, missing `fetchedAt`, and malformed JSON.
+- Verified invalid requests return 400 `C001` and do not call `IndustrySourcePayloadIngestionUseCase`.
+- Wiki Update Check: no new long-lived lesson or architecture document needed. This slice added controller contract regression coverage for MAT-23.
+
+### [x] MAT-23-T4. Industry source payload persistence and real ingest integration
+
+#### Goal
+
+Verify the PostgreSQL-backed source payload snapshot adapter and the real Spring ingest flow that stores raw snapshots and normalizes industries.
+
+#### Target test files
+
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/industry/IndustrySourcePayloadPersistenceAdapterTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/industry/sourcepayload/IndustrySourcePayloadIngestionServiceIntegrationTest.kt`
+
+#### Scenarios
+
+- Same requestKey inserted twice keeps one DB row and returns duplicate result on the second call.
+- `markProcessed` stores `PROCESSED`, counts, processed time, updated time, and null error.
+- `markFailed` stores `FAILED`, counts, processed time, and truncates long error messages.
+- Real ingest stores a `PROCESSED` source payload snapshot and normalized industry with `ETC` category mapping.
+- Real duplicate ingest returns existing snapshot and does not create extra source payload or industry rows.
+- Real Nara error result stores a `FAILED` snapshot and does not create industry rows.
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*IndustrySourcePayload*Test'
+```
+
+#### Result
+
+- `IndustrySourcePayloadPersistenceAdapterTest`: passed.
+- `IndustrySourcePayloadIngestionServiceIntegrationTest`: passed.
+- Added PostgreSQL persistence coverage for requestKey idempotency, JSONB payload preservation, `PROCESSED` status updates, and `FAILED` status updates with error message truncation.
+- Added real ingest integration coverage for raw payload -> source payload snapshot -> industry master rows -> `ETC` category mappings.
+- Added real duplicate ingest coverage that keeps one source payload row and one industry row per code.
+- Added real Nara error result coverage that stores a `FAILED` snapshot and does not create industry rows.
+- Wiki Update Check: no new long-lived lesson or architecture document needed. This slice added persistence and integration regression coverage for MAT-23.
+
+### [x] MAT-23-T5. Industry raw ingest focused and full regression
+
+#### Goal
+
+Verify MAT-23 tests together with existing industry tests and the full backend test suite.
+
+#### Target test files
+
+- MAT-23 source payload parser/controller/service/persistence/integration tests
+- Existing `*Industry*Test` suite
+
+#### Validation
+
+```bash
+cd mate-api
+./gradlew test --tests '*Industry*Test'
+./gradlew test
+```
+
+#### Result
+
+- PASS: `./gradlew test --tests '*Industry*Test'`
+- PASS: `./gradlew test`
+
+### MAT-23 final result
+
+- `NaraIndustryMasterPayloadParserTest`: passed.
+- `IndustrySourcePayloadIngestionServiceTest`: passed.
+- `IndustrySourcePayloadControllerTest`: passed.
+- `IndustrySourcePayloadPersistenceAdapterTest`: passed.
+- `IndustrySourcePayloadIngestionServiceIntegrationTest`: passed.
+- MAT-23 source payload parser/controller/service/persistence/integration coverage is complete for the approved matrix.
+- Industry focused regression suite passed.
+- Full backend test suite passed.
+- Wiki Update Check: no new long-lived lesson or architecture document needed. This workflow added MAT-23 raw ingest test coverage and updated `tasks/test.md`; the date-only parser regression is covered by T1.
+- Finish Gate: validation passed, scope limited to MAT-23 test workflow and existing MAT-23 implementation surface, no new dependency added, no secret/logging exposure identified.
