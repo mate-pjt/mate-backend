@@ -2,9 +2,12 @@ package kr.co.mate.mate_api.application.service.industry.sourcepayload
 
 import kr.co.mate.mate_api.application.port.input.industry.IndustryMasterUseCase
 import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterUpsertCommand
+import kr.co.mate.mate_api.application.port.input.industry.query.IndustrySearchQuery
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryCategoryResult
+import kr.co.mate.mate_api.application.port.input.industry.result.IndustryFilterCategoryListResult
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryMasterResult
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryMasterUpsertResult
+import kr.co.mate.mate_api.application.port.input.industry.result.IndustrySearchResult
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestCommand
 import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.IndustrySourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.command.IndustrySourcePayloadInsertCommand
@@ -262,6 +265,14 @@ class IndustrySourcePayloadIngestionServiceTest {
         override fun getIndustryByCode(code: String): IndustryMasterResult? = null
 
         override fun getCategories(): List<IndustryCategoryResult> = emptyList()
+
+        override fun getFilterCategories(): IndustryFilterCategoryListResult = IndustryFilterCategoryListResult(emptyList())
+
+        override fun searchIndustries(query: IndustrySearchQuery): IndustrySearchResult =
+            IndustrySearchResult(
+                items = emptyList(),
+                totalCount = 0,
+            )
     }
 
     private fun command(payloadJson: JsonNode): IndustrySourcePayloadIngestCommand =

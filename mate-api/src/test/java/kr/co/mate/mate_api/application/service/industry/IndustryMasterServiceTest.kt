@@ -1,11 +1,16 @@
 package kr.co.mate.mate_api.application.service.industry
 
 import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterUpsertCommand
+import kr.co.mate.mate_api.application.port.input.industry.query.IndustrySearchQuery
 import kr.co.mate.mate_api.application.port.out.industry.IndustryMasterPort
 import kr.co.mate.mate_api.application.port.out.industry.command.IndustryMasterSaveCommand
+import kr.co.mate.mate_api.application.port.out.industry.query.IndustrySearchPortQuery
 import kr.co.mate.mate_api.application.port.out.industry.result.IndustryCategoryReadModel
+import kr.co.mate.mate_api.application.port.out.industry.result.IndustryFilterCategoryReadModel
 import kr.co.mate.mate_api.application.port.out.industry.result.IndustryMasterReadModel
 import kr.co.mate.mate_api.application.port.out.industry.result.IndustryMasterSaveResult
+import kr.co.mate.mate_api.application.port.out.industry.result.IndustrySearchItemReadModel
+import kr.co.mate.mate_api.application.port.out.industry.result.IndustrySearchReadModel
 import kr.co.mate.mate_api.global.exception.IndustryErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -181,14 +186,114 @@ class IndustryMasterServiceTest {
         assertThat(result.single().isActive).isTrue()
     }
 
+    @Test
+    @DisplayName("필터 대분류 목록을 조회하고 active 업종 수를 application result로 변환한다")
+    fun getFilterCategories_returnsCategoryResultsWithIndustryCount() {
+        val port =
+            FakeIndustryMasterPort(
+                filterCategories =
+                    listOf(
+                        IndustryFilterCategoryReadModel(
+                            code = "GENERAL_CONSTRUCTION",
+                            name = "종합건설",
+                            displayMode = "VISIBLE",
+                            sortOrder = 1,
+                            industryCount = 12,
+                        ),
+                        IndustryFilterCategoryReadModel(
+                            code = "IT_SOFTWARE",
+                            name = "IT/소프트웨어",
+                            displayMode = "SEARCH_ONLY",
+                            sortOrder = 8,
+                            industryCount = 3,
+                        ),
+                    ),
+            )
+        val service = service(port)
+
+        val result = service.getFilterCategories()
+
+        assertThat(result.categories)
+            .extracting<String> { it.code }
+            .containsExactly("GENERAL_CONSTRUCTION", "IT_SOFTWARE")
+        assertThat(result.categories.first().industryCount).isEqualTo(12)
+        assertThat(result.categories.last().displayMode).isEqualTo("SEARCH_ONLY")
+    }
+
+    @Test
+    @DisplayName("업종 검색 조건을 정규화해 persistence port로 전달하고 결과를 변환한다")
+    fun searchIndustries_trimmedQuery_returnsSearchResult() {
+        val port =
+            FakeIndustryMasterPort(
+                searchReadModel =
+                    IndustrySearchReadModel(
+                        items =
+                            listOf(
+                                IndustrySearchItemReadModel(
+                                    code = "0037",
+                                    name = "전기공사업",
+                                    classificationCode = "61",
+                                    classificationName = "정보통신",
+                                    categoryCodes = listOf("ELECTRIC_COMM_FIRE"),
+                                ),
+                            ),
+                        totalCount = 1,
+                    ),
+            )
+        val service = service(port)
+
+        val result =
+            service.searchIndustries(
+                IndustrySearchQuery(
+                    categoryCode = " ELECTRIC_COMM_FIRE ",
+                    keyword = " 전기 ",
+                ),
+            )
+
+        assertThat(port.searchQuery)
+            .isEqualTo(
+                IndustrySearchPortQuery(
+                    categoryCode = "ELECTRIC_COMM_FIRE",
+                    keyword = "전기",
+                ),
+            )
+        assertThat(result.totalCount).isEqualTo(1)
+        assertThat(result.items.single().code).isEqualTo("0037")
+        assertThat(result.items.single().name).isEqualTo("전기공사업")
+        assertThat(result.items.single().classificationCode).isEqualTo("61")
+        assertThat(result.items.single().categoryCodes).containsExactly("ELECTRIC_COMM_FIRE")
+    }
+
+    @Test
+    @DisplayName("blank 업종 검색 조건은 null로 정규화해 persistence port로 전달한다")
+    fun searchIndustries_blankQuery_passesNullQuery() {
+        val port = FakeIndustryMasterPort()
+        val service = service(port)
+
+        val result =
+            service.searchIndustries(
+                IndustrySearchQuery(
+                    categoryCode = "   ",
+                    keyword = "\t",
+                ),
+            )
+
+        assertThat(port.searchQuery).isEqualTo(IndustrySearchPortQuery(categoryCode = null, keyword = null))
+        assertThat(result.items).isEmpty()
+        assertThat(result.totalCount).isZero()
+    }
+
     private class FakeIndustryMasterPort(
         private val saveResult: IndustryMasterSaveResult = IndustryMasterSaveResult(0, 0, 0, 0),
         private val readModel: IndustryMasterReadModel? = null,
         private val categories: List<IndustryCategoryReadModel> = emptyList(),
+        private val filterCategories: List<IndustryFilterCategoryReadModel> = emptyList(),
+        private val searchReadModel: IndustrySearchReadModel = IndustrySearchReadModel(items = emptyList(), totalCount = 0),
     ) : IndustryMasterPort {
         val saveCommands = mutableListOf<IndustryMasterSaveCommand>()
         var savedAt: OffsetDateTime? = null
         var findCode: String? = null
+        var searchQuery: IndustrySearchPortQuery? = null
 
         override fun saveAll(
             commands: List<IndustryMasterSaveCommand>,
@@ -205,6 +310,13 @@ class IndustryMasterServiceTest {
         }
 
         override fun findCategories(): List<IndustryCategoryReadModel> = categories
+
+        override fun findFilterCategories(): List<IndustryFilterCategoryReadModel> = filterCategories
+
+        override fun searchIndustries(query: IndustrySearchPortQuery): IndustrySearchReadModel {
+            searchQuery = query
+            return searchReadModel
+        }
     }
 
     private fun command(

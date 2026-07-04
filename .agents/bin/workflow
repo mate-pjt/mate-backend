@@ -14,7 +14,8 @@ Usage:
   .agents/bin/workflow status
   .agents/bin/workflow check
   .agents/bin/workflow guard edit
-  .agents/bin/workflow approve {plan|matrix|slice|review-fixes|commit} [label]
+  .agents/bin/workflow approve {plan|matrix|slice|review-fixes|commit|task-reset} [label]
+  .agents/bin/workflow reset-tasks [track]
 
 This launcher is the mandatory Codex entry point for Mate workflows.
 USAGE
@@ -79,6 +80,52 @@ task_track() {
   [[ -n "$task_file" ]] && metadata_value "$ROOT_DIR/$task_file" "track"
 }
 
+reset_task_file() {
+  local workflow="$1"
+  local title="$2"
+  local track="${3:-}"
+  local task_file
+  task_file="$(task_file_for_workflow "$workflow")"
+
+  mkdir -p "$ROOT_DIR/tasks"
+  cat > "$ROOT_DIR/$task_file" <<EOF
+# $title
+
+status: empty
+track: ${track}
+linear_issue:
+workflow: ${workflow}
+
+## Handoff Summary
+
+- Track: ${track}
+- Status: No active handoff.
+- Changed files:
+- Behavior changed:
+- Validation:
+- Known gaps/risks:
+- Next phase:
+
+EOF
+}
+
+reset_tasks() {
+  local track="${1:-$(active_track)}"
+
+  [[ "$(approval_value TASK_RESET_APPROVED)" == "true" ]] || {
+    echo "ERROR: task reset requires user approval. Run .agents/bin/workflow approve task-reset after approval." >&2
+    exit 1
+  }
+
+  reset_task_file implement "Backend 구현 작업표" "$track"
+  reset_task_file test "Backend 테스트 작업표" "$track"
+  reset_task_file review "Backend 리뷰 작업표" "$track"
+  reset_task_file inspect "Backend 최종 점검 작업표" "$track"
+
+  set_approval TASK_RESET_APPROVED false
+  echo "Task files reset for track: ${track:-none}"
+}
+
 check_inspect_tracks() {
   local plan_track
   local workflow
@@ -90,11 +137,11 @@ check_inspect_tracks() {
     return 1
   }
 
-  for workflow in implement test review inspect; do
+  for workflow in implement test review; do
     current_task_track="$(task_track "$workflow")"
     [[ "$current_task_track" == "$plan_track" ]] || {
       echo "ERROR: track mismatch: active_track=$plan_track, $workflow track=${current_task_track:-missing}." >&2
-      echo "Run the mismatched workflow lifecycle preflight before inspect." >&2
+      echo "Run the mismatched upstream workflow lifecycle preflight before inspect." >&2
       return 1
     }
   done
@@ -150,7 +197,7 @@ workflow_contract() {
       PHASE="qc"
       SKILLS="diagnose, git-commit-formatter"
       FIRST_ACTION="Run Gradle QC gates from mate-api."
-      GATES="Identify the Linear issue/project track; if the user did not provide an issue, infer candidates in order from current branch MAT key, current-focus + repo:mate-backend, then git diff with same active_track; follow ../mate-docs/docs/architecture/workflow-preflight-policy.md and ../mate-docs/docs/architecture/context-budget-policy.md: use Linear status/labels, implementation_plan.md metadata, task Handoff Summary, required validation summaries, and git diff --stat/name-only first; open task details, Linear description, full docs, or full diff only when summary is missing, inconsistent, or insufficient; Context Pack is optional and only for cross-repo/long-running/repeated-context work; require every task track to match active_track; require Linear/task/git status consistency before QC; never perform track rollover in inspect; verify required wiki updates and report missing ones without editing; stop if required tests or P0/P1 findings remain; if any QC gate fails, stop and diagnose; if all pass, report QC results, remaining risks, and proposed commit message in the final response; ask before commit/push/PR actions; use Fixes for completed child issues and Refs for parent issues in PR text; parent issue completion requires user approval; do not edit files during inspect."
+      GATES="Identify the Linear issue/project track; if the user did not provide an issue, infer candidates in order from current branch MAT key, current-focus + repo:mate-backend, then git diff with same active_track; follow ../mate-docs/docs/architecture/workflow-preflight-policy.md and ../mate-docs/docs/architecture/context-budget-policy.md: use Linear status/labels, implementation_plan.md metadata, upstream task Handoff Summary, required validation summaries, and git diff --stat/name-only first; open task details, Linear description, full docs, or full diff only when summary is missing, inconsistent, or insufficient; Context Pack is optional and only for cross-repo/long-running/repeated-context work; require implement/test/review task tracks to match active_track; ignore stale tasks/inspect.md during QC preflight; require Linear/upstream-task/git status consistency before QC; never perform track rollover before QC; verify required wiki updates and report missing ones without editing; stop if required tests or P0/P1 findings remain; if any QC gate fails, stop and diagnose; if all pass, report QC results, remaining risks, and proposed commit message in the final response; ask before commit/push/PR actions; use Fixes for completed child issues and Refs for parent issues in PR text; parent issue completion requires user approval; after PR merge or explicit cleanup request, ask the user whether to reset task files; if approved, run approve task-reset and reset-tasks to replace task files with empty handoff templates."
       VALIDATION="./gradlew clean build -x test; ./gradlew test; ./gradlew jacocoTestCoverageVerification"
       STOP_CONDITION="Stop after proposing the commit message unless user explicitly approves commit/push/PR actions."
       ;;
@@ -398,8 +445,12 @@ approve() {
       set_approval COMMIT_APPROVED true
       set_approval COMMIT_APPROVAL_LABEL "$label"
       ;;
+    task-reset)
+      set_approval TASK_RESET_APPROVED true
+      set_approval TASK_RESET_APPROVAL_LABEL "$label"
+      ;;
     *)
-      echo "Usage: .agents/bin/workflow approve {plan|matrix|slice|review-fixes|commit} [label]" >&2
+      echo "Usage: .agents/bin/workflow approve {plan|matrix|slice|review-fixes|commit|task-reset} [label]" >&2
       exit 2
       ;;
   esac
@@ -438,6 +489,10 @@ main() {
     approve)
       shift
       approve "$@"
+      ;;
+    reset-tasks)
+      shift
+      reset_tasks "${1:-}"
       ;;
     *)
       usage

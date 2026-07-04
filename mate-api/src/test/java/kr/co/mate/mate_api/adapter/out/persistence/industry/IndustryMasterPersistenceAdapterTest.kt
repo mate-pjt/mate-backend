@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.industry
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.industry.IndustryMasterPort
 import kr.co.mate.mate_api.application.port.out.industry.command.IndustryMasterSaveCommand
+import kr.co.mate.mate_api.application.port.out.industry.query.IndustrySearchPortQuery
 import kr.co.mate.mate_api.global.exception.IndustryErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -38,6 +39,7 @@ class IndustryMasterPersistenceAdapterTest {
     fun setUp() {
         jdbcTemplate.execute("TRUNCATE TABLE industry_category_mappings RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE industries RESTART IDENTITY CASCADE")
+        jdbcTemplate.execute("UPDATE industry_categories SET is_active = TRUE, deleted_at = NULL")
     }
 
     @Test
@@ -221,6 +223,95 @@ class IndustryMasterPersistenceAdapterTest {
             .doesNotContain("GENERAL_CONSTRUCTION")
         assertThat(categories.first().code).isEqualTo("SPECIALTY_CONSTRUCTION")
         assertThat(categories).isSortedAccordingTo(compareBy { it.sortOrder })
+    }
+
+    @Test
+    @DisplayName("필터 대분류 목록은 노출 대상 대분류와 active 업종 수만 반환한다")
+    fun findFilterCategories_returnsVisibleSearchOnlyCategoriesWithActiveIndustryCount() {
+        saveAll(
+            listOf(
+                command(code = "0001", name = "활성 종합건설", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
+                command(code = "0002", name = "비활성 종합건설", isActive = false, categoryCodes = listOf("GENERAL_CONSTRUCTION")),
+                command(code = "0003", name = "삭제 종합건설", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
+                command(code = "0004", name = "숨김 검토 업종", categoryCodes = listOf("ETC")),
+                command(code = "0005", name = "제조 업종", categoryCodes = listOf("MANUFACTURING_SUPPLY")),
+            ),
+        )
+        jdbcTemplate.update("UPDATE industries SET deleted_at = CURRENT_TIMESTAMP WHERE code = ?", "0003")
+        jdbcTemplate.update("UPDATE industry_categories SET is_active = FALSE WHERE code = ?", "TRANSPORT_LOGISTICS")
+        jdbcTemplate.update("UPDATE industry_categories SET deleted_at = CURRENT_TIMESTAMP WHERE code = ?", "PROFESSIONAL_SERVICE")
+
+        val categories = industryMasterPort.findFilterCategories()
+
+        val codes = categories.map { it.code }
+        assertThat(codes)
+            .contains("GENERAL_CONSTRUCTION", "MANUFACTURING_SUPPLY")
+            .doesNotContain("ETC", "TRANSPORT_LOGISTICS", "PROFESSIONAL_SERVICE")
+        assertThat(categories).isSortedAccordingTo(compareBy({ it.sortOrder }, { it.code }))
+
+        val categoriesByCode = categories.associateBy { it.code }
+        assertThat(categoriesByCode.getValue("GENERAL_CONSTRUCTION").displayMode).isEqualTo("VISIBLE")
+        assertThat(categoriesByCode.getValue("GENERAL_CONSTRUCTION").industryCount).isEqualTo(1)
+        assertThat(categoriesByCode.getValue("MANUFACTURING_SUPPLY").displayMode).isEqualTo("SEARCH_ONLY")
+        assertThat(categoriesByCode.getValue("MANUFACTURING_SUPPLY").industryCount).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("업종 검색은 active 업종에 category와 keyword 조건을 조합해 적용한다")
+    fun searchIndustries_filtersActiveIndustriesByCategoryAndKeyword() {
+        saveAll(
+            listOf(
+                command(code = "0002", name = "Alpha Electric", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
+                command(code = "0001", name = "Alpha Electric", categoryCodes = listOf("SPECIALTY_CONSTRUCTION")),
+                command(code = "0003", name = "Beta Software", categoryCodes = listOf("GENERAL_CONSTRUCTION", "IT_SOFTWARE")),
+                command(code = "0004", name = "Hidden Electric", isActive = false, categoryCodes = listOf("GENERAL_CONSTRUCTION")),
+                command(code = "0005", name = "Deleted Electric", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
+            ),
+        )
+        jdbcTemplate.update("UPDATE industries SET deleted_at = CURRENT_TIMESTAMP WHERE code = ?", "0005")
+
+        val all = industryMasterPort.searchIndustries(IndustrySearchPortQuery(categoryCode = null, keyword = null))
+        val general = industryMasterPort.searchIndustries(IndustrySearchPortQuery(categoryCode = "GENERAL_CONSTRUCTION", keyword = null))
+        val electric = industryMasterPort.searchIndustries(IndustrySearchPortQuery(categoryCode = null, keyword = "ELECTRIC"))
+        val generalElectric =
+            industryMasterPort.searchIndustries(
+                IndustrySearchPortQuery(
+                    categoryCode = "GENERAL_CONSTRUCTION",
+                    keyword = "electric",
+                ),
+            )
+        val unknown = industryMasterPort.searchIndustries(IndustrySearchPortQuery(categoryCode = "UNKNOWN_CATEGORY", keyword = null))
+
+        assertThat(all.items.map { it.code }).containsExactly("0001", "0002", "0003")
+        assertThat(all.totalCount).isEqualTo(3)
+        assertThat(general.items.map { it.code }).containsExactly("0002", "0003")
+        assertThat(electric.items.map { it.code }).containsExactly("0001", "0002")
+        assertThat(generalElectric.items.map { it.code }).containsExactly("0002")
+        assertThat(unknown.items).isEmpty()
+        assertThat(unknown.totalCount).isZero()
+
+        val betaSoftware = all.items.single { it.code == "0003" }
+        assertThat(betaSoftware.categoryCodes).containsExactly("GENERAL_CONSTRUCTION", "IT_SOFTWARE")
+    }
+
+    @Test
+    @DisplayName("업종 검색 keyword의 LIKE wildcard 문자는 일반 문자로 검색된다")
+    fun searchIndustries_likeWildcardKeyword_treatsWildcardsAsLiteralText() {
+        saveAll(
+            listOf(
+                command(code = "0001", name = "Percent % License"),
+                command(code = "0002", name = "Under_score License"),
+                command(code = "0003", name = "Plain License"),
+            ),
+        )
+
+        val percent = industryMasterPort.searchIndustries(IndustrySearchPortQuery(categoryCode = null, keyword = "%"))
+        val underscore = industryMasterPort.searchIndustries(IndustrySearchPortQuery(categoryCode = null, keyword = "_"))
+
+        assertThat(percent.items.map { it.code }).containsExactly("0001")
+        assertThat(percent.totalCount).isEqualTo(1)
+        assertThat(underscore.items.map { it.code }).containsExactly("0002")
+        assertThat(underscore.totalCount).isEqualTo(1)
     }
 
     private fun command(

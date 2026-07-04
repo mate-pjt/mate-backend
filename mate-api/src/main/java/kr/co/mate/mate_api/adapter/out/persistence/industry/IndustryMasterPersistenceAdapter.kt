@@ -1,19 +1,28 @@
 package kr.co.mate.mate_api.adapter.out.persistence.industry
 
 import kr.co.mate.mate_api.adapter.out.persistence.industry.mapper.toIndustryCategoryReadModel
+import kr.co.mate.mate_api.adapter.out.persistence.industry.mapper.toIndustryFilterCategoryReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.industry.mapper.toIndustryMasterReadModel
+import kr.co.mate.mate_api.adapter.out.persistence.industry.mapper.toIndustrySearchItemReadModel
 import kr.co.mate.mate_api.application.port.out.industry.IndustryMasterPort
 import kr.co.mate.mate_api.application.port.out.industry.command.IndustryMasterSaveCommand
+import kr.co.mate.mate_api.application.port.out.industry.query.IndustrySearchPortQuery
 import kr.co.mate.mate_api.application.port.out.industry.result.IndustryCategoryReadModel
+import kr.co.mate.mate_api.application.port.out.industry.result.IndustryFilterCategoryReadModel
 import kr.co.mate.mate_api.application.port.out.industry.result.IndustryMasterReadModel
 import kr.co.mate.mate_api.application.port.out.industry.result.IndustryMasterSaveResult
+import kr.co.mate.mate_api.application.port.out.industry.result.IndustrySearchReadModel
 import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRY_CATEGORIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRY_CATEGORY_MAPPINGS
 import kr.co.mate.mate_api.global.exception.IndustryErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Query
+import org.jooq.impl.DSL.countDistinct
+import org.jooq.impl.DSL.lower
+import org.jooq.impl.DSL.noCondition
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
 
@@ -92,6 +101,80 @@ class IndustryMasterPersistenceAdapter(
             .where(INDUSTRY_CATEGORIES.DELETED_AT.isNull)
             .orderBy(INDUSTRY_CATEGORIES.SORT_ORDER.asc(), INDUSTRY_CATEGORIES.ID.asc())
             .fetch { it.toIndustryCategoryReadModel() }
+
+    /**
+     * 사용자 업종 필터 화면에 보여줄 대분류와 대분류별 active 업종 수를 조회한다.
+     */
+    override fun findFilterCategories(): List<IndustryFilterCategoryReadModel> =
+        dsl
+            .select(
+                INDUSTRY_CATEGORIES.CODE,
+                INDUSTRY_CATEGORIES.NAME,
+                INDUSTRY_CATEGORIES.DISPLAY_MODE,
+                INDUSTRY_CATEGORIES.SORT_ORDER,
+                countDistinct(INDUSTRIES.ID).`as`(INDUSTRY_COUNT_ALIAS),
+            ).from(INDUSTRY_CATEGORIES)
+            .leftJoin(INDUSTRY_CATEGORY_MAPPINGS)
+            .on(INDUSTRY_CATEGORY_MAPPINGS.CATEGORY_ID.eq(INDUSTRY_CATEGORIES.ID))
+            .and(INDUSTRY_CATEGORY_MAPPINGS.DELETED_AT.isNull)
+            .leftJoin(INDUSTRIES)
+            .on(INDUSTRIES.ID.eq(INDUSTRY_CATEGORY_MAPPINGS.INDUSTRY_ID))
+            .and(INDUSTRIES.DELETED_AT.isNull)
+            .and(INDUSTRIES.IS_ACTIVE.isTrue)
+            .where(INDUSTRY_CATEGORIES.DELETED_AT.isNull)
+            .and(INDUSTRY_CATEGORIES.IS_ACTIVE.isTrue)
+            .and(INDUSTRY_CATEGORIES.DISPLAY_MODE.`in`(FILTER_CATEGORY_DISPLAY_MODES))
+            .groupBy(
+                INDUSTRY_CATEGORIES.ID,
+                INDUSTRY_CATEGORIES.CODE,
+                INDUSTRY_CATEGORIES.NAME,
+                INDUSTRY_CATEGORIES.DISPLAY_MODE,
+                INDUSTRY_CATEGORIES.SORT_ORDER,
+            ).orderBy(INDUSTRY_CATEGORIES.SORT_ORDER.asc(), INDUSTRY_CATEGORIES.ID.asc())
+            .fetch { it.toIndustryFilterCategoryReadModel() }
+
+    /**
+     * 사용자 업종 필터 화면에 보여줄 업종 목록을 조회한다.
+     *
+     * categoryCode가 없으면 화면의 `전체` 선택으로 보고 전체 active 업종을 조회한다.
+     */
+    override fun searchIndustries(query: IndustrySearchPortQuery): IndustrySearchReadModel {
+        val records =
+            dsl
+                .selectDistinct(
+                    INDUSTRIES.ID,
+                    INDUSTRIES.CODE,
+                    INDUSTRIES.NAME,
+                    INDUSTRIES.CLASSIFICATION_CODE,
+                    INDUSTRIES.CLASSIFICATION_NAME,
+                ).from(INDUSTRIES)
+                .let { step ->
+                    if (query.categoryCode == null) {
+                        step
+                    } else {
+                        step
+                            .join(INDUSTRY_CATEGORY_MAPPINGS)
+                            .on(INDUSTRY_CATEGORY_MAPPINGS.INDUSTRY_ID.eq(INDUSTRIES.ID))
+                            .and(INDUSTRY_CATEGORY_MAPPINGS.DELETED_AT.isNull)
+                            .join(INDUSTRY_CATEGORIES)
+                            .on(INDUSTRY_CATEGORIES.ID.eq(INDUSTRY_CATEGORY_MAPPINGS.CATEGORY_ID))
+                            .and(INDUSTRY_CATEGORIES.DELETED_AT.isNull)
+                            .and(INDUSTRY_CATEGORIES.IS_ACTIVE.isTrue)
+                            .and(INDUSTRY_CATEGORIES.CODE.eq(query.categoryCode))
+                    }
+                }.where(activeIndustryCondition())
+                .and(keywordCondition(query.keyword))
+                .orderBy(INDUSTRIES.NAME.asc(), INDUSTRIES.CODE.asc())
+                .fetch()
+
+        val categoryCodesByIndustryId = findActiveCategoryCodesByIndustryIds(records.mapNotNull { it[INDUSTRIES.ID] })
+        val items = records.map { it.toIndustrySearchItemReadModel(categoryCodesByIndustryId) }
+
+        return IndustrySearchReadModel(
+            items = items,
+            totalCount = items.size,
+        )
+    }
 
     private fun findExistingRowsIncludingDeleted(codes: List<String>): Map<String, ExistingIndustryRow> =
         dsl
@@ -232,6 +315,47 @@ class IndustryMasterPersistenceAdapter(
             .fetch(INDUSTRY_CATEGORIES.CODE)
             .filterNotNull()
 
+    private fun findActiveCategoryCodesByIndustryIds(industryIds: List<Long>): Map<Long, List<String>> {
+        if (industryIds.isEmpty()) {
+            return emptyMap()
+        }
+
+        return dsl
+            .select(INDUSTRY_CATEGORY_MAPPINGS.INDUSTRY_ID, INDUSTRY_CATEGORIES.CODE)
+            .from(INDUSTRY_CATEGORY_MAPPINGS)
+            .join(INDUSTRY_CATEGORIES)
+            .on(INDUSTRY_CATEGORIES.ID.eq(INDUSTRY_CATEGORY_MAPPINGS.CATEGORY_ID))
+            .where(INDUSTRY_CATEGORY_MAPPINGS.INDUSTRY_ID.`in`(industryIds))
+            .and(INDUSTRY_CATEGORY_MAPPINGS.DELETED_AT.isNull)
+            .and(INDUSTRY_CATEGORIES.DELETED_AT.isNull)
+            .and(INDUSTRY_CATEGORIES.IS_ACTIVE.isTrue)
+            .orderBy(INDUSTRY_CATEGORIES.SORT_ORDER.asc(), INDUSTRY_CATEGORIES.ID.asc())
+            .fetchGroups(INDUSTRY_CATEGORY_MAPPINGS.INDUSTRY_ID, INDUSTRY_CATEGORIES.CODE)
+            .mapKeys { required(it.key, "저장된 업종 id가 없습니다.") }
+            .mapValues { entry -> entry.value.filterNotNull() }
+    }
+
+    private fun activeIndustryCondition(): Condition =
+        INDUSTRIES.DELETED_AT.isNull
+            .and(INDUSTRIES.IS_ACTIVE.isTrue)
+
+    private fun keywordCondition(keyword: String?): Condition =
+        keyword
+            ?.let { lower(INDUSTRIES.NAME).like(it.toLikeContainsPattern(), LIKE_ESCAPE_CHARACTER) }
+            ?: noCondition()
+
+    private fun String.toLikeContainsPattern(): String =
+        buildString {
+            append("%")
+            this@toLikeContainsPattern.lowercase().forEach { character ->
+                if (character in LIKE_WILDCARD_CHARACTERS) {
+                    append(LIKE_ESCAPE_CHARACTER)
+                }
+                append(character)
+            }
+            append("%")
+        }
+
     private fun Map<String, Long>.requiredCategoryId(
         categoryCode: String,
         industryCode: String,
@@ -254,4 +378,11 @@ class IndustryMasterPersistenceAdapter(
         val id: Long,
         val deletedAt: OffsetDateTime?,
     )
+
+    private companion object {
+        private const val INDUSTRY_COUNT_ALIAS = "industry_count"
+        private const val LIKE_ESCAPE_CHARACTER = '\\'
+        private val LIKE_WILDCARD_CHARACTERS = setOf(LIKE_ESCAPE_CHARACTER, '%', '_')
+        private val FILTER_CATEGORY_DISPLAY_MODES = listOf("VISIBLE", "SEARCH_ONLY")
+    }
 }

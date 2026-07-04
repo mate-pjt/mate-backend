@@ -41,7 +41,7 @@ description:
    - 제안 내용을 유저에게 보여주고 "수정 코드를 적용할까요?"라고 물어 승인을 받아라.
    - Wiki Update Check를 수행하라.
      - Linear issue의 Review 상태 또는 코멘트를 갱신해야 하는지 확인하라.
-     - 미해결 P0/P1이 없으면 Linear issue를 `In Review + phase:inspect`로 넘긴다. Linear 도구를 사용할 수 없으면 최종 응답에 필요한 상태 업데이트를 명시한다.
+     - 미해결 P0/P1이 없으면 Linear issue를 `In Review`로 맞추고, `tasks/review.md` Handoff Summary와 최종 응답에 `Next phase: inspect`를 명시한다.
      - `../mate-docs/docs/architecture/agent-eval-checks.md`의 Finish Gate를 확인하라.
      - 같은 리뷰 지적이 반복될 가능성이 있으면 `../mate-docs/docs/lessons`에 방지 원칙으로 남겨라.
      - 장기 아키텍처 결정이 바뀌었으면 `../mate-docs/docs/decisions` 또는 architecture 문서를 갱신하라.

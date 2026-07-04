@@ -19,7 +19,7 @@ description:
    - 후보가 하나면 "이 이슈로 진행하겠습니다"라고 보고하고 유저 확인을 받은 뒤 진행하라. 후보가 여러 개면 우선순위, blocking 관계, parent/child 순서 기준으로 추천 1개와 대안을 제시하라.
    - backend label이 없거나 blocked 상태인 issue는 구현 대상으로 선택하지 마라. blocked라면 무엇에 막혔는지 보고하고 선행 작업을 제안하라.
    - Linear issue를 끝내 식별할 수 없으면 현재 작업 상태의 원천이 없다고 보고하고, issue 생성 또는 지정이 필요하다고 말하라.
-   - 작업 시작 시 Linear issue를 `In Progress + phase:implement`로 맞춘다. Linear 도구를 사용할 수 없으면 최종 응답에 필요한 상태 업데이트를 명시한다.
+   - 작업 시작 시 Linear issue를 `In Progress`로 맞춘다. Linear 도구를 사용할 수 없으면 최종 응답에 필요한 상태 업데이트를 명시한다.
    - `../mate-docs/llms.md`와 `../mate-docs/docs/architecture/agent-eval-checks.md`의 Start Gate를 읽고, Linear issue와 `tasks/implement.md`, 실제 git diff가 서로 다른 진행 상태를 말하면 구현 계획 전에 context mismatch로 보고하라.
    - 값이 같으면 같은 큰 작업 범위이므로 완료된 slice를 포함한 기존 내용을 보존하고 이어서 작업하라.
    - 값이 다르면 새 작업 범위다. 이전 track이 커밋됐고 필수 test/review/inspect에 미해결 사항이 없는지 확인하라.
@@ -74,7 +74,7 @@ description:
       - 파일 최상단의 `Handoff Summary`를 최신 상태로 갱신하라. summary에는 `Track`, `Implemented slices`, `Changed files`, `Behavior changed`, `Validation`, `Known gaps/risks`, `Next phase`만 짧게 남긴다.
    f. **Wiki Update Check**: slice 완료 후 아래를 판단하라.
       - Linear issue의 Implement 상태 또는 코멘트를 갱신해야 하는가?
-      - 모든 구현 조각이 완료되면 Linear issue를 `In Progress + phase:test`로 넘긴다. Linear 도구를 사용할 수 없으면 최종 응답에 필요한 상태 업데이트를 명시한다.
+      - 모든 구현 조각이 완료되면 Linear issue는 `In Progress`로 유지하고, `tasks/implement.md` Handoff Summary와 최종 응답에 `Next phase: test`를 명시한다.
       - backend/pipelines 공통 계약, 장기 설계 이유, 반복될 장애/혼동이 생겼는가?
       - 필요하면 `../mate-docs/docs/decisions`, `../mate-docs/docs/lessons`, domain/architecture 문서를 갱신하라.
       - 단순 명령 실행 결과나 Git diff로 충분한 내용은 기록하지 마라.
