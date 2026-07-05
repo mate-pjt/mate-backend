@@ -1,452 +1,413 @@
-# 업종 필터 조회 HTTP API 설계안
+# 공고 면허제한 원본 수신/정규화/색인 설계안
 
 status: approved
-active_track: MAT-21-industry-filter-query-api
-linear_issue: MAT-21
-parent_issue: MAT-14
+active_track: MAT-9-bid-notice-license-limit-normalization
+linear_issue: MAT-9
+parent_issue: MAT-16
 repo: mate-backend
 phase: ready-for-implement
 
 ## 0. 이번 Track의 목적
 
-이번 track의 목표는 사용자 화면의 `업종` 필터에서 사용할 backend 조회 API를 제공하는 것이다.
+이번 track의 목표는 `mate-pipelines`가 나라장터 면허제한 API에서 가져온 원본 JSON을 backend로 전달했을 때, backend가 그 원본을 저장하고 Mate 도메인 구조로 정규화하는 것이다.
 
-Figma의 공고 목록 화면에는 다음 흐름이 있다.
-
-```text
-공고 목록
--> 업종 필터 클릭
--> Mate 업종 대분류 확인
--> 대분류 안에서 업종 검색 또는 전체 업종 검색
--> 선택한 업종으로 공고 목록 필터링
-```
-
-업종은 약 2,900개 이상이므로 모든 업종을 한 번에 드롭다운으로 펼치는 방식은 적합하지 않다.
-
-1차 UX는 다음 방식으로 간다.
+전체 흐름은 다음과 같다.
 
 ```text
-Mate 업종 대분류 + 업종명 검색
+Airflow
+-> 나라장터 getBidPblancListInfoLicenseLimit 호출
+-> backend internal ingest API 호출
+-> backend 원본 JSON 저장
+-> 제한그룹/요구조건/허용업종 정규화
+-> 공고-업종 검색 색인 생성
 ```
 
-사용자는 대분류를 먼저 고른 뒤 그 안에서 검색할 수 있고, 대분류를 고르지 않은 상태에서 전체 업종을 검색할 수도 있어야 한다.
+여기서 중요한 점은 `bid_notice_industries`가 원본 데이터가 아니라는 것이다. 이 테이블은 공고 목록 필터와 추천 후보 조회를 빠르게 하기 위해, 면허제한 조건 모델에서 파생되는 검색용 색인이다.
 
 ## 1. 도메인 기준
 
-Mate에서 화면에는 `업종`이라고 표시하지만, 실제 의미는 `입찰 참가 자격 업종/면허`에 가깝다.
+공고 면허제한은 "이 공고에 참여하려면 어떤 업종이나 면허가 필요한가"를 나타낸다.
 
-업종 마스터의 기준값은 나라장터 공식 업종 코드다.
-
-```text
-나라장터 필드: indstrytyCd
-backend field: code
-DB column: industries.code
-```
-
-이번 API는 업종 마스터를 조회하는 API다.
-
-이번 track에서 하지 않는 것은 다음과 같다.
-
-- 공고별 면허제한 수집
-- 공고와 업종의 연결 저장
-- 회사 보유 업종 저장
-- 공고 목록에서 업종 필터 적용
-- 관리자용 업종 수정/삭제/복구 기능
-- 업종 마스터 정기 동기화
-
-즉 이번 API는 “필터 옵션을 보여주기 위한 기준 데이터 조회”까지다.
-
-## 2. 기존 구조에서 이어받는 것
-
-이미 존재하는 주요 구조는 다음과 같다.
+나라장터 면허제한 API는 단순 업종 목록이 아니라 조건 구조를 내려준다.
 
 ```text
-industries
-industry_categories
-industry_category_mappings
+서로 다른 lmtGrpNo = OR
+같은 lmtGrpNo 안의 여러 lmtSno = AND
+permsnIndstrytyList = 해당 요구조건을 대신 만족할 수 있는 OR 후보
+indstrytyMfrcFldList = 건설업 주력분야 조건 원문
 ```
 
-`industries`는 나라장터 공식 업종 마스터다.
+예를 들어 다음 응답은:
 
-`industry_categories`는 Mate 화면용 업종 대분류다. 나라장터 공식 분류가 아니라 사용자가 업종을 찾기 쉽게 돕는 UX용 분류다.
-
-`industry_category_mappings`는 업종과 Mate 대분류를 연결한다. 한 업종이 여러 대분류에 노출될 수 있으므로 다대다 매핑을 허용한다.
-
-현재 application에는 다음 기능이 있다.
-
-```kotlin
-IndustryMasterUseCase.getIndustryByCode(code)
-IndustryMasterUseCase.getCategories()
+```text
+group 1 / seq 1 / 정보통신공사업
+group 1 / seq 2 / 소프트웨어사업자
+group 1 / seq 3 / 초경량비행장치사용사업
 ```
 
-이번 track에서는 여기에 필터 조회용 query를 추가한다.
+다음처럼 해석한다.
 
-## 3. API 설계
+```text
+정보통신공사업 AND 소프트웨어사업자 AND 초경량비행장치사용사업
+```
 
-### 3.1 대분류 목록 조회
+반대로 그룹이 나뉘면:
+
+```text
+group 1 / 금속창호ㆍ지붕건축물조립공사업
+group 2 / 토목공사업, allowed 토목건축공사업
+```
+
+다음처럼 해석한다.
+
+```text
+금속창호ㆍ지붕건축물조립공사업
+OR
+(토목공사업 OR 토목건축공사업)
+```
+
+자세한 도메인 기준은 `mate-docs/docs/domain/bid-notice-license-limit.md`를 따른다.
+
+검증 샘플은 `outputs/nara-sample-flow/nara_sample_flow_20260705_095729.md`에 있다.
+
+## 2. 이번 Track에서 하는 것
+
+이번 track에서 backend가 담당할 범위는 다음이다.
+
+- 면허제한 원본 ingest HTTP API 추가
+- 면허제한 source payload 저장
+- source payload 처리 상태 관리
+- 나라장터 면허제한 row 파싱
+- 제한그룹 저장
+- 제한요구조건 저장
+- 허용 대체 업종 저장
+- 주력분야 원문 저장
+- 업종 마스터와 code-first 매핑
+- 매핑된 업종으로 `bid_notice_industries` 검색 색인 생성
+- 처리 실패/부분 실패 기록
+
+## 3. 이번 Track에서 하지 않는 것
+
+이번 track에서 하지 않는 것은 다음이다.
+
+- 회사가 실제로 참가 가능한지 법적으로 확정 판정하지 않는다.
+- 회사 보유 면허/업종 프로필과 매칭하지 않는다.
+- 주력분야 단위의 정확한 참가 가능 판정은 하지 않는다.
+- 공고 목록 조회 API에 업종 필터를 붙이지 않는다.
+- 관리자 화면/API를 만들지 않는다.
+- 첨부파일/AI 파싱 결과와 합치지 않는다.
+- 참가가능지역 조건 모델은 이번 track에서 만들지 않는다.
+
+즉 이번 작업은 "공고 면허제한을 원본 의미를 잃지 않게 저장하고, 업종 필터에 쓸 색인까지 만든다"가 목표다.
+
+## 4. Internal API 설계
+
+pipelines가 호출할 internal API를 추가한다.
 
 ```http
-GET /api/v1/industries/categories
+POST /internal/v1/nara/bid-notice-license-limits/source-payloads/ingest
 ```
 
-사용자 화면의 업종 필터에서 먼저 보여줄 대분류 목록을 반환한다.
+요청 body는 source payload 계열과 같은 모양을 따른다.
 
-기본 정책은 다음과 같다.
+```json
+{
+  "source": "NARA",
+  "operation": "getBidPblancListInfoLicenseLimit",
+  "requestKey": "NARA:getBidPblancListInfoLicenseLimit:bidNtceNo=R25BK00937461:bidNtceOrd=000",
+  "requestParams": {
+    "inqryDiv": "2",
+    "bidNtceNo": "R25BK00937461",
+    "bidNtceOrd": "000",
+    "pageNo": 1,
+    "numOfRows": 100,
+    "type": "json"
+  },
+  "payloadJson": {
+    "response": {
+      "header": {},
+      "body": {}
+    }
+  },
+  "fetchedAt": "2026-07-05T09:57:29+09:00"
+}
+```
 
-- active category만 반환한다.
-- soft-deleted category는 반환하지 않는다.
-- `displayMode = HIDDEN_SEARCH`는 기본 대분류 목록에서는 제외한다.
-- `displayMode = VISIBLE`, `SEARCH_ONLY`는 반환한다.
-- `sortOrder`, `id` 순서로 정렬한다.
-- 각 대분류에는 active 업종 count를 함께 내려준다.
-
-`SEARCH_ONLY`를 반환하는 이유는 1차 화면에서 강조 노출은 덜 하더라도, 필터 UI가 “더보기/검색 중심 카테고리”를 표현할 여지를 남기기 위해서다.
-
-응답 예시는 다음과 같다.
+응답은 저장/처리 결과만 간단히 반환한다.
 
 ```json
 {
   "isSuccess": true,
   "data": {
-    "categories": [
-      {
-        "code": "GENERAL_CONSTRUCTION",
-        "name": "종합건설",
-        "displayMode": "VISIBLE",
-        "sortOrder": 1,
-        "industryCount": 42
-      },
-      {
-        "code": "MANUFACTURING_SUPPLY",
-        "name": "제조/물품/자재",
-        "displayMode": "SEARCH_ONLY",
-        "sortOrder": 12,
-        "industryCount": 318
-      }
-    ]
+    "sourcePayloadId": 10,
+    "status": "PROCESSED",
+    "groupCount": 2,
+    "requirementCount": 2,
+    "indexedIndustryCount": 3,
+    "failedItemCount": 0
   }
 }
 ```
 
-### 3.2 업종 목록/검색 조회
+## 5. DB 모델 초안
 
-```http
-GET /api/v1/industries
-```
-
-query parameter는 다음과 같다.
-
-| parameter | 필수 | 설명 |
-|---|---:|---|
-| `categoryCode` | no | Mate 업종 대분류 코드 |
-| `keyword` | no | 업종명 검색어 |
-
-조회 정책은 다음과 같다.
+정확한 컬럼명은 기존 migration 스타일에 맞추되, 의미는 다음을 유지한다.
 
 ```text
-categoryCode 없음 + keyword 없음 -> active 업종 전체를 조회
-categoryCode 있음 + keyword 없음 -> 해당 대분류의 active 업종 조회
-categoryCode 없음 + keyword 있음 -> 전체 active 업종에서 업종명 검색
-categoryCode 있음 + keyword 있음 -> 해당 대분류 안에서 업종명 검색
+bid_notice_license_limit_source_payloads
+- id
+- source
+- operation
+- request_key
+- request_params jsonb
+- payload_json jsonb
+- fetched_at
+- status
+- processed_at
+- item_count
+- success_count
+- failed_count
+- error_message
+- created_at
+- updated_at
 ```
-
-화면의 `전체` 대분류는 DB category가 아니다. frontend가 `전체`를 선택했을 때는 `categoryCode`를 보내지 않고, backend는 전체 active 업종을 가나다순으로 반환한다.
-
-반환 대상은 다음 조건을 만족해야 한다.
-
-- `industries.deleted_at IS NULL`
-- `industries.is_active = true`
-- category 조건이 있으면 active mapping과 active category에 연결되어 있어야 한다.
-- keyword는 trim 후 빈 문자열이면 없는 값처럼 처리한다.
-- keyword 검색은 1차에서 업종명 `contains` 검색으로 충분하다.
-- pagination은 두지 않는다. 업종 필터 패널은 페이지 이동보다 대분류 선택 후 가나다순 스크롤 탐색이 더 자연스럽다.
-
-정렬은 다음 순서로 간다.
 
 ```text
-industries.name ASC
-industries.code ASC
+bid_notice_license_limit_groups
+- id
+- bid_notice_id
+- source_payload_id
+- group_no
+- relation_to_other_groups = OR
+- raw_bid_ntce_no
+- raw_bid_ntce_ord
+- created_at
+- updated_at
 ```
-
-응답 예시는 다음과 같다.
-
-```json
-{
-  "isSuccess": true,
-  "data": {
-    "items": [
-      {
-        "code": "0037",
-        "name": "전기공사업",
-        "classificationCode": "04",
-        "classificationName": "전기/통신/소방",
-        "categoryCodes": ["ELECTRIC_COMM_FIRE"]
-      }
-    ],
-    "totalCount": 1
-  }
-}
-```
-
-### 3.3 단건 조회는 이번 track에서 만들지 않는다
-
-기존 application에는 `getIndustryByCode(code)`가 있지만, 사용자 화면 필터에는 당장 단건 HTTP API가 필요하지 않다.
-
-나중에 업종 상세 화면이나 관리자 화면이 생기면 다음 API를 별도 track에서 검토한다.
-
-```http
-GET /api/v1/industries/{code}
-```
-
-## 4. Application 설계
-
-`IndustryMasterUseCase`에 필터 조회 메서드를 추가한다.
-
-추천 시그니처는 다음과 같다.
-
-```kotlin
-fun getFilterCategories(): IndustryCategoryListResult
-
-fun searchIndustries(query: IndustrySearchQuery): IndustrySearchResult
-```
-
-`getCategories()`가 이미 있으므로 구현 과정에서 이름은 다음 둘 중 하나로 정리한다.
-
-1. 기존 `getCategories()`를 유지하고 count 포함 result로 확장
-2. 사용자 필터용 의미를 명확히 하기 위해 `getFilterCategories()`를 추가
-
-추천은 2번이다.
-
-기존 `getCategories()`는 내부 확인 또는 기존 테스트 호환을 위해 유지할 수 있다. 하지만 실제 controller는 `getFilterCategories()`를 호출한다.
-
-`IndustrySearchQuery`는 application input query다.
-
-```kotlin
-data class IndustrySearchQuery(
-    val categoryCode: String?,
-    val keyword: String?,
-)
-```
-
-검증 정책은 service에서 수행한다.
-
-- `categoryCode`가 blank면 null처럼 처리
-- `keyword`가 blank면 null처럼 처리
-
-에러 코드는 기존 `IndustryErrorCode`를 확장한다.
 
 ```text
-INVALID_INDUSTRY_SEARCH_CONDITION
+bid_notice_license_limit_requirements
+- id
+- group_id
+- source_payload_id
+- sequence_no
+- required_industry_id nullable
+- raw_license_name
+- parsed_license_name
+- parsed_license_code
+- major_field_raw
+- relation_within_group = AND
+- mapping_status
+- created_at
+- updated_at
 ```
-
-categoryCode가 존재하지 않는 경우는 빈 목록을 반환한다. 사용자가 선택한 필터값이 오래되었거나, 대분류가 운영상 비활성화되었을 수 있기 때문이다.
-
-## 5. Persistence 설계
-
-`IndustryMasterPort`에 조회 메서드를 추가한다.
-
-추천 시그니처는 다음과 같다.
-
-```kotlin
-fun findFilterCategories(): List<IndustryCategoryWithCountReadModel>
-
-fun searchIndustries(query: IndustrySearchPortQuery): IndustrySearchReadModel
-```
-
-`findFilterCategories()`는 category별 active industry count를 함께 조회한다.
-
-count 조건은 다음과 같다.
-
-- category는 `deleted_at IS NULL`
-- category display mode는 `VISIBLE`, `SEARCH_ONLY`
-- mapping은 `deleted_at IS NULL`
-- industry는 `deleted_at IS NULL`
-- industry는 `is_active = true`
-
-한 업종이 여러 대분류에 매핑되어 있으면 각 대분류 count에 각각 포함한다. 이것은 domain 문서의 “노출 기준 count” 정책과 일치한다.
-
-`searchIndustries()`는 categoryCode 조건이 없을 때도 전체 active 업종 검색을 지원한다.
-
-categoryCode가 있을 때는 다음 테이블을 join한다.
 
 ```text
-industries
-industry_category_mappings
-industry_categories
+bid_notice_license_limit_allowed_industries
+- id
+- requirement_id
+- industry_id nullable
+- raw_industry_name
+- parsed_industry_name
+- parsed_industry_code
+- mapping_status
+- relation_within_requirement = OR
+- created_at
+- updated_at
 ```
-
-다중 매핑 때문에 같은 업종이 중복될 수 있으므로, 업종 목록은 industry 기준으로 중복 제거해야 한다.
-
-1차 구현은 다음 중 하나로 간다.
-
-- distinct industry id 기준 조회
-- group by industry fields
-
-구현 에이전트는 jOOQ 가독성이 좋은 쪽을 선택한다.
-
-## 6. Web DTO 설계
-
-패키지는 기존 구조를 따른다.
 
 ```text
-kr.co.mate.mate_api.adapter.input.web.industry
-kr.co.mate.mate_api.adapter.input.web.industry.request
-kr.co.mate.mate_api.adapter.input.web.industry.response
+bid_notice_industries
+- bid_notice_id
+- industry_id
+- source_type = LICENSE_LIMIT
+- created_at
 ```
 
-컨트롤러 이름은 다음을 추천한다.
+`bid_notice_industries`는 unique key를 둔다.
 
-```kotlin
-IndustryQueryController
+```text
+(bid_notice_id, industry_id, source_type)
 ```
 
-응답 DTO는 web layer 전용으로 둔다.
+## 6. 정규화 정책
 
-```kotlin
-data class IndustryCategoryListResponse(
-    val categories: List<IndustryCategoryResponse>,
-)
+### 6.1 공고 매칭
 
-data class IndustryCategoryResponse(
-    val code: String,
-    val name: String,
-    val displayMode: String,
-    val sortOrder: Int,
-    val industryCount: Long,
-)
+원본 row의 `bidNtceNo + bidNtceOrd`로 `bid_notices`를 찾는다.
 
-data class IndustrySearchResponse(
-    val items: List<IndustryResponse>,
-    val totalCount: Int,
-)
+없으면 source payload는 실패로 처리하지 않는다. 대신 해당 item을 실패 항목으로 기록한다.
 
-data class IndustryResponse(
-    val code: String,
-    val name: String,
-    val classificationCode: String?,
-    val classificationName: String?,
-    val categoryCodes: List<String>,
-)
+이유:
+
+```text
+면허제한 수집이 공고 목록 정규화보다 먼저 도착할 수 있다.
+이 경우 전체 payload를 실패시키면 재처리가 어려워진다.
 ```
 
-Controller는 항상 `CommonResponse<T>`로 감싼다.
+초기 정책:
 
-## 7. 작업 Slice 제안
+```text
+공고 없음 -> item failed
+정상 row는 계속 처리
+payload status = PARTIALLY_PROCESSED
+```
 
-구현 에이전트는 파일 수 기준이 아니라 논리적 slice 기준으로 나눈다.
+### 6.2 업종 매핑
 
-추천 slice는 다음과 같다.
+업종 매핑은 code-first로 한다.
 
-### Slice 1. Application query/result/port 확장
+```text
+lcnsLmtNm = 전기공사업/0037
+-> code 0037로 industries 조회
+```
 
-목표:
+코드가 없거나 코드 매칭이 실패하면 이름 단건 매칭을 시도한다.
 
-- 필터 대분류 조회와 업종 검색을 application 계약으로 추가한다.
+```text
+이름으로 정확히 1건 매칭 -> MATCHED_BY_NAME
+이름 후보 여러 건 -> AMBIGUOUS_NAME
+매칭 실패 -> UNMAPPED
+```
 
-주요 파일:
+매핑 실패해도 원문 조건은 저장한다. 다만 `bid_notice_industries` 색인에는 매핑된 업종만 넣는다.
 
-- `application/port/input/industry/IndustryMasterUseCase.kt`
-- `application/port/input/industry/query/IndustrySearchQuery.kt`
-- `application/port/input/industry/result/*`
-- `application/port/out/industry/IndustryMasterPort.kt`
-- `application/port/out/industry/query/*`
-- `application/port/out/industry/result/*`
-- `application/service/industry/IndustryMasterService.kt`
+### 6.3 payload 상태
+
+상태는 다음을 사용한다.
+
+```text
+RECEIVED
+PROCESSED
+PARTIALLY_PROCESSED
+FAILED
+```
+
+개별 row 문제는 부분 성공으로 처리한다.
+
+예:
+
+```text
+공고 없음
+필수 원본키 없음
+업종 매핑 실패
+```
+
+DB 연결 실패, SQL 오류, 코드 오류는 전체 실패로 본다.
+
+### 6.4 재처리
+
+같은 `requestKey`가 다시 들어오면 멱등 처리한다.
+
+추천 정책:
+
+```text
+source payload는 requestKey unique
+같은 requestKey 재수신 시 기존 row를 반환하거나 payloadJson을 비교해서 동일하면 no-op
+조건 모델은 source payload 처리 시 기존 bid_notice_id 기준 LICENSE_LIMIT 파생 데이터를 교체
+```
+
+구현 난이도가 높으면 1차 slice에서는 같은 requestKey duplicate 방지만 먼저 해도 된다.
+
+## 7. 구현 Slice 권장
+
+기능 구현 agent가 실제 slice는 다시 잡아도 되지만, 추천 순서는 다음이다.
+
+### Slice 1. 스키마와 기본 모델
+
+- source payload table
+- group table
+- requirement table
+- allowed industry table
+- bid_notice_industries가 없다면 추가
+- jOOQ codegen 반영
 
 검증:
 
-- blank keyword/categoryCode 정규화
-- categoryCode 미존재 시 빈 결과
+- migration 적용
+- jOOQ 생성 성공
 
-### Slice 2. jOOQ persistence query 구현
+### Slice 2. 파서와 매핑 로직
 
-목표:
-
-- 대분류별 count 조회
-- category/keyword 조건을 조합한 업종 검색
-
-주요 파일:
-
-- `adapter/out/persistence/industry/IndustryMasterPersistenceAdapter.kt`
-- `adapter/out/persistence/industry/mapper/IndustryMasterPersistenceMapper.kt`
+- `lcnsLmtNm` 파싱
+- `permsnIndstrytyList` 파싱
+- `indstrytyMfrcFldList` 원문/간단 구조 파싱
+- industry code-first 매핑
 
 검증:
 
-- active/deleted 업종 제외
-- deleted mapping 제외
-- hidden category 제외
-- 다중 category mapping count 정책
-- 전체/대분류/검색 조합별 total count
+- 샘플 문자열 단위 테스트
+- `R25BK00937461`, `R25BK00934857`, `R25BK00934017` 형태 테스트
 
-### Slice 3. HTTP API 추가
+### Slice 3. ingest use case
 
-목표:
-
-- 사용자 화면에서 호출할 공개 조회 endpoint를 제공한다.
-
-주요 파일:
-
-- `adapter/input/web/industry/IndustryQueryController.kt`
-- `adapter/input/web/industry/request/IndustrySearchRequest.kt`
-- `adapter/input/web/industry/response/*`
+- 원본 source payload 저장
+- response body items 추출
+- 공고 매칭
+- 그룹/요구조건/허용업종 저장
+- 색인 생성
+- 상태 업데이트
 
 검증:
 
-- `GET /api/v1/industries/categories`
-- `GET /api/v1/industries`
-- `GET /api/v1/industries?categoryCode=...`
-- `GET /api/v1/industries?keyword=전기`
-- `GET /api/v1/industries?categoryCode=...&keyword=전기`
+- 정상 payload -> PROCESSED
+- 일부 공고 없음 -> PARTIALLY_PROCESSED
+- 중복 requestKey -> 멱등
 
-## 8. 테스트 계획
+### Slice 4. internal controller
 
-테스트는 구현 에이전트가 직접 만들지 않고 test workflow에서 수행할 수 있다. 다만 구현 시 다음 검증 지점을 깨지 않게 구조를 잡아야 한다.
+- `/internal/v1/nara/bid-notice-license-limits/source-payloads/ingest`
+- 요청 validation
+- use case 연결
 
-필수 테스트 후보:
+검증:
 
-- 대분류 목록은 `VISIBLE`, `SEARCH_ONLY`만 반환하고 `HIDDEN_SEARCH`, deleted category는 제외한다.
-- 대분류별 count는 active industry + active mapping 기준으로 계산한다.
-- 업종 검색은 category 없이 전체 active 업종에서 검색된다.
-- 업종 검색은 category 안에서 검색된다.
-- keyword가 blank면 검색 조건이 적용되지 않는다.
-- categoryCode가 blank면 category 조건이 적용되지 않는다.
-- categoryCode가 존재하지 않으면 빈 목록을 반환한다.
-- soft-deleted industry는 반환하지 않는다.
-- inactive industry는 반환하지 않는다.
+- controller integration test
+- 잘못된 payload 요청 실패 테스트
 
-## 9. 결정 사항
+## 8. 구현자가 먼저 확인할 파일
 
-- 이번 track은 사용자 필터용 공개 조회 API다.
-- 관리자 API는 만들지 않는다. 관리자 기능은 MAT-20에서 다룬다.
-- 공고에 업종 필터를 적용하는 것은 만들지 않는다. 공고-업종 연결과 공고 목록 조건은 별도 track에서 다룬다.
-- `HIDDEN_SEARCH` category는 대분류 목록에서 제외한다.
-- 업종 검색 결과에는 active 업종만 반환한다.
-- categoryCode 미존재는 에러가 아니라 빈 결과로 처리한다.
-- 1차 검색은 이름 contains 검색으로 충분하다.
-- 업종 검색은 pagination 없이 전체/대분류 범위의 결과를 가나다순으로 반환한다.
-- 화면의 `전체` 대분류는 DB category가 아니라 `categoryCode`를 보내지 않는 방식으로 표현한다.
-
-## 10. 구현 전 확인할 질문
-
-현재 추천안으로는 다음을 확정한다.
-
-1. 대분류 목록에서 `SEARCH_ONLY`도 내려준다.
-2. `HIDDEN_SEARCH`는 내려주지 않는다.
-3. 업종 검색은 pagination 없이 가나다순 전체 결과를 반환한다.
-4. 화면의 `전체` 대분류는 frontend가 만들고, backend에는 categoryCode를 보내지 않는다.
-5. categoryCode가 잘못되어도 400이 아니라 빈 결과를 반환한다.
-
-이 다섯 가지에 동의하면 구현 에이전트는 이 설계대로 진행하면 된다.
-
-## 11. 기능 구현 에이전트에게 전달할 말
+최소 확인 파일:
 
 ```text
-MAT-21 backend 업종 필터 조회 HTTP API를 구현해줘.
-
-반드시 /Users/sanghoon/Desktop/shoon/project/mate/mate-backend/implementation_plan.md 를 먼저 읽고 시작해.
-이번 작업은 사용자 화면의 업종 필터용 조회 API야.
-관리자 기능, 공고-업종 연결, 공고 목록 필터 적용, pipelines 수집은 범위 밖이야.
-
-구현 전에는 네가 직접 slice를 작게 나누고, 각 slice별로 어떤 파일을 왜 수정할지 먼저 보고해줘.
-그리고 코드 작성은 내가 직접 칠지, 네가 완성할지 먼저 물어봐.
+mate-docs/docs/domain/bid-notice-license-limit.md
+mate-docs/docs/architecture/source-payload-policy.md
+outputs/nara-sample-flow/nara_sample_flow_20260705_095729.md
 ```
+
+backend 안에서는 기존 패턴을 먼저 찾는다.
+
+```text
+industry source payload ingest
+source payload status
+jOOQ repository
+Money/Clock/transaction conventions
+```
+
+## 9. 설계상 확정
+
+- 면허제한은 별도 API로 수집한다.
+- backend는 원본 JSON을 저장한다.
+- backend가 정규화를 담당한다.
+- 제한그룹/제한순번 구조를 보존한다.
+- 공고 목록 필터를 위해 `bid_notice_industries` 검색 색인을 생성한다.
+- 회사 기준 정확한 참가 가능 판정은 후순위다.
+
+## 10. 남은 질문
+
+이번 track 구현 중 결정이 필요한 질문은 크지 않다.
+
+다만 구현자가 실제 기존 스키마를 보고 다음을 조정할 수 있다.
+
+- 기존 `bid_notice_source_payloads`를 확장할지, 면허제한 전용 source payload table을 둘지
+- `bid_notice_industries`가 이미 있다면 source_type 컬럼을 추가할지
+- 부분 실패 item을 별도 table로 남길지, source payload summary에만 둘지
+
+추천은 다음이다.
+
+```text
+면허제한 전용 source payload table
+부분 실패 item table은 1차에서 추가
+```
+
+운영에서 "어떤 공고 row가 왜 빠졌는지"를 추적해야 하므로 실패 item table은 초기에 넣는 편이 좋다.
