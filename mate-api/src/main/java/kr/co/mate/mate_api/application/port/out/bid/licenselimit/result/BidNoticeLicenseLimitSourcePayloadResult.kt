@@ -10,6 +10,8 @@ import java.time.OffsetDateTime
 data class BidNoticeLicenseLimitSourcePayloadResult(
     val id: Long,
     val requestKey: String,
+    val bidNtceNo: String,
+    val bidNtceOrd: String,
     val requestParams: JsonNode,
     val payloadJson: JsonNode,
     val fetchedAt: OffsetDateTime,

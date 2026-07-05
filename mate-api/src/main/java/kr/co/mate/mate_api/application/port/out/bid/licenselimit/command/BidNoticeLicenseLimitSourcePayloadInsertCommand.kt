@@ -10,6 +10,8 @@ data class BidNoticeLicenseLimitSourcePayloadInsertCommand(
     val source: String,
     val operation: String,
     val requestKey: String,
+    val bidNtceNo: String,
+    val bidNtceOrd: String,
     val requestParams: JsonNode,
     val payloadJson: JsonNode,
     val fetchedAt: OffsetDateTime,

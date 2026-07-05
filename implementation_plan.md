@@ -1,413 +1,400 @@
-# 공고 면허제한 원본 수신/정규화/색인 설계안
+# 공고 면허제한 수집 대상 조회 API 설계안
 
 status: approved
-active_track: MAT-9-bid-notice-license-limit-normalization
-linear_issue: MAT-9
+active_track: MAT-24-bid-notice-license-limit-collection-targets
+linear_issue: MAT-24
 parent_issue: MAT-16
 repo: mate-backend
 phase: ready-for-implement
 
 ## 0. 이번 Track의 목적
 
-이번 track의 목표는 `mate-pipelines`가 나라장터 면허제한 API에서 가져온 원본 JSON을 backend로 전달했을 때, backend가 그 원본을 저장하고 Mate 도메인 구조로 정규화하는 것이다.
+이번 track의 목표는 Airflow가 공고별 면허제한 API를 호출할 수 있도록, backend가 "면허제한 수집 대상 공고 목록"을 제공하는 internal API를 만드는 것이다.
 
-전체 흐름은 다음과 같다.
-
-```text
-Airflow
--> 나라장터 getBidPblancListInfoLicenseLimit 호출
--> backend internal ingest API 호출
--> backend 원본 JSON 저장
--> 제한그룹/요구조건/허용업종 정규화
--> 공고-업종 검색 색인 생성
-```
-
-여기서 중요한 점은 `bid_notice_industries`가 원본 데이터가 아니라는 것이다. 이 테이블은 공고 목록 필터와 추천 후보 조회를 빠르게 하기 위해, 면허제한 조건 모델에서 파생되는 검색용 색인이다.
-
-## 1. 도메인 기준
-
-공고 면허제한은 "이 공고에 참여하려면 어떤 업종이나 면허가 필요한가"를 나타낸다.
-
-나라장터 면허제한 API는 단순 업종 목록이 아니라 조건 구조를 내려준다.
+이미 완료된 MAT-9는 다음 역할을 한다.
 
 ```text
-서로 다른 lmtGrpNo = OR
-같은 lmtGrpNo 안의 여러 lmtSno = AND
-permsnIndstrytyList = 해당 요구조건을 대신 만족할 수 있는 OR 후보
-indstrytyMfrcFldList = 건설업 주력분야 조건 원문
+Airflow가 면허제한 원문 JSON을 backend에 보냄
+-> backend가 원본 저장
+-> backend가 제한그룹/요구조건/허용업종 정규화
+-> backend가 bid_notice_industries 검색 색인 생성
 ```
 
-예를 들어 다음 응답은:
+하지만 Airflow가 이 ingest API를 호출하려면 먼저 알아야 할 것이 있다.
 
 ```text
-group 1 / seq 1 / 정보통신공사업
-group 1 / seq 2 / 소프트웨어사업자
-group 1 / seq 3 / 초경량비행장치사용사업
+"어떤 공고의 면허제한을 호출해야 하지?"
 ```
 
-다음처럼 해석한다.
+이번 track은 이 질문에 답하는 backend API를 만든다.
+
+## 1. 전체 흐름
+
+최종 운영 흐름은 다음과 같다.
 
 ```text
-정보통신공사업 AND 소프트웨어사업자 AND 초경량비행장치사용사업
+1. Airflow가 공고 목록을 수집한다.
+2. backend가 bid_notices를 저장/정규화한다.
+3. Airflow가 backend에 면허제한 수집 대상 공고를 요청한다.
+4. backend가 아직 면허제한 수집이 필요한 공고 목록을 반환한다.
+5. Airflow가 각 공고의 bidNtceNo + bidNtceOrd로 나라장터 면허제한 API를 호출한다.
+6. Airflow가 응답 원문을 MAT-9 ingest API로 보낸다.
+7. backend가 원본 저장/정규화/검색 색인 생성을 수행한다.
 ```
 
-반대로 그룹이 나뉘면:
-
-```text
-group 1 / 금속창호ㆍ지붕건축물조립공사업
-group 2 / 토목공사업, allowed 토목건축공사업
-```
-
-다음처럼 해석한다.
-
-```text
-금속창호ㆍ지붕건축물조립공사업
-OR
-(토목공사업 OR 토목건축공사업)
-```
-
-자세한 도메인 기준은 `mate-docs/docs/domain/bid-notice-license-limit.md`를 따른다.
-
-검증 샘플은 `outputs/nara-sample-flow/nara_sample_flow_20260705_095729.md`에 있다.
+이번 track은 3~4번만 다룬다.
 
 ## 2. 이번 Track에서 하는 것
 
-이번 track에서 backend가 담당할 범위는 다음이다.
-
-- 면허제한 원본 ingest HTTP API 추가
-- 면허제한 source payload 저장
-- source payload 처리 상태 관리
-- 나라장터 면허제한 row 파싱
-- 제한그룹 저장
-- 제한요구조건 저장
-- 허용 대체 업종 저장
-- 주력분야 원문 저장
-- 업종 마스터와 code-first 매핑
-- 매핑된 업종으로 `bid_notice_industries` 검색 색인 생성
-- 처리 실패/부분 실패 기록
+- 면허제한 수집 대상 조회 internal API 추가
+- `bid_notices`와 면허제한 수집/정규화 상태를 기준으로 대상 공고를 고른다.
+- recent/backfill 양쪽에서 쓸 수 있는 query parameter를 설계한다.
+- Airflow가 바로 나라장터 API를 호출할 수 있도록 `bidNtceNo`, `bidNtceOrd`, `businessType`을 반환한다.
+- 이미 면허제한 수집이 완료된 공고는 기본적으로 제외한다.
+- 실패/부분 실패 공고를 재수집 대상으로 포함할 수 있는 옵션을 둔다.
 
 ## 3. 이번 Track에서 하지 않는 것
 
-이번 track에서 하지 않는 것은 다음이다.
+- 나라장터 면허제한 API를 직접 호출하지 않는다. 그 역할은 Airflow다.
+- 면허제한 원문 ingest/정규화 로직을 수정하지 않는다. 그 역할은 MAT-9에서 처리했다.
+- 참가가능지역/기초금액 수집 대상 API는 만들지 않는다.
+- 공고 목록 공개 API를 수정하지 않는다.
+- 사용자 추천 API를 만들지 않는다.
+- API quota 계산이나 Airflow throttling은 pipelines track에서 다룬다.
 
-- 회사가 실제로 참가 가능한지 법적으로 확정 판정하지 않는다.
-- 회사 보유 면허/업종 프로필과 매칭하지 않는다.
-- 주력분야 단위의 정확한 참가 가능 판정은 하지 않는다.
-- 공고 목록 조회 API에 업종 필터를 붙이지 않는다.
-- 관리자 화면/API를 만들지 않는다.
-- 첨부파일/AI 파싱 결과와 합치지 않는다.
-- 참가가능지역 조건 모델은 이번 track에서 만들지 않는다.
+## 4. API 설계
 
-즉 이번 작업은 "공고 면허제한을 원본 의미를 잃지 않게 저장하고, 업종 필터에 쓸 색인까지 만든다"가 목표다.
-
-## 4. Internal API 설계
-
-pipelines가 호출할 internal API를 추가한다.
+### 4.1 Endpoint
 
 ```http
-POST /internal/v1/nara/bid-notice-license-limits/source-payloads/ingest
+GET /internal/v1/nara/bid-notices/license-limit-collection-targets
 ```
 
-요청 body는 source payload 계열과 같은 모양을 따른다.
+이 API는 public 사용자 API가 아니라 Airflow가 호출하는 internal API다.
 
-```json
-{
-  "source": "NARA",
-  "operation": "getBidPblancListInfoLicenseLimit",
-  "requestKey": "NARA:getBidPblancListInfoLicenseLimit:bidNtceNo=R25BK00937461:bidNtceOrd=000",
-  "requestParams": {
-    "inqryDiv": "2",
-    "bidNtceNo": "R25BK00937461",
-    "bidNtceOrd": "000",
-    "pageNo": 1,
-    "numOfRows": 100,
-    "type": "json"
-  },
-  "payloadJson": {
-    "response": {
-      "header": {},
-      "body": {}
-    }
-  },
-  "fetchedAt": "2026-07-05T09:57:29+09:00"
-}
+### 4.2 Query Parameters
+
+| parameter | 필수 | 기본값 | 설명 |
+|---|---:|---|---|
+| `mode` | no | `RECENT` | 대상 선정 모드. `RECENT`, `BACKFILL`, `RETRY_FAILED` |
+| `businessType` | no | `공사` | 공사/용역/물품 등 업무구분 필터 |
+| `fromBidNoticeDate` | no | null | 공고일 시작일 |
+| `toBidNoticeDate` | no | null | 공고일 종료일 |
+| `onlyOpen` | no | `true` for RECENT | 마감 전 공고만 볼지 여부 |
+| `includeFailed` | no | `false` | 실패/부분 실패 이력을 재수집 대상으로 포함할지 |
+| `limit` | no | `100` | 반환 개수 |
+
+초기 구현에서는 모든 파라미터를 완벽하게 지원하지 않아도 된다.
+
+하지만 다음 세 가지는 1차에 필요하다.
+
+```text
+mode
+businessType
+limit
 ```
 
-응답은 저장/처리 결과만 간단히 반환한다.
+### 4.3 Response
 
 ```json
 {
   "isSuccess": true,
   "data": {
-    "sourcePayloadId": 10,
-    "status": "PROCESSED",
-    "groupCount": 2,
-    "requirementCount": 2,
-    "indexedIndustryCount": 3,
-    "failedItemCount": 0
+    "items": [
+      {
+        "bidNoticeId": 1,
+        "bidNtceNo": "R25BK00937461",
+        "bidNtceOrd": "000",
+        "businessType": "공사",
+        "bidNoticeName": "문성고등학교 비탈면공사 수의계약 안내공고",
+        "bidNoticeDate": "2025-07-01T10:00:00+09:00",
+        "bidCloseDate": "2025-07-10T10:00:00+09:00",
+        "collectionReason": "LICENSE_LIMIT_NOT_COLLECTED"
+      }
+    ],
+    "totalCandidateCount": 1280,
+    "returnedCount": 100
   }
 }
 ```
 
-## 5. DB 모델 초안
+`totalCandidateCount`는 1차 구현에서 비용이 크면 생략할 수 있다. 다만 운영자가 backlog 규모를 이해하는 데 유용하므로 가능하면 포함한다.
 
-정확한 컬럼명은 기존 migration 스타일에 맞추되, 의미는 다음을 유지한다.
+## 5. 대상 선정 정책
 
-```text
-bid_notice_license_limit_source_payloads
-- id
-- source
-- operation
-- request_key
-- request_params jsonb
-- payload_json jsonb
-- fetched_at
-- status
-- processed_at
-- item_count
-- success_count
-- failed_count
-- error_message
-- created_at
-- updated_at
-```
+### 5.1 기본 원칙
+
+면허제한 수집 대상은 `bid_notices` 기준으로 고른다.
 
 ```text
-bid_notice_license_limit_groups
-- id
-- bid_notice_id
-- source_payload_id
-- group_no
-- relation_to_other_groups = OR
-- raw_bid_ntce_no
-- raw_bid_ntce_ord
-- created_at
-- updated_at
+bid_notices에 저장된 공고
+AND bidNtceNo/bidNtceOrd가 있는 공고
+AND 면허제한 수집이 아직 완료되지 않은 공고
 ```
+
+공고명으로 조회하지 않는다. 나라장터 면허제한 API는 `bidNtceNo + bidNtceOrd`로 호출한다.
+
+### 5.2 이미 수집된 공고 제외
+
+기본적으로 다음 공고는 제외한다.
 
 ```text
-bid_notice_license_limit_requirements
-- id
-- group_id
-- source_payload_id
-- sequence_no
-- required_industry_id nullable
-- raw_license_name
-- parsed_license_name
-- parsed_license_code
-- major_field_raw
-- relation_within_group = AND
-- mapping_status
-- created_at
-- updated_at
+해당 bid_notice_id에 대해
+bid_notice_license_limit_source_payloads가 PROCESSED
+또는 bid_notice_license_limit_groups / requirements가 존재하는 공고
 ```
+
+구현에서는 기존 MAT-9 스키마를 보고 더 안정적인 기준을 선택한다.
+
+추천 기준:
 
 ```text
-bid_notice_license_limit_allowed_industries
-- id
-- requirement_id
-- industry_id nullable
-- raw_industry_name
-- parsed_industry_name
-- parsed_industry_code
-- mapping_status
-- relation_within_requirement = OR
-- created_at
-- updated_at
+bid_notice_license_limit_groups에 active row가 존재하면 수집 완료로 본다.
 ```
+
+단, 면허제한 API가 정상 응답했지만 items가 0건인 공고도 "조회 완료"로 남길 수 있어야 한다. 이 경우 groups가 없을 수 있으므로 source payload 상태도 함께 봐야 한다.
+
+이를 위해 면허제한 source payload에 `raw_bid_ntce_no`, `raw_bid_ntce_ord` 컬럼을 추가한다. `request_params` JSON은 원본 파라미터 보존용이고, 수집 완료 여부 판단은 전용 컬럼을 기준으로 한다.
+
+따라서 정확한 완료 기준은 다음이 좋다.
 
 ```text
-bid_notice_industries
-- bid_notice_id
-- industry_id
-- source_type = LICENSE_LIMIT
-- created_at
+같은 bidNtceNo + bidNtceOrd의 source payload가 PROCESSED이고 failed_item_count = 0
+OR
+license limit group/requirement가 존재
 ```
 
-`bid_notice_industries`는 unique key를 둔다.
+### 5.3 RECENT 모드
+
+RECENT는 운영 배치에서 최근 공고를 보강할 때 쓴다.
+
+추천 정렬:
 
 ```text
-(bid_notice_id, industry_id, source_type)
+마감 전 공고 우선
+마감일 빠른 순
+공고일 최신순
+id 오름차순
 ```
 
-## 6. 정규화 정책
-
-### 6.1 공고 매칭
-
-원본 row의 `bidNtceNo + bidNtceOrd`로 `bid_notices`를 찾는다.
-
-없으면 source payload는 실패로 처리하지 않는다. 대신 해당 item을 실패 항목으로 기록한다.
-
-이유:
+기본 조건:
 
 ```text
-면허제한 수집이 공고 목록 정규화보다 먼저 도착할 수 있다.
-이 경우 전체 payload를 실패시키면 재처리가 어려워진다.
+businessType = 공사
+bidCloseDate >= now
+면허제한 미수집
+limit = 100
 ```
 
-초기 정책:
+### 5.4 BACKFILL 모드
+
+BACKFILL은 과거 공고를 점진 보강할 때 쓴다.
+
+추천 정렬:
 
 ```text
-공고 없음 -> item failed
-정상 row는 계속 처리
-payload status = PARTIALLY_PROCESSED
+공고일 최신순
+id 오름차순
 ```
 
-### 6.2 업종 매핑
+기간 파라미터가 있으면 해당 기간 안에서만 고른다.
 
-업종 매핑은 code-first로 한다.
+```http
+GET /internal/v1/nara/bid-notices/license-limit-collection-targets
+    ?mode=BACKFILL
+    &fromBidNoticeDate=2025-01-01
+    &toBidNoticeDate=2025-01-31
+    &limit=500
+```
+
+### 5.5 RETRY_FAILED 모드
+
+RETRY_FAILED는 실패/부분 실패한 면허제한 수집을 다시 시도할 때 쓴다.
+
+대상:
 
 ```text
-lcnsLmtNm = 전기공사업/0037
--> code 0037로 industries 조회
+source payload status = FAILED
+또는 PARTIALLY_PROCESSED
+또는 failure row가 OPEN 상태인 공고
 ```
 
-코드가 없거나 코드 매칭이 실패하면 이름 단건 매칭을 시도한다.
+1차 구현에서 이 기준이 복잡하면 `includeFailed=true` 정도로만 열어도 된다.
+
+## 6. Application 설계
+
+새 use case를 둔다.
+
+```kotlin
+interface BidNoticeLicenseLimitCollectionTargetUseCase {
+    fun getTargets(query: BidNoticeLicenseLimitCollectionTargetQuery): BidNoticeLicenseLimitCollectionTargetResult
+}
+```
+
+query:
+
+```kotlin
+data class BidNoticeLicenseLimitCollectionTargetQuery(
+    val mode: CollectionTargetMode,
+    val businessType: String?,
+    val fromBidNoticeDate: LocalDate?,
+    val toBidNoticeDate: LocalDate?,
+    val onlyOpen: Boolean?,
+    val includeFailed: Boolean,
+    val limit: Int,
+)
+```
+
+mode enum:
+
+```kotlin
+enum class CollectionTargetMode {
+    RECENT,
+    BACKFILL,
+    RETRY_FAILED,
+}
+```
+
+result:
+
+```kotlin
+data class BidNoticeLicenseLimitCollectionTargetResult(
+    val items: List<BidNoticeLicenseLimitCollectionTargetItem>,
+    val totalCandidateCount: Long?,
+)
+```
+
+## 7. Persistence 설계
+
+Port:
+
+```kotlin
+interface BidNoticeLicenseLimitCollectionTargetPort {
+    fun findTargets(query: BidNoticeLicenseLimitCollectionTargetQuery): BidNoticeLicenseLimitCollectionTargetResult
+}
+```
+
+jOOQ query는 다음 기준을 만족해야 한다.
+
+- `bid_notices.deleted_at IS NULL`
+- `bid_ntce_no`, `bid_ntce_ord`가 비어 있지 않음
+- 업무구분 필터 적용
+- 기간 필터 적용
+- limit 적용
+- 이미 수집 완료된 공고 제외
+- 실패 재시도 옵션 반영
+
+성능을 위해 처음부터 복잡한 exact count에 집착하지 않는다.
+
+1차에서는:
 
 ```text
-이름으로 정확히 1건 매칭 -> MATCHED_BY_NAME
-이름 후보 여러 건 -> AMBIGUOUS_NAME
-매칭 실패 -> UNMAPPED
+items만 정확히 반환
+totalCandidateCount는 null 허용
 ```
 
-매핑 실패해도 원문 조건은 저장한다. 다만 `bid_notice_industries` 색인에는 매핑된 업종만 넣는다.
+## 8. Controller 설계
 
-### 6.3 payload 상태
+패키지는 기존 bid internal API 구조를 따른다.
 
-상태는 다음을 사용한다.
+추천 controller:
 
 ```text
-RECEIVED
-PROCESSED
-PARTIALLY_PROCESSED
-FAILED
+adapter/input/web/bid/BidNoticeLicenseLimitCollectionTargetController.kt
 ```
 
-개별 row 문제는 부분 성공으로 처리한다.
-
-예:
+추천 request/response:
 
 ```text
-공고 없음
-필수 원본키 없음
-업종 매핑 실패
+adapter/input/web/bid/request/BidNoticeLicenseLimitCollectionTargetRequest.kt
+adapter/input/web/bid/response/BidNoticeLicenseLimitCollectionTargetResponse.kt
 ```
 
-DB 연결 실패, SQL 오류, 코드 오류는 전체 실패로 본다.
+Controller는 `CommonResponse`로 감싼다.
 
-### 6.4 재처리
+## 9. Validation 정책
 
-같은 `requestKey`가 다시 들어오면 멱등 처리한다.
+초기 validation:
 
-추천 정책:
+- `mode`는 `RECENT`, `BACKFILL`, `RETRY_FAILED`만 허용
+- `limit`은 1~1000 사이
+- `fromBidNoticeDate`가 `toBidNoticeDate`보다 늦으면 400
+- `businessType`은 blank면 null처럼 처리
+
+기본값:
 
 ```text
-source payload는 requestKey unique
-같은 requestKey 재수신 시 기존 row를 반환하거나 payloadJson을 비교해서 동일하면 no-op
-조건 모델은 source payload 처리 시 기존 bid_notice_id 기준 LICENSE_LIMIT 파생 데이터를 교체
+mode = RECENT
+businessType = 공사
+limit = 100
+includeFailed = false
 ```
 
-구현 난이도가 높으면 1차 slice에서는 같은 requestKey duplicate 방지만 먼저 해도 된다.
+## 10. 구현 Slice 권장
 
-## 7. 구현 Slice 권장
+### Slice 1. Application 계약과 controller DTO
 
-기능 구현 agent가 실제 slice는 다시 잡아도 되지만, 추천 순서는 다음이다.
-
-### Slice 1. 스키마와 기본 모델
-
-- source payload table
-- group table
-- requirement table
-- allowed industry table
-- bid_notice_industries가 없다면 추가
-- jOOQ codegen 반영
+- mode enum
+- query/result
+- use case interface
+- request/response DTO
+- controller skeleton
 
 검증:
 
-- migration 적용
-- jOOQ 생성 성공
+- request default/validation 테스트
 
-### Slice 2. 파서와 매핑 로직
+### Slice 2. jOOQ target query
 
-- `lcnsLmtNm` 파싱
-- `permsnIndstrytyList` 파싱
-- `indstrytyMfrcFldList` 원문/간단 구조 파싱
-- industry code-first 매핑
-
-검증:
-
-- 샘플 문자열 단위 테스트
-- `R25BK00937461`, `R25BK00934857`, `R25BK00934017` 형태 테스트
-
-### Slice 3. ingest use case
-
-- 원본 source payload 저장
-- response body items 추출
-- 공고 매칭
-- 그룹/요구조건/허용업종 저장
-- 색인 생성
-- 상태 업데이트
+- target port 추가
+- persistence adapter 구현
+- 미수집 공고 필터
+- RECENT/BACKFILL 기본 정렬
 
 검증:
 
-- 정상 payload -> PROCESSED
-- 일부 공고 없음 -> PARTIALLY_PROCESSED
-- 중복 requestKey -> 멱등
+- 면허제한 미수집 공고만 반환
+- 이미 처리된 공고 제외
+- limit 적용
 
-### Slice 4. internal controller
+### Slice 3. Use case 연결과 통합 테스트
 
-- `/internal/v1/nara/bid-notice-license-limits/source-payloads/ingest`
-- 요청 validation
-- use case 연결
+- service 구현
+- controller 연결
+- internal endpoint 테스트
 
 검증:
 
-- controller integration test
-- 잘못된 payload 요청 실패 테스트
+- `GET /internal/v1/nara/bid-notices/license-limit-collection-targets`
+- 기본값으로 공사/RECENT/limit 100 반환
+- BACKFILL 기간 조회
 
-## 8. 구현자가 먼저 확인할 파일
-
-최소 확인 파일:
+## 11. 구현자가 먼저 확인할 파일
 
 ```text
+mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/BidNoticeLicenseLimitSourcePayloadController.kt
+mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeLicenseLimitSourcePayloadPersistenceAdapter.kt
+mate-api/src/main/resources/db/migration/V8__bid_notice_license_limits.sql
 mate-docs/docs/domain/bid-notice-license-limit.md
-mate-docs/docs/architecture/source-payload-policy.md
-outputs/nara-sample-flow/nara_sample_flow_20260705_095729.md
 ```
 
-backend 안에서는 기존 패턴을 먼저 찾는다.
+## 12. 설계상 확정
+
+- Airflow는 공고명으로 면허제한 API를 호출하지 않는다.
+- Airflow는 backend가 준 `bidNtceNo + bidNtceOrd`로 나라장터 면허제한 API를 호출한다.
+- backend가 수집 대상 선정의 source of truth다.
+- 수집 완료 여부도 backend가 판단한다.
+- 과거 backfill도 저장된 `bid_notices` 기준으로 대상 공고를 뽑는다.
+- API 호출량 제어와 throttling은 pipelines가 담당하되, 대상 우선순위는 backend query가 제공한다.
+
+## 13. 남은 질문
+
+구현 전에 Linear issue key를 확정해야 한다.
+
+추천 issue:
 
 ```text
-industry source payload ingest
-source payload status
-jOOQ repository
-Money/Clock/transaction conventions
+backend: 면허제한 수집 대상 조회 internal API
 ```
 
-## 9. 설계상 확정
-
-- 면허제한은 별도 API로 수집한다.
-- backend는 원본 JSON을 저장한다.
-- backend가 정규화를 담당한다.
-- 제한그룹/제한순번 구조를 보존한다.
-- 공고 목록 필터를 위해 `bid_notice_industries` 검색 색인을 생성한다.
-- 회사 기준 정확한 참가 가능 판정은 후순위다.
-
-## 10. 남은 질문
-
-이번 track 구현 중 결정이 필요한 질문은 크지 않다.
-
-다만 구현자가 실제 기존 스키마를 보고 다음을 조정할 수 있다.
-
-- 기존 `bid_notice_source_payloads`를 확장할지, 면허제한 전용 source payload table을 둘지
-- `bid_notice_industries`가 이미 있다면 source_type 컬럼을 추가할지
-- 부분 실패 item을 별도 table로 남길지, source payload summary에만 둘지
-
-추천은 다음이다.
-
-```text
-면허제한 전용 source payload table
-부분 실패 item table은 1차에서 추가
-```
-
-운영에서 "어떤 공고 row가 왜 빠졌는지"를 추적해야 하므로 실패 item table은 초기에 넣는 편이 좋다.
+이 issue는 MAT-16 또는 면허제한 수집 parent의 child issue로 두는 것이 좋다.

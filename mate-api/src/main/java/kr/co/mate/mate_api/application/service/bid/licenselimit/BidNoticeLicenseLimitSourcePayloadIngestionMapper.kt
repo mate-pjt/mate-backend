@@ -28,6 +28,8 @@ fun BidNoticeLicenseLimitSourcePayloadIngestCommand.toInsertCommand(
         source = source,
         operation = operation,
         requestKey = requestKey,
+        bidNtceNo = bidNtceNo,
+        bidNtceOrd = bidNtceOrd,
         requestParams = requestParams,
         payloadJson = payloadJson,
         fetchedAt = fetchedAt.toApplicationOffsetDateTime(zoneId),

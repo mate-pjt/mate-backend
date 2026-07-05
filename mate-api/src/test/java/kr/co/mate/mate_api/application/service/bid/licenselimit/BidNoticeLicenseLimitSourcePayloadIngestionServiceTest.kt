@@ -178,6 +178,8 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
             source = "NARA",
             operation = "getBidPblancListInfoLicenseLimit",
             requestKey = REQUEST_KEY,
+            bidNtceNo = BID_NTCE_NO,
+            bidNtceOrd = BID_NTCE_ORD,
             requestParams = jsonMapper.readTree("""{"pageNo":1}"""),
             payloadJson = payloadJson,
             fetchedAt = OffsetDateTime.parse("2026-07-05T10:30:00+09:00"),
@@ -194,6 +196,8 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
         BidNoticeLicenseLimitSourcePayloadResult(
             id = 10,
             requestKey = REQUEST_KEY,
+            bidNtceNo = BID_NTCE_NO,
+            bidNtceOrd = BID_NTCE_ORD,
             requestParams = jsonMapper.readTree("""{"pageNo":1}"""),
             payloadJson = payloadJson,
             fetchedAt = OffsetDateTime.parse("2026-07-05T10:30:00+09:00"),
@@ -207,6 +211,8 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
 
     companion object {
         private const val REQUEST_KEY = "nara-license-limit:2026-07-05:1"
+        private const val BID_NTCE_NO = "20260700001"
+        private const val BID_NTCE_ORD = "00"
         private val FIXED_CLOCK: Clock = Clock.fixed(Instant.parse("2026-07-05T01:30:00Z"), ZoneId.of("Asia/Seoul"))
         private val jsonMapper = JsonMapper.builder().build()
 
