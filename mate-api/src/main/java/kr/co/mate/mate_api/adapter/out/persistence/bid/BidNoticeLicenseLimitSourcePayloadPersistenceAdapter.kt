@@ -52,6 +52,8 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapter(
                 .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.SOURCE, command.source)
                 .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.OPERATION, command.operation)
                 .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.REQUEST_KEY, command.requestKey)
+                .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.RAW_BID_NTCE_NO, command.bidNtceNo)
+                .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.RAW_BID_NTCE_ORD, command.bidNtceOrd)
                 .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.REQUEST_PARAMS, JSONB.valueOf(command.requestParams.toJsonbString()))
                 .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.PAYLOAD_JSON, JSONB.valueOf(command.payloadJson.toJsonbString()))
                 .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.FETCHED_AT, command.fetchedAt)
@@ -529,6 +531,8 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapter(
         BidNoticeLicenseLimitSourcePayloadResult(
             id = id ?: persistenceError("저장된 면허제한 source payload id가 없습니다."),
             requestKey = requestKey ?: persistenceError("저장된 면허제한 source payload requestKey가 없습니다."),
+            bidNtceNo = rawBidNtceNo ?: persistenceError("저장된 면허제한 source payload 공고번호가 없습니다."),
+            bidNtceOrd = rawBidNtceOrd ?: persistenceError("저장된 면허제한 source payload 공고차수가 없습니다."),
             requestParams = requestParams.toJsonNode("저장된 면허제한 source payload requestParams가 올바르지 않습니다."),
             payloadJson = payloadJson.toJsonNode("저장된 면허제한 source payload payloadJson이 올바르지 않습니다."),
             fetchedAt = fetchedAt ?: persistenceError("저장된 면허제한 source payload fetchedAt이 없습니다."),

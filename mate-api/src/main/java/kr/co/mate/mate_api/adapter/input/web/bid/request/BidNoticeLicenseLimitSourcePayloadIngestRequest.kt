@@ -48,6 +48,22 @@ data class BidNoticeLicenseLimitSourcePayloadIngestRequest(
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
     val requestKey: String,
+    @field:NotBlank(message = "bidNtceNo는 필수입니다.")
+    @field:Size(max = 20, message = "bidNtceNo는 20자 이하여야 합니다.")
+    @field:Schema(
+        description = "나라장터 공고번호. backend가 수집 완료 여부를 공고 단위로 판단할 때 사용한다.",
+        example = "20260700001",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
+    val bidNtceNo: String,
+    @field:NotBlank(message = "bidNtceOrd는 필수입니다.")
+    @field:Size(max = 10, message = "bidNtceOrd는 10자 이하여야 합니다.")
+    @field:Schema(
+        description = "나라장터 공고차수. 같은 공고번호의 여러 차수를 구분할 때 사용한다.",
+        example = "00",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
+    val bidNtceOrd: String,
     @field:NotNull(message = "requestParams는 필수입니다.")
     @field:JsonObject(message = "requestParams는 JSON 객체여야 합니다.")
     @field:Schema(
@@ -76,6 +92,8 @@ fun BidNoticeLicenseLimitSourcePayloadIngestRequest.toCommand(): BidNoticeLicens
         source = source,
         operation = operation,
         requestKey = requestKey,
+        bidNtceNo = bidNtceNo,
+        bidNtceOrd = bidNtceOrd,
         requestParams = requestParams,
         payloadJson = payloadJson,
         fetchedAt = fetchedAt,

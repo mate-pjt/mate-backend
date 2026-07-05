@@ -300,6 +300,8 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
             source = "NARA",
             operation = "getBidPblancListInfoLicenseLimit",
             requestKey = requestKey,
+            bidNtceNo = BID_NTCE_NO,
+            bidNtceOrd = BID_NTCE_ORD,
             requestParams = json("""{"pageNo":1}"""),
             payloadJson = payloadJson,
             fetchedAt = SAVED_AT,
@@ -428,6 +430,8 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
 
     private companion object {
         private const val REQUEST_KEY = "nara-license-limit:2026-07-05:1"
+        private const val BID_NTCE_NO = "20260700001"
+        private const val BID_NTCE_ORD = "00"
         private val SAVED_AT: OffsetDateTime = OffsetDateTime.parse("2026-07-05T10:30:00+09:00")
     }
 }

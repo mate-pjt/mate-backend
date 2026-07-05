@@ -176,6 +176,8 @@ class BidNoticeLicenseLimitSourcePayloadControllerTest {
           "source": "$source",
           "operation": "$operation",
           "requestKey": "$REQUEST_KEY",
+          "bidNtceNo": "$BID_NTCE_NO",
+          "bidNtceOrd": "$BID_NTCE_ORD",
           "requestParams": $requestParams,
           "payloadJson": $payloadJson
           ${fetchedAt?.let { ""","fetchedAt": "$it"""" } ?: ""}
@@ -191,6 +193,8 @@ class BidNoticeLicenseLimitSourcePayloadControllerTest {
             source = "NARA",
             operation = "getBidPblancListInfoLicenseLimit",
             requestKey = REQUEST_KEY,
+            bidNtceNo = BID_NTCE_NO,
+            bidNtceOrd = BID_NTCE_ORD,
             requestParams = jsonMapper.readTree("{}"),
             payloadJson = jsonMapper.readTree("{}"),
             fetchedAt = OffsetDateTime.parse("2026-07-05T10:30:00+09:00"),
@@ -198,5 +202,7 @@ class BidNoticeLicenseLimitSourcePayloadControllerTest {
 
     private companion object {
         private const val REQUEST_KEY = "nara-license-limit:2026-07-05:1"
+        private const val BID_NTCE_NO = "20260700001"
+        private const val BID_NTCE_ORD = "00"
     }
 }
