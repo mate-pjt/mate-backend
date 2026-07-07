@@ -9,7 +9,7 @@ Use this skill to plan and generate valuable tests, not just coverage.
 
 ## Workflow
 
-1. Run `scripts/refresh-rules.sh`.
+1. Run `.agents/bin/refresh-rules`.
 2. Identify the production behavior, changed files, and risk areas.
 3. Draft a test matrix before writing tests when the active workflow requires approval.
 4. Cover happy paths, sad paths, boundary values, empty/null data, authorization/validation failures, persistence behavior, and external dependency failures.

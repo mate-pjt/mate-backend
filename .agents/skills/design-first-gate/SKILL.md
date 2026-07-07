@@ -22,7 +22,7 @@ description: 새로운 도메인, 기능, 또는 API를 구현해달라는 요�
 ## Instructions
 
 ### Step 0: 헌법 규칙 리마인드 (필수)
-설계 시작 전에 반드시 `scripts/refresh-rules.sh`를 실행하여 헌법 핵심 규칙을 다시 읽는다. 설계안이 헌법을 위반하지 않도록 한다.
+설계 시작 전에 반드시 `.agents/bin/refresh-rules`를 실행하여 헌법 핵심 규칙을 다시 읽는다. 설계안이 헌법을 위반하지 않도록 한다.
 
 ### Plan-Validate-Execute 프로세스
 

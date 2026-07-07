@@ -17,7 +17,7 @@ description: Java 소스 코드를 작성하거나 수정할 때 Mate 프로젝�
 ## Instructions
 
 ### Step 0: 헌법 규칙 리마인드 (필수)
-코드 검증 전에 반드시 `scripts/refresh-rules.sh`를 실행하여 헌법 핵심 규칙을 다시 읽는다.
+코드 검증 전에 반드시 `.agents/bin/refresh-rules`를 실행하여 헌법 핵심 규칙을 다시 읽는다.
 
 ### 코드 작성 완료 후 아래 체크리스트를 순서대로 확인한다
 

@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.service.bid.sourcepayload
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.bid.sourcepayload.SourcePayloadProcessingUseCase
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
@@ -35,8 +36,11 @@ class NaraSourcePayloadProcessingServiceIntegrationTest {
 
     @BeforeEach
     fun setUp() {
+        jdbcTemplate.execute("TRUNCATE TABLE nara_collection_run_notices RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_source_payload_failures RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_source_payloads RESTART IDENTITY CASCADE")
+        jdbcTemplate.execute("TRUNCATE TABLE nara_collection_run_operations RESTART IDENTITY CASCADE")
+        jdbcTemplate.execute("TRUNCATE TABLE nara_collection_runs RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notices RESTART IDENTITY CASCADE")
     }
 
@@ -66,6 +70,31 @@ class NaraSourcePayloadProcessingServiceIntegrationTest {
         assertThat(row["processed_at"]).isNotNull()
         assertThat(countRows("bid_notices")).isEqualTo(2)
         assertThat(countRows("bid_notice_source_payload_failures")).isZero()
+    }
+
+    @Test
+    @DisplayName("수집 실행 공고 목록 payload를 처리하면 run 기준 공고 목록을 기록한다")
+    fun process_collectionRunBidNoticeList_recordsRunNotices() {
+        val collectionRunId = insertCollectionRun()
+        val sourcePayloadId =
+            insertSourcePayload(
+                payloadJson =
+                    successPayload(
+                        validItem("20260707-001", "00", "첫 번째 공고"),
+                        validItem("20260707-002", "00", "두 번째 공고"),
+                    ),
+                itemCount = 2,
+                collectionRunId = collectionRunId,
+                collectionOperation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+            )
+
+        val result = processingUseCase.process(sourcePayloadId)
+
+        assertThat(result.status).isEqualTo(SourcePayloadStatus.PROCESSED)
+        assertThat(countRows("bid_notices")).isEqualTo(2)
+        assertThat(countRows("nara_collection_run_notices")).isEqualTo(2)
+        assertThat(storedRunNoticeKeys(collectionRunId))
+            .containsExactlyInAnyOrder("20260707-001:00", "20260707-002:00")
     }
 
     @Test
@@ -190,6 +219,8 @@ class NaraSourcePayloadProcessingServiceIntegrationTest {
         payloadJson: String,
         itemCount: Int,
         processingAttemptCount: Int = 0,
+        collectionRunId: Long? = null,
+        collectionOperation: NaraCollectionRunOperation? = null,
     ): Long =
         requireNotNull(
             jdbcTemplate.queryForObject(
@@ -204,7 +235,9 @@ class NaraSourcePayloadProcessingServiceIntegrationTest {
                     fetched_at,
                     status,
                     item_count,
-                    processing_attempt_count
+                    processing_attempt_count,
+                    collection_run_id,
+                    collection_operation
                 ) VALUES (
                     ?,
                     ?,
@@ -212,6 +245,8 @@ class NaraSourcePayloadProcessingServiceIntegrationTest {
                     ?,
                     CAST(? AS jsonb),
                     CAST(? AS jsonb),
+                    ?,
+                    ?,
                     ?,
                     ?,
                     ?,
@@ -230,6 +265,37 @@ class NaraSourcePayloadProcessingServiceIntegrationTest {
                 SourcePayloadStatus.RECEIVED.name,
                 itemCount,
                 processingAttemptCount,
+                collectionRunId,
+                collectionOperation?.name,
+            ),
+        )
+
+    private fun insertCollectionRun(): Long =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO nara_collection_runs (
+                    collection_run_key,
+                    collection_mode,
+                    window_start,
+                    window_end,
+                    status,
+                    started_at
+                ) VALUES (
+                    ?,
+                    'INCREMENTAL',
+                    ?,
+                    ?,
+                    'RUNNING',
+                    ?
+                )
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                "nara-20260707-1000-1029-incremental",
+                OffsetDateTime.parse("2026-07-07T10:00:00+09:00"),
+                OffsetDateTime.parse("2026-07-07T10:29:59+09:00"),
+                OffsetDateTime.parse("2026-07-07T10:00:00+09:00"),
             ),
         )
 
@@ -277,6 +343,18 @@ class NaraSourcePayloadProcessingServiceIntegrationTest {
         jdbcTemplate.queryForMap("SELECT * FROM bid_notice_source_payloads WHERE id = ?", sourcePayloadId)
 
     private fun countRows(tableName: String): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM $tableName", Int::class.java) ?: 0
+
+    private fun storedRunNoticeKeys(collectionRunId: Long): List<String> =
+        jdbcTemplate.queryForList(
+            """
+            SELECT bid_ntce_no || ':' || bid_ntce_ord
+            FROM nara_collection_run_notices
+            WHERE collection_run_id = ?
+            ORDER BY id
+            """.trimIndent(),
+            String::class.java,
+            collectionRunId,
+        )
 
     private fun Any?.toInstant(): Instant =
         when (this) {

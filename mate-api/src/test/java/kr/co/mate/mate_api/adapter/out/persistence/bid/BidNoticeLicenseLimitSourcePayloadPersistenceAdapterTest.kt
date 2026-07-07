@@ -7,7 +7,9 @@ import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoti
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitNormalizeFailure
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitNormalizeItem
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitSourcePayloadInsertCommand
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -40,13 +42,15 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_requirements RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_groups RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_source_payloads RESTART IDENTITY CASCADE")
+        jdbcTemplate.execute("TRUNCATE TABLE nara_collection_run_operations RESTART IDENTITY CASCADE")
+        jdbcTemplate.execute("TRUNCATE TABLE nara_collection_runs RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_industries RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notices RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE industries RESTART IDENTITY CASCADE")
     }
 
     @Test
-    @DisplayName("source payload는 requestKey 기준으로 멱등 저장된다")
+    @DisplayName("원문 JSON 저장 데이터는 requestKey 기준으로 멱등 저장된다")
     fun insertIfAbsent_sameRequestKey_returnsDuplicateWithoutOverwrite() {
         val inserted = port.insertIfAbsent(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
         val duplicate =
@@ -62,6 +66,37 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         assertThat(duplicate.id).isEqualTo(inserted.id)
         assertThat(duplicate.itemCount).isEqualTo(2)
         assertThat(duplicate.payloadJson.path("changed").isMissingNode).isTrue()
+    }
+
+    @Test
+    @DisplayName("WINDOW 원문 JSON은 기준 공고번호 없이 수집 실행 정보를 저장한다")
+    fun insertIfAbsent_windowRequest_savesCollectionRunContextWithoutBidNoticeKey() {
+        val collectionRunId = insertCollectionRun()
+
+        val inserted =
+            port.insertIfAbsent(
+                insertCommand(
+                    requestKey = "$REQUEST_KEY:window",
+                    itemCount = 2,
+                    bidNtceNo = null,
+                    bidNtceOrd = null,
+                    requestScope = BidNoticeLicenseLimitRequestScope.WINDOW,
+                    collectionRunId = collectionRunId,
+                    collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                ),
+            )
+        val row = findSourcePayloadRow(inserted.id)
+
+        assertThat(inserted.bidNtceNo).isNull()
+        assertThat(inserted.bidNtceOrd).isNull()
+        assertThat(inserted.requestScope).isEqualTo(BidNoticeLicenseLimitRequestScope.WINDOW)
+        assertThat(inserted.collectionRunId).isEqualTo(collectionRunId)
+        assertThat(inserted.collectionOperation).isEqualTo(NaraCollectionRunOperation.LICENSE_LIMIT)
+        assertThat(row["raw_bid_ntce_no"]).isNull()
+        assertThat(row["raw_bid_ntce_ord"]).isNull()
+        assertThat(row["request_scope"]).isEqualTo("WINDOW")
+        assertThat(row["collection_run_id"]).isEqualTo(collectionRunId)
+        assertThat(row["collection_operation"]).isEqualTo("LICENSE_LIMIT")
     }
 
     @Test
@@ -295,18 +330,26 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         requestKey: String,
         itemCount: Int,
         payloadJson: JsonNode = payloadJson(),
+        bidNtceNo: String? = BID_NTCE_NO,
+        bidNtceOrd: String? = BID_NTCE_ORD,
+        requestScope: BidNoticeLicenseLimitRequestScope = BidNoticeLicenseLimitRequestScope.BID_NOTICE,
+        collectionRunId: Long? = null,
+        collectionOperation: NaraCollectionRunOperation? = null,
     ): BidNoticeLicenseLimitSourcePayloadInsertCommand =
         BidNoticeLicenseLimitSourcePayloadInsertCommand(
             source = "NARA",
             operation = "getBidPblancListInfoLicenseLimit",
             requestKey = requestKey,
-            bidNtceNo = BID_NTCE_NO,
-            bidNtceOrd = BID_NTCE_ORD,
+            bidNtceNo = bidNtceNo,
+            bidNtceOrd = bidNtceOrd,
             requestParams = json("""{"pageNo":1}"""),
             payloadJson = payloadJson,
             fetchedAt = SAVED_AT,
             itemCount = itemCount,
             savedAt = SAVED_AT,
+            requestScope = requestScope,
+            collectionRunId = collectionRunId,
+            collectionOperation = collectionOperation,
         )
 
     private fun normalizeCommand(
@@ -385,6 +428,32 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
             name,
         )
     }
+
+    private fun insertCollectionRun(): Long =
+        jdbcTemplate.queryForObject(
+            """
+            INSERT INTO nara_collection_runs (
+                collection_run_key,
+                collection_mode,
+                window_start,
+                window_end,
+                status,
+                started_at
+            ) VALUES (?, 'INCREMENTAL', ?, ?, 'RUNNING', ?)
+            RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+            "nara-20260707-1000-1029-incremental",
+            SAVED_AT.minusMinutes(30),
+            SAVED_AT,
+            SAVED_AT.minusMinutes(30),
+        ) ?: error("수집 실행 테스트 데이터 id를 만들 수 없습니다.")
+
+    private fun findSourcePayloadRow(id: Long): Map<String, Any?> =
+        jdbcTemplate.queryForMap(
+            "SELECT * FROM bid_notice_license_limit_source_payloads WHERE id = ?",
+            id,
+        )
 
     private fun payloadJson(): JsonNode =
         json(

@@ -3,7 +3,9 @@ package kr.co.mate.mate_api.adapter.input.web.bid
 import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadIngestCommand
 import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadIngestResult
 import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadIngestionUseCase
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
@@ -70,9 +72,44 @@ class BidNoticeLicenseLimitSourcePayloadControllerTest {
         assertThat(command.source).isEqualTo("NARA")
         assertThat(command.operation).isEqualTo("getBidPblancListInfoLicenseLimit")
         assertThat(command.requestKey).isEqualTo(REQUEST_KEY)
+        assertThat(command.bidNtceNo).isEqualTo(BID_NTCE_NO)
+        assertThat(command.bidNtceOrd).isEqualTo(BID_NTCE_ORD)
+        assertThat(command.requestScope).isEqualTo(BidNoticeLicenseLimitRequestScope.BID_NOTICE)
         assertThat(command.requestParams).isEqualTo(jsonMapper.readTree("""{"pageNo":1,"numOfRows":100}"""))
         assertThat(command.payloadJson["response"]["header"]["resultCode"].stringValue()).isEqualTo("00")
         assertThat(command.fetchedAt).isEqualTo(OffsetDateTime.parse("2026-07-05T10:30:00+09:00"))
+    }
+
+    @Test
+    @DisplayName("WINDOW 면허제한 ingest 요청은 공고번호 없이 수집 실행 정보를 command로 전달한다")
+    fun ingest_windowRequest_mapsCollectionRunCommand() {
+        var capturedCommand: BidNoticeLicenseLimitSourcePayloadIngestCommand? = null
+        doAnswer { invocation ->
+            capturedCommand = invocation.getArgument(0)
+            result()
+        }.`when`(useCase).ingest(anyCommand())
+
+        mockMvc
+            .perform(
+                post("/internal/v1/nara/bid-notice-license-limits/source-payloads/ingest")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        validRequestJson(
+                            bidNtceNo = null,
+                            bidNtceOrd = null,
+                            requestScope = "WINDOW",
+                            collectionRunId = 101,
+                            collectionOperation = "LICENSE_LIMIT",
+                        ),
+                    ),
+            ).andExpect(status().isOk)
+
+        val command = requireNotNull(capturedCommand)
+        assertThat(command.bidNtceNo).isNull()
+        assertThat(command.bidNtceOrd).isNull()
+        assertThat(command.requestScope).isEqualTo(BidNoticeLicenseLimitRequestScope.WINDOW)
+        assertThat(command.collectionRunId).isEqualTo(101)
+        assertThat(command.collectionOperation).isEqualTo(NaraCollectionRunOperation.LICENSE_LIMIT)
     }
 
     @Test
@@ -167,20 +204,28 @@ class BidNoticeLicenseLimitSourcePayloadControllerTest {
     private fun validRequestJson(
         source: String = "NARA",
         operation: String = "getBidPblancListInfoLicenseLimit",
+        bidNtceNo: String? = BID_NTCE_NO,
+        bidNtceOrd: String? = BID_NTCE_ORD,
         requestParams: String = """{"pageNo":1,"numOfRows":100}""",
         payloadJson: String = """{"response":{"header":{"resultCode":"00"},"body":{"items":{"item":[]}}}}""",
         fetchedAt: String? = "2026-07-05T10:30:00+09:00",
+        requestScope: String? = null,
+        collectionRunId: Long? = null,
+        collectionOperation: String? = null,
     ): String =
         """
         {
           "source": "$source",
           "operation": "$operation",
           "requestKey": "$REQUEST_KEY",
-          "bidNtceNo": "$BID_NTCE_NO",
-          "bidNtceOrd": "$BID_NTCE_ORD",
           "requestParams": $requestParams,
           "payloadJson": $payloadJson
+          ${bidNtceNo?.let { ""","bidNtceNo": "$it"""" } ?: ""}
+          ${bidNtceOrd?.let { ""","bidNtceOrd": "$it"""" } ?: ""}
           ${fetchedAt?.let { ""","fetchedAt": "$it"""" } ?: ""}
+          ${requestScope?.let { ""","requestScope": "$it"""" } ?: ""}
+          ${collectionRunId?.let { ""","collectionRunId": $it""" } ?: ""}
+          ${collectionOperation?.let { ""","collectionOperation": "$it"""" } ?: ""}
         }
         """.trimIndent()
 

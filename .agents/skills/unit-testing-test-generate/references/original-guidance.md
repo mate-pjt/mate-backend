@@ -6,7 +6,7 @@ description: Use when generating or expanding Java/Spring tests, drafting test m
 ## Instructions
 
 ### Step 0: 헌법 규칙 리마인드 (필수)
-테스트를 작성하기 전에 반드시 `scripts/refresh-rules.sh`를 실행하여 테스트 관련 헌법(Gotchas 등)을 읽어라.
+테스트를 작성하기 전에 반드시 `.agents/bin/refresh-rules`를 실행하여 테스트 관련 헌법(Gotchas 등)을 읽어라.
 
 # Automated Unit Test Generation
 

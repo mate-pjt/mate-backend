@@ -9,7 +9,7 @@ Keep refactors small, behavior-preserving, and tied to the user's request or an 
 
 ## Workflow
 
-1. Run `scripts/refresh-rules.sh` before proposing or applying refactors.
+1. Run `.agents/bin/refresh-rules` before proposing or applying refactors.
 2. Identify the specific smell or risk being addressed: duplication, unclear naming, long method, poor boundaries, unnecessary coupling, performance issue, or Mate convention drift.
 3. Read `references/original-guidance.md` only when deeper refactoring patterns, examples, or checklists are needed.
 4. Propose the smallest safe change. Do not introduce speculative abstractions.

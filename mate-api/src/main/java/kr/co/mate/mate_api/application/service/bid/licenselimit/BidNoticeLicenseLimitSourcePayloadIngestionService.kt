@@ -8,7 +8,11 @@ import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoti
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitSourcePayloadMarkFailedCommand
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitSourcePayloadResult
 import kr.co.mate.mate_api.application.service.bid.licenselimit.parser.NaraBidNoticeLicenseLimitPayloadParser
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
 import tools.jackson.databind.JsonNode
 import java.time.Clock
@@ -29,6 +33,8 @@ class BidNoticeLicenseLimitSourcePayloadIngestionService(
      * 같은 requestKey가 이미 처리 완료 상태면 기존 결과를 반환하고, 신규 또는 미처리 요청이면 정규화까지 진행한다.
      */
     override fun ingest(command: BidNoticeLicenseLimitSourcePayloadIngestCommand): BidNoticeLicenseLimitSourcePayloadIngestResult {
+        validateCommand(command)
+
         val saved = sourcePayloadPort.insertIfAbsent(command.toInsertCommand(savedAt = now(), zoneId = clock.zone))
         if (saved.duplicate && saved.status != BidNoticeLicenseLimitSourcePayloadStatus.RECEIVED) {
             return saved.toIngestResult()
@@ -71,6 +77,37 @@ class BidNoticeLicenseLimitSourcePayloadIngestionService(
             )
 
         return normalizeResult.toIngestResult(duplicate = duplicate)
+    }
+
+    /**
+     * 단건 조회와 window 조회는 원문 JSON 저장 row의 기준 공고번호 요구사항이 다르다.
+     */
+    private fun validateCommand(command: BidNoticeLicenseLimitSourcePayloadIngestCommand) {
+        if (command.requestScope == BidNoticeLicenseLimitRequestScope.BID_NOTICE) {
+            requireNotBlank(command.bidNtceNo, "requestScope가 BID_NOTICE이면 bidNtceNo는 필수입니다.")
+            requireNotBlank(command.bidNtceOrd, "requestScope가 BID_NOTICE이면 bidNtceOrd는 필수입니다.")
+        }
+
+        val hasRunId = command.collectionRunId != null
+        val hasOperation = command.collectionOperation != null
+        if (command.requestScope == BidNoticeLicenseLimitRequestScope.WINDOW && (!hasRunId || !hasOperation)) {
+            throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "requestScope가 WINDOW이면 collectionRunId와 collectionOperation은 필수입니다.")
+        }
+        if (hasRunId != hasOperation) {
+            throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "collectionRunId와 collectionOperation은 함께 전달해야 합니다.")
+        }
+        if (command.collectionOperation != null && command.collectionOperation != NaraCollectionRunOperation.LICENSE_LIMIT) {
+            throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "면허제한 원문 JSON 저장은 LICENSE_LIMIT 작업만 허용합니다.")
+        }
+    }
+
+    private fun requireNotBlank(
+        value: String?,
+        message: String,
+    ) {
+        if (value.isNullOrBlank()) {
+            throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, message)
+        }
     }
 
     private fun now(): OffsetDateTime = OffsetDateTime.now(clock)

@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+
+cat <<'EOF'
+MATE backend rule refresh
+
+Do not continue from memory.
+
+Required checks before acting:
+- Run `.agents/bin/workflow check` when workflow state is unclear.
+- Follow the active workflow preflight before skill-specific guidance.
+- Read the active workflow and required skill documents before taking action.
+- If workflow and skill guidance conflict, the workflow wins.
+- Prefer the smallest relevant context: metadata, summaries, diff stat, targeted files.
+
+Backend invariants:
+- Backend owns domain normalization and database writes.
+- Use jOOQ-oriented persistence for new work; do not add new JPA patterns.
+- Controllers return `CommonResponse<T>`.
+- Domain/business failures use `MateException` and `ErrorCode`.
+- Time-dependent code uses injected `Clock`.
+- Keep changes within the active Linear issue and logical slice.
+EOF

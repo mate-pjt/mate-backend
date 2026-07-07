@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.command.Source
 import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.command.SourcePayloadMarkRetryWaitCommand
 import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.command.SourcePayloadRecoveryCandidateQuery
 import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.result.SourcePayloadClaimResult
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadFailureResolutionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
 import kr.co.mate.mate_api.generated.jooq.tables.records.BidNoticeSourcePayloadsRecord
@@ -34,7 +35,7 @@ class SourcePayloadProcessingPersistenceAdapter(
     private val jsonMapper = JsonMapper.builder().build()
 
     /**
-     * recovery scheduler가 다시 제출할 source payload ID를 조회한다.
+     * recovery scheduler가 다시 제출할 원문 JSON 저장 데이터 ID를 조회한다.
      *
      * 여기서 조회된 후보도 실제 처리 전에 claim을 다시 통과해야 하므로 scheduler와 event가 같은 ID를 동시에 제출해도 안전하다.
      */
@@ -53,7 +54,7 @@ class SourcePayloadProcessingPersistenceAdapter(
             .filterNotNull()
 
     /**
-     * 처리 가능한 source payload 한 건을 PROCESSING으로 바꾸고 작업권을 가져온다.
+     * 처리 가능한 원문 JSON 저장 데이터 한 건을 PROCESSING으로 바꾸고 작업권을 가져온다.
      *
      * UPDATE 조건에 상태와 stale 기준을 함께 넣어서 여러 서버가 동시에 호출해도 한 호출만 row를 반환한다.
      */
@@ -203,13 +204,15 @@ class SourcePayloadProcessingPersistenceAdapter(
 
     private fun BidNoticeSourcePayloadsRecord.toClaimResult(): SourcePayloadClaimResult =
         SourcePayloadClaimResult(
-            id = required(id, "처리할 source payload id가 없습니다."),
-            processingToken = required(processingToken, "처리할 source payload processingToken이 없습니다."),
-            payloadJson = payloadJson.toJsonNode("처리할 source payload JSON이 올바르지 않습니다."),
-            itemCount = required(itemCount, "처리할 source payload itemCount가 없습니다."),
+            id = required(id, "처리할 원문 JSON 저장 데이터 id가 없습니다."),
+            processingToken = required(processingToken, "처리할 원문 JSON 저장 데이터 processingToken이 없습니다."),
+            payloadJson = payloadJson.toJsonNode("처리할 원문 JSON이 올바르지 않습니다."),
+            itemCount = required(itemCount, "처리할 원문 JSON 저장 데이터 itemCount가 없습니다."),
             status = status.toStatus(),
-            processingAttemptCount = required(processingAttemptCount, "처리할 source payload 시도 횟수가 없습니다."),
-            processingStartedAt = required(processingStartedAt, "처리할 source payload 시작 시각이 없습니다."),
+            processingAttemptCount = required(processingAttemptCount, "처리할 원문 JSON 저장 데이터 시도 횟수가 없습니다."),
+            processingStartedAt = required(processingStartedAt, "처리할 원문 JSON 저장 데이터 시작 시각이 없습니다."),
+            collectionRunId = collectionRunId,
+            collectionOperation = collectionOperation.toCollectionOperation(),
         )
 
     private fun JSONB?.toJsonNode(message: String): JsonNode {
@@ -224,10 +227,20 @@ class SourcePayloadProcessingPersistenceAdapter(
 
     private fun String?.toStatus(): SourcePayloadStatus =
         try {
-            SourcePayloadStatus.valueOf(required(this, "처리할 source payload 상태가 없습니다."))
+            SourcePayloadStatus.valueOf(required(this, "처리할 원문 JSON 저장 데이터 상태가 없습니다."))
         } catch (exception: IllegalArgumentException) {
-            persistenceError("처리할 source payload 상태가 올바르지 않습니다.")
+            persistenceError("처리할 원문 JSON 저장 데이터 상태가 올바르지 않습니다.")
         }
+
+    private fun String?.toCollectionOperation(): NaraCollectionRunOperation? {
+        val value = this ?: return null
+
+        return try {
+            NaraCollectionRunOperation.valueOf(value)
+        } catch (exception: IllegalArgumentException) {
+            persistenceError("처리할 원문 JSON 저장 데이터의 수집 작업 이름이 올바르지 않습니다. operation=$value")
+        }
+    }
 
     private fun JsonNode.toJsonbString(): String = toString()
 

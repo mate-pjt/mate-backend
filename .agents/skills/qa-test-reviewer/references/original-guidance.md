@@ -6,7 +6,7 @@ description: Expert QA Test Reviewer specializing in identifying Test Smells, mi
 ## Instructions
 
 ### Step 0: 헌법 규칙 리마인드 (필수)
-테스트 코드를 리뷰하기 전에 반드시 `scripts/refresh-rules.sh`를 실행하여 헌법 규칙과 테스트 관련 제약사항을 읽어라.
+테스트 코드를 리뷰하기 전에 반드시 `.agents/bin/refresh-rules`를 실행하여 헌법 규칙과 테스트 관련 제약사항을 읽어라.
 
 # QA Test Code Reviewer
 

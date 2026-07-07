@@ -6,7 +6,7 @@ description: Use when refactoring Java/Spring code for clean code, SOLID, mainta
 ## Instructions
 
 ### Step 0: 헌법 규칙 리마인드 (필수)
-리팩토링을 제안하기 전에 반드시 `scripts/refresh-rules.sh`를 실행하여 헌법 규칙을 읽고, 헌법을 위반하는 리팩토링을 제안하지 않도록 하라.
+리팩토링을 제안하기 전에 반드시 `.agents/bin/refresh-rules`를 실행하여 헌법 규칙을 읽고, 헌법을 위반하는 리팩토링을 제안하지 않도록 하라.
 
 # Refactor and Clean Code
 

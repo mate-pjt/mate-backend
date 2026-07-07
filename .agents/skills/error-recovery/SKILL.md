@@ -18,7 +18,7 @@ description: 빌드 실패, 테스트 실패, 컴파일 에러 발생 시 체계
 ## Instructions
 
 ### Step 0: 헌법 규칙 리마인드 (필수)
-에러 복구 시작 전에 반드시 `scripts/refresh-rules.sh`를 실행하여 헌법 핵심 규칙을 다시 읽는다. 수정 과정에서 헌법을 위반하지 않도록 한다.
+에러 복구 시작 전에 반드시 `.agents/bin/refresh-rules`를 실행하여 헌법 핵심 규칙을 다시 읽는다. 수정 과정에서 헌법을 위반하지 않도록 한다.
 
 ### 복구 절차 (Validation Loop — 최대 3회)
 

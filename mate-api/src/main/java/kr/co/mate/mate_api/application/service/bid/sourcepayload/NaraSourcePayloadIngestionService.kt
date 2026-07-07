@@ -7,7 +7,10 @@ import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.SourcePayloadI
 import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.command.SourcePayloadInsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.result.SourcePayloadInsertResult
 import kr.co.mate.mate_api.application.service.bid.sourcepayload.event.SourcePayloadReceivedPayload
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.event.MateEvent
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -28,6 +31,8 @@ class NaraSourcePayloadIngestionService(
 ) : NaraSourcePayloadIngestionUseCase {
     @Transactional
     override fun ingest(command: NaraSourcePayloadIngestCommand): NaraSourcePayloadIngestResult {
+        validateCollectionRunContext(command)
+
         val result = repository.insertIfAbsent(command.toInsertCommand())
 
         if (!result.duplicate) {
@@ -48,6 +53,22 @@ class NaraSourcePayloadIngestionService(
                 clock = clock,
             ),
         )
+    }
+
+    /**
+     * 수집 실행 정보는 실행 ID와 작업 이름이 함께 있어야 의미가 있다.
+     * 공고 목록 원문 JSON 저장 API에서는 BID_NOTICE_LIST 작업만 허용한다.
+     */
+    private fun validateCollectionRunContext(command: NaraSourcePayloadIngestCommand) {
+        val hasRunId = command.collectionRunId != null
+        val hasOperation = command.collectionOperation != null
+
+        if (hasRunId != hasOperation) {
+            throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "collectionRunId와 collectionOperation은 함께 전달해야 합니다.")
+        }
+        if (command.collectionOperation != null && command.collectionOperation != NaraCollectionRunOperation.BID_NOTICE_LIST) {
+            throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "공고 목록 원문 JSON 저장은 BID_NOTICE_LIST 작업만 허용합니다.")
+        }
     }
 
     /**
@@ -85,6 +106,8 @@ class NaraSourcePayloadIngestionService(
             payloadJson = payloadJson,
             fetchedAt = fetchedAt.toApplicationOffsetDateTime(),
             itemCount = calculateItemCount(payloadJson),
+            collectionRunId = collectionRunId,
+            collectionOperation = collectionOperation,
         )
 
     private fun SourcePayloadInsertResult.toResult(): NaraSourcePayloadIngestResult =

@@ -36,6 +36,8 @@ class SourcePayloadIngestionPersistenceAdapter(
                 .set(BID_NOTICE_SOURCE_PAYLOADS.FETCHED_AT, command.fetchedAt)
                 .set(BID_NOTICE_SOURCE_PAYLOADS.STATUS, SourcePayloadStatus.RECEIVED.name)
                 .set(BID_NOTICE_SOURCE_PAYLOADS.ITEM_COUNT, command.itemCount)
+                .set(BID_NOTICE_SOURCE_PAYLOADS.COLLECTION_RUN_ID, command.collectionRunId)
+                .set(BID_NOTICE_SOURCE_PAYLOADS.COLLECTION_OPERATION, command.collectionOperation?.name)
                 .onConflict(BID_NOTICE_SOURCE_PAYLOADS.REQUEST_KEY)
                 .doNothing()
                 .returning()
@@ -44,7 +46,7 @@ class SourcePayloadIngestionPersistenceAdapter(
 
         return inserted
             ?: findByRequestKeyIncludingDeleted(command.requestKey)
-            ?: persistenceError("source payload 저장 후 requestKey를 다시 조회할 수 없습니다. requestKey=${command.requestKey}")
+            ?: persistenceError("원문 JSON 저장 후 requestKey를 다시 조회할 수 없습니다. requestKey=${command.requestKey}")
     }
 
     /**
@@ -62,14 +64,14 @@ class SourcePayloadIngestionPersistenceAdapter(
                 SourcePayloadInsertResult(
                     id =
                         record[BID_NOTICE_SOURCE_PAYLOADS.ID]
-                            ?: persistenceError("저장된 source payload id가 없습니다."),
+                            ?: persistenceError("저장된 원문 JSON 저장 데이터 id가 없습니다."),
                     requestKey =
                         record[BID_NOTICE_SOURCE_PAYLOADS.REQUEST_KEY]
-                            ?: persistenceError("저장된 source payload requestKey가 없습니다."),
+                            ?: persistenceError("저장된 원문 JSON 저장 데이터 requestKey가 없습니다."),
                     status =
                         SourcePayloadStatus.valueOf(
                             record[BID_NOTICE_SOURCE_PAYLOADS.STATUS]
-                                ?: persistenceError("저장된 source payload status가 없습니다."),
+                                ?: persistenceError("저장된 원문 JSON 저장 데이터 status가 없습니다."),
                         ),
                     duplicate = true,
                 )
@@ -80,9 +82,9 @@ class SourcePayloadIngestionPersistenceAdapter(
      */
     private fun BidNoticeSourcePayloadsRecord.toInsertResult(duplicate: Boolean): SourcePayloadInsertResult =
         SourcePayloadInsertResult(
-            id = id ?: persistenceError("저장된 source payload id가 없습니다."),
-            requestKey = requestKey ?: persistenceError("저장된 source payload requestKey가 없습니다."),
-            status = SourcePayloadStatus.valueOf(status ?: persistenceError("저장된 source payload status가 없습니다.")),
+            id = id ?: persistenceError("저장된 원문 JSON 저장 데이터 id가 없습니다."),
+            requestKey = requestKey ?: persistenceError("저장된 원문 JSON 저장 데이터 requestKey가 없습니다."),
+            status = SourcePayloadStatus.valueOf(status ?: persistenceError("저장된 원문 JSON 저장 데이터 status가 없습니다.")),
             duplicate = duplicate,
         )
 

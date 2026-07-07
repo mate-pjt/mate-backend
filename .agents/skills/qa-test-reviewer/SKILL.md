@@ -9,7 +9,7 @@ Review tests for real defect-detection value, not just coverage.
 
 ## Workflow
 
-1. Run `scripts/refresh-rules.sh`.
+1. Run `.agents/bin/refresh-rules`.
 2. Identify changed or relevant test files.
 3. Check each test for intent, setup clarity, assertion strength, realistic data, and isolation.
 4. Look for missing boundary values, equivalence partitions, sad paths, authorization/validation cases, and persistence edge cases.

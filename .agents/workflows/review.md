@@ -6,7 +6,7 @@ description:
 
 # Description: 커밋 전 아키텍트, 보안전문가, QA 페르소나를 활용하여 코드와 테스트 품질을 심층 리뷰하고 리팩터링을 제안하는 프로세스
 
-1. `.agents/skills/mate-conventions-check/scripts/refresh-rules.sh`를 실행하여 헌법 규칙을 읽어라.
+1. `.agents/bin/refresh-rules`를 실행하여 헌법 규칙을 읽어라.
 2. 작업 시작 전 공통 preflight를 수행하라.
    - 공통 Linear/track/source-of-truth 판단은 `../mate-docs/docs/architecture/workflow-preflight-policy.md`를 따른다.
    - `../mate-docs/llms.md`는 목차로만 사용하고, 필요한 장기 문서 하나만 연다.
