@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.application.port.input.bid.licenselimit
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 
@@ -12,9 +14,12 @@ data class BidNoticeLicenseLimitSourcePayloadIngestCommand(
     val source: String,
     val operation: String,
     val requestKey: String,
-    val bidNtceNo: String,
-    val bidNtceOrd: String,
+    val bidNtceNo: String?,
+    val bidNtceOrd: String?,
     val requestParams: JsonNode,
     val payloadJson: JsonNode,
     val fetchedAt: OffsetDateTime,
+    val requestScope: BidNoticeLicenseLimitRequestScope = BidNoticeLicenseLimitRequestScope.BID_NOTICE,
+    val collectionRunId: Long? = null,
+    val collectionOperation: NaraCollectionRunOperation? = null,
 )

@@ -9,7 +9,7 @@ Use this skill as the local constitution gate for Mate backend work.
 
 ## Workflow
 
-1. Run `scripts/refresh-rules.sh`.
+1. Run `.agents/bin/refresh-rules`.
 2. Identify which layers were touched.
 3. Check only the relevant rules first, then broaden if the change crosses boundaries.
 4. Read `references/original-guidance.md` only when a full checklist or original wording is needed.

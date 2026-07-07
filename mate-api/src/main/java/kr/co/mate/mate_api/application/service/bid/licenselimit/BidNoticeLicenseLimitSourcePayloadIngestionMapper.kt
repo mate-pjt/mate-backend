@@ -35,10 +35,13 @@ fun BidNoticeLicenseLimitSourcePayloadIngestCommand.toInsertCommand(
         fetchedAt = fetchedAt.toApplicationOffsetDateTime(zoneId),
         itemCount = payloadJson.calculateLicenseLimitItemCount(),
         savedAt = savedAt,
+        requestScope = requestScope,
+        collectionRunId = collectionRunId,
+        collectionOperation = collectionOperation,
     )
 
 /**
- * 저장된 source payload 결과를 controller로 반환할 application result로 변환한다.
+ * 저장된 원문 JSON 저장 데이터 결과를 controller로 반환할 application result로 변환한다.
  */
 fun BidNoticeLicenseLimitSourcePayloadResult.toIngestResult(
     duplicate: Boolean = this.duplicate,

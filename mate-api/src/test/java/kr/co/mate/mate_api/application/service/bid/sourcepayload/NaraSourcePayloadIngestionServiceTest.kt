@@ -5,12 +5,15 @@ import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.SourcePayloadI
 import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.command.SourcePayloadInsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.result.SourcePayloadInsertResult
 import kr.co.mate.mate_api.application.service.bid.sourcepayload.event.SourcePayloadReceivedPayload
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
 import kr.co.mate.mate_api.global.event.MateEvent
 import kr.co.mate.mate_api.global.event.MateEventType
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -162,10 +165,53 @@ class NaraSourcePayloadIngestionServiceTest {
         assertThat(repository.command.fetchedAt).isEqualTo(OffsetDateTime.parse("2026-06-18T03:00:00+09:00"))
     }
 
+    @DisplayName("수집 실행 정보가 함께 들어오면 저장 command에 그대로 전달한다")
+    @Test
+    fun ingest_collectionRunContext_passesRunAndOperation() {
+        service.ingest(
+            createCommand(
+                collectionRunId = 101,
+                collectionOperation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+            ),
+        )
+
+        assertThat(repository.command.collectionRunId).isEqualTo(101)
+        assertThat(repository.command.collectionOperation).isEqualTo(NaraCollectionRunOperation.BID_NOTICE_LIST)
+    }
+
+    @DisplayName("collectionRunId와 collectionOperation 중 하나만 있으면 입력 오류로 거부한다")
+    @Test
+    fun ingest_incompleteCollectionRunContext_throwsMateException() {
+        assertThatThrownBy {
+            service.ingest(createCommand(collectionRunId = 101))
+        }.isInstanceOf(MateException::class.java)
+
+        assertThat(repository.commandOrNull).isNull()
+        assertThat(eventPublisher.events).isEmpty()
+    }
+
+    @DisplayName("공고 목록 원문 JSON 저장은 collectionOperation으로 BID_NOTICE_LIST만 허용한다")
+    @Test
+    fun ingest_collectionOperationNotBidNoticeList_throwsMateException() {
+        assertThatThrownBy {
+            service.ingest(
+                createCommand(
+                    collectionRunId = 101,
+                    collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                ),
+            )
+        }.isInstanceOf(MateException::class.java)
+
+        assertThat(repository.commandOrNull).isNull()
+        assertThat(eventPublisher.events).isEmpty()
+    }
+
     private fun createCommand(
         payloadJson: JsonNode = payloadWithItem("[]"),
         fetchedAt: String = "2026-06-18T03:00:00+09:00",
         collectionMode: SourceCollectionMode = SourceCollectionMode.INCREMENTAL,
+        collectionRunId: Long? = null,
+        collectionOperation: NaraCollectionRunOperation? = null,
     ): NaraSourcePayloadIngestCommand =
         NaraSourcePayloadIngestCommand(
             source = "NARA",
@@ -175,6 +221,8 @@ class NaraSourcePayloadIngestionServiceTest {
             requestParams = requestParams(),
             payloadJson = payloadJson,
             fetchedAt = OffsetDateTime.parse(fetchedAt),
+            collectionRunId = collectionRunId,
+            collectionOperation = collectionOperation,
         )
 
     private fun requestParams(): JsonNode = jsonMapper.readTree("""{"pageNo":1,"numOfRows":100}""")
@@ -195,10 +243,12 @@ class NaraSourcePayloadIngestionServiceTest {
 
     private class FakeSourcePayloadIngestionPort : SourcePayloadIngestionPort {
         var result: SourcePayloadInsertResult = insertResult(duplicate = false)
-        lateinit var command: SourcePayloadInsertCommand
+        var commandOrNull: SourcePayloadInsertCommand? = null
+        val command: SourcePayloadInsertCommand
+            get() = requireNotNull(commandOrNull)
 
         override fun insertIfAbsent(command: SourcePayloadInsertCommand): SourcePayloadInsertResult {
-            this.command = command
+            this.commandOrNull = command
             return result
         }
     }

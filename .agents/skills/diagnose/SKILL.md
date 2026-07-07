@@ -9,7 +9,7 @@ Build a fast feedback loop before changing code.
 
 ## Workflow
 
-1. Run `scripts/refresh-rules.sh`.
+1. Run `.agents/bin/refresh-rules`.
 2. Reproduce the failure with the narrowest deterministic command or test.
 3. Minimize the failing case.
 4. State the most likely cause and at least one alternate hypothesis.

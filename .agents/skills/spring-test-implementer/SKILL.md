@@ -9,7 +9,7 @@ Implement exactly one approved test slice at a time.
 
 ## Workflow
 
-1. Run `scripts/refresh-rules.sh`.
+1. Run `.agents/bin/refresh-rules`.
 2. Use the user-approved test slice from the current conversation or test matrix.
 3. Choose the narrowest Spring test scope that proves the behavior.
 4. Write tests only for that slice.

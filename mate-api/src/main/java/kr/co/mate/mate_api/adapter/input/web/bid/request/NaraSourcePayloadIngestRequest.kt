@@ -4,8 +4,10 @@ import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Pattern
+import jakarta.validation.constraints.Positive
 import jakarta.validation.constraints.Size
 import kr.co.mate.mate_api.application.port.input.bid.sourcepayload.NaraSourcePayloadIngestCommand
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
 import kr.co.mate.mate_api.global.validation.JsonObject
@@ -77,6 +79,20 @@ data class NaraSourcePayloadIngestRequest(
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
     val fetchedAt: OffsetDateTime,
+    @field:Positive(message = "collectionRunId는 양수여야 합니다.")
+    @field:Schema(
+        description = "이 원문 JSON이 속한 나라장터 수집 실행 ID. 수집 실행 흐름이 아닐 때는 비운다.",
+        example = "101",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val collectionRunId: Long? = null,
+    @field:Schema(
+        description = "수집 실행 안에서 이 원문 JSON을 만든 작업 이름. 공고 목록 저장 API에서는 BID_NOTICE_LIST만 사용한다.",
+        example = "BID_NOTICE_LIST",
+        allowableValues = ["BID_NOTICE_LIST"],
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val collectionOperation: NaraCollectionRunOperation? = null,
 )
 
 fun NaraSourcePayloadIngestRequest.toCommand(): NaraSourcePayloadIngestCommand =
@@ -88,4 +104,6 @@ fun NaraSourcePayloadIngestRequest.toCommand(): NaraSourcePayloadIngestCommand =
         requestParams = requestParams,
         payloadJson = payloadJson,
         fetchedAt = fetchedAt,
+        collectionRunId = collectionRunId,
+        collectionOperation = collectionOperation,
     )

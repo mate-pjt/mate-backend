@@ -6,7 +6,7 @@ description:
 
 # Description: 새로운 기능/도메인 구현 전 설계안을 작성하고 승인을 받는 프로세스
 
-1. `.agents/skills/mate-conventions-check/scripts/refresh-rules.sh`를 실행하여 헌법 규칙을 읽어라.
+1. `.agents/bin/refresh-rules`를 실행하여 헌법 규칙을 읽어라.
 2. 유저의 요구사항에 대해 `grill-me` 스킬을 활성화하여 유저를 인터뷰하라.
    - 한 번에 하나씩 질문하라.
    - 예외 처리, 데이터 구조, API 엔드포인트 등 설계의 모든 분기를 점검하라.

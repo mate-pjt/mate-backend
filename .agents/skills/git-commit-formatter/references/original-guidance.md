@@ -6,7 +6,7 @@ description: Generates standardized, conventional git commit messages by analyzi
 ## Instructions
 
 ### Step 0: 헌법 규칙 리마인드 (필수)
-커밋 메시지를 작성하기 전에 반드시 `scripts/refresh-rules.sh`를 실행하여 헌법(09_git.md)을 읽어라.
+커밋 메시지를 작성하기 전에 반드시 `.agents/bin/refresh-rules`를 실행하여 헌법(09_git.md)을 읽어라.
 
 # Git Commit Formatter
 

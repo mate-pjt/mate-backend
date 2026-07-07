@@ -4,8 +4,11 @@ import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Pattern
+import jakarta.validation.constraints.Positive
 import jakarta.validation.constraints.Size
 import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadIngestCommand
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.validation.JsonObject
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
@@ -48,22 +51,20 @@ data class BidNoticeLicenseLimitSourcePayloadIngestRequest(
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
     val requestKey: String,
-    @field:NotBlank(message = "bidNtceNo는 필수입니다.")
     @field:Size(max = 20, message = "bidNtceNo는 20자 이하여야 합니다.")
     @field:Schema(
-        description = "나라장터 공고번호. backend가 수집 완료 여부를 공고 단위로 판단할 때 사용한다.",
+        description = "나라장터 공고번호. requestScope가 BID_NOTICE이면 필수이고, WINDOW이면 비울 수 있다.",
         example = "20260700001",
-        requiredMode = Schema.RequiredMode.REQUIRED,
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
-    val bidNtceNo: String,
-    @field:NotBlank(message = "bidNtceOrd는 필수입니다.")
+    val bidNtceNo: String? = null,
     @field:Size(max = 10, message = "bidNtceOrd는 10자 이하여야 합니다.")
     @field:Schema(
-        description = "나라장터 공고차수. 같은 공고번호의 여러 차수를 구분할 때 사용한다.",
+        description = "나라장터 공고차수. requestScope가 BID_NOTICE이면 필수이고, WINDOW이면 비울 수 있다.",
         example = "00",
-        requiredMode = Schema.RequiredMode.REQUIRED,
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
-    val bidNtceOrd: String,
+    val bidNtceOrd: String? = null,
     @field:NotNull(message = "requestParams는 필수입니다.")
     @field:JsonObject(message = "requestParams는 JSON 객체여야 합니다.")
     @field:Schema(
@@ -85,6 +86,27 @@ data class BidNoticeLicenseLimitSourcePayloadIngestRequest(
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
     val fetchedAt: OffsetDateTime,
+    @field:Schema(
+        description = "면허제한 원문 JSON의 조회 범위. 단건 공고 조회면 BID_NOTICE, 시간 범위 조회면 WINDOW를 사용한다.",
+        example = "BID_NOTICE",
+        allowableValues = ["BID_NOTICE", "WINDOW"],
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val requestScope: BidNoticeLicenseLimitRequestScope = BidNoticeLicenseLimitRequestScope.BID_NOTICE,
+    @field:Positive(message = "collectionRunId는 양수여야 합니다.")
+    @field:Schema(
+        description = "이 원문 JSON이 속한 나라장터 수집 실행 ID. 수집 실행 흐름이 아닐 때는 비운다.",
+        example = "101",
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val collectionRunId: Long? = null,
+    @field:Schema(
+        description = "수집 실행 안에서 이 원문 JSON을 만든 작업 이름. 면허제한 저장 API에서는 LICENSE_LIMIT만 사용한다.",
+        example = "LICENSE_LIMIT",
+        allowableValues = ["LICENSE_LIMIT"],
+        requiredMode = Schema.RequiredMode.NOT_REQUIRED,
+    )
+    val collectionOperation: NaraCollectionRunOperation? = null,
 )
 
 fun BidNoticeLicenseLimitSourcePayloadIngestRequest.toCommand(): BidNoticeLicenseLimitSourcePayloadIngestCommand =
@@ -92,9 +114,14 @@ fun BidNoticeLicenseLimitSourcePayloadIngestRequest.toCommand(): BidNoticeLicens
         source = source,
         operation = operation,
         requestKey = requestKey,
-        bidNtceNo = bidNtceNo,
-        bidNtceOrd = bidNtceOrd,
+        bidNtceNo = bidNtceNo.blankToNull(),
+        bidNtceOrd = bidNtceOrd.blankToNull(),
         requestParams = requestParams,
         payloadJson = payloadJson,
         fetchedAt = fetchedAt,
+        requestScope = requestScope,
+        collectionRunId = collectionRunId,
+        collectionOperation = collectionOperation,
     )
+
+private fun String?.blankToNull(): String? = this?.trim()?.takeIf { it.isNotEmpty() }

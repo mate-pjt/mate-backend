@@ -6,7 +6,7 @@ description:
 
 # Description: 구현된 코드에 대해 QA 관점에서 엣지 케이스를 분석하고 계층별로 테스트를 작성하는 프로세스
 
-1. `.agents/skills/mate-conventions-check/scripts/refresh-rules.sh`를 실행하여 헌법 규칙을 읽어라.
+1. `.agents/bin/refresh-rules`를 실행하여 헌법 규칙을 읽어라.
 2. 작업 시작 전 공통 preflight를 수행하라.
    - 공통 Linear/track/source-of-truth 판단은 `../mate-docs/docs/architecture/workflow-preflight-policy.md`를 따른다.
    - `../mate-docs/llms.md`는 목차로만 사용하고, 필요한 장기 문서 하나만 연다.

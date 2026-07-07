@@ -9,7 +9,7 @@ Generate a commit message only. Do not commit by default.
 
 ## Workflow
 
-1. Run `scripts/refresh-rules.sh`.
+1. Run `.agents/bin/refresh-rules`.
 2. Inspect `git diff --name-only`, `git diff`, and staged diff if relevant.
 3. Classify the change as `feat`, `fix`, `refactor`, `test`, `docs`, or `chore`.
 4. Write a Korean Conventional Commit subject.

@@ -8,8 +8,12 @@ import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoti
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitNormalizeResult
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitSourcePayloadResult
 import kr.co.mate.mate_api.application.service.bid.licenselimit.parser.NaraBidNoticeLicenseLimitPayloadParser
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
@@ -23,7 +27,7 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
     private val jsonMapper = JsonMapper.builder().build()
 
     @Test
-    @DisplayName("신규 source payload는 저장 후 파싱 결과를 normalize command로 전달한다")
+    @DisplayName("신규 원문 JSON 저장 데이터는 저장 후 파싱 결과를 normalize command로 전달한다")
     fun ingest_newPayload_normalizesParsedItems() {
         val port = FakePort(insertResult = sourcePayloadResult())
         val service = service(port)
@@ -104,7 +108,7 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
     }
 
     @Test
-    @DisplayName("batch parse failure는 source payload를 failed로 표시한다")
+    @DisplayName("batch parse failure는 원문 JSON 저장 데이터를 failed로 표시한다")
     fun ingest_batchParseFailure_marksBatchFailed() {
         val invalidPayload = jsonMapper.readTree("""{"response":{"body":{}}}""")
         val port =
@@ -125,6 +129,110 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
         assertThat(port.markFailedCommand?.id).isEqualTo(10)
         assertThat(port.markFailedCommand?.itemCount).isZero()
         assertThat(result.status).isEqualTo(BidNoticeLicenseLimitSourcePayloadStatus.FAILED)
+    }
+
+    @Test
+    @DisplayName("WINDOW 요청은 기준 공고번호 없이 저장 command로 전달할 수 있다")
+    fun ingest_windowRequest_allowsMissingBidNoticeKey() {
+        val port = FakePort(insertResult = sourcePayloadResult(bidNtceNo = null, bidNtceOrd = null))
+        val service = service(port)
+
+        service.ingest(
+            command(
+                payloadJson = validPayload(),
+                bidNtceNo = null,
+                bidNtceOrd = null,
+                requestScope = BidNoticeLicenseLimitRequestScope.WINDOW,
+                collectionRunId = 101,
+                collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
+            ),
+        )
+
+        assertThat(port.insertCommand?.bidNtceNo).isNull()
+        assertThat(port.insertCommand?.bidNtceOrd).isNull()
+        assertThat(port.insertCommand?.requestScope).isEqualTo(BidNoticeLicenseLimitRequestScope.WINDOW)
+        assertThat(port.insertCommand?.collectionRunId).isEqualTo(101)
+        assertThat(port.insertCommand?.collectionOperation).isEqualTo(NaraCollectionRunOperation.LICENSE_LIMIT)
+    }
+
+    @Test
+    @DisplayName("BID_NOTICE 요청은 기준 공고번호와 공고차수를 반드시 요구한다")
+    fun ingest_bidNoticeRequestWithoutBidNoticeKey_throwsInvalidInput() {
+        val port = FakePort(insertResult = sourcePayloadResult())
+        val service = service(port)
+
+        assertThatThrownBy {
+            service.ingest(
+                command(
+                    payloadJson = validPayload(),
+                    bidNtceNo = null,
+                    bidNtceOrd = null,
+                    requestScope = BidNoticeLicenseLimitRequestScope.BID_NOTICE,
+                ),
+            )
+        }.isInstanceOf(MateException::class.java)
+
+        assertThat(port.insertCommand).isNull()
+    }
+
+    @Test
+    @DisplayName("면허제한 원문 JSON 저장은 collectionOperation으로 LICENSE_LIMIT만 허용한다")
+    fun ingest_collectionOperationNotLicenseLimit_throwsInvalidInput() {
+        val port = FakePort(insertResult = sourcePayloadResult())
+        val service = service(port)
+
+        assertThatThrownBy {
+            service.ingest(
+                command(
+                    payloadJson = validPayload(),
+                    collectionRunId = 101,
+                    collectionOperation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+                ),
+            )
+        }.isInstanceOf(MateException::class.java)
+
+        assertThat(port.insertCommand).isNull()
+    }
+
+    @Test
+    @DisplayName("collectionRunId와 collectionOperation 중 하나만 있으면 입력 오류로 거부한다")
+    fun ingest_incompleteCollectionRunContext_throwsInvalidInput() {
+        val port = FakePort(insertResult = sourcePayloadResult())
+        val service = service(port)
+
+        assertThatThrownBy {
+            service.ingest(
+                command(
+                    payloadJson = validPayload(),
+                    bidNtceNo = null,
+                    bidNtceOrd = null,
+                    requestScope = BidNoticeLicenseLimitRequestScope.WINDOW,
+                    collectionRunId = 101,
+                ),
+            )
+        }.isInstanceOf(MateException::class.java)
+
+        assertThat(port.insertCommand).isNull()
+    }
+
+    @Test
+    @DisplayName("WINDOW 요청은 수집 실행 정보가 없으면 입력 오류로 거부한다")
+    fun ingest_windowRequestWithoutCollectionRunContext_throwsInvalidInput() {
+        val port = FakePort(insertResult = sourcePayloadResult())
+        val service = service(port)
+
+        assertThatThrownBy {
+            service.ingest(
+                command(
+                    payloadJson = validPayload(),
+                    bidNtceNo = null,
+                    bidNtceOrd = null,
+                    requestScope = BidNoticeLicenseLimitRequestScope.WINDOW,
+                ),
+            )
+        }.isInstanceOf(MateException::class.java)
+
+        assertThat(port.insertCommand).isNull()
     }
 
     private class FakePort(
@@ -173,19 +281,31 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
             clock = FIXED_CLOCK,
         )
 
-    private fun command(payloadJson: JsonNode): BidNoticeLicenseLimitSourcePayloadIngestCommand =
+    private fun command(
+        payloadJson: JsonNode,
+        bidNtceNo: String? = BID_NTCE_NO,
+        bidNtceOrd: String? = BID_NTCE_ORD,
+        requestScope: BidNoticeLicenseLimitRequestScope = BidNoticeLicenseLimitRequestScope.BID_NOTICE,
+        collectionRunId: Long? = null,
+        collectionOperation: NaraCollectionRunOperation? = null,
+    ): BidNoticeLicenseLimitSourcePayloadIngestCommand =
         BidNoticeLicenseLimitSourcePayloadIngestCommand(
             source = "NARA",
             operation = "getBidPblancListInfoLicenseLimit",
             requestKey = REQUEST_KEY,
-            bidNtceNo = BID_NTCE_NO,
-            bidNtceOrd = BID_NTCE_ORD,
+            bidNtceNo = bidNtceNo,
+            bidNtceOrd = bidNtceOrd,
             requestParams = jsonMapper.readTree("""{"pageNo":1}"""),
             payloadJson = payloadJson,
             fetchedAt = OffsetDateTime.parse("2026-07-05T10:30:00+09:00"),
+            requestScope = requestScope,
+            collectionRunId = collectionRunId,
+            collectionOperation = collectionOperation,
         )
 
     private fun sourcePayloadResult(
+        bidNtceNo: String? = BID_NTCE_NO,
+        bidNtceOrd: String? = BID_NTCE_ORD,
         payloadJson: JsonNode = validPayload(),
         status: BidNoticeLicenseLimitSourcePayloadStatus = BidNoticeLicenseLimitSourcePayloadStatus.RECEIVED,
         duplicate: Boolean = false,
@@ -196,8 +316,8 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
         BidNoticeLicenseLimitSourcePayloadResult(
             id = 10,
             requestKey = REQUEST_KEY,
-            bidNtceNo = BID_NTCE_NO,
-            bidNtceOrd = BID_NTCE_ORD,
+            bidNtceNo = bidNtceNo,
+            bidNtceOrd = bidNtceOrd,
             requestParams = jsonMapper.readTree("""{"pageNo":1}"""),
             payloadJson = payloadJson,
             fetchedAt = OffsetDateTime.parse("2026-07-05T10:30:00+09:00"),

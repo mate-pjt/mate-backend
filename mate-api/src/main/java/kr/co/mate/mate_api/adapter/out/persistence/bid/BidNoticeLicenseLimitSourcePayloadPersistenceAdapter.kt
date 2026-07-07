@@ -9,7 +9,9 @@ import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoti
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitSourcePayloadMarkFailedCommand
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitNormalizeResult
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitSourcePayloadResult
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.generated.jooq.tables.records.BidNoticeLicenseLimitSourcePayloadsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_INDUSTRIES
@@ -33,7 +35,7 @@ import java.time.OffsetDateTime
 /**
  * 면허제한 원문과 정규화 결과를 PostgreSQL에 저장하는 jOOQ adapter다.
  *
- * source payload 저장은 requestKey unique 제약으로 멱등 처리하고,
+ * 원문 JSON 저장은 requestKey unique 제약으로 멱등 처리하고,
  * 정규화 저장은 짧은 transaction 안에서 그룹/요건/허용업종/검색 인덱스를 함께 갱신한다.
  */
 @Repository
@@ -59,6 +61,9 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapter(
                 .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.FETCHED_AT, command.fetchedAt)
                 .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.STATUS, BidNoticeLicenseLimitSourcePayloadStatus.RECEIVED.name)
                 .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.ITEM_COUNT, command.itemCount)
+                .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.REQUEST_SCOPE, command.requestScope.name)
+                .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.COLLECTION_RUN_ID, command.collectionRunId)
+                .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.COLLECTION_OPERATION, command.collectionOperation?.name)
                 .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.CREATED_AT, command.savedAt)
                 .set(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.UPDATED_AT, command.savedAt)
                 .onConflict(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.REQUEST_KEY)
@@ -69,7 +74,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapter(
 
         return inserted
             ?: findByRequestKey(command.requestKey)?.copy(duplicate = true)
-            ?: persistenceError("면허제한 source payload 저장 후 requestKey를 다시 조회할 수 없습니다. requestKey=${command.requestKey}")
+            ?: persistenceError("면허제한 원문 JSON 저장 후 requestKey를 다시 조회할 수 없습니다. requestKey=${command.requestKey}")
     }
 
     /**
@@ -121,7 +126,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapter(
     }
 
     /**
-     * 응답 envelope 오류처럼 item 단위로 나눌 수 없는 실패를 source payload에 기록한다.
+     * 응답 envelope 오류처럼 item 단위로 나눌 수 없는 실패를 원문 JSON 저장 데이터에 기록한다.
      */
     override fun markBatchFailed(command: BidNoticeLicenseLimitSourcePayloadMarkFailedCommand): BidNoticeLicenseLimitSourcePayloadResult =
         dsl
@@ -137,7 +142,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapter(
             .returning()
             .fetchOne()
             ?.toResult(duplicate = false)
-            ?: persistenceError("면허제한 source payload 실패 상태를 저장할 수 없습니다. id=${command.id}")
+            ?: persistenceError("면허제한 원문 JSON 저장 데이터 실패 상태를 저장할 수 없습니다. id=${command.id}")
 
     private fun findByRequestKey(requestKey: String): BidNoticeLicenseLimitSourcePayloadResult? =
         dsl
@@ -456,7 +461,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapter(
             .returning()
             .fetchOne()
             ?.toResult(duplicate = false)
-            ?: persistenceError("면허제한 source payload 처리 상태를 저장할 수 없습니다. id=$sourcePayloadId")
+            ?: persistenceError("면허제한 원문 JSON 저장 데이터 처리 상태를 저장할 수 없습니다. id=$sourcePayloadId")
 
     private fun findBidNoticeIds(items: List<BidNoticeLicenseLimitNormalizeItem>): Map<BidKey, Long> {
         if (items.isEmpty()) return emptyMap()
@@ -529,31 +534,51 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapter(
 
     private fun BidNoticeLicenseLimitSourcePayloadsRecord.toResult(duplicate: Boolean): BidNoticeLicenseLimitSourcePayloadResult =
         BidNoticeLicenseLimitSourcePayloadResult(
-            id = id ?: persistenceError("저장된 면허제한 source payload id가 없습니다."),
-            requestKey = requestKey ?: persistenceError("저장된 면허제한 source payload requestKey가 없습니다."),
-            bidNtceNo = rawBidNtceNo ?: persistenceError("저장된 면허제한 source payload 공고번호가 없습니다."),
-            bidNtceOrd = rawBidNtceOrd ?: persistenceError("저장된 면허제한 source payload 공고차수가 없습니다."),
-            requestParams = requestParams.toJsonNode("저장된 면허제한 source payload requestParams가 올바르지 않습니다."),
-            payloadJson = payloadJson.toJsonNode("저장된 면허제한 source payload payloadJson이 올바르지 않습니다."),
-            fetchedAt = fetchedAt ?: persistenceError("저장된 면허제한 source payload fetchedAt이 없습니다."),
+            id = id ?: persistenceError("저장된 면허제한 원문 JSON 저장 데이터 id가 없습니다."),
+            requestKey = requestKey ?: persistenceError("저장된 면허제한 원문 JSON 저장 데이터 requestKey가 없습니다."),
+            bidNtceNo = rawBidNtceNo,
+            bidNtceOrd = rawBidNtceOrd,
+            requestParams = requestParams.toJsonNode("저장된 면허제한 원문 JSON 저장 데이터 requestParams가 올바르지 않습니다."),
+            payloadJson = payloadJson.toJsonNode("저장된 면허제한 원문 JSON 저장 데이터 payloadJson이 올바르지 않습니다."),
+            fetchedAt = fetchedAt ?: persistenceError("저장된 면허제한 원문 JSON 저장 데이터 fetchedAt이 없습니다."),
+            requestScope = toRequestScope(requestScope),
+            collectionRunId = collectionRunId,
+            collectionOperation = toCollectionOperation(collectionOperation),
             status = toStatus(status),
-            itemCount = itemCount ?: persistenceError("저장된 면허제한 source payload itemCount가 없습니다."),
+            itemCount = itemCount ?: persistenceError("저장된 면허제한 원문 JSON 저장 데이터 itemCount가 없습니다."),
             succeededItemCount =
                 succeededItemCount
-                    ?: persistenceError("저장된 면허제한 source payload succeededItemCount가 없습니다."),
+                    ?: persistenceError("저장된 면허제한 원문 JSON 저장 데이터 succeededItemCount가 없습니다."),
             failedItemCount =
                 failedItemCount
-                    ?: persistenceError("저장된 면허제한 source payload failedItemCount가 없습니다."),
+                    ?: persistenceError("저장된 면허제한 원문 JSON 저장 데이터 failedItemCount가 없습니다."),
             errorMessage = errorMessage,
             duplicate = duplicate,
         )
 
     private fun toStatus(value: String?): BidNoticeLicenseLimitSourcePayloadStatus =
         try {
-            BidNoticeLicenseLimitSourcePayloadStatus.valueOf(value ?: persistenceError("저장된 면허제한 source payload status가 없습니다."))
+            BidNoticeLicenseLimitSourcePayloadStatus.valueOf(value ?: persistenceError("저장된 면허제한 원문 JSON 저장 데이터 status가 없습니다."))
         } catch (_: IllegalArgumentException) {
-            persistenceError("저장된 면허제한 source payload status가 올바르지 않습니다. status=$value")
+            persistenceError("저장된 면허제한 원문 JSON 저장 데이터 status가 올바르지 않습니다. status=$value")
         }
+
+    private fun toRequestScope(value: String?): BidNoticeLicenseLimitRequestScope =
+        try {
+            BidNoticeLicenseLimitRequestScope.valueOf(value ?: persistenceError("저장된 면허제한 원문 JSON 저장 데이터 requestScope가 없습니다."))
+        } catch (_: IllegalArgumentException) {
+            persistenceError("저장된 면허제한 원문 JSON 저장 데이터 requestScope가 올바르지 않습니다. requestScope=$value")
+        }
+
+    private fun toCollectionOperation(value: String?): NaraCollectionRunOperation? {
+        value ?: return null
+
+        return try {
+            NaraCollectionRunOperation.valueOf(value)
+        } catch (_: IllegalArgumentException) {
+            persistenceError("저장된 면허제한 원문 JSON 저장 데이터 수집 작업 이름이 올바르지 않습니다. operation=$value")
+        }
+    }
 
     private val BidNoticeLicenseLimitNormalizeItem.bidKey: BidKey
         get() = BidKey(bidNtceNo = bidNtceNo, bidNtceOrd = bidNtceOrd)

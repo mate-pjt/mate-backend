@@ -23,6 +23,8 @@ build/
 .springBeans
 .sts4-cache/
 bin/
+!.agents/bin/
+!.agents/bin/refresh-rules
 !**/src/main/**/bin/
 !**/src/test/**/bin/
 

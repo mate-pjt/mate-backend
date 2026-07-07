@@ -5,7 +5,7 @@ description: Disciplined diagnosis loop for hard bugs and performance regression
 ## Instructions
 
 ### Step 0: 헌법 규칙 리마인드 (필수)
-진단을 시작하기 전에 반드시 `scripts/refresh-rules.sh`를 실행하여 헌법 규칙을 읽어라. 수정 시 헌법을 위반하지 않도록 주의하라.
+진단을 시작하기 전에 반드시 `.agents/bin/refresh-rules`를 실행하여 헌법 규칙을 읽어라. 수정 시 헌법을 위반하지 않도록 주의하라.
 
 # Diagnose
 
