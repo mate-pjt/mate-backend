@@ -67,7 +67,7 @@ class SourcePayloadProcessingPersistenceAdapterTest {
             processingStartedAt = now.minusMinutes(1),
         )
         insertSourcePayload(status = SourcePayloadStatus.PROCESSED)
-        insertSourcePayload(status = SourcePayloadStatus.PROCESSED_WITH_ERRORS)
+        insertSourcePayload(status = SourcePayloadStatus.PARTIALLY_PROCESSED)
         insertSourcePayload(status = SourcePayloadStatus.FAILED)
         insertSourcePayload(status = SourcePayloadStatus.RECEIVED, deletedAt = now)
 
@@ -476,6 +476,6 @@ class SourcePayloadProcessingPersistenceAdapterTest {
         }
 
     private companion object {
-        private val COMPLETED_STATUSES = setOf(SourcePayloadStatus.PROCESSED, SourcePayloadStatus.PROCESSED_WITH_ERRORS)
+        private val COMPLETED_STATUSES = setOf(SourcePayloadStatus.PROCESSED, SourcePayloadStatus.PARTIALLY_PROCESSED)
     }
 }

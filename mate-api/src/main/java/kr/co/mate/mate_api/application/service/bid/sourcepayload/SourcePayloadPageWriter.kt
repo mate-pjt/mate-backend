@@ -80,7 +80,7 @@ class SourcePayloadPageWriter(
         if (failedItemCount == 0) {
             SourcePayloadStatus.PROCESSED
         } else {
-            SourcePayloadStatus.PROCESSED_WITH_ERRORS
+            SourcePayloadStatus.PARTIALLY_PROCESSED
         }
 
     /**

@@ -98,8 +98,8 @@ class NaraSourcePayloadProcessingServiceIntegrationTest {
     }
 
     @Test
-    @DisplayName("일부 item 오류는 정상 공고와 실패 기록을 함께 저장하고 PROCESSED_WITH_ERRORS로 완료한다")
-    fun process_itemFailure_completesProcessedWithErrors() {
+    @DisplayName("일부 item 오류는 정상 공고와 실패 기록을 함께 저장하고 PARTIALLY_PROCESSED로 완료한다")
+    fun process_itemFailure_completesPartiallyProcessed() {
         val sourcePayloadId =
             insertSourcePayload(
                 payloadJson =
@@ -118,10 +118,10 @@ class NaraSourcePayloadProcessingServiceIntegrationTest {
                 "SELECT * FROM bid_notice_source_payload_failures WHERE source_payload_id = ?",
                 sourcePayloadId,
             )
-        assertThat(result.status).isEqualTo(SourcePayloadStatus.PROCESSED_WITH_ERRORS)
+        assertThat(result.status).isEqualTo(SourcePayloadStatus.PARTIALLY_PROCESSED)
         assertThat(result.succeededItemCount).isEqualTo(1)
         assertThat(result.failedItemCount).isEqualTo(1)
-        assertThat(row["status"]).isEqualTo(SourcePayloadStatus.PROCESSED_WITH_ERRORS.name)
+        assertThat(row["status"]).isEqualTo(SourcePayloadStatus.PARTIALLY_PROCESSED.name)
         assertThat(row["succeeded_item_count"]).isEqualTo(1)
         assertThat(row["failed_item_count"]).isEqualTo(1)
         assertThat(countRows("bid_notices")).isEqualTo(1)
