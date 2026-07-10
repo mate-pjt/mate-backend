@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import io.swagger.v3.oas.annotations.media.Schema
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
@@ -102,7 +104,11 @@ data class BidNoticeDetailResponse(
         val jointVentureMethod: String?,
         @field:Schema(description = "참여 가능 업종. 후속 수집 전까지 빈 배열이다.")
         val industries: List<IndustryResponse>,
-        @field:Schema(description = "참여 가능 지역. 후속 수집 전까지 빈 배열이다.")
+        @field:Schema(description = "참가가능지역 수집 상태", example = "HAS_ROWS")
+        val participationRegionStatus: BidNoticeEnrichmentStatus,
+        @field:Schema(description = "상세 화면 표시용 참가가능지역 문구. NO_ROWS이면 지역 제한 없음으로 내려간다.", example = "대전광역시 외 1개")
+        val participationRegionDisplayName: String?,
+        @field:Schema(description = "참여 가능 지역")
         val participationRegions: List<ParticipationRegionResponse>,
     )
 
@@ -121,8 +127,12 @@ data class BidNoticeDetailResponse(
     )
 
     data class ParticipationRegionResponse(
-        @field:Schema(description = "지역명", example = "대전광역시")
+        @field:Schema(description = "화면 표시용 지역명", example = "대전광역시")
         val name: String,
+        @field:Schema(description = "나라장터가 내려준 원문 지역명", example = "대전광역시")
+        val rawRegionName: String,
+        @field:Schema(description = "원문 지역명이 내부 지역 마스터와 매칭된 방식", example = "MATCHED_EXACT")
+        val mappingStatus: BidNoticeParticipationRegionMappingStatus,
     )
 
     data class AttachmentResponse(

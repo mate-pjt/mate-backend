@@ -4,9 +4,11 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeList
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.ParticipationRegionSummaryResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeParticipationRegionReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailInputQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailPortQuery
@@ -69,6 +71,9 @@ private fun BidNoticeSummaryReadModel.toSummaryResult(): BidNoticeSummaryResult 
         estimatedPrice = estimatedPrice,
         basePrice = basePrice,
         lowerBoundRate = lowerBoundRate,
+        participationRegionStatus = participationRegionStatus,
+        participationRegionDisplayName = participationRegionDisplayName,
+        participationRegions = participationRegions.map { it.toSummaryResult() },
     )
 
 /**
@@ -120,6 +125,9 @@ internal fun BidNoticeDetailReadModel.toDetailResult(): BidNoticeDetailResult =
                 contractMethod = contractMethod,
                 successfulBidMethod = successfulBidMethod,
                 jointVentureMethod = jointVentureMethod,
+                participationRegionStatus = participationRegionStatus,
+                participationRegionDisplayName = participationRegionDisplayName,
+                participationRegions = participationRegions.map { it.toDetailResult() },
             ),
         schedule =
             BidNoticeDetailResult.Schedule(
@@ -132,4 +140,18 @@ internal fun BidNoticeDetailReadModel.toDetailResult(): BidNoticeDetailResult =
                 available = false,
                 noticeUrl = noticeUrl,
             ),
+    )
+
+private fun BidNoticeParticipationRegionReadModel.toSummaryResult(): ParticipationRegionSummaryResult =
+    ParticipationRegionSummaryResult(
+        name = name,
+        rawRegionName = rawRegionName,
+        mappingStatus = mappingStatus,
+    )
+
+private fun BidNoticeParticipationRegionReadModel.toDetailResult(): BidNoticeDetailResult.ParticipationRegion =
+    BidNoticeDetailResult.ParticipationRegion(
+        name = name,
+        rawRegionName = rawRegionName,
+        mappingStatus = mappingStatus,
     )

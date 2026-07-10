@@ -5,6 +5,8 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeList
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
@@ -35,6 +37,8 @@ class BidNoticeQueryPersistenceAdapterTest {
 
     @BeforeEach
     fun setUp() {
+        jdbcTemplate.execute("TRUNCATE TABLE bid_notice_participation_regions RESTART IDENTITY CASCADE")
+        jdbcTemplate.execute("TRUNCATE TABLE bid_notice_enrichment_statuses RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notices RESTART IDENTITY CASCADE")
     }
 
@@ -167,6 +171,28 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("목록 조회는 참가가능지역 상태와 표시 문구를 함께 반환한다")
+    fun findPage_withParticipationRegionStatus_returnsDisplayValues() {
+        insertNotice(id = 1L, bidNtceNo = "HAS-REGION", bidEndDate = closeAt("2026-07-01T10:00:00+09:00"))
+        insertNotice(id = 2L, bidNtceNo = "NO-REGION", bidEndDate = closeAt("2026-07-02T10:00:00+09:00"))
+        insertEnrichmentStatus(1L, BidNoticeEnrichmentStatus.HAS_ROWS)
+        insertEnrichmentStatus(2L, BidNoticeEnrichmentStatus.NO_ROWS)
+        insertParticipationRegion(1L, "광주광역시", "MATCHED_EXACT")
+        insertParticipationRegion(1L, "전라남도 광양군", "MATCHED_BY_NORMALIZATION")
+
+        val result = bidNoticeQueryPort.findPage(pageQuery(size = 10))
+
+        assertThat(result.items[0].participationRegionStatus).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS)
+        assertThat(result.items[0].participationRegionDisplayName).isEqualTo("광주광역시 외 1개")
+        assertThat(result.items[0].participationRegions)
+            .extracting<String> { it.name }
+            .containsExactly("광주광역시", "전라남도 광양군")
+        assertThat(result.items[1].participationRegionStatus).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS)
+        assertThat(result.items[1].participationRegionDisplayName).isEqualTo("지역 제한 없음")
+        assertThat(result.items[1].participationRegions).isEmpty()
+    }
+
+    @Test
     @DisplayName("상세 조회는 active 공고를 상세 read model로 반환한다")
     fun findDetail_activeNotice_returnsDetailReadModel() {
         insertNotice(
@@ -228,6 +254,31 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(detail.bidMethod).isEqualTo("전자입찰")
         assertThat(detail.jointVentureMethod).isEqualTo("공동이행")
         assertThat(detail.noticeUrl).isEqualTo("https://example.com/notice")
+    }
+
+    @Test
+    @DisplayName("상세 조회는 참가가능지역 상태와 원문 지역명을 반환한다")
+    fun findDetail_withParticipationRegions_returnsParticipationRegionReadModels() {
+        insertNotice(id = 303L, bidNtceNo = "DETAIL-REGION")
+        insertEnrichmentStatus(303L, BidNoticeEnrichmentStatus.HAS_ROWS)
+        insertParticipationRegion(
+            bidNoticeId = 303L,
+            rawRegionName = "전라북도 익산시",
+            mappingStatus = "MATCHED_BY_NORMALIZATION",
+            normalizedRegionName = "전북특별자치도 익산시",
+        )
+
+        val result = bidNoticeQueryPort.findDetail(BidNoticeDetailQuery(id = 303L))
+
+        val detail = requireNotNull(result)
+        assertThat(detail.participationRegionStatus).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS)
+        assertThat(detail.participationRegionDisplayName).isEqualTo("전북특별자치도 익산시")
+        assertThat(detail.participationRegions).hasSize(1)
+        assertThat(detail.participationRegions.single().name).isEqualTo("전북특별자치도 익산시")
+        assertThat(detail.participationRegions.single().rawRegionName).isEqualTo("전라북도 익산시")
+        assertThat(
+            detail.participationRegions.single().mappingStatus,
+        ).isEqualTo(BidNoticeParticipationRegionMappingStatus.MATCHED_BY_NORMALIZATION)
     }
 
     @Test
@@ -423,6 +474,48 @@ class BidNoticeQueryPersistenceAdapterTest {
             jointVentureMethod,
             noticeUrl,
             if (deleted) closeAt("2026-07-01T12:00:00+09:00") else null,
+        )
+    }
+
+    private fun insertEnrichmentStatus(
+        bidNoticeId: Long,
+        status: BidNoticeEnrichmentStatus,
+    ) {
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_enrichment_statuses (
+                bid_notice_id,
+                enrichment_type,
+                status,
+                processed_at
+            ) VALUES (?, 'PARTICIPATION_REGION', ?, ?)
+            """.trimIndent(),
+            bidNoticeId,
+            status.name,
+            closeAt("2026-07-01T12:00:00+09:00"),
+        )
+    }
+
+    private fun insertParticipationRegion(
+        bidNoticeId: Long,
+        rawRegionName: String,
+        mappingStatus: String,
+        normalizedRegionName: String = rawRegionName,
+    ) {
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_participation_regions (
+                bid_notice_id,
+                raw_region_name,
+                normalized_region_name,
+                mapping_status,
+                limit_sequence_no
+            ) VALUES (?, ?, ?, ?, 1)
+            """.trimIndent(),
+            bidNoticeId,
+            rawRegionName,
+            normalizedRegionName,
+            mappingStatus,
         )
     }
 

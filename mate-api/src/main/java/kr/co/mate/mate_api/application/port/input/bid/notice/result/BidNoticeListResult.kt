@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.application.port.input.bid.notice.result
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.common.vo.Money
@@ -50,4 +52,16 @@ data class BidNoticeSummaryResult(
     val estimatedPrice: Money?,
     val basePrice: Money?,
     val lowerBoundRate: BigDecimal?,
+    val participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
+    val participationRegionDisplayName: String? = null,
+    val participationRegions: List<ParticipationRegionSummaryResult> = emptyList(),
+)
+
+/**
+ * 목록 화면에서 간단히 보여줄 참가가능지역 한 건이다.
+ */
+data class ParticipationRegionSummaryResult(
+    val name: String,
+    val rawRegionName: String,
+    val mappingStatus: BidNoticeParticipationRegionMappingStatus,
 )
