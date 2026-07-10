@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import io.swagger.v3.oas.annotations.media.Schema
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import java.math.BigDecimal
@@ -43,4 +45,22 @@ data class BidNoticeSummaryResponse(
     val basePrice: Long?,
     @field:Schema(description = "낙찰하한율", example = "87.745")
     val lowerBoundRate: BigDecimal?,
+    @field:Schema(description = "참가가능지역 수집 상태", example = "HAS_ROWS")
+    val participationRegionStatus: BidNoticeEnrichmentStatus,
+    @field:Schema(description = "목록 화면 표시용 참가가능지역 문구. NO_ROWS이면 지역 제한 없음으로 내려간다.", example = "대전광역시 외 1개")
+    val participationRegionDisplayName: String?,
+    @field:Schema(description = "목록 화면에 표시할 참가가능지역 목록")
+    val participationRegions: List<ParticipationRegionSummaryResponse>,
+)
+
+/**
+ * 목록 화면에 표시할 참가가능지역 한 건이다.
+ */
+data class ParticipationRegionSummaryResponse(
+    @field:Schema(description = "화면 표시용 지역명", example = "대전광역시")
+    val name: String,
+    @field:Schema(description = "나라장터가 내려준 원문 지역명", example = "대전광역시")
+    val rawRegionName: String,
+    @field:Schema(description = "원문 지역명이 내부 지역 마스터와 매칭된 방식", example = "MATCHED_EXACT")
+    val mappingStatus: BidNoticeParticipationRegionMappingStatus,
 )

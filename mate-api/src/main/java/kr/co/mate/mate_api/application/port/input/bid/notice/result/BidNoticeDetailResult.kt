@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.application.port.input.bid.notice.result
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
@@ -64,6 +66,8 @@ data class BidNoticeDetailResult(
         val successfulBidMethod: String?,
         val jointVentureMethod: String?,
         val industries: List<Industry> = emptyList(),
+        val participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
+        val participationRegionDisplayName: String? = null,
         val participationRegions: List<ParticipationRegion> = emptyList(),
     )
 
@@ -79,6 +83,8 @@ data class BidNoticeDetailResult(
 
     data class ParticipationRegion(
         val name: String,
+        val rawRegionName: String = name,
+        val mappingStatus: BidNoticeParticipationRegionMappingStatus = BidNoticeParticipationRegionMappingStatus.MATCHED_EXACT,
     )
 
     data class Attachment(

@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.input.web.bid.response
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.ParticipationRegionSummaryResult
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -74,6 +75,8 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
                 successfulBidMethod = eligibility.successfulBidMethod,
                 jointVentureMethod = eligibility.jointVentureMethod,
                 industries = eligibility.industries.map { it.toResponse() },
+                participationRegionStatus = eligibility.participationRegionStatus,
+                participationRegionDisplayName = eligibility.participationRegionDisplayName,
                 participationRegions = eligibility.participationRegions.map { it.toResponse() },
             ),
         schedule =
@@ -112,13 +115,27 @@ private fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
         estimatedPrice = estimatedPrice?.longValue(),
         basePrice = basePrice?.longValue(),
         lowerBoundRate = lowerBoundRate,
+        participationRegionStatus = participationRegionStatus,
+        participationRegionDisplayName = participationRegionDisplayName,
+        participationRegions = participationRegions.map { it.toResponse() },
     )
 
 private fun BidNoticeDetailResult.Industry.toResponse(): BidNoticeDetailResponse.IndustryResponse =
     BidNoticeDetailResponse.IndustryResponse(name = name)
 
 private fun BidNoticeDetailResult.ParticipationRegion.toResponse(): BidNoticeDetailResponse.ParticipationRegionResponse =
-    BidNoticeDetailResponse.ParticipationRegionResponse(name = name)
+    BidNoticeDetailResponse.ParticipationRegionResponse(
+        name = name,
+        rawRegionName = rawRegionName,
+        mappingStatus = mappingStatus,
+    )
+
+private fun ParticipationRegionSummaryResult.toResponse(): ParticipationRegionSummaryResponse =
+    ParticipationRegionSummaryResponse(
+        name = name,
+        rawRegionName = rawRegionName,
+        mappingStatus = mappingStatus,
+    )
 
 private fun BidNoticeDetailResult.Attachment.toResponse(): BidNoticeDetailResponse.AttachmentResponse =
     BidNoticeDetailResponse.AttachmentResponse(

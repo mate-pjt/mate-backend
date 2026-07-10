@@ -52,6 +52,27 @@ class OpenApiConfigTest {
             .andExpect(jsonPath("$.paths['/internal/v1/nara/source-payloads'].post.responses['403'].description").exists())
             .andExpect(jsonPath("$.paths['/internal/v1/nara/source-payloads'].post.responses['500'].description").exists())
             .andExpect(jsonPath("$.paths['/internal/v1/nara/source-payloads'].post.security[0].bearerAuth").exists())
+            .andExpect(
+                jsonPath(
+                    "$.paths['/internal/v1/nara/bid-notice-participation-regions/source-payloads'].post.responses['400'].description",
+                ).exists(),
+            ).andExpect(
+                jsonPath(
+                    "$.paths['/internal/v1/nara/bid-notice-participation-regions/source-payloads'].post.responses['401'].description",
+                ).exists(),
+            ).andExpect(
+                jsonPath(
+                    "$.paths['/internal/v1/nara/bid-notice-participation-regions/source-payloads'].post.responses['403'].description",
+                ).exists(),
+            ).andExpect(
+                jsonPath(
+                    "$.paths['/internal/v1/nara/bid-notice-participation-regions/source-payloads'].post.responses['500'].description",
+                ).exists(),
+            ).andExpect(
+                jsonPath(
+                    "$.paths['/internal/v1/nara/bid-notice-participation-regions/source-payloads'].post.security[0].bearerAuth",
+                ).exists(),
+            )
     }
 
     @DisplayName("OpenAPI customizer는 non-internal API에 Bearer 보안과 internal 오류 응답을 추가하지 않는다")

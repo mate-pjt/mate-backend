@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.bid.notice.result
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
@@ -44,4 +45,7 @@ data class BidNoticeDetailReadModel(
     val bidMethod: String?,
     val jointVentureMethod: String?,
     val noticeUrl: String?,
+    val participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
+    val participationRegionDisplayName: String? = null,
+    val participationRegions: List<BidNoticeParticipationRegionReadModel> = emptyList(),
 )
