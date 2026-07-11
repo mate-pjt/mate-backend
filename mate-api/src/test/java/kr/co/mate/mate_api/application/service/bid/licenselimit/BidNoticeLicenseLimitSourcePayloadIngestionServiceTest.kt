@@ -1,12 +1,16 @@
 package kr.co.mate.mate_api.application.service.bid.licenselimit
 
 import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadIngestCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunNoticePort
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunNoticeRecordCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunNoticeRecordResult
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitNormalizeCommand
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitSourcePayloadInsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitSourcePayloadMarkFailedCommand
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitNormalizeResult
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitSourcePayloadResult
+import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.service.bid.licenselimit.parser.NaraBidNoticeLicenseLimitPayloadParser
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
@@ -156,6 +160,133 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
     }
 
     @Test
+    @DisplayName("WINDOW 요청은 현재 수집 실행 공고에 속한 item만 정규화한다")
+    fun ingest_windowPayload_normalizesOnlyItemsInCollectionRun() {
+        val collectionRunNoticePort =
+            FakeCollectionRunNoticePort(
+                noticeKeys = setOf(BidNoticeSourceKey("R25BK00937461", "000")),
+            )
+        val port =
+            FakePort(
+                insertResult =
+                    sourcePayloadResult(
+                        requestScope = BidNoticeLicenseLimitRequestScope.WINDOW,
+                        collectionRunId = 101,
+                        collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                    ),
+            )
+        val service = service(port, collectionRunNoticePort)
+
+        service.ingest(
+            command(
+                payloadJson = payloadWithItems("R25BK00937461" to "000", "R25BK00999999" to "000"),
+                bidNtceNo = null,
+                bidNtceOrd = null,
+                requestScope = BidNoticeLicenseLimitRequestScope.WINDOW,
+                collectionRunId = 101,
+                collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
+            ),
+        )
+
+        assertThat(collectionRunNoticePort.requestedCollectionRunIds).containsExactly(101)
+        val normalizedItem = requireNotNull(port.normalizeCommand).parsedItems.single()
+        assertThat(normalizedItem.bidNtceNo).isEqualTo("R25BK00937461")
+        assertThat(normalizedItem.bidNtceOrd).isEqualTo("000")
+        assertThat(port.normalizeCommand?.itemCount).isEqualTo(2)
+        assertThat(port.normalizeCommand?.itemFailures).isEmpty()
+    }
+
+    @Test
+    @DisplayName("WINDOW 응답이 모두 현재 수집 실행 밖이면 성공과 실패 없이 처리 완료한다")
+    fun ingest_windowPayload_withOnlyOutOfScopeItems_completesWithoutCounts() {
+        val collectionRunNoticePort = FakeCollectionRunNoticePort()
+        val port =
+            FakePort(
+                insertResult =
+                    sourcePayloadResult(
+                        requestScope = BidNoticeLicenseLimitRequestScope.WINDOW,
+                        collectionRunId = 101,
+                        collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                    ),
+                normalizeResult =
+                    BidNoticeLicenseLimitNormalizeResult(
+                        sourcePayloadId = 10,
+                        requestKey = REQUEST_KEY,
+                        status = BidNoticeLicenseLimitSourcePayloadStatus.PROCESSED,
+                        itemCount = 0,
+                        succeededItemCount = 0,
+                        failedItemCount = 0,
+                        normalizedGroupCount = 0,
+                        normalizedRequirementCount = 0,
+                        normalizedAllowedIndustryCount = 0,
+                        indexedIndustryCount = 0,
+                    ),
+            )
+        val service = service(port, collectionRunNoticePort)
+
+        val result =
+            service.ingest(
+                command(
+                    payloadJson = payloadWithItems("R25BK00999999" to "000"),
+                    bidNtceNo = null,
+                    bidNtceOrd = null,
+                    requestScope = BidNoticeLicenseLimitRequestScope.WINDOW,
+                    collectionRunId = 101,
+                    collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                ),
+            )
+
+        assertThat(port.normalizeCommand?.parsedItems).isEmpty()
+        assertThat(port.normalizeCommand?.itemFailures).isEmpty()
+        assertThat(port.normalizeCommand?.itemCount).isEqualTo(1)
+        assertThat(result.status).isEqualTo(BidNoticeLicenseLimitSourcePayloadStatus.PROCESSED)
+        assertThat(result.succeededItemCount).isZero()
+        assertThat(result.failedItemCount).isZero()
+    }
+
+    @Test
+    @DisplayName("WINDOW 요청은 범위 밖 파싱 실패를 제외하고 소속을 판별할 수 없는 실패는 유지한다")
+    fun ingest_windowPayload_filtersFailuresByCollectionRunScope() {
+        val collectionRunNoticePort =
+            FakeCollectionRunNoticePort(
+                noticeKeys = setOf(BidNoticeSourceKey("R25BK00937461", "000")),
+            )
+        val port =
+            FakePort(
+                insertResult =
+                    sourcePayloadResult(
+                        requestScope = BidNoticeLicenseLimitRequestScope.WINDOW,
+                        collectionRunId = 101,
+                        collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                    ),
+            )
+        val service = service(port, collectionRunNoticePort)
+        val payload =
+            payloadWithRawItems(
+                itemJson(0, "R25BK00937461", "000"),
+                itemJson(1, "R25BK00999999", "000", groupNo = "invalid"),
+                """{"bidNtceOrd":"000","lmtGrpNo":"1","lmtSno":"3"}""",
+            )
+
+        service.ingest(
+            command(
+                payloadJson = payload,
+                bidNtceNo = null,
+                bidNtceOrd = null,
+                requestScope = BidNoticeLicenseLimitRequestScope.WINDOW,
+                collectionRunId = 101,
+                collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
+            ),
+        )
+
+        val normalizeCommand = requireNotNull(port.normalizeCommand)
+        assertThat(normalizeCommand.parsedItems).hasSize(1)
+        assertThat(normalizeCommand.itemFailures).hasSize(1)
+        assertThat(normalizeCommand.itemFailures.single().bidNtceNo).isNull()
+        assertThat(normalizeCommand.itemCount).isEqualTo(3)
+    }
+
+    @Test
     @DisplayName("BID_NOTICE 요청은 기준 공고번호와 공고차수를 반드시 요구한다")
     fun ingest_bidNoticeRequestWithoutBidNoticeKey_throwsInvalidInput() {
         val port = FakePort(insertResult = sourcePayloadResult())
@@ -274,9 +405,27 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
         }
     }
 
-    private fun service(port: BidNoticeLicenseLimitSourcePayloadPort): BidNoticeLicenseLimitSourcePayloadIngestionService =
+    private class FakeCollectionRunNoticePort(
+        private val noticeKeys: Set<BidNoticeSourceKey> = emptySet(),
+    ) : NaraCollectionRunNoticePort {
+        val requestedCollectionRunIds = mutableListOf<Long>()
+
+        override fun recordNotices(command: NaraCollectionRunNoticeRecordCommand): NaraCollectionRunNoticeRecordResult =
+            error("recordNotices는 면허제한 원문 JSON 저장 service 테스트에서 사용하지 않습니다. command=$command")
+
+        override fun findNoticeKeys(collectionRunId: Long): Set<BidNoticeSourceKey> {
+            requestedCollectionRunIds += collectionRunId
+            return noticeKeys
+        }
+    }
+
+    private fun service(
+        port: BidNoticeLicenseLimitSourcePayloadPort,
+        collectionRunNoticePort: NaraCollectionRunNoticePort = FakeCollectionRunNoticePort(),
+    ): BidNoticeLicenseLimitSourcePayloadIngestionService =
         BidNoticeLicenseLimitSourcePayloadIngestionService(
             sourcePayloadPort = port,
+            collectionRunNoticePort = collectionRunNoticePort,
             payloadParser = NaraBidNoticeLicenseLimitPayloadParser(),
             clock = FIXED_CLOCK,
         )
@@ -309,6 +458,9 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
         payloadJson: JsonNode = validPayload(),
         status: BidNoticeLicenseLimitSourcePayloadStatus = BidNoticeLicenseLimitSourcePayloadStatus.RECEIVED,
         duplicate: Boolean = false,
+        requestScope: BidNoticeLicenseLimitRequestScope = BidNoticeLicenseLimitRequestScope.BID_NOTICE,
+        collectionRunId: Long? = null,
+        collectionOperation: NaraCollectionRunOperation? = null,
         succeededItemCount: Int = 0,
         failedItemCount: Int = 0,
         errorMessage: String? = null,
@@ -321,6 +473,9 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
             requestParams = jsonMapper.readTree("""{"pageNo":1}"""),
             payloadJson = payloadJson,
             fetchedAt = OffsetDateTime.parse("2026-07-05T10:30:00+09:00"),
+            requestScope = requestScope,
+            collectionRunId = collectionRunId,
+            collectionOperation = collectionOperation,
             status = status,
             itemCount = 1,
             succeededItemCount = succeededItemCount,
@@ -359,5 +514,60 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
                 }
                 """.trimIndent(),
             )
+
+        private fun payloadWithItems(vararg bidNoticeKeys: Pair<String, String>): JsonNode {
+            val items =
+                bidNoticeKeys
+                    .mapIndexed { index, (bidNtceNo, bidNtceOrd) ->
+                        itemJson(index, bidNtceNo, bidNtceOrd)
+                    }.joinToString(",")
+
+            return jsonMapper.readTree(
+                """
+                {
+                  "response": {
+                    "header": {"resultCode": "00", "resultMsg": "NORMAL"},
+                    "body": {
+                      "items": {
+                        "item": [
+                          $items
+                        ]
+                      }
+                    }
+                  }
+                }
+                """.trimIndent(),
+            )
+        }
+
+        private fun payloadWithRawItems(vararg items: String): JsonNode =
+            jsonMapper.readTree(
+                """
+                {
+                  "response": {
+                    "header": {"resultCode": "00", "resultMsg": "NORMAL"},
+                    "body": {"items": {"item": [${items.joinToString(",")} ]}}
+                  }
+                }
+                """.trimIndent(),
+            )
+
+        private fun itemJson(
+            index: Int,
+            bidNtceNo: String,
+            bidNtceOrd: String,
+            groupNo: String = "1",
+        ): String =
+            """
+            {
+              "bidNtceNo": "$bidNtceNo",
+              "bidNtceOrd": "$bidNtceOrd",
+              "lmtGrpNo": "$groupNo",
+              "lmtSno": "${index + 1}",
+              "lcnsLmtNm": "전기공사업/0037",
+              "permsnIndstrytyList": "[정보통신공사업/0036]",
+              "indstrytyMfrcFldList": "[1^토공사]"
+            }
+            """.trimIndent()
     }
 }

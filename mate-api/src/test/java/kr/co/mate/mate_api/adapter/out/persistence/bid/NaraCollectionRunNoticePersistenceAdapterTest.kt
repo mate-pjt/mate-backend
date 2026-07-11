@@ -64,6 +64,53 @@ class NaraCollectionRunNoticePersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("수집 실행에 활성 상태로 연결된 공고 key만 조회한다")
+    fun findNoticeKeys_activeRunNotices_returnsNoticeKeys() {
+        val collectionRunId = insertCollectionRun()
+        val sourcePayloadId = insertBidNoticeSourcePayload(collectionRunId)
+        insertBidNotice("202607070001", "00", "첫 번째 공고")
+        insertBidNotice("202607070002", "01", "두 번째 공고")
+        port.recordNotices(
+            NaraCollectionRunNoticeRecordCommand(
+                collectionRunId = collectionRunId,
+                sourcePayloadId = sourcePayloadId,
+                noticeKeys = listOf(BidNoticeSourceKey("202607070001", "00"), BidNoticeSourceKey("202607070002", "01")),
+            ),
+        )
+
+        val noticeKeys = port.findNoticeKeys(collectionRunId)
+
+        assertThat(noticeKeys)
+            .containsExactlyInAnyOrder(
+                BidNoticeSourceKey("202607070001", "00"),
+                BidNoticeSourceKey("202607070002", "01"),
+            )
+    }
+
+    @Test
+    @DisplayName("연결 공고가 없거나 soft-delete된 수집 실행은 빈 공고 key 집합을 반환한다")
+    fun findNoticeKeys_noActiveRunNotices_returnsEmptySet() {
+        val collectionRunId = insertCollectionRun()
+        val sourcePayloadId = insertBidNoticeSourcePayload(collectionRunId)
+        insertBidNotice("202607070001", "00", "첫 번째 공고")
+        port.recordNotices(
+            NaraCollectionRunNoticeRecordCommand(
+                collectionRunId = collectionRunId,
+                sourcePayloadId = sourcePayloadId,
+                noticeKeys = listOf(BidNoticeSourceKey("202607070001", "00")),
+            ),
+        )
+        jdbcTemplate.update(
+            "UPDATE nara_collection_run_notices SET deleted_at = ? WHERE collection_run_id = ?",
+            OffsetDateTime.parse("2026-07-07T11:00:00+09:00"),
+            collectionRunId,
+        )
+
+        assertThat(port.findNoticeKeys(collectionRunId)).isEmpty()
+        assertThat(port.findNoticeKeys(collectionRunId + 1)).isEmpty()
+    }
+
+    @Test
     @DisplayName("같은 실행에서 같은 공고를 다시 기록하면 중복 row를 만들지 않는다")
     fun recordNotices_sameRunAndNotice_ignoresDuplicate() {
         val collectionRunId = insertCollectionRun()

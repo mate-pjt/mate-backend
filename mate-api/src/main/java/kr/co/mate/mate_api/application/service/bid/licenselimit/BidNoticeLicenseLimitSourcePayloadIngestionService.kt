@@ -3,10 +3,14 @@ package kr.co.mate.mate_api.application.service.bid.licenselimit
 import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadIngestCommand
 import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadIngestResult
 import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadIngestionUseCase
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunNoticePort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitNormalizeCommand
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitSourcePayloadMarkFailedCommand
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitSourcePayloadResult
+import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
+import kr.co.mate.mate_api.application.service.bid.licenselimit.parser.NaraBidNoticeLicenseLimitParseFailure
+import kr.co.mate.mate_api.application.service.bid.licenselimit.parser.NaraBidNoticeLicenseLimitParsedItem
 import kr.co.mate.mate_api.application.service.bid.licenselimit.parser.NaraBidNoticeLicenseLimitPayloadParser
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
@@ -26,6 +30,7 @@ import java.time.OffsetDateTime
 @Service
 class BidNoticeLicenseLimitSourcePayloadIngestionService(
     private val sourcePayloadPort: BidNoticeLicenseLimitSourcePayloadPort,
+    private val collectionRunNoticePort: NaraCollectionRunNoticePort,
     private val payloadParser: NaraBidNoticeLicenseLimitPayloadParser,
     private val clock: Clock,
 ) : BidNoticeLicenseLimitSourcePayloadIngestionUseCase {
@@ -65,18 +70,54 @@ class BidNoticeLicenseLimitSourcePayloadIngestionService(
                 ).toIngestResult(duplicate = duplicate)
         }
 
+        val scopedParseResult = filterByCollectionRunScope(saved, parseResult.parsedItems, parseResult.itemFailures)
         val normalizeResult =
             sourcePayloadPort.normalize(
                 BidNoticeLicenseLimitNormalizeCommand(
                     sourcePayloadId = saved.id,
-                    parsedItems = parseResult.parsedItems.map { it.toNormalizeItem() },
-                    itemFailures = parseResult.itemFailures.map { it.toNormalizeFailure() },
+                    parsedItems = scopedParseResult.items.map { it.toNormalizeItem() },
+                    itemFailures = scopedParseResult.failures.map { it.toNormalizeFailure() },
                     itemCount = parseResult.itemCount,
                     normalizedAt = processedAt,
                 ),
             )
 
         return normalizeResult.toIngestResult(duplicate = duplicate)
+    }
+
+    /**
+     * 기간 기준 요청은 현재 수집 실행에 포함된 공고 item만 정규화한다.
+     *
+     * 범위 밖 정상 item은 원문에 보존하되 성공과 실패 집계에서 제외한다.
+     */
+    private fun filterByCollectionRunScope(
+        saved: BidNoticeLicenseLimitSourcePayloadResult,
+        parsedItems: List<NaraBidNoticeLicenseLimitParsedItem>,
+        itemFailures: List<NaraBidNoticeLicenseLimitParseFailure>,
+    ): ScopedLicenseLimitParseResult {
+        if (saved.requestScope == BidNoticeLicenseLimitRequestScope.BID_NOTICE) {
+            return ScopedLicenseLimitParseResult(parsedItems, itemFailures)
+        }
+
+        val collectionRunId =
+            saved.collectionRunId
+                ?: throw MateException(
+                    GlobalErrorCode.INTERNAL_SERVER_ERROR,
+                    "WINDOW 면허제한 원문 JSON 저장 데이터에 collectionRunId가 없습니다. id=${saved.id}",
+                )
+        val noticeKeys = collectionRunNoticePort.findNoticeKeys(collectionRunId)
+
+        return ScopedLicenseLimitParseResult(
+            items = parsedItems.filter { item -> BidNoticeSourceKey(item.bidNtceNo, item.bidNtceOrd) in noticeKeys },
+            failures = itemFailures.filter { failure -> failure.isInScopeOrUnidentifiable(noticeKeys) },
+        )
+    }
+
+    private fun NaraBidNoticeLicenseLimitParseFailure.isInScopeOrUnidentifiable(noticeKeys: Set<BidNoticeSourceKey>): Boolean {
+        val noticeNo = bidNtceNo?.takeIf { it.isNotBlank() } ?: return true
+        val noticeOrder = bidNtceOrd?.takeIf { it.isNotBlank() } ?: return true
+
+        return BidNoticeSourceKey(noticeNo, noticeOrder) in noticeKeys
     }
 
     /**
@@ -111,4 +152,9 @@ class BidNoticeLicenseLimitSourcePayloadIngestionService(
     }
 
     private fun now(): OffsetDateTime = OffsetDateTime.now(clock)
+
+    private data class ScopedLicenseLimitParseResult(
+        val items: List<NaraBidNoticeLicenseLimitParsedItem>,
+        val failures: List<NaraBidNoticeLicenseLimitParseFailure>,
+    )
 }

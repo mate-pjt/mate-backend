@@ -326,6 +326,39 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         assertThat(result.failedItemCount).isEqualTo(1)
     }
 
+    @Test
+    @DisplayName("WINDOW 범위 밖 item은 원문 건수에 남기고 성공과 실패 0건의 PROCESSED 상태로 완료한다")
+    fun normalize_windowOutOfScopeItems_preservesRawItemCountAndReturnsProcessed() {
+        val collectionRunId = insertCollectionRun()
+        val sourcePayload =
+            port.insertIfAbsent(
+                insertCommand(
+                    requestKey = REQUEST_KEY,
+                    itemCount = 2,
+                    bidNtceNo = null,
+                    bidNtceOrd = null,
+                    requestScope = BidNoticeLicenseLimitRequestScope.WINDOW,
+                    collectionRunId = collectionRunId,
+                    collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                ),
+            )
+
+        val result =
+            port.normalize(
+                normalizeCommand(
+                    sourcePayloadId = sourcePayload.id,
+                    items = emptyList(),
+                    itemCount = 2,
+                ),
+            )
+
+        assertThat(result.status).isEqualTo(BidNoticeLicenseLimitSourcePayloadStatus.PROCESSED)
+        assertThat(result.itemCount).isEqualTo(2)
+        assertThat(result.succeededItemCount).isZero()
+        assertThat(result.failedItemCount).isZero()
+        assertThat(queryForInt("SELECT COUNT(*) FROM bid_notice_license_limit_failures")).isZero()
+    }
+
     private fun insertCommand(
         requestKey: String,
         itemCount: Int,

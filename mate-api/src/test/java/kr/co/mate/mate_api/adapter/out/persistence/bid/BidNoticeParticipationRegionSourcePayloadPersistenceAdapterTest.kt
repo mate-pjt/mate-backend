@@ -128,6 +128,39 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("WINDOW 범위 밖 item은 원문 건수에 남기고 성공과 실패 0건의 PROCESSED 상태로 완료한다")
+    fun normalize_windowOutOfScopeItems_preservesRawItemCountAndReturnsProcessed() {
+        val collectionRunId = insertCollectionRun()
+        val sourcePayload =
+            port.insertIfAbsent(
+                insertCommand(
+                    requestKey = REQUEST_KEY,
+                    itemCount = 2,
+                    bidNtceNo = null,
+                    bidNtceOrd = null,
+                    requestScope = BidNoticeParticipationRegionRequestScope.WINDOW,
+                    collectionRunId = collectionRunId,
+                    collectionOperation = NaraCollectionRunOperation.PARTICIPATION_REGION,
+                ),
+            )
+
+        val result =
+            port.normalize(
+                normalizeCommand(
+                    sourcePayloadId = sourcePayload.id,
+                    items = emptyList(),
+                    itemCount = 2,
+                ),
+            )
+
+        assertThat(result.status).isEqualTo(BidNoticeParticipationRegionSourcePayloadStatus.PROCESSED)
+        assertThat(result.itemCount).isEqualTo(2)
+        assertThat(result.succeededItemCount).isZero()
+        assertThat(result.failedItemCount).isZero()
+        assertThat(rowCount("bid_notice_participation_region_failures")).isZero()
+    }
+
+    @Test
     @DisplayName("정규화는 파싱 실패와 공고 누락을 기록하고 PARTIALLY_PROCESSED 상태를 계산한다")
     fun normalize_failures_persistsFailuresAndPartialStatus() {
         val sourcePayload = port.insertIfAbsent(insertCommand(requestKey = REQUEST_KEY, itemCount = 3))
