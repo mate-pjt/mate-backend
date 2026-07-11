@@ -26,6 +26,24 @@ class NaraCollectionRunNoticePersistenceAdapter(
     private val clock: Clock,
 ) : NaraCollectionRunNoticePort {
     /**
+     * 수집 실행에 현재 활성 상태로 연결된 공고 key만 조회한다.
+     */
+    override fun findNoticeKeys(collectionRunId: Long): Set<BidNoticeSourceKey> =
+        dsl
+            .select(
+                NARA_COLLECTION_RUN_NOTICES.BID_NTCE_NO,
+                NARA_COLLECTION_RUN_NOTICES.BID_NTCE_ORD,
+            ).from(NARA_COLLECTION_RUN_NOTICES)
+            .where(NARA_COLLECTION_RUN_NOTICES.COLLECTION_RUN_ID.eq(collectionRunId))
+            .and(NARA_COLLECTION_RUN_NOTICES.DELETED_AT.isNull)
+            .fetch { row ->
+                BidNoticeSourceKey(
+                    bidNtceNo = required(row[NARA_COLLECTION_RUN_NOTICES.BID_NTCE_NO], "수집 실행 공고번호가 없습니다."),
+                    bidNtceOrd = required(row[NARA_COLLECTION_RUN_NOTICES.BID_NTCE_ORD], "수집 실행 공고차수가 없습니다."),
+                )
+            }.toSet()
+
+    /**
      * 공고번호/차수로 bid_notices row를 찾은 뒤 수집 실행-공고 연결 row를 저장한다.
      *
      * 같은 수집 실행에서 같은 공고가 다시 들어오면 unique 충돌을 무시해 재처리를 멱등하게 만든다.

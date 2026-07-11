@@ -1,5 +1,9 @@
 package kr.co.mate.mate_api.application.service.bid.participationregion
 
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunNoticePort
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunNoticeRecordCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunNoticeRecordResult
+import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.BidNoticeParticipationRegionSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.RegionNameLookupPort
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionNormalizeCommand
@@ -28,10 +32,12 @@ import java.time.ZoneId
 class BidNoticeParticipationRegionSourcePayloadProcessingServiceTest {
     private val jsonMapper = JsonMapper.builder().build()
     private val sourcePayloadPort = FakeSourcePayloadPort()
+    private val collectionRunNoticePort = FakeCollectionRunNoticePort()
     private val regionNameLookupPort = FakeRegionNameLookupPort()
     private val service =
         BidNoticeParticipationRegionSourcePayloadProcessingService(
             sourcePayloadPort = sourcePayloadPort,
+            collectionRunNoticePort = collectionRunNoticePort,
             payloadParser = NaraBidNoticeParticipationRegionPayloadParser(),
             regionMatcher = BidNoticeParticipationRegionMatcher(regionNameLookupPort),
             writer = BidNoticeParticipationRegionSourcePayloadWriter(sourcePayloadPort),
@@ -55,6 +61,92 @@ class BidNoticeParticipationRegionSourcePayloadProcessingServiceTest {
         assertThat(normalizedItem?.rawRegionName).isEqualTo("전라북도 익산시")
         assertThat(normalizedItem?.normalizedRegionName).isEqualTo("전라북도 익산시")
         assertThat(normalizedItem?.mappingStatus).isEqualTo(BidNoticeParticipationRegionMappingStatus.MATCHED_EXACT)
+    }
+
+    @Test
+    @DisplayName("WINDOW 원문 JSON은 현재 수집 실행 공고에 속한 item만 정규화한다")
+    fun process_windowPayload_normalizesOnlyItemsInCollectionRun() {
+        collectionRunNoticePort.noticeKeys += BidNoticeSourceKey("R25BK00989566", "000")
+        regionNameLookupPort.register(region(id = 9, code = "29000", fullName = "광주광역시"))
+        sourcePayloadPort.savedPayload =
+            savedPayload(
+                requestScope = BidNoticeParticipationRegionRequestScope.WINDOW,
+                collectionRunId = 7,
+                collectionOperation = NaraCollectionRunOperation.PARTICIPATION_REGION,
+                payloadJson =
+                    payloadWithItems(
+                        """
+                        {"item":[
+                          ${validItem(regionName = "광주광역시")},
+                          ${validItem(regionName = "범위 밖 지역", bidNtceNo = "R25BK00999999")}
+                        ]}
+                        """.trimIndent(),
+                    ),
+            )
+
+        val result = service.process(100)
+
+        val normalizedItem = requireNotNull(sourcePayloadPort.normalizeCommand).parsedItems.single()
+        assertThat(collectionRunNoticePort.requestedCollectionRunIds).containsExactly(7)
+        assertThat(normalizedItem.bidNtceNo).isEqualTo("R25BK00989566")
+        assertThat(normalizedItem.regionId).isEqualTo(9)
+        assertThat(sourcePayloadPort.normalizeCommand?.itemCount).isEqualTo(2)
+        assertThat(sourcePayloadPort.normalizeCommand?.itemFailures).isEmpty()
+        assertThat(result.status).isEqualTo(PROCESSED)
+    }
+
+    @Test
+    @DisplayName("WINDOW 원문 JSON이 모두 현재 수집 실행 밖이면 성공과 실패 없이 처리 완료한다")
+    fun process_windowPayload_withOnlyOutOfScopeItems_completesWithoutCounts() {
+        sourcePayloadPort.savedPayload =
+            savedPayload(
+                requestScope = BidNoticeParticipationRegionRequestScope.WINDOW,
+                collectionRunId = 7,
+                collectionOperation = NaraCollectionRunOperation.PARTICIPATION_REGION,
+                payloadJson =
+                    payloadWithItems(
+                        """{"item":${validItem(regionName = "범위 밖 지역", bidNtceNo = "R25BK00999999")}}""",
+                    ),
+            )
+
+        val result = service.process(100)
+
+        assertThat(collectionRunNoticePort.requestedCollectionRunIds).containsExactly(7)
+        assertThat(sourcePayloadPort.normalizeCommand?.parsedItems).isEmpty()
+        assertThat(sourcePayloadPort.normalizeCommand?.itemFailures).isEmpty()
+        assertThat(sourcePayloadPort.normalizeCommand?.itemCount).isEqualTo(1)
+        assertThat(result.status).isEqualTo(PROCESSED)
+    }
+
+    @Test
+    @DisplayName("WINDOW 원문 JSON은 범위 밖 파싱 실패를 제외하고 소속을 판별할 수 없는 실패는 유지한다")
+    fun process_windowPayload_filtersFailuresByCollectionRunScope() {
+        collectionRunNoticePort.noticeKeys += BidNoticeSourceKey("R25BK00989566", "000")
+        regionNameLookupPort.register(region(id = 9, code = "29000", fullName = "광주광역시"))
+        sourcePayloadPort.savedPayload =
+            savedPayload(
+                requestScope = BidNoticeParticipationRegionRequestScope.WINDOW,
+                collectionRunId = 7,
+                collectionOperation = NaraCollectionRunOperation.PARTICIPATION_REGION,
+                payloadJson =
+                    payloadWithItems(
+                        """
+                        {"item":[
+                          ${validItem(regionName = "광주광역시")},
+                          {"bidNtceNo":"R25BK00999999","bidNtceOrd":"000","lmtSno":"2"},
+                          {"bidNtceOrd":"000","lmtSno":"3","prtcptPsblRgnNm":"지역명"}
+                        ]}
+                        """.trimIndent(),
+                    ),
+            )
+
+        service.process(100)
+
+        val normalizeCommand = requireNotNull(sourcePayloadPort.normalizeCommand)
+        assertThat(normalizeCommand.parsedItems).hasSize(1)
+        assertThat(normalizeCommand.itemFailures).hasSize(1)
+        assertThat(normalizeCommand.itemFailures.single().bidNtceNo).isNull()
+        assertThat(normalizeCommand.itemCount).isEqualTo(3)
     }
 
     @Test
@@ -137,6 +229,19 @@ class BidNoticeParticipationRegionSourcePayloadProcessingServiceTest {
         }
     }
 
+    private class FakeCollectionRunNoticePort : NaraCollectionRunNoticePort {
+        val noticeKeys = mutableSetOf<BidNoticeSourceKey>()
+        val requestedCollectionRunIds = mutableListOf<Long>()
+
+        override fun recordNotices(command: NaraCollectionRunNoticeRecordCommand): NaraCollectionRunNoticeRecordResult =
+            error("recordNotices는 참가가능지역 원문 JSON 처리 service 테스트에서 사용하지 않습니다. command=$command")
+
+        override fun findNoticeKeys(collectionRunId: Long): Set<BidNoticeSourceKey> {
+            requestedCollectionRunIds += collectionRunId
+            return noticeKeys
+        }
+    }
+
     private class FakeRegionNameLookupPort : RegionNameLookupPort {
         private val resultsByNormalizedName = mutableMapOf<String, MutableList<RegionNameLookupResult>>()
         var failure: RuntimeException? = null
@@ -154,6 +259,9 @@ class BidNoticeParticipationRegionSourcePayloadProcessingServiceTest {
     private fun savedPayload(
         status: BidNoticeParticipationRegionSourcePayloadStatus = RECEIVED,
         payloadJson: JsonNode = payloadWithItems("""{"item":${validItem(regionName = "광주광역시")}}"""),
+        requestScope: BidNoticeParticipationRegionRequestScope = BidNoticeParticipationRegionRequestScope.BID_NOTICE,
+        collectionRunId: Long? = null,
+        collectionOperation: NaraCollectionRunOperation? = null,
     ): BidNoticeParticipationRegionSourcePayloadResult =
         BidNoticeParticipationRegionSourcePayloadResult(
             id = 100,
@@ -163,9 +271,9 @@ class BidNoticeParticipationRegionSourcePayloadProcessingServiceTest {
             requestParams = jsonMapper.readTree("""{"inqryBgnDt":"202607090000","inqryEndDt":"202607092359"}"""),
             payloadJson = payloadJson,
             fetchedAt = OffsetDateTime.parse("2026-07-09T10:00:00+09:00"),
-            requestScope = BidNoticeParticipationRegionRequestScope.WINDOW,
-            collectionRunId = 7,
-            collectionOperation = NaraCollectionRunOperation.PARTICIPATION_REGION,
+            requestScope = requestScope,
+            collectionRunId = collectionRunId,
+            collectionOperation = collectionOperation,
             status = status,
             itemCount = 1,
             succeededItemCount = 0,
@@ -186,11 +294,15 @@ class BidNoticeParticipationRegionSourcePayloadProcessingServiceTest {
             """.trimIndent(),
         )
 
-    private fun validItem(regionName: String): String =
+    private fun validItem(
+        regionName: String,
+        bidNtceNo: String = "R25BK00989566",
+        bidNtceOrd: String = "000",
+    ): String =
         """
         {
-          "bidNtceNo": "R25BK00989566",
-          "bidNtceOrd": "000",
+          "bidNtceNo": "$bidNtceNo",
+          "bidNtceOrd": "$bidNtceOrd",
           "lmtSno": "1",
           "prtcptPsblRgnNm": "$regionName"
         }
