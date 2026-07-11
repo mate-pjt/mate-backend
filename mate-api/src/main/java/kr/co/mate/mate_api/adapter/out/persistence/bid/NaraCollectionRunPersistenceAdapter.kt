@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionS
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
 import kr.co.mate.mate_api.generated.jooq.tables.records.NaraCollectionRunOperationsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.records.NaraCollectionRunsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ENRICHMENT_STATUSES
@@ -128,7 +129,8 @@ class NaraCollectionRunPersistenceAdapter(
         val collectionRunId = operation.collectionRunIdOrThrow()
         val noticeCount = countRunNotices(collectionRunId)
         if (noticeCount == 0) {
-            invalidInput("공고 목록 완료 처리를 하려면 이번 수집 실행에서 발견한 공고가 하나 이상 필요합니다.")
+            completeEmptyBidNoticeList(operation, collectionRunId, completedAt)
+            return
         }
 
         updateOperation(
@@ -137,6 +139,42 @@ class NaraCollectionRunPersistenceAdapter(
             totalCount = noticeCount,
             fetchedCount = noticeCount,
             sourcePayloadCount = countBidNoticeListPayloads(collectionRunId),
+            completedAt = completedAt,
+            errorMessage = null,
+        )
+    }
+
+    /**
+     * 공고가 0건인 실행은 정상 처리된 빈 원문 JSON이 있을 때만 완료한다.
+     */
+    private fun completeEmptyBidNoticeList(
+        operation: NaraCollectionRunOperationsRecord,
+        collectionRunId: Long,
+        completedAt: OffsetDateTime,
+    ) {
+        val payloadSummary = findBidNoticeListPayloadSummary(collectionRunId)
+        if (payloadSummary.payloadCount == 0) {
+            invalidInput("공고 0건 완료 처리를 하려면 이번 수집 실행의 공고 목록 원문 JSON이 하나 이상 필요합니다.")
+        }
+        if (payloadSummary.statuses.any { it != SourcePayloadStatus.PROCESSED.name }) {
+            invalidInput(
+                "공고 0건 완료 처리는 모든 공고 목록 원문 JSON이 정상 처리된 경우에만 가능합니다. " +
+                    "statuses=${payloadSummary.statuses}",
+            )
+        }
+        if (payloadSummary.itemCount != 0) {
+            invalidInput(
+                "공고 목록 원문 JSON에는 공고가 있지만 수집 실행의 공고 목록이 비어 있습니다. " +
+                    "itemCount=${payloadSummary.itemCount}",
+            )
+        }
+
+        updateOperation(
+            operation = operation,
+            status = NaraCollectionRunOperationStatus.COMPLETED,
+            totalCount = 0,
+            fetchedCount = 0,
+            sourcePayloadCount = payloadSummary.payloadCount,
             completedAt = completedAt,
             errorMessage = null,
         )
@@ -151,7 +189,8 @@ class NaraCollectionRunPersistenceAdapter(
 
         val noticeIds = findRunNoticeIds(collectionRunId).toSet()
         if (noticeIds.isEmpty()) {
-            invalidInput("면허제한 완료 처리를 하려면 이번 수집 실행에서 발견한 공고가 하나 이상 필요합니다.")
+            completeEmptyEnrichmentOperation(operation, countLicenseLimitPayloads(collectionRunId), completedAt)
+            return
         }
 
         val hasRowsNoticeIds = findLicenseLimitHasRowsNoticeIds(collectionRunId)
@@ -211,7 +250,8 @@ class NaraCollectionRunPersistenceAdapter(
 
         val noticeIds = findRunNoticeIds(collectionRunId).toSet()
         if (noticeIds.isEmpty()) {
-            invalidInput("참가가능지역 완료 처리를 하려면 이번 수집 실행에서 발견한 공고가 하나 이상 필요합니다.")
+            completeEmptyEnrichmentOperation(operation, countParticipationRegionPayloads(collectionRunId), completedAt)
+            return
         }
 
         val sourcePayloadCount = countParticipationRegionPayloads(collectionRunId)
@@ -280,6 +320,25 @@ class NaraCollectionRunPersistenceAdapter(
                 } else {
                     null
                 },
+        )
+    }
+
+    /**
+     * 이번 수집 실행의 공고가 0건이면 보강할 대상도 없으므로 원문 JSON 상태와 관계없이 정상 완료한다.
+     */
+    private fun completeEmptyEnrichmentOperation(
+        operation: NaraCollectionRunOperationsRecord,
+        sourcePayloadCount: Int,
+        completedAt: OffsetDateTime,
+    ) {
+        updateOperation(
+            operation = operation,
+            status = NaraCollectionRunOperationStatus.COMPLETED,
+            totalCount = 0,
+            fetchedCount = 0,
+            sourcePayloadCount = sourcePayloadCount,
+            completedAt = completedAt,
+            errorMessage = null,
         )
     }
 
@@ -362,12 +421,16 @@ class NaraCollectionRunPersistenceAdapter(
             hasRowsCount = hasRowsCount,
             noRowsCount = noRowsCount,
             failedCount =
-                when (operation) {
-                    NaraCollectionRunOperation.LICENSE_LIMIT -> sumLicenseLimitFailedItemCount(collectionRunId)
-                    NaraCollectionRunOperation.PARTICIPATION_REGION ->
-                        sumParticipationRegionFailedItemCount(collectionRunId) +
-                            countParticipationRegionFailedPayloadsWithoutFailedItems(collectionRunId)
-                    else -> 0
+                if (totalNoticeCount == 0) {
+                    0
+                } else {
+                    when (operation) {
+                        NaraCollectionRunOperation.LICENSE_LIMIT -> sumLicenseLimitFailedItemCount(collectionRunId)
+                        NaraCollectionRunOperation.PARTICIPATION_REGION ->
+                            sumParticipationRegionFailedItemCount(collectionRunId) +
+                                countParticipationRegionFailedPayloadsWithoutFailedItems(collectionRunId)
+                        else -> 0
+                    }
                 },
             duplicate = duplicate,
         )
@@ -756,6 +819,26 @@ class NaraCollectionRunPersistenceAdapter(
             .fetchOne(0, Int::class.java)
             ?: 0
 
+    /**
+     * 공고 0건 완료 여부를 판단하려고 이번 실행의 공고 목록 원문 JSON 상태와 item 수를 한 번에 읽는다.
+     */
+    private fun findBidNoticeListPayloadSummary(collectionRunId: Long): BidNoticeListPayloadSummary {
+        val payloads =
+            dsl
+                .select(BID_NOTICE_SOURCE_PAYLOADS.STATUS, BID_NOTICE_SOURCE_PAYLOADS.ITEM_COUNT)
+                .from(BID_NOTICE_SOURCE_PAYLOADS)
+                .where(BID_NOTICE_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
+                .and(BID_NOTICE_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(NaraCollectionRunOperation.BID_NOTICE_LIST.name))
+                .and(BID_NOTICE_SOURCE_PAYLOADS.DELETED_AT.isNull)
+                .fetch()
+
+        return BidNoticeListPayloadSummary(
+            payloadCount = payloads.size,
+            statuses = payloads.map { it[BID_NOTICE_SOURCE_PAYLOADS.STATUS] ?: "" },
+            itemCount = payloads.sumOf { it[BID_NOTICE_SOURCE_PAYLOADS.ITEM_COUNT] ?: 0 },
+        )
+    }
+
     private fun countLicenseLimitPayloads(collectionRunId: Long): Int =
         dsl
             .selectCount()
@@ -982,6 +1065,12 @@ class NaraCollectionRunPersistenceAdapter(
     private data class ParticipationRegionFailureReference(
         val bidNoticeId: Long,
         val rawRegionName: String?,
+    )
+
+    private data class BidNoticeListPayloadSummary(
+        val payloadCount: Int,
+        val statuses: List<String>,
+        val itemCount: Int,
     )
 
     private companion object {

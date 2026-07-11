@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -113,6 +114,53 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("공고 목록 원문 JSON이 정상 처리되었고 0건이면 공고 목록 작업을 완료한다")
+    fun completeOperation_emptyBidNoticeList_marksOperationCompleted() {
+        val run = port.saveIfAbsent(saveCommand())
+        insertBidNoticeListPayload(run.collectionRunId, itemCount = 0)
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(result.totalNoticeCount).isZero()
+        assertThat(result.duplicate).isFalse()
+    }
+
+    @Test
+    @DisplayName("공고가 0건이어도 공고 목록 원문 JSON이 없으면 완료를 거부한다")
+    fun completeOperation_emptyBidNoticeListWithoutPayload_throwsMateException() {
+        val run = port.saveIfAbsent(saveCommand())
+
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        }.isInstanceOf(MateException::class.java)
+    }
+
+    @Test
+    @DisplayName("공고가 0건일 때 공고 목록 원문 JSON이 정상 처리 상태가 아니면 완료를 거부한다")
+    fun completeOperation_emptyBidNoticeListWithInvalidPayloadStatus_throwsMateException() {
+        listOf("RECEIVED", "FAILED", "PARTIALLY_PROCESSED").forEachIndexed { index, status ->
+            val run = port.saveIfAbsent(saveCommand(collectionRunKey = "empty-invalid-status-$index"))
+            insertBidNoticeListPayload(run.collectionRunId, status = status, itemCount = 0)
+
+            assertThatThrownBy {
+                port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+            }.isInstanceOf(MateException::class.java)
+        }
+    }
+
+    @Test
+    @DisplayName("공고 목록 원문 JSON은 1건 이상인데 수집 실행의 공고가 0건이면 완료를 거부한다")
+    fun completeOperation_emptyBidNoticeListWithPositiveItemCount_throwsMateException() {
+        val run = port.saveIfAbsent(saveCommand())
+        insertBidNoticeListPayload(run.collectionRunId, itemCount = 1)
+
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        }.isInstanceOf(MateException::class.java)
+    }
+
+    @Test
     @DisplayName("면허제한 작업 완료는 공고별 HAS_ROWS와 NO_ROWS 상태를 확정한다")
     fun completeOperation_licenseLimit_upsertsEnrichmentStatuses() {
         val run = port.saveIfAbsent(saveCommand())
@@ -139,6 +187,35 @@ class NaraCollectionRunPersistenceAdapterTest {
         assertThat(result.noRowsCount).isEqualTo(1)
         assertThat(enrichmentStatus(withRowsNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS.name)
         assertThat(enrichmentStatus(noRowsNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
+    }
+
+    @Test
+    @DisplayName("공고 목록이 0건이면 면허제한 원문 JSON 없이도 면허제한 작업을 완료한다")
+    fun completeOperation_emptyLicenseLimitWithoutPayload_marksOperationCompleted() {
+        val run = saveAndCompleteEmptyBidNoticeList()
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(result.totalNoticeCount).isZero()
+        assertThat(result.hasRowsCount).isZero()
+        assertThat(result.noRowsCount).isZero()
+        assertThat(operationSourcePayloadCount(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT)).isZero()
+        assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
+    }
+
+    @Test
+    @DisplayName("공고 목록이 0건이면 실패한 면허제한 원문 JSON이 있어도 면허제한 작업을 완료한다")
+    fun completeOperation_emptyLicenseLimitWithFailedPayload_marksOperationCompleted() {
+        val run = saveAndCompleteEmptyBidNoticeList(collectionRunKey = "empty-license-failed")
+        insertLicenseLimitPayload(run.collectionRunId, status = "FAILED", failedItemCount = 1)
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(result.failedCount).isZero()
+        assertThat(operationSourcePayloadCount(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT)).isEqualTo(1)
+        assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
     }
 
     @Test
@@ -267,6 +344,73 @@ class NaraCollectionRunPersistenceAdapterTest {
             .isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
         assertThat(enrichmentStatus(failedNoticeId, "PARTICIPATION_REGION"))
             .isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
+    }
+
+    @Test
+    @DisplayName("공고 목록이 0건이면 참가가능지역 원문 JSON 없이도 참가가능지역 작업을 완료한다")
+    fun completeOperation_emptyParticipationRegionWithoutPayload_marksOperationCompleted() {
+        val run =
+            saveAndCompleteEmptyBidNoticeList(
+                collectionRunKey = "empty-participation-no-payload",
+                operations = participationRegionOperations(),
+            )
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(result.totalNoticeCount).isZero()
+        assertThat(result.hasRowsCount).isZero()
+        assertThat(result.noRowsCount).isZero()
+        assertThat(operationSourcePayloadCount(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION)).isZero()
+        assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
+    }
+
+    @Test
+    @DisplayName("공고 목록이 0건이면 처리 중인 참가가능지역 원문 JSON이 있어도 참가가능지역 작업을 완료한다")
+    fun completeOperation_emptyParticipationRegionWithPendingPayload_marksOperationCompleted() {
+        val run =
+            saveAndCompleteEmptyBidNoticeList(
+                collectionRunKey = "empty-participation-pending",
+                operations = participationRegionOperations(),
+            )
+        insertParticipationRegionPayload(
+            collectionRunId = run.collectionRunId,
+            bidNtceNo = null,
+            bidNtceOrd = null,
+            status = "RECEIVED",
+            requestScope = "WINDOW",
+        )
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(operationSourcePayloadCount(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION)).isEqualTo(1)
+        assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
+    }
+
+    @Test
+    @DisplayName("공고 목록이 0건이면 실패한 참가가능지역 원문 JSON이 있어도 실패 건수 0으로 작업을 완료한다")
+    fun completeOperation_emptyParticipationRegionWithFailedPayload_returnsZeroFailedCount() {
+        val run =
+            saveAndCompleteEmptyBidNoticeList(
+                collectionRunKey = "empty-participation-failed",
+                operations = participationRegionOperations(),
+            )
+        insertParticipationRegionPayload(
+            collectionRunId = run.collectionRunId,
+            bidNtceNo = null,
+            bidNtceOrd = null,
+            status = "FAILED",
+            failedItemCount = 1,
+            requestScope = "WINDOW",
+        )
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(result.failedCount).isZero()
+        assertThat(operationSourcePayloadCount(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION)).isEqualTo(1)
+        assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
     }
 
     @Test
@@ -421,14 +565,61 @@ class NaraCollectionRunPersistenceAdapterTest {
         assertThat(duplicate.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
     }
 
+    @Test
+    @DisplayName("공고 0건 실행은 등록된 모든 작업을 완료한 후 전체 완료되고 재호출은 중복 결과를 반환한다")
+    fun completeOperation_emptyRunCompletedInOrder_finishesRunAndReturnsDuplicate() {
+        val operations =
+            listOf(
+                NaraCollectionRunOperation.BID_NOTICE_LIST,
+                NaraCollectionRunOperation.LICENSE_LIMIT,
+                NaraCollectionRunOperation.PARTICIPATION_REGION,
+            )
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "empty-all-operations", operations = operations))
+        insertBidNoticeListPayload(run.collectionRunId, itemCount = 0)
+
+        val bidNoticeListResult =
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        val licenseLimitResult =
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+        val participationRegionResult =
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        val duplicate =
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(bidNoticeListResult.runStatus).isEqualTo(NaraCollectionRunStatus.RUNNING)
+        assertThat(licenseLimitResult.runStatus).isEqualTo(NaraCollectionRunStatus.RUNNING)
+        assertThat(participationRegionResult.runStatus).isEqualTo(NaraCollectionRunStatus.COMPLETED)
+        assertThat(operations.map { operationStatus(run.collectionRunId, it) })
+            .containsOnly(NaraCollectionRunOperationStatus.COMPLETED.name)
+        assertThat(duplicate.duplicate).isTrue()
+        assertThat(duplicate.runStatus).isEqualTo(NaraCollectionRunStatus.COMPLETED)
+        assertThat(duplicate.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
+    }
+
+    /**
+     * 공고 0건을 증명하는 빈 공고 목록 원문 JSON을 저장하고 목록 작업까지 완료한다.
+     */
+    private fun saveAndCompleteEmptyBidNoticeList(
+        collectionRunKey: String = COLLECTION_RUN_KEY,
+        operations: List<NaraCollectionRunOperation> =
+            listOf(NaraCollectionRunOperation.BID_NOTICE_LIST, NaraCollectionRunOperation.LICENSE_LIMIT),
+    ): NaraCollectionRunSaveResult {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = collectionRunKey, operations = operations))
+        insertBidNoticeListPayload(run.collectionRunId, itemCount = 0)
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        return run
+    }
+
     private fun saveCommand(
+        collectionRunKey: String = COLLECTION_RUN_KEY,
         windowStart: OffsetDateTime = OffsetDateTime.parse("2026-07-07T10:00:00+09:00"),
         windowEnd: OffsetDateTime = OffsetDateTime.parse("2026-07-07T10:29:59+09:00"),
         operations: List<NaraCollectionRunOperation> =
             listOf(NaraCollectionRunOperation.BID_NOTICE_LIST, NaraCollectionRunOperation.LICENSE_LIMIT),
     ): NaraCollectionRunSaveCommand =
         NaraCollectionRunSaveCommand(
-            collectionRunKey = COLLECTION_RUN_KEY,
+            collectionRunKey = collectionRunKey,
             collectionMode = NaraCollectionMode.INCREMENTAL,
             windowStart = windowStart,
             windowEnd = windowEnd,
@@ -468,7 +659,11 @@ class NaraCollectionRunPersistenceAdapterTest {
             "테스트 공고",
         ) ?: error("공고 테스트 데이터 id를 만들 수 없습니다.")
 
-    private fun insertBidNoticeListPayload(collectionRunId: Long): Long =
+    private fun insertBidNoticeListPayload(
+        collectionRunId: Long,
+        status: String = "PROCESSED",
+        itemCount: Int = 1,
+    ): Long =
         jdbcTemplate.queryForObject(
             """
             INSERT INTO bid_notice_source_payloads (
@@ -494,9 +689,9 @@ class NaraCollectionRunPersistenceAdapterTest {
                 CAST('{}' AS jsonb),
                 CAST('{}' AS jsonb),
                 ?,
-                'PROCESSED',
-                1,
-                1,
+                ?,
+                ?,
+                ?,
                 0,
                 ?,
                 ?,
@@ -507,6 +702,9 @@ class NaraCollectionRunPersistenceAdapterTest {
             Long::class.java,
             "bid-list-payload-$collectionRunId",
             OffsetDateTime.parse("2026-07-07T10:01:00+09:00"),
+            status,
+            itemCount,
+            if (status == "PROCESSED") itemCount else 0,
             OffsetDateTime.parse("2026-07-07T10:01:30+09:00"),
             collectionRunId,
         ) ?: error("공고 목록 원문 JSON 저장 테스트 데이터 id를 만들 수 없습니다.")
@@ -848,6 +1046,22 @@ class NaraCollectionRunPersistenceAdapterTest {
             collectionRunId,
             operation.name,
         )
+
+    private fun operationSourcePayloadCount(
+        collectionRunId: Long,
+        operation: NaraCollectionRunOperation,
+    ): Int =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT source_payload_count
+            FROM nara_collection_run_operations
+            WHERE collection_run_id = ?
+              AND operation = ?
+            """.trimIndent(),
+            Int::class.java,
+            collectionRunId,
+            operation.name,
+        ) ?: 0
 
     private fun enrichmentStatus(
         bidNoticeId: Long,
