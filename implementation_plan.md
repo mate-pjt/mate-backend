@@ -1,8 +1,8 @@
-# MAT-34 Window 보강 payload의 collection run 범위 제한 설계
+# MAT-33 공고 0건 Collection Run 정상 완료 설계
 
 ```yaml
-active_track: MAT-34-window-enrichment-run-scope
-linear_issue: MAT-34
+active_track: MAT-33-empty-collection-run
+linear_issue: MAT-33
 parent_issue: MAT-15
 repo: mate-backend
 workflow: design
@@ -10,281 +10,294 @@ phase: approved
 owner: design
 ```
 
-## 0. 구현자가 먼저 읽을 요약
+## 0. 한눈에 보는 처리 흐름
 
-나라장터의 면허제한·참가가능지역 기간 조회 API는 공사만 조회하는 조건을 제공하지 않는다. 따라서 공사 공고만 저장한 collection run이라도 원문 응답에는 물품·용역 공고가 함께 들어올 수 있다.
-
-현재 backend는 응답 item의 공고번호·차수를 전체 `bid_notices`에서 찾고, 찾지 못하면 `BID_NOTICE_NOT_FOUND` 실패로 기록한다. 이 방식은 이번 run에서 수집하지 않은 정상 공고를 처리 실패로 오인할 수 있다.
-
-이번 변경의 기준은 업무 종류 문자열이 아니라 `nara_collection_run_notices`다.
+Airflow가 30분 단위로 공고를 수집했지만 신규 공고가 한 건도 없을 수 있다. 이는 장애가 아니라 정상적인 빈 실행이다.
 
 ```text
-이번 run 공고: A, B, C
-기간 API 응답: A, B, D, E
-
-A, B -> 이번 run에 있으므로 정규화
-D, E -> 이번 run 밖이므로 원본에만 보존하고 정규화에서 제외
-C    -> operation complete 시 정상 0건(NO_ROWS)으로 확정
+1. Airflow가 collection run 생성
+2. 나라장터 공고 목록 API 호출
+3. 빈 응답 원문을 backend에 저장
+4. backend가 원문을 정상 처리하고 공고 0건으로 확정
+5. Airflow가 BID_NOTICE_LIST complete 호출
+6. backend가 성공한 빈 원문을 확인하고 목록 작업을 COMPLETED 처리
+7. Airflow는 면허제한·참가가능지역 외부 API 호출을 생략
+8. Airflow가 LICENSE_LIMIT, PARTICIPATION_REGION complete를 각각 호출
+9. backend가 두 작업을 0건 COMPLETED 처리
+10. 등록된 모든 operation이 끝나면 collection run을 COMPLETED 처리
 ```
 
-`bsnsDivNm=공사` 같은 고정 필터를 넣지 않는다. 나중에 물품·용역 수집을 추가해도 같은 기준을 쓸 수 있도록 공고번호·공고차수의 run 소속 여부만 판단한다.
+핵심은 공고 목록과 보강 작업의 증명 기준이 다르다는 점이다.
+
+```text
+BID_NOTICE_LIST
+-> 실제로 나라장터 목록을 조회했다는 성공한 빈 source payload가 필요
+
+LICENSE_LIMIT / PARTICIPATION_REGION
+-> 공고 목록이 0건이면 대상 자체가 없으므로 source payload가 없어도 완료 가능
+```
 
 ## 1. 목표
 
-- WINDOW source payload를 정규화할 때 현재 collection run에 포함된 공고만 도메인 데이터로 반영한다.
-- 현재 run 밖의 정상 item은 실패 row를 만들지 않는다.
-- 실제 대상 공고의 파싱·매핑·저장 실패는 기존 정책대로 추적한다.
-- 면허제한과 참가가능지역에 같은 범위 정책을 적용한다.
-- 단건 `BID_NOTICE` 처리 동작은 유지한다.
+- 신규 공고가 없는 window를 실패가 아닌 정상 빈 실행으로 완료한다.
+- 공고 목록 API를 호출하지 않았거나 처리에 실패한 상황을 정상 빈 실행과 구분한다.
+- 공고가 0건이면 보강 외부 API를 호출하지 않아도 각 operation을 명시적으로 완료할 수 있게 한다.
+- 기존 non-empty run과 operation complete 재호출 멱등성을 유지한다.
 
 ## 2. 범위
 
 ### 포함
 
-- collection run 공고번호·차수 조회 port 보강
-- 면허제한 WINDOW 정규화의 run 범위 필터
-- 참가가능지역 WINDOW 정규화의 run 범위 필터
-- 범위 밖 item을 제외한 성공·실패 건수 및 payload 상태 계산
-- 혼합 업무 응답과 단건 회귀 테스트
-- 처리 결과를 확인할 수 있는 짧은 구조화 로그
+- `BID_NOTICE_LIST`의 공고 0건 완료 조건
+- 빈 공고 목록 source payload 검증
+- 공고 0건인 `LICENSE_LIMIT` 완료 처리
+- 공고 0건인 `PARTICIPATION_REGION` 완료 처리
+- 빈 operation의 count와 collection run 최종 상태
+- 중복 complete 회귀 테스트
 
 ### 제외
 
-- Airflow DAG/client 수정
-- 공사·물품·용역 전체 공고 수집 지원(MAT-35)
-- 공고 0건 collection run 완료 지원(MAT-33)
-- 참가가능지역 비동기 복구(MAT-32)
-- 관리자 API/UI
-- `out_of_scope_item_count` DB 컬럼
+- Airflow DAG의 실제 short-circuit 구현(MAT-11에서 연결)
+- 나라장터 API client 변경
+- 기초금액 operation
+- source payload 비동기 복구(MAT-32)
+- non-empty 공고 목록의 기존 부분 실패 정책 재설계
 
 ## 3. 확정 정책
 
-### 3.1 원본과 정규화 범위를 분리한다
+### 3.1 공고 목록 0건은 성공한 빈 원문으로 증명한다
 
-Airflow가 받은 나라장터 응답은 backend에 그대로 전달하고 source payload의 `payload_json`에 전부 저장한다. backend가 원문을 훼손하거나 범위 밖 item을 삭제하지 않는다.
+단순히 `nara_collection_run_notices`가 0건이라는 이유만으로 목록 작업을 완료하지 않는다. 공고가 없어서 0건인지, 원문 처리 실패로 0건인지 구분해야 한다.
 
-정규화 단계에서만 다음처럼 분류한다.
+빈 목록 완료 조건은 모두 만족해야 한다.
 
-```text
-WINDOW + collectionRunId 있음
--> run 공고 key 집합 조회
--> 파싱된 item의 (bidNtceNo, bidNtceOrd)가 집합에 있으면 처리
--> 집합에 없으면 제외
-
-BID_NOTICE 단건
--> 기존 처리 유지
-```
-
-### 3.2 범위 밖 item은 실패가 아니다
-
-현재 run에 포함되지 않은 정상 item은 다음과 같이 처리한다.
-
-- 면허제한 그룹·요건·업종을 저장하지 않는다.
-- 참가가능지역 row를 저장하지 않는다.
-- `BID_NOTICE_NOT_FOUND` failure를 생성하지 않는다.
-- payload 원문에는 그대로 남긴다.
-- 필요하면 처리 완료 로그에 제외 건수만 기록한다.
-
-DB에 `out_of_scope_item_count`를 추가하지 않는다. 이 값은 도메인 상태가 아니고 지금은 운영 조회 요구도 없다. 원본, run 공고 목록, 성공·실패 기록이 근거 데이터다.
-
-### 3.3 실제 item 실패 정책은 유지한다
-
-다음은 기존처럼 failure 테이블에 저장한다.
-
-- 공고번호·차수 누락
-- 날짜·숫자 등 원본 형식 오류
-- 이번 run 대상 공고의 지역명 처리 실패
-- 이번 run 대상 공고의 면허제한 처리 실패
-
-공고번호나 차수가 없어 run 소속을 판별할 수 없는 parser failure도 이번 변경에서 조용히 버리지 않는다. 원본 데이터 품질 문제로 기존 failure 정책을 유지한다.
-
-응답 envelope 오류, 나라장터 오류 resultCode처럼 item 단위로 나눌 수 없는 실패는 source payload 전체를 `FAILED`로 처리한다.
-
-### 3.4 성공·실패 건수의 의미
-
-WINDOW payload에서는 성공·실패 건수를 이번 run 처리 대상 기준으로 계산한다.
+1. 이번 run의 `BID_NOTICE_LIST` source payload가 한 건 이상 존재한다.
+2. 해당 source payload가 모두 `PROCESSED`다.
+3. source payload들의 `item_count` 합계가 0이다.
+4. `nara_collection_run_notices`가 0건이다.
 
 ```text
-원본 item 100건
-이번 run 대상 성공 25건
-이번 run 대상 실패 5건
-run 밖 정상 item 70건
+payload 없음
+-> 목록 API를 호출했다는 근거 없음
+-> 완료 거부
 
-item_count = 100
-succeeded_item_count = 25
-failed_item_count = 5
-status = PARTIALLY_PROCESSED
+payload RECEIVED / PROCESSING / RETRY_WAIT
+-> 아직 처리 중
+-> 완료 거부
+
+payload FAILED / PARTIALLY_PROCESSED
+-> 정상 빈 응답이 아님
+-> 완료 거부
+
+payload PROCESSED + item_count > 0 + run notice 0건
+-> 원문과 정규화 결과 불일치
+-> 완료 거부
+
+payload PROCESSED + item_count 합계 0 + run notice 0건
+-> 정상 빈 실행
+-> COMPLETED
 ```
 
-범위 밖 item은 성공에도 실패에도 포함하지 않는다.
-`item_count`는 원문 응답 item 수를 유지하며, WINDOW에서는 성공·실패 합계가 `item_count`보다 작을 수 있다.
+이번 track은 공고가 한 건 이상인 기존 완료 흐름을 바꾸지 않는다.
 
-상태 규칙:
+### 3.2 보강 operation은 source payload 없이 완료할 수 있다
 
-| 대상 성공 | 대상 실패 | 범위 밖 | payload 상태 |
-|---:|---:|---:|---|
-| 30 | 0 | 70 | `PROCESSED` |
-| 25 | 5 | 70 | `PARTIALLY_PROCESSED` |
-| 0 | 30 | 70 | `FAILED` |
-| 0 | 0 | 100 | `PROCESSED` |
+`LICENSE_LIMIT`, `PARTICIPATION_REGION`은 먼저 `BID_NOTICE_LIST`가 완료됐는지 확인한다.
 
-마지막 경우는 원본 페이지에 이번 run 공고가 없었지만 API 요청과 원문 저장·분류는 정상 완료됐다는 뜻이다.
-
-### 3.5 operation complete의 공고별 상태
-
-operation complete는 계속 `nara_collection_run_notices`를 기준으로 판단한다.
+목록 작업이 완료됐고 run 공고가 0건이면 다음처럼 바로 완료한다.
 
 ```text
-run 공고 A -> 정규화 row 있음                  -> HAS_ROWS
-run 공고 B -> 정상 수집 완료, 정규화 row 없음 -> NO_ROWS
-run 공고 C -> 대상 item 실패 있음             -> FETCH_FAILED
+operation_status = COMPLETED
+total_count = 0
+fetched_count = 0
+source_payload_count = 실제 존재하는 payload 수(보통 0)
+error_message = null
 ```
 
-run 밖의 D·E는 공고별 enrichment 상태를 만들지 않는다.
+공고별 대상이 없으므로 `bid_notice_enrichment_statuses`에는 `HAS_ROWS`, `NO_ROWS`, `FETCH_FAILED` row를 만들지 않는다.
 
-## 4. 구현 전략
+### 3.3 빈 run에서 불필요하게 생긴 보강 payload는 run 성공을 막지 않는다
 
-### 4.1 collection run 공고 key 조회
+기존 DAG나 운영 실수로 공고 0건인 run에서 보강 API를 호출했을 수 있다. 이때 보강 payload가 존재하거나 처리 중·실패 상태여도 operation은 정상 완료한다.
 
-기존 `NaraCollectionRunNoticePort`는 run 공고를 기록하는 기능만 제공한다. 같은 경계에서 특정 run의 공고 key를 조회할 수 있도록 보강한다.
+이유는 이번 operation의 목표가 `이번 run 공고를 보강하는 것`이고 대상 공고가 0건이기 때문이다.
 
-권장 반환값은 persistence record가 아니라 기존 `BidNoticeSourceKey(bidNtceNo, bidNtceOrd)` 집합이다.
+- source payload 자체의 상태와 원문은 그대로 보존한다.
+- `source_payload_count`에는 실제 존재하는 수를 기록한다.
+- 공고 0건 branch에서는 pending/failed payload 검사를 수행하지 않는다.
+- run 공고가 한 건 이상이면 기존 payload 검증과 실패 정책을 그대로 적용한다.
 
-```kotlin
-fun findNoticeKeys(collectionRunId: Long): Set<BidNoticeSourceKey>
-```
+### 3.4 각 operation은 Airflow가 명시적으로 완료한다
 
-구현은 `nara_collection_run_notices`의 활성 row만 읽는다. 업무 종류를 조건으로 넣지 않는다.
-
-주요 대상:
-
-- `NaraCollectionRunNoticePort`
-- `NaraCollectionRunNoticePersistenceAdapter`
-- 필요한 port result/model
-
-### 4.2 면허제한 WINDOW 처리
-
-`BidNoticeLicenseLimitSourcePayloadPersistenceAdapter.normalize`의 처리 대상을 다음 순서로 제한한다.
-
-1. command의 request scope가 `WINDOW`인지 확인한다.
-2. `collectionRunId`가 없으면 기존 입력 검증 정책으로 거부한다.
-3. run 공고 key 집합을 조회한다.
-4. 파싱 성공 item을 `inScopeItems`, `outOfScopeItems`로 나눈다.
-5. 공고번호·차수가 있는 파싱 실패도 같은 run 범위를 적용하고, 소속을 판별할 수 없는 실패만 유지한다.
-6. `inScopeItems`만 공고 조회, 그룹·요건·허용업종·검색 색인 저장 대상으로 넘긴다.
-7. 범위 밖 item으로 failure를 만들지 않는다.
-8. `BID_NOTICE` scope는 기존 경로를 그대로 사용한다.
-
-### 4.3 참가가능지역 WINDOW 처리
-
-`BidNoticeParticipationRegionSourcePayloadPersistenceAdapter.normalize`에도 동일한 순서를 적용한다.
-
-1. WINDOW이면 run 공고 key 집합을 조회한다.
-2. 파싱 성공 item을 run 소속 여부로 분리한다.
-3. 공고번호·차수가 있는 파싱 실패도 같은 run 범위를 적용하고, 소속을 판별할 수 없는 실패만 유지한다.
-4. 대상 item만 `bid_notices`와 연결하고 `bid_notice_participation_regions`에 upsert한다.
-5. 범위 밖 item은 failure를 만들지 않는다.
-6. 대상 item의 `UNMATCHED`, `NEEDS_REVIEW` 등 지역 매핑 상태는 기존 정책을 유지한다.
-7. `BID_NOTICE` scope는 기존 동작을 유지한다.
-
-### 4.4 중복 제거와 조회 횟수
-
-- run 공고 key는 payload 처리 한 번에 한 번만 조회한다.
-- 비교는 `Set<BidNoticeSourceKey>`로 수행한다.
-- 같은 공고의 여러 제한 row·지역 row는 모두 처리해야 하므로 item 자체를 공고 key로 `distinct` 처리하지 않는다.
-- DB 조회 조건에는 in-scope 공고 key만 전달한다.
-
-### 4.5 로그
-
-정상 처리 완료 시 로그가 필요하다면 다음 정도만 남긴다.
+`BID_NOTICE_LIST` 완료 시 backend가 다른 operation을 자동 완료하지 않는다.
 
 ```text
-sourcePayloadId, collectionRunId, requestScope,
-rawItemCount, inScopeItemCount, outOfScopeItemCount,
-succeededItemCount, failedItemCount
+Airflow -> BID_NOTICE_LIST complete
+Airflow -> LICENSE_LIMIT complete
+Airflow -> PARTICIPATION_REGION complete
 ```
 
-범위 밖 각 item을 개별 로그로 남기지 않는다. 페이지가 크면 로그만 불필요하게 증가한다.
+Airflow는 공고 목록 complete 응답의 `totalNoticeCount=0`을 보고 보강 외부 API 호출은 생략할 수 있다. 그래도 backend complete API는 operation별로 호출한다.
 
-## 5. 논리적 구현 순서
+이 방식은 각 작업의 상태 전이를 명확하게 남기고, 나중에 보강 operation이 추가돼도 같은 흐름을 유지한다.
 
-### Slice 1. Run 공고 범위 조회
+### 3.5 Collection Run 최종 상태
 
-- `NaraCollectionRunNoticePort`에 key 조회 계약 추가
-- jOOQ adapter 구현
-- 없는 run 또는 공고 0건일 때 빈 집합 반환
-- 조회 단위 테스트/통합 테스트
+현재 `refreshRunStatus` 규칙을 유지한다.
 
-### Slice 2. 면허제한 범위 제한
+- 등록된 operation이 모두 `COMPLETED`면 run은 `COMPLETED`다.
+- 아직 완료되지 않은 operation이 있으면 run은 `RUNNING`이다.
+- 빈 run이라는 이유로 `FAILED`나 `PARTIALLY_FAILED`를 사용하지 않는다.
 
-- WINDOW 파싱 성공 item을 run key로 분리
-- in-scope item만 기존 정규화 경로에 전달
-- 범위 밖 item을 failure에서 제외
-- 단건 동작 회귀 테스트
+예:
 
-### Slice 3. 참가가능지역 범위 제한
+| 호출 직후 | BID_NOTICE_LIST | LICENSE_LIMIT | PARTICIPATION_REGION | Run |
+|---|---|---|---|---|
+| 목록 완료 | COMPLETED | PENDING | PENDING | RUNNING |
+| 면허 완료 | COMPLETED | COMPLETED | PENDING | RUNNING |
+| 지역 완료 | COMPLETED | COMPLETED | COMPLETED | COMPLETED |
 
-- 면허제한과 같은 범위 규칙 적용
-- 지역 매핑 결과와 failure 정책 유지
-- 단건 동작 회귀 테스트
+### 3.6 중복 완료 요청
 
-### Slice 4. 상태·통합 검증
+이미 완료된 operation에 같은 complete 요청이 다시 들어오면 기존처럼 상태를 다시 계산하거나 row를 중복 생성하지 않고 `duplicate=true` 결과를 반환한다.
 
-- 성공·실패 count와 payload 상태 검증
-- operation complete의 `HAS_ROWS / NO_ROWS / FETCH_FAILED` 검증
-- 두 adapter의 중복된 범위 판별이 과도하면 작은 공통 helper 추출 검토
-- 전체 관련 테스트 실행
+## 4. API 계약
 
-구현 agent는 위 순서를 바탕으로 리뷰 가능한 작은 slice를 다시 확정할 수 있다. 단, 면허제한과 참가가능지역 중 한쪽만 수정한 상태로 track을 완료하면 안 된다.
+기존 endpoint와 request/response를 유지한다. 새 API는 만들지 않는다.
 
-## 6. 테스트 시나리오
+```http
+POST /internal/v1/nara/collection-runs/{collectionRunId}/operations/{operation}/complete
+```
 
-### 필수
+빈 run 완료 응답 예:
 
-1. WINDOW 응답에 run 대상 공고와 run 밖 공고가 섞여 있다.
-   - 대상 공고만 저장된다.
-   - run 밖 공고 failure가 생성되지 않는다.
+```json
+{
+  "collectionRunId": 101,
+  "runStatus": "RUNNING",
+  "operation": "BID_NOTICE_LIST",
+  "operationStatus": "COMPLETED",
+  "totalNoticeCount": 0,
+  "hasRowsCount": 0,
+  "noRowsCount": 0,
+  "failedCount": 0,
+  "duplicate": false
+}
+```
 
-2. WINDOW 응답이 모두 run 밖 공고다.
-   - 도메인 row와 failure가 생성되지 않는다.
-   - payload는 `PROCESSED`다.
+마지막 operation 완료 응답에서는 `runStatus=COMPLETED`가 된다.
 
-3. run 대상 공고 item의 형식 또는 매핑이 실패한다.
-   - 해당 failure가 공고번호·차수와 함께 저장된다.
-   - payload 상태가 기존 부분/전체 실패 규칙과 일치한다.
+## 5. 구현 전략
 
-4. 공고번호가 누락된 item이 있다.
-   - run 소속을 판별할 수 없어도 기존 parser failure가 보존된다.
+주요 구현 위치:
 
-5. `BID_NOTICE` 단건 요청에서 공고를 찾지 못한다.
-   - 기존 `BID_NOTICE_NOT_FOUND` 동작을 유지한다.
+- `NaraCollectionRunPersistenceAdapter.completeBidNoticeList`
+- `NaraCollectionRunPersistenceAdapter.completeLicenseLimit`
+- `NaraCollectionRunPersistenceAdapter.completeParticipationRegion`
+- 공고 목록 source payload 상태/count 조회 helper
+- `NaraCollectionRunPersistenceAdapterTest`
 
-6. 같은 payload를 재처리한다.
-   - 기존 upsert/unique 정책에 따라 중복 row가 생기지 않는다.
+### 5.1 공고 목록 빈 실행 판별 helper
 
-7. 면허제한과 참가가능지역 모두 같은 run 범위 규칙을 따른다.
+공고 0건일 때만 호출할 작은 검증 로직을 둔다.
 
-### 권장 검증 명령
+필요한 조회 정보:
 
-구현 agent가 실제 테스트 클래스 경로를 확인한 뒤 관련 테스트부터 실행하고 마지막에 전체 backend 검증을 수행한다.
+- 이번 run의 `BID_NOTICE_LIST` payload 수
+- 상태별 payload 수 또는 모든 payload 상태
+- `item_count` 합계
+
+구현 방식은 여러 count query보다 한 번의 집계 query를 우선 검토한다. 다만 읽기 어려운 복합 SQL이 되면 의미가 분명한 작은 조회 여러 개를 허용한다.
+
+검증 실패는 기존 operation complete 입력 오류 방식에 맞춰 `MateException`으로 반환한다. 메시지는 payload 없음, 처리 미완료/실패, item count 불일치를 구분한다.
+
+### 5.2 보강 operation의 빈 run 조기 완료
+
+두 보강 메서드는 공통적으로 다음 순서를 따른다.
+
+```text
+1. BID_NOTICE_LIST 완료 확인
+2. run notice 조회
+3. notice가 0건이면 count 0으로 operation 완료 후 return
+4. notice가 있으면 기존 검증·상태 확정 흐름 실행
+```
+
+`PARTICIPATION_REGION`의 source payload 존재, pending payload 검사와 stale region 삭제는 4번 이후에만 수행한다.
+
+`LICENSE_LIMIT`도 공고 0건 branch에서는 enrichment status upsert를 호출하지 않는다.
+
+### 5.3 스키마 변경 여부
+
+새 테이블과 컬럼은 필요 없다. 현재 source payload 상태, item count, collection run operation count로 정책을 표현할 수 있다.
+
+## 6. 논리적 구현 순서
+
+### Slice 1. 공고 목록 0건 완료
+
+- 성공한 빈 source payload 검증 추가
+- `completeBidNoticeList`의 정상 빈 완료 지원
+- 빈 payload 없음/처리 실패/불일치 테스트
+- 기존 공고 존재 완료 회귀 테스트
+
+### Slice 2. 면허제한·참가가능지역 0건 완료
+
+- `LICENSE_LIMIT` 빈 run 조기 완료
+- `PARTICIPATION_REGION` 빈 run 조기 완료
+- source payload 없이 count 0 완료 검증
+- 불필요한 payload가 있어도 대상 0건이면 완료되는 테스트
+
+### Slice 3. Run 상태와 멱등성 검증
+
+- operation별 명시 완료 순서에 따른 run 상태 검증
+- 마지막 operation에서 run `COMPLETED` 검증
+- complete 재호출 `duplicate=true` 검증
+- non-empty 기존 흐름 회귀 검증
+
+## 7. 테스트 시나리오
+
+1. `PROCESSED`, `item_count=0`인 목록 payload가 있고 공고가 0건이다.
+   - `BID_NOTICE_LIST`가 `COMPLETED`다.
+   - count는 모두 0이며 source payload count만 실제 수다.
+
+2. 공고 0건이고 목록 payload가 없다.
+   - 완료 요청을 거부한다.
+
+3. 공고 0건이고 목록 payload가 처리 중 또는 실패 상태다.
+   - 완료 요청을 거부한다.
+
+4. 목록 payload의 item count는 1 이상인데 run notice가 0건이다.
+   - 원문·정규화 불일치로 완료 요청을 거부한다.
+
+5. 목록이 완료됐고 run 공고가 0건이며 면허제한 payload가 없다.
+   - `LICENSE_LIMIT`을 0건 `COMPLETED` 처리한다.
+
+6. 목록이 완료됐고 run 공고가 0건이며 참가가능지역 payload가 없다.
+   - `PARTICIPATION_REGION`을 0건 `COMPLETED` 처리한다.
+
+7. 빈 run에 보강 payload가 처리 중 또는 실패 상태로 존재한다.
+   - payload 상태는 유지한다.
+   - operation은 0건 `COMPLETED` 처리한다.
+
+8. 등록된 모든 빈 operation을 순서대로 완료한다.
+   - 마지막 operation 완료 후 run이 `COMPLETED`다.
+
+9. 완료 요청을 재호출한다.
+   - `duplicate=true`이고 상태/row가 중복 변경되지 않는다.
+
+10. 공고가 존재하는 기존 run을 완료한다.
+    - 기존 `HAS_ROWS / NO_ROWS / FETCH_FAILED` 정책이 유지된다.
+
+권장 최종 검증:
 
 ```bash
 ./gradlew test
 ./gradlew ktlintCheck
 ```
 
-## 7. 완료 조건
+## 8. 완료 조건
 
-- WINDOW payload에서 현재 run 공고만 정규화된다.
-- run 밖 정상 item이 failure와 `FETCH_FAILED`를 만들지 않는다.
-- 실제 대상 item 실패는 기존 failure 테이블에서 추적된다.
-- 면허제한과 참가가능지역이 동일한 범위 의미를 사용한다.
-- 단건 처리와 기존 공고 정규화가 회귀하지 않는다.
-- 물품·용역 지원을 추가해도 업무 종류 고정 조건을 제거할 필요가 없다.
-
-## 8. 후속 작업
-
-- MAT-33: 공고 0건 collection run 정상 완료
-- MAT-11: Airflow 참가가능지역 기간 수집
-- MAT-32: 참가가능지역 source payload 비동기 복구
-- MAT-35: 공사·물품·용역 공통 공고 수집 구조 확장
+- 정상 빈 공고 목록과 목록 수집 실패가 구분된다.
+- 공고 0건인 보강 operation이 source payload 없이 완료된다.
+- 빈 run에서도 operation별 명시 완료와 최종 run 상태가 일관된다.
+- 기존 non-empty run과 중복 완료 동작이 회귀하지 않는다.
+- Airflow가 MAT-11에서 빈 run의 외부 보강 호출을 안전하게 생략할 수 있다.
