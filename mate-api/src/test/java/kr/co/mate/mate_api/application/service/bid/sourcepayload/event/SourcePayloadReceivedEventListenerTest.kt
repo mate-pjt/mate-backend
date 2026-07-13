@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.service.bid.sourcepayload.SourcePayloadPr
 import kr.co.mate.mate_api.global.event.MateEvent
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.never
 import org.mockito.Mockito.timeout
 import org.mockito.Mockito.verify
@@ -12,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.annotation.Import
+import org.springframework.core.task.TaskRejectedException
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.transaction.support.TransactionTemplate
@@ -52,6 +54,18 @@ class SourcePayloadReceivedEventListenerTest {
         }
 
         verify(dispatcher, never()).dispatch(102L)
+    }
+
+    @DisplayName("대기열이 가득 차도 commit된 일반 공고 원문 접수 transaction은 실패로 응답하지 않는다")
+    @Test
+    fun publishEvent_queueFull_doesNotPropagateTaskRejectedException() {
+        doThrow(TaskRejectedException("queue full")).`when`(dispatcher).dispatch(103L)
+
+        transactionTemplate.executeWithoutResult {
+            eventPublisher.publishEvent(sourcePayloadReceivedEvent(sourcePayloadId = 103L))
+        }
+
+        verify(dispatcher).dispatch(103L)
     }
 
     private fun sourcePayloadReceivedEvent(sourcePayloadId: Long): MateEvent<SourcePayloadReceivedPayload> =

@@ -1,7 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.bid.participationregion.result
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionRequestScope
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionSourcePayloadStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
@@ -11,6 +10,7 @@ import java.time.OffsetDateTime
  */
 data class BidNoticeParticipationRegionSourcePayloadResult(
     val id: Long,
+    val processingJobId: Long,
     val requestKey: String,
     val bidNtceNo: String?,
     val bidNtceOrd: String?,
@@ -20,10 +20,5 @@ data class BidNoticeParticipationRegionSourcePayloadResult(
     val requestScope: BidNoticeParticipationRegionRequestScope = BidNoticeParticipationRegionRequestScope.WINDOW,
     val collectionRunId: Long? = null,
     val collectionOperation: NaraCollectionRunOperation? = null,
-    val status: BidNoticeParticipationRegionSourcePayloadStatus,
     val itemCount: Int,
-    val succeededItemCount: Int,
-    val failedItemCount: Int,
-    val errorMessage: String?,
-    val duplicate: Boolean,
 )

@@ -9,7 +9,7 @@ Focus on practical security risks in Mate backend changes.
 
 ## Workflow
 
-1. Run `.agents/bin/refresh-rules`.
+1. Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
 2. Identify changed files and security-relevant data flows.
 3. Check authentication, authorization, input validation, output exposure, secrets, logging, persistence, and external calls.
 4. Read `references/original-guidance.md` only when a broader security checklist or compliance detail is needed.

@@ -14,7 +14,8 @@ description:
    - 유저와 완전히 합의될 때까지 이 인터뷰를 계속하라.
    - 첫 응답에서 바로 `implementation_plan.md`를 작성하지 마라. 먼저 최소 하나의 설계 질문을 하거나, 질문이 정말 불필요한 이유와 함께 문서화해도 되는지 확인하라.
    - 유저가 "승인", "그대로 작성", "질문 없이 문서화"처럼 명시적으로 방향을 확정하기 전까지 설계안을 파일에 쓰지 마라.
-3. 인터뷰가 끝나면 `backend-architect`와 `api-design-principles` 스킬의 원칙을 적용하여 설계안을 작성하라.
+3. 인터뷰가 끝나면 `.agents/bin/workflow guard edit implementation_plan.md`를 통과한 뒤 `backend-architect`와 `api-design-principles` 스킬의 원칙을 적용하여 설계안을 작성하라.
+   - 상단 metadata에 `status: draft`, `readiness: blocked`, `active_track: ...`를 정확히 기록한다.
    - 목적과 비목표
    - 도메인/데이터 모델
    - API 엔드포인트와 요청/응답
@@ -37,5 +38,6 @@ description:
    - 장기 설계 결정이면 `../mate-docs/docs/decisions` 또는 관련 domain/architecture 문서를 갱신하라.
    - 같은 혼동이 반복될 수 있는 내용이면 `../mate-docs/docs/lessons`에 남겨라.
    - 단순 설계 진행 로그는 남기지 마라.
-8. 승인을 받으면 "설계가 승인되었습니다. `/개발` 워크플로우로 구현을 시작할 수 있습니다."라고 안내하라.
-9. 절대 이 워크플로우 안에서 코드 구현으로 넘어가지 마라. 유저가 같은 메시지에 "바로 개발해", "구현도 해" 등을 포함하더라도, 반드시 이 워크플로우는 여기서 종료하고, 유저가 별도로 `/implement`를 실행하도록 안내하라.
+8. 승인을 받으면 `.agents/bin/workflow guard edit implementation_plan.md`를 다시 통과하고 계획서 metadata를 `status: approved`, `readiness: ready`로 바꾼 뒤 `.agents/bin/workflow approve plan`을 기록한다. 선행 작업이 남으면 `readiness: blocked`를 유지한다.
+9. 준비 완료라면 "설계가 승인되었습니다. `/개발` 워크플로우로 구현을 시작할 수 있습니다."라고 안내하라.
+10. 절대 이 워크플로우 안에서 코드 구현으로 넘어가지 마라. 유저가 같은 메시지에 "바로 개발해", "구현도 해" 등을 포함하더라도, 반드시 이 워크플로우는 여기서 종료하고, 유저가 별도로 `/implement`를 실행하도록 안내하라.

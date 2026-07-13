@@ -9,7 +9,7 @@ Use terse, accurate technical communication while this mode is active.
 
 ## Workflow
 
-1. Run `.agents/bin/refresh-rules` when the mode starts.
+1. Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
 2. Keep technical terms exact.
 3. Drop filler, long prefaces, and broad explanations.
 4. Report actions, results, blockers, and next step in compact form.

@@ -6,10 +6,8 @@ import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionNormalizeFailure
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionNormalizeItem
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionSourcePayloadInsertCommand
-import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionSourcePayloadMarkFailedCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionRequestScope
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionSourcePayloadStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -41,31 +39,21 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_participation_region_failures RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_participation_regions RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_participation_region_source_payloads RESTART IDENTITY CASCADE")
+        jdbcTemplate.execute("TRUNCATE TABLE nara_source_payload_processing_jobs RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE nara_collection_run_operations RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE nara_collection_runs RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notices RESTART IDENTITY CASCADE")
     }
 
     @Test
-    @DisplayName("원문 JSON 저장 데이터는 requestKey 기준으로 멱등 저장된다")
-    fun insertIfAbsent_sameRequestKey_returnsDuplicateWithoutOverwrite() {
-        val inserted = port.insertIfAbsent(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
-        val duplicate =
-            port.insertIfAbsent(
-                insertCommand(
-                    requestKey = REQUEST_KEY,
-                    itemCount = 99,
-                    payloadJson = json("""{"changed":true}"""),
-                ),
-            )
+    @DisplayName("원문 JSON은 멱등성을 판단한 공통 Job과 1대1로 연결해 저장한다")
+    fun insert_withProcessingJobId_persistsLinkedPayload() {
+        val processingJobId = insertJob(REQUEST_KEY)
 
-        assertThat(inserted.duplicate).isFalse()
-        assertThat(inserted.status).isEqualTo(BidNoticeParticipationRegionSourcePayloadStatus.RECEIVED)
+        val inserted = port.insert(insertCommand(processingJobId = processingJobId, requestKey = REQUEST_KEY, itemCount = 2))
+
+        assertThat(inserted.processingJobId).isEqualTo(processingJobId)
         assertThat(inserted.itemCount).isEqualTo(2)
-        assertThat(duplicate.duplicate).isTrue()
-        assertThat(duplicate.id).isEqualTo(inserted.id)
-        assertThat(duplicate.itemCount).isEqualTo(2)
-        assertThat(duplicate.payloadJson.path("changed").isMissingNode).isTrue()
         assertThat(rowCount("bid_notice_participation_region_source_payloads")).isEqualTo(1)
     }
 
@@ -75,7 +63,7 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
         val collectionRunId = insertCollectionRun()
 
         val inserted =
-            port.insertIfAbsent(
+            port.insert(
                 insertCommand(
                     requestKey = "$REQUEST_KEY:window",
                     itemCount = 2,
@@ -99,9 +87,9 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("정상 item은 공고별 참가가능지역으로 저장하고 원문 JSON을 PROCESSED로 완료한다")
-    fun normalize_validItems_persistsParticipationRegionsAndProcessedStatus() {
-        val sourcePayload = port.insertIfAbsent(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
+    @DisplayName("정상 item은 공고별 참가가능지역으로 저장하고 처리 건수를 반환한다")
+    fun normalize_validItems_persistsParticipationRegionsAndReturnsCounts() {
+        val sourcePayload = port.insert(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
         insertBidNotice(BID_NTCE_NO, BID_NTCE_ORD)
 
         val result =
@@ -117,7 +105,6 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
                 ),
             )
 
-        assertThat(result.status).isEqualTo(BidNoticeParticipationRegionSourcePayloadStatus.PROCESSED)
         assertThat(result.succeededItemCount).isEqualTo(2)
         assertThat(result.failedItemCount).isZero()
         assertThat(result.normalizedRegionCount).isEqualTo(2)
@@ -128,11 +115,11 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("WINDOW 범위 밖 item은 원문 건수에 남기고 성공과 실패 0건의 PROCESSED 상태로 완료한다")
-    fun normalize_windowOutOfScopeItems_preservesRawItemCountAndReturnsProcessed() {
+    @DisplayName("WINDOW 범위 밖 item은 원문 건수에 남기고 성공과 실패 0건으로 반환한다")
+    fun normalize_windowOutOfScopeItems_preservesRawItemCountAndReturnsZeroCounts() {
         val collectionRunId = insertCollectionRun()
         val sourcePayload =
-            port.insertIfAbsent(
+            port.insert(
                 insertCommand(
                     requestKey = REQUEST_KEY,
                     itemCount = 2,
@@ -153,7 +140,6 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
                 ),
             )
 
-        assertThat(result.status).isEqualTo(BidNoticeParticipationRegionSourcePayloadStatus.PROCESSED)
         assertThat(result.itemCount).isEqualTo(2)
         assertThat(result.succeededItemCount).isZero()
         assertThat(result.failedItemCount).isZero()
@@ -161,9 +147,9 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("정규화는 파싱 실패와 공고 누락을 기록하고 PARTIALLY_PROCESSED 상태를 계산한다")
-    fun normalize_failures_persistsFailuresAndPartialStatus() {
-        val sourcePayload = port.insertIfAbsent(insertCommand(requestKey = REQUEST_KEY, itemCount = 3))
+    @DisplayName("정규화는 파싱 실패와 공고 누락을 기록하고 처리 건수를 반환한다")
+    fun normalize_failures_persistsFailuresAndReturnsCounts() {
+        val sourcePayload = port.insert(insertCommand(requestKey = REQUEST_KEY, itemCount = 3))
         insertBidNotice(BID_NTCE_NO, BID_NTCE_ORD)
 
         val result =
@@ -193,7 +179,6 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
                 ),
             )
 
-        assertThat(result.status).isEqualTo(BidNoticeParticipationRegionSourcePayloadStatus.PARTIALLY_PROCESSED)
         assertThat(result.succeededItemCount).isEqualTo(1)
         assertThat(result.failedItemCount).isEqualTo(2)
         assertThat(rowCount("bid_notice_participation_regions")).isEqualTo(1)
@@ -202,31 +187,10 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
         assertThat(failureRows().first()["raw_region_name"]).isEqualTo("전라북도 익산시")
     }
 
-    @Test
-    @DisplayName("응답 전체를 파싱할 수 없으면 원문 JSON을 FAILED로 기록한다")
-    fun markBatchFailed_invalidEnvelope_marksFailedWithCountsAndMessage() {
-        val sourcePayload = port.insertIfAbsent(insertCommand(requestKey = REQUEST_KEY, itemCount = 0))
-
-        val result =
-            port.markBatchFailed(
-                BidNoticeParticipationRegionSourcePayloadMarkFailedCommand(
-                    id = sourcePayload.id,
-                    processedAt = PROCESSED_AT,
-                    itemCount = 2,
-                    errorMessage = "invalid response envelope",
-                ),
-            )
-
-        assertThat(result.status).isEqualTo(BidNoticeParticipationRegionSourcePayloadStatus.FAILED)
-        assertThat(result.succeededItemCount).isZero()
-        assertThat(result.failedItemCount).isEqualTo(2)
-        assertThat(result.errorMessage).isEqualTo("invalid response envelope")
-        assertThat(processedAtMatches(sourcePayload.id, PROCESSED_AT)).isTrue()
-    }
-
     private fun insertCommand(
         requestKey: String,
         itemCount: Int,
+        processingJobId: Long = insertJob(requestKey),
         payloadJson: JsonNode = payloadJson(),
         bidNtceNo: String? = BID_NTCE_NO,
         bidNtceOrd: String? = BID_NTCE_ORD,
@@ -235,6 +199,7 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
         collectionOperation: NaraCollectionRunOperation? = null,
     ): BidNoticeParticipationRegionSourcePayloadInsertCommand =
         BidNoticeParticipationRegionSourcePayloadInsertCommand(
+            processingJobId = processingJobId,
             source = "NARA",
             operation = "getBidPblancListInfoPrtcptPsblRgn",
             requestKey = requestKey,
@@ -249,6 +214,18 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
             collectionRunId = collectionRunId,
             collectionOperation = collectionOperation,
         )
+
+    private fun insertJob(requestKey: String): Long =
+        jdbcTemplate.queryForObject(
+            """
+            INSERT INTO nara_source_payload_processing_jobs (
+                payload_type, request_key, status, item_count
+            ) VALUES ('PARTICIPATION_REGION', ?, 'RECEIVED', 0)
+            RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+            requestKey,
+        ) ?: error("원문 JSON 테스트용 공통 Job을 만들 수 없습니다.")
 
     private fun normalizeCommand(
         sourcePayloadId: Long,
@@ -343,17 +320,6 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapterTest {
             "SELECT * FROM bid_notice_participation_region_source_payloads WHERE id = ?",
             id,
         )
-
-    private fun processedAtMatches(
-        id: Long,
-        processedAt: OffsetDateTime,
-    ): Boolean =
-        jdbcTemplate.queryForObject(
-            "SELECT processed_at = ? FROM bid_notice_participation_region_source_payloads WHERE id = ?",
-            Boolean::class.java,
-            processedAt,
-            id,
-        ) ?: false
 
     private fun rowCount(tableName: String): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM $tableName", Int::class.java) ?: 0
 

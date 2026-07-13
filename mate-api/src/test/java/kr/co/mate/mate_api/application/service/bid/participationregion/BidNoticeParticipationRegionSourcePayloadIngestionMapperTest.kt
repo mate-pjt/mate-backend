@@ -30,6 +30,7 @@ class BidNoticeParticipationRegionSourcePayloadIngestionMapperTest {
 
         val result =
             command.toInsertCommand(
+                processingJobId = 10,
                 savedAt = OffsetDateTime.parse("2026-07-11T10:00:00+09:00"),
                 zoneId = ZoneId.of("Asia/Seoul"),
             )
@@ -45,6 +46,7 @@ class BidNoticeParticipationRegionSourcePayloadIngestionMapperTest {
             ingestCommand(
                 payloadJson = jsonMapper.readTree("""{"response":{"body":{"items":[{"id":1},{"id":2},{"id":3}]}}}"""),
             ).toInsertCommand(
+                processingJobId = 10,
                 savedAt = OffsetDateTime.parse("2026-07-11T10:00:00+09:00"),
                 zoneId = ZoneId.of("Asia/Seoul"),
             )
@@ -57,6 +59,7 @@ class BidNoticeParticipationRegionSourcePayloadIngestionMapperTest {
     fun toInsertCommand_missingItems_returnsZeroItemCount() {
         val result =
             ingestCommand(payloadJson = jsonMapper.readTree("""{"response":{"body":{}}}""")).toInsertCommand(
+                processingJobId = 10,
                 savedAt = OffsetDateTime.parse("2026-07-11T10:00:00+09:00"),
                 zoneId = ZoneId.of("Asia/Seoul"),
             )

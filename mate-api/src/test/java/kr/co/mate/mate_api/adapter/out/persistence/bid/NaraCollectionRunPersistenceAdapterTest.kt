@@ -30,6 +30,8 @@ class NaraCollectionRunPersistenceAdapterTest {
     @Autowired
     private lateinit var port: NaraCollectionRunPort
 
+    private var nextParticipationRegionPageNo = 1
+
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
 
@@ -39,6 +41,7 @@ class NaraCollectionRunPersistenceAdapterTest {
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_participation_region_failures RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_participation_regions RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_participation_region_source_payloads RESTART IDENTITY CASCADE")
+        jdbcTemplate.execute("TRUNCATE TABLE nara_source_payload_processing_jobs RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_failures RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_groups RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_source_payloads RESTART IDENTITY CASCADE")
@@ -347,7 +350,7 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("공고 목록이 0건이면 참가가능지역 원문 JSON 없이도 참가가능지역 작업을 완료한다")
+    @DisplayName("공고 목록이 0건이면 참가가능지역 원문 요청 없이 작업을 완료한다")
     fun completeOperation_emptyParticipationRegionWithoutPayload_marksOperationCompleted() {
         val run =
             saveAndCompleteEmptyBidNoticeList(
@@ -358,15 +361,12 @@ class NaraCollectionRunPersistenceAdapterTest {
         val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
 
         assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
-        assertThat(result.totalNoticeCount).isZero()
-        assertThat(result.hasRowsCount).isZero()
-        assertThat(result.noRowsCount).isZero()
+        assertThat(result.failedCount).isZero()
         assertThat(operationSourcePayloadCount(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION)).isZero()
-        assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
     }
 
     @Test
-    @DisplayName("공고 목록이 0건이면 처리 중인 참가가능지역 원문 JSON이 있어도 참가가능지역 작업을 완료한다")
+    @DisplayName("공고 목록이 0건이면 처리 중인 참가가능지역 원문 요청이 있어도 작업을 완료한다")
     fun completeOperation_emptyParticipationRegionWithPendingPayload_marksOperationCompleted() {
         val run =
             saveAndCompleteEmptyBidNoticeList(
@@ -384,13 +384,12 @@ class NaraCollectionRunPersistenceAdapterTest {
         val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
 
         assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
-        assertThat(operationSourcePayloadCount(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION)).isEqualTo(1)
-        assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
+        assertThat(result.failedCount).isZero()
     }
 
     @Test
-    @DisplayName("공고 목록이 0건이면 실패한 참가가능지역 원문 JSON이 있어도 실패 건수 0으로 작업을 완료한다")
-    fun completeOperation_emptyParticipationRegionWithFailedPayload_returnsZeroFailedCount() {
+    @DisplayName("공고 목록이 0건이면 실패한 참가가능지역 원문 요청이 있어도 작업을 완료한다")
+    fun completeOperation_emptyParticipationRegionWithFailedPayload_marksOperationCompleted() {
         val run =
             saveAndCompleteEmptyBidNoticeList(
                 collectionRunKey = "empty-participation-failed",
@@ -409,8 +408,32 @@ class NaraCollectionRunPersistenceAdapterTest {
 
         assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
         assertThat(result.failedCount).isZero()
-        assertThat(operationSourcePayloadCount(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION)).isEqualTo(1)
-        assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
+    }
+
+    @Test
+    @DisplayName("공고 목록이 0건이면 부분 성공한 참가가능지역 원문 요청이 있어도 처리 건수 0으로 완료한다")
+    fun completeOperation_emptyParticipationRegionWithPartialPayload_marksOperationCompleted() {
+        val run =
+            saveAndCompleteEmptyBidNoticeList(
+                collectionRunKey = "empty-participation-partial",
+                operations = participationRegionOperations(),
+            )
+        insertParticipationRegionPayload(
+            collectionRunId = run.collectionRunId,
+            bidNtceNo = null,
+            bidNtceOrd = null,
+            status = "PARTIALLY_PROCESSED",
+            itemCount = 2,
+            succeededItemCount = 1,
+            failedItemCount = 1,
+            requestScope = "WINDOW",
+        )
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(result.failedCount).isZero()
+        assertThat(operationErrorMessage(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION)).isNull()
     }
 
     @Test
@@ -489,8 +512,8 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("공고를 식별할 수 없는 WINDOW 전체 실패가 있으면 행 없는 공고를 보수적으로 FETCH_FAILED 처리한다")
-    fun completeOperation_participationRegionWithUnidentifiedWindowFailure_marksRemainingNoticesFailed() {
+    @DisplayName("공고를 식별할 수 없는 WINDOW 전체 실패 Job이 있으면 완료를 거부한다")
+    fun completeOperation_participationRegionWithUnidentifiedWindowFailure_throwsMateException() {
         val run = port.saveIfAbsent(saveCommand(operations = participationRegionOperations()))
         val firstNoticeId = insertBidNotice("REG-WIN-FAIL-1", "00")
         val secondNoticeId = insertBidNotice("REG-WIN-FAIL-2", "00")
@@ -507,15 +530,10 @@ class NaraCollectionRunPersistenceAdapterTest {
         )
         port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
 
-        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
-
-        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.PARTIALLY_FAILED)
-        assertThat(result.failedCount).isEqualTo(1)
-        assertThat(result.noRowsCount).isZero()
-        assertThat(enrichmentStatus(firstNoticeId, "PARTICIPATION_REGION"))
-            .isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
-        assertThat(enrichmentStatus(secondNoticeId, "PARTICIPATION_REGION"))
-            .isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        }.isInstanceOf(MateException::class.java)
+        assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
     }
 
     @Test
@@ -851,36 +869,44 @@ class NaraCollectionRunPersistenceAdapterTest {
         succeededItemCount: Int = 0,
         failedItemCount: Int = 0,
         requestScope: String = "BID_NOTICE",
-    ): Long =
-        jdbcTemplate.queryForObject(
+        jobStatus: String = status,
+    ): Long {
+        val requestKey = "participation-region-payload-$collectionRunId-$bidNtceNo-$bidNtceOrd-$status"
+        val pageNo = if (requestScope == "WINDOW") nextParticipationRegionPageNo++ else null
+        val processingJobId =
+            insertParticipationRegionJob(
+                requestKey = requestKey,
+                collectionRunId = collectionRunId,
+                status = jobStatus,
+                itemCount = itemCount,
+                succeededItemCount = succeededItemCount,
+                failedItemCount = failedItemCount,
+                pageNo = pageNo,
+            )
+
+        return jdbcTemplate.queryForObject(
             """
             INSERT INTO bid_notice_participation_region_source_payloads (
+                processing_job_id,
                 source,
                 operation,
                 request_key,
                 request_params,
                 payload_json,
                 fetched_at,
-                processed_at,
-                status,
                 item_count,
-                succeeded_item_count,
-                failed_item_count,
                 collection_run_id,
                 collection_operation,
                 request_scope,
                 raw_bid_ntce_no,
                 raw_bid_ntce_ord
             ) VALUES (
+                ?,
                 'NARA',
                 'getBidPblancListInfoPrtcptPsblRgn',
                 ?,
+                CAST(? AS jsonb),
                 CAST('{}' AS jsonb),
-                CAST('{}' AS jsonb),
-                ?,
-                ?,
-                ?,
-                ?,
                 ?,
                 ?,
                 ?,
@@ -892,18 +918,83 @@ class NaraCollectionRunPersistenceAdapterTest {
             RETURNING id
             """.trimIndent(),
             Long::class.java,
-            "participation-region-payload-$collectionRunId-$bidNtceNo-$bidNtceOrd-$status",
+            processingJobId,
+            requestKey,
+            pageNo?.let { "{\"pageNo\":$it}" } ?: "{}",
             OffsetDateTime.parse("2026-07-07T10:20:00+09:00"),
-            if (status == "RECEIVED") null else OffsetDateTime.parse("2026-07-07T10:20:30+09:00"),
-            status,
             itemCount,
-            succeededItemCount,
-            failedItemCount,
             collectionRunId,
             requestScope,
             bidNtceNo,
             bidNtceOrd,
         ) ?: error("참가가능지역 원문 JSON 저장 테스트 데이터 id를 만들 수 없습니다.")
+    }
+
+    private fun insertParticipationRegionJob(
+        requestKey: String,
+        collectionRunId: Long,
+        status: String,
+        itemCount: Int,
+        succeededItemCount: Int,
+        failedItemCount: Int,
+        pageNo: Int?,
+    ): Long {
+        val processing = status == "PROCESSING"
+        val retryWait = status == "RETRY_WAIT"
+        return jdbcTemplate.queryForObject(
+            """
+            INSERT INTO nara_source_payload_processing_jobs (
+                payload_type,
+                request_key,
+                collection_run_id,
+                collection_operation,
+                page_no,
+                status,
+                processing_token,
+                processing_started_at,
+                processing_attempt_count,
+                next_retry_at,
+                item_count,
+                succeeded_item_count,
+                failed_item_count,
+                processed_at
+            ) VALUES (
+                'PARTICIPATION_REGION',
+                ?,
+                ?,
+                'PARTICIPATION_REGION',
+                ?,
+                ?,
+                ?,
+                ?,
+                ?,
+                ?,
+                ?,
+                ?,
+                ?,
+                ?
+            )
+            RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+            requestKey,
+            collectionRunId,
+            pageNo,
+            status,
+            if (processing) java.util.UUID.randomUUID() else null,
+            if (processing) OffsetDateTime.parse("2026-07-07T10:20:00+09:00") else null,
+            if (processing || retryWait) 1 else 0,
+            if (retryWait) OffsetDateTime.parse("2026-07-07T10:21:00+09:00") else null,
+            itemCount,
+            succeededItemCount,
+            failedItemCount,
+            if (status in setOf("PROCESSED", "PARTIALLY_PROCESSED", "FAILED")) {
+                OffsetDateTime.parse("2026-07-07T10:20:30+09:00")
+            } else {
+                null
+            },
+        ) ?: error("참가가능지역 원문 처리 Job 테스트 데이터 id를 만들 수 없습니다.")
+    }
 
     private fun insertParticipationRegion(
         sourcePayloadId: Long?,

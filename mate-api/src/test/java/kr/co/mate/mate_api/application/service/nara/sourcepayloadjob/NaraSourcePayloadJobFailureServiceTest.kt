@@ -1,0 +1,119 @@
+package kr.co.mate.mate_api.application.service.nara.sourcepayloadjob
+
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobClaimCommand
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobExhaustedFailureCommand
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobInsertCommand
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobMarkFailedCommand
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobMarkRetryWaitCommand
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobRecoveryCandidateQuery
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.util.UUID
+
+class NaraSourcePayloadJobFailureServiceTest {
+    private val port = RecordingFailurePort()
+    private val policy =
+        object : NaraSourcePayloadJobPolicy {
+            override val payloadType = NaraSourcePayloadType.PARTICIPATION_REGION
+            override val processingTimeout = Duration.ofMinutes(5)
+            override val retryDelay = Duration.ofMinutes(1)
+            override val maxProcessingAttempts = 3
+            override val recoveryBatchSize = 100
+        }
+    private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneOffset.ofHours(9))
+    private val service =
+        NaraSourcePayloadJobFailureService(
+            processingJobPort = port,
+            policyRegistry = NaraSourcePayloadJobPolicyRegistry(listOf(policy)),
+            clock = clock,
+        )
+
+    @Test
+    @DisplayName("최대 시도 직전의 일시 오류는 RETRY_WAIT와 다음 재시도 시각을 기록한다")
+    fun recordFailure_beforeMaxAttempts_marksRetryWait() {
+        val result = service.recordFailure(claim(attemptCount = 2), IllegalStateException("temporary"), permanent = false)
+
+        assertThat(result).isTrue()
+        assertThat(port.retryCommand?.nextRetryAt).isEqualTo(OffsetDateTime.parse("2026-07-13T10:01:00+09:00"))
+        assertThat(port.retryCommand?.errorMessage).isEqualTo("temporary")
+        assertThat(port.failedCommand).isNull()
+    }
+
+    @Test
+    @DisplayName("메시지가 없는 예외는 기본 오류 메시지로 기록한다")
+    fun recordFailure_withoutExceptionMessage_usesDefaultMessage() {
+        service.recordFailure(claim(attemptCount = 1), RuntimeException(), permanent = false)
+
+        assertThat(port.retryCommand?.errorMessage)
+            .isEqualTo("나라장터 원문 JSON 처리 중 예상하지 못한 오류가 발생했습니다.")
+    }
+
+    @Test
+    @DisplayName("영구 오류는 남은 시도 횟수와 관계없이 FAILED로 기록한다")
+    fun recordFailure_permanentError_marksFailed() {
+        val result = service.recordFailure(claim(attemptCount = 1), IllegalArgumentException("invalid"), permanent = true)
+
+        assertThat(result).isTrue()
+        assertThat(port.failedCommand?.errorMessage).isEqualTo("invalid")
+        assertThat(port.retryCommand).isNull()
+    }
+
+    private fun claim(attemptCount: Int) =
+        NaraSourcePayloadJobClaimResult(
+            jobId = 10L,
+            payloadType = NaraSourcePayloadType.PARTICIPATION_REGION,
+            requestKey = "request-key",
+            processingToken = UUID.randomUUID(),
+            status = NaraSourcePayloadJobStatus.PROCESSING,
+            processingAttemptCount = attemptCount,
+            processingStartedAt = OffsetDateTime.parse("2026-07-13T10:00:00+09:00"),
+            itemCount = 1,
+            collectionRunId = null,
+            collectionOperation = null,
+            pageNo = null,
+        )
+}
+
+private class RecordingFailurePort : NaraSourcePayloadProcessingJobPort {
+    var retryCommand: NaraSourcePayloadJobMarkRetryWaitCommand? = null
+    var failedCommand: NaraSourcePayloadJobMarkFailedCommand? = null
+
+    override fun markRetryWait(command: NaraSourcePayloadJobMarkRetryWaitCommand): Boolean {
+        retryCommand = command
+        return true
+    }
+
+    override fun markFailed(command: NaraSourcePayloadJobMarkFailedCommand): Boolean {
+        failedCommand = command
+        return true
+    }
+
+    override fun insertIfAbsent(command: NaraSourcePayloadJobInsertCommand): NaraSourcePayloadJobInsertResult = error("호출되지 않습니다.")
+
+    override fun findPayloadType(jobId: Long): NaraSourcePayloadType = error("호출되지 않습니다.")
+
+    override fun claim(command: NaraSourcePayloadJobClaimCommand): NaraSourcePayloadJobClaimResult = error("호출되지 않습니다.")
+
+    override fun findRecoveryCandidateIds(query: NaraSourcePayloadJobRecoveryCandidateQuery): List<Long> = error("호출되지 않습니다.")
+
+    override fun markExhaustedRecoveryCandidatesFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Int = error("호출되지 않습니다.")
+
+    override fun findClaimForUpdate(
+        jobId: Long,
+        processingToken: UUID,
+    ): NaraSourcePayloadJobClaimResult = error("호출되지 않습니다.")
+
+    override fun complete(command: NaraSourcePayloadJobCompleteCommand): Boolean = error("호출되지 않습니다.")
+}

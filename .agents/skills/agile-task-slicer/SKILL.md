@@ -9,7 +9,7 @@ Create logical, verifiable slices without writing production or test code.
 
 ## Workflow
 
-1. Run `.agents/bin/refresh-rules`.
+1. Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
 2. Read the approved plan or test matrix.
 3. Group work into slices that are small enough to validate but not one-test-method tiny.
 4. Separate layers when the test workflow needs layer-specific execution.

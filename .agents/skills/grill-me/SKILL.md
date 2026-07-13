@@ -9,7 +9,7 @@ Use this skill during design workflow to reach shared understanding before writi
 
 ## Workflow
 
-1. Run `.agents/bin/refresh-rules`.
+1. Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
 2. If the answer can be discovered from the codebase, inspect the code instead of asking.
 3. Ask one question at a time.
 4. For each question, include the recommended answer and why it fits Mate conventions.

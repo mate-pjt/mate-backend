@@ -4,12 +4,14 @@ import kr.co.mate.mate_api.application.port.input.bid.participationregion.BidNot
 import kr.co.mate.mate_api.application.port.input.bid.participationregion.BidNoticeParticipationRegionSourcePayloadIngestResult
 import kr.co.mate.mate_api.application.port.input.bid.participationregion.BidNoticeParticipationRegionSourcePayloadIngestionUseCase
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.BidNoticeParticipationRegionSourcePayloadPort
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.service.bid.participationregion.event.ParticipationRegionSourcePayloadReceivedPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.event.MateEvent
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.exception.NaraSourcePayloadErrorCode
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -19,11 +21,12 @@ import java.time.OffsetDateTime
 /**
  * 참가가능지역 원문 JSON을 멱등하게 저장하는 application service다.
  *
- * 신규 저장 데이터만 commit 이후 정규화 이벤트로 넘기고, 정규화 자체는 비동기 processing service가 담당한다.
+ * 신규 저장 데이터만 commit 이후 이벤트로 넘기고, 정규화 자체는 공통 비동기 Job 실행 흐름이 담당한다.
  */
 @Service
 class BidNoticeParticipationRegionSourcePayloadIngestionService(
     private val sourcePayloadPort: BidNoticeParticipationRegionSourcePayloadPort,
+    private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
 ) : BidNoticeParticipationRegionSourcePayloadIngestionUseCase {
@@ -36,22 +39,46 @@ class BidNoticeParticipationRegionSourcePayloadIngestionService(
     ): BidNoticeParticipationRegionSourcePayloadIngestResult {
         validateCommand(command)
 
-        val saved = sourcePayloadPort.insertIfAbsent(command.toInsertCommand(savedAt = now(), zoneId = clock.zone))
-
-        if (!saved.duplicate) {
-            publishParticipationRegionReceived(saved.id)
+        val savedAt = now()
+        val job = processingJobPort.insertIfAbsent(command.toJobInsertCommand(savedAt))
+        if (job.deletedAt != null) {
+            throw MateException(
+                NaraSourcePayloadErrorCode.DELETED_REQUEST_KEY_REUSE_NOT_ALLOWED,
+                "삭제된 참가가능지역 원문 처리 Job의 requestKey는 재사용할 수 없습니다. requestKey=${command.requestKey}",
+            )
         }
 
-        return saved.toIngestResult()
+        val saved =
+            if (job.duplicate) {
+                sourcePayloadPort.findByProcessingJobId(job.jobId)
+                    ?: throw MateException(
+                        GlobalErrorCode.INTERNAL_SERVER_ERROR,
+                        "기존 참가가능지역 원문 처리 Job과 연결된 원문 JSON을 찾을 수 없습니다. jobId=${job.jobId}",
+                    )
+            } else {
+                sourcePayloadPort.insert(
+                    command.toInsertCommand(
+                        processingJobId = job.jobId,
+                        savedAt = savedAt,
+                        zoneId = clock.zone,
+                    ),
+                )
+            }
+
+        if (!job.duplicate) {
+            publishParticipationRegionReceived(job.jobId)
+        }
+
+        return saved.toIngestResult(job)
     }
 
     /**
      * 신규 저장 데이터만 commit 이후 정규화 대상으로 전달한다.
      */
-    private fun publishParticipationRegionReceived(sourcePayloadId: Long) {
+    private fun publishParticipationRegionReceived(jobId: Long) {
         eventPublisher.publishEvent(
             MateEvent.create(
-                payload = ParticipationRegionSourcePayloadReceivedPayload(sourcePayloadId),
+                payload = ParticipationRegionSourcePayloadReceivedPayload(jobId),
                 clock = clock,
             ),
         )
@@ -70,6 +97,9 @@ class BidNoticeParticipationRegionSourcePayloadIngestionService(
         val hasOperation = command.collectionOperation != null
         if (command.requestScope == BidNoticeParticipationRegionRequestScope.WINDOW && (!hasRunId || !hasOperation)) {
             throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "requestScope가 WINDOW이면 collectionRunId와 collectionOperation은 필수입니다.")
+        }
+        if (command.requestScope == BidNoticeParticipationRegionRequestScope.WINDOW && command.positivePageNoOrNull() == null) {
+            throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "requestScope가 WINDOW이면 pageNo는 1 이상의 정수여야 합니다.")
         }
         if (hasRunId != hasOperation) {
             throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "collectionRunId와 collectionOperation은 함께 전달해야 합니다.")

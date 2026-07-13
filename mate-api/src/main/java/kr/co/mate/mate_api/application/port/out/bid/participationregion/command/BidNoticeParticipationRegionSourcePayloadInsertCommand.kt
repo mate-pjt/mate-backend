@@ -9,6 +9,7 @@ import java.time.OffsetDateTime
  * 참가가능지역 원문 JSON 저장 데이터를 처음 insert할 때 사용하는 command다.
  */
 data class BidNoticeParticipationRegionSourcePayloadInsertCommand(
+    val processingJobId: Long,
     val source: String,
     val operation: String,
     val requestKey: String,

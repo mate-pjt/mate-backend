@@ -18,13 +18,14 @@
 
 launcher 실행 후에는 다음을 지킨다.
 
-- launcher가 출력한 state file을 현재 workflow 계약으로 본다.
-- launcher가 출력한 workflow file을 읽는다.
+- launcher가 출력한 state file은 현재 workflow와 track 상태로 사용한다.
+- launcher가 출력한 workflow file을 현재 실행 계약으로 읽는다.
 - 참조된 skill은 workflow를 대체하는 것이 아니라 보조 절차로 사용한다.
 - approval gate와 stop condition을 그대로 지킨다.
 - workflow 시작 후와 재개 전에는 `.agents/bin/workflow check`를 실행한다.
-- workflow 작업 중 파일을 수정하기 직전에는 `.agents/bin/workflow guard edit`를 실행한다.
+- workflow 작업 중 파일을 수정하기 직전에는 workflow가 정한 승인 label 또는 허용 경로를 넣어 `.agents/bin/workflow guard edit ...`를 실행한다.
 - 사용자가 gate를 명시적으로 승인하면 대응되는 launcher approval command로 기록한다.
+- commit/push/PR 직전에는 inspect workflow에서 승인 label을 기록하고 `.agents/bin/workflow guard commit <label>`을 통과한다.
 
 ## Workflow Map
 

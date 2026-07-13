@@ -1,6 +1,6 @@
 ---
 name: code-refactoring-refactor-clean
-description: Use when refactoring Java/Spring code for clean code, SOLID, maintainability, duplication removal, method/class extraction, performance cleanup, and Mate convention compliance.
+description: Use when refactoring Kotlin/Spring/jOOQ code for clarity, maintainability, duplication removal, responsibility alignment, and performance without changing approved behavior.
 ---
 
 # Code Refactoring
@@ -9,7 +9,7 @@ Keep refactors small, behavior-preserving, and tied to the user's request or an 
 
 ## Workflow
 
-1. Run `.agents/bin/refresh-rules` before proposing or applying refactors.
+1. Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
 2. Identify the specific smell or risk being addressed: duplication, unclear naming, long method, poor boundaries, unnecessary coupling, performance issue, or Mate convention drift.
 3. Read `references/original-guidance.md` only when deeper refactoring patterns, examples, or checklists are needed.
 4. Propose the smallest safe change. Do not introduce speculative abstractions.
@@ -21,8 +21,8 @@ Keep refactors small, behavior-preserving, and tied to the user's request or an 
 
 - Do not refactor across more files than the active workflow allows.
 - Do not change unrelated code, comments, formatting, or package structure.
-- Keep Controller, Service, Repository, DTO, Entity boundaries intact.
-- Preserve `MateException` + `ErrorCode`, `CommonResponse<T>`, transaction, Clock, and virtual-thread rules.
+- Keep adapter, port, application, domain, and persistence boundaries intact.
+- Preserve `MateException` + `ErrorCode`, `CommonResponse<T>`, transaction, Clock, executor, and DB concurrency contracts.
 - If the refactor is review-driven, wait for explicit approval before editing.
 
 ## References

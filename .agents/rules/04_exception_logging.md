@@ -1,61 +1,18 @@
-# ⚠️ 제8장. 예외 처리 & 제9장. 로깅
+# Exception And Logging
 
-## 8. 예외 처리 (Exception)
+## 예외
 
-### 8.1 구조
-```
-ErrorCode (Interface)
-├── GlobalErrorCode (Enum) — 공통 에러 (C001~)
-├── MemberErrorCode (Enum) — 회원 에러 (M001~)
-├── BidErrorCode (Enum)    — 공고 에러 (B001~)
-└── ...도메인별로 분리
-```
+- 사용자 입력, 도메인 규칙, 리소스 없음처럼 예상 가능한 실패는 해당 도메인의 `ErrorCode`와 `MateException`으로 표현한다.
+- 파서 내부의 구조적 오류처럼 내부 계층에서 먼저 발견되는 예외는 경계에서 재시도 가능 여부와 외부 오류 계약으로 변환한다.
+- 일시적 시스템 오류와 같은 입력으로 다시 해도 실패하는 영구 오류를 구분한다.
+- 예외를 잡고 성공처럼 반환하거나 로그만 남긴 채 상태를 방치하지 않는다.
+- HTTP status와 응답 메시지는 `GlobalExceptionHandler` 계약과 맞춘다.
 
-### 8.2 도메인 에러코드 작성 예시
-```java
-@Getter
-@RequiredArgsConstructor
-public enum MemberErrorCode implements ErrorCode {
-    MEMBER_NOT_FOUND(HttpStatus.NOT_FOUND, "M001", "회원을 찾을 수 없습니다."),
-    DUPLICATE_EMAIL(HttpStatus.CONFLICT, "M002", "이미 사용 중인 이메일입니다."),
-    DUPLICATE_BUSINESS_NUMBER(HttpStatus.CONFLICT, "M003", "이미 등록된 사업자번호입니다."),
-    INVALID_PASSWORD(HttpStatus.UNAUTHORIZED, "M004", "비밀번호가 일치하지 않습니다."),
-    EMAIL_NOT_VERIFIED(HttpStatus.FORBIDDEN, "M005", "이메일 인증이 완료되지 않았습니다.");
+## 로깅
 
-    private final HttpStatus httpStatus;
-    private final String code;
-    private final String message;
-}
-```
-
-### 8.3 예외 던지기 (유일한 허용 방법)
-```java
-// ✅ 유일하게 허용되는 방식
-throw new MateException(MemberErrorCode.MEMBER_NOT_FOUND);
-throw new MateException(MemberErrorCode.DUPLICATE_EMAIL, "중복 이메일: " + email);
-
-// ❌ 절대 금지
-throw new RuntimeException("회원을 찾을 수 없습니다.");
-throw new IllegalArgumentException("잘못된 입력");
-throw new ResponseStatusException(HttpStatus.NOT_FOUND, "...");
-throw new Exception("...");
-```
-
----
-
-## 9. 로깅 (Logging)
-
-### 9.1 절대 규칙
-- **모든 구조화된 로깅은 `AppLog` 유틸리티를 통해서만 한다.**
-- 단순 디버깅용 `log.debug()`는 허용하되, warn/error 레벨은 반드시 AppLog 경유.
-- **로그에 민감 정보(비밀번호, 토큰, 사업자번호 전체) 절대 출력 금지.**
-- 로그 메시지에 한글 사용 금지. **영문 + 구조화된 key=value 포맷.**
-
-### 9.2 AppLog 사용 예시
-```java
-// ✅ 올바른 사용
-AppLog.businessException(log, errorCode.getCode(), errorCode.getMessage(), status, ex);
-
-// ❌ 금지: 직접 로거 호출로 비정형 로그 생성
-log.error("회원가입 실패했어요: " + email);
-```
+- 비밀번호, 인증 토큰, API key, 개인정보 전체 값을 기록하지 않는다.
+- 운영 로그는 검색 가능한 영문 event 이름과 안정적인 key/value 문맥을 사용한다.
+- `requestKey`, job ID, collection run ID처럼 추적에 필요한 식별자는 남기되 원문 JSON 전체를 반복 출력하지 않는다.
+- 재시도 가능한 실패와 최종 실패의 level과 메시지를 구분한다.
+- 동일 예외를 여러 계층에서 중복 stacktrace로 남기지 않는다.
+- 기존 `AppLog` 패턴이 있는 영역은 그 패턴을 따른다.

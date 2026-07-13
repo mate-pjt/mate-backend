@@ -4,18 +4,19 @@ set -euo pipefail
 cat <<'EOF'
 MATE backend rule refresh
 
-Do not continue from memory.
+Re-anchor the work in the current workflow and repository rules.
 
 Required checks before acting:
 - Run `.agents/bin/workflow check` when workflow state is unclear.
 - Follow the active workflow preflight before skill-specific guidance.
-- Read the active workflow and required skill documents before taking action.
+- Read the active workflow first. Open each required skill only when its step begins.
 - If workflow and skill guidance conflict, the workflow wins.
 - Prefer the smallest relevant context: metadata, summaries, diff stat, targeted files.
 
 Backend invariants:
 - Backend owns domain normalization and database writes.
-- Use jOOQ-oriented persistence for new work; do not add new JPA patterns.
+- Persistence changes use the repository's jOOQ patterns.
+- Keep transport DTOs, application command/result/read models, domain models, and jOOQ records in their own boundaries.
 - Controllers return `CommonResponse<T>`.
 - Domain/business failures use `MateException` and `ErrorCode`.
 - Time-dependent code uses injected `Clock`.

@@ -16,6 +16,7 @@ mate:
 
   source-payload:
     async-concurrency: ${MATE_SOURCE_PAYLOAD_ASYNC_CONCURRENCY:4}
+    async-queue-capacity: ${MATE_SOURCE_PAYLOAD_ASYNC_QUEUE_CAPACITY:100}
     processing-timeout: ${MATE_SOURCE_PAYLOAD_PROCESSING_TIMEOUT:5m}
     retry-delay: ${MATE_SOURCE_PAYLOAD_RETRY_DELAY:1m}
     max-processing-attempts: ${MATE_SOURCE_PAYLOAD_MAX_PROCESSING_ATTEMPTS:3}
