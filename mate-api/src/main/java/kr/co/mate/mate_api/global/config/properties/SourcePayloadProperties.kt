@@ -13,6 +13,8 @@ import java.time.Duration
 data class SourcePayloadProperties(
     @field:Min(1)
     val asyncConcurrency: Int = 4,
+    @field:Min(1)
+    val asyncQueueCapacity: Int = 100,
     val processingTimeout: Duration = Duration.ofMinutes(5),
     val retryDelay: Duration = Duration.ofMinutes(1),
     @field:Min(1)

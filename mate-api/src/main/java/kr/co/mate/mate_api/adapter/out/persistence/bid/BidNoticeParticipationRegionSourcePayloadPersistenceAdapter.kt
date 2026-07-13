@@ -5,11 +5,9 @@ import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionNormalizeFailure
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionNormalizeItem
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionSourcePayloadInsertCommand
-import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionSourcePayloadMarkFailedCommand
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.result.BidNoticeParticipationRegionNormalizeResult
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.result.BidNoticeParticipationRegionSourcePayloadResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionRequestScope
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionSourcePayloadStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.generated.jooq.tables.records.BidNoticeParticipationRegionSourcePayloadsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
@@ -36,40 +34,29 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapter(
 ) : BidNoticeParticipationRegionSourcePayloadPort {
     private val jsonMapper = JsonMapper.builder().build()
 
-    /**
-     * requestKey가 없으면 INSERT 하고, 이미 있으면 기존 row를 duplicate 결과로 반환한다.
-     */
-    override fun insertIfAbsent(
-        command: BidNoticeParticipationRegionSourcePayloadInsertCommand,
-    ): BidNoticeParticipationRegionSourcePayloadResult {
-        val inserted =
-            dsl
-                .insertInto(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.SOURCE, command.source)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.OPERATION, command.operation)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.REQUEST_KEY, command.requestKey)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.RAW_BID_NTCE_NO, command.bidNtceNo)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.RAW_BID_NTCE_ORD, command.bidNtceOrd)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.REQUEST_PARAMS, JSONB.valueOf(command.requestParams.toJsonbString()))
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.PAYLOAD_JSON, JSONB.valueOf(command.payloadJson.toJsonbString()))
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.FETCHED_AT, command.fetchedAt)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.STATUS, BidNoticeParticipationRegionSourcePayloadStatus.RECEIVED.name)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ITEM_COUNT, command.itemCount)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.REQUEST_SCOPE, command.requestScope.name)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_RUN_ID, command.collectionRunId)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_OPERATION, command.collectionOperation?.name)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.CREATED_AT, command.savedAt)
-                .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.UPDATED_AT, command.savedAt)
-                .onConflict(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.REQUEST_KEY)
-                .doNothing()
-                .returning()
-                .fetchOne()
-                ?.toResult(duplicate = false)
-
-        return inserted
-            ?: findByRequestKey(command.requestKey)?.copy(duplicate = true)
-            ?: persistenceError("참가가능지역 원문 JSON 저장 후 requestKey를 다시 조회할 수 없습니다. requestKey=${command.requestKey}")
-    }
+    /** 공통 처리 Job과 1:1로 연결된 참가가능지역 원문 JSON을 일반 INSERT 한다. */
+    override fun insert(command: BidNoticeParticipationRegionSourcePayloadInsertCommand): BidNoticeParticipationRegionSourcePayloadResult =
+        dsl
+            .insertInto(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.PROCESSING_JOB_ID, command.processingJobId)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.SOURCE, command.source)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.OPERATION, command.operation)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.REQUEST_KEY, command.requestKey)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.RAW_BID_NTCE_NO, command.bidNtceNo)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.RAW_BID_NTCE_ORD, command.bidNtceOrd)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.REQUEST_PARAMS, JSONB.valueOf(command.requestParams.toJsonbString()))
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.PAYLOAD_JSON, JSONB.valueOf(command.payloadJson.toJsonbString()))
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.FETCHED_AT, command.fetchedAt)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ITEM_COUNT, command.itemCount)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.REQUEST_SCOPE, command.requestScope.name)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_RUN_ID, command.collectionRunId)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_OPERATION, command.collectionOperation?.name)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.CREATED_AT, command.savedAt)
+            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.UPDATED_AT, command.savedAt)
+            .returning()
+            .fetchOne()
+            ?.toResult()
+            ?: persistenceError("참가가능지역 원문 JSON을 저장할 수 없습니다. processingJobId=${command.processingJobId}")
 
     /**
      * 저장 데이터 id로 참가가능지역 원문 JSON 저장 데이터를 조회한다.
@@ -80,7 +67,16 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapter(
             .where(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ID.eq(id))
             .and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.DELETED_AT.isNull)
             .fetchOne()
-            ?.toResult(duplicate = false)
+            ?.toResult()
+
+    /** 공통 처리 Job과 1:1로 연결된 참가가능지역 원문 JSON 저장 데이터를 조회한다. */
+    override fun findByProcessingJobId(processingJobId: Long): BidNoticeParticipationRegionSourcePayloadResult? =
+        dsl
+            .selectFrom(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
+            .where(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.PROCESSING_JOB_ID.eq(processingJobId))
+            .and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.DELETED_AT.isNull)
+            .fetchOne()
+            ?.toResult()
 
     /**
      * 파싱 결과를 공고별 참가가능지역 row와 실패 테이블에 저장한다.
@@ -101,55 +97,15 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapter(
 
         val succeededItemCount = normalizableItems.size
         val failedItemCount = command.itemFailures.size + missingBidNoticeFailures.size
-        val status = statusFor(succeededItemCount, failedItemCount)
-        val payload =
-            updateProcessedPayload(
-                sourcePayloadId = command.sourcePayloadId,
-                status = status,
-                processedAt = command.normalizedAt,
-                itemCount = command.itemCount,
-                succeededItemCount = succeededItemCount,
-                failedItemCount = failedItemCount,
-            )
 
         return BidNoticeParticipationRegionNormalizeResult(
-            sourcePayloadId = payload.id,
-            requestKey = payload.requestKey,
-            status = payload.status,
-            itemCount = payload.itemCount,
-            succeededItemCount = payload.succeededItemCount,
-            failedItemCount = payload.failedItemCount,
+            sourcePayloadId = command.sourcePayloadId,
+            itemCount = command.itemCount,
+            succeededItemCount = succeededItemCount,
+            failedItemCount = failedItemCount,
             normalizedRegionCount = succeededItemCount,
         )
     }
-
-    /**
-     * 응답 envelope 오류처럼 item 단위로 나눌 수 없는 실패를 원문 JSON 저장 데이터에 기록한다.
-     */
-    override fun markBatchFailed(
-        command: BidNoticeParticipationRegionSourcePayloadMarkFailedCommand,
-    ): BidNoticeParticipationRegionSourcePayloadResult =
-        dsl
-            .update(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.STATUS, BidNoticeParticipationRegionSourcePayloadStatus.FAILED.name)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.PROCESSED_AT, command.processedAt)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ITEM_COUNT, command.itemCount)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.SUCCEEDED_ITEM_COUNT, 0)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.FAILED_ITEM_COUNT, command.itemCount)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ERROR_MESSAGE, command.errorMessage.take(MAX_ERROR_MESSAGE_LENGTH))
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.UPDATED_AT, command.processedAt)
-            .where(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ID.eq(command.id))
-            .returning()
-            .fetchOne()
-            ?.toResult(duplicate = false)
-            ?: persistenceError("참가가능지역 원문 JSON 저장 데이터 실패 상태를 저장할 수 없습니다. id=${command.id}")
-
-    private fun findByRequestKey(requestKey: String): BidNoticeParticipationRegionSourcePayloadResult? =
-        dsl
-            .selectFrom(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
-            .where(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.REQUEST_KEY.eq(requestKey))
-            .fetchOne()
-            ?.toResult(duplicate = false)
 
     private fun saveParticipationRegions(
         sourcePayloadId: Long,
@@ -268,29 +224,6 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapter(
         .set(BID_NOTICE_PARTICIPATION_REGION_FAILURES.RESOLUTION_STATUS, RESOLUTION_OPEN)
         .set(BID_NOTICE_PARTICIPATION_REGION_FAILURES.UPDATED_AT, savedAt)
 
-    private fun updateProcessedPayload(
-        sourcePayloadId: Long,
-        status: BidNoticeParticipationRegionSourcePayloadStatus,
-        processedAt: OffsetDateTime,
-        itemCount: Int,
-        succeededItemCount: Int,
-        failedItemCount: Int,
-    ): BidNoticeParticipationRegionSourcePayloadResult =
-        dsl
-            .update(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.STATUS, status.name)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.PROCESSED_AT, processedAt)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ITEM_COUNT, itemCount)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.SUCCEEDED_ITEM_COUNT, succeededItemCount)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.FAILED_ITEM_COUNT, failedItemCount)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ERROR_MESSAGE, null as String?)
-            .set(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.UPDATED_AT, processedAt)
-            .where(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ID.eq(sourcePayloadId))
-            .returning()
-            .fetchOne()
-            ?.toResult(duplicate = false)
-            ?: persistenceError("참가가능지역 원문 JSON 저장 데이터 처리 상태를 저장할 수 없습니다. id=$sourcePayloadId")
-
     private fun findBidNoticeIds(items: List<BidNoticeParticipationRegionNormalizeItem>): Map<BidKey, Long> {
         if (items.isEmpty()) return emptyMap()
 
@@ -311,21 +244,10 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapter(
             }.toMap()
     }
 
-    private fun statusFor(
-        succeededItemCount: Int,
-        failedItemCount: Int,
-    ): BidNoticeParticipationRegionSourcePayloadStatus =
-        when {
-            failedItemCount == 0 -> BidNoticeParticipationRegionSourcePayloadStatus.PROCESSED
-            succeededItemCount == 0 -> BidNoticeParticipationRegionSourcePayloadStatus.FAILED
-            else -> BidNoticeParticipationRegionSourcePayloadStatus.PARTIALLY_PROCESSED
-        }
-
-    private fun BidNoticeParticipationRegionSourcePayloadsRecord.toResult(
-        duplicate: Boolean,
-    ): BidNoticeParticipationRegionSourcePayloadResult =
+    private fun BidNoticeParticipationRegionSourcePayloadsRecord.toResult(): BidNoticeParticipationRegionSourcePayloadResult =
         BidNoticeParticipationRegionSourcePayloadResult(
             id = id ?: persistenceError("저장된 참가가능지역 원문 JSON 저장 데이터 id가 없습니다."),
+            processingJobId = processingJobId ?: persistenceError("저장된 참가가능지역 원문 JSON 저장 데이터 Job id가 없습니다."),
             requestKey = requestKey ?: persistenceError("저장된 참가가능지역 원문 JSON 저장 데이터 requestKey가 없습니다."),
             bidNtceNo = rawBidNtceNo,
             bidNtceOrd = rawBidNtceOrd,
@@ -335,22 +257,8 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapter(
             requestScope = toRequestScope(requestScope),
             collectionRunId = collectionRunId,
             collectionOperation = toCollectionOperation(collectionOperation),
-            status = toStatus(status),
             itemCount = itemCount ?: persistenceError("저장된 참가가능지역 원문 JSON 저장 데이터 itemCount가 없습니다."),
-            succeededItemCount = succeededItemCount ?: persistenceError("저장된 참가가능지역 원문 JSON 저장 데이터 succeededItemCount가 없습니다."),
-            failedItemCount = failedItemCount ?: persistenceError("저장된 참가가능지역 원문 JSON 저장 데이터 failedItemCount가 없습니다."),
-            errorMessage = errorMessage,
-            duplicate = duplicate,
         )
-
-    private fun toStatus(value: String?): BidNoticeParticipationRegionSourcePayloadStatus =
-        try {
-            BidNoticeParticipationRegionSourcePayloadStatus.valueOf(
-                value ?: persistenceError("저장된 참가가능지역 원문 JSON 저장 데이터 status가 없습니다."),
-            )
-        } catch (_: IllegalArgumentException) {
-            persistenceError("저장된 참가가능지역 원문 JSON 저장 데이터 status가 올바르지 않습니다. status=$value")
-        }
 
     private fun toRequestScope(value: String?): BidNoticeParticipationRegionRequestScope =
         try {
