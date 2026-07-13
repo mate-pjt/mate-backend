@@ -9,7 +9,7 @@ Break approved work into small, verifiable slices that the implement or test wor
 
 ## Workflow
 
-1. Run `.agents/bin/refresh-rules`.
+1. Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
 2. Read the approved `implementation_plan.md`, spec, or test matrix.
 3. Inspect the relevant codebase area when needed to avoid speculative tasks.
 4. Create slices that are independently verifiable and ordered by dependency.

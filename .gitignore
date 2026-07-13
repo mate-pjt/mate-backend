@@ -48,7 +48,3 @@ nbdist/
 
 # Personal study notes
 .study/
-
-# Codex local workflow scratchpads
-tasks/*.md
-tasks/context/*.md

@@ -9,7 +9,7 @@ Build a fast feedback loop before changing code.
 
 ## Workflow
 
-1. Run `.agents/bin/refresh-rules`.
+1. Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
 2. Reproduce the failure with the narrowest deterministic command or test.
 3. Minimize the failing case.
 4. State the most likely cause and at least one alternate hypothesis.

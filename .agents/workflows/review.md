@@ -17,12 +17,16 @@ description:
 4. 1차 리뷰: `code-review-ai-ai-review` 스킬을 활성화해 아키텍처, 레이어 의존성, 성능, N+1, O(n^2) 이상 반복, 메모리 누수 가능성을 점검하라.
 5. 2차 리뷰: `security-auditor` 스킬을 활성화해 인증/인가 우회, 민감 정보 노출, SQL/NoSQL Injection, 예외 메시지 정보 유출을 점검하라.
 6. 3차 리뷰: `qa-test-reviewer` 스킬을 활성화해 테스트 품질, BVA/EP 누락, 의미 없는 assert, 잘못된 mocking 전략을 점검하라.
+   - 테스트 기대값이 승인된 계약보다 현재 production 동작에 맞춰 약화되지 않았는지 확인하라.
+   - 회귀 테스트 삭제, assertion 완화, 과도한 mock, skip/disable 추가에 계약 근거가 있는지 확인하라.
+   - 커버리지 수치를 위해 production 구조나 JaCoCo 제외 범위를 왜곡하지 않았는지 확인하라.
 7. 리팩터링 제안 및 적용:
    - 발견된 문제나 코드 냄새가 있으면 심각도 순서로 제시하라.
    - 필요하면 `code-refactoring-refactor-clean` 스킬로 개선안을 제안하라.
    - 제안한 코드가 Mate Conventions를 위반하지 않는지 교차 검증하라.
    - 제안 내용을 유저에게 보여주고 "수정 코드를 적용할까요?"라고 물어 승인을 받아라.
    - 승인 전에는 review-driven edit을 하지 마라.
+   - 승인 후 finding을 나타내는 짧은 label을 정하고 `.agents/bin/workflow approve review-fixes <finding-label>`과 `.agents/bin/workflow guard edit <finding-label>`을 통과한 뒤 최소 범위로 수정하라.
    - 수정 후 필요한 범위 제한 검증을 실행하고 결과를 보고하라.
 8. Wiki Update Check를 수행하라.
    - Linear issue의 Review 상태 또는 코멘트를 갱신해야 하는지 확인하라.

@@ -1,58 +1,25 @@
-# ⚙️ 제10장. 가상 스레드 & 제11장. 데이터베이스/Flyway & 시간 관리
+# Infrastructure, Time, And Database
 
-## 9.5 시간 관리 (Time Management)
+## 시간
 
-### 9.5.1 절대 규칙
-- **`LocalDateTime.now()`, `Instant.now()`, `Year.now()` 등 파라미터 없이 직접 호출 금지.**
-- 반드시 `Clock`을 주입받아 `LocalDateTime.now(clock)`, `Year.now(clock)` 형태로 사용한다.
-- `TimeConfig`에서 제공하는 `Clock` Bean(`Asia/Seoul`)을 사용한다.
+- 현재 시각에 따라 결과가 달라지는 코드는 주입된 `Clock`을 사용한다.
+- 테스트는 `Clock.fixed(...)`로 경계 시각과 재시도 시각을 재현한다.
+- DB 타입과 Kotlin 타입의 시간대 의미를 migration과 mapper에서 명시한다.
+- ORM의 자동 시간대 변환을 전제로 설명하지 않는다. 현재 jOOQ/JDBC 변환을 기준으로 검증한다.
 
-### 9.5.2 시간대 정책
-- **DB**: `TIMESTAMPTZ` (TIMESTAMP WITH TIME ZONE) 사용 → PostgreSQL이 UTC로 저장
-- **Hibernate**: `hibernate.jdbc.time_zone=Asia/Seoul` 설정 → 자동 KST↔UTC 변환
-- **Java**: `Clock.system(ZoneId.of("Asia/Seoul"))` → 코드에서는 항상 KST로 작업
+## 동시 실행
 
-### 9.5.3 테스트
-- 테스트에서는 `Clock.fixed(...)` 를 사용하여 시간을 고정한다.
-- 시간 의존 로직은 반드시 **다른 연도의 Clock**으로도 검증한다.
+- executor가 플랫폼 스레드인지 가상 스레드인지, 동시 실행 수와 대기열 한도를 설정에서 확인한다.
+- 메모리 대기열은 실행 속도 조절용이며 작업의 영구 보존소로 보지 않는다.
+- 여러 서버에서 하나의 작업을 처리할 수 있으면 DB claim, 처리 token, ShedLock 등 각 장치의 책임을 구분한다.
+- lock이나 트랜잭션을 외부 I/O 동안 오래 보유하지 않는다.
+- `synchronized`, `ThreadLocal`, lock은 무조건 금지하지 않고 실제 executor와 보유 시간을 기준으로 위험을 판단한다.
 
-## 10. 가상 스레드 (Virtual Thread) 호환성
+## PostgreSQL과 Flyway
 
-### 10.1 절대 금지 패턴
-```java
-// ❌ synchronized 블록 — 가상 스레드를 OS 스레드에 pin 시킴
-synchronized (this) { ... }
-
-// ❌ ReentrantLock 장기 보유
-lock.lock();
-try { /* 오래 걸리는 I/O */ } finally { lock.unlock(); }
-
-// ❌ ThreadLocal 남용 — 가상 스레드에서 메모리 누수 위험
-private static final ThreadLocal<User> currentUser = new ThreadLocal<>();
-```
-
-### 10.2 허용 패턴
-```java
-// ✅ MDC (Micrometer Tracing이 자동 관리)
-MDC.get("traceId");
-
-// ✅ DB 커넥션은 HikariCP가 관리 → 가상 스레드와 자연스럽게 동작
-
-// ✅ RestClient (blocking) — 가상 스레드에서 효율적
-restClient.get().uri("...").retrieve().body(String.class);
-```
-
----
-
-## 11. 데이터베이스/Flyway 규칙
-
-### 11.1 테이블 네이밍
-- 테이블명: **복수형 snake_case** (예: `members`, `bid_announcements`)
-- 컬럼명: **snake_case** (예: `company_name`, `created_at`)
-- 인덱스명: `idx_{테이블}_{컬럼}` (예: `idx_members_email`)
-- 외래키명: `fk_{자식테이블}_{부모테이블}` (예: `fk_proposals_members`)
-
-### 11.2 Flyway 마이그레이션
-- 파일명: `V{버전}__{설명}.sql` (예: `V1__create_members_table.sql`)
-- **한 번 적용된 마이그레이션 파일은 절대 수정 금지.** 새 파일로 ALTER.
-- DDL과 DML은 별도 마이그레이션 파일로 분리.
+- table/column은 snake_case, 기존 constraint/index 이름 규칙을 따른다.
+- 이미 공유 환경에 적용된 migration은 수정하지 않고 새 migration으로 변경한다.
+- 새 constraint는 기존 데이터가 통과하는지 먼저 확인한다.
+- unique constraint와 nullable 컬럼 조합은 PostgreSQL의 NULL 의미를 확인한다.
+- index는 실제 조회 조건, 정렬, cardinality를 근거로 추가하고 write 비용도 함께 본다.
+- migration seed는 누락 row가 있어도 조용히 성공하지 않도록 기대 건수나 참조 무결성을 검증한다.

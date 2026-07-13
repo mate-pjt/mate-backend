@@ -1,25 +1,21 @@
-# 🌿 제16장. Git 컨벤션
+# Git Convention
 
-## 16.1 커밋 메시지
-```
-{type}: {요약} (한글 OK)
+## 브랜치
 
-feat: 회원가입 API 구현
-fix: 이메일 중복 검증 로직 수정
-refactor: MemberService 트랜잭션 범위 조정
-docs: README API 명세 추가
-test: MemberService 단위 테스트 추가
-chore: Flyway 마이그레이션 V2 추가
-```
+- 기본 통합 브랜치는 `main`이다.
+- 작업 브랜치에는 가능하면 Linear child issue key를 포함한다.
+- 기본 형식은 `<type>/<MAT-123>-<short-description>`이다.
+- parent capability가 아니라 실제로 완료할 child issue key를 사용한다.
 
-## 16.2 브랜치
-```
-main           ← 운영
-develop        ← 개발 통합
-feat/{기능명}   ← 기능 개발 (예: feat/member-signup)
-fix/{버그명}    ← 버그 수정
-```
+## 커밋
 
----
+- Conventional Commits 형식을 사용한다: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`.
+- 하나의 커밋에는 설명 가능한 하나의 목적을 담는다.
+- 관련 없는 사용자 변경은 stage하지 않는다.
 
-> **이 헌법은 프로젝트가 끝날 때까지 유효하다. 수정은 유저의 명시적 요청이 있을 때만 가능하다.**
+## PR
+
+- 완료되는 child issue는 `Fixes MAT-xx`로 연결한다.
+- 관련 parent issue는 `Refs MAT-yy`로 연결한다.
+- commit, push, PR 생성은 inspect workflow의 사용자 승인과 commit guard를 통과한 뒤 수행한다.
+- merge 여부와 parent issue Done 전환은 사용자가 확인한다.

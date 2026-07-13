@@ -9,7 +9,7 @@ Review as a bug-finding and risk-reduction pass. Findings come before praise or 
 
 ## Workflow
 
-1. Run `.agents/bin/refresh-rules`.
+1. Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
 2. List changed files with `git diff --name-only` or the workflow-provided file list.
 3. Inspect the diff and nearby code for behavioral regressions, architecture violations, security risks, performance risks, weak tests, and missing validation.
 4. Read `references/original-guidance.md` only when you need the original long-form review checklist or examples.
@@ -19,9 +19,9 @@ Review as a bug-finding and risk-reduction pass. Findings come before praise or 
 
 ## Mate Review Checklist
 
-- Controller does not depend on Repository or Entity.
+- Input adapters do not depend directly on jOOQ/persistence adapters, and domain code does not depend on transport or persistence technology.
 - Service transaction boundaries are minimal; no external API calls inside long transactions.
-- Entities avoid setters, `@Data`, `@AllArgsConstructor`, `@OneToMany`, eager relationships, and bidirectional mappings.
+- Domain and application models are plain Kotlin and do not leak jOOQ records or HTTP DTOs across boundaries.
 - Exceptions use `MateException` + `ErrorCode`.
 - Logs avoid secrets and use `AppLog` for structured warn/error logs.
 - Time uses injected `Clock`.

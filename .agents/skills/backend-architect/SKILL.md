@@ -10,7 +10,7 @@ Use this skill during design workflow and architecture-sensitive backend changes
 ## Workflow
 
 1. Ground the design in the existing Mate package structure and domain glossary.
-2. Identify the domain model, API contract, service boundary, repository needs, transaction boundaries, and failure modes.
+2. Identify the domain model, API contract, input/output ports, adapter needs, transaction boundaries, and failure modes.
 3. Prefer the simplest design that satisfies the current requirement while leaving clear extension points.
 4. Read `references/original-guidance.md` only when deeper architecture patterns, distributed-system tradeoffs, or API design examples are needed.
 5. Produce implementation-plan material, not production code, unless the active workflow is implementation and edits are approved.
@@ -18,9 +18,9 @@ Use this skill during design workflow and architecture-sensitive backend changes
 
 ## Mate Architecture Guardrails
 
-- Keep dependency direction Controller -> Service -> Repository.
-- Keep domain packages limited to approved subpackages.
-- Use DTOs at API boundaries and Entities inside domain/persistence boundaries.
+- Keep dependency direction input adapter -> input port/application service -> domain, with output adapters implementing output ports.
+- Keep jOOQ records and generated tables inside persistence adapters.
+- Use HTTP DTOs at transport boundaries, command/result/read models at application boundaries, and plain Kotlin domain models for business meaning.
 - Avoid long transactions and external API calls inside transactional work.
 - Use domain-specific `ErrorCode` values and `MateException`.
 - Use injected `Clock` for time-dependent design.
@@ -31,8 +31,8 @@ Use this skill during design workflow and architecture-sensitive backend changes
 For new features, include:
 
 - Class and package layout
-- Entity/VO/DTO sketches
-- Service and repository method signatures
+- Domain/VO/DTO and command/result sketches
+- Use case, port, service, and adapter signatures
 - Flyway/schema changes
 - API endpoints
 - Error and edge cases
