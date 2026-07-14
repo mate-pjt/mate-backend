@@ -12,6 +12,7 @@ description:
    - `../mate-docs/llms.md`는 목차로만 사용하고, 필요한 장기 문서 하나만 연다.
    - `../mate-docs/docs/architecture/agent-eval-checks.md`의 Start Gate를 확인하라.
    - Linear issue, `implementation_plan.md`, 브랜치, `git status --short`, `git diff --stat`, `git diff --name-only`로 리뷰 범위를 식별하라.
+   - 리뷰를 시작할 때 현재 issue를 `In Review`로 맞춘다.
    - 실제 코드, 테스트, migration, 설정, 문서 계약을 기준으로 findings를 판단하라.
 3. 이번 작업에서 변경된 모든 파일을 나열하라.
 4. 1차 리뷰: `code-review-ai-ai-review` 스킬을 활성화해 아키텍처, 레이어 의존성, 성능, N+1, O(n^2) 이상 반복, 메모리 누수 가능성을 점검하라.
@@ -29,8 +30,7 @@ description:
    - 승인 후 finding을 나타내는 짧은 label을 정하고 `.agents/bin/workflow approve review-fixes <finding-label>`과 `.agents/bin/workflow guard edit <finding-label>`을 통과한 뒤 최소 범위로 수정하라.
    - 수정 후 필요한 범위 제한 검증을 실행하고 결과를 보고하라.
 8. Wiki Update Check를 수행하라.
-   - Linear issue의 Review 상태 또는 코멘트를 갱신해야 하는지 확인하라.
-   - 미해결 P0/P1이 없으면 Linear issue를 `In Review`로 맞춘다.
+   - 예외적 실패나 다음 단계에서 반드시 알아야 할 내용이 있을 때만 Linear에 짧은 코멘트를 남겨라.
    - 같은 리뷰 지적이 반복될 가능성이 있으면 `../mate-docs/docs/lessons`에 방지 원칙으로 남겨라.
    - 장기 아키텍처 결정이 바뀌었으면 `../mate-docs/docs/decisions` 또는 architecture 문서를 갱신하라.
    - 단순 finding 목록 전체를 wiki에 복사하지 마라.

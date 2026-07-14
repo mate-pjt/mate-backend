@@ -12,6 +12,7 @@ description:
    - `../mate-docs/llms.md`는 목차로만 사용하고, 필요한 장기 문서 하나만 연다.
    - `../mate-docs/docs/architecture/agent-eval-checks.md`의 Start Gate를 확인하라.
    - Linear issue, `implementation_plan.md`, 브랜치, `git status --short`, `git diff --stat`, `git diff --name-only`로 테스트 범위를 식별하라.
+   - 현재 issue를 `In Progress`로 유지한다.
    - 승인된 도메인 규칙, ADR, API 계약, 인수 조건을 테스트 기대 결과의 기준으로 삼고 production code와 기존 테스트는 검증 대상으로 분석하라.
    - 변경 범위가 불명확하면 추측해서 테스트하지 말고 필요한 보완 정보를 먼저 요청하라.
 3. 테스트 계획을 수립하라.
