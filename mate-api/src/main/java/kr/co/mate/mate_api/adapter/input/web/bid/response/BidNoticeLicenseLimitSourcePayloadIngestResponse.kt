@@ -2,7 +2,7 @@ package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadIngestResult
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 
 /**
  * 공고 면허제한 원문 ingest 처리 결과를 Airflow에 돌려주는 response DTO다.
@@ -16,22 +16,20 @@ data class BidNoticeLicenseLimitSourcePayloadIngestResponse(
         example = "nara-bid-license-limit:getBidPblancListInfoLicenseLimit:2026-07-05:page=1:rows=100",
     )
     val requestKey: String,
-    @field:Schema(description = "면허제한 원문 snapshot 처리 상태", example = "PROCESSED")
-    val status: BidNoticeLicenseLimitSourcePayloadStatus,
-    @field:Schema(description = "원문에서 확인한 면허제한 item 수", example = "100")
+    @field:Schema(
+        description =
+            "공통 Job 상태를 기반으로 만든 접수 응답 상태. " +
+                "신규 접수와 처리 중(PROCESSING, RETRY_WAIT)인 중복 요청은 RECEIVED로 표현하고, " +
+                "완료된 중복 요청은 PROCESSED, PARTIALLY_PROCESSED, FAILED를 그대로 반환한다.",
+        example = "RECEIVED",
+    )
+    val status: NaraSourcePayloadJobStatus,
+    @field:Schema(description = "응답 시점 공통 Job에 기록된 전체 item 수", example = "100")
     val receivedItemCount: Int,
-    @field:Schema(description = "정규화 저장에 성공한 item 수", example = "98")
+    @field:Schema(description = "응답 시점 공통 Job에 기록된 정규화 성공 item 수", example = "98")
     val succeededItemCount: Int,
-    @field:Schema(description = "파싱 실패나 공고 미매칭으로 실패 기록에 남긴 item 수", example = "2")
+    @field:Schema(description = "응답 시점 공통 Job에 기록된 실패 item 수", example = "2")
     val failedItemCount: Int,
-    @field:Schema(description = "저장된 제한그룹 수", example = "80")
-    val normalizedGroupCount: Int,
-    @field:Schema(description = "저장된 제한요건 수", example = "98")
-    val normalizedRequirementCount: Int,
-    @field:Schema(description = "저장된 허용업종 후보 수", example = "140")
-    val normalizedAllowedIndustryCount: Int,
-    @field:Schema(description = "검색용 공고-업종 인덱스에 연결된 업종 수", example = "120")
-    val indexedIndustryCount: Int,
     @field:Schema(description = "같은 requestKey가 이미 저장되어 있었는지 여부", example = "false")
     val duplicate: Boolean,
 )
@@ -44,9 +42,5 @@ fun BidNoticeLicenseLimitSourcePayloadIngestResult.toResponse(): BidNoticeLicens
         receivedItemCount = receivedItemCount,
         succeededItemCount = succeededItemCount,
         failedItemCount = failedItemCount,
-        normalizedGroupCount = normalizedGroupCount,
-        normalizedRequirementCount = normalizedRequirementCount,
-        normalizedAllowedIndustryCount = normalizedAllowedIndustryCount,
-        indexedIndustryCount = indexedIndustryCount,
         duplicate = duplicate,
     )

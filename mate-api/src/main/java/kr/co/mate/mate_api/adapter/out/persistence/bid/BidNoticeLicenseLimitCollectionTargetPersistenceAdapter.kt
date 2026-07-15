@@ -6,11 +6,12 @@ import kr.co.mate.mate_api.application.port.out.bid.licenselimit.query.BidNotice
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitCollectionTargetReadModel
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitCollectionTargetReadReason
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitCollectionTargetReadResult
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_GROUPS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS
+import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
@@ -142,21 +143,26 @@ class BidNoticeLicenseLimitCollectionTargetPersistenceAdapter(
             dsl
                 .selectOne()
                 .from(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS)
+                .join(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
+                .on(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.PROCESSING_JOB_ID))
                 .where(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.RAW_BID_NTCE_NO.eq(BID_NOTICES.BID_NTCE_NO))
                 .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.RAW_BID_NTCE_ORD.eq(BID_NOTICES.BID_NTCE_ORD))
-                .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.STATUS.eq(BidNoticeLicenseLimitSourcePayloadStatus.PROCESSED.name))
-                .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.FAILED_ITEM_COUNT.eq(0))
+                .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS.eq(NaraSourcePayloadJobStatus.PROCESSED.name))
+                .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.FAILED_ITEM_COUNT.eq(0))
                 .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.DELETED_AT.isNull),
         )
 
     private fun latestFailedCondition(): Condition {
         val payload = BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.`as`("payload")
         val latestPayload = BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.`as`("latest_payload")
+        val job = NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.`as`("job")
 
         return DSL.exists(
             dsl
                 .selectOne()
                 .from(payload)
+                .join(job)
+                .on(job.ID.eq(payload.PROCESSING_JOB_ID))
                 .where(payload.RAW_BID_NTCE_NO.eq(BID_NOTICES.BID_NTCE_NO))
                 .and(payload.RAW_BID_NTCE_ORD.eq(BID_NOTICES.BID_NTCE_ORD))
                 .and(payload.DELETED_AT.isNull)
@@ -169,32 +175,15 @@ class BidNoticeLicenseLimitCollectionTargetPersistenceAdapter(
                             .and(latestPayload.RAW_BID_NTCE_ORD.eq(BID_NOTICES.BID_NTCE_ORD))
                             .and(latestPayload.DELETED_AT.isNull),
                     ),
-                ).and(payload.failedStatusCondition()),
+                ).and(
+                    job.STATUS
+                        .`in`(
+                            NaraSourcePayloadJobStatus.FAILED.name,
+                            NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED.name,
+                        ).or(job.FAILED_ITEM_COUNT.gt(0)),
+                ),
         )
     }
-
-    private fun kr.co.mate.mate_api.generated.jooq.tables.BidNoticeLicenseLimitSourcePayloads.failedStatusCondition(): Condition =
-        STATUS
-            .`in`(
-                BidNoticeLicenseLimitSourcePayloadStatus.FAILED.name,
-                BidNoticeLicenseLimitSourcePayloadStatus.PARTIALLY_PROCESSED.name,
-            ).or(FAILED_ITEM_COUNT.gt(0))
-
-    private fun failedCondition(): Condition =
-        DSL.exists(
-            dsl
-                .selectOne()
-                .from(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS)
-                .where(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.RAW_BID_NTCE_NO.eq(BID_NOTICES.BID_NTCE_NO))
-                .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.RAW_BID_NTCE_ORD.eq(BID_NOTICES.BID_NTCE_ORD))
-                .and(
-                    BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.STATUS
-                        .`in`(
-                            BidNoticeLicenseLimitSourcePayloadStatus.FAILED.name,
-                            BidNoticeLicenseLimitSourcePayloadStatus.PARTIALLY_PROCESSED.name,
-                        ).or(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.FAILED_ITEM_COUNT.gt(0)),
-                ).and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.DELETED_AT.isNull),
-        )
 
     private fun LocalDate.startOfDay(): OffsetDateTime = atStartOfDay(clock.zone).toOffsetDateTime()
 

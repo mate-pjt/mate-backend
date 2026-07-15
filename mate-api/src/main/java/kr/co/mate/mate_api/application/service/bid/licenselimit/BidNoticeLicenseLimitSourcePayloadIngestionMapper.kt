@@ -6,25 +6,25 @@ import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoti
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitNormalizeFailure
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitNormalizeItem
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitSourcePayloadInsertCommand
-import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitNormalizeResult
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitSourcePayloadResult
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobInsertCommand
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.service.bid.licenselimit.parser.NaraBidNoticeLicenseLimitParseFailure
 import kr.co.mate.mate_api.application.service.bid.licenselimit.parser.NaraBidNoticeLicenseLimitParsedItem
 import kr.co.mate.mate_api.application.service.bid.licenselimit.parser.ParsedIndustryCandidate
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 import java.time.ZoneId
 
-/**
- * 면허제한 원문 ingest 흐름에서 사용하는 값 변환 함수 모음이다.
- *
- * service는 저장과 정규화 순서만 읽히게 두고, command/result 사이의 값 이동은 이 파일에서 담당한다.
- */
 fun BidNoticeLicenseLimitSourcePayloadIngestCommand.toInsertCommand(
+    processingJobId: Long,
     savedAt: OffsetDateTime,
     zoneId: ZoneId,
 ): BidNoticeLicenseLimitSourcePayloadInsertCommand =
     BidNoticeLicenseLimitSourcePayloadInsertCommand(
+        processingJobId = processingJobId,
         source = source,
         operation = operation,
         requestKey = requestKey,
@@ -32,7 +32,7 @@ fun BidNoticeLicenseLimitSourcePayloadIngestCommand.toInsertCommand(
         bidNtceOrd = bidNtceOrd,
         requestParams = requestParams,
         payloadJson = payloadJson,
-        fetchedAt = fetchedAt.toApplicationOffsetDateTime(zoneId),
+        fetchedAt = fetchedAt.atZoneSameInstant(zoneId).toOffsetDateTime(),
         itemCount = payloadJson.calculateLicenseLimitItemCount(),
         savedAt = savedAt,
         requestScope = requestScope,
@@ -40,47 +40,50 @@ fun BidNoticeLicenseLimitSourcePayloadIngestCommand.toInsertCommand(
         collectionOperation = collectionOperation,
     )
 
-/**
- * 저장된 원문 JSON 저장 데이터 결과를 controller로 반환할 application result로 변환한다.
- */
+fun BidNoticeLicenseLimitSourcePayloadIngestCommand.toJobInsertCommand(savedAt: OffsetDateTime): NaraSourcePayloadJobInsertCommand =
+    NaraSourcePayloadJobInsertCommand(
+        payloadType = NaraSourcePayloadType.LICENSE_LIMIT,
+        requestKey = requestKey,
+        collectionRunId = collectionRunId,
+        collectionOperation = collectionOperation,
+        pageNo = positivePageNoOrNull(),
+        itemCount = payloadJson.calculateLicenseLimitItemCount(),
+        savedAt = savedAt,
+    )
+
+fun BidNoticeLicenseLimitSourcePayloadIngestCommand.positivePageNoOrNull(): Int? {
+    val pageNo = requestParams.path("pageNo")
+    val pageNoText =
+        when {
+            pageNo.isString -> pageNo.stringValue()
+            pageNo.isIntegralNumber -> pageNo.toString()
+            else -> return null
+        }
+    return pageNoText.takeIf(POSITIVE_PAGE_NO_PATTERN::matches)?.toInt()
+}
+
 fun BidNoticeLicenseLimitSourcePayloadResult.toIngestResult(
-    duplicate: Boolean = this.duplicate,
+    job: NaraSourcePayloadJobInsertResult,
 ): BidNoticeLicenseLimitSourcePayloadIngestResult =
     BidNoticeLicenseLimitSourcePayloadIngestResult(
         sourcePayloadId = id,
-        requestKey = requestKey,
-        status = status,
-        receivedItemCount = itemCount,
-        succeededItemCount = succeededItemCount,
-        failedItemCount = failedItemCount,
-        normalizedGroupCount = 0,
-        normalizedRequirementCount = 0,
-        normalizedAllowedIndustryCount = 0,
-        indexedIndustryCount = 0,
-        duplicate = duplicate,
+        requestKey = job.requestKey,
+        status = job.status.toIngestResponseStatus(),
+        receivedItemCount = job.itemCount,
+        succeededItemCount = job.succeededItemCount,
+        failedItemCount = job.failedItemCount,
+        duplicate = job.duplicate,
     )
 
-/**
- * 정규화 저장 결과를 controller로 반환할 application result로 변환한다.
- */
-fun BidNoticeLicenseLimitNormalizeResult.toIngestResult(duplicate: Boolean): BidNoticeLicenseLimitSourcePayloadIngestResult =
-    BidNoticeLicenseLimitSourcePayloadIngestResult(
-        sourcePayloadId = sourcePayloadId,
-        requestKey = requestKey,
-        status = status,
-        receivedItemCount = itemCount,
-        succeededItemCount = succeededItemCount,
-        failedItemCount = failedItemCount,
-        normalizedGroupCount = normalizedGroupCount,
-        normalizedRequirementCount = normalizedRequirementCount,
-        normalizedAllowedIndustryCount = normalizedAllowedIndustryCount,
-        indexedIndustryCount = indexedIndustryCount,
-        duplicate = duplicate,
-    )
+private fun NaraSourcePayloadJobStatus.toIngestResponseStatus(): NaraSourcePayloadJobStatus =
+    when (this) {
+        NaraSourcePayloadJobStatus.PROCESSING,
+        NaraSourcePayloadJobStatus.RETRY_WAIT,
+        -> NaraSourcePayloadJobStatus.RECEIVED
 
-/**
- * parser가 읽은 면허제한 item을 persistence 정규화 command item으로 변환한다.
- */
+        else -> this
+    }
+
 fun NaraBidNoticeLicenseLimitParsedItem.toNormalizeItem(): BidNoticeLicenseLimitNormalizeItem =
     BidNoticeLicenseLimitNormalizeItem(
         itemIndex = itemIndex,
@@ -96,9 +99,6 @@ fun NaraBidNoticeLicenseLimitParsedItem.toNormalizeItem(): BidNoticeLicenseLimit
         rawItemJson = rawItemJson,
     )
 
-/**
- * parser가 발견한 item 실패를 persistence 실패 저장 command 값으로 변환한다.
- */
 fun NaraBidNoticeLicenseLimitParseFailure.toNormalizeFailure(): BidNoticeLicenseLimitNormalizeFailure =
     BidNoticeLicenseLimitNormalizeFailure(
         itemIndex = itemIndex,
@@ -118,18 +118,9 @@ private fun ParsedIndustryCandidate.toIndustryCandidateCommand(): BidNoticeLicen
         code = code,
     )
 
-/**
- * 나라장터 면허제한 API 원문에서 item 개수만 계산한다.
- *
- * 실제 item 의미 해석은 parser가 담당하고, 이 함수는 snapshot metadata용 count만 계산한다.
- */
 private fun JsonNode.calculateLicenseLimitItemCount(): Int {
-    val items =
-        path("response")
-            .path("body")
-            .path("items")
+    val items = path("response").path("body").path("items")
     val item = items.path("item")
-
     return when {
         item.isArray -> item.size()
         item.isObject -> 1
@@ -138,7 +129,4 @@ private fun JsonNode.calculateLicenseLimitItemCount(): Int {
     }
 }
 
-/**
- * OffsetDateTime의 실제 순간을 유지한 채 애플리케이션 표준 시간대 기준 OffsetDateTime으로 변환한다.
- */
-private fun OffsetDateTime.toApplicationOffsetDateTime(zoneId: ZoneId): OffsetDateTime = atZoneSameInstant(zoneId).toOffsetDateTime()
+private val POSITIVE_PAGE_NO_PATTERN = Regex("[1-9][0-9]{0,8}")

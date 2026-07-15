@@ -35,12 +35,13 @@ class NaraSourcePayloadJobFailureServiceTest {
         }
     private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneOffset.ofHours(9))
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(SourcePayloadProperties())
+    private val licenseLimitPolicy = LicenseLimitSourcePayloadJobPolicy(SourcePayloadProperties())
     private val service =
         NaraSourcePayloadJobFailureService(
             processingJobPort = port,
             policyRegistry =
                 NaraSourcePayloadJobPolicyRegistry(
-                    listOf(policy, bidNoticeListPolicy),
+                    listOf(policy, bidNoticeListPolicy, licenseLimitPolicy),
                 ),
             clock = clock,
         )

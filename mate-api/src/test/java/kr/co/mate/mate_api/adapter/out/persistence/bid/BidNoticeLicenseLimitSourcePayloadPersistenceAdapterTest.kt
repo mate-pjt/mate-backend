@@ -7,8 +7,8 @@ import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoti
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitNormalizeFailure
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitNormalizeItem
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitSourcePayloadInsertCommand
+import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitSourcePayloadResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -28,6 +28,7 @@ import java.time.OffsetDateTime
 @Import(BidNoticeLicenseLimitSourcePayloadPersistenceAdapter::class, TestcontainersConfiguration::class)
 class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     private val jsonMapper = JsonMapper.builder().build()
+    private var nextProcessingJobId = 1L
 
     @Autowired
     private lateinit var port: BidNoticeLicenseLimitSourcePayloadPort
@@ -37,11 +38,12 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
 
     @BeforeEach
     fun setUp() {
+        nextProcessingJobId = 1L
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_failures RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_allowed_industries RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_requirements RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_groups RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_source_payloads RESTART IDENTITY CASCADE")
+        jdbcTemplate.execute("TRUNCATE TABLE nara_source_payload_processing_jobs RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE nara_collection_run_operations RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE nara_collection_runs RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_industries RESTART IDENTITY CASCADE")
@@ -50,22 +52,14 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("원문 JSON 저장 데이터는 requestKey 기준으로 멱등 저장된다")
-    fun insertIfAbsent_sameRequestKey_returnsDuplicateWithoutOverwrite() {
-        val inserted = port.insertIfAbsent(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
-        val duplicate =
-            port.insertIfAbsent(
-                insertCommand(requestKey = REQUEST_KEY, itemCount = 99, payloadJson = json("""{"changed":true}""")),
-            )
+    @DisplayName("원문 JSON은 공통 Job과 연결해 저장하고 Job ID로 다시 조회한다")
+    fun insertAndFindByProcessingJobId_savesLinkedSourcePayload() {
+        val inserted = insertPayload(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
+        val found = port.findByProcessingJobId(inserted.processingJobId)
 
-        assertThat(inserted.duplicate).isFalse()
-        assertThat(inserted.status).isEqualTo(BidNoticeLicenseLimitSourcePayloadStatus.RECEIVED)
         assertThat(inserted.itemCount).isEqualTo(2)
         assertThat(inserted.payloadJson["response"]["header"]["resultCode"].stringValue()).isEqualTo("00")
-        assertThat(duplicate.duplicate).isTrue()
-        assertThat(duplicate.id).isEqualTo(inserted.id)
-        assertThat(duplicate.itemCount).isEqualTo(2)
-        assertThat(duplicate.payloadJson.path("changed").isMissingNode).isTrue()
+        assertThat(found).isEqualTo(inserted)
     }
 
     @Test
@@ -74,7 +68,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         val collectionRunId = insertCollectionRun()
 
         val inserted =
-            port.insertIfAbsent(
+            insertPayload(
                 insertCommand(
                     requestKey = "$REQUEST_KEY:window",
                     itemCount = 2,
@@ -102,7 +96,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     @Test
     @DisplayName("정규화는 그룹/요구조건/허용업종/검색 인덱스를 저장한다")
     fun normalize_validItems_persistsNormalizedModelAndIndustryIndexes() {
-        val sourcePayload = port.insertIfAbsent(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
+        val sourcePayload = insertPayload(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
         insertBidNotice("R25BK00937461", "000")
         insertIndustry(code = "0037", name = "전기공사업")
         insertIndustry(code = "0036", name = "정보통신공사업")
@@ -133,7 +127,6 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
                 ),
             )
 
-        assertThat(result.status).isEqualTo(BidNoticeLicenseLimitSourcePayloadStatus.PROCESSED)
         assertThat(result.succeededItemCount).isEqualTo(2)
         assertThat(result.failedItemCount).isZero()
         assertThat(result.normalizedGroupCount).isEqualTo(1)
@@ -149,7 +142,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     @Test
     @DisplayName("업종 매칭은 이름 매칭과 미매핑, 동명이업종, null 후보를 구분해 저장한다")
     fun normalize_industryCandidates_persistsNameUnmappedAmbiguousAndNullStatuses() {
-        val sourcePayload = port.insertIfAbsent(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
+        val sourcePayload = insertPayload(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
         insertBidNotice("R25BK00937461", "000")
         insertIndustry(code = "0037", name = "전기공사업")
         insertIndustry(code = "9001", name = "동명이업종")
@@ -181,7 +174,6 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
                 ),
             )
 
-        assertThat(result.status).isEqualTo(BidNoticeLicenseLimitSourcePayloadStatus.PROCESSED)
         assertThat(result.indexedIndustryCount).isEqualTo(1)
         assertThat(activeIndustryIndexCodes()).containsExactly("0037")
 
@@ -215,8 +207,8 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     @Test
     @DisplayName("재정규화는 이번 결과에서 빠진 공고-업종 검색 인덱스를 soft-delete한다")
     fun normalize_reprocessedBidNotice_deactivatesStaleIndustryIndexes() {
-        val firstPayload = port.insertIfAbsent(insertCommand(requestKey = "$REQUEST_KEY:first", itemCount = 1))
-        val secondPayload = port.insertIfAbsent(insertCommand(requestKey = "$REQUEST_KEY:second", itemCount = 1))
+        val firstPayload = insertPayload(insertCommand(requestKey = "$REQUEST_KEY:first", itemCount = 1))
+        val secondPayload = insertPayload(insertCommand(requestKey = "$REQUEST_KEY:second", itemCount = 1))
         insertBidNotice("R25BK00937461", "000")
         insertIndustry(code = "0037", name = "전기공사업")
         insertIndustry(code = "0036", name = "정보통신공사업")
@@ -257,7 +249,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     @Test
     @DisplayName("정규화는 parse failure와 공고 미매칭을 실패로 저장하고 부분 성공 상태를 계산한다")
     fun normalize_failures_persistsFailuresAndPartialStatus() {
-        val sourcePayload = port.insertIfAbsent(insertCommand(requestKey = REQUEST_KEY, itemCount = 3))
+        val sourcePayload = insertPayload(insertCommand(requestKey = REQUEST_KEY, itemCount = 3))
         insertBidNotice("R25BK00937461", "000")
         insertIndustry(code = "0037", name = "전기공사업")
 
@@ -295,7 +287,6 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
                 ),
             )
 
-        assertThat(result.status).isEqualTo(BidNoticeLicenseLimitSourcePayloadStatus.PARTIALLY_PROCESSED)
         assertThat(result.succeededItemCount).isEqualTo(1)
         assertThat(result.failedItemCount).isEqualTo(2)
         assertThat(queryForInt("SELECT COUNT(*) FROM bid_notice_license_limit_failures")).isEqualTo(2)
@@ -308,9 +299,9 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("정규화 가능한 item이 없으면 FAILED 상태가 된다")
-    fun normalize_allItemsFailed_returnsFailedStatus() {
-        val sourcePayload = port.insertIfAbsent(insertCommand(requestKey = REQUEST_KEY, itemCount = 1))
+    @DisplayName("정규화 가능한 item이 없으면 실패 건수를 반환한다")
+    fun normalize_allItemsFailed_returnsFailedCount() {
+        val sourcePayload = insertPayload(insertCommand(requestKey = REQUEST_KEY, itemCount = 1))
 
         val result =
             port.normalize(
@@ -321,17 +312,16 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
                 ),
             )
 
-        assertThat(result.status).isEqualTo(BidNoticeLicenseLimitSourcePayloadStatus.FAILED)
         assertThat(result.succeededItemCount).isZero()
         assertThat(result.failedItemCount).isEqualTo(1)
     }
 
     @Test
-    @DisplayName("WINDOW 범위 밖 item은 원문 건수에 남기고 성공과 실패 0건의 PROCESSED 상태로 완료한다")
-    fun normalize_windowOutOfScopeItems_preservesRawItemCountAndReturnsProcessed() {
+    @DisplayName("WINDOW 범위 밖 item은 원문 건수에 남기고 성공과 실패 건수에는 포함하지 않는다")
+    fun normalize_windowOutOfScopeItems_preservesRawItemCountAndReturnsZeroCounts() {
         val collectionRunId = insertCollectionRun()
         val sourcePayload =
-            port.insertIfAbsent(
+            insertPayload(
                 insertCommand(
                     requestKey = REQUEST_KEY,
                     itemCount = 2,
@@ -352,7 +342,6 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
                 ),
             )
 
-        assertThat(result.status).isEqualTo(BidNoticeLicenseLimitSourcePayloadStatus.PROCESSED)
         assertThat(result.itemCount).isEqualTo(2)
         assertThat(result.succeededItemCount).isZero()
         assertThat(result.failedItemCount).isZero()
@@ -370,6 +359,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         collectionOperation: NaraCollectionRunOperation? = null,
     ): BidNoticeLicenseLimitSourcePayloadInsertCommand =
         BidNoticeLicenseLimitSourcePayloadInsertCommand(
+            processingJobId = nextProcessingJobId++,
             source = "NARA",
             operation = "getBidPblancListInfoLicenseLimit",
             requestKey = requestKey,
@@ -384,6 +374,23 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
             collectionRunId = collectionRunId,
             collectionOperation = collectionOperation,
         )
+
+    private fun insertPayload(command: BidNoticeLicenseLimitSourcePayloadInsertCommand): BidNoticeLicenseLimitSourcePayloadResult {
+        jdbcTemplate.update(
+            """
+            INSERT INTO nara_source_payload_processing_jobs (
+                id, payload_type, request_key, collection_run_id, collection_operation, page_no, status, item_count
+            ) VALUES (?, 'LICENSE_LIMIT', ?, ?, ?, ?, 'RECEIVED', ?)
+            """.trimIndent(),
+            command.processingJobId,
+            command.requestKey,
+            command.collectionRunId,
+            command.collectionOperation?.name,
+            if (command.collectionRunId == null) null else 1,
+            command.itemCount,
+        )
+        return port.insert(command)
+    }
 
     private fun normalizeCommand(
         sourcePayloadId: Long,

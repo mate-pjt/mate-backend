@@ -8,4 +8,5 @@ package kr.co.mate.mate_api.domain.nara.entity.enums
 enum class NaraSourcePayloadType {
     PARTICIPATION_REGION,
     BID_NOTICE_LIST,
+    LICENSE_LIMIT,
 }

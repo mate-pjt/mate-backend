@@ -208,6 +208,7 @@ class NaraCollectionRunPersistenceAdapterTest {
         val bidNoticeId = insertBidNotice("PARTIAL-LICENSE", "00")
         insertRunNotice(run.collectionRunId, bidNoticeId, "PARTIAL-LICENSE", "00")
         port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        insertLicenseLimitPayload(run.collectionRunId)
 
         val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
 
@@ -267,6 +268,28 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("같은 공고에 정상 row와 실패 row가 함께 있으면 HAS_ROWS를 우선 확정한다")
+    fun completeOperation_licenseLimitWithRowsAndFailure_prioritizesHasRows() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "license-has-rows-priority"))
+        val noticeId = insertBidNotice("HAS-ROWS-FAILURE", "00")
+        insertRunNotice(run.collectionRunId, noticeId, "HAS-ROWS-FAILURE", "00")
+        val payloadId =
+            insertLicenseLimitPayload(
+                collectionRunId = run.collectionRunId,
+                status = "PARTIALLY_PROCESSED",
+                failedItemCount = 1,
+            )
+        insertLicenseLimitGroup(payloadId, noticeId, "HAS-ROWS-FAILURE", "00")
+        insertLicenseLimitFailure(payloadId, "HAS-ROWS-FAILURE", "00")
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.PARTIALLY_FAILED)
+        assertThat(enrichmentStatus(noticeId)).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS.name)
+    }
+
+    @Test
     @DisplayName("공고 목록이 0건이면 면허제한 원문 JSON 없이도 면허제한 작업을 완료한다")
     fun completeOperation_emptyLicenseLimitWithoutPayload_marksOperationCompleted() {
         val run = saveAndCompleteEmptyBidNoticeList()
@@ -311,6 +334,42 @@ class NaraCollectionRunPersistenceAdapterTest {
         assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
     }
 
+    @ParameterizedTest(name = "면허제한 Job 상태={0}")
+    @ValueSource(strings = ["RECEIVED", "FAILED"])
+    @DisplayName("공고가 있는 면허제한 작업은 처리 중이거나 최종 실패한 Job이 있으면 완료를 거부한다")
+    fun completeOperation_licenseLimitWithInvalidJobStatus_throwsMateException(status: String) {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "license-invalid-status-$status"))
+        val noticeId = insertBidNotice("INVALID-LIC-$status", "00")
+        insertRunNotice(run.collectionRunId, noticeId, "INVALID-LIC-$status", "00")
+        insertBidNoticeListPayload(run.collectionRunId, pageNo = 2)
+        insertLicenseLimitPayload(run.collectionRunId, status = status, failedItemCount = if (status == "FAILED") 1 else 0)
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+        }.isInstanceOf(MateException::class.java)
+
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+    }
+
+    @Test
+    @DisplayName("공고가 있는 면허제한 작업에 원문 Job이 없으면 완료를 거부한다")
+    fun completeOperation_licenseLimitWithoutJobs_throwsMateException() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "license-without-jobs"))
+        val noticeId = insertBidNotice("WITHOUT-LICENSE-JOB", "00")
+        insertRunNotice(run.collectionRunId, noticeId, "WITHOUT-LICENSE-JOB", "00")
+        insertBidNoticeListPayload(run.collectionRunId, pageNo = 2)
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+        }.isInstanceOf(MateException::class.java)
+
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+    }
+
     @Test
     @DisplayName("면허제한 원문 JSON 처리 실패가 있으면 작업과 실행 묶음을 PARTIALLY_FAILED로 완료한다")
     fun completeOperation_licenseLimitWithFailedPayload_marksPartiallyFailed() {
@@ -337,7 +396,7 @@ class NaraCollectionRunPersistenceAdapterTest {
         assertThat(result.failedCount).isEqualTo(1)
         assertThat(result.noRowsCount).isZero()
         assertThat(operationErrorMessage(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
-            .contains("failedCount=1")
+            .contains("partiallyProcessedCount=1", "failedItemCount=1")
         assertThat(enrichmentStatus(bidNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
     }
 
@@ -885,34 +944,62 @@ class NaraCollectionRunPersistenceAdapterTest {
         collectionRunId: Long,
         status: String = "PROCESSED",
         failedItemCount: Int = 0,
-    ): Long =
-        jdbcTemplate.queryForObject(
+    ): Long {
+        val succeededItemCount =
+            when (status) {
+                "PARTIALLY_PROCESSED" -> 1
+                "PROCESSED" -> 1
+                else -> 0
+            }
+        val itemCount = succeededItemCount + failedItemCount
+        val requestKey = "license-limit-payload-$collectionRunId-${rowCount("nara_source_payload_processing_jobs") + 1}"
+        val processingJobId =
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO nara_source_payload_processing_jobs (
+                    payload_type,
+                    request_key,
+                    collection_run_id,
+                    collection_operation,
+                    status,
+                    processing_attempt_count,
+                    item_count,
+                    succeeded_item_count,
+                    failed_item_count,
+                    excluded_item_count
+                ) VALUES ('LICENSE_LIMIT', ?, ?, 'LICENSE_LIMIT', ?, 1, ?, ?, ?, 0)
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                requestKey,
+                collectionRunId,
+                status,
+                itemCount,
+                succeededItemCount,
+                failedItemCount,
+            ) ?: error("면허제한 공통 Job 테스트 데이터 id를 만들 수 없습니다.")
+
+        return jdbcTemplate.queryForObject(
             """
             INSERT INTO bid_notice_license_limit_source_payloads (
+                processing_job_id,
                 source,
                 operation,
                 request_key,
                 request_params,
                 payload_json,
                 fetched_at,
-                processed_at,
-                status,
                 item_count,
-                succeeded_item_count,
-                failed_item_count,
                 collection_run_id,
                 collection_operation,
                 request_scope
             ) VALUES (
+                ?,
                 'NARA',
                 'getBidPblancListInfoLicenseLimit',
                 ?,
                 CAST('{}' AS jsonb),
                 CAST('{}' AS jsonb),
-                ?,
-                ?,
-                ?,
-                1,
                 ?,
                 ?,
                 ?,
@@ -922,14 +1009,13 @@ class NaraCollectionRunPersistenceAdapterTest {
             RETURNING id
             """.trimIndent(),
             Long::class.java,
-            "license-limit-payload-$collectionRunId",
+            processingJobId,
+            requestKey,
             OffsetDateTime.parse("2026-07-07T10:10:00+09:00"),
-            OffsetDateTime.parse("2026-07-07T10:10:30+09:00"),
-            status,
-            1 - failedItemCount,
-            failedItemCount,
+            itemCount,
             collectionRunId,
         ) ?: error("면허제한 원문 JSON 저장 테스트 데이터 id를 만들 수 없습니다.")
+    }
 
     private fun insertLicenseLimitGroup(
         sourcePayloadId: Long,
