@@ -6,7 +6,7 @@ import org.springframework.validation.annotation.Validated
 import java.time.Duration
 
 /**
- * source payload 비동기 처리와 복구 작업에서 함께 사용하는 설정이다.
+ * 나라장터 원문 공통 Job의 비동기 처리, 재시도, 복구 작업에서 함께 사용하는 설정이다.
  */
 @Validated
 @ConfigurationProperties(prefix = "mate.source-payload")

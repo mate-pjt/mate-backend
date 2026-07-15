@@ -5,7 +5,7 @@ import kr.co.mate.mate_api.application.port.input.bid.sourcepayload.NaraSourcePa
 import kr.co.mate.mate_api.application.port.input.bid.sourcepayload.NaraSourcePayloadIngestionUseCase
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
-import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
@@ -137,7 +137,7 @@ class NaraSourcePayloadControllerSecurityTest {
         NaraSourcePayloadIngestResult(
             id = 101L,
             requestKey = REQUEST_KEY,
-            status = SourcePayloadStatus.RECEIVED,
+            status = NaraSourcePayloadJobStatus.RECEIVED,
             duplicate = false,
         )
 

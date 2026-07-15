@@ -4,13 +4,14 @@ import kr.co.mate.mate_api.adapter.input.web.bid.request.NaraSourcePayloadIngest
 import kr.co.mate.mate_api.adapter.input.web.bid.response.NaraSourcePayloadIngestResponse
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
-import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.autoconfigure.json.JsonTest
@@ -158,7 +159,7 @@ class NaraSourcePayloadIngestJsonTest {
             NaraSourcePayloadIngestResponse(
                 id = 101L,
                 requestKey = REQUEST_KEY,
-                status = SourcePayloadStatus.RECEIVED,
+                status = NaraSourcePayloadJobStatus.RECEIVED,
                 duplicate = duplicate,
             )
 
@@ -170,6 +171,17 @@ class NaraSourcePayloadIngestJsonTest {
         assertThat(json["status"].stringValue()).isEqualTo("RECEIVED")
         assertThat(json["duplicate"].isBoolean).isTrue()
         assertThat(json["duplicate"].asBoolean()).isEqualTo(duplicate)
+    }
+
+    @DisplayName("공통 Job 상태 enum을 사용해도 기존 HTTP 상태 문자열을 그대로 직렬화한다")
+    @ParameterizedTest(name = "status={0}")
+    @EnumSource(NaraSourcePayloadJobStatus::class)
+    fun serialize_commonJobStatus_preservesExistingStatusString(status: NaraSourcePayloadJobStatus) {
+        val response = NaraSourcePayloadIngestResponse(101L, REQUEST_KEY, status, false)
+
+        val json = jsonMapper.readTree(jsonMapper.writeValueAsString(response))
+
+        assertThat(json["status"].stringValue()).isEqualTo(status.name)
     }
 
     private fun deserialize(json: String): NaraSourcePayloadIngestRequest =

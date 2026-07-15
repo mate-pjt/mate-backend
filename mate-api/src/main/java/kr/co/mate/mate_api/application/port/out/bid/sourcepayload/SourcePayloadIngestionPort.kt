@@ -5,4 +5,6 @@ import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.result.SourceP
 
 interface SourcePayloadIngestionPort {
     fun insertIfAbsent(command: SourcePayloadInsertCommand): SourcePayloadInsertResult
+
+    fun findByProcessingJobId(processingJobId: Long): SourcePayloadInsertResult?
 }

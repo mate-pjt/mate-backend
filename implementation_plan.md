@@ -1,9 +1,10 @@
-# MAT-37 공통 Source Payload Job 기반과 참가가능지역 복구 설계
+# MAT-38 공고 목록 원문 처리를 공통 비동기 Job으로 이전
 
 ```yaml
-active_track: MAT-37-participation-region-payload-claim-recovery
-linear_issue: MAT-37
-parent_issue: MAT-15
+status: approved
+readiness: ready
+active_track: MAT-38-bid-notice-list-common-processing-job
+linear_issue: MAT-38
 repo: mate-backend
 workflow: design
 phase: approved
@@ -12,648 +13,415 @@ owner: design
 
 ## 0. 한눈에 보는 결정
 
-나라장터 원본 JSON과 그 원본을 처리하는 실행 상태를 한 테이블에 섞지 않는다.
+일반 공고 목록 원문 처리에서 사용하던 전용 상태 관리, worker 선점, 재시도, 복구 코드를 제거하고 MAT-37에서 만든 공통 나라장터 원문 처리 Job을 사용한다.
 
 ```text
-Collection Run
-  -> 이번 시간 범위의 수집 묶음
-
-Source Payload Processing Job
-  -> 누가 처리 중인지, 몇 번 시도했는지, 언제 재시도할지 관리하는 실행 장부
-
-도메인별 Source Payload
-  -> 나라장터에서 받은 요청 조건과 원본 JSON을 변형 없이 보존하는 증거
-
-도메인 결과 테이블
-  -> 서비스 조회, 필터, 추천에 사용하는 정규화 데이터
+Airflow 원문 전달
+-> 공통 Job + 공고 목록 원문을 같은 transaction에서 저장
+-> HTTP 접수 완료
+-> commit 이후 jobId를 공통 실행기에 제출
+-> 공통 worker가 DB에서 처리권 선점
+-> transaction 밖에서 JSON 파싱
+-> 짧은 transaction에서 공고, 실패 기록, Job 상태를 함께 확정
+-> Airflow는 Job 집계를 확인한 뒤 BID_NOTICE_LIST 완료 요청
 ```
 
-MAT-37에서는 공통 Job 기반을 만들고 `PARTICIPATION_REGION`을 첫 적용 대상으로 완성한다. 기존 일반 공고 원본 처리 구조를 같은 Job으로 옮기는 작업은 후속 이슈로 분리한다.
+이번 작업은 공고 파싱 규칙을 새로 만드는 작업이 아니다. 기존 공고 목록 처리에서 검증된 파서, 공고 upsert, 실패 기록, Collection Run 공고 연결 규칙을 그대로 보존하고 실행 장부만 공통 Job으로 이전한다.
 
 ## 1. 해결하려는 문제
 
-현재 참가가능지역 원본은 저장 후 이벤트를 통해 비동기로 처리하지만, 다음 상황을 안전하게 다루지 못한다.
+현재 일반 공고 목록 원문 테이블 `bid_notice_source_payloads`는 다음 책임을 함께 가지고 있다.
 
-- 서버가 여러 대일 때 같은 원본을 동시에 처리할 수 있다.
-- 처리 중 서버가 종료되면 원본이 `RECEIVED` 또는 불완전한 상태로 방치될 수 있다.
-- 예상하지 못한 예외를 바로 `FAILED`로 확정하여 일시적 DB 오류도 재시도하지 못한다.
-- 앞으로 기초금액, 첨부파일 메타데이터 등 원본 종류가 추가되면 각 테이블에 선점·재시도 컬럼과 복구 스케줄러가 반복된다.
-- 원본 보존 책임과 실행 제어 책임이 한 테이블에 섞여 있다.
+- 나라장터 요청 조건과 원문 JSON 보존
+- 처리 상태와 시도 횟수 관리
+- 처리권 token과 시작 시각 관리
+- 재시도 시각과 최종 처리 건수 관리
 
-최종 목표는 모든 나라장터 원본 처리 흐름이 같은 실행 원리를 공유하는 것이다.
+반면 참가가능지역은 이미 다음처럼 분리됐다.
 
 ```text
-원본 저장
--> backend 비동기 정규화
--> Airflow가 처리 상태 확인
--> operation complete
+nara_source_payload_processing_jobs
+-> 처리권, 상태, 재시도, 처리 건수
+
+bid_notice_participation_region_source_payloads
+-> 요청 조건과 나라장터 원문 JSON
 ```
+
+공고 목록만 전용 실행 구조를 유지하면 기초금액, 첨부파일, AI 처리 같은 후속 작업이 추가될 때마다 claim, recovery, retry 코드를 반복하게 된다. MAT-38에서는 일반 공고 목록도 공통 Job 계약에 맞춘다.
 
 ## 2. 범위
 
 ### 포함
 
-- 공통 처리 장부 `nara_source_payload_processing_jobs`
-- 공통 처리 상태와 Job 종류
-- DB 조건부 UPDATE 기반 작업권 선점
-- `processing_token` 기반 오래된 작업자 차단
-- 재시도 대기와 stale 작업 복구
-- 공통 dispatcher, coordinator, recovery scheduler
-- 플랫폼 스레드 4개와 bounded queue 100개의 전용 실행기
-- 참가가능지역 원본 저장과 Job의 1:1 연결
-- 참가가능지역 처리 결과의 원자적 확정
-- 참가가능지역 기존 데이터의 Job 이관
-- 이후 readiness API가 Job 상태를 집계할 수 있는 조회 포트
+- 공통 Job 종류에 `BID_NOTICE_LIST` 추가
+- `bid_notice_source_payloads`와 공통 Job의 1:1 연결
+- Job과 원문을 하나의 짧은 transaction에서 멱등 저장
+- 기존 공고 파서와 upsert를 공통 handler에서 재사용
+- 공고 결과와 Job 최종 상태의 원자적 확정
+- 공통 재시도, 처리권 token, stale recovery 적용
+- BID_NOTICE_LIST 완료 판단을 공통 Job 집계 기준으로 변경
+- 기존 일반 공고 전용 비동기 처리 및 복구 경로 제거
 
-### 제외
+### 포함하지 않음
 
-- 일반 공고, 면허제한, 업종 원본을 공통 Job으로 옮기는 작업
 - Airflow DAG 변경
-- readiness HTTP API 구현(MAT-36)
-- 업종 snapshot staging과 publish
-- 기초금액, 첨부파일, AI 작업 구현
-- 관리자 수동 재처리 UI
-- 원본 보존 기간을 실제 삭제 배치로 구현하는 작업
+- MAT-36 readiness HTTP API
+- 면허제한의 공통 Job 이전
+- 관리자 수동 재처리 API와 repair DAG
+- 나라장터 파싱 필드 추가 또는 공고 도메인 변경
+- 물품·용역 수집 확대
+- 동시 실행 수와 DB pool 기본값 변경
 
-## 3. 왜 Job과 원본을 분리하는가
+## 3. 반드시 유지할 기존 동작
 
-### 3.1 Job은 실행 장부다
+### 3.1 중복 접수
 
-Job은 다음 질문에 답한다.
-
-- 이 요청은 이미 접수됐는가?
-- 지금 처리 가능한가?
-- 어느 서버가 처리권을 가지고 있는가?
-- 몇 번째 처리 시도인가?
-- 다음 재시도 시각은 언제인가?
-- 전체 몇 건 중 몇 건이 성공·실패했는가?
-- Airflow가 다음 단계로 넘어가도 되는가?
-
-Job에는 JSON 원문을 넣지 않는다. recovery scheduler는 작은 Job row만 읽고 처리할 ID만 실행기에 제출한다.
-
-### 3.2 도메인 Source Payload는 외부 원본 증거다
-
-참가가능지역 원본 테이블은 다음 내용을 보존한다.
-
-- 어떤 나라장터 API operation을 호출했는가
-- 어떤 요청 파라미터를 보냈는가
-- 실제 응답 JSON은 무엇인가
-- 언제 가져왔는가
-- window 수집인지 공고 단건 repair인지
-- 단건 요청이면 원본 공고번호와 차수는 무엇인가
-
-원본에는 작업권, 재시도 횟수, 다음 재시도 시각을 저장하지 않는다.
-
-### 3.3 결과 테이블은 서비스 데이터다
-
-`bid_notice_participation_regions`는 원본을 매번 해석하지 않고 조회·필터·추천에 사용하는 결과다. 각 결과 row는 `source_payload_id`를 유지하여 어떤 원본에서 만들어졌는지 추적한다.
-
-## 4. 실제 데이터 예시
-
-Airflow가 10:00~10:29 참가가능지역 API 두 페이지를 수집했다고 가정한다.
-
-### 4.1 수집 실행
-
-`nara_collection_runs`
-
-| id | collection_run_key | window_start | window_end | status |
-|---:|---|---|---|---|
-| 200 | `20260713_1000_1029` | 10:00 | 10:29 | RUNNING |
-
-`nara_collection_run_operations`
-
-| id | collection_run_id | operation | status | total_count |
-|---:|---:|---|---|---:|
-| 801 | 200 | PARTICIPATION_REGION | RUNNING | 0 |
-
-### 4.2 처리 Job
-
-`nara_source_payload_processing_jobs`
-
-| id | payload_type | request_key | run_id | collection_operation | page_no | status | attempt |
-|---:|---|---|---:|---|---:|---|---:|
-| 5001 | PARTICIPATION_REGION | `pr:200:1` | 200 | PARTICIPATION_REGION | 1 | RECEIVED | 0 |
-| 5002 | PARTICIPATION_REGION | `pr:200:2` | 200 | PARTICIPATION_REGION | 2 | RECEIVED | 0 |
-
-`request_key`는 중복 접수를 막는 식별자다. 사람이 보기에 API와 실행 정보를 일부 포함할 수 있지만, 애플리케이션은 문자열을 파싱하지 않고 `payload_type`, `collection_run_id`, `collection_operation`, `page_no` 구조화 컬럼을 사용한다.
-
-### 4.3 참가가능지역 원본
-
-`bid_notice_participation_region_source_payloads`
-
-| id | processing_job_id | source | operation | request_scope | payload_json |
-|---:|---:|---|---|---|---|
-| 7001 | 5001 | NARA | 참가가능지역조회 | WINDOW | `{ pageNo: 1, items: [...] }` |
-| 7002 | 5002 | NARA | 참가가능지역조회 | WINDOW | `{ pageNo: 2, items: [...] }` |
-
-Job 5001과 원본 7001은 1:1이다. Job이 실행 상태를 관리하고, 처리기는 Job ID로 참가가능지역 원본을 찾아 읽는다.
-
-### 4.4 처리 결과
-
-Job 5001 원본에 정상 99건과 형식 오류 1건이 있었다고 가정한다.
-
-`bid_notice_participation_regions`
+`requestKey`가 처음이면 Job과 원문을 새로 저장한다. 같은 키가 다시 오면 기존 Job과 원문을 반환하고 `duplicate=true`로 응답한다.
 
 ```text
-정상 99건 저장
-source_payload_id = 7001
+첫 요청  -> 201 Created, duplicate=false, 비동기 이벤트 발행
+재요청   -> 200 OK, duplicate=true, 기존 결과 반환, 이벤트 미발행
 ```
 
-`bid_notice_participation_region_failures`
+중복 HTTP 요청은 수동 재처리 명령이 아니다. 최종 실패 Job도 같은 원문 접수 API로 자동 재실행하지 않는다.
+
+### 3.2 파싱과 공고 저장
+
+- `NaraBidNoticePayloadParser`의 envelope/item 파싱 규칙을 유지한다.
+- 정상 공고는 기존 source key 기준으로 upsert한다.
+- Collection Run 요청이면 정상 파싱된 공고를 `nara_collection_run_notices`에 기록한다.
+- item 단위 오류는 기존 실패 테이블에 원문 item과 함께 기록한다.
+- 동일 원문 재처리는 공고와 실패 기록을 중복 생성하지 않아야 한다.
+
+### 3.3 오류 분류
+
+- item 데이터 오류: 정상 item을 보존하고 최종 상태를 계산한다.
+- envelope 전체 오류처럼 같은 원문을 다시 읽어도 해결되지 않는 오류: 즉시 `FAILED`로 확정한다.
+- DB 연결 실패처럼 다시 시도하면 해결될 수 있는 오류: 공통 Job을 `RETRY_WAIT`로 전환한다.
+- 최대 처리 시도 횟수는 기존 공통 정책대로 3회다.
+
+## 4. 이번 이전에서 바로잡을 동작
+
+### 4.1 정상 반영 0건은 부분 성공이 아니다
+
+기존 `SourcePayloadPageWriter`는 item 실패가 하나라도 있으면 성공 건수와 관계없이 부분 성공으로 계산할 수 있다. 공통 Job의 표준 상태는 다음과 같다.
+
+| 정상 반영 | item 실패 | Job 상태 |
+|---:|---:|---|
+| 100 | 0 | `PROCESSED` |
+| 99 | 1 | `PARTIALLY_PROCESSED` |
+| 0 | 100 | `FAILED` |
+
+정상 반영 결과가 없는 페이지는 수집 누락으로 이어질 수 있으므로 BID_NOTICE_LIST 완료를 허용하지 않는다.
+
+### 4.2 공고가 일부 저장돼도 모든 페이지 상태를 확인한다
+
+현재 완료 코드는 `nara_collection_run_notices`에 공고가 한 건이라도 있으면 다른 페이지의 처리 상태를 확인하지 않고 완료할 수 있다. 변경 후에는 공고 수와 관계없이 해당 run의 BID_NOTICE_LIST Job 전체를 먼저 집계한다.
 
 ```text
-오류 1건 저장
-source_payload_id = 7001
-item_index = 37
-error_code = REQUIRED_FIELD_MISSING
-raw_item_json = {...}
+RECEIVED / PROCESSING / RETRY_WAIT 존재
+-> 아직 처리 중이므로 완료 거부
+
+FAILED 존재
+-> 빠진 페이지가 있을 수 있으므로 완료 거부
+
+PROCESSED / PARTIALLY_PROCESSED만 존재
+-> 완료 가능
 ```
 
-Job 5001의 최종 상태:
+개별 item 실패만 있는 `PARTIALLY_PROCESSED`는 완료를 허용하되 Collection Run operation은 `PARTIALLY_FAILED`로 기록한다.
+
+### 4.3 공고 0건 실행 규칙은 유지한다
+
+공고 목록이 비어 있다는 사실만으로는 실제 API 결과가 0건이었는지 원문 전달을 빠뜨렸는지 알 수 없다.
+
+따라서 BID_NOTICE_LIST 0건 완료는 다음을 모두 만족해야 한다.
+
+- 이번 run에 연결된 공고 목록 Job이 한 건 이상 존재
+- 모든 Job이 `PROCESSED`
+- 모든 Job의 `item_count` 합계가 0
+
+보강 작업의 빈 실행 규칙과 혼동하지 않는다. 참가가능지역과 면허제한은 기반 공고가 0건이면 원문 없이 완료할 수 있지만 BID_NOTICE_LIST는 정상 처리된 빈 원문이 필요하다.
+
+## 5. 목표 데이터 구조
+
+### 5.1 공통 Job
+
+기존 `nara_source_payload_processing_jobs`를 그대로 사용하고 `payload_type`에 `BID_NOTICE_LIST`를 허용한다.
+
+Job에는 다음 실행 정보가 있다.
+
+- `request_key`
+- `collection_run_id`, `collection_operation`, `page_no`
+- `status`
+- `processing_token`, `processing_started_at`
+- `processing_attempt_count`, `next_retry_at`
+- `item_count`, 성공·실패·제외 건수
+- `processed_at`, `error_message`
+
+BID_NOTICE_LIST는 원문 item을 다른 run 범위 때문에 제외하지 않으므로 정상 처리에서는 `excluded_item_count=0`을 사용한다.
+
+### 5.2 공고 목록 원문 테이블
+
+`bid_notice_source_payloads`에는 원문 보존에 필요한 값만 남긴다.
+
+유지:
+
+- source, operation, collection mode
+- request key와 request params
+- payload JSON과 fetched time
+- 원문에서 계산한 item count
+- Collection Run 연결 정보
+- 생성·수정·삭제 시각
+
+최종 구조에 추가:
+
+- `processing_job_id BIGINT NOT NULL`
+- 공통 Job FK와 1:1 unique 제약
+
+제거:
+
+- `status`, `processed_at`, `error_message`
+- `processing_token`, `processing_started_at`
+- `processing_attempt_count`, `next_retry_at`
+- `succeeded_item_count`, `failed_item_count`
+- 위 컬럼에 딸린 index와 check constraint
+
+처리 상태의 유일한 원천은 공통 Job이다. 다만 이 최종 구조는 한 번에 적용하지 않는다. 첫 migration에서는 `processing_job_id`를 nullable로 추가하고 기존 실행 상태 컬럼을 유지한다. 애플리케이션이 공통 Job만 사용하도록 전환된 뒤 마지막 migration에서 `NOT NULL`로 강화하고 기존 컬럼을 제거한다.
+
+### 5.3 단계적 migration
+
+DB 구조는 `Expand -> Migrate -> Contract` 순서로 전환한다. 각 단계가 끝날 때 애플리케이션은 컴파일되고 해당 단계의 테스트를 통과해야 한다.
 
 ```text
-status = PARTIALLY_PROCESSED
-item_count = 100
-succeeded_item_count = 99
-failed_item_count = 1
-excluded_item_count = 0
+V17 Expand
+-> 공통 Job DB 제약에 BID_NOTICE_LIST 허용
+-> bid_notice_source_payloads.processing_job_id nullable 추가
+-> FK와 1:1 unique 제약 추가
+-> 기존 실행 상태 컬럼과 기존 코드는 유지
+
+애플리케이션 Migrate
+-> 접수, 비동기 처리, 완료 판단을 공통 Job 기준으로 이전
+-> 기존 컬럼이 물리적으로 남아 있어도 실행 상태의 원천으로 읽지 않음
+
+V18 Contract
+-> processing_job_id가 없는 원문이 있는지 검사
+-> 있으면 migration 중단 후 별도 이관
+-> 모두 연결됐으면 processing_job_id NOT NULL 적용
+-> 기존 실행 상태 컬럼, index, check constraint 제거
 ```
 
-WINDOW 응답에는 이번 collection run에 속하지 않는 공고가 포함될 수 있다. 이 경우 범위 밖 item은 성공이나 실패가 아니라 `excluded_item_count`로 기록한다.
+현재 환경에는 기존 원문 데이터가 없으므로 별도 backfill은 구현하지 않는다. 그렇더라도 V17은 기존 행의 존재만으로 실패하지 않으며 기존 구조를 파괴하지 않는다. 실제 데이터 유실 가능성이 생기는 검사는 기존 컬럼을 제거하는 V18에서 수행한다.
 
-```text
-원문 item_count = 100
-이번 run 정상 반영 = 20
-데이터 오류 = 0
-범위 밖 제외 = 80
+## 6. 애플리케이션 처리 흐름
 
-status = PROCESSED
-succeeded_item_count = 20
-failed_item_count = 0
-excluded_item_count = 80
-```
-
-`20 + 0 <= 100`처럼 이유를 알 수 없는 차이를 허용하지 않고 `20 + 0 + 80 = 100`으로 모든 원본 item의 처리 결과를 설명한다.
-
-## 5. DB 설계
-
-### 5.1 공통 Job 테이블
-
-새 Flyway migration에서 `nara_source_payload_processing_jobs`를 만든다.
-
-주요 컬럼:
-
-```text
-id
-payload_type
-request_key
-collection_run_id
-collection_operation
-page_no
-status
-processing_token
-processing_started_at
-processing_attempt_count
-next_retry_at
-item_count
-succeeded_item_count
-failed_item_count
-excluded_item_count
-processed_at
-error_message
-created_at
-updated_at
-deleted_at
-```
-
-`payload_type`은 공통 coordinator가 처리기를 선택하는 값이다.
-
-```text
-현재: PARTICIPATION_REGION
-후속: BID_NOTICE_LIST, LICENSE_LIMIT, INDUSTRY_MASTER, BASE_AMOUNT 등
-```
-
-원본 테이블의 `operation`은 나라장터에서 호출한 API 종류를 뜻한다. Job의 `payload_type`과 의미가 다르므로 두 값을 구분한다.
-
-### 5.2 처리 상태
-
-공통 Job 상태는 다음 여섯 개다.
-
-| 상태 | 의미 |
-|---|---|
-| RECEIVED | Job과 원본이 저장됐지만 처리권을 잡지 않은 상태 |
-| PROCESSING | 한 worker가 token으로 처리권을 가진 상태 |
-| RETRY_WAIT | 일시적 실패 후 다음 재시도 시각을 기다리는 상태 |
-| PROCESSED | 모든 대상 item을 정상 반영한 상태 |
-| PARTIALLY_PROCESSED | 정상 item과 데이터 오류 item이 함께 있는 상태 |
-| FAILED | 정상 반영 item이 없거나 최대 재시도를 소진한 상태 |
-
-지역명 매칭 결과인 `MATCHED_EXACT`, `UNMATCHED`, `NEEDS_REVIEW`와 Job 처리 상태는 별개다. 매칭되지 않은 지역도 원문 item을 정상적으로 처리한 결과일 수 있다.
-
-### 5.3 DB 제약조건
-
-- `request_key`는 UNIQUE, NOT NULL, blank 금지
-- `processing_attempt_count`와 count 컬럼은 음수 금지
-- `PROCESSING`이면 token과 시작 시각 필수
-- `RETRY_WAIT`이면 `next_retry_at` 필수
-- `PROCESSED`, `PARTIALLY_PROCESSED`이면 네 count가 모두 존재하고 `item_count = succeeded + failed + excluded`가 성립
-- `PROCESSED`이면 실패 건수 0
-- `PARTIALLY_PROCESSED`이면 성공·실패 건수가 모두 1 이상
-- `collection_run_id`와 `collection_operation`은 함께 존재하거나 함께 null
-- 참가가능지역 원본의 `processing_job_id`는 UNIQUE, NOT NULL
-- 원본의 `processing_job_id`는 Job을 참조하고 `ON DELETE RESTRICT`
-- window page Job은 `(collection_run_id, collection_operation, page_no)` 활성 row 기준 UNIQUE
-
-`excluded_item_count`는 원문에는 있지만 현재 Job의 처리 범위에서 의도적으로 제외한 item 수다. `request_scope`를 Job에 복제하지 않으면서 WINDOW 범위 밖 item과 처리 누락을 구분한다.
-
-Job과 원본은 같은 감사 수명을 가진다. 한쪽만 지우지 않으며, 삭제 정책을 구현할 때 Job과 원본을 같은 작업에서 정리한다.
-
-DB FK는 `원본 없는 Job`까지 직접 막지는 못한다. 공통 Job 하나가 참가가능지역, 공고, 업종처럼 서로 다른 원본 테이블 중 하나와 연결되는 구조라 단일 FK로 반대 방향을 표현할 수 없기 때문이다.
-
-따라서 보장 범위를 다음처럼 나눈다.
-
-- DB: Job 없는 원본 금지, 한 Job에 같은 도메인 원본이 둘 이상 연결되는 것 금지
-- ingest 트랜잭션: Job과 원본을 항상 함께 생성하고 어느 한쪽이 실패하면 전체 rollback
-- handler: payload type에 해당하는 원본이 없으면 영구 처리 실패로 기록
-- 검증 테스트: 정상 ingest 경로에서 orphan Job이 생성되지 않음을 확인
-
-### 5.4 인덱스
-
-용도별로 작은 partial index를 둔다.
-
-```text
-UNIQUE(request_key)
-
-(status, created_at, id)
-WHERE status = 'RECEIVED' AND deleted_at IS NULL
-
-(status, next_retry_at, id)
-WHERE status = 'RETRY_WAIT' AND deleted_at IS NULL
-
-(status, processing_started_at, id)
-WHERE status = 'PROCESSING' AND deleted_at IS NULL
-
-(collection_run_id, collection_operation, status)
-WHERE collection_run_id IS NOT NULL AND deleted_at IS NULL
-```
-
-복구 스케줄러와 readiness 집계가 전체 원본 JSON 테이블을 훑지 않도록 하기 위한 인덱스다.
-
-### 5.5 기존 참가가능지역 데이터 이관
-
-기존 원본 row마다 Job을 한 건 생성한 뒤 `processing_job_id`로 연결한다.
-
-- 기존 `request_key`, collection run, operation, 상태, count, 오류 정보는 Job으로 이동
-- 기존 terminal row의 `excluded_item_count`는 `item_count - succeeded_item_count - failed_item_count`로 backfill
-- `request_params`, `payload_json`, `fetched_at`, request scope, 원본 공고번호는 원본 테이블에 유지
-- 기존 terminal 상태는 같은 공통 상태로 보존
-- 연결되지 않은 원본이 0건인지 migration 마지막에 검증
-- 검증 후 원본 테이블에서 실행 상태용 중복 컬럼을 제거
-
-과거 데이터가 존재하는 환경에서도 중간에 Job 없는 원본이 노출되지 않도록 하나의 migration 트랜잭션으로 수행한다.
-
-## 6. 처리 흐름과 트랜잭션 경계
-
-### 6.1 원본 접수 트랜잭션
+### 6.1 접수 transaction
 
 ```text
 BEGIN
-1. request_key로 Job INSERT ON CONFLICT DO NOTHING
-2. 신규 Job이면 참가가능지역 원본 INSERT
-3. 중복이면 기존 Job과 연결 원본 조회
+requestKey 기준 공통 Job insert-if-absent
+신규 Job이면 processing_job_id를 포함해 공고 목록 원문 저장
+중복 Job이면 연결된 기존 원문 조회
+Job과 원문의 신규/중복 결과가 어긋나면 내부 오류
 COMMIT
-4. 신규 Job만 AFTER_COMMIT 이벤트 발행
+신규 Job만 AFTER_COMMIT 이벤트 발행
 ```
 
-Job만 저장되고 원본이 없는 상태 또는 원본만 저장되고 Job이 없는 상태를 만들지 않는다. 동시에 같은 `request_key`가 들어오면 DB UNIQUE 제약이 한 요청만 신규로 만든다.
+WINDOW 요청은 `collectionRunId`, `collectionOperation=BID_NOTICE_LIST`, 양의 `pageNo`를 필수로 검증한다. 같은 run의 같은 operation/page를 다른 request key로 중복 저장하지 못하게 공통 Job unique index를 그대로 사용한다.
 
-API 응답은 기존 계약을 유지한다.
+기존 외부 응답의 `id`, `requestKey`, `status`, `duplicate` 모양은 유지한다. 응답의 상태는 공통 Job 상태를 사용한다.
 
-- `sourcePayloadId`: 도메인 원본 ID
-- `status`: 연결된 Job 상태
-- `duplicate`: 기존 request key 여부
+### 6.2 비동기 실행과 처리권
 
-외부 호출자가 공통 Job ID를 알아야 할 요구가 없으므로 응답에 Job ID는 추가하지 않는다.
-
-### 6.2 실행기 제출
-
-commit 이후 실행기에는 JSON이 아니라 `jobId` 하나만 제출한다.
+공통 dispatcher에는 JSON이 아니라 `jobId`만 제출한다. 공통 coordinator가 다음 순서로 실행한다.
 
 ```text
-HTTP 요청 thread
--> commit
--> AFTER_COMMIT listener
--> bounded queue에 jobId를 가진 작은 Runnable 제출
+jobId 수신
+-> DB 조건부 UPDATE로 processing token 획득
+-> BID_NOTICE_LIST handler 선택
+-> 원문 조회와 JSON 파싱
+-> 결과 확정기 호출
 ```
 
-queue가 가득 차거나 서버가 commit 직후 종료돼도 Job은 `RECEIVED`로 DB에 남는다. recovery scheduler가 다시 제출한다.
-
-`TaskRejectedException`은 AFTER_COMMIT listener 경계에서 잡아 로그와 metric으로 남긴다. 원본과 Job 저장은 이미 성공했으므로 HTTP 요청을 저장 실패처럼 응답하지 않는다.
-
-### 6.3 작업권 선점
-
-worker가 실행을 시작한 시점에 DB에서 Job을 선점한다.
-
-```sql
-UPDATE nara_source_payload_processing_jobs
-SET status = 'PROCESSING',
-    processing_token = :newToken,
-    processing_started_at = :now,
-    processing_attempt_count = processing_attempt_count + 1,
-    next_retry_at = NULL
-WHERE id = :jobId
-  AND 처리 가능한 상태
-RETURNING *;
-```
-
-처리 가능한 상태:
+처리 가능한 상태는 공통 정책을 그대로 따른다.
 
 - `RECEIVED`
 - 재시도 시각이 지난 `RETRY_WAIT`
-- timeout을 넘긴 stale `PROCESSING`
+- 처리 제한 시간 5분을 넘긴 `PROCESSING`
 
-여러 서버가 동시에 같은 Job을 제출해도 한 UPDATE만 row를 반환한다. row를 받지 못한 worker는 아무 작업 없이 종료한다.
+### 6.3 transaction 밖에서 결과 준비
 
-### 6.4 파싱과 계산
-
-원본 JSON 파싱과 지역명 매칭은 긴 DB 트랜잭션 밖에서 수행한다.
+BID_NOTICE_LIST handler의 준비 단계에서는 긴 transaction을 열지 않는다.
 
 ```text
-Job claim
--> 참가가능지역 handler 선택
--> processing_job_id로 원본 조회
--> JSON 파싱
--> collection run 대상 공고 필터링
--> 지역명 매칭
--> 저장할 결과와 실패 목록 생성
+processing_job_id로 원문 조회
+-> 기존 parser 실행
+-> 정상 공고 upsert command 준비
+-> item failure command 준비
+-> Collection Run 공고 key 준비
+-> 최종 상태 계산에 필요한 건수 준비
 ```
 
-외부 API 호출은 하지 않는다. DB connection을 잡은 채 JSON 파싱과 계산을 수행하지 않는다.
+이 단계에서는 공고, 실패 기록, Job 상태를 DB에 쓰지 않는다. 오래된 worker가 처리권을 잃은 뒤 결과를 먼저 써버리는 것을 방지하기 위해 실제 쓰기는 확정 단계에서만 한다.
 
-### 6.5 결과 확정 트랜잭션
+### 6.4 짧은 결과 확정 transaction
+
+별도 finalizer Bean에 `REQUIRES_NEW` transaction을 둔다.
 
 ```text
-BEGIN
-1. Job ID + processing_token + PROCESSING 조건으로 row lock
-2. 조건이 맞으면 참가가능지역 결과 upsert
-3. item 실패 기록 upsert
-4. Job을 PROCESSED / PARTIALLY_PROCESSED / FAILED로 변경
-5. token과 processing_started_at 제거
-COMMIT
+현재 jobId + processingToken으로 Job row lock
+-> token이 다르면 아무 결과도 쓰지 않고 종료
+-> 정상 공고 upsert
+-> Collection Run 공고 연결 기록
+-> item 실패 기록
+-> 공통 Job 최종 상태와 처리 건수 저장
+-> COMMIT
 ```
 
-결과 저장과 Job 최종 상태는 같은 트랜잭션이다. 결과는 저장됐는데 Job이 `PROCESSING`으로 남거나, Job은 완료됐는데 결과가 없는 상태를 만들지 않는다.
+어느 쓰기든 실패하면 공고 결과와 Job 완료가 함께 rollback된다. coordinator는 rollback 이후 공통 실패 서비스로 `RETRY_WAIT` 또는 `FAILED`를 별도 transaction에서 기록한다.
 
-stale Job을 다른 worker가 새 token으로 가져갔다면 이전 worker는 1번 검증에 실패한다. 이전 worker는 결과를 쓰지 않고 종료한다.
+## 7. 완료 판단
 
-## 7. 실패와 재시도
+BID_NOTICE_LIST 완료 처리는 원문 테이블의 상태 컬럼을 읽지 않는다. `collection_run_id + BID_NOTICE_LIST`로 공통 Job을 집계한다.
 
-### 7.1 item 데이터 오류
+필요한 집계:
 
-필수 필드 누락이나 잘못된 형식처럼 같은 원본을 다시 처리해도 결과가 달라지지 않는 오류는 재시도하지 않는다.
+- 전체 Job 수
+- pending: `RECEIVED + PROCESSING + RETRY_WAIT`
+- processed
+- partially processed
+- failed
+- item count와 failed item count 합계
 
-- 정상 item은 결과 테이블에 저장
-- 잘못된 item은 참가가능지역 failure 테이블에 저장
-- 이번 collection run 범위 밖 item은 failure를 만들지 않고 `excluded_item_count`로 집계
-- 정상 item이 있으면 `PARTIALLY_PROCESSED`
-- 정상 item이 하나도 없으면 `FAILED`
+완료 규칙:
 
-### 7.2 일시적 시스템 오류
+| 조건 | 결과 |
+|---|---|
+| pending > 0 | 완료 거부 |
+| failed > 0 | 완료 거부 |
+| 정상 공고 0건이고 Job 0건 | 완료 거부 |
+| 정상 공고 0건이고 모든 Job이 정상 빈 원문 | `COMPLETED` |
+| 부분 성공 Job 존재 | 완료 허용, operation `PARTIALLY_FAILED` |
+| 모두 정상 | operation `COMPLETED` |
+
+`source_payload_count`는 공통 Job 전체 건수를 사용한다. 공고 수는 기존 `nara_collection_run_notices` 기준을 유지한다.
 
-DB 일시 장애, lock timeout 등 다시 시도할 가치가 있는 오류는 현재 시도 횟수를 확인한다.
+## 8. 제거할 구식 경로
 
-```text
-attempt < maxAttempts
--> RETRY_WAIT
--> next_retry_at = now + retryDelay
+공통 handler 연결과 회귀 검증이 끝나면 일반 공고 전용 실행 구성요소를 제거한다.
 
-attempt >= maxAttempts
--> FAILED
-```
-
-예상하지 못한 RuntimeException은 로그를 남기고 제한된 횟수만 재시도한다. 무한 재시도하지 않는다.
-
-### 7.3 처리 중 서버 종료
-
-Job은 `PROCESSING`과 token, 시작 시각을 DB에 남긴다. 시작 시각이 payload type의 timeout을 넘으면 recovery scheduler가 후보로 다시 제출한다. 새 worker가 새 token으로 선점하며, 이전 token은 결과를 확정할 수 없다.
-
-### 7.4 설정
-
-참가가능지역은 현재 검증된 기본값을 사용한다.
-
-```text
-worker concurrency = 4
-queue capacity = 100
-processing timeout = 5분
-retry delay = 1분 고정
-max attempts = 3
-recovery interval = 1분
-recovery batch size = 100
-```
-
-값은 payload type별 정책 객체로 제공하여 이후 첨부파일이나 AI 작업이 다른 설정을 사용할 수 있게 한다.
-
-## 8. 공통 처리 코드 구조
-
-### 공통 영역
-
-```text
-NaraSourcePayloadJobCoordinator
--> claim
--> payload_type에 맞는 handler 선택
--> handler 실행
--> 결과 확정 또는 재시도 기록
-
-NaraSourcePayloadJobHandler
--> supports(payloadType)
--> prepare(claim): 트랜잭션 밖 파싱·계산
--> finalize(claim, preparedResult): token 검증 후 도메인 결과 저장
-
-NaraSourcePayloadJobRecoveryScheduler
--> payload type별 policy로 후보 조회
--> 공통 dispatcher에 jobId 제출
-```
-
-### 참가가능지역 영역
-
-기존 parser, matcher, collection run 범위 필터, 도메인 upsert 로직은 유지한다. 다음 책임만 공통 구조로 옮긴다.
-
-- 상태 확인
-- 작업권 선점
-- processing token 검증
-- 재시도 시각과 시도 횟수
-- stale recovery
-- 최종 Job 상태 확정
-
-처리기 선택은 거대한 `when` 문 대신 Spring이 주입한 handler 목록을 `payload_type`으로 찾는다. 같은 type handler가 0개 또는 2개 이상이면 명확한 내부 오류로 실패시킨다.
-
-## 9. 실행기 설계
-
-현재 virtual-thread `SimpleAsyncTaskExecutor`를 source payload 전용 `ThreadPoolTaskExecutor`로 교체한다.
-
-```text
-core pool size = 4
-max pool size = 4
-queue capacity = 100
-task = jobId를 가진 작은 Runnable
-```
-
-이 대기열은 네트워크 connection 대기열이 아니라 JVM 내부의 처리 작업 대기열이다. 대기 중인 task는 DB connection을 잡지 않는다. worker가 실제로 task를 꺼낸 뒤 claim할 때만 짧게 DB를 사용한다.
-
-queue 제출 거부는 데이터 실패가 아니다. Job을 `RECEIVED`로 유지하고 recovery가 다시 제출한다.
-
-## 10. Readiness와 operation complete 연결
-
-MAT-37은 readiness HTTP API를 만들지 않지만, MAT-36이 다음 집계를 공통 Job에서 읽을 수 있게 조회 포트를 제공한다.
-
-```text
-collection_run_id = 200
-collection_operation = PARTICIPATION_REGION
-```
-
-집계 기준:
-
-- pending: RECEIVED + PROCESSING + RETRY_WAIT
-- processed: PROCESSED
-- partiallyProcessed: PARTIALLY_PROCESSED
-- failed: FAILED
-- terminal: PROCESSED + PARTIALLY_PROCESSED + FAILED
-
-Airflow는 pending이 0이 될 때까지 기다린다.
-
-- `PARTIALLY_PROCESSED`만 존재하면 operation complete를 호출할 수 있다. 정상 결과와 item 실패가 모두 보존된다.
-- `FAILED`가 하나라도 존재하면 readiness는 처리 종료 사실과 실패 count를 함께 반환한다. Airflow는 operation complete를 호출하지 않고 DAG를 실패시킨다.
-
-## 11. 논리적 구현 순서
-
-### Slice 1. Job 스키마와 참가가능지역 데이터 이관
-
-- 공통 Job enum과 데이터 모델
-- Job 테이블, 제약조건, partial index
-- 참가가능지역 원본 `processing_job_id` 1:1 연결
-- 기존 참가가능지역 row의 Job backfill
-- backfill count와 orphan 검증
-
-### Slice 2. 공통 claim과 recovery 기반
-
-- Job claim port와 jOOQ adapter
-- conditional UPDATE RETURNING
-- token 소유권 검증
-- retry wait, failed, terminal 상태 변경
-- payload type별 policy
-- 공통 recovery candidate 조회
-
-### Slice 3. 공통 실행 흐름과 참가가능지역 handler
-
-- `ThreadPoolTaskExecutor` 4/100 구성
-- 공통 dispatcher와 coordinator
-- 현재 지원 종류의 handler 등록 검증
-- 기존 parser·scope filter·matcher를 재사용한 참가가능지역 처리
-- token 검증, 참가가능지역 결과, 실패 item, Job 완료의 원자적 확정
-- 결과 확정 rollback 뒤 별도 짧은 transaction에서 retry wait 또는 failed 기록
-- queue rejection은 commit 이후 event 경계에서 로그를 남기고 DB recovery에 맡김
-
-### Slice 4. 참가가능지역 ingest 연결
-
-- 공통 Job의 request key만 멱등성 기준으로 사용
-- 신규 Job과 연결 원문 JSON을 같은 transaction에서 저장
-- 중복 Job은 processing job id로 기존 원문 JSON을 조회
-- 삭제된 Job의 request key 재사용 거부
-- 기존 request key 응답 멱등성 유지
-- AFTER_COMMIT 이벤트의 payload를 jobId로 변경
-- API 응답 계약 유지
-
-### Slice 5. 제거
-
-- 실행 가능한 세로 흐름을 만들기 위해 기존 범위를 Slice 3에 통합한다.
-
-### Slice 6. 복구, 집계, 회귀 검증
-
-- 공통 recovery scheduler
-- readiness용 Job 상태 집계 port
-- 기존 collection run complete 조회가 Job 기준을 사용할 수 있도록 준비
-- 다중 인스턴스 선점, stale worker, 중복 ingest, queue rejection 테스트
-- jOOQ code generation과 전체 회귀 테스트
-
-## 12. 테스트 계획
-
-### DB와 동시성
-
-- 같은 request key 동시 ingest 시 Job 1건, 원본 1건만 생성
-- 같은 jobId 동시 claim 시 한 worker만 token 획득
-- stale Job을 새 worker가 선점한 뒤 이전 token으로 결과 저장 불가
-- 잘못된 상태·token 조합을 DB CHECK가 거부
-- 같은 run operation page 중복 생성 거부
-- DB가 Job 없는 원본과 동일 Job의 중복 참가가능지역 원본을 거부
-- 정상 ingest 서비스 경로에서 원본 없는 Job이 남지 않음
-- handler가 원본 없는 Job을 영구 실패로 확정
-- terminal 데이터 처리 결과에서 `성공 + 실패 + 제외 = 원문 item 수`가 항상 성립
-
-### 트랜잭션
-
-- 원본 insert 실패 시 Job도 rollback
-- 결과 upsert 실패 시 Job terminal 변경도 rollback
-- Job terminal 변경 실패 시 결과와 failure 저장도 rollback
-- duplicate ingest는 새 이벤트를 발행하지 않음
-
-### 상태 전이
-
-- 정상 전부 성공: PROCESSED
-- WINDOW 원문 중 일부만 처리 대상: 제외 건수를 명시하고 PROCESSED
-- 정상과 데이터 오류 혼합: PARTIALLY_PROCESSED
-- 정상 0건과 데이터 오류: FAILED
-- 일시적 오류와 남은 시도: RETRY_WAIT
-- 최대 시도 소진: FAILED
-- terminal Job 재제출: skipped
-
-### 복구와 실행기
-
-- RECEIVED Job recovery 제출
-- retry 시각 전 RETRY_WAIT 제외
-- retry 시각이 지난 RETRY_WAIT 제출
-- timeout 전 PROCESSING 제외
-- stale PROCESSING 제출
-- queue가 가득 차도 Job 상태와 원본 보존
-
-### 회귀
-
-- 참가가능지역 window 범위 필터 유지
-- 지역 exact/alias/unmatched 결과 유지
-- item failure 원본과 index 유지
-- 기존 ingest HTTP response shape 유지
-- collection run 참가가능지역 완료 흐름 회귀
-
-## 13. 구현 중 보고할 기술 결정
-
-각 slice 구현 전후에 다음 내용을 사용자에게 설명한다.
-
-- 실제 추가·변경할 파일과 책임
-- 적용한 DB 제약조건과 사용되는 인덱스
-- 트랜잭션 시작·종료 지점
-- 동시 요청에서 한 worker만 성공하는 이유
-- 실패·재시도·복구 데이터 예시
-- 테스트로 증명할 불변식
-- 블로그/학습 기록으로 남길 가치가 있는 판단
-
-## 14. 후속 이슈
-
-공통 Job 기반이 참가가능지역에서 검증된 뒤 별도 child issue로 진행한다.
-
-1. 일반 공고 원본을 공통 Job으로 이전
-2. 면허제한 원본을 비동기 Job 처리로 이전
-3. 업종 snapshot을 Job + staging + publish 구조로 이전
-4. 기초금액과 첨부파일 수집 추가
-5. MAT-36 readiness API를 공통 Job 집계에 연결
-
-## 15. 블로그/학습 기록 후보
-
-이번 설계는 다음 글의 핵심 사례가 된다.
-
-```text
-외부 API 원본 보존과 비동기 실행 상태를 왜 분리했는가
--> 관계형 DB로 durable job queue를 만드는 방법
--> UPDATE RETURNING으로 다중 서버 작업권을 선점하는 방법
--> processing token으로 늦게 끝난 worker를 차단하는 방법
--> 긴 JSON 처리와 짧은 트랜잭션을 분리하는 방법
--> 부분 성공, 재시도, stale recovery를 하나의 상태 모델로 표현한 방법
-```
+- 전용 claim service와 처리 port/command/result
+- 전용 processing service와 dispatcher/listener
+- 전용 recovery service와 scheduler
+- 전용 실패 상태 recorder
+- 원문 테이블 상태 enum과 상태 변경 쿼리
+
+기존 파서, 공고 persistence port, Collection Run 공고 기록, 실패 row 저장 기능은 삭제 대상이 아니다. 공통 handler와 finalizer에서 재사용하거나 책임에 맞게 이름과 위치만 정리한다.
+
+구식 경로와 공통 경로가 동시에 같은 공고 원문을 처리할 수 있는 상태를 남기지 않는다.
+
+## 9. 구현 Slice
+
+### Slice 1. DB와 공통 Job 계약 확장
+
+- V17 Expand migration으로 공통 Job DB 제약에 `BID_NOTICE_LIST` 허용
+- `processing_job_id`를 nullable로 추가하고 공통 Job FK와 1:1 unique 제약 구성
+- 원문 테이블의 기존 실행 상태 컬럼, index, check constraint 유지
+- 기존 행이 있어도 V17이 적용되고 데이터와 기존 컬럼이 보존되는지 검증
+- jOOQ 모델을 갱신한 뒤 기존 애플리케이션 전체 컴파일 유지
+
+### Slice 2. 멱등 접수 경로 이전
+
+- 애플리케이션의 공통 Job 유형에 `BID_NOTICE_LIST` 추가
+- Job과 원문을 한 transaction에서 저장
+- 중복이면 기존 Job과 원문 반환
+- 신규 Job만 commit 이후 공통 dispatcher에 제출
+- WINDOW page 번호와 Collection Run 문맥 검증
+- 기존 HTTP 응답 계약 유지
+- 전환 중인 기존 DB 컬럼에 필요한 초기값은 스키마 호환을 위해서만 기록하고 처리 상태 판단에는 사용하지 않음
+
+### Slice 3. 공고 목록 공통 handler와 finalizer
+
+- `BID_NOTICE_LIST` 정책과 handler 등록
+- 기존 파서 결과를 준비 결과로 변환
+- token 검증 뒤 공고·실패·Job 상태 원자 저장
+- 0건 성공/부분 성공/전체 실패 상태 계산
+- 공통 retry와 stale recovery 연결
+
+### Slice 4. Collection Run 완료 판단 이전
+
+- BID_NOTICE_LIST 공통 Job readiness 집계
+- pending/최종 실패가 있으면 완료 거부
+- 부분 성공 operation 상태와 오류 요약 반영
+- 정상적인 빈 공고 실행 규칙 보존
+
+### Slice 5. 구식 처리 경로 제거와 회귀 정리
+
+- 일반 공고 전용 dispatcher, claim, recovery 제거
+- 남은 참조와 중복 상태 모델 제거
+- V18 Contract migration에서 연결되지 않은 원문이 있으면 명시적으로 실패
+- 모든 원문의 Job 연결을 확인한 뒤 `processing_job_id NOT NULL` 적용
+- 원문 테이블의 기존 실행 상태 컬럼, 관련 index와 check constraint 제거
+- 문서와 KDoc을 공통 Job 기준으로 정리
+- 전체 테스트와 정적 검증
+
+각 Slice의 구체적인 클래스 분할과 파일 목록은 구현자가 현재 코드 구조를 확인해 제안한다. 다만 승인된 상태 의미, transaction 경계, 완료 정책은 변경하지 않는다. 구현 중 jOOQ 생성 모델 변경으로 다음 Slice까지 컴파일을 미루는 방식은 허용하지 않는다. Slice 경계가 컴파일 가능한 단위를 만들지 못하면 인접한 작업을 같은 Slice로 합쳐서라도 해당 Slice 종료 시 컴파일과 집중 테스트가 통과해야 한다.
+
+## 10. 테스트 기준
+
+### 접수와 DB 제약
+
+- 첫 요청은 Job과 원문을 각각 한 건 저장하고 `duplicate=false`
+- 동일 requestKey 재요청은 같은 Job과 원문을 반환하고 `duplicate=true`
+- 동시 중복 요청도 DB row 하나로 수렴
+- 원문 저장 실패 시 Job도 rollback
+- Job과 원문의 신규/중복 결과 불일치 시 내부 오류
+- WINDOW page 번호 누락, 문자열, 0, 음수 거부
+- 같은 run/operation/page 중복 방지
+- V17 적용 전 기존 원문이 있어도 행과 기존 실행 상태 컬럼 보존
+- V17 이후 `processing_job_id`가 없는 기존 원문을 일시적으로 허용
+- V18 적용 시 연결되지 않은 원문이 있으면 파괴적 변경 전 migration 거부
+- 모든 원문이 Job과 연결됐으면 V18에서 `NOT NULL` 적용과 기존 실행 상태 컬럼 제거
+
+### 처리와 상태
+
+- 모든 item 성공 -> `PROCESSED`
+- 정상/실패 혼합 -> `PARTIALLY_PROCESSED`
+- 정상 반영 0건 -> `FAILED`
+- envelope 전체 오류 -> 재시도 없이 `FAILED`
+- 일시적인 시스템 오류 -> `RETRY_WAIT`, 최대 3회
+- 오래된 `PROCESSING`은 새 token으로 재선점
+- 이전 token은 공고와 Job 상태를 변경하지 못함
+- 결과 저장 중 오류가 나면 공고·실패·Job 완료가 함께 rollback
+
+### 완료 판단
+
+- pending Job이 있으면 BID_NOTICE_LIST 완료 거부
+- FAILED Job이 있으면 완료 거부
+- 일부 공고가 이미 저장돼도 다른 페이지 실패를 놓치지 않음
+- 부분 성공만 있으면 완료 허용, operation `PARTIALLY_FAILED`
+- Job 없이 공고 0건 완료 요청은 거부
+- 성공한 빈 원문 Job이 있고 item 합계 0이면 완료
+- 완료 요청 재호출은 기존 terminal operation을 멱등 반환
+
+### 회귀와 전체 검증
+
+- 기존 공고 parser 테스트 유지
+- 공고 upsert와 실패 기록 테스트 유지
+- Controller 응답과 보안 테스트 유지
+- 공통 Job claim/recovery 동시성 테스트 재사용
+- 각 Slice에서 `./gradlew clean compileKotlin`
+- `./gradlew ktlintCheck`
+- 관련 집중 테스트
+- `./gradlew test`
+- `git diff --check`
+
+## 11. 구현 완료 조건
+
+- 일반 공고 원문 처리 상태가 공통 Job 한 곳에만 존재한다.
+- 공고 목록 원문 테이블은 원문 보존 책임만 가진다.
+- 기존 파싱과 공고 저장 결과가 회귀하지 않는다.
+- 정상 반영 0건과 페이지 전체 실패가 Collection Run 완료를 막는다.
+- 개별 item 실패는 정상 공고를 보존하고 부분 실패로 추적된다.
+- queue 제출 유실, 서버 재시작, stale worker를 공통 recovery와 token이 처리한다.
+- 구식 일반 공고 전용 worker/recovery 경로가 남아 있지 않다.

@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.Nar
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
+import kr.co.mate.mate_api.global.config.properties.SourcePayloadProperties
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -33,10 +34,14 @@ class NaraSourcePayloadJobFailureServiceTest {
             override val recoveryBatchSize = 100
         }
     private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneOffset.ofHours(9))
+    private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(SourcePayloadProperties())
     private val service =
         NaraSourcePayloadJobFailureService(
             processingJobPort = port,
-            policyRegistry = NaraSourcePayloadJobPolicyRegistry(listOf(policy)),
+            policyRegistry =
+                NaraSourcePayloadJobPolicyRegistry(
+                    listOf(policy, bidNoticeListPolicy),
+                ),
             clock = clock,
         )
 
@@ -89,6 +94,8 @@ class NaraSourcePayloadJobFailureServiceTest {
 private class RecordingFailurePort : NaraSourcePayloadProcessingJobPort {
     var retryCommand: NaraSourcePayloadJobMarkRetryWaitCommand? = null
     var failedCommand: NaraSourcePayloadJobMarkFailedCommand? = null
+
+    override fun findByRequestKeyIncludingDeleted(requestKey: String): NaraSourcePayloadJobInsertResult? = null
 
     override fun markRetryWait(command: NaraSourcePayloadJobMarkRetryWaitCommand): Boolean {
         retryCommand = command

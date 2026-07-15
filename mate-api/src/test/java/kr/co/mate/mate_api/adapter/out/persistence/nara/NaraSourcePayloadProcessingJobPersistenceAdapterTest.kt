@@ -86,6 +86,32 @@ class NaraSourcePayloadProcessingJobPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("requestKey 조회는 활성 Job과 삭제된 Job을 모두 기존 중복 결과로 반환한다")
+    fun findByRequestKeyIncludingDeleted_returnsActiveAndDeletedJobs() {
+        val activeCommand = insertCommand()
+        val deletedCommand = insertCommand()
+        val active = port.insertIfAbsent(activeCommand)
+        val deleted = port.insertIfAbsent(deletedCommand)
+        val deletedAt = deletedCommand.savedAt.plusMinutes(1)
+        jdbcTemplate.update(
+            "UPDATE nara_source_payload_processing_jobs SET deleted_at = ? WHERE id = ?",
+            deletedAt,
+            deleted.jobId,
+        )
+
+        val foundActive = port.findByRequestKeyIncludingDeleted(activeCommand.requestKey)
+        val foundDeleted = port.findByRequestKeyIncludingDeleted(deletedCommand.requestKey)
+
+        assertThat(foundActive?.jobId).isEqualTo(active.jobId)
+        assertThat(foundActive?.duplicate).isTrue()
+        assertThat(foundActive?.deletedAt).isNull()
+        assertThat(foundDeleted?.jobId).isEqualTo(deleted.jobId)
+        assertThat(foundDeleted?.duplicate).isTrue()
+        assertThat(foundDeleted?.deletedAt).isEqualTo(deletedAt)
+        assertThat(port.findByRequestKeyIncludingDeleted("missing-request-key")).isNull()
+    }
+
+    @Test
     @DisplayName("수집 실행의 활성 Job을 처리 상태별로 집계하고 삭제된 Job은 제외한다")
     fun findReadiness_groupsActiveJobsByStatus() {
         val collectionRunId = insertCollectionRun("readiness-main")
@@ -124,6 +150,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapterTest {
         assertThat(result.partiallyProcessedCount).isEqualTo(1)
         assertThat(result.failedCount).isEqualTo(1)
         assertThat(result.terminalCount).isEqualTo(3)
+        assertThat(result.itemCount).isEqualTo(6)
         assertThat(result.failedItemCount).isEqualTo(3)
     }
 

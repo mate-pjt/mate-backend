@@ -31,6 +31,7 @@ class NaraCollectionRunNoticePersistenceAdapterTest {
     fun setUp() {
         jdbcTemplate.execute("TRUNCATE TABLE nara_collection_run_notices RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_source_payloads RESTART IDENTITY CASCADE")
+        jdbcTemplate.execute("TRUNCATE TABLE nara_source_payload_processing_jobs RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE nara_collection_runs RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notices RESTART IDENTITY CASCADE")
     }
@@ -193,10 +194,26 @@ class NaraCollectionRunNoticePersistenceAdapterTest {
             OffsetDateTime.parse("2026-07-07T10:00:00+09:00"),
         ) ?: error("수집 실행 테스트 데이터 id를 만들 수 없습니다.")
 
-    private fun insertBidNoticeSourcePayload(collectionRunId: Long): Long =
-        jdbcTemplate.queryForObject(
+    private fun insertBidNoticeSourcePayload(collectionRunId: Long): Long {
+        val requestKey = "request-key-${System.nanoTime()}"
+        val jobId =
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO nara_source_payload_processing_jobs (
+                    payload_type, request_key, collection_run_id, collection_operation,
+                    page_no, status, item_count, succeeded_item_count, failed_item_count, processed_at
+                ) VALUES ('BID_NOTICE_LIST', ?, ?, 'BID_NOTICE_LIST', 1, 'PROCESSED', 2, 2, 0, ?)
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                requestKey,
+                collectionRunId,
+                OffsetDateTime.parse("2026-07-07T10:01:30+09:00"),
+            ) ?: error("공고 목록 공통 Job 테스트 데이터 id를 만들 수 없습니다.")
+        return jdbcTemplate.queryForObject(
             """
             INSERT INTO bid_notice_source_payloads (
+                processing_job_id,
                 source,
                 operation,
                 collection_mode,
@@ -204,36 +221,31 @@ class NaraCollectionRunNoticePersistenceAdapterTest {
                 request_params,
                 payload_json,
                 fetched_at,
-                status,
                 item_count,
-                succeeded_item_count,
-                failed_item_count,
-                processed_at,
                 collection_run_id,
                 collection_operation
             ) VALUES (
+                ?,
                 'NARA',
                 'GET_BID_PBLANC_LIST_INFO_CNSTWK',
                 'INCREMENTAL',
-                'request-key-1',
+                ?,
                 CAST('{}' AS jsonb),
                 CAST('{}' AS jsonb),
                 ?,
-                'PROCESSED',
                 2,
-                2,
-                0,
-                ?,
                 ?,
                 'BID_NOTICE_LIST'
             )
             RETURNING id
             """.trimIndent(),
             Long::class.java,
+            jobId,
+            requestKey,
             OffsetDateTime.parse("2026-07-07T10:01:00+09:00"),
-            OffsetDateTime.parse("2026-07-07T10:01:30+09:00"),
             collectionRunId,
         ) ?: error("공고 목록 원문 JSON 저장 테스트 데이터 id를 만들 수 없습니다.")
+    }
 
     private fun insertBidNotice(
         bidNtceNo: String,

@@ -8,5 +8,9 @@ import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
  * enum에 미래 종류를 먼저 추가하더라도 이 목록에 등록하기 전까지 시작 검증 대상이 되지 않는다.
  */
 object NaraSourcePayloadJobSupport {
-    val payloadTypes: Set<NaraSourcePayloadType> = setOf(NaraSourcePayloadType.PARTICIPATION_REGION)
+    val payloadTypes: Set<NaraSourcePayloadType> =
+        setOf(
+            NaraSourcePayloadType.PARTICIPATION_REGION,
+            NaraSourcePayloadType.BID_NOTICE_LIST,
+        )
 }

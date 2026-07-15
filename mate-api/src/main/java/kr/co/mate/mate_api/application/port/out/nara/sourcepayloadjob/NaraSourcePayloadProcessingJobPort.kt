@@ -16,6 +16,9 @@ import java.util.UUID
  * 나라장터 원문 JSON 처리 Job의 선점, 재시도, 완료 상태를 DB에 저장하는 출력 포트다.
  */
 interface NaraSourcePayloadProcessingJobPort {
+    /** 삭제된 행을 포함해 requestKey가 같은 기존 Job을 조회하고, 기존 결과면 duplicate=true로 반환한다. */
+    fun findByRequestKeyIncludingDeleted(requestKey: String): NaraSourcePayloadJobInsertResult?
+
     /** requestKey가 처음이면 Job을 만들고, 이미 있으면 삭제 여부를 포함한 기존 Job을 반환한다. */
     fun insertIfAbsent(command: NaraSourcePayloadJobInsertCommand): NaraSourcePayloadJobInsertResult
 
