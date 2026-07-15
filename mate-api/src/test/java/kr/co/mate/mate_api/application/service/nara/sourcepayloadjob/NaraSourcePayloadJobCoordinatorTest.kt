@@ -33,7 +33,11 @@ class NaraSourcePayloadJobCoordinatorTest {
     private val properties = SourcePayloadProperties()
     private val policy = ParticipationRegionSourcePayloadJobPolicy(properties)
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(properties)
-    private val policyRegistry = NaraSourcePayloadJobPolicyRegistry(listOf(policy, bidNoticeListPolicy))
+    private val licenseLimitPolicy = LicenseLimitSourcePayloadJobPolicy(properties)
+    private val policyRegistry =
+        NaraSourcePayloadJobPolicyRegistry(
+            listOf(policy, bidNoticeListPolicy, licenseLimitPolicy),
+        )
 
     @Test
     @DisplayName("선점한 Job은 등록된 handler에서 준비하고 결과를 확정한다")
@@ -152,7 +156,11 @@ class NaraSourcePayloadJobCoordinatorTest {
         handler: RecordingHandler,
     ): NaraSourcePayloadJobCoordinator {
         val claimService = NaraSourcePayloadJobClaimService(port, policyRegistry, clock)
-        val handlerRegistry = NaraSourcePayloadJobHandlerRegistry(listOf(handler, BidNoticeListNoopHandler), policyRegistry)
+        val handlerRegistry =
+            NaraSourcePayloadJobHandlerRegistry(
+                listOf(handler, BidNoticeListNoopHandler, LicenseLimitNoopHandler),
+                policyRegistry,
+            )
         val failureService = NaraSourcePayloadJobFailureService(port, policyRegistry, clock)
         return NaraSourcePayloadJobCoordinator(claimService, handlerRegistry, failureService)
     }
@@ -186,6 +194,17 @@ class NaraSourcePayloadJobCoordinatorTest {
 
     private data object BidNoticeListNoopHandler : NaraSourcePayloadJobHandler {
         override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.BID_NOTICE_LIST
+
+        override fun prepare(claim: NaraSourcePayloadJobClaimResult): NaraSourcePayloadJobPreparedResult = error("호출되지 않습니다.")
+
+        override fun finalize(
+            claim: NaraSourcePayloadJobClaimResult,
+            preparedResult: NaraSourcePayloadJobPreparedResult,
+        ): Boolean = error("호출되지 않습니다.")
+    }
+
+    private data object LicenseLimitNoopHandler : NaraSourcePayloadJobHandler {
+        override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.LICENSE_LIMIT
 
         override fun prepare(claim: NaraSourcePayloadJobClaimResult): NaraSourcePayloadJobPreparedResult = error("호출되지 않습니다.")
 

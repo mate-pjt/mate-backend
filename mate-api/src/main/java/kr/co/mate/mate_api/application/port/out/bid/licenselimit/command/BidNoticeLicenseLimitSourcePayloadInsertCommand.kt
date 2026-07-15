@@ -9,6 +9,7 @@ import java.time.OffsetDateTime
  * 면허제한 원문 snapshot을 DB에 처음 저장할 때 사용하는 command다.
  */
 data class BidNoticeLicenseLimitSourcePayloadInsertCommand(
+    val processingJobId: Long,
     val source: String,
     val operation: String,
     val requestKey: String,

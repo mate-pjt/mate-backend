@@ -12,5 +12,6 @@ object NaraSourcePayloadJobSupport {
         setOf(
             NaraSourcePayloadType.PARTICIPATION_REGION,
             NaraSourcePayloadType.BID_NOTICE_LIST,
+            NaraSourcePayloadType.LICENSE_LIMIT,
         )
 }

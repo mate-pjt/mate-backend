@@ -27,7 +27,11 @@ class NaraSourcePayloadJobClaimServiceTest {
     private val properties = SourcePayloadProperties()
     private val participationRegionPolicy = ParticipationRegionSourcePayloadJobPolicy(properties)
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(properties)
-    private val policyRegistry = NaraSourcePayloadJobPolicyRegistry(listOf(participationRegionPolicy, bidNoticeListPolicy))
+    private val licenseLimitPolicy = LicenseLimitSourcePayloadJobPolicy(properties)
+    private val policyRegistry =
+        NaraSourcePayloadJobPolicyRegistry(
+            listOf(participationRegionPolicy, bidNoticeListPolicy, licenseLimitPolicy),
+        )
     private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneOffset.ofHours(9))
     private val service = NaraSourcePayloadJobClaimService(port, policyRegistry, clock)
 
@@ -64,7 +68,14 @@ class NaraSourcePayloadJobClaimServiceTest {
     @DisplayName("같은 Job 종류의 정책이 중복 등록되면 registry 생성을 거부한다")
     fun registry_duplicatePolicy_throwsIllegalArgumentException() {
         assertThatThrownBy {
-            NaraSourcePayloadJobPolicyRegistry(listOf(participationRegionPolicy, participationRegionPolicy, bidNoticeListPolicy))
+            NaraSourcePayloadJobPolicyRegistry(
+                listOf(
+                    participationRegionPolicy,
+                    participationRegionPolicy,
+                    bidNoticeListPolicy,
+                    licenseLimitPolicy,
+                ),
+            )
         }.isInstanceOf(IllegalArgumentException::class.java)
     }
 }

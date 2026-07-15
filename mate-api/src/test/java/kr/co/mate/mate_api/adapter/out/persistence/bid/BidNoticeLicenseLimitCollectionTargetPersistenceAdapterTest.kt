@@ -5,9 +5,9 @@ import kr.co.mate.mate_api.application.port.input.bid.licenselimit.CollectionTar
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitCollectionTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.query.BidNoticeLicenseLimitCollectionTargetReadQuery
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitCollectionTargetReadReason
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -32,8 +32,7 @@ class BidNoticeLicenseLimitCollectionTargetPersistenceAdapterTest {
 
     @BeforeEach
     fun setUp() {
-        jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_groups RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_source_payloads RESTART IDENTITY CASCADE")
+        jdbcTemplate.execute("TRUNCATE TABLE nara_source_payload_processing_jobs RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notices RESTART IDENTITY CASCADE")
     }
 
@@ -61,9 +60,9 @@ class BidNoticeLicenseLimitCollectionTargetPersistenceAdapterTest {
         insertNotice(id = 1L, bidNtceNo = "TARGET")
         insertNotice(id = 2L, bidNtceNo = "GROUP-DONE")
         insertNotice(id = 3L, bidNtceNo = "ZERO-DONE")
-        insertSourcePayload(id = 10L, bidNtceNo = "GROUP-DONE", status = BidNoticeLicenseLimitSourcePayloadStatus.PROCESSED)
+        insertSourcePayload(id = 10L, bidNtceNo = "GROUP-DONE", status = NaraSourcePayloadJobStatus.PROCESSED)
         insertLicenseLimitGroup(id = 20L, bidNoticeId = 2L, sourcePayloadId = 10L, bidNtceNo = "GROUP-DONE")
-        insertSourcePayload(id = 11L, bidNtceNo = "ZERO-DONE", status = BidNoticeLicenseLimitSourcePayloadStatus.PROCESSED)
+        insertSourcePayload(id = 11L, bidNtceNo = "ZERO-DONE", status = NaraSourcePayloadJobStatus.PROCESSED)
 
         val result = port.findTargets(readQuery(mode = CollectionTargetMode.RECENT, bidType = BidType.CONSTRUCTION, limit = 10))
 
@@ -81,7 +80,7 @@ class BidNoticeLicenseLimitCollectionTargetPersistenceAdapterTest {
         insertSourcePayload(
             id = 10L,
             bidNtceNo = "FAILED",
-            status = BidNoticeLicenseLimitSourcePayloadStatus.FAILED,
+            status = NaraSourcePayloadJobStatus.FAILED,
             failedItemCount = 1,
         )
 
@@ -111,24 +110,24 @@ class BidNoticeLicenseLimitCollectionTargetPersistenceAdapterTest {
         insertSourcePayload(
             id = 10L,
             bidNtceNo = "FAILED",
-            status = BidNoticeLicenseLimitSourcePayloadStatus.PARTIALLY_PROCESSED,
+            status = NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED,
             failedItemCount = 1,
         )
-        insertSourcePayload(id = 11L, bidNtceNo = "DONE", status = BidNoticeLicenseLimitSourcePayloadStatus.PROCESSED)
+        insertSourcePayload(id = 11L, bidNtceNo = "DONE", status = NaraSourcePayloadJobStatus.PROCESSED)
         insertSourcePayload(
             id = 12L,
             bidNtceNo = "PARTIAL-WITH-GROUP",
-            status = BidNoticeLicenseLimitSourcePayloadStatus.PARTIALLY_PROCESSED,
+            status = NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED,
             failedItemCount = 1,
         )
         insertLicenseLimitGroup(id = 20L, bidNoticeId = 4L, sourcePayloadId = 12L, bidNtceNo = "PARTIAL-WITH-GROUP")
         insertSourcePayload(
             id = 13L,
             bidNtceNo = "RECOVERED",
-            status = BidNoticeLicenseLimitSourcePayloadStatus.FAILED,
+            status = NaraSourcePayloadJobStatus.FAILED,
             failedItemCount = 1,
         )
-        insertSourcePayload(id = 14L, bidNtceNo = "RECOVERED", status = BidNoticeLicenseLimitSourcePayloadStatus.PROCESSED)
+        insertSourcePayload(id = 14L, bidNtceNo = "RECOVERED", status = NaraSourcePayloadJobStatus.PROCESSED)
 
         val result = port.findTargets(readQuery(mode = CollectionTargetMode.RETRY_FAILED, bidType = BidType.CONSTRUCTION, onlyOpen = false))
 
@@ -219,16 +218,33 @@ class BidNoticeLicenseLimitCollectionTargetPersistenceAdapterTest {
         id: Long,
         bidNtceNo: String,
         bidNtceOrd: String = "00",
-        status: BidNoticeLicenseLimitSourcePayloadStatus,
+        status: NaraSourcePayloadJobStatus,
         failedItemCount: Int = 0,
     ) {
-        val itemCount = if (failedItemCount > 0) failedItemCount else 0
-        val succeededItemCount = itemCount - failedItemCount
+        val succeededItemCount = if (status == NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED) 1 else 0
+        val itemCount = succeededItemCount + failedItemCount
+        val requestKey = "request:$bidNtceNo:$bidNtceOrd:$id"
+
+        jdbcTemplate.update(
+            """
+            INSERT INTO nara_source_payload_processing_jobs (
+                id, payload_type, request_key, status, processing_attempt_count,
+                item_count, succeeded_item_count, failed_item_count, excluded_item_count
+            ) VALUES (?, 'LICENSE_LIMIT', ?, ?, 1, ?, ?, ?, 0)
+            """.trimIndent(),
+            id,
+            requestKey,
+            status.name,
+            itemCount,
+            succeededItemCount,
+            failedItemCount,
+        )
 
         jdbcTemplate.update(
             """
             INSERT INTO bid_notice_license_limit_source_payloads (
                 id,
+                processing_job_id,
                 source,
                 operation,
                 request_key,
@@ -237,23 +253,16 @@ class BidNoticeLicenseLimitCollectionTargetPersistenceAdapterTest {
                 request_params,
                 payload_json,
                 fetched_at,
-                processed_at,
-                status,
-                item_count,
-                succeeded_item_count,
-                failed_item_count
-            ) VALUES (?, 'NARA', 'getBidPblancListInfoLicenseLimit', ?, ?, ?, '{}'::jsonb, '{}'::jsonb, ?, ?, ?, ?, ?, ?)
+                item_count
+            ) VALUES (?, ?, 'NARA', 'getBidPblancListInfoLicenseLimit', ?, ?, ?, '{}'::jsonb, '{}'::jsonb, ?, ?)
             """.trimIndent(),
             id,
-            "request:$bidNtceNo:$bidNtceOrd:$id",
+            id,
+            requestKey,
             bidNtceNo,
             bidNtceOrd,
             dateTime("2026-06-22T10:00:00+09:00"),
-            dateTime("2026-06-22T10:01:00+09:00"),
-            status.name,
             itemCount,
-            succeededItemCount,
-            failedItemCount,
         )
     }
 

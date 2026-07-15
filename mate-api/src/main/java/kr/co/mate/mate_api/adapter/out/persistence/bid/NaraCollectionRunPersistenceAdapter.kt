@@ -12,7 +12,6 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.Nara
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobReadinessResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentType
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
@@ -211,15 +210,17 @@ class NaraCollectionRunPersistenceAdapter(
         ensureBidNoticeListAllowsEnrichment(collectionRunId, "면허제한")
 
         val noticeIds = findRunNoticeIds(collectionRunId).toSet()
+        val readiness = findLicenseLimitReadiness(collectionRunId)
         if (noticeIds.isEmpty()) {
-            completeEmptyEnrichmentOperation(operation, countLicenseLimitPayloads(collectionRunId), completedAt)
+            completeEmptyEnrichmentOperation(operation, Math.toIntExact(readiness.totalCount), completedAt)
             return
         }
+        validateLicenseLimitReadiness(readiness)
 
         val hasRowsNoticeIds = findLicenseLimitHasRowsNoticeIds(collectionRunId)
         val fetchFailedNoticeIds = findLicenseLimitFetchFailedNoticeIds(collectionRunId) - hasRowsNoticeIds
         val noRowsNoticeIds = noticeIds - hasRowsNoticeIds - fetchFailedNoticeIds
-        val failedCount = sumLicenseLimitFailedItemCount(collectionRunId)
+        val failedCount = Math.toIntExact(readiness.failedItemCount)
 
         upsertEnrichmentStatuses(
             enrichmentType = BidNoticeEnrichmentType.LICENSE_LIMIT,
@@ -246,18 +247,19 @@ class NaraCollectionRunPersistenceAdapter(
         updateOperation(
             operation = operation,
             status =
-                if (failedCount > 0) {
+                if (readiness.partiallyProcessedCount > 0) {
                     NaraCollectionRunOperationStatus.PARTIALLY_FAILED
                 } else {
                     NaraCollectionRunOperationStatus.COMPLETED
                 },
             totalCount = noticeIds.size,
             fetchedCount = hasRowsNoticeIds.size,
-            sourcePayloadCount = countLicenseLimitPayloads(collectionRunId),
+            sourcePayloadCount = Math.toIntExact(readiness.totalCount),
             completedAt = completedAt,
             errorMessage =
-                if (failedCount > 0) {
-                    "면허제한 원문 JSON 처리 실패 item이 있습니다. failedCount=$failedCount"
+                if (readiness.partiallyProcessedCount > 0) {
+                    "면허제한 원문 JSON 부분 처리 실패가 있습니다. " +
+                        "partiallyProcessedCount=${readiness.partiallyProcessedCount}, failedItemCount=$failedCount"
                 } else {
                     null
                 },
@@ -423,6 +425,38 @@ class NaraCollectionRunPersistenceAdapter(
             ),
         )
 
+    private fun validateLicenseLimitReadiness(readiness: NaraSourcePayloadJobReadinessResult) {
+        if (readiness.totalCount == 0L) {
+            invalidInput("면허제한 완료 처리를 하려면 이번 수집 실행의 원문 JSON이 하나 이상 필요합니다.")
+        }
+        if (readiness.pendingCount > 0) {
+            invalidInput(
+                "면허제한 원문 JSON 처리가 아직 끝나지 않았습니다. " +
+                    "pendingCount=${readiness.pendingCount}, totalCount=${readiness.totalCount}",
+            )
+        }
+        if (readiness.failedCount > 0) {
+            invalidInput(
+                "면허제한 원문 JSON 처리에 최종 실패가 있습니다. " +
+                    "failedCount=${readiness.failedCount}, totalCount=${readiness.totalCount}",
+            )
+        }
+        if (readiness.terminalCount != readiness.totalCount) {
+            persistenceError(
+                "면허제한 원문 처리 Job의 완료 상태 집계가 일치하지 않습니다. " +
+                    "terminalCount=${readiness.terminalCount}, totalCount=${readiness.totalCount}",
+            )
+        }
+    }
+
+    private fun findLicenseLimitReadiness(collectionRunId: Long): NaraSourcePayloadJobReadinessResult =
+        sourcePayloadJobReadinessPort.findReadiness(
+            NaraSourcePayloadJobReadinessQuery(
+                collectionRunId = collectionRunId,
+                collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
+            ),
+        )
+
     /**
      * 이번 수집 실행의 공고가 0건이면 보강할 대상도 없으므로 원문 JSON 상태와 관계없이 정상 완료한다.
      */
@@ -525,7 +559,7 @@ class NaraCollectionRunPersistenceAdapter(
                     NaraCollectionRunOperation.BID_NOTICE_LIST ->
                         Math.toIntExact(findBidNoticeListReadiness(collectionRunId).failedItemCount)
                     NaraCollectionRunOperation.LICENSE_LIMIT ->
-                        if (totalNoticeCount == 0) 0 else sumLicenseLimitFailedItemCount(collectionRunId)
+                        if (totalNoticeCount == 0) 0 else Math.toIntExact(findLicenseLimitReadiness(collectionRunId).failedItemCount)
                     NaraCollectionRunOperation.PARTICIPATION_REGION ->
                         if (totalNoticeCount == 0) {
                             0
@@ -926,32 +960,6 @@ class NaraCollectionRunPersistenceAdapter(
                     rawRegionName = record[BID_NOTICE_PARTICIPATION_REGION_FAILURES.RAW_REGION_NAME],
                 )
             }
-
-    private fun countLicenseLimitPayloads(collectionRunId: Long): Int =
-        dsl
-            .selectCount()
-            .from(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS)
-            .where(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(NaraCollectionRunOperation.LICENSE_LIMIT.name))
-            .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.DELETED_AT.isNull)
-            .fetchOne(0, Int::class.java)
-            ?: 0
-
-    private fun sumLicenseLimitFailedItemCount(collectionRunId: Long): Int =
-        dsl
-            .select(DSL.coalesce(DSL.sum(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.FAILED_ITEM_COUNT), 0))
-            .from(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS)
-            .where(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(NaraCollectionRunOperation.LICENSE_LIMIT.name))
-            .and(
-                BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.STATUS
-                    .`in`(
-                        BidNoticeLicenseLimitSourcePayloadStatus.FAILED.name,
-                        BidNoticeLicenseLimitSourcePayloadStatus.PARTIALLY_PROCESSED.name,
-                    ).or(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.FAILED_ITEM_COUNT.gt(0)),
-            ).and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.DELETED_AT.isNull)
-            .fetchOne(0, Int::class.java)
-            ?: 0
 
     private fun upsertEnrichmentStatuses(
         enrichmentType: BidNoticeEnrichmentType,

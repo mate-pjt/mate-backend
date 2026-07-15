@@ -8,4 +8,5 @@ package kr.co.mate.mate_api.global.event
 enum class MateEventType {
     SOURCE_PAYLOAD_RECEIVED,
     PARTICIPATION_REGION_SOURCE_PAYLOAD_RECEIVED,
+    LICENSE_LIMIT_SOURCE_PAYLOAD_RECEIVED,
 }

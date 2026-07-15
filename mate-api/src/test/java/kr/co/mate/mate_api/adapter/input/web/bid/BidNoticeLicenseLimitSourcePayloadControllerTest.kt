@@ -4,8 +4,8 @@ import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLice
 import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadIngestResult
 import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadIngestionUseCase
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePayloadStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
@@ -62,10 +62,10 @@ class BidNoticeLicenseLimitSourcePayloadControllerTest {
             .andExpect(jsonPath("$.data.receivedItemCount").value(2))
             .andExpect(jsonPath("$.data.succeededItemCount").value(2))
             .andExpect(jsonPath("$.data.failedItemCount").value(0))
-            .andExpect(jsonPath("$.data.normalizedGroupCount").value(1))
-            .andExpect(jsonPath("$.data.normalizedRequirementCount").value(2))
-            .andExpect(jsonPath("$.data.normalizedAllowedIndustryCount").value(1))
-            .andExpect(jsonPath("$.data.indexedIndustryCount").value(2))
+            .andExpect(jsonPath("$.data.normalizedGroupCount").doesNotExist())
+            .andExpect(jsonPath("$.data.normalizedRequirementCount").doesNotExist())
+            .andExpect(jsonPath("$.data.normalizedAllowedIndustryCount").doesNotExist())
+            .andExpect(jsonPath("$.data.indexedIndustryCount").doesNotExist())
             .andExpect(jsonPath("$.data.duplicate").value(false))
 
         val command = requireNotNull(capturedCommand)
@@ -190,14 +190,10 @@ class BidNoticeLicenseLimitSourcePayloadControllerTest {
         BidNoticeLicenseLimitSourcePayloadIngestResult(
             sourcePayloadId = 10,
             requestKey = REQUEST_KEY,
-            status = BidNoticeLicenseLimitSourcePayloadStatus.PROCESSED,
+            status = NaraSourcePayloadJobStatus.PROCESSED,
             receivedItemCount = 2,
             succeededItemCount = 2,
             failedItemCount = 0,
-            normalizedGroupCount = 1,
-            normalizedRequirementCount = 2,
-            normalizedAllowedIndustryCount = 1,
-            indexedIndustryCount = 2,
             duplicate = false,
         )
 
