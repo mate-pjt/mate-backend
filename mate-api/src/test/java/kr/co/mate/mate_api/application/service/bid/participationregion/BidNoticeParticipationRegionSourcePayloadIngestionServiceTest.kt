@@ -207,6 +207,8 @@ class BidNoticeParticipationRegionSourcePayloadIngestionServiceTest {
     }
 
     private class FakeProcessingJobPort : NaraSourcePayloadProcessingJobPort {
+        override fun findByRequestKeyIncludingDeleted(requestKey: String): NaraSourcePayloadJobInsertResult? = null
+
         var insertCommand: NaraSourcePayloadJobInsertCommand? = null
         var duplicate: Boolean = false
         var status: NaraSourcePayloadJobStatus = NaraSourcePayloadJobStatus.RECEIVED

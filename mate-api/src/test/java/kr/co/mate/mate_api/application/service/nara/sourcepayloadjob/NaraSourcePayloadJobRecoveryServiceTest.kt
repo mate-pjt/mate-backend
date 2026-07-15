@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.Nara
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
+import kr.co.mate.mate_api.global.config.properties.SourcePayloadProperties
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -25,6 +26,7 @@ import java.util.UUID
 
 class NaraSourcePayloadJobRecoveryServiceTest {
     private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneId.of("Asia/Seoul"))
+    private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(SourcePayloadProperties())
     private val policy =
         object : NaraSourcePayloadJobPolicy {
             override val payloadType = NaraSourcePayloadType.PARTICIPATION_REGION
@@ -95,7 +97,10 @@ class NaraSourcePayloadJobRecoveryServiceTest {
     ): NaraSourcePayloadJobRecoveryService =
         NaraSourcePayloadJobRecoveryService(
             processingJobPort = port,
-            policyRegistry = NaraSourcePayloadJobPolicyRegistry(listOf(policy)),
+            policyRegistry =
+                NaraSourcePayloadJobPolicyRegistry(
+                    listOf(policy, bidNoticeListPolicy),
+                ),
             dispatcher = dispatcher,
             clock = clock,
         )
@@ -109,12 +114,16 @@ class NaraSourcePayloadJobRecoveryServiceTest {
         val markFailedCommands = mutableListOf<NaraSourcePayloadJobMarkFailedCommand>()
         val retryWaitCommands = mutableListOf<NaraSourcePayloadJobMarkRetryWaitCommand>()
 
+        override fun findByRequestKeyIncludingDeleted(requestKey: String): NaraSourcePayloadJobInsertResult? = null
+
         override fun findRecoveryCandidateIds(query: NaraSourcePayloadJobRecoveryCandidateQuery): List<Long> {
+            if (query.payloadType != NaraSourcePayloadType.PARTICIPATION_REGION) return emptyList()
             recoveryQuery = query
             return candidateIds
         }
 
         override fun markExhaustedRecoveryCandidatesFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Int {
+            if (command.payloadType != NaraSourcePayloadType.PARTICIPATION_REGION) return 0
             exhaustedCommand = command
             return exhaustedFailedCount
         }

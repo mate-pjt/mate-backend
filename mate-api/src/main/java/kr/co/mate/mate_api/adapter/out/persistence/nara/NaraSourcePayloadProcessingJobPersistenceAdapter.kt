@@ -36,6 +36,10 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
     private val dsl: DSLContext,
 ) : NaraSourcePayloadProcessingJobPort,
     NaraSourcePayloadJobReadinessPort {
+    /** 멱등 재요청 판정에 사용할 수 있도록 삭제된 Job까지 포함해 조회한다. */
+    override fun findByRequestKeyIncludingDeleted(requestKey: String): NaraSourcePayloadJobInsertResult? =
+        findJobByRequestKeyIncludingDeleted(requestKey)?.copy(duplicate = true)
+
     /** requestKey가 처음이면 RECEIVED Job을 만들고, 충돌하면 삭제된 row까지 포함해 기존 Job을 반환한다. */
     override fun insertIfAbsent(command: NaraSourcePayloadJobInsertCommand): NaraSourcePayloadJobInsertResult {
         val inserted =
@@ -57,7 +61,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
                 ?.toInsertResult(duplicate = false)
 
         return inserted
-            ?: findByRequestKeyIncludingDeleted(command.requestKey)?.copy(duplicate = true)
+            ?: findJobByRequestKeyIncludingDeleted(command.requestKey)?.copy(duplicate = true)
             ?: persistenceError("나라장터 원문 처리 Job 저장 후 requestKey를 조회할 수 없습니다. requestKey=${command.requestKey}")
     }
 
@@ -110,6 +114,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
                     NaraSourcePayloadJobStatus.FAILED.name,
                 ),
             )
+        val itemCount = DSL.coalesce(DSL.sum(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ITEM_COUNT), BigDecimal.ZERO)
         val failedItemCount = DSL.coalesce(DSL.sum(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.FAILED_ITEM_COUNT), BigDecimal.ZERO)
         val record =
             dsl
@@ -120,6 +125,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
                     partiallyProcessedCount,
                     failedCount,
                     terminalCount,
+                    itemCount,
                     failedItemCount,
                 ).from(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
                 .where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.COLLECTION_RUN_ID.eq(query.collectionRunId))
@@ -135,6 +141,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
             partiallyProcessedCount = record[partiallyProcessedCount].toLong(),
             failedCount = record[failedCount].toLong(),
             terminalCount = record[terminalCount].toLong(),
+            itemCount = record[itemCount].toLong(),
             failedItemCount = record[failedItemCount].toLong(),
         )
     }
@@ -287,7 +294,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
             pageNo = pageNo,
         )
 
-    private fun findByRequestKeyIncludingDeleted(requestKey: String): NaraSourcePayloadJobInsertResult? =
+    private fun findJobByRequestKeyIncludingDeleted(requestKey: String): NaraSourcePayloadJobInsertResult? =
         dsl
             .selectFrom(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
             .where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.REQUEST_KEY.eq(requestKey))

@@ -2,7 +2,7 @@ package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.bid.sourcepayload.NaraSourcePayloadIngestResult
-import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 
 @Schema(description = "나라장터 원본 payload 저장 결과")
 data class NaraSourcePayloadIngestResponse(
@@ -14,7 +14,7 @@ data class NaraSourcePayloadIngestResponse(
     )
     val requestKey: String,
     @field:Schema(description = "source payload 처리 상태", example = "RECEIVED")
-    val status: SourcePayloadStatus,
+    val status: NaraSourcePayloadJobStatus,
     @field:Schema(description = "같은 requestKey가 이미 저장되어 있었는지 여부", example = "false")
     val duplicate: Boolean,
 )

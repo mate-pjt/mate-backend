@@ -3,18 +3,22 @@ package kr.co.mate.mate_api.application.service.bid.sourcepayload
 import kr.co.mate.mate_api.application.port.input.bid.sourcepayload.NaraSourcePayloadIngestCommand
 import kr.co.mate.mate_api.application.port.input.bid.sourcepayload.NaraSourcePayloadIngestResult
 import kr.co.mate.mate_api.application.port.input.bid.sourcepayload.NaraSourcePayloadIngestionUseCase
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.SourcePayloadIngestionPort
-import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.command.SourcePayloadInsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.result.SourcePayloadInsertResult
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.service.bid.sourcepayload.event.SourcePayloadReceivedPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.event.MateEvent
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.exception.NaraSourcePayloadErrorCode
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import tools.jackson.databind.JsonNode
 import java.time.Clock
 import java.time.OffsetDateTime
 
@@ -26,6 +30,8 @@ import java.time.OffsetDateTime
 @Service
 class NaraSourcePayloadIngestionService(
     private val repository: SourcePayloadIngestionPort,
+    private val processingJobPort: NaraSourcePayloadProcessingJobPort,
+    private val operationAcceptancePort: NaraCollectionRunOperationAcceptancePort,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
 ) : NaraSourcePayloadIngestionUseCase {
@@ -33,23 +39,98 @@ class NaraSourcePayloadIngestionService(
     override fun ingest(command: NaraSourcePayloadIngestCommand): NaraSourcePayloadIngestResult {
         validateCollectionRunContext(command)
 
-        val result = repository.insertIfAbsent(command.toInsertCommand())
-
-        if (!result.duplicate) {
-            publishSourcePayloadReceived(result.id)
+        val savedAt = OffsetDateTime.now(clock)
+        val itemCount = command.calculateItemCount()
+        val operationStatus = lockCollectionOperation(command)
+        processingJobPort.findByRequestKeyIncludingDeleted(command.requestKey)?.let { existingJob ->
+            return existingResult(existingJob, command)
         }
 
-        return result.toResult()
+        if (operationStatus != null && operationStatus != NaraCollectionRunOperationStatus.PENDING) {
+            throw MateException(
+                GlobalErrorCode.INVALID_INPUT_VALUE,
+                "완료된 수집 작업에는 새로운 공고 목록 원문 JSON을 접수할 수 없습니다. " +
+                    "collectionRunId=${command.collectionRunId}, operationStatus=$operationStatus",
+            )
+        }
+
+        val job = processingJobPort.insertIfAbsent(command.toJobInsertCommand(itemCount, savedAt))
+        if (job.duplicate) {
+            return existingResult(job, command)
+        }
+
+        val saved =
+            repository.insertIfAbsent(
+                command.toInsertCommand(
+                    processingJobId = job.jobId,
+                    itemCount = itemCount,
+                    savedAt = savedAt,
+                    zoneId = clock.zone,
+                ),
+            )
+
+        validateConsistency(job, saved, command.requestKey)
+
+        publishSourcePayloadReceived(job.jobId)
+
+        return saved.toIngestResult(job)
+    }
+
+    private fun lockCollectionOperation(command: NaraSourcePayloadIngestCommand): NaraCollectionRunOperationStatus? =
+        command.collectionRunId?.let { collectionRunId ->
+            operationAcceptancePort.lockForPayloadIngestion(
+                collectionRunId = collectionRunId,
+                operation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+            )
+        }
+
+    private fun existingResult(
+        job: NaraSourcePayloadJobInsertResult,
+        command: NaraSourcePayloadIngestCommand,
+    ): NaraSourcePayloadIngestResult {
+        if (job.deletedAt != null) {
+            throw MateException(
+                NaraSourcePayloadErrorCode.DELETED_REQUEST_KEY_REUSE_NOT_ALLOWED,
+                "삭제된 공고 목록 원문 처리 Job의 requestKey는 재사용할 수 없습니다. requestKey=${command.requestKey}",
+            )
+        }
+        if (job.payloadType != NaraSourcePayloadType.BID_NOTICE_LIST || job.requestKey != command.requestKey) {
+            consistencyError("기존 공고 목록 원문 처리 Job이 요청과 일치하지 않습니다. jobId=${job.jobId}")
+        }
+
+        val saved =
+            repository.findByProcessingJobId(job.jobId)
+                ?: consistencyError("기존 공고 목록 원문 처리 Job과 연결된 원문 JSON을 찾을 수 없습니다. jobId=${job.jobId}")
+        validateConsistency(job.copy(duplicate = true), saved, command.requestKey)
+        return saved.toIngestResult(job.copy(duplicate = true))
+    }
+
+    private fun validateConsistency(
+        job: NaraSourcePayloadJobInsertResult,
+        saved: SourcePayloadInsertResult,
+        requestKey: String,
+    ) {
+        if (
+            saved.processingJobId != job.jobId ||
+            saved.requestKey != job.requestKey ||
+            saved.requestKey != requestKey ||
+            saved.duplicate != job.duplicate
+        ) {
+            consistencyError(
+                "공고 목록 원문 처리 Job과 원문 JSON의 신규·중복 결과가 일치하지 않습니다. " +
+                    "jobId=${job.jobId}, sourcePayloadId=${saved.id}",
+            )
+        }
     }
 
     /**
      * 신규 payload만 commit 이후 정규화 대상으로 전달한다.
      * 중복 요청은 이미 처리 중이거나 처리된 payload이므로 이벤트를 재발행하지 않는다.
      */
-    private fun publishSourcePayloadReceived(sourcePayloadId: Long) {
+    private fun publishSourcePayloadReceived(jobId: Long) {
         eventPublisher.publishEvent(
             MateEvent.create(
-                payload = SourcePayloadReceivedPayload(sourcePayloadId),
+                payload = SourcePayloadReceivedPayload(jobId),
                 clock = clock,
             ),
         )
@@ -69,52 +150,10 @@ class NaraSourcePayloadIngestionService(
         if (command.collectionOperation != null && command.collectionOperation != NaraCollectionRunOperation.BID_NOTICE_LIST) {
             throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "공고 목록 원문 JSON 저장은 BID_NOTICE_LIST 작업만 허용합니다.")
         }
-    }
-
-    /**
-     * 나라장터 목록 API는 결과가 여러 건이면 배열, 한 건이면 객체로 item을 내려줄 수 있다.
-     * 원본 JSON을 도메인 DTO로 파싱하기 전 단계이므로 항목 내용은 해석하지 않고 개수만 계산한다.
-     */
-    private fun calculateItemCount(payloadJson: JsonNode): Int {
-        val items =
-            payloadJson
-                .path("response")
-                .path("body")
-                .path("items")
-        val item = items.path("item")
-
-        return when {
-            item.isArray -> item.size()
-            item.isObject -> 1
-            items.isArray -> items.size()
-            else -> 0
+        if (hasRunId && command.positivePageNoOrNull() == null) {
+            throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "수집 실행 공고 목록 원문 JSON의 pageNo는 1 이상의 정수여야 합니다.")
         }
     }
 
-    /**
-     * OffsetDateTime의 실제 순간을 유지한 채 애플리케이션 표준 시간대 기준 OffsetDateTime으로 변환한다.
-     */
-    private fun OffsetDateTime.toApplicationOffsetDateTime(): OffsetDateTime = atZoneSameInstant(clock.zone).toOffsetDateTime()
-
-    private fun NaraSourcePayloadIngestCommand.toInsertCommand(): SourcePayloadInsertCommand =
-        SourcePayloadInsertCommand(
-            source = source,
-            operation = operation,
-            collectionMode = collectionMode,
-            requestKey = requestKey,
-            requestParams = requestParams,
-            payloadJson = payloadJson,
-            fetchedAt = fetchedAt.toApplicationOffsetDateTime(),
-            itemCount = calculateItemCount(payloadJson),
-            collectionRunId = collectionRunId,
-            collectionOperation = collectionOperation,
-        )
-
-    private fun SourcePayloadInsertResult.toResult(): NaraSourcePayloadIngestResult =
-        NaraSourcePayloadIngestResult(
-            id = id,
-            requestKey = requestKey,
-            status = status,
-            duplicate = duplicate,
-        )
+    private fun consistencyError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
 }

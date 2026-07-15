@@ -4,7 +4,7 @@ import kr.co.mate.mate_api.adapter.input.web.bid.request.NaraSourcePayloadIngest
 import kr.co.mate.mate_api.adapter.input.web.bid.response.NaraSourcePayloadIngestResponse
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
-import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -48,7 +48,7 @@ class NaraSourcePayloadIngestDtoTest {
 
         assertThat(response.id).isEqualTo(101L)
         assertThat(response.requestKey).isEqualTo(REQUEST_KEY)
-        assertThat(response.status).isEqualTo(SourcePayloadStatus.RECEIVED)
+        assertThat(response.status).isEqualTo(NaraSourcePayloadJobStatus.RECEIVED)
         assertThat(response.duplicate).isFalse()
     }
 
@@ -59,7 +59,7 @@ class NaraSourcePayloadIngestDtoTest {
 
         assertThat(response.id).isEqualTo(101L)
         assertThat(response.requestKey).isEqualTo(REQUEST_KEY)
-        assertThat(response.status).isEqualTo(SourcePayloadStatus.RECEIVED)
+        assertThat(response.status).isEqualTo(NaraSourcePayloadJobStatus.RECEIVED)
         assertThat(response.duplicate).isTrue()
     }
 
@@ -67,7 +67,7 @@ class NaraSourcePayloadIngestDtoTest {
         NaraSourcePayloadIngestResponse(
             id = 101L,
             requestKey = REQUEST_KEY,
-            status = SourcePayloadStatus.RECEIVED,
+            status = NaraSourcePayloadJobStatus.RECEIVED,
             duplicate = duplicate,
         )
 

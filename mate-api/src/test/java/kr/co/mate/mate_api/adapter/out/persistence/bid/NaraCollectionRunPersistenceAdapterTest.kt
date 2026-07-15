@@ -16,6 +16,8 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -116,6 +118,25 @@ class NaraCollectionRunPersistenceAdapterTest {
             .isEqualTo(NaraCollectionRunOperationStatus.COMPLETED.name)
     }
 
+    @ParameterizedTest(name = "다른 페이지 상태={0}")
+    @ValueSource(strings = ["RECEIVED", "FAILED"])
+    @DisplayName("공고가 이미 저장되어도 다른 페이지의 pending 또는 FAILED Job을 놓치지 않는다")
+    fun completeOperation_bidNoticeListWithAnotherPageNotReady_rejectsCompletion(status: String) {
+        val run = port.saveIfAbsent(saveCommand())
+        val bidNoticeId = insertBidNotice("MULTI-PAGE-$status", "00")
+        insertBidNoticeListPayload(run.collectionRunId, pageNo = 1)
+        insertRunNotice(run.collectionRunId, bidNoticeId, "MULTI-PAGE-$status", "00")
+        insertBidNoticeListPayload(run.collectionRunId, status = status, pageNo = 2)
+
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        }.isInstanceOf(MateException::class.java)
+
+        assertThat(rowCount("nara_source_payload_processing_jobs")).isEqualTo(2)
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+    }
+
     @Test
     @DisplayName("공고 목록 원문 JSON이 정상 처리되었고 0건이면 공고 목록 작업을 완료한다")
     fun completeOperation_emptyBidNoticeList_marksOperationCompleted() {
@@ -140,9 +161,9 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("공고가 0건일 때 공고 목록 원문 JSON이 정상 처리 상태가 아니면 완료를 거부한다")
+    @DisplayName("공고가 0건일 때 공고 목록 Job이 pending 또는 최종 실패이면 완료를 거부한다")
     fun completeOperation_emptyBidNoticeListWithInvalidPayloadStatus_throwsMateException() {
-        listOf("RECEIVED", "FAILED", "PARTIALLY_PROCESSED").forEachIndexed { index, status ->
+        listOf("RECEIVED", "FAILED").forEachIndexed { index, status ->
             val run = port.saveIfAbsent(saveCommand(collectionRunKey = "empty-invalid-status-$index"))
             insertBidNoticeListPayload(run.collectionRunId, status = status, itemCount = 0)
 
@@ -161,6 +182,59 @@ class NaraCollectionRunPersistenceAdapterTest {
         assertThatThrownBy {
             port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
         }.isInstanceOf(MateException::class.java)
+    }
+
+    @Test
+    @DisplayName("공고 목록 Job이 부분 성공이면 작업을 PARTIALLY_FAILED로 완료하고 실패 건수를 반환한다")
+    fun completeOperation_partiallyProcessedBidNoticeList_marksPartiallyFailed() {
+        val run = port.saveIfAbsent(saveCommand())
+        insertBidNoticeListPayload(run.collectionRunId, status = "PARTIALLY_PROCESSED", itemCount = 2)
+        val bidNoticeId = insertBidNotice("PARTIAL-BID", "00")
+        insertRunNotice(run.collectionRunId, bidNoticeId, "PARTIAL-BID", "00")
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.PARTIALLY_FAILED)
+        assertThat(result.failedCount).isEqualTo(1)
+        assertThat(operationErrorMessage(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+            .contains("partiallyProcessedCount=1", "failedItemCount=1")
+    }
+
+    @Test
+    @DisplayName("공고 목록이 PARTIALLY_FAILED여도 면허제한 후속 작업을 완료할 수 있다")
+    fun completeOperation_licenseLimitAfterPartialBidNoticeList_isAllowed() {
+        val run = port.saveIfAbsent(saveCommand())
+        insertBidNoticeListPayload(run.collectionRunId, status = "PARTIALLY_PROCESSED", itemCount = 2)
+        val bidNoticeId = insertBidNotice("PARTIAL-LICENSE", "00")
+        insertRunNotice(run.collectionRunId, bidNoticeId, "PARTIAL-LICENSE", "00")
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(result.runStatus).isEqualTo(NaraCollectionRunStatus.PARTIALLY_FAILED)
+    }
+
+    @Test
+    @DisplayName("공고 목록이 PARTIALLY_FAILED여도 참가가능지역 후속 작업을 완료할 수 있다")
+    fun completeOperation_participationRegionAfterPartialBidNoticeList_isAllowed() {
+        val run = port.saveIfAbsent(saveCommand(operations = participationRegionOperations()))
+        insertBidNoticeListPayload(run.collectionRunId, status = "PARTIALLY_PROCESSED", itemCount = 2)
+        val bidNoticeId = insertBidNotice("PARTIAL-REGION", "00")
+        insertRunNotice(run.collectionRunId, bidNoticeId, "PARTIAL-REGION", "00")
+        insertParticipationRegionPayload(
+            collectionRunId = run.collectionRunId,
+            bidNtceNo = "PARTIAL-REGION",
+            bidNtceOrd = "00",
+            status = "PROCESSED",
+            succeededItemCount = 1,
+        )
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(result.runStatus).isEqualTo(NaraCollectionRunStatus.PARTIALLY_FAILED)
     }
 
     @Test
@@ -681,51 +755,94 @@ class NaraCollectionRunPersistenceAdapterTest {
         collectionRunId: Long,
         status: String = "PROCESSED",
         itemCount: Int = 1,
-    ): Long =
-        jdbcTemplate.queryForObject(
-            """
-            INSERT INTO bid_notice_source_payloads (
-                source,
-                operation,
-                collection_mode,
-                request_key,
-                request_params,
-                payload_json,
-                fetched_at,
-                status,
-                item_count,
-                succeeded_item_count,
-                failed_item_count,
-                processed_at,
-                collection_run_id,
-                collection_operation
-            ) VALUES (
-                'NARA',
-                'GET_BID_PBLANC_LIST_INFO_CNSTWK',
-                'INCREMENTAL',
-                ?,
-                CAST('{}' AS jsonb),
-                CAST('{}' AS jsonb),
-                ?,
-                ?,
-                ?,
-                ?,
-                0,
-                ?,
-                ?,
-                'BID_NOTICE_LIST'
+        pageNo: Int = 1,
+    ): Long {
+        val succeededItemCount =
+            when (status) {
+                "PROCESSED" -> itemCount
+                "PARTIALLY_PROCESSED" -> itemCount - 1
+                else -> 0
+            }
+        val failedItemCount =
+            when (status) {
+                "PARTIALLY_PROCESSED" -> 1
+                "FAILED" -> itemCount
+                else -> 0
+            }
+        val jobId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO nara_source_payload_processing_jobs (
+                        payload_type,
+                        request_key,
+                        collection_run_id,
+                        collection_operation,
+                        page_no,
+                        status,
+                        item_count,
+                        succeeded_item_count,
+                        failed_item_count,
+                        processed_at
+                    ) VALUES (
+                        'BID_NOTICE_LIST', ?, ?, 'BID_NOTICE_LIST', ?, ?, ?, ?, ?, ?
+                    )
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    "bid-list-job-$collectionRunId-${System.nanoTime()}",
+                    collectionRunId,
+                    pageNo,
+                    status,
+                    itemCount,
+                    succeededItemCount,
+                    failedItemCount,
+                    if (status in setOf("PROCESSED", "PARTIALLY_PROCESSED", "FAILED")) {
+                        OffsetDateTime.parse("2026-07-07T10:01:30+09:00")
+                    } else {
+                        null
+                    },
+                ),
             )
-            RETURNING id
-            """.trimIndent(),
-            Long::class.java,
-            "bid-list-payload-$collectionRunId",
-            OffsetDateTime.parse("2026-07-07T10:01:00+09:00"),
-            status,
-            itemCount,
-            if (status == "PROCESSED") itemCount else 0,
-            OffsetDateTime.parse("2026-07-07T10:01:30+09:00"),
-            collectionRunId,
-        ) ?: error("공고 목록 원문 JSON 저장 테스트 데이터 id를 만들 수 없습니다.")
+        return requireNotNull(
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO bid_notice_source_payloads (
+                    processing_job_id,
+                    source,
+                    operation,
+                    collection_mode,
+                    request_key,
+                    request_params,
+                    payload_json,
+                    fetched_at,
+                    item_count,
+                    collection_run_id,
+                    collection_operation
+                ) VALUES (
+                    ?,
+                    'NARA',
+                    'GET_BID_PBLANC_LIST_INFO_CNSTWK',
+                    'INCREMENTAL',
+                    ?,
+                    CAST('{}' AS jsonb),
+                    CAST('{}' AS jsonb),
+                    ?,
+                    ?,
+                    ?,
+                    'BID_NOTICE_LIST'
+                )
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                jobId,
+                "bid-list-payload-$collectionRunId-page-$pageNo",
+                OffsetDateTime.parse("2026-07-07T10:01:00+09:00"),
+                itemCount,
+                collectionRunId,
+            ),
+        )
+    }
 
     private fun insertRunNotice(
         collectionRunId: Long,
@@ -733,6 +850,21 @@ class NaraCollectionRunPersistenceAdapterTest {
         bidNtceNo: String,
         bidNtceOrd: String,
     ) {
+        val bidNoticeJobCount =
+            jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM nara_source_payload_processing_jobs
+                WHERE collection_run_id = ?
+                  AND collection_operation = 'BID_NOTICE_LIST'
+                  AND deleted_at IS NULL
+                """.trimIndent(),
+                Int::class.java,
+                collectionRunId,
+            ) ?: 0
+        if (bidNoticeJobCount == 0) {
+            insertBidNoticeListPayload(collectionRunId)
+        }
         jdbcTemplate.update(
             """
             INSERT INTO nara_collection_run_notices (

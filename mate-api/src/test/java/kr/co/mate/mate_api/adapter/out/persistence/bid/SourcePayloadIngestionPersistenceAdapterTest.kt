@@ -3,9 +3,11 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.SourcePayloadIngestionPort
 import kr.co.mate.mate_api.application.port.out.bid.sourcepayload.command.SourcePayloadInsertCommand
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobInsertCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
-import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
@@ -32,6 +34,9 @@ class SourcePayloadIngestionPersistenceAdapterTest {
     private lateinit var repository: SourcePayloadIngestionPort
 
     @Autowired
+    private lateinit var processingJobPort: NaraSourcePayloadProcessingJobPort
+
+    @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
 
     private val jsonMapper = JsonMapper.builder().build()
@@ -50,7 +55,6 @@ class SourcePayloadIngestionPersistenceAdapterTest {
             val row = findPayloadRow(result.id)
 
             assertThat(result.requestKey).isEqualTo(requestKey)
-            assertThat(result.status).isEqualTo(SourcePayloadStatus.RECEIVED)
             assertThat(result.duplicate).isFalse()
             assertThat(row.source).isEqualTo("NARA")
             assertThat(row.operation).isEqualTo(NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK)
@@ -59,7 +63,6 @@ class SourcePayloadIngestionPersistenceAdapterTest {
             assertThat(row.requestParams["filters"]["region"].stringValue()).isEqualTo("서울")
             assertThat(row.payloadJson["response"]["body"]["items"]["item"]).hasSize(2)
             assertThat(row.fetchedAtSeoul).isEqualTo(LocalDateTime.of(2026, 6, 18, 3, 0))
-            assertThat(row.status).isEqualTo(SourcePayloadStatus.RECEIVED)
             assertThat(row.itemCount).isEqualTo(2)
             assertThat(row.createdAt).isNotNull()
             assertThat(row.updatedAt).isNotNull()
@@ -187,7 +190,6 @@ class SourcePayloadIngestionPersistenceAdapterTest {
             assertThat(indexNames)
                 .contains(
                     "idx_bn_source_payloads_operation",
-                    "idx_bn_source_payloads_status",
                     "idx_bn_source_payloads_fetched_at",
                 )
         }
@@ -195,10 +197,13 @@ class SourcePayloadIngestionPersistenceAdapterTest {
         @DisplayName("item_count 음수 raw insert는 DB check constraint로 거부된다")
         @Test
         fun insert_negativeItemCount_throwsDataIntegrityViolationException() {
+            val requestKey = "$REQUEST_KEY_PREFIX:negative-item-count"
+            val processingJobId = insertProcessingJob(requestKey)
             assertThatThrownBy {
                 jdbcTemplate.update(
                     """
                     INSERT INTO bid_notice_source_payloads (
+                        processing_job_id,
                         source,
                         operation,
                         collection_mode,
@@ -206,9 +211,9 @@ class SourcePayloadIngestionPersistenceAdapterTest {
                         request_params,
                         payload_json,
                         fetched_at,
-                        status,
                         item_count
                     ) VALUES (
+                        ?,
                         ?,
                         ?,
                         ?,
@@ -216,17 +221,16 @@ class SourcePayloadIngestionPersistenceAdapterTest {
                         CAST(? AS jsonb),
                         CAST(? AS jsonb),
                         CURRENT_TIMESTAMP,
-                        ?,
                         ?
                     )
                     """.trimIndent(),
+                    processingJobId,
                     "NARA",
                     NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK.name,
                     SourceCollectionMode.INCREMENTAL.name,
-                    "$REQUEST_KEY_PREFIX:negative-item-count",
+                    requestKey,
                     """{"pageNo":1}""",
                     """{"response":{"body":{"items":{"item":[]}}}}""",
-                    SourcePayloadStatus.RECEIVED.name,
                     -1,
                 )
             }.isInstanceOf(DataIntegrityViolationException::class.java)
@@ -250,9 +254,8 @@ class SourcePayloadIngestionPersistenceAdapterTest {
                               'request_params',
                               'payload_json',
                               'fetched_at',
-                              'status',
                               'item_count',
-                              'error_message'
+                              'processing_job_id'
                           )
                         """.trimIndent(),
                     ).associateBy { it["column_name"] as String }
@@ -268,10 +271,8 @@ class SourcePayloadIngestionPersistenceAdapterTest {
             assertThat(columns["request_params"]?.get("is_nullable")).isEqualTo("NO")
             assertThat(columns["payload_json"]?.get("is_nullable")).isEqualTo("NO")
             assertThat(columns["fetched_at"]?.get("is_nullable")).isEqualTo("NO")
-            assertThat(columns["status"]?.get("is_nullable")).isEqualTo("NO")
-            assertThat(columns["status"]?.get("character_maximum_length")).isEqualTo(30)
             assertThat(columns["item_count"]?.get("is_nullable")).isEqualTo("NO")
-            assertThat(columns["error_message"]?.get("character_maximum_length")).isEqualTo(1000)
+            assertThat(columns["processing_job_id"]?.get("is_nullable")).isEqualTo("NO")
         }
     }
 
@@ -281,8 +282,23 @@ class SourcePayloadIngestionPersistenceAdapterTest {
         payloadJson: JsonNode = payloadWithItems("202606180001", "202606180002"),
         itemCount: Int = 2,
         fetchedAt: OffsetDateTime = OffsetDateTime.parse("2026-06-18T03:00:00+09:00"),
-    ): SourcePayloadInsertCommand =
-        SourcePayloadInsertCommand(
+    ): SourcePayloadInsertCommand {
+        val savedAt = OffsetDateTime.parse("2026-06-18T03:00:00+09:00")
+        val processingJobId =
+            processingJobPort
+                .insertIfAbsent(
+                    NaraSourcePayloadJobInsertCommand(
+                        payloadType = NaraSourcePayloadType.BID_NOTICE_LIST,
+                        requestKey = requestKey,
+                        collectionRunId = null,
+                        collectionOperation = null,
+                        pageNo = 1,
+                        itemCount = itemCount,
+                        savedAt = savedAt,
+                    ),
+                ).jobId
+        return SourcePayloadInsertCommand(
+            processingJobId = processingJobId,
             source = "NARA",
             operation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
             collectionMode = collectionMode,
@@ -294,7 +310,23 @@ class SourcePayloadIngestionPersistenceAdapterTest {
             payloadJson = payloadJson,
             fetchedAt = fetchedAt,
             itemCount = itemCount,
+            savedAt = savedAt,
         )
+    }
+
+    private fun insertProcessingJob(requestKey: String): Long =
+        processingJobPort
+            .insertIfAbsent(
+                NaraSourcePayloadJobInsertCommand(
+                    payloadType = NaraSourcePayloadType.BID_NOTICE_LIST,
+                    requestKey = requestKey,
+                    collectionRunId = null,
+                    collectionOperation = null,
+                    pageNo = 1,
+                    itemCount = 0,
+                    savedAt = OffsetDateTime.parse("2026-06-18T03:00:00+09:00"),
+                ),
+            ).jobId
 
     private fun payloadWithItems(vararg bidNoticeNumbers: String): JsonNode {
         val items = bidNoticeNumbers.joinToString(",") { """{"bidNtceNo":"$it"}""" }
@@ -313,7 +345,6 @@ class SourcePayloadIngestionPersistenceAdapterTest {
                 request_params::text AS request_params,
                 payload_json::text AS payload_json,
                 fetched_at AT TIME ZONE 'Asia/Seoul' AS fetched_at_seoul,
-                status,
                 item_count,
                 created_at,
                 updated_at
@@ -330,7 +361,6 @@ class SourcePayloadIngestionPersistenceAdapterTest {
                     requestParams = jsonMapper.readTree(rs.getString("request_params")),
                     payloadJson = jsonMapper.readTree(rs.getString("payload_json")),
                     fetchedAtSeoul = rs.getTimestamp("fetched_at_seoul").toLocalDateTime(),
-                    status = SourcePayloadStatus.valueOf(rs.getString("status")),
                     itemCount = rs.getInt("item_count"),
                     createdAt = rs.getTimestamp("created_at").toInstant(),
                     updatedAt = rs.getTimestamp("updated_at").toInstant(),
@@ -373,7 +403,6 @@ class SourcePayloadIngestionPersistenceAdapterTest {
         val requestParams: JsonNode,
         val payloadJson: JsonNode,
         val fetchedAtSeoul: LocalDateTime,
-        val status: SourcePayloadStatus,
         val itemCount: Int,
         val createdAt: java.time.Instant,
         val updatedAt: java.time.Instant,

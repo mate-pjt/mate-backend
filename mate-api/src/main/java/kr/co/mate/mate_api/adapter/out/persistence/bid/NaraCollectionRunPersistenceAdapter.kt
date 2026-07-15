@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
@@ -15,7 +16,6 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitSourcePa
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
-import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.generated.jooq.tables.records.NaraCollectionRunOperationsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.records.NaraCollectionRunsRecord
@@ -26,7 +26,6 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_L
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGION_FAILURES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_SOURCE_PAYLOADS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_OPERATIONS
@@ -48,7 +47,18 @@ import java.time.OffsetDateTime
 class NaraCollectionRunPersistenceAdapter(
     private val dsl: DSLContext,
     private val sourcePayloadJobReadinessPort: NaraSourcePayloadJobReadinessPort,
-) : NaraCollectionRunPort {
+) : NaraCollectionRunPort,
+    NaraCollectionRunOperationAcceptancePort {
+    /** 완료 처리와 같은 Collection Run -> operation 순서로 잠그고 현재 접수 가능 상태를 반환한다. */
+    @Transactional
+    override fun lockForPayloadIngestion(
+        collectionRunId: Long,
+        operation: NaraCollectionRunOperation,
+    ): NaraCollectionRunOperationStatus {
+        findRunForUpdate(collectionRunId)
+        return parseOperationStatus(findOperationForUpdate(collectionRunId, operation).status)
+    }
+
     /**
      * collectionRunKey가 없으면 새로 만들고, 이미 있으면 기존 수집 실행 묶음을 반환한다.
      */
@@ -134,20 +144,36 @@ class NaraCollectionRunPersistenceAdapter(
         completedAt: OffsetDateTime,
     ) {
         val collectionRunId = operation.collectionRunIdOrThrow()
+        val readiness = findBidNoticeListReadiness(collectionRunId)
+        validateBidNoticeListReadiness(readiness)
         val noticeCount = countRunNotices(collectionRunId)
         if (noticeCount == 0) {
-            completeEmptyBidNoticeList(operation, collectionRunId, completedAt)
+            completeEmptyBidNoticeList(operation, readiness, completedAt)
             return
         }
 
+        val failedItemCount = Math.toIntExact(readiness.failedItemCount)
+        val partiallyFailed = readiness.partiallyProcessedCount > 0
+
         updateOperation(
             operation = operation,
-            status = NaraCollectionRunOperationStatus.COMPLETED,
+            status =
+                if (partiallyFailed) {
+                    NaraCollectionRunOperationStatus.PARTIALLY_FAILED
+                } else {
+                    NaraCollectionRunOperationStatus.COMPLETED
+                },
             totalCount = noticeCount,
             fetchedCount = noticeCount,
-            sourcePayloadCount = countBidNoticeListPayloads(collectionRunId),
+            sourcePayloadCount = Math.toIntExact(readiness.totalCount),
             completedAt = completedAt,
-            errorMessage = null,
+            errorMessage =
+                if (partiallyFailed) {
+                    "공고 목록 원문 JSON 부분 처리 실패가 있습니다. " +
+                        "partiallyProcessedCount=${readiness.partiallyProcessedCount}, failedItemCount=$failedItemCount"
+                } else {
+                    null
+                },
         )
     }
 
@@ -156,23 +182,13 @@ class NaraCollectionRunPersistenceAdapter(
      */
     private fun completeEmptyBidNoticeList(
         operation: NaraCollectionRunOperationsRecord,
-        collectionRunId: Long,
+        readiness: NaraSourcePayloadJobReadinessResult,
         completedAt: OffsetDateTime,
     ) {
-        val payloadSummary = findBidNoticeListPayloadSummary(collectionRunId)
-        if (payloadSummary.payloadCount == 0) {
-            invalidInput("공고 0건 완료 처리를 하려면 이번 수집 실행의 공고 목록 원문 JSON이 하나 이상 필요합니다.")
-        }
-        if (payloadSummary.statuses.any { it != SourcePayloadStatus.PROCESSED.name }) {
+        if (readiness.itemCount != 0L) {
             invalidInput(
-                "공고 0건 완료 처리는 모든 공고 목록 원문 JSON이 정상 처리된 경우에만 가능합니다. " +
-                    "statuses=${payloadSummary.statuses}",
-            )
-        }
-        if (payloadSummary.itemCount != 0) {
-            invalidInput(
-                "공고 목록 원문 JSON에는 공고가 있지만 수집 실행의 공고 목록이 비어 있습니다. " +
-                    "itemCount=${payloadSummary.itemCount}",
+                "공고 목록 원문 처리 Job에는 공고가 있지만 수집 실행의 공고 목록이 비어 있습니다. " +
+                    "itemCount=${readiness.itemCount}",
             )
         }
 
@@ -181,7 +197,7 @@ class NaraCollectionRunPersistenceAdapter(
             status = NaraCollectionRunOperationStatus.COMPLETED,
             totalCount = 0,
             fetchedCount = 0,
-            sourcePayloadCount = payloadSummary.payloadCount,
+            sourcePayloadCount = Math.toIntExact(readiness.totalCount),
             completedAt = completedAt,
             errorMessage = null,
         )
@@ -192,7 +208,7 @@ class NaraCollectionRunPersistenceAdapter(
         completedAt: OffsetDateTime,
     ) {
         val collectionRunId = operation.collectionRunIdOrThrow()
-        ensureBidNoticeListCompleted(collectionRunId, "면허제한")
+        ensureBidNoticeListAllowsEnrichment(collectionRunId, "면허제한")
 
         val noticeIds = findRunNoticeIds(collectionRunId).toSet()
         if (noticeIds.isEmpty()) {
@@ -253,7 +269,7 @@ class NaraCollectionRunPersistenceAdapter(
         completedAt: OffsetDateTime,
     ) {
         val collectionRunId = operation.collectionRunIdOrThrow()
-        ensureBidNoticeListCompleted(collectionRunId, "참가가능지역")
+        ensureBidNoticeListAllowsEnrichment(collectionRunId, "참가가능지역")
         val noticeIds = findRunNoticeIds(collectionRunId).toSet()
         val readiness = findParticipationRegionReadiness(collectionRunId)
         if (noticeIds.isEmpty()) {
@@ -346,6 +362,39 @@ class NaraCollectionRunPersistenceAdapter(
             errorMessage = null,
         )
     }
+
+    /** 원문 요청이 없거나 아직 처리 중이거나 최종 실패한 공고 목록 Job이 있으면 완료 요청을 거부한다. */
+    private fun validateBidNoticeListReadiness(readiness: NaraSourcePayloadJobReadinessResult) {
+        if (readiness.totalCount == 0L) {
+            invalidInput("공고 목록 완료 처리를 하려면 이번 수집 실행의 원문 JSON이 하나 이상 필요합니다.")
+        }
+        if (readiness.pendingCount > 0) {
+            invalidInput(
+                "공고 목록 원문 JSON 처리가 아직 끝나지 않았습니다. " +
+                    "pendingCount=${readiness.pendingCount}, totalCount=${readiness.totalCount}",
+            )
+        }
+        if (readiness.failedCount > 0) {
+            invalidInput(
+                "공고 목록 원문 JSON 처리에 최종 실패가 있습니다. " +
+                    "failedCount=${readiness.failedCount}, totalCount=${readiness.totalCount}",
+            )
+        }
+        if (readiness.terminalCount != readiness.totalCount) {
+            persistenceError(
+                "공고 목록 원문 처리 Job의 완료 상태 집계가 일치하지 않습니다. " +
+                    "terminalCount=${readiness.terminalCount}, totalCount=${readiness.totalCount}",
+            )
+        }
+    }
+
+    private fun findBidNoticeListReadiness(collectionRunId: Long): NaraSourcePayloadJobReadinessResult =
+        sourcePayloadJobReadinessPort.findReadiness(
+            NaraSourcePayloadJobReadinessQuery(
+                collectionRunId = collectionRunId,
+                collectionOperation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+            ),
+        )
 
     /** 원문 요청이 없거나 아직 처리 중이거나 최종 실패한 Job이 있으면 완료 요청을 거부한다. */
     private fun validateParticipationRegionReadiness(readiness: NaraSourcePayloadJobReadinessResult) {
@@ -473,6 +522,8 @@ class NaraCollectionRunPersistenceAdapter(
             noRowsCount = noRowsCount,
             failedCount =
                 when (operation) {
+                    NaraCollectionRunOperation.BID_NOTICE_LIST ->
+                        Math.toIntExact(findBidNoticeListReadiness(collectionRunId).failedItemCount)
                     NaraCollectionRunOperation.LICENSE_LIMIT ->
                         if (totalNoticeCount == 0) 0 else sumLicenseLimitFailedItemCount(collectionRunId)
                     NaraCollectionRunOperation.PARTICIPATION_REGION ->
@@ -487,14 +538,20 @@ class NaraCollectionRunPersistenceAdapter(
         )
     }
 
-    private fun ensureBidNoticeListCompleted(
+    private fun ensureBidNoticeListAllowsEnrichment(
         collectionRunId: Long,
         operationDescription: String,
     ) {
         val operation =
             findOperation(collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST)
                 ?: invalidInput("$operationDescription 완료 전에 공고 목록 작업이 등록되어 있어야 합니다.")
-        if (parseOperationStatus(operation.status) != NaraCollectionRunOperationStatus.COMPLETED) {
+        if (
+            parseOperationStatus(operation.status) !in
+            setOf(
+                NaraCollectionRunOperationStatus.COMPLETED,
+                NaraCollectionRunOperationStatus.PARTIALLY_FAILED,
+            )
+        ) {
             invalidInput("$operationDescription 완료 전에 공고 목록 작업이 먼저 완료되어야 합니다.")
         }
     }
@@ -870,36 +927,6 @@ class NaraCollectionRunPersistenceAdapter(
                 )
             }
 
-    private fun countBidNoticeListPayloads(collectionRunId: Long): Int =
-        dsl
-            .selectCount()
-            .from(BID_NOTICE_SOURCE_PAYLOADS)
-            .where(BID_NOTICE_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(BID_NOTICE_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(NaraCollectionRunOperation.BID_NOTICE_LIST.name))
-            .and(BID_NOTICE_SOURCE_PAYLOADS.DELETED_AT.isNull)
-            .fetchOne(0, Int::class.java)
-            ?: 0
-
-    /**
-     * 공고 0건 완료 여부를 판단하려고 이번 실행의 공고 목록 원문 JSON 상태와 item 수를 한 번에 읽는다.
-     */
-    private fun findBidNoticeListPayloadSummary(collectionRunId: Long): BidNoticeListPayloadSummary {
-        val payloads =
-            dsl
-                .select(BID_NOTICE_SOURCE_PAYLOADS.STATUS, BID_NOTICE_SOURCE_PAYLOADS.ITEM_COUNT)
-                .from(BID_NOTICE_SOURCE_PAYLOADS)
-                .where(BID_NOTICE_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-                .and(BID_NOTICE_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(NaraCollectionRunOperation.BID_NOTICE_LIST.name))
-                .and(BID_NOTICE_SOURCE_PAYLOADS.DELETED_AT.isNull)
-                .fetch()
-
-        return BidNoticeListPayloadSummary(
-            payloadCount = payloads.size,
-            statuses = payloads.map { it[BID_NOTICE_SOURCE_PAYLOADS.STATUS] ?: "" },
-            itemCount = payloads.sumOf { it[BID_NOTICE_SOURCE_PAYLOADS.ITEM_COUNT] ?: 0 },
-        )
-    }
-
     private fun countLicenseLimitPayloads(collectionRunId: Long): Int =
         dsl
             .selectCount()
@@ -1065,12 +1092,6 @@ class NaraCollectionRunPersistenceAdapter(
     private data class ParticipationRegionFailureReference(
         val bidNoticeId: Long,
         val rawRegionName: String?,
-    )
-
-    private data class BidNoticeListPayloadSummary(
-        val payloadCount: Int,
-        val statuses: List<String>,
-        val itemCount: Int,
     )
 
     private companion object {

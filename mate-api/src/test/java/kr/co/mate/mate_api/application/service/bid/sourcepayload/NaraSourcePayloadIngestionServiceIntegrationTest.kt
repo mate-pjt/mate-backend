@@ -5,8 +5,10 @@ import kr.co.mate.mate_api.application.port.input.bid.sourcepayload.NaraSourcePa
 import kr.co.mate.mate_api.application.service.bid.sourcepayload.NaraSourcePayloadIngestionService
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
-import kr.co.mate.mate_api.domain.bid.entity.enums.SourcePayloadStatus
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -49,7 +51,7 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
         val found = findPayloadRow(response.id)
 
         assertThat(response.requestKey).isEqualTo(requestKey)
-        assertThat(response.status).isEqualTo(SourcePayloadStatus.RECEIVED)
+        assertThat(response.status).isEqualTo(NaraSourcePayloadJobStatus.RECEIVED)
         assertThat(response.duplicate).isFalse()
         assertThat(found.source).isEqualTo("NARA")
         assertThat(found.operation).isEqualTo(NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK)
@@ -60,7 +62,6 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
         assertThat(found.payloadJson["response"]["body"]["items"]["item"]).hasSize(2)
         assertThat(found.fetchedAtSeoul).isEqualTo(LocalDateTime.of(2026, 6, 18, 3, 0))
         assertThat(found.itemCount).isEqualTo(2)
-        assertThat(found.status).isEqualTo(SourcePayloadStatus.RECEIVED)
     }
 
     @DisplayName("동일한 requestKey 요청을 두 번 호출해도 PostgreSQL row는 한 개만 존재한다")
@@ -108,7 +109,7 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
         assertThat(countRowsByRequestKey(requestKey)).isOne()
     }
 
-    @DisplayName("softDelete된 requestKey가 재수신되면 복구하지 않고 duplicate 응답을 반환한다")
+    @DisplayName("softDelete된 공통 Job requestKey가 재수신되면 복구하지 않고 거부한다")
     @Test
     fun ingest_softDeletedRequestKey_returnsDuplicateWithoutRestoring() {
         val requestKey = "$REQUEST_KEY_PREFIX:restore-soft-deleted"
@@ -118,8 +119,19 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
             OffsetDateTime.parse("2026-06-18T04:00:00+09:00"),
             firstResponse.id,
         )
+        jdbcTemplate.update(
+            """
+            UPDATE nara_source_payload_processing_jobs
+            SET deleted_at = ?
+            WHERE id = (SELECT processing_job_id FROM bid_notice_source_payloads WHERE id = ?)
+            """.trimIndent(),
+            OffsetDateTime.parse("2026-06-18T04:00:00+09:00"),
+            firstResponse.id,
+        )
 
-        val restoredResponse = service.ingest(createCommand(requestKey = requestKey, payloadJson = payloadWithItems("CHANGED")))
+        assertThatThrownBy {
+            service.ingest(createCommand(requestKey = requestKey, payloadJson = payloadWithItems("CHANGED")))
+        }.isInstanceOf(MateException::class.java)
 
         val deletedAt =
             jdbcTemplate.queryForObject(
@@ -127,8 +139,6 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
                 OffsetDateTime::class.java,
                 firstResponse.id,
             )
-        assertThat(restoredResponse.duplicate).isTrue()
-        assertThat(restoredResponse.id).isEqualTo(firstResponse.id)
         assertThat(countActiveRowsByRequestKey(requestKey)).isZero()
         assertThat(deletedAt).isNotNull()
         assertThat(countRowsByRequestKey(requestKey)).isOne()
@@ -146,7 +156,6 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
                 request_params::text AS request_params,
                 payload_json::text AS payload_json,
                 fetched_at AT TIME ZONE 'Asia/Seoul' AS fetched_at_seoul,
-                status,
                 item_count
             FROM bid_notice_source_payloads
             WHERE id = ?
@@ -161,7 +170,6 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
                     requestParams = jsonMapper.readTree(rs.getString("request_params")),
                     payloadJson = jsonMapper.readTree(rs.getString("payload_json")),
                     fetchedAtSeoul = rs.getTimestamp("fetched_at_seoul").toLocalDateTime(),
-                    status = SourcePayloadStatus.valueOf(rs.getString("status")),
                     itemCount = rs.getInt("item_count"),
                 )
             },
@@ -219,7 +227,6 @@ class NaraSourcePayloadIngestionServiceIntegrationTest {
         val requestParams: JsonNode,
         val payloadJson: JsonNode,
         val fetchedAtSeoul: LocalDateTime,
-        val status: SourcePayloadStatus,
         val itemCount: Int,
     )
 }

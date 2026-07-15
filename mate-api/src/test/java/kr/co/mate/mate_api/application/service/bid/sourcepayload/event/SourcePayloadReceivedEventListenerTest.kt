@@ -1,7 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.sourcepayload.event
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
-import kr.co.mate.mate_api.application.service.bid.sourcepayload.SourcePayloadProcessingDispatcher
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobDispatcher
 import kr.co.mate.mate_api.global.event.MateEvent
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -33,13 +33,13 @@ class SourcePayloadReceivedEventListenerTest {
     private lateinit var clock: Clock
 
     @MockitoBean
-    private lateinit var dispatcher: SourcePayloadProcessingDispatcher
+    private lateinit var dispatcher: NaraSourcePayloadJobDispatcher
 
     @DisplayName("source payload received 이벤트는 transaction commit 이후 dispatcher에 전달된다")
     @Test
-    fun publishEvent_afterCommit_dispatchesSourcePayloadId() {
+    fun publishEvent_afterCommit_dispatchesJobId() {
         transactionTemplate.executeWithoutResult {
-            eventPublisher.publishEvent(sourcePayloadReceivedEvent(sourcePayloadId = 101L))
+            eventPublisher.publishEvent(sourcePayloadReceivedEvent(jobId = 101L))
         }
 
         verify(dispatcher, timeout(1_000)).dispatch(101L)
@@ -49,7 +49,7 @@ class SourcePayloadReceivedEventListenerTest {
     @Test
     fun publishEvent_afterRollback_doesNotDispatch() {
         transactionTemplate.executeWithoutResult { status ->
-            eventPublisher.publishEvent(sourcePayloadReceivedEvent(sourcePayloadId = 102L))
+            eventPublisher.publishEvent(sourcePayloadReceivedEvent(jobId = 102L))
             status.setRollbackOnly()
         }
 
@@ -62,15 +62,15 @@ class SourcePayloadReceivedEventListenerTest {
         doThrow(TaskRejectedException("queue full")).`when`(dispatcher).dispatch(103L)
 
         transactionTemplate.executeWithoutResult {
-            eventPublisher.publishEvent(sourcePayloadReceivedEvent(sourcePayloadId = 103L))
+            eventPublisher.publishEvent(sourcePayloadReceivedEvent(jobId = 103L))
         }
 
         verify(dispatcher).dispatch(103L)
     }
 
-    private fun sourcePayloadReceivedEvent(sourcePayloadId: Long): MateEvent<SourcePayloadReceivedPayload> =
+    private fun sourcePayloadReceivedEvent(jobId: Long): MateEvent<SourcePayloadReceivedPayload> =
         MateEvent.create(
-            payload = SourcePayloadReceivedPayload(sourcePayloadId),
+            payload = SourcePayloadReceivedPayload(jobId),
             clock = clock,
         )
 }

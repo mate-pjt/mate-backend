@@ -10,6 +10,7 @@ import java.time.OffsetDateTime
  * 나라장터 공고 목록 원문 JSON을 DB에 저장할 때 persistence adapter로 넘기는 값이다.
  */
 data class SourcePayloadInsertCommand(
+    val processingJobId: Long,
     val source: String,
     val operation: NaraSourceOperation,
     val collectionMode: SourceCollectionMode,
@@ -20,4 +21,5 @@ data class SourcePayloadInsertCommand(
     val itemCount: Int,
     val collectionRunId: Long? = null,
     val collectionOperation: NaraCollectionRunOperation? = null,
+    val savedAt: OffsetDateTime,
 )
