@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollecti
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteCommand
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteResult
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteUseCase
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessUseCase
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -42,6 +43,9 @@ class NaraCollectionRunControllerTest {
 
     @MockitoBean
     private lateinit var completeUseCase: NaraCollectionRunOperationCompleteUseCase
+
+    @MockitoBean
+    private lateinit var readinessUseCase: NaraCollectionRunOperationReadinessUseCase
 
     @Test
     @DisplayName("정상 요청은 수집 실행 묶음을 생성하고 201을 반환한다")

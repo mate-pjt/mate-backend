@@ -4,7 +4,6 @@ mate 기획/
 
 # Local build/tooling state
 **/.kotlin/
-mate-api/gradle.properties
 
 # Gradle / Spring module generated files
 HELP.md

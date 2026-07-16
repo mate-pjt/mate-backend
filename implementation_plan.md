@@ -1,10 +1,10 @@
-# MAT-39 면허제한 원문 처리를 공통 비동기 Job으로 이전
+# MAT-36 Collection Run Operation Readiness API
 
 ```yaml
 status: approved
 readiness: ready
-active_track: MAT-39-license-limit-common-processing-job
-linear_issue: MAT-39
+active_track: MAT-36-collection-run-readiness-api
+linear_issue: MAT-36
 repo: mate-backend
 workflow: design
 phase: approved
@@ -13,455 +13,324 @@ owner: design
 
 ## 0. 한눈에 보는 결정
 
-면허제한 원문을 HTTP 요청 안에서 즉시 정규화하는 기존 흐름을 제거하고, MAT-37에서 만든 공통 나라장터 원문 처리 Job을 사용한다.
+Backend에는 이미 collection run과 operation별 공통 Job 상태를 집계하는 기능이 있다. 이번 작업은 새 처리 엔진을 만들지 않고, 이 집계 결과를 Airflow가 완료 요청 전에 조회할 수 있는 read-only internal API로 노출한다.
 
 ```text
-Airflow가 면허제한 원문 전달
--> 공통 Job + 면허제한 원문을 같은 짧은 transaction에서 저장
--> HTTP는 접수 결과를 즉시 응답
--> commit 이후 jobId를 공통 실행기에 제출
--> worker가 DB에서 처리권을 선점
--> transaction 밖에서 원문 파싱과 WINDOW 범위 필터 계산
--> 짧은 transaction에서 제한그룹, 요건, 허용업종, 공고-업종 색인과 Job 상태를 함께 확정
--> Airflow가 LICENSE_LIMIT 완료 요청
--> backend가 모든 Job의 완료 여부를 확인한 뒤 공고별 HAS_ROWS / NO_ROWS / FETCH_FAILED 확정
+Airflow가 operation의 모든 원문 page 전달
+-> readiness API 호출
+-> Backend가 수집 실행/operation 등록 여부 확인
+-> 공통 Job 상태와 item 수 집계
+-> operation별 0건 규칙 적용
+-> pending/failed/readyToComplete 응답
+
+Airflow 판단
+-> pending > 0: Sensor 대기
+-> pending = 0, failed > 0: DAG 실패, complete 호출 안 함
+-> pending = 0, failed = 0, readyToComplete = true: complete 호출
 ```
 
-이번 작업은 면허제한 도메인을 다시 설계하지 않는다. 기존 제한그룹 OR, 그룹 내부 요건 AND, 허용업종 OR, 업종 매칭과 공고-업종 색인 규칙은 그대로 유지한다.
+`readyToComplete`는 성공 여부가 아니라 모든 비동기 처리가 끝나 최종 판단이 가능한지를 뜻한다. 유효한 수집 범위에서는 전체 실패 Job이 있어도 모든 Job이 terminal이면 `readyToComplete=true`이며, Airflow는 별도의 `failedPayloadCount`를 보고 DAG를 실패시킨다. 다만 기준 공고가 0건인 보강 operation에 Job이 존재하면 정상 수집 범위가 아니라 데이터 흐름 불변식 위반이므로 C006으로 거부한다.
 
 ## 1. 해결하려는 문제
 
-현재 `BidNoticeLicenseLimitSourcePayloadIngestionService`는 한 HTTP 요청에서 다음 작업을 모두 수행한다.
+`BID_NOTICE_LIST`, `LICENSE_LIMIT`, `PARTICIPATION_REGION` 원문 접수는 공통 Job worker가 비동기로 처리한다. 원문 저장 HTTP 응답의 `RECEIVED`는 안전한 접수만 뜻하며 정규화 완료를 뜻하지 않는다.
 
-1. 원문 JSON 저장
-2. JSON 파싱
-3. Collection Run 대상 공고 필터링
-4. 제한그룹·요건·허용업종 저장
-5. 공고-업종 검색 색인 갱신
-6. 원문 테이블에 최종 상태와 처리 건수 저장
-7. 최종 정규화 건수를 Airflow에 응답
+현재 Airflow가 원문 전달 직후 complete API를 호출하면 Backend는 내부 readiness 검사를 통과하지 못한 요청을 HTTP 400으로 거부한다. 이 응답을 polling 신호로 사용하면 실제 입력 오류와 정상적인 처리 대기가 섞인다.
 
-이 구조에서는 DB 쓰기와 파싱 시간이 HTTP 응답 시간에 포함되고, 서버가 처리 중 종료되면 공통 복구 흐름을 사용할 수 없다. 또한 원문 보존 테이블이 처리 상태와 재시도 책임까지 함께 가진다.
-
-목표 구조에서는 책임을 다음처럼 나눈다.
-
-```text
-nara_source_payload_processing_jobs
--> 처리 상태, 처리권 token, 시도 횟수, 재시도 시각, 처리 건수
-
-bid_notice_license_limit_source_payloads
--> 나라장터 요청 조건과 원문 JSON 보존
-
-면허제한 정규화 테이블
--> 제한그룹, 요건, 허용업종, 실패 항목, 공고-업종 색인
-```
+따라서 Airflow는 complete API와 분리된 조회 API로 상태를 확인해야 한다. complete API는 계속 최종 상태 확정과 동시성 방어의 권위 있는 경계로 남는다.
 
 ## 2. 범위
 
 ### 포함
 
-- 공통 Job 종류에 `LICENSE_LIMIT` 추가
-- 면허제한 원문과 공통 Job의 1:1 연결
-- Job과 원문을 하나의 transaction에서 멱등 저장
-- 신규 Job만 commit 이후 공통 실행기에 제출
-- 기존 면허제한 parser와 WINDOW 범위 필터 재사용
-- 기존 제한그룹·요건·허용업종·공고-업종 색인 저장 규칙 재사용
-- 면허제한 결과와 Job 최종 상태를 같은 transaction에서 확정
-- 공통 처리권 token, 최대 3회 재시도, stale Job 복구 적용
-- `LICENSE_LIMIT complete`를 공통 Job 집계 기준으로 변경
-- 원문 테이블의 중복 처리 상태 컬럼과 동기 처리 경로 제거
-- 비동기 접수 계약에 맞게 응답 단순화
+- collection run + operation 기준 readiness 조회 internal API
+- `BID_NOTICE_LIST`, `LICENSE_LIMIT`, `PARTICIPATION_REGION` 공통 지원
+- 기존 `NaraSourcePayloadJobReadinessPort`와 jOOQ 집계 재사용
+- 수집 실행 존재 여부와 operation 등록 여부 확인
+- operation별 정상 0건 규칙 반영
+- 기준 공고 0건인 보강 operation의 Job 존재를 readiness와 complete 모두 C006으로 거부
+- pending, processed, partially processed, failed Job 수 응답
+- 전체 item 수와 실패 item 수 응답
+- application service에서 `readyToComplete` 계산
+- controller, service, persistence 계약 테스트
+- 실제 PostgreSQL 기반 집계 회귀 테스트
 
 ### 포함하지 않음
 
-- Airflow DAG와 readiness HTTP API 변경
-- 관리자 수동 재처리와 repair DAG
-- 면허제한 파싱 규칙이나 AND/OR 도메인 규칙 변경
-- 업종 마스터 또는 업종 대분류 정책 변경
-- 참가가능지역과 공고 목록 공통 Job 구조 재설계
-- 기초금액·첨부파일·AI 처리 추가
-- worker 수, 대기열 크기, DB pool 기본값 변경
+- Airflow Sensor 구현: MAT-45
+- 공통 Job 선점, 재시도, 복구 변경
+- complete API의 기존 멱등 응답 계약 변경
+- operation 자동 완료
+- DB 테이블 또는 Flyway migration 추가
+- 관리자 재처리 UI
+- 기초금액 등 아직 공통 Job 유형이 아닌 operation 추가
 
-## 3. 반드시 유지할 기존 동작
+## 3. 기존 동작에서 재사용할 것
 
-### 3.1 BID_NOTICE와 WINDOW 요청
+### 3.1 공통 Job 집계
 
-- `BID_NOTICE`는 특정 공고번호와 차수의 면허제한을 처리한다.
-- `WINDOW`는 Airflow가 조회한 시간 범위의 여러 공고를 한 페이지로 전달한다.
-- WINDOW 원문에 현재 Collection Run 대상이 아닌 공고가 섞여 있을 수 있다.
-- 범위 밖 정상 item은 원문에는 남기되 성공이나 실패로 세지 않는다.
+`NaraSourcePayloadProcessingJobPersistenceAdapter.findReadiness()`가 이미 다음 값을 계산한다.
+
+- `totalCount`
+- `pendingCount`
+- `processedCount`
+- `partiallyProcessedCount`
+- `failedCount`
+- `terminalCount`
+- `itemCount`
+- `failedItemCount`
+
+`pendingCount`는 `RECEIVED`, `PROCESSING`, `RETRY_WAIT`를 포함한다. `terminalCount`는 `PROCESSED`, `PARTIALLY_PROCESSED`, `FAILED`를 포함한다.
+
+이번 작업에서는 이 SQL을 복제하지 않는다. HTTP 응답 이름만 Airflow가 이해하기 쉬운 `sourcePayloadCount`, `pendingPayloadCount` 형태로 변환한다.
+
+### 3.2 complete의 최종 방어
+
+readiness 조회와 complete 호출 사이에 늦은 원문 접수가 생길 수 있으므로 readiness 응답은 snapshot이다. 기존 complete 흐름의 collection run/operation 잠금과 readiness 재검사를 제거하지 않는다.
 
 ```text
-원문 item 100건
-현재 run 대상 정상 item 20건
-대상 item 실패 2건
-범위 밖 item 78건
-
-Job item_count              = 100
-Job succeeded_item_count    = 20
-Job failed_item_count       = 2
-Job excluded_item_count     = 78
+readiness=true
+-> 늦은 원문 접수 또는 다른 상태 변화 가능
+-> complete가 transaction 안에서 다시 검사
+-> 조건이 달라졌으면 완료 거부
 ```
 
-### 3.2 도메인 저장
+이중 확인은 중복이 아니라 조회와 상태 변경 사이의 경쟁 조건을 막는 방어다.
 
-- 서로 다른 제한그룹은 OR이다.
-- 같은 제한그룹 안의 제한순번은 AND다.
-- 한 요건의 허용업종 목록은 OR 후보다.
-- 업종 코드를 우선 매칭하고, 코드가 없을 때 이름을 사용한다.
-- 매칭하지 못한 원문 조건도 버리지 않는다.
-- 정상 매칭된 업종은 `bid_notice_industries`에 `LICENSE_LIMIT` 출처로 연결한다.
-- 같은 원문을 재처리해도 정규화 row와 실패 row가 중복 생성되지 않는다.
+## 4. API 계약
 
-### 3.3 오류 의미
-
-| 상황 | 처리 결과 |
-|---|---|
-| 모든 대상 item 정상 반영 | `PROCESSED` |
-| 정상 item과 item 단위 오류가 함께 존재 | `PARTIALLY_PROCESSED` |
-| 정상 반영 item이 0건 | `FAILED` |
-| envelope 구조 오류처럼 같은 원문으로 해결되지 않는 오류 | 즉시 `FAILED` |
-| DB 연결 오류처럼 다시 시도하면 해결될 수 있는 오류 | `RETRY_WAIT` |
-
-개별 item 오류는 정상 데이터를 버리지 않는다. 반면 페이지 전체가 `FAILED`이면 빠진 데이터가 있을 수 있으므로 Collection Run 완료를 허용하지 않는다.
-
-## 4. 확정한 API 계약
-
-기존 URL과 HTTP 200 응답은 유지한다.
+### 4.1 Endpoint
 
 ```http
-POST /internal/v1/nara/bid-notice-license-limits/source-payloads/ingest
+GET /internal/v1/nara/collection-runs/{collectionRunId}/operations/{operation}/readiness
 ```
 
-응답은 정규화 완료 결과가 아니라 접수 결과를 의미한다.
+- 성공 상태: `200 OK`
+- 응답 wrapper: `CommonResponse<NaraCollectionRunOperationReadinessResponse>`
+- request body 없음
+- path variable의 `operation`은 기존 `NaraCollectionRunOperation` enum을 사용
 
-유지:
-
-- `sourcePayloadId`
-- `requestKey`
-- `status`
-- `receivedItemCount`
-- `succeededItemCount`
-- `failedItemCount`
-- `duplicate`
-
-제거:
-
-- `normalizedGroupCount`
-- `normalizedRequirementCount`
-- `normalizedAllowedIndustryCount`
-- `indexedIndustryCount`
-
-신규 요청은 일반적으로 다음처럼 응답한다.
+### 4.2 Response
 
 ```json
 {
-  "sourcePayloadId": 41,
-  "requestKey": "nara-license-limit:window:202607151000:page=1",
-  "status": "RECEIVED",
-  "receivedItemCount": 100,
-  "succeededItemCount": 0,
-  "failedItemCount": 0,
-  "duplicate": false
+  "isSuccess": true,
+  "data": {
+    "collectionRunId": 101,
+    "operation": "BID_NOTICE_LIST",
+    "sourcePayloadCount": 3,
+    "pendingPayloadCount": 1,
+    "processedPayloadCount": 2,
+    "partiallyProcessedPayloadCount": 0,
+    "failedPayloadCount": 0,
+    "itemCount": 200,
+    "failedItemCount": 0,
+    "readyToComplete": false
+  }
 }
 ```
 
-중복 요청이면 새 이벤트를 발행하지 않고 기존 Job과 원문을 반환한다. 내부 Job이 `PROCESSING` 또는 `RETRY_WAIT`이면 외부 응답에서는 아직 처리 중이라는 의미의 `RECEIVED`로 표현한다. 완료된 Job은 기존 최종 상태와 처리 건수를 반환한다.
+외부 응답에는 내부 검산용 `terminalCount`를 노출하지 않는다. application service에서 `pending + terminal == total`을 검산하는 데 사용한다.
 
-## 5. 데이터 구조와 migration
+### 4.3 상태 의미
 
-운영 면허제한 원문 데이터는 없다고 확정했다. 기존 행을 임의 변환하거나 삭제하는 backfill은 만들지 않는다.
+| 상태 | API 의미 | Airflow 동작 |
+|---|---|---|
+| pending 1건 이상 | 아직 처리 중 | Sensor 대기 |
+| pending 0, failed 1건 이상 | 처리는 끝났지만 page 전체 실패 존재 | DAG 실패, complete 호출 안 함 |
+| pending 0, failed 0, partial 존재 | 정상 item과 실패 item이 모두 저장됨 | complete 호출 |
+| pending 0, failed 0, 전부 processed | 정상 완료 준비 | complete 호출 |
 
-### 5.1 Expand migration
+## 5. Operation별 0건 규칙
 
-첫 migration은 현재 코드가 계속 컴파일되고 실행될 수 있는 구조만 추가한다.
+### 5.1 BID_NOTICE_LIST
 
-- 공통 Job의 `payload_type` 제약에 `LICENSE_LIMIT` 허용
-- `bid_notice_license_limit_source_payloads.processing_job_id BIGINT NULL` 추가
-- 공통 Job FK `ON DELETE RESTRICT`
-- 원문 한 건과 Job 한 건의 1:1 unique 제약 추가
-- 기존 상태와 처리 건수 컬럼은 유지
-
-이 단계에서 애플리케이션 enum에 `LICENSE_LIMIT`을 먼저 추가하면 handler가 없는 유형 때문에 registry 시작 검증이 실패할 수 있다. enum, policy, handler는 실행 경로가 완성되는 같은 Slice에서 추가한다.
-
-### 5.2 Contract migration
-
-애플리케이션이 공통 Job만 사용하도록 전환된 뒤 최종 migration을 적용한다.
-
-먼저 `processing_job_id IS NULL`인 원문이 있는지 검사한다. 한 건이라도 있으면 명시적인 오류로 migration을 중단한다.
-
-그다음:
-
-- `processing_job_id NOT NULL`
-- 기존 `status`, `processed_at`, `error_message` 제거
-- 기존 `succeeded_item_count`, `failed_item_count` 제거
-- 위 컬럼의 index와 check constraint 제거
-- 원문 자체의 `item_count`는 snapshot metadata로 유지
-- request key, Collection Run 연결, 요청 조건, 원문 JSON, 실패 row는 유지
-
-최종 상태의 유일한 원천은 공통 Job이다.
-
-## 6. 접수 흐름
-
-접수 service는 하나의 짧은 transaction에서 다음 순서로 실행한다.
+공고가 정상적으로 0건이어도 나라장터의 0건 원문 payload 한 건은 Backend에 전달된다.
 
 ```text
-입력값 검증
--> WINDOW이면 LICENSE_LIMIT operation row 잠금
--> operation이 PENDING인지 확인
--> requestKey로 기존 Job 확인
--> 신규면 공통 Job 저장
--> 같은 transaction에서 면허제한 원문 저장 + processing_job_id 연결
--> Job과 원문의 신규/중복 결과 정합성 확인
--> 신규 Job ID 이벤트 발행
--> commit
--> AFTER_COMMIT listener가 공통 dispatcher에 jobId 제출
+sourcePayloadCount = 0
+-> 수집 자체가 수행되지 않았으므로 readyToComplete=false
+
+sourcePayloadCount >= 1
+itemCount = 0
+모든 Job terminal
+-> 정상 빈 공고 실행, readyToComplete=true
 ```
 
-### 6.1 입력 검증
+### 5.2 LICENSE_LIMIT / PARTICIPATION_REGION
 
-- `BID_NOTICE`: `bidNtceNo`, `bidNtceOrd` 필수
-- `WINDOW`: `collectionRunId`, `collectionOperation=LICENSE_LIMIT` 필수
-- `WINDOW`: `requestParams.pageNo`는 1 이상의 정수 필수
-- collection run ID와 operation은 항상 함께 전달
-- 완료된 operation에는 새 원문 접수 거부
-
-`pageNo` 검증은 같은 run과 operation의 같은 페이지를 다른 request key로 중복 저장하는 일을 막기 위해 필요하다.
-
-### 6.2 멱등성과 불일치 방어
-
-- `requestKey`의 소유자는 공통 Job이다.
-- 처음 요청만 Job과 원문을 생성하고 이벤트를 발행한다.
-- 중복 요청은 기존 Job에 연결된 원문을 조회한다.
-- Job만 있고 원문이 없거나, 원문이 다른 Job을 가리키면 내부 정합성 오류로 중단한다.
-- soft-delete된 Job의 request key는 자동으로 되살리거나 재사용하지 않는다.
-- 실행 대기열 제출이 거부돼도 HTTP 접수는 성공으로 유지한다. Job은 `RECEIVED`로 남고 공통 recovery가 다시 제출한다.
-
-## 7. 비동기 처리 흐름
-
-### 7.1 공통 policy
-
-`LicenseLimitSourcePayloadJobPolicy`를 등록하고 기존 공통 설정을 사용한다.
-
-- 처리 제한 시간: 5분
-- 재시도 간격: 1분
-- 최대 처리 시도: 3회
-- 한 번의 복구 조회: 100건
-
-값은 기존 `SourcePayloadProperties`를 사용하며 이번 작업에서 기본값을 바꾸지 않는다.
-
-### 7.2 prepare 단계
-
-worker가 Job 처리권을 얻은 뒤 transaction 없이 다음을 준비한다.
-
-1. `processing_job_id`로 면허제한 원문 조회
-2. 원문 envelope와 item 파싱
-3. WINDOW이면 현재 Collection Run 공고 키 조회
-4. 대상 정상 item, 대상 실패 item, 범위 밖 item 분리
-5. finalizer에 넘길 정규화 command 또는 batch failure 결과 생성
-
-원문이 없거나 handler가 다른 결과 종류를 받으면 재시도로 해결되지 않으므로 영구 실패로 분류한다.
-
-### 7.3 finalize 단계
-
-별도 Bean의 `REQUIRES_NEW` transaction에서 다음을 원자적으로 처리한다.
+기준 공고가 0건이면 보강할 대상도 없으므로 원문 payload와 공통 Job이 모두 없어야 한다. 같은 collection run과 operation에 활성 Job이 하나라도 존재하면 호출 경로나 데이터 연결이 잘못된 모순 상태다. Job이 `PROCESSING`, `FAILED`, `PARTIALLY_PROCESSED`, `PROCESSED` 중 어떤 상태인지는 이 판단을 바꾸지 않는다.
 
 ```text
-jobId + processingToken으로 Job row 잠금
--> 현재 worker의 처리권이 유효한지 확인
--> 제한그룹·요건·허용업종·실패 row 저장
--> 공고-업종 색인 갱신
--> 성공·실패·제외 건수 검증
--> 같은 transaction에서 Job 최종 상태 저장
--> commit
+기준 공고 0건 + sourcePayloadCount 0
+-> readyToComplete=true
+
+기준 공고 0건 + sourcePayloadCount 1건 이상
+-> readiness 조회 C006
+-> complete 호출도 operation 상태 변경 전에 C006
+
+기준 공고 1건 이상 + sourcePayloadCount 0
+-> 외부 보강 API 수집이 수행되지 않음
+-> readyToComplete=false
+
+기준 공고 1건 이상 + sourcePayloadCount 1건 이상
+-> 모든 Job이 terminal일 때 readyToComplete=true
 ```
 
-이미 timeout 후 새 worker가 Job을 재선점했다면 이전 token의 worker는 아무 결과도 저장하지 않고 종료한다. 도메인 결과 저장이나 Job 완료 중 하나라도 실패하면 transaction 전체를 rollback하고 공통 failure service가 별도 transaction에서 재시도 상태를 기록한다.
+`BID_NOTICE_LIST`의 item 0건 원문 Job은 실제 공고 목록 조회가 수행됐음을 증명하는 정상 데이터이므로 이 불변식의 대상이 아니다.
 
-기존 persistence의 DB 조회와 upsert SQL은 최대한 재사용하되, 원문 테이블 상태를 갱신하는 책임은 제거한다.
+## 6. Application 구조
 
-## 8. 완료 처리
+### 6.1 Input boundary
 
-### 8.1 기반 공고가 있는 실행
+`application/port/input/bid/collectionrun`에 다음 계약을 둔다.
 
-Airflow가 `LICENSE_LIMIT complete`를 호출하면 먼저 공통 Job을 집계한다.
+- `NaraCollectionRunOperationReadinessQuery`
+  - `collectionRunId`
+  - `operation`
+- `NaraCollectionRunOperationReadinessResult`
+  - API 응답에 필요한 집계값과 `readyToComplete`
+- `NaraCollectionRunOperationReadinessUseCase`
+  - `getReadiness(query)`
 
-| Job 집계 | 완료 요청 |
-|---|---|
-| Job 0건 | 거부 |
-| `RECEIVED`, `PROCESSING`, `RETRY_WAIT` 존재 | 거부 |
-| `FAILED` 존재 | 거부 |
-| `PROCESSED`만 존재 | 완료 |
-| `PARTIALLY_PROCESSED` 존재, `FAILED` 없음 | 부분 실패로 완료 |
+### 6.2 Output boundary
 
-readiness를 통과한 뒤에만 공고별 상태를 확정한다.
+수집 실행과 operation 존재 여부, 기준 공고 수를 읽는 전용 read port를 둔다.
 
-- 제한그룹 row 존재: `HAS_ROWS`
-- 해당 공고의 실패 row 존재: `FETCH_FAILED`
-- row와 실패가 모두 없음: `NO_ROWS`
-- 같은 공고에 정상 row와 실패가 함께 있으면 정상 결과를 보존하고 `HAS_ROWS` 우선
+- `NaraCollectionRunOperationReadinessContextPort`
+- `NaraCollectionRunOperationReadinessContext`
+  - `collectionRunId`
+  - `operation`
+  - `noticeCount`
 
-operation 결과:
+`NaraCollectionRunPersistenceAdapter`가 이 port를 구현한다. 공통 Job 상태는 기존 `NaraSourcePayloadJobReadinessPort`를 그대로 사용한다.
 
-- 모든 Job `PROCESSED`: `COMPLETED`
-- `PARTIALLY_PROCESSED` 존재: `PARTIALLY_FAILED`
-- `sourcePayloadCount`: 공통 Job 수
-- `failedCount`: 공통 Job의 실패 item 합계
+### 6.3 Service
 
-### 8.2 기반 공고가 0건인 실행
+`NaraCollectionRunService`가 readiness use case를 함께 구현한다.
 
-공고 목록 operation이 정상적으로 0건 완료됐다면 보강 대상도 없다. 면허제한 원문이나 Job을 요구하지 않고 `totalCount=0`, `fetchedCount=0`으로 완료한다.
+```text
+query 검증
+-> readiness context 조회
+-> 공통 Job 집계 조회
+-> 집계 불변식 검증
+-> operation별 0건 규칙 적용
+-> result 반환
+```
 
-## 9. transaction과 동시성 경계
+조회 전용이므로 기존 클래스의 `@Transactional(readOnly = true)` 경계를 사용하며 새 쓰기 transaction을 만들지 않는다.
 
-### 접수 transaction
+## 7. 예외와 불변식
 
-Job, 원문, Collection Run operation 잠금만 포함한다. JSON 파싱과 정규화는 포함하지 않는다.
+- `collectionRunId <= 0`: `C001 INVALID_INPUT_VALUE`
+- 존재하지 않는 collection run: 기존 internal collection run 계약과 동일하게 `C001`
+- 해당 run에 등록되지 않은 operation: `C001`
+- path enum으로 해석할 수 없는 operation: Spring 입력 변환 오류를 기존 global handler가 `C001`로 변환
+- `pendingCount + terminalCount != totalCount`: 저장 상태 계약이 깨진 내부 오류이므로 `C006`
+- 음수 집계 또는 `failedItemCount > itemCount`: 내부 오류 `C006`
 
-### 준비 단계
+FAILED Job은 조회 API의 HTTP 오류가 아니다. 유효한 상태 조회 결과이므로 `200 OK`와 집계값을 반환한다.
 
-원문 파싱과 범위 계산을 수행한다. DB connection을 오래 점유하는 transaction을 열지 않는다.
+## 8. DB와 jOOQ 전략
 
-### 최종 확정 transaction
+Flyway migration은 없다.
 
-현재 processing token을 검증하고 도메인 결과와 Job 최종 상태를 함께 저장한다. DB 읽기와 쓰기만 포함하며 외부 API 호출은 하지 않는다.
+기존 Job 집계 SQL을 재사용하고, readiness context 조회에서는 다음만 확인한다.
 
-### 중복 worker
+1. 활성 collection run 존재
+2. 해당 operation이 run에 등록됨
+3. 해당 run에 연결된 기준 공고 수
 
-여러 worker가 같은 jobId를 받아도 조건부 UPDATE로 한 worker만 token을 얻는다. timeout 후 재선점된 Job은 새 token만 완료할 수 있다.
+soft-delete된 run, operation, Job, 공고 연결은 집계에서 제외한다. jOOQ generated record를 application 경계 밖으로 노출하지 않는다.
 
-### 완료와 신규 접수의 경쟁
+## 9. 테스트 계획
 
-WINDOW 원문 접수와 operation complete가 같은 operation row를 잠근다. 완료가 확정된 뒤 늦게 도착한 원문을 받아들이거나, 접수 중인 원문을 누락한 채 완료하는 경쟁을 막는다.
+### Controller
+
+- 세 operation path가 같은 response 계약으로 `200 OK`를 반환
+- 응답이 `CommonResponse`로 감싸짐
+- 잘못된 ID와 operation 입력 오류
+
+### Service
+
+- pending이 있으면 `readyToComplete=false`
+- 모든 Job terminal이면 FAILED 포함 여부와 무관하게 `readyToComplete=true`
+- FAILED와 PARTIALLY_PROCESSED 수를 구분
+- BID_NOTICE_LIST source payload 0건은 false
+- BID_NOTICE_LIST 성공한 item 0건 payload는 true
+- 기준 공고 0건의 보강 operation은 payload 없이 true
+- 기준 공고 0건인데 같은 보강 operation Job이 존재하면 상태와 관계없이 C006
+- 기준 공고가 있는데 보강 payload가 없으면 false
+- 집계 불변식 위반은 내부 오류
+
+### Persistence
+
+- run/operation/기준 공고 context 조회
+- 다른 run과 다른 operation Job 제외
+- soft-delete된 row 제외
+- 상태별 Job 수와 item 합계 기존 회귀 검증
+
+### 통합 회귀
+
+- readiness가 false일 때 기존 complete가 계속 완료를 거부
+- readiness가 true이고 실패 Job이 없을 때 complete 성공
+- terminal FAILED가 있으면 readiness 조회는 성공하지만 complete는 계속 거부
+- 기준 공고 0건이고 보강 Job도 0건이면 기존 정상 완료 규칙 유지
+- 기준 공고 0건인데 보강 Job이 존재하면 readiness와 complete 모두 C006
 
 ## 10. 구현 순서
 
-### Slice 1. DB 확장 계약
+### 구현 Slice. Readiness 조회 수직 흐름
 
-- 공통 Job DB 유형에 `LICENSE_LIMIT` 허용
-- 면허제한 원문에 nullable `processing_job_id` 추가
-- FK와 1:1 unique 제약 추가
-- PostgreSQL migration 계약 테스트 추가
-- 기존 코드와 전체 컴파일 유지
+Slice label은 `mat-36-readiness-query-api`로 사용한다.
 
-### Slice 2. 실행 가능한 공통 Job 경로 완성
+```text
+GET readiness
+-> query 검증
+-> collection run/operation/기준 공고 context 조회
+-> 기존 공통 Job readiness 집계
+-> 집계 불변식 검증
+-> operation별 0건 규칙 적용
+-> CommonResponse 반환
+```
 
-registry가 불완전한 상태로 시작되지 않도록 아래 항목을 한 Slice에서 완성한다.
+이 Slice 안에서 다음을 함께 완성한다.
 
-- 애플리케이션 `NaraSourcePayloadType.LICENSE_LIMIT`
-- 면허제한 Job policy
-- prepared result와 preparation service
-- handler와 token 기반 finalizer
-- Job + 원문 멱등 접수 service
-- commit 이후 이벤트 listener와 공통 dispatcher 연결
-- WINDOW pageNo 및 operation 잠금 검증
-- 비동기 접수 응답 단순화
+- query/result/use case 추가
+- response DTO와 mapper 추가
+- controller GET endpoint 추가
+- collection run readiness context port/result 추가
+- persistence adapter 조회 구현
+- 기존 Job readiness port와 application service 조합
+- operation별 0건 규칙과 불변식 검증
+- complete의 공고 0건 보강 operation 최종 방어를 같은 불변식으로 통일
+- Swagger/KDoc 정리
+- 컴파일, Spring context와 기존 관련 테스트 회귀 확인
 
-### Slice 3. 완료 판단을 공통 Job으로 이전
+Controller만 먼저 만들고 실제 use case bean을 뒤 Slice에 추가하는 계층별 분리는 사용하지 않는다. Slice 종료 시 애플리케이션이 컴파일되고 실행 가능한 상태여야 한다.
 
-- `LICENSE_LIMIT` readiness 조회 추가
-- pending·최종 실패 Job이 있으면 완료 거부
-- 부분 성공 Job은 `PARTIALLY_FAILED`로 완료
-- 공고별 `HAS_ROWS`, `NO_ROWS`, `FETCH_FAILED` 기존 규칙 유지
-- 공고 0건 보강 작업 정상 완료 유지
-- 완료 재호출의 기존 멱등 응답 유지
+별도 test workflow는 구현 결과를 독립적으로 분석하여 Controller, Service, Persistence, complete 회귀 시나리오를 보강한다. 장기 문서 정합성은 design/검토 단계의 Wiki Update Check에서 관리하며 구현 Slice 수를 늘리는 용도로 사용하지 않는다.
 
-### Slice 4. 구식 상태와 동기 경로 제거
+큰 기능은 여러 Slice로 나눌 수 있지만, 각 Slice는 다음 Slice의 bean이나 DB 구조가 있어야만 실행되는 상태를 남기지 않는다.
 
-- 연결되지 않은 원문 존재 시 중단하는 Contract migration
-- `processing_job_id NOT NULL`
-- 원문 상태·처리 건수 컬럼과 관련 제약·index 제거
-- 동기 parsing/normalize 호출 경로 제거
-- 원문 상태 갱신 port와 중복 상태 모델 정리
-- 기존 parser, 정규화 SQL, 실패 row 저장은 유지
-
-### Slice 5. 통합 검증과 문서 정합성
-
-- 실제 PostgreSQL migration 검증
-- HTTP 응답이 worker 완료 전에 반환되는 비동기 경계 검증
-- 동시 중복 접수와 operation 잠금 검증
-- 같은 Job의 다중 worker 선점 검증
-- token 만료 worker의 결과 저장 방지 검증
-- 부분 성공, 전체 실패, 범위 밖 item 건수 검증
-- 공통 recovery와 최대 3회 재시도 검증
-- Collection Run 완료 판단 회귀 검증
-- Swagger/KDoc과 장기 문서의 동기 처리 표현 최신화
-
-## 11. 테스트 기준
-
-### 접수
-
-- 신규 요청은 Job과 원문을 하나씩 저장하고 이벤트 한 번 발행
-- 중복 요청은 기존 결과를 반환하고 이벤트 미발행
-- Job 또는 원문 한쪽만 존재하면 오류
-- 원문 저장 실패 시 Job도 rollback
-- soft-delete된 request key 재사용 거부
-- WINDOW pageNo 누락·문자열 오류·0·음수 거부
-- 완료된 LICENSE_LIMIT operation에 신규 원문 접수 거부
-- worker를 멈춰도 HTTP 응답이 먼저 반환됨
-
-### 처리와 복구
-
-- 모든 item 성공은 `PROCESSED`
-- 일부 item 실패는 `PARTIALLY_PROCESSED`
-- 정상 반영 0건은 `FAILED`
-- batch failure는 재시도 없이 `FAILED`
-- 일시적 DB 실패는 `RETRY_WAIT`
-- 최대 3회 이후 `FAILED`
-- 오래 멈춘 Job 재선점
-- 이전 token의 결과 저장 거부
-- 범위 밖 item은 excluded count로 기록
-
-### 완료
-
-- Job 0건, pending Job, FAILED Job에서 완료 거부
-- 일부 공고 결과가 있어도 다른 페이지 Job이 FAILED면 완료 거부
-- 부분 성공 Job은 정상 결과를 보존하고 operation `PARTIALLY_FAILED`
-- 모든 Job 성공 시 `COMPLETED`
-- 기반 공고 0건이면 Job 없이 0건 완료
-- terminal operation 재호출은 기존 결과와 `duplicate=true`
-
-### 회귀
-
-- 제한그룹 OR, 그룹 내부 AND, 허용업종 OR 유지
-- 코드·이름 기반 업종 매칭 유지
-- 공고-업종 색인 멱등성 유지
-- 참가가능지역과 공고 목록 공통 Job 처리 회귀 없음
-- 전체 테스트와 coverage 기준 통과
-
-## 12. 검증 명령
-
-구현 단계에서는 변경 범위에 맞는 집중 테스트를 먼저 실행한 뒤 전체 검증으로 확장한다.
+## 11. 검증
 
 ```bash
 ./gradlew clean compileKotlin
-./gradlew test --tests '*LicenseLimit*'
-./gradlew test --tests '*NaraSourcePayloadJob*'
+./gradlew test --tests '*NaraCollectionRun*Readiness*'
+./gradlew test --tests '*NaraSourcePayloadProcessingJobPersistenceAdapterTest'
 ./gradlew ktlintCheck
 ./gradlew test
-./gradlew jacocoTestCoverageVerification
 git diff --check
 .agents/bin/workflow check
 ```
 
-## 13. 참고 문서
+## 12. 완료 조건
 
-- `mate-docs/docs/domain/bid-notice-license-limit.md`
-- `mate-docs/docs/architecture/nara-source-payload-processing-jobs.md`
-- `mate-docs/docs/architecture/source-payload-policy.md`
-- `mate-docs/docs/decisions/ADR-0005-window-collection-run-pattern.md`
-- `mate-docs/docs/decisions/ADR-0006-backend-owned-async-source-payload-processing.md`
-- MAT-37 공통 Job 구현
-- MAT-38 공고 목록 공통 Job 이전 구현과 테스트
-
-## 14. 승인 결과
-
-이 계획은 다음 결정을 반영해 승인됐다.
-
-- 면허제한 정규화 규칙은 유지하고 실행 구조만 공통 Job으로 이전
-- 운영 원문 데이터가 없으므로 backfill 없이 orphan 검증 후 Contract 적용
-- 접수 응답에서 정규화 상세 건수 4개 제거
-- 개별 item 일부 실패는 결과를 보존하고 완료 가능
-- 페이지 전체 실패는 Collection Run 완료 불가
-
-2026-07-15 사용자 승인을 받았으며, 구현 workflow는 이 계획을 기준으로 Slice별 상세 구현 전략을 제시한 뒤 구현한다.
+- Airflow가 complete API를 polling 용도로 사용하지 않고 상태를 조회할 수 있다.
+- 세 operation이 같은 HTTP 응답 계약을 사용한다.
+- 기존 상태 집계 SQL과 complete 최종 방어가 유지된다.
+- 공고 목록과 보강 operation의 서로 다른 0건 규칙이 테스트로 고정된다.
+- 기준 공고 0건인 보강 operation에 활성 Job이 존재하면 readiness와 complete 모두 C006을 반환한다.
+- FAILED는 조회 오류가 아니라 명시적인 상태값으로 전달된다.
+- MAT-45 Airflow Sensor 구현에 필요한 필드가 모두 제공된다.
