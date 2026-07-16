@@ -19,6 +19,7 @@ description:
 5. 2차 리뷰: `security-auditor` 스킬을 활성화해 인증/인가 우회, 민감 정보 노출, SQL/NoSQL Injection, 예외 메시지 정보 유출을 점검하라.
 6. 3차 리뷰: `qa-test-reviewer` 스킬을 활성화해 테스트 품질, BVA/EP 누락, 의미 없는 assert, 잘못된 mocking 전략을 점검하라.
    - 테스트 기대값이 승인된 계약보다 현재 production 동작에 맞춰 약화되지 않았는지 확인하라.
+   - P0/P1 위험 또는 핵심 불변식의 반례·경계·오류 시나리오가 누락되지 않았고 실제 위험 분기를 검증하는지 확인하라.
    - 회귀 테스트 삭제, assertion 완화, 과도한 mock, skip/disable 추가에 계약 근거가 있는지 확인하라.
    - 커버리지 수치를 위해 production 구조나 JaCoCo 제외 범위를 왜곡하지 않았는지 확인하라.
 7. 리팩터링 제안 및 적용:
