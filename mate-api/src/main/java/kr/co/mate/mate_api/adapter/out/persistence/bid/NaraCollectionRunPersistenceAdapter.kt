@@ -1,10 +1,12 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationCompleteSaveResult
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationReadinessContext
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
@@ -31,23 +33,22 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
-import kr.co.mate.mate_api.global.logging.AppLog
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
-import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
 
 /**
- * 나라장터 수집 실행 묶음 저장 port의 jOOQ 구현체다.
+ * 나라장터 수집 실행 저장과 작업 완료 준비 context 조회 port의 jOOQ 구현체다.
  */
 @Repository
 class NaraCollectionRunPersistenceAdapter(
     private val dsl: DSLContext,
     private val sourcePayloadJobReadinessPort: NaraSourcePayloadJobReadinessPort,
 ) : NaraCollectionRunPort,
-    NaraCollectionRunOperationAcceptancePort {
+    NaraCollectionRunOperationAcceptancePort,
+    NaraCollectionRunOperationReadinessContextPort {
     /** 완료 처리와 같은 Collection Run -> operation 순서로 잠그고 현재 접수 가능 상태를 반환한다. */
     @Transactional
     override fun lockForPayloadIngestion(
@@ -56,6 +57,36 @@ class NaraCollectionRunPersistenceAdapter(
     ): NaraCollectionRunOperationStatus {
         findRunForUpdate(collectionRunId)
         return parseOperationStatus(findOperationForUpdate(collectionRunId, operation).status)
+    }
+
+    /** 활성 수집 실행과 작업을 확인하고 삭제되지 않은 기준 공고 연결 수를 조회한다. */
+    override fun findContext(
+        collectionRunId: Long,
+        operation: NaraCollectionRunOperation,
+    ): NaraCollectionRunOperationReadinessContext? {
+        val noticeCount = DSL.count(NARA_COLLECTION_RUN_NOTICES.ID)
+        return dsl
+            .select(NARA_COLLECTION_RUNS.ID, noticeCount)
+            .from(NARA_COLLECTION_RUNS)
+            .join(NARA_COLLECTION_RUN_OPERATIONS)
+            .on(NARA_COLLECTION_RUN_OPERATIONS.COLLECTION_RUN_ID.eq(NARA_COLLECTION_RUNS.ID))
+            .leftJoin(NARA_COLLECTION_RUN_NOTICES)
+            .on(
+                NARA_COLLECTION_RUN_NOTICES.COLLECTION_RUN_ID
+                    .eq(NARA_COLLECTION_RUNS.ID)
+                    .and(NARA_COLLECTION_RUN_NOTICES.DELETED_AT.isNull),
+            ).where(NARA_COLLECTION_RUNS.ID.eq(collectionRunId))
+            .and(NARA_COLLECTION_RUNS.DELETED_AT.isNull)
+            .and(NARA_COLLECTION_RUN_OPERATIONS.OPERATION.eq(operation.name))
+            .and(NARA_COLLECTION_RUN_OPERATIONS.DELETED_AT.isNull)
+            .groupBy(NARA_COLLECTION_RUNS.ID)
+            .fetchOne { record ->
+                NaraCollectionRunOperationReadinessContext(
+                    collectionRunId = record[NARA_COLLECTION_RUNS.ID] ?: persistenceError("수집 실행 묶음 ID가 없습니다."),
+                    operation = operation,
+                    noticeCount = record[noticeCount].toLong(),
+                )
+            }
     }
 
     /**
@@ -212,6 +243,11 @@ class NaraCollectionRunPersistenceAdapter(
         val noticeIds = findRunNoticeIds(collectionRunId).toSet()
         val readiness = findLicenseLimitReadiness(collectionRunId)
         if (noticeIds.isEmpty()) {
+            validateEmptyEnrichmentJobInvariant(
+                collectionRunId = collectionRunId,
+                operation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                readiness = readiness,
+            )
             completeEmptyEnrichmentOperation(operation, Math.toIntExact(readiness.totalCount), completedAt)
             return
         }
@@ -275,14 +311,11 @@ class NaraCollectionRunPersistenceAdapter(
         val noticeIds = findRunNoticeIds(collectionRunId).toSet()
         val readiness = findParticipationRegionReadiness(collectionRunId)
         if (noticeIds.isEmpty()) {
-            if (readiness.totalCount > 0) {
-                AppLog.warn(
-                    log,
-                    "EMPTY_COLLECTION_RUN_HAS_PARTICIPATION_REGION_JOBS",
-                    "공고 0건 수집 실행에 참가가능지역 원문 처리 Job이 존재합니다. " +
-                        "collectionRunId=$collectionRunId, jobCount=${readiness.totalCount}",
-                )
-            }
+            validateEmptyEnrichmentJobInvariant(
+                collectionRunId = collectionRunId,
+                operation = NaraCollectionRunOperation.PARTICIPATION_REGION,
+                readiness = readiness,
+            )
             completeEmptyParticipationRegionOperation(operation, readiness, completedAt)
             return
         }
@@ -456,6 +489,20 @@ class NaraCollectionRunPersistenceAdapter(
                 collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
             ),
         )
+
+    /** 최초 완료 시 기준 공고가 없는 보강 작업에 활성 Job이 존재하는 모순을 거부한다. */
+    private fun validateEmptyEnrichmentJobInvariant(
+        collectionRunId: Long,
+        operation: NaraCollectionRunOperation,
+        readiness: NaraSourcePayloadJobReadinessResult,
+    ) {
+        if (readiness.totalCount > 0L) {
+            persistenceError(
+                "기준 공고가 없는 수집 실행에 보강 작업 원문 처리 Job이 존재합니다. " +
+                    "collectionRunId=$collectionRunId, operation=$operation, jobCount=${readiness.totalCount}",
+            )
+        }
+    }
 
     /**
      * 이번 수집 실행의 공고가 0건이면 보강할 대상도 없으므로 원문 JSON 상태와 관계없이 정상 완료한다.
@@ -1103,7 +1150,6 @@ class NaraCollectionRunPersistenceAdapter(
     )
 
     private companion object {
-        private val log = LoggerFactory.getLogger(NaraCollectionRunPersistenceAdapter::class.java)
         private const val RESOLUTION_OPEN = "OPEN"
     }
 }

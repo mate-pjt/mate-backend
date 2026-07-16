@@ -1,6 +1,9 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessQuery
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessUseCase
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
@@ -10,6 +13,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -31,6 +35,12 @@ import java.time.OffsetDateTime
 class NaraCollectionRunPersistenceAdapterTest {
     @Autowired
     private lateinit var port: NaraCollectionRunPort
+
+    @Autowired
+    private lateinit var readinessContextPort: NaraCollectionRunOperationReadinessContextPort
+
+    @Autowired
+    private lateinit var readinessUseCase: NaraCollectionRunOperationReadinessUseCase
 
     private var nextParticipationRegionPageNo = 1
 
@@ -93,6 +103,192 @@ class NaraCollectionRunPersistenceAdapterTest {
             .containsExactly(NaraCollectionRunOperation.BID_NOTICE_LIST, NaraCollectionRunOperation.LICENSE_LIMIT)
         assertThat(rowCount("nara_collection_runs")).isEqualTo(1)
         assertThat(rowCount("nara_collection_run_operations")).isEqualTo(2)
+    }
+
+    @Test
+    @DisplayName("완료 준비 context는 현재 실행의 삭제되지 않은 기준 공고만 집계한다")
+    fun findContext_activeRunAndOperation_countsOnlyActiveRunNotices() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "readiness-context-main"))
+        val otherRun = port.saveIfAbsent(saveCommand(collectionRunKey = "readiness-context-other"))
+        val activeNoticeId = insertBidNotice("CONTEXT-ACTIVE", "00")
+        val deletedNoticeId = insertBidNotice("CONTEXT-DELETED", "00")
+        val otherRunNoticeId = insertBidNotice("CONTEXT-OTHER", "00")
+        insertRunNotice(run.collectionRunId, activeNoticeId, "CONTEXT-ACTIVE", "00")
+        insertRunNotice(run.collectionRunId, deletedNoticeId, "CONTEXT-DELETED", "00")
+        insertRunNotice(otherRun.collectionRunId, otherRunNoticeId, "CONTEXT-OTHER", "00")
+        jdbcTemplate.update(
+            "UPDATE nara_collection_run_notices SET deleted_at = ? WHERE collection_run_id = ? AND bid_notice_id = ?",
+            OffsetDateTime.parse("2026-07-07T10:20:00+09:00"),
+            run.collectionRunId,
+            deletedNoticeId,
+        )
+
+        val context = readinessContextPort.findContext(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT)
+
+        assertThat(context?.collectionRunId).isEqualTo(run.collectionRunId)
+        assertThat(context?.operation).isEqualTo(NaraCollectionRunOperation.LICENSE_LIMIT)
+        assertThat(context?.noticeCount).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("수집 실행에 등록되지 않은 작업의 완료 준비 context는 조회되지 않는다")
+    fun findContext_unregisteredOperation_returnsNull() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "readiness-context-unregistered"))
+
+        val context = readinessContextPort.findContext(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION)
+
+        assertThat(context).isNull()
+    }
+
+    @Test
+    @DisplayName("삭제된 수집 실행의 완료 준비 context는 조회되지 않는다")
+    fun findContext_deletedRun_returnsNull() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "readiness-context-deleted-run"))
+        jdbcTemplate.update(
+            "UPDATE nara_collection_runs SET deleted_at = ? WHERE id = ?",
+            OffsetDateTime.parse("2026-07-07T10:20:00+09:00"),
+            run.collectionRunId,
+        )
+
+        val context = readinessContextPort.findContext(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT)
+
+        assertThat(context).isNull()
+    }
+
+    @Test
+    @DisplayName("삭제된 수집 작업의 완료 준비 context는 조회되지 않는다")
+    fun findContext_deletedOperation_returnsNull() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "readiness-context-deleted-operation"))
+        jdbcTemplate.update(
+            """
+            UPDATE nara_collection_run_operations
+            SET deleted_at = ?
+            WHERE collection_run_id = ? AND operation = ?
+            """.trimIndent(),
+            OffsetDateTime.parse("2026-07-07T10:20:00+09:00"),
+            run.collectionRunId,
+            NaraCollectionRunOperation.LICENSE_LIMIT.name,
+        )
+
+        val context = readinessContextPort.findContext(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT)
+
+        assertThat(context).isNull()
+    }
+
+    @Test
+    @DisplayName("처리 중인 공고 목록 Job은 준비 미완료이며 완료 요청도 거부한다")
+    fun readinessAndComplete_pendingBidNoticeList_rejectsCompletion() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "readiness-pending-list"))
+        insertBidNoticeListPayload(run.collectionRunId, status = "RECEIVED")
+
+        val readiness =
+            readinessUseCase.getReadiness(
+                readinessQuery(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST),
+            )
+
+        assertThat(readiness.pendingPayloadCount).isEqualTo(1)
+        assertThat(readiness.readyToComplete).isFalse()
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        }.isInstanceOf(MateException::class.java)
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+    }
+
+    @Test
+    @DisplayName("종료된 공고 목록 Job은 준비 완료이며 완료 요청도 성공한다")
+    fun readinessAndComplete_processedBidNoticeList_completesOperation() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "readiness-processed-list"))
+        insertBidNoticeListPayload(run.collectionRunId, itemCount = 0)
+
+        val readiness =
+            readinessUseCase.getReadiness(
+                readinessQuery(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST),
+            )
+        val completion =
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThat(readiness.processedPayloadCount).isEqualTo(1)
+        assertThat(readiness.readyToComplete).isTrue()
+        assertThat(completion.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+    }
+
+    @Test
+    @DisplayName("최종 실패한 공고 목록 Job은 조회상 종료됐지만 완료 요청은 거부한다")
+    fun readinessAndComplete_failedBidNoticeList_reportsReadyButRejectsCompletion() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "readiness-failed-list"))
+        insertBidNoticeListPayload(run.collectionRunId, status = "FAILED")
+
+        val readiness =
+            readinessUseCase.getReadiness(
+                readinessQuery(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST),
+            )
+
+        assertThat(readiness.failedPayloadCount).isEqualTo(1)
+        assertThat(readiness.readyToComplete).isTrue()
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        }.isInstanceOf(MateException::class.java)
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+    }
+
+    @Test
+    @DisplayName("기준 공고와 Job이 없는 후속 작업은 준비 완료이며 완료 요청도 성공한다")
+    fun readinessAndComplete_emptyEnrichmentWithoutJob_completesOperation() {
+        val run = saveAndCompleteEmptyBidNoticeList(collectionRunKey = "readiness-empty-enrichment")
+
+        val readiness =
+            readinessUseCase.getReadiness(
+                readinessQuery(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT),
+            )
+        val completion =
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        assertThat(readiness.sourcePayloadCount).isZero()
+        assertThat(readiness.readyToComplete).isTrue()
+        assertThat(completion.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+    }
+
+    @Test
+    @DisplayName("기준 공고가 없는데 후속 Job이 있으면 조회와 완료가 모두 내부 오류를 반환한다")
+    fun readinessAndComplete_emptyEnrichmentWithJob_rejectsBothBoundaries() {
+        val run = saveAndCompleteEmptyBidNoticeList(collectionRunKey = "readiness-invalid-empty-enrichment")
+        insertLicenseLimitPayload(run.collectionRunId, status = "FAILED", failedItemCount = 1)
+
+        assertInternalError {
+            readinessUseCase.getReadiness(
+                readinessQuery(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT),
+            )
+        }
+        assertInternalError {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+        }
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+    }
+
+    @Test
+    @DisplayName("완료된 0건 후속 작업에 Job이 뒤늦게 생겨도 완료 재호출은 기존 멱등 응답을 반환한다")
+    fun readinessAndComplete_completedEmptyEnrichmentWithLateJob_preservesIdempotentCompletion() {
+        val run = saveAndCompleteEmptyBidNoticeList(collectionRunKey = "readiness-completed-late-job")
+        val firstCompletion =
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+        insertLicenseLimitPayload(run.collectionRunId, status = "FAILED", failedItemCount = 1)
+
+        assertInternalError {
+            readinessUseCase.getReadiness(
+                readinessQuery(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT),
+            )
+        }
+        val duplicate =
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        assertThat(firstCompletion.duplicate).isFalse()
+        assertThat(duplicate.duplicate).isTrue()
+        assertThat(duplicate.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+            .isEqualTo(NaraCollectionRunOperationStatus.COMPLETED.name)
     }
 
     @Test
@@ -305,16 +501,18 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("공고 목록이 0건이면 실패한 면허제한 원문 JSON이 있어도 면허제한 작업을 완료한다")
-    fun completeOperation_emptyLicenseLimitWithFailedPayload_marksOperationCompleted() {
+    @DisplayName("공고 목록이 0건인데 면허제한 Job이 있으면 내부 오류로 완료를 거부한다")
+    fun completeOperation_emptyLicenseLimitWithFailedPayload_throwsInternalError() {
         val run = saveAndCompleteEmptyBidNoticeList(collectionRunKey = "empty-license-failed")
         insertLicenseLimitPayload(run.collectionRunId, status = "FAILED", failedItemCount = 1)
 
-        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+        assertInternalError {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+        }
 
-        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
-        assertThat(result.failedCount).isZero()
-        assertThat(operationSourcePayloadCount(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT)).isEqualTo(1)
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+        assertThat(operationSourcePayloadCount(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT)).isZero()
         assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
     }
 
@@ -499,8 +697,8 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("공고 목록이 0건이면 처리 중인 참가가능지역 원문 요청이 있어도 작업을 완료한다")
-    fun completeOperation_emptyParticipationRegionWithPendingPayload_marksOperationCompleted() {
+    @DisplayName("공고 목록이 0건인데 처리 중인 참가가능지역 Job이 있으면 내부 오류로 완료를 거부한다")
+    fun completeOperation_emptyParticipationRegionWithPendingPayload_throwsInternalError() {
         val run =
             saveAndCompleteEmptyBidNoticeList(
                 collectionRunKey = "empty-participation-pending",
@@ -514,15 +712,17 @@ class NaraCollectionRunPersistenceAdapterTest {
             requestScope = "WINDOW",
         )
 
-        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        assertInternalError {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        }
 
-        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
-        assertThat(result.failedCount).isZero()
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
     }
 
     @Test
-    @DisplayName("공고 목록이 0건이면 실패한 참가가능지역 원문 요청이 있어도 작업을 완료한다")
-    fun completeOperation_emptyParticipationRegionWithFailedPayload_marksOperationCompleted() {
+    @DisplayName("공고 목록이 0건인데 실패한 참가가능지역 Job이 있으면 내부 오류로 완료를 거부한다")
+    fun completeOperation_emptyParticipationRegionWithFailedPayload_throwsInternalError() {
         val run =
             saveAndCompleteEmptyBidNoticeList(
                 collectionRunKey = "empty-participation-failed",
@@ -537,15 +737,17 @@ class NaraCollectionRunPersistenceAdapterTest {
             requestScope = "WINDOW",
         )
 
-        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        assertInternalError {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        }
 
-        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
-        assertThat(result.failedCount).isZero()
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
     }
 
     @Test
-    @DisplayName("공고 목록이 0건이면 부분 성공한 참가가능지역 원문 요청이 있어도 처리 건수 0으로 완료한다")
-    fun completeOperation_emptyParticipationRegionWithPartialPayload_marksOperationCompleted() {
+    @DisplayName("공고 목록이 0건인데 부분 성공한 참가가능지역 Job이 있으면 내부 오류로 완료를 거부한다")
+    fun completeOperation_emptyParticipationRegionWithPartialPayload_throwsInternalError() {
         val run =
             saveAndCompleteEmptyBidNoticeList(
                 collectionRunKey = "empty-participation-partial",
@@ -562,10 +764,12 @@ class NaraCollectionRunPersistenceAdapterTest {
             requestScope = "WINDOW",
         )
 
-        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        assertInternalError {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        }
 
-        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
-        assertThat(result.failedCount).isZero()
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
         assertThat(operationErrorMessage(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION)).isNull()
     }
 
@@ -787,6 +991,14 @@ class NaraCollectionRunPersistenceAdapterTest {
             operation = operation,
             completedAt = OffsetDateTime.parse("2026-07-07T10:40:00+09:00"),
         )
+
+    private fun readinessQuery(
+        collectionRunId: Long,
+        operation: NaraCollectionRunOperation,
+    ) = NaraCollectionRunOperationReadinessQuery(
+        collectionRunId = collectionRunId,
+        operation = operation,
+    )
 
     private fun participationRegionOperations(): List<NaraCollectionRunOperation> =
         listOf(
@@ -1320,6 +1532,13 @@ class NaraCollectionRunPersistenceAdapterTest {
             status,
             OffsetDateTime.parse("2026-07-07T09:00:00+09:00"),
         )
+    }
+
+    private fun assertInternalError(block: () -> Unit) {
+        assertThatThrownBy(block)
+            .isInstanceOfSatisfying(MateException::class.java) { exception ->
+                assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+            }
     }
 
     private fun rowCount(tableName: String): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM $tableName", Int::class.java) ?: 0

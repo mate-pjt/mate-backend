@@ -135,6 +135,11 @@ class NaraSourcePayloadProcessingJobPersistenceAdapterTest {
         )
         insertReadinessJob(collectionRunId, NaraSourcePayloadJobStatus.PROCESSED, deleted = true)
         insertReadinessJob(otherRunId, NaraSourcePayloadJobStatus.PROCESSED)
+        insertReadinessJob(
+            collectionRunId,
+            NaraSourcePayloadJobStatus.PROCESSED,
+            operation = NaraCollectionRunOperation.LICENSE_LIMIT,
+        )
 
         val result =
             readinessPort.findReadiness(
@@ -152,6 +157,34 @@ class NaraSourcePayloadProcessingJobPersistenceAdapterTest {
         assertThat(result.terminalCount).isEqualTo(3)
         assertThat(result.itemCount).isEqualTo(6)
         assertThat(result.failedItemCount).isEqualTo(3)
+    }
+
+    @Test
+    @DisplayName("해당 수집 실행과 작업에 활성 Job이 없으면 모든 집계값은 0이다")
+    fun findReadiness_withoutMatchingJob_returnsZeroAggregate() {
+        val collectionRunId = insertCollectionRun("readiness-empty")
+        insertReadinessJob(
+            collectionRunId,
+            NaraSourcePayloadJobStatus.PROCESSED,
+            operation = NaraCollectionRunOperation.LICENSE_LIMIT,
+        )
+
+        val result =
+            readinessPort.findReadiness(
+                NaraSourcePayloadJobReadinessQuery(
+                    collectionRunId = collectionRunId,
+                    collectionOperation = NaraCollectionRunOperation.PARTICIPATION_REGION,
+                ),
+            )
+
+        assertThat(result.totalCount).isZero()
+        assertThat(result.pendingCount).isZero()
+        assertThat(result.processedCount).isZero()
+        assertThat(result.partiallyProcessedCount).isZero()
+        assertThat(result.failedCount).isZero()
+        assertThat(result.terminalCount).isZero()
+        assertThat(result.itemCount).isZero()
+        assertThat(result.failedItemCount).isZero()
     }
 
     @Test
@@ -505,6 +538,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapterTest {
         succeededItemCount: Int = 0,
         failedItemCount: Int = 0,
         deleted: Boolean = false,
+        operation: NaraCollectionRunOperation = NaraCollectionRunOperation.PARTICIPATION_REGION,
     ) {
         val processing = status == NaraSourcePayloadJobStatus.PROCESSING
         val retryWait = status == NaraSourcePayloadJobStatus.RETRY_WAIT
@@ -524,10 +558,12 @@ class NaraSourcePayloadProcessingJobPersistenceAdapterTest {
                 succeeded_item_count,
                 failed_item_count,
                 deleted_at
-            ) VALUES ('PARTICIPATION_REGION', ?, ?, 'PARTICIPATION_REGION', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
+            operation.name,
             "readiness-${UUID.randomUUID()}",
             collectionRunId,
+            operation.name,
             status.name,
             if (processing) UUID.randomUUID() else null,
             if (processing) OffsetDateTime.parse("2026-07-13T09:50:00+09:00") else null,

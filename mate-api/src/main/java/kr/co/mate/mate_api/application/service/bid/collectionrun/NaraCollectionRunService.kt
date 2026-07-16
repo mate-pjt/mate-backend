@@ -6,13 +6,22 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollecti
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteCommand
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteResult
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteUseCase
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessQuery
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessResult
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessUseCase
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationResult
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationCompleteSaveResult
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationReadinessContext
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobReadinessQuery
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobReadinessResult
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -21,15 +30,18 @@ import java.time.Clock
 import java.time.OffsetDateTime
 
 /**
- * 나라장터 수집 실행 묶음 생성을 조립하는 application service다.
+ * 나라장터 수집 실행 생성·완료와 작업 완료 준비 상태 조회를 조립하는 application service다.
  */
 @Service
 @Transactional(readOnly = true)
 class NaraCollectionRunService(
     private val port: NaraCollectionRunPort,
+    private val readinessContextPort: NaraCollectionRunOperationReadinessContextPort,
+    private val sourcePayloadJobReadinessPort: NaraSourcePayloadJobReadinessPort,
     private val clock: Clock,
 ) : NaraCollectionRunCreateUseCase,
-    NaraCollectionRunOperationCompleteUseCase {
+    NaraCollectionRunOperationCompleteUseCase,
+    NaraCollectionRunOperationReadinessUseCase {
     /**
      * 수집 실행 묶음을 만들고 요청한 작업들을 대기 상태로 등록한다.
      */
@@ -55,6 +67,126 @@ class NaraCollectionRunService(
             .completeOperation(command.toSaveCommand(completedAt = OffsetDateTime.now(clock)))
             .toCompleteResult()
     }
+
+    /** 공통 Job 집계와 작업별 0건 규칙을 조합해 완료 준비 상태를 조회한다. */
+    override fun getReadiness(query: NaraCollectionRunOperationReadinessQuery): NaraCollectionRunOperationReadinessResult {
+        validateReadinessQuery(query)
+        val context =
+            readinessContextPort.findContext(query.collectionRunId, query.operation)
+                ?: invalidInput(
+                    "수집 실행 묶음이나 등록된 작업을 찾을 수 없습니다. " +
+                        "collectionRunId=${query.collectionRunId}, operation=${query.operation}",
+                )
+        val readiness =
+            sourcePayloadJobReadinessPort.findReadiness(
+                NaraSourcePayloadJobReadinessQuery(
+                    collectionRunId = query.collectionRunId,
+                    collectionOperation = query.operation,
+                ),
+            )
+        validateReadinessAggregate(readiness)
+        validateEnrichmentContext(context, readiness)
+
+        return readiness.toResult(
+            context = context,
+            readyToComplete = isReadyToComplete(context, readiness),
+        )
+    }
+
+    private fun validateReadinessQuery(query: NaraCollectionRunOperationReadinessQuery) {
+        if (query.collectionRunId <= 0) invalidInput("collectionRunId는 양수여야 합니다.")
+        if (!query.operation.supportsReadiness()) {
+            invalidInput("아직 완료 준비 상태 조회를 지원하지 않는 수집 작업입니다. operation=${query.operation}")
+        }
+    }
+
+    /** 기준 공고가 없는 보강 작업에 원문 처리 Job이 생긴 모순된 저장 상태를 거부한다. */
+    private fun validateEnrichmentContext(
+        context: NaraCollectionRunOperationReadinessContext,
+        readiness: NaraSourcePayloadJobReadinessResult,
+    ) {
+        if (
+            context.operation.isEnrichmentOperation() &&
+            context.noticeCount == 0L &&
+            readiness.totalCount > 0L
+        ) {
+            internalError(
+                "기준 공고가 없는 수집 실행에 보강 작업 원문 처리 Job이 존재합니다. " +
+                    "collectionRunId=${context.collectionRunId}, operation=${context.operation}, " +
+                    "jobCount=${readiness.totalCount}",
+            )
+        }
+    }
+
+    private fun NaraCollectionRunOperation.supportsReadiness(): Boolean =
+        when (this) {
+            NaraCollectionRunOperation.BID_NOTICE_LIST,
+            NaraCollectionRunOperation.LICENSE_LIMIT,
+            NaraCollectionRunOperation.PARTICIPATION_REGION,
+            -> true
+            else -> false
+        }
+
+    private fun NaraCollectionRunOperation.isEnrichmentOperation(): Boolean =
+        when (this) {
+            NaraCollectionRunOperation.LICENSE_LIMIT,
+            NaraCollectionRunOperation.PARTICIPATION_REGION,
+            -> true
+            else -> false
+        }
+
+    /** DB 집계가 공통 Job 상태와 item 수 계약을 만족하는지 검산한다. */
+    private fun validateReadinessAggregate(readiness: NaraSourcePayloadJobReadinessResult) {
+        val counts =
+            listOf(
+                readiness.totalCount,
+                readiness.pendingCount,
+                readiness.processedCount,
+                readiness.partiallyProcessedCount,
+                readiness.failedCount,
+                readiness.terminalCount,
+                readiness.itemCount,
+                readiness.failedItemCount,
+            )
+        if (counts.any { it < 0 }) internalError("나라장터 원문 처리 Job 집계에 음수 값이 있습니다. readiness=$readiness")
+        if (readiness.pendingCount + readiness.terminalCount != readiness.totalCount) {
+            internalError("나라장터 원문 처리 Job의 처리 상태 집계가 일치하지 않습니다. readiness=$readiness")
+        }
+        if (readiness.failedItemCount > readiness.itemCount) {
+            internalError("나라장터 원문 처리 Job의 실패 item 수가 전체 item 수보다 큽니다. readiness=$readiness")
+        }
+    }
+
+    private fun isReadyToComplete(
+        context: NaraCollectionRunOperationReadinessContext,
+        readiness: NaraSourcePayloadJobReadinessResult,
+    ): Boolean {
+        if (readiness.pendingCount > 0) return false
+        return when (context.operation) {
+            NaraCollectionRunOperation.BID_NOTICE_LIST -> readiness.totalCount > 0
+            NaraCollectionRunOperation.LICENSE_LIMIT,
+            NaraCollectionRunOperation.PARTICIPATION_REGION,
+            -> context.noticeCount == 0L || readiness.totalCount > 0
+            else -> invalidInput("아직 완료 준비 상태 조회를 지원하지 않는 수집 작업입니다. operation=${context.operation}")
+        }
+    }
+
+    private fun NaraSourcePayloadJobReadinessResult.toResult(
+        context: NaraCollectionRunOperationReadinessContext,
+        readyToComplete: Boolean,
+    ): NaraCollectionRunOperationReadinessResult =
+        NaraCollectionRunOperationReadinessResult(
+            collectionRunId = context.collectionRunId,
+            operation = context.operation,
+            sourcePayloadCount = totalCount,
+            pendingPayloadCount = pendingCount,
+            processedPayloadCount = processedCount,
+            partiallyProcessedPayloadCount = partiallyProcessedCount,
+            failedPayloadCount = failedCount,
+            itemCount = itemCount,
+            failedItemCount = failedItemCount,
+            readyToComplete = readyToComplete,
+        )
 
     private fun NaraCollectionRunCreateCommand.validate() {
         if (collectionRunKey.isBlank()) {
@@ -123,6 +255,12 @@ class NaraCollectionRunService(
     private fun invalidInput(message: String): Nothing =
         throw MateException(
             GlobalErrorCode.INVALID_INPUT_VALUE,
+            message,
+        )
+
+    private fun internalError(message: String): Nothing =
+        throw MateException(
+            GlobalErrorCode.INTERNAL_SERVER_ERROR,
             message,
         )
 }
