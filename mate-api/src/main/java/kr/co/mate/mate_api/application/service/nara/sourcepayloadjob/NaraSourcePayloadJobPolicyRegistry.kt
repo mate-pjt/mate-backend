@@ -11,7 +11,7 @@ class NaraSourcePayloadJobPolicyRegistry(
     policies: List<NaraSourcePayloadJobPolicy>,
 ) {
     private val policiesByType: Map<NaraSourcePayloadType, NaraSourcePayloadJobPolicy>
-    val supportedPayloadTypes: Set<NaraSourcePayloadType> = NaraSourcePayloadJobSupport.payloadTypes
+    val supportedPayloadTypes: Set<NaraSourcePayloadType> = NaraSourcePayloadType.entries.toSet()
 
     init {
         val duplicatedTypes =

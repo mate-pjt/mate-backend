@@ -1,7 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid
 
 import kr.co.mate.mate_api.application.port.out.nara.NaraBidNotice
-import kr.co.mate.mate_api.application.service.bid.sourcepayload.parser.NaraBidNoticeParsedItem
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
@@ -64,7 +64,7 @@ class NaraBidNoticeUpsertCommandMapperTest {
     @DisplayName("source payload parsed item의 raw JSON을 입찰공고 upsert command로 변환한다")
     fun toCommand_parsedItem_mapsRawItemJson() {
         val parsedItem =
-            NaraBidNoticeParsedItem(
+            NaraBidNoticeListParsedItem(
                 itemIndex = 0,
                 bidNtceNo = "20260623-002",
                 bidNtceOrd = "03",
@@ -175,7 +175,7 @@ class NaraBidNoticeUpsertCommandMapperTest {
     @DisplayName("raw JSON의 key와 parsed item key가 달라도 parsed item key를 command key로 사용한다")
     fun toCommand_parsedItemKeyDiffersFromRawJson_usesParsedItemKey() {
         val parsedItem =
-            NaraBidNoticeParsedItem(
+            NaraBidNoticeListParsedItem(
                 itemIndex = 0,
                 bidNtceNo = "PARSED",
                 bidNtceOrd = "01",
@@ -225,7 +225,7 @@ class NaraBidNoticeUpsertCommandMapperTest {
     @DisplayName("parsed item의 blank date와 missing amount는 null/0원 기본값으로 변환한다")
     fun toCommand_parsedItemBlankDateAndMissingAmount_usesDefaults() {
         val parsedItem =
-            NaraBidNoticeParsedItem(
+            NaraBidNoticeListParsedItem(
                 itemIndex = 0,
                 bidNtceNo = "20260623-005",
                 bidNtceOrd = "00",
@@ -272,8 +272,8 @@ class NaraBidNoticeUpsertCommandMapperTest {
         bidNtceNo: String,
         bidNtceOrd: String,
         noticeName: String,
-    ): NaraBidNoticeParsedItem =
-        NaraBidNoticeParsedItem(
+    ): NaraBidNoticeListParsedItem =
+        NaraBidNoticeListParsedItem(
             itemIndex = 0,
             bidNtceNo = bidNtceNo,
             bidNtceOrd = bidNtceOrd,
