@@ -2,7 +2,7 @@ package kr.co.mate.mate_api.application.service.bid
 
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.port.out.nara.NaraBidNotice
-import kr.co.mate.mate_api.application.service.bid.sourcepayload.parser.NaraBidNoticeParsedItem
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.common.vo.Money
@@ -40,7 +40,7 @@ fun NaraBidNotice.toUpsertCommand(): BidNoticeUpsertCommand =
         bidMethod = bidMethdNm ?: "",
     )
 
-fun NaraBidNoticeParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
+fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
     val rawItem = rawItemJson
 
     return BidNoticeUpsertCommand(
@@ -65,7 +65,7 @@ fun NaraBidNoticeParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
     )
 }
 
-fun List<NaraBidNoticeParsedItem>.toUpsertCommands(): List<BidNoticeUpsertCommand> = map { it.toUpsertCommand() }
+fun List<NaraBidNoticeListParsedItem>.toUpsertCommands(): List<BidNoticeUpsertCommand> = map { it.toUpsertCommand() }
 
 private fun parseDate(dateStr: String?): LocalDateTime? {
     if (!StringUtils.hasText(dateStr)) {

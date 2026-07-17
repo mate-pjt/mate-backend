@@ -10,6 +10,9 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobRecoveryCandidateQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeListSourcePayloadJobPolicy
+import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobPolicy
+import kr.co.mate.mate_api.application.service.bid.participationregion.job.BidNoticeParticipationRegionSourcePayloadJobPolicy
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.config.properties.SourcePayloadProperties
@@ -31,9 +34,9 @@ import java.util.UUID
 class NaraSourcePayloadJobCoordinatorTest {
     private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneOffset.ofHours(9))
     private val properties = SourcePayloadProperties()
-    private val policy = ParticipationRegionSourcePayloadJobPolicy(properties)
+    private val policy = BidNoticeParticipationRegionSourcePayloadJobPolicy(properties)
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(properties)
-    private val licenseLimitPolicy = LicenseLimitSourcePayloadJobPolicy(properties)
+    private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(properties)
     private val policyRegistry =
         NaraSourcePayloadJobPolicyRegistry(
             listOf(policy, bidNoticeListPolicy, licenseLimitPolicy),

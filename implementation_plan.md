@@ -1,10 +1,10 @@
-# MAT-36 Collection Run Operation Readiness API
+# MAT-48 Source Payload Job Package And Naming Refactor
 
 ```yaml
 status: approved
 readiness: ready
-active_track: MAT-36-collection-run-readiness-api
-linear_issue: MAT-36
+active_track: MAT-48-source-payload-job-package-refactor
+linear_issue: MAT-48
 repo: mate-backend
 workflow: design
 phase: approved
@@ -13,324 +13,697 @@ owner: design
 
 ## 0. 한눈에 보는 결정
 
-Backend에는 이미 collection run과 operation별 공통 Job 상태를 집계하는 기능이 있다. 이번 작업은 새 처리 엔진을 만들지 않고, 이 집계 결과를 Airflow가 완료 요청 전에 조회할 수 있는 read-only internal API로 노출한다.
+현재 backend의 나라장터 원문 처리 코드는 공통 Job 실행 엔진과 원문 종류별 구현이 여러 package에 섞여 있다. 특히 `application/service/nara/sourcepayloadjob`에는 공통 실행기뿐 아니라 공고 목록, 면허제한과 참가가능지역의 구체 Policy까지 함께 있고, 각 Job의 Handler, PreparationService, PreparedResult와 Finalizer는 도메인 package의 루트에 놓여 있다.
+
+이번 작업은 동작을 바꾸지 않고 다음 구조로 책임과 이름을 재정렬한다.
 
 ```text
-Airflow가 operation의 모든 원문 page 전달
--> readiness API 호출
--> Backend가 수집 실행/operation 등록 여부 확인
--> 공통 Job 상태와 item 수 집계
--> operation별 0건 규칙 적용
--> pending/failed/readyToComplete 응답
+공통 실행 엔진
+application/service/nara/sourcepayloadjob
+-> 선점, 실행, 실패, 복구, Registry와 공통 계약만 유지
 
-Airflow 판단
--> pending > 0: Sensor 대기
--> pending = 0, failed > 0: DAG 실패, complete 호출 안 함
--> pending = 0, failed = 0, readyToComplete = true: complete 호출
+원문 종류별 실행 코드
+application/service/bid/bidnoticelist/job
+application/service/bid/licenselimit/job
+application/service/bid/participationregion/job
+-> Policy, Handler, PreparationService, PreparedResult, Finalizer를 함께 배치
 ```
 
-`readyToComplete`는 성공 여부가 아니라 모든 비동기 처리가 끝나 최종 판단이 가능한지를 뜻한다. 유효한 수집 범위에서는 전체 실패 Job이 있어도 모든 Job이 terminal이면 `readyToComplete=true`이며, Airflow는 별도의 `failedPayloadCount`를 보고 DAG를 실패시킨다. 다만 기준 공고가 0건인 보강 operation에 Job이 존재하면 정상 수집 범위가 아니라 데이터 흐름 불변식 위반이므로 C006으로 거부한다.
+공고 목록에만 남아 있는 일반적인 `sourcepayload`, `NaraSourcePayload`, `SourcePayloadIngestion` 이름은 `bidnoticelist`, `BidNoticeListSourcePayload`로 명확하게 바꾼다. 면허제한과 참가가능지역도 Job 실행 클래스의 접두사를 전체 도메인 이름과 일치시킨다.
+
+이번 작업에서는 DB와 외부 계약을 바꾸지 않는다.
+
+- Flyway migration 없음
+- jOOQ schema 변경 없음
+- HTTP URI 변경 없음
+- 요청/응답 JSON field 변경 없음
+- Job 상태 전이, 처리 token, 재시도, 복구와 transaction 경계 변경 없음
 
 ## 1. 해결하려는 문제
 
-`BID_NOTICE_LIST`, `LICENSE_LIMIT`, `PARTICIPATION_REGION` 원문 접수는 공통 Job worker가 비동기로 처리한다. 원문 저장 HTTP 응답의 `RECEIVED`는 안전한 접수만 뜻하며 정규화 완료를 뜻하지 않는다.
+### 1.1 공통 엔진과 구체 Job 구현이 섞여 있다
 
-현재 Airflow가 원문 전달 직후 complete API를 호출하면 Backend는 내부 readiness 검사를 통과하지 못한 요청을 HTTP 400으로 거부한다. 이 응답을 polling 신호로 사용하면 실제 입력 오류와 정상적인 처리 대기가 섞인다.
-
-따라서 Airflow는 complete API와 분리된 조회 API로 상태를 확인해야 한다. complete API는 계속 최종 상태 확정과 동시성 방어의 권위 있는 경계로 남는다.
-
-## 2. 범위
-
-### 포함
-
-- collection run + operation 기준 readiness 조회 internal API
-- `BID_NOTICE_LIST`, `LICENSE_LIMIT`, `PARTICIPATION_REGION` 공통 지원
-- 기존 `NaraSourcePayloadJobReadinessPort`와 jOOQ 집계 재사용
-- 수집 실행 존재 여부와 operation 등록 여부 확인
-- operation별 정상 0건 규칙 반영
-- 기준 공고 0건인 보강 operation의 Job 존재를 readiness와 complete 모두 C006으로 거부
-- pending, processed, partially processed, failed Job 수 응답
-- 전체 item 수와 실패 item 수 응답
-- application service에서 `readyToComplete` 계산
-- controller, service, persistence 계약 테스트
-- 실제 PostgreSQL 기반 집계 회귀 테스트
-
-### 포함하지 않음
-
-- Airflow Sensor 구현: MAT-45
-- 공통 Job 선점, 재시도, 복구 변경
-- complete API의 기존 멱등 응답 계약 변경
-- operation 자동 완료
-- DB 테이블 또는 Flyway migration 추가
-- 관리자 재처리 UI
-- 기초금액 등 아직 공통 Job 유형이 아닌 operation 추가
-
-## 3. 기존 동작에서 재사용할 것
-
-### 3.1 공통 Job 집계
-
-`NaraSourcePayloadProcessingJobPersistenceAdapter.findReadiness()`가 이미 다음 값을 계산한다.
-
-- `totalCount`
-- `pendingCount`
-- `processedCount`
-- `partiallyProcessedCount`
-- `failedCount`
-- `terminalCount`
-- `itemCount`
-- `failedItemCount`
-
-`pendingCount`는 `RECEIVED`, `PROCESSING`, `RETRY_WAIT`를 포함한다. `terminalCount`는 `PROCESSED`, `PARTIALLY_PROCESSED`, `FAILED`를 포함한다.
-
-이번 작업에서는 이 SQL을 복제하지 않는다. HTTP 응답 이름만 Airflow가 이해하기 쉬운 `sourcePayloadCount`, `pendingPayloadCount` 형태로 변환한다.
-
-### 3.2 complete의 최종 방어
-
-readiness 조회와 complete 호출 사이에 늦은 원문 접수가 생길 수 있으므로 readiness 응답은 snapshot이다. 기존 complete 흐름의 collection run/operation 잠금과 readiness 재검사를 제거하지 않는다.
+현재 `application/service/nara/sourcepayloadjob`에는 다음 두 종류가 함께 있다.
 
 ```text
-readiness=true
--> 늦은 원문 접수 또는 다른 상태 변화 가능
--> complete가 transaction 안에서 다시 검사
--> 조건이 달라졌으면 완료 거부
+공통 실행 엔진
+- NaraSourcePayloadJobCoordinator
+- NaraSourcePayloadJobDispatcher
+- NaraSourcePayloadJobClaimService
+- NaraSourcePayloadJobFailureService
+- NaraSourcePayloadJobRecoveryService
+- Handler/Policy Registry
+
+구체 Job 정책
+- BidNoticeListSourcePayloadJobPolicy
+- LicenseLimitSourcePayloadJobPolicy
+- ParticipationRegionSourcePayloadJobPolicy
 ```
 
-이중 확인은 중복이 아니라 조회와 상태 변경 사이의 경쟁 조건을 막는 방어다.
+면허제한 Job 하나의 전체 흐름을 읽으려면 공통 package에서 Policy를 찾고, `bid/licenselimit`에서 Handler, PreparationService, PreparedResult와 Finalizer를 다시 찾아야 한다.
 
-## 4. API 계약
+### 1.2 도메인 package 루트에 접수와 worker 실행 코드가 섞여 있다
 
-### 4.1 Endpoint
-
-```http
-GET /internal/v1/nara/collection-runs/{collectionRunId}/operations/{operation}/readiness
-```
-
-- 성공 상태: `200 OK`
-- 응답 wrapper: `CommonResponse<NaraCollectionRunOperationReadinessResponse>`
-- request body 없음
-- path variable의 `operation`은 기존 `NaraCollectionRunOperation` enum을 사용
-
-### 4.2 Response
-
-```json
-{
-  "isSuccess": true,
-  "data": {
-    "collectionRunId": 101,
-    "operation": "BID_NOTICE_LIST",
-    "sourcePayloadCount": 3,
-    "pendingPayloadCount": 1,
-    "processedPayloadCount": 2,
-    "partiallyProcessedPayloadCount": 0,
-    "failedPayloadCount": 0,
-    "itemCount": 200,
-    "failedItemCount": 0,
-    "readyToComplete": false
-  }
-}
-```
-
-외부 응답에는 내부 검산용 `terminalCount`를 노출하지 않는다. application service에서 `pending + terminal == total`을 검산하는 데 사용한다.
-
-### 4.3 상태 의미
-
-| 상태 | API 의미 | Airflow 동작 |
-|---|---|---|
-| pending 1건 이상 | 아직 처리 중 | Sensor 대기 |
-| pending 0, failed 1건 이상 | 처리는 끝났지만 page 전체 실패 존재 | DAG 실패, complete 호출 안 함 |
-| pending 0, failed 0, partial 존재 | 정상 item과 실패 item이 모두 저장됨 | complete 호출 |
-| pending 0, failed 0, 전부 processed | 정상 완료 준비 | complete 호출 |
-
-## 5. Operation별 0건 규칙
-
-### 5.1 BID_NOTICE_LIST
-
-공고가 정상적으로 0건이어도 나라장터의 0건 원문 payload 한 건은 Backend에 전달된다.
+예를 들어 `bid/licenselimit` 루트에는 다음 책임이 평평하게 놓여 있다.
 
 ```text
-sourcePayloadCount = 0
--> 수집 자체가 수행되지 않았으므로 readyToComplete=false
+HTTP 원문 접수
+- SourcePayloadIngestionService
+- SourcePayloadIngestionMapper
 
-sourcePayloadCount >= 1
-itemCount = 0
-모든 Job terminal
--> 정상 빈 공고 실행, readyToComplete=true
+worker 실행
+- JobHandler
+- PreparationService
+- PreparedResult
+- JobFinalizer
+
+별도 조회
+- CollectionTargetService
 ```
 
-### 5.2 LICENSE_LIMIT / PARTICIPATION_REGION
+원문 접수와 비동기 worker 실행의 경계가 파일 목록에서 드러나지 않는다.
 
-기준 공고가 0건이면 보강할 대상도 없으므로 원문 payload와 공통 Job이 모두 없어야 한다. 같은 collection run과 operation에 활성 Job이 하나라도 존재하면 호출 경로나 데이터 연결이 잘못된 모순 상태다. Job이 `PROCESSING`, `FAILED`, `PARTIALLY_PROCESSED`, `PROCESSED` 중 어떤 상태인지는 이 판단을 바꾸지 않는다.
+### 1.3 공고 목록만 이름이 지나치게 일반적이다
+
+공고 목록 원문에는 다음 이름이 남아 있다.
 
 ```text
-기준 공고 0건 + sourcePayloadCount 0
--> readyToComplete=true
-
-기준 공고 0건 + sourcePayloadCount 1건 이상
--> readiness 조회 C006
--> complete 호출도 operation 상태 변경 전에 C006
-
-기준 공고 1건 이상 + sourcePayloadCount 0
--> 외부 보강 API 수집이 수행되지 않음
--> readyToComplete=false
-
-기준 공고 1건 이상 + sourcePayloadCount 1건 이상
--> 모든 Job이 terminal일 때 readyToComplete=true
+NaraSourcePayloadController
+NaraSourcePayloadIngestionService
+SourcePayloadIngestionPort
+SourcePayloadInsertCommand
+NaraBidNoticePayloadParser
+SourcePayloadReceivedEventListener
 ```
 
-`BID_NOTICE_LIST`의 item 0건 원문 Job은 실제 공고 목록 조회가 수행됐음을 증명하는 정상 데이터이므로 이 불변식의 대상이 아니다.
+이 이름들은 면허제한, 참가가능지역, 향후 기초금액과 첨부파일 원문이 함께 존재하는 코드베이스에서 무엇을 담당하는지 단독으로 설명하지 못한다.
 
-## 6. Application 구조
+### 1.4 다음 Job을 추가할 표준 위치가 선명하지 않다
 
-### 6.1 Input boundary
+MAT-41 기초금액, 이후 첨부파일과 AI 분석이 공통 Job 엔진을 사용하려면 다음 질문의 답이 미리 고정돼 있어야 한다.
 
-`application/port/input/bid/collectionrun`에 다음 계약을 둔다.
+- 공통 엔진에 무엇을 추가하는가?
+- 원문 종류별 Policy와 Handler는 어디에 두는가?
+- 파싱과 저장 준비 결과는 어느 package가 소유하는가?
+- 접수 Event와 Parser도 Job package에 넣는가?
 
-- `NaraCollectionRunOperationReadinessQuery`
-  - `collectionRunId`
-  - `operation`
-- `NaraCollectionRunOperationReadinessResult`
-  - API 응답에 필요한 집계값과 `readyToComplete`
-- `NaraCollectionRunOperationReadinessUseCase`
-  - `getReadiness(query)`
+이번 리팩토링은 이 확장 규칙을 코드 구조로 고정한다.
 
-### 6.2 Output boundary
+## 2. 목표와 비목표
 
-수집 실행과 operation 존재 여부, 기준 공고 수를 읽는 전용 read port를 둔다.
+### 2.1 목표
 
-- `NaraCollectionRunOperationReadinessContextPort`
-- `NaraCollectionRunOperationReadinessContext`
-  - `collectionRunId`
-  - `operation`
-  - `noticeCount`
+- 공통 원문 처리 엔진과 원문 종류별 실행 구현을 package 수준에서 분리한다.
+- 각 Job의 Policy, Handler, PreparationService, PreparedResult와 Finalizer를 한곳에서 찾을 수 있게 한다.
+- 공고 목록의 내부 Kotlin 언어를 `BidNoticeListSourcePayload`로 통일한다.
+- 면허제한과 참가가능지역 Job 클래스 이름을 전체 도메인 이름과 일치시킨다.
+- production과 기존 test source의 package와 이름을 같은 구조로 정렬한다.
+- BASE_AMOUNT가 공통 엔진 수정 없이 같은 형식의 `job` package를 추가할 수 있게 한다.
+- 리팩토링 전후의 실행 흐름, 상태, 데이터와 외부 계약을 동일하게 유지한다.
 
-`NaraCollectionRunPersistenceAdapter`가 이 port를 구현한다. 공통 Job 상태는 기존 `NaraSourcePayloadJobReadinessPort`를 그대로 사용한다.
+### 2.2 비목표
 
-### 6.3 Service
+- 원문 파싱, 정규화, 매칭과 저장 규칙 변경
+- Job 상태 또는 `NaraSourcePayloadType` 값 변경
+- 선점 조건, processing token, stale 처리, 최대 시도 횟수와 retry delay 변경
+- worker thread, queue와 executor 설정 변경
+- transaction 전파 방식 또는 DB lock 순서 변경
+- Controller URI 또는 JSON field 변경
+- DB table, column, constraint, index와 sequence 이름 변경
+- Flyway migration 추가 또는 jOOQ 재생성
+- Industry 원문 접수 구조를 공통 Job으로 이전
+- 기초금액 Job 구현
+- 공통 인터페이스마다 `Impl` 구현체를 추가하는 형식적 추상화
+- Coordinator, Dispatcher, Claim과 Recovery를 원문 종류마다 복제
 
-`NaraCollectionRunService`가 readiness use case를 함께 구현한다.
+## 3. 유지할 실행 흐름
+
+리팩토링 전후의 데이터 흐름은 동일하다.
 
 ```text
-query 검증
--> readiness context 조회
--> 공통 Job 집계 조회
--> 집계 불변식 검증
--> operation별 0건 규칙 적용
--> result 반환
+Airflow가 나라장터 원문 JSON 전달
+-> Controller
+-> IngestionUseCase / IngestionService
+-> 공통 Job과 도메인 원문을 짧은 transaction에서 저장
+-> commit 후 ReceivedEventListener
+-> 공통 Dispatcher에 jobId 제출
+-> 공통 Coordinator가 Job 선점
+-> payloadType으로 Job별 Handler 선택
+-> transaction 밖에서 원문 조회, 파싱, 범위 필터와 결과 준비
+-> Job별 Finalizer의 짧은 REQUIRES_NEW transaction
+-> 현재 processing token 확인과 row lock
+-> 도메인 결과와 Job 최종 상태를 원자적으로 저장
 ```
 
-조회 전용이므로 기존 클래스의 `@Transactional(readOnly = true)` 경계를 사용하며 새 쓰기 transaction을 만들지 않는다.
+파일 위치와 클래스 이름만 바뀌고 위 순서와 각 단계의 소유권은 바뀌지 않는다.
 
-## 7. 예외와 불변식
+## 4. 목표 package 구조
 
-- `collectionRunId <= 0`: `C001 INVALID_INPUT_VALUE`
-- 존재하지 않는 collection run: 기존 internal collection run 계약과 동일하게 `C001`
-- 해당 run에 등록되지 않은 operation: `C001`
-- path enum으로 해석할 수 없는 operation: Spring 입력 변환 오류를 기존 global handler가 `C001`로 변환
-- `pendingCount + terminalCount != totalCount`: 저장 상태 계약이 깨진 내부 오류이므로 `C006`
-- 음수 집계 또는 `failedItemCount > itemCount`: 내부 오류 `C006`
+### 4.1 공통 Job 엔진
 
-FAILED Job은 조회 API의 HTTP 오류가 아니다. 유효한 상태 조회 결과이므로 `200 OK`와 집계값을 반환한다.
-
-## 8. DB와 jOOQ 전략
-
-Flyway migration은 없다.
-
-기존 Job 집계 SQL을 재사용하고, readiness context 조회에서는 다음만 확인한다.
-
-1. 활성 collection run 존재
-2. 해당 operation이 run에 등록됨
-3. 해당 run에 연결된 기준 공고 수
-
-soft-delete된 run, operation, Job, 공고 연결은 집계에서 제외한다. jOOQ generated record를 application 경계 밖으로 노출하지 않는다.
-
-## 9. 테스트 계획
-
-### Controller
-
-- 세 operation path가 같은 response 계약으로 `200 OK`를 반환
-- 응답이 `CommonResponse`로 감싸짐
-- 잘못된 ID와 operation 입력 오류
-
-### Service
-
-- pending이 있으면 `readyToComplete=false`
-- 모든 Job terminal이면 FAILED 포함 여부와 무관하게 `readyToComplete=true`
-- FAILED와 PARTIALLY_PROCESSED 수를 구분
-- BID_NOTICE_LIST source payload 0건은 false
-- BID_NOTICE_LIST 성공한 item 0건 payload는 true
-- 기준 공고 0건의 보강 operation은 payload 없이 true
-- 기준 공고 0건인데 같은 보강 operation Job이 존재하면 상태와 관계없이 C006
-- 기준 공고가 있는데 보강 payload가 없으면 false
-- 집계 불변식 위반은 내부 오류
-
-### Persistence
-
-- run/operation/기준 공고 context 조회
-- 다른 run과 다른 operation Job 제외
-- soft-delete된 row 제외
-- 상태별 Job 수와 item 합계 기존 회귀 검증
-
-### 통합 회귀
-
-- readiness가 false일 때 기존 complete가 계속 완료를 거부
-- readiness가 true이고 실패 Job이 없을 때 complete 성공
-- terminal FAILED가 있으면 readiness 조회는 성공하지만 complete는 계속 거부
-- 기준 공고 0건이고 보강 Job도 0건이면 기존 정상 완료 규칙 유지
-- 기준 공고 0건인데 보강 Job이 존재하면 readiness와 complete 모두 C006
-
-## 10. 구현 순서
-
-### 구현 Slice. Readiness 조회 수직 흐름
-
-Slice label은 `mat-36-readiness-query-api`로 사용한다.
+`application/service/nara/sourcepayloadjob`은 하위 package로 더 쪼개지 않고 공통 엔진만 평평하게 유지한다.
 
 ```text
-GET readiness
--> query 검증
--> collection run/operation/기준 공고 context 조회
--> 기존 공통 Job readiness 집계
--> 집계 불변식 검증
--> operation별 0건 규칙 적용
--> CommonResponse 반환
+application/service/nara/sourcepayloadjob/
+├── NaraSourcePayloadJobClaimService
+├── NaraSourcePayloadJobCoordinator
+├── NaraSourcePayloadJobDispatcher
+├── NaraSourcePayloadJobFailureService
+├── NaraSourcePayloadJobHandler
+├── NaraSourcePayloadJobHandlerRegistry
+├── NaraSourcePayloadJobPermanentException
+├── NaraSourcePayloadJobPolicy
+├── NaraSourcePayloadJobPolicyRegistry
+├── NaraSourcePayloadJobPreparedResult
+└── NaraSourcePayloadJobRecoveryService
 ```
 
-이 Slice 안에서 다음을 함께 완성한다.
+이 package에는 특정 `payloadType`의 구체 Policy, Handler, Parser와 저장 로직을 두지 않는다.
 
-- query/result/use case 추가
-- response DTO와 mapper 추가
-- controller GET endpoint 추가
-- collection run readiness context port/result 추가
-- persistence adapter 조회 구현
-- 기존 Job readiness port와 application service 조합
-- operation별 0건 규칙과 불변식 검증
-- complete의 공고 0건 보강 operation 최종 방어를 같은 불변식으로 통일
-- Swagger/KDoc 정리
-- 컴파일, Spring context와 기존 관련 테스트 회귀 확인
+공통 package를 `contract`, `registry`, `execution`, `recovery`로 더 나누지 않는 이유는 남는 파일들이 하나의 실행 흐름을 설명하고, 1~3개 파일짜리 하위 package를 만들면 공통 흐름을 읽기 위해 다시 여러 폴더를 오가야 하기 때문이다.
 
-Controller만 먼저 만들고 실제 use case bean을 뒤 Slice에 추가하는 계층별 분리는 사용하지 않는다. Slice 종료 시 애플리케이션이 컴파일되고 실행 가능한 상태여야 한다.
+### 4.2 공고 목록
 
-별도 test workflow는 구현 결과를 독립적으로 분석하여 Controller, Service, Persistence, complete 회귀 시나리오를 보강한다. 장기 문서 정합성은 design/검토 단계의 Wiki Update Check에서 관리하며 구현 Slice 수를 늘리는 용도로 사용하지 않는다.
+기존 `bid/sourcepayload` package 전체를 `bid/bidnoticelist`로 바꾼다.
 
-큰 기능은 여러 Slice로 나눌 수 있지만, 각 Slice는 다음 Slice의 bean이나 DB 구조가 있어야만 실행되는 상태를 남기지 않는다.
+```text
+application/service/bid/bidnoticelist/
+├── BidNoticeListSourcePayloadIngestionMapper
+├── BidNoticeListSourcePayloadIngestionService
+├── event/
+│   ├── BidNoticeListSourcePayloadReceivedEventListener
+│   └── BidNoticeListSourcePayloadReceivedPayload
+├── parser/
+│   ├── NaraBidNoticeListBatchFailure
+│   ├── NaraBidNoticeListParseErrorCode
+│   ├── NaraBidNoticeListParseFailure
+│   ├── NaraBidNoticeListParseResult
+│   ├── NaraBidNoticeListParsedItem
+│   └── NaraBidNoticeListPayloadParser
+└── job/
+    ├── BidNoticeListSourcePayloadJobPolicy
+    ├── BidNoticeListSourcePayloadJobHandler
+    ├── BidNoticeListSourcePayloadPreparationService
+    ├── BidNoticeListSourcePayloadPreparedResult
+    └── BidNoticeListSourcePayloadJobFinalizer
+```
 
-## 11. 검증
+Input/Output Port도 같은 도메인 이름을 사용한다.
+
+```text
+application/port/input/bid/bidnoticelist
+application/port/out/bid/bidnoticelist
+application/port/out/bid/bidnoticelist/command
+application/port/out/bid/bidnoticelist/result
+```
+
+### 4.3 면허제한
+
+접수, Parser와 조회 서비스는 기존 위치에 유지하고 worker 실행 코드만 `job`으로 묶는다.
+
+```text
+application/service/bid/licenselimit/
+├── BidNoticeLicenseLimitCollectionTargetService
+├── BidNoticeLicenseLimitSourcePayloadIngestionMapper
+├── BidNoticeLicenseLimitSourcePayloadIngestionService
+├── event/
+├── parser/
+└── job/
+    ├── BidNoticeLicenseLimitSourcePayloadJobPolicy
+    ├── BidNoticeLicenseLimitSourcePayloadJobHandler
+    ├── BidNoticeLicenseLimitSourcePayloadPreparationService
+    ├── BidNoticeLicenseLimitSourcePayloadPreparedResult
+    └── BidNoticeLicenseLimitSourcePayloadJobFinalizer
+```
+
+### 4.4 참가가능지역
+
+Matcher, 접수와 Parser는 기존 도메인 위치에 유지하고 worker 실행 코드만 `job`으로 묶는다.
+
+```text
+application/service/bid/participationregion/
+├── BidNoticeParticipationRegionMatcher
+├── BidNoticeParticipationRegionMatchResult
+├── BidNoticeParticipationRegionSourcePayloadIngestionMapper
+├── BidNoticeParticipationRegionSourcePayloadIngestionService
+├── event/
+├── parser/
+└── job/
+    ├── BidNoticeParticipationRegionSourcePayloadJobPolicy
+    ├── BidNoticeParticipationRegionSourcePayloadJobHandler
+    ├── BidNoticeParticipationRegionSourcePayloadPreparationService
+    ├── BidNoticeParticipationRegionSourcePayloadPreparedResult
+    └── BidNoticeParticipationRegionSourcePayloadJobFinalizer
+```
+
+### 4.5 Port, Adapter와 Domain 경계
+
+Port, Adapter와 Domain을 편의를 위해 `job` package 안으로 옮기지 않는다.
+
+```text
+application/port/input
+-> Controller와 Scheduler가 호출하는 application 경계
+
+application/port/out
+-> 원문, Job, 수집 실행과 도메인 결과 저장을 위한 출력 경계
+
+adapter/input
+-> HTTP Controller와 recovery scheduler
+
+adapter/out/persistence
+-> jOOQ와 PostgreSQL 구현
+
+domain
+-> 상태와 도메인 의미
+```
+
+`job` package는 application service의 비동기 실행 흐름만 소유한다.
+
+## 5. 이름 통일 규칙
+
+### 5.1 공통 규칙
+
+원문 종류별 클래스는 다음 접두사를 사용한다.
+
+| `NaraSourcePayloadType` | Kotlin 접두사 |
+|---|---|
+| `BID_NOTICE_LIST` | `BidNoticeListSourcePayload` |
+| `LICENSE_LIMIT` | `BidNoticeLicenseLimitSourcePayload` |
+| `PARTICIPATION_REGION` | `BidNoticeParticipationRegionSourcePayload` |
+
+외부 나라장터 JSON 모양을 해석하는 Parser 계열은 `Nara`를 앞에 붙인다.
+
+| 원문 종류 | Parser 접두사 |
+|---|---|
+| 공고 목록 | `NaraBidNoticeList` |
+| 면허제한 | `NaraBidNoticeLicenseLimit` |
+| 참가가능지역 | `NaraBidNoticeParticipationRegion` |
+
+공통 실행 엔진, 공통 오류와 공통 설정은 특정 원문 종류 이름을 붙이지 않는다.
+
+```text
+NaraSourcePayloadJob...
+NaraSourcePayloadErrorCode
+SourcePayloadProperties
+```
+
+### 5.2 Job 실행 클래스 이름 변경표
+
+| 현재 | 목표 |
+|---|---|
+| `BidNoticeListSourcePayloadJobPolicy` | 이름 유지, 공고 목록 `job` package로 이동 |
+| `BidNoticeSourcePayloadJobHandler` | `BidNoticeListSourcePayloadJobHandler` |
+| `BidNoticeSourcePayloadPreparationService` | `BidNoticeListSourcePayloadPreparationService` |
+| `BidNoticeSourcePayloadPreparedResult` | `BidNoticeListSourcePayloadPreparedResult` |
+| `BidNoticeSourcePayloadJobFinalizer` | `BidNoticeListSourcePayloadJobFinalizer` |
+| `LicenseLimitSourcePayloadJobPolicy` | `BidNoticeLicenseLimitSourcePayloadJobPolicy` |
+| `LicenseLimitSourcePayloadJobHandler` | `BidNoticeLicenseLimitSourcePayloadJobHandler` |
+| `BidNoticeLicenseLimitPreparationService` | `BidNoticeLicenseLimitSourcePayloadPreparationService` |
+| `BidNoticeLicenseLimitPreparedResult` | `BidNoticeLicenseLimitSourcePayloadPreparedResult` |
+| `LicenseLimitSourcePayloadJobFinalizer` | `BidNoticeLicenseLimitSourcePayloadJobFinalizer` |
+| `ParticipationRegionSourcePayloadJobPolicy` | `BidNoticeParticipationRegionSourcePayloadJobPolicy` |
+| `ParticipationRegionSourcePayloadJobHandler` | `BidNoticeParticipationRegionSourcePayloadJobHandler` |
+| `BidNoticeParticipationRegionPreparationService` | `BidNoticeParticipationRegionSourcePayloadPreparationService` |
+| `BidNoticeParticipationRegionPreparedResult` | `BidNoticeParticipationRegionSourcePayloadPreparedResult` |
+| `ParticipationRegionSourcePayloadJobFinalizer` | `BidNoticeParticipationRegionSourcePayloadJobFinalizer` |
+
+### 5.3 공고 목록 접수와 Web 이름 변경표
+
+| 현재 | 목표 |
+|---|---|
+| `NaraSourcePayloadController` | `BidNoticeListSourcePayloadController` |
+| `NaraSourcePayloadIngestRequest` | `BidNoticeListSourcePayloadIngestRequest` |
+| `NaraSourcePayloadIngestResponse` | `BidNoticeListSourcePayloadIngestResponse` |
+| `NaraSourcePayloadIngestCommand` | `BidNoticeListSourcePayloadIngestCommand` |
+| `NaraSourcePayloadIngestResult` | `BidNoticeListSourcePayloadIngestResult` |
+| `NaraSourcePayloadIngestionUseCase` | `BidNoticeListSourcePayloadIngestionUseCase` |
+| `NaraSourcePayloadIngestionMapper` | `BidNoticeListSourcePayloadIngestionMapper` |
+| `NaraSourcePayloadIngestionService` | `BidNoticeListSourcePayloadIngestionService` |
+
+Controller의 Kotlin 이름은 바꾸지만 기존 URI `/internal/v1/nara/source-payloads`와 request/response JSON field는 유지한다.
+
+### 5.4 공고 목록 출력 Port와 Persistence 이름 변경표
+
+| 현재 | 목표 |
+|---|---|
+| `SourcePayloadIngestionPort` | `BidNoticeListSourcePayloadPort` |
+| `SourcePayloadInsertCommand` | `BidNoticeListSourcePayloadInsertCommand` |
+| `SourcePayloadInsertResult` | `BidNoticeListSourcePayloadResult` |
+| `BidNoticeSourcePayloadFailurePort` | `BidNoticeListSourcePayloadFailurePort` |
+| `SourcePayloadFailureSaveCommand` | `BidNoticeListSourcePayloadFailureSaveCommand` |
+| `SourcePayloadIngestionPersistenceAdapter` | `BidNoticeListSourcePayloadPersistenceAdapter` |
+| `BidNoticeSourcePayloadFailurePersistenceAdapter` | `BidNoticeListSourcePayloadFailurePersistenceAdapter` |
+| `SourcePayloadFailureResolutionStatus` | `BidNoticeListSourcePayloadFailureResolutionStatus` |
+
+DB table과 jOOQ generated type은 유지한다.
+
+```text
+bid_notice_source_payloads
+bid_notice_source_payload_failures
+BID_NOTICE_SOURCE_PAYLOADS
+BID_NOTICE_SOURCE_PAYLOAD_FAILURES
+```
+
+따라서 Persistence Adapter의 Kotlin 이름만 바뀌고 jOOQ 참조는 기존 generated table을 계속 사용한다.
+
+### 5.5 Event 이름 변경표
+
+Event는 각 도메인 `event` package에 유지하되 이름을 명확하게 한다.
+
+| 현재 | 목표 |
+|---|---|
+| `SourcePayloadReceivedEventListener` | `BidNoticeListSourcePayloadReceivedEventListener` |
+| `SourcePayloadReceivedPayload` | `BidNoticeListSourcePayloadReceivedPayload` |
+| `LicenseLimitSourcePayloadReceivedEventListener` | `BidNoticeLicenseLimitSourcePayloadReceivedEventListener` |
+| `LicenseLimitSourcePayloadReceivedPayload` | `BidNoticeLicenseLimitSourcePayloadReceivedPayload` |
+| `ParticipationRegionSourcePayloadReceivedEventListener` | `BidNoticeParticipationRegionSourcePayloadReceivedEventListener` |
+| `ParticipationRegionSourcePayloadReceivedPayload` | `BidNoticeParticipationRegionSourcePayloadReceivedPayload` |
+
+Event가 전달하는 값과 AFTER_COMMIT 시점은 변경하지 않는다.
+
+### 5.6 공고 목록 Parser 이름 변경표
+
+| 현재 | 목표 |
+|---|---|
+| `NaraBidNoticePayloadParser` | `NaraBidNoticeListPayloadParser` |
+| `NaraBidNoticeParseResult` | `NaraBidNoticeListParseResult` |
+| `NaraBidNoticeParsedItem` | `NaraBidNoticeListParsedItem` |
+| `NaraBidNoticeParseFailure` | `NaraBidNoticeListParseFailure` |
+| `NaraBidNoticeBatchFailure` | `NaraBidNoticeListBatchFailure` |
+| `NaraBidNoticeParseErrorCode` | `NaraBidNoticeListParseErrorCode` |
+
+면허제한과 참가가능지역 Parser는 이미 원문 종류가 이름에 있으므로 이름과 package를 유지한다.
+
+### 5.7 이름을 유지할 항목
+
+다음은 공통 책임이거나 외부/DB 계약이므로 바꾸지 않는다.
+
+```text
+NaraSourcePayloadJobStatus
+NaraSourcePayloadType
+NaraSourcePayloadJob...
+NaraSourcePayloadErrorCode
+SourcePayloadProperties
+nara_source_payload_processing_jobs
+bid_notice_source_payloads
+bid_notice_source_payload_failures
+sourcePayloadId JSON field
+requestKey JSON field
+```
+
+`NaraBidNoticeUpsertCommandMapper`는 직접 나라장터 공고 DTO와 공고 목록 Parser 결과를 함께 변환하는 공통 공고 저장 mapper이므로 이름을 유지하고 Parser type import만 변경한다.
+
+## 6. 공통 엔진과 구체 Job의 의존 방향
+
+공통 엔진은 구체 Job 클래스를 직접 import하지 않는다.
+
+```text
+NaraSourcePayloadJobCoordinator
+-> NaraSourcePayloadJobHandlerRegistry
+-> NaraSourcePayloadJobHandler interface
+
+NaraSourcePayloadJobClaimService / FailureService / RecoveryService
+-> NaraSourcePayloadJobPolicyRegistry
+-> NaraSourcePayloadJobPolicy interface
+```
+
+구체 Job은 공통 계약을 구현한다.
+
+```text
+BidNoticeLicenseLimitSourcePayloadJobHandler
+-> NaraSourcePayloadJobHandler
+
+BidNoticeLicenseLimitSourcePayloadJobPolicy
+-> NaraSourcePayloadJobPolicy
+
+BidNoticeLicenseLimitSourcePayloadPreparedResult
+-> NaraSourcePayloadJobPreparedResult
+```
+
+Spring component scan이 각 구현체를 Bean으로 찾고 Registry가 `payloadType`으로 조립한다. package 이동 후에도 다음 불변식을 유지한다.
+
+- 지원하는 payload type마다 Policy가 정확히 하나 존재한다.
+- 지원하는 payload type마다 Handler가 정확히 하나 존재한다.
+- 중복 또는 누락 시 애플리케이션 시작이 실패한다.
+- 지원 대상은 `NaraSourcePayloadType.entries`에서 자동으로 계산한다.
+- 새 payload type을 enum에 추가하면 Policy와 Handler 누락을 애플리케이션 시작 시 검증한다.
+
+공통 엔진이 구체 `bid.*.job` package를 import하게 만들지 않는다. Registry는 Spring이 주입한 공통 interface 목록만 본다.
+
+## 7. 접수, Parser와 Job package 경계
+
+### 7.1 `job` package에 포함
+
+- 구체 Policy: timeout, retry delay, max attempts, recovery batch size를 payload type에 연결
+- Handler: 선점 결과에서 도메인 원문을 찾고 prepare/finalize를 연결
+- PreparationService: transaction 밖에서 원문 파싱, 범위 필터, 매칭과 저장 command 준비
+- PreparedResult: DB 쓰기 직전 계산 결과
+- Finalizer: processing token 검증과 도메인 결과/Job 상태의 짧은 원자적 저장
+
+### 7.2 `job` package에 포함하지 않음
+
+- IngestionService/Mapper: HTTP 접수와 Job/원문 저장 조합
+- ReceivedEventListener/Payload: commit 후 Dispatcher 제출
+- Parser: 나라장터 응답 형식 해석
+- Matcher: 지역명 등 도메인 규칙
+- CollectionTargetService: Airflow 수집 대상 조회
+- Port와 Adapter: application 경계와 외부 구현
+
+Parser는 Job이 사용하더라도 나라장터 응답 형식 해석이라는 독립 책임이므로 `parser`에 유지한다. Event는 Job 실행 구현이 아니라 접수 transaction과 비동기 제출을 잇는 입력 흐름이므로 `event`에 유지한다.
+
+## 8. 데이터, API와 DB 계약
+
+### 8.1 HTTP 계약
+
+기존 endpoint를 유지한다.
+
+```text
+POST /internal/v1/nara/source-payloads
+POST /internal/v1/nara/bid-notice-license-limits/source-payloads
+POST /internal/v1/nara/bid-notice-participation-regions/source-payloads
+```
+
+Controller와 DTO의 Kotlin 이름이 바뀌어도 URI, HTTP method, status code, `CommonResponse`, request/response JSON field와 enum 문자열은 바꾸지 않는다.
+
+### 8.2 DB와 jOOQ 계약
+
+DB 이름과 구조는 유지한다.
+
+- `bid_notice_source_payloads`
+- `bid_notice_source_payload_failures`
+- `bid_notice_license_limit_source_payloads`
+- `bid_notice_participation_region_source_payloads`
+- `nara_source_payload_processing_jobs`
+
+새 migration을 만들지 않고 jOOQ를 재생성하지 않는다. generated table 이름도 그대로 사용한다.
+
+### 8.3 Application 계약
+
+Port, Command와 Result의 Kotlin type 이름과 package는 변경할 수 있지만 field, nullable 규칙과 method 의미는 유지한다. Adapter는 이름이 바뀐 Port를 같은 SQL로 구현한다.
+
+## 9. Transaction, 동시성과 오류 처리 불변식
+
+이번 리팩토링은 다음 운영 계약을 변경하지 않는다.
+
+### 9.1 접수 transaction
+
+```text
+공통 Job insert-if-absent
+도메인 원문 insert
+둘의 연결 정합성 확인
+commit
+AFTER_COMMIT event
+```
+
+Job 저장 후 원문 저장이 실패하면 둘 다 rollback되는 기존 경계를 유지한다.
+
+### 9.2 worker 선점
+
+- 조건부 DB update로 한 worker만 processing token을 획득한다.
+- 다른 worker가 같은 jobId를 받아도 claim 결과가 없으면 종료한다.
+- package 이동은 claim query와 token 조건을 건드리지 않는다.
+
+### 9.3 준비와 결과 확정
+
+- 원문 JSON 파싱과 계산 중에는 긴 쓰기 transaction을 열지 않는다.
+- Finalizer의 `REQUIRES_NEW`를 유지한다.
+- Finalizer는 현재 token으로 Job row를 잠근 후에만 결과를 저장한다.
+- 도메인 결과 저장과 Job terminal 상태 저장은 같은 transaction에서 확정한다.
+- stale token이면 결과를 쓰지 않는다.
+
+### 9.4 실패와 복구
+
+- permanent 오류와 retryable runtime 오류의 분류를 바꾸지 않는다.
+- 최대 시도 횟수와 retry wait 계산을 바꾸지 않는다.
+- recovery scheduler와 후보 조회를 바꾸지 않는다.
+- Dispatcher가 대기열 제출에 실패하면 Job이 DB에 남아 recovery 대상이 되는 흐름을 유지한다.
+
+## 10. Test Source와 기타 참조 정리 원칙
+
+기존 test source는 production의 package와 클래스 이동을 따라간다.
+
+- Job Handler, PreparationService와 Finalizer 관련 test source는 각 도메인의 `job` package로 이동한다.
+- Parser 관련 test source는 각 도메인의 `parser` package에 유지한다.
+- 접수, event, transaction과 concurrency 관련 test source는 해당 도메인 위치에 유지한다.
+- 공통 Coordinator, Claim, Failure, Recovery와 Dispatcher 관련 test source는 공통 `sourcepayloadjob` package에 유지한다.
+- 공통 엔진 test에서 구체 Policy를 직접 생성하는 참조는 새 Job package import를 사용한다.
+- 파일명, class declaration과 package declaration을 함께 맞춘다.
+
+구현 중 production 동작을 기존 기대값에 맞추거나 기존 기대값을 새 package 구조에 맞춘다는 이유로 의미까지 바꾸지 않는다. 변경은 package, symbol과 import 정리에 한정한다.
+
+## 11. 구현 Slice
+
+두 Slice는 각각 완료 시 production과 test source가 컴파일 가능한 상태여야 한다.
+
+### Slice 1. 공통 엔진과 원문 종류별 Job 실행 구조 분리
+
+목표:
+
+- 공통 `sourcepayloadjob`에서 세 구체 Policy 제거
+- 공고 목록, 면허제한과 참가가능지역의 `job` package 생성
+- 세 종류의 Policy, Handler, PreparationService, PreparedResult와 Finalizer 이동
+- 5.2의 Job 실행 클래스 이름으로 통일
+- 대응 test source package, class와 import 이동
+- 공통 Registry와 엔진의 구체 Job package 의존이 없는지 확인
+
+Slice 1 완료 후 구조:
+
+```text
+nara/sourcepayloadjob
+-> 공통 엔진과 공통 계약만 존재
+
+bid/bidnoticelist/job
+bid/licenselimit/job
+bid/participationregion/job
+-> 각 원문 종류의 실행 흐름이 한 package에 존재
+```
+
+Slice 1에서는 접수 Service, Port, Web DTO, Parser와 DB 이름을 바꾸지 않는다. 이동된 Job 코드가 기존 이름의 collaborator를 import하는 중간 상태는 허용하되 전체 컴파일은 유지한다.
+
+### Slice 2. 공고 목록 내부 package와 전체 Kotlin 언어 통일
+
+목표:
+
+- `application/service/bid/sourcepayload`를 `application/service/bid/bidnoticelist`로 변경
+- Input/Output Port package를 `bid/bidnoticelist`로 변경
+- 공고 목록 Controller, DTO, IngestionService/Mapper, Event, Parser, Port, Command, Result, Adapter와 failure enum 이름 통일
+- 면허제한과 참가가능지역 Event 이름을 전체 도메인 이름으로 통일
+- production과 test source의 package, file, class와 import 정리
+- 이전 공고 목록 package와 대상 Kotlin symbol 참조 제거
+
+Slice 2에서는 HTTP URI/JSON, DB/jOOQ와 실행 동작을 변경하지 않는다.
+
+### Slice를 두 개로 나누는 이유
+
+- Slice 1은 Job 실행 구조라는 독립된 목표를 완성한다.
+- Slice 2는 공고 목록에 남은 일반적인 내부 언어를 정리한다.
+- 각 Slice에서 컴파일 가능한 상태를 유지할 수 있다.
+- 하나의 거대한 rename으로 실패 원인을 숨기지 않는다.
+- Job별로 세 Slice를 반복하는 것보다 동일한 구조 변경을 한 번에 검토할 수 있다.
+
+## 12. 구현 방법
+
+구현 agent가 package와 symbol 이동을 수행한다. 사용자가 IntelliJ에서 이름을 하나씩 수동 변경하지 않는다.
+
+구현 순서는 다음 원칙을 따른다.
+
+1. Slice의 현재 파일과 모든 production/test 참조를 먼저 확정한다.
+2. package declaration, 파일 경로, class 이름과 import를 같은 변경 단위에서 수정한다.
+3. 저장소 전체를 대상으로 한 무차별 문자열 치환은 사용하지 않는다.
+4. `NaraSourcePayload`처럼 공통 엔진에도 쓰이는 이름은 공고 목록 경계에 속한 symbol만 바꾼다.
+5. 각 Slice 종료 시 이전 대상 package와 Kotlin symbol이 남았는지 검색한다.
+6. DB migration의 과거 table 이름과 유지하기로 한 공통 이름은 오래된 symbol 잔존으로 오판하지 않는다.
+
+## 13. 예상 위험과 대응
+
+### 13.1 Spring Bean 누락 또는 중복
+
+파일 이동 자체는 component scan 범위 안이지만, Policy나 Handler annotation이 빠지거나 이전 구현이 남으면 Registry 시작 검증이 실패한다.
+
+대응:
+
+- 이전 구체 Policy/Handler 파일이 남지 않게 한다.
+- 새 클래스의 Spring annotation을 유지한다.
+- Registry는 기존 interface 목록과 `payloadType`으로 그대로 조립한다.
+
+### 13.2 동일 이름의 공통 type 오변경
+
+`NaraSourcePayloadJob...`, `NaraSourcePayloadErrorCode`, `SourcePayloadProperties`는 모든 원문 종류가 공유한다. 공고 목록의 기존 `NaraSourcePayload...` 이름을 바꾸면서 공통 type까지 변경하면 안 된다.
+
+대응:
+
+- rename 대상을 5장의 명시적 목록으로 제한한다.
+- package와 import를 기준으로 symbol 소유권을 확인한다.
+
+### 13.3 API 또는 DB 계약의 우발적 변경
+
+Controller와 Persistence Adapter 이름을 바꾸는 과정에서 URI, JSON annotation, jOOQ table 참조까지 바꾸면 별도 계약 변경이 된다.
+
+대응:
+
+- endpoint 문자열과 DTO field는 그대로 유지한다.
+- 기존 generated jOOQ table을 그대로 import한다.
+- migration을 만들지 않는다.
+
+### 13.4 test source만 이전 이름을 유지
+
+production이 컴파일돼도 test source의 package, 파일명과 import가 이전 구조를 남길 수 있다.
+
+대응:
+
+- production symbol마다 대응 test 참조를 함께 찾는다.
+- package 이동 대상 test와 기존 위치 유지 대상을 10장의 원칙으로 구분한다.
+
+### 13.5 MAT-41과의 충돌
+
+MAT-41 기초금액이 동시에 공통 Job 클래스를 추가하면 package와 migration 번호 충돌이 생길 수 있다.
+
+대응:
+
+- MAT-48을 MAT-41 구현 전에 병합한다.
+- MAT-41은 병합 후 최신 main에서 `bid/baseamount/job` 구조를 사용한다.
+- MAT-48은 DB migration을 만들지 않으므로 migration 번호는 소비하지 않는다.
+
+## 14. 검증 방법
+
+각 Slice는 다음 기본 검증을 통과해야 한다.
 
 ```bash
+cd mate-api
 ./gradlew clean compileKotlin
-./gradlew test --tests '*NaraCollectionRun*Readiness*'
-./gradlew test --tests '*NaraSourcePayloadProcessingJobPersistenceAdapterTest'
+./gradlew compileTestKotlin
 ./gradlew ktlintCheck
 ./gradlew test
 git diff --check
-.agents/bin/workflow check
+../.agents/bin/workflow check
 ```
 
-## 12. 완료 조건
+추가로 저장소 검색을 통해 다음 구조 계약을 확인한다.
 
-- Airflow가 complete API를 polling 용도로 사용하지 않고 상태를 조회할 수 있다.
-- 세 operation이 같은 HTTP 응답 계약을 사용한다.
-- 기존 상태 집계 SQL과 complete 최종 방어가 유지된다.
-- 공고 목록과 보강 operation의 서로 다른 0건 규칙이 테스트로 고정된다.
-- 기준 공고 0건인 보강 operation에 활성 Job이 존재하면 readiness와 complete 모두 C006을 반환한다.
-- FAILED는 조회 오류가 아니라 명시적인 상태값으로 전달된다.
-- MAT-45 Airflow Sensor 구현에 필요한 필드가 모두 제공된다.
+- `application/service/nara/sourcepayloadjob`에 구체 payload type Policy가 남지 않음
+- 이전 `application/service/bid/sourcepayload` package declaration이 남지 않음
+- 대상이 된 이전 Kotlin class 이름이 production/test source에 남지 않음
+- DB table 이름과 유지하기로 한 공통 type은 변경되지 않음
+
+## 15. Wiki Update Check
+
+이 작업은 장기적인 공통 Job 확장 구조를 명확하게 하므로 승인 후 다음 문서를 확인한다.
+
+- `mate-docs/docs/architecture/nara-source-payload-processing-jobs.md`
+
+문서가 실행 책임과 도메인 원문 분리를 이미 설명하고 있으므로, package 구조를 오래 참고할 가치가 있을 때만 공통 엔진과 Job별 `job` package 원칙을 짧게 추가한다. 단순 파일 이동 목록이나 진행 기록은 장기 문서에 남기지 않는다.
+
+## 16. 완료 기준
+
+- 공통 `sourcepayloadjob` package에는 공통 실행 엔진과 계약만 존재한다.
+- 세 원문 종류의 Job 실행 코드가 각각 하나의 `job` package에 모인다.
+- 공고 목록 package와 내부 Kotlin 이름이 `BidNoticeListSourcePayload` 언어로 통일된다.
+- 면허제한과 참가가능지역 Job/Event 이름이 전체 도메인 이름과 일치한다.
+- Port, Adapter와 Domain 경계가 유지된다.
+- Handler와 Policy가 지원 payload type마다 정확히 하나씩 등록된다.
+- HTTP URI와 JSON 계약이 변경되지 않는다.
+- DB schema와 jOOQ generated type이 변경되지 않는다.
+- transaction, 동시성, 오류와 복구 동작이 변경되지 않는다.
+- production과 test source에 대상 이전 package/class 참조가 남지 않는다.
+- 각 Slice가 독립적으로 컴파일 가능하고 전체 회귀 검증을 통과한다.
+- MAT-41이 공통 엔진을 수정하지 않고 `bid/baseamount/job`을 추가할 수 있다.

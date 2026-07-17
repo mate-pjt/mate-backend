@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.service.bid.licenselimit
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
+import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobHandler
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import org.assertj.core.api.Assertions.assertThat
@@ -47,7 +48,7 @@ class LicenseLimitSourcePayloadAsyncIntegrationTest {
     private lateinit var jdbcTemplate: JdbcTemplate
 
     @MockitoSpyBean
-    private lateinit var jobHandler: LicenseLimitSourcePayloadJobHandler
+    private lateinit var jobHandler: BidNoticeLicenseLimitSourcePayloadJobHandler
 
     @BeforeEach
     fun setUp() {

@@ -5,7 +5,7 @@ import kr.co.mate.mate_api.application.port.input.bid.participationregion.BidNot
 import kr.co.mate.mate_api.application.port.input.bid.participationregion.BidNoticeParticipationRegionSourcePayloadIngestionUseCase
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.BidNoticeParticipationRegionSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
-import kr.co.mate.mate_api.application.service.bid.participationregion.event.ParticipationRegionSourcePayloadReceivedPayload
+import kr.co.mate.mate_api.application.service.bid.participationregion.event.BidNoticeParticipationRegionSourcePayloadReceivedPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.event.MateEvent
@@ -78,7 +78,7 @@ class BidNoticeParticipationRegionSourcePayloadIngestionService(
     private fun publishParticipationRegionReceived(jobId: Long) {
         eventPublisher.publishEvent(
             MateEvent.create(
-                payload = ParticipationRegionSourcePayloadReceivedPayload(jobId),
+                payload = BidNoticeParticipationRegionSourcePayloadReceivedPayload(jobId),
                 clock = clock,
             ),
         )

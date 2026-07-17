@@ -8,7 +8,7 @@ import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicens
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitSourcePayloadResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
-import kr.co.mate.mate_api.application.service.bid.licenselimit.event.LicenseLimitSourcePayloadReceivedPayload
+import kr.co.mate.mate_api.application.service.bid.licenselimit.event.BidNoticeLicenseLimitSourcePayloadReceivedPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
@@ -61,7 +61,7 @@ class BidNoticeLicenseLimitSourcePayloadIngestionService(
                 ),
             )
         validateConsistency(job, saved, command.requestKey)
-        eventPublisher.publishEvent(MateEvent.create(LicenseLimitSourcePayloadReceivedPayload(job.jobId), clock))
+        eventPublisher.publishEvent(MateEvent.create(BidNoticeLicenseLimitSourcePayloadReceivedPayload(job.jobId), clock))
         return saved.toIngestResult(job)
     }
 

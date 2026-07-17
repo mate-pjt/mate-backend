@@ -139,7 +139,7 @@ class ArchitectureTest {
             .should()
             .bePublic()
             .allowEmptyShould(true)
-            .because("bid input port 루트에는 class를 직접 두지 않고 notice/sourcepayload 하위 책임 패키지에 둡니다.")
+            .because("bid input port 루트에는 class를 직접 두지 않고 notice/bidnoticelist 하위 책임 패키지에 둡니다.")
 
     @ArchTest
     @JvmField
@@ -150,43 +150,43 @@ class ArchitectureTest {
             .should()
             .bePublic()
             .allowEmptyShould(true)
-            .because("bid output port 루트에는 class를 직접 두지 않고 notice/sourcepayload 하위 책임 패키지에 둡니다.")
+            .because("bid output port 루트에는 class를 직접 두지 않고 notice/bidnoticelist 하위 책임 패키지에 둡니다.")
 
     @ArchTest
     @JvmField
-    val noticeInputPortsShouldNotDependOnSourcePayloadInputPorts: ArchRule =
+    val noticeInputPortsShouldNotDependOnBidNoticeListSourcePayloadInputPorts: ArchRule =
         noClasses()
             .that()
             .resideInAPackage("..application.port.input.bid.notice..")
             .should()
             .dependOnClassesThat()
-            .resideInAPackage("..application.port.input.bid.sourcepayload..")
+            .resideInAPackage("..application.port.input.bid.bidnoticelist..")
             .allowEmptyShould(true)
-            .because("notice input port는 source payload input port 계약과 독립적으로 유지합니다.")
+            .because("notice input port는 bid notice list source payload input port 계약과 독립적으로 유지합니다.")
 
     @ArchTest
     @JvmField
-    val noticeOutputPortsShouldNotDependOnSourcePayloadOutputPorts: ArchRule =
+    val noticeOutputPortsShouldNotDependOnBidNoticeListSourcePayloadOutputPorts: ArchRule =
         noClasses()
             .that()
             .resideInAPackage("..application.port.out.bid.notice..")
             .should()
             .dependOnClassesThat()
-            .resideInAPackage("..application.port.out.bid.sourcepayload..")
+            .resideInAPackage("..application.port.out.bid.bidnoticelist..")
             .allowEmptyShould(true)
-            .because("정규화 공고 저장 output port는 source payload 처리 output port와 독립적으로 유지합니다.")
+            .because("정규화 공고 저장 output port는 bid notice list source payload 처리 output port와 독립적으로 유지합니다.")
 
     @ArchTest
     @JvmField
-    val sourcePayloadOutputPortsShouldNotDependOnNoticeOutputPorts: ArchRule =
+    val bidNoticeListSourcePayloadOutputPortsShouldNotDependOnNoticeOutputPorts: ArchRule =
         noClasses()
             .that()
-            .resideInAPackage("..application.port.out.bid.sourcepayload..")
+            .resideInAPackage("..application.port.out.bid.bidnoticelist..")
             .should()
             .dependOnClassesThat()
             .resideInAPackage("..application.port.out.bid.notice..")
             .allowEmptyShould(true)
-            .because("source payload output port는 notice 저장 output port 계약을 직접 품지 않습니다.")
+            .because("bid notice list source payload output port는 notice 저장 output port 계약을 직접 품지 않습니다.")
 
     @ArchTest
     @JvmField

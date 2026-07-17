@@ -1,0 +1,229 @@
+package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
+
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_DATE_TIME
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_ENVELOPE
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_NUMBER
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.ITEM_NOT_OBJECT
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_NO
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_ORDER
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.NARA_RESULT_ERROR
+import org.springframework.stereotype.Component
+import tools.jackson.databind.JsonNode
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+
+/**
+ * 나라장터 source payload를 정상 item과 데이터 품질 오류 item으로 분리한다.
+ *
+ * 이 parser는 DB 저장이나 upsert command 변환을 하지 않는다. 원본 JSON 해석과 item 단위 오류 격리만 담당한다.
+ */
+@Component
+class NaraBidNoticeListPayloadParser {
+    fun parse(payloadJson: JsonNode): NaraBidNoticeListParseResult {
+        val response = payloadJson.path(RESPONSE)
+        if (!response.isObject) {
+            return batchFailure(INVALID_ENVELOPE, RESPONSE, "나라장터 응답 envelope.response가 없습니다.")
+        }
+
+        val header = response.path(HEADER)
+        if (!header.isObject) {
+            return batchFailure(INVALID_ENVELOPE, "$RESPONSE.$HEADER", "나라장터 응답 header가 없습니다.")
+        }
+
+        val resultCode = header.path(RESULT_CODE).textOrNull()
+        val resultMsg = header.path(RESULT_MSG).textOrNull()
+        if (resultCode !in SUCCESS_RESULT_CODES) {
+            return batchFailure(
+                NARA_RESULT_ERROR,
+                "$RESPONSE.$HEADER.$RESULT_CODE",
+                "나라장터 응답 resultCode가 정상 코드가 아닙니다. resultCode=${resultCode ?: "null"}, resultMsg=${resultMsg ?: ""}",
+            )
+        }
+
+        val body = response.path(BODY)
+        if (!body.isObject) {
+            return batchFailure(INVALID_ENVELOPE, "$RESPONSE.$BODY", "나라장터 응답 body가 없습니다.")
+        }
+
+        val items =
+            extractItems(body)
+                ?: return batchFailure(INVALID_ENVELOPE, "$RESPONSE.$BODY.$ITEMS", "나라장터 응답 items 구조가 올바르지 않습니다.")
+
+        return parseItems(items)
+    }
+
+    private fun parseItems(items: List<JsonNode>): NaraBidNoticeListParseResult {
+        val parsedItems = mutableListOf<NaraBidNoticeListParsedItem>()
+        val itemFailures = mutableListOf<NaraBidNoticeListParseFailure>()
+
+        items.forEachIndexed { index, item ->
+            val itemFailure = validateItem(index, item)
+            if (itemFailure != null) {
+                itemFailures += itemFailure
+            } else {
+                val bidNtceNo = item.fieldText(BID_NTCE_NO) ?: ""
+                val bidNtceOrd = item.fieldText(BID_NTCE_ORD) ?: ""
+                parsedItems +=
+                    NaraBidNoticeListParsedItem(
+                        itemIndex = index,
+                        bidNtceNo = bidNtceNo,
+                        bidNtceOrd = bidNtceOrd,
+                        sourceItemKey = sourceItemKey(bidNtceNo, bidNtceOrd),
+                        rawItemJson = item,
+                    )
+            }
+        }
+
+        return NaraBidNoticeListParseResult(
+            parsedItems = parsedItems,
+            itemFailures = itemFailures,
+        )
+    }
+
+    private fun validateItem(
+        index: Int,
+        item: JsonNode,
+    ): NaraBidNoticeListParseFailure? {
+        if (!item.isObject) {
+            return itemFailure(index, null, ITEM_NOT_OBJECT, null, "나라장터 item이 JSON 객체가 아닙니다.", item)
+        }
+
+        val bidNtceNo = item.fieldText(BID_NTCE_NO)
+        val bidNtceOrd = item.fieldText(BID_NTCE_ORD)
+        val sourceItemKey = sourceItemKeyOrNull(bidNtceNo, bidNtceOrd)
+
+        if (bidNtceNo.isNullOrBlank()) {
+            return itemFailure(index, sourceItemKey, MISSING_BID_NOTICE_NO, BID_NTCE_NO, "공고번호 bidNtceNo가 없습니다.", item)
+        }
+
+        if (bidNtceOrd.isNullOrBlank()) {
+            return itemFailure(index, sourceItemKey, MISSING_BID_NOTICE_ORDER, BID_NTCE_ORD, "공고차수 bidNtceOrd가 없습니다.", item)
+        }
+
+        DATE_FIELDS.firstOrNull { field -> !item.hasValidDateTime(field) }?.let { field ->
+            return itemFailure(index, sourceItemKey, INVALID_DATE_TIME, field, "날짜 형식이 올바르지 않습니다. field=$field", item)
+        }
+
+        NUMBER_FIELDS.firstOrNull { field -> !item.hasValidNumber(field) }?.let { field ->
+            return itemFailure(index, sourceItemKey, INVALID_NUMBER, field, "숫자 형식이 올바르지 않습니다. field=$field", item)
+        }
+
+        return null
+    }
+
+    private fun extractItems(body: JsonNode): List<JsonNode>? {
+        val items = body.path(ITEMS)
+        if (items.isMissingNode || items.isNull) return emptyList()
+
+        val item = items.path(ITEM)
+        if (!item.isMissingNode && !item.isNull) {
+            return when {
+                item.isArray -> item.toList()
+                item.isObject -> listOf(item)
+                else -> null
+            }
+        }
+
+        return when {
+            items.isArray -> items.toList()
+            items.isObject -> emptyList()
+            else -> null
+        }
+    }
+
+    private fun JsonNode.hasValidDateTime(fieldName: String): Boolean {
+        val value = fieldText(fieldName) ?: return true
+        if (value.isBlank()) return true
+
+        return try {
+            LocalDateTime.parse(value, NARA_DATE_FORMATTER)
+            true
+        } catch (exception: DateTimeParseException) {
+            false
+        }
+    }
+
+    private fun JsonNode.hasValidNumber(fieldName: String): Boolean {
+        val value = path(fieldName)
+        if (value.isMissingNode || value.isNull) return true
+        if (value.isIntegralNumber) return true
+
+        val text = value.textOrNull() ?: return false
+        if (text.isBlank()) return true
+
+        return text.all { it.isDigit() }
+    }
+
+    private fun JsonNode.fieldText(fieldName: String): String? = path(fieldName).textOrNull()
+
+    private fun JsonNode.textOrNull(): String? =
+        when {
+            isMissingNode || isNull -> null
+            isString -> stringValue()
+            isNumber -> numberValue().toString()
+            else -> null
+        }
+
+    private fun itemFailure(
+        itemIndex: Int,
+        sourceItemKey: String?,
+        errorCode: NaraBidNoticeListParseErrorCode,
+        errorField: String?,
+        errorMessage: String,
+        rawItemJson: JsonNode,
+    ): NaraBidNoticeListParseFailure =
+        NaraBidNoticeListParseFailure(
+            itemIndex = itemIndex,
+            sourceItemKey = sourceItemKey,
+            errorCode = errorCode,
+            errorField = errorField,
+            errorMessage = errorMessage,
+            rawItemJson = rawItemJson,
+        )
+
+    private fun batchFailure(
+        errorCode: NaraBidNoticeListParseErrorCode,
+        errorField: String?,
+        errorMessage: String,
+    ): NaraBidNoticeListParseResult =
+        NaraBidNoticeListParseResult.batchFailure(
+            NaraBidNoticeListBatchFailure(
+                errorCode = errorCode,
+                errorField = errorField,
+                errorMessage = errorMessage,
+            ),
+        )
+
+    private fun sourceItemKey(
+        bidNtceNo: String,
+        bidNtceOrd: String,
+    ): String = "$bidNtceNo:$bidNtceOrd"
+
+    private fun sourceItemKeyOrNull(
+        bidNtceNo: String?,
+        bidNtceOrd: String?,
+    ): String? =
+        if (bidNtceNo.isNullOrBlank() || bidNtceOrd.isNullOrBlank()) {
+            null
+        } else {
+            sourceItemKey(bidNtceNo, bidNtceOrd)
+        }
+
+    private companion object {
+        private const val RESPONSE = "response"
+        private const val HEADER = "header"
+        private const val BODY = "body"
+        private const val ITEMS = "items"
+        private const val ITEM = "item"
+        private const val RESULT_CODE = "resultCode"
+        private const val RESULT_MSG = "resultMsg"
+        private const val BID_NTCE_NO = "bidNtceNo"
+        private const val BID_NTCE_ORD = "bidNtceOrd"
+
+        private val SUCCESS_RESULT_CODES = setOf("00", "03")
+        private val NARA_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        private val DATE_FIELDS = listOf("bidBeginDt", "bidClseDt", "opengDt")
+        private val NUMBER_FIELDS = listOf("asignBdgtAmt", "presmptPrce")
+    }
+}

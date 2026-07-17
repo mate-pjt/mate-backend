@@ -16,7 +16,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobRecoveryCandidateQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
-import kr.co.mate.mate_api.application.service.bid.participationregion.event.ParticipationRegionSourcePayloadReceivedPayload
+import kr.co.mate.mate_api.application.service.bid.participationregion.event.BidNoticeParticipationRegionSourcePayloadReceivedPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionSourcePayloadStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -61,7 +61,7 @@ class BidNoticeParticipationRegionSourcePayloadIngestionServiceTest {
         assertThat(result.status).isEqualTo(BidNoticeParticipationRegionSourcePayloadStatus.RECEIVED)
         assertThat(result.duplicate).isFalse()
         val event = eventPublisher.events.single() as MateEvent<*>
-        assertThat((event.payload as ParticipationRegionSourcePayloadReceivedPayload).jobId).isEqualTo(JOB_ID)
+        assertThat((event.payload as BidNoticeParticipationRegionSourcePayloadReceivedPayload).jobId).isEqualTo(JOB_ID)
     }
 
     @Test
