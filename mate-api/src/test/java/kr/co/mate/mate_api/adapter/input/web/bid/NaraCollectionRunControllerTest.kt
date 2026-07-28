@@ -6,6 +6,9 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollecti
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteCommand
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteResult
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteUseCase
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationFailureCommand
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationFailureResult
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationFailureUseCase
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessUseCase
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
@@ -43,6 +46,9 @@ class NaraCollectionRunControllerTest {
 
     @MockitoBean
     private lateinit var completeUseCase: NaraCollectionRunOperationCompleteUseCase
+
+    @MockitoBean
+    private lateinit var failureUseCase: NaraCollectionRunOperationFailureUseCase
 
     @MockitoBean
     private lateinit var readinessUseCase: NaraCollectionRunOperationReadinessUseCase
@@ -143,6 +149,46 @@ class NaraCollectionRunControllerTest {
         assertThat(command.operation).isEqualTo(NaraCollectionRunOperation.LICENSE_LIMIT)
     }
 
+    @Test
+    @DisplayName("작업 실패 요청은 안전한 오류 정보와 종료된 후속 작업을 반환한다")
+    fun fail_validRequest_returnsOkAndMapsCommand() {
+        var capturedCommand: NaraCollectionRunOperationFailureCommand? = null
+        doAnswer { invocation ->
+            capturedCommand = invocation.getArgument(0)
+            NaraCollectionRunOperationFailureResult(
+                collectionRunId = 1,
+                runStatus = NaraCollectionRunStatus.FAILED,
+                operation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                operationStatus = NaraCollectionRunOperationStatus.FAILED,
+                skippedOperations = listOf(NaraCollectionRunOperation.BASE_AMOUNT),
+                abortedOperations = listOf(NaraCollectionRunOperation.PARTICIPATION_REGION),
+                duplicate = false,
+            )
+        }.`when`(failureUseCase).fail(anyFailureCommand())
+
+        mockMvc
+            .perform(
+                post("/internal/v1/nara/collection-runs/1/operations/LICENSE_LIMIT/failure")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"errorCode":"AIRFLOW_TASK_FAILED","errorMessage":"수집 실패"}"""),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.runStatus").value("FAILED"))
+            .andExpect(jsonPath("$.data.operationStatus").value("FAILED"))
+            .andExpect(jsonPath("$.data.skippedOperations[0]").value("BASE_AMOUNT"))
+            .andExpect(jsonPath("$.data.abortedOperations[0]").value("PARTICIPATION_REGION"))
+            .andExpect(jsonPath("$.data.duplicate").value(false))
+
+        assertThat(capturedCommand)
+            .isEqualTo(
+                NaraCollectionRunOperationFailureCommand(
+                    collectionRunId = 1,
+                    operation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                    errorCode = "AIRFLOW_TASK_FAILED",
+                    errorMessage = "수집 실패",
+                ),
+            )
+    }
+
     private fun result(duplicate: Boolean): NaraCollectionRunCreateResult =
         NaraCollectionRunCreateResult(
             collectionRunId = 1,
@@ -196,6 +242,9 @@ class NaraCollectionRunControllerTest {
     private fun anyCompleteCommand(): NaraCollectionRunOperationCompleteCommand =
         any(NaraCollectionRunOperationCompleteCommand::class.java) ?: completeCommandPlaceholder()
 
+    private fun anyFailureCommand(): NaraCollectionRunOperationFailureCommand =
+        any(NaraCollectionRunOperationFailureCommand::class.java) ?: failureCommandPlaceholder()
+
     private fun commandPlaceholder(): NaraCollectionRunCreateCommand =
         NaraCollectionRunCreateCommand(
             collectionRunKey = COLLECTION_RUN_KEY,
@@ -209,6 +258,14 @@ class NaraCollectionRunControllerTest {
         NaraCollectionRunOperationCompleteCommand(
             collectionRunId = 1,
             operation = NaraCollectionRunOperation.LICENSE_LIMIT,
+        )
+
+    private fun failureCommandPlaceholder(): NaraCollectionRunOperationFailureCommand =
+        NaraCollectionRunOperationFailureCommand(
+            collectionRunId = 1,
+            operation = NaraCollectionRunOperation.LICENSE_LIMIT,
+            errorCode = "AIRFLOW_TASK_FAILED",
+            errorMessage = "수집 실패",
         )
 
     private companion object {

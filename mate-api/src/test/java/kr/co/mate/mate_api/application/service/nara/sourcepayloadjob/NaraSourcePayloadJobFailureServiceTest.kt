@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobRecoveryCandidateQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
+import kr.co.mate.mate_api.application.service.bid.baseamount.job.BidNoticeBaseAmountSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeListSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobPolicy
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
@@ -38,12 +39,13 @@ class NaraSourcePayloadJobFailureServiceTest {
     private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneOffset.ofHours(9))
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(SourcePayloadProperties())
     private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(SourcePayloadProperties())
+    private val baseAmountPolicy = BidNoticeBaseAmountSourcePayloadJobPolicy(SourcePayloadProperties())
     private val service =
         NaraSourcePayloadJobFailureService(
             processingJobPort = port,
             policyRegistry =
                 NaraSourcePayloadJobPolicyRegistry(
-                    listOf(policy, bidNoticeListPolicy, licenseLimitPolicy),
+                    listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy),
                 ),
             clock = clock,
         )

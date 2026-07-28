@@ -5,16 +5,22 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpse
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
 import kr.co.mate.mate_api.domain.bid.entity.BidNotice
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueCalculationStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.common.vo.Money
 import kr.co.mate.mate_api.generated.jooq.tables.records.BidNoticesRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.Query
+import org.jooq.impl.DSL.row
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
@@ -71,6 +77,7 @@ class BidNoticePersistenceAdapter(
         val queries = uniqueCommands.map { it.toUpsertQuery(savedAt) }
 
         dsl.batch(queries).execute()
+        initializeDefaultStates(uniqueCommands)
 
         val insertedCount = uniqueCommands.count { it.key !in existingKeys }
         val updatedCount = uniqueCommands.count { it.key in existingKeys }
@@ -79,6 +86,64 @@ class BidNoticePersistenceAdapter(
             insertedCount = insertedCount,
             updatedCount = updatedCount,
         )
+    }
+
+    /**
+     * 저장한 활성 공고의 정확한 복합 key를 조회해 기초금액과 A 기본 상태를 같은 transaction에서 보장한다.
+     * 상태 행은 공고당 평생 한 건이며, 재수집 시 기존 공개 상태를 초기화하지 않는다.
+     */
+    private fun initializeDefaultStates(commands: List<BidNoticeUpsertCommand>) {
+        val noticeKeys = commands.map { row(it.bidNtceNo, it.bidNtceOrd) }
+        val notices =
+            dsl
+                .select(BID_NOTICES.ID, BID_NOTICES.CREATED_AT)
+                .from(BID_NOTICES)
+                .where(activeCondition())
+                .and(row(BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD).`in`(noticeKeys))
+                .fetch()
+
+        val baseAmountQueries =
+            notices.map { notice ->
+                val noticeId = required(notice[BID_NOTICES.ID], "기본 상태를 생성할 공고 ID가 없습니다.")
+                val noticeSavedAt = required(notice[BID_NOTICES.CREATED_AT], "기본 상태를 생성할 공고 저장 시각이 없습니다.")
+
+                dsl
+                    .insertInto(BID_NOTICE_BASE_AMOUNTS)
+                    .set(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID, noticeId)
+                    .set(
+                        BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS,
+                        BidNoticeBaseAmountPublicationStatus.UNCHECKED.name,
+                    ).set(BID_NOTICE_BASE_AMOUNTS.LAST_CHECKED_AT, null as OffsetDateTime?)
+                    .set(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT, noticeSavedAt)
+                    .set(BID_NOTICE_BASE_AMOUNTS.CREATED_AT, noticeSavedAt)
+                    .set(BID_NOTICE_BASE_AMOUNTS.UPDATED_AT, noticeSavedAt)
+                    .onConflict(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
+                    .doNothing()
+            }
+        val aValueQueries =
+            notices.map { notice ->
+                val noticeId = required(notice[BID_NOTICES.ID], "기본 상태를 생성할 공고 ID가 없습니다.")
+                val noticeSavedAt = required(notice[BID_NOTICES.CREATED_AT], "기본 상태를 생성할 공고 저장 시각이 없습니다.")
+
+                dsl
+                    .insertInto(BID_NOTICE_A_VALUES)
+                    .set(BID_NOTICE_A_VALUES.BID_NOTICE_ID, noticeId)
+                    .set(
+                        BID_NOTICE_A_VALUES.ACQUISITION_STATUS,
+                        BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT.name,
+                    ).set(
+                        BID_NOTICE_A_VALUES.CALCULATION_STATUS,
+                        BidNoticeAValueCalculationStatus.NOT_REQUESTED.name,
+                    ).set(BID_NOTICE_A_VALUES.LAST_CHECKED_AT, null as OffsetDateTime?)
+                    .set(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, null as OffsetDateTime?)
+                    .set(BID_NOTICE_A_VALUES.CREATED_AT, noticeSavedAt)
+                    .set(BID_NOTICE_A_VALUES.UPDATED_AT, noticeSavedAt)
+                    .onConflict(BID_NOTICE_A_VALUES.BID_NOTICE_ID)
+                    .doNothing()
+            }
+
+        if (baseAmountQueries.isNotEmpty()) dsl.batch(baseAmountQueries).execute()
+        if (aValueQueries.isNotEmpty()) dsl.batch(aValueQueries).execute()
     }
 
     private fun activeCondition() = BID_NOTICES.DELETED_AT.isNull
@@ -117,12 +182,9 @@ class BidNoticePersistenceAdapter(
             .set(BID_NOTICES.ORDERING_REGION_NAME, orderingRegionName)
             .set(BID_NOTICES.BUDGET_AMOUNT, budgetAmount?.longValue())
             .set(BID_NOTICES.ESTIMATED_PRICE, estimatedPrice?.longValue())
-            .set(BID_NOTICES.BASE_PRICE, basePrice?.longValue())
             .set(BID_NOTICES.CONTRACT_METHOD, contractMethod?.name)
             .set(BID_NOTICES.SUCCESSFUL_BID_METHOD, successfulBidMethod)
             .set(BID_NOTICES.LOWER_BOUND_RATE, lowerBoundRate)
-            .set(BID_NOTICES.HAS_A_VALUE, isHasAValue)
-            .set(BID_NOTICES.PURE_CONSTRUCTION_COST, pureConstructionCost?.longValue())
             .set(BID_NOTICES.IS_LOCAL_RESTRICTED, isLocalRestricted)
             .set(BID_NOTICES.IS_INDUSTRY_RESTRICTED, isIndustryRestricted)
             .set(BID_NOTICES.IS_SITE_EXPLANATION_REQUIRED, isSiteExplanationRequired)
@@ -150,12 +212,9 @@ class BidNoticePersistenceAdapter(
             .set(BID_NOTICES.ORDERING_REGION_NAME, orderingRegionName)
             .set(BID_NOTICES.BUDGET_AMOUNT, budgetAmount?.longValue())
             .set(BID_NOTICES.ESTIMATED_PRICE, estimatedPrice?.longValue())
-            .set(BID_NOTICES.BASE_PRICE, basePrice?.longValue())
             .set(BID_NOTICES.CONTRACT_METHOD, contractMethod?.name)
             .set(BID_NOTICES.SUCCESSFUL_BID_METHOD, successfulBidMethod)
             .set(BID_NOTICES.LOWER_BOUND_RATE, lowerBoundRate)
-            .set(BID_NOTICES.HAS_A_VALUE, isHasAValue)
-            .set(BID_NOTICES.PURE_CONSTRUCTION_COST, pureConstructionCost?.longValue())
             .set(BID_NOTICES.IS_LOCAL_RESTRICTED, isLocalRestricted)
             .set(BID_NOTICES.IS_INDUSTRY_RESTRICTED, isIndustryRestricted)
             .set(BID_NOTICES.IS_SITE_EXPLANATION_REQUIRED, isSiteExplanationRequired)
@@ -184,12 +243,9 @@ class BidNoticePersistenceAdapter(
             orderingRegionName = orderingRegionName,
             budgetAmount = budgetAmount?.let { Money.wons(it) },
             estimatedPrice = estimatedPrice?.let { Money.wons(it) },
-            basePrice = basePrice?.let { Money.wons(it) },
             contractMethod = contractMethod.toNullableEnum<ContractMethod>("저장된 계약방법이 올바르지 않습니다."),
             successfulBidMethod = successfulBidMethod,
             lowerBoundRate = lowerBoundRate,
-            isHasAValue = hasAValue ?: false,
-            pureConstructionCost = pureConstructionCost?.let { Money.wons(it) },
             isLocalRestricted = isLocalRestricted ?: false,
             isIndustryRestricted = isIndustryRestricted ?: false,
             isSiteExplanationRequired = isSiteExplanationRequired ?: false,

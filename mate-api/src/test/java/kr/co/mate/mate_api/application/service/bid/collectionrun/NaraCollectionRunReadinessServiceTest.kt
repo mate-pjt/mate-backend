@@ -185,20 +185,63 @@ class NaraCollectionRunReadinessServiceTest {
     }
 
     @Test
-    @DisplayName("지원하지 않는 작업은 입력 오류로 거부하고 저장소를 조회하지 않는다")
-    fun getReadiness_unsupportedOperation_throwsInvalidInput() {
-        var contextCalled = false
+    @DisplayName("기초금액은 Run 공고 수와 관계없이 Job이 없으면 완료 준비 상태가 아니다")
+    fun getReadiness_baseAmountWithoutJob_returnsNotReady() {
+        val service = service(noticeCount = 10, aggregate = aggregate())
+
+        val result = service.getReadiness(query(NaraCollectionRunOperation.BASE_AMOUNT))
+
+        assertThat(result.readyToComplete).isFalse()
+    }
+
+    @Test
+    @DisplayName("기초금액 Job이 하나라도 처리 중이면 완료 준비 상태가 아니다")
+    fun getReadiness_baseAmountWithPendingJob_returnsNotReady() {
         val service =
             service(
-                context = { _, _ ->
-                    contextCalled = true
-                    null
-                },
-                readiness = { aggregate() },
+                noticeCount = 0,
+                aggregate = aggregate(totalCount = 2, pendingCount = 1, processedCount = 1, terminalCount = 1),
             )
 
-        assertInvalidInput { service.getReadiness(query(NaraCollectionRunOperation.BASE_AMOUNT)) }
-        assertThat(contextCalled).isFalse()
+        val result = service.getReadiness(query(NaraCollectionRunOperation.BASE_AMOUNT))
+
+        assertThat(result.readyToComplete).isFalse()
+        assertThat(result.pendingPayloadCount).isEqualTo(1)
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+        value = NaraSourcePayloadTerminalFixture::class,
+        names = ["PROCESSED", "PARTIALLY_PROCESSED", "FAILED"],
+    )
+    @DisplayName("기초금액 Job은 성공, 부분 성공, 실패 모두 terminal이면 준비 조회상 완료 가능하다")
+    fun getReadiness_baseAmountWithTerminalJob_returnsReady(fixture: NaraSourcePayloadTerminalFixture) {
+        val service = service(noticeCount = 0, aggregate = fixture.aggregate)
+
+        val result = service.getReadiness(query(NaraCollectionRunOperation.BASE_AMOUNT))
+
+        assertThat(result.readyToComplete).isTrue()
+        assertThat(result.failedPayloadCount).isEqualTo(if (fixture == NaraSourcePayloadTerminalFixture.FAILED) 1 else 0)
+    }
+
+    @Test
+    @DisplayName("terminal Job의 item 처리 건수 등식이 깨졌다는 집계가 있으면 내부 오류로 거부한다")
+    fun getReadiness_invalidTerminalItemCountInvariant_throwsInternalError() {
+        val service =
+            service(
+                noticeCount = 0,
+                aggregate =
+                    aggregate(
+                        totalCount = 1,
+                        processedCount = 1,
+                        terminalCount = 1,
+                        itemCount = 2,
+                        succeededItemCount = 1,
+                        invalidTerminalItemCountJobCount = 1,
+                    ),
+            )
+
+        assertInternalError { service.getReadiness(query(NaraCollectionRunOperation.BASE_AMOUNT)) }
     }
 
     @Test
@@ -300,6 +343,14 @@ class NaraCollectionRunReadinessServiceTest {
             }
     }
 
+    enum class NaraSourcePayloadTerminalFixture(
+        val aggregate: NaraSourcePayloadJobReadinessResult,
+    ) {
+        PROCESSED(aggregate(totalCount = 1, processedCount = 1, terminalCount = 1)),
+        PARTIALLY_PROCESSED(aggregate(totalCount = 1, partiallyProcessedCount = 1, terminalCount = 1)),
+        FAILED(aggregate(totalCount = 1, failedCount = 1, terminalCount = 1)),
+    }
+
     private companion object {
         private const val COLLECTION_RUN_ID = 101L
 
@@ -345,7 +396,10 @@ class NaraCollectionRunReadinessServiceTest {
             failedCount: Long = 0,
             terminalCount: Long = 0,
             itemCount: Long = 0,
+            succeededItemCount: Long = 0,
             failedItemCount: Long = 0,
+            excludedItemCount: Long = 0,
+            invalidTerminalItemCountJobCount: Long = 0,
         ) = NaraSourcePayloadJobReadinessResult(
             totalCount = totalCount,
             pendingCount = pendingCount,
@@ -354,7 +408,10 @@ class NaraCollectionRunReadinessServiceTest {
             failedCount = failedCount,
             terminalCount = terminalCount,
             itemCount = itemCount,
+            succeededItemCount = succeededItemCount,
             failedItemCount = failedItemCount,
+            excludedItemCount = excludedItemCount,
+            invalidTerminalItemCountJobCount = invalidTerminalItemCountJobCount,
         )
     }
 }

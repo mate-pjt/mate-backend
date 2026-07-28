@@ -31,7 +31,6 @@ class BidNoticeTest {
                     orderingRegionName = "서울특별시",
                     budgetAmount = 10_000_000.wons,
                     estimatedPrice = 9_000_000.wons,
-                    basePrice = 8_000_000.wons,
                     contractMethod = ContractMethod.GENERAL,
                     successfulBidMethod = "적격심사",
                     lowerBoundRate = BigDecimal("87.745"),
@@ -54,12 +53,9 @@ class BidNoticeTest {
                     orderingRegionName = "부산광역시",
                     budgetAmount = 20_000_000.wons,
                     estimatedPrice = 19_000_000.wons,
-                    basePrice = 18_000_000.wons,
                     contractMethod = ContractMethod.LIMITED,
                     successfulBidMethod = "최저가",
                     lowerBoundRate = BigDecimal("86.500"),
-                    isHasAValue = true,
-                    pureConstructionCost = 17_000_000.wons,
                     isLocalRestricted = true,
                     isIndustryRestricted = true,
                     isSiteExplanationRequired = true,
@@ -88,12 +84,9 @@ class BidNoticeTest {
             assertThat(original.orderingRegionName).isEqualTo("부산광역시")
             assertThat(original.budgetAmount).isEqualTo(20_000_000.wons)
             assertThat(original.estimatedPrice).isEqualTo(19_000_000.wons)
-            assertThat(original.basePrice).isEqualTo(18_000_000.wons)
             assertThat(original.contractMethod).isEqualTo(ContractMethod.LIMITED)
             assertThat(original.successfulBidMethod).isEqualTo("최저가")
             assertThat(original.lowerBoundRate).isEqualByComparingTo(BigDecimal("86.500"))
-            assertThat(original.isHasAValue).isTrue()
-            assertThat(original.pureConstructionCost).isEqualTo(17_000_000.wons)
             assertThat(original.isLocalRestricted).isTrue()
             assertThat(original.isIndustryRestricted).isTrue()
             assertThat(original.isSiteExplanationRequired).isTrue()

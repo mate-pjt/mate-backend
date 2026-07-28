@@ -70,6 +70,8 @@ private fun BidNoticeSummaryReadModel.toSummaryResult(): BidNoticeSummaryResult 
         budgetAmount = budgetAmount,
         estimatedPrice = estimatedPrice,
         basePrice = basePrice,
+        baseAmountPublicationStatus = baseAmountPublicationStatus,
+        aValueAcquisitionStatus = aValueAcquisitionStatus,
         lowerBoundRate = lowerBoundRate,
         participationRegionStatus = participationRegionStatus,
         participationRegionDisplayName = participationRegionDisplayName,
@@ -101,9 +103,10 @@ internal fun BidNoticeDetailReadModel.toDetailResult(): BidNoticeDetailResult =
                 budgetAmount = budgetAmount,
                 estimatedPrice = estimatedPrice,
                 basePrice = basePrice,
+                baseAmountPublicationStatus = baseAmountPublicationStatus,
+                aValueAcquisitionStatus = aValueAcquisitionStatus,
                 lowerBoundRate = lowerBoundRate,
                 pureConstructionCost = pureConstructionCost,
-                hasAValue = hasAValue,
             ),
         agencies =
             BidNoticeDetailResult.Agencies(

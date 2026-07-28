@@ -161,6 +161,7 @@ tasks.jacocoTestReport {
                         "**/generated/jooq/**",
                         "**/MateApiApplication.class",
                         "**/MateApiApplicationKt.class",
+                        "**/*\$DefaultImpls.class",
                     )
                 }
             },
@@ -191,6 +192,7 @@ tasks.jacocoTestCoverageVerification {
                     "kr.co.mate.mate_api.domain.member.entity.Member",
                     "*.MateApiApplication",
                     "*.MateApiApplicationKt",
+                    "*.DefaultImpls",
                 )
         }
     }

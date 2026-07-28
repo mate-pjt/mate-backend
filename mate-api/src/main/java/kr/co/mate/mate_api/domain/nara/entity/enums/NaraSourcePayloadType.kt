@@ -9,4 +9,5 @@ enum class NaraSourcePayloadType {
     PARTICIPATION_REGION,
     BID_NOTICE_LIST,
     LICENSE_LIMIT,
+    BASE_AMOUNT,
 }

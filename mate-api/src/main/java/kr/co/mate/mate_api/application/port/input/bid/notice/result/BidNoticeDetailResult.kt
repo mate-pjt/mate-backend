@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.application.port.input.bid.notice.result
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
@@ -41,9 +43,10 @@ data class BidNoticeDetailResult(
         val budgetAmount: Money?,
         val estimatedPrice: Money?,
         val basePrice: Money?,
+        val baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus,
+        val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
         val lowerBoundRate: BigDecimal?,
         val pureConstructionCost: Money?,
-        val hasAValue: Boolean,
     )
 
     data class Agencies(

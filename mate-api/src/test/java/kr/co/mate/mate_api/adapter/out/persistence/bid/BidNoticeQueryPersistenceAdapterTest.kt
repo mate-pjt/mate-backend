@@ -5,12 +5,17 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeList
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -63,6 +68,18 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(result.items)
             .extracting<Long> { it.id }
             .containsExactly(4L, 2L, 1L, 3L)
+    }
+
+    @Test
+    @DisplayName("목록 조회는 기초금액 상태 행 누락을 C006으로 거부한다")
+    fun findPage_missingBaseAmountState_throwsInternalError() {
+        insertNotice(id = 1L, bidNtceNo = "MISSING-STATE")
+        jdbcTemplate.update("DELETE FROM bid_notice_base_amounts WHERE bid_notice_id = ?", 1L)
+
+        assertThatThrownBy { bidNoticeQueryPort.findPage(pageQuery(size = 10)) }
+            .isInstanceOfSatisfying(MateException::class.java) { exception ->
+                assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+            }
     }
 
     @ParameterizedTest(name = "{0} 검색은 {1} 공고를 찾는다")
@@ -204,7 +221,8 @@ class BidNoticeQueryPersistenceAdapterTest {
             orderingRegionName = "대전광역시",
             contractMethod = ContractMethod.LIMITED,
             successfulBidMethod = "적격심사",
-            hasAValue = true,
+            aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED,
+            isApplicable = true,
             pureConstructionCost = 10_355_375L,
             isLocalRestricted = true,
             isIndustryRestricted = true,
@@ -241,7 +259,8 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(detail.contractMethod).isEqualTo(ContractMethod.LIMITED)
         assertThat(detail.successfulBidMethod).isEqualTo("적격심사")
         assertThat(detail.lowerBoundRate).isEqualByComparingTo("87.745")
-        assertThat(detail.hasAValue).isTrue()
+        assertThat(detail.baseAmountPublicationStatus).isEqualTo(BidNoticeBaseAmountPublicationStatus.UNCHECKED)
+        assertThat(detail.aValueAcquisitionStatus).isEqualTo(BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED)
         assertThat(detail.pureConstructionCost?.longValue()).isEqualTo(10_355_375L)
         assertThat(detail.isLocalRestricted).isTrue()
         assertThat(detail.isIndustryRestricted).isTrue()
@@ -315,11 +334,9 @@ class BidNoticeQueryPersistenceAdapterTest {
             orderingRegionName = null,
             budgetAmount = null,
             estimatedPrice = null,
-            basePrice = null,
             contractMethod = null,
             successfulBidMethod = null,
             lowerBoundRate = null,
-            hasAValue = false,
             pureConstructionCost = null,
             bidMethod = null,
             jointVentureMethod = null,
@@ -342,7 +359,8 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(detail.contractMethod).isNull()
         assertThat(detail.successfulBidMethod).isNull()
         assertThat(detail.lowerBoundRate).isNull()
-        assertThat(detail.hasAValue).isFalse()
+        assertThat(detail.baseAmountPublicationStatus).isEqualTo(BidNoticeBaseAmountPublicationStatus.UNCHECKED)
+        assertThat(detail.aValueAcquisitionStatus).isEqualTo(BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT)
         assertThat(detail.pureConstructionCost).isNull()
         assertThat(detail.isLocalRestricted).isFalse()
         assertThat(detail.isIndustryRestricted).isFalse()
@@ -386,11 +404,12 @@ class BidNoticeQueryPersistenceAdapterTest {
         orderingRegionName: String? = null,
         budgetAmount: Long? = 83_100_000L,
         estimatedPrice: Long? = 80_900_909L,
-        basePrice: Long? = null,
         contractMethod: ContractMethod? = null,
         successfulBidMethod: String? = null,
         lowerBoundRate: BigDecimal? = BigDecimal("87.745"),
-        hasAValue: Boolean = false,
+        baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
+        aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
+        isApplicable: Boolean? = null,
         pureConstructionCost: Long? = null,
         isLocalRestricted: Boolean = false,
         isIndustryRestricted: Boolean = false,
@@ -422,12 +441,9 @@ class BidNoticeQueryPersistenceAdapterTest {
                 ordering_region_name,
                 budget_amount,
                 estimated_price,
-                base_price,
                 contract_method,
                 successful_bid_method,
                 lower_bound_rate,
-                has_a_value,
-                pure_construction_cost,
                 is_local_restricted,
                 is_industry_restricted,
                 is_site_explanation_required,
@@ -440,7 +456,7 @@ class BidNoticeQueryPersistenceAdapterTest {
                 joint_venture_method,
                 notice_url,
                 deleted_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             id,
             bidNtceNo,
@@ -456,12 +472,9 @@ class BidNoticeQueryPersistenceAdapterTest {
             orderingRegionName,
             budgetAmount,
             estimatedPrice,
-            basePrice,
             contractMethod?.name,
             successfulBidMethod,
             lowerBoundRate,
-            hasAValue,
-            pureConstructionCost,
             isLocalRestricted,
             isIndustryRestricted,
             isSiteExplanationRequired,
@@ -474,6 +487,31 @@ class BidNoticeQueryPersistenceAdapterTest {
             jointVentureMethod,
             noticeUrl,
             if (deleted) closeAt("2026-07-01T12:00:00+09:00") else null,
+        )
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_base_amounts (
+                bid_notice_id,
+                publication_status,
+                pure_construction_cost
+            ) VALUES (?, ?, ?)
+            """.trimIndent(),
+            id,
+            baseAmountPublicationStatus.name,
+            pureConstructionCost,
+        )
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_a_values (
+                bid_notice_id,
+                acquisition_status,
+                is_applicable,
+                calculation_status
+            ) VALUES (?, ?, ?, 'NOT_REQUESTED')
+            """.trimIndent(),
+            id,
+            aValueAcquisitionStatus.name,
+            isApplicable,
         )
     }
 

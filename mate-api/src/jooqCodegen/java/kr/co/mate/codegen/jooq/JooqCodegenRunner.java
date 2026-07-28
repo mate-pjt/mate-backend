@@ -65,6 +65,7 @@ public final class JooqCodegenRunner {
                         .withGenerate(
                             new Generate()
                                 .withDeprecated(false)
+                                .withRoutines(false)
                                 .withRecords(true)
                                 .withPojos(false)
                         )

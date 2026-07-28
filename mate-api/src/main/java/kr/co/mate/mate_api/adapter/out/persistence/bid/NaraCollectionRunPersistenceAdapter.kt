@@ -4,8 +4,10 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollection
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationCompleteSaveResult
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationFailureSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationReadinessContext
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
@@ -17,6 +19,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
+import kr.co.mate.mate_api.domain.bid.service.NaraCollectionRunOperationSequence
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.generated.jooq.tables.records.NaraCollectionRunOperationsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.records.NaraCollectionRunsRecord
@@ -137,6 +140,7 @@ class NaraCollectionRunPersistenceAdapter(
                 NaraCollectionRunOperation.BID_NOTICE_LIST -> completeBidNoticeList(operation, command.completedAt)
                 NaraCollectionRunOperation.LICENSE_LIMIT -> completeLicenseLimit(operation, command.completedAt)
                 NaraCollectionRunOperation.PARTICIPATION_REGION -> completeParticipationRegion(operation, command.completedAt)
+                NaraCollectionRunOperation.BASE_AMOUNT -> completeBaseAmount(operation, command.completedAt)
                 else -> invalidInput("아직 완료 처리를 지원하지 않는 수집 작업입니다. operation=${command.operation}")
             }
             refreshRunStatus(run.idOrThrow(), command.completedAt)
@@ -146,6 +150,41 @@ class NaraCollectionRunPersistenceAdapter(
             collectionRunId = run.idOrThrow(),
             operation = command.operation,
             duplicate = duplicate,
+        )
+    }
+
+    /** 실패 작업과 후속 작업을 잠근 뒤 FAILED/SKIPPED/ABORTED 상태를 원자적으로 확정한다. */
+    @Transactional
+    override fun failOperation(command: NaraCollectionRunOperationFailureSaveCommand): NaraCollectionRunOperationFailureSaveResult {
+        val run = findRunForUpdate(command.collectionRunId)
+        val operations = findOperationsForUpdate(command.collectionRunId)
+        val operation =
+            operations.firstOrNull { parseOperation(it.operation) == command.operation }
+                ?: invalidInput("수집 실행 묶음에 작업이 등록되어 있지 않습니다. operation=${command.operation}")
+        val operationStatus = parseOperationStatus(operation.status)
+        if (operationStatus.isTerminal()) {
+            return failureResult(
+                run = run,
+                operation = operation,
+                skippedOperations = emptyList(),
+                abortedOperations = emptyList(),
+                duplicate = true,
+            )
+        }
+
+        validateFailurePredecessors(command, operations)
+        updateFailedOperation(operation, command)
+        val terminated = terminateSuccessorOperations(command, operations)
+        refreshRunStatus(run.idOrThrow(), command.failedAt)
+
+        return failureResult(
+            run = findRunById(run.idOrThrow()) ?: persistenceError("수집 실행 묶음을 다시 조회할 수 없습니다."),
+            operation =
+                findOperation(command.collectionRunId, command.operation)
+                    ?: persistenceError("실패 처리한 수집 작업을 다시 조회할 수 없습니다."),
+            skippedOperations = terminated.first,
+            abortedOperations = terminated.second,
+            duplicate = false,
         )
     }
 
@@ -379,6 +418,80 @@ class NaraCollectionRunPersistenceAdapter(
         )
     }
 
+    private fun completeBaseAmount(
+        operation: NaraCollectionRunOperationsRecord,
+        completedAt: OffsetDateTime,
+    ) {
+        val readiness = findBaseAmountReadiness(operation.collectionRunIdOrThrow())
+        validateBaseAmountReadiness(readiness)
+        val partiallyFailed = readiness.partiallyProcessedCount > 0
+
+        updateOperation(
+            operation = operation,
+            status =
+                if (partiallyFailed) {
+                    NaraCollectionRunOperationStatus.PARTIALLY_FAILED
+                } else {
+                    NaraCollectionRunOperationStatus.COMPLETED
+                },
+            totalCount = toIntExact(readiness.itemCount, "기초금액 원문 item 수"),
+            fetchedCount = toIntExact(readiness.succeededItemCount, "기초금액 원문 성공 item 수"),
+            sourcePayloadCount = toIntExact(readiness.totalCount, "기초금액 원문 처리 Job 수"),
+            completedAt = completedAt,
+            errorMessage =
+                if (partiallyFailed) {
+                    "기초금액 원문 JSON 부분 처리 실패가 있습니다. " +
+                        "partiallyProcessedCount=${readiness.partiallyProcessedCount}, " +
+                        "failedItemCount=${readiness.failedItemCount}"
+                } else {
+                    null
+                },
+        )
+    }
+
+    private fun validateBaseAmountReadiness(readiness: NaraSourcePayloadJobReadinessResult) {
+        if (readiness.totalCount == 0L) {
+            invalidInput("기초금액 완료 처리를 하려면 이번 수집 실행의 원문 JSON이 하나 이상 필요합니다.")
+        }
+        if (readiness.pendingCount > 0) {
+            invalidInput(
+                "기초금액 원문 JSON 처리가 아직 끝나지 않았습니다. " +
+                    "pendingCount=${readiness.pendingCount}, totalCount=${readiness.totalCount}",
+            )
+        }
+        if (readiness.failedCount > 0) {
+            invalidInput(
+                "기초금액 원문 JSON 처리에 최종 실패가 있습니다. " +
+                    "failedCount=${readiness.failedCount}, totalCount=${readiness.totalCount}",
+            )
+        }
+        if (readiness.terminalCount != readiness.totalCount) {
+            persistenceError("기초금액 원문 처리 Job의 완료 상태 집계가 일치하지 않습니다. readiness=$readiness")
+        }
+        if (readiness.invalidTerminalItemCountJobCount > 0) {
+            persistenceError("기초금액 원문 처리 Job의 item 처리 건수 등식이 일치하지 않습니다. readiness=$readiness")
+        }
+        if (
+            readiness.itemCount !=
+            readiness.succeededItemCount + readiness.failedItemCount + readiness.excludedItemCount
+        ) {
+            persistenceError("기초금액 원문 처리 Job의 집계 item 처리 건수 등식이 일치하지 않습니다. readiness=$readiness")
+        }
+        toIntExact(readiness.itemCount, "기초금액 원문 item 수")
+        toIntExact(readiness.succeededItemCount, "기초금액 원문 성공 item 수")
+        toIntExact(readiness.failedItemCount, "기초금액 원문 실패 item 수")
+        toIntExact(readiness.excludedItemCount, "기초금액 원문 제외 item 수")
+        toIntExact(readiness.totalCount, "기초금액 원문 처리 Job 수")
+    }
+
+    private fun findBaseAmountReadiness(collectionRunId: Long): NaraSourcePayloadJobReadinessResult =
+        sourcePayloadJobReadinessPort.findReadiness(
+            NaraSourcePayloadJobReadinessQuery(
+                collectionRunId = collectionRunId,
+                collectionOperation = NaraCollectionRunOperation.BASE_AMOUNT,
+            ),
+        )
+
     /**
      * 공고가 0건이면 참가가능지역 원문 처리 Job 상태와 관계없이 처리 건수 0으로 완료한다.
      */
@@ -540,11 +653,101 @@ class NaraCollectionRunPersistenceAdapter(
             .set(NARA_COLLECTION_RUN_OPERATIONS.SOURCE_PAYLOAD_COUNT, sourcePayloadCount)
             .set(NARA_COLLECTION_RUN_OPERATIONS.STARTED_AT, operation.startedAt ?: completedAt)
             .set(NARA_COLLECTION_RUN_OPERATIONS.COMPLETED_AT, completedAt)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.ERROR_CODE, null as String?)
             .set(NARA_COLLECTION_RUN_OPERATIONS.ERROR_MESSAGE, errorMessage)
             .set(NARA_COLLECTION_RUN_OPERATIONS.UPDATED_AT, completedAt)
             .where(NARA_COLLECTION_RUN_OPERATIONS.ID.eq(operation.idOrThrow()))
             .execute()
     }
+
+    private fun validateFailurePredecessors(
+        command: NaraCollectionRunOperationFailureSaveCommand,
+        operations: List<NaraCollectionRunOperationsRecord>,
+    ) {
+        val nonTerminalPredecessors =
+            operations
+                .filter { parseOperation(it.operation) in NaraCollectionRunOperationSequence.predecessorsOf(command.operation) }
+                .filterNot { parseOperationStatus(it.status).isTerminal() }
+                .map { parseOperation(it.operation) }
+        if (nonTerminalPredecessors.isNotEmpty()) {
+            invalidInput("선행 수집 작업이 끝나기 전에 실패를 확정할 수 없습니다. operations=$nonTerminalPredecessors")
+        }
+    }
+
+    private fun updateFailedOperation(
+        operation: NaraCollectionRunOperationsRecord,
+        command: NaraCollectionRunOperationFailureSaveCommand,
+    ) {
+        dsl
+            .update(NARA_COLLECTION_RUN_OPERATIONS)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.STATUS, NaraCollectionRunOperationStatus.FAILED.name)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.STARTED_AT, operation.startedAt ?: command.failedAt)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.COMPLETED_AT, command.failedAt)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.ERROR_CODE, command.errorCode)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.ERROR_MESSAGE, command.errorMessage)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.UPDATED_AT, command.failedAt)
+            .where(NARA_COLLECTION_RUN_OPERATIONS.ID.eq(operation.idOrThrow()))
+            .execute()
+    }
+
+    private fun terminateSuccessorOperations(
+        command: NaraCollectionRunOperationFailureSaveCommand,
+        operations: List<NaraCollectionRunOperationsRecord>,
+    ): Pair<List<NaraCollectionRunOperation>, List<NaraCollectionRunOperation>> {
+        val skipped = mutableListOf<NaraCollectionRunOperation>()
+        val aborted = mutableListOf<NaraCollectionRunOperation>()
+
+        operations
+            .filter { parseOperation(it.operation) in NaraCollectionRunOperationSequence.successorsOf(command.operation) }
+            .filterNot { parseOperationStatus(it.status).isTerminal() }
+            .forEach { row ->
+                val operation = parseOperation(row.operation)
+                val targetStatus =
+                    when (parseOperationStatus(row.status)) {
+                        NaraCollectionRunOperationStatus.RUNNING -> NaraCollectionRunOperationStatus.ABORTED
+                        NaraCollectionRunOperationStatus.PENDING ->
+                            if (countActiveJobs(command.collectionRunId, operation) == 0) {
+                                NaraCollectionRunOperationStatus.SKIPPED
+                            } else {
+                                NaraCollectionRunOperationStatus.ABORTED
+                            }
+                        else -> persistenceError("후속 수집 작업 종료 대상 상태가 올바르지 않습니다. operation=$operation")
+                    }
+                updateNeutralTerminalOperation(row, targetStatus, command.failedAt)
+                if (targetStatus == NaraCollectionRunOperationStatus.SKIPPED) skipped += operation else aborted += operation
+            }
+
+        return skipped to aborted
+    }
+
+    private fun updateNeutralTerminalOperation(
+        operation: NaraCollectionRunOperationsRecord,
+        status: NaraCollectionRunOperationStatus,
+        completedAt: OffsetDateTime,
+    ) {
+        dsl
+            .update(NARA_COLLECTION_RUN_OPERATIONS)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.STATUS, status.name)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.COMPLETED_AT, completedAt)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.ERROR_CODE, null as String?)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.ERROR_MESSAGE, null as String?)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.UPDATED_AT, completedAt)
+            .where(NARA_COLLECTION_RUN_OPERATIONS.ID.eq(operation.idOrThrow()))
+            .execute()
+    }
+
+    private fun countActiveJobs(
+        collectionRunId: Long,
+        operation: NaraCollectionRunOperation,
+    ): Int =
+        dsl
+            .selectCount()
+            .from(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
+            .where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.COLLECTION_RUN_ID.eq(collectionRunId))
+            .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.COLLECTION_OPERATION.eq(operation.name))
+            .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull)
+            .fetchOne(0, Int::class.java)
+            ?: 0
 
     private fun refreshRunStatus(
         collectionRunId: Long,
@@ -557,13 +760,7 @@ class NaraCollectionRunPersistenceAdapter(
                 .where(NARA_COLLECTION_RUN_OPERATIONS.COLLECTION_RUN_ID.eq(collectionRunId))
                 .and(NARA_COLLECTION_RUN_OPERATIONS.DELETED_AT.isNull)
                 .fetch { parseOperationStatus(it[NARA_COLLECTION_RUN_OPERATIONS.STATUS]) }
-        val runStatus =
-            when {
-                operationStatuses.all { it == NaraCollectionRunOperationStatus.COMPLETED } -> NaraCollectionRunStatus.COMPLETED
-                operationStatuses.any { it.isFailedTerminal() } &&
-                    operationStatuses.all { it.isTerminal() } -> NaraCollectionRunStatus.PARTIALLY_FAILED
-                else -> NaraCollectionRunStatus.RUNNING
-            }
+        val runStatus = resolveRunStatus(operationStatuses)
 
         dsl
             .update(NARA_COLLECTION_RUNS)
@@ -574,6 +771,26 @@ class NaraCollectionRunPersistenceAdapter(
             ).set(NARA_COLLECTION_RUNS.UPDATED_AT, updatedAt)
             .where(NARA_COLLECTION_RUNS.ID.eq(collectionRunId))
             .execute()
+    }
+
+    private fun resolveRunStatus(operationStatuses: List<NaraCollectionRunOperationStatus>): NaraCollectionRunStatus {
+        if (operationStatuses.isEmpty()) persistenceError("수집 실행 묶음에 등록된 작업이 없습니다.")
+        if (operationStatuses.any { !it.isTerminal() }) return NaraCollectionRunStatus.RUNNING
+        if (operationStatuses.all { it == NaraCollectionRunOperationStatus.COMPLETED }) {
+            return NaraCollectionRunStatus.COMPLETED
+        }
+        if (operationStatuses.any { it == NaraCollectionRunOperationStatus.PARTIALLY_FAILED }) {
+            return NaraCollectionRunStatus.PARTIALLY_FAILED
+        }
+        if (operationStatuses.any { it == NaraCollectionRunOperationStatus.FAILED }) {
+            val hasSuccessfulOperation =
+                operationStatuses.any {
+                    it == NaraCollectionRunOperationStatus.COMPLETED ||
+                        it == NaraCollectionRunOperationStatus.PARTIALLY_FAILED
+                }
+            return if (hasSuccessfulOperation) NaraCollectionRunStatus.PARTIALLY_FAILED else NaraCollectionRunStatus.FAILED
+        }
+        persistenceError("직접 실패한 작업 없이 중립 종료 상태만 존재합니다. statuses=$operationStatuses")
     }
 
     private fun completeResult(
@@ -613,11 +830,30 @@ class NaraCollectionRunPersistenceAdapter(
                         } else {
                             Math.toIntExact(findParticipationRegionReadiness(collectionRunId).failedItemCount)
                         }
+                    NaraCollectionRunOperation.BASE_AMOUNT ->
+                        toIntExact(findBaseAmountReadiness(collectionRunId).failedItemCount, "기초금액 원문 실패 item 수")
                     else -> 0
                 },
             duplicate = duplicate,
         )
     }
+
+    private fun failureResult(
+        run: NaraCollectionRunsRecord,
+        operation: NaraCollectionRunOperationsRecord,
+        skippedOperations: List<NaraCollectionRunOperation>,
+        abortedOperations: List<NaraCollectionRunOperation>,
+        duplicate: Boolean,
+    ): NaraCollectionRunOperationFailureSaveResult =
+        NaraCollectionRunOperationFailureSaveResult(
+            collectionRunId = run.idOrThrow(),
+            runStatus = parseRunStatus(run.status),
+            operation = parseOperation(operation.operation),
+            operationStatus = parseOperationStatus(operation.status),
+            skippedOperations = skippedOperations,
+            abortedOperations = abortedOperations,
+            duplicate = duplicate,
+        )
 
     private fun ensureBidNoticeListAllowsEnrichment(
         collectionRunId: Long,
@@ -658,6 +894,18 @@ class NaraCollectionRunPersistenceAdapter(
             .forUpdate()
             .fetchOne()
             ?: invalidInput("수집 실행 묶음에 작업이 등록되어 있지 않습니다. operation=$operation")
+
+    private fun findOperationsForUpdate(collectionRunId: Long): List<NaraCollectionRunOperationsRecord> =
+        NaraCollectionRunOperationSequence
+            .orderedRegistered(
+                dsl
+                    .select(NARA_COLLECTION_RUN_OPERATIONS.OPERATION)
+                    .from(NARA_COLLECTION_RUN_OPERATIONS)
+                    .where(NARA_COLLECTION_RUN_OPERATIONS.COLLECTION_RUN_ID.eq(collectionRunId))
+                    .and(NARA_COLLECTION_RUN_OPERATIONS.DELETED_AT.isNull)
+                    .fetch { parseOperation(it[NARA_COLLECTION_RUN_OPERATIONS.OPERATION]) }
+                    .toSet(),
+            ).map { operation -> findOperationForUpdate(collectionRunId, operation) }
 
     private fun findRunByKey(collectionRunKey: String): NaraCollectionRunsRecord? =
         dsl
@@ -1105,11 +1353,19 @@ class NaraCollectionRunPersistenceAdapter(
     private fun NaraCollectionRunOperationStatus.isTerminal(): Boolean =
         this == NaraCollectionRunOperationStatus.COMPLETED ||
             this == NaraCollectionRunOperationStatus.PARTIALLY_FAILED ||
-            this == NaraCollectionRunOperationStatus.FAILED
+            this == NaraCollectionRunOperationStatus.FAILED ||
+            this == NaraCollectionRunOperationStatus.SKIPPED ||
+            this == NaraCollectionRunOperationStatus.ABORTED
 
-    private fun NaraCollectionRunOperationStatus.isFailedTerminal(): Boolean =
-        this == NaraCollectionRunOperationStatus.PARTIALLY_FAILED ||
-            this == NaraCollectionRunOperationStatus.FAILED
+    private fun toIntExact(
+        value: Long,
+        description: String,
+    ): Int {
+        if (value < 0 || value > Int.MAX_VALUE) {
+            persistenceError("$description 집계가 Int 범위를 벗어났습니다. value=$value")
+        }
+        return value.toInt()
+    }
 
     private fun parseRunStatus(value: String?): NaraCollectionRunStatus =
         try {

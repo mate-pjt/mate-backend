@@ -11,5 +11,8 @@ data class NaraSourcePayloadJobReadinessResult(
     val failedCount: Long,
     val terminalCount: Long,
     val itemCount: Long,
+    val succeededItemCount: Long = 0,
     val failedItemCount: Long,
+    val excludedItemCount: Long = 0,
+    val invalidTerminalItemCountJobCount: Long = 0,
 )

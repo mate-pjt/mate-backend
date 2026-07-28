@@ -87,6 +87,10 @@ class BidNoticeListSourcePayloadPersistenceAdapter(
             collectionRunId = collectionRunId,
             collectionOperation = collectionOperation.toCollectionOperation(),
             duplicate = duplicate,
+            source = source,
+            sourceOperation = operation,
+            collectionMode = collectionMode,
+            requestParams = requestParams.toJsonNode(),
         )
 
     private fun JSONB?.toJsonNode(): JsonNode {

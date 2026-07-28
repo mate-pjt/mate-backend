@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobRecoveryCandidateQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
+import kr.co.mate.mate_api.application.service.bid.baseamount.job.BidNoticeBaseAmountSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeListSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobPolicy
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
@@ -30,6 +31,7 @@ class NaraSourcePayloadJobRecoveryServiceTest {
     private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneId.of("Asia/Seoul"))
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(SourcePayloadProperties())
     private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(SourcePayloadProperties())
+    private val baseAmountPolicy = BidNoticeBaseAmountSourcePayloadJobPolicy(SourcePayloadProperties())
     private val policy =
         object : NaraSourcePayloadJobPolicy {
             override val payloadType = NaraSourcePayloadType.PARTICIPATION_REGION
@@ -102,7 +104,7 @@ class NaraSourcePayloadJobRecoveryServiceTest {
             processingJobPort = port,
             policyRegistry =
                 NaraSourcePayloadJobPolicyRegistry(
-                    listOf(policy, bidNoticeListPolicy, licenseLimitPolicy),
+                    listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy),
                 ),
             dispatcher = dispatcher,
             clock = clock,

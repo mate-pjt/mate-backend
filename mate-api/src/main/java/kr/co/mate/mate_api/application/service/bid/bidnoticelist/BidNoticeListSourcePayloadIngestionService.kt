@@ -94,13 +94,20 @@ class BidNoticeListSourcePayloadIngestionService(
                 "삭제된 공고 목록 원문 처리 Job의 requestKey는 재사용할 수 없습니다. requestKey=${command.requestKey}",
             )
         }
-        if (job.payloadType != NaraSourcePayloadType.BID_NOTICE_LIST || job.requestKey != command.requestKey) {
+        if (
+            job.payloadType != NaraSourcePayloadType.BID_NOTICE_LIST ||
+            job.requestKey != command.requestKey ||
+            job.collectionRunId != command.collectionRunId ||
+            job.collectionOperation != command.collectionOperation ||
+            job.pageNo != command.positivePageNoOrNull()
+        ) {
             consistencyError("기존 공고 목록 원문 처리 Job이 요청과 일치하지 않습니다. jobId=${job.jobId}")
         }
 
         val saved =
             repository.findByProcessingJobId(job.jobId)
                 ?: consistencyError("기존 공고 목록 원문 처리 Job과 연결된 원문 JSON을 찾을 수 없습니다. jobId=${job.jobId}")
+        validateExistingLogicalRequest(saved, command)
         validateConsistency(job.copy(duplicate = true), saved, command.requestKey)
         return saved.toIngestResult(job.copy(duplicate = true))
     }
@@ -114,12 +121,29 @@ class BidNoticeListSourcePayloadIngestionService(
             saved.processingJobId != job.jobId ||
             saved.requestKey != job.requestKey ||
             saved.requestKey != requestKey ||
+            saved.itemCount != job.itemCount ||
             saved.duplicate != job.duplicate
         ) {
             consistencyError(
                 "공고 목록 원문 처리 Job과 원문 JSON의 신규·중복 결과가 일치하지 않습니다. " +
                     "jobId=${job.jobId}, sourcePayloadId=${saved.id}",
             )
+        }
+    }
+
+    private fun validateExistingLogicalRequest(
+        saved: BidNoticeListSourcePayloadResult,
+        command: BidNoticeListSourcePayloadIngestCommand,
+    ) {
+        if (
+            saved.collectionRunId != command.collectionRunId ||
+            saved.collectionOperation != command.collectionOperation ||
+            saved.source != command.source ||
+            saved.sourceOperation != command.operation.name ||
+            saved.collectionMode != command.collectionMode.name ||
+            saved.requestParams != command.requestParams
+        ) {
+            consistencyError("기존 공고 목록 원문 JSON이 현재 논리 요청과 일치하지 않습니다. sourcePayloadId=${saved.id}")
         }
     }
 

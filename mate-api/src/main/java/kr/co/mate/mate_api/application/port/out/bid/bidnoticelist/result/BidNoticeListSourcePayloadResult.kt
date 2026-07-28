@@ -12,4 +12,8 @@ data class BidNoticeListSourcePayloadResult(
     val collectionRunId: Long?,
     val collectionOperation: NaraCollectionRunOperation?,
     val duplicate: Boolean,
+    val source: String? = null,
+    val sourceOperation: String? = null,
+    val collectionMode: String? = null,
+    val requestParams: JsonNode? = null,
 )

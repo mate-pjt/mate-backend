@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.input.bid.bidnoticelist.BidNoticeLis
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobDispatcher
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
@@ -162,6 +163,38 @@ class BidNoticeListSourcePayloadCollectionRunConcurrencyTest {
     }
 
     @Test
+    @DisplayName("실패 종료가 operation 잠금을 먼저 가지면 신규 원문 접수는 기다린 뒤 terminal 상태로 거부된다")
+    fun failureLocksFirst_newRequestWaitsAndIsRejected() {
+        val runId = createRun("failure-first-new")
+        val failureLocked = CountDownLatch(1)
+        val releaseFailure = CountDownLatch(1)
+        val failure =
+            executor.submit {
+                TransactionTemplate(transactionManager).executeWithoutResult {
+                    collectionRunPort.failOperation(failureCommand(runId))
+                    failureLocked.countDown()
+                    releaseFailure.await(2, TimeUnit.SECONDS)
+                }
+            }
+        assertThat(failureLocked.await(2, TimeUnit.SECONDS)).isTrue()
+
+        val ingestionStarted = CountDownLatch(1)
+        val ingestion =
+            executor.submit {
+                ingestionStarted.countDown()
+                ingestionService.ingest(ingestCommand(runId, "late-after-failure"))
+            }
+        assertBlocked(ingestion, ingestionStarted)
+        releaseFailure.countDown()
+        failure.get(2, TimeUnit.SECONDS)
+
+        assertThatThrownBy { ingestion.get(2, TimeUnit.SECONDS) }
+            .hasCauseInstanceOf(MateException::class.java)
+        assertThat(operationStatus(runId)).isEqualTo(NaraCollectionRunOperationStatus.FAILED.name)
+        assertThat(jobCount(runId)).isZero()
+    }
+
+    @Test
     @DisplayName("같은 수집 실행의 같은 pageNo를 다른 requestKey로 접수하면 두 번째 Job을 만들지 않는다")
     fun ingest_sameRunAndPageWithDifferentRequestKey_rejectsDuplicatePage() {
         val runId = createRun("duplicate-page")
@@ -244,6 +277,15 @@ class BidNoticeListSourcePayloadCollectionRunConcurrencyTest {
             collectionRunId = runId,
             operation = NaraCollectionRunOperation.BID_NOTICE_LIST,
             completedAt = OffsetDateTime.parse("2026-07-15T09:32:00+09:00"),
+        )
+
+    private fun failureCommand(runId: Long): NaraCollectionRunOperationFailureSaveCommand =
+        NaraCollectionRunOperationFailureSaveCommand(
+            collectionRunId = runId,
+            operation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+            errorCode = "AIRFLOW_TASK_FAILED",
+            errorMessage = "공고 목록 수집 실패",
+            failedAt = OffsetDateTime.parse("2026-07-15T09:32:00+09:00"),
         )
 
     private fun markJobProcessed(requestKey: String) {

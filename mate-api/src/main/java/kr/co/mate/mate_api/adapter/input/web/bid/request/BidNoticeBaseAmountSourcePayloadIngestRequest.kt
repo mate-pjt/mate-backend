@@ -1,0 +1,62 @@
+package kr.co.mate.mate_api.adapter.input.web.bid.request
+
+import io.swagger.v3.oas.annotations.media.Schema
+import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Positive
+import jakarta.validation.constraints.Size
+import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestCommand
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.global.validation.JsonObject
+import tools.jackson.databind.JsonNode
+import java.time.OffsetDateTime
+
+/** Airflow가 전달하는 기초금액 또는 A 전용 원문 접수 요청이다. */
+@Schema(description = "나라장터 기초금액/A 원문 비동기 접수 요청")
+data class BidNoticeBaseAmountSourcePayloadIngestRequest(
+    @field:NotBlank
+    @field:Size(max = 250)
+    val requestKey: String,
+    @field:Positive
+    val collectionRunId: Long,
+    @field:NotNull
+    val collectionOperation: NaraCollectionRunOperation,
+    @field:NotNull
+    val sourceOperation: BidNoticeBaseAmountSourceOperation,
+    @field:NotNull
+    val requestScope: BidNoticeBaseAmountRequestScope,
+    @field:Positive
+    val pageNo: Int? = null,
+    @field:Positive
+    val targetBidNoticeId: Long? = null,
+    @field:Size(max = 20)
+    val requestedBidNtceNo: String? = null,
+    @field:Size(max = 10)
+    val requestedBidNtceOrd: String? = null,
+    @field:NotNull
+    @field:JsonObject
+    val requestParams: JsonNode,
+    @field:NotNull
+    val fetchedAt: OffsetDateTime,
+    @field:NotNull
+    @field:JsonObject
+    val payload: JsonNode,
+)
+
+fun BidNoticeBaseAmountSourcePayloadIngestRequest.toCommand(): BidNoticeBaseAmountSourcePayloadIngestCommand =
+    BidNoticeBaseAmountSourcePayloadIngestCommand(
+        requestKey = requestKey,
+        collectionRunId = collectionRunId,
+        collectionOperation = collectionOperation,
+        sourceOperation = sourceOperation,
+        requestScope = requestScope,
+        pageNo = pageNo,
+        targetBidNoticeId = targetBidNoticeId,
+        requestedBidNtceNo = requestedBidNtceNo?.trim()?.takeIf(String::isNotEmpty),
+        requestedBidNtceOrd = requestedBidNtceOrd?.trim()?.takeIf(String::isNotEmpty),
+        requestParams = requestParams,
+        fetchedAt = fetchedAt,
+        payloadJson = payload,
+    )

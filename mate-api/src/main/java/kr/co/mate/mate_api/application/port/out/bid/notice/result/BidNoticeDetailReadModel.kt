@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.application.port.out.bid.notice.result
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -29,10 +31,11 @@ data class BidNoticeDetailReadModel(
     val budgetAmount: Money?,
     val estimatedPrice: Money?,
     val basePrice: Money?,
+    val baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus,
+    val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
     val contractMethod: ContractMethod?,
     val successfulBidMethod: String?,
     val lowerBoundRate: BigDecimal?,
-    val hasAValue: Boolean,
     val pureConstructionCost: Money?,
     val isLocalRestricted: Boolean,
     val isIndustryRestricted: Boolean,

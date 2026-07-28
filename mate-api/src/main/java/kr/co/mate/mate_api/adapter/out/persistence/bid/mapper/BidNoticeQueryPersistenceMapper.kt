@@ -2,13 +2,18 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid.mapper
 
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.common.vo.Money
-import kr.co.mate.mate_api.generated.jooq.tables.records.BidNoticesRecord
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.Record
 import java.time.OffsetDateTime
 import java.time.ZoneId
 
@@ -17,64 +22,106 @@ import java.time.ZoneId
  *
  * `BidNoticeQueryPersistenceAdapter.findPage`가 DB row를 adapter 밖으로 내보내기 직전에 사용한다.
  */
-fun BidNoticesRecord.toSummaryReadModel(zoneId: ZoneId): BidNoticeSummaryReadModel =
-    BidNoticeSummaryReadModel(
-        id = required(id, "저장된 공고 ID가 없습니다."),
-        bidNtceNo = required(bidNtceNo, "저장된 공고번호가 없습니다."),
-        bidNtceOrd = required(bidNtceOrd, "저장된 공고차수가 없습니다."),
-        noticeName = required(noticeName, "저장된 공고명이 없습니다."),
-        bidType = bidType.toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다."),
-        status = status.toEnum<BidNoticeStatus>("저장된 공고 상태가 올바르지 않습니다."),
-        noticeAgencyName = orderAgencyName,
-        demandAgencyName = demandAgencyName,
-        bidBeginAt = bidBeginDate.toApplicationLocalDateTime(zoneId),
-        bidCloseAt = bidEndDate.toApplicationLocalDateTime(zoneId),
-        openAt = openDate.toApplicationLocalDateTime(zoneId),
-        budgetAmount = budgetAmount?.let { Money.wons(it) },
-        estimatedPrice = estimatedPrice?.let { Money.wons(it) },
-        basePrice = basePrice?.let { Money.wons(it) },
-        lowerBoundRate = lowerBoundRate,
+fun Record.toSummaryReadModel(zoneId: ZoneId): BidNoticeSummaryReadModel {
+    val amountState = toAmountState()
+    return BidNoticeSummaryReadModel(
+        id = required(this[BID_NOTICES.ID], "저장된 공고 ID가 없습니다."),
+        bidNtceNo = required(this[BID_NOTICES.BID_NTCE_NO], "저장된 공고번호가 없습니다."),
+        bidNtceOrd = required(this[BID_NOTICES.BID_NTCE_ORD], "저장된 공고차수가 없습니다."),
+        noticeName = required(this[BID_NOTICES.NOTICE_NAME], "저장된 공고명이 없습니다."),
+        bidType = this[BID_NOTICES.BID_TYPE].toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다."),
+        status = this[BID_NOTICES.STATUS].toEnum<BidNoticeStatus>("저장된 공고 상태가 올바르지 않습니다."),
+        noticeAgencyName = this[BID_NOTICES.ORDER_AGENCY_NAME],
+        demandAgencyName = this[BID_NOTICES.DEMAND_AGENCY_NAME],
+        bidBeginAt = this[BID_NOTICES.BID_BEGIN_DATE].toApplicationLocalDateTime(zoneId),
+        bidCloseAt = this[BID_NOTICES.BID_END_DATE].toApplicationLocalDateTime(zoneId),
+        openAt = this[BID_NOTICES.OPEN_DATE].toApplicationLocalDateTime(zoneId),
+        budgetAmount = this[BID_NOTICES.BUDGET_AMOUNT]?.let { Money.wons(it) },
+        estimatedPrice = this[BID_NOTICES.ESTIMATED_PRICE]?.let { Money.wons(it) },
+        basePrice = amountState.baseAmount?.let { Money.wons(it) },
+        baseAmountPublicationStatus = amountState.publicationStatus,
+        aValueAcquisitionStatus = amountState.acquisitionStatus,
+        lowerBoundRate = this[BID_NOTICES.LOWER_BOUND_RATE],
     )
+}
 
 /**
  * jOOQ `bid_notices` record를 상세 조회 read model로 바꾼다.
  *
  * DB row 하나를 화면 섹션 구조로 나누기 전의 application read model로 접어 넣는다.
  */
-fun BidNoticesRecord.toDetailReadModel(zoneId: ZoneId): BidNoticeDetailReadModel =
-    BidNoticeDetailReadModel(
-        id = required(id, "저장된 공고 ID가 없습니다."),
-        bidNtceNo = required(bidNtceNo, "저장된 공고번호가 없습니다."),
-        bidNtceOrd = required(bidNtceOrd, "저장된 공고차수가 없습니다."),
-        noticeName = required(noticeName, "저장된 공고명이 없습니다."),
-        bidType = bidType.toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다."),
-        status = status.toEnum<BidNoticeStatus>("저장된 공고 상태가 올바르지 않습니다."),
-        bidBeginAt = bidBeginDate.toApplicationLocalDateTime(zoneId),
-        bidCloseAt = bidEndDate.toApplicationLocalDateTime(zoneId),
-        openAt = openDate.toApplicationLocalDateTime(zoneId),
-        noticeAgencyName = orderAgencyName,
-        demandAgencyName = demandAgencyName,
-        orderingRegionName = orderingRegionName,
-        budgetAmount = budgetAmount?.let { Money.wons(it) },
-        estimatedPrice = estimatedPrice?.let { Money.wons(it) },
-        basePrice = basePrice?.let { Money.wons(it) },
-        contractMethod = contractMethod.toNullableEnum<ContractMethod>("저장된 계약 방식이 올바르지 않습니다."),
-        successfulBidMethod = successfulBidMethod,
-        lowerBoundRate = lowerBoundRate,
-        hasAValue = hasAValue ?: false,
-        pureConstructionCost = pureConstructionCost?.let { Money.wons(it) },
-        isLocalRestricted = isLocalRestricted ?: false,
-        isIndustryRestricted = isIndustryRestricted ?: false,
-        isSiteExplanationRequired = isSiteExplanationRequired ?: false,
-        isJointVentureMandatory = isJointVentureMandatory ?: false,
-        isPqRequired = isPqRequired ?: false,
-        isPerformanceRecordRequired = isPerformanceRecordRequired ?: false,
-        isCrossMarketAllowed = isCrossMarketAllowed ?: false,
-        isDetailedBid = isDetailedBid ?: false,
-        bidMethod = bidMethod,
-        jointVentureMethod = jointVentureMethod,
-        noticeUrl = noticeUrl,
+fun Record.toDetailReadModel(zoneId: ZoneId): BidNoticeDetailReadModel {
+    val amountState = toAmountState()
+    return BidNoticeDetailReadModel(
+        id = required(this[BID_NOTICES.ID], "저장된 공고 ID가 없습니다."),
+        bidNtceNo = required(this[BID_NOTICES.BID_NTCE_NO], "저장된 공고번호가 없습니다."),
+        bidNtceOrd = required(this[BID_NOTICES.BID_NTCE_ORD], "저장된 공고차수가 없습니다."),
+        noticeName = required(this[BID_NOTICES.NOTICE_NAME], "저장된 공고명이 없습니다."),
+        bidType = this[BID_NOTICES.BID_TYPE].toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다."),
+        status = this[BID_NOTICES.STATUS].toEnum<BidNoticeStatus>("저장된 공고 상태가 올바르지 않습니다."),
+        bidBeginAt = this[BID_NOTICES.BID_BEGIN_DATE].toApplicationLocalDateTime(zoneId),
+        bidCloseAt = this[BID_NOTICES.BID_END_DATE].toApplicationLocalDateTime(zoneId),
+        openAt = this[BID_NOTICES.OPEN_DATE].toApplicationLocalDateTime(zoneId),
+        noticeAgencyName = this[BID_NOTICES.ORDER_AGENCY_NAME],
+        demandAgencyName = this[BID_NOTICES.DEMAND_AGENCY_NAME],
+        orderingRegionName = this[BID_NOTICES.ORDERING_REGION_NAME],
+        budgetAmount = this[BID_NOTICES.BUDGET_AMOUNT]?.let { Money.wons(it) },
+        estimatedPrice = this[BID_NOTICES.ESTIMATED_PRICE]?.let { Money.wons(it) },
+        basePrice = amountState.baseAmount?.let { Money.wons(it) },
+        baseAmountPublicationStatus = amountState.publicationStatus,
+        aValueAcquisitionStatus = amountState.acquisitionStatus,
+        contractMethod = this[BID_NOTICES.CONTRACT_METHOD].toNullableEnum<ContractMethod>("저장된 계약 방식이 올바르지 않습니다."),
+        successfulBidMethod = this[BID_NOTICES.SUCCESSFUL_BID_METHOD],
+        lowerBoundRate = this[BID_NOTICES.LOWER_BOUND_RATE],
+        pureConstructionCost = amountState.pureConstructionCost?.let { Money.wons(it) },
+        isLocalRestricted = this[BID_NOTICES.IS_LOCAL_RESTRICTED] ?: false,
+        isIndustryRestricted = this[BID_NOTICES.IS_INDUSTRY_RESTRICTED] ?: false,
+        isSiteExplanationRequired = this[BID_NOTICES.IS_SITE_EXPLANATION_REQUIRED] ?: false,
+        isJointVentureMandatory = this[BID_NOTICES.IS_JOINT_VENTURE_MANDATORY] ?: false,
+        isPqRequired = this[BID_NOTICES.IS_PQ_REQUIRED] ?: false,
+        isPerformanceRecordRequired = this[BID_NOTICES.IS_PERFORMANCE_RECORD_REQUIRED] ?: false,
+        isCrossMarketAllowed = this[BID_NOTICES.IS_CROSS_MARKET_ALLOWED] ?: false,
+        isDetailedBid = this[BID_NOTICES.IS_DETAILED_BID] ?: false,
+        bidMethod = this[BID_NOTICES.BID_METHOD],
+        jointVentureMethod = this[BID_NOTICES.JOINT_VENTURE_METHOD],
+        noticeUrl = this[BID_NOTICES.NOTICE_URL],
     )
+}
+
+private fun Record.toAmountState(): AmountState {
+    val publicationStatus =
+        this[BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS]
+            .toEnum<BidNoticeBaseAmountPublicationStatus>("공고 기초금액 공개 상태가 없거나 올바르지 않습니다.")
+    val acquisitionStatus =
+        this[BID_NOTICE_A_VALUES.ACQUISITION_STATUS]
+            .toEnum<BidNoticeAValueAcquisitionStatus>("공고 A 획득 상태가 없거나 올바르지 않습니다.")
+    val baseAmount = this[BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT]
+    val sourceInputAt = this[BID_NOTICE_BASE_AMOUNTS.SOURCE_INPUT_AT]
+    val lastSourcePayloadId = this[BID_NOTICE_BASE_AMOUNTS.LAST_SOURCE_PAYLOAD_ID]
+
+    when (publicationStatus) {
+        BidNoticeBaseAmountPublicationStatus.PUBLISHED -> {
+            required(baseAmount, "공개된 기초금액 값이 없습니다.")
+            required(sourceInputAt, "공개된 기초금액의 입력일시가 없습니다.")
+            required(lastSourcePayloadId, "공개된 기초금액의 원문 근거가 없습니다.")
+        }
+        else -> if (baseAmount != null) persistenceError("미공개 기초금액 상태에 금액이 존재합니다.")
+    }
+
+    return AmountState(
+        publicationStatus = publicationStatus,
+        acquisitionStatus = acquisitionStatus,
+        baseAmount = baseAmount,
+        pureConstructionCost = this[BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST],
+    )
+}
+
+private data class AmountState(
+    val publicationStatus: BidNoticeBaseAmountPublicationStatus,
+    val acquisitionStatus: BidNoticeAValueAcquisitionStatus,
+    val baseAmount: Long?,
+    val pureConstructionCost: Long?,
+)
 
 private fun OffsetDateTime?.toApplicationLocalDateTime(zoneId: ZoneId) = this?.atZoneSameInstant(zoneId)?.toLocalDateTime()
 

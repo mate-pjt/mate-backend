@@ -1,0 +1,303 @@
+package kr.co.mate.mate_api.adapter.out.persistence.bid
+
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionTargetPort
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.query.BidNoticeBaseAmountCollectionTargetReadQuery
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountCollectionTargetReadModel
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountCollectionTargetReadResult
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.Condition
+import org.jooq.DSLContext
+import org.jooq.Field
+import org.jooq.Record
+import org.jooq.impl.DSL
+import org.springframework.stereotype.Repository
+import java.time.LocalDate
+import java.time.OffsetDateTime
+
+/** 만료 상태 전환과 기초금액/A 단건 재확인 대상 조회를 같은 transaction에서 수행한다. */
+@Repository
+class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
+    private val dsl: DSLContext,
+) : BidNoticeBaseAmountCollectionTargetPort {
+    override fun refreshAndFindTargets(
+        query: BidNoticeBaseAmountCollectionTargetReadQuery,
+    ): BidNoticeBaseAmountCollectionTargetReadResult {
+        expireOverdueStates(query)
+        val missingBidEndDateCount = countMissingBidEndDate(query.currentAt)
+        val items =
+            (findBaseAmountTargets(query) + findApplicabilityTargets(query) + findAValueTargets(query))
+                .sortedWith(
+                    compareBy<BidNoticeBaseAmountCollectionTargetReadModel>(
+                        { it.nextCheckAt.toInstant() },
+                        { it.bidNoticeId },
+                        { it.targetType.name },
+                    ),
+                ).take(query.limit)
+        return BidNoticeBaseAmountCollectionTargetReadResult(items, missingBidEndDateCount)
+    }
+
+    private fun expireOverdueStates(query: BidNoticeBaseAmountCollectionTargetReadQuery) {
+        val expiredCondition = expiredCondition(query.currentAt)
+        val expiredBaseNoticeIds =
+            dsl
+                .select(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
+                .from(BID_NOTICE_BASE_AMOUNTS)
+                .join(BID_NOTICES)
+                .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID))
+                .where(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS.eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name))
+                .and(expiredCondition)
+                .and(BID_NOTICES.DELETED_AT.isNull)
+                .orderBy(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
+                .fetch(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
+                .filterNotNull()
+        val expiredAValueNoticeIds =
+            dsl
+                .select(BID_NOTICE_A_VALUES.BID_NOTICE_ID)
+                .from(BID_NOTICE_A_VALUES)
+                .join(BID_NOTICES)
+                .on(BID_NOTICES.ID.eq(BID_NOTICE_A_VALUES.BID_NOTICE_ID))
+                .where(
+                    BID_NOTICE_A_VALUES.ACQUISITION_STATUS.`in`(
+                        BidNoticeAValueAcquisitionStatus.APPLICABILITY_UNKNOWN.name,
+                        BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED.name,
+                    ),
+                ).and(expiredCondition)
+                .and(BID_NOTICES.DELETED_AT.isNull)
+                .orderBy(BID_NOTICE_A_VALUES.BID_NOTICE_ID)
+                .fetch(BID_NOTICE_A_VALUES.BID_NOTICE_ID)
+                .filterNotNull()
+
+        lockStateRows(expiredBaseNoticeIds, (expiredBaseNoticeIds + expiredAValueNoticeIds).distinct())
+        if (expiredBaseNoticeIds.isNotEmpty()) {
+            val actuallyExpiredBaseNoticeIds =
+                dsl
+                    .update(BID_NOTICE_BASE_AMOUNTS)
+                    .set(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS, BidNoticeBaseAmountPublicationStatus.RECHECK_EXHAUSTED.name)
+                    .set(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT, null as OffsetDateTime?)
+                    .set(BID_NOTICE_BASE_AMOUNTS.RECHECK_ENDED_AT, query.currentAt)
+                    .set(BID_NOTICE_BASE_AMOUNTS.RECHECK_END_REASON, EXHAUSTED_REASON)
+                    .set(BID_NOTICE_BASE_AMOUNTS.UPDATED_AT, query.currentAt)
+                    .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.`in`(expiredBaseNoticeIds))
+                    .and(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS.eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name))
+                    .returning(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
+                    .fetch(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
+                    .filterNotNull()
+            if (actuallyExpiredBaseNoticeIds.isNotEmpty()) {
+                dsl
+                    .update(BID_NOTICE_A_VALUES)
+                    .set(BID_NOTICE_A_VALUES.ACQUISITION_STATUS, BidNoticeAValueAcquisitionStatus.RECHECK_EXHAUSTED.name)
+                    .set(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, null as OffsetDateTime?)
+                    .set(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT, query.currentAt)
+                    .set(BID_NOTICE_A_VALUES.RECHECK_END_REASON, EXHAUSTED_REASON)
+                    .set(BID_NOTICE_A_VALUES.UPDATED_AT, query.currentAt)
+                    .where(BID_NOTICE_A_VALUES.BID_NOTICE_ID.`in`(actuallyExpiredBaseNoticeIds))
+                    .and(BID_NOTICE_A_VALUES.ACQUISITION_STATUS.eq(BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT.name))
+                    .execute()
+            }
+        }
+        if (expiredAValueNoticeIds.isNotEmpty()) {
+            dsl
+                .update(BID_NOTICE_A_VALUES)
+                .set(BID_NOTICE_A_VALUES.ACQUISITION_STATUS, BidNoticeAValueAcquisitionStatus.RECHECK_EXHAUSTED.name)
+                .set(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, null as OffsetDateTime?)
+                .set(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT, query.currentAt)
+                .set(BID_NOTICE_A_VALUES.RECHECK_END_REASON, EXHAUSTED_REASON)
+                .set(BID_NOTICE_A_VALUES.UPDATED_AT, query.currentAt)
+                .where(BID_NOTICE_A_VALUES.BID_NOTICE_ID.`in`(expiredAValueNoticeIds))
+                .and(
+                    BID_NOTICE_A_VALUES.ACQUISITION_STATUS.`in`(
+                        BidNoticeAValueAcquisitionStatus.APPLICABILITY_UNKNOWN.name,
+                        BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED.name,
+                    ),
+                ).execute()
+        }
+    }
+
+    private fun lockStateRows(
+        baseNoticeIds: Collection<Long>,
+        aValueNoticeIds: Collection<Long>,
+    ) {
+        if (baseNoticeIds.isNotEmpty()) {
+            dsl
+                .select(BID_NOTICE_BASE_AMOUNTS.ID)
+                .from(BID_NOTICE_BASE_AMOUNTS)
+                .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.`in`(baseNoticeIds))
+                .orderBy(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
+                .forUpdate()
+                .fetch()
+        }
+        if (aValueNoticeIds.isNotEmpty()) {
+            dsl
+                .select(BID_NOTICE_A_VALUES.ID)
+                .from(BID_NOTICE_A_VALUES)
+                .where(BID_NOTICE_A_VALUES.BID_NOTICE_ID.`in`(aValueNoticeIds))
+                .orderBy(BID_NOTICE_A_VALUES.BID_NOTICE_ID)
+                .forUpdate()
+                .fetch()
+        }
+    }
+
+    private fun findBaseAmountTargets(
+        query: BidNoticeBaseAmountCollectionTargetReadQuery,
+    ): List<BidNoticeBaseAmountCollectionTargetReadModel> =
+        dsl
+            .select(
+                BID_NOTICES.ID,
+                BID_NOTICES.BID_NTCE_NO,
+                BID_NOTICES.BID_NTCE_ORD,
+                BID_NOTICES.BID_END_DATE,
+                BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT,
+            ).from(BID_NOTICE_BASE_AMOUNTS)
+            .join(BID_NOTICES)
+            .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID))
+            .where(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS.eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name))
+            .and(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT.le(query.currentAt))
+            .and(BID_NOTICE_BASE_AMOUNTS.RECHECK_ENDED_AT.isNull)
+            .and(activeNoticeWithEndDate())
+            .orderBy(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT, BID_NOTICES.ID)
+            .limit(query.limit)
+            .fetch { record ->
+                record.toReadModel(
+                    BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT,
+                    BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                )
+            }
+
+    private fun findApplicabilityTargets(
+        query: BidNoticeBaseAmountCollectionTargetReadQuery,
+    ): List<BidNoticeBaseAmountCollectionTargetReadModel> =
+        dsl
+            .select(
+                BID_NOTICES.ID,
+                BID_NOTICES.BID_NTCE_NO,
+                BID_NOTICES.BID_NTCE_ORD,
+                BID_NOTICES.BID_END_DATE,
+                BID_NOTICE_A_VALUES.NEXT_CHECK_AT,
+            ).from(BID_NOTICE_A_VALUES)
+            .join(BID_NOTICES)
+            .on(BID_NOTICES.ID.eq(BID_NOTICE_A_VALUES.BID_NOTICE_ID))
+            .where(BID_NOTICE_A_VALUES.ACQUISITION_STATUS.eq(BidNoticeAValueAcquisitionStatus.APPLICABILITY_UNKNOWN.name))
+            .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
+            .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
+            .and(activeNoticeWithEndDate())
+            .orderBy(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, BID_NOTICES.ID)
+            .limit(query.limit)
+            .fetch { record ->
+                record.toReadModel(
+                    BID_NOTICE_A_VALUES.NEXT_CHECK_AT,
+                    BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                )
+            }
+
+    private fun findAValueTargets(
+        query: BidNoticeBaseAmountCollectionTargetReadQuery,
+    ): List<BidNoticeBaseAmountCollectionTargetReadModel> =
+        dsl
+            .select(
+                BID_NOTICES.ID,
+                BID_NOTICES.BID_NTCE_NO,
+                BID_NOTICES.BID_NTCE_ORD,
+                BID_NOTICES.BID_END_DATE,
+                BID_NOTICE_A_VALUES.NEXT_CHECK_AT,
+            ).from(BID_NOTICE_A_VALUES)
+            .join(BID_NOTICES)
+            .on(BID_NOTICES.ID.eq(BID_NOTICE_A_VALUES.BID_NOTICE_ID))
+            .where(BID_NOTICE_A_VALUES.ACQUISITION_STATUS.eq(BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED.name))
+            .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
+            .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
+            .and(activeNoticeWithEndDate())
+            .orderBy(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, BID_NOTICES.ID)
+            .limit(query.limit)
+            .fetch { record ->
+                record.toReadModel(
+                    BID_NOTICE_A_VALUES.NEXT_CHECK_AT,
+                    BidNoticeBaseAmountCollectionTargetType.A_VALUE,
+                )
+            }
+
+    private fun countMissingBidEndDate(currentAt: OffsetDateTime): Long {
+        val activeWithoutEndDate =
+            BID_NOTICES.DELETED_AT
+                .isNull
+                .and(BID_NOTICES.BID_END_DATE.isNull)
+        val baseCount =
+            dsl
+                .selectCount()
+                .from(BID_NOTICE_BASE_AMOUNTS)
+                .join(BID_NOTICES)
+                .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID))
+                .where(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS.eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name))
+                .and(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT.le(currentAt))
+                .and(BID_NOTICE_BASE_AMOUNTS.RECHECK_ENDED_AT.isNull)
+                .and(activeWithoutEndDate)
+                .fetchOne(0, Long::class.java) ?: 0L
+        val aValueCount =
+            dsl
+                .selectCount()
+                .from(BID_NOTICE_A_VALUES)
+                .join(BID_NOTICES)
+                .on(BID_NOTICES.ID.eq(BID_NOTICE_A_VALUES.BID_NOTICE_ID))
+                .where(
+                    BID_NOTICE_A_VALUES.ACQUISITION_STATUS.`in`(
+                        BidNoticeAValueAcquisitionStatus.APPLICABILITY_UNKNOWN.name,
+                        BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED.name,
+                    ),
+                ).and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(currentAt))
+                .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
+                .and(activeWithoutEndDate)
+                .fetchOne(0, Long::class.java) ?: 0L
+        return baseCount + aValueCount
+    }
+
+    private fun expiredCondition(currentAt: OffsetDateTime): Condition {
+        val expiredBeforeDate =
+            currentAt
+                .atZoneSameInstant(SEOUL_ZONE)
+                .toLocalDate()
+                .minusDays(RECHECK_GRACE_DAYS)
+        return bidEndDateInSeoul().lt(expiredBeforeDate)
+    }
+
+    private fun activeNoticeWithEndDate(): Condition =
+        BID_NOTICES.DELETED_AT
+            .isNull
+            .and(BID_NOTICES.BID_END_DATE.isNotNull)
+
+    private fun bidEndDateInSeoul(): Field<LocalDate> =
+        DSL.field(
+            "CAST({0} AT TIME ZONE 'Asia/Seoul' AS date)",
+            LocalDate::class.java,
+            BID_NOTICES.BID_END_DATE,
+        )
+
+    private fun Record.toReadModel(
+        nextCheckAtField: Field<OffsetDateTime?>,
+        targetType: BidNoticeBaseAmountCollectionTargetType,
+    ): BidNoticeBaseAmountCollectionTargetReadModel =
+        BidNoticeBaseAmountCollectionTargetReadModel(
+            bidNoticeId = required(get(BID_NOTICES.ID), "기초금액 재확인 대상 공고 ID가 없습니다."),
+            bidNtceNo = required(get(BID_NOTICES.BID_NTCE_NO), "기초금액 재확인 대상 공고번호가 없습니다."),
+            bidNtceOrd = required(get(BID_NOTICES.BID_NTCE_ORD), "기초금액 재확인 대상 공고차수가 없습니다."),
+            bidEndDate = required(get(BID_NOTICES.BID_END_DATE), "기초금액 재확인 대상 마감일이 없습니다."),
+            nextCheckAt = required(get(nextCheckAtField), "기초금액 재확인 대상 다음 확인 시각이 없습니다."),
+            targetType = targetType,
+        )
+
+    private fun <T : Any> required(
+        value: T?,
+        message: String,
+    ): T = value ?: throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
+
+    private companion object {
+        private val SEOUL_ZONE = java.time.ZoneId.of("Asia/Seoul")
+        private const val RECHECK_GRACE_DAYS = 30L
+        private const val EXHAUSTED_REASON = "DEADLINE_GRACE_PERIOD_EXPIRED"
+    }
+}

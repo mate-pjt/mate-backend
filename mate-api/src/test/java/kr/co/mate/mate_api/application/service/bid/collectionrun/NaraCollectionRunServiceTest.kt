@@ -2,11 +2,14 @@ package kr.co.mate.mate_api.application.service.bid.collectionrun
 
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunCreateCommand
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteCommand
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationFailureCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationCompleteSaveResult
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationFailureSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
@@ -14,6 +17,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -158,6 +162,101 @@ class NaraCollectionRunServiceTest {
         verifyNoInteractions(port)
     }
 
+    @Test
+    @DisplayName("수집 작업 실패 요청의 안전한 오류 정보를 정규화해 현재 시각과 함께 저장한다")
+    fun fail_validCommand_savesFailureAndReturnsTerminatedOperations() {
+        var capturedCommand: NaraCollectionRunOperationFailureSaveCommand? = null
+        doAnswer { invocation ->
+            capturedCommand = invocation.getArgument(0)
+            NaraCollectionRunOperationFailureSaveResult(
+                collectionRunId = 1L,
+                runStatus = NaraCollectionRunStatus.FAILED,
+                operation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                operationStatus = NaraCollectionRunOperationStatus.FAILED,
+                skippedOperations = listOf(NaraCollectionRunOperation.BASE_AMOUNT),
+                abortedOperations = listOf(NaraCollectionRunOperation.PARTICIPATION_REGION),
+                duplicate = false,
+            )
+        }.`when`(port).failOperation(anyFailureSaveCommand())
+
+        val result =
+            service.fail(
+                NaraCollectionRunOperationFailureCommand(
+                    collectionRunId = 1L,
+                    operation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                    errorCode = " AIRFLOW_TASK_FAILED ",
+                    errorMessage = " 수집 실패 ",
+                ),
+            )
+
+        val savedCommand = requireNotNull(capturedCommand)
+        assertThat(savedCommand.errorCode).isEqualTo("AIRFLOW_TASK_FAILED")
+        assertThat(savedCommand.errorMessage).isEqualTo("수집 실패")
+        assertThat(savedCommand.failedAt).isEqualTo(OffsetDateTime.parse("2026-07-07T10:00:00+09:00"))
+        assertThat(result.skippedOperations).containsExactly(NaraCollectionRunOperation.BASE_AMOUNT)
+        assertThat(result.abortedOperations).containsExactly(NaraCollectionRunOperation.PARTICIPATION_REGION)
+    }
+
+    @Test
+    @DisplayName("작업 실패 요청의 collectionRunId가 양수가 아니면 저장소를 호출하지 않는다")
+    fun fail_nonPositiveCollectionRunId_rejectsBeforePortCall() {
+        assertInvalidFailure(
+            NaraCollectionRunOperationFailureCommand(
+                collectionRunId = 0,
+                operation = NaraCollectionRunOperation.BASE_AMOUNT,
+                errorCode = "AIRFLOW_TASK_FAILED",
+                errorMessage = "실패",
+            ),
+        )
+
+        verifyNoInteractions(port)
+    }
+
+    @Test
+    @DisplayName("오류 코드는 대문자로 시작하는 안전한 문자와 100자 길이만 허용한다")
+    fun fail_invalidErrorCode_rejectsEveryUnsafeBoundary() {
+        val invalidCodes =
+            listOf(
+                "",
+                " ",
+                "lowercase",
+                "1STARTS_WITH_NUMBER",
+                "HAS SPACE",
+                "HAS/SLASH",
+                "A" + "B".repeat(100),
+            )
+
+        invalidCodes.forEach { errorCode ->
+            assertInvalidFailure(
+                NaraCollectionRunOperationFailureCommand(
+                    collectionRunId = 1,
+                    operation = NaraCollectionRunOperation.BASE_AMOUNT,
+                    errorCode = errorCode,
+                    errorMessage = "실패",
+                ),
+            )
+        }
+
+        verifyNoInteractions(port)
+    }
+
+    @Test
+    @DisplayName("오류 요약은 trim 후 1자 이상 1000자 이하여야 한다")
+    fun fail_invalidErrorMessage_rejectsBlankAndOverLimit() {
+        listOf("", "   ", "가".repeat(1_001)).forEach { errorMessage ->
+            assertInvalidFailure(
+                NaraCollectionRunOperationFailureCommand(
+                    collectionRunId = 1,
+                    operation = NaraCollectionRunOperation.BASE_AMOUNT,
+                    errorCode = "AIRFLOW_TASK_FAILED",
+                    errorMessage = errorMessage,
+                ),
+            )
+        }
+
+        verifyNoInteractions(port)
+    }
+
     private fun createCommand(
         collectionRunKey: String = COLLECTION_RUN_KEY,
         windowStart: OffsetDateTime = OffsetDateTime.parse("2026-07-07T10:00:00+09:00"),
@@ -210,6 +309,9 @@ class NaraCollectionRunServiceTest {
     private fun anyCompleteSaveCommand(): NaraCollectionRunOperationCompleteSaveCommand =
         any(NaraCollectionRunOperationCompleteSaveCommand::class.java) ?: completeSaveCommandPlaceholder()
 
+    private fun anyFailureSaveCommand(): NaraCollectionRunOperationFailureSaveCommand =
+        any(NaraCollectionRunOperationFailureSaveCommand::class.java) ?: failureSaveCommandPlaceholder()
+
     private fun saveCommandPlaceholder(): NaraCollectionRunSaveCommand =
         NaraCollectionRunSaveCommand(
             collectionRunKey = COLLECTION_RUN_KEY,
@@ -226,6 +328,22 @@ class NaraCollectionRunServiceTest {
             operation = NaraCollectionRunOperation.LICENSE_LIMIT,
             completedAt = OffsetDateTime.parse("2026-07-07T10:00:00+09:00"),
         )
+
+    private fun failureSaveCommandPlaceholder(): NaraCollectionRunOperationFailureSaveCommand =
+        NaraCollectionRunOperationFailureSaveCommand(
+            collectionRunId = 1L,
+            operation = NaraCollectionRunOperation.LICENSE_LIMIT,
+            errorCode = "AIRFLOW_TASK_FAILED",
+            errorMessage = "수집 실패",
+            failedAt = OffsetDateTime.parse("2026-07-07T10:00:00+09:00"),
+        )
+
+    private fun assertInvalidFailure(command: NaraCollectionRunOperationFailureCommand) {
+        assertThatThrownBy { service.fail(command) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
+            }
+    }
 
     private companion object {
         private const val COLLECTION_RUN_KEY = "nara-20260707-1000-1029-incremental"

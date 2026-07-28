@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollecti
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
@@ -952,6 +953,358 @@ class NaraCollectionRunPersistenceAdapterTest {
         assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
     }
 
+    @Test
+    @DisplayName("작업 실패는 대기 후속 작업을 Job 유무에 따라 SKIPPED 또는 ABORTED로 닫고 RUNNING은 항상 ABORTED로 닫는다")
+    fun failOperation_terminatesAllSuccessorsAndFailsRun() {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "failure-termination",
+                    operations =
+                        listOf(
+                            NaraCollectionRunOperation.BID_NOTICE_LIST,
+                            NaraCollectionRunOperation.LICENSE_LIMIT,
+                            NaraCollectionRunOperation.PARTICIPATION_REGION,
+                            NaraCollectionRunOperation.BASE_AMOUNT,
+                        ),
+                ),
+            )
+        insertJob(
+            collectionRunId = run.collectionRunId,
+            operation = NaraCollectionRunOperation.PARTICIPATION_REGION,
+            requestKey = "failure-participation-job",
+            pageNo = 1,
+            status = "RECEIVED",
+        )
+        jdbcTemplate.update(
+            """
+            UPDATE nara_collection_run_operations
+            SET status = 'RUNNING', started_at = ?
+            WHERE collection_run_id = ? AND operation = 'BASE_AMOUNT'
+            """.trimIndent(),
+            OffsetDateTime.parse("2026-07-07T10:20:00+09:00"),
+            run.collectionRunId,
+        )
+
+        val result =
+            port.failOperation(
+                NaraCollectionRunOperationFailureSaveCommand(
+                    collectionRunId = run.collectionRunId,
+                    operation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+                    errorCode = "AIRFLOW_TASK_FAILED",
+                    errorMessage = "공고 목록 수집 실패",
+                    failedAt = OffsetDateTime.parse("2026-07-07T10:40:00+09:00"),
+                ),
+            )
+
+        assertThat(result.runStatus).isEqualTo(NaraCollectionRunStatus.FAILED)
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.FAILED)
+        assertThat(result.skippedOperations).containsExactly(NaraCollectionRunOperation.LICENSE_LIMIT)
+        assertThat(result.abortedOperations)
+            .containsExactly(
+                NaraCollectionRunOperation.PARTICIPATION_REGION,
+                NaraCollectionRunOperation.BASE_AMOUNT,
+            )
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT)).isEqualTo("SKIPPED")
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION)).isEqualTo("ABORTED")
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT)).isEqualTo("ABORTED")
+    }
+
+    @Test
+    @DisplayName("같은 실패 요청을 반복하면 최초 오류를 유지하고 duplicate 결과를 반환한다")
+    fun failOperation_sameFailureRepeated_preservesFirstFailure() {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "failure-idempotency",
+                    operations = listOf(NaraCollectionRunOperation.BID_NOTICE_LIST),
+                ),
+            )
+        val firstCommand =
+            NaraCollectionRunOperationFailureSaveCommand(
+                collectionRunId = run.collectionRunId,
+                operation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+                errorCode = "FIRST_FAILURE",
+                errorMessage = "최초 실패",
+                failedAt = OffsetDateTime.parse("2026-07-07T10:40:00+09:00"),
+            )
+
+        val first = port.failOperation(firstCommand)
+        val duplicate = port.failOperation(firstCommand)
+
+        assertThat(first.duplicate).isFalse()
+        assertThat(duplicate.duplicate).isTrue()
+        assertThat(operationError(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+            .containsExactly("FIRST_FAILURE", "최초 실패")
+    }
+
+    @Test
+    @DisplayName("이미 완료된 작업에 늦은 실패가 와도 완료 상태와 결과를 덮어쓰지 않는다")
+    fun failOperation_afterCompletion_returnsDuplicateWithoutOverwrite() {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "late-failure-after-completion",
+                    operations = listOf(NaraCollectionRunOperation.BID_NOTICE_LIST),
+                ),
+            )
+        insertBidNoticeListPayload(run.collectionRunId, itemCount = 0)
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        val duplicate =
+            port.failOperation(
+                NaraCollectionRunOperationFailureSaveCommand(
+                    collectionRunId = run.collectionRunId,
+                    operation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+                    errorCode = "LATE_FAILURE",
+                    errorMessage = "늦은 실패",
+                    failedAt = OffsetDateTime.parse("2026-07-07T10:50:00+09:00"),
+                ),
+            )
+
+        assertThat(duplicate.duplicate).isTrue()
+        assertThat(duplicate.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(duplicate.runStatus).isEqualTo(NaraCollectionRunStatus.COMPLETED)
+        assertThat(operationError(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+            .containsExactly(null, null)
+    }
+
+    @Test
+    @DisplayName("선행 작업이 끝나지 않으면 후속 작업 실패 확정을 거부한다")
+    fun failOperation_beforePredecessorTerminates_rejects() {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "failure-before-predecessor",
+                    operations =
+                        listOf(
+                            NaraCollectionRunOperation.BID_NOTICE_LIST,
+                            NaraCollectionRunOperation.LICENSE_LIMIT,
+                        ),
+                ),
+            )
+
+        assertThatThrownBy {
+            port.failOperation(
+                NaraCollectionRunOperationFailureSaveCommand(
+                    collectionRunId = run.collectionRunId,
+                    operation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                    errorCode = "EARLY_FAILURE",
+                    errorMessage = "선행 작업 전 실패",
+                    failedAt = OffsetDateTime.parse("2026-07-07T10:40:00+09:00"),
+                ),
+            )
+        }.isInstanceOfSatisfying(MateException::class.java) {
+            assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
+        }
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST)).isEqualTo("PENDING")
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT)).isEqualTo("PENDING")
+    }
+
+    @Test
+    @DisplayName("앞선 작업이 성공한 뒤 후속 작업이 실패하면 Run은 PARTIALLY_FAILED로 종료된다")
+    fun failOperation_afterSuccessfulPredecessor_partiallyFailsRun() {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "failure-after-success",
+                    operations =
+                        listOf(
+                            NaraCollectionRunOperation.BID_NOTICE_LIST,
+                            NaraCollectionRunOperation.LICENSE_LIMIT,
+                        ),
+                ),
+            )
+        insertBidNoticeListPayload(run.collectionRunId, itemCount = 0)
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        val result =
+            port.failOperation(
+                NaraCollectionRunOperationFailureSaveCommand(
+                    collectionRunId = run.collectionRunId,
+                    operation = NaraCollectionRunOperation.LICENSE_LIMIT,
+                    errorCode = "LICENSE_FAILURE",
+                    errorMessage = "면허제한 수집 실패",
+                    failedAt = OffsetDateTime.parse("2026-07-07T10:40:00+09:00"),
+                ),
+            )
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.FAILED)
+        assertThat(result.runStatus).isEqualTo(NaraCollectionRunStatus.PARTIALLY_FAILED)
+    }
+
+    @Test
+    @DisplayName("기초금액 완료는 Job 처리 건수를 공통 장부에서 합산하고 부분 실패를 작업과 Run에 반영한다")
+    fun completeOperation_baseAmount_usesJobCountsAndPartiallyFails() {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "base-amount-complete",
+                    operations = listOf(NaraCollectionRunOperation.BASE_AMOUNT),
+                ),
+            )
+        insertJob(
+            collectionRunId = run.collectionRunId,
+            operation = NaraCollectionRunOperation.BASE_AMOUNT,
+            requestKey = "base-amount-complete-1",
+            pageNo = 1,
+            status = "PROCESSED",
+            itemCount = 3,
+            succeededItemCount = 2,
+            excludedItemCount = 1,
+        )
+        insertJob(
+            collectionRunId = run.collectionRunId,
+            operation = NaraCollectionRunOperation.BASE_AMOUNT,
+            requestKey = "base-amount-complete-2",
+            pageNo = 2,
+            status = "PARTIALLY_PROCESSED",
+            itemCount = 4,
+            succeededItemCount = 2,
+            failedItemCount = 1,
+            excludedItemCount = 1,
+        )
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.PARTIALLY_FAILED)
+        assertThat(result.runStatus).isEqualTo(NaraCollectionRunStatus.PARTIALLY_FAILED)
+        assertThat(result.failedCount).isEqualTo(1)
+        assertThat(operationSnapshot(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT))
+            .containsExactly(7, 4, 2)
+    }
+
+    @Test
+    @DisplayName("기초금액 Job이 0건이면 Run 공고 수와 관계없이 완료를 거부한다")
+    fun completeOperation_baseAmountWithoutJob_rejects() {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "base-amount-no-job",
+                    operations = listOf(NaraCollectionRunOperation.BASE_AMOUNT),
+                ),
+            )
+
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT))
+        }.isInstanceOfSatisfying(MateException::class.java) { exception ->
+            assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
+        }
+
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT)).isEqualTo("PENDING")
+    }
+
+    @Test
+    @DisplayName("기초금액 Job이 처리 중이거나 최종 실패면 완료를 거부한다")
+    fun completeOperation_baseAmountPendingOrFailedJob_rejects() {
+        listOf("RECEIVED", "FAILED").forEachIndexed { index, status ->
+            val run =
+                port.saveIfAbsent(
+                    saveCommand(
+                        collectionRunKey = "base-amount-reject-$status",
+                        operations = listOf(NaraCollectionRunOperation.BASE_AMOUNT),
+                    ),
+                )
+            insertJob(
+                collectionRunId = run.collectionRunId,
+                operation = NaraCollectionRunOperation.BASE_AMOUNT,
+                requestKey = "base-amount-reject-$index",
+                pageNo = 1,
+                status = status,
+                itemCount = 1,
+                failedItemCount = if (status == "FAILED") 1 else 0,
+            )
+
+            assertThatThrownBy {
+                port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT))
+            }.isInstanceOfSatisfying(MateException::class.java) { exception ->
+                assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
+            }
+            assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT)).isEqualTo("PENDING")
+        }
+    }
+
+    @Test
+    @DisplayName("정상 0건 기초금액 Job은 조회 증명으로 인정해 작업을 완료한다")
+    fun completeOperation_processedEmptyBaseAmountJob_completes() {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "base-amount-empty-job",
+                    operations = listOf(NaraCollectionRunOperation.BASE_AMOUNT),
+                ),
+            )
+        insertJob(
+            collectionRunId = run.collectionRunId,
+            operation = NaraCollectionRunOperation.BASE_AMOUNT,
+            requestKey = "base-amount-empty-job-1",
+            pageNo = 1,
+            status = "PROCESSED",
+        )
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(operationSnapshot(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT))
+            .containsExactly(0, 0, 1)
+    }
+
+    @Test
+    @DisplayName("기초금액 terminal Job의 item 처리 건수 등식이 깨지면 DB가 저장 자체를 거부한다")
+    fun insertJob_baseAmountInvalidTerminalItemCountInvariant_rejectsAtDatabaseBoundary() {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "base-amount-invalid-count",
+                    operations = listOf(NaraCollectionRunOperation.BASE_AMOUNT),
+                ),
+            )
+        assertThatThrownBy {
+            insertJob(
+                collectionRunId = run.collectionRunId,
+                operation = NaraCollectionRunOperation.BASE_AMOUNT,
+                requestKey = "base-amount-invalid-count-1",
+                pageNo = 1,
+                status = "PROCESSED",
+                itemCount = 2,
+                succeededItemCount = 1,
+            )
+        }.isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
+
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT)).isEqualTo("PENDING")
+    }
+
+    @Test
+    @DisplayName("기초금액 Job 합계가 완료 응답 정수 범위를 넘으면 snapshot을 저장하지 않는다")
+    fun completeOperation_baseAmountAggregateOverflow_rejectsWithoutSnapshot() {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "base-amount-overflow",
+                    operations = listOf(NaraCollectionRunOperation.BASE_AMOUNT),
+                ),
+            )
+        repeat(2) { index ->
+            insertJob(
+                collectionRunId = run.collectionRunId,
+                operation = NaraCollectionRunOperation.BASE_AMOUNT,
+                requestKey = "base-amount-overflow-$index",
+                pageNo = index + 1,
+                status = "PROCESSED",
+                itemCount = Int.MAX_VALUE,
+                succeededItemCount = Int.MAX_VALUE,
+            )
+        }
+
+        assertInternalError {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT))
+        }
+
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT)).isEqualTo("PENDING")
+        assertThat(operationSnapshot(run.collectionRunId, NaraCollectionRunOperation.BASE_AMOUNT))
+            .containsExactly(0, 0, 0)
+    }
+
     /**
      * 공고 0건을 증명하는 빈 공고 목록 원문 JSON을 저장하고 목록 작업까지 완료한다.
      */
@@ -991,6 +1344,52 @@ class NaraCollectionRunPersistenceAdapterTest {
             operation = operation,
             completedAt = OffsetDateTime.parse("2026-07-07T10:40:00+09:00"),
         )
+
+    private fun insertJob(
+        collectionRunId: Long,
+        operation: NaraCollectionRunOperation,
+        requestKey: String,
+        pageNo: Int?,
+        status: String,
+        itemCount: Int = 0,
+        succeededItemCount: Int = 0,
+        failedItemCount: Int = 0,
+        excludedItemCount: Int = 0,
+    ): Long =
+        jdbcTemplate.queryForObject(
+            """
+            INSERT INTO nara_source_payload_processing_jobs (
+                payload_type,
+                request_key,
+                collection_run_id,
+                collection_operation,
+                page_no,
+                status,
+                item_count,
+                succeeded_item_count,
+                failed_item_count,
+                excluded_item_count,
+                processed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+            operation.name,
+            requestKey,
+            collectionRunId,
+            operation.name,
+            pageNo,
+            status,
+            itemCount,
+            succeededItemCount,
+            failedItemCount,
+            excludedItemCount,
+            if (status in setOf("PROCESSED", "PARTIALLY_PROCESSED", "FAILED")) {
+                OffsetDateTime.parse("2026-07-07T10:30:00+09:00")
+            } else {
+                null
+            },
+        ) ?: error("공통 원문 처리 Job 테스트 데이터를 만들 수 없습니다.")
 
     private fun readinessQuery(
         collectionRunId: Long,
@@ -1575,6 +1974,27 @@ class NaraCollectionRunPersistenceAdapterTest {
             operation.name,
         )
 
+    private fun operationError(
+        collectionRunId: Long,
+        operation: NaraCollectionRunOperation,
+    ): List<String?> =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT error_code, error_message
+            FROM nara_collection_run_operations
+            WHERE collection_run_id = ?
+              AND operation = ?
+            """.trimIndent(),
+            { resultSet, _ ->
+                listOf(
+                    resultSet.getString("error_code"),
+                    resultSet.getString("error_message"),
+                )
+            },
+            collectionRunId,
+            operation.name,
+        ) ?: emptyList()
+
     private fun operationSourcePayloadCount(
         collectionRunId: Long,
         operation: NaraCollectionRunOperation,
@@ -1590,6 +2010,28 @@ class NaraCollectionRunPersistenceAdapterTest {
             collectionRunId,
             operation.name,
         ) ?: 0
+
+    private fun operationSnapshot(
+        collectionRunId: Long,
+        operation: NaraCollectionRunOperation,
+    ): List<Int> {
+        val snapshot =
+            jdbcTemplate.queryForMap(
+                """
+                SELECT total_count, fetched_count, source_payload_count
+                FROM nara_collection_run_operations
+                WHERE collection_run_id = ?
+                  AND operation = ?
+                """.trimIndent(),
+                collectionRunId,
+                operation.name,
+            )
+        return listOf(
+            (snapshot["total_count"] as Number).toInt(),
+            (snapshot["fetched_count"] as Number).toInt(),
+            (snapshot["source_payload_count"] as Number).toInt(),
+        )
+    }
 
     private fun enrichmentStatus(
         bidNoticeId: Long,

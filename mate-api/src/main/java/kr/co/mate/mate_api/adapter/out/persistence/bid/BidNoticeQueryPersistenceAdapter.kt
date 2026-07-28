@@ -12,6 +12,8 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ENRICHMENT_STATUSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
@@ -50,18 +52,23 @@ class BidNoticeQueryPersistenceAdapter(
                 ?: 0L
         val rows =
             dsl
-                .selectFrom(BID_NOTICES)
+                .select(readFields())
+                .from(BID_NOTICES)
+                .leftJoin(BID_NOTICE_BASE_AMOUNTS)
+                .on(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                .leftJoin(BID_NOTICE_A_VALUES)
+                .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
                 .where(condition)
                 .orderBy(BID_NOTICES.BID_END_DATE.asc().nullsLast(), BID_NOTICES.ID.desc())
                 .limit(query.size)
                 .offset(query.offset)
                 .fetch()
-        val bidNoticeIds = rows.mapNotNull { it.id }
+        val bidNoticeIds = rows.mapNotNull { it[BID_NOTICES.ID] }
         val statusByNoticeId = findParticipationRegionStatuses(bidNoticeIds)
         val regionsByNoticeId = findParticipationRegions(bidNoticeIds)
         val items =
             rows.map { row ->
-                val bidNoticeId = row.id ?: persistenceError("저장된 공고 ID가 없습니다.")
+                val bidNoticeId = row[BID_NOTICES.ID] ?: persistenceError("저장된 공고 ID가 없습니다.")
                 val regions = regionsByNoticeId[bidNoticeId].orEmpty()
                 val status = statusByNoticeId[bidNoticeId] ?: BidNoticeEnrichmentStatus.UNKNOWN
 
@@ -87,7 +94,12 @@ class BidNoticeQueryPersistenceAdapter(
      */
     override fun findDetail(query: BidNoticeDetailQuery): BidNoticeDetailReadModel? =
         dsl
-            .selectFrom(BID_NOTICES)
+            .select(readFields())
+            .from(BID_NOTICES)
+            .leftJoin(BID_NOTICE_BASE_AMOUNTS)
+            .on(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+            .leftJoin(BID_NOTICE_A_VALUES)
+            .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
             .where(BID_NOTICES.ID.eq(query.id))
             .and(BID_NOTICES.DELETED_AT.isNull)
             .fetchOne { row ->
@@ -100,6 +112,17 @@ class BidNoticeQueryPersistenceAdapter(
                     participationRegions = regions,
                 )
             }
+
+    private fun readFields() =
+        BID_NOTICES.fields().toList() +
+            listOf(
+                BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS,
+                BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT,
+                BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST,
+                BID_NOTICE_BASE_AMOUNTS.SOURCE_INPUT_AT,
+                BID_NOTICE_BASE_AMOUNTS.LAST_SOURCE_PAYLOAD_ID,
+                BID_NOTICE_A_VALUES.ACQUISITION_STATUS,
+            )
 
     private fun findParticipationRegionStatuses(bidNoticeIds: List<Long>): Map<Long, BidNoticeEnrichmentStatus> {
         if (bidNoticeIds.isEmpty()) return emptyMap()

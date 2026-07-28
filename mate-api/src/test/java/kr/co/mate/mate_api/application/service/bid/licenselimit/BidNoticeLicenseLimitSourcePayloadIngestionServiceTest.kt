@@ -126,7 +126,10 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
             `when`(
                 processingJobPort.findByRequestKeyIncludingDeleted(command.requestKey),
             ).thenReturn(
-                job(status = status, duplicate = true),
+                job(status = status, duplicate = true).copy(
+                    collectionRunId = null,
+                    collectionOperation = null,
+                ),
             )
             `when`(
                 sourcePayloadPort.findByProcessingJobId(101L),
@@ -285,6 +288,9 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
             excludedItemCount = 0,
             duplicate = duplicate,
             deletedAt = null,
+            collectionRunId = 10L,
+            collectionOperation = NaraCollectionRunOperation.LICENSE_LIMIT,
+            pageNo = 1,
         )
 
     private fun sourcePayload(

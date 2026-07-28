@@ -44,7 +44,10 @@ class BidNoticePersistenceAdapterTest {
 
     @BeforeEach
     fun setUp() {
-        jdbcTemplate.execute("TRUNCATE TABLE bid_notices RESTART IDENTITY CASCADE")
+        jdbcTemplate.update(
+            "DELETE FROM bid_notice_a_value_component_definitions WHERE review_status = 'NEEDS_REVIEW'",
+        )
+        jdbcTemplate.update("DELETE FROM bid_notices")
     }
 
     @Test
@@ -53,6 +56,8 @@ class BidNoticePersistenceAdapterTest {
         val result = bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "신규 공고")))
 
         val row = findRow("2024001", "00")
+        val baseAmountState = findStateRow("bid_notice_base_amounts", "2024001", "00")
+        val aValueState = findStateRow("bid_notice_a_values", "2024001", "00")
 
         assertThat(result.insertedCount).isEqualTo(1)
         assertThat(result.updatedCount).isZero()
@@ -60,6 +65,159 @@ class BidNoticePersistenceAdapterTest {
         assertThat(row["budget_amount"]).isEqualTo(1000L)
         assertThat(row["created_at"]).isNotNull()
         assertThat(row["updated_at"]).isNotNull()
+        assertThat(baseAmountState["publication_status"]).isEqualTo("UNCHECKED")
+        assertThat(baseAmountState["last_checked_at"]).isNull()
+        assertThat(baseAmountState["next_check_at"].toInstant()).isEqualTo(FIXED_INSTANT)
+        assertThat(aValueState["acquisition_status"]).isEqualTo("WAITING_BASE_AMOUNT")
+        assertThat(aValueState["calculation_status"]).isEqualTo("NOT_REQUESTED")
+        assertThat(aValueState["last_checked_at"]).isNull()
+        assertThat(aValueState["next_check_at"]).isNull()
+    }
+
+    @Test
+    @DisplayName("공고 재수집은 기존 기초금액과 A 상태를 초기화하지 않는다")
+    fun upsertAll_existingNotice_preservesBaseAmountAndAValueStates() {
+        bidNoticePersistencePort.upsertAll(listOf(command()))
+        jdbcTemplate.update(
+            """
+            UPDATE bid_notice_base_amounts
+            SET publication_status = 'RECHECK_EXHAUSTED',
+                next_check_at = NULL,
+                recheck_ended_at = CURRENT_TIMESTAMP,
+                recheck_end_reason = '테스트 재확인 종료'
+            WHERE bid_notice_id = (
+                SELECT id FROM bid_notices WHERE bid_ntce_no = ? AND bid_ntce_ord = ?
+            )
+            """.trimIndent(),
+            "2024001",
+            "00",
+        )
+        jdbcTemplate.update(
+            """
+            UPDATE bid_notice_a_values
+            SET acquisition_status = 'NOT_APPLICABLE',
+                is_applicable = FALSE
+            WHERE bid_notice_id = (
+                SELECT id FROM bid_notices WHERE bid_ntce_no = ? AND bid_ntce_ord = ?
+            )
+            """.trimIndent(),
+            "2024001",
+            "00",
+        )
+
+        bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "재수집 공고")))
+
+        val baseAmountState = findStateRow("bid_notice_base_amounts", "2024001", "00")
+        val aValueState = findStateRow("bid_notice_a_values", "2024001", "00")
+        assertThat(baseAmountState["publication_status"]).isEqualTo("RECHECK_EXHAUSTED")
+        assertThat(baseAmountState["base_amount"]).isNull()
+        assertThat(aValueState["acquisition_status"]).isEqualTo("NOT_APPLICABLE")
+        assertThat(aValueState["is_applicable"]).isEqualTo(false)
+        assertThat(countStateRows("bid_notice_base_amounts")).isEqualTo(1)
+        assertThat(countStateRows("bid_notice_a_values")).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("기본 상태 생성은 요청한 공고번호와 차수의 정확한 복합 key만 선택한다")
+    fun upsertAll_initialStates_selectOnlyExactCompositeKeys() {
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notices (
+                bid_ntce_no,
+                bid_ntce_ord,
+                notice_name,
+                bid_type,
+                status,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, 'CONSTRUCTION', 'ACTIVE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            """.trimIndent(),
+            "CROSS",
+            "02",
+            "교차 조합 공고",
+        )
+
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(bidNtceNo = "CROSS", bidNtceOrd = "01"),
+                command(bidNtceNo = "OTHER", bidNtceOrd = "02"),
+            ),
+        )
+
+        assertThat(countStateRows("bid_notice_base_amounts")).isEqualTo(2)
+        assertThat(countStateRows("bid_notice_a_values")).isEqualTo(2)
+        assertThat(countStateRowsForNotice("bid_notice_base_amounts", "CROSS", "02")).isZero()
+        assertThat(countStateRowsForNotice("bid_notice_a_values", "CROSS", "02")).isZero()
+    }
+
+    @Test
+    @DisplayName("A 구성항목 정의는 서로 다른 미승인 필드를 허용하고 같은 필드 후보만 거부한다")
+    fun componentDefinitionSchema_reviewCandidates_enforcesFieldUniquenessWithoutNullCodeCollision() {
+        val officialSeeds =
+            jdbcTemplate.queryForList(
+                """
+                SELECT
+                    component_code,
+                    first_detected_source_operation,
+                    first_detected_source_payload_id,
+                    first_detected_item_index
+                FROM bid_notice_a_value_component_definitions
+                WHERE review_status = 'APPROVED'
+                  AND official_source = '조달청 공식 명세'
+                """.trimIndent(),
+            )
+
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_a_value_component_definitions (
+                component_code,
+                source_amount_field,
+                review_status
+            )
+            VALUES (NULL, 'newInsuranceAmt', 'NEEDS_REVIEW')
+            """.trimIndent(),
+        )
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_a_value_component_definitions (
+                component_code,
+                source_amount_field,
+                review_status
+            )
+            VALUES (NULL, 'newSafetyCost', 'NEEDS_REVIEW')
+            """.trimIndent(),
+        )
+
+        assertThat(officialSeeds).hasSize(8)
+        assertThat(officialSeeds).allSatisfy { seed ->
+            assertThat(seed["component_code"]).isNotNull()
+            assertThat(seed["first_detected_source_operation"]).isNull()
+            assertThat(seed["first_detected_source_payload_id"]).isNull()
+            assertThat(seed["first_detected_item_index"]).isNull()
+        }
+        assertThat(
+            jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM bid_notice_a_value_component_definitions
+                WHERE review_status = 'NEEDS_REVIEW'
+                """.trimIndent(),
+                Int::class.java,
+            ),
+        ).isEqualTo(2)
+        assertThatThrownBy {
+            jdbcTemplate.update(
+                """
+                INSERT INTO bid_notice_a_value_component_definitions (
+                    component_code,
+                    source_amount_field,
+                    review_status
+                )
+                VALUES (NULL, 'newInsuranceAmt', 'NEEDS_REVIEW')
+                """.trimIndent(),
+            )
+        }.isInstanceOf(DataIntegrityViolationException::class.java)
     }
 
     @Test
@@ -248,12 +406,9 @@ class BidNoticePersistenceAdapterTest {
         assertThat(found.orderingRegionName).isEqualTo(completeCommand.orderingRegionName)
         assertThat(found.budgetAmount).isEqualTo(completeCommand.budgetAmount)
         assertThat(found.estimatedPrice).isEqualTo(completeCommand.estimatedPrice)
-        assertThat(found.basePrice).isEqualTo(completeCommand.basePrice)
         assertThat(found.contractMethod).isEqualTo(completeCommand.contractMethod)
         assertThat(found.successfulBidMethod).isEqualTo(completeCommand.successfulBidMethod)
         assertThat(found.lowerBoundRate).isEqualByComparingTo(completeCommand.lowerBoundRate)
-        assertThat(found.isHasAValue).isTrue()
-        assertThat(found.pureConstructionCost).isEqualTo(completeCommand.pureConstructionCost)
         assertThat(found.isLocalRestricted).isTrue()
         assertThat(found.isIndustryRestricted).isTrue()
         assertThat(found.isSiteExplanationRequired).isTrue()
@@ -291,6 +446,8 @@ class BidNoticePersistenceAdapterTest {
     @DisplayName("soft-delete된 공고를 upsert해도 삭제 상태를 복원하지 않는다")
     fun upsertAll_softDeletedNotice_keepsDeletedAndExcludedFromActiveReads() {
         bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "삭제 전 공고")))
+        jdbcTemplate.update("DELETE FROM bid_notice_base_amounts")
+        jdbcTemplate.update("DELETE FROM bid_notice_a_values")
         jdbcTemplate.update(
             "UPDATE bid_notices SET deleted_at = CURRENT_TIMESTAMP WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
             "2024001",
@@ -305,6 +462,8 @@ class BidNoticePersistenceAdapterTest {
         assertThat(row["notice_name"]).isEqualTo("삭제 후 수정 공고")
         assertThat(row["deleted_at"]).isNotNull()
         assertThat(bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "00")).isNull()
+        assertThat(countStateRows("bid_notice_base_amounts")).isZero()
+        assertThat(countStateRows("bid_notice_a_values")).isZero()
     }
 
     @Test
@@ -379,12 +538,9 @@ class BidNoticePersistenceAdapterTest {
             orderingRegionName = "서울특별시",
             budgetAmount = Money.wons(100_000L),
             estimatedPrice = Money.wons(90_000L),
-            basePrice = Money.wons(80_000L),
             contractMethod = ContractMethod.LIMITED,
             successfulBidMethod = "적격심사",
             lowerBoundRate = BigDecimal("87.745"),
-            isHasAValue = true,
-            pureConstructionCost = Money.wons(70_000L),
             isLocalRestricted = true,
             isIndustryRestricted = true,
             isSiteExplanationRequired = true,
@@ -409,6 +565,42 @@ class BidNoticePersistenceAdapterTest {
         )
 
     private fun countRows(): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM bid_notices", Int::class.java) ?: 0
+
+    private fun findStateRow(
+        tableName: String,
+        bidNtceNo: String,
+        bidNtceOrd: String,
+    ): Map<String, Any?> =
+        jdbcTemplate.queryForMap(
+            """
+            SELECT state.*
+            FROM $tableName state
+            JOIN bid_notices notice ON notice.id = state.bid_notice_id
+            WHERE notice.bid_ntce_no = ? AND notice.bid_ntce_ord = ?
+            """.trimIndent(),
+            bidNtceNo,
+            bidNtceOrd,
+        )
+
+    private fun countStateRows(tableName: String): Int =
+        jdbcTemplate.queryForObject("SELECT COUNT(*) FROM $tableName", Int::class.java) ?: 0
+
+    private fun countStateRowsForNotice(
+        tableName: String,
+        bidNtceNo: String,
+        bidNtceOrd: String,
+    ): Int =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT COUNT(*)
+            FROM $tableName state
+            JOIN bid_notices notice ON notice.id = state.bid_notice_id
+            WHERE notice.bid_ntce_no = ? AND notice.bid_ntce_ord = ?
+            """.trimIndent(),
+            Int::class.java,
+            bidNtceNo,
+            bidNtceOrd,
+        ) ?: 0
 
     private fun Any?.toInstant(): Instant =
         when (this) {

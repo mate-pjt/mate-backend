@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobRecoveryCandidateQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
+import kr.co.mate.mate_api.application.service.bid.baseamount.job.BidNoticeBaseAmountSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeListSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.participationregion.job.BidNoticeParticipationRegionSourcePayloadJobPolicy
@@ -37,9 +38,10 @@ class NaraSourcePayloadJobCoordinatorTest {
     private val policy = BidNoticeParticipationRegionSourcePayloadJobPolicy(properties)
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(properties)
     private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(properties)
+    private val baseAmountPolicy = BidNoticeBaseAmountSourcePayloadJobPolicy(properties)
     private val policyRegistry =
         NaraSourcePayloadJobPolicyRegistry(
-            listOf(policy, bidNoticeListPolicy, licenseLimitPolicy),
+            listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy),
         )
 
     @Test
@@ -161,7 +163,7 @@ class NaraSourcePayloadJobCoordinatorTest {
         val claimService = NaraSourcePayloadJobClaimService(port, policyRegistry, clock)
         val handlerRegistry =
             NaraSourcePayloadJobHandlerRegistry(
-                listOf(handler, BidNoticeListNoopHandler, LicenseLimitNoopHandler),
+                listOf(handler, BidNoticeListNoopHandler, LicenseLimitNoopHandler, BaseAmountNoopHandler),
                 policyRegistry,
             )
         val failureService = NaraSourcePayloadJobFailureService(port, policyRegistry, clock)
@@ -208,6 +210,17 @@ class NaraSourcePayloadJobCoordinatorTest {
 
     private data object LicenseLimitNoopHandler : NaraSourcePayloadJobHandler {
         override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.LICENSE_LIMIT
+
+        override fun prepare(claim: NaraSourcePayloadJobClaimResult): NaraSourcePayloadJobPreparedResult = error("호출되지 않습니다.")
+
+        override fun finalize(
+            claim: NaraSourcePayloadJobClaimResult,
+            preparedResult: NaraSourcePayloadJobPreparedResult,
+        ): Boolean = error("호출되지 않습니다.")
+    }
+
+    private data object BaseAmountNoopHandler : NaraSourcePayloadJobHandler {
+        override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.BASE_AMOUNT
 
         override fun prepare(claim: NaraSourcePayloadJobClaimResult): NaraSourcePayloadJobPreparedResult = error("호출되지 않습니다.")
 

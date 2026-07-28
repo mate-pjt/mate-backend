@@ -7,6 +7,8 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeList
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
@@ -73,6 +75,8 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.items[0].bidBeginAt").value("2026-06-25T10:00:00+09:00"))
             .andExpect(jsonPath("$.data.items[0].bidCloseAt").value("2026-07-01T10:00:00+09:00"))
             .andExpect(jsonPath("$.data.items[0].budgetAmount").value(83_100_000))
+            .andExpect(jsonPath("$.data.items[0].baseAmountPublicationStatus").value("UNCHECKED"))
+            .andExpect(jsonPath("$.data.items[0].aValueAcquisitionStatus").value("WAITING_BASE_AMOUNT"))
             .andExpect(jsonPath("$.data.page").value(1))
             .andExpect(jsonPath("$.data.size").value(10))
             .andExpect(jsonPath("$.data.totalElements").value(21))
@@ -225,7 +229,9 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.amount.budgetAmount").value(83_100_000))
             .andExpect(jsonPath("$.data.amount.estimatedPrice").value(80_900_909))
             .andExpect(jsonPath("$.data.amount.pureConstructionCost").value(10_355_375))
-            .andExpect(jsonPath("$.data.amount.hasAValue").value(false))
+            .andExpect(jsonPath("$.data.amount.baseAmountPublicationStatus").value("UNCHECKED"))
+            .andExpect(jsonPath("$.data.amount.aValueAcquisitionStatus").value("WAITING_BASE_AMOUNT"))
+            .andExpect(jsonPath("$.data.amount.hasAValue").doesNotExist())
             .andExpect(jsonPath("$.data.agencies.noticeAgencyName").value("대전보건대학교"))
             .andExpect(jsonPath("$.data.eligibility.isLocalRestricted").value(true))
             .andExpect(jsonPath("$.data.eligibility.contractMethod").value("LIMITED"))
@@ -266,7 +272,9 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.amount.basePrice").value(nullValue()))
             .andExpect(jsonPath("$.data.amount.lowerBoundRate").value(nullValue()))
             .andExpect(jsonPath("$.data.amount.pureConstructionCost").value(nullValue()))
-            .andExpect(jsonPath("$.data.amount.hasAValue").value(false))
+            .andExpect(jsonPath("$.data.amount.baseAmountPublicationStatus").value("UNCHECKED"))
+            .andExpect(jsonPath("$.data.amount.aValueAcquisitionStatus").value("WAITING_BASE_AMOUNT"))
+            .andExpect(jsonPath("$.data.amount.hasAValue").doesNotExist())
             .andExpect(jsonPath("$.data.agencies.noticeAgencyName").value(nullValue()))
             .andExpect(jsonPath("$.data.agencies.demandAgencyName").value(nullValue()))
             .andExpect(jsonPath("$.data.agencies.orderingRegionName").value(nullValue()))
@@ -443,6 +451,8 @@ class BidNoticeQueryControllerTest {
             budgetAmount = budgetAmount,
             estimatedPrice = estimatedPrice,
             basePrice = basePrice,
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
+            aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
             lowerBoundRate = BigDecimal("87.745"),
         )
 
@@ -466,9 +476,10 @@ class BidNoticeQueryControllerTest {
                     budgetAmount = Money.wons(83_100_000L),
                     estimatedPrice = Money.wons(80_900_909L),
                     basePrice = null,
+                    baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
+                    aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
                     lowerBoundRate = BigDecimal("87.745"),
                     pureConstructionCost = Money.wons(10_355_375L),
-                    hasAValue = false,
                 ),
             agencies =
                 BidNoticeDetailResult.Agencies(
@@ -516,7 +527,6 @@ class BidNoticeQueryControllerTest {
                     basePrice = null,
                     lowerBoundRate = null,
                     pureConstructionCost = null,
-                    hasAValue = false,
                 ),
             agencies =
                 result.agencies.copy(
