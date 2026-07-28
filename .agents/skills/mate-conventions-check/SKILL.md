@@ -25,4 +25,3 @@ Use this skill as the local constitution gate for Mate backend work.
 - Exception: use `MateException` with domain `ErrorCode`.
 - Logging: no secrets; structured warn/error logging through `AppLog`.
 - Time: use injected `Clock`, not direct `now()`.
-- Tests: approved contracts determine expectations; assertions cover meaningful behavior and relevant edge cases.

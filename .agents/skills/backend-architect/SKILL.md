@@ -24,7 +24,6 @@ Use this skill during design workflow and architecture-sensitive backend changes
 - Avoid long transactions and external API calls inside transactional work.
 - Use domain-specific `ErrorCode` values and `MateException`.
 - Use injected `Clock` for time-dependent design.
-- Include tests for each layer touched by the design.
 
 ## Design Output Shape
 
@@ -36,7 +35,6 @@ For new features, include:
 - Flyway/schema changes
 - API endpoints
 - Error and edge cases
-- Test plan
 
 ## References
 

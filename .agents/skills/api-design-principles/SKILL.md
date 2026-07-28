@@ -17,7 +17,7 @@ Use this skill as a compact API design gate for Mate backend work.
    - `references/rest-best-practices.md` for REST resource design details.
    - `references/graphql-schema-design.md` only for GraphQL work.
    - `references/original-guidance.md` for the original downloaded long-form API guidance.
-6. For new or changed endpoints, include validation rules, failure cases, and test scenarios in the design.
+6. For new or changed endpoints, include validation rules and failure cases in the design.
 
 ## Mate Guardrails
 
@@ -36,4 +36,3 @@ When designing an API, provide:
 - Success status
 - Error codes
 - Service method signature
-- Required tests
