@@ -115,7 +115,23 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
                 ),
             )
         val itemCount = DSL.coalesce(DSL.sum(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ITEM_COUNT), BigDecimal.ZERO)
+        val succeededItemCount = DSL.coalesce(DSL.sum(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.SUCCEEDED_ITEM_COUNT), BigDecimal.ZERO)
         val failedItemCount = DSL.coalesce(DSL.sum(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.FAILED_ITEM_COUNT), BigDecimal.ZERO)
+        val excludedItemCount = DSL.coalesce(DSL.sum(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.EXCLUDED_ITEM_COUNT), BigDecimal.ZERO)
+        val invalidTerminalItemCountJobCount =
+            DSL.count().filterWhere(
+                status
+                    .`in`(
+                        NaraSourcePayloadJobStatus.PROCESSED.name,
+                        NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED.name,
+                    ).and(
+                        NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ITEM_COUNT.ne(
+                            NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.SUCCEEDED_ITEM_COUNT
+                                .plus(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.FAILED_ITEM_COUNT)
+                                .plus(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.EXCLUDED_ITEM_COUNT),
+                        ),
+                    ),
+            )
         val record =
             dsl
                 .select(
@@ -126,7 +142,10 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
                     failedCount,
                     terminalCount,
                     itemCount,
+                    succeededItemCount,
                     failedItemCount,
+                    excludedItemCount,
+                    invalidTerminalItemCountJobCount,
                 ).from(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
                 .where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.COLLECTION_RUN_ID.eq(query.collectionRunId))
                 .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.COLLECTION_OPERATION.eq(query.collectionOperation.name))
@@ -142,7 +161,10 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
             failedCount = record[failedCount].toLong(),
             terminalCount = record[terminalCount].toLong(),
             itemCount = record[itemCount].toLong(),
+            succeededItemCount = record[succeededItemCount].toLong(),
             failedItemCount = record[failedItemCount].toLong(),
+            excludedItemCount = record[excludedItemCount].toLong(),
+            invalidTerminalItemCountJobCount = record[invalidTerminalItemCountJobCount].toLong(),
         )
     }
 
@@ -313,6 +335,9 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
             excludedItemCount = required(excludedItemCount, "저장된 나라장터 원문 처리 Job 제외 item 수가 없습니다."),
             duplicate = duplicate,
             deletedAt = deletedAt,
+            collectionRunId = collectionRunId,
+            collectionOperation = collectionOperation.toCollectionOperation(),
+            pageNo = pageNo,
         )
 
     private fun String?.toPayloadType(): NaraSourcePayloadType =

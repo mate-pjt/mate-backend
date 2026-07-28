@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.application.service.bid
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeParticipationRegionReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
@@ -35,6 +37,8 @@ class BidNoticeQueryResultMapperTest {
                             budgetAmount = null,
                             estimatedPrice = null,
                             basePrice = null,
+                            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
+                            aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
                             lowerBoundRate = null,
                             participationRegionStatus = BidNoticeEnrichmentStatus.HAS_ROWS,
                             participationRegionDisplayName = "대전광역시 외 1개",

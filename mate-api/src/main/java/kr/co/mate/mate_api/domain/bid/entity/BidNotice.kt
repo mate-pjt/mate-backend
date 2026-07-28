@@ -22,12 +22,9 @@ class BidNotice(
     orderingRegionName: String? = null,
     budgetAmount: Money? = Money.ZERO,
     estimatedPrice: Money? = null,
-    basePrice: Money? = null,
     contractMethod: ContractMethod? = null,
     successfulBidMethod: String? = null,
     lowerBoundRate: BigDecimal? = null,
-    isHasAValue: Boolean = false,
-    pureConstructionCost: Money? = null,
     isLocalRestricted: Boolean = false,
     isIndustryRestricted: Boolean = false,
     isSiteExplanationRequired: Boolean = false,
@@ -79,9 +76,6 @@ class BidNotice(
     var estimatedPrice: Money? = estimatedPrice
         protected set
 
-    var basePrice: Money? = basePrice
-        protected set
-
     var contractMethod: ContractMethod? = contractMethod
         protected set
 
@@ -89,12 +83,6 @@ class BidNotice(
         protected set
 
     var lowerBoundRate: BigDecimal? = lowerBoundRate
-        protected set
-
-    var isHasAValue: Boolean = isHasAValue
-        protected set
-
-    var pureConstructionCost: Money? = pureConstructionCost
         protected set
 
     var isLocalRestricted: Boolean = isLocalRestricted
@@ -144,12 +132,9 @@ class BidNotice(
         this.orderingRegionName = updated.orderingRegionName
         this.budgetAmount = updated.budgetAmount
         this.estimatedPrice = updated.estimatedPrice
-        this.basePrice = updated.basePrice
         this.contractMethod = updated.contractMethod
         this.successfulBidMethod = updated.successfulBidMethod
         this.lowerBoundRate = updated.lowerBoundRate
-        this.isHasAValue = updated.isHasAValue
-        this.pureConstructionCost = updated.pureConstructionCost
         this.isLocalRestricted = updated.isLocalRestricted
         this.isIndustryRestricted = updated.isIndustryRestricted
         this.isSiteExplanationRequired = updated.isSiteExplanationRequired

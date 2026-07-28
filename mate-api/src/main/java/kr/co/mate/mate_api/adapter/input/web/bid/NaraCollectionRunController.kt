@@ -4,14 +4,17 @@ import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import jakarta.validation.Valid
 import kr.co.mate.mate_api.adapter.input.web.bid.request.NaraCollectionRunCreateRequest
+import kr.co.mate.mate_api.adapter.input.web.bid.request.NaraCollectionRunOperationFailureRequest
 import kr.co.mate.mate_api.adapter.input.web.bid.request.toCommand
 import kr.co.mate.mate_api.adapter.input.web.bid.response.NaraCollectionRunCreateResponse
 import kr.co.mate.mate_api.adapter.input.web.bid.response.NaraCollectionRunOperationCompleteResponse
+import kr.co.mate.mate_api.adapter.input.web.bid.response.NaraCollectionRunOperationFailureResponse
 import kr.co.mate.mate_api.adapter.input.web.bid.response.NaraCollectionRunOperationReadinessResponse
 import kr.co.mate.mate_api.adapter.input.web.bid.response.toResponse
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunCreateUseCase
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteCommand
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteUseCase
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationFailureUseCase
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessQuery
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessUseCase
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -35,6 +38,7 @@ import org.springframework.web.bind.annotation.RestController
 class NaraCollectionRunController(
     private val createUseCase: NaraCollectionRunCreateUseCase,
     private val completeUseCase: NaraCollectionRunOperationCompleteUseCase,
+    private val failureUseCase: NaraCollectionRunOperationFailureUseCase,
     private val readinessUseCase: NaraCollectionRunOperationReadinessUseCase,
 ) {
     /**
@@ -87,6 +91,28 @@ class NaraCollectionRunController(
                     operation = operation,
                 ),
             )
+
+        return ResponseEntity.ok(CommonResponse.success(result.toResponse()))
+    }
+
+    /** Airflow가 작업 실패와 그로 인해 진행할 수 없는 후속 작업 종료를 알린다. */
+    @Operation(
+        summary = "나라장터 수집 작업 실패",
+        description =
+            "실패한 작업을 FAILED로 확정하고, 시작하지 않은 후속 작업은 SKIPPED, " +
+                "이미 시작된 후속 작업은 ABORTED로 원자적으로 종료한다.",
+    )
+    @PostMapping(
+        "/{collectionRunId}/operations/{operation}/failure",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE],
+    )
+    fun fail(
+        @PathVariable collectionRunId: Long,
+        @PathVariable operation: NaraCollectionRunOperation,
+        @Valid @RequestBody request: NaraCollectionRunOperationFailureRequest,
+    ): ResponseEntity<CommonResponse<NaraCollectionRunOperationFailureResponse>> {
+        val result = failureUseCase.fail(request.toCommand(collectionRunId, operation))
 
         return ResponseEntity.ok(CommonResponse.success(result.toResponse()))
     }

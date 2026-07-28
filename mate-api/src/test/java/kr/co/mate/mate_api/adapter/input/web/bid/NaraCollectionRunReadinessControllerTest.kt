@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.input.web.bid
 
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunCreateUseCase
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteUseCase
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationFailureUseCase
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessQuery
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessResult
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessUseCase
@@ -39,6 +40,9 @@ class NaraCollectionRunReadinessControllerTest {
 
     @MockitoBean
     private lateinit var completeUseCase: NaraCollectionRunOperationCompleteUseCase
+
+    @MockitoBean
+    private lateinit var failureUseCase: NaraCollectionRunOperationFailureUseCase
 
     @MockitoBean
     private lateinit var readinessUseCase: NaraCollectionRunOperationReadinessUseCase

@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.participationregion
 
 import kr.co.mate.mate_api.application.port.input.bid.participationregion.BidNoticeParticipationRegionSourcePayloadIngestCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.BidNoticeParticipationRegionSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionNormalizeCommand
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionSourcePayloadInsertCommand
@@ -20,6 +21,7 @@ import kr.co.mate.mate_api.application.service.bid.participationregion.event.Bid
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionSourcePayloadStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.event.MateEvent
@@ -48,6 +50,10 @@ class BidNoticeParticipationRegionSourcePayloadIngestionServiceTest {
         BidNoticeParticipationRegionSourcePayloadIngestionService(
             sourcePayloadPort = sourcePayloadPort,
             processingJobPort = processingJobPort,
+            operationAcceptancePort =
+                NaraCollectionRunOperationAcceptancePort { _, _ ->
+                    NaraCollectionRunOperationStatus.PENDING
+                },
             eventPublisher = eventPublisher,
             clock = Clock.fixed(Instant.parse("2026-07-09T01:00:00Z"), ZoneId.of("Asia/Seoul")),
         )
@@ -229,6 +235,9 @@ class BidNoticeParticipationRegionSourcePayloadIngestionServiceTest {
                 excludedItemCount = 0,
                 duplicate = duplicate,
                 deletedAt = deletedAt,
+                collectionRunId = command.collectionRunId,
+                collectionOperation = command.collectionOperation,
+                pageNo = command.pageNo,
             )
         }
 

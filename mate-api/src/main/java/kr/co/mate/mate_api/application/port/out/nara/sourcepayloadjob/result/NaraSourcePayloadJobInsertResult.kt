@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import java.time.OffsetDateTime
@@ -18,4 +19,7 @@ data class NaraSourcePayloadJobInsertResult(
     val excludedItemCount: Int,
     val duplicate: Boolean,
     val deletedAt: OffsetDateTime?,
+    val collectionRunId: Long? = null,
+    val collectionOperation: NaraCollectionRunOperation? = null,
+    val pageNo: Int? = null,
 )

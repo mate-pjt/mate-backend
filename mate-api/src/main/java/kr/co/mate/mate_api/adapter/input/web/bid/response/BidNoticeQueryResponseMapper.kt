@@ -50,9 +50,10 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
                 budgetAmount = amount.budgetAmount?.longValue(),
                 estimatedPrice = amount.estimatedPrice?.longValue(),
                 basePrice = amount.basePrice?.longValue(),
+                baseAmountPublicationStatus = amount.baseAmountPublicationStatus,
+                aValueAcquisitionStatus = amount.aValueAcquisitionStatus,
                 lowerBoundRate = amount.lowerBoundRate,
                 pureConstructionCost = amount.pureConstructionCost?.longValue(),
-                hasAValue = amount.hasAValue,
             ),
         agencies =
             BidNoticeDetailResponse.AgenciesResponse(
@@ -114,6 +115,8 @@ private fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
         budgetAmount = budgetAmount?.longValue(),
         estimatedPrice = estimatedPrice?.longValue(),
         basePrice = basePrice?.longValue(),
+        baseAmountPublicationStatus = baseAmountPublicationStatus,
+        aValueAcquisitionStatus = aValueAcquisitionStatus,
         lowerBoundRate = lowerBoundRate,
         participationRegionStatus = participationRegionStatus,
         participationRegionDisplayName = participationRegionDisplayName,

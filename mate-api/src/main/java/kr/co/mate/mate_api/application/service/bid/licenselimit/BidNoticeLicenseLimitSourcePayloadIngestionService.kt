@@ -60,7 +60,7 @@ class BidNoticeLicenseLimitSourcePayloadIngestionService(
                     zoneId = clock.zone,
                 ),
             )
-        validateConsistency(job, saved, command.requestKey)
+        validateConsistency(job, saved, command)
         eventPublisher.publishEvent(MateEvent.create(BidNoticeLicenseLimitSourcePayloadReceivedPayload(job.jobId), clock))
         return saved.toIngestResult(job)
     }
@@ -80,7 +80,13 @@ class BidNoticeLicenseLimitSourcePayloadIngestionService(
                 "삭제된 면허제한 원문 처리 Job의 requestKey는 재사용할 수 없습니다. requestKey=${command.requestKey}",
             )
         }
-        if (job.payloadType != NaraSourcePayloadType.LICENSE_LIMIT || job.requestKey != command.requestKey) {
+        if (
+            job.payloadType != NaraSourcePayloadType.LICENSE_LIMIT ||
+            job.requestKey != command.requestKey ||
+            job.collectionRunId != command.collectionRunId ||
+            job.collectionOperation != command.collectionOperation ||
+            job.pageNo != command.positivePageNoOrNull()
+        ) {
             consistencyError("기존 면허제한 원문 처리 Job이 요청과 일치하지 않습니다. jobId=${job.jobId}")
         }
 
@@ -88,20 +94,27 @@ class BidNoticeLicenseLimitSourcePayloadIngestionService(
             sourcePayloadPort.findByProcessingJobId(job.jobId)
                 ?: consistencyError("기존 면허제한 원문 처리 Job과 연결된 원문을 찾을 수 없습니다. jobId=${job.jobId}")
         val duplicateJob = job.copy(duplicate = true)
-        validateConsistency(duplicateJob, saved, command.requestKey)
+        validateConsistency(duplicateJob, saved, command)
         return saved.toIngestResult(duplicateJob)
     }
 
     private fun validateConsistency(
         job: NaraSourcePayloadJobInsertResult,
         saved: BidNoticeLicenseLimitSourcePayloadResult,
-        requestKey: String,
+        command: BidNoticeLicenseLimitSourcePayloadIngestCommand,
     ) {
         if (
             job.payloadType != NaraSourcePayloadType.LICENSE_LIMIT ||
             saved.processingJobId != job.jobId ||
             saved.requestKey != job.requestKey ||
-            saved.requestKey != requestKey
+            saved.requestKey != command.requestKey ||
+            saved.collectionRunId != command.collectionRunId ||
+            saved.collectionOperation != command.collectionOperation ||
+            saved.requestScope != command.requestScope ||
+            saved.bidNtceNo != command.bidNtceNo ||
+            saved.bidNtceOrd != command.bidNtceOrd ||
+            saved.requestParams != command.requestParams ||
+            saved.itemCount != job.itemCount
         ) {
             consistencyError(
                 "면허제한 원문 처리 Job과 원문 연결이 일치하지 않습니다. " +

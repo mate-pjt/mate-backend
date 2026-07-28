@@ -18,4 +18,10 @@ enum class NaraCollectionRunOperationStatus {
 
     /** 작업 자체가 실패한 상태다. */
     FAILED,
+
+    /** 선행 작업 실패로 시작하지 못한 상태다. */
+    SKIPPED,
+
+    /** 작업은 시작됐지만 선행 작업 실패로 실행 진행이 중단된 상태다. */
+    ABORTED,
 }

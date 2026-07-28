@@ -145,8 +145,16 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
     )
     fun ingest_terminalOperationWithExistingRequestKey_returnsDuplicate(status: NaraCollectionRunOperationStatus) {
         operationStatus = status
-        repository.result = insertResult(duplicate = true)
-        stubJob(duplicate = true)
+        repository.result =
+            insertResult(duplicate = true).copy(
+                collectionRunId = 101,
+                collectionOperation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+            )
+        stubJob(
+            duplicate = true,
+            collectionRunId = 101,
+            collectionOperation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+        )
 
         val response =
             service.ingest(
@@ -346,12 +354,18 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
             collectionRunId = null,
             collectionOperation = null,
             duplicate = duplicate,
+            source = "NARA",
+            sourceOperation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK.name,
+            collectionMode = SourceCollectionMode.INCREMENTAL.name,
+            requestParams = requestParams(),
         )
 
     private fun stubJob(
         status: NaraSourcePayloadJobStatus = NaraSourcePayloadJobStatus.RECEIVED,
         duplicate: Boolean = false,
         deletedAt: OffsetDateTime? = null,
+        collectionRunId: Long? = null,
+        collectionOperation: NaraCollectionRunOperation? = null,
     ) {
         jobResult =
             NaraSourcePayloadJobInsertResult(
@@ -365,6 +379,9 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
                 excludedItemCount = 0,
                 duplicate = duplicate,
                 deletedAt = deletedAt,
+                collectionRunId = collectionRunId,
+                collectionOperation = collectionOperation,
+                pageNo = 1,
             )
     }
 

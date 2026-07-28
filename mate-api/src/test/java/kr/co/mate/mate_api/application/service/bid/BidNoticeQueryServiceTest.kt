@@ -9,6 +9,8 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQu
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
@@ -171,6 +173,8 @@ class BidNoticeQueryServiceTest {
             budgetAmount = Money.wons(83_100_000L),
             estimatedPrice = Money.wons(80_900_909L),
             basePrice = null,
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
+            aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
             lowerBoundRate = BigDecimal("87.745"),
         )
 
@@ -191,10 +195,11 @@ class BidNoticeQueryServiceTest {
             budgetAmount = Money.wons(83_100_000L),
             estimatedPrice = Money.wons(80_900_909L),
             basePrice = null,
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
+            aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
             contractMethod = ContractMethod.LIMITED,
             successfulBidMethod = "적격심사",
             lowerBoundRate = BigDecimal("87.745"),
-            hasAValue = false,
             pureConstructionCost = Money.wons(10_355_375L),
             isLocalRestricted = true,
             isIndustryRestricted = false,

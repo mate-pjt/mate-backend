@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import io.swagger.v3.oas.annotations.media.Schema
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
@@ -60,12 +62,14 @@ data class BidNoticeDetailResponse(
         val estimatedPrice: Long?,
         @field:Schema(description = "기초금액", example = "null")
         val basePrice: Long?,
+        @field:Schema(description = "기초금액 공개 상태", example = "UNCHECKED")
+        val baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus,
+        @field:Schema(description = "A 획득 상태", example = "WAITING_BASE_AMOUNT")
+        val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
         @field:Schema(description = "낙찰하한율", example = "87.745")
         val lowerBoundRate: BigDecimal?,
         @field:Schema(description = "순공사비", example = "10355375")
         val pureConstructionCost: Long?,
-        @field:Schema(description = "A값 존재 여부", example = "false")
-        val hasAValue: Boolean,
     )
 
     data class AgenciesResponse(

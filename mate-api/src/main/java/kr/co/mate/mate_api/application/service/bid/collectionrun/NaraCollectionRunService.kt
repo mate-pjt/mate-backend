@@ -6,6 +6,9 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollecti
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteCommand
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteResult
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteUseCase
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationFailureCommand
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationFailureResult
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationFailureUseCase
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessQuery
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessResult
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessUseCase
@@ -13,8 +16,10 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollecti
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationCompleteSaveResult
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationFailureSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationReadinessContext
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
@@ -29,6 +34,8 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
 
+private val ERROR_CODE_PATTERN = Regex("[A-Z][A-Z0-9_.-]{0,99}")
+
 /**
  * 나라장터 수집 실행 생성·완료와 작업 완료 준비 상태 조회를 조립하는 application service다.
  */
@@ -41,6 +48,7 @@ class NaraCollectionRunService(
     private val clock: Clock,
 ) : NaraCollectionRunCreateUseCase,
     NaraCollectionRunOperationCompleteUseCase,
+    NaraCollectionRunOperationFailureUseCase,
     NaraCollectionRunOperationReadinessUseCase {
     /**
      * 수집 실행 묶음을 만들고 요청한 작업들을 대기 상태로 등록한다.
@@ -66,6 +74,23 @@ class NaraCollectionRunService(
         return port
             .completeOperation(command.toSaveCommand(completedAt = OffsetDateTime.now(clock)))
             .toCompleteResult()
+    }
+
+    /** 실패한 작업과 아직 끝나지 않은 후속 작업을 한 transaction에서 terminal 상태로 확정한다. */
+    @Transactional
+    override fun fail(command: NaraCollectionRunOperationFailureCommand): NaraCollectionRunOperationFailureResult {
+        command.validate()
+
+        return port
+            .failOperation(
+                NaraCollectionRunOperationFailureSaveCommand(
+                    collectionRunId = command.collectionRunId,
+                    operation = command.operation,
+                    errorCode = command.errorCode.trim(),
+                    errorMessage = command.errorMessage.trim(),
+                    failedAt = OffsetDateTime.now(clock),
+                ),
+            ).toFailureResult()
     }
 
     /** 공통 Job 집계와 작업별 0건 규칙을 조합해 완료 준비 상태를 조회한다. */
@@ -123,6 +148,7 @@ class NaraCollectionRunService(
             NaraCollectionRunOperation.BID_NOTICE_LIST,
             NaraCollectionRunOperation.LICENSE_LIMIT,
             NaraCollectionRunOperation.PARTICIPATION_REGION,
+            NaraCollectionRunOperation.BASE_AMOUNT,
             -> true
             else -> false
         }
@@ -146,7 +172,10 @@ class NaraCollectionRunService(
                 readiness.failedCount,
                 readiness.terminalCount,
                 readiness.itemCount,
+                readiness.succeededItemCount,
                 readiness.failedItemCount,
+                readiness.excludedItemCount,
+                readiness.invalidTerminalItemCountJobCount,
             )
         if (counts.any { it < 0 }) internalError("나라장터 원문 처리 Job 집계에 음수 값이 있습니다. readiness=$readiness")
         if (readiness.pendingCount + readiness.terminalCount != readiness.totalCount) {
@@ -154,6 +183,9 @@ class NaraCollectionRunService(
         }
         if (readiness.failedItemCount > readiness.itemCount) {
             internalError("나라장터 원문 처리 Job의 실패 item 수가 전체 item 수보다 큽니다. readiness=$readiness")
+        }
+        if (readiness.invalidTerminalItemCountJobCount > 0) {
+            internalError("나라장터 원문 처리 Job의 item 처리 건수 등식이 일치하지 않습니다. readiness=$readiness")
         }
     }
 
@@ -167,6 +199,7 @@ class NaraCollectionRunService(
             NaraCollectionRunOperation.LICENSE_LIMIT,
             NaraCollectionRunOperation.PARTICIPATION_REGION,
             -> context.noticeCount == 0L || readiness.totalCount > 0
+            NaraCollectionRunOperation.BASE_AMOUNT -> readiness.totalCount > 0
             else -> invalidInput("아직 완료 준비 상태 조회를 지원하지 않는 수집 작업입니다. operation=${context.operation}")
         }
     }
@@ -200,6 +233,18 @@ class NaraCollectionRunService(
         }
         if (windowStart.isAfter(windowEnd)) {
             invalidInput("windowStart는 windowEnd보다 늦을 수 없습니다.")
+        }
+    }
+
+    private fun NaraCollectionRunOperationFailureCommand.validate() {
+        if (collectionRunId <= 0) invalidInput("collectionRunId는 양수여야 합니다.")
+        val normalizedErrorCode = errorCode.trim()
+        val normalizedErrorMessage = errorMessage.trim()
+        if (!ERROR_CODE_PATTERN.matches(normalizedErrorCode)) {
+            invalidInput("errorCode는 대문자로 시작하고 대문자, 숫자, 점, 밑줄, 하이픈만 사용할 수 있습니다.")
+        }
+        if (normalizedErrorMessage.isEmpty() || normalizedErrorMessage.length > 1_000) {
+            invalidInput("errorMessage는 1자 이상 1000자 이하여야 합니다.")
         }
     }
 
@@ -249,6 +294,17 @@ class NaraCollectionRunService(
             hasRowsCount = hasRowsCount,
             noRowsCount = noRowsCount,
             failedCount = failedCount,
+            duplicate = duplicate,
+        )
+
+    private fun NaraCollectionRunOperationFailureSaveResult.toFailureResult(): NaraCollectionRunOperationFailureResult =
+        NaraCollectionRunOperationFailureResult(
+            collectionRunId = collectionRunId,
+            runStatus = runStatus,
+            operation = operation,
+            operationStatus = operationStatus,
+            skippedOperations = skippedOperations,
+            abortedOperations = abortedOperations,
             duplicate = duplicate,
         )
 
