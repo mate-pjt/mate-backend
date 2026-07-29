@@ -3,10 +3,13 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
+import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.common.vo.Money
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
@@ -23,7 +26,9 @@ import org.springframework.context.annotation.Primary
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.interceptor.TransactionInterceptor
+import org.springframework.transaction.support.TransactionTemplate
 import java.math.BigDecimal
 import java.sql.Timestamp
 import java.time.Clock
@@ -31,6 +36,11 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -41,6 +51,9 @@ class BidNoticePersistenceAdapterTest {
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
+
+    @Autowired
+    private lateinit var transactionManager: PlatformTransactionManager
 
     @BeforeEach
     fun setUp() {
@@ -232,6 +245,7 @@ class BidNoticePersistenceAdapterTest {
                         noticeName = "수정 공고",
                         budgetAmount = Money.wons(2000L),
                         isLocalRestricted = true,
+                        sourceVersionAt = OffsetDateTime.parse("2026-07-29T10:00:00+09:00"),
                     ),
                 ),
             )
@@ -244,6 +258,189 @@ class BidNoticePersistenceAdapterTest {
         assertThat(row["notice_name"]).isEqualTo("수정 공고")
         assertThat(row["budget_amount"]).isEqualTo(2000L)
         assertThat(row["is_local_restricted"]).isEqualTo(true)
+    }
+
+    @Test
+    @DisplayName("같거나 오래된 원본 버전은 정상 no-op으로 집계하고 최신 공고를 보존한다")
+    fun upsertAll_equalAndOlderVersions_preserveLatestAsUnchanged() {
+        val latestVersion = OffsetDateTime.parse("2026-07-29T10:00:00+09:00")
+        bidNoticePersistencePort.upsertAll(
+            listOf(command(noticeName = "최신 공고", sourceVersionAt = latestVersion)),
+        )
+
+        val equalResult =
+            bidNoticePersistencePort.upsertAll(
+                listOf(command(noticeName = "같은 버전의 다른 내용", sourceVersionAt = latestVersion)),
+            )
+        val olderResult =
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(
+                        noticeName = "과거 공고",
+                        sourceVersionAt = latestVersion.minusSeconds(1),
+                    ),
+                ),
+            )
+
+        assertThat(equalResult.insertedCount).isZero()
+        assertThat(equalResult.updatedCount).isZero()
+        assertThat(equalResult.unchangedCount).isOne()
+        assertThat(olderResult.insertedCount).isZero()
+        assertThat(olderResult.updatedCount).isZero()
+        assertThat(olderResult.unchangedCount).isOne()
+        assertThat(findRow("2024001", "00")["notice_name"]).isEqualTo("최신 공고")
+        assertThat(findRow("2024001", "00")["source_version_at"].toInstant()).isEqualTo(latestVersion.toInstant())
+    }
+
+    @Test
+    @DisplayName("기존 공고의 원본 버전이 null이면 최초 유효 버전으로 갱신한다")
+    fun upsertAll_existingNullSourceVersion_acceptsFirstKnownVersion() {
+        bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "버전 미상")))
+        jdbcTemplate.update(
+            "UPDATE bid_notices SET source_version_at = NULL WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
+            "2024001",
+            "00",
+        )
+        val sourceVersion = OffsetDateTime.parse("2026-07-29T08:00:00+09:00")
+
+        val result =
+            bidNoticePersistencePort.upsertAll(
+                listOf(command(noticeName = "버전 확인", sourceVersionAt = sourceVersion)),
+            )
+
+        assertThat(result.updatedCount).isOne()
+        assertThat(result.unchangedCount).isZero()
+        assertThat(findRow("2024001", "00")["notice_name"]).isEqualTo("버전 확인")
+        assertThat(findRow("2024001", "00")["source_version_at"].toInstant()).isEqualTo(sourceVersion.toInstant())
+    }
+
+    @Test
+    @DisplayName("insert update equal older가 섞인 batch는 건수와 활성 공고 key를 정확히 반환한다")
+    fun upsertAll_mixedFreshness_returnsExactCountsAndActiveKeys() {
+        val baseVersion = OffsetDateTime.parse("2026-07-29T09:00:00+09:00")
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(bidNtceNo = "UPDATE", noticeName = "update-before", sourceVersionAt = baseVersion),
+                command(bidNtceNo = "EQUAL", noticeName = "equal-before", sourceVersionAt = baseVersion),
+                command(bidNtceNo = "OLDER", noticeName = "older-before", sourceVersionAt = baseVersion),
+            ),
+        )
+
+        val result =
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(bidNtceNo = "NEW", noticeName = "new", sourceVersionAt = baseVersion),
+                    command(
+                        bidNtceNo = "UPDATE",
+                        noticeName = "update-after",
+                        sourceVersionAt = baseVersion.plusSeconds(1),
+                    ),
+                    command(bidNtceNo = "EQUAL", noticeName = "equal-after", sourceVersionAt = baseVersion),
+                    command(
+                        bidNtceNo = "OLDER",
+                        noticeName = "older-after",
+                        sourceVersionAt = baseVersion.minusSeconds(1),
+                    ),
+                ),
+            )
+
+        assertThat(result.insertedCount).isOne()
+        assertThat(result.updatedCount).isOne()
+        assertThat(result.unchangedCount).isEqualTo(2)
+        assertThat(result.totalCount).isEqualTo(4)
+        assertThat(result.activeNoticeKeys)
+            .containsExactlyInAnyOrder(
+                BidNoticeSourceKey("NEW", "00"),
+                BidNoticeSourceKey("UPDATE", "00"),
+                BidNoticeSourceKey("EQUAL", "00"),
+                BidNoticeSourceKey("OLDER", "00"),
+            )
+        assertThat(findRow("UPDATE", "00")["notice_name"]).isEqualTo("update-after")
+        assertThat(findRow("EQUAL", "00")["notice_name"]).isEqualTo("equal-before")
+        assertThat(findRow("OLDER", "00")["notice_name"]).isEqualTo("older-before")
+    }
+
+    @Test
+    @DisplayName("최신 갱신이 row lock을 가진 동안 대기한 과거 버전은 commit 후 no-op한다")
+    fun upsertAll_olderVersionBlockedByNewerTransaction_noOpsAfterNewerCommit() {
+        val baselineVersion = OffsetDateTime.parse("2026-07-29T08:00:00+09:00")
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(
+                    bidNtceNo = "CONCURRENT",
+                    noticeName = "기존",
+                    sourceVersionAt = baselineVersion,
+                ),
+            ),
+        )
+
+        val executor = Executors.newFixedThreadPool(2)
+        val newerUpdated = CountDownLatch(1)
+        val releaseNewerCommit = CountDownLatch(1)
+        val olderBackendPid = CompletableFuture<Int>()
+        val allowOlderWrite = CountDownLatch(1)
+        val newerVersion = OffsetDateTime.parse("2026-07-29T10:00:00+09:00")
+        val olderVersion = OffsetDateTime.parse("2026-07-29T09:00:00+09:00")
+        val newer =
+            executor.submit {
+                TransactionTemplate(transactionManager).executeWithoutResult {
+                    val result =
+                        bidNoticePersistencePort.upsertAll(
+                            listOf(
+                                command(
+                                    bidNtceNo = "CONCURRENT",
+                                    noticeName = "최신",
+                                    sourceVersionAt = newerVersion,
+                                ),
+                            ),
+                        )
+                    check(result.updatedCount == 1)
+                    newerUpdated.countDown()
+                    check(releaseNewerCommit.await(30, TimeUnit.SECONDS))
+                }
+            }
+        val older: Future<BidNoticeUpsertResult?> =
+            executor.submit<BidNoticeUpsertResult?> {
+                TransactionTemplate(transactionManager).execute {
+                    val backendPid =
+                        requireNotNull(
+                            jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Int::class.java),
+                        )
+                    olderBackendPid.complete(backendPid)
+                    check(allowOlderWrite.await(30, TimeUnit.SECONDS))
+                    bidNoticePersistencePort.upsertAll(
+                        listOf(
+                            command(
+                                bidNtceNo = "CONCURRENT",
+                                noticeName = "과거",
+                                sourceVersionAt = olderVersion,
+                            ),
+                        ),
+                    )
+                }
+            }
+
+        try {
+            assertThat(newerUpdated.await(5, TimeUnit.SECONDS)).isTrue()
+            val backendPid = olderBackendPid.get(5, TimeUnit.SECONDS)
+            allowOlderWrite.countDown()
+            assertThat(awaitBidNoticeWriteLockWait(backendPid)).isTrue()
+
+            releaseNewerCommit.countDown()
+            newer.get(5, TimeUnit.SECONDS)
+            val olderResult = requireNotNull(older.get(5, TimeUnit.SECONDS))
+            assertThat(olderResult.insertedCount).isZero()
+            assertThat(olderResult.updatedCount).isZero()
+            assertThat(olderResult.unchangedCount).isOne()
+        } finally {
+            allowOlderWrite.countDown()
+            releaseNewerCommit.countDown()
+            executor.shutdownNow()
+        }
+
+        val row = findRow("CONCURRENT", "00")
+        assertThat(row["notice_name"]).isEqualTo("최신")
+        assertThat(row["source_version_at"].toInstant()).isEqualTo(newerVersion.toInstant())
     }
 
     @Test
@@ -321,22 +518,18 @@ class BidNoticePersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("한 batch의 동일 key는 마지막 command 값으로 한 번 저장된다")
-    fun upsertAll_duplicateKeyInBatch_persistsLastCommandOnce() {
-        val result =
+    @DisplayName("한 batch의 동일 key는 배열 순서로 임의 선택하지 않는다")
+    fun upsertAll_duplicateKeyInBatch_rejectsAmbiguousCommands() {
+        assertThatThrownBy {
             bidNoticePersistencePort.upsertAll(
                 listOf(
                     command(noticeName = "첫 번째 공고"),
                     command(noticeName = "마지막 공고", budgetAmount = Money.wons(3000L)),
                 ),
             )
+        }.isInstanceOf(MateException::class.java)
 
-        val row = findRow("2024001", "00")
-        assertThat(result.insertedCount).isEqualTo(1)
-        assertThat(result.updatedCount).isZero()
-        assertThat(countRows()).isEqualTo(1)
-        assertThat(row["notice_name"]).isEqualTo("마지막 공고")
-        assertThat(row["budget_amount"]).isEqualTo(3000L)
+        assertThat(countRows()).isZero()
     }
 
     @Test
@@ -435,7 +628,14 @@ class BidNoticePersistenceAdapterTest {
             "00",
         )
 
-        bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "수정 공고")))
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(
+                    noticeName = "수정 공고",
+                    sourceVersionAt = OffsetDateTime.parse("2026-07-29T10:00:00+09:00"),
+                ),
+            ),
+        )
 
         val row = findRow("2024001", "00")
         assertThat(row["created_at"].toInstant()).isEqualTo(oldTimestamp.toInstant())
@@ -458,8 +658,10 @@ class BidNoticePersistenceAdapterTest {
 
         val row = findRow("2024001", "00")
         assertThat(result.insertedCount).isZero()
-        assertThat(result.updatedCount).isEqualTo(1)
-        assertThat(row["notice_name"]).isEqualTo("삭제 후 수정 공고")
+        assertThat(result.updatedCount).isZero()
+        assertThat(result.unchangedCount).isEqualTo(1)
+        assertThat(result.activeNoticeKeys).isEmpty()
+        assertThat(row["notice_name"]).isEqualTo("삭제 전 공고")
         assertThat(row["deleted_at"]).isNotNull()
         assertThat(bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "00")).isNull()
         assertThat(countStateRows("bid_notice_base_amounts")).isZero()
@@ -514,10 +716,12 @@ class BidNoticePersistenceAdapterTest {
         noticeName: String = "테스트 공고",
         budgetAmount: Money? = Money.wons(1000L),
         isLocalRestricted: Boolean = false,
+        sourceVersionAt: OffsetDateTime = OffsetDateTime.parse("2026-07-29T09:00:00+09:00"),
     ): BidNoticeUpsertCommand =
         BidNoticeUpsertCommand(
             bidNtceNo = bidNtceNo,
             bidNtceOrd = bidNtceOrd,
+            sourceVersionAt = sourceVersionAt,
             noticeName = noticeName,
             budgetAmount = budgetAmount,
             isLocalRestricted = isLocalRestricted,
@@ -527,6 +731,7 @@ class BidNoticePersistenceAdapterTest {
         BidNoticeUpsertCommand(
             bidNtceNo = "COMPLETE-001",
             bidNtceOrd = "02",
+            sourceVersionAt = OffsetDateTime.parse("2026-07-29T09:00:00+09:00"),
             noticeName = "전체 필드 공고",
             bidType = BidType.SERVICE,
             status = BidNoticeStatus.MODIFIED,
@@ -565,6 +770,23 @@ class BidNoticePersistenceAdapterTest {
         )
 
     private fun countRows(): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM bid_notices", Int::class.java) ?: 0
+
+    private fun awaitBidNoticeWriteLockWait(backendPid: Int): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (System.nanoTime() < deadline) {
+            val blocked =
+                jdbcTemplate.queryForObject(
+                    """
+                    SELECT cardinality(pg_blocking_pids(?)) > 0
+                    """.trimIndent(),
+                    Boolean::class.java,
+                    backendPid,
+                ) ?: false
+            if (blocked) return true
+            Thread.sleep(10)
+        }
+        return false
+    }
 
     private fun findStateRow(
         tableName: String,

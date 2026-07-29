@@ -42,7 +42,12 @@ class BidNoticeSyncService(
                 continue
             }
 
-            val upsertResult = bidNoticePersistencePort.upsertAll(notices.map { it.toUpsertCommand() })
+            val upsertResult =
+                bidNoticePersistencePort.upsertAll(
+                    notices
+                        .map { it.toUpsertCommand() }
+                        .consolidateBySourceVersion(),
+                )
 
             savedCount += upsertResult.insertedCount
             updatedCount += upsertResult.updatedCount

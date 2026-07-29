@@ -58,6 +58,7 @@ class BidNoticeListSourcePayloadJobHandlerTest {
                 collectionRunId = null,
                 collectionOperation = null,
                 parseResult = NaraBidNoticeListParseResult(emptyList(), emptyList()),
+                upsertCommands = emptyList(),
             )
 
         assertThat(result.payloadType).isEqualTo(NaraSourcePayloadType.BID_NOTICE_LIST)

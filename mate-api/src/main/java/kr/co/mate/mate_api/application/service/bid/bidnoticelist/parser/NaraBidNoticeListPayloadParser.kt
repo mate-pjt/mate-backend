@@ -1,12 +1,15 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
 
+import kr.co.mate.mate_api.application.service.bid.NaraBidNoticeSourceVersionResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_DATE_TIME
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_ENVELOPE
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_NUMBER
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_SOURCE_VERSION
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.ITEM_NOT_OBJECT
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_NO
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_ORDER
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.NARA_RESULT_ERROR
+import kr.co.mate.mate_api.application.service.bid.selectNaraBidNoticeSourceVersion
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
 import java.time.LocalDateTime
@@ -64,14 +67,35 @@ class NaraBidNoticeListPayloadParser {
             } else {
                 val bidNtceNo = item.fieldText(BID_NTCE_NO) ?: ""
                 val bidNtceOrd = item.fieldText(BID_NTCE_ORD) ?: ""
-                parsedItems +=
-                    NaraBidNoticeListParsedItem(
-                        itemIndex = index,
-                        bidNtceNo = bidNtceNo,
-                        bidNtceOrd = bidNtceOrd,
-                        sourceItemKey = sourceItemKey(bidNtceNo, bidNtceOrd),
-                        rawItemJson = item,
-                    )
+                when (
+                    val sourceVersion =
+                        selectNaraBidNoticeSourceVersion(
+                            chgDt = item.fieldText(CHG_DT),
+                            rgstDt = item.fieldText(RGST_DT),
+                        )
+                ) {
+                    is NaraBidNoticeSourceVersionResult.Success ->
+                        parsedItems +=
+                            NaraBidNoticeListParsedItem(
+                                itemIndex = index,
+                                bidNtceNo = bidNtceNo,
+                                bidNtceOrd = bidNtceOrd,
+                                sourceVersionAt = sourceVersion.sourceVersionAt,
+                                sourceItemKey = sourceItemKey(bidNtceNo, bidNtceOrd),
+                                rawItemJson = item,
+                            )
+
+                    is NaraBidNoticeSourceVersionResult.Failure ->
+                        itemFailures +=
+                            itemFailure(
+                                index,
+                                sourceItemKey(bidNtceNo, bidNtceOrd),
+                                INVALID_SOURCE_VERSION,
+                                sourceVersion.field,
+                                sourceVersion.message,
+                                item,
+                            )
+                }
             }
         }
 
@@ -220,6 +244,8 @@ class NaraBidNoticeListPayloadParser {
         private const val RESULT_MSG = "resultMsg"
         private const val BID_NTCE_NO = "bidNtceNo"
         private const val BID_NTCE_ORD = "bidNtceOrd"
+        private const val CHG_DT = "chgDt"
+        private const val RGST_DT = "rgstDt"
 
         private val SUCCESS_RESULT_CODES = setOf("00", "03")
         private val NARA_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")

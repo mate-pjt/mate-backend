@@ -99,7 +99,8 @@ class NaraSourcePayloadProcessingJobMigrationTest {
                 "idx_nara_source_payload_jobs_retry_wait",
                 "idx_nara_source_payload_jobs_processing",
                 "idx_nara_source_payload_jobs_run_operation_status",
-                "uq_nara_source_payload_jobs_run_operation_page",
+                "uq_nara_source_payload_jobs_bid_notice_page",
+                "uq_nara_source_payload_jobs_other_page",
             )
 
         assertThatThrownBy {

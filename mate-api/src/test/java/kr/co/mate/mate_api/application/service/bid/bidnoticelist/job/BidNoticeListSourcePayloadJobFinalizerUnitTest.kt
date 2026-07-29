@@ -3,18 +3,25 @@ package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.BidNoticeListSourcePayloadFailurePort
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.command.BidNoticeListSourcePayloadFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunNoticePort
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunNoticeRecordCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseFailure
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
+import kr.co.mate.mate_api.application.service.bid.toUpsertCommands
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
@@ -38,6 +45,19 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
         )
     private val jsonMapper = JsonMapper.builder().build()
     private val claim = claim()
+
+    init {
+        doAnswer { invocation ->
+            val commands =
+                @Suppress("UNCHECKED_CAST")
+                (invocation.arguments[0] as List<kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand>)
+            BidNoticeUpsertResult(
+                insertedCount = commands.size,
+                updatedCount = 0,
+                activeNoticeKeys = commands.map { it.key }.toSet(),
+            )
+        }.`when`(bidNoticePort).upsertAll(org.mockito.ArgumentMatchers.anyList())
+    }
 
     @Test
     @DisplayName("정상 item만 있으면 공고 목록 Job을 PROCESSED로 완료한다")
@@ -107,6 +127,83 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
         verifyNoInteractions(bidNoticePort, failurePort, collectionRunNoticePort)
     }
 
+    @Test
+    @DisplayName("원문 item 수와 성공·실패 합계가 다르면 저장 전에 영구 실패한다")
+    fun finalize_itemCountMismatch_rejectsBeforeWrites() {
+        val result = pageResult(listOf(parsedItem(0)), emptyList()).copy(itemCount = 2)
+        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
+
+        assertThatThrownBy {
+            finalizer.finalize(claim, result)
+        }.isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
+
+        verifyNoInteractions(bidNoticePort, failurePort, collectionRunNoticePort)
+    }
+
+    @Test
+    @DisplayName("준비 결과에 같은 공고 key가 중복되면 DB가 임의 선택하기 전에 영구 실패한다")
+    fun finalize_duplicatePreparedCommandKeys_rejectsBeforeWrites() {
+        val parsedItems = listOf(parsedItem(0), parsedItem(1))
+        val duplicateCommand = listOf(parsedItems.first()).toUpsertCommands().single()
+        val result =
+            pageResult(parsedItems, emptyList()).copy(
+                upsertCommands = listOf(duplicateCommand, duplicateCommand.copy(noticeName = "다른 내용")),
+            )
+        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
+
+        assertThatThrownBy {
+            finalizer.finalize(claim, result)
+        }.isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
+
+        verifyNoInteractions(bidNoticePort, failurePort, collectionRunNoticePort)
+    }
+
+    @Test
+    @DisplayName("DB 처리 건수가 저장 대상 수와 다르면 Job 성공으로 확정하지 않는다")
+    fun finalize_upsertResultCountMismatch_rejectsCompletion() {
+        val result = pageResult(listOf(parsedItem(0)), emptyList())
+        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
+        doReturn(BidNoticeUpsertResult.EMPTY).`when`(bidNoticePort).upsertAll(result.upsertCommands)
+
+        assertThatThrownBy {
+            finalizer.finalize(claim, result)
+        }.isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
+
+        verifyNoInteractions(failurePort, collectionRunNoticePort)
+    }
+
+    @Test
+    @DisplayName("수집 실행에는 DB가 반환한 활성 공고 key만 연결한다")
+    fun finalize_collectionRun_recordsOnlyActiveNoticeKeys() {
+        val parsedItems = listOf(parsedItem(0), parsedItem(1))
+        val result =
+            pageResult(parsedItems, emptyList()).copy(
+                collectionRunId = 101L,
+                collectionOperation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+            )
+        val activeKey = result.upsertCommands.last().key
+        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
+        doReturn(
+            BidNoticeUpsertResult(
+                insertedCount = 1,
+                updatedCount = 0,
+                unchangedCount = 1,
+                activeNoticeKeys = setOf(activeKey),
+            ),
+        ).`when`(bidNoticePort).upsertAll(result.upsertCommands)
+        doReturn(true).`when`(processingJobPort).complete(completionCommand(result))
+
+        assertThat(finalizer.finalize(claim, result)).isTrue()
+
+        verify(collectionRunNoticePort).recordNotices(
+            NaraCollectionRunNoticeRecordCommand(
+                collectionRunId = 101L,
+                sourcePayloadId = result.sourcePayloadId,
+                noticeKeys = listOf(activeKey),
+            ),
+        )
+    }
+
     private fun stubClaimAndCompletion(result: BidNoticeListSourcePayloadPreparedResult.Page) {
         `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
         doReturn(true).`when`(processingJobPort).complete(
@@ -164,6 +261,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             collectionRunId = null,
             collectionOperation = null,
             parseResult = NaraBidNoticeListParseResult(parsedItems, itemFailures),
+            upsertCommands = parsedItems.toUpsertCommands(),
         )
 
     private fun parsedItem(index: Int) =
@@ -171,6 +269,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             itemIndex = index,
             bidNtceNo = "2026-$index",
             bidNtceOrd = "00",
+            sourceVersionAt = OffsetDateTime.parse("2026-07-15T08:00:00+09:00").plusSeconds(index.toLong()),
             sourceItemKey = "2026-$index-00",
             rawItemJson = jsonMapper.readTree("{\"bidNtceNm\":\"notice-$index\"}"),
         )

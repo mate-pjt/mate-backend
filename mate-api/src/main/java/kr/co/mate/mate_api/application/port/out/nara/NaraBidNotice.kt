@@ -4,6 +4,8 @@ data class NaraBidNotice(
     val bidNtceNo: String?,
     val bidNtceOrd: String?,
     val bidNtceNm: String?,
+    val chgDt: String?,
+    val rgstDt: String?,
     val ntceKindNm: String?,
     val bidMethdNm: String?,
     val cntrctCnclsMthdNm: String?,

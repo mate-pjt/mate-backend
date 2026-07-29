@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_DATE_TIME
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_ENVELOPE
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_NUMBER
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_SOURCE_VERSION
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.ITEM_NOT_OBJECT
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_NO
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_ORDER
@@ -225,6 +226,62 @@ class NaraBidNoticeListPayloadParserTest {
     }
 
     @Test
+    @DisplayName("잘못된 chgDt는 유효한 rgstDt가 있어도 원본 버전 실패로 격리하고 원문을 보존한다")
+    fun parse_invalidChangedAt_doesNotFallbackAndPreservesRawItem() {
+        val rawItem =
+            """
+            {
+              "bidNtceNo":"2026000001",
+              "bidNtceOrd":"00",
+              "chgDt":"invalid",
+              "rgstDt":"2026-06-24 08:00:00"
+            }
+            """.trimIndent()
+
+        val result =
+            parser.parse(
+                successPayload(
+                    """
+                    "items":{"item":[$rawItem]}
+                    """,
+                ),
+            )
+
+        assertThat(result.parsedItems).isEmpty()
+        val failure = result.itemFailures.single()
+        assertThat(failure.errorCode).isEqualTo(INVALID_SOURCE_VERSION)
+        assertThat(failure.errorField).isEqualTo("chgDt")
+        assertThat(failure.sourceItemKey).isEqualTo("2026000001:00")
+        assertThat(failure.rawItemJson).isEqualTo(json(rawItem))
+    }
+
+    @Test
+    @DisplayName("원본 버전 시각이 없는 item만 실패로 격리하고 같은 응답의 정상 item은 계속 파싱한다")
+    fun parse_missingSourceVersion_isolatesFailureAndContinues() {
+        val result =
+            parser.parse(
+                successPayload(
+                    """
+                    "items":{
+                      "item":[
+                        {"bidNtceNo":"2026000001","bidNtceOrd":"00"},
+                        ${validItem("2026000002", "01")}
+                      ]
+                    }
+                    """,
+                ),
+            )
+
+        val failure = result.itemFailures.single()
+        assertThat(failure.errorCode).isEqualTo(INVALID_SOURCE_VERSION)
+        assertThat(failure.errorField).isEqualTo("rgstDt")
+        assertThat(failure.sourceItemKey).isEqualTo("2026000001:00")
+        assertThat(result.parsedItems)
+            .extracting<String> { it.sourceItemKey }
+            .containsExactly("2026000002:01")
+    }
+
+    @Test
     @DisplayName("숫자 형식 오류는 INVALID_NUMBER 실패로 격리한다")
     fun parse_invalidNumber_isolatesItemFailureAndContinues() {
         val result =
@@ -352,6 +409,7 @@ class NaraBidNoticeListPayloadParserTest {
             {
               "bidNtceNo":"$bidNtceNo",
               "bidNtceOrd":"$bidNtceOrd",
+              "rgstDt":"2026-06-24 08:00:00",
               $dateField,
               "bidClseDt":"2026-06-25 10:00:00",
               "opengDt":"2026-06-26 11:00:00",

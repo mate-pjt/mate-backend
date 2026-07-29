@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import java.time.OffsetDateTime
 
@@ -12,6 +13,7 @@ data class NaraSourcePayloadJobInsertCommand(
     val requestKey: String,
     val collectionRunId: Long?,
     val collectionOperation: NaraCollectionRunOperation?,
+    val queryType: NaraBidNoticeQueryType? = null,
     val pageNo: Int?,
     val itemCount: Int,
     val savedAt: OffsetDateTime,

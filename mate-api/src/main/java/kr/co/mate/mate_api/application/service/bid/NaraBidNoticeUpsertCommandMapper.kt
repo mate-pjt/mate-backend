@@ -6,6 +6,8 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.common.vo.Money
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.util.StringUtils
 import tools.jackson.databind.JsonNode
 import java.time.LocalDateTime
@@ -22,6 +24,7 @@ fun NaraBidNotice.toUpsertCommand(): BidNoticeUpsertCommand =
     BidNoticeUpsertCommand(
         bidNtceNo = bidNtceNo ?: "",
         bidNtceOrd = bidNtceOrd ?: "",
+        sourceVersionAt = requiredSourceVersion(chgDt, rgstDt),
         noticeName = bidNtceNm ?: "",
         bidType = BidType.CONSTRUCTION,
         status = BidNoticeStatus.NORMAL,
@@ -46,6 +49,7 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
     return BidNoticeUpsertCommand(
         bidNtceNo = bidNtceNo,
         bidNtceOrd = bidNtceOrd,
+        sourceVersionAt = sourceVersionAt,
         noticeName = rawItem.fieldText(BID_NTCE_NM) ?: "",
         bidType = BidType.CONSTRUCTION,
         status = BidNoticeStatus.NORMAL,
@@ -66,6 +70,18 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
 }
 
 fun List<NaraBidNoticeListParsedItem>.toUpsertCommands(): List<BidNoticeUpsertCommand> = map { it.toUpsertCommand() }
+
+private fun requiredSourceVersion(
+    chgDt: String?,
+    rgstDt: String?,
+) = when (val result = selectNaraBidNoticeSourceVersion(chgDt, rgstDt)) {
+    is NaraBidNoticeSourceVersionResult.Success -> result.sourceVersionAt
+    is NaraBidNoticeSourceVersionResult.Failure ->
+        throw MateException(
+            GlobalErrorCode.INTERNAL_SERVER_ERROR,
+            "나라장터 직접 동기화 공고의 원본 버전을 계산할 수 없습니다. field=${result.field}, message=${result.message}",
+        )
+}
 
 private fun parseDate(dateStr: String?): LocalDateTime? {
     if (!StringUtils.hasText(dateStr)) {

@@ -6,23 +6,28 @@ import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.command.BidNot
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.result.BidNoticeListSourcePayloadResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobInsertCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.event.BidNoticeListSourcePayloadReceivedPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.event.MateEvent
 import kr.co.mate.mate_api.global.event.MateEventType
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.MethodSource
 import org.junit.jupiter.params.provider.ValueSource
@@ -40,6 +45,7 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
     private val clock = Clock.fixed(Instant.parse("2026-06-18T00:00:00Z"), ZoneId.of("Asia/Seoul"))
     private lateinit var repository: FakeSourcePayloadIngestionPort
     private lateinit var processingJobPort: NaraSourcePayloadProcessingJobPort
+    private var insertedJobCommand: NaraSourcePayloadJobInsertCommand? = null
     private var operationStatus = NaraCollectionRunOperationStatus.PENDING
     private val operationAcceptancePort =
         NaraCollectionRunOperationAcceptancePort { _, _ -> operationStatus }
@@ -50,6 +56,7 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
     @BeforeEach
     fun setUp() {
         repository = FakeSourcePayloadIngestionPort()
+        insertedJobCommand = null
         processingJobPort = createProcessingJobPort()
         stubJob()
         eventPublisher = RecordingApplicationEventPublisher()
@@ -90,6 +97,48 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
         assertThat(response.status).isEqualTo(NaraSourcePayloadJobStatus.RECEIVED)
         assertThat(response.duplicate).isFalse()
         assertThat(eventPublisher.events).hasSize(1)
+    }
+
+    @DisplayName("공식 inqryDiv 문자열과 정수는 공통 Job 조회 기준으로 변환한다")
+    @ParameterizedTest(name = "requestParams={0}, queryType={1}")
+    @MethodSource("validQueryTypes")
+    fun ingest_officialQueryType_passesMappedQueryTypeToJob(
+        requestParams: String,
+        expected: NaraBidNoticeQueryType,
+    ) {
+        service.ingest(createCommand(requestParams = jsonMapper.readTree(requestParams)))
+
+        assertThat(insertedJobCommand?.queryType).isEqualTo(expected)
+    }
+
+    @DisplayName("비공식 inqryDiv는 Job과 원문을 저장하거나 이벤트를 발행하지 않고 거부한다")
+    @ParameterizedTest(name = "requestParams={0}")
+    @MethodSource("invalidQueryTypes")
+    fun ingest_invalidQueryType_rejectsBeforeWrites(requestParams: String) {
+        val exception =
+            assertThrows<MateException> {
+                service.ingest(createCommand(requestParams = jsonMapper.readTree(requestParams)))
+            }
+
+        assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
+        assertThat(insertedJobCommand).isNull()
+        assertThat(repository.commandOrNull).isNull()
+        assertThat(eventPublisher.events).isEmpty()
+    }
+
+    @DisplayName("같은 requestKey의 기존 Job과 조회 기준이 다르면 중복 성공으로 숨기지 않는다")
+    @Test
+    fun ingest_existingRequestKeyWithDifferentQueryType_rejectsConsistencyMismatch() {
+        stubJob(
+            duplicate = true,
+            queryType = NaraBidNoticeQueryType.CHANGED_AT,
+        )
+
+        val exception = assertThrows<MateException> { service.ingest(createCommand()) }
+
+        assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+        assertThat(repository.commandOrNull).isNull()
+        assertThat(eventPublisher.events).isEmpty()
     }
 
     @DisplayName("신규 저장이면 source payload received 이벤트를 발행한다")
@@ -337,7 +386,7 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
             collectionOperation = collectionOperation,
         )
 
-    private fun requestParams(): JsonNode = jsonMapper.readTree("""{"pageNo":1,"numOfRows":100}""")
+    private fun requestParams(): JsonNode = jsonMapper.readTree("""{"inqryDiv":"1","pageNo":1,"numOfRows":100}""")
 
     private fun payloadWithItem(itemJson: String): JsonNode = jsonMapper.readTree("""{"response":{"body":{"items":{"item":$itemJson}}}}""")
 
@@ -366,6 +415,7 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
         deletedAt: OffsetDateTime? = null,
         collectionRunId: Long? = null,
         collectionOperation: NaraCollectionRunOperation? = null,
+        queryType: NaraBidNoticeQueryType = NaraBidNoticeQueryType.REGISTERED_AT,
     ) {
         jobResult =
             NaraSourcePayloadJobInsertResult(
@@ -381,6 +431,7 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
                 deletedAt = deletedAt,
                 collectionRunId = collectionRunId,
                 collectionOperation = collectionOperation,
+                queryType = queryType,
                 pageNo = 1,
             )
     }
@@ -389,10 +440,13 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
         Proxy.newProxyInstance(
             NaraSourcePayloadProcessingJobPort::class.java.classLoader,
             arrayOf(NaraSourcePayloadProcessingJobPort::class.java),
-        ) { _, method, _ ->
+        ) { _, method, args ->
             when (method.name) {
                 "findByRequestKeyIncludingDeleted" -> jobResult.takeIf { it.duplicate }
-                "insertIfAbsent" -> jobResult
+                "insertIfAbsent" -> {
+                    insertedJobCommand = args?.single() as NaraSourcePayloadJobInsertCommand
+                    jobResult
+                }
                 else -> error("호출을 지원하지 않는 테스트용 공통 Job 포트 메서드입니다. method=${method.name}")
             }
         } as NaraSourcePayloadProcessingJobPort
@@ -421,15 +475,44 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
 
     companion object {
         @JvmStatic
-        fun invalidWindowPageNos(): List<String> =
+        fun validQueryTypes(): List<Arguments> =
+            listOf(
+                Arguments.of("""{"inqryDiv":"1"}""", NaraBidNoticeQueryType.REGISTERED_AT),
+                Arguments.of("""{"inqryDiv":1}""", NaraBidNoticeQueryType.REGISTERED_AT),
+                Arguments.of("""{"inqryDiv":"2"}""", NaraBidNoticeQueryType.BID_NOTICE_NO),
+                Arguments.of("""{"inqryDiv":2}""", NaraBidNoticeQueryType.BID_NOTICE_NO),
+                Arguments.of("""{"inqryDiv":"3"}""", NaraBidNoticeQueryType.CHANGED_AT),
+                Arguments.of("""{"inqryDiv":3}""", NaraBidNoticeQueryType.CHANGED_AT),
+            )
+
+        @JvmStatic
+        fun invalidQueryTypes(): List<String> =
             listOf(
                 "{}",
-                "{\"pageNo\":null}",
-                "{\"pageNo\":\"01\"}",
-                "{\"pageNo\":0}",
-                "{\"pageNo\":-1}",
-                "{\"pageNo\":1.5}",
-                "{\"pageNo\":1000000000}",
+                """{"inqryDiv":null}""",
+                """{"inqryDiv":""}""",
+                """{"inqryDiv":" 1 "}""",
+                """{"inqryDiv":"01"}""",
+                """{"inqryDiv":true}""",
+                """{"inqryDiv":false}""",
+                """{"inqryDiv":1.0}""",
+                """{"inqryDiv":[]}""",
+                """{"inqryDiv":{}}""",
+                """{"inqryDiv":0}""",
+                """{"inqryDiv":-1}""",
+                """{"inqryDiv":4}""",
+            )
+
+        @JvmStatic
+        fun invalidWindowPageNos(): List<String> =
+            listOf(
+                """{"inqryDiv":"1"}""",
+                """{"inqryDiv":"1","pageNo":null}""",
+                """{"inqryDiv":"1","pageNo":"01"}""",
+                """{"inqryDiv":"1","pageNo":0}""",
+                """{"inqryDiv":"1","pageNo":-1}""",
+                """{"inqryDiv":"1","pageNo":1.5}""",
+                """{"inqryDiv":"1","pageNo":1000000000}""",
             )
 
         private const val JOB_ID = 101L

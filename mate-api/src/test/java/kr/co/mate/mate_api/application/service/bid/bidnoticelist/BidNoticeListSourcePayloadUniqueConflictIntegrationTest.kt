@@ -86,7 +86,7 @@ class BidNoticeListSourcePayloadUniqueConflictIntegrationTest {
             operation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
             collectionMode = SourceCollectionMode.INCREMENTAL,
             requestKey = REQUEST_KEY,
-            requestParams = jsonMapper.readTree("""{"pageNo":1,"numOfRows":100}"""),
+            requestParams = jsonMapper.readTree("""{"inqryDiv":"1","pageNo":1,"numOfRows":100}"""),
             payloadJson = jsonMapper.readTree("""{"response":{"body":{"items":{"item":[]}}}}"""),
             fetchedAt = OffsetDateTime.parse("2026-06-18T03:00:00+09:00"),
         )

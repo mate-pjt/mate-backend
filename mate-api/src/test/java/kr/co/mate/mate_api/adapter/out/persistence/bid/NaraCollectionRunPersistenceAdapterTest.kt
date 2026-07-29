@@ -215,6 +215,59 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("공고 목록 readiness는 세 공식 조회 기준의 Job을 하나의 operation으로 집계한다")
+    fun readinessAndComplete_allQueryTypes_aggregatesIntoSingleOperation() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "readiness-all-query-types"))
+        insertBidNoticeListPayload(run.collectionRunId, status = "PROCESSED", queryType = "REGISTERED_AT")
+        insertBidNoticeListPayload(run.collectionRunId, status = "PROCESSED", queryType = "BID_NOTICE_NO")
+        insertBidNoticeListPayload(run.collectionRunId, status = "RECEIVED", queryType = "CHANGED_AT")
+        listOf("REGISTERED", "NOTICE-NO", "CHANGED").forEach { bidNtceNo ->
+            val bidNoticeId = insertBidNotice(bidNtceNo, "00")
+            insertRunNotice(run.collectionRunId, bidNoticeId, bidNtceNo, "00")
+        }
+
+        val pending =
+            readinessUseCase.getReadiness(
+                readinessQuery(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST),
+            )
+
+        assertThat(pending.sourcePayloadCount).isEqualTo(3)
+        assertThat(pending.processedPayloadCount).isEqualTo(2)
+        assertThat(pending.pendingPayloadCount).isOne()
+        assertThat(pending.readyToComplete).isFalse()
+
+        jdbcTemplate.update(
+            """
+            UPDATE nara_source_payload_processing_jobs
+            SET status = 'PROCESSED',
+                succeeded_item_count = item_count,
+                processed_at = ?,
+                updated_at = ?
+            WHERE collection_run_id = ?
+              AND query_type = 'CHANGED_AT'
+            """.trimIndent(),
+            OffsetDateTime.parse("2026-07-07T10:30:00+09:00"),
+            OffsetDateTime.parse("2026-07-07T10:30:00+09:00"),
+            run.collectionRunId,
+        )
+
+        val ready =
+            readinessUseCase.getReadiness(
+                readinessQuery(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST),
+            )
+        val completion =
+            port.completeOperation(
+                completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST),
+            )
+
+        assertThat(ready.sourcePayloadCount).isEqualTo(3)
+        assertThat(ready.processedPayloadCount).isEqualTo(3)
+        assertThat(ready.pendingPayloadCount).isZero()
+        assertThat(ready.readyToComplete).isTrue()
+        assertThat(completion.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+    }
+
+    @Test
     @DisplayName("최종 실패한 공고 목록 Job은 조회상 종료됐지만 완료 요청은 거부한다")
     fun readinessAndComplete_failedBidNoticeList_reportsReadyButRejectsCompletion() {
         val run = port.saveIfAbsent(saveCommand(collectionRunKey = "readiness-failed-list"))
@@ -1426,6 +1479,7 @@ class NaraCollectionRunPersistenceAdapterTest {
         status: String = "PROCESSED",
         itemCount: Int = 1,
         pageNo: Int = 1,
+        queryType: String = "REGISTERED_AT",
     ): Long {
         val succeededItemCount =
             when (status) {
@@ -1448,6 +1502,7 @@ class NaraCollectionRunPersistenceAdapterTest {
                         request_key,
                         collection_run_id,
                         collection_operation,
+                        query_type,
                         page_no,
                         status,
                         item_count,
@@ -1455,13 +1510,14 @@ class NaraCollectionRunPersistenceAdapterTest {
                         failed_item_count,
                         processed_at
                     ) VALUES (
-                        'BID_NOTICE_LIST', ?, ?, 'BID_NOTICE_LIST', ?, ?, ?, ?, ?, ?
+                        'BID_NOTICE_LIST', ?, ?, 'BID_NOTICE_LIST', ?, ?, ?, ?, ?, ?, ?
                     )
                     RETURNING id
                     """.trimIndent(),
                     Long::class.java,
                     "bid-list-job-$collectionRunId-${System.nanoTime()}",
                     collectionRunId,
+                    queryType,
                     pageNo,
                     status,
                     itemCount,
@@ -1495,7 +1551,7 @@ class NaraCollectionRunPersistenceAdapterTest {
                     'GET_BID_PBLANC_LIST_INFO_CNSTWK',
                     'INCREMENTAL',
                     ?,
-                    CAST('{}' AS jsonb),
+                    CAST(? AS jsonb),
                     CAST('{}' AS jsonb),
                     ?,
                     ?,
@@ -1506,7 +1562,8 @@ class NaraCollectionRunPersistenceAdapterTest {
                 """.trimIndent(),
                 Long::class.java,
                 jobId,
-                "bid-list-payload-$collectionRunId-page-$pageNo",
+                "bid-list-payload-$collectionRunId-${queryType.toInqryDiv()}-page-$pageNo",
+                """{"inqryDiv":"${queryType.toInqryDiv()}","pageNo":$pageNo}""",
                 OffsetDateTime.parse("2026-07-07T10:01:00+09:00"),
                 itemCount,
                 collectionRunId,
@@ -2032,6 +2089,14 @@ class NaraCollectionRunPersistenceAdapterTest {
             (snapshot["source_payload_count"] as Number).toInt(),
         )
     }
+
+    private fun String.toInqryDiv(): String =
+        when (this) {
+            "REGISTERED_AT" -> "1"
+            "BID_NOTICE_NO" -> "2"
+            "CHANGED_AT" -> "3"
+            else -> error("지원하지 않는 공고 조회 기준입니다. queryType=$this")
+        }
 
     private fun enrichmentStatus(
         bidNoticeId: Long,

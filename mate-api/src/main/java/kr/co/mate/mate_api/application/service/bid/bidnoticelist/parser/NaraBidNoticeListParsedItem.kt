@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
 
 import tools.jackson.databind.JsonNode
+import java.time.OffsetDateTime
 
 /**
  * 정규화 가능한 나라장터 공고 원본 item이다.
@@ -11,6 +12,7 @@ data class NaraBidNoticeListParsedItem(
     val itemIndex: Int,
     val bidNtceNo: String,
     val bidNtceOrd: String,
+    val sourceVersionAt: OffsetDateTime,
     val sourceItemKey: String,
     val rawItemJson: JsonNode,
 )

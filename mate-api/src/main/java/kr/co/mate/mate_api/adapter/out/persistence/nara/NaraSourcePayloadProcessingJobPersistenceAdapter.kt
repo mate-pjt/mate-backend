@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.Nar
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobReadinessResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.generated.jooq.tables.records.NaraSourcePayloadProcessingJobsRecord
@@ -49,6 +50,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
                 .set(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.REQUEST_KEY, command.requestKey)
                 .set(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.COLLECTION_RUN_ID, command.collectionRunId)
                 .set(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.COLLECTION_OPERATION, command.collectionOperation?.name)
+                .set(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.QUERY_TYPE, command.queryType?.name)
                 .set(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.PAGE_NO, command.pageNo)
                 .set(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS, NaraSourcePayloadJobStatus.RECEIVED.name)
                 .set(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ITEM_COUNT, command.itemCount)
@@ -337,6 +339,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
             deletedAt = deletedAt,
             collectionRunId = collectionRunId,
             collectionOperation = collectionOperation.toCollectionOperation(),
+            queryType = queryType.toQueryType(),
             pageNo = pageNo,
         )
 
@@ -360,6 +363,15 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
             NaraCollectionRunOperation.valueOf(value)
         } catch (_: IllegalArgumentException) {
             persistenceError("나라장터 원문 처리 Job collectionOperation이 올바르지 않습니다. operation=$value")
+        }
+    }
+
+    private fun String?.toQueryType(): NaraBidNoticeQueryType? {
+        val value = this ?: return null
+        return try {
+            NaraBidNoticeQueryType.valueOf(value)
+        } catch (_: IllegalArgumentException) {
+            persistenceError("나라장터 공고 목록 Job 조회 기준이 올바르지 않습니다. queryType=$value")
         }
     }
 

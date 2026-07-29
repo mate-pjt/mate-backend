@@ -7,10 +7,12 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.common.vo.Money
 import java.math.BigDecimal
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 
 data class BidNoticeUpsertCommand(
     val bidNtceNo: String,
     val bidNtceOrd: String,
+    val sourceVersionAt: OffsetDateTime,
     val noticeName: String,
     val bidType: BidType = BidType.CONSTRUCTION,
     val status: BidNoticeStatus = BidNoticeStatus.NORMAL,

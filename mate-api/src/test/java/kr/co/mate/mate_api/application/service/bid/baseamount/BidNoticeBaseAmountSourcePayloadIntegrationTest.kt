@@ -75,6 +75,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         jdbcTemplate.execute("DELETE FROM bid_notice_a_value_component_definitions WHERE source_amount_field = 'futureCost'")
         jdbcTemplate.execute("DELETE FROM bid_notice_a_value_component_definitions WHERE review_status = 'NEEDS_REVIEW'")
         jdbcTemplate.execute("DELETE FROM bid_notice_base_amount_source_payloads")
+        jdbcTemplate.execute("DELETE FROM bid_notice_source_payloads")
         jdbcTemplate.execute("DELETE FROM nara_source_payload_processing_jobs")
         jdbcTemplate.execute("DELETE FROM nara_collection_run_notices")
         jdbcTemplate.execute("DELETE FROM nara_collection_run_operations")

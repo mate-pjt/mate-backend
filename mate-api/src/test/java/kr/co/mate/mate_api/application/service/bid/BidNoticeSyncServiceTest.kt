@@ -23,6 +23,7 @@ import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.mockito.junit.jupiter.MockitoExtension
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 
 @ExtendWith(MockitoExtension::class)
 class BidNoticeSyncServiceTest {
@@ -192,6 +193,114 @@ class BidNoticeSyncServiceTest {
     }
 
     @Test
+    @DisplayName("직접 수집도 chgDt를 우선하고 비어 있을 때만 rgstDt를 원본 버전으로 사용한다")
+    fun syncNotices_sourceVersionSelection_matchesPayloadPath() {
+        val changed =
+            bidNoticeDto(
+                bidNtceNo = "CHANGED",
+                bidNtceOrd = "00",
+                bidNtceNm = "변경",
+                chgDt = "2026-07-01 10:00:00",
+                rgstDt = "2026-07-02 10:00:00",
+            )
+        val registered =
+            bidNoticeDto(
+                bidNtceNo = "REGISTERED",
+                bidNtceOrd = "00",
+                bidNtceNm = "등록",
+                chgDt = " ",
+                rgstDt = "2026-07-01 09:00:00",
+            )
+        var capturedCommands: List<BidNoticeUpsertCommand>? = null
+        `when`(naraMarketPort.getBidNotices(anyString(), anyString(), anyString(), eq(1)))
+            .thenReturn(listOf(changed, registered))
+        `when`(naraMarketPort.getBidNotices(anyString(), anyString(), anyString(), eq(2))).thenReturn(emptyList())
+        doAnswer { invocation ->
+            capturedCommands = invocation.getArgument(0)
+            BidNoticeUpsertResult(insertedCount = 2, updatedCount = 0)
+        }.`when`(bidNoticePersistencePort).upsertAll(anyList())
+
+        bidNoticeSyncService.syncNotices(FROM, TO)
+
+        assertThat(requireNotNull(capturedCommands))
+            .extracting<OffsetDateTime> { it.sourceVersionAt }
+            .containsExactly(
+                OffsetDateTime.parse("2026-07-01T10:00:00+09:00"),
+                OffsetDateTime.parse("2026-07-01T09:00:00+09:00"),
+            )
+    }
+
+    @Test
+    @DisplayName("직접 수집의 원본 버전이 유효하지 않으면 저장하지 않고 다음 페이지도 요청하지 않는다")
+    fun syncNotices_invalidSourceVersion_rejectsBeforePersistence() {
+        val invalid =
+            bidNoticeDto(
+                bidNtceNo = "INVALID",
+                bidNtceOrd = "00",
+                bidNtceNm = "잘못된 버전",
+                chgDt = "invalid",
+                rgstDt = "2026-07-01 09:00:00",
+            )
+        `when`(naraMarketPort.getBidNotices(anyString(), anyString(), anyString(), eq(1)))
+            .thenReturn(listOf(invalid))
+
+        assertThatThrownBy {
+            bidNoticeSyncService.syncNotices(FROM, TO)
+        }.isInstanceOf(RuntimeException::class.java)
+
+        verify(bidNoticePersistencePort, never()).upsertAll(anyList())
+        verify(naraMarketPort, never()).getBidNotices(anyString(), anyString(), anyString(), eq(2))
+    }
+
+    @Test
+    @DisplayName("직접 수집 한 페이지의 같은 공고는 응답 순서와 관계없이 최신 버전만 저장한다")
+    fun syncNotices_duplicateKeyInPage_selectsNewestRegardlessOfResponseOrder() {
+        val older =
+            bidNoticeDto(
+                bidNtceNo = "DUPLICATE",
+                bidNtceOrd = "00",
+                bidNtceNm = "과거",
+                chgDt = "2026-07-01 09:00:00",
+            )
+        val newer =
+            bidNoticeDto(
+                bidNtceNo = "DUPLICATE",
+                bidNtceOrd = "00",
+                bidNtceNm = "최신",
+                chgDt = "2026-07-01 10:00:00",
+            )
+        var capturedCommands: List<BidNoticeUpsertCommand>? = null
+        `when`(naraMarketPort.getBidNotices(anyString(), anyString(), anyString(), eq(1)))
+            .thenReturn(listOf(newer, older))
+        `when`(naraMarketPort.getBidNotices(anyString(), anyString(), anyString(), eq(2))).thenReturn(emptyList())
+        doAnswer { invocation ->
+            capturedCommands = invocation.getArgument(0)
+            BidNoticeUpsertResult(insertedCount = 1, updatedCount = 0)
+        }.`when`(bidNoticePersistencePort).upsertAll(anyList())
+
+        bidNoticeSyncService.syncNotices(FROM, TO)
+
+        val command = requireNotNull(capturedCommands).single()
+        assertThat(command.noticeName).isEqualTo("최신")
+        assertThat(command.sourceVersionAt).isEqualTo(OffsetDateTime.parse("2026-07-01T10:00:00+09:00"))
+    }
+
+    @Test
+    @DisplayName("직접 수집 한 페이지의 같은 공고·버전에 내용이 다르면 임의 선택하지 않는다")
+    fun syncNotices_sameKeyAndVersionWithDifferentContents_rejectsConflict() {
+        val first = bidNoticeDto("CONFLICT", "00", "첫 번째")
+        val second = bidNoticeDto("CONFLICT", "00", "두 번째")
+        `when`(naraMarketPort.getBidNotices(anyString(), anyString(), anyString(), eq(1)))
+            .thenReturn(listOf(first, second))
+
+        assertThatThrownBy {
+            bidNoticeSyncService.syncNotices(FROM, TO)
+        }.isInstanceOf(BidNoticeSourceVersionConflictException::class.java)
+
+        verify(bidNoticePersistencePort, never()).upsertAll(anyList())
+    }
+
+    @Test
     @DisplayName("repository 저장이 실패하면 예외를 전파하고 다음 페이지를 요청하지 않는다")
     fun syncNotices_repositoryFailure_propagatesAndStopsPagination() {
         val dto = bidNoticeDto(bidNtceNo = "FAIL-001", bidNtceOrd = "00", bidNtceNm = "실패 공고")
@@ -208,6 +317,8 @@ class BidNoticeSyncServiceTest {
         bidNtceNo: String,
         bidNtceOrd: String,
         bidNtceNm: String,
+        chgDt: String? = "2026-06-22 09:00:00",
+        rgstDt: String? = "2026-06-22 08:00:00",
         bidMethdNm: String? = null,
         bidBeginDt: String? = null,
         bidClseDt: String? = null,
@@ -225,6 +336,8 @@ class BidNoticeSyncServiceTest {
             bidNtceNo = bidNtceNo,
             bidNtceOrd = bidNtceOrd,
             bidNtceNm = bidNtceNm,
+            chgDt = chgDt,
+            rgstDt = rgstDt,
             ntceKindNm = null,
             bidMethdNm = bidMethdNm,
             cntrctCnclsMthdNm = null,
