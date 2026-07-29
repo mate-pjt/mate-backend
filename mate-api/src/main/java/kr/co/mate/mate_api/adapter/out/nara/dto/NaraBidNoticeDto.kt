@@ -6,6 +6,8 @@ data class NaraBidNoticeDto(
     @param:JsonProperty("bidNtceNo") val bidNtceNo: String?,
     @param:JsonProperty("bidNtceOrd") val bidNtceOrd: String?,
     @param:JsonProperty("bidNtceNm") val bidNtceNm: String?,
+    @param:JsonProperty("chgDt") val chgDt: String?,
+    @param:JsonProperty("rgstDt") val rgstDt: String?,
     @param:JsonProperty("ntceKindNm") val ntceKindNm: String?,
     @param:JsonProperty("bidMethdNm") val bidMethdNm: String?,
     @param:JsonProperty("cntrctCnclsMthdNm") val cntrctCnclsMthdNm: String?,

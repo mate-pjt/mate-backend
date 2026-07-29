@@ -201,8 +201,8 @@ class NaraCollectionRunNoticePersistenceAdapterTest {
                 """
                 INSERT INTO nara_source_payload_processing_jobs (
                     payload_type, request_key, collection_run_id, collection_operation,
-                    page_no, status, item_count, succeeded_item_count, failed_item_count, processed_at
-                ) VALUES ('BID_NOTICE_LIST', ?, ?, 'BID_NOTICE_LIST', 1, 'PROCESSED', 2, 2, 0, ?)
+                    query_type, page_no, status, item_count, succeeded_item_count, failed_item_count, processed_at
+                ) VALUES ('BID_NOTICE_LIST', ?, ?, 'BID_NOTICE_LIST', 'REGISTERED_AT', 1, 'PROCESSED', 2, 2, 0, ?)
                 RETURNING id
                 """.trimIndent(),
                 Long::class.java,

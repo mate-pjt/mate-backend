@@ -70,22 +70,43 @@ class BidNoticePersistenceAdapter(
     @Transactional
     override fun upsertAll(commands: List<BidNoticeUpsertCommand>): BidNoticeUpsertResult {
         if (commands.isEmpty()) return BidNoticeUpsertResult.EMPTY
+        if (commands.map { it.key }.distinct().size != commands.size) {
+            persistenceError("공고 저장 command에 중복 key가 있습니다.")
+        }
 
-        val uniqueCommands = commands.associateBy { it.key }.values.toList()
-        val existingKeys = findExistingKeysIncludingDeleted(uniqueCommands)
+        val uniqueCommands = commands.sortedWith(compareBy({ it.bidNtceNo }, { it.bidNtceOrd }))
         val savedAt = OffsetDateTime.now(clock)
-        val queries = uniqueCommands.map { it.toUpsertQuery(savedAt) }
+        val insertResults = executeExactBatch(uniqueCommands.map { it.toInsertQuery(savedAt) }, "공고 insert")
+        val conflictedCommands =
+            uniqueCommands.zip(insertResults.toList()).mapNotNull { (command, affectedRowCount) ->
+                command.takeIf { affectedRowCount == 0 }
+            }
+        val updateResults = executeExactBatch(conflictedCommands.map { it.toUpdateQuery(savedAt) }, "공고 update")
 
-        dsl.batch(queries).execute()
         initializeDefaultStates(uniqueCommands)
 
-        val insertedCount = uniqueCommands.count { it.key !in existingKeys }
-        val updatedCount = uniqueCommands.count { it.key in existingKeys }
+        val insertedCount = insertResults.count { it == 1 }
+        val updatedCount = updateResults.count { it == 1 }
+        val unchangedCount = conflictedCommands.size - updatedCount
 
         return BidNoticeUpsertResult(
             insertedCount = insertedCount,
             updatedCount = updatedCount,
+            unchangedCount = unchangedCount,
+            activeNoticeKeys = findActiveKeys(uniqueCommands),
         )
+    }
+
+    private fun executeExactBatch(
+        queries: List<Query>,
+        operation: String,
+    ): IntArray {
+        if (queries.isEmpty()) return IntArray(0)
+        val results = dsl.batch(queries).execute()
+        if (results.any { it != 0 && it != 1 }) {
+            persistenceError("$operation 결과의 영향 행 수를 해석할 수 없습니다. results=${results.contentToString()}")
+        }
+        return results
     }
 
     /**
@@ -148,15 +169,13 @@ class BidNoticePersistenceAdapter(
 
     private fun activeCondition() = BID_NOTICES.DELETED_AT.isNull
 
-    private fun findExistingKeysIncludingDeleted(commands: List<BidNoticeUpsertCommand>): Set<BidNoticeSourceKey> {
-        val bidNtceNos = commands.map { it.bidNtceNo }.distinct()
-        val bidNtceOrds = commands.map { it.bidNtceOrd }.distinct()
-
+    private fun findActiveKeys(commands: List<BidNoticeUpsertCommand>): Set<BidNoticeSourceKey> {
+        val noticeKeys = commands.map { row(it.bidNtceNo, it.bidNtceOrd) }
         return dsl
             .select(BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD)
             .from(BID_NOTICES)
-            .where(BID_NOTICES.BID_NTCE_NO.`in`(bidNtceNos))
-            .and(BID_NOTICES.BID_NTCE_ORD.`in`(bidNtceOrds))
+            .where(activeCondition())
+            .and(row(BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD).`in`(noticeKeys))
             .fetch { record ->
                 BidNoticeSourceKey(
                     bidNtceNo = required(record[BID_NOTICES.BID_NTCE_NO], "저장된 공고번호가 없습니다."),
@@ -165,11 +184,12 @@ class BidNoticePersistenceAdapter(
             }.toSet()
     }
 
-    private fun BidNoticeUpsertCommand.toUpsertQuery(savedAt: OffsetDateTime): Query =
+    private fun BidNoticeUpsertCommand.toInsertQuery(savedAt: OffsetDateTime): Query =
         dsl
             .insertInto(BID_NOTICES)
             .set(BID_NOTICES.BID_NTCE_NO, bidNtceNo)
             .set(BID_NOTICES.BID_NTCE_ORD, bidNtceOrd)
+            .set(BID_NOTICES.SOURCE_VERSION_AT, sourceVersionAt)
             .set(BID_NOTICES.NOTICE_NAME, noticeName)
             .set(BID_NOTICES.BID_TYPE, bidType.name)
             .set(BID_NOTICES.STATUS, status.name)
@@ -199,7 +219,12 @@ class BidNoticePersistenceAdapter(
             .set(BID_NOTICES.CREATED_AT, savedAt)
             .set(BID_NOTICES.UPDATED_AT, savedAt)
             .onConflict(BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD)
-            .doUpdate()
+            .doNothing()
+
+    private fun BidNoticeUpsertCommand.toUpdateQuery(savedAt: OffsetDateTime): Query =
+        dsl
+            .update(BID_NOTICES)
+            .set(BID_NOTICES.SOURCE_VERSION_AT, sourceVersionAt)
             .set(BID_NOTICES.NOTICE_NAME, noticeName)
             .set(BID_NOTICES.BID_TYPE, bidType.name)
             .set(BID_NOTICES.STATUS, status.name)
@@ -227,6 +252,14 @@ class BidNoticePersistenceAdapter(
             .set(BID_NOTICES.JOINT_VENTURE_METHOD, jointVentureMethod)
             .set(BID_NOTICES.NOTICE_URL, noticeUrl)
             .set(BID_NOTICES.UPDATED_AT, savedAt)
+            .where(BID_NOTICES.BID_NTCE_NO.eq(bidNtceNo))
+            .and(BID_NOTICES.BID_NTCE_ORD.eq(bidNtceOrd))
+            .and(activeCondition())
+            .and(
+                BID_NOTICES.SOURCE_VERSION_AT
+                    .isNull
+                    .or(BID_NOTICES.SOURCE_VERSION_AT.lt(sourceVersionAt)),
+            )
 
     private fun BidNoticesRecord.toDomain(): BidNotice =
         BidNotice(

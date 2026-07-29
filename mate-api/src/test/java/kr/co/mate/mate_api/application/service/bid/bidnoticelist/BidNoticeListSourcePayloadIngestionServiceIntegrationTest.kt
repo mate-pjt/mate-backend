@@ -203,7 +203,7 @@ class BidNoticeListSourcePayloadIngestionServiceIntegrationTest {
             requestKey = requestKey,
             requestParams =
                 jsonMapper.readTree(
-                    """{"pageNo":1,"numOfRows":100,"filters":{"region":"서울"}}""",
+                    """{"inqryDiv":"1","pageNo":1,"numOfRows":100,"filters":{"region":"서울"}}""",
                 ),
             payloadJson = payloadJson,
             fetchedAt = OffsetDateTime.parse(fetchedAt),

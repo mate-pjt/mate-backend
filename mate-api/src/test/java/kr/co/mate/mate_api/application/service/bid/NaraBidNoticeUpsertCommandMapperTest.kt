@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 
 class NaraBidNoticeUpsertCommandMapperTest {
     private val jsonMapper = JsonMapper.builder().build()
@@ -68,6 +69,7 @@ class NaraBidNoticeUpsertCommandMapperTest {
                 itemIndex = 0,
                 bidNtceNo = "20260623-002",
                 bidNtceOrd = "03",
+                sourceVersionAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
                 sourceItemKey = "20260623-002:03",
                 rawItemJson =
                     rawItemJson(
@@ -179,6 +181,7 @@ class NaraBidNoticeUpsertCommandMapperTest {
                 itemIndex = 0,
                 bidNtceNo = "PARSED",
                 bidNtceOrd = "01",
+                sourceVersionAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
                 sourceItemKey = "PARSED:01",
                 rawItemJson =
                     rawItemJson(
@@ -229,6 +232,7 @@ class NaraBidNoticeUpsertCommandMapperTest {
                 itemIndex = 0,
                 bidNtceNo = "20260623-005",
                 bidNtceOrd = "00",
+                sourceVersionAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
                 sourceItemKey = "20260623-005:00",
                 rawItemJson =
                     rawItemJson(
@@ -277,6 +281,7 @@ class NaraBidNoticeUpsertCommandMapperTest {
             itemIndex = 0,
             bidNtceNo = bidNtceNo,
             bidNtceOrd = bidNtceOrd,
+            sourceVersionAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
             sourceItemKey = "$bidNtceNo:$bidNtceOrd",
             rawItemJson =
                 rawItemJson(
@@ -313,6 +318,8 @@ class NaraBidNoticeUpsertCommandMapperTest {
             bidNtceNo = bidNtceNo,
             bidNtceOrd = bidNtceOrd,
             bidNtceNm = bidNtceNm,
+            chgDt = "2026-06-23 08:00:00",
+            rgstDt = "2026-06-23 07:00:00",
             ntceKindNm = null,
             bidMethdNm = bidMethdNm,
             cntrctCnclsMthdNm = null,

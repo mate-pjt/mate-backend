@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
@@ -110,11 +111,21 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
                                     itemIndex = 0,
                                     bidNtceNo = "ROLLBACK-NOTICE",
                                     bidNtceOrd = "00",
+                                    sourceVersionAt = OffsetDateTime.parse("2026-07-15T08:00:00+09:00"),
                                     sourceItemKey = "ROLLBACK-NOTICE-00",
                                     rawItemJson = jsonMapper.readTree("{\"bidNtceNm\":\"rollback\"}"),
                                 ),
                             ),
                         itemFailures = emptyList(),
+                    ),
+                upsertCommands =
+                    listOf(
+                        BidNoticeUpsertCommand(
+                            bidNtceNo = "ROLLBACK-NOTICE",
+                            bidNtceOrd = "00",
+                            sourceVersionAt = OffsetDateTime.parse("2026-07-15T08:00:00+09:00"),
+                            noticeName = "rollback",
+                        ),
                     ),
             )
 
@@ -145,9 +156,9 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
                 jdbcTemplate.queryForObject(
                     """
                     INSERT INTO nara_source_payload_processing_jobs (
-                        payload_type, request_key, status, processing_token, processing_started_at,
+                        payload_type, request_key, query_type, status, processing_token, processing_started_at,
                         processing_attempt_count, item_count
-                    ) VALUES ('BID_NOTICE_LIST', ?, 'PROCESSING', ?, ?, 1, ?)
+                    ) VALUES ('BID_NOTICE_LIST', ?, 'REGISTERED_AT', 'PROCESSING', ?, ?, 1, ?)
                     RETURNING id
                     """.trimIndent(),
                     Long::class.java,

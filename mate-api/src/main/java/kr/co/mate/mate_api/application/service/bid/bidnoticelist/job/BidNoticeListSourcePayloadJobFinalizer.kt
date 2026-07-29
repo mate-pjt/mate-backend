@@ -10,8 +10,6 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSource
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseFailure
-import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
-import kr.co.mate.mate_api.application.service.bid.toUpsertCommands
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
@@ -72,8 +70,16 @@ class BidNoticeListSourcePayloadJobFinalizer(
             )
         }
 
-        bidNoticePersistencePort.upsertAll(parseResult.parsedItems.toUpsertCommands())
-        recordCollectionRunNotices(preparedResult)
+        validateUpsertCommands(preparedResult)
+        val upsertResult = bidNoticePersistencePort.upsertAll(preparedResult.upsertCommands)
+        if (upsertResult.totalCount != preparedResult.upsertCommands.size) {
+            throw NaraSourcePayloadJobPermanentException(
+                "공고 저장 대상과 DB 처리 결과 건수가 일치하지 않습니다. " +
+                    "jobId=${claim.jobId}, targetCount=${preparedResult.upsertCommands.size}, " +
+                    "dbResultCount=${upsertResult.totalCount}",
+            )
+        }
+        recordCollectionRunNotices(preparedResult, upsertResult.activeNoticeKeys)
         sourcePayloadFailurePort.saveFailures(parseResult.itemFailures.map { it.toSaveCommand(preparedResult.sourcePayloadId) })
 
         return NaraSourcePayloadJobCompleteCommand(
@@ -88,7 +94,23 @@ class BidNoticeListSourcePayloadJobFinalizer(
         )
     }
 
-    private fun recordCollectionRunNotices(preparedResult: BidNoticeListSourcePayloadPreparedResult.Page) {
+    private fun validateUpsertCommands(preparedResult: BidNoticeListSourcePayloadPreparedResult.Page) {
+        val uniqueKeyCount =
+            preparedResult.upsertCommands
+                .map { it.key }
+                .distinct()
+                .size
+        if (uniqueKeyCount != preparedResult.upsertCommands.size) {
+            throw NaraSourcePayloadJobPermanentException(
+                "준비된 공고 저장 대상에 중복 key가 있습니다. sourcePayloadId=${preparedResult.sourcePayloadId}",
+            )
+        }
+    }
+
+    private fun recordCollectionRunNotices(
+        preparedResult: BidNoticeListSourcePayloadPreparedResult.Page,
+        activeNoticeKeys: Set<BidNoticeSourceKey>,
+    ) {
         val collectionRunId = preparedResult.collectionRunId ?: return
         if (preparedResult.collectionOperation != NaraCollectionRunOperation.BID_NOTICE_LIST) {
             throw NaraSourcePayloadJobPermanentException(
@@ -99,7 +121,7 @@ class BidNoticeListSourcePayloadJobFinalizer(
             NaraCollectionRunNoticeRecordCommand(
                 collectionRunId = collectionRunId,
                 sourcePayloadId = preparedResult.sourcePayloadId,
-                noticeKeys = preparedResult.parseResult.parsedItems.map { it.toSourceKey() },
+                noticeKeys = activeNoticeKeys.toList(),
             ),
         )
     }
@@ -113,12 +135,6 @@ class BidNoticeListSourcePayloadJobFinalizer(
             succeededItemCount == 0 -> NaraSourcePayloadJobStatus.FAILED
             else -> NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED
         }
-
-    private fun NaraBidNoticeListParsedItem.toSourceKey(): BidNoticeSourceKey =
-        BidNoticeSourceKey(
-            bidNtceNo = bidNtceNo,
-            bidNtceOrd = bidNtceOrd,
-        )
 
     private fun NaraBidNoticeListParseFailure.toSaveCommand(sourcePayloadId: Long): BidNoticeListSourcePayloadFailureSaveCommand =
         BidNoticeListSourcePayloadFailureSaveCommand(

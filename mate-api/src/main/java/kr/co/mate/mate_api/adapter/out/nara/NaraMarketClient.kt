@@ -189,6 +189,8 @@ class NaraMarketClient(
             bidNtceNo = bidNtceNo,
             bidNtceOrd = bidNtceOrd,
             bidNtceNm = bidNtceNm,
+            chgDt = chgDt,
+            rgstDt = rgstDt,
             ntceKindNm = ntceKindNm,
             bidMethdNm = bidMethdNm,
             cntrctCnclsMthdNm = cntrctCnclsMthdNm,

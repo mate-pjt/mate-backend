@@ -159,7 +159,7 @@ class BidNoticeListSourcePayloadAsyncIntegrationTest {
           "operation": "GET_BID_PBLANC_LIST_INFO_CNSTWK",
           "collectionMode": "INCREMENTAL",
           "requestKey": "$requestKey",
-          "requestParams": {"pageNo": 1, "numOfRows": 100},
+          "requestParams": {"inqryDiv": "1", "pageNo": 1, "numOfRows": 100},
           "payloadJson": {"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":{"item":[]}}}},
           "fetchedAt": "2026-06-18T03:00:00+09:00"
         }

@@ -96,8 +96,10 @@ class BidNoticeListSourcePayloadFailurePersistenceAdapterTest {
         val jobId =
             jdbcTemplate.queryForObject(
                 """
-                INSERT INTO nara_source_payload_processing_jobs (payload_type, request_key, status, item_count)
-                VALUES ('BID_NOTICE_LIST', ?, 'RECEIVED', 1)
+                INSERT INTO nara_source_payload_processing_jobs (
+                    payload_type, request_key, query_type, status, item_count
+                )
+                VALUES ('BID_NOTICE_LIST', ?, 'REGISTERED_AT', 'RECEIVED', 1)
                 RETURNING id
                 """.trimIndent(),
                 Long::class.java,

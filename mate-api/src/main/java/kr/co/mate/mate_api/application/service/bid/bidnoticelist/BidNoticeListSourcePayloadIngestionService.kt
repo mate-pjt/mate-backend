@@ -38,6 +38,7 @@ class BidNoticeListSourcePayloadIngestionService(
     @Transactional
     override fun ingest(command: BidNoticeListSourcePayloadIngestCommand): BidNoticeListSourcePayloadIngestResult {
         validateCollectionRunContext(command)
+        val queryType = command.queryType()
 
         val savedAt = OffsetDateTime.now(clock)
         val itemCount = command.calculateItemCount()
@@ -54,7 +55,7 @@ class BidNoticeListSourcePayloadIngestionService(
             )
         }
 
-        val job = processingJobPort.insertIfAbsent(command.toJobInsertCommand(itemCount, savedAt))
+        val job = processingJobPort.insertIfAbsent(command.toJobInsertCommand(itemCount, savedAt, queryType))
         if (job.duplicate) {
             return existingResult(job, command)
         }
@@ -99,6 +100,7 @@ class BidNoticeListSourcePayloadIngestionService(
             job.requestKey != command.requestKey ||
             job.collectionRunId != command.collectionRunId ||
             job.collectionOperation != command.collectionOperation ||
+            job.queryType != command.queryType() ||
             job.pageNo != command.positivePageNoOrNull()
         ) {
             consistencyError("기존 공고 목록 원문 처리 Job이 요청과 일치하지 않습니다. jobId=${job.jobId}")

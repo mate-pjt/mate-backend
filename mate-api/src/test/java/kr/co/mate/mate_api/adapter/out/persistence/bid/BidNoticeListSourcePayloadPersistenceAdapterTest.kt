@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSource
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobInsertCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -292,6 +293,7 @@ class BidNoticeListSourcePayloadPersistenceAdapterTest {
                         requestKey = requestKey,
                         collectionRunId = null,
                         collectionOperation = null,
+                        queryType = NaraBidNoticeQueryType.REGISTERED_AT,
                         pageNo = 1,
                         itemCount = itemCount,
                         savedAt = savedAt,
@@ -322,6 +324,7 @@ class BidNoticeListSourcePayloadPersistenceAdapterTest {
                     requestKey = requestKey,
                     collectionRunId = null,
                     collectionOperation = null,
+                    queryType = NaraBidNoticeQueryType.REGISTERED_AT,
                     pageNo = 1,
                     itemCount = 0,
                     savedAt = OffsetDateTime.parse("2026-06-18T03:00:00+09:00"),

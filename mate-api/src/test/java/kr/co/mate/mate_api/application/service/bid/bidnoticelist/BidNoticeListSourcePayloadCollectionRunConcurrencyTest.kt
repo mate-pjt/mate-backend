@@ -208,6 +208,30 @@ class BidNoticeListSourcePayloadCollectionRunConcurrencyTest {
         assertThat(jobCount(runId)).isOne()
     }
 
+    @Test
+    @DisplayName("같은 수집 실행과 pageNo라도 공식 조회 기준이 다르면 각각의 Job으로 접수한다")
+    fun ingest_sameRunAndPageWithDifferentQueryTypes_createsSeparateJobs() {
+        val runId = createRun("same-page-different-query-types")
+
+        ingestionService.ingest(ingestCommand(runId, "registered-page", inqryDiv = "1"))
+        ingestionService.ingest(ingestCommand(runId, "notice-number-page", inqryDiv = "2"))
+        ingestionService.ingest(ingestCommand(runId, "changed-page", inqryDiv = "3"))
+
+        assertThat(jobCount(runId)).isEqualTo(3)
+        assertThat(
+            jdbcTemplate.queryForList(
+                """
+                SELECT query_type
+                FROM nara_source_payload_processing_jobs
+                WHERE collection_run_id = ?
+                ORDER BY query_type
+                """.trimIndent(),
+                String::class.java,
+                runId,
+            ),
+        ).containsExactly("BID_NOTICE_NO", "CHANGED_AT", "REGISTERED_AT")
+    }
+
     private fun submitCompletion(
         runId: Long,
         completionStarted: CountDownLatch,
@@ -256,13 +280,14 @@ class BidNoticeListSourcePayloadCollectionRunConcurrencyTest {
     private fun ingestCommand(
         runId: Long,
         requestKey: String,
+        inqryDiv: String = "1",
     ): BidNoticeListSourcePayloadIngestCommand =
         BidNoticeListSourcePayloadIngestCommand(
             source = "NARA",
             operation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
             collectionMode = SourceCollectionMode.INCREMENTAL,
             requestKey = requestKey,
-            requestParams = jsonMapper.readTree("""{"pageNo":1,"numOfRows":100}"""),
+            requestParams = jsonMapper.readTree("""{"inqryDiv":"$inqryDiv","pageNo":1,"numOfRows":100}"""),
             payloadJson =
                 jsonMapper.readTree(
                     """{"response":{"header":{"resultCode":"00"},"body":{"items":{"item":[]}}}}""",
