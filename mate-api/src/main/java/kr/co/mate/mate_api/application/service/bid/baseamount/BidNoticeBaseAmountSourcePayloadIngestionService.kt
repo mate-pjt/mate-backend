@@ -3,12 +3,16 @@ package kr.co.mate.mate_api.application.service.bid.baseamount
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestCommand
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestResult
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestionUseCase
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountSourcePayloadResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.service.bid.baseamount.event.BidNoticeBaseAmountSourcePayloadReceivedPayload
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -28,6 +32,7 @@ import java.time.OffsetDateTime
 @Service
 class BidNoticeBaseAmountSourcePayloadIngestionService(
     private val sourcePayloadPort: BidNoticeBaseAmountSourcePayloadPort,
+    private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val operationAcceptancePort: NaraCollectionRunOperationAcceptancePort,
     private val eventPublisher: ApplicationEventPublisher,
@@ -36,6 +41,14 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
     @Transactional
     override fun ingest(command: BidNoticeBaseAmountSourcePayloadIngestCommand): BidNoticeBaseAmountSourcePayloadIngestResult {
         validateCommand(command)
+        return if (command.manualCollectionRequestId == null) {
+            ingestAutomatic(command)
+        } else {
+            ingestManual(command)
+        }
+    }
+
+    private fun ingestAutomatic(command: BidNoticeBaseAmountSourcePayloadIngestCommand): BidNoticeBaseAmountSourcePayloadIngestResult {
         val savedAt = OffsetDateTime.now(clock)
         val operationStatus =
             operationAcceptancePort.lockForPayloadIngestion(
@@ -56,6 +69,65 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
         if (job.duplicate) return existingResult(job, command)
         val saved = sourcePayloadPort.insert(command.toInsertCommand(job.jobId, savedAt))
         validateConsistency(job, saved, command)
+        eventPublisher.publishEvent(MateEvent.create(BidNoticeBaseAmountSourcePayloadReceivedPayload(job.jobId), clock))
+        return saved.toIngestResult(job)
+    }
+
+    private fun ingestManual(command: BidNoticeBaseAmountSourcePayloadIngestCommand): BidNoticeBaseAmountSourcePayloadIngestResult {
+        val requestId = command.manualCollectionRequestId ?: consistencyError("수동 요청 ID가 없습니다.")
+        val processingToken = command.manualProcessingToken ?: consistencyError("수동 요청 처리 token이 없습니다.")
+        manualCollectionPort.lockRequestKey(command.requestKey)
+        processingJobPort.findByRequestKeyIncludingDeletedForUpdate(command.requestKey)?.let { existing ->
+            val manual =
+                manualCollectionPort.findByIdForUpdate(requestId)
+                    ?: consistencyError("수동 수집 요청을 찾을 수 없습니다. requestId=$requestId")
+            validateManualIdentity(manual, command)
+            validateManualProcessingRight(manual, processingToken)
+            if (manual.processingJobId != existing.jobId) {
+                consistencyError("수동 수집 요청과 기존 원문 처리 Job 연결이 일치하지 않습니다.")
+            }
+            operationAcceptancePort.lockForPayloadIngestion(
+                command.collectionRunId,
+                NaraCollectionRunOperation.BASE_AMOUNT,
+            )
+            return existingResult(existing, command)
+        }
+
+        val manual =
+            manualCollectionPort.findByIdForUpdate(requestId)
+                ?: invalidInput("수동 수집 요청을 찾을 수 없습니다. requestId=$requestId")
+        validateManualIdentity(manual, command)
+        validateManualProcessingRight(manual, processingToken)
+        if (manual.processingJobId != null) {
+            consistencyError("기존 Job을 찾을 수 없지만 수동 수집 요청에는 처리 Job이 연결돼 있습니다.")
+        }
+        val operationStatus =
+            operationAcceptancePort.lockForPayloadIngestion(
+                command.collectionRunId,
+                NaraCollectionRunOperation.BASE_AMOUNT,
+            )
+        if (operationStatus != NaraCollectionRunOperationStatus.PENDING) {
+            invalidInput(
+                "완료된 수동 수집 작업에는 새로운 기초금액 원문 JSON을 접수할 수 없습니다. " +
+                    "collectionRunId=${command.collectionRunId}, operationStatus=$operationStatus",
+            )
+        }
+
+        val savedAt = OffsetDateTime.now(clock)
+        val job = processingJobPort.insertIfAbsent(command.toJobInsertCommand(savedAt))
+        if (job.duplicate) consistencyError("잠근 수동 requestKey에 예상하지 못한 기존 Job이 생성됐습니다.")
+        val saved = sourcePayloadPort.insert(command.toInsertCommand(job.jobId, savedAt))
+        validateConsistency(job, saved, command)
+        check(
+            manualCollectionPort.linkProcessingJob(
+                requestId = requestId,
+                processingToken = processingToken,
+                processingJobId = job.jobId,
+                updatedAt = savedAt,
+            ),
+        ) {
+            "수동 수집 요청에 원문 처리 Job을 연결할 수 없습니다. requestId=$requestId, jobId=${job.jobId}"
+        }
         eventPublisher.publishEvent(MateEvent.create(BidNoticeBaseAmountSourcePayloadReceivedPayload(job.jobId), clock))
         return saved.toIngestResult(job)
     }
@@ -98,6 +170,7 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
             saved.targetBidNoticeId != command.targetBidNoticeId ||
             saved.requestedBidNtceNo != command.requestedBidNtceNo ||
             saved.requestedBidNtceOrd != command.requestedBidNtceOrd ||
+            saved.manualCollectionRequestId != command.manualCollectionRequestId ||
             saved.requestParams != command.requestParams ||
             saved.itemCount != job.itemCount
         ) {
@@ -106,6 +179,9 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
     }
 
     private fun validateCommand(command: BidNoticeBaseAmountSourcePayloadIngestCommand) {
+        if ((command.manualCollectionRequestId == null) != (command.manualProcessingToken == null)) {
+            invalidInput("manualCollectionRequestId와 manualProcessingToken은 함께 전달해야 합니다.")
+        }
         if (command.collectionOperation != NaraCollectionRunOperation.BASE_AMOUNT) {
             invalidInput("기초금액 원문 저장은 BASE_AMOUNT 작업만 허용합니다.")
         }
@@ -118,9 +194,11 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
                 if (
                     command.targetBidNoticeId != null ||
                     command.requestedBidNtceNo != null ||
-                    command.requestedBidNtceOrd != null
+                    command.requestedBidNtceOrd != null ||
+                    command.nextCheckAt != null ||
+                    command.manualCollectionRequestId != null
                 ) {
-                    invalidInput("WINDOW 범위에는 target 공고 식별값을 전달할 수 없습니다.")
+                    invalidInput("WINDOW 범위에는 target 공고 식별값, nextCheckAt과 수동 요청 정보를 전달할 수 없습니다.")
                 }
             }
 
@@ -133,11 +211,68 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
                     invalidInput("BID_NOTICE 범위에는 target 공고 ID, 공고번호와 차수가 필수입니다.")
                 }
                 if (command.pageNo != null) invalidInput("BID_NOTICE 범위에는 pageNo를 전달할 수 없습니다.")
+                val targetType = command.sourceOperation.toTargetType()
+                val canonicalRequestKey =
+                    if (command.manualCollectionRequestId == null) {
+                        val nextCheckAt =
+                            command.nextCheckAt
+                                ?: invalidInput("자동 BID_NOTICE 범위에는 nextCheckAt이 필수입니다.")
+                        BidNoticeBaseAmountAutomaticRequestKey.create(
+                            collectionRunId = command.collectionRunId,
+                            targetType = targetType,
+                            bidNoticeId = command.targetBidNoticeId,
+                            nextCheckAt = nextCheckAt,
+                        )
+                    } else {
+                        if (command.nextCheckAt != null) invalidInput("수동 BID_NOTICE 범위에는 nextCheckAt을 전달할 수 없습니다.")
+                        BidNoticeBaseAmountManualRequestKey.requestKey(
+                            collectionRunId = command.collectionRunId,
+                            targetType = targetType,
+                            bidNoticeId = command.targetBidNoticeId,
+                        )
+                    }
+                if (command.requestKey != canonicalRequestKey) {
+                    invalidInput("단건 재확인 requestKey가 Run, 대상 공고와 대상 유형에 일치하지 않습니다.")
+                }
             }
         }
     }
 
+    private fun validateManualIdentity(
+        manual: BidNoticeBaseAmountManualCollectionRecord,
+        command: BidNoticeBaseAmountSourcePayloadIngestCommand,
+    ) {
+        if (
+            manual.collectionRunId != command.collectionRunId ||
+            manual.bidNoticeId != command.targetBidNoticeId ||
+            manual.targetType != command.sourceOperation.toTargetType() ||
+            manual.requestKey != command.requestKey
+        ) {
+            consistencyError("수동 수집 요청과 원문 접수의 Run, 공고, 대상 유형 또는 requestKey가 일치하지 않습니다.")
+        }
+    }
+
+    private fun validateManualProcessingRight(
+        manual: BidNoticeBaseAmountManualCollectionRecord,
+        processingToken: java.util.UUID,
+    ) {
+        if (
+            manual.status != BidNoticeBaseAmountManualCollectionStatus.PROCESSING ||
+            manual.processingToken != processingToken
+        ) {
+            conflict("현재 처리권과 일치하는 PROCESSING 수동 요청만 원문을 접수할 수 있습니다.")
+        }
+    }
+
+    private fun BidNoticeBaseAmountSourceOperation.toTargetType(): BidNoticeBaseAmountCollectionTargetType =
+        when (this) {
+            BidNoticeBaseAmountSourceOperation.BASE_AMOUNT -> BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
+            BidNoticeBaseAmountSourceOperation.A_VALUE -> BidNoticeBaseAmountCollectionTargetType.A_VALUE
+        }
+
     private fun invalidInput(message: String): Nothing = throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, message)
+
+    private fun conflict(message: String): Nothing = throw MateException(GlobalErrorCode.RESOURCE_CONFLICT, message)
 
     private fun consistencyError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
 }

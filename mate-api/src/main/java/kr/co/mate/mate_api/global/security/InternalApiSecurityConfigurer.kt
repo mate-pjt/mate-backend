@@ -21,12 +21,13 @@ class InternalApiSecurityConfigurer(
 
     override fun configureAuthorization(auth: AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizationManagerRequestMatcherRegistry) {
         auth
-            .requestMatchers(INTERNAL_API_PATTERN)
+            .requestMatchers(INTERNAL_API_PATTERN, ADMIN_API_PATTERN)
             .hasRole(INTERNAL_API_ROLE)
     }
 
     companion object {
         private const val INTERNAL_API_PATTERN = "/internal/**"
+        private const val ADMIN_API_PATTERN = "/api/v1/admin/**"
         private const val INTERNAL_API_ROLE = "INTERNAL_API"
     }
 }

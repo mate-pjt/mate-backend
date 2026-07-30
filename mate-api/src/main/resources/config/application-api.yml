@@ -4,6 +4,13 @@ mate:
       base-url: https://apis.data.go.kr/1230000
       service-key: ${NARA_MARKET_SERVICE_KEY:test-key}
       page-size: 100
+    airflow:
+      base-url: ${MATE_AIRFLOW_BASE_URL:http://localhost:8081}
+      manual-dag-id: ${MATE_AIRFLOW_MANUAL_DAG_ID:mate-base-amount-manual}
+      auth-token: ${MATE_AIRFLOW_AUTH_TOKEN:}
+      connect-timeout: ${MATE_AIRFLOW_CONNECT_TIMEOUT:3s}
+      read-timeout: ${MATE_AIRFLOW_READ_TIMEOUT:10s}
+      retry-delay: ${MATE_AIRFLOW_RETRY_DELAY:500}
 
   jwt:
     secret: ${JWT_SECRET:local-dev-secret-key-must-be-at-least-256-bits-long-for-hs256}

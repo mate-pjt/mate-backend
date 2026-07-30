@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.global.exception
 
+import jakarta.validation.ConstraintViolationException
 import kr.co.mate.mate_api.global.common.CommonResponse
 import kr.co.mate.mate_api.global.logging.AppLog
 import org.slf4j.LoggerFactory
@@ -69,6 +70,30 @@ class GlobalExceptionHandler(
         return ResponseEntity
             .status(errorCode.httpStatus)
             .body(CommonResponse.fail(errorCode.code, defaultI18nMessage, traceId))
+    }
+
+    @ExceptionHandler(ConstraintViolationException::class)
+    fun handleConstraintViolationException(ex: ConstraintViolationException): ResponseEntity<CommonResponse<Unit>> {
+        val traceId = MDC.get("traceId")
+        val errorCode = GlobalErrorCode.INVALID_INPUT_VALUE
+        val i18nMessage =
+            messageSource.getMessage(
+                errorCode.messageKey,
+                null,
+                errorCode.message,
+                LocaleContextHolder.getLocale(),
+            ) ?: errorCode.message
+        val logMessage =
+            ex.constraintViolations
+                .firstOrNull()
+                ?.let { "${it.propertyPath}: ${it.message}" }
+                ?: i18nMessage
+
+        AppLog.validationFailed(log, errorCode.code, ex.constraintViolations.size, logMessage)
+
+        return ResponseEntity
+            .status(errorCode.httpStatus)
+            .body(CommonResponse.fail(errorCode.code, i18nMessage, traceId))
     }
 
     @ExceptionHandler(HttpMessageNotReadableException::class)

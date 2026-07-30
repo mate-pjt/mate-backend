@@ -1,10 +1,22 @@
 package kr.co.mate.mate_api.application.service.bid.baseamount.job
 
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionCompleteCommand
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
+import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureService
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureContext
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureHandlerRegistry
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTargetObservation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
@@ -14,17 +26,32 @@ import org.springframework.transaction.annotation.Transactional
 @Service
 class BidNoticeBaseAmountSourcePayloadJobFinalizer(
     private val sourcePayloadPort: BidNoticeBaseAmountSourcePayloadPort,
+    private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
+    private val collectionRunPort: NaraCollectionRunPort,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
+    private val terminalFailureHandlerRegistry: NaraSourcePayloadJobTerminalFailureHandlerRegistry,
+    private val technicalFailureService: BidNoticeBaseAmountTechnicalFailureService,
 ) {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun finalize(
         claim: NaraSourcePayloadJobClaimResult,
         preparedResult: BidNoticeBaseAmountSourcePayloadPreparedResult,
     ): Boolean {
-        processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        val lockedClaim = processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        val manual = manualCollectionPort.findByProcessingJobIdForUpdate(claim.jobId)
+        if (manual != null && manual.collectionRunId != lockedClaim.collectionRunId) {
+            permanentError("수동 수집 요청과 Job의 Collection Run이 일치하지 않습니다. jobId=${claim.jobId}")
+        }
+        var manualCompletionStatus: BidNoticeBaseAmountManualCollectionStatus? = null
         val completion =
             when (preparedResult) {
-                is BidNoticeBaseAmountSourcePayloadPreparedResult.BatchFailure ->
+                is BidNoticeBaseAmountSourcePayloadPreparedResult.BatchFailure -> {
+                    handleTerminalFailure(
+                        claim = lockedClaim,
+                        errorCode = BATCH_FAILURE_CODE,
+                        errorMessage = preparedResult.errorMessage,
+                        failedAt = preparedResult.processedAt,
+                    )
                     NaraSourcePayloadJobCompleteCommand(
                         jobId = claim.jobId,
                         processingToken = claim.processingToken,
@@ -36,6 +63,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
                         completedAt = preparedResult.processedAt,
                         errorMessage = preparedResult.errorMessage,
                     )
+                }
 
                 is BidNoticeBaseAmountSourcePayloadPreparedResult.Normalize -> {
                     val normalized = sourcePayloadPort.normalize(preparedResult.command)
@@ -45,6 +73,42 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
                         normalized.failedItemCount,
                         normalized.excludedItemCount,
                     )
+                    when (normalized.targetObservation) {
+                        BidNoticeBaseAmountTargetObservation.SUCCESS,
+                        -> {
+                            val bidNoticeId =
+                                preparedResult.command.targetBidNoticeId
+                                    ?: permanentError("단건 재확인 성공 결과에 대상 공고 ID가 없습니다.")
+                            technicalFailureService.reset(
+                                bidNoticeId = bidNoticeId,
+                                targetType = preparedResult.command.sourceOperation.toTargetType(),
+                            )
+                            manualCompletionStatus = BidNoticeBaseAmountManualCollectionStatus.SUCCEEDED
+                        }
+
+                        BidNoticeBaseAmountTargetObservation.NO_DATA -> {
+                            val bidNoticeId =
+                                preparedResult.command.targetBidNoticeId
+                                    ?: permanentError("단건 재확인 정상 0건 결과에 대상 공고 ID가 없습니다.")
+                            technicalFailureService.reset(
+                                bidNoticeId = bidNoticeId,
+                                targetType = preparedResult.command.sourceOperation.toTargetType(),
+                            )
+                            manualCompletionStatus = BidNoticeBaseAmountManualCollectionStatus.NO_DATA
+                        }
+
+                        BidNoticeBaseAmountTargetObservation.FAILURE ->
+                            handleTerminalFailure(
+                                claim = lockedClaim,
+                                errorCode = TARGET_FAILURE_CODE,
+                                errorMessage =
+                                    "단건 재확인 대상 공고를 정상 처리하지 못했습니다. " +
+                                        "failedItemCount=${normalized.failedItemCount}",
+                                failedAt = preparedResult.command.normalizedAt,
+                            )
+
+                        BidNoticeBaseAmountTargetObservation.NOT_APPLICABLE -> Unit
+                    }
                     NaraSourcePayloadJobCompleteCommand(
                         jobId = claim.jobId,
                         processingToken = claim.processingToken,
@@ -60,7 +124,57 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
         check(processingJobPort.complete(completion)) {
             "잠근 기초금액 원문 처리 Job을 완료 상태로 저장할 수 없습니다. jobId=${claim.jobId}"
         }
+        manualCompletionStatus?.let { status ->
+            manual?.let { completeManualCollection(lockedClaim, it, status, completion.completedAt) }
+        }
         return true
+    }
+
+    private fun completeManualCollection(
+        claim: NaraSourcePayloadJobClaimResult,
+        manual: BidNoticeBaseAmountManualCollectionRecord,
+        status: BidNoticeBaseAmountManualCollectionStatus,
+        completedAt: java.time.OffsetDateTime,
+    ) {
+        check(
+            manualCollectionPort.complete(
+                BidNoticeBaseAmountManualCollectionCompleteCommand(
+                    requestId = manual.requestId,
+                    processingJobId = claim.jobId,
+                    status = status,
+                    completedAt = completedAt,
+                ),
+            ),
+        ) {
+            "수동 수집 요청을 완료 상태로 저장할 수 없습니다. requestId=${manual.requestId}, jobId=${claim.jobId}"
+        }
+        collectionRunPort.completeOperation(
+            NaraCollectionRunOperationCompleteSaveCommand(
+                collectionRunId = manual.collectionRunId,
+                operation = kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation.BASE_AMOUNT,
+                completedAt = completedAt,
+            ),
+        )
+    }
+
+    private fun handleTerminalFailure(
+        claim: NaraSourcePayloadJobClaimResult,
+        errorCode: String,
+        errorMessage: String,
+        failedAt: java.time.OffsetDateTime,
+    ) {
+        terminalFailureHandlerRegistry.handleIfPresent(
+            NaraSourcePayloadJobTerminalFailureContext(
+                jobId = claim.jobId,
+                payloadType = claim.payloadType,
+                requestKey = claim.requestKey,
+                collectionRunId = claim.collectionRunId,
+                collectionOperation = claim.collectionOperation,
+                errorCode = errorCode,
+                errorMessage = errorMessage,
+                failedAt = failedAt,
+            ),
+        )
     }
 
     private fun validateCounts(
@@ -86,4 +200,20 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
             succeededItemCount == 0 -> NaraSourcePayloadJobStatus.FAILED
             else -> NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED
         }
+
+    private fun BidNoticeBaseAmountSourceOperation.toTargetType(): BidNoticeBaseAmountCollectionTargetType =
+        when (this) {
+            BidNoticeBaseAmountSourceOperation.BASE_AMOUNT ->
+                BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
+
+            BidNoticeBaseAmountSourceOperation.A_VALUE ->
+                BidNoticeBaseAmountCollectionTargetType.A_VALUE
+        }
+
+    private fun permanentError(message: String): Nothing = throw NaraSourcePayloadJobPermanentException(message)
+
+    private companion object {
+        private const val BATCH_FAILURE_CODE = "BASE_AMOUNT_BATCH_FAILURE"
+        private const val TARGET_FAILURE_CODE = "BASE_AMOUNT_TARGET_FAILURE"
+    }
 }

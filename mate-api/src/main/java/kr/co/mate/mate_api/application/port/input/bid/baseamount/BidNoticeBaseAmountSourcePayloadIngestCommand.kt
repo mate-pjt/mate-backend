@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOper
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
+import java.util.UUID
 
 /** 기초금액 또는 A 전용 원문을 안전하게 접수하기 위한 application command다. */
 data class BidNoticeBaseAmountSourcePayloadIngestCommand(
@@ -17,6 +18,9 @@ data class BidNoticeBaseAmountSourcePayloadIngestCommand(
     val targetBidNoticeId: Long?,
     val requestedBidNtceNo: String?,
     val requestedBidNtceOrd: String?,
+    val nextCheckAt: OffsetDateTime? = null,
+    val manualCollectionRequestId: Long? = null,
+    val manualProcessingToken: UUID? = null,
     val requestParams: JsonNode,
     val fetchedAt: OffsetDateTime,
     val payloadJson: JsonNode,

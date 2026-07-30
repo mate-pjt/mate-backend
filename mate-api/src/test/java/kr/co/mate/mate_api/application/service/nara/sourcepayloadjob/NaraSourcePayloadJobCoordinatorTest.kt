@@ -166,7 +166,9 @@ class NaraSourcePayloadJobCoordinatorTest {
                 listOf(handler, BidNoticeListNoopHandler, LicenseLimitNoopHandler, BaseAmountNoopHandler),
                 policyRegistry,
             )
-        val failureService = NaraSourcePayloadJobFailureService(port, policyRegistry, clock)
+        val terminalRegistry =
+            NaraSourcePayloadJobTerminalFailureHandlerRegistry(listOf(BaseAmountTerminalNoopFailureHandler))
+        val failureService = NaraSourcePayloadJobFailureService(port, policyRegistry, terminalRegistry, clock)
         return NaraSourcePayloadJobCoordinator(claimService, handlerRegistry, failureService)
     }
 
@@ -230,6 +232,12 @@ class NaraSourcePayloadJobCoordinatorTest {
         ): Boolean = error("호출되지 않습니다.")
     }
 
+    private data object BaseAmountTerminalNoopFailureHandler : NaraSourcePayloadJobTerminalFailureHandler {
+        override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.BASE_AMOUNT
+
+        override fun handle(context: NaraSourcePayloadJobTerminalFailureContext) = Unit
+    }
+
     private class RecordingJobPort(
         private val attemptCount: Int = 1,
     ) : NaraSourcePayloadProcessingJobPort {
@@ -269,12 +277,26 @@ class NaraSourcePayloadJobCoordinatorTest {
 
         override fun findRecoveryCandidateIds(query: NaraSourcePayloadJobRecoveryCandidateQuery): List<Long> = error("호출되지 않습니다.")
 
-        override fun markExhaustedRecoveryCandidatesFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Int = error("호출되지 않습니다.")
+        override fun findExhaustedRecoveryCandidateIds(query: NaraSourcePayloadJobRecoveryCandidateQuery): List<Long> = error("호출되지 않습니다.")
+
+        override fun findExhaustedRecoveryCandidateForUpdate(command: NaraSourcePayloadJobExhaustedFailureCommand) = error("호출되지 않습니다.")
+
+        override fun markExhaustedRecoveryCandidateFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Boolean =
+            error("호출되지 않습니다.")
 
         override fun findClaimForUpdate(
             jobId: Long,
             processingToken: UUID,
-        ): NaraSourcePayloadJobClaimResult? = error("호출되지 않습니다.")
+        ): NaraSourcePayloadJobClaimResult? =
+            claim(
+                NaraSourcePayloadJobClaimCommand(
+                    jobId = jobId,
+                    processingToken = processingToken,
+                    claimedAt = OffsetDateTime.parse("2026-07-13T10:00:00+09:00"),
+                    staleStartedBefore = OffsetDateTime.parse("2026-07-13T09:55:00+09:00"),
+                    maxProcessingAttempts = 3,
+                ),
+            )
 
         override fun complete(command: NaraSourcePayloadJobCompleteCommand): Boolean = error("호출되지 않습니다.")
     }

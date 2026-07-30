@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionSta
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTargetObservation
 import kr.co.mate.mate_api.domain.bid.service.BidNoticeAValueComponentFreshnessDecision
 import kr.co.mate.mate_api.domain.bid.service.BidNoticeAValueComponentFreshnessPolicy
 import kr.co.mate.mate_api.domain.bid.service.BidNoticeAValueComponentVersion
@@ -66,7 +67,10 @@ class BidNoticeBaseAmountSourcePayloadPersistenceAdapter(
             .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.TARGET_BID_NOTICE_ID, command.targetBidNoticeId)
             .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.REQUESTED_BID_NTCE_NO, command.requestedBidNtceNo)
             .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.REQUESTED_BID_NTCE_ORD, command.requestedBidNtceOrd)
-            .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.ITEM_COUNT, command.itemCount)
+            .set(
+                BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.MANUAL_COLLECTION_REQUEST_ID,
+                command.manualCollectionRequestId,
+            ).set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.ITEM_COUNT, command.itemCount)
             .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.PAYLOAD_JSON, JSONB.valueOf(command.payloadJson.toJsonbString()))
             .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.FETCHED_AT, command.fetchedAt)
             .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.CREATED_AT, command.savedAt)
@@ -156,8 +160,35 @@ class BidNoticeBaseAmountSourcePayloadPersistenceAdapter(
             succeededItemCount = succeeded,
             failedItemCount = failures.size,
             excludedItemCount = excluded,
+            targetObservation =
+                targetObservation(
+                    command = command,
+                    succeededItemCount = succeeded,
+                    failedItemCount = failures.size,
+                    excludedItemCount = excluded,
+                ),
         )
     }
+
+    private fun targetObservation(
+        command: BidNoticeBaseAmountNormalizeCommand,
+        succeededItemCount: Int,
+        failedItemCount: Int,
+        excludedItemCount: Int,
+    ): BidNoticeBaseAmountTargetObservation =
+        when {
+            command.requestScope == BidNoticeBaseAmountRequestScope.WINDOW ->
+                BidNoticeBaseAmountTargetObservation.NOT_APPLICABLE
+
+            succeededItemCount > 0 ->
+                BidNoticeBaseAmountTargetObservation.SUCCESS
+
+            failedItemCount == 0 && excludedItemCount == command.itemCount ->
+                BidNoticeBaseAmountTargetObservation.NO_DATA
+
+            else ->
+                BidNoticeBaseAmountTargetObservation.FAILURE
+        }
 
     private fun findNotices(items: List<BidNoticeBaseAmountNormalizeItem>): Map<Pair<String, String>, NoticeMatch> {
         if (items.isEmpty()) return emptyMap()
@@ -863,6 +894,7 @@ class BidNoticeBaseAmountSourcePayloadPersistenceAdapter(
             targetBidNoticeId = targetBidNoticeId,
             requestedBidNtceNo = requestedBidNtceNo,
             requestedBidNtceOrd = requestedBidNtceOrd,
+            manualCollectionRequestId = manualCollectionRequestId,
             itemCount = required(itemCount, "저장된 기초금액 item 수가 없습니다."),
             payloadJson = payloadJson.toJsonNode("저장된 기초금액 원문 JSON이 올바르지 않습니다."),
             fetchedAt = required(fetchedAt, "저장된 기초금액 조회 시각이 없습니다."),

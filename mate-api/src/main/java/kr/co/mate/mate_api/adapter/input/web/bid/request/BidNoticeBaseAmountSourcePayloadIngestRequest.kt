@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.validation.JsonObject
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
+import java.util.UUID
 
 /** Airflow가 전달하는 기초금액 또는 A 전용 원문 접수 요청이다. */
 @Schema(description = "나라장터 기초금액/A 원문 비동기 접수 요청")
@@ -35,6 +36,10 @@ data class BidNoticeBaseAmountSourcePayloadIngestRequest(
     val requestedBidNtceNo: String? = null,
     @field:Size(max = 10)
     val requestedBidNtceOrd: String? = null,
+    val nextCheckAt: OffsetDateTime? = null,
+    @field:Positive
+    val manualCollectionRequestId: Long? = null,
+    val manualProcessingToken: UUID? = null,
     @field:NotNull
     @field:JsonObject
     val requestParams: JsonNode,
@@ -56,6 +61,9 @@ fun BidNoticeBaseAmountSourcePayloadIngestRequest.toCommand(): BidNoticeBaseAmou
         targetBidNoticeId = targetBidNoticeId,
         requestedBidNtceNo = requestedBidNtceNo?.trim()?.takeIf(String::isNotEmpty),
         requestedBidNtceOrd = requestedBidNtceOrd?.trim()?.takeIf(String::isNotEmpty),
+        nextCheckAt = nextCheckAt,
+        manualCollectionRequestId = manualCollectionRequestId,
+        manualProcessingToken = manualProcessingToken,
         requestParams = requestParams,
         fetchedAt = fetchedAt,
         payloadJson = payload,

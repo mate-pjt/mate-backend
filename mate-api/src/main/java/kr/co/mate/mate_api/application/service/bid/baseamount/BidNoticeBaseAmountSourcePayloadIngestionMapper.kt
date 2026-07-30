@@ -37,6 +37,7 @@ fun BidNoticeBaseAmountSourcePayloadIngestCommand.toInsertCommand(
         targetBidNoticeId = targetBidNoticeId,
         requestedBidNtceNo = requestedBidNtceNo,
         requestedBidNtceOrd = requestedBidNtceOrd,
+        manualCollectionRequestId = manualCollectionRequestId,
         itemCount = payloadJson.calculateItemCount(),
         payloadJson = payloadJson,
         fetchedAt = fetchedAt,

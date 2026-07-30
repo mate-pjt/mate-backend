@@ -1,24 +1,28 @@
 package kr.co.mate.mate_api.application.service.bid.baseamount
 
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestCommand
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountNormalizeCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountSourcePayloadInsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeAValueComponentDefinitionResult
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountNormalizeResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountSourcePayloadResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobClaimCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
-import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobExhaustedFailureCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobInsertCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobMarkFailedCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobMarkRetryWaitCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobRecoveryCandidateQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobExhaustedCandidateResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.service.bid.baseamount.event.BidNoticeBaseAmountSourcePayloadReceivedPayload
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -38,6 +42,9 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
 import org.springframework.context.ApplicationEventPublisher
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -46,11 +53,13 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.UUID
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobExhaustedFailureCommand as ExhaustedFailureCommand
 
 class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
     private val jsonMapper = JsonMapper.builder().build()
     private val clock = Clock.fixed(Instant.parse("2026-07-25T01:30:00Z"), ZoneId.of("Asia/Seoul"))
     private lateinit var sourcePayloadPort: FakeSourcePayloadPort
+    private lateinit var manualCollectionPort: BidNoticeBaseAmountManualCollectionPort
     private lateinit var processingJobPort: FakeProcessingJobPort
     private lateinit var eventPublisher: RecordingEventPublisher
     private var operationStatus = NaraCollectionRunOperationStatus.PENDING
@@ -59,11 +68,13 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
     @BeforeEach
     fun setUp() {
         sourcePayloadPort = FakeSourcePayloadPort()
+        manualCollectionPort = mock(BidNoticeBaseAmountManualCollectionPort::class.java)
         processingJobPort = FakeProcessingJobPort()
         eventPublisher = RecordingEventPublisher()
         service =
             BidNoticeBaseAmountSourcePayloadIngestionService(
                 sourcePayloadPort = sourcePayloadPort,
+                manualCollectionPort = manualCollectionPort,
                 processingJobPort = processingJobPort,
                 operationAcceptancePort = NaraCollectionRunOperationAcceptancePort { _, _ -> operationStatus },
                 eventPublisher = eventPublisher,
@@ -307,6 +318,178 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
         }
     }
 
+    @DisplayName("수동 요청 ID와 processing token은 반드시 함께 전달해야 한다")
+    @Test
+    fun ingest_manualIdentityPartiallyMissing_rejectsBeforeAnyWrite() {
+        val base = manualCommand()
+        val invalidCommands =
+            listOf(
+                base.copy(manualCollectionRequestId = null),
+                base.copy(manualProcessingToken = null),
+            )
+
+        invalidCommands.forEach { invalid ->
+            assertError(GlobalErrorCode.INVALID_INPUT_VALUE) {
+                service.ingest(invalid)
+            }
+        }
+        assertThat(processingJobPort.insertedCommandOrNull).isNull()
+        assertThat(sourcePayloadPort.insertedCommandOrNull).isNull()
+        assertThat(eventPublisher.events).isEmpty()
+    }
+
+    @DisplayName("현재 PROCESSING token이 아닌 수동 요청은 C007로 새 원문 접수를 거부한다")
+    @Test
+    fun ingest_manualRequestWithoutCurrentProcessingRight_rejectsBeforeJobInsert() {
+        val command = manualCommand()
+        val invalidRecords =
+            listOf(
+                manualRecord().copy(status = BidNoticeBaseAmountManualCollectionStatus.PENDING),
+                manualRecord().copy(processingToken = UUID.randomUUID()),
+            )
+
+        invalidRecords.forEach { invalidRecord ->
+            `when`(manualCollectionPort.findByIdForUpdate(MANUAL_REQUEST_ID)).thenReturn(invalidRecord)
+
+            assertError(GlobalErrorCode.RESOURCE_CONFLICT) {
+                service.ingest(command)
+            }
+        }
+        assertThat(processingJobPort.insertedCommandOrNull).isNull()
+        assertThat(sourcePayloadPort.insertedCommandOrNull).isNull()
+        assertThat(eventPublisher.events).isEmpty()
+    }
+
+    @DisplayName("기존 Job이 조회되지 않는데 수동 요청에 Job이 연결돼 있으면 C006으로 거부한다")
+    @Test
+    fun ingest_manualRequestWithDanglingJobLink_rejectsBrokenInvariant() {
+        `when`(manualCollectionPort.findByIdForUpdate(MANUAL_REQUEST_ID))
+            .thenReturn(manualRecord().copy(processingJobId = JOB_ID))
+
+        assertError(GlobalErrorCode.INTERNAL_SERVER_ERROR) {
+            service.ingest(manualCommand())
+        }
+
+        assertThat(processingJobPort.insertedCommandOrNull).isNull()
+        assertThat(sourcePayloadPort.insertedCommandOrNull).isNull()
+        assertThat(eventPublisher.events).isEmpty()
+    }
+
+    @DisplayName("중복 Job 접수도 현재 PROCESSING token이 아니면 C007로 거부한다")
+    @Test
+    fun ingest_manualDuplicateWithoutCurrentProcessingRight_rejectsBeforeExistingResult() {
+        val command = manualCommand()
+        processingJobPort.existingJobForUpdate =
+            jobResult(duplicate = true).copy(
+                requestKey = command.requestKey,
+                pageNo = null,
+            )
+        val invalidRecords =
+            listOf(
+                manualRecord().copy(
+                    status = BidNoticeBaseAmountManualCollectionStatus.SUCCEEDED,
+                    processingJobId = JOB_ID,
+                    processingToken = null,
+                ),
+                manualRecord().copy(
+                    processingJobId = JOB_ID,
+                    processingToken = UUID.randomUUID(),
+                ),
+            )
+
+        invalidRecords.forEach { invalidRecord ->
+            `when`(manualCollectionPort.findByIdForUpdate(MANUAL_REQUEST_ID)).thenReturn(invalidRecord)
+
+            assertError(GlobalErrorCode.RESOURCE_CONFLICT) {
+                service.ingest(command)
+            }
+        }
+
+        assertThat(sourcePayloadPort.findCalls).isZero()
+        assertThat(eventPublisher.events).isEmpty()
+    }
+
+    @DisplayName("중복 Job 접수는 현재 PROCESSING token과 Job 연결이 모두 일치하면 기존 결과를 반환한다")
+    @Test
+    fun ingest_manualDuplicateWithCurrentProcessingRight_returnsExistingResult() {
+        val command = manualCommand()
+        processingJobPort.existingJobForUpdate =
+            jobResult(duplicate = true).copy(
+                requestKey = command.requestKey,
+                pageNo = null,
+            )
+        `when`(manualCollectionPort.findByIdForUpdate(MANUAL_REQUEST_ID))
+            .thenReturn(manualRecord().copy(processingJobId = JOB_ID))
+        sourcePayloadPort.foundResult =
+            savedResult().copy(
+                requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                requestKey = command.requestKey,
+                targetBidNoticeId = BID_NOTICE_ID,
+                requestedBidNtceNo = "2026070001",
+                requestedBidNtceOrd = "00",
+                manualCollectionRequestId = MANUAL_REQUEST_ID,
+            )
+
+        val result = service.ingest(command)
+
+        assertThat(result.duplicate).isTrue()
+        assertThat(processingJobPort.insertedCommandOrNull).isNull()
+        assertThat(sourcePayloadPort.insertedCommandOrNull).isNull()
+        assertThat(eventPublisher.events).isEmpty()
+    }
+
+    @DisplayName("수동 요청과 원문 접수의 Run, 공고, 대상 또는 requestKey가 다르면 C006으로 거부한다")
+    @Test
+    fun ingest_manualStoredIdentityMismatch_rejectsEveryMismatch() {
+        val command = manualCommand()
+        val mismatches =
+            listOf(
+                manualRecord().copy(collectionRunId = COLLECTION_RUN_ID + 1),
+                manualRecord().copy(bidNoticeId = BID_NOTICE_ID + 1),
+                manualRecord().copy(targetType = BidNoticeBaseAmountCollectionTargetType.A_VALUE),
+                manualRecord().copy(requestKey = "different-key"),
+            )
+
+        mismatches.forEach { mismatch ->
+            `when`(manualCollectionPort.findByIdForUpdate(MANUAL_REQUEST_ID)).thenReturn(mismatch)
+
+            assertError(GlobalErrorCode.INTERNAL_SERVER_ERROR) {
+                service.ingest(command)
+            }
+        }
+        assertThat(processingJobPort.insertedCommandOrNull).isNull()
+        assertThat(sourcePayloadPort.insertedCommandOrNull).isNull()
+    }
+
+    @DisplayName("현재 수동 token의 원문은 Job과 원문을 저장하고 수동 요청에 Job을 연결한 뒤 이벤트를 발행한다")
+    @Test
+    fun ingest_manualCurrentToken_linksJobAndPublishesEvent() {
+        val command = manualCommand()
+        `when`(manualCollectionPort.findByIdForUpdate(MANUAL_REQUEST_ID)).thenReturn(manualRecord())
+        `when`(
+            manualCollectionPort.linkProcessingJob(
+                requestId = MANUAL_REQUEST_ID,
+                processingToken = MANUAL_PROCESSING_TOKEN,
+                processingJobId = JOB_ID,
+                updatedAt = OffsetDateTime.parse("2026-07-25T10:30:00+09:00"),
+            ),
+        ).thenReturn(true)
+
+        val result = service.ingest(command)
+
+        assertThat(result.duplicate).isFalse()
+        assertThat(sourcePayloadPort.insertedCommand.manualCollectionRequestId).isEqualTo(MANUAL_REQUEST_ID)
+        assertThat(sourcePayloadPort.insertedCommand.requestScope).isEqualTo(BidNoticeBaseAmountRequestScope.BID_NOTICE)
+        verify(manualCollectionPort)
+            .linkProcessingJob(
+                requestId = MANUAL_REQUEST_ID,
+                processingToken = MANUAL_PROCESSING_TOKEN,
+                processingJobId = JOB_ID,
+                updatedAt = OffsetDateTime.parse("2026-07-25T10:30:00+09:00"),
+            )
+        assertThat(eventPublisher.events).hasSize(1)
+    }
+
     private fun windowCommand(
         fetchedAt: OffsetDateTime = OffsetDateTime.parse("2026-07-25T10:20:00+09:00"),
         payloadJson: JsonNode = payloadWithItems("[]"),
@@ -334,6 +517,38 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
             targetBidNoticeId = 10L,
             requestedBidNtceNo = "2026070001",
             requestedBidNtceOrd = "00",
+        )
+
+    private fun manualCommand(): BidNoticeBaseAmountSourcePayloadIngestCommand =
+        bidNoticeCommand().copy(
+            requestKey =
+                BidNoticeBaseAmountManualRequestKey.requestKey(
+                    COLLECTION_RUN_ID,
+                    BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                    BID_NOTICE_ID,
+                ),
+            targetBidNoticeId = BID_NOTICE_ID,
+            nextCheckAt = null,
+            manualCollectionRequestId = MANUAL_REQUEST_ID,
+            manualProcessingToken = MANUAL_PROCESSING_TOKEN,
+        )
+
+    private fun manualRecord() =
+        BidNoticeBaseAmountManualCollectionRecord(
+            requestId = MANUAL_REQUEST_ID,
+            manualExecutionId = UUID.fromString("c34438c1-8f4a-4ed3-9770-5dd65c98d283"),
+            idempotencyKey = "operator-request-1",
+            bidNoticeId = BID_NOTICE_ID,
+            bidNtceNo = "2026070001",
+            bidNtceOrd = "00",
+            targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+            status = BidNoticeBaseAmountManualCollectionStatus.PROCESSING,
+            collectionRunId = COLLECTION_RUN_ID,
+            requestKey = manualCommand().requestKey,
+            processingJobId = null,
+            processingToken = MANUAL_PROCESSING_TOKEN,
+            processingStartedAt = OffsetDateTime.parse("2026-07-25T10:20:00+09:00"),
+            createdAt = OffsetDateTime.parse("2026-07-25T10:00:00+09:00"),
         )
 
     private fun jobResult(
@@ -401,10 +616,23 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
 
         override fun insert(command: BidNoticeBaseAmountSourcePayloadInsertCommand): BidNoticeBaseAmountSourcePayloadResult {
             insertedCommandOrNull = command
-            return savedResult(
-                fetchedAt = command.fetchedAt,
+            return BidNoticeBaseAmountSourcePayloadResult(
+                id = SOURCE_PAYLOAD_ID,
+                processingJobId = command.processingJobId,
+                collectionRunId = command.collectionRunId,
+                collectionOperation = command.collectionOperation,
+                sourceOperation = command.sourceOperation,
+                requestScope = command.requestScope,
+                requestKey = command.requestKey,
+                requestParams = command.requestParams,
+                targetBidNoticeId = command.targetBidNoticeId,
+                requestedBidNtceNo = command.requestedBidNtceNo,
+                requestedBidNtceOrd = command.requestedBidNtceOrd,
+                manualCollectionRequestId = command.manualCollectionRequestId,
+                itemCount = command.itemCount,
                 payloadJson = command.payloadJson,
-            ).copy(itemCount = command.itemCount)
+                fetchedAt = command.fetchedAt,
+            )
         }
 
         override fun findByProcessingJobId(processingJobId: Long): BidNoticeBaseAmountSourcePayloadResult? {
@@ -420,22 +648,37 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
 
     private inner class FakeProcessingJobPort : NaraSourcePayloadProcessingJobPort {
         var existingJob: NaraSourcePayloadJobInsertResult? = null
+        var existingJobForUpdate: NaraSourcePayloadJobInsertResult? = null
         var insertedCommandOrNull: NaraSourcePayloadJobInsertCommand? = null
         val insertedCommand: NaraSourcePayloadJobInsertCommand
             get() = requireNotNull(insertedCommandOrNull)
 
         override fun findByRequestKeyIncludingDeleted(requestKey: String): NaraSourcePayloadJobInsertResult? = existingJob
 
+        override fun findByRequestKeyIncludingDeletedForUpdate(requestKey: String): NaraSourcePayloadJobInsertResult? = existingJobForUpdate
+
         override fun insertIfAbsent(command: NaraSourcePayloadJobInsertCommand): NaraSourcePayloadJobInsertResult {
             insertedCommandOrNull = command
-            return jobResult(duplicate = false).copy(itemCount = command.itemCount)
+            return jobResult(duplicate = false).copy(
+                requestKey = command.requestKey,
+                collectionRunId = command.collectionRunId,
+                collectionOperation = command.collectionOperation,
+                pageNo = command.pageNo,
+                itemCount = command.itemCount,
+            )
         }
 
         override fun findPayloadType(jobId: Long): NaraSourcePayloadType? = unsupported()
 
         override fun findRecoveryCandidateIds(query: NaraSourcePayloadJobRecoveryCandidateQuery): List<Long> = unsupported()
 
-        override fun markExhaustedRecoveryCandidatesFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Int = unsupported()
+        override fun findExhaustedRecoveryCandidateIds(query: NaraSourcePayloadJobRecoveryCandidateQuery): List<Long> = unsupported()
+
+        override fun findExhaustedRecoveryCandidateForUpdate(
+            command: ExhaustedFailureCommand,
+        ): NaraSourcePayloadJobExhaustedCandidateResult? = unsupported()
+
+        override fun markExhaustedRecoveryCandidateFailed(command: ExhaustedFailureCommand): Boolean = unsupported()
 
         override fun claim(command: NaraSourcePayloadJobClaimCommand): NaraSourcePayloadJobClaimResult? = unsupported()
 
@@ -465,6 +708,9 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
         private const val COLLECTION_RUN_ID = 700L
         private const val JOB_ID = 701L
         private const val SOURCE_PAYLOAD_ID = 702L
+        private const val BID_NOTICE_ID = 10L
+        private const val MANUAL_REQUEST_ID = 703L
         private const val REQUEST_KEY = "base-amount:window:202607251020:1"
+        private val MANUAL_PROCESSING_TOKEN = UUID.fromString("456d43ef-319a-46d6-8ebd-256e475f9a16")
     }
 }

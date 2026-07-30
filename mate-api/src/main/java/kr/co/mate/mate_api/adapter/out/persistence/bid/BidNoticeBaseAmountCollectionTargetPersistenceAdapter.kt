@@ -7,9 +7,11 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeB
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTechnicalStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.Condition
@@ -35,7 +37,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             (findBaseAmountTargets(query) + findApplicabilityTargets(query) + findAValueTargets(query))
                 .sortedWith(
                     compareBy<BidNoticeBaseAmountCollectionTargetReadModel>(
-                        { it.nextCheckAt.toInstant() },
+                        { it.readyAt.toInstant() },
                         { it.bidNoticeId },
                         { it.targetType.name },
                     ),
@@ -146,81 +148,105 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
 
     private fun findBaseAmountTargets(
         query: BidNoticeBaseAmountCollectionTargetReadQuery,
-    ): List<BidNoticeBaseAmountCollectionTargetReadModel> =
-        dsl
+    ): List<BidNoticeBaseAmountCollectionTargetReadModel> {
+        val targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
+        val technicalRetryAt = technicalRetryAtField(targetType)
+        return dsl
             .select(
                 BID_NOTICES.ID,
                 BID_NOTICES.BID_NTCE_NO,
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICES.BID_END_DATE,
                 BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT,
+                technicalRetryAt,
             ).from(BID_NOTICE_BASE_AMOUNTS)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID))
             .where(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS.eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name))
             .and(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_BASE_AMOUNTS.RECHECK_ENDED_AT.isNull)
+            .and(technicalReadyCondition(targetType, query.currentAt))
             .and(activeNoticeWithEndDate())
-            .orderBy(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT, BID_NOTICES.ID)
-            .limit(query.limit)
+            .orderBy(
+                effectiveReadyAtField(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT, technicalRetryAt),
+                BID_NOTICES.ID,
+            ).limit(query.limit)
             .fetch { record ->
                 record.toReadModel(
                     BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT,
-                    BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                    technicalRetryAt,
+                    targetType,
                 )
             }
+    }
 
     private fun findApplicabilityTargets(
         query: BidNoticeBaseAmountCollectionTargetReadQuery,
-    ): List<BidNoticeBaseAmountCollectionTargetReadModel> =
-        dsl
+    ): List<BidNoticeBaseAmountCollectionTargetReadModel> {
+        val targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
+        val technicalRetryAt = technicalRetryAtField(targetType)
+        return dsl
             .select(
                 BID_NOTICES.ID,
                 BID_NOTICES.BID_NTCE_NO,
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICES.BID_END_DATE,
                 BID_NOTICE_A_VALUES.NEXT_CHECK_AT,
+                technicalRetryAt,
             ).from(BID_NOTICE_A_VALUES)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_A_VALUES.BID_NOTICE_ID))
             .where(BID_NOTICE_A_VALUES.ACQUISITION_STATUS.eq(BidNoticeAValueAcquisitionStatus.APPLICABILITY_UNKNOWN.name))
             .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
+            .and(technicalReadyCondition(targetType, query.currentAt))
             .and(activeNoticeWithEndDate())
-            .orderBy(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, BID_NOTICES.ID)
-            .limit(query.limit)
+            .orderBy(
+                effectiveReadyAtField(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, technicalRetryAt),
+                BID_NOTICES.ID,
+            ).limit(query.limit)
             .fetch { record ->
                 record.toReadModel(
                     BID_NOTICE_A_VALUES.NEXT_CHECK_AT,
-                    BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                    technicalRetryAt,
+                    targetType,
                 )
             }
+    }
 
     private fun findAValueTargets(
         query: BidNoticeBaseAmountCollectionTargetReadQuery,
-    ): List<BidNoticeBaseAmountCollectionTargetReadModel> =
-        dsl
+    ): List<BidNoticeBaseAmountCollectionTargetReadModel> {
+        val targetType = BidNoticeBaseAmountCollectionTargetType.A_VALUE
+        val technicalRetryAt = technicalRetryAtField(targetType)
+        return dsl
             .select(
                 BID_NOTICES.ID,
                 BID_NOTICES.BID_NTCE_NO,
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICES.BID_END_DATE,
                 BID_NOTICE_A_VALUES.NEXT_CHECK_AT,
+                technicalRetryAt,
             ).from(BID_NOTICE_A_VALUES)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_A_VALUES.BID_NOTICE_ID))
             .where(BID_NOTICE_A_VALUES.ACQUISITION_STATUS.eq(BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED.name))
             .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
+            .and(technicalReadyCondition(targetType, query.currentAt))
             .and(activeNoticeWithEndDate())
-            .orderBy(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, BID_NOTICES.ID)
-            .limit(query.limit)
+            .orderBy(
+                effectiveReadyAtField(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, technicalRetryAt),
+                BID_NOTICES.ID,
+            ).limit(query.limit)
             .fetch { record ->
                 record.toReadModel(
                     BID_NOTICE_A_VALUES.NEXT_CHECK_AT,
-                    BidNoticeBaseAmountCollectionTargetType.A_VALUE,
+                    technicalRetryAt,
+                    targetType,
                 )
             }
+    }
 
     private fun countMissingBidEndDate(currentAt: OffsetDateTime): Long {
         val activeWithoutEndDate =
@@ -279,15 +305,65 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
 
     private fun Record.toReadModel(
         nextCheckAtField: Field<OffsetDateTime?>,
+        technicalRetryAtField: Field<OffsetDateTime?>,
         targetType: BidNoticeBaseAmountCollectionTargetType,
-    ): BidNoticeBaseAmountCollectionTargetReadModel =
-        BidNoticeBaseAmountCollectionTargetReadModel(
+    ): BidNoticeBaseAmountCollectionTargetReadModel {
+        val nextCheckAt = required(get(nextCheckAtField), "기초금액 재확인 대상 다음 확인 시각이 없습니다.")
+        val technicalRetryAt = get(technicalRetryAtField)
+        return BidNoticeBaseAmountCollectionTargetReadModel(
             bidNoticeId = required(get(BID_NOTICES.ID), "기초금액 재확인 대상 공고 ID가 없습니다."),
             bidNtceNo = required(get(BID_NOTICES.BID_NTCE_NO), "기초금액 재확인 대상 공고번호가 없습니다."),
             bidNtceOrd = required(get(BID_NOTICES.BID_NTCE_ORD), "기초금액 재확인 대상 공고차수가 없습니다."),
             bidEndDate = required(get(BID_NOTICES.BID_END_DATE), "기초금액 재확인 대상 마감일이 없습니다."),
-            nextCheckAt = required(get(nextCheckAtField), "기초금액 재확인 대상 다음 확인 시각이 없습니다."),
+            nextCheckAt = nextCheckAt,
+            readyAt =
+                if (technicalRetryAt != null && technicalRetryAt.isAfter(nextCheckAt)) {
+                    technicalRetryAt
+                } else {
+                    nextCheckAt
+                },
             targetType = targetType,
+        )
+    }
+
+    private fun technicalReadyCondition(
+        targetType: BidNoticeBaseAmountCollectionTargetType,
+        currentAt: OffsetDateTime,
+    ): Condition {
+        val status = technicalStatusField(targetType)
+        val retryAt = technicalRetryAtField(targetType)
+        return status
+            .isNull
+            .or(
+                status
+                    .eq(BidNoticeBaseAmountTechnicalStatus.ACTIVE.name)
+                    .and(retryAt.isNull.or(retryAt.le(currentAt))),
+            )
+    }
+
+    private fun technicalStatusField(targetType: BidNoticeBaseAmountCollectionTargetType): Field<String?> =
+        DSL
+            .select(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_STATUS)
+            .from(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES)
+            .where(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+            .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TARGET_TYPE.eq(targetType.name))
+            .asField()
+
+    private fun technicalRetryAtField(targetType: BidNoticeBaseAmountCollectionTargetType): Field<OffsetDateTime?> =
+        DSL
+            .select(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT)
+            .from(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES)
+            .where(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+            .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TARGET_TYPE.eq(targetType.name))
+            .asField()
+
+    private fun effectiveReadyAtField(
+        businessNextCheckAt: Field<OffsetDateTime?>,
+        technicalRetryAt: Field<OffsetDateTime?>,
+    ): Field<OffsetDateTime?> =
+        DSL.greatest(
+            businessNextCheckAt,
+            DSL.coalesce(technicalRetryAt, businessNextCheckAt),
         )
 
     private fun <T : Any> required(

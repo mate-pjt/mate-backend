@@ -267,20 +267,24 @@ class NaraSourcePayloadProcessingJobPersistenceAdapterTest {
             )
 
         val claim = port.claim(claimCommand(jobId, UUID.randomUUID(), now))
-        val failedCount =
-            port.markExhaustedRecoveryCandidatesFailed(
-                NaraSourcePayloadJobExhaustedFailureCommand(
-                    payloadType = NaraSourcePayloadType.PARTICIPATION_REGION,
-                    now = now,
-                    staleStartedBefore = now.minusMinutes(5),
-                    maxProcessingAttempts = 3,
-                    errorMessage = "최대 처리 횟수를 모두 사용했습니다.",
-                ),
+        val command =
+            NaraSourcePayloadJobExhaustedFailureCommand(
+                jobId = jobId,
+                payloadType = NaraSourcePayloadType.PARTICIPATION_REGION,
+                now = now,
+                staleStartedBefore = now.minusMinutes(5),
+                maxProcessingAttempts = 3,
+                errorMessage = "최대 처리 횟수를 모두 사용했습니다.",
             )
+        val exhaustedIds = port.findExhaustedRecoveryCandidateIds(recoveryQuery(now, limit = 100))
+        val locked = port.findExhaustedRecoveryCandidateForUpdate(command)
+        val failed = port.markExhaustedRecoveryCandidateFailed(command)
         val row = findJob(jobId)
 
         assertThat(claim).isNull()
-        assertThat(failedCount).isEqualTo(1)
+        assertThat(exhaustedIds).contains(jobId)
+        assertThat(locked?.jobId).isEqualTo(jobId)
+        assertThat(failed).isTrue()
         assertThat(row["status"]).isEqualTo(NaraSourcePayloadJobStatus.FAILED.name)
         assertThat(row["processing_attempt_count"]).isEqualTo(3)
         assertThat(row["processing_token"]).isNull()

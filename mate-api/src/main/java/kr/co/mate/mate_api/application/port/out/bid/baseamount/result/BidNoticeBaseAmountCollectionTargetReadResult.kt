@@ -14,5 +14,6 @@ data class BidNoticeBaseAmountCollectionTargetReadModel(
     val bidNtceOrd: String,
     val bidEndDate: OffsetDateTime,
     val nextCheckAt: OffsetDateTime,
+    val readyAt: OffsetDateTime = nextCheckAt,
     val targetType: BidNoticeBaseAmountCollectionTargetType,
 )

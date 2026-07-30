@@ -13,10 +13,12 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.Nar
 import kr.co.mate.mate_api.application.service.bid.baseamount.job.BidNoticeBaseAmountSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeListSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobPolicy
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.config.properties.SourcePayloadProperties
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.time.Clock
@@ -40,15 +42,22 @@ class NaraSourcePayloadJobFailureServiceTest {
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(SourcePayloadProperties())
     private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(SourcePayloadProperties())
     private val baseAmountPolicy = BidNoticeBaseAmountSourcePayloadJobPolicy(SourcePayloadProperties())
-    private val service =
-        NaraSourcePayloadJobFailureService(
-            processingJobPort = port,
-            policyRegistry =
-                NaraSourcePayloadJobPolicyRegistry(
-                    listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy),
-                ),
-            clock = clock,
-        )
+    private val terminalHandler = RecordingBaseAmountTerminalHandler()
+    private val service = createService(port, terminalHandler)
+
+    private fun createService(
+        failurePort: RecordingFailurePort,
+        handler: NaraSourcePayloadJobTerminalFailureHandler,
+    ) = NaraSourcePayloadJobFailureService(
+        processingJobPort = failurePort,
+        policyRegistry =
+            NaraSourcePayloadJobPolicyRegistry(
+                listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy),
+            ),
+        terminalFailureHandlerRegistry =
+            NaraSourcePayloadJobTerminalFailureHandlerRegistry(listOf(handler)),
+        clock = clock,
+    )
 
     @Test
     @DisplayName("최대 시도 직전의 일시 오류는 RETRY_WAIT와 다음 재시도 시각을 기록한다")
@@ -71,6 +80,15 @@ class NaraSourcePayloadJobFailureServiceTest {
     }
 
     @Test
+    @DisplayName("공백뿐인 예외 메시지는 기본 오류 메시지로 기록한다")
+    fun recordFailure_withBlankExceptionMessage_usesDefaultMessage() {
+        service.recordFailure(claim(attemptCount = 1), RuntimeException("   "), permanent = false)
+
+        assertThat(port.retryCommand?.errorMessage)
+            .isEqualTo("나라장터 원문 JSON 처리 중 예상하지 못한 오류가 발생했습니다.")
+    }
+
+    @Test
     @DisplayName("영구 오류는 남은 시도 횟수와 관계없이 FAILED로 기록한다")
     fun recordFailure_permanentError_marksFailed() {
         val result = service.recordFailure(claim(attemptCount = 1), IllegalArgumentException("invalid"), permanent = true)
@@ -80,25 +98,78 @@ class NaraSourcePayloadJobFailureServiceTest {
         assertThat(port.retryCommand).isNull()
     }
 
-    private fun claim(attemptCount: Int) =
-        NaraSourcePayloadJobClaimResult(
-            jobId = 10L,
-            payloadType = NaraSourcePayloadType.PARTICIPATION_REGION,
-            requestKey = "request-key",
-            processingToken = UUID.randomUUID(),
-            status = NaraSourcePayloadJobStatus.PROCESSING,
-            processingAttemptCount = attemptCount,
-            processingStartedAt = OffsetDateTime.parse("2026-07-13T10:00:00+09:00"),
-            itemCount = 1,
-            collectionRunId = null,
-            collectionOperation = null,
-            pageNo = null,
-        )
+    @Test
+    @DisplayName("BASE_AMOUNT 재시도 소진은 terminal handler를 호출한 뒤 Job을 FAILED로 기록한다")
+    fun recordFailure_baseAmountRetryExhausted_callsHandlerBeforeMarkFailed() {
+        val baseClaim = claim(attemptCount = 3, payloadType = NaraSourcePayloadType.BASE_AMOUNT)
+        port.lockedClaim = baseClaim
+
+        val result = service.recordFailure(baseClaim, IllegalStateException("exhausted"), permanent = false)
+
+        assertThat(result).isTrue()
+        assertThat(terminalHandler.contexts).hasSize(1)
+        assertThat(terminalHandler.contexts.single().errorCode).isEqualTo("PROCESSING_RETRY_EXHAUSTED")
+        assertThat(terminalHandler.contexts.single().collectionRunId).isEqualTo(70L)
+        assertThat(port.failedCommand).isNotNull()
+    }
+
+    @Test
+    @DisplayName("긴 오류 메시지는 정제한 한 값으로 terminal handler와 FAILED 저장에 전달한다")
+    fun recordFailure_withLongMessage_normalizesOnceForEveryTerminalPath() {
+        val baseClaim = claim(attemptCount = 3, payloadType = NaraSourcePayloadType.BASE_AMOUNT)
+        port.lockedClaim = baseClaim
+        val expected = "x".repeat(1000)
+
+        val result =
+            service.recordFailure(
+                baseClaim,
+                IllegalStateException("  ${"x".repeat(1200)}  "),
+                permanent = false,
+            )
+
+        assertThat(result).isTrue()
+        assertThat(terminalHandler.contexts.single().errorMessage).isEqualTo(expected)
+        assertThat(port.failedCommand?.errorMessage).isEqualTo(expected)
+    }
+
+    @Test
+    @DisplayName("terminal handler가 실패하면 Job을 FAILED로 저장하지 않는다")
+    fun recordFailure_terminalHandlerFailure_doesNotMarkJobFailed() {
+        val localPort = RecordingFailurePort()
+        val baseClaim = claim(attemptCount = 1, payloadType = NaraSourcePayloadType.BASE_AMOUNT)
+        localPort.lockedClaim = baseClaim
+        val localService = createService(localPort, ThrowingBaseAmountTerminalHandler)
+
+        assertThatThrownBy {
+            localService.recordFailure(baseClaim, IllegalArgumentException("invalid"), permanent = true)
+        }.isInstanceOf(IllegalStateException::class.java)
+            .hasMessage("terminal failure")
+
+        assertThat(localPort.failedCommand).isNull()
+    }
+
+    private fun claim(
+        attemptCount: Int,
+        payloadType: NaraSourcePayloadType = NaraSourcePayloadType.PARTICIPATION_REGION,
+    ) = NaraSourcePayloadJobClaimResult(
+        jobId = 10L,
+        payloadType = payloadType,
+        requestKey = "request-key",
+        processingToken = UUID.randomUUID(),
+        status = NaraSourcePayloadJobStatus.PROCESSING,
+        processingAttemptCount = attemptCount,
+        processingStartedAt = OffsetDateTime.parse("2026-07-13T10:00:00+09:00"),
+        itemCount = 1,
+        collectionRunId = if (payloadType == NaraSourcePayloadType.BASE_AMOUNT) 70L else null,
+        collectionOperation = if (payloadType == NaraSourcePayloadType.BASE_AMOUNT) NaraCollectionRunOperation.BASE_AMOUNT else null,
+        pageNo = null,
+    )
 }
 
 private class RecordingFailurePort : NaraSourcePayloadProcessingJobPort {
     var retryCommand: NaraSourcePayloadJobMarkRetryWaitCommand? = null
     var failedCommand: NaraSourcePayloadJobMarkFailedCommand? = null
+    var lockedClaim: NaraSourcePayloadJobClaimResult? = null
 
     override fun findByRequestKeyIncludingDeleted(requestKey: String): NaraSourcePayloadJobInsertResult? = null
 
@@ -120,12 +191,45 @@ private class RecordingFailurePort : NaraSourcePayloadProcessingJobPort {
 
     override fun findRecoveryCandidateIds(query: NaraSourcePayloadJobRecoveryCandidateQuery): List<Long> = error("호출되지 않습니다.")
 
-    override fun markExhaustedRecoveryCandidatesFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Int = error("호출되지 않습니다.")
+    override fun findExhaustedRecoveryCandidateIds(query: NaraSourcePayloadJobRecoveryCandidateQuery): List<Long> = error("호출되지 않습니다.")
+
+    override fun findExhaustedRecoveryCandidateForUpdate(command: NaraSourcePayloadJobExhaustedFailureCommand) = error("호출되지 않습니다.")
+
+    override fun markExhaustedRecoveryCandidateFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Boolean = error("호출되지 않습니다.")
 
     override fun findClaimForUpdate(
         jobId: Long,
         processingToken: UUID,
-    ): NaraSourcePayloadJobClaimResult = error("호출되지 않습니다.")
+    ): NaraSourcePayloadJobClaimResult =
+        lockedClaim
+            ?: NaraSourcePayloadJobClaimResult(
+                jobId = jobId,
+                payloadType = NaraSourcePayloadType.PARTICIPATION_REGION,
+                requestKey = "request-key",
+                processingToken = processingToken,
+                status = NaraSourcePayloadJobStatus.PROCESSING,
+                processingAttemptCount = 1,
+                processingStartedAt = OffsetDateTime.parse("2026-07-13T10:00:00+09:00"),
+                itemCount = 1,
+                collectionRunId = null,
+                collectionOperation = null,
+                pageNo = null,
+            )
 
     override fun complete(command: NaraSourcePayloadJobCompleteCommand): Boolean = error("호출되지 않습니다.")
+}
+
+private class RecordingBaseAmountTerminalHandler : NaraSourcePayloadJobTerminalFailureHandler {
+    override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.BASE_AMOUNT
+    val contexts = mutableListOf<NaraSourcePayloadJobTerminalFailureContext>()
+
+    override fun handle(context: NaraSourcePayloadJobTerminalFailureContext) {
+        contexts += context
+    }
+}
+
+private data object ThrowingBaseAmountTerminalHandler : NaraSourcePayloadJobTerminalFailureHandler {
+    override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.BASE_AMOUNT
+
+    override fun handle(context: NaraSourcePayloadJobTerminalFailureContext): Nothing = throw IllegalStateException("terminal failure")
 }

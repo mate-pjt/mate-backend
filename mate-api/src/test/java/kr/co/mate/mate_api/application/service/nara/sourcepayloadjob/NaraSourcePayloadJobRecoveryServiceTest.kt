@@ -107,6 +107,11 @@ class NaraSourcePayloadJobRecoveryServiceTest {
                     listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy),
                 ),
             dispatcher = dispatcher,
+            exhaustedFailureService =
+                NaraSourcePayloadJobExhaustedFailureService(
+                    port,
+                    NaraSourcePayloadJobTerminalFailureHandlerRegistry(listOf(BaseAmountTerminalNoopHandler)),
+                ),
             clock = clock,
         )
 
@@ -127,11 +132,28 @@ class NaraSourcePayloadJobRecoveryServiceTest {
             return candidateIds
         }
 
-        override fun markExhaustedRecoveryCandidatesFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Int {
-            if (command.payloadType != NaraSourcePayloadType.PARTICIPATION_REGION) return 0
+        override fun findExhaustedRecoveryCandidateIds(query: NaraSourcePayloadJobRecoveryCandidateQuery): List<Long> =
+            if (query.payloadType == NaraSourcePayloadType.PARTICIPATION_REGION) {
+                (1..exhaustedFailedCount).map { 100L + it }
+            } else {
+                emptyList()
+            }
+
+        override fun findExhaustedRecoveryCandidateForUpdate(
+            command: NaraSourcePayloadJobExhaustedFailureCommand,
+        ): kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobExhaustedCandidateResult? {
             exhaustedCommand = command
-            return exhaustedFailedCount
+            return kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result
+                .NaraSourcePayloadJobExhaustedCandidateResult(
+                    jobId = command.jobId,
+                    payloadType = command.payloadType,
+                    requestKey = "request-${command.jobId}",
+                    collectionRunId = null,
+                    collectionOperation = null,
+                )
         }
+
+        override fun markExhaustedRecoveryCandidateFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Boolean = true
 
         override fun markRetryWait(command: NaraSourcePayloadJobMarkRetryWaitCommand): Boolean {
             retryWaitCommands += command
@@ -157,5 +179,11 @@ class NaraSourcePayloadJobRecoveryServiceTest {
         override fun complete(command: NaraSourcePayloadJobCompleteCommand): Boolean = unused()
 
         private fun unused(): Nothing = error("이 테스트에서 사용하지 않는 port 메서드입니다.")
+    }
+
+    private data object BaseAmountTerminalNoopHandler : NaraSourcePayloadJobTerminalFailureHandler {
+        override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.BASE_AMOUNT
+
+        override fun handle(context: NaraSourcePayloadJobTerminalFailureContext) = Unit
     }
 }
