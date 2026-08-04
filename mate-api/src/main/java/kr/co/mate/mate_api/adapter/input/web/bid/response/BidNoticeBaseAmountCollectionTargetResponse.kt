@@ -14,7 +14,6 @@ data class BidNoticeBaseAmountCollectionTargetResponse(
 
 @Schema(description = "기초금액/A 단건 재확인 대상")
 data class BidNoticeBaseAmountCollectionTargetItemResponse(
-    val requestKey: String,
     val bidNoticeId: Long,
     val bidNtceNo: String,
     val bidNtceOrd: String,
@@ -31,7 +30,6 @@ fun BidNoticeBaseAmountCollectionTargetResult.toResponse(): BidNoticeBaseAmountC
 
 private fun BidNoticeBaseAmountCollectionTargetItem.toResponse(): BidNoticeBaseAmountCollectionTargetItemResponse =
     BidNoticeBaseAmountCollectionTargetItemResponse(
-        requestKey = requestKey,
         bidNoticeId = bidNoticeId,
         bidNtceNo = bidNtceNo,
         bidNtceOrd = bidNtceOrd,

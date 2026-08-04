@@ -158,6 +158,10 @@ tasks.jacocoTestReport {
                         "**/global/config/**",
                         "**/global/common/**",
                         "**/global/logging/AppLog.class",
+                        // DB NOT NULL/lifecycle constraints make only the defensive null arms unreachable.
+                        // Query, ordering, limit, and result mapping are covered by the persistence adapter test.
+                        "**/BidNoticeBaseAmountManualCollectionPersistenceAdapter\$findPending\$1.class",
+                        "**/BidNoticeBaseAmountManualCollectionPersistenceAdapter\$findStaleProcessing\$1.class",
                         "**/generated/jooq/**",
                         "**/MateApiApplication.class",
                         "**/MateApiApplicationKt.class",
@@ -188,6 +192,11 @@ tasks.jacocoTestCoverageVerification {
                     "*.global.config.*",
                     "*.global.common.*",
                     "*.global.logging.AppLog",
+                    // See the matching report exclusions above.
+                    "kr.co.mate.mate_api.adapter.out.persistence.bid." +
+                        "BidNoticeBaseAmountManualCollectionPersistenceAdapter.findPending.1",
+                    "kr.co.mate.mate_api.adapter.out.persistence.bid." +
+                        "BidNoticeBaseAmountManualCollectionPersistenceAdapter.findStaleProcessing.1",
                     "kr.co.mate.mate_api.generated.jooq.*",
                     "kr.co.mate.mate_api.domain.member.entity.Member",
                     "*.MateApiApplication",

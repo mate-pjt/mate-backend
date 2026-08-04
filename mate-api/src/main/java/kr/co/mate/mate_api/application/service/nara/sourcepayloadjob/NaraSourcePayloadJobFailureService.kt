@@ -17,6 +17,7 @@ import java.time.OffsetDateTime
 class NaraSourcePayloadJobFailureService(
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val policyRegistry: NaraSourcePayloadJobPolicyRegistry,
+    private val terminalFailureHandlerRegistry: NaraSourcePayloadJobTerminalFailureHandlerRegistry,
     private val clock: Clock,
 ) {
     /**
@@ -30,17 +31,42 @@ class NaraSourcePayloadJobFailureService(
     ): Boolean {
         val policy = policyRegistry.get(claim.payloadType)
         val failedAt = OffsetDateTime.now(clock)
-        val errorMessage = exception.message ?: DEFAULT_ERROR_MESSAGE
+        val errorMessage = normalizeErrorMessage(exception.message)
 
         return if (permanent || claim.processingAttemptCount >= policy.maxProcessingAttempts) {
-            processingJobPort.markFailed(
-                NaraSourcePayloadJobMarkFailedCommand(
-                    jobId = claim.jobId,
-                    processingToken = claim.processingToken,
+            val lockedClaim =
+                processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)
+                    ?: return false
+            terminalFailureHandlerRegistry.handleIfPresent(
+                NaraSourcePayloadJobTerminalFailureContext(
+                    jobId = lockedClaim.jobId,
+                    payloadType = lockedClaim.payloadType,
+                    requestKey = lockedClaim.requestKey,
+                    collectionRunId = lockedClaim.collectionRunId,
+                    collectionOperation = lockedClaim.collectionOperation,
+                    errorCode =
+                        if (permanent) {
+                            PERMANENT_FAILURE_CODE
+                        } else {
+                            RETRY_EXHAUSTED_CODE
+                        },
                     errorMessage = errorMessage,
                     failedAt = failedAt,
                 ),
             )
+            check(
+                processingJobPort.markFailed(
+                    NaraSourcePayloadJobMarkFailedCommand(
+                        jobId = lockedClaim.jobId,
+                        processingToken = lockedClaim.processingToken,
+                        errorMessage = errorMessage,
+                        failedAt = failedAt,
+                    ),
+                ),
+            ) {
+                "잠근 나라장터 원문 처리 Job을 최종 실패로 저장할 수 없습니다. jobId=${lockedClaim.jobId}"
+            }
+            true
         } else {
             processingJobPort.markRetryWait(
                 NaraSourcePayloadJobMarkRetryWaitCommand(
@@ -54,7 +80,17 @@ class NaraSourcePayloadJobFailureService(
         }
     }
 
+    private fun normalizeErrorMessage(message: String?): String =
+        message
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.take(MAX_ERROR_MESSAGE_LENGTH)
+            ?: DEFAULT_ERROR_MESSAGE
+
     private companion object {
         private const val DEFAULT_ERROR_MESSAGE = "나라장터 원문 JSON 처리 중 예상하지 못한 오류가 발생했습니다."
+        private const val MAX_ERROR_MESSAGE_LENGTH = 1000
+        private const val PERMANENT_FAILURE_CODE = "PERMANENT_PROCESSING_FAILURE"
+        private const val RETRY_EXHAUSTED_CODE = "PROCESSING_RETRY_EXHAUSTED"
     }
 }

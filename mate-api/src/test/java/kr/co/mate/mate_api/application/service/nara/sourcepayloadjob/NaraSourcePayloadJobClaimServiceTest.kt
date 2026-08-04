@@ -103,7 +103,11 @@ private class RecordingProcessingJobPort : NaraSourcePayloadProcessingJobPort {
 
     override fun findRecoveryCandidateIds(query: NaraSourcePayloadJobRecoveryCandidateQuery): List<Long> = error("호출되지 않습니다.")
 
-    override fun markExhaustedRecoveryCandidatesFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Int = error("호출되지 않습니다.")
+    override fun findExhaustedRecoveryCandidateIds(query: NaraSourcePayloadJobRecoveryCandidateQuery): List<Long> = error("호출되지 않습니다.")
+
+    override fun findExhaustedRecoveryCandidateForUpdate(command: NaraSourcePayloadJobExhaustedFailureCommand) = error("호출되지 않습니다.")
+
+    override fun markExhaustedRecoveryCandidateFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Boolean = error("호출되지 않습니다.")
 
     override fun findClaimForUpdate(
         jobId: Long,

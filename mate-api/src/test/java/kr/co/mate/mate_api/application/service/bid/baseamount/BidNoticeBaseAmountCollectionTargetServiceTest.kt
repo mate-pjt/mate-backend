@@ -36,8 +36,8 @@ class BidNoticeBaseAmountCollectionTargetServiceTest {
     }
 
     @Test
-    @DisplayName("같은 재확인 상태는 UTC 표준 시각을 사용한 동일 requestKey로 반환한다")
-    fun getTargets_buildsStableRequestKeyFromTargetState() {
+    @DisplayName("대상 조회는 requestKey 없이 재확인 식별 정보만 반환한다")
+    fun getTargets_returnsTargetIdentifiersWithoutRequestKey() {
         readResult =
             BidNoticeBaseAmountCollectionTargetReadResult(
                 items =
@@ -53,14 +53,13 @@ class BidNoticeBaseAmountCollectionTargetServiceTest {
         val first = service.getTargets(BidNoticeBaseAmountCollectionTargetQuery(limit = 100))
         val second = service.getTargets(BidNoticeBaseAmountCollectionTargetQuery(limit = 100))
 
-        assertThat(first.items.single().requestKey)
-            .isEqualTo("BASE_AMOUNT_RECHECK:BASE_AMOUNT:41:2026-07-26T01:10:00Z")
-        assertThat(second.items.single().requestKey).isEqualTo(first.items.single().requestKey)
+        assertThat(first.items.single().bidNoticeId).isEqualTo(41L)
+        assertThat(first.items.single().nextCheckAt).isEqualTo(second.items.single().nextCheckAt)
     }
 
     @Test
-    @DisplayName("BASE_AMOUNT와 A_VALUE 대상은 종류를 포함한 서로 다른 requestKey를 반환한다")
-    fun getTargets_differentTargetTypes_buildDistinctRequestKeys() {
+    @DisplayName("BASE_AMOUNT와 A_VALUE 대상은 각 대상 유형을 그대로 반환한다")
+    fun getTargets_differentTargetTypes_returnsEachType() {
         readResult =
             BidNoticeBaseAmountCollectionTargetReadResult(
                 items =
@@ -73,10 +72,10 @@ class BidNoticeBaseAmountCollectionTargetServiceTest {
 
         val result = service.getTargets(BidNoticeBaseAmountCollectionTargetQuery(limit = 2))
 
-        assertThat(result.items.map { it.requestKey })
+        assertThat(result.items.map { it.targetType })
             .containsExactly(
-                "BASE_AMOUNT_RECHECK:BASE_AMOUNT:41:2026-07-26T01:10:00Z",
-                "BASE_AMOUNT_RECHECK:A_VALUE:41:2026-07-26T01:10:00Z",
+                BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                BidNoticeBaseAmountCollectionTargetType.A_VALUE,
             )
     }
 

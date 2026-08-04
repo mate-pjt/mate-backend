@@ -28,8 +28,21 @@ class AsyncConfig {
             initialize()
         }
 
+    @Bean(AIRFLOW_TRIGGER_TASK_EXECUTOR)
+    fun airflowTriggerTaskExecutor(): AsyncTaskExecutor =
+        ThreadPoolTaskExecutor().apply {
+            corePoolSize = 2
+            maxPoolSize = 2
+            queueCapacity = 100
+            setThreadNamePrefix("airflow-trigger-")
+            setWaitForTasksToCompleteOnShutdown(true)
+            setAwaitTerminationSeconds(EXECUTOR_SHUTDOWN_WAIT_SECONDS)
+            initialize()
+        }
+
     companion object {
         const val SOURCE_PAYLOAD_TASK_EXECUTOR = "sourcePayloadTaskExecutor"
+        const val AIRFLOW_TRIGGER_TASK_EXECUTOR = "airflowTriggerTaskExecutor"
         private const val EXECUTOR_SHUTDOWN_WAIT_SECONDS = 30
     }
 }

@@ -19,6 +19,7 @@ class NaraSourcePayloadJobRecoveryService(
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val policyRegistry: NaraSourcePayloadJobPolicyRegistry,
     private val dispatcher: NaraSourcePayloadJobDispatcher,
+    private val exhaustedFailureService: NaraSourcePayloadJobExhaustedFailureService,
     private val clock: Clock,
 ) : NaraSourcePayloadJobRecoveryUseCase {
     /**
@@ -36,16 +37,39 @@ class NaraSourcePayloadJobRecoveryService(
         policyRegistry.supportedPayloadTypes.forEach { payloadType ->
             val policy = policyRegistry.get(payloadType)
             val staleStartedBefore = now.minus(policy.processingTimeout)
-            exhaustedFailedCount +=
-                processingJobPort.markExhaustedRecoveryCandidatesFailed(
+            val exhaustedCandidates =
+                processingJobPort.findExhaustedRecoveryCandidateIds(
+                    NaraSourcePayloadJobRecoveryCandidateQuery(
+                        payloadType = payloadType,
+                        now = now,
+                        staleStartedBefore = staleStartedBefore,
+                        maxProcessingAttempts = policy.maxProcessingAttempts,
+                        limit = policy.recoveryBatchSize,
+                    ),
+                )
+            exhaustedCandidates.forEach { jobId ->
+                val command =
                     NaraSourcePayloadJobExhaustedFailureCommand(
+                        jobId = jobId,
                         payloadType = payloadType,
                         now = now,
                         staleStartedBefore = staleStartedBefore,
                         maxProcessingAttempts = policy.maxProcessingAttempts,
                         errorMessage = "최대 처리 횟수를 모두 사용해 자동 복구를 종료했습니다.",
-                    ),
-                )
+                    )
+                try {
+                    if (exhaustedFailureService.fail(command)) {
+                        exhaustedFailedCount += 1
+                    }
+                } catch (exception: RuntimeException) {
+                    AppLog.error(
+                        log,
+                        "NARA_SOURCE_PAYLOAD_JOB_EXHAUSTED_FAILURE",
+                        "최대 시도 소진 Job의 최종 실패 확정에 실패했습니다. jobId=$jobId",
+                        exception,
+                    )
+                }
+            }
 
             val candidates =
                 processingJobPort.findRecoveryCandidateIds(

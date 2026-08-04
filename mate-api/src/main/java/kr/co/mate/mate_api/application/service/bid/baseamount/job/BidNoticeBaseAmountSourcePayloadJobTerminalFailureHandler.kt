@@ -1,0 +1,110 @@
+package kr.co.mate.mate_api.application.service.bid.baseamount.job
+
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionFailCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
+import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureCommand
+import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureService
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureContext
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureHandler
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionFailureSource
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
+import org.springframework.stereotype.Service
+
+/** BASE_AMOUNT 단건 Job의 최종 실패를 대상별 기술 상태에 함께 반영한다. */
+@Service
+class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandler(
+    private val sourcePayloadPort: BidNoticeBaseAmountSourcePayloadPort,
+    private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
+    private val collectionRunPort: NaraCollectionRunPort,
+    private val technicalFailureService: BidNoticeBaseAmountTechnicalFailureService,
+) : NaraSourcePayloadJobTerminalFailureHandler {
+    override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.BASE_AMOUNT
+
+    override fun handle(context: NaraSourcePayloadJobTerminalFailureContext) {
+        val saved =
+            sourcePayloadPort.findByProcessingJobId(context.jobId)
+                ?: permanentError("기초금액 최종 실패 Job과 연결된 원문을 찾을 수 없습니다. jobId=${context.jobId}")
+        if (
+            saved.processingJobId != context.jobId ||
+            saved.requestKey != context.requestKey ||
+            saved.collectionRunId != context.collectionRunId ||
+            saved.collectionOperation != context.collectionOperation
+        ) {
+            permanentError(
+                "기초금액 최종 실패 Job과 원문 연결 정보가 일치하지 않습니다. " +
+                    "jobId=${context.jobId}, sourcePayloadId=${saved.id}",
+            )
+        }
+        if (saved.requestScope == BidNoticeBaseAmountRequestScope.WINDOW) return
+
+        val bidNoticeId =
+            saved.targetBidNoticeId
+                ?: permanentError("기초금액 단건 최종 실패 원문에 대상 공고 ID가 없습니다. sourcePayloadId=${saved.id}")
+        val targetType =
+            when (saved.sourceOperation) {
+                BidNoticeBaseAmountSourceOperation.BASE_AMOUNT ->
+                    BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
+
+                BidNoticeBaseAmountSourceOperation.A_VALUE ->
+                    BidNoticeBaseAmountCollectionTargetType.A_VALUE
+            }
+        val manual =
+            saved.manualCollectionRequestId?.let { requestId ->
+                val locked =
+                    manualCollectionPort.findByProcessingJobIdForUpdate(context.jobId)
+                        ?: permanentError("최종 실패 Job과 연결된 수동 요청을 찾을 수 없습니다. jobId=${context.jobId}")
+                if (locked.requestId != requestId || locked.collectionRunId != context.collectionRunId) {
+                    permanentError("최종 실패 Job의 원문과 수동 요청 연결이 일치하지 않습니다. jobId=${context.jobId}")
+                }
+                locked
+            }
+        technicalFailureService.recordFailure(
+            BidNoticeBaseAmountTechnicalFailureCommand(
+                requestKey = context.requestKey,
+                collectionRunId =
+                    context.collectionRunId
+                        ?: permanentError("기초금액 단건 최종 실패 Job에 Run ID가 없습니다. jobId=${context.jobId}"),
+                bidNoticeId = bidNoticeId,
+                targetType = targetType,
+                failureSource = BidNoticeBaseAmountCollectionFailureSource.SOURCE_PAYLOAD_JOB,
+                processingJobId = context.jobId,
+                errorCode = context.errorCode,
+                errorMessage = context.errorMessage,
+            ),
+        )
+        manual?.let {
+            check(
+                manualCollectionPort.fail(
+                    BidNoticeBaseAmountManualCollectionFailCommand(
+                        requestId = it.requestId,
+                        processingJobId = context.jobId,
+                        errorCode = context.errorCode,
+                        errorMessage = context.errorMessage,
+                        completedAt = context.failedAt,
+                    ),
+                ),
+            ) {
+                "수동 수집 요청을 실패 상태로 저장할 수 없습니다. requestId=${it.requestId}, jobId=${context.jobId}"
+            }
+            collectionRunPort.failOperation(
+                NaraCollectionRunOperationFailureSaveCommand(
+                    collectionRunId = it.collectionRunId,
+                    operation = NaraCollectionRunOperation.BASE_AMOUNT,
+                    errorCode = context.errorCode,
+                    errorMessage = context.errorMessage,
+                    failedAt = context.failedAt,
+                ),
+            )
+        }
+    }
+
+    private fun permanentError(message: String): Nothing = throw NaraSourcePayloadJobPermanentException(message)
+}

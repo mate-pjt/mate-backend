@@ -15,7 +15,6 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
-import java.time.format.DateTimeFormatter
 
 /** 만료 상태를 정리하고 Airflow가 호출할 기초금액/A 단건 재확인 대상을 반환한다. */
 @Service
@@ -51,9 +50,6 @@ class BidNoticeBaseAmountCollectionTargetService(
 
     private fun BidNoticeBaseAmountCollectionTargetReadModel.toItem(): BidNoticeBaseAmountCollectionTargetItem =
         BidNoticeBaseAmountCollectionTargetItem(
-            requestKey =
-                "BASE_AMOUNT_RECHECK:${targetType.name}:$bidNoticeId:" +
-                    DateTimeFormatter.ISO_INSTANT.format(nextCheckAt),
             bidNoticeId = bidNoticeId,
             bidNtceNo = bidNtceNo,
             bidNtceOrd = bidNtceOrd,

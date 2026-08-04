@@ -19,6 +19,7 @@ data class BidNoticeBaseAmountSourcePayloadResult(
     val targetBidNoticeId: Long?,
     val requestedBidNtceNo: String?,
     val requestedBidNtceOrd: String?,
+    val manualCollectionRequestId: Long? = null,
     val itemCount: Int,
     val payloadJson: JsonNode,
     val fetchedAt: OffsetDateTime,

@@ -11,8 +11,10 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobReadinessQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobRecoveryCandidateQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobExhaustedCandidateResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobReadinessResult
+import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobStateResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
@@ -40,6 +42,38 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
     /** 멱등 재요청 판정에 사용할 수 있도록 삭제된 Job까지 포함해 조회한다. */
     override fun findByRequestKeyIncludingDeleted(requestKey: String): NaraSourcePayloadJobInsertResult? =
         findJobByRequestKeyIncludingDeleted(requestKey)?.copy(duplicate = true)
+
+    override fun findByRequestKeyIncludingDeletedForUpdate(requestKey: String): NaraSourcePayloadJobInsertResult? =
+        dsl
+            .selectFrom(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
+            .where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.REQUEST_KEY.eq(requestKey))
+            .forUpdate()
+            .fetchOne()
+            ?.toInsertResult(duplicate = true)
+
+    override fun findStateForUpdate(jobId: Long): NaraSourcePayloadJobStateResult? =
+        dsl
+            .selectFrom(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
+            .where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(jobId))
+            .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull)
+            .forUpdate()
+            .fetchOne()
+            ?.let { record ->
+                NaraSourcePayloadJobStateResult(
+                    jobId = required(record.id, "잠근 나라장터 원문 처리 Job ID가 없습니다."),
+                    status = record.status.toJobStatus(),
+                    collectionRunId = record.collectionRunId,
+                    collectionOperation = record.collectionOperation.toCollectionOperation(),
+                    itemCount = required(record.itemCount, "잠근 나라장터 원문 처리 Job item 수가 없습니다."),
+                    succeededItemCount =
+                        required(record.succeededItemCount, "잠근 나라장터 원문 처리 Job 성공 item 수가 없습니다."),
+                    failedItemCount =
+                        required(record.failedItemCount, "잠근 나라장터 원문 처리 Job 실패 item 수가 없습니다."),
+                    excludedItemCount =
+                        required(record.excludedItemCount, "잠근 나라장터 원문 처리 Job 제외 item 수가 없습니다."),
+                    errorMessage = record.errorMessage,
+                )
+            }
 
     /** requestKey가 처음이면 RECEIVED Job을 만들고, 충돌하면 삭제된 row까지 포함해 기존 Job을 반환한다. */
     override fun insertIfAbsent(command: NaraSourcePayloadJobInsertCommand): NaraSourcePayloadJobInsertResult {
@@ -170,8 +204,39 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
         )
     }
 
-    /** 최대 시도 횟수를 사용한 처리 가능 Job을 FAILED로 바꿔 네 번째 선점을 막는다. */
-    override fun markExhaustedRecoveryCandidatesFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Int =
+    /** 최대 처리 시도를 모두 사용한 복구 후보를 생성 순서대로 제한 조회한다. */
+    override fun findExhaustedRecoveryCandidateIds(query: NaraSourcePayloadJobRecoveryCandidateQuery): List<Long> =
+        dsl
+            .select(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID)
+            .from(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
+            .where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.PAYLOAD_TYPE.eq(query.payloadType.name))
+            .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull)
+            .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.PROCESSING_ATTEMPT_COUNT.ge(query.maxProcessingAttempts))
+            .and(recoveryReadyCondition(query.now, query.staleStartedBefore))
+            .orderBy(
+                NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.CREATED_AT.asc(),
+                NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.asc(),
+            ).limit(query.limit)
+            .fetch(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID)
+            .filterNotNull()
+
+    /** 최대 처리 시도를 모두 사용한 후보 한 건을 조건 재검증 후 잠근다. */
+    override fun findExhaustedRecoveryCandidateForUpdate(
+        command: NaraSourcePayloadJobExhaustedFailureCommand,
+    ): NaraSourcePayloadJobExhaustedCandidateResult? =
+        dsl
+            .selectFrom(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
+            .where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(command.jobId))
+            .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.PAYLOAD_TYPE.eq(command.payloadType.name))
+            .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull)
+            .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.PROCESSING_ATTEMPT_COUNT.ge(command.maxProcessingAttempts))
+            .and(recoveryReadyCondition(command.now, command.staleStartedBefore))
+            .forUpdate()
+            .fetchOne()
+            ?.toExhaustedCandidateResult()
+
+    /** 잠근 최대 처리 시도 소진 Job 한 건을 FAILED로 확정한다. */
+    override fun markExhaustedRecoveryCandidateFailed(command: NaraSourcePayloadJobExhaustedFailureCommand): Boolean =
         dsl
             .update(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
             .set(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS, NaraSourcePayloadJobStatus.FAILED.name)
@@ -181,11 +246,12 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
             .set(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.PROCESSED_AT, command.now)
             .set(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ERROR_MESSAGE, command.errorMessage.take(MAX_ERROR_MESSAGE_LENGTH))
             .set(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.UPDATED_AT, command.now)
-            .where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.PAYLOAD_TYPE.eq(command.payloadType.name))
+            .where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(command.jobId))
+            .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.PAYLOAD_TYPE.eq(command.payloadType.name))
             .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull)
             .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.PROCESSING_ATTEMPT_COUNT.ge(command.maxProcessingAttempts))
             .and(recoveryReadyCondition(command.now, command.staleStartedBefore))
-            .execute()
+            .execute() == 1
 
     /** 상태, 재시도 시각, stale 기준, 최대 시도 횟수를 한 UPDATE 조건으로 확인해 작업권을 선점한다. */
     override fun claim(command: NaraSourcePayloadJobClaimCommand): NaraSourcePayloadJobClaimResult? =
@@ -341,6 +407,15 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
             collectionOperation = collectionOperation.toCollectionOperation(),
             queryType = queryType.toQueryType(),
             pageNo = pageNo,
+        )
+
+    private fun NaraSourcePayloadProcessingJobsRecord.toExhaustedCandidateResult(): NaraSourcePayloadJobExhaustedCandidateResult =
+        NaraSourcePayloadJobExhaustedCandidateResult(
+            jobId = required(id, "최대 시도를 소진한 나라장터 원문 처리 Job id가 없습니다."),
+            payloadType = payloadType.toPayloadType(),
+            requestKey = required(requestKey, "최대 시도를 소진한 나라장터 원문 처리 Job requestKey가 없습니다."),
+            collectionRunId = collectionRunId,
+            collectionOperation = collectionOperation.toCollectionOperation(),
         )
 
     private fun String?.toPayloadType(): NaraSourcePayloadType =

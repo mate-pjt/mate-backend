@@ -23,7 +23,7 @@ import java.nio.charset.StandardCharsets
 class InternalApiTokenFilter(
     private val properties: InternalApiProperties,
 ) : OncePerRequestFilter() {
-    override fun shouldNotFilter(request: HttpServletRequest): Boolean = !request.requestURI.startsWith(INTERNAL_API_PATH_PREFIX)
+    override fun shouldNotFilter(request: HttpServletRequest): Boolean = INTERNAL_API_PATH_PREFIXES.none(request.requestURI::startsWith)
 
     override fun doFilterInternal(
         request: HttpServletRequest,
@@ -91,7 +91,7 @@ class InternalApiTokenFilter(
 
     companion object {
         const val INTERNAL_API_AUTHORITY = "ROLE_INTERNAL_API"
-        private const val INTERNAL_API_PATH_PREFIX = "/internal/"
+        private val INTERNAL_API_PATH_PREFIXES = listOf("/internal/", "/api/v1/admin/")
         private const val INTERNAL_API_PRINCIPAL = "internal-api"
         private const val BEARER_PREFIX = "Bearer "
     }

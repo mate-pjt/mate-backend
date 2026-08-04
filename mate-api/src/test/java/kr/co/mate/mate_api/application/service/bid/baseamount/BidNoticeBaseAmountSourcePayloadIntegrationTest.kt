@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.query.BidNoticeBa
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobCoordinator
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobDispatcher
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueComponentInclusionMode
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -135,7 +136,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         val collectionRunId = insertCollectionRun()
         val bidNoticeId = insertBidNotice()
         insertInitialStates(bidNoticeId)
-        val requestKey = "base-amount-rollback-${UUID.randomUUID()}"
+        val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
         val invalidNoticeNo = "R".repeat(21)
 
         assertThatThrownBy {
@@ -163,7 +164,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         val collectionRunId = insertCollectionRun()
         val bidNoticeId = insertBidNotice()
         insertInitialStates(bidNoticeId)
-        val requestKey = "base-amount-empty-${UUID.randomUUID()}"
+        val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
 
         ingestionService.ingest(
             command(
@@ -191,7 +192,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         val collectionRunId = insertCollectionRun()
         val bidNoticeId = insertBidNotice(SAVED_AT.minusDays(32))
         insertInitialStates(bidNoticeId)
-        val requestKey = "base-amount-expired-empty-${UUID.randomUUID()}"
+        val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
 
         ingestionService.ingest(
             command(
@@ -220,8 +221,8 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         val olderCollectionRunId = insertCollectionRun()
         val bidNoticeId = insertBidNotice()
         insertInitialStates(bidNoticeId)
-        val newerKey = "base-amount-newer-${UUID.randomUUID()}"
-        val olderKey = "base-amount-older-${UUID.randomUUID()}"
+        val newerKey = automaticRequestKey(newerCollectionRunId, bidNoticeId)
+        val olderKey = automaticRequestKey(olderCollectionRunId, bidNoticeId)
         val newerFetchedAt = SAVED_AT.plusMinutes(10)
 
         ingestionService.ingest(
@@ -497,10 +498,22 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         targetBidNoticeId = targetBidNoticeId,
         requestedBidNtceNo = requestedBidNtceNo,
         requestedBidNtceOrd = requestedBidNtceOrd,
+        nextCheckAt = if (requestScope == BidNoticeBaseAmountRequestScope.BID_NOTICE) SAVED_AT else null,
         requestParams = jsonMapper.readTree("""{"pageNo":1,"numOfRows":100}"""),
         fetchedAt = fetchedAt,
         payloadJson = payloadJson,
     )
+
+    private fun automaticRequestKey(
+        collectionRunId: Long,
+        bidNoticeId: Long,
+    ): String =
+        BidNoticeBaseAmountAutomaticRequestKey.create(
+            collectionRunId = collectionRunId,
+            targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+            bidNoticeId = bidNoticeId,
+            nextCheckAt = SAVED_AT,
+        )
 
     private fun insertCollectionRun(): Long {
         val collectionRunId =

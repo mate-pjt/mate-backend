@@ -9,7 +9,6 @@ data class BidNoticeBaseAmountCollectionTargetResult(
 )
 
 data class BidNoticeBaseAmountCollectionTargetItem(
-    val requestKey: String,
     val bidNoticeId: Long,
     val bidNtceNo: String,
     val bidNtceOrd: String,
