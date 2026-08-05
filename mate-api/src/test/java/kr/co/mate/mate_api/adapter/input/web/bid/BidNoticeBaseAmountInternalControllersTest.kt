@@ -1,7 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.bid
 
 import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticeAValueComponentApproveRequest
-import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticeBaseAmountCollectionTargetRequest
 import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticeBaseAmountSourcePayloadIngestRequest
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeAValueComponentApproveCommand
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeAValueComponentRejectCommand
@@ -9,8 +8,6 @@ import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeAValue
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeAValueComponentReprocessUseCase
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeAValueComponentReviewResult
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeAValueComponentReviewUseCase
-import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountCollectionTargetQuery
-import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountCollectionTargetResult
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestCommand
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueComponentInclusionMode
@@ -51,23 +48,6 @@ class BidNoticeBaseAmountInternalControllersTest {
         assertThat(created.body?.data?.requestKey).isEqualTo(REQUEST_KEY)
         assertThat(requireNotNull(captured).requestedBidNtceNo).isNull()
         assertThat(requireNotNull(captured).payloadJson).isEqualTo(request.payload)
-    }
-
-    @DisplayName("대상 조회 controller는 요청 limit을 query로 바꿔 성공 응답을 반환한다")
-    @Test
-    fun getTargets_validRequest_mapsQueryAndResponse() {
-        var captured: BidNoticeBaseAmountCollectionTargetQuery? = null
-        val controller =
-            BidNoticeBaseAmountCollectionTargetController { query ->
-                captured = query
-                BidNoticeBaseAmountCollectionTargetResult(emptyList())
-            }
-
-        val response = controller.getTargets(BidNoticeBaseAmountCollectionTargetRequest(limit = 37))
-
-        assertThat(response.statusCode).isEqualTo(HttpStatus.OK)
-        assertThat(captured?.limit).isEqualTo(37)
-        assertThat(response.body?.data?.items).isEmpty()
     }
 
     @DisplayName("정의 검토 controller는 조회, 승인, 거절, 재처리 retry를 각 use case에 전달한다")

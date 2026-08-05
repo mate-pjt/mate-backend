@@ -27,6 +27,8 @@ data class NaraCollectionRunOperationCompleteResponse(
     val noRowsCount: Int,
     @field:Schema(description = "면허제한 원문 JSON 처리 중 실패한 item 수", example = "0")
     val failedCount: Int,
+    @field:Schema(description = "자동 BASE_AMOUNT Run 대상 결과 집계이며 다른 작업과 WINDOW·수동 Run은 null")
+    val targetSummary: NaraCollectionRunTargetSummaryResponse?,
     @field:Schema(description = "이미 완료된 작업을 다시 완료 요청했는지 여부", example = "false")
     val duplicate: Boolean,
 )
@@ -41,5 +43,6 @@ fun NaraCollectionRunOperationCompleteResult.toResponse(): NaraCollectionRunOper
         hasRowsCount = hasRowsCount,
         noRowsCount = noRowsCount,
         failedCount = failedCount,
+        targetSummary = targetSummary?.toResponse(),
         duplicate = duplicate,
     )

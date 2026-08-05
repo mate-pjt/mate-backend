@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeSummary
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
@@ -48,10 +50,20 @@ import java.time.OffsetDateTime
 @Repository
 class NaraCollectionRunPersistenceAdapter(
     private val dsl: DSLContext,
+    private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort,
     private val sourcePayloadJobReadinessPort: NaraSourcePayloadJobReadinessPort,
 ) : NaraCollectionRunPort,
     NaraCollectionRunOperationAcceptancePort,
     NaraCollectionRunOperationReadinessContextPort {
+    override fun lockCollectionRunKey(collectionRunKey: String) {
+        val normalizedCollectionRunKey = collectionRunKey.trim()
+        dsl.fetch(
+            "SELECT pg_advisory_xact_lock(hashtextextended(?, ?))",
+            normalizedCollectionRunKey,
+            COLLECTION_RUN_KEY_LOCK_SEED,
+        )
+    }
+
     /** 완료 처리와 같은 Collection Run -> operation 순서로 잠그고 현재 접수 가능 상태를 반환한다. */
     @Transactional
     override fun lockForPayloadIngestion(
@@ -97,10 +109,12 @@ class NaraCollectionRunPersistenceAdapter(
      */
     @Transactional
     override fun saveIfAbsent(command: NaraCollectionRunSaveCommand): NaraCollectionRunSaveResult {
+        val normalizedCollectionRunKey = command.collectionRunKey.trim()
+        lockCollectionRunKey(normalizedCollectionRunKey)
         val inserted =
             dsl
                 .insertInto(NARA_COLLECTION_RUNS)
-                .set(NARA_COLLECTION_RUNS.COLLECTION_RUN_KEY, command.collectionRunKey)
+                .set(NARA_COLLECTION_RUNS.COLLECTION_RUN_KEY, normalizedCollectionRunKey)
                 .set(NARA_COLLECTION_RUNS.COLLECTION_MODE, command.collectionMode.name)
                 .set(NARA_COLLECTION_RUNS.WINDOW_START, command.windowStart)
                 .set(NARA_COLLECTION_RUNS.WINDOW_END, command.windowEnd)
@@ -115,8 +129,8 @@ class NaraCollectionRunPersistenceAdapter(
 
         val run =
             inserted
-                ?: findRunByKey(command.collectionRunKey)
-                ?: persistenceError("수집 실행 묶음 저장 후 다시 조회할 수 없습니다. collectionRunKey=${command.collectionRunKey}")
+                ?: findRunByKey(normalizedCollectionRunKey)
+                ?: persistenceError("수집 실행 묶음 저장 후 다시 조회할 수 없습니다. collectionRunKey=$normalizedCollectionRunKey")
         val duplicate = inserted == null
 
         if (!duplicate) {
@@ -422,7 +436,12 @@ class NaraCollectionRunPersistenceAdapter(
         operation: NaraCollectionRunOperationsRecord,
         completedAt: OffsetDateTime,
     ) {
+        val targetSummary = runTargetPort.lockAndFindOutcomeSummary(operation.collectionRunIdOrThrow())
         val readiness = findBaseAmountReadiness(operation.collectionRunIdOrThrow())
+        if (targetSummary != null) {
+            completeAutomaticBaseAmount(operation, targetSummary, readiness, completedAt)
+            return
+        }
         validateBaseAmountReadiness(readiness)
         val partiallyFailed = readiness.partiallyProcessedCount > 0
 
@@ -449,10 +468,77 @@ class NaraCollectionRunPersistenceAdapter(
         )
     }
 
+    private fun completeAutomaticBaseAmount(
+        operation: NaraCollectionRunOperationsRecord,
+        targetSummary: BidNoticeBaseAmountCollectionRunOutcomeSummary,
+        readiness: NaraSourcePayloadJobReadinessResult,
+        completedAt: OffsetDateTime,
+    ) {
+        validateAutomaticBaseAmountReadiness(targetSummary, readiness)
+        val allExternalFailed =
+            targetSummary.sourcePayloadReceivedTargetCount == 0L &&
+                targetSummary.externalCallFailedTargetCount == targetSummary.selectedTargetCount
+        val partiallyFailed = targetSummary.externalCallFailedTargetCount > 0 || readiness.partiallyProcessedCount > 0
+        val status =
+            when {
+                allExternalFailed -> NaraCollectionRunOperationStatus.FAILED
+                partiallyFailed -> NaraCollectionRunOperationStatus.PARTIALLY_FAILED
+                else -> NaraCollectionRunOperationStatus.COMPLETED
+            }
+        updateOperation(
+            operation = operation,
+            status = status,
+            totalCount = toIntExact(readiness.itemCount, "기초금액 원문 item 수"),
+            fetchedCount = toIntExact(readiness.succeededItemCount, "기초금액 원문 성공 item 수"),
+            sourcePayloadCount = toIntExact(readiness.totalCount, "기초금액 원문 처리 Job 수"),
+            completedAt = completedAt,
+            errorCode = if (allExternalFailed) BASE_AMOUNT_EXTERNAL_CALL_ALL_FAILED else null,
+            errorMessage =
+                when {
+                    allExternalFailed -> BASE_AMOUNT_EXTERNAL_CALL_ALL_FAILED_MESSAGE
+                    partiallyFailed ->
+                        "기초금액 자동 재확인 부분 실패가 있습니다. " +
+                            "sourcePayloadReceivedTargetCount=${targetSummary.sourcePayloadReceivedTargetCount}, " +
+                            "externalCallFailedTargetCount=${targetSummary.externalCallFailedTargetCount}, " +
+                            "partiallyProcessedCount=${readiness.partiallyProcessedCount}, " +
+                            "failedItemCount=${readiness.failedItemCount}"
+                    else -> null
+                },
+        )
+    }
+
+    private fun validateAutomaticBaseAmountReadiness(
+        targetSummary: BidNoticeBaseAmountCollectionRunOutcomeSummary,
+        readiness: NaraSourcePayloadJobReadinessResult,
+    ) {
+        if (
+            targetSummary.selectedTargetCount <= 0 ||
+            targetSummary.sourcePayloadReceivedTargetCount < 0 ||
+            targetSummary.externalCallFailedTargetCount < 0 ||
+            targetSummary.missingTargetCount < 0
+        ) {
+            persistenceError("자동 BASE_AMOUNT snapshot 대상 결과 집계가 올바르지 않습니다. targetSummary=$targetSummary")
+        }
+        if (targetSummary.missingTargetCount > 0) {
+            invalidInput("자동 BASE_AMOUNT snapshot 결과가 아직 도착하지 않았습니다. missingCount=${targetSummary.missingTargetCount}")
+        }
+        if (readiness.totalCount != targetSummary.sourcePayloadReceivedTargetCount) {
+            persistenceError(
+                "자동 BASE_AMOUNT snapshot 원문 도착 수와 Processing Job 수가 일치하지 않습니다. " +
+                    "targetSummary=$targetSummary, jobCount=${readiness.totalCount}",
+            )
+        }
+        validateTerminalBaseAmountJobs(readiness)
+    }
+
     private fun validateBaseAmountReadiness(readiness: NaraSourcePayloadJobReadinessResult) {
         if (readiness.totalCount == 0L) {
             invalidInput("기초금액 완료 처리를 하려면 이번 수집 실행의 원문 JSON이 하나 이상 필요합니다.")
         }
+        validateTerminalBaseAmountJobs(readiness)
+    }
+
+    private fun validateTerminalBaseAmountJobs(readiness: NaraSourcePayloadJobReadinessResult) {
         if (readiness.pendingCount > 0) {
             invalidInput(
                 "기초금액 원문 JSON 처리가 아직 끝나지 않았습니다. " +
@@ -643,6 +729,7 @@ class NaraCollectionRunPersistenceAdapter(
         fetchedCount: Int,
         sourcePayloadCount: Int,
         completedAt: OffsetDateTime,
+        errorCode: String? = null,
         errorMessage: String?,
     ) {
         dsl
@@ -653,7 +740,7 @@ class NaraCollectionRunPersistenceAdapter(
             .set(NARA_COLLECTION_RUN_OPERATIONS.SOURCE_PAYLOAD_COUNT, sourcePayloadCount)
             .set(NARA_COLLECTION_RUN_OPERATIONS.STARTED_AT, operation.startedAt ?: completedAt)
             .set(NARA_COLLECTION_RUN_OPERATIONS.COMPLETED_AT, completedAt)
-            .set(NARA_COLLECTION_RUN_OPERATIONS.ERROR_CODE, null as String?)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.ERROR_CODE, errorCode)
             .set(NARA_COLLECTION_RUN_OPERATIONS.ERROR_MESSAGE, errorMessage)
             .set(NARA_COLLECTION_RUN_OPERATIONS.UPDATED_AT, completedAt)
             .where(NARA_COLLECTION_RUN_OPERATIONS.ID.eq(operation.idOrThrow()))
@@ -1407,5 +1494,9 @@ class NaraCollectionRunPersistenceAdapter(
 
     private companion object {
         private const val RESOLUTION_OPEN = "OPEN"
+        private const val COLLECTION_RUN_KEY_LOCK_SEED = 0x4D4154454E415241L
+        private const val BASE_AMOUNT_EXTERNAL_CALL_ALL_FAILED = "BASE_AMOUNT_EXTERNAL_CALL_ALL_FAILED"
+        private const val BASE_AMOUNT_EXTERNAL_CALL_ALL_FAILED_MESSAGE =
+            "기초금액 자동 재확인 대상의 나라장터 호출이 모두 실패했습니다."
     }
 }

@@ -60,6 +60,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
 
     @BeforeEach
     fun setUp() {
+        jdbcTemplate.execute("DELETE FROM bid_notice_base_amount_collection_run_targets")
         jdbcTemplate.execute("DELETE FROM bid_notice_a_value_components")
         jdbcTemplate.execute("DELETE FROM bid_notice_base_amounts")
         jdbcTemplate.execute("DELETE FROM bid_notice_a_values")
@@ -138,6 +139,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         insertInitialStates(bidNoticeId)
         val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
         val invalidNoticeNo = "R".repeat(21)
+        insertAutomaticSnapshot(collectionRunId, bidNoticeId, requestKey)
 
         assertThatThrownBy {
             ingestionService.ingest(
@@ -165,6 +167,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         val bidNoticeId = insertBidNotice()
         insertInitialStates(bidNoticeId)
         val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
+        insertAutomaticSnapshot(collectionRunId, bidNoticeId, requestKey)
 
         ingestionService.ingest(
             command(
@@ -193,6 +196,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         val bidNoticeId = insertBidNotice(SAVED_AT.minusDays(32))
         insertInitialStates(bidNoticeId)
         val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
+        insertAutomaticSnapshot(collectionRunId, bidNoticeId, requestKey)
 
         ingestionService.ingest(
             command(
@@ -224,6 +228,8 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         val newerKey = automaticRequestKey(newerCollectionRunId, bidNoticeId)
         val olderKey = automaticRequestKey(olderCollectionRunId, bidNoticeId)
         val newerFetchedAt = SAVED_AT.plusMinutes(10)
+        insertAutomaticSnapshot(newerCollectionRunId, bidNoticeId, newerKey)
+        insertAutomaticSnapshot(olderCollectionRunId, bidNoticeId, olderKey)
 
         ingestionService.ingest(
             command(
@@ -298,7 +304,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         assertThat(findALifecycleAt(bidNoticeId, "next_check_at")).isEqualTo(SAVED_AT.plusMinutes(10))
         assertThat(
             collectionTargetPort
-                .refreshAndFindTargets(BidNoticeBaseAmountCollectionTargetReadQuery(SAVED_AT.plusMinutes(10), 100))
+                .refreshLockAndFindTargets(BidNoticeBaseAmountCollectionTargetReadQuery(SAVED_AT.plusMinutes(10), 100))
                 .items
                 .single()
                 .targetType
@@ -385,7 +391,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         )
 
         val result =
-            collectionTargetPort.refreshAndFindTargets(
+            collectionTargetPort.refreshLockAndFindTargets(
                 BidNoticeBaseAmountCollectionTargetReadQuery(SAVED_AT, 100),
             )
 
@@ -458,14 +464,14 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         )
 
         val finalDateResult =
-            collectionTargetPort.refreshAndFindTargets(
+            collectionTargetPort.refreshLockAndFindTargets(
                 BidNoticeBaseAmountCollectionTargetReadQuery(
                     currentAt = OffsetDateTime.parse("2026-07-31T23:00:00+09:00"),
                     limit = 100,
                 ),
             )
         val expiredResult =
-            collectionTargetPort.refreshAndFindTargets(
+            collectionTargetPort.refreshLockAndFindTargets(
                 BidNoticeBaseAmountCollectionTargetReadQuery(
                     currentAt = OffsetDateTime.parse("2026-08-01T00:00:00+09:00"),
                     limit = 100,
@@ -514,6 +520,24 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
             bidNoticeId = bidNoticeId,
             nextCheckAt = SAVED_AT,
         )
+
+    private fun insertAutomaticSnapshot(
+        collectionRunId: Long,
+        bidNoticeId: Long,
+        requestKey: String,
+    ) {
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_base_amount_collection_run_targets (
+                collection_run_id, bid_notice_id, target_type, selected_next_check_at, request_key
+            ) VALUES (?, ?, 'BASE_AMOUNT', ?, ?)
+            """.trimIndent(),
+            collectionRunId,
+            bidNoticeId,
+            SAVED_AT,
+            requestKey,
+        )
+    }
 
     private fun insertCollectionRun(): Long {
         val collectionRunId =

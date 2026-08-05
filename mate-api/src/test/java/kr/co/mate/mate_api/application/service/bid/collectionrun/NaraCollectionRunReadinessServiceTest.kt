@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.application.service.bid.collectionrun
 
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessQuery
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeSummary
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationReadinessContext
@@ -19,6 +21,7 @@ import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.MethodSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import java.time.Clock
 import java.util.stream.Stream
 
@@ -209,6 +212,55 @@ class NaraCollectionRunReadinessServiceTest {
         assertThat(result.pendingPayloadCount).isEqualTo(1)
     }
 
+    @Test
+    @DisplayName("자동 기초금액 snapshot에 미도착 대상이 있으면 완료 준비 상태가 아니다")
+    fun getReadiness_automaticBaseAmountWithMissingTarget_returnsNotReady() {
+        val service =
+            service(
+                noticeCount = 0,
+                aggregate = aggregate(totalCount = 1, processedCount = 1, terminalCount = 1),
+                targetSummary = outcomeSummary(selected = 2, sourcePayload = 1, externalFailure = 0),
+            )
+
+        val result = service.getReadiness(query(NaraCollectionRunOperation.BASE_AMOUNT))
+
+        assertThat(result.readyToComplete).isFalse()
+        assertThat(result.targetSummary?.missingTargetCount).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("자동 기초금액 snapshot 결과가 모두 도착해도 원문 Job이 처리 중이면 완료 준비 상태가 아니다")
+    fun getReadiness_automaticBaseAmountWithPendingPayload_returnsNotReady() {
+        val service =
+            service(
+                noticeCount = 0,
+                aggregate = aggregate(totalCount = 1, pendingCount = 1),
+                targetSummary = outcomeSummary(selected = 2, sourcePayload = 1, externalFailure = 1),
+            )
+
+        val result = service.getReadiness(query(NaraCollectionRunOperation.BASE_AMOUNT))
+
+        assertThat(result.readyToComplete).isFalse()
+        assertThat(result.pendingPayloadCount).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("자동 기초금액 대상이 모두 외부 실패로 도착하면 원문 Job 0건이어도 완료 판단 가능하다")
+    fun getReadiness_automaticBaseAmountAllExternalFailed_returnsReady() {
+        val service =
+            service(
+                noticeCount = 0,
+                aggregate = aggregate(),
+                targetSummary = outcomeSummary(selected = 2, sourcePayload = 0, externalFailure = 2),
+            )
+
+        val result = service.getReadiness(query(NaraCollectionRunOperation.BASE_AMOUNT))
+
+        assertThat(result.readyToComplete).isTrue()
+        assertThat(result.targetSummary?.externalCallFailedTargetCount).isEqualTo(2)
+        assertThat(result.sourcePayloadCount).isZero()
+    }
+
     @ParameterizedTest
     @EnumSource(
         value = NaraSourcePayloadTerminalFixture::class,
@@ -304,22 +356,35 @@ class NaraCollectionRunReadinessServiceTest {
     private fun service(
         noticeCount: Long,
         aggregate: NaraSourcePayloadJobReadinessResult,
+        targetSummary: BidNoticeBaseAmountCollectionRunOutcomeSummary? = null,
     ): NaraCollectionRunService =
         service(
             context = { collectionRunId, operation -> context(collectionRunId, operation, noticeCount) },
             readiness = { aggregate },
+            targetSummary = targetSummary,
         )
 
     private fun service(
         context: (Long, NaraCollectionRunOperation) -> NaraCollectionRunOperationReadinessContext?,
         readiness: (NaraSourcePayloadJobReadinessQuery) -> NaraSourcePayloadJobReadinessResult,
+        targetSummary: BidNoticeBaseAmountCollectionRunOutcomeSummary? = null,
     ): NaraCollectionRunService =
-        NaraCollectionRunService(
-            port = collectionRunPort,
-            readinessContextPort = NaraCollectionRunOperationReadinessContextPort(context),
-            sourcePayloadJobReadinessPort = NaraSourcePayloadJobReadinessPort(readiness),
-            clock = Clock.systemUTC(),
-        )
+        mock(BidNoticeBaseAmountCollectionRunTargetPort::class.java).let { runTargetPort ->
+            `when`(runTargetPort.findOutcomeSummary(COLLECTION_RUN_ID)).thenReturn(targetSummary)
+            NaraCollectionRunService(
+                port = collectionRunPort,
+                readinessContextPort = NaraCollectionRunOperationReadinessContextPort(context),
+                runTargetPort = runTargetPort,
+                sourcePayloadJobReadinessPort = NaraSourcePayloadJobReadinessPort(readiness),
+                clock = Clock.systemUTC(),
+            )
+        }
+
+    private fun outcomeSummary(
+        selected: Long,
+        sourcePayload: Long,
+        externalFailure: Long,
+    ) = BidNoticeBaseAmountCollectionRunOutcomeSummary(selected, sourcePayload, externalFailure)
 
     private fun query(operation: NaraCollectionRunOperation) = NaraCollectionRunOperationReadinessQuery(COLLECTION_RUN_ID, operation)
 

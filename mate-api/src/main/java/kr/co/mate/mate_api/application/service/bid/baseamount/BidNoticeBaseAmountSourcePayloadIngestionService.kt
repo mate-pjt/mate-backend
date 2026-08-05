@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.application.service.bid.baseamount
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestCommand
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestResult
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestionUseCase
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeTargetRecord
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
@@ -33,6 +35,7 @@ import java.time.OffsetDateTime
 class BidNoticeBaseAmountSourcePayloadIngestionService(
     private val sourcePayloadPort: BidNoticeBaseAmountSourcePayloadPort,
     private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
+    private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val operationAcceptancePort: NaraCollectionRunOperationAcceptancePort,
     private val eventPublisher: ApplicationEventPublisher,
@@ -48,7 +51,16 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
         }
     }
 
-    private fun ingestAutomatic(command: BidNoticeBaseAmountSourcePayloadIngestCommand): BidNoticeBaseAmountSourcePayloadIngestResult {
+    private fun ingestAutomatic(command: BidNoticeBaseAmountSourcePayloadIngestCommand): BidNoticeBaseAmountSourcePayloadIngestResult =
+        if (command.requestScope == BidNoticeBaseAmountRequestScope.BID_NOTICE) {
+            ingestAutomaticBidNotice(command)
+        } else {
+            ingestAutomaticWindow(command)
+        }
+
+    private fun ingestAutomaticWindow(
+        command: BidNoticeBaseAmountSourcePayloadIngestCommand,
+    ): BidNoticeBaseAmountSourcePayloadIngestResult {
         val savedAt = OffsetDateTime.now(clock)
         val operationStatus =
             operationAcceptancePort.lockForPayloadIngestion(
@@ -64,13 +76,77 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
                     "collectionRunId=${command.collectionRunId}, operationStatus=$operationStatus",
             )
         }
-
         val job = processingJobPort.insertIfAbsent(command.toJobInsertCommand(savedAt))
         if (job.duplicate) return existingResult(job, command)
         val saved = sourcePayloadPort.insert(command.toInsertCommand(job.jobId, savedAt))
         validateConsistency(job, saved, command)
         eventPublisher.publishEvent(MateEvent.create(BidNoticeBaseAmountSourcePayloadReceivedPayload(job.jobId), clock))
         return saved.toIngestResult(job)
+    }
+
+    private fun ingestAutomaticBidNotice(
+        command: BidNoticeBaseAmountSourcePayloadIngestCommand,
+    ): BidNoticeBaseAmountSourcePayloadIngestResult {
+        val savedAt = OffsetDateTime.now(clock)
+        val operationStatus =
+            operationAcceptancePort.lockForPayloadIngestion(
+                command.collectionRunId,
+                NaraCollectionRunOperation.BASE_AMOUNT,
+            )
+        val target =
+            runTargetPort.findTargetForUpdate(command.requestKey)
+                ?: conflict("자동 재확인 Run snapshot에 등록되지 않은 requestKey입니다. requestKey=${command.requestKey}")
+        validateAutomaticTarget(target, command)
+        if (target.externalFailureEventId != null) {
+            conflict("나라장터 호출 실패로 확정된 자동 재확인 대상에는 성공 원문을 연결할 수 없습니다.")
+        }
+        if (target.sourcePayloadId != null) {
+            val existing =
+                processingJobPort.findByRequestKeyIncludingDeleted(command.requestKey)
+                    ?: consistencyError("자동 재확인 snapshot에 연결된 원문의 처리 Job을 찾을 수 없습니다.")
+            val saved =
+                sourcePayloadPort.findByProcessingJobId(existing.jobId)
+                    ?: consistencyError("자동 재확인 snapshot에 연결된 원문을 찾을 수 없습니다. jobId=${existing.jobId}")
+            if (saved.id != target.sourcePayloadId) {
+                consistencyError("자동 재확인 snapshot과 기존 원문 연결이 일치하지 않습니다.")
+            }
+            return existingResult(existing, command)
+        }
+        if (operationStatus != NaraCollectionRunOperationStatus.PENDING) {
+            invalidInput(
+                "완료된 수집 작업에는 새로운 기초금액 원문 JSON을 접수할 수 없습니다. " +
+                    "collectionRunId=${command.collectionRunId}, operationStatus=$operationStatus",
+            )
+        }
+
+        if (processingJobPort.findByRequestKeyIncludingDeleted(command.requestKey) != null) {
+            consistencyError("결과가 없는 자동 재확인 snapshot에 기존 원문 처리 Job이 존재합니다.")
+        }
+
+        val job = processingJobPort.insertIfAbsent(command.toJobInsertCommand(savedAt))
+        if (job.duplicate) consistencyError("잠근 자동 재확인 snapshot에 예상하지 못한 기존 Job이 생성됐습니다.")
+        val saved = sourcePayloadPort.insert(command.toInsertCommand(job.jobId, savedAt))
+        validateConsistency(job, saved, command)
+        if (!runTargetPort.linkSourcePayload(command.requestKey, saved.id, savedAt)) {
+            consistencyError("자동 재확인 snapshot에 원문을 연결할 수 없습니다. requestKey=${command.requestKey}")
+        }
+        eventPublisher.publishEvent(MateEvent.create(BidNoticeBaseAmountSourcePayloadReceivedPayload(job.jobId), clock))
+        return saved.toIngestResult(job)
+    }
+
+    private fun validateAutomaticTarget(
+        target: BidNoticeBaseAmountCollectionRunOutcomeTargetRecord,
+        command: BidNoticeBaseAmountSourcePayloadIngestCommand,
+    ) {
+        val nextCheckAt = command.nextCheckAt ?: consistencyError("자동 재확인 nextCheckAt이 없습니다.")
+        if (
+            target.collectionRunId != command.collectionRunId ||
+            target.bidNoticeId != command.targetBidNoticeId ||
+            target.targetType != command.sourceOperation.toTargetType() ||
+            !target.selectedNextCheckAt.toInstant().equals(nextCheckAt.toInstant())
+        ) {
+            conflict("자동 재확인 snapshot 대상과 원문 요청의 Run, 공고, 유형 또는 nextCheckAt이 일치하지 않습니다.")
+        }
     }
 
     private fun ingestManual(command: BidNoticeBaseAmountSourcePayloadIngestCommand): BidNoticeBaseAmountSourcePayloadIngestResult {

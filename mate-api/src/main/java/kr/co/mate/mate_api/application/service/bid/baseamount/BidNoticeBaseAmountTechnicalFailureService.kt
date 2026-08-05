@@ -45,7 +45,7 @@ class BidNoticeBaseAmountTechnicalFailureService(
         if (event.duplicate) {
             return recoveryPort
                 .findTechnicalState(command.bidNoticeId, command.targetType)
-                ?.toFailureResult(command.requestKey, duplicate = true)
+                ?.toFailureResult(event.id, command.requestKey, duplicate = true)
                 ?: invariantError("중복 기술 실패 이력에 대응하는 대상 상태가 없습니다.")
         }
 
@@ -91,6 +91,7 @@ class BidNoticeBaseAmountTechnicalFailureService(
             ),
         )
         return BidNoticeBaseAmountTechnicalFailureResult(
+            failureEventId = event.id,
             requestKey = command.requestKey,
             duplicate = false,
             technicalStatus = nextStatus,
@@ -152,10 +153,12 @@ class BidNoticeBaseAmountTechnicalFailureService(
     }
 
     private fun BidNoticeBaseAmountTechnicalStateResult.toFailureResult(
+        failureEventId: Long,
         requestKey: String,
         duplicate: Boolean,
     ): BidNoticeBaseAmountTechnicalFailureResult =
         BidNoticeBaseAmountTechnicalFailureResult(
+            failureEventId = failureEventId,
             requestKey = requestKey,
             duplicate = duplicate,
             technicalStatus = technicalStatus,

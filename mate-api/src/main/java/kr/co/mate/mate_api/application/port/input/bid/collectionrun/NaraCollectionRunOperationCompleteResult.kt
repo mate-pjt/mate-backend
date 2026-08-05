@@ -16,5 +16,6 @@ data class NaraCollectionRunOperationCompleteResult(
     val hasRowsCount: Int,
     val noRowsCount: Int,
     val failedCount: Int,
+    val targetSummary: NaraCollectionRunTargetSummary?,
     val duplicate: Boolean,
 )

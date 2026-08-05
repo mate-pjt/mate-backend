@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.application.service.bid.baseamount
 
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestCommand
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeTargetRecord
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountNormalizeCommand
@@ -43,6 +45,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.springframework.context.ApplicationEventPublisher
@@ -60,6 +63,7 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
     private val clock = Clock.fixed(Instant.parse("2026-07-25T01:30:00Z"), ZoneId.of("Asia/Seoul"))
     private lateinit var sourcePayloadPort: FakeSourcePayloadPort
     private lateinit var manualCollectionPort: BidNoticeBaseAmountManualCollectionPort
+    private lateinit var runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort
     private lateinit var processingJobPort: FakeProcessingJobPort
     private lateinit var eventPublisher: RecordingEventPublisher
     private var operationStatus = NaraCollectionRunOperationStatus.PENDING
@@ -69,12 +73,14 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
     fun setUp() {
         sourcePayloadPort = FakeSourcePayloadPort()
         manualCollectionPort = mock(BidNoticeBaseAmountManualCollectionPort::class.java)
+        runTargetPort = mock(BidNoticeBaseAmountCollectionRunTargetPort::class.java)
         processingJobPort = FakeProcessingJobPort()
         eventPublisher = RecordingEventPublisher()
         service =
             BidNoticeBaseAmountSourcePayloadIngestionService(
                 sourcePayloadPort = sourcePayloadPort,
                 manualCollectionPort = manualCollectionPort,
+                runTargetPort = runTargetPort,
                 processingJobPort = processingJobPort,
                 operationAcceptancePort = NaraCollectionRunOperationAcceptancePort { _, _ -> operationStatus },
                 eventPublisher = eventPublisher,
@@ -114,6 +120,84 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
         val event = eventPublisher.events.single() as MateEvent<*>
         assertThat(event.eventType).isEqualTo(MateEventType.BASE_AMOUNT_SOURCE_PAYLOAD_RECEIVED)
         assertThat(event.payload).isEqualTo(BidNoticeBaseAmountSourcePayloadReceivedPayload(JOB_ID))
+    }
+
+    @DisplayName("신규 자동 BID_NOTICE 원문은 잠근 snapshot에 source payload를 연결한다")
+    @Test
+    fun ingest_newAutomaticBidNotice_linksSourcePayloadToSnapshot() {
+        val command = automaticCommand()
+        `when`(runTargetPort.findTargetForUpdate(AUTOMATIC_REQUEST_KEY)).thenReturn(outcomeTarget())
+        `when`(runTargetPort.linkSourcePayload(AUTOMATIC_REQUEST_KEY, SOURCE_PAYLOAD_ID, SAVED_AT)).thenReturn(true)
+
+        val result = service.ingest(command)
+
+        assertThat(result.duplicate).isFalse()
+        verify(runTargetPort).linkSourcePayload(AUTOMATIC_REQUEST_KEY, SOURCE_PAYLOAD_ID, SAVED_AT)
+        assertThat(eventPublisher.events).hasSize(1)
+    }
+
+    @DisplayName("같은 자동 원문 재전송은 기존 snapshot 연결을 검증하고 건수를 늘리지 않는다")
+    @Test
+    fun ingest_duplicateAutomaticBidNotice_returnsExistingOutcome() {
+        val command = automaticCommand()
+        operationStatus = NaraCollectionRunOperationStatus.COMPLETED
+        `when`(runTargetPort.findTargetForUpdate(AUTOMATIC_REQUEST_KEY))
+            .thenReturn(outcomeTarget(sourcePayloadId = SOURCE_PAYLOAD_ID))
+        processingJobPort.existingJob =
+            jobResult(duplicate = true).copy(
+                requestKey = AUTOMATIC_REQUEST_KEY,
+                pageNo = null,
+            )
+        sourcePayloadPort.foundResult =
+            savedResult().copy(
+                requestKey = AUTOMATIC_REQUEST_KEY,
+                requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                targetBidNoticeId = BID_NOTICE_ID,
+                requestedBidNtceNo = "2026070001",
+                requestedBidNtceOrd = "00",
+            )
+
+        val result = service.ingest(command)
+
+        assertThat(result.duplicate).isTrue()
+        verify(runTargetPort, never()).linkSourcePayload(AUTOMATIC_REQUEST_KEY, SOURCE_PAYLOAD_ID, SAVED_AT)
+        assertThat(eventPublisher.events).isEmpty()
+    }
+
+    @DisplayName("자동 snapshot의 공고가 요청 대상과 다르면 성공 원문을 충돌로 거부한다")
+    @Test
+    fun ingest_automaticSnapshotWithDifferentTarget_rejectsConflict() {
+        `when`(runTargetPort.findTargetForUpdate(AUTOMATIC_REQUEST_KEY))
+            .thenReturn(outcomeTarget().copy(bidNoticeId = BID_NOTICE_ID + 1))
+
+        assertError(GlobalErrorCode.RESOURCE_CONFLICT) { service.ingest(automaticCommand()) }
+
+        assertThat(processingJobPort.insertedCommandOrNull).isNull()
+        assertThat(sourcePayloadPort.insertedCommandOrNull).isNull()
+    }
+
+    @DisplayName("terminal 자동 operation의 결과 없는 snapshot에는 신규 성공 원문을 접수하지 않는다")
+    @Test
+    fun ingest_terminalAutomaticOperationWithNewOutcome_rejectsBeforeInsert() {
+        operationStatus = NaraCollectionRunOperationStatus.COMPLETED
+        `when`(runTargetPort.findTargetForUpdate(AUTOMATIC_REQUEST_KEY)).thenReturn(outcomeTarget())
+
+        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) { service.ingest(automaticCommand()) }
+
+        assertThat(processingJobPort.insertedCommandOrNull).isNull()
+        assertThat(sourcePayloadPort.insertedCommandOrNull).isNull()
+    }
+
+    @DisplayName("외부 실패가 연결된 자동 snapshot에는 성공 원문을 연결하지 않는다")
+    @Test
+    fun ingest_automaticTargetWithExternalFailure_rejectsConflict() {
+        `when`(runTargetPort.findTargetForUpdate(AUTOMATIC_REQUEST_KEY))
+            .thenReturn(outcomeTarget(externalFailureEventId = 801L))
+
+        assertError(GlobalErrorCode.RESOURCE_CONFLICT) { service.ingest(automaticCommand()) }
+
+        assertThat(processingJobPort.insertedCommandOrNull).isNull()
+        assertThat(sourcePayloadPort.insertedCommandOrNull).isNull()
     }
 
     @DisplayName("같은 논리 요청은 fetchedAt과 원문 내용이 달라도 terminal 작업에서 기존 결과를 반환한다")
@@ -519,6 +603,27 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
             requestedBidNtceOrd = "00",
         )
 
+    private fun automaticCommand(): BidNoticeBaseAmountSourcePayloadIngestCommand =
+        bidNoticeCommand().copy(
+            requestKey = AUTOMATIC_REQUEST_KEY,
+            targetBidNoticeId = BID_NOTICE_ID,
+            nextCheckAt = NEXT_CHECK_AT,
+        )
+
+    private fun outcomeTarget(
+        sourcePayloadId: Long? = null,
+        externalFailureEventId: Long? = null,
+    ) = BidNoticeBaseAmountCollectionRunOutcomeTargetRecord(
+        id = 800L,
+        collectionRunId = COLLECTION_RUN_ID,
+        bidNoticeId = BID_NOTICE_ID,
+        targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+        selectedNextCheckAt = NEXT_CHECK_AT,
+        requestKey = AUTOMATIC_REQUEST_KEY,
+        sourcePayloadId = sourcePayloadId,
+        externalFailureEventId = externalFailureEventId,
+    )
+
     private fun manualCommand(): BidNoticeBaseAmountSourcePayloadIngestCommand =
         bidNoticeCommand().copy(
             requestKey =
@@ -711,6 +816,15 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
         private const val BID_NOTICE_ID = 10L
         private const val MANUAL_REQUEST_ID = 703L
         private const val REQUEST_KEY = "base-amount:window:202607251020:1"
+        private val NEXT_CHECK_AT = OffsetDateTime.parse("2026-07-25T10:10:00+09:00")
+        private val SAVED_AT = OffsetDateTime.parse("2026-07-25T10:30:00+09:00")
+        private val AUTOMATIC_REQUEST_KEY =
+            BidNoticeBaseAmountAutomaticRequestKey.create(
+                COLLECTION_RUN_ID,
+                BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                BID_NOTICE_ID,
+                NEXT_CHECK_AT,
+            )
         private val MANUAL_PROCESSING_TOKEN = UUID.fromString("456d43ef-319a-46d6-8ebd-256e475f9a16")
     }
 }

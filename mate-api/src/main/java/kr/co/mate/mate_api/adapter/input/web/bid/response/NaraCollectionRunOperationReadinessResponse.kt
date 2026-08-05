@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessResult
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunTargetSummary
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 
 /** Airflow에 나라장터 수집 작업의 완료 준비 상태를 돌려주는 response DTO다. */
@@ -25,6 +26,8 @@ data class NaraCollectionRunOperationReadinessResponse(
     val itemCount: Long,
     @field:Schema(description = "원문 처리 Job의 실패 item 수", example = "0")
     val failedItemCount: Long,
+    @field:Schema(description = "자동 BASE_AMOUNT Run 대상 결과 집계이며 다른 작업과 WINDOW·수동 Run은 null")
+    val targetSummary: NaraCollectionRunTargetSummaryResponse?,
     @field:Schema(description = "모든 비동기 처리가 끝나 완료 여부를 판단할 수 있는지", example = "false")
     val readyToComplete: Boolean,
 )
@@ -40,5 +43,27 @@ fun NaraCollectionRunOperationReadinessResult.toResponse(): NaraCollectionRunOpe
         failedPayloadCount = failedPayloadCount,
         itemCount = itemCount,
         failedItemCount = failedItemCount,
+        targetSummary = targetSummary?.toResponse(),
         readyToComplete = readyToComplete,
+    )
+
+/** 자동 BASE_AMOUNT Run의 immutable 대상 snapshot 결과를 외부 호출자에게 전달한다. */
+@Schema(description = "자동 기초금액 재확인 대상 결과 집계")
+data class NaraCollectionRunTargetSummaryResponse(
+    @field:Schema(description = "선택된 snapshot 대상 수", example = "100")
+    val selectedTargetCount: Long,
+    @field:Schema(description = "성공 원문이 연결된 대상 수", example = "99")
+    val sourcePayloadReceivedTargetCount: Long,
+    @field:Schema(description = "나라장터 최종 호출 실패가 연결된 대상 수", example = "1")
+    val externalCallFailedTargetCount: Long,
+    @field:Schema(description = "아직 결과가 연결되지 않은 대상 수", example = "0")
+    val missingTargetCount: Long,
+)
+
+fun NaraCollectionRunTargetSummary.toResponse(): NaraCollectionRunTargetSummaryResponse =
+    NaraCollectionRunTargetSummaryResponse(
+        selectedTargetCount = selectedTargetCount,
+        sourcePayloadReceivedTargetCount = sourcePayloadReceivedTargetCount,
+        externalCallFailedTargetCount = externalCallFailedTargetCount,
+        missingTargetCount = missingTargetCount,
     )

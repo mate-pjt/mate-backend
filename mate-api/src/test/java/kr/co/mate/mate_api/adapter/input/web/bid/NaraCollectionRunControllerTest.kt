@@ -218,6 +218,7 @@ class NaraCollectionRunControllerTest {
             hasRowsCount = 1,
             noRowsCount = 2,
             failedCount = 0,
+            targetSummary = null,
             duplicate = false,
         )
 

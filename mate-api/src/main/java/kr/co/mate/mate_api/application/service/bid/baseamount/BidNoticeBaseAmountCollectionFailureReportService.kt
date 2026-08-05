@@ -4,6 +4,8 @@ import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAm
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountCollectionFailureReportResult
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountCollectionFailureReportUseCase
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRecoveryPort
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeTargetRecord
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionFailCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
@@ -25,6 +27,7 @@ import java.time.OffsetDateTime
 class BidNoticeBaseAmountCollectionFailureReportService(
     private val recoveryPort: BidNoticeBaseAmountCollectionRecoveryPort,
     private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
+    private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort,
     private val operationAcceptancePort: NaraCollectionRunOperationAcceptancePort,
     private val collectionRunPort: NaraCollectionRunPort,
     private val technicalFailureService: BidNoticeBaseAmountTechnicalFailureService,
@@ -42,10 +45,51 @@ class BidNoticeBaseAmountCollectionFailureReportService(
         command: BidNoticeBaseAmountCollectionFailureReportCommand,
     ): BidNoticeBaseAmountCollectionFailureReportResult {
         validateAutomaticRequest(command)
+        val operationStatus =
+            operationAcceptancePort.lockForPayloadIngestion(
+                command.collectionRunId,
+                NaraCollectionRunOperation.BASE_AMOUNT,
+            )
+        val target =
+            runTargetPort.findTargetForUpdate(command.requestKey)
+                ?: conflict("자동 재확인 Run snapshot에 등록되지 않은 requestKey입니다. requestKey=${command.requestKey}")
+        validateAutomaticTarget(target, command)
+        if (target.sourcePayloadId != null) {
+            conflict("성공 원문이 연결된 자동 재확인 대상에는 외부 호출 실패를 연결할 수 없습니다.")
+        }
+        if (target.externalFailureEventId != null) {
+            val result = recordTechnicalFailure(command)
+            if (result.failureEventId != target.externalFailureEventId) {
+                consistencyError("자동 재확인 snapshot과 기존 외부 실패 event 연결이 일치하지 않습니다.")
+            }
+            return result.toReportResult()
+        }
+        if (operationStatus != NaraCollectionRunOperationStatus.PENDING) {
+            invalidInput("완료된 수집 작업에는 새로운 자동 재확인 외부 호출 실패를 접수할 수 없습니다.")
+        }
         if (!recoveryPort.existsAutomaticFailureContext(command.collectionRunId, command.bidNoticeId)) {
             invalidInput("기초금액 자동 수집 실패에 대응하는 활성 공고와 Collection Run 작업을 찾을 수 없습니다.")
         }
-        return recordTechnicalFailure(command)
+        val result = recordTechnicalFailure(command)
+        if (!runTargetPort.linkExternalFailureEvent(command.requestKey, result.failureEventId, OffsetDateTime.now(clock))) {
+            consistencyError("자동 재확인 snapshot에 외부 호출 실패를 연결할 수 없습니다. requestKey=${command.requestKey}")
+        }
+        return result.toReportResult()
+    }
+
+    private fun validateAutomaticTarget(
+        target: BidNoticeBaseAmountCollectionRunOutcomeTargetRecord,
+        command: BidNoticeBaseAmountCollectionFailureReportCommand,
+    ) {
+        val nextCheckAt = command.nextCheckAt ?: consistencyError("자동 재확인 nextCheckAt이 없습니다.")
+        if (
+            target.collectionRunId != command.collectionRunId ||
+            target.bidNoticeId != command.bidNoticeId ||
+            target.targetType != command.targetType ||
+            !target.selectedNextCheckAt.toInstant().equals(nextCheckAt.toInstant())
+        ) {
+            conflict("자동 재확인 snapshot 대상과 실패 요청의 Run, 공고, 유형 또는 nextCheckAt이 일치하지 않습니다.")
+        }
     }
 
     private fun reportManual(
@@ -77,7 +121,7 @@ class BidNoticeBaseAmountCollectionFailureReportService(
             invalidInput("현재 수동 수집 처리권과 일치하지 않는 token입니다.")
         }
         if (manual.status == BidNoticeBaseAmountManualCollectionStatus.FAILED) {
-            return recordTechnicalFailure(command)
+            return recordTechnicalFailure(command).toReportResult()
         }
         if (manual.status != BidNoticeBaseAmountManualCollectionStatus.PROCESSING || manual.processingJobId != null) {
             invalidInput("나라장터 호출 단계의 PROCESSING 수동 요청만 이 실패 API로 확정할 수 있습니다.")
@@ -114,7 +158,7 @@ class BidNoticeBaseAmountCollectionFailureReportService(
                 failedAt = failedAt,
             ),
         )
-        return result
+        return result.toReportResult()
     }
 
     private fun validateAutomaticRequest(command: BidNoticeBaseAmountCollectionFailureReportCommand) {
@@ -133,31 +177,33 @@ class BidNoticeBaseAmountCollectionFailureReportService(
 
     private fun recordTechnicalFailure(
         command: BidNoticeBaseAmountCollectionFailureReportCommand,
-    ): BidNoticeBaseAmountCollectionFailureReportResult {
-        val result =
-            technicalFailureService.recordFailure(
-                BidNoticeBaseAmountTechnicalFailureCommand(
-                    requestKey = command.requestKey,
-                    collectionRunId = command.collectionRunId,
-                    bidNoticeId = command.bidNoticeId,
-                    targetType = command.targetType,
-                    failureSource = BidNoticeBaseAmountCollectionFailureSource.NARA_CALL,
-                    processingJobId = null,
-                    errorCode = command.errorCode.trim(),
-                    errorMessage = command.errorMessage.trim(),
-                ),
-            )
-        return BidNoticeBaseAmountCollectionFailureReportResult(
-            requestKey = result.requestKey,
-            duplicate = result.duplicate,
-            technicalStatus = result.technicalStatus,
-            consecutiveFailureCount = result.consecutiveFailureCount,
-            technicalRetryAt = result.technicalRetryAt,
-            needsReviewAt = result.needsReviewAt,
+    ): BidNoticeBaseAmountTechnicalFailureResult =
+        technicalFailureService.recordFailure(
+            BidNoticeBaseAmountTechnicalFailureCommand(
+                requestKey = command.requestKey,
+                collectionRunId = command.collectionRunId,
+                bidNoticeId = command.bidNoticeId,
+                targetType = command.targetType,
+                failureSource = BidNoticeBaseAmountCollectionFailureSource.NARA_CALL,
+                processingJobId = null,
+                errorCode = command.errorCode.trim(),
+                errorMessage = command.errorMessage.trim(),
+            ),
         )
-    }
+
+    private fun BidNoticeBaseAmountTechnicalFailureResult.toReportResult() =
+        BidNoticeBaseAmountCollectionFailureReportResult(
+            requestKey = requestKey,
+            duplicate = duplicate,
+            technicalStatus = technicalStatus,
+            consecutiveFailureCount = consecutiveFailureCount,
+            technicalRetryAt = technicalRetryAt,
+            needsReviewAt = needsReviewAt,
+        )
 
     private fun invalidInput(message: String): Nothing = throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, message)
 
     private fun consistencyError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
+
+    private fun conflict(message: String): Nothing = throw MateException(GlobalErrorCode.RESOURCE_CONFLICT, message)
 }

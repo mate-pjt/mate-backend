@@ -13,6 +13,9 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollecti
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessResult
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessUseCase
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationResult
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunTargetSummary
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeSummary
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
@@ -30,6 +33,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
@@ -44,6 +48,7 @@ private val ERROR_CODE_PATTERN = Regex("[A-Z][A-Z0-9_.-]{0,99}")
 class NaraCollectionRunService(
     private val port: NaraCollectionRunPort,
     private val readinessContextPort: NaraCollectionRunOperationReadinessContextPort,
+    private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort,
     private val sourcePayloadJobReadinessPort: NaraSourcePayloadJobReadinessPort,
     private val clock: Clock,
 ) : NaraCollectionRunCreateUseCase,
@@ -71,9 +76,14 @@ class NaraCollectionRunService(
             invalidInput("collectionRunId는 양수여야 합니다.")
         }
 
-        return port
-            .completeOperation(command.toSaveCommand(completedAt = OffsetDateTime.now(clock)))
-            .toCompleteResult()
+        val saved = port.completeOperation(command.toSaveCommand(completedAt = OffsetDateTime.now(clock)))
+        val targetSummary =
+            if (command.operation == NaraCollectionRunOperation.BASE_AMOUNT) {
+                runTargetPort.findOutcomeSummary(command.collectionRunId)?.validated()
+            } else {
+                null
+            }
+        return saved.toCompleteResult(targetSummary?.toResult())
     }
 
     /** 실패한 작업과 아직 끝나지 않은 후속 작업을 한 transaction에서 terminal 상태로 확정한다. */
@@ -94,6 +104,7 @@ class NaraCollectionRunService(
     }
 
     /** 공통 Job 집계와 작업별 0건 규칙을 조합해 완료 준비 상태를 조회한다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     override fun getReadiness(query: NaraCollectionRunOperationReadinessQuery): NaraCollectionRunOperationReadinessResult {
         validateReadinessQuery(query)
         val context =
@@ -109,12 +120,20 @@ class NaraCollectionRunService(
                     collectionOperation = query.operation,
                 ),
             )
+        val targetSummary =
+            if (query.operation == NaraCollectionRunOperation.BASE_AMOUNT) {
+                runTargetPort.findOutcomeSummary(query.collectionRunId)?.validated()
+            } else {
+                null
+            }
         validateReadinessAggregate(readiness)
         validateEnrichmentContext(context, readiness)
+        validateAutomaticBaseAmountAggregate(targetSummary, readiness)
 
         return readiness.toResult(
             context = context,
-            readyToComplete = isReadyToComplete(context, readiness),
+            targetSummary = targetSummary?.toResult(),
+            readyToComplete = isReadyToComplete(context, readiness, targetSummary),
         )
     }
 
@@ -192,6 +211,7 @@ class NaraCollectionRunService(
     private fun isReadyToComplete(
         context: NaraCollectionRunOperationReadinessContext,
         readiness: NaraSourcePayloadJobReadinessResult,
+        targetSummary: BidNoticeBaseAmountCollectionRunOutcomeSummary?,
     ): Boolean {
         if (readiness.pendingCount > 0) return false
         return when (context.operation) {
@@ -199,13 +219,15 @@ class NaraCollectionRunService(
             NaraCollectionRunOperation.LICENSE_LIMIT,
             NaraCollectionRunOperation.PARTICIPATION_REGION,
             -> context.noticeCount == 0L || readiness.totalCount > 0
-            NaraCollectionRunOperation.BASE_AMOUNT -> readiness.totalCount > 0
+            NaraCollectionRunOperation.BASE_AMOUNT ->
+                targetSummary?.missingTargetCount?.let { it == 0L } ?: (readiness.totalCount > 0)
             else -> invalidInput("아직 완료 준비 상태 조회를 지원하지 않는 수집 작업입니다. operation=${context.operation}")
         }
     }
 
     private fun NaraSourcePayloadJobReadinessResult.toResult(
         context: NaraCollectionRunOperationReadinessContext,
+        targetSummary: NaraCollectionRunTargetSummary?,
         readyToComplete: Boolean,
     ): NaraCollectionRunOperationReadinessResult =
         NaraCollectionRunOperationReadinessResult(
@@ -218,7 +240,41 @@ class NaraCollectionRunService(
             failedPayloadCount = failedCount,
             itemCount = itemCount,
             failedItemCount = failedItemCount,
+            targetSummary = targetSummary,
             readyToComplete = readyToComplete,
+        )
+
+    private fun validateAutomaticBaseAmountAggregate(
+        targetSummary: BidNoticeBaseAmountCollectionRunOutcomeSummary?,
+        readiness: NaraSourcePayloadJobReadinessResult,
+    ) {
+        if (targetSummary == null) return
+        if (readiness.totalCount != targetSummary.sourcePayloadReceivedTargetCount) {
+            internalError(
+                "자동 BASE_AMOUNT snapshot 원문 도착 수와 Processing Job 수가 일치하지 않습니다. " +
+                    "targetSummary=$targetSummary, jobCount=${readiness.totalCount}",
+            )
+        }
+    }
+
+    private fun BidNoticeBaseAmountCollectionRunOutcomeSummary.validated(): BidNoticeBaseAmountCollectionRunOutcomeSummary {
+        if (
+            selectedTargetCount <= 0 ||
+            sourcePayloadReceivedTargetCount < 0 ||
+            externalCallFailedTargetCount < 0 ||
+            missingTargetCount < 0
+        ) {
+            internalError("자동 BASE_AMOUNT snapshot 대상 결과 집계가 올바르지 않습니다. targetSummary=$this")
+        }
+        return this
+    }
+
+    private fun BidNoticeBaseAmountCollectionRunOutcomeSummary.toResult() =
+        NaraCollectionRunTargetSummary(
+            selectedTargetCount = selectedTargetCount,
+            sourcePayloadReceivedTargetCount = sourcePayloadReceivedTargetCount,
+            externalCallFailedTargetCount = externalCallFailedTargetCount,
+            missingTargetCount = missingTargetCount,
         )
 
     private fun NaraCollectionRunCreateCommand.validate() {
@@ -284,7 +340,9 @@ class NaraCollectionRunService(
             status = status,
         )
 
-    private fun NaraCollectionRunOperationCompleteSaveResult.toCompleteResult(): NaraCollectionRunOperationCompleteResult =
+    private fun NaraCollectionRunOperationCompleteSaveResult.toCompleteResult(
+        targetSummary: NaraCollectionRunTargetSummary?,
+    ): NaraCollectionRunOperationCompleteResult =
         NaraCollectionRunOperationCompleteResult(
             collectionRunId = collectionRunId,
             runStatus = runStatus,
@@ -294,6 +352,7 @@ class NaraCollectionRunService(
             hasRowsCount = hasRowsCount,
             noRowsCount = noRowsCount,
             failedCount = failedCount,
+            targetSummary = targetSummary,
             duplicate = duplicate,
         )
 
