@@ -10,6 +10,9 @@ import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAm
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountManualCollectionPendingQuery
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountManualCollectionPendingResult
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountManualCollectionPendingUseCase
+import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountRecheckRunCreateCommand
+import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountRecheckRunCreateResult
+import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountRecheckRunCreateUseCase
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -22,6 +25,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
@@ -34,6 +38,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
     controllers = [
         BidNoticeBaseAmountManualCollectionInternalController::class,
         BidNoticeBaseAmountCollectionTargetAdminController::class,
+        BidNoticeBaseAmountRecheckRunController::class,
     ],
 )
 @AutoConfigureMockMvc
@@ -60,6 +65,9 @@ class BidNoticeBaseAmountOperationsSecurityTest {
     @MockitoBean
     private lateinit var resumeUseCase: BidNoticeBaseAmountCollectionTargetResumeUseCase
 
+    @MockitoBean
+    private lateinit var recheckRunUseCase: BidNoticeBaseAmountRecheckRunCreateUseCase
+
     @DisplayName("관리자와 internal 경로는 token이 없거나 틀리면 use case 전에 C004로 차단한다")
     @Test
     fun protectedPaths_missingOrInvalidToken_rejectBeforeUseCase() {
@@ -73,9 +81,17 @@ class BidNoticeBaseAmountOperationsSecurityTest {
                     .header(HttpHeaders.AUTHORIZATION, "Bearer wrong-token"),
             ).andExpect(status().isUnauthorized)
             .andExpect(jsonPath("$.code").value("C004"))
+        mockMvc
+            .perform(
+                post("/internal/v1/nara/base-amount-recheck-runs")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(recheckRunRequestJson()),
+            ).andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value("C004"))
 
         verify(queryUseCase, never()).findTargets(anyTargetQuery())
         verify(pendingUseCase, never()).findPending(anyPendingQuery())
+        verify(recheckRunUseCase, never()).create(anyRecheckRunCommand())
     }
 
     @DisplayName("올바른 Bearer token은 관리자와 internal 경로 모두 통과시킨다")
@@ -85,6 +101,17 @@ class BidNoticeBaseAmountOperationsSecurityTest {
             .thenReturn(BidNoticeBaseAmountCollectionTargetAdminPageResult(emptyList(), 0, 20, 0))
         `when`(pendingUseCase.findPending(anyPendingQuery()))
             .thenReturn(BidNoticeBaseAmountManualCollectionPendingResult(emptyList()))
+        `when`(recheckRunUseCase.create(anyRecheckRunCommand()))
+            .thenReturn(
+                BidNoticeBaseAmountRecheckRunCreateResult(
+                    collectionRunId = null,
+                    collectionRunKey = "base-amount-recheck:security",
+                    runStatus = null,
+                    operationStatus = null,
+                    targets = emptyList(),
+                    duplicate = false,
+                ),
+            )
 
         mockMvc
             .perform(
@@ -96,6 +123,20 @@ class BidNoticeBaseAmountOperationsSecurityTest {
                 get("/internal/v1/nara/base-amount-collection-requests/pending")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer operations-token"),
             ).andExpect(status().isOk)
+        mockMvc
+            .perform(
+                get("/internal/v1/nara/bid-notices/base-amount-collection-targets")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer operations-token"),
+            ).andExpect(status().isNotFound)
+        mockMvc
+            .perform(
+                post("/internal/v1/nara/base-amount-recheck-runs")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer operations-token")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(recheckRunRequestJson()),
+            ).andExpect(status().isOk)
+
+        verify(recheckRunUseCase).create(anyRecheckRunCommand())
     }
 
     @DisplayName("internal claim의 0 이하 ID는 C001이다")
@@ -143,6 +184,25 @@ class BidNoticeBaseAmountOperationsSecurityTest {
     private fun anyPendingQuery(): BidNoticeBaseAmountManualCollectionPendingQuery =
         any(BidNoticeBaseAmountManualCollectionPendingQuery::class.java)
             ?: BidNoticeBaseAmountManualCollectionPendingQuery(50)
+
+    private fun anyRecheckRunCommand(): BidNoticeBaseAmountRecheckRunCreateCommand =
+        any(BidNoticeBaseAmountRecheckRunCreateCommand::class.java)
+            ?: BidNoticeBaseAmountRecheckRunCreateCommand(
+                collectionRunKey = "placeholder",
+                windowStart = java.time.OffsetDateTime.parse("2026-08-05T00:55:00Z"),
+                windowEnd = java.time.OffsetDateTime.parse("2026-08-05T01:00:00Z"),
+                limit = 100,
+            )
+
+    private fun recheckRunRequestJson() =
+        """
+        {
+          "collectionRunKey": "base-amount-recheck:security",
+          "windowStart": "2026-08-05T00:55:00Z",
+          "windowEnd": "2026-08-05T01:00:00Z",
+          "limit": 100
+        }
+        """.trimIndent()
 
     private fun anyClaimCommand(): BidNoticeBaseAmountManualCollectionClaimCommand =
         any(BidNoticeBaseAmountManualCollectionClaimCommand::class.java)

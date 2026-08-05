@@ -11,7 +11,11 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTechnicalS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS
+import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_OPERATIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.Condition
@@ -28,21 +32,83 @@ import java.time.OffsetDateTime
 class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
     private val dsl: DSLContext,
 ) : BidNoticeBaseAmountCollectionTargetPort {
-    override fun refreshAndFindTargets(
+    override fun refreshLockAndFindTargets(
         query: BidNoticeBaseAmountCollectionTargetReadQuery,
     ): BidNoticeBaseAmountCollectionTargetReadResult {
         expireOverdueStates(query)
-        val missingBidEndDateCount = countMissingBidEndDate(query.currentAt)
-        val items =
-            (findBaseAmountTargets(query) + findApplicabilityTargets(query) + findAValueTargets(query))
-                .sortedWith(
-                    compareBy<BidNoticeBaseAmountCollectionTargetReadModel>(
-                        { it.readyAt.toInstant() },
-                        { it.bidNoticeId },
-                        { it.targetType.name },
-                    ),
-                ).take(query.limit)
-        return BidNoticeBaseAmountCollectionTargetReadResult(items, missingBidEndDateCount)
+        val initial = queryTargets(query)
+        if (initial.isEmpty()) return BidNoticeBaseAmountCollectionTargetReadResult(emptyList(), countMissingBidEndDate(query.currentAt))
+
+        val noticeIds = initial.map { it.bidNoticeId }.distinct().sorted()
+        lockStateRows(noticeIds, noticeIds)
+        lockTechnicalStateRows(initial, query.currentAt)
+        val initialKeys = initial.map { it.bidNoticeId to it.targetType }.toSet()
+        val revalidated = queryTargets(query).filter { (it.bidNoticeId to it.targetType) in initialKeys }
+        return BidNoticeBaseAmountCollectionTargetReadResult(revalidated, countMissingBidEndDate(query.currentAt))
+    }
+
+    private fun queryTargets(query: BidNoticeBaseAmountCollectionTargetReadQuery): List<BidNoticeBaseAmountCollectionTargetReadModel> {
+        val expandedQuery = query.copy(limit = Math.multiplyExact(query.limit, 2))
+        return (findBaseAmountTargets(expandedQuery) + findApplicabilityTargets(expandedQuery) + findAValueTargets(expandedQuery))
+            .sortedWith(
+                compareBy<BidNoticeBaseAmountCollectionTargetReadModel>(
+                    { it.readyAt.toInstant() },
+                    { it.bidNoticeId },
+                    { it.targetType.name },
+                    { it.nextCheckAt.toInstant() },
+                ),
+            ).distinctBy { it.bidNoticeId to it.targetType }
+            .take(query.limit)
+    }
+
+    private fun lockTechnicalStateRows(
+        targets: List<BidNoticeBaseAmountCollectionTargetReadModel>,
+        currentAt: OffsetDateTime,
+    ) {
+        val targetKeys =
+            targets
+                .map { it.bidNoticeId to it.targetType }
+                .distinct()
+                .sortedWith(compareBy({ it.first }, { it.second.name }))
+        dsl
+            .batch(
+                targetKeys.map { (bidNoticeId, targetType) ->
+                    dsl
+                        .insertInto(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES)
+                        .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.BID_NOTICE_ID, bidNoticeId)
+                        .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TARGET_TYPE, targetType.name)
+                        .set(
+                            BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_STATUS,
+                            BidNoticeBaseAmountTechnicalStatus.ACTIVE.name,
+                        ).set(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.CONSECUTIVE_FAILURE_COUNT, 0)
+                        .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.CREATED_AT, currentAt)
+                        .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.UPDATED_AT, currentAt)
+                        .onConflict(
+                            BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.BID_NOTICE_ID,
+                            BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TARGET_TYPE,
+                        ).doNothing()
+                },
+            ).execute()
+
+        var targetCondition: Condition = DSL.falseCondition()
+        targetKeys.forEach { (bidNoticeId, targetType) ->
+            targetCondition =
+                targetCondition.or(
+                    BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.BID_NOTICE_ID
+                        .eq(bidNoticeId)
+                        .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TARGET_TYPE.eq(targetType.name)),
+                )
+        }
+        val lockedCount =
+            dsl
+                .select(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.ID)
+                .from(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES)
+                .where(targetCondition)
+                .orderBy(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.ID)
+                .forUpdate()
+                .fetch()
+                .size
+        if (lockedCount != targetKeys.size) persistenceError("자동 재확인 대상 기술 상태를 모두 잠글 수 없습니다.")
     }
 
     private fun expireOverdueStates(query: BidNoticeBaseAmountCollectionTargetReadQuery) {
@@ -131,7 +197,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
                 .select(BID_NOTICE_BASE_AMOUNTS.ID)
                 .from(BID_NOTICE_BASE_AMOUNTS)
                 .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.`in`(baseNoticeIds))
-                .orderBy(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
+                .orderBy(BID_NOTICE_BASE_AMOUNTS.ID)
                 .forUpdate()
                 .fetch()
         }
@@ -140,7 +206,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
                 .select(BID_NOTICE_A_VALUES.ID)
                 .from(BID_NOTICE_A_VALUES)
                 .where(BID_NOTICE_A_VALUES.BID_NOTICE_ID.`in`(aValueNoticeIds))
-                .orderBy(BID_NOTICE_A_VALUES.BID_NOTICE_ID)
+                .orderBy(BID_NOTICE_A_VALUES.ID)
                 .forUpdate()
                 .fetch()
         }
@@ -165,7 +231,10 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .where(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS.eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name))
             .and(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_BASE_AMOUNTS.RECHECK_ENDED_AT.isNull)
+            .and(expiredCondition(query.currentAt).not())
             .and(technicalReadyCondition(targetType, query.currentAt))
+            .and(notInActiveAutomaticRun(targetType))
+            .and(notInNonTerminalSingleJob(targetType))
             .and(activeNoticeWithEndDate())
             .orderBy(
                 effectiveReadyAtField(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT, technicalRetryAt),
@@ -199,7 +268,10 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .where(BID_NOTICE_A_VALUES.ACQUISITION_STATUS.eq(BidNoticeAValueAcquisitionStatus.APPLICABILITY_UNKNOWN.name))
             .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
+            .and(expiredCondition(query.currentAt).not())
             .and(technicalReadyCondition(targetType, query.currentAt))
+            .and(notInActiveAutomaticRun(targetType))
+            .and(notInNonTerminalSingleJob(targetType))
             .and(activeNoticeWithEndDate())
             .orderBy(
                 effectiveReadyAtField(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, technicalRetryAt),
@@ -233,7 +305,10 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .where(BID_NOTICE_A_VALUES.ACQUISITION_STATUS.eq(BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED.name))
             .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
+            .and(expiredCondition(query.currentAt).not())
             .and(technicalReadyCondition(targetType, query.currentAt))
+            .and(notInActiveAutomaticRun(targetType))
+            .and(notInNonTerminalSingleJob(targetType))
             .and(activeNoticeWithEndDate())
             .orderBy(
                 effectiveReadyAtField(BID_NOTICE_A_VALUES.NEXT_CHECK_AT, technicalRetryAt),
@@ -341,6 +416,47 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             )
     }
 
+    private fun notInActiveAutomaticRun(targetType: BidNoticeBaseAmountCollectionTargetType): Condition =
+        DSL.notExists(
+            DSL
+                .selectOne()
+                .from(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS)
+                .join(NARA_COLLECTION_RUN_OPERATIONS)
+                .on(
+                    NARA_COLLECTION_RUN_OPERATIONS.COLLECTION_RUN_ID.eq(
+                        BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.COLLECTION_RUN_ID,
+                    ),
+                ).where(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.TARGET_TYPE.eq(targetType.name))
+                .and(NARA_COLLECTION_RUN_OPERATIONS.OPERATION.eq("BASE_AMOUNT"))
+                .and(
+                    NARA_COLLECTION_RUN_OPERATIONS.STATUS.`in`(
+                        "PENDING",
+                        "RUNNING",
+                    ),
+                ).and(NARA_COLLECTION_RUN_OPERATIONS.DELETED_AT.isNull),
+        )
+
+    private fun notInNonTerminalSingleJob(targetType: BidNoticeBaseAmountCollectionTargetType): Condition =
+        DSL.notExists(
+            DSL
+                .selectOne()
+                .from(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS)
+                .join(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
+                .on(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.PROCESSING_JOB_ID))
+                .where(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.TARGET_BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                .and(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.REQUEST_SCOPE.eq("BID_NOTICE"))
+                .and(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.SOURCE_OPERATION.eq(targetType.name))
+                .and(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.DELETED_AT.isNull)
+                .and(
+                    NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS.`in`(
+                        "RECEIVED",
+                        "PROCESSING",
+                        "RETRY_WAIT",
+                    ),
+                ).and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull),
+        )
+
     private fun technicalStatusField(targetType: BidNoticeBaseAmountCollectionTargetType): Field<String?> =
         DSL
             .select(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_STATUS)
@@ -370,6 +486,8 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         value: T?,
         message: String,
     ): T = value ?: throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
+
+    private fun persistenceError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
 
     private companion object {
         private val SEOUL_ZONE = java.time.ZoneId.of("Asia/Seoul")

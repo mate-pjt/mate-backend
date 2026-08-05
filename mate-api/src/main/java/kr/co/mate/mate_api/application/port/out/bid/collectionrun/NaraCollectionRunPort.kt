@@ -11,6 +11,9 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCol
  * 나라장터 수집 실행 묶음 저장을 담당하는 persistence port다.
  */
 interface NaraCollectionRunPort {
+    /** 같은 collectionRunKey의 생성 흐름을 현재 transaction 동안 직렬화한다. */
+    fun lockCollectionRunKey(collectionRunKey: String)
+
     /**
      * collectionRunKey 기준으로 수집 실행 묶음을 멱등 저장한다.
      */

@@ -2,6 +2,8 @@ package kr.co.mate.mate_api.application.service.bid.baseamount
 
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountCollectionFailureReportCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRecoveryPort
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeTargetRecord
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionFailCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
@@ -37,6 +39,7 @@ import java.util.function.Consumer
 class BidNoticeBaseAmountCollectionFailureReportServiceTest {
     private lateinit var recoveryPort: BidNoticeBaseAmountCollectionRecoveryPort
     private lateinit var manualPort: BidNoticeBaseAmountManualCollectionPort
+    private lateinit var runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort
     private lateinit var acceptancePort: NaraCollectionRunOperationAcceptancePort
     private lateinit var collectionRunPort: NaraCollectionRunPort
     private lateinit var technicalFailureService: BidNoticeBaseAmountTechnicalFailureService
@@ -46,6 +49,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
     fun setUp() {
         recoveryPort = mock(BidNoticeBaseAmountCollectionRecoveryPort::class.java)
         manualPort = mock(BidNoticeBaseAmountManualCollectionPort::class.java)
+        runTargetPort = mock(BidNoticeBaseAmountCollectionRunTargetPort::class.java)
         acceptancePort = mock(NaraCollectionRunOperationAcceptancePort::class.java)
         collectionRunPort = mock(NaraCollectionRunPort::class.java)
         technicalFailureService = mock(BidNoticeBaseAmountTechnicalFailureService::class.java)
@@ -53,6 +57,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
             BidNoticeBaseAmountCollectionFailureReportService(
                 recoveryPort,
                 manualPort,
+                runTargetPort,
                 acceptancePort,
                 collectionRunPort,
                 technicalFailureService,
@@ -61,6 +66,10 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
         `when`(technicalFailureService.recordFailure(anyTechnicalCommand())).thenAnswer { invocation ->
             technicalResult(invocation.getArgument<BidNoticeBaseAmountTechnicalFailureCommand>(0).requestKey)
         }
+        `when`(acceptancePort.lockForPayloadIngestion(COLLECTION_RUN_ID, NaraCollectionRunOperation.BASE_AMOUNT))
+            .thenReturn(NaraCollectionRunOperationStatus.PENDING)
+        `when`(runTargetPort.findTargetForUpdate(AUTOMATIC_REQUEST_KEY)).thenReturn(outcomeTarget())
+        `when`(runTargetPort.linkExternalFailureEvent(AUTOMATIC_REQUEST_KEY, FAILURE_EVENT_ID, LINKED_AT)).thenReturn(true)
     }
 
     @DisplayName("자동 실패는 canonical requestKey와 활성 Run 문맥을 확인하고 기술 상태를 반환한다")
@@ -78,6 +87,56 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
         assertThat(result.requestKey).isEqualTo(command.requestKey)
         assertThat(result.consecutiveFailureCount).isEqualTo(2)
         assertThat(result.technicalRetryAt).isEqualTo(RETRY_AT)
+        verify(runTargetPort).linkExternalFailureEvent(AUTOMATIC_REQUEST_KEY, FAILURE_EVENT_ID, LINKED_AT)
+    }
+
+    @DisplayName("같은 자동 외부 실패 재전송은 기존 event 연결을 검증하고 다시 연결하지 않는다")
+    @Test
+    fun report_duplicateAutomaticFailure_returnsIdempotentOutcome() {
+        `when`(acceptancePort.lockForPayloadIngestion(COLLECTION_RUN_ID, NaraCollectionRunOperation.BASE_AMOUNT))
+            .thenReturn(NaraCollectionRunOperationStatus.COMPLETED)
+        `when`(runTargetPort.findTargetForUpdate(AUTOMATIC_REQUEST_KEY))
+            .thenReturn(outcomeTarget().copy(externalFailureEventId = FAILURE_EVENT_ID))
+        `when`(technicalFailureService.recordFailure(anyTechnicalCommand()))
+            .thenReturn(technicalResult(AUTOMATIC_REQUEST_KEY).copy(duplicate = true))
+
+        val result = service.report(automaticCommand())
+
+        assertThat(result.duplicate).isTrue()
+        verify(runTargetPort, never()).linkExternalFailureEvent(AUTOMATIC_REQUEST_KEY, FAILURE_EVENT_ID, LINKED_AT)
+    }
+
+    @DisplayName("자동 snapshot의 공고가 실패 요청 대상과 다르면 충돌로 거부한다")
+    @Test
+    fun report_automaticSnapshotWithDifferentTarget_rejectsConflict() {
+        `when`(runTargetPort.findTargetForUpdate(AUTOMATIC_REQUEST_KEY))
+            .thenReturn(outcomeTarget().copy(bidNoticeId = BID_NOTICE_ID + 1))
+
+        assertError(GlobalErrorCode.RESOURCE_CONFLICT) { service.report(automaticCommand()) }
+
+        verify(technicalFailureService, never()).recordFailure(anyTechnicalCommand())
+    }
+
+    @DisplayName("terminal 자동 operation의 결과 없는 snapshot에는 신규 외부 실패를 접수하지 않는다")
+    @Test
+    fun report_terminalAutomaticOperationWithNewOutcome_rejectsBeforeFailureEvent() {
+        `when`(acceptancePort.lockForPayloadIngestion(COLLECTION_RUN_ID, NaraCollectionRunOperation.BASE_AMOUNT))
+            .thenReturn(NaraCollectionRunOperationStatus.COMPLETED)
+
+        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) { service.report(automaticCommand()) }
+
+        verify(technicalFailureService, never()).recordFailure(anyTechnicalCommand())
+    }
+
+    @DisplayName("성공 원문이 연결된 자동 snapshot에는 외부 실패를 연결하지 않는다")
+    @Test
+    fun report_automaticTargetWithSourcePayload_rejectsConflict() {
+        `when`(runTargetPort.findTargetForUpdate(AUTOMATIC_REQUEST_KEY))
+            .thenReturn(outcomeTarget().copy(sourcePayloadId = 301L))
+
+        assertError(GlobalErrorCode.RESOURCE_CONFLICT) { service.report(automaticCommand()) }
+
+        verify(technicalFailureService, never()).recordFailure(anyTechnicalCommand())
     }
 
     @DisplayName("자동 실패의 nextCheckAt 누락, requestKey 불일치, 문맥 부재는 C001이다")
@@ -235,12 +294,25 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
 
     private fun technicalResult(requestKey: String) =
         BidNoticeBaseAmountTechnicalFailureResult(
+            failureEventId = FAILURE_EVENT_ID,
             requestKey = requestKey,
             duplicate = false,
             technicalStatus = BidNoticeBaseAmountTechnicalStatus.ACTIVE,
             consecutiveFailureCount = 2,
             technicalRetryAt = RETRY_AT,
             needsReviewAt = null,
+        )
+
+    private fun outcomeTarget() =
+        BidNoticeBaseAmountCollectionRunOutcomeTargetRecord(
+            id = 91L,
+            collectionRunId = COLLECTION_RUN_ID,
+            bidNoticeId = BID_NOTICE_ID,
+            targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+            selectedNextCheckAt = NEXT_CHECK_AT,
+            requestKey = AUTOMATIC_REQUEST_KEY,
+            sourcePayloadId = null,
+            externalFailureEventId = null,
         )
 
     private fun operationFailureResult() =
@@ -311,15 +383,24 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
         private const val COLLECTION_RUN_ID = 501L
         private const val BID_NOTICE_ID = 71L
         private const val REQUEST_ID = 81L
+        private const val FAILURE_EVENT_ID = 101L
         private val PROCESSING_TOKEN = UUID.fromString("98daf696-d02c-455f-abd6-d349c58ab393")
         private val NEXT_CHECK_AT = OffsetDateTime.parse("2026-07-29T11:00:00+09:00")
         private val FAILED_AT = OffsetDateTime.parse("2026-07-29T10:00:00+09:00")
+        private val LINKED_AT = FAILED_AT.withOffsetSameInstant(ZoneOffset.UTC)
         private val RETRY_AT = FAILED_AT.plusMinutes(30)
         private val MANUAL_REQUEST_KEY =
             BidNoticeBaseAmountManualRequestKey.requestKey(
                 COLLECTION_RUN_ID,
                 BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
                 BID_NOTICE_ID,
+            )
+        private val AUTOMATIC_REQUEST_KEY =
+            BidNoticeBaseAmountAutomaticRequestKey.create(
+                COLLECTION_RUN_ID,
+                BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                BID_NOTICE_ID,
+                NEXT_CHECK_AT,
             )
     }
 }

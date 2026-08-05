@@ -143,6 +143,7 @@ class NaraCollectionRunReadinessControllerTest {
             failedPayloadCount = 1,
             itemCount = 20,
             failedItemCount = 3,
+            targetSummary = null,
             readyToComplete = true,
         )
 
