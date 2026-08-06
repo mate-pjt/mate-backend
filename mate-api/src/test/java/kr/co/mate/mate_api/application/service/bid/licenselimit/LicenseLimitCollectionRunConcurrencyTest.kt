@@ -212,10 +212,10 @@ class LicenseLimitCollectionRunConcurrencyTest {
                     """
                     INSERT INTO nara_source_payload_processing_jobs (
                         payload_type, request_key, collection_run_id, collection_operation,
-                        query_type, page_no, status, item_count, succeeded_item_count, processed_at
+                        business_type, query_type, page_no, status, item_count, succeeded_item_count, processed_at
                     ) VALUES (
                         'BID_NOTICE_LIST', ?, ?, 'BID_NOTICE_LIST',
-                        'REGISTERED_AT', 1, 'PROCESSED', 1, 1, ?
+                        'CONSTRUCTION', 'REGISTERED_AT', 1, 'PROCESSED', 1, 1, ?
                     ) RETURNING id
                     """.trimIndent(),
                     Long::class.java,

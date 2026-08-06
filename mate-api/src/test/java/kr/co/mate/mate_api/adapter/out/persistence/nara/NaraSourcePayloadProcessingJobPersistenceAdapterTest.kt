@@ -10,7 +10,9 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobMarkRetryWaitCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobReadinessQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobRecoveryCandidateQuery
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.exception.MateException
@@ -63,6 +65,32 @@ class NaraSourcePayloadProcessingJobPersistenceAdapterTest {
         assertThat(duplicate.jobId).isEqualTo(created.jobId)
         assertThat(duplicate.itemCount).isEqualTo(command.itemCount)
         assertThat(jobCount(command.requestKey)).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("공고 목록 Job의 업무 유형은 저장·중복 조회·선점 결과에 동일하게 보존된다")
+    fun insertAndClaim_bidNoticeListJob_roundTripsBusinessType() {
+        val now = OffsetDateTime.parse("2026-08-06T10:00:00+09:00")
+        val command =
+            NaraSourcePayloadJobInsertCommand(
+                payloadType = NaraSourcePayloadType.BID_NOTICE_LIST,
+                requestKey = "goods-business-round-trip",
+                collectionRunId = null,
+                collectionOperation = null,
+                queryType = NaraBidNoticeQueryType.REGISTERED_AT,
+                pageNo = 1,
+                itemCount = 0,
+                savedAt = now,
+                businessType = BidType.GOODS,
+            )
+
+        val created = port.insertIfAbsent(command)
+        val duplicate = port.findByRequestKeyIncludingDeleted(command.requestKey)
+        val claimed = port.claim(claimCommand(created.jobId, UUID.randomUUID(), now.plusSeconds(1)))
+
+        assertThat(created.businessType).isEqualTo(BidType.GOODS)
+        assertThat(duplicate?.businessType).isEqualTo(BidType.GOODS)
+        assertThat(claimed?.businessType).isEqualTo(BidType.GOODS)
     }
 
     @Test

@@ -32,7 +32,11 @@ data class BidNoticeListSourcePayloadIngestRequest(
         description = "나라장터 OpenAPI operation 식별자",
         example = "GET_BID_PBLANC_LIST_INFO_CNSTWK",
         maxLength = 100,
-        allowableValues = ["GET_BID_PBLANC_LIST_INFO_CNSTWK"],
+        allowableValues = [
+            "GET_BID_PBLANC_LIST_INFO_CNSTWK",
+            "GET_BID_PBLANC_LIST_INFO_THNG",
+            "GET_BID_PBLANC_LIST_INFO_SERVC",
+        ],
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
     val operation: NaraSourceOperation,

@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.result.BidNoticeListSourcePayloadResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListPayloadParser
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
@@ -20,7 +21,7 @@ class BidNoticeListSourcePayloadPreparationServiceTest {
     @Test
     @DisplayName("응답 전체 오류는 영구 예외가 아니라 원자적 실패 확정용 준비 결과로 만든다")
     fun prepare_invalidEnvelope_returnsBatchFailure() {
-        val result = service.prepare(sourcePayload(payload = "{}", itemCount = 3))
+        val result = service.prepare(sourcePayload(payload = "{}", itemCount = 3), BidType.CONSTRUCTION)
 
         assertThat(result).isInstanceOf(BidNoticeListSourcePayloadPreparedResult.BatchFailure::class.java)
         val failure = result as BidNoticeListSourcePayloadPreparedResult.BatchFailure
@@ -41,7 +42,7 @@ class BidNoticeListSourcePayloadPreparationServiceTest {
             }
             """.trimIndent()
 
-        assertThatThrownBy { service.prepare(sourcePayload(payload = payload, itemCount = 2)) }
+        assertThatThrownBy { service.prepare(sourcePayload(payload = payload, itemCount = 2), BidType.CONSTRUCTION) }
             .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
     }
 

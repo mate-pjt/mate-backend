@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
@@ -15,6 +16,8 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.aop.framework.Advised
 import org.springframework.aop.support.AopUtils
 import org.springframework.beans.factory.annotation.Autowired
@@ -84,6 +87,22 @@ class BidNoticePersistenceAdapterTest {
         assertThat(aValueState["acquisition_status"]).isEqualTo("WAITING_BASE_AMOUNT")
         assertThat(aValueState["calculation_status"]).isEqualTo("NOT_REQUESTED")
         assertThat(aValueState["last_checked_at"]).isNull()
+        assertThat(aValueState["next_check_at"]).isNull()
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BidType::class, names = ["GOODS", "SERVICE"])
+    @DisplayName("물품·용역 신규 공고는 기초금액 일정을 활성화하지 않고 A 기본 상태는 생성한다")
+    fun upsertAll_nonConstructionNotice_createsInactiveBaseAmountAndAStates(bidType: BidType) {
+        bidNoticePersistencePort.upsertAll(listOf(command(bidType = bidType)))
+
+        val baseAmountState = findStateRow("bid_notice_base_amounts", "2024001", "00")
+        val aValueState = findStateRow("bid_notice_a_values", "2024001", "00")
+
+        assertThat(baseAmountState["publication_status"]).isEqualTo("UNCHECKED")
+        assertThat(baseAmountState["next_check_at"]).isNull()
+        assertThat(aValueState["acquisition_status"]).isEqualTo("WAITING_BASE_AMOUNT")
+        assertThat(aValueState["calculation_status"]).isEqualTo("NOT_REQUESTED")
         assertThat(aValueState["next_check_at"]).isNull()
     }
 
@@ -258,6 +277,53 @@ class BidNoticePersistenceAdapterTest {
         assertThat(row["notice_name"]).isEqualTo("수정 공고")
         assertThat(row["budget_amount"]).isEqualTo(2000L)
         assertThat(row["is_local_restricted"]).isEqualTo(true)
+    }
+
+    @Test
+    @DisplayName("기존 활성 공고의 업무 유형은 더 최신 원문이어도 변경할 수 없다")
+    fun upsertAll_sameKeyWithDifferentBusinessType_rejectsNewerVersion() {
+        val originalVersion = OffsetDateTime.parse("2026-07-29T09:00:00+09:00")
+        bidNoticePersistencePort.upsertAll(
+            listOf(command(noticeName = "공사 원본", bidType = BidType.CONSTRUCTION, sourceVersionAt = originalVersion)),
+        )
+
+        assertThatThrownBy {
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(
+                        noticeName = "물품으로 변경 시도",
+                        bidType = BidType.GOODS,
+                        sourceVersionAt = originalVersion.plusSeconds(1),
+                    ),
+                ),
+            )
+        }.isInstanceOf(BidNoticeBusinessTypeConflictException::class.java)
+
+        val row = findRow("2024001", "00")
+        assertThat(row["notice_name"]).isEqualTo("공사 원본")
+        assertThat(row["bid_type"]).isEqualTo(BidType.CONSTRUCTION.name)
+        assertThat(row["source_version_at"].toInstant()).isEqualTo(originalVersion.toInstant())
+    }
+
+    @Test
+    @DisplayName("batch 중 한 공고의 업무 유형이 충돌하면 앞선 신규 공고도 함께 rollback된다")
+    fun upsertAll_batchBusinessTypeConflict_rollsBackNewNotice() {
+        bidNoticePersistencePort.upsertAll(
+            listOf(command(bidNtceNo = "CONFLICT", bidType = BidType.CONSTRUCTION)),
+        )
+
+        assertThatThrownBy {
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(bidNtceNo = "NEW-BEFORE-CONFLICT", bidType = BidType.SERVICE),
+                    command(bidNtceNo = "CONFLICT", bidType = BidType.GOODS),
+                ),
+            )
+        }.isInstanceOf(BidNoticeBusinessTypeConflictException::class.java)
+
+        assertThat(countRows()).isEqualTo(1)
+        assertThat(bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("NEW-BEFORE-CONFLICT", "00")).isNull()
+        assertThat(findRow("CONFLICT", "00")["bid_type"]).isEqualTo(BidType.CONSTRUCTION.name)
     }
 
     @Test
@@ -441,6 +507,82 @@ class BidNoticePersistenceAdapterTest {
         val row = findRow("CONCURRENT", "00")
         assertThat(row["notice_name"]).isEqualTo("최신")
         assertThat(row["source_version_at"].toInstant()).isEqualTo(newerVersion.toInstant())
+    }
+
+    @Test
+    @DisplayName("같은 공고의 다른 업무 유형 갱신이 row lock을 기다려도 commit 후 유형 변경을 거부한다")
+    fun upsertAll_differentBusinessTypeBlockedByUpdate_rejectsAfterCommit() {
+        val baselineVersion = OffsetDateTime.parse("2026-07-29T08:00:00+09:00")
+        val latestVersion = baselineVersion.plusHours(1)
+        bidNoticePersistencePort.upsertAll(
+            listOf(command(bidNtceNo = "TYPE-RACE", noticeName = "기존 공사", sourceVersionAt = baselineVersion)),
+        )
+
+        val executor = Executors.newFixedThreadPool(2)
+        val holderUpdated = CountDownLatch(1)
+        val releaseHolder = CountDownLatch(1)
+        val contenderPid = CompletableFuture<Int>()
+        val startContender = CountDownLatch(1)
+        val holder =
+            executor.submit {
+                TransactionTemplate(transactionManager).executeWithoutResult {
+                    bidNoticePersistencePort.upsertAll(
+                        listOf(
+                            command(
+                                bidNtceNo = "TYPE-RACE",
+                                noticeName = "최신 공사",
+                                sourceVersionAt = latestVersion,
+                            ),
+                        ),
+                    )
+                    holderUpdated.countDown()
+                    check(releaseHolder.await(30, TimeUnit.SECONDS))
+                }
+            }
+        val contender =
+            executor.submit<Throwable?> {
+                try {
+                    TransactionTemplate(transactionManager).executeWithoutResult {
+                        contenderPid.complete(
+                            requireNotNull(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Int::class.java)),
+                        )
+                        check(startContender.await(30, TimeUnit.SECONDS))
+                        bidNoticePersistencePort.upsertAll(
+                            listOf(
+                                command(
+                                    bidNtceNo = "TYPE-RACE",
+                                    noticeName = "물품 변경",
+                                    bidType = BidType.GOODS,
+                                    sourceVersionAt = latestVersion.plusSeconds(1),
+                                ),
+                            ),
+                        )
+                    }
+                    null
+                } catch (throwable: Throwable) {
+                    throwable
+                }
+            }
+
+        try {
+            assertThat(holderUpdated.await(5, TimeUnit.SECONDS)).isTrue()
+            val backendPid = contenderPid.get(5, TimeUnit.SECONDS)
+            startContender.countDown()
+            assertThat(awaitBidNoticeWriteLockWait(backendPid)).isTrue()
+            releaseHolder.countDown()
+            holder.get(5, TimeUnit.SECONDS)
+            assertThat(contender.get(5, TimeUnit.SECONDS))
+                .isInstanceOf(BidNoticeBusinessTypeConflictException::class.java)
+        } finally {
+            startContender.countDown()
+            releaseHolder.countDown()
+            executor.shutdownNow()
+        }
+
+        val row = findRow("TYPE-RACE", "00")
+        assertThat(row["notice_name"]).isEqualTo("최신 공사")
+        assertThat(row["bid_type"]).isEqualTo(BidType.CONSTRUCTION.name)
+        assertThat(row["source_version_at"].toInstant()).isEqualTo(latestVersion.toInstant())
     }
 
     @Test
@@ -654,7 +796,10 @@ class BidNoticePersistenceAdapterTest {
             "00",
         )
 
-        val result = bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "삭제 후 수정 공고")))
+        val result =
+            bidNoticePersistencePort.upsertAll(
+                listOf(command(noticeName = "삭제 후 수정 공고", bidType = BidType.GOODS)),
+            )
 
         val row = findRow("2024001", "00")
         assertThat(result.insertedCount).isZero()
@@ -717,12 +862,14 @@ class BidNoticePersistenceAdapterTest {
         budgetAmount: Money? = Money.wons(1000L),
         isLocalRestricted: Boolean = false,
         sourceVersionAt: OffsetDateTime = OffsetDateTime.parse("2026-07-29T09:00:00+09:00"),
+        bidType: BidType = BidType.CONSTRUCTION,
     ): BidNoticeUpsertCommand =
         BidNoticeUpsertCommand(
             bidNtceNo = bidNtceNo,
             bidNtceOrd = bidNtceOrd,
             sourceVersionAt = sourceVersionAt,
             noticeName = noticeName,
+            bidType = bidType,
             budgetAmount = budgetAmount,
             isLocalRestricted = isLocalRestricted,
         )

@@ -3,12 +3,17 @@ package kr.co.mate.mate_api.application.service.bid.bidnoticelist
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeListSourcePayloadJobHandler
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.Isolated
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
 import org.springframework.beans.factory.annotation.Autowired
@@ -40,6 +45,7 @@ import java.util.concurrent.TimeUnit
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
+@Isolated("비동기 worker와 TRUNCATE 기반 공유 DB 상태를 다른 통합 테스트에서 격리한다")
 class BidNoticeListSourcePayloadAsyncIntegrationTest {
     @Autowired
     private lateinit var mockMvc: MockMvc
@@ -99,11 +105,73 @@ class BidNoticeListSourcePayloadAsyncIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(NaraSourceOperation::class)
+    @DisplayName("HTTP로 받은 공사·물품·용역 공고는 비동기 처리 후 해당 유형으로 저장된다")
+    fun ingest_allBusinessTypes_persistsDerivedBusinessType(operation: NaraSourceOperation) {
+        val requestKey = "request-key-${operation.name}-${System.nanoTime()}"
+        val bidNtceNo = "A-${operation.bidType.ordinal}-${System.nanoTime().toString().takeLast(12)}"
+
+        mockMvc
+            .perform(
+                post("/internal/v1/nara/source-payloads")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(validRequestJson(requestKey, operation, validItemJson(bidNtceNo, operation.bidType))),
+            ).andExpect(status().isCreated)
+            .andExpect(jsonPath("$.data.requestKey").value(requestKey))
+
+        assertThat(awaitJobStatus(requestKey, NaraSourcePayloadJobStatus.PROCESSED.name))
+            .withFailMessage("비동기 Job 최종 상태=%s", findJobStatus(requestKey))
+            .isTrue()
+        assertThat(findJobBusinessType(requestKey)).isEqualTo(operation.bidType.name)
+        assertThat(findBidNoticeBusinessType(bidNtceNo)).isEqualTo(operation.bidType.name)
+
+        val collectionState = findCollectionState(bidNtceNo)
+        assertThat(collectionState["base_amount_count"]).isEqualTo(1L)
+        assertThat(collectionState["a_value_count"]).isEqualTo(1L)
+        if (operation.bidType == BidType.CONSTRUCTION) {
+            assertThat(collectionState["base_amount_next_check_at"]).isNotNull()
+        } else {
+            assertThat(collectionState["base_amount_next_check_at"]).isNull()
+        }
+        assertThat(collectionState["a_value_next_check_at"]).isNull()
+    }
+
     private fun findJobStatus(requestKey: String): String? =
         jdbcTemplate.queryForObject(
             "SELECT status FROM nara_source_payload_processing_jobs WHERE request_key = ?",
             String::class.java,
             requestKey,
+        )
+
+    private fun findJobBusinessType(requestKey: String): String? =
+        jdbcTemplate.queryForObject(
+            "SELECT business_type FROM nara_source_payload_processing_jobs WHERE request_key = ?",
+            String::class.java,
+            requestKey,
+        )
+
+    private fun findBidNoticeBusinessType(bidNtceNo: String): String? =
+        jdbcTemplate.queryForObject(
+            "SELECT bid_type FROM bid_notices WHERE bid_ntce_no = ? AND bid_ntce_ord = '00'",
+            String::class.java,
+            bidNtceNo,
+        )
+
+    private fun findCollectionState(bidNtceNo: String): Map<String, Any?> =
+        jdbcTemplate.queryForMap(
+            """
+            SELECT COUNT(DISTINCT base_amount.id) AS base_amount_count,
+                   COUNT(DISTINCT a_value.id) AS a_value_count,
+                   MAX(base_amount.next_check_at) AS base_amount_next_check_at,
+                   MAX(a_value.next_check_at) AS a_value_next_check_at
+            FROM bid_notices notice
+            LEFT JOIN bid_notice_base_amounts base_amount ON base_amount.bid_notice_id = notice.id
+            LEFT JOIN bid_notice_a_values a_value ON a_value.bid_notice_id = notice.id
+            WHERE notice.bid_ntce_no = ?
+              AND notice.bid_ntce_ord = '00'
+            """.trimIndent(),
+            bidNtceNo,
         )
 
     private fun anyClaim(): NaraSourcePayloadJobClaimResult =
@@ -152,16 +220,41 @@ class BidNoticeListSourcePayloadAsyncIntegrationTest {
             requestKey,
         ) ?: 0
 
-    private fun validRequestJson(requestKey: String): String =
+    private fun validRequestJson(
+        requestKey: String,
+        operation: NaraSourceOperation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
+        itemJson: String? = null,
+    ): String {
+        val items = itemJson?.let { "[$it]" } ?: "[]"
+        return """
+            {
+              "source": "NARA",
+              "operation": "${operation.name}",
+              "collectionMode": "INCREMENTAL",
+              "requestKey": "$requestKey",
+              "requestParams": {"inqryDiv": "1", "pageNo": 1, "numOfRows": 100},
+              "payloadJson": {"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":{"item":$items}}}},
+              "fetchedAt": "2026-06-18T03:00:00+09:00"
+            }
+            """.trimIndent()
+    }
+
+    private fun validItemJson(
+        bidNtceNo: String,
+        businessType: BidType,
+    ): String =
         """
         {
-          "source": "NARA",
-          "operation": "GET_BID_PBLANC_LIST_INFO_CNSTWK",
-          "collectionMode": "INCREMENTAL",
-          "requestKey": "$requestKey",
-          "requestParams": {"inqryDiv": "1", "pageNo": 1, "numOfRows": 100},
-          "payloadJson": {"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":{"item":[]}}}},
-          "fetchedAt": "2026-06-18T03:00:00+09:00"
+          "bidNtceNo": "$bidNtceNo",
+          "bidNtceOrd": "00",
+          "bidNtceNm": "${businessType.description} 비동기 통합 테스트 공고",
+          "bsnsDivNm": "${businessType.description}",
+          "rgstDt": "2026-06-18 02:00:00",
+          "bidBeginDt": "2026-06-18 03:00:00",
+          "bidClseDt": "2026-06-19 03:00:00",
+          "opengDt": "2026-06-20 03:00:00",
+          "asignBdgtAmt": "1000",
+          "presmptPrce": "2000"
         }
         """.trimIndent()
 }

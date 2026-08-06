@@ -10,10 +10,12 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCo
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -264,6 +266,62 @@ class NaraCollectionRunPersistenceAdapterTest {
         assertThat(ready.processedPayloadCount).isEqualTo(3)
         assertThat(ready.pendingPayloadCount).isZero()
         assertThat(ready.readyToComplete).isTrue()
+        assertThat(completion.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+    }
+
+    @Test
+    @DisplayName("공고 목록 readiness와 완료는 공사·물품·용역 Job을 하나의 operation으로 집계한다")
+    fun readinessAndComplete_allBusinessTypes_aggregatesIntoSingleOperation() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "readiness-all-business-types"))
+        insertBidNoticeListPayload(run.collectionRunId, businessType = BidType.CONSTRUCTION)
+        insertBidNoticeListPayload(run.collectionRunId, businessType = BidType.GOODS)
+        insertBidNoticeListPayload(run.collectionRunId, status = "RECEIVED", businessType = BidType.SERVICE)
+        BidType.entries.forEach { businessType ->
+            val bidNtceNo = "B-${businessType.ordinal}"
+            val bidNoticeId = insertBidNotice(bidNtceNo, "00", businessType)
+            insertRunNotice(run.collectionRunId, bidNoticeId, bidNtceNo, "00")
+        }
+
+        val pending =
+            readinessUseCase.getReadiness(
+                readinessQuery(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST),
+            )
+
+        assertThat(pending.sourcePayloadCount).isEqualTo(3)
+        assertThat(pending.processedPayloadCount).isEqualTo(2)
+        assertThat(pending.pendingPayloadCount).isOne()
+        assertThat(pending.readyToComplete).isFalse()
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        }.isInstanceOf(MateException::class.java)
+
+        jdbcTemplate.update(
+            """
+            UPDATE nara_source_payload_processing_jobs
+            SET status = 'PROCESSED',
+                succeeded_item_count = item_count,
+                processed_at = ?,
+                updated_at = ?
+            WHERE collection_run_id = ?
+              AND business_type = 'SERVICE'
+            """.trimIndent(),
+            OffsetDateTime.parse("2026-07-07T10:30:00+09:00"),
+            OffsetDateTime.parse("2026-07-07T10:30:00+09:00"),
+            run.collectionRunId,
+        )
+
+        val ready =
+            readinessUseCase.getReadiness(
+                readinessQuery(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST),
+            )
+        val completion =
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThat(ready.sourcePayloadCount).isEqualTo(3)
+        assertThat(ready.processedPayloadCount).isEqualTo(3)
+        assertThat(ready.pendingPayloadCount).isZero()
+        assertThat(ready.readyToComplete).isTrue()
+        assertThat(completion.totalNoticeCount).isEqualTo(3)
         assertThat(completion.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
     }
 
@@ -1461,17 +1519,19 @@ class NaraCollectionRunPersistenceAdapterTest {
     private fun insertBidNotice(
         bidNtceNo: String,
         bidNtceOrd: String,
+        bidType: BidType = BidType.CONSTRUCTION,
     ): Long =
         jdbcTemplate.queryForObject(
             """
             INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status)
-            VALUES (?, ?, ?, 'CONSTRUCTION', 'NORMAL')
+            VALUES (?, ?, ?, ?, 'NORMAL')
             RETURNING id
             """.trimIndent(),
             Long::class.java,
             bidNtceNo,
             bidNtceOrd,
             "테스트 공고",
+            bidType.name,
         ) ?: error("공고 테스트 데이터 id를 만들 수 없습니다.")
 
     private fun insertBidNoticeListPayload(
@@ -1480,7 +1540,14 @@ class NaraCollectionRunPersistenceAdapterTest {
         itemCount: Int = 1,
         pageNo: Int = 1,
         queryType: String = "REGISTERED_AT",
+        businessType: BidType = BidType.CONSTRUCTION,
     ): Long {
+        val sourceOperation =
+            when (businessType) {
+                BidType.CONSTRUCTION -> NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK
+                BidType.GOODS -> NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_THNG
+                BidType.SERVICE -> NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_SERVC
+            }
         val succeededItemCount =
             when (status) {
                 "PROCESSED" -> itemCount
@@ -1502,6 +1569,7 @@ class NaraCollectionRunPersistenceAdapterTest {
                         request_key,
                         collection_run_id,
                         collection_operation,
+                        business_type,
                         query_type,
                         page_no,
                         status,
@@ -1510,13 +1578,14 @@ class NaraCollectionRunPersistenceAdapterTest {
                         failed_item_count,
                         processed_at
                     ) VALUES (
-                        'BID_NOTICE_LIST', ?, ?, 'BID_NOTICE_LIST', ?, ?, ?, ?, ?, ?, ?
+                        'BID_NOTICE_LIST', ?, ?, 'BID_NOTICE_LIST', ?, ?, ?, ?, ?, ?, ?, ?
                     )
                     RETURNING id
                     """.trimIndent(),
                     Long::class.java,
                     "bid-list-job-$collectionRunId-${System.nanoTime()}",
                     collectionRunId,
+                    businessType.name,
                     queryType,
                     pageNo,
                     status,
@@ -1548,7 +1617,7 @@ class NaraCollectionRunPersistenceAdapterTest {
                 ) VALUES (
                     ?,
                     'NARA',
-                    'GET_BID_PBLANC_LIST_INFO_CNSTWK',
+                    ?,
                     'INCREMENTAL',
                     ?,
                     CAST(? AS jsonb),
@@ -1562,7 +1631,8 @@ class NaraCollectionRunPersistenceAdapterTest {
                 """.trimIndent(),
                 Long::class.java,
                 jobId,
-                "bid-list-payload-$collectionRunId-${queryType.toInqryDiv()}-page-$pageNo",
+                sourceOperation.name,
+                "bid-list-payload-$collectionRunId-${businessType.name}-${queryType.toInqryDiv()}-page-$pageNo",
                 """{"inqryDiv":"${queryType.toInqryDiv()}","pageNo":$pageNo}""",
                 OffsetDateTime.parse("2026-07-07T10:01:00+09:00"),
                 itemCount,

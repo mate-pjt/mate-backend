@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.BidNoticeListS
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.command.BidNoticeListSourcePayloadFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunNoticePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunNoticeRecordCommand
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
@@ -14,6 +15,7 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
 import kr.co.mate.mate_api.application.service.bid.toUpsertCommands
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
@@ -173,6 +176,22 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
     }
 
     @Test
+    @DisplayName("기존 공고와 업무 유형이 충돌하면 Job 성공으로 숨기지 않고 영구 실패한다")
+    fun finalize_businessTypeConflict_throwsPermanentExceptionBeforeCompletion() {
+        val result = pageResult(listOf(parsedItem(0)), emptyList())
+        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
+        doThrow(BidNoticeBusinessTypeConflictException("persisted=CONSTRUCTION, incoming=GOODS"))
+            .`when`(bidNoticePort)
+            .upsertAll(result.upsertCommands)
+
+        assertThatThrownBy { finalizer.finalize(claim, result) }
+            .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
+            .hasMessageContaining("업무 유형", "sourcePayloadId=${result.sourcePayloadId}")
+
+        verifyNoInteractions(failurePort, collectionRunNoticePort)
+    }
+
+    @Test
     @DisplayName("수집 실행에는 DB가 반환한 활성 공고 key만 연결한다")
     fun finalize_collectionRun_recordsOnlyActiveNoticeKeys() {
         val parsedItems = listOf(parsedItem(0), parsedItem(1))
@@ -269,6 +288,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             itemIndex = index,
             bidNtceNo = "2026-$index",
             bidNtceOrd = "00",
+            bidType = BidType.CONSTRUCTION,
             sourceVersionAt = OffsetDateTime.parse("2026-07-15T08:00:00+09:00").plusSeconds(index.toLong()),
             sourceItemKey = "2026-$index-00",
             rawItemJson = jsonMapper.readTree("{\"bidNtceNm\":\"notice-$index\"}"),

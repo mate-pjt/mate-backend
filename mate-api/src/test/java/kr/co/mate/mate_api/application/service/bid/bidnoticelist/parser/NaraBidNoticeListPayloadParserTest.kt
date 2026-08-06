@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
 
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.BUSINESS_TYPE_MISMATCH
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_DATE_TIME
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_ENVELOPE
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_NUMBER
@@ -8,9 +9,13 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_NO
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_ORDER
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.NARA_RESULT_ERROR
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
@@ -18,10 +23,12 @@ class NaraBidNoticeListPayloadParserTest {
     private val parser = NaraBidNoticeListPayloadParser()
     private val jsonMapper = JsonMapper.builder().build()
 
+    private fun parseConstruction(payload: JsonNode): NaraBidNoticeListParseResult = parser.parse(payload, BidType.CONSTRUCTION)
+
     @Test
     @DisplayName("response가 없으면 INVALID_ENVELOPE batch failure를 반환한다")
     fun parse_missingResponse_returnsInvalidEnvelopeBatchFailure() {
-        val result = parser.parse(json("""{"notResponse":{}}"""))
+        val result = parseConstruction(json("""{"notResponse":{}}"""))
 
         assertThat(result.hasBatchFailure).isTrue()
         assertThat(result.batchFailure?.errorCode).isEqualTo(INVALID_ENVELOPE)
@@ -34,7 +41,7 @@ class NaraBidNoticeListPayloadParserTest {
     @DisplayName("body.items 구조가 scalar이면 INVALID_ENVELOPE batch failure를 반환한다")
     fun parse_scalarItems_returnsInvalidEnvelopeBatchFailure() {
         val result =
-            parser.parse(
+            parseConstruction(
                 successPayload(
                     """
                     "items":"bad"
@@ -52,7 +59,7 @@ class NaraBidNoticeListPayloadParserTest {
     @Test
     @DisplayName("resultCode 03은 성공 응답으로 보고 빈 item 결과를 반환한다")
     fun parse_resultCode03_returnsSuccessfulEmptyResult() {
-        val result = parser.parse(payload(resultCode = "03", bodyJson = ""))
+        val result = parseConstruction(payload(resultCode = "03", bodyJson = ""))
 
         assertThat(result.hasBatchFailure).isFalse()
         assertThat(result.parsedItems).isEmpty()
@@ -63,7 +70,7 @@ class NaraBidNoticeListPayloadParserTest {
     @DisplayName("resultCode 실패는 NARA_RESULT_ERROR batch failure를 반환한다")
     fun parse_failureResultCode_returnsNaraResultErrorBatchFailure() {
         val result =
-            parser.parse(
+            parseConstruction(
                 payload(
                     resultCode = "99",
                     resultMsg = "ERROR",
@@ -83,7 +90,7 @@ class NaraBidNoticeListPayloadParserTest {
     @DisplayName("items.item 배열은 item 순서와 sourceItemKey를 보존한다")
     fun parse_itemsItemArray_preservesIndexAndSourceItemKey() {
         val result =
-            parser.parse(
+            parseConstruction(
                 successPayload(
                     """
                     "items":{
@@ -111,7 +118,7 @@ class NaraBidNoticeListPayloadParserTest {
     @DisplayName("items.item 객체는 단건 item으로 파싱한다")
     fun parse_itemsItemObject_returnsSingleParsedItem() {
         val result =
-            parser.parse(
+            parseConstruction(
                 successPayload(
                     """
                     "items":{
@@ -132,7 +139,7 @@ class NaraBidNoticeListPayloadParserTest {
     @DisplayName("body.items 배열은 기존 client 응답 형태로 파싱한다")
     fun parse_bodyItemsArray_returnsParsedItems() {
         val result =
-            parser.parse(
+            parseConstruction(
                 successPayload(
                     """
                     "items":[
@@ -150,11 +157,78 @@ class NaraBidNoticeListPayloadParserTest {
             .containsExactly("2026000001:00", "2026000002:01")
     }
 
+    @ParameterizedTest
+    @MethodSource("officialBusinessTypes")
+    @DisplayName("공사·물품·용역 공식 업무구분은 기대 유형과 일치하면 parsed item에 보존한다")
+    fun parse_matchingOfficialBusinessType_preservesExpectedBidType(expectedBusinessType: BidType) {
+        val result =
+            parser.parse(
+                successPayload(
+                    """
+                    "items":{"item":${validItem("2026000001", "00", businessTypeJson = "\"${expectedBusinessType.description}\"")}}
+                    """,
+                ),
+                expectedBusinessType,
+            )
+
+        assertThat(result.itemFailures).isEmpty()
+        assertThat(result.parsedItems.single().bidType).isEqualTo(expectedBusinessType)
+    }
+
+    @ParameterizedTest
+    @MethodSource("absentBusinessTypeFields")
+    @DisplayName("업무구분이 누락·null·공백이면 source operation의 기대 유형을 사용한다")
+    fun parse_absentBusinessType_usesExpectedBidType(businessTypeJson: String?) {
+        val result =
+            parser.parse(
+                successPayload(
+                    """
+                    "items":{"item":${validItem("2026000001", "00", businessTypeJson = businessTypeJson)}}
+                    """,
+                ),
+                BidType.SERVICE,
+            )
+
+        assertThat(result.itemFailures).isEmpty()
+        assertThat(result.parsedItems.single().bidType).isEqualTo(BidType.SERVICE)
+    }
+
+    @Test
+    @DisplayName("업무구분 불일치는 item만 격리하고 같은 페이지의 정상·공백 item은 계속 파싱한다")
+    fun parse_mixedBusinessTypes_isolatesMismatchesAndContinues() {
+        val result =
+            parser.parse(
+                successPayload(
+                    """
+                    "items":{"item":[
+                      ${validItem("2026000001", "00", businessTypeJson = "\"물품\"")},
+                      ${validItem("2026000002", "00", businessTypeJson = "\"공사\"")},
+                      ${validItem("2026000003", "00", businessTypeJson = "\"기타\"")},
+                      ${validItem("2026000004", "00", businessTypeJson = "\"   \"")}
+                    ]}
+                    """,
+                ),
+                BidType.GOODS,
+            )
+
+        assertThat(result.parsedItems)
+            .extracting<String> { it.bidNtceNo }
+            .containsExactly("2026000001", "2026000004")
+        assertThat(result.itemFailures).hasSize(2)
+        assertThat(result.itemFailures).allSatisfy { failure ->
+            assertThat(failure.errorCode).isEqualTo(BUSINESS_TYPE_MISMATCH)
+            assertThat(failure.errorField).isEqualTo("bsnsDivNm")
+        }
+        assertThat(result.itemFailures)
+            .extracting<String> { it.sourceItemKey }
+            .containsExactly("2026000002:00", "2026000003:00")
+    }
+
     @Test
     @DisplayName("bidNtceNo 누락 item은 MISSING_BID_NOTICE_NO 실패로 격리한다")
     fun parse_missingBidNoticeNo_isolatesItemFailureAndContinues() {
         val result =
-            parser.parse(
+            parseConstruction(
                 successPayload(
                     """
                     "items":{
@@ -181,7 +255,7 @@ class NaraBidNoticeListPayloadParserTest {
     @DisplayName("bidNtceOrd 누락 item은 MISSING_BID_NOTICE_ORDER 실패로 격리한다")
     fun parse_missingBidNoticeOrder_returnsMissingOrderFailure() {
         val result =
-            parser.parse(
+            parseConstruction(
                 successPayload(
                     """
                     "items":{
@@ -204,7 +278,7 @@ class NaraBidNoticeListPayloadParserTest {
     @DisplayName("날짜 형식 오류는 INVALID_DATE_TIME 실패로 격리한다")
     fun parse_invalidDateTime_isolatesItemFailureAndContinues() {
         val result =
-            parser.parse(
+            parseConstruction(
                 successPayload(
                     """
                     "items":{
@@ -239,7 +313,7 @@ class NaraBidNoticeListPayloadParserTest {
             """.trimIndent()
 
         val result =
-            parser.parse(
+            parseConstruction(
                 successPayload(
                     """
                     "items":{"item":[$rawItem]}
@@ -259,7 +333,7 @@ class NaraBidNoticeListPayloadParserTest {
     @DisplayName("원본 버전 시각이 없는 item만 실패로 격리하고 같은 응답의 정상 item은 계속 파싱한다")
     fun parse_missingSourceVersion_isolatesFailureAndContinues() {
         val result =
-            parser.parse(
+            parseConstruction(
                 successPayload(
                     """
                     "items":{
@@ -285,7 +359,7 @@ class NaraBidNoticeListPayloadParserTest {
     @DisplayName("숫자 형식 오류는 INVALID_NUMBER 실패로 격리한다")
     fun parse_invalidNumber_isolatesItemFailureAndContinues() {
         val result =
-            parser.parse(
+            parseConstruction(
                 successPayload(
                     """
                     "items":{
@@ -310,7 +384,7 @@ class NaraBidNoticeListPayloadParserTest {
     @DisplayName("item이 객체가 아니면 ITEM_NOT_OBJECT 실패로 raw JSON을 보존한다")
     fun parse_nonObjectItem_returnsItemFailureWithRawJson() {
         val result =
-            parser.parse(
+            parseConstruction(
                 successPayload(
                     """
                     "items":{
@@ -347,7 +421,7 @@ class NaraBidNoticeListPayloadParserTest {
                 """,
             )
         val result =
-            parser.parse(
+            parseConstruction(
                 successPayload(
                     """
                     "items":{
@@ -403,8 +477,10 @@ class NaraBidNoticeListPayloadParserTest {
         bidNtceNo: String,
         bidNtceOrd: String,
         overrideField: String? = null,
+        businessTypeJson: String? = null,
     ): String {
         val dateField = overrideField ?: """"bidBeginDt":"2026-06-24 09:00:00""""
+        val businessTypeField = businessTypeJson?.let { ",\"bsnsDivNm\":$it" }.orEmpty()
         return """
             {
               "bidNtceNo":"$bidNtceNo",
@@ -414,7 +490,7 @@ class NaraBidNoticeListPayloadParserTest {
               "bidClseDt":"2026-06-25 10:00:00",
               "opengDt":"2026-06-26 11:00:00",
               "asignBdgtAmt":"1000",
-              "presmptPrce":"2000"
+              "presmptPrce":"2000"$businessTypeField
             }
             """.trimIndent()
     }
@@ -433,4 +509,18 @@ class NaraBidNoticeListPayloadParserTest {
         """.trimIndent()
 
     private fun json(value: String): JsonNode = jsonMapper.readTree(value)
+
+    companion object {
+        @JvmStatic
+        fun officialBusinessTypes(): List<BidType> = BidType.entries
+
+        @JvmStatic
+        fun absentBusinessTypeFields(): List<Arguments> =
+            listOf(
+                Arguments.of(null as String?),
+                Arguments.of("null"),
+                Arguments.of("\"\""),
+                Arguments.of("\"   \""),
+            )
+    }
 }

@@ -157,11 +157,103 @@ class BidNoticeQueryTypeFreshnessMigrationTest {
         }.isInstanceOf(DataIntegrityViolationException::class.java)
     }
 
+    @DisplayName("V30은 세 공고 목록 operation을 정확한 업무 유형으로 역채움한다")
+    @Test
+    fun migrate_businessTypes_backfillsAllSupportedOperations() {
+        resetToMigration("29")
+        insertJobWithPayload("construction", """{"inqryDiv":"1"}""", "GET_BID_PBLANC_LIST_INFO_CNSTWK")
+        insertJobWithPayload("goods", """{"inqryDiv":"1"}""", "GET_BID_PBLANC_LIST_INFO_THNG")
+        insertJobWithPayload("service", """{"inqryDiv":"1"}""", "GET_BID_PBLANC_LIST_INFO_SERVC")
+
+        flyway(target = "30").migrate()
+
+        assertThat(
+            jdbcTemplate.queryForList(
+                "SELECT business_type FROM nara_source_payload_processing_jobs ORDER BY request_key",
+                String::class.java,
+            ),
+        ).containsExactly("CONSTRUCTION", "GOODS", "SERVICE")
+    }
+
+    @DisplayName("V30은 공고 목록 Job과 연결된 원문이 없으면 업무 유형을 추측하지 않고 중단한다")
+    @Test
+    fun migrate_businessTypeJobWithoutPayload_failsWithoutPartialSchema() {
+        resetToMigration("29")
+        insertJob("missing-business-payload", "BID_NOTICE_LIST", queryType = "REGISTERED_AT")
+
+        assertThatThrownBy { flyway(target = "30").migrate() }
+            .isInstanceOf(FlywayException::class.java)
+
+        assertThat(columnNames("nara_source_payload_processing_jobs")).doesNotContain("business_type")
+    }
+
+    @DisplayName("V30은 알 수 없는 기존 operation을 기본 업무 유형으로 덮지 않고 중단한다")
+    @Test
+    fun migrate_unknownBusinessOperation_failsWithoutPartialSchema() {
+        resetToMigration("29")
+        insertJobWithPayload("unknown-business", """{"inqryDiv":"1"}""", "UNKNOWN_OPERATION")
+
+        assertThatThrownBy { flyway(target = "30").migrate() }
+            .isInstanceOf(FlywayException::class.java)
+
+        assertThat(columnNames("nara_source_payload_processing_jobs")).doesNotContain("business_type")
+    }
+
+    @DisplayName("V30 제약은 공고 목록 Job에만 허용 업무 유형을 요구하고 다른 Job에는 금지한다")
+    @Test
+    fun migrate_businessTypeConstraint_enforcesPayloadTypeContract() {
+        flyway().migrate()
+
+        assertThatThrownBy {
+            insertRawJobAfterV30("list-null-business", "BID_NOTICE_LIST", null)
+        }.isInstanceOf(DataIntegrityViolationException::class.java)
+        assertThatThrownBy {
+            insertRawJobAfterV30("list-unknown-business", "BID_NOTICE_LIST", "ETC")
+        }.isInstanceOf(DataIntegrityViolationException::class.java)
+        assertThatThrownBy {
+            insertRawJobAfterV30("other-with-business", "PARTICIPATION_REGION", "CONSTRUCTION")
+        }.isInstanceOf(DataIntegrityViolationException::class.java)
+
+        insertRawJobAfterV30("list-goods-business", "BID_NOTICE_LIST", "GOODS")
+        insertRawJobAfterV30("other-null-business", "PARTICIPATION_REGION", null)
+    }
+
+    @DisplayName("같은 Run·조회 기준·페이지라도 업무 유형이 다르면 공존하고 같은 유형은 충돌한다")
+    @Test
+    fun migrate_bidNoticePageIndex_distinguishesBusinessType() {
+        flyway().migrate()
+        val runId = insertCollectionRun()
+        listOf("CONSTRUCTION", "GOODS", "SERVICE").forEach { businessType ->
+            insertJob(
+                requestKey = "business-page-$businessType",
+                payloadType = "BID_NOTICE_LIST",
+                queryType = "REGISTERED_AT",
+                collectionRunId = runId,
+                collectionOperation = "BID_NOTICE_LIST",
+                pageNo = 1,
+                businessType = businessType,
+            )
+        }
+
+        assertThatThrownBy {
+            insertJob(
+                requestKey = "business-page-goods-duplicate",
+                payloadType = "BID_NOTICE_LIST",
+                queryType = "REGISTERED_AT",
+                collectionRunId = runId,
+                collectionOperation = "BID_NOTICE_LIST",
+                pageNo = 1,
+                businessType = "GOODS",
+            )
+        }.isInstanceOf(DataIntegrityViolationException::class.java)
+    }
+
     private fun insertJobWithPayload(
         requestKey: String,
         requestParams: String,
+        operation: String = "GET_BID_PBLANC_LIST_INFO_CNSTWK",
     ) {
-        val jobId = insertJob(requestKey, "BID_NOTICE_LIST")
+        val jobId = insertJob(requestKey, "BID_NOTICE_LIST", queryType = "REGISTERED_AT")
         jdbcTemplate.update(
             """
             INSERT INTO bid_notice_source_payloads (
@@ -177,7 +269,7 @@ class BidNoticeQueryTypeFreshnessMigrationTest {
             ) VALUES (
                 ?,
                 'NARA',
-                'GET_BID_PBLANC_LIST_INFO_CNSTWK',
+                ?,
                 'INCREMENTAL',
                 ?,
                 CAST(? AS jsonb),
@@ -187,6 +279,7 @@ class BidNoticeQueryTypeFreshnessMigrationTest {
             )
             """.trimIndent(),
             jobId,
+            operation,
             requestKey,
             requestParams,
             OffsetDateTime.parse("2026-07-29T09:00:00+09:00"),
@@ -200,10 +293,14 @@ class BidNoticeQueryTypeFreshnessMigrationTest {
         collectionRunId: Long? = null,
         collectionOperation: String? = null,
         pageNo: Int? = null,
+        businessType: String? = null,
     ): Long {
         val hasQueryType = columnNames("nara_source_payload_processing_jobs").contains("query_type")
         val queryTypeColumn = if (hasQueryType) ", query_type" else ""
         val queryTypeValue = if (hasQueryType) ", ?" else ""
+        val hasBusinessType = columnNames("nara_source_payload_processing_jobs").contains("business_type")
+        val businessTypeColumn = if (hasBusinessType) ", business_type" else ""
+        val businessTypeValue = if (hasBusinessType) ", ?" else ""
         val args =
             mutableListOf<Any?>(
                 payloadType,
@@ -213,6 +310,7 @@ class BidNoticeQueryTypeFreshnessMigrationTest {
                 pageNo,
             )
         if (hasQueryType) args += queryType
+        if (hasBusinessType) args += businessType ?: if (payloadType == "BID_NOTICE_LIST") "CONSTRUCTION" else null
         return requireNotNull(
             jdbcTemplate.queryForObject(
                 """
@@ -222,10 +320,11 @@ class BidNoticeQueryTypeFreshnessMigrationTest {
                     collection_run_id,
                     collection_operation,
                     page_no
-                    $queryTypeColumn,
+                    $queryTypeColumn
+                    $businessTypeColumn,
                     status,
                     item_count
-                ) VALUES (?, ?, ?, ?, ? $queryTypeValue, 'RECEIVED', 0)
+                ) VALUES (?, ?, ?, ?, ? $queryTypeValue $businessTypeValue, 'RECEIVED', 0)
                 RETURNING id
                 """.trimIndent(),
                 Long::class.java,
@@ -246,6 +345,34 @@ class BidNoticeQueryTypeFreshnessMigrationTest {
             ) VALUES ('MIGRATION-1', '00', '기존 공고', 'CONSTRUCTION', 'NORMAL')
             """.trimIndent(),
         )
+    }
+
+    private fun insertRawJobAfterV30(
+        requestKey: String,
+        payloadType: String,
+        businessType: String?,
+    ) {
+        jdbcTemplate.update(
+            """
+            INSERT INTO nara_source_payload_processing_jobs (
+                payload_type,
+                request_key,
+                query_type,
+                business_type,
+                status,
+                item_count
+            ) VALUES (?, ?, ?, ?, 'RECEIVED', 0)
+            """.trimIndent(),
+            payloadType,
+            requestKey,
+            "REGISTERED_AT".takeIf { payloadType == "BID_NOTICE_LIST" },
+            businessType,
+        )
+    }
+
+    private fun resetToMigration(version: String) {
+        flyway().clean()
+        flyway(target = version).migrate()
     }
 
     private fun insertCollectionRun(): Long =
