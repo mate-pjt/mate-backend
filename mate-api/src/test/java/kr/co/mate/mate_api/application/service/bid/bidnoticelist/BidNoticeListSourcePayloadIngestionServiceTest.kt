@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSource
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobInsertCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.event.BidNoticeListSourcePayloadReceivedPayload
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
@@ -73,7 +74,10 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
     @DisplayName("신규 요청이면 API 요청을 저장 command로 변환해 repository에 전달한다")
     @Test
     fun ingest_newRequest_convertsRequestToInsertCommand() {
-        repository.result = insertResult(duplicate = false)
+        repository.result =
+            insertResult(duplicate = false).copy(
+                collectionMode = SourceCollectionMode.BACKFILL.name,
+            )
         val command =
             createCommand(
                 payloadJson = payloadWithItem("""[{"id":1},{"id":2}]"""),
@@ -99,6 +103,25 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
         assertThat(eventPublisher.events).hasSize(1)
     }
 
+    @DisplayName("공사·물품·용역 operation은 공통 Job의 정확한 업무 유형으로 저장한다")
+    @ParameterizedTest
+    @MethodSource("operationBusinessTypes")
+    fun ingest_supportedOperation_passesDerivedBusinessTypeToJob(
+        operation: NaraSourceOperation,
+        expectedBusinessType: BidType,
+    ) {
+        stubJob(businessType = expectedBusinessType)
+        repository.result =
+            insertResult(duplicate = false).copy(
+                sourceOperation = operation.name,
+            )
+
+        service.ingest(createCommand(operation = operation))
+
+        assertThat(insertedJobCommand?.businessType).isEqualTo(expectedBusinessType)
+        assertThat(repository.command.operation).isEqualTo(operation)
+    }
+
     @DisplayName("공식 inqryDiv 문자열과 정수는 공통 Job 조회 기준으로 변환한다")
     @ParameterizedTest(name = "requestParams={0}, queryType={1}")
     @MethodSource("validQueryTypes")
@@ -106,7 +129,10 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
         requestParams: String,
         expected: NaraBidNoticeQueryType,
     ) {
-        service.ingest(createCommand(requestParams = jsonMapper.readTree(requestParams)))
+        val parsedRequestParams = jsonMapper.readTree(requestParams)
+        repository.result = insertResult(duplicate = false).copy(requestParams = parsedRequestParams)
+
+        service.ingest(createCommand(requestParams = parsedRequestParams))
 
         assertThat(insertedJobCommand?.queryType).isEqualTo(expected)
     }
@@ -133,6 +159,34 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
             duplicate = true,
             queryType = NaraBidNoticeQueryType.CHANGED_AT,
         )
+
+        val exception = assertThrows<MateException> { service.ingest(createCommand()) }
+
+        assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+        assertThat(repository.commandOrNull).isNull()
+        assertThat(eventPublisher.events).isEmpty()
+    }
+
+    @DisplayName("같은 requestKey의 기존 Job 업무 유형이 operation과 다르면 중복 성공으로 숨기지 않는다")
+    @Test
+    fun ingest_existingRequestKeyWithDifferentBusinessType_rejectsConsistencyMismatch() {
+        stubJob(duplicate = true, businessType = BidType.GOODS)
+
+        val exception = assertThrows<MateException> { service.ingest(createCommand()) }
+
+        assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+        assertThat(repository.commandOrNull).isNull()
+        assertThat(eventPublisher.events).isEmpty()
+    }
+
+    @DisplayName("같은 requestKey의 기존 원문 operation이 현재 요청과 다르면 중복 성공으로 숨기지 않는다")
+    @Test
+    fun ingest_existingRequestKeyWithDifferentSourceOperation_rejectsConsistencyMismatch() {
+        stubJob(duplicate = true)
+        repository.result =
+            insertResult(duplicate = true).copy(
+                sourceOperation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_THNG.name,
+            )
 
         val exception = assertThrows<MateException> { service.ingest(createCommand()) }
 
@@ -310,6 +364,12 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
     @DisplayName("수집 실행 정보가 함께 들어오면 저장 command에 그대로 전달한다")
     @Test
     fun ingest_collectionRunContext_passesRunAndOperation() {
+        repository.result =
+            insertResult(duplicate = false).copy(
+                collectionRunId = 101,
+                collectionOperation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+            )
+
         service.ingest(
             createCommand(
                 collectionRunId = 101,
@@ -367,6 +427,7 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
     }
 
     private fun createCommand(
+        operation: NaraSourceOperation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
         payloadJson: JsonNode = payloadWithItem("[]"),
         fetchedAt: String = "2026-06-18T03:00:00+09:00",
         collectionMode: SourceCollectionMode = SourceCollectionMode.INCREMENTAL,
@@ -376,7 +437,7 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
     ): BidNoticeListSourcePayloadIngestCommand =
         BidNoticeListSourcePayloadIngestCommand(
             source = "NARA",
-            operation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
+            operation = operation,
             collectionMode = collectionMode,
             requestKey = REQUEST_KEY,
             requestParams = requestParams,
@@ -416,6 +477,7 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
         collectionRunId: Long? = null,
         collectionOperation: NaraCollectionRunOperation? = null,
         queryType: NaraBidNoticeQueryType = NaraBidNoticeQueryType.REGISTERED_AT,
+        businessType: BidType = BidType.CONSTRUCTION,
     ) {
         jobResult =
             NaraSourcePayloadJobInsertResult(
@@ -433,6 +495,7 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
                 collectionOperation = collectionOperation,
                 queryType = queryType,
                 pageNo = 1,
+                businessType = businessType,
             )
     }
 
@@ -483,6 +546,14 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
                 Arguments.of("""{"inqryDiv":2}""", NaraBidNoticeQueryType.BID_NOTICE_NO),
                 Arguments.of("""{"inqryDiv":"3"}""", NaraBidNoticeQueryType.CHANGED_AT),
                 Arguments.of("""{"inqryDiv":3}""", NaraBidNoticeQueryType.CHANGED_AT),
+            )
+
+        @JvmStatic
+        fun operationBusinessTypes(): List<Arguments> =
+            listOf(
+                Arguments.of(NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK, BidType.CONSTRUCTION),
+                Arguments.of(NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_THNG, BidType.GOODS),
+                Arguments.of(NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_SERVC, BidType.SERVICE),
             )
 
         @JvmStatic

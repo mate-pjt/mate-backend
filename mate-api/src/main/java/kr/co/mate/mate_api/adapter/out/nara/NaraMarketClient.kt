@@ -2,11 +2,9 @@ package kr.co.mate.mate_api.adapter.out.nara
 
 import kr.co.mate.mate_api.adapter.out.nara.dto.NaraApiResponse
 import kr.co.mate.mate_api.adapter.out.nara.dto.NaraBidBaseAmountDto
-import kr.co.mate.mate_api.adapter.out.nara.dto.NaraBidNoticeDto
 import kr.co.mate.mate_api.adapter.out.nara.dto.NaraBidRegionDto
 import kr.co.mate.mate_api.adapter.out.nara.enums.NaraApiResultCode
 import kr.co.mate.mate_api.application.port.out.nara.NaraBidBaseAmount
-import kr.co.mate.mate_api.application.port.out.nara.NaraBidNotice
 import kr.co.mate.mate_api.application.port.out.nara.NaraBidRegion
 import kr.co.mate.mate_api.application.port.out.nara.NaraMarketPort
 import kr.co.mate.mate_api.global.config.properties.NaraMarketProperties
@@ -33,7 +31,6 @@ class NaraMarketClient(
     companion object {
         private val log = LoggerFactory.getLogger(NaraMarketClient::class.java)
 
-        private const val PATH_BID_NOTICE_LIST = "/getBidPblancListInfoCnstwk"
         private const val PATH_BID_BASE_AMOUNT = "/getBidPblancListInfoCnstwkBsisAmount"
         private const val PATH_BID_REGION = "/getBidPblancListInfoPrtcptPsblRgn"
 
@@ -48,34 +45,6 @@ class NaraMarketClient(
 
         private const val VALUE_TYPE_JSON = "json"
         private const val VALUE_INQRY_DIV_NEW = "1"
-    }
-
-    @Retryable(
-        retryFor = [ResourceAccessException::class, RestClientResponseException::class],
-        maxAttempts = 3,
-        backoff = Backoff(delayExpression = "\${mate.api.nara.retry-delay:2000}"),
-    )
-    override fun getBidNotices(
-        inqryDiv: String,
-        inqryBgnDt: String,
-        inqryEndDt: String,
-        pageNo: Int,
-    ): List<NaraBidNotice> {
-        val uri =
-            UriComponentsBuilder
-                .fromUriString(properties.baseUrl + PATH_BID_NOTICE_LIST)
-                .queryParam(PARAM_SERVICE_KEY, properties.serviceKey)
-                .queryParam(PARAM_INQRY_DIV, inqryDiv)
-                .queryParam(PARAM_INQRY_BGN_DT, inqryBgnDt)
-                .queryParam(PARAM_INQRY_END_DT, inqryEndDt)
-                .queryParam(PARAM_PAGE_NO, pageNo)
-                .queryParam(PARAM_NUM_OF_ROWS, properties.pageSize)
-                .queryParam(PARAM_TYPE, VALUE_TYPE_JSON)
-                .build(true)
-                .toUri()
-
-        return fetch(uri, object : ParameterizedTypeReference<NaraApiResponse<NaraBidNoticeDto>>() {})
-            .map { it.toPortModel() }
     }
 
     @Retryable(
@@ -183,36 +152,6 @@ class NaraMarketClient(
             AppLog.warn(log, "NARA_API_SERVER_ERROR_5XX", "서버 에러 (5xx), 재시도 예정", e)
         }
     }
-
-    private fun NaraBidNoticeDto.toPortModel(): NaraBidNotice =
-        NaraBidNotice(
-            bidNtceNo = bidNtceNo,
-            bidNtceOrd = bidNtceOrd,
-            bidNtceNm = bidNtceNm,
-            chgDt = chgDt,
-            rgstDt = rgstDt,
-            ntceKindNm = ntceKindNm,
-            bidMethdNm = bidMethdNm,
-            cntrctCnclsMthdNm = cntrctCnclsMthdNm,
-            bidBeginDt = bidBeginDt,
-            bidClseDt = bidClseDt,
-            opengDt = opengDt,
-            ntceInsttNm = ntceInsttNm,
-            dminsttNm = dminsttNm,
-            asignBdgtAmt = asignBdgtAmt,
-            presmptPrce = presmptPrce,
-            sucsfbidLwltRate = sucsfbidLwltRate,
-            bidPrtcptLmtYn = bidPrtcptLmtYn,
-            ntceDscrptYn = ntceDscrptYn,
-            rgnDutyJntcontrctYn = rgnDutyJntcontrctYn,
-            pqEvalYn = pqEvalYn,
-            arsltCmptYn = arsltCmptYn,
-            mtltyAdvcPsblYn = mtltyAdvcPsblYn,
-            dtlsBidYn = dtlsBidYn,
-            cmmnSpldmdMethdCd = cmmnSpldmdMethdCd,
-            ntceSpecDocUrl1 = ntceSpecDocUrl1,
-            ntceSpecFileNm1 = ntceSpecFileNm1,
-        )
 
     private fun NaraBidBaseAmountDto.toPortModel(): NaraBidBaseAmount =
         NaraBidBaseAmount(

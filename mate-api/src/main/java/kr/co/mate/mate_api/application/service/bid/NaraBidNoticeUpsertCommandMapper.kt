@@ -1,48 +1,16 @@
 package kr.co.mate.mate_api.application.service.bid
 
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
-import kr.co.mate.mate_api.application.port.out.nara.NaraBidNotice
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.common.vo.Money
-import kr.co.mate.mate_api.global.exception.GlobalErrorCode
-import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.util.StringUtils
 import tools.jackson.databind.JsonNode
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 
-/**
- * 나라장터 공고 원본 모양을 우리 저장 command로 번역한다.
- *
- * 같은 공고 데이터가 직접 API 수집 경로와 source payload 정규화 경로에서 서로 다르게 저장되지 않도록
- * 필드명 변환, 타입 변환, 기본값 정책을 한 곳에 모은다.
- */
-fun NaraBidNotice.toUpsertCommand(): BidNoticeUpsertCommand =
-    BidNoticeUpsertCommand(
-        bidNtceNo = bidNtceNo ?: "",
-        bidNtceOrd = bidNtceOrd ?: "",
-        sourceVersionAt = requiredSourceVersion(chgDt, rgstDt),
-        noticeName = bidNtceNm ?: "",
-        bidType = BidType.CONSTRUCTION,
-        status = BidNoticeStatus.NORMAL,
-        bidBeginDate = parseDate(bidBeginDt),
-        bidEndDate = parseDate(bidClseDt),
-        openDate = parseDate(opengDt),
-        orderAgencyName = ntceInsttNm ?: "",
-        demandAgencyName = dminsttNm ?: "",
-        orderingRegionName = orderingRegionName(rgnDutyJntcontrctYn),
-        budgetAmount = asignBdgtAmt.toMoneyOrZero(),
-        estimatedPrice = presmptPrce.toMoneyOrZero(),
-        isLocalRestricted = bidPrtcptLmtYn.isYes(),
-        isPqRequired = pqEvalYn.isYes(),
-        isJointVentureMandatory = rgnDutyJntcontrctYn.isYes(),
-        isDetailedBid = dtlsBidYn.isYes(),
-        bidMethod = bidMethdNm ?: "",
-    )
-
+/** 검산을 마친 나라장터 공고 목록 item을 저장 command로 변환한다. */
 fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
     val rawItem = rawItemJson
 
@@ -51,7 +19,7 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
         bidNtceOrd = bidNtceOrd,
         sourceVersionAt = sourceVersionAt,
         noticeName = rawItem.fieldText(BID_NTCE_NM) ?: "",
-        bidType = BidType.CONSTRUCTION,
+        bidType = bidType,
         status = BidNoticeStatus.NORMAL,
         bidBeginDate = parseDate(rawItem.fieldText(BID_BEGIN_DT)),
         bidEndDate = parseDate(rawItem.fieldText(BID_CLSE_DT)),
@@ -70,18 +38,6 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
 }
 
 fun List<NaraBidNoticeListParsedItem>.toUpsertCommands(): List<BidNoticeUpsertCommand> = map { it.toUpsertCommand() }
-
-private fun requiredSourceVersion(
-    chgDt: String?,
-    rgstDt: String?,
-) = when (val result = selectNaraBidNoticeSourceVersion(chgDt, rgstDt)) {
-    is NaraBidNoticeSourceVersionResult.Success -> result.sourceVersionAt
-    is NaraBidNoticeSourceVersionResult.Failure ->
-        throw MateException(
-            GlobalErrorCode.INTERNAL_SERVER_ERROR,
-            "나라장터 직접 동기화 공고의 원본 버전을 계산할 수 없습니다. field=${result.field}, message=${result.message}",
-        )
-}
 
 private fun parseDate(dateStr: String?): LocalDateTime? {
     if (!StringUtils.hasText(dateStr)) {

@@ -70,7 +70,8 @@ class BidNoticeListSourcePayloadIngestionService(
                 ),
             )
 
-        validateConsistency(job, saved, command.requestKey)
+        validateExistingLogicalRequest(saved, command)
+        validateConsistency(job, saved, command)
 
         publishSourcePayloadReceived(job.jobId)
 
@@ -100,6 +101,7 @@ class BidNoticeListSourcePayloadIngestionService(
             job.requestKey != command.requestKey ||
             job.collectionRunId != command.collectionRunId ||
             job.collectionOperation != command.collectionOperation ||
+            job.businessType != command.operation.bidType ||
             job.queryType != command.queryType() ||
             job.pageNo != command.positivePageNoOrNull()
         ) {
@@ -110,19 +112,21 @@ class BidNoticeListSourcePayloadIngestionService(
             repository.findByProcessingJobId(job.jobId)
                 ?: consistencyError("기존 공고 목록 원문 처리 Job과 연결된 원문 JSON을 찾을 수 없습니다. jobId=${job.jobId}")
         validateExistingLogicalRequest(saved, command)
-        validateConsistency(job.copy(duplicate = true), saved, command.requestKey)
+        validateConsistency(job.copy(duplicate = true), saved, command)
         return saved.toIngestResult(job.copy(duplicate = true))
     }
 
     private fun validateConsistency(
         job: NaraSourcePayloadJobInsertResult,
         saved: BidNoticeListSourcePayloadResult,
-        requestKey: String,
+        command: BidNoticeListSourcePayloadIngestCommand,
     ) {
         if (
             saved.processingJobId != job.jobId ||
             saved.requestKey != job.requestKey ||
-            saved.requestKey != requestKey ||
+            saved.requestKey != command.requestKey ||
+            job.businessType != command.operation.bidType ||
+            saved.sourceOperation != command.operation.name ||
             saved.itemCount != job.itemCount ||
             saved.duplicate != job.duplicate
         ) {

@@ -84,47 +84,6 @@ class NaraMarketClientTest {
     private fun requestsMade(): Int = mockWebServer.requestCount - requestCountBefore
 
     @Test
-    @DisplayName("정상 API 응답(resultCode=00) 시 DTO 리스트가 올바르게 파싱되어 반환된다")
-    fun getBidNotices_Success_ParsesCorrectly() {
-        val successJson =
-            """
-            {
-              "response": {
-                "header": {"resultCode": "00", "resultMsg": "NORMAL SERVICE."},
-                "body": {
-                  "items": [
-                    {
-                      "bidNtceNo": "20240101001",
-                      "bidNtceOrd": "00",
-                      "bidNtceNm": "테스트 건설공사 입찰",
-                      "ntceKindNm": "일반경쟁",
-                      "asignBdgtAmt": 100000000
-                    }
-                  ],
-                  "numOfRows": 10,
-                  "pageNo": 1,
-                  "totalCount": 1
-                }
-              }
-            }
-            """.trimIndent()
-
-        mockWebServer.enqueue(
-            MockResponse()
-                .addHeader("Content-Type", "application/json")
-                .setResponseCode(200)
-                .setBody(successJson),
-        )
-
-        val result = naraMarketClient.getBidNotices("1", "202401010000", "202401012359", 1)
-
-        assertThat(result).hasSize(1)
-        assertThat(result[0].bidNtceNo).isEqualTo("20240101001")
-        assertThat(result[0].bidNtceNm).isEqualTo("테스트 건설공사 입찰")
-        assertThat(result[0].asignBdgtAmt).isEqualTo(100000000L)
-    }
-
-    @Test
     @DisplayName("getBaseAmounts 정상 응답 파싱")
     fun getBaseAmounts_Success_ParsesCorrectly() {
         val successJson =
@@ -198,7 +157,7 @@ class NaraMarketClientTest {
 
     @Test
     @DisplayName("정상 응답이지만 items가 비어있으면 빈 리스트를 반환한다")
-    fun getBidNotices_EmptyItems_ReturnsEmptyList() {
+    fun getBaseAmounts_EmptyItems_ReturnsEmptyList() {
         val emptyItemsJson =
             """
             {
@@ -221,14 +180,14 @@ class NaraMarketClientTest {
                 .setBody(emptyItemsJson),
         )
 
-        val result = naraMarketClient.getBidNotices("1", "202401010000", "202401012359", 1)
+        val result = naraMarketClient.getBaseAmounts("20240101001")
 
         assertThat(result).isEmpty()
     }
 
     @Test
     @DisplayName("응답 바디가 null이면 MateException(API_SERVER_ERROR)을 던진다")
-    fun getBidNotices_NullBody_ThrowsApiServerError() {
+    fun getBaseAmounts_NullBody_ThrowsApiServerError() {
         mockWebServer.enqueue(
             MockResponse()
                 .addHeader("Content-Type", "application/json")
@@ -236,7 +195,7 @@ class NaraMarketClientTest {
                 .setBody("{}"),
         )
 
-        assertThatThrownBy { naraMarketClient.getBidNotices("1", "2024", "2024", 1) }
+        assertThatThrownBy { naraMarketClient.getBaseAmounts("20240101001") }
             .isInstanceOf(MateException::class.java)
             .satisfies(
                 Consumer { e ->
@@ -247,7 +206,7 @@ class NaraMarketClientTest {
 
     @Test
     @DisplayName("API resultCode=22(트래픽 초과)이면 재시도 없이 즉시 MateException을 던진다")
-    fun getBidNotices_RateLimitExceeded_ThrowsImmediately() {
+    fun getBaseAmounts_RateLimitExceeded_ThrowsImmediately() {
         val rateLimitJson =
             """
             {
@@ -267,7 +226,7 @@ class NaraMarketClientTest {
                 .setBody(rateLimitJson),
         )
 
-        assertThatThrownBy { naraMarketClient.getBidNotices("1", "2024", "2024", 1) }
+        assertThatThrownBy { naraMarketClient.getBaseAmounts("20240101001") }
             .isInstanceOf(MateException::class.java)
             .satisfies(
                 Consumer { e ->
@@ -278,12 +237,12 @@ class NaraMarketClientTest {
 
     @Test
     @DisplayName("HTTP 500 에러가 3번 연속 발생하면 maxAttempts(3) 후 최종 예외가 전파된다")
-    fun getBidNotices_500Error_Retries3TimesThenFails() {
+    fun getBaseAmounts_500Error_Retries3TimesThenFails() {
         mockWebServer.enqueue(MockResponse().setResponseCode(500))
         mockWebServer.enqueue(MockResponse().setResponseCode(500))
         mockWebServer.enqueue(MockResponse().setResponseCode(500))
 
-        assertThatThrownBy { naraMarketClient.getBidNotices("1", "2024", "2024", 1) }
+        assertThatThrownBy { naraMarketClient.getBaseAmounts("20240101001") }
             .isInstanceOf(Exception::class.java)
 
         assertThat(requestsMade()).isEqualTo(3)
@@ -291,7 +250,7 @@ class NaraMarketClientTest {
 
     @Test
     @DisplayName("HTTP 500 에러 2번 후 3번째에 성공하면 정상 결과를 반환한다 (Self-Healing)")
-    fun getBidNotices_500Error_SuccessOn3rdAttempt() {
+    fun getBaseAmounts_500Error_SuccessOn3rdAttempt() {
         val successJson =
             """
             {
@@ -314,7 +273,7 @@ class NaraMarketClientTest {
                 .setBody(successJson),
         )
 
-        val result = naraMarketClient.getBidNotices("1", "202401010000", "202401012359", 1)
+        val result = naraMarketClient.getBaseAmounts("20240101001")
 
         assertThat(result).hasSize(1)
         assertThat(result[0].bidNtceNo).isEqualTo("HEALED-001")
@@ -323,10 +282,10 @@ class NaraMarketClientTest {
 
     @Test
     @DisplayName("HTTP 400 Bad Request 시 재시도 없이 즉시 MateException(API_BAD_REQUEST)을 던진다")
-    fun getBidNotices_400BadRequest_ThrowsImmediately() {
+    fun getBaseAmounts_400BadRequest_ThrowsImmediately() {
         mockWebServer.enqueue(MockResponse().setResponseCode(400))
 
-        assertThatThrownBy { naraMarketClient.getBidNotices("1", "2024", "2024", 1) }
+        assertThatThrownBy { naraMarketClient.getBaseAmounts("20240101001") }
             .isInstanceOf(MateException::class.java)
             .satisfies(
                 Consumer { e ->

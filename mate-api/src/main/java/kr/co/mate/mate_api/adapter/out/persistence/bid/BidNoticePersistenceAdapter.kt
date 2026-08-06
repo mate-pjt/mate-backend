@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
@@ -81,6 +82,7 @@ class BidNoticePersistenceAdapter(
             uniqueCommands.zip(insertResults.toList()).mapNotNull { (command, affectedRowCount) ->
                 command.takeIf { affectedRowCount == 0 }
             }
+        lockAndValidateBusinessTypes(conflictedCommands)
         val updateResults = executeExactBatch(conflictedCommands.map { it.toUpdateQuery(savedAt) }, "공고 update")
 
         initializeDefaultStates(uniqueCommands)
@@ -109,6 +111,51 @@ class BidNoticePersistenceAdapter(
         return results
     }
 
+    /** INSERT 충돌 대상을 key 순서로 한 번에 잠그고 활성 공고의 업무 유형을 UPDATE 전에 검증한다. */
+    private fun lockAndValidateBusinessTypes(commands: List<BidNoticeUpsertCommand>) {
+        if (commands.isEmpty()) return
+
+        val commandsByKey = commands.associateBy(BidNoticeUpsertCommand::key)
+        val noticeKeys = commands.map { row(it.bidNtceNo, it.bidNtceOrd) }
+        val lockedNotices =
+            dsl
+                .select(
+                    BID_NOTICES.BID_NTCE_NO,
+                    BID_NOTICES.BID_NTCE_ORD,
+                    BID_NOTICES.BID_TYPE,
+                    BID_NOTICES.DELETED_AT,
+                ).from(BID_NOTICES)
+                .where(row(BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD).`in`(noticeKeys))
+                .orderBy(BID_NOTICES.BID_NTCE_NO.asc(), BID_NOTICES.BID_NTCE_ORD.asc())
+                .forUpdate()
+                .fetch()
+
+        if (lockedNotices.size != commands.size) {
+            persistenceError(
+                "INSERT 충돌 공고를 모두 잠글 수 없습니다. " +
+                    "targetCount=${commands.size}, lockedCount=${lockedNotices.size}",
+            )
+        }
+
+        lockedNotices.forEach { notice ->
+            if (notice[BID_NOTICES.DELETED_AT] != null) return@forEach
+
+            val key =
+                BidNoticeSourceKey(
+                    bidNtceNo = required(notice[BID_NOTICES.BID_NTCE_NO], "잠근 공고번호가 없습니다."),
+                    bidNtceOrd = required(notice[BID_NOTICES.BID_NTCE_ORD], "잠근 공고차수가 없습니다."),
+                )
+            val incoming = commandsByKey[key] ?: persistenceError("잠근 공고에 대응하는 저장 command가 없습니다. key=$key")
+            val persistedBusinessType = required(notice[BID_NOTICES.BID_TYPE], "잠근 공고 업무 유형이 없습니다.")
+            if (persistedBusinessType != incoming.bidType.name) {
+                throw BidNoticeBusinessTypeConflictException(
+                    "같은 공고 key의 업무 유형을 변경할 수 없습니다. " +
+                        "key=$key, persistedBusinessType=$persistedBusinessType, incomingBusinessType=${incoming.bidType}",
+                )
+            }
+        }
+    }
+
     /**
      * 저장한 활성 공고의 정확한 복합 key를 조회해 기초금액과 A 기본 상태를 같은 transaction에서 보장한다.
      * 상태 행은 공고당 평생 한 건이며, 재수집 시 기존 공개 상태를 초기화하지 않는다.
@@ -117,7 +164,7 @@ class BidNoticePersistenceAdapter(
         val noticeKeys = commands.map { row(it.bidNtceNo, it.bidNtceOrd) }
         val notices =
             dsl
-                .select(BID_NOTICES.ID, BID_NOTICES.CREATED_AT)
+                .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE, BID_NOTICES.CREATED_AT)
                 .from(BID_NOTICES)
                 .where(activeCondition())
                 .and(row(BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD).`in`(noticeKeys))
@@ -126,6 +173,7 @@ class BidNoticePersistenceAdapter(
         val baseAmountQueries =
             notices.map { notice ->
                 val noticeId = required(notice[BID_NOTICES.ID], "기본 상태를 생성할 공고 ID가 없습니다.")
+                val businessType = required(notice[BID_NOTICES.BID_TYPE], "기본 상태를 생성할 공고 업무 유형이 없습니다.").toBidType()
                 val noticeSavedAt = required(notice[BID_NOTICES.CREATED_AT], "기본 상태를 생성할 공고 저장 시각이 없습니다.")
 
                 dsl
@@ -135,8 +183,10 @@ class BidNoticePersistenceAdapter(
                         BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS,
                         BidNoticeBaseAmountPublicationStatus.UNCHECKED.name,
                     ).set(BID_NOTICE_BASE_AMOUNTS.LAST_CHECKED_AT, null as OffsetDateTime?)
-                    .set(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT, noticeSavedAt)
-                    .set(BID_NOTICE_BASE_AMOUNTS.CREATED_AT, noticeSavedAt)
+                    .set(
+                        BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT,
+                        noticeSavedAt.takeIf { businessType == BidType.CONSTRUCTION },
+                    ).set(BID_NOTICE_BASE_AMOUNTS.CREATED_AT, noticeSavedAt)
                     .set(BID_NOTICE_BASE_AMOUNTS.UPDATED_AT, noticeSavedAt)
                     .onConflict(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
                     .doNothing()
@@ -255,6 +305,7 @@ class BidNoticePersistenceAdapter(
             .where(BID_NOTICES.BID_NTCE_NO.eq(bidNtceNo))
             .and(BID_NOTICES.BID_NTCE_ORD.eq(bidNtceOrd))
             .and(activeCondition())
+            .and(BID_NOTICES.BID_TYPE.eq(bidType.name))
             .and(
                 BID_NOTICES.SOURCE_VERSION_AT
                     .isNull
@@ -307,6 +358,13 @@ class BidNoticePersistenceAdapter(
             persistenceError(message)
         }
     }
+
+    private fun String.toBidType(): BidType =
+        try {
+            BidType.valueOf(this)
+        } catch (_: IllegalArgumentException) {
+            persistenceError("저장된 공고 업무 유형이 올바르지 않습니다. bidType=$this")
+        }
 
     private fun <T : Any> required(
         value: T?,

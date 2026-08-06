@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
 
 import kr.co.mate.mate_api.application.service.bid.NaraBidNoticeSourceVersionResult
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.BUSINESS_TYPE_MISMATCH
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_DATE_TIME
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_ENVELOPE
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_NUMBER
@@ -10,6 +11,7 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_ORDER
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.NARA_RESULT_ERROR
 import kr.co.mate.mate_api.application.service.bid.selectNaraBidNoticeSourceVersion
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
 import java.time.LocalDateTime
@@ -23,7 +25,10 @@ import java.time.format.DateTimeParseException
  */
 @Component
 class NaraBidNoticeListPayloadParser {
-    fun parse(payloadJson: JsonNode): NaraBidNoticeListParseResult {
+    fun parse(
+        payloadJson: JsonNode,
+        expectedBusinessType: BidType,
+    ): NaraBidNoticeListParseResult {
         val response = payloadJson.path(RESPONSE)
         if (!response.isObject) {
             return batchFailure(INVALID_ENVELOPE, RESPONSE, "나라장터 응답 envelope.response가 없습니다.")
@@ -53,15 +58,18 @@ class NaraBidNoticeListPayloadParser {
             extractItems(body)
                 ?: return batchFailure(INVALID_ENVELOPE, "$RESPONSE.$BODY.$ITEMS", "나라장터 응답 items 구조가 올바르지 않습니다.")
 
-        return parseItems(items)
+        return parseItems(items, expectedBusinessType)
     }
 
-    private fun parseItems(items: List<JsonNode>): NaraBidNoticeListParseResult {
+    private fun parseItems(
+        items: List<JsonNode>,
+        expectedBusinessType: BidType,
+    ): NaraBidNoticeListParseResult {
         val parsedItems = mutableListOf<NaraBidNoticeListParsedItem>()
         val itemFailures = mutableListOf<NaraBidNoticeListParseFailure>()
 
         items.forEachIndexed { index, item ->
-            val itemFailure = validateItem(index, item)
+            val itemFailure = validateItem(index, item, expectedBusinessType)
             if (itemFailure != null) {
                 itemFailures += itemFailure
             } else {
@@ -80,6 +88,7 @@ class NaraBidNoticeListPayloadParser {
                                 itemIndex = index,
                                 bidNtceNo = bidNtceNo,
                                 bidNtceOrd = bidNtceOrd,
+                                bidType = expectedBusinessType,
                                 sourceVersionAt = sourceVersion.sourceVersionAt,
                                 sourceItemKey = sourceItemKey(bidNtceNo, bidNtceOrd),
                                 rawItemJson = item,
@@ -108,6 +117,7 @@ class NaraBidNoticeListPayloadParser {
     private fun validateItem(
         index: Int,
         item: JsonNode,
+        expectedBusinessType: BidType,
     ): NaraBidNoticeListParseFailure? {
         if (!item.isObject) {
             return itemFailure(index, null, ITEM_NOT_OBJECT, null, "나라장터 item이 JSON 객체가 아닙니다.", item)
@@ -123,6 +133,19 @@ class NaraBidNoticeListPayloadParser {
 
         if (bidNtceOrd.isNullOrBlank()) {
             return itemFailure(index, sourceItemKey, MISSING_BID_NOTICE_ORDER, BID_NTCE_ORD, "공고차수 bidNtceOrd가 없습니다.", item)
+        }
+
+        val sourceBusinessType = item.fieldText(BSNS_DIV_NM)
+        if (!sourceBusinessType.isNullOrBlank() && sourceBusinessType != expectedBusinessType.description) {
+            return itemFailure(
+                index,
+                sourceItemKey,
+                BUSINESS_TYPE_MISMATCH,
+                BSNS_DIV_NM,
+                "업무구분이 source operation과 일치하지 않습니다. " +
+                    "expected=${expectedBusinessType.description}, actual=$sourceBusinessType",
+                item,
+            )
         }
 
         DATE_FIELDS.firstOrNull { field -> !item.hasValidDateTime(field) }?.let { field ->
@@ -244,6 +267,7 @@ class NaraBidNoticeListPayloadParser {
         private const val RESULT_MSG = "resultMsg"
         private const val BID_NTCE_NO = "bidNtceNo"
         private const val BID_NTCE_ORD = "bidNtceOrd"
+        private const val BSNS_DIV_NM = "bsnsDivNm"
         private const val CHG_DT = "chgDt"
         private const val RGST_DT = "rgstDt"
 

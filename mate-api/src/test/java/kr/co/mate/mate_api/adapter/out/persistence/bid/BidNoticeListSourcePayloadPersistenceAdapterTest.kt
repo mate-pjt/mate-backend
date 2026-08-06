@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.BidNoticeListS
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.command.BidNoticeListSourcePayloadInsertCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobInsertCommand
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
@@ -297,6 +298,7 @@ class BidNoticeListSourcePayloadPersistenceAdapterTest {
                         pageNo = 1,
                         itemCount = itemCount,
                         savedAt = savedAt,
+                        businessType = BidType.CONSTRUCTION,
                     ),
                 ).jobId
         return BidNoticeListSourcePayloadInsertCommand(
@@ -328,6 +330,7 @@ class BidNoticeListSourcePayloadPersistenceAdapterTest {
                     pageNo = 1,
                     itemCount = 0,
                     savedAt = OffsetDateTime.parse("2026-06-18T03:00:00+09:00"),
+                    businessType = BidType.CONSTRUCTION,
                 ),
             ).jobId
 

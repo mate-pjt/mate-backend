@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
@@ -24,4 +25,5 @@ data class NaraSourcePayloadJobInsertResult(
     val collectionOperation: NaraCollectionRunOperation? = null,
     val queryType: NaraBidNoticeQueryType? = null,
     val pageNo: Int? = null,
+    val businessType: BidType? = null,
 )

@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.consolidateBySourceVersion
 import kr.co.mate.mate_api.application.service.bid.toUpsertCommands
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.OffsetDateTime
@@ -16,8 +17,11 @@ class BidNoticeListSourcePayloadPreparationService(
     private val parser: NaraBidNoticeListPayloadParser,
     private val clock: Clock,
 ) {
-    fun prepare(sourcePayload: BidNoticeListSourcePayloadResult): BidNoticeListSourcePayloadPreparedResult {
-        val parseResult = parser.parse(sourcePayload.payloadJson)
+    fun prepare(
+        sourcePayload: BidNoticeListSourcePayloadResult,
+        expectedBusinessType: BidType,
+    ): BidNoticeListSourcePayloadPreparedResult {
+        val parseResult = parser.parse(sourcePayload.payloadJson, expectedBusinessType)
         val processedAt = OffsetDateTime.now(clock)
         val batchFailure = parseResult.batchFailure
         if (batchFailure != null) {

@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
@@ -23,4 +24,5 @@ data class NaraSourcePayloadJobClaimResult(
     val collectionRunId: Long?,
     val collectionOperation: NaraCollectionRunOperation?,
     val pageNo: Int?,
+    val businessType: BidType? = null,
 )

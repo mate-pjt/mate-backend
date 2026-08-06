@@ -28,6 +28,7 @@ fun BidNoticeListSourcePayloadIngestCommand.toJobInsertCommand(
         pageNo = positivePageNoOrNull(),
         itemCount = itemCount,
         savedAt = savedAt,
+        businessType = operation.bidType,
     )
 
 /** 나라장터 공식 조회 구분값을 내부 Job 조회 기준으로 변환한다. */

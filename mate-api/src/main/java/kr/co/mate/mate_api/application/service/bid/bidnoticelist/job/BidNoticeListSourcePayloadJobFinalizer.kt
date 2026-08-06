@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.BidNoticeListS
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.command.BidNoticeListSourcePayloadFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunNoticePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunNoticeRecordCommand
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
@@ -71,7 +72,15 @@ class BidNoticeListSourcePayloadJobFinalizer(
         }
 
         validateUpsertCommands(preparedResult)
-        val upsertResult = bidNoticePersistencePort.upsertAll(preparedResult.upsertCommands)
+        val upsertResult =
+            try {
+                bidNoticePersistencePort.upsertAll(preparedResult.upsertCommands)
+            } catch (exception: BidNoticeBusinessTypeConflictException) {
+                throw NaraSourcePayloadJobPermanentException(
+                    "공고 목록 원문의 업무 유형이 기존 공고와 충돌합니다. " +
+                        "sourcePayloadId=${preparedResult.sourcePayloadId}, cause=${exception.message}",
+                )
+            }
         if (upsertResult.totalCount != preparedResult.upsertCommands.size) {
             throw NaraSourcePayloadJobPermanentException(
                 "공고 저장 대상과 DB 처리 결과 건수가 일치하지 않습니다. " +

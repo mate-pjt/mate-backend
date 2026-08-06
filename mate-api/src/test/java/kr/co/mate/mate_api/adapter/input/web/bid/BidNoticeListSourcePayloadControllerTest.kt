@@ -11,6 +11,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
@@ -70,6 +71,26 @@ class BidNoticeListSourcePayloadControllerTest {
         assertThat(command.requestParams).isEqualTo(jsonMapper.readTree("""{"pageNo":1,"numOfRows":100}"""))
         assertThat(command.payloadJson["response"]["header"]["resultCode"].stringValue()).isEqualTo("00")
         assertThat(command.fetchedAt).isEqualTo(OffsetDateTime.parse("2026-06-18T03:00:00+09:00"))
+    }
+
+    @DisplayName("공사·물품·용역 원문 요청은 별도 업종 필드 없이 operation을 그대로 전달한다")
+    @ParameterizedTest
+    @EnumSource(NaraSourceOperation::class)
+    fun ingest_allBidNoticeOperations_passesOperationToUseCase(operation: NaraSourceOperation) {
+        var capturedCommand: BidNoticeListSourcePayloadIngestCommand? = null
+        doAnswer { invocation ->
+            capturedCommand = invocation.getArgument(0)
+            createResult(duplicate = false)
+        }.`when`(useCase).ingest(anyCommand())
+
+        mockMvc
+            .perform(
+                post("/internal/v1/nara/source-payloads")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(validRequestJson(operation = operation)),
+            ).andExpect(status().isCreated)
+
+        assertThat(requireNotNull(capturedCommand).operation).isEqualTo(operation)
     }
 
     @DisplayName("중복 payload 요청은 200 OK와 duplicate=true를 반환한다")
@@ -225,13 +246,14 @@ class BidNoticeListSourcePayloadControllerTest {
 
     private fun validRequestJson(
         source: String = "NARA",
+        operation: NaraSourceOperation = NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
         requestParams: String = """{"pageNo": 1, "numOfRows": 100}""",
         payloadJson: String = """{"response":{"header":{"resultCode":"00","resultMsg":"NORMAL SERVICE."},"body":{"items":{"item":[]}}}}""",
     ): String =
         """
         {
           "source": "$source",
-          "operation": "GET_BID_PBLANC_LIST_INFO_CNSTWK",
+          "operation": "${operation.name}",
           "collectionMode": "INCREMENTAL",
           "requestKey": "$REQUEST_KEY",
           "requestParams": $requestParams,
