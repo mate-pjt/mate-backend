@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.licenselimit
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.input.scheduler.nara.NaraSourcePayloadJobRecoveryScheduler
 import kr.co.mate.mate_api.application.port.input.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadIngestCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobDispatcher
@@ -44,6 +45,9 @@ class BidNoticeLicenseLimitSourcePayloadIngestionTransactionTest {
 
     @MockitoBean
     private lateinit var dispatcher: NaraSourcePayloadJobDispatcher
+
+    @MockitoBean
+    private lateinit var recoveryScheduler: NaraSourcePayloadJobRecoveryScheduler
 
     @MockitoSpyBean
     private lateinit var processingJobPort: NaraSourcePayloadProcessingJobPort

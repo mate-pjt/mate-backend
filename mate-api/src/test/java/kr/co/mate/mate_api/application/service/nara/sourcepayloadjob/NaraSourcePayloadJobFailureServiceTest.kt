@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.Nar
 import kr.co.mate.mate_api.application.service.bid.baseamount.job.BidNoticeBaseAmountSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeListSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobPolicy
+import kr.co.mate.mate_api.application.service.bid.purchaseitem.job.BidNoticePurchaseItemSourcePayloadJobPolicy
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
@@ -42,6 +43,7 @@ class NaraSourcePayloadJobFailureServiceTest {
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(SourcePayloadProperties())
     private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(SourcePayloadProperties())
     private val baseAmountPolicy = BidNoticeBaseAmountSourcePayloadJobPolicy(SourcePayloadProperties())
+    private val purchaseItemPolicy = BidNoticePurchaseItemSourcePayloadJobPolicy(SourcePayloadProperties())
     private val terminalHandler = RecordingBaseAmountTerminalHandler()
     private val service = createService(port, terminalHandler)
 
@@ -52,7 +54,7 @@ class NaraSourcePayloadJobFailureServiceTest {
         processingJobPort = failurePort,
         policyRegistry =
             NaraSourcePayloadJobPolicyRegistry(
-                listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy),
+                listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy, purchaseItemPolicy),
             ),
         terminalFailureHandlerRegistry =
             NaraSourcePayloadJobTerminalFailureHandlerRegistry(listOf(handler)),

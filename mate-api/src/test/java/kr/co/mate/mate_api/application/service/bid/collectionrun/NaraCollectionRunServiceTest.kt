@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCol
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationFailureSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
+import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemCollectionPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -37,9 +38,18 @@ class NaraCollectionRunServiceTest {
     private val port: NaraCollectionRunPort = mock()
     private val readinessContextPort: NaraCollectionRunOperationReadinessContextPort = mock()
     private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort = mock()
+    private val purchaseItemCollectionPort: BidNoticePurchaseItemCollectionPort = mock()
     private val sourcePayloadJobReadinessPort: NaraSourcePayloadJobReadinessPort = mock()
     private val clock: Clock = Clock.fixed(Instant.parse("2026-07-07T01:00:00Z"), ZoneId.of("Asia/Seoul"))
-    private val service = NaraCollectionRunService(port, readinessContextPort, runTargetPort, sourcePayloadJobReadinessPort, clock)
+    private val service =
+        NaraCollectionRunService(
+            port,
+            readinessContextPort,
+            runTargetPort,
+            purchaseItemCollectionPort,
+            sourcePayloadJobReadinessPort,
+            clock,
+        )
 
     @Test
     @DisplayName("수집 실행 생성 요청을 저장 command로 바꾸고 결과를 반환한다")

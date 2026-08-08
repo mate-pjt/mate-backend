@@ -8,6 +8,7 @@ import java.time.Duration
 data class AirflowProperties(
     val baseUrl: String,
     val manualDagId: String,
+    val purchaseItemManualDagId: String,
     val authToken: String,
     val connectTimeout: Duration,
     val readTimeout: Duration,

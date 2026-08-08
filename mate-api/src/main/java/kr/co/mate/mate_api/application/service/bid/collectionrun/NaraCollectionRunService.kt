@@ -26,6 +26,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCol
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationReadinessContext
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
+import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemCollectionPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobReadinessQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobReadinessResult
@@ -49,6 +50,7 @@ class NaraCollectionRunService(
     private val port: NaraCollectionRunPort,
     private val readinessContextPort: NaraCollectionRunOperationReadinessContextPort,
     private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort,
+    private val purchaseItemCollectionPort: BidNoticePurchaseItemCollectionPort,
     private val sourcePayloadJobReadinessPort: NaraSourcePayloadJobReadinessPort,
     private val clock: Clock,
 ) : NaraCollectionRunCreateUseCase,
@@ -77,13 +79,8 @@ class NaraCollectionRunService(
         }
 
         val saved = port.completeOperation(command.toSaveCommand(completedAt = OffsetDateTime.now(clock)))
-        val targetSummary =
-            if (command.operation == NaraCollectionRunOperation.BASE_AMOUNT) {
-                runTargetPort.findOutcomeSummary(command.collectionRunId)?.validated()
-            } else {
-                null
-            }
-        return saved.toCompleteResult(targetSummary?.toResult())
+        val targetSummary = targetSummary(command.collectionRunId, command.operation)
+        return saved.toCompleteResult(targetSummary)
     }
 
     /** 실패한 작업과 아직 끝나지 않은 후속 작업을 한 transaction에서 terminal 상태로 확정한다. */
@@ -120,19 +117,16 @@ class NaraCollectionRunService(
                     collectionOperation = query.operation,
                 ),
             )
-        val targetSummary =
-            if (query.operation == NaraCollectionRunOperation.BASE_AMOUNT) {
-                runTargetPort.findOutcomeSummary(query.collectionRunId)?.validated()
-            } else {
-                null
-            }
+        val targetSummary = targetSummary(query.collectionRunId, query.operation)
         validateReadinessAggregate(readiness)
         validateEnrichmentContext(context, readiness)
-        validateAutomaticBaseAmountAggregate(targetSummary, readiness)
+        if (query.operation == NaraCollectionRunOperation.BASE_AMOUNT) {
+            validateAutomaticBaseAmountAggregate(runTargetPort.findOutcomeSummary(query.collectionRunId), readiness)
+        }
 
         return readiness.toResult(
             context = context,
-            targetSummary = targetSummary?.toResult(),
+            targetSummary = targetSummary,
             readyToComplete = isReadyToComplete(context, readiness, targetSummary),
         )
     }
@@ -168,6 +162,7 @@ class NaraCollectionRunService(
             NaraCollectionRunOperation.LICENSE_LIMIT,
             NaraCollectionRunOperation.PARTICIPATION_REGION,
             NaraCollectionRunOperation.BASE_AMOUNT,
+            NaraCollectionRunOperation.PURCHASE_ITEM,
             -> true
             else -> false
         }
@@ -211,7 +206,7 @@ class NaraCollectionRunService(
     private fun isReadyToComplete(
         context: NaraCollectionRunOperationReadinessContext,
         readiness: NaraSourcePayloadJobReadinessResult,
-        targetSummary: BidNoticeBaseAmountCollectionRunOutcomeSummary?,
+        targetSummary: NaraCollectionRunTargetSummary?,
     ): Boolean {
         if (readiness.pendingCount > 0) return false
         return when (context.operation) {
@@ -221,6 +216,8 @@ class NaraCollectionRunService(
             -> context.noticeCount == 0L || readiness.totalCount > 0
             NaraCollectionRunOperation.BASE_AMOUNT ->
                 targetSummary?.missingTargetCount?.let { it == 0L } ?: (readiness.totalCount > 0)
+            NaraCollectionRunOperation.PURCHASE_ITEM ->
+                readiness.failedCount == 0L && targetSummary != null && targetSummary.missingTargetCount == 0L
             else -> invalidInput("아직 완료 준비 상태 조회를 지원하지 않는 수집 작업입니다. operation=${context.operation}")
         }
     }
@@ -262,7 +259,8 @@ class NaraCollectionRunService(
             selectedTargetCount <= 0 ||
             sourcePayloadReceivedTargetCount < 0 ||
             externalCallFailedTargetCount < 0 ||
-            missingTargetCount < 0
+            missingTargetCount < 0 ||
+            selectedTargetCount != sourcePayloadReceivedTargetCount + externalCallFailedTargetCount + missingTargetCount
         ) {
             internalError("자동 BASE_AMOUNT snapshot 대상 결과 집계가 올바르지 않습니다. targetSummary=$this")
         }
@@ -274,8 +272,41 @@ class NaraCollectionRunService(
             selectedTargetCount = selectedTargetCount,
             sourcePayloadReceivedTargetCount = sourcePayloadReceivedTargetCount,
             externalCallFailedTargetCount = externalCallFailedTargetCount,
+            skippedTargetCount = 0,
             missingTargetCount = missingTargetCount,
         )
+
+    private fun targetSummary(
+        collectionRunId: Long,
+        operation: NaraCollectionRunOperation,
+    ): NaraCollectionRunTargetSummary? =
+        when (operation) {
+            NaraCollectionRunOperation.BASE_AMOUNT -> runTargetPort.findOutcomeSummary(collectionRunId)?.validated()?.toResult()
+            NaraCollectionRunOperation.PURCHASE_ITEM ->
+                purchaseItemCollectionPort.findSummary(collectionRunId).let {
+                    if (it.selectedTargetCount < 0 ||
+                        it.sourcePayloadReceivedTargetCount < 0 ||
+                        it.externalCallFailedTargetCount < 0 ||
+                        it.skippedTargetCount < 0 ||
+                        it.missingTargetCount < 0 ||
+                        it.selectedTargetCount !=
+                        it.sourcePayloadReceivedTargetCount +
+                        it.externalCallFailedTargetCount +
+                        it.skippedTargetCount +
+                        it.missingTargetCount
+                    ) {
+                        internalError("PURCHASE_ITEM target 집계가 올바르지 않습니다. summary=$it")
+                    }
+                    NaraCollectionRunTargetSummary(
+                        it.selectedTargetCount,
+                        it.sourcePayloadReceivedTargetCount,
+                        it.externalCallFailedTargetCount,
+                        it.skippedTargetCount,
+                        it.missingTargetCount,
+                    )
+                }
+            else -> null
+        }
 
     private fun NaraCollectionRunCreateCommand.validate() {
         if (collectionRunKey.isBlank()) {

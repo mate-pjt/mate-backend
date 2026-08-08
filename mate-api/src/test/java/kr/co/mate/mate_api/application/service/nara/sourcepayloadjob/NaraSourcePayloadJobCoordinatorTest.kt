@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.application.service.bid.baseamount.job.BidNoticeBaseA
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeListSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.participationregion.job.BidNoticeParticipationRegionSourcePayloadJobPolicy
+import kr.co.mate.mate_api.application.service.bid.purchaseitem.job.BidNoticePurchaseItemSourcePayloadJobPolicy
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.config.properties.SourcePayloadProperties
@@ -39,9 +40,10 @@ class NaraSourcePayloadJobCoordinatorTest {
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(properties)
     private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(properties)
     private val baseAmountPolicy = BidNoticeBaseAmountSourcePayloadJobPolicy(properties)
+    private val purchaseItemPolicy = BidNoticePurchaseItemSourcePayloadJobPolicy(properties)
     private val policyRegistry =
         NaraSourcePayloadJobPolicyRegistry(
-            listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy),
+            listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy, purchaseItemPolicy),
         )
 
     @Test
@@ -163,7 +165,7 @@ class NaraSourcePayloadJobCoordinatorTest {
         val claimService = NaraSourcePayloadJobClaimService(port, policyRegistry, clock)
         val handlerRegistry =
             NaraSourcePayloadJobHandlerRegistry(
-                listOf(handler, BidNoticeListNoopHandler, LicenseLimitNoopHandler, BaseAmountNoopHandler),
+                listOf(handler, BidNoticeListNoopHandler, LicenseLimitNoopHandler, BaseAmountNoopHandler, PurchaseItemNoopHandler),
                 policyRegistry,
             )
         val terminalRegistry =
@@ -223,6 +225,17 @@ class NaraSourcePayloadJobCoordinatorTest {
 
     private data object BaseAmountNoopHandler : NaraSourcePayloadJobHandler {
         override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.BASE_AMOUNT
+
+        override fun prepare(claim: NaraSourcePayloadJobClaimResult): NaraSourcePayloadJobPreparedResult = error("호출되지 않습니다.")
+
+        override fun finalize(
+            claim: NaraSourcePayloadJobClaimResult,
+            preparedResult: NaraSourcePayloadJobPreparedResult,
+        ): Boolean = error("호출되지 않습니다.")
+    }
+
+    private data object PurchaseItemNoopHandler : NaraSourcePayloadJobHandler {
+        override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.PURCHASE_ITEM
 
         override fun prepare(claim: NaraSourcePayloadJobClaimResult): NaraSourcePayloadJobPreparedResult = error("호출되지 않습니다.")
 

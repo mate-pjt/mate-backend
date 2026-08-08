@@ -18,9 +18,12 @@ enum class NaraSourcePayloadJobStatus {
     /** 처리 대상 item을 오류 없이 모두 반영한 상태다. */
     PROCESSED,
 
-    /** 정상 반영 item과 데이터 오류 item이 함께 존재하는 상태다. */
+    /**
+     * item-level 오류가 포함된 처리 완료 상태다.
+     * 기존 payload type은 성공·실패 item이 모두 있어야 하며 PURCHASE_ITEM은 성공 0건·실패 양수도 허용한다.
+     */
     PARTIALLY_PROCESSED,
 
-    /** 정상 반영 결과가 없거나 최대 재시도 횟수를 소진한 상태다. */
+    /** 원문 envelope나 페이지 자체를 신뢰 가능한 item 결과로 확정하지 못했거나 최대 재시도 횟수를 소진한 상태다. */
     FAILED,
 }

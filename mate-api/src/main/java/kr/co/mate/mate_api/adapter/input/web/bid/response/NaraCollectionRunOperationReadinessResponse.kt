@@ -26,7 +26,7 @@ data class NaraCollectionRunOperationReadinessResponse(
     val itemCount: Long,
     @field:Schema(description = "원문 처리 Job의 실패 item 수", example = "0")
     val failedItemCount: Long,
-    @field:Schema(description = "자동 BASE_AMOUNT Run 대상 결과 집계이며 다른 작업과 WINDOW·수동 Run은 null")
+    @field:Schema(description = "자동 BASE_AMOUNT 또는 PURCHASE_ITEM Run의 대상 결과 집계이며 그 외 작업은 null")
     val targetSummary: NaraCollectionRunTargetSummaryResponse?,
     @field:Schema(description = "모든 비동기 처리가 끝나 완료 여부를 판단할 수 있는지", example = "false")
     val readyToComplete: Boolean,
@@ -47,8 +47,8 @@ fun NaraCollectionRunOperationReadinessResult.toResponse(): NaraCollectionRunOpe
         readyToComplete = readyToComplete,
     )
 
-/** 자동 BASE_AMOUNT Run의 immutable 대상 snapshot 결과를 외부 호출자에게 전달한다. */
-@Schema(description = "자동 기초금액 재확인 대상 결과 집계")
+/** 자동 수집 operation의 immutable target snapshot 결과를 외부 호출자에게 전달한다. */
+@Schema(description = "자동 수집 대상 결과 집계")
 data class NaraCollectionRunTargetSummaryResponse(
     @field:Schema(description = "선택된 snapshot 대상 수", example = "100")
     val selectedTargetCount: Long,
@@ -56,6 +56,8 @@ data class NaraCollectionRunTargetSummaryResponse(
     val sourcePayloadReceivedTargetCount: Long,
     @field:Schema(description = "나라장터 최종 호출 실패가 연결된 대상 수", example = "1")
     val externalCallFailedTargetCount: Long,
+    @field:Schema(description = "삭제 공고로 인해 적용하지 않고 종결한 대상 수", example = "0")
+    val skippedTargetCount: Long,
     @field:Schema(description = "아직 결과가 연결되지 않은 대상 수", example = "0")
     val missingTargetCount: Long,
 )
@@ -65,5 +67,6 @@ fun NaraCollectionRunTargetSummary.toResponse(): NaraCollectionRunTargetSummaryR
         selectedTargetCount = selectedTargetCount,
         sourcePayloadReceivedTargetCount = sourcePayloadReceivedTargetCount,
         externalCallFailedTargetCount = externalCallFailedTargetCount,
+        skippedTargetCount = skippedTargetCount,
         missingTargetCount = missingTargetCount,
     )

@@ -170,6 +170,12 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
                         ),
                     ),
             )
+        var condition =
+            NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.COLLECTION_RUN_ID
+                .eq(query.collectionRunId)
+                .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.COLLECTION_OPERATION.eq(query.collectionOperation.name))
+                .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull)
+        query.queryType?.let { condition = condition.and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.QUERY_TYPE.eq(it.name)) }
         val record =
             dsl
                 .select(
@@ -185,9 +191,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
                     excludedItemCount,
                     invalidTerminalItemCountJobCount,
                 ).from(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
-                .where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.COLLECTION_RUN_ID.eq(query.collectionRunId))
-                .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.COLLECTION_OPERATION.eq(query.collectionOperation.name))
-                .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull)
+                .where(condition)
                 .fetchOne()
                 ?: persistenceError("나라장터 원문 처리 Job 상태를 집계할 수 없습니다. collectionRunId=${query.collectionRunId}")
 

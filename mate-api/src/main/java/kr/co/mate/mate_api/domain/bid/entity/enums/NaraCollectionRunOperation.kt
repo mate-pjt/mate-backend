@@ -15,4 +15,7 @@ enum class NaraCollectionRunOperation {
 
     /** 기초금액 정보를 수집한다. */
     BASE_AMOUNT,
+
+    /** 물품·용역 공고의 구매대상 품목을 수집한다. */
+    PURCHASE_ITEM,
 }

@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollecti
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationFailureUseCase
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessUseCase
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationResult
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunTargetSummary
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
@@ -147,6 +148,29 @@ class NaraCollectionRunControllerTest {
         val command = requireNotNull(capturedCommand)
         assertThat(command.collectionRunId).isEqualTo(1)
         assertThat(command.operation).isEqualTo(NaraCollectionRunOperation.LICENSE_LIMIT)
+    }
+
+    @Test
+    @DisplayName("PURCHASE_ITEM 완료 HTTP는 skipped를 포함한 target 등식을 보존한다")
+    fun complete_purchaseItem_returnsCompleteTargetSummary() {
+        doAnswer {
+            completeResult().copy(
+                operation = NaraCollectionRunOperation.PURCHASE_ITEM,
+                targetSummary = NaraCollectionRunTargetSummary(7, 2, 1, 3, 1),
+            )
+        }.`when`(completeUseCase).complete(anyCompleteCommand())
+
+        mockMvc
+            .perform(
+                post("/internal/v1/nara/collection-runs/1/operations/PURCHASE_ITEM/complete")
+                    .contentType(MediaType.APPLICATION_JSON),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.operation").value("PURCHASE_ITEM"))
+            .andExpect(jsonPath("$.data.targetSummary.selectedTargetCount").value(7))
+            .andExpect(jsonPath("$.data.targetSummary.sourcePayloadReceivedTargetCount").value(2))
+            .andExpect(jsonPath("$.data.targetSummary.externalCallFailedTargetCount").value(1))
+            .andExpect(jsonPath("$.data.targetSummary.skippedTargetCount").value(3))
+            .andExpect(jsonPath("$.data.targetSummary.missingTargetCount").value(1))
     }
 
     @Test
