@@ -1,0 +1,100 @@
+package kr.co.mate.mate_api.application.service.bid.purchaseitem.parser
+
+import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.PurchaseItemTargetRecord
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemTargetOutcome
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import tools.jackson.databind.json.JsonMapper
+
+class NaraBidNoticePurchaseItemPayloadParserTest {
+    private val mapper = JsonMapper.builder().build()
+    private val parser = NaraBidNoticePurchaseItemPayloadParser()
+    private val target =
+        PurchaseItemTargetRecord(
+            id = 11L,
+            collectionRunId = 7L,
+            bidNoticeId = 3L,
+            bidNtceNo = "20260807001",
+            bidNtceOrd = "00",
+            businessType = BidType.GOODS,
+            directRequestKey = "direct-key",
+            outcome = BidNoticePurchaseItemTargetOutcome.PENDING,
+            expectedDirectPayloadCount = null,
+        )
+
+    @Test
+    @DisplayName("Window 페이지는 target 행, 실패 행, 범위 밖 행의 건수를 보존한다")
+    fun parse_windowMixedRows_preservesItemAccounting() {
+        val payload =
+            json(
+                """
+                {"response":{"body":{"items":{"item":[
+                  {"bidNtceNo":"20260807001","bidNtceOrd":"00","bsnsDivNm":"물품","bidClsfcNo":"1","prdctSno":"1","qty":"1,200.50","unitPrice":"30.00"},
+                  {"bidNtceNo":"20260807001","bidNtceOrd":"00","bsnsDivNm":"물품","bidClsfcNo":"1","prdctSno":"0"},
+                  {"bidNtceNo":"OUTSIDE","bidNtceOrd":"00","bidClsfcNo":"2","prdctSno":"1"}
+                ]}}}}
+                """.trimIndent(),
+            )
+
+        val result = parser.parse(payload, BidType.GOODS, NaraBidNoticeQueryType.REGISTERED_AT, listOf(target), null)
+
+        assertThat(result.itemCount).isEqualTo(3)
+        assertThat(result.rows).hasSize(1)
+        val row = result.rows.single()
+        assertThat(row.targetId).isEqualTo(target.id)
+        assertThat(row.quantity).isEqualByComparingTo("1200.50")
+        assertThat(row.unitPrice).isEqualByComparingTo("30.00")
+        assertThat(result.failures).hasSize(1)
+        val failure = result.failures.single()
+        assertThat(failure.errorCode).isEqualTo("PURCHASE_ITEM_SOURCE_KEY_INVALID")
+        assertThat(failure.targetId).isEqualTo(target.id)
+        assertThat(result.excludedCount).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("단건 페이지의 공고번호가 target과 다르면 제외하지 않고 item 실패로 남긴다")
+    fun parse_directTargetMismatch_recordsTargetFailure() {
+        val payload =
+            json(
+                """{"response":{"body":{"items":{"item":{"bidNtceNo":"OTHER","bidNtceOrd":"00","bidClsfcNo":"1","prdctSno":"1"}}}}}""",
+            )
+
+        val result = parser.parse(payload, BidType.GOODS, NaraBidNoticeQueryType.BID_NOTICE_NO, listOf(target), target.id)
+
+        assertThat(result.rows).isEmpty()
+        assertThat(result.excludedCount).isZero()
+        assertThat(result.failures).hasSize(1)
+        val failure = result.failures.single()
+        assertThat(failure.targetId).isEqualTo(target.id)
+        assertThat(failure.errorCode).isEqualTo("PURCHASE_ITEM_TARGET_MISMATCH")
+    }
+
+    @Test
+    @DisplayName("정상 0건 단건 응답은 실패 없이 itemCount 0으로 해석한다")
+    fun parse_directNoRows_returnsEmptySuccessfulPage() {
+        val payload = json("""{"response":{"body":{"items":{}}}}""")
+
+        val result = parser.parse(payload, BidType.GOODS, NaraBidNoticeQueryType.BID_NOTICE_NO, listOf(target), target.id)
+
+        assertThat(result.itemCount).isZero()
+        assertThat(result.rows).isEmpty()
+        assertThat(result.failures).isEmpty()
+        assertThat(result.excludedCount).isZero()
+    }
+
+    @Test
+    @DisplayName("items.item이 배열이나 객체가 아니면 페이지 전체를 신뢰할 수 없는 오류다")
+    fun parse_invalidEnvelope_throwsPermanentPageError() {
+        val payload = json("""{"response":{"body":{"items":{"item":"invalid"}}}}""")
+
+        assertThatThrownBy {
+            parser.parse(payload, BidType.GOODS, NaraBidNoticeQueryType.REGISTERED_AT, listOf(target), null)
+        }.isInstanceOf(PurchaseItemEnvelopeException::class.java)
+    }
+
+    private fun json(value: String) = mapper.readTree(value)
+}

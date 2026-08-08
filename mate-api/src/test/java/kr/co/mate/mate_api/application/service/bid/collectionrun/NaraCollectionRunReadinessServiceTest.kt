@@ -6,6 +6,8 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmou
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationReadinessContext
+import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemCollectionPort
+import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.PurchaseItemTargetSummary
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobReadinessQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobReadinessResult
@@ -95,6 +97,39 @@ class NaraCollectionRunReadinessServiceTest {
         assertThat(result.sourcePayloadCount).isEqualTo(1)
         assertThat(result.itemCount).isZero()
         assertThat(result.readyToComplete).isTrue()
+    }
+
+    @Test
+    @DisplayName("구매품목 target 집계는 skipped를 포함한 선택 대상 등식을 검증한다")
+    fun getReadiness_purchaseItemTargetSummary_includesSkippedInSelectedEquation() {
+        val service =
+            service(
+                noticeCount = 7,
+                aggregate = aggregate(totalCount = 3, processedCount = 3, terminalCount = 3),
+                purchaseItemTargetSummary = PurchaseItemTargetSummary(7, 2, 1, 3, 1),
+            )
+
+        val result = service.getReadiness(query(NaraCollectionRunOperation.PURCHASE_ITEM))
+
+        assertThat(result.targetSummary?.selectedTargetCount).isEqualTo(7)
+        assertThat(result.targetSummary?.sourcePayloadReceivedTargetCount).isEqualTo(2)
+        assertThat(result.targetSummary?.externalCallFailedTargetCount).isEqualTo(1)
+        assertThat(result.targetSummary?.skippedTargetCount).isEqualTo(3)
+        assertThat(result.targetSummary?.missingTargetCount).isEqualTo(1)
+        assertThat(result.readyToComplete).isFalse()
+    }
+
+    @Test
+    @DisplayName("구매품목 target 집계가 skipped 포함 등식과 다르면 내부 오류로 거부한다")
+    fun getReadiness_purchaseItemTargetSummaryWithInvalidEquation_throwsInternalError() {
+        val service =
+            service(
+                noticeCount = 8,
+                aggregate = aggregate(totalCount = 3, processedCount = 3, terminalCount = 3),
+                purchaseItemTargetSummary = PurchaseItemTargetSummary(8, 2, 1, 3, 1),
+            )
+
+        assertInternalError { service.getReadiness(query(NaraCollectionRunOperation.PURCHASE_ITEM)) }
     }
 
     @Test
@@ -357,24 +392,32 @@ class NaraCollectionRunReadinessServiceTest {
         noticeCount: Long,
         aggregate: NaraSourcePayloadJobReadinessResult,
         targetSummary: BidNoticeBaseAmountCollectionRunOutcomeSummary? = null,
+        purchaseItemTargetSummary: PurchaseItemTargetSummary? = null,
     ): NaraCollectionRunService =
         service(
             context = { collectionRunId, operation -> context(collectionRunId, operation, noticeCount) },
             readiness = { aggregate },
             targetSummary = targetSummary,
+            purchaseItemTargetSummary = purchaseItemTargetSummary,
         )
 
     private fun service(
         context: (Long, NaraCollectionRunOperation) -> NaraCollectionRunOperationReadinessContext?,
         readiness: (NaraSourcePayloadJobReadinessQuery) -> NaraSourcePayloadJobReadinessResult,
         targetSummary: BidNoticeBaseAmountCollectionRunOutcomeSummary? = null,
+        purchaseItemTargetSummary: PurchaseItemTargetSummary? = null,
     ): NaraCollectionRunService =
         mock(BidNoticeBaseAmountCollectionRunTargetPort::class.java).let { runTargetPort ->
             `when`(runTargetPort.findOutcomeSummary(COLLECTION_RUN_ID)).thenReturn(targetSummary)
+            val purchaseItemCollectionPort = mock(BidNoticePurchaseItemCollectionPort::class.java)
+            purchaseItemTargetSummary?.let {
+                `when`(purchaseItemCollectionPort.findSummary(COLLECTION_RUN_ID)).thenReturn(it)
+            }
             NaraCollectionRunService(
                 port = collectionRunPort,
                 readinessContextPort = NaraCollectionRunOperationReadinessContextPort(context),
                 runTargetPort = runTargetPort,
+                purchaseItemCollectionPort = purchaseItemCollectionPort,
                 sourcePayloadJobReadinessPort = NaraSourcePayloadJobReadinessPort(readiness),
                 clock = Clock.systemUTC(),
             )

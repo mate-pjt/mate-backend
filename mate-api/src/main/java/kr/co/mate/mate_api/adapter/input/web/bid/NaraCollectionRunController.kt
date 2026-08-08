@@ -74,6 +74,7 @@ class NaraCollectionRunController(
             Airflow가 특정 작업을 끝까지 조회했음을 backend에 알린다.
             BID_NOTICE_LIST는 기준 공고 목록을 확정한다.
             LICENSE_LIMIT와 PARTICIPATION_REGION은 공고별 HAS_ROWS/NO_ROWS/FETCH_FAILED 상태를 확정한다.
+            PURCHASE_ITEM은 snapshot 전체를 reconcile해 공고별 현재 구매품목 section을 확정한다.
             """,
     )
     @PostMapping(

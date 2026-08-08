@@ -34,6 +34,21 @@ class AirflowManualCollectionClientTest {
                 AirflowProperties(
                     baseUrl = server.url("/").toString().removeSuffix("/"),
                     manualDagId = "manual-base-amount",
+                    purchaseItemManualDagId = "manual-purchase-item",
+                    authToken = "airflow-token",
+                    connectTimeout = Duration.ofSeconds(1),
+                    readTimeout = Duration.ofSeconds(1),
+                    retryDelay = 0,
+                ),
+            )
+
+        @Bean
+        fun purchaseItemClient(): AirflowPurchaseItemManualCollectionClient =
+            AirflowPurchaseItemManualCollectionClient(
+                AirflowProperties(
+                    baseUrl = server.url("/").toString().removeSuffix("/"),
+                    manualDagId = "manual-base-amount",
+                    purchaseItemManualDagId = "manual-purchase-item",
                     authToken = "airflow-token",
                     connectTimeout = Duration.ofSeconds(1),
                     readTimeout = Duration.ofSeconds(1),
@@ -44,6 +59,9 @@ class AirflowManualCollectionClientTest {
 
     @Autowired
     private lateinit var client: AirflowManualCollectionClient
+
+    @Autowired
+    private lateinit var purchaseItemClient: AirflowPurchaseItemManualCollectionClient
 
     private var requestCountBefore = 0
 
@@ -107,6 +125,79 @@ class AirflowManualCollectionClientTest {
         assertThatThrownBy { client.trigger(45L) }
             .isInstanceOf(AirflowTriggerRejectedException::class.java)
         assertThat(requestsMade()).isEqualTo(1)
+    }
+
+    @DisplayName("구매품목 수동 요청은 전용 DAG ID와 deterministic run ID로 제출한다")
+    @Test
+    fun purchaseItemTrigger_success_sendsDedicatedContract() {
+        server.enqueue(MockResponse().setResponseCode(200))
+
+        purchaseItemClient.trigger(61L, 3L)
+
+        val request = server.takeRequest()
+        assertThat(request.path).isEqualTo("/api/v2/dags/manual-purchase-item/dagRuns")
+        assertThat(request.getHeader("Authorization")).isEqualTo("Bearer airflow-token")
+        assertThat(request.body.readUtf8())
+            .contains("\"dag_run_id\":\"mate-purchase-item-manual-61-g3\"")
+            .contains("\"requestId\":61")
+            .contains("\"triggerGeneration\":3")
+    }
+
+    @DisplayName("구매품목 DAG run의 409 응답은 재제출 멱등 성공이다")
+    @Test
+    fun purchaseItemTrigger_conflict_isIdempotentSuccess() {
+        server.enqueue(MockResponse().setResponseCode(409))
+
+        assertThatCode { purchaseItemClient.trigger(62L, 4L) }.doesNotThrowAnyException()
+
+        assertThat(requestsMade()).isEqualTo(1)
+    }
+
+    @DisplayName("구매품목 429와 5xx는 각각 세 번 재시도한 뒤 일시 장애로 분류한다")
+    @Test
+    fun purchaseItemTrigger_temporaryFailures_retryThreeTimes() {
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(429)) }
+
+        assertThatThrownBy { purchaseItemClient.trigger(63L, 1L) }
+            .isInstanceOf(AirflowTemporarilyUnavailableException::class.java)
+        assertThat(requestsMade()).isEqualTo(3)
+
+        requestCountBefore = server.requestCount
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(503)) }
+
+        assertThatThrownBy { purchaseItemClient.trigger(64L, 1L) }
+            .isInstanceOf(AirflowTemporarilyUnavailableException::class.java)
+        assertThat(requestsMade()).isEqualTo(3)
+    }
+
+    @DisplayName("구매품목 대표 4xx는 재시도하지 않고 영구 거부로 분류한다")
+    @Test
+    fun purchaseItemTrigger_nonRetryable4xx_rejectsOnce() {
+        server.enqueue(MockResponse().setResponseCode(400))
+
+        assertThatThrownBy { purchaseItemClient.trigger(65L, 1L) }
+            .isInstanceOf(AirflowTriggerRejectedException::class.java)
+        assertThat(requestsMade()).isEqualTo(1)
+    }
+
+    @DisplayName("구매품목 Airflow 연결 실패는 일시 장애로 분류한다")
+    @Test
+    fun purchaseItemTrigger_connectionFailure_isTemporary() {
+        val unavailable =
+            AirflowPurchaseItemManualCollectionClient(
+                AirflowProperties(
+                    baseUrl = "http://127.0.0.1:1",
+                    manualDagId = "manual-base-amount",
+                    purchaseItemManualDagId = "manual-purchase-item",
+                    authToken = "",
+                    connectTimeout = Duration.ofMillis(100),
+                    readTimeout = Duration.ofMillis(100),
+                    retryDelay = 0,
+                ),
+            )
+
+        assertThatThrownBy { unavailable.trigger(66L, 1L) }
+            .isInstanceOf(AirflowTemporarilyUnavailableException::class.java)
     }
 
     private fun requestsMade(): Int = server.requestCount - requestCountBefore

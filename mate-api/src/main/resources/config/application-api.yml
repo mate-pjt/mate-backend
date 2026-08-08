@@ -7,6 +7,7 @@ mate:
     airflow:
       base-url: ${MATE_AIRFLOW_BASE_URL:http://localhost:8081}
       manual-dag-id: ${MATE_AIRFLOW_MANUAL_DAG_ID:mate-base-amount-manual}
+      purchase-item-manual-dag-id: ${MATE_AIRFLOW_PURCHASE_ITEM_MANUAL_DAG_ID:nara_bid_notice_purchase_item_manual}
       auth-token: ${MATE_AIRFLOW_AUTH_TOKEN:}
       connect-timeout: ${MATE_AIRFLOW_CONNECT_TIMEOUT:3s}
       read-timeout: ${MATE_AIRFLOW_READ_TIMEOUT:10s}

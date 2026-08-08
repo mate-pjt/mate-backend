@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.Nar
 import kr.co.mate.mate_api.application.service.bid.baseamount.job.BidNoticeBaseAmountSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeListSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobPolicy
+import kr.co.mate.mate_api.application.service.bid.purchaseitem.job.BidNoticePurchaseItemSourcePayloadJobPolicy
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.config.properties.SourcePayloadProperties
 import org.assertj.core.api.Assertions.assertThat
@@ -32,6 +33,7 @@ class NaraSourcePayloadJobRecoveryServiceTest {
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(SourcePayloadProperties())
     private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(SourcePayloadProperties())
     private val baseAmountPolicy = BidNoticeBaseAmountSourcePayloadJobPolicy(SourcePayloadProperties())
+    private val purchaseItemPolicy = BidNoticePurchaseItemSourcePayloadJobPolicy(SourcePayloadProperties())
     private val policy =
         object : NaraSourcePayloadJobPolicy {
             override val payloadType = NaraSourcePayloadType.PARTICIPATION_REGION
@@ -104,7 +106,7 @@ class NaraSourcePayloadJobRecoveryServiceTest {
             processingJobPort = port,
             policyRegistry =
                 NaraSourcePayloadJobPolicyRegistry(
-                    listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy),
+                    listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy, purchaseItemPolicy),
                 ),
             dispatcher = dispatcher,
             exhaustedFailureService =

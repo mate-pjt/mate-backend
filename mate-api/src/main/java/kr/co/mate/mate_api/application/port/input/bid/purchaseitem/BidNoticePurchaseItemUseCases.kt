@@ -1,0 +1,161 @@
+package kr.co.mate.mate_api.application.port.input.bid.purchaseitem
+
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
+import tools.jackson.databind.JsonNode
+import java.math.BigDecimal
+import java.time.OffsetDateTime
+import java.util.UUID
+
+/** 현재 Run의 물품·용역 공고를 immutable 구매품목 target snapshot으로 확정한다. */
+fun interface BidNoticePurchaseItemTargetSnapshotUseCase {
+    fun create(collectionRunId: Long): BidNoticePurchaseItemTargetSnapshotResult
+}
+
+data class BidNoticePurchaseItemTargetSnapshotResult(
+    val collectionRunId: Long,
+    val selectedTargetCount: Int,
+    val goodsTargetCount: Int,
+    val serviceTargetCount: Int,
+    val duplicate: Boolean,
+)
+
+/** Airflow가 전달한 구매품목 원문 한 페이지를 공통 Job과 함께 접수한다. */
+fun interface BidNoticePurchaseItemSourcePayloadIngestionUseCase {
+    fun ingest(command: BidNoticePurchaseItemSourcePayloadIngestCommand): BidNoticePurchaseItemSourcePayloadIngestResult
+}
+
+data class BidNoticePurchaseItemSourcePayloadIngestCommand(
+    val source: String,
+    val operation: BidNoticePurchaseItemSourceOperation,
+    val collectionMode: NaraCollectionMode,
+    val requestKey: String,
+    val requestParams: JsonNode,
+    val payloadJson: JsonNode,
+    val fetchedAt: OffsetDateTime,
+    val collectionRunId: Long,
+    val collectionOperation: NaraCollectionRunOperation,
+    val collectionTargetId: Long?,
+    val targetPageCount: Int?,
+    val manualCollectionRequestId: Long?,
+    val manualProcessingToken: UUID?,
+)
+
+data class BidNoticePurchaseItemSourcePayloadIngestResult(
+    val sourcePayloadId: Long,
+    val processingJobId: Long,
+    val requestKey: String,
+    val status: NaraSourcePayloadJobStatus,
+    val duplicate: Boolean,
+)
+
+/** Pipeline이 나라장터 최종 호출 실패를 target outcome으로 멱등 보고한다. */
+fun interface BidNoticePurchaseItemCollectionFailureUseCase {
+    fun report(command: BidNoticePurchaseItemCollectionFailureCommand): BidNoticePurchaseItemCollectionFailureResult
+}
+
+data class BidNoticePurchaseItemCollectionFailureCommand(
+    val collectionRunId: Long,
+    val collectionTargetId: Long,
+    val directRequestKey: String,
+    val errorCode: String,
+    val errorMessage: String,
+    val failedAt: OffsetDateTime,
+    val manualCollectionRequestId: Long?,
+    val manualProcessingToken: UUID?,
+)
+
+data class BidNoticePurchaseItemCollectionFailureResult(
+    val collectionRunId: Long,
+    val collectionTargetId: Long,
+    val outcome: String,
+    val duplicate: Boolean,
+)
+
+/** Window Job 종료 뒤 아직 원문 결과가 없는 target을 요청 상한까지 반환한다. */
+fun interface BidNoticePurchaseItemUnresolvedTargetUseCase {
+    fun find(
+        collectionRunId: Long,
+        limit: Int,
+    ): BidNoticePurchaseItemUnresolvedTargetsResult
+}
+
+data class BidNoticePurchaseItemUnresolvedTargetsResult(
+    val collectionRunId: Long,
+    val limit: Int,
+    val targets: List<BidNoticePurchaseItemUnresolvedTarget>,
+)
+
+data class BidNoticePurchaseItemUnresolvedTarget(
+    val targetId: Long,
+    val bidNoticeId: Long,
+    val bidNtceNo: String,
+    val bidNtceOrd: String,
+    val businessType: BidType,
+    val directRequestKey: String,
+)
+
+/** 사용자에게 공고별 현재 구매품목 section을 페이지로 제공한다. */
+fun interface BidNoticePurchaseItemQueryUseCase {
+    fun get(query: BidNoticePurchaseItemQuery): BidNoticePurchaseItemSectionResult
+}
+
+data class BidNoticePurchaseItemQuery(
+    val bidNoticeId: Long,
+    val page: Int,
+    val size: Int,
+) {
+    val offset: Int get() = page * size
+}
+
+data class BidNoticePurchaseItemSectionResult(
+    val bidNoticeId: Long,
+    val businessType: BidType,
+    val status: BidNoticeEnrichmentStatus,
+    val sourceVersionAt: OffsetDateTime?,
+    val lastSuccessfulCollectedAt: OffsetDateTime?,
+    val summary: Summary,
+    val items: List<Item>,
+    val page: Int,
+    val size: Int,
+    val totalElements: Long,
+) {
+    val totalPages: Int get() = if (totalElements == 0L) 0 else ((totalElements - 1) / size + 1).toInt()
+
+    data class Summary(
+        val itemCount: Long,
+        val totalQuantity: BigDecimal?,
+        val totalAmount: BigDecimal?,
+        val minUnitPrice: BigDecimal?,
+        val maxUnitPrice: BigDecimal?,
+    )
+
+    data class Item(
+        val bidClsfcNo: String,
+        val productSequenceNo: Int,
+        val itemClassificationNo: String?,
+        val itemClassificationName: String?,
+        val detailedItemNo: String?,
+        val detailedItemName: String?,
+        val specification: String?,
+        val quantity: BigDecimal?,
+        val unit: String?,
+        val unitPrice: BigDecimal?,
+        val deliveryDeadline: String?,
+        val deliveryDays: Int?,
+        val deliveryPlace: String?,
+        val deliveryCondition: String?,
+    )
+}
+
+internal fun BidNoticePurchaseItemSourcePayloadIngestCommand.queryType(): NaraBidNoticeQueryType =
+    when (requestParams.path("inqryDiv").asText()) {
+        "1" -> NaraBidNoticeQueryType.REGISTERED_AT
+        "2" -> NaraBidNoticeQueryType.BID_NOTICE_NO
+        else -> throw IllegalArgumentException("inqryDiv는 1 또는 2여야 합니다.")
+    }

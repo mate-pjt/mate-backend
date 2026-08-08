@@ -17,10 +17,11 @@ data class NaraCollectionRunOperationReadinessResult(
     val readyToComplete: Boolean,
 )
 
-/** 자동 BASE_AMOUNT Run snapshot에서 집계한 대상별 결과 도착 상태다. */
+/** 자동 수집 Run snapshot의 수신, 실패, 제외와 미도착 대상 수를 집계한 결과다. */
 data class NaraCollectionRunTargetSummary(
     val selectedTargetCount: Long,
     val sourcePayloadReceivedTargetCount: Long,
     val externalCallFailedTargetCount: Long,
+    val skippedTargetCount: Long,
     val missingTargetCount: Long,
 )

@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.global.config
 
+import kr.co.mate.mate_api.global.config.properties.AirflowProperties
 import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
 import kr.co.mate.mate_api.global.config.properties.JwtProperties
 import kr.co.mate.mate_api.global.config.properties.NaraMarketProperties
@@ -19,6 +20,16 @@ class PropertiesBindingTest {
             .withInitializer(ConfigDataApplicationContextInitializer())
             .withConfiguration(AutoConfigurations.of(ConfigurationPropertiesAutoConfiguration::class.java))
             .withUserConfiguration(AppConfig::class.java)
+
+    @Test
+    @DisplayName("구매품목 수동 Airflow 기본 DAG ID는 pipeline dag_id와 일치한다")
+    fun airflowPurchaseItemManualDagIdBinding() {
+        contextRunner.run { context ->
+            val airflowProperties = context.getBean(AirflowProperties::class.java)
+
+            assertThat(airflowProperties.purchaseItemManualDagId).isEqualTo("nara_bid_notice_purchase_item_manual")
+        }
+    }
 
     @Test
     @DisplayName("JWT 설정이 application-api.yml에서 정상적으로 바인딩된다")

@@ -13,11 +13,13 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCol
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationReadinessContext
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
+import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemCollectionPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobReadinessQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobReadinessResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentType
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
@@ -51,6 +53,7 @@ import java.time.OffsetDateTime
 class NaraCollectionRunPersistenceAdapter(
     private val dsl: DSLContext,
     private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort,
+    private val purchaseItemCollectionPort: BidNoticePurchaseItemCollectionPort,
     private val sourcePayloadJobReadinessPort: NaraSourcePayloadJobReadinessPort,
 ) : NaraCollectionRunPort,
     NaraCollectionRunOperationAcceptancePort,
@@ -155,6 +158,7 @@ class NaraCollectionRunPersistenceAdapter(
                 NaraCollectionRunOperation.LICENSE_LIMIT -> completeLicenseLimit(operation, command.completedAt)
                 NaraCollectionRunOperation.PARTICIPATION_REGION -> completeParticipationRegion(operation, command.completedAt)
                 NaraCollectionRunOperation.BASE_AMOUNT -> completeBaseAmount(operation, command.completedAt)
+                NaraCollectionRunOperation.PURCHASE_ITEM -> completePurchaseItem(operation, command.completedAt)
                 else -> invalidInput("아직 완료 처리를 지원하지 않는 수집 작업입니다. operation=${command.operation}")
             }
             refreshRunStatus(run.idOrThrow(), command.completedAt)
@@ -467,6 +471,70 @@ class NaraCollectionRunPersistenceAdapter(
                 },
         )
     }
+
+    /** 모든 구매품목 Job과 target outcome을 검산한 뒤 현재 목록을 한 transaction에서 교체한다. */
+    private fun completePurchaseItem(
+        operation: NaraCollectionRunOperationsRecord,
+        completedAt: OffsetDateTime,
+    ) {
+        val collectionRunId = operation.collectionRunIdOrThrow()
+        val collectionMode =
+            dsl
+                .select(NARA_COLLECTION_RUNS.COLLECTION_MODE)
+                .from(NARA_COLLECTION_RUNS)
+                .where(NARA_COLLECTION_RUNS.ID.eq(collectionRunId))
+                .fetchOne(NARA_COLLECTION_RUNS.COLLECTION_MODE)
+                ?.let {
+                    runCatching { NaraCollectionMode.valueOf(it) }
+                        .getOrElse { persistenceError("지원하지 않는 수집 모드입니다. collectionMode=$it") }
+                } ?: persistenceError("구매품목 Run의 수집 모드가 없습니다.")
+        if (collectionMode != NaraCollectionMode.MANUAL_REPAIR) {
+            ensureBidNoticeListAllowsEnrichment(collectionRunId, "구매품목")
+        }
+        purchaseItemCollectionPort.terminalizeDeletedTargets(collectionRunId, completedAt)
+        val summary = purchaseItemCollectionPort.findSummary(collectionRunId, lock = true)
+        val readiness = findPurchaseItemReadiness(collectionRunId)
+        if (readiness.pendingCount > 0) invalidInput("구매품목 원문 처리가 아직 끝나지 않았습니다. pending=${readiness.pendingCount}")
+        if (readiness.failedCount > 0) invalidInput("구매품목 원문 처리에 최종 실패가 있습니다. failed=${readiness.failedCount}")
+        if (summary.missingTargetCount > 0) invalidInput("구매품목 결과가 도착하지 않은 target이 있습니다. missing=${summary.missingTargetCount}")
+        if (readiness.terminalCount != readiness.totalCount || readiness.invalidTerminalItemCountJobCount > 0) {
+            persistenceError("구매품목 Job terminal 집계가 올바르지 않습니다. readiness=$readiness")
+        }
+        val reconciled = purchaseItemCollectionPort.reconcile(collectionRunId, completedAt)
+        val allFailed = reconciled.selectedCount > 0 && reconciled.failedRetainedCount == reconciled.selectedCount
+        val partiallyFailed = reconciled.failedRetainedCount > 0 || readiness.partiallyProcessedCount > 0
+        updateOperation(
+            operation = operation,
+            status =
+                when {
+                    allFailed -> NaraCollectionRunOperationStatus.FAILED
+                    partiallyFailed -> NaraCollectionRunOperationStatus.PARTIALLY_FAILED
+                    else -> NaraCollectionRunOperationStatus.COMPLETED
+                },
+            totalCount = reconciled.selectedCount,
+            fetchedCount = reconciled.appliedCount,
+            sourcePayloadCount = toIntExact(readiness.totalCount, "구매품목 원문 처리 Job 수"),
+            completedAt = completedAt,
+            errorCode = if (allFailed) "PURCHASE_ITEM_ALL_TARGETS_FAILED" else null,
+            errorMessage =
+                when {
+                    allFailed -> "모든 구매품목 target 수집에 실패했습니다."
+                    partiallyFailed ->
+                        "구매품목 target 또는 item 일부 처리에 실패했습니다. " +
+                            "failedTargetCount=${reconciled.failedRetainedCount}, " +
+                            "failedItemCount=${readiness.failedItemCount}"
+                    else -> null
+                },
+        )
+    }
+
+    private fun findPurchaseItemReadiness(collectionRunId: Long): NaraSourcePayloadJobReadinessResult =
+        sourcePayloadJobReadinessPort.findReadiness(
+            NaraSourcePayloadJobReadinessQuery(
+                collectionRunId,
+                NaraCollectionRunOperation.PURCHASE_ITEM,
+            ),
+        )
 
     private fun completeAutomaticBaseAmount(
         operation: NaraCollectionRunOperationsRecord,
@@ -919,6 +987,8 @@ class NaraCollectionRunPersistenceAdapter(
                         }
                     NaraCollectionRunOperation.BASE_AMOUNT ->
                         toIntExact(findBaseAmountReadiness(collectionRunId).failedItemCount, "기초금액 원문 실패 item 수")
+                    NaraCollectionRunOperation.PURCHASE_ITEM ->
+                        toIntExact(findPurchaseItemReadiness(collectionRunId).failedItemCount, "구매품목 원문 실패 item 수")
                     else -> 0
                 },
             duplicate = duplicate,
