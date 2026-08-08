@@ -136,8 +136,8 @@ class BidNoticeBaseAmountManualCollectionServiceTest {
                 base.copy(bidNoticeId = -1),
                 base.copy(requestedByPrincipal = "\t"),
                 base.copy(requestedByPrincipal = "p".repeat(101)),
-                base.copy(requestedByMemberId = 0),
-                base.copy(requestedByMemberId = -1),
+                base.copy(requestedByOperatorId = 0),
+                base.copy(requestedByOperatorId = -1),
             )
 
         invalidCommands.forEach { invalid ->
@@ -213,7 +213,7 @@ class BidNoticeBaseAmountManualCollectionServiceTest {
             bidNoticeId = BID_NOTICE_ID,
             targetType = TARGET_TYPE,
             requestedByPrincipal = "internal-api",
-            requestedByMemberId = null,
+            requestedByOperatorId = null,
         )
 
     private fun record(command: BidNoticeBaseAmountManualCollectionInsertCommand): BidNoticeBaseAmountManualCollectionRecord =

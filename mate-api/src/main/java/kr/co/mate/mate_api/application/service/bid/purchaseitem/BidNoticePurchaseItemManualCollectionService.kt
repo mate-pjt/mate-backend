@@ -94,7 +94,7 @@ class BidNoticePurchaseItemManualCollectionService(
                     run.collectionRunId,
                     target.id,
                     command.requestedByPrincipal.trim(),
-                    command.requestedByMemberId,
+                    command.requestedByOperatorId,
                     createdAt,
                 ),
             )
@@ -279,7 +279,9 @@ class BidNoticePurchaseItemManualCollectionService(
         ) {
             invalidInput("요청자 principal이 올바르지 않습니다.")
         }
-        if (command.requestedByMemberId != null && command.requestedByMemberId <= 0) invalidInput("requestedByMemberId는 양수여야 합니다.")
+        if (command.requestedByOperatorId != null && command.requestedByOperatorId <= 0) {
+            invalidInput("requestedByOperatorId는 양수여야 합니다.")
+        }
     }
 
     private fun validateFailure(command: BidNoticePurchaseItemManualCollectionFailureCommand) {

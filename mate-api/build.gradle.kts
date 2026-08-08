@@ -62,7 +62,7 @@ dependencies {
     implementation("tools.jackson.module:jackson-module-kotlin")
     compileOnly("org.projectlombok:lombok")
     implementation("org.jetbrains.kotlin:kotlin-lombok:2.2.0")
-    runtimeOnly("org.postgresql:postgresql")
+    implementation("org.postgresql:postgresql")
     add(jooqCodegenSourceSet.implementationConfigurationName, "org.jooq:jooq-codegen")
     add(jooqCodegenSourceSet.implementationConfigurationName, "org.flywaydb:flyway-core")
     add(jooqCodegenSourceSet.implementationConfigurationName, "org.flywaydb:flyway-database-postgresql")
@@ -198,7 +198,6 @@ tasks.jacocoTestCoverageVerification {
                     "kr.co.mate.mate_api.adapter.out.persistence.bid." +
                         "BidNoticeBaseAmountManualCollectionPersistenceAdapter.findStaleProcessing.1",
                     "kr.co.mate.mate_api.generated.jooq.*",
-                    "kr.co.mate.mate_api.domain.member.entity.Member",
                     "*.MateApiApplication",
                     "*.MateApiApplicationKt",
                     "*.DefaultImpls",

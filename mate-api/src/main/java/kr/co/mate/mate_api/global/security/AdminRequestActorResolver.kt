@@ -5,7 +5,7 @@ import org.springframework.stereotype.Component
 
 data class AdminRequestActor(
     val principal: String,
-    val memberId: Long?,
+    val operatorId: Long?,
 )
 
 fun interface AdminRequestActorResolver {
@@ -18,6 +18,6 @@ class InternalAdminRequestActorResolver : AdminRequestActorResolver {
     override fun resolve(authentication: Authentication): AdminRequestActor =
         AdminRequestActor(
             principal = authentication.name,
-            memberId = null,
+            operatorId = null,
         )
 }

@@ -13,7 +13,7 @@ data class PurchaseItemManualCollectionInsertCommand(
     val collectionRunId: Long,
     val collectionTargetId: Long,
     val requestedByPrincipal: String,
-    val requestedByMemberId: Long?,
+    val requestedByOperatorId: Long?,
     val createdAt: OffsetDateTime,
 )
 

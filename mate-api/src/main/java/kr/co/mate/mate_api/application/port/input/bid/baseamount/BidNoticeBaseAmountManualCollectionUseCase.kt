@@ -15,7 +15,7 @@ data class BidNoticeBaseAmountManualCollectionCreateCommand(
     val bidNoticeId: Long,
     val targetType: BidNoticeBaseAmountCollectionTargetType,
     val requestedByPrincipal: String,
-    val requestedByMemberId: Long?,
+    val requestedByOperatorId: Long?,
 )
 
 data class BidNoticeBaseAmountManualCollectionCreateResult(

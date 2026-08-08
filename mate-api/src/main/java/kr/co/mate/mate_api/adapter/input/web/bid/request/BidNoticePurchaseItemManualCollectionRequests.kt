@@ -20,7 +20,7 @@ data class BidNoticePurchaseItemManualCollectionCreateRequest(
             idempotencyKey,
             bidNoticeId,
             actor.principal,
-            actor.memberId,
+            actor.operatorId,
         )
 }
 

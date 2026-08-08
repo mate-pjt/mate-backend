@@ -165,7 +165,7 @@ class BidNoticeBaseAmountAdminQueryService(
             lastErrorCode = lastErrorCode,
             lastErrorMessage = lastErrorMessage,
             requestedByPrincipal = requestedByPrincipal,
-            requestedByMemberId = requestedByMemberId,
+            requestedByOperatorId = requestedByOperatorId,
             createdAt = createdAt,
         )
 

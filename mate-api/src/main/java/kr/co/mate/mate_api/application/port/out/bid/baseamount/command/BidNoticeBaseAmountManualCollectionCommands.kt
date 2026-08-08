@@ -13,7 +13,7 @@ data class BidNoticeBaseAmountManualCollectionInsertCommand(
     val collectionRunId: Long,
     val requestKey: String,
     val requestedByPrincipal: String,
-    val requestedByMemberId: Long?,
+    val requestedByOperatorId: Long?,
     val createdAt: OffsetDateTime,
 )
 
