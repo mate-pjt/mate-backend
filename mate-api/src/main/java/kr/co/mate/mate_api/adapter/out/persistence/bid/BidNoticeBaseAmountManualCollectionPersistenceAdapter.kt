@@ -85,8 +85,8 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapter(
                     BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.REQUESTED_BY_PRINCIPAL,
                     command.requestedByPrincipal,
                 ).set(
-                    BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.REQUESTED_BY_MEMBER_ID,
-                    command.requestedByMemberId,
+                    BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.REQUESTED_BY_OPERATOR_ID,
+                    command.requestedByOperatorId,
                 ).set(BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.CREATED_AT, command.createdAt)
                 .set(BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.UPDATED_AT, command.createdAt)
                 .returning(BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.ID)

@@ -78,6 +78,7 @@ class BidNoticeBaseAmountAdminQueryPersistenceAdapterTest {
             "DELETE FROM nara_collection_runs WHERE collection_run_key LIKE 'admin-query-test-%'",
         )
         jdbcTemplate.update("DELETE FROM bid_notices WHERE bid_ntce_no LIKE 'AQ%'")
+        jdbcTemplate.update("DELETE FROM platform_operators WHERE login_id LIKE 'admin-query-test-%'")
     }
 
     @DisplayName("대상 목록은 BASE_AMOUNT와 A_VALUE를 함께 정렬·필터링하고 없는 기술 상태는 ACTIVE로 읽는다")
@@ -149,7 +150,8 @@ class BidNoticeBaseAmountAdminQueryPersistenceAdapterTest {
         val collectionRunId = insertCollectionRun()
         val requestKey = "admin-query-test-manual"
         val jobId = insertJob(collectionRunId, requestKey)
-        val requestId = insertSucceededManualRequest(bidNoticeId, collectionRunId, jobId, requestKey)
+        val operatorId = insertPlatformOperator()
+        val requestId = insertSucceededManualRequest(bidNoticeId, collectionRunId, jobId, requestKey, operatorId)
         insertPayload(requestId, bidNoticeId, collectionRunId, jobId, requestKey)
 
         val page =
@@ -165,6 +167,8 @@ class BidNoticeBaseAmountAdminQueryPersistenceAdapterTest {
 
         assertThat(page.totalElements).isOne()
         assertThat(page.items.single().requestId).isEqualTo(requestId)
+        assertThat(page.items.single().requestedByOperatorId).isEqualTo(operatorId)
+        assertThat(detail?.request?.requestedByOperatorId).isEqualTo(operatorId)
         assertThat(detail?.job?.jobId).isEqualTo(jobId)
         assertThat(detail?.job?.status).isEqualTo(NaraSourcePayloadJobStatus.PROCESSED)
         assertThat(detail?.sourcePayload?.manualCollectionRequestId).isEqualTo(requestId)
@@ -311,14 +315,16 @@ class BidNoticeBaseAmountAdminQueryPersistenceAdapterTest {
         collectionRunId: Long,
         jobId: Long,
         requestKey: String,
+        operatorId: Long,
     ): Long =
         jdbcTemplate.queryForObject(
             """
             INSERT INTO bid_notice_base_amount_manual_collection_requests (
                 manual_execution_id, idempotency_key, bid_notice_id, target_type, status,
                 collection_run_id, request_key, processing_job_id, processing_token,
-                processing_started_at, requested_by_principal, completed_at, created_at, updated_at
-            ) VALUES (?, ?, ?, 'BASE_AMOUNT', 'SUCCEEDED', ?, ?, ?, ?, ?, 'operator', ?, ?, ?)
+                processing_started_at, requested_by_principal, requested_by_operator_id,
+                completed_at, created_at, updated_at
+            ) VALUES (?, ?, ?, 'BASE_AMOUNT', 'SUCCEEDED', ?, ?, ?, ?, ?, 'operator', ?, ?, ?, ?)
             RETURNING id
             """.trimIndent(),
             Long::class.java,
@@ -330,10 +336,22 @@ class BidNoticeBaseAmountAdminQueryPersistenceAdapterTest {
             jobId,
             UUID.randomUUID(),
             NOW.minusMinutes(2),
+            operatorId,
             NOW,
             NOW.minusMinutes(3),
             NOW,
         ) ?: error("관리자 조회 수동 요청을 저장할 수 없습니다.")
+
+    private fun insertPlatformOperator(): Long =
+        jdbcTemplate.queryForObject(
+            """
+            INSERT INTO platform_operators (login_id, password_hash, name)
+            VALUES (?, 'encoded-password', '관리자 조회 운영자')
+            RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+            "admin-query-test-${UUID.randomUUID()}",
+        ) ?: error("관리자 조회 PlatformOperator 테스트 데이터를 저장할 수 없습니다.")
 
     private fun insertPayload(
         requestId: Long,

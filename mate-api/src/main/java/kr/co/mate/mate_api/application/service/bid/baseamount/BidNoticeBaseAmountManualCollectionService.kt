@@ -83,7 +83,7 @@ class BidNoticeBaseAmountManualCollectionService(
                             bidNoticeId = command.bidNoticeId,
                         ),
                     requestedByPrincipal = command.requestedByPrincipal.trim(),
-                    requestedByMemberId = command.requestedByMemberId,
+                    requestedByOperatorId = command.requestedByOperatorId,
                     createdAt = createdAt,
                 ),
             )
@@ -143,8 +143,8 @@ class BidNoticeBaseAmountManualCollectionService(
         if (requestedByPrincipal.isBlank() || requestedByPrincipal.trim().length > 100) {
             invalidInput("요청자 principal은 1자 이상 100자 이하여야 합니다.")
         }
-        if (requestedByMemberId != null && requestedByMemberId <= 0) {
-            invalidInput("requestedByMemberId는 양수여야 합니다.")
+        if (requestedByOperatorId != null && requestedByOperatorId <= 0) {
+            invalidInput("requestedByOperatorId는 양수여야 합니다.")
         }
     }
 

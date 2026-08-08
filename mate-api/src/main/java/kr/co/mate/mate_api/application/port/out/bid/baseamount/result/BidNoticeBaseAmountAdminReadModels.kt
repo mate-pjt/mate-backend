@@ -64,7 +64,7 @@ data class BidNoticeBaseAmountManualCollectionAdminReadModel(
     val lastErrorCode: String?,
     val lastErrorMessage: String?,
     val requestedByPrincipal: String,
-    val requestedByMemberId: Long?,
+    val requestedByOperatorId: Long?,
     val createdAt: OffsetDateTime,
 )
 

@@ -33,5 +33,5 @@ fun BidNoticeBaseAmountManualCollectionCreateRequest.toCommand(
         bidNoticeId = bidNoticeId,
         targetType = targetType,
         requestedByPrincipal = actor.principal,
-        requestedByMemberId = actor.memberId,
+        requestedByOperatorId = actor.operatorId,
     )

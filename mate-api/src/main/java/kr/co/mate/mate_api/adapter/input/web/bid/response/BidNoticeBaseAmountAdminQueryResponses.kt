@@ -95,7 +95,7 @@ data class BidNoticeBaseAmountManualCollectionAdminItemResponse(
     val lastErrorCode: String?,
     val lastErrorMessage: String?,
     val requestedByPrincipal: String,
-    val requestedByMemberId: Long?,
+    val requestedByOperatorId: Long?,
     val createdAt: OffsetDateTime,
 )
 
@@ -206,23 +206,23 @@ private fun BidNoticeBaseAmountCollectionFailureHistoryItem.toResponse() =
 
 private fun BidNoticeBaseAmountManualCollectionAdminItem.toResponse() =
     BidNoticeBaseAmountManualCollectionAdminItemResponse(
-        requestId,
-        manualExecutionId,
-        bidNoticeId,
-        bidNtceNo,
-        bidNtceOrd,
-        bidNtceNm,
-        targetType,
-        status,
-        collectionRunId,
-        processingJobId,
-        processingStartedAt,
-        completedAt,
-        lastErrorCode,
-        lastErrorMessage,
-        requestedByPrincipal,
-        requestedByMemberId,
-        createdAt,
+        requestId = requestId,
+        manualExecutionId = manualExecutionId,
+        bidNoticeId = bidNoticeId,
+        bidNtceNo = bidNtceNo,
+        bidNtceOrd = bidNtceOrd,
+        bidNtceNm = bidNtceNm,
+        targetType = targetType,
+        status = status,
+        collectionRunId = collectionRunId,
+        processingJobId = processingJobId,
+        processingStartedAt = processingStartedAt,
+        completedAt = completedAt,
+        lastErrorCode = lastErrorCode,
+        lastErrorMessage = lastErrorMessage,
+        requestedByPrincipal = requestedByPrincipal,
+        requestedByOperatorId = requestedByOperatorId,
+        createdAt = createdAt,
     )
 
 private fun BidNoticeBaseAmountManualCollectionJobAuditItem.toResponse() =

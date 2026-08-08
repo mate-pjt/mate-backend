@@ -67,6 +67,7 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapterTest {
             "DELETE FROM nara_collection_runs WHERE collection_run_key LIKE 'manual-persistence-test-%'",
         )
         jdbcTemplate.update("DELETE FROM bid_notices WHERE bid_ntce_no LIKE 'MP%'")
+        jdbcTemplate.update("DELETE FROM platform_operators WHERE login_id LIKE 'manual-persistence-test-%'")
     }
 
     @DisplayName("동시에 같은 PENDING 요청을 claim해도 한 worker만 processing token을 획득한다")
@@ -189,6 +190,7 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapterTest {
         val idempotencyKey = "manual-persistence-test-${UUID.randomUUID()}"
         val requestKey = "BASE_AMOUNT_MANUAL:$collectionRunId:BASE_AMOUNT:$bidNoticeId"
         val manualExecutionId = UUID.randomUUID()
+        val operatorId = insertPlatformOperator()
 
         val notice = TransactionTemplate(transactionManager).execute { port.lockActiveNotice(bidNoticeId) }
         port.lockIdempotencyKey(idempotencyKey)
@@ -203,7 +205,7 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapterTest {
                     collectionRunId = collectionRunId,
                     requestKey = requestKey,
                     requestedByPrincipal = "operator",
-                    requestedByMemberId = null,
+                    requestedByOperatorId = operatorId,
                     createdAt = NOW,
                 ),
             )
@@ -215,6 +217,13 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapterTest {
         assertThat(port.findActive(bidNoticeId, BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT)).isEqualTo(inserted)
         assertThat(port.findPending(1).map { it.requestId }).contains(inserted.requestId)
         assertThat(port.findByIdForUpdate(inserted.requestId)).isEqualTo(inserted)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT requested_by_operator_id FROM bid_notice_base_amount_manual_collection_requests WHERE id = ?",
+                Long::class.java,
+                inserted.requestId,
+            ),
+        ).isEqualTo(operatorId)
     }
 
     @DisplayName("현재 token만 처리 Job을 연결하고 해당 Job으로 요청을 잠금 조회할 수 있다")
@@ -434,6 +443,17 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapterTest {
             Long::class.java,
             "manual-persistence-test-job-${UUID.randomUUID()}",
         ) ?: error("Job 테스트 데이터를 저장할 수 없습니다.")
+
+    private fun insertPlatformOperator(): Long =
+        jdbcTemplate.queryForObject(
+            """
+            INSERT INTO platform_operators (login_id, password_hash, name)
+            VALUES (?, 'encoded-password', '수동 요청 운영자')
+            RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+            "manual-persistence-test-${UUID.randomUUID()}",
+        ) ?: error("수동 요청 PlatformOperator 테스트 데이터를 저장할 수 없습니다.")
 
     private fun findRequest(requestId: Long): Map<String, Any?> =
         jdbcTemplate.queryForMap(

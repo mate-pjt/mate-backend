@@ -65,7 +65,7 @@ class BidNoticeBaseAmountOperationsControllersTest {
                         null,
                     )
             }
-        val actorResolver = AdminRequestActorResolver { AdminRequestActor(it.name, 11L) }
+        val actorResolver = AdminRequestActorResolver { AdminRequestActor(principal = it.name, operatorId = 11L) }
         val controller = BidNoticeBaseAmountManualCollectionController(createUseCase, queryUseCase, actorResolver)
 
         val created =
@@ -82,7 +82,7 @@ class BidNoticeBaseAmountOperationsControllersTest {
 
         assertThat(created.statusCode).isEqualTo(HttpStatus.ACCEPTED)
         assertThat(capturedCreate?.requestedByPrincipal).isEqualTo("operator")
-        assertThat(capturedCreate?.requestedByMemberId).isEqualTo(11L)
+        assertThat(capturedCreate?.requestedByOperatorId).isEqualTo(11L)
         assertThat(
             page.body
                 ?.data
@@ -90,6 +90,13 @@ class BidNoticeBaseAmountOperationsControllersTest {
                 ?.single()
                 ?.requestId,
         ).isEqualTo(REQUEST_ID)
+        assertThat(
+            page.body
+                ?.data
+                ?.items
+                ?.single()
+                ?.requestedByOperatorId,
+        ).isEqualTo(11L)
         assertThat(detail.body?.data?.requestKey).isEqualTo("request-key")
     }
 

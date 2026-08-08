@@ -251,7 +251,7 @@ class BidNoticeBaseAmountAdminQueryServiceTest {
             lastErrorCode = null,
             lastErrorMessage = null,
             requestedByPrincipal = "operator",
-            requestedByMemberId = 11L,
+            requestedByOperatorId = 11L,
             createdAt = CREATED_AT,
         )
 
