@@ -32,7 +32,7 @@ class AccountCompanyMembershipMigrationTest {
                 ),
             )
         flyway().clean()
-        migrateTo(30)
+        migrateTo(35)
     }
 
     @DisplayName("V36은 기존 member가 있으면 명확히 실패하고 모든 스키마 변경을 롤백한다")
@@ -56,7 +56,7 @@ class AccountCompanyMembershipMigrationTest {
         assertThat(tableExists("company_memberships")).isFalse()
         assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '31'",
+                "SELECT COUNT(*) FROM flyway_schema_history WHERE version = '36'",
                 Int::class.java,
             ),
         ).isZero()
@@ -103,6 +103,11 @@ class AccountCompanyMembershipMigrationTest {
             .contains("requested_by_operator_id", "requested_by_principal")
             .doesNotContain("requested_by_member_id", "requested_by_account_id")
         assertThat(foreignKeyTarget("fk_bn_base_amount_manual_requested_operator"))
+            .isEqualTo("platform_operators")
+        assertThat(columnNames(PURCHASE_MANUAL_REQUEST_TABLE))
+            .contains("requested_by_operator_id", "requested_by_principal")
+            .doesNotContain("requested_by_member_id", "requested_by_account_id")
+        assertThat(foreignKeyTarget("fk_bn_purchase_manual_requested_operator"))
             .isEqualTo("platform_operators")
         assertThat(columnNames("platform_operators"))
             .containsExactlyInAnyOrder(
@@ -160,7 +165,13 @@ class AccountCompanyMembershipMigrationTest {
         val requestWithOperatorId = insertManualRequest(operatorId, "mate.operator")
         assertThat(requestedByOperatorId(requestWithoutOperatorId)).isNull()
         assertThat(requestedByOperatorId(requestWithOperatorId)).isEqualTo(operatorId)
+        val purchaseRequestWithoutOperatorId = insertPurchaseManualRequest(null, "internal-api")
+        val purchaseRequestWithOperatorId = insertPurchaseManualRequest(operatorId, "mate.operator")
+        assertThat(purchaseRequestedByOperatorId(purchaseRequestWithoutOperatorId)).isNull()
+        assertThat(purchaseRequestedByOperatorId(purchaseRequestWithOperatorId)).isEqualTo(operatorId)
         assertThatThrownBy { insertManualRequest(Long.MAX_VALUE, "unknown-operator") }
+            .isInstanceOf(DataAccessException::class.java)
+        assertThatThrownBy { insertPurchaseManualRequest(Long.MAX_VALUE, "unknown-operator") }
             .isInstanceOf(DataAccessException::class.java)
         assertThatThrownBy { insertManualRequest(null, null) }
             .isInstanceOf(DataAccessException::class.java)
@@ -307,6 +318,44 @@ class AccountCompanyMembershipMigrationTest {
             "OP${System.nanoTime()}",
         ) ?: error("마이그레이션 테스트 공고를 저장할 수 없습니다.")
 
+    private fun insertPurchaseManualRequest(
+        operatorId: Long?,
+        principal: String,
+    ): Long {
+        val bidNoticeId = insertBidNotice()
+        val collectionRunId = insertCollectionRun()
+        val collectionTargetId =
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO bid_notice_purchase_item_collection_targets (
+                    collection_run_id, bid_notice_id, business_type, direct_request_key
+                ) VALUES (?, ?, 'GOODS', ?)
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                collectionRunId,
+                bidNoticeId,
+                "purchase-operator-target:$collectionRunId",
+            ) ?: error("마이그레이션 테스트 구매품목 수집 대상을 저장할 수 없습니다.")
+
+        return jdbcTemplate.queryForObject(
+            """
+            INSERT INTO bid_notice_purchase_item_manual_collection_requests (
+                manual_execution_id, idempotency_key, bid_notice_id, business_type,
+                collection_run_id, collection_target_id, requested_by_principal, requested_by_operator_id
+            ) VALUES (gen_random_uuid(), ?, ?, 'GOODS', ?, ?, ?, ?)
+            RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+            "purchase-operator-migration:$collectionRunId",
+            bidNoticeId,
+            collectionRunId,
+            collectionTargetId,
+            principal,
+            operatorId,
+        ) ?: error("마이그레이션 테스트 구매품목 수동 요청을 저장할 수 없습니다.")
+    }
+
     private fun insertCollectionRun(): Long =
         jdbcTemplate.queryForObject(
             """
@@ -322,6 +371,13 @@ class AccountCompanyMembershipMigrationTest {
     private fun requestedByOperatorId(requestId: Long): Long? =
         jdbcTemplate.queryForObject(
             "SELECT requested_by_operator_id FROM bid_notice_base_amount_manual_collection_requests WHERE id = ?",
+            Long::class.java,
+            requestId,
+        )
+
+    private fun purchaseRequestedByOperatorId(requestId: Long): Long? =
+        jdbcTemplate.queryForObject(
+            "SELECT requested_by_operator_id FROM bid_notice_purchase_item_manual_collection_requests WHERE id = ?",
             Long::class.java,
             requestId,
         )
@@ -421,6 +477,7 @@ class AccountCompanyMembershipMigrationTest {
     private companion object {
         private const val MIGRATION_LOCATION = "classpath:db/migration"
         private const val MANUAL_REQUEST_TABLE = "bid_notice_base_amount_manual_collection_requests"
+        private const val PURCHASE_MANUAL_REQUEST_TABLE = "bid_notice_purchase_item_manual_collection_requests"
         private const val MEMBER_PRECONDITION_MESSAGE =
             "V36 requires members to be empty; account membership restructuring has no backfill path"
 

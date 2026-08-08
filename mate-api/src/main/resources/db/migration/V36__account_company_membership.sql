@@ -61,6 +61,16 @@ ALTER TABLE bid_notice_base_amount_manual_collection_requests
         REFERENCES platform_operators(id)
         ON DELETE RESTRICT;
 
+ALTER TABLE bid_notice_purchase_item_manual_collection_requests
+    DROP CONSTRAINT fk_bn_purchase_manual_member;
+ALTER TABLE bid_notice_purchase_item_manual_collection_requests
+    RENAME COLUMN requested_by_member_id TO requested_by_operator_id;
+ALTER TABLE bid_notice_purchase_item_manual_collection_requests
+    ADD CONSTRAINT fk_bn_purchase_manual_requested_operator
+        FOREIGN KEY (requested_by_operator_id)
+        REFERENCES platform_operators(id)
+        ON DELETE RESTRICT;
+
 -- 회사 안의 역할과 소속 종료 이력을 계정 수명주기와 독립적으로 보존한다.
 CREATE TABLE company_memberships (
     id BIGSERIAL PRIMARY KEY,

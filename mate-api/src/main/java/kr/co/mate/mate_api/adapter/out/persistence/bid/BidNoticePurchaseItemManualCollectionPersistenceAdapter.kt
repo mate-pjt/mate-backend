@@ -80,7 +80,7 @@ class BidNoticePurchaseItemManualCollectionPersistenceAdapter(
                 .set(BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.COLLECTION_RUN_ID, command.collectionRunId)
                 .set(BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.COLLECTION_TARGET_ID, command.collectionTargetId)
                 .set(BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.REQUESTED_BY_PRINCIPAL, command.requestedByPrincipal)
-                .set(BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.REQUESTED_BY_MEMBER_ID, command.requestedByMemberId)
+                .set(BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.REQUESTED_BY_OPERATOR_ID, command.requestedByOperatorId)
                 .set(BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.CREATED_AT, command.createdAt)
                 .set(BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.UPDATED_AT, command.createdAt)
                 .returning(BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.ID)

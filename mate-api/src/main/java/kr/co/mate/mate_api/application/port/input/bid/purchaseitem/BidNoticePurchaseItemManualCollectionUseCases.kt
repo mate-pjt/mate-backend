@@ -16,7 +16,7 @@ data class BidNoticePurchaseItemManualCollectionCreateCommand(
     val idempotencyKey: String,
     val bidNoticeId: Long,
     val requestedByPrincipal: String,
-    val requestedByMemberId: Long?,
+    val requestedByOperatorId: Long?,
 )
 
 data class BidNoticePurchaseItemManualCollectionCreateResult(
