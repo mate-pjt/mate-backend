@@ -35,7 +35,7 @@ class AccountCompanyMembershipMigrationTest {
         migrateTo(30)
     }
 
-    @DisplayName("V31은 기존 member가 있으면 명확히 실패하고 모든 스키마 변경을 롤백한다")
+    @DisplayName("V36은 기존 member가 있으면 명확히 실패하고 모든 스키마 변경을 롤백한다")
     @Test
     fun migrate_existingMember_failsAndRollsBack() {
         assertThat(sequenceExists("members_id_seq")).isTrue()
@@ -62,7 +62,7 @@ class AccountCompanyMembershipMigrationTest {
         ).isZero()
     }
 
-    @DisplayName("V31은 고객 account와 PlatformOperator 스키마를 분리하고 수동 요청 참조를 전환한다")
+    @DisplayName("V36은 고객 account와 PlatformOperator 스키마를 분리하고 수동 요청 참조를 전환한다")
     @Test
     fun migrate_emptyMembers_createsAccountSchemaAndRenamesManualReference() {
         migrateLatest()
@@ -139,7 +139,7 @@ class AccountCompanyMembershipMigrationTest {
         }.isInstanceOf(DataAccessException::class.java)
     }
 
-    @DisplayName("V31 PlatformOperator는 정규화된 login ID만 허용하고 수동 요청 감사를 선택적으로 연결한다")
+    @DisplayName("V36 PlatformOperator는 정규화된 login ID만 허용하고 수동 요청 감사를 선택적으로 연결한다")
     @Test
     fun migrate_emptyMembers_enforcesPlatformOperatorAndManualRequestContracts() {
         migrateLatest()
@@ -168,7 +168,7 @@ class AccountCompanyMembershipMigrationTest {
             .isInstanceOf(DataAccessException::class.java)
     }
 
-    @DisplayName("V31 company membership 제약은 상태 수명주기와 계정당 활성 소속 하나를 보장한다")
+    @DisplayName("V36 company membership 제약은 상태 수명주기와 계정당 활성 소속 하나를 보장한다")
     @Test
     fun migrate_emptyMembers_enforcesMembershipLifecycleAndIndexes() {
         migrateLatest()
@@ -238,7 +238,7 @@ class AccountCompanyMembershipMigrationTest {
             """.trimIndent(),
             Long::class.java,
             companyId,
-        ) ?: error("V31 사전조건 검증용 member를 저장할 수 없습니다.")
+        ) ?: error("V36 사전조건 검증용 member를 저장할 수 없습니다.")
 
     private fun insertAccount(
         email: String,
@@ -422,7 +422,7 @@ class AccountCompanyMembershipMigrationTest {
         private const val MIGRATION_LOCATION = "classpath:db/migration"
         private const val MANUAL_REQUEST_TABLE = "bid_notice_base_amount_manual_collection_requests"
         private const val MEMBER_PRECONDITION_MESSAGE =
-            "V31 requires members to be empty; account membership restructuring has no backfill path"
+            "V36 requires members to be empty; account membership restructuring has no backfill path"
 
         @Container
         @JvmStatic

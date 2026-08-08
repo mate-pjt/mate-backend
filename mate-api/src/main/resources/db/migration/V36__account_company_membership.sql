@@ -2,7 +2,7 @@
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM members) THEN
-        RAISE EXCEPTION 'V31 requires members to be empty; account membership restructuring has no backfill path';
+        RAISE EXCEPTION 'V36 requires members to be empty; account membership restructuring has no backfill path';
     END IF;
 END
 $$;
