@@ -44,9 +44,19 @@ description:
    - 파일 수를 맞추려고 구조를 비틀지 마라.
    - 새 코드와 의미가 바뀐 public API에는 역할 중심 주석/KDoc을 남긴다. 상세 기준은 `.agents/rules/10_code_comments.md`를 따른다.
    - 파일 작성 후 `mate-conventions-check` 스킬을 돌려라.
+   - 검증 명령을 실행하기 전에 아래 구현 자가 점검을 수행하라.
+     - `git diff --name-only`, `git diff --stat`, 필요한 범위의 실제 diff를 읽고 승인된 계획과 slice 전략의 항목을 하나씩 대조한다.
+     - 실제 원천 계약과 예시를 다시 확인한다. 외부 값의 빈 값, 단위, 인코딩, 라이브러리 특수값을 근거 없이 일반화하지 않는다.
+     - Controller, application service, port, adapter, domain, persistence의 책임과 의존 방향을 확인하고 transport/DB 모델 누수를 찾는다.
+     - transaction, DB connection, thread/executor, stream/lock/token의 소유자와 성공·실패·조기 종료 경로의 해제를 확인한다.
+     - 입력 정규화, 중복값, redirect, timeout/retry 분류, 설정값 경계, 로그의 비밀값 노출을 확인한다.
+     - 중복 분기, 긴 메서드·클래스, 잘못된 package, 사용하지 않는 코드와 이후 변경을 어렵게 만드는 결합을 확인한다.
+   - 자가 점검에서 구조 냄새를 발견하면 `code-refactoring-refactor-clean`으로 현재 slice 안의 가장 작은 동작 보존 수정을 적용한다. 승인 계약이나 범위를 바꿔야 하면 수정하지 말고 사용자에게 보고한다.
+   - 자가 점검은 test workflow를 대신하지 않는다. 신규 테스트 목록을 선결하지 않되, 구현자가 확인할 수 있는 실제 원천 계약과 런타임·라이브러리 동작은 직접 검산한다.
    - `mate-api` 디렉터리에서 해당 조각과 관련된 테스트를 돌려라. 의미 있는 완료 지점에서는 `./gradlew test`를 실행하라.
    - 에러가 나면 `diagnose` 스킬을 활성화하여 재현 -> 가설 -> 계측 -> 수정 절차를 밟아라. 최대 3회까지만 허용한다.
-   - slice 완료 시 유저에게 변경 파일, 동작 변경, 검증 결과, 남은 리스크를 짧게 보고하라.
+   - 미해결 correctness, 승인 계약 불일치, 계층 위반이 없어야 slice를 완료로 보고할 수 있다.
+   - slice 완료 시 `Implementation Self-Review`로 계획 정합성, 책임·의존성, 자원·실패 경계, 보안·설정, 유지보수성을 pass/fail로 짧게 보고하고 변경 파일, 동작 변경, 검증 결과, 남은 리스크를 함께 적어라.
    - Wiki Update Check를 수행하라. 장기 결정/교훈/도메인 변경만 `../mate-docs/docs`에 남긴다.
    - 단순 명령 실행 결과나 Git diff로 충분한 내용은 기록하지 마라.
    - 유저에게 "다음 조각 진행할까?" 확인을 받아라.
