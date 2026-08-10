@@ -86,7 +86,6 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
                 bidCloseAt = schedule.bidCloseAt.toResponseOffsetDateTime(),
                 openAt = schedule.openAt.toResponseOffsetDateTime(),
             ),
-        attachments = attachments.map { it.toResponse() },
         originalNotice =
             BidNoticeDetailResponse.OriginalNoticeResponse(
                 available = originalNotice.available,
@@ -138,12 +137,6 @@ private fun ParticipationRegionSummaryResult.toResponse(): ParticipationRegionSu
         name = name,
         rawRegionName = rawRegionName,
         mappingStatus = mappingStatus,
-    )
-
-private fun BidNoticeDetailResult.Attachment.toResponse(): BidNoticeDetailResponse.AttachmentResponse =
-    BidNoticeDetailResponse.AttachmentResponse(
-        name = name,
-        url = url,
     )
 
 private fun LocalDateTime?.toResponseOffsetDateTime(): OffsetDateTime? = this?.atZone(RESPONSE_ZONE)?.toOffsetDateTime()

@@ -238,7 +238,7 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.eligibility.industries").isEmpty)
             .andExpect(jsonPath("$.data.eligibility.participationRegions").isEmpty)
             .andExpect(jsonPath("$.data.schedule.bidCloseAt").value("2026-07-01T10:00:00+09:00"))
-            .andExpect(jsonPath("$.data.attachments").isEmpty)
+            .andExpect(jsonPath("$.data.attachments").doesNotExist())
             .andExpect(jsonPath("$.data.originalNotice.available").value(false))
             .andExpect(jsonPath("$.data.originalNotice.noticeUrl").value("https://example.com/notice"))
 
@@ -287,7 +287,7 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.schedule.bidBeginAt").value(nullValue()))
             .andExpect(jsonPath("$.data.schedule.bidCloseAt").value(nullValue()))
             .andExpect(jsonPath("$.data.schedule.openAt").value(nullValue()))
-            .andExpect(jsonPath("$.data.attachments").isEmpty)
+            .andExpect(jsonPath("$.data.attachments").doesNotExist())
             .andExpect(jsonPath("$.data.originalNotice.available").value(false))
             .andExpect(jsonPath("$.data.originalNotice.noticeUrl").value(nullValue()))
     }
@@ -549,7 +549,6 @@ class BidNoticeQueryControllerTest {
                     bidCloseAt = null,
                     openAt = null,
                 ),
-            attachments = emptyList(),
             originalNotice = result.originalNotice.copy(available = false, noticeUrl = null),
         )
     }

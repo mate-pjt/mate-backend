@@ -197,6 +197,10 @@ tasks.jacocoTestCoverageVerification {
                         "BidNoticeBaseAmountManualCollectionPersistenceAdapter.findPending.1",
                     "kr.co.mate.mate_api.adapter.out.persistence.bid." +
                         "BidNoticeBaseAmountManualCollectionPersistenceAdapter.findStaleProcessing.1",
+                    // The sealed base constructor's Kotlin default-argument path is unreachable;
+                    // concrete Timeout and BadGateway contracts remain subject to this rule.
+                    "kr.co.mate.mate_api.application.port.out.bid.attachment." +
+                        "BidNoticeAttachmentContentOpenException",
                     "kr.co.mate.mate_api.generated.jooq.*",
                     "*.MateApiApplication",
                     "*.MateApiApplicationKt",

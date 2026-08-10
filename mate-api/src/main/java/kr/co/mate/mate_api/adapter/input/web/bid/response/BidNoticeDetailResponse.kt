@@ -32,8 +32,6 @@ data class BidNoticeDetailResponse(
     val eligibility: EligibilityResponse,
     @field:Schema(description = "입찰 일정")
     val schedule: ScheduleResponse,
-    @field:Schema(description = "첨부파일 목록. 1차에서는 빈 배열로 내려간다.")
-    val attachments: List<AttachmentResponse>,
     @field:Schema(description = "나라장터 원문 정보")
     val originalNotice: OriginalNoticeResponse,
 ) {
@@ -137,13 +135,6 @@ data class BidNoticeDetailResponse(
         val rawRegionName: String,
         @field:Schema(description = "원문 지역명이 내부 지역 마스터와 매칭된 방식", example = "MATCHED_EXACT")
         val mappingStatus: BidNoticeParticipationRegionMappingStatus,
-    )
-
-    data class AttachmentResponse(
-        @field:Schema(description = "첨부파일명", example = "공고문.pdf")
-        val name: String,
-        @field:Schema(description = "첨부파일 URL", example = "https://www.g2b.go.kr")
-        val url: String?,
     )
 
     data class OriginalNoticeResponse(

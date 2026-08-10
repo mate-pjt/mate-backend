@@ -1,7 +1,10 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
 
 import kr.co.mate.mate_api.application.service.bid.NaraBidNoticeSourceVersionResult
+import kr.co.mate.mate_api.application.service.bid.attachment.NaraBidNoticeAttachmentUrlPolicy
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.BUSINESS_TYPE_MISMATCH
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_ATTACHMENT_PAIR
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_ATTACHMENT_URL
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_DATE_TIME
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_ENVELOPE
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_NUMBER
@@ -24,7 +27,9 @@ import java.time.format.DateTimeParseException
  * 이 parser는 DB 저장이나 upsert command 변환을 하지 않는다. 원본 JSON 해석과 item 단위 오류 격리만 담당한다.
  */
 @Component
-class NaraBidNoticeListPayloadParser {
+class NaraBidNoticeListPayloadParser(
+    private val attachmentUrlPolicy: NaraBidNoticeAttachmentUrlPolicy,
+) {
     fun parse(
         payloadJson: JsonNode,
         expectedBusinessType: BidType,
@@ -75,35 +80,49 @@ class NaraBidNoticeListPayloadParser {
             } else {
                 val bidNtceNo = item.fieldText(BID_NTCE_NO) ?: ""
                 val bidNtceOrd = item.fieldText(BID_NTCE_ORD) ?: ""
-                when (
-                    val sourceVersion =
-                        selectNaraBidNoticeSourceVersion(
-                            chgDt = item.fieldText(CHG_DT),
-                            rgstDt = item.fieldText(RGST_DT),
+                val attachmentResult = parseAttachments(item, bidNtceNo, bidNtceOrd)
+                if (attachmentResult.failure != null) {
+                    itemFailures +=
+                        itemFailure(
+                            index,
+                            sourceItemKey(bidNtceNo, bidNtceOrd),
+                            attachmentResult.failure.errorCode,
+                            attachmentResult.failure.errorField,
+                            attachmentResult.failure.errorMessage,
+                            item,
                         )
-                ) {
-                    is NaraBidNoticeSourceVersionResult.Success ->
-                        parsedItems +=
-                            NaraBidNoticeListParsedItem(
-                                itemIndex = index,
-                                bidNtceNo = bidNtceNo,
-                                bidNtceOrd = bidNtceOrd,
-                                bidType = expectedBusinessType,
-                                sourceVersionAt = sourceVersion.sourceVersionAt,
-                                sourceItemKey = sourceItemKey(bidNtceNo, bidNtceOrd),
-                                rawItemJson = item,
+                } else {
+                    when (
+                        val sourceVersion =
+                            selectNaraBidNoticeSourceVersion(
+                                chgDt = item.fieldText(CHG_DT),
+                                rgstDt = item.fieldText(RGST_DT),
                             )
+                    ) {
+                        is NaraBidNoticeSourceVersionResult.Success ->
+                            parsedItems +=
+                                NaraBidNoticeListParsedItem(
+                                    itemIndex = index,
+                                    bidNtceNo = bidNtceNo,
+                                    bidNtceOrd = bidNtceOrd,
+                                    bidType = expectedBusinessType,
+                                    sourceVersionAt = sourceVersion.sourceVersionAt,
+                                    sourceItemKey = sourceItemKey(bidNtceNo, bidNtceOrd),
+                                    attachments = attachmentResult.attachments,
+                                    rawItemJson = item,
+                                )
 
-                    is NaraBidNoticeSourceVersionResult.Failure ->
-                        itemFailures +=
-                            itemFailure(
-                                index,
-                                sourceItemKey(bidNtceNo, bidNtceOrd),
-                                INVALID_SOURCE_VERSION,
-                                sourceVersion.field,
-                                sourceVersion.message,
-                                item,
-                            )
+                        is NaraBidNoticeSourceVersionResult.Failure ->
+                            itemFailures +=
+                                itemFailure(
+                                    index,
+                                    sourceItemKey(bidNtceNo, bidNtceOrd),
+                                    INVALID_SOURCE_VERSION,
+                                    sourceVersion.field,
+                                    sourceVersion.message,
+                                    item,
+                                )
+                    }
                 }
             }
         }
@@ -157,6 +176,40 @@ class NaraBidNoticeListPayloadParser {
         }
 
         return null
+    }
+
+    private fun parseAttachments(
+        item: JsonNode,
+        bidNtceNo: String,
+        bidNtceOrd: String,
+    ): AttachmentParseResult {
+        val attachments = mutableListOf<NaraBidNoticeListParsedAttachment>()
+        for (fileOrder in 1..MAX_ATTACHMENT_COUNT) {
+            val fileNameField = "$ATTACHMENT_FILE_NAME_PREFIX$fileOrder"
+            val fileUrlField = "$ATTACHMENT_FILE_URL_PREFIX$fileOrder"
+            val fileName = item.fieldText(fileNameField)?.trim().orEmpty()
+            val fileUrl = item.fieldText(fileUrlField)?.trim().orEmpty()
+            if (fileName.isEmpty() && fileUrl.isEmpty()) continue
+            if (fileName.isEmpty() || fileUrl.isEmpty()) {
+                return AttachmentParseResult.failure(
+                    INVALID_ATTACHMENT_PAIR,
+                    "$fileNameField,$fileUrlField",
+                    "첨부파일명과 URL은 같은 slot에 함께 있어야 합니다. fileOrder=$fileOrder",
+                )
+            }
+            if (fileName.length > MAX_ATTACHMENT_FILE_NAME_LENGTH) {
+                return AttachmentParseResult.failure(
+                    INVALID_ATTACHMENT_PAIR,
+                    fileNameField,
+                    "첨부파일명이 허용 길이를 초과합니다. fileOrder=$fileOrder",
+                )
+            }
+            attachmentUrlPolicy.validate(fileUrl, bidNtceNo, bidNtceOrd)?.let { message ->
+                return AttachmentParseResult.failure(INVALID_ATTACHMENT_URL, fileUrlField, message)
+            }
+            attachments += NaraBidNoticeListParsedAttachment(fileOrder, fileName, fileUrl)
+        }
+        return AttachmentParseResult(attachments = attachments)
     }
 
     private fun extractItems(body: JsonNode): List<JsonNode>? {
@@ -270,10 +323,33 @@ class NaraBidNoticeListPayloadParser {
         private const val BSNS_DIV_NM = "bsnsDivNm"
         private const val CHG_DT = "chgDt"
         private const val RGST_DT = "rgstDt"
+        private const val ATTACHMENT_FILE_NAME_PREFIX = "ntceSpecFileNm"
+        private const val ATTACHMENT_FILE_URL_PREFIX = "ntceSpecDocUrl"
+        private const val MAX_ATTACHMENT_COUNT = 10
+        private const val MAX_ATTACHMENT_FILE_NAME_LENGTH = 400
 
         private val SUCCESS_RESULT_CODES = setOf("00", "03")
         private val NARA_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         private val DATE_FIELDS = listOf("bidBeginDt", "bidClseDt", "opengDt")
         private val NUMBER_FIELDS = listOf("asignBdgtAmt", "presmptPrce")
     }
+
+    private data class AttachmentParseResult(
+        val attachments: List<NaraBidNoticeListParsedAttachment> = emptyList(),
+        val failure: AttachmentFailure? = null,
+    ) {
+        companion object {
+            fun failure(
+                errorCode: NaraBidNoticeListParseErrorCode,
+                errorField: String,
+                errorMessage: String,
+            ) = AttachmentParseResult(failure = AttachmentFailure(errorCode, errorField, errorMessage))
+        }
+    }
+
+    private data class AttachmentFailure(
+        val errorCode: NaraBidNoticeListParseErrorCode,
+        val errorField: String,
+        val errorMessage: String,
+    )
 }

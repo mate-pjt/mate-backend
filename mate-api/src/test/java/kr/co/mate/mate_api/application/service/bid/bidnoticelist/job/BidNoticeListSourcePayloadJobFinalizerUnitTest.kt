@@ -1,11 +1,14 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 
+import kr.co.mate.mate_api.application.port.out.bid.attachment.BidNoticeAttachmentPersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.attachment.command.BidNoticeAttachmentReplaceCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.BidNoticeListSourcePayloadFailurePort
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.command.BidNoticeListSourcePayloadFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunNoticePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunNoticeRecordCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
@@ -36,12 +39,14 @@ import java.util.UUID
 
 class BidNoticeListSourcePayloadJobFinalizerUnitTest {
     private val bidNoticePort = mock(BidNoticePersistencePort::class.java)
+    private val attachmentPort = mock(BidNoticeAttachmentPersistencePort::class.java)
     private val failurePort = mock(BidNoticeListSourcePayloadFailurePort::class.java)
     private val collectionRunNoticePort = mock(NaraCollectionRunNoticePort::class.java)
     private val processingJobPort = mock(NaraSourcePayloadProcessingJobPort::class.java)
     private val finalizer =
         BidNoticeListSourcePayloadJobFinalizer(
             bidNoticePort,
+            attachmentPort,
             failurePort,
             collectionRunNoticePort,
             processingJobPort,
@@ -58,6 +63,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
                 insertedCount = commands.size,
                 updatedCount = 0,
                 activeNoticeKeys = commands.map { it.key }.toSet(),
+                appliedNoticeKeys = commands.map { it.key }.toSet(),
             )
         }.`when`(bidNoticePort).upsertAll(org.mockito.ArgumentMatchers.anyList())
     }
@@ -127,7 +133,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
 
         assertThat(finalizer.finalize(claim, pageResult(listOf(parsedItem(0)), emptyList()))).isFalse()
 
-        verifyNoInteractions(bidNoticePort, failurePort, collectionRunNoticePort)
+        verifyNoInteractions(bidNoticePort, attachmentPort, failurePort, collectionRunNoticePort)
     }
 
     @Test
@@ -140,7 +146,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             finalizer.finalize(claim, result)
         }.isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
 
-        verifyNoInteractions(bidNoticePort, failurePort, collectionRunNoticePort)
+        verifyNoInteractions(bidNoticePort, attachmentPort, failurePort, collectionRunNoticePort)
     }
 
     @Test
@@ -158,7 +164,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             finalizer.finalize(claim, result)
         }.isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
 
-        verifyNoInteractions(bidNoticePort, failurePort, collectionRunNoticePort)
+        verifyNoInteractions(bidNoticePort, attachmentPort, failurePort, collectionRunNoticePort)
     }
 
     @Test
@@ -208,6 +214,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
                 updatedCount = 0,
                 unchangedCount = 1,
                 activeNoticeKeys = setOf(activeKey),
+                appliedNoticeKeys = setOf(activeKey),
             ),
         ).`when`(bidNoticePort).upsertAll(result.upsertCommands)
         doReturn(true).`when`(processingJobPort).complete(completionCommand(result))
@@ -221,6 +228,98 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
                 noticeKeys = listOf(activeKey),
             ),
         )
+    }
+
+    @Test
+    @DisplayName("실제 insert·update된 공고의 첨부파일만 전체 교체한다")
+    fun finalize_appliedNotices_replacesOnlyTheirAttachments() {
+        val result = pageResult(listOf(parsedItem(0), parsedItem(1), parsedItem(2)), emptyList())
+        val appliedKeys = setOf(result.upsertCommands[0].key, result.upsertCommands[2].key)
+        val replacements =
+            result.attachmentReplacements.mapIndexed { index, replacement ->
+                replacement.copy(
+                    attachments =
+                        listOf(
+                            BidNoticeAttachmentReplaceCommand.Item(
+                                fileOrder = index + 1,
+                                fileName = "attachment-$index.pdf",
+                                fileUrl = "https://www.g2b.go.kr/file-$index",
+                            ),
+                        ),
+                )
+            }
+        val prepared = result.copy(attachmentReplacements = replacements)
+        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
+        doReturn(
+            BidNoticeUpsertResult(
+                insertedCount = 1,
+                updatedCount = 1,
+                unchangedCount = 1,
+                activeNoticeKeys = result.upsertCommands.map { it.key }.toSet(),
+                appliedNoticeKeys = appliedKeys,
+            ),
+        ).`when`(bidNoticePort).upsertAll(prepared.upsertCommands)
+        doReturn(true).`when`(processingJobPort).complete(completionCommand(prepared))
+
+        assertThat(finalizer.finalize(claim, prepared)).isTrue()
+
+        verify(attachmentPort).replaceAll(replacements.filter { it.noticeKey in appliedKeys })
+    }
+
+    @Test
+    @DisplayName("같거나 오래된 공고만 있으면 기존 첨부파일을 교체하지 않는다")
+    fun finalize_unchangedNotice_doesNotReplaceAttachments() {
+        val result = pageResult(listOf(parsedItem(0)), emptyList())
+        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
+        doReturn(
+            BidNoticeUpsertResult(
+                insertedCount = 0,
+                updatedCount = 0,
+                unchangedCount = 1,
+                activeNoticeKeys = setOf(result.upsertCommands.single().key),
+                appliedNoticeKeys = emptySet(),
+            ),
+        ).`when`(bidNoticePort).upsertAll(result.upsertCommands)
+        doReturn(true).`when`(processingJobPort).complete(completionCommand(result))
+
+        assertThat(finalizer.finalize(claim, result)).isTrue()
+
+        verify(attachmentPort).replaceAll(emptyList())
+    }
+
+    @Test
+    @DisplayName("DB 반영 key에 준비하지 않은 공고가 있으면 첨부파일과 완료를 저장하지 않는다")
+    fun finalize_unknownAppliedKey_rejectsBeforeAttachmentAndCompletion() {
+        val result = pageResult(listOf(parsedItem(0)), emptyList())
+        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
+        doReturn(
+            BidNoticeUpsertResult(
+                insertedCount = 1,
+                updatedCount = 0,
+                activeNoticeKeys = setOf(result.upsertCommands.single().key),
+                appliedNoticeKeys = setOf(BidNoticeSourceKey("UNKNOWN", "00")),
+            ),
+        ).`when`(bidNoticePort).upsertAll(result.upsertCommands)
+
+        assertThatThrownBy { finalizer.finalize(claim, result) }
+            .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
+            .hasMessageContaining("준비되지 않은 공고")
+
+        verifyNoInteractions(attachmentPort, failurePort, collectionRunNoticePort)
+    }
+
+    @Test
+    @DisplayName("DB 반영 key와 첨부파일 교체 대상이 다르면 완료하지 않는다")
+    fun finalize_missingAppliedAttachmentReplacement_rejectsBeforeAttachmentAndCompletion() {
+        val result = pageResult(listOf(parsedItem(0), parsedItem(1)), emptyList())
+        val prepared = result.copy(attachmentReplacements = listOf(result.attachmentReplacements.first()))
+        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
+
+        assertThatThrownBy { finalizer.finalize(claim, prepared) }
+            .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
+            .hasMessageContaining("준비된 공고와 첨부파일 교체 대상 key")
+
+        verifyNoInteractions(bidNoticePort, attachmentPort, failurePort, collectionRunNoticePort)
     }
 
     private fun stubClaimAndCompletion(result: BidNoticeListSourcePayloadPreparedResult.Page) {
