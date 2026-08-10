@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.global.config
 
+import kr.co.mate.mate_api.adapter.input.web.bid.BidNoticeAttachmentStreamingCallableInterceptor
 import kr.co.mate.mate_api.global.config.properties.SourcePayloadProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -10,8 +11,8 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor
 /**
  * Mate 내부 비동기 작업 실행기를 구성한다.
  *
- * 나라장터 원문 JSON 처리는 고정된 worker와 bounded queue를 사용해 DB 작업 진입량과 JVM 대기 작업 수를 함께 제한한다.
- * 대기열에서 거부된 Job은 DB에 남아 이후 recovery scheduler가 다시 제출한다.
+ * 나라장터 원문 JSON과 Airflow 호출은 전용 bounded 실행기로 작업 수를 제한한다.
+ * Spring MVC 비동기 응답은 Boot가 구성한 virtual-thread `applicationTaskExecutor`를 사용한다.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableAsync
@@ -39,6 +40,11 @@ class AsyncConfig {
             setAwaitTerminationSeconds(EXECUTOR_SHUTDOWN_WAIT_SECONDS)
             initialize()
         }
+
+    /** Boot의 MVC 비동기 실행기 설정은 유지하고 첨부파일 자원 정리 interceptor만 등록한다. */
+    @Bean
+    fun mvcAsyncConfigurer(attachmentStreamingInterceptor: BidNoticeAttachmentStreamingCallableInterceptor): MvcAsyncConfig =
+        MvcAsyncConfig(attachmentStreamingInterceptor)
 
     companion object {
         const val SOURCE_PAYLOAD_TASK_EXECUTOR = "sourcePayloadTaskExecutor"

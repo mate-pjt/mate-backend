@@ -1,3 +1,9 @@
+spring:
+  mvc:
+    async:
+      # 나라장터 read timeout과 별개로 StreamingResponseBody를 포함한 MVC 비동기 요청 전체에 적용한다.
+      request-timeout: ${MATE_HTTP_ASYNC_REQUEST_TIMEOUT:5m}
+
 mate:
   api:
     nara-market:
@@ -32,3 +38,16 @@ mate:
     recovery-batch-size: ${MATE_SOURCE_PAYLOAD_RECOVERY_BATCH_SIZE:100}
     recovery-lock-at-least-for: ${MATE_SOURCE_PAYLOAD_RECOVERY_LOCK_AT_LEAST_FOR:5s}
     recovery-lock-at-most-for: ${MATE_SOURCE_PAYLOAD_RECOVERY_LOCK_AT_MOST_FOR:5m}
+
+  bid-notice:
+    attachment-content:
+      pdf-preview-max-bytes: ${MATE_ATTACHMENT_PDF_PREVIEW_MAX_BYTES:52428800}
+      image-preview-max-bytes: ${MATE_ATTACHMENT_IMAGE_PREVIEW_MAX_BYTES:20971520}
+      hwpx-preview-max-bytes: ${MATE_ATTACHMENT_HWPX_PREVIEW_MAX_BYTES:20971520}
+      spreadsheet-preview-max-bytes: ${MATE_ATTACHMENT_SPREADSHEET_PREVIEW_MAX_BYTES:10485760}
+      buffer-size: ${MATE_ATTACHMENT_STREAM_BUFFER_SIZE:16384}
+      connect-timeout: ${MATE_ATTACHMENT_CONNECT_TIMEOUT:5s}
+      read-timeout: ${MATE_ATTACHMENT_READ_TIMEOUT:30s}
+      max-redirects: ${MATE_ATTACHMENT_MAX_REDIRECTS:3}
+      max-open-attempts: ${MATE_ATTACHMENT_MAX_OPEN_ATTEMPTS:2}
+      max-concurrent-streams: ${MATE_ATTACHMENT_MAX_CONCURRENT_STREAMS:8}

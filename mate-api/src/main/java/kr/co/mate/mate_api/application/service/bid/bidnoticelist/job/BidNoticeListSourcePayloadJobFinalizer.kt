@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 
+import kr.co.mate.mate_api.application.port.out.bid.attachment.BidNoticeAttachmentPersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.BidNoticeListSourcePayloadFailurePort
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.command.BidNoticeListSourcePayloadFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunNoticePort
@@ -22,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional
 @Service
 class BidNoticeListSourcePayloadJobFinalizer(
     private val bidNoticePersistencePort: BidNoticePersistencePort,
+    private val attachmentPersistencePort: BidNoticeAttachmentPersistencePort,
     private val sourcePayloadFailurePort: BidNoticeListSourcePayloadFailurePort,
     private val collectionRunNoticePort: NaraCollectionRunNoticePort,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
@@ -88,6 +90,30 @@ class BidNoticeListSourcePayloadJobFinalizer(
                     "dbResultCount=${upsertResult.totalCount}",
             )
         }
+        if (upsertResult.appliedNoticeKeys.size != upsertResult.insertedCount + upsertResult.updatedCount) {
+            throw NaraSourcePayloadJobPermanentException(
+                "공고 DB 반영 key와 insert/update 건수가 일치하지 않습니다. " +
+                    "jobId=${claim.jobId}, appliedKeyCount=${upsertResult.appliedNoticeKeys.size}, " +
+                    "insertedCount=${upsertResult.insertedCount}, updatedCount=${upsertResult.updatedCount}",
+            )
+        }
+        val preparedUpsertKeys = preparedResult.upsertCommands.map { it.key }.toSet()
+        if (!preparedUpsertKeys.containsAll(upsertResult.appliedNoticeKeys)) {
+            throw NaraSourcePayloadJobPermanentException(
+                "공고 DB 반영 key에 준비되지 않은 공고가 포함되어 있습니다. " +
+                    "jobId=${claim.jobId}, sourcePayloadId=${preparedResult.sourcePayloadId}",
+            )
+        }
+        val attachmentReplacements =
+            preparedResult.attachmentReplacements.filter { it.noticeKey in upsertResult.appliedNoticeKeys }
+        if (attachmentReplacements.size != upsertResult.appliedNoticeKeys.size) {
+            throw NaraSourcePayloadJobPermanentException(
+                "공고 DB 반영 key와 첨부파일 교체 대상 건수가 일치하지 않습니다. " +
+                    "jobId=${claim.jobId}, appliedKeyCount=${upsertResult.appliedNoticeKeys.size}, " +
+                    "attachmentReplacementCount=${attachmentReplacements.size}",
+            )
+        }
+        attachmentPersistencePort.replaceAll(attachmentReplacements)
         recordCollectionRunNotices(preparedResult, upsertResult.activeNoticeKeys)
         sourcePayloadFailurePort.saveFailures(parseResult.itemFailures.map { it.toSaveCommand(preparedResult.sourcePayloadId) })
 
@@ -112,6 +138,15 @@ class BidNoticeListSourcePayloadJobFinalizer(
         if (uniqueKeyCount != preparedResult.upsertCommands.size) {
             throw NaraSourcePayloadJobPermanentException(
                 "준비된 공고 저장 대상에 중복 key가 있습니다. sourcePayloadId=${preparedResult.sourcePayloadId}",
+            )
+        }
+        val upsertKeys = preparedResult.upsertCommands.map { it.key }.toSet()
+        val attachmentKeys = preparedResult.attachmentReplacements.map { it.noticeKey }
+        if (attachmentKeys.size != preparedResult.attachmentReplacements.distinctBy { it.noticeKey }.size ||
+            attachmentKeys.toSet() != upsertKeys
+        ) {
+            throw NaraSourcePayloadJobPermanentException(
+                "준비된 공고와 첨부파일 교체 대상 key가 일치하지 않습니다. sourcePayloadId=${preparedResult.sourcePayloadId}",
             )
         }
     }

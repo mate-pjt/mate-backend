@@ -3,8 +3,6 @@ package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.result.BidNoticeListSourcePayloadResult
 import kr.co.mate.mate_api.application.service.bid.BidNoticeSourceVersionConflictException
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListPayloadParser
-import kr.co.mate.mate_api.application.service.bid.consolidateBySourceVersion
-import kr.co.mate.mate_api.application.service.bid.toUpsertCommands
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.springframework.stereotype.Service
@@ -44,9 +42,9 @@ class BidNoticeListSourcePayloadPreparationService(
                     "sourcePayloadId=${sourcePayload.id}, itemCount=${sourcePayload.itemCount}, preparedItemCount=$preparedItemCount",
             )
         }
-        val upsertCommands =
+        val preparedNotices =
             try {
-                parseResult.parsedItems.toUpsertCommands().consolidateBySourceVersion()
+                parseResult.parsedItems.map { it.toPreparedNotice() }.consolidatePreparedNotices()
             } catch (exception: BidNoticeSourceVersionConflictException) {
                 throw NaraSourcePayloadJobPermanentException(
                     "공고 목록 원문 안에 같은 버전의 서로 다른 공고가 있습니다. " +
@@ -61,7 +59,8 @@ class BidNoticeListSourcePayloadPreparationService(
             collectionRunId = sourcePayload.collectionRunId,
             collectionOperation = sourcePayload.collectionOperation,
             parseResult = parseResult,
-            upsertCommands = upsertCommands,
+            upsertCommands = preparedNotices.map { it.upsertCommand },
+            attachmentReplacements = preparedNotices.map { it.attachmentReplacement },
         )
     }
 

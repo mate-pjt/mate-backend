@@ -1,7 +1,11 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.out.bid.attachment.BidNoticeAttachmentPersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.attachment.command.BidNoticeAttachmentReplaceCommand
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
+import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
@@ -33,6 +37,12 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
+
+    @Autowired
+    private lateinit var bidNoticePort: BidNoticePersistencePort
+
+    @Autowired
+    private lateinit var attachmentPort: BidNoticeAttachmentPersistencePort
 
     private val jsonMapper = JsonMapper.builder().build()
 
@@ -141,6 +151,91 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
                 "ROLLBACK-NOTICE",
             ),
         ).isZero()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT status FROM nara_source_payload_processing_jobs WHERE id = ?",
+                String::class.java,
+                claim.jobId,
+            ),
+        ).isEqualTo("PROCESSING")
+    }
+
+    @Test
+    @DisplayName("첨부파일 교체 뒤 후속 저장이 실패하면 공고·첨부파일·Job을 함께 rollback한다")
+    fun finalize_afterAttachmentReplacementFailure_rollsBackWholeTransaction() {
+        val key = BidNoticeSourceKey("ROLLBACK-ATTACHMENT", "00")
+        val oldVersion = OffsetDateTime.parse("2026-07-15T08:00:00+09:00")
+        bidNoticePort.upsertAll(
+            listOf(BidNoticeUpsertCommand(key.bidNtceNo, key.bidNtceOrd, oldVersion, "old notice")),
+        )
+        attachmentPort.replaceAll(
+            listOf(
+                BidNoticeAttachmentReplaceCommand(
+                    key,
+                    listOf(BidNoticeAttachmentReplaceCommand.Item(1, "old.pdf", "https://www.g2b.go.kr/old")),
+                ),
+            ),
+        )
+        val claim = insertProcessingJob(itemCount = 1)
+        val parsedItem =
+            NaraBidNoticeListParsedItem(
+                itemIndex = 0,
+                bidNtceNo = key.bidNtceNo,
+                bidNtceOrd = key.bidNtceOrd,
+                bidType = BidType.CONSTRUCTION,
+                sourceVersionAt = oldVersion.plusSeconds(1),
+                sourceItemKey = "${key.bidNtceNo}-${key.bidNtceOrd}",
+                rawItemJson = jsonMapper.readTree("{\"bidNtceNm\":\"new notice\"}"),
+            )
+        val prepared =
+            BidNoticeListSourcePayloadPreparedResult.Page(
+                sourcePayloadId = 11L,
+                itemCount = 1,
+                processedAt = claim.processingStartedAt.plusSeconds(1),
+                collectionRunId = Long.MAX_VALUE,
+                collectionOperation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+                parseResult = NaraBidNoticeListParseResult(listOf(parsedItem), emptyList()),
+                upsertCommands =
+                    listOf(
+                        BidNoticeUpsertCommand(
+                            key.bidNtceNo,
+                            key.bidNtceOrd,
+                            parsedItem.sourceVersionAt,
+                            "new notice",
+                        ),
+                    ),
+                attachmentReplacements =
+                    listOf(
+                        BidNoticeAttachmentReplaceCommand(
+                            key,
+                            listOf(
+                                BidNoticeAttachmentReplaceCommand.Item(
+                                    1,
+                                    "new.pdf",
+                                    "https://www.g2b.go.kr/new",
+                                ),
+                            ),
+                        ),
+                    ),
+            )
+
+        assertThatThrownBy { finalizer.finalize(claim, prepared) }
+            .isInstanceOf(DataIntegrityViolationException::class.java)
+
+        val notice =
+            jdbcTemplate.queryForMap(
+                "SELECT notice_name, source_version_at FROM bid_notices WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
+                key.bidNtceNo,
+                key.bidNtceOrd,
+            )
+        assertThat(notice["notice_name"]).isEqualTo("old notice")
+        assertThat((notice["source_version_at"] as java.sql.Timestamp).toInstant()).isEqualTo(oldVersion.toInstant())
+        assertThat(
+            jdbcTemplate.queryForList(
+                "SELECT file_name FROM bid_notice_attachments WHERE deleted_at IS NULL",
+                String::class.java,
+            ),
+        ).containsExactly("old.pdf")
         assertThat(
             jdbcTemplate.queryForObject(
                 "SELECT status FROM nara_source_payload_processing_jobs WHERE id = ?",

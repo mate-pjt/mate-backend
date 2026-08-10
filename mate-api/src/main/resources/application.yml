@@ -12,6 +12,10 @@ spring:
     virtual:
       enabled: true
 
+  task:
+    execution:
+      mode: force
+
   config:
     import:
       - classpath:config/application-db.yml

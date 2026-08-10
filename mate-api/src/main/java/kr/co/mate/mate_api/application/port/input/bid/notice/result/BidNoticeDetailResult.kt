@@ -24,7 +24,6 @@ data class BidNoticeDetailResult(
     val agencies: Agencies,
     val eligibility: Eligibility,
     val schedule: Schedule,
-    val attachments: List<Attachment> = emptyList(),
     val originalNotice: OriginalNotice,
 ) {
     data class SourceKey(
@@ -88,11 +87,6 @@ data class BidNoticeDetailResult(
         val name: String,
         val rawRegionName: String = name,
         val mappingStatus: BidNoticeParticipationRegionMappingStatus = BidNoticeParticipationRegionMappingStatus.MATCHED_EXACT,
-    )
-
-    data class Attachment(
-        val name: String,
-        val url: String?,
     )
 
     data class OriginalNotice(

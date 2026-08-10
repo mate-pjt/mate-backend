@@ -90,12 +90,21 @@ class BidNoticePersistenceAdapter(
         val insertedCount = insertResults.count { it == 1 }
         val updatedCount = updateResults.count { it == 1 }
         val unchangedCount = conflictedCommands.size - updatedCount
+        val insertedKeys =
+            uniqueCommands
+                .zip(insertResults.toList())
+                .mapNotNull { (command, affectedRowCount) -> command.key.takeIf { affectedRowCount == 1 } }
+        val updatedKeys =
+            conflictedCommands
+                .zip(updateResults.toList())
+                .mapNotNull { (command, affectedRowCount) -> command.key.takeIf { affectedRowCount == 1 } }
 
         return BidNoticeUpsertResult(
             insertedCount = insertedCount,
             updatedCount = updatedCount,
             unchangedCount = unchangedCount,
             activeNoticeKeys = findActiveKeys(uniqueCommands),
+            appliedNoticeKeys = (insertedKeys + updatedKeys).toSet(),
         )
     }
 

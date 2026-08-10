@@ -108,7 +108,6 @@ class BidNoticeQueryServiceTest {
         assertThat(result.eligibility.industries).isEmpty()
         assertThat(result.eligibility.participationRegions).isEmpty()
         assertThat(result.schedule.bidCloseAt).isEqualTo(LocalDateTime.of(2026, 7, 1, 10, 0))
-        assertThat(result.attachments).isEmpty()
         assertThat(result.originalNotice.available).isFalse()
         assertThat(result.originalNotice.noticeUrl).isEqualTo("https://example.com/notice")
     }
@@ -127,16 +126,13 @@ class BidNoticeQueryServiceTest {
     }
 
     @Test
-    @DisplayName("상세 결과의 후속 섹션 값 객체는 이름과 URL을 보존한다")
+    @DisplayName("상세 결과의 후속 섹션 값 객체는 이름을 보존한다")
     fun bidNoticeDetailResult_futureSectionValueObjects_preserveValues() {
         val industry = BidNoticeDetailResult.Industry(name = "실내건축공사업")
         val participationRegion = BidNoticeDetailResult.ParticipationRegion(name = "대전광역시")
-        val attachment = BidNoticeDetailResult.Attachment(name = "공고문.pdf", url = "https://example.com/notice.pdf")
 
         assertThat(industry.name).isEqualTo("실내건축공사업")
         assertThat(participationRegion.name).isEqualTo("대전광역시")
-        assertThat(attachment.name).isEqualTo("공고문.pdf")
-        assertThat(attachment.url).isEqualTo("https://example.com/notice.pdf")
     }
 
     private class FakeBidNoticeQueryPort(

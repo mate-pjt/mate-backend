@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 
+import kr.co.mate.mate_api.application.port.out.bid.attachment.command.BidNoticeAttachmentReplaceCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseResult
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPreparedResult
@@ -22,6 +23,8 @@ sealed interface BidNoticeListSourcePayloadPreparedResult : NaraSourcePayloadJob
         val collectionOperation: NaraCollectionRunOperation?,
         val parseResult: NaraBidNoticeListParseResult,
         val upsertCommands: List<BidNoticeUpsertCommand>,
+        val attachmentReplacements: List<BidNoticeAttachmentReplaceCommand> =
+            upsertCommands.map { command -> BidNoticeAttachmentReplaceCommand(command.key, emptyList()) },
         override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.BID_NOTICE_LIST,
     ) : BidNoticeListSourcePayloadPreparedResult
 

@@ -16,5 +16,12 @@ data class NaraBidNoticeListParsedItem(
     val bidType: BidType,
     val sourceVersionAt: OffsetDateTime,
     val sourceItemKey: String,
+    val attachments: List<NaraBidNoticeListParsedAttachment> = emptyList(),
     val rawItemJson: JsonNode,
+)
+
+data class NaraBidNoticeListParsedAttachment(
+    val fileOrder: Int,
+    val fileName: String,
+    val fileUrl: String,
 )
