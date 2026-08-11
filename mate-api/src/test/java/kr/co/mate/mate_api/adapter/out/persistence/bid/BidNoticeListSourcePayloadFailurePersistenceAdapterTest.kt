@@ -81,6 +81,27 @@ class BidNoticeListSourcePayloadFailurePersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("항목 실패 메시지가 DB 한도를 초과하면 1000자로 제한해 저장한다")
+    fun saveFailures_errorMessageOverLimit_truncatesToColumnLimit() {
+        val sourcePayloadId = insertSourcePayload("failure:long-message")
+        val longMessage = "가".repeat(1_001)
+
+        failurePort.saveFailures(
+            listOf(
+                failureCommand(
+                    sourcePayloadId = sourcePayloadId,
+                    sourceItemKey = "LONG:00",
+                    errorCode = "LONG_ERROR",
+                    errorMessage = longMessage,
+                ),
+            ),
+        )
+
+        assertThat(findFailure(sourcePayloadId)["error_message"])
+            .isEqualTo(longMessage.take(1_000))
+    }
+
+    @Test
     @DisplayName("실패 row의 원문 FK와 itemIndex 제약은 유지된다")
     fun saveFailures_invalidParentOrIndex_isRejected() {
         assertThatThrownBy { failurePort.saveFailures(listOf(failureCommand(Long.MAX_VALUE, "MISSING", "MISSING_PARENT"))) }
@@ -125,6 +146,7 @@ class BidNoticeListSourcePayloadFailurePersistenceAdapterTest {
         sourceItemKey: String,
         errorCode: String,
         itemIndex: Int = 1,
+        errorMessage: String = "공고 항목이 올바르지 않습니다.",
     ): BidNoticeListSourcePayloadFailureSaveCommand =
         BidNoticeListSourcePayloadFailureSaveCommand(
             sourcePayloadId = sourcePayloadId,
@@ -132,7 +154,7 @@ class BidNoticeListSourcePayloadFailurePersistenceAdapterTest {
             sourceItemKey = sourceItemKey,
             errorCode = errorCode,
             errorField = "bidNtceOrd",
-            errorMessage = "공고 항목이 올바르지 않습니다.",
+            errorMessage = errorMessage,
             rawItemJson = jsonMapper.readTree("""{"bidNtceNo":"20260715-001"}"""),
         )
 

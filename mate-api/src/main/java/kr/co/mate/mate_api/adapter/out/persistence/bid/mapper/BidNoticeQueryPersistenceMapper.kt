@@ -59,6 +59,8 @@ fun Record.toDetailReadModel(zoneId: ZoneId): BidNoticeDetailReadModel {
         noticeName = required(this[BID_NOTICES.NOTICE_NAME], "저장된 공고명이 없습니다."),
         bidType = this[BID_NOTICES.BID_TYPE].toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다."),
         status = this[BID_NOTICES.STATUS].toEnum<BidNoticeStatus>("저장된 공고 상태가 올바르지 않습니다."),
+        noticeChangedAt = this[BID_NOTICES.NOTICE_CHANGED_AT].toApplicationLocalDateTime(zoneId),
+        changeReason = this[BID_NOTICES.CHANGE_REASON],
         bidBeginAt = this[BID_NOTICES.BID_BEGIN_DATE].toApplicationLocalDateTime(zoneId),
         bidCloseAt = this[BID_NOTICES.BID_END_DATE].toApplicationLocalDateTime(zoneId),
         openAt = this[BID_NOTICES.OPEN_DATE].toApplicationLocalDateTime(zoneId),

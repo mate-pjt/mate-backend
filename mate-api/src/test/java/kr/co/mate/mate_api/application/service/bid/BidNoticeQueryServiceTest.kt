@@ -101,6 +101,9 @@ class BidNoticeQueryServiceTest {
         assertThat(result.id).isEqualTo(100L)
         assertThat(result.sourceKey.bidNtceNo).isEqualTo("R25BK01252718")
         assertThat(result.header.noticeName).isEqualTo("대전보건대학교 혁신지원사업 학과 환경개선공사")
+        assertThat(result.header.status).isEqualTo(BidNoticeStatus.MODIFIED)
+        assertThat(result.header.noticeChangedAt).isEqualTo(LocalDateTime.of(2026, 8, 11, 14, 30))
+        assertThat(result.header.changeReason).isEqualTo("공동수급협정서 접수 여부 변경")
         assertThat(result.amount.budgetAmount?.longValue()).isEqualTo(83_100_000L)
         assertThat(result.agencies.noticeAgencyName).isEqualTo("대전보건대학교")
         assertThat(result.eligibility.isLocalRestricted).isTrue()
@@ -181,7 +184,9 @@ class BidNoticeQueryServiceTest {
             bidNtceOrd = "00",
             noticeName = "대전보건대학교 혁신지원사업 학과 환경개선공사",
             bidType = BidType.CONSTRUCTION,
-            status = BidNoticeStatus.NORMAL,
+            status = BidNoticeStatus.MODIFIED,
+            noticeChangedAt = LocalDateTime.of(2026, 8, 11, 14, 30),
+            changeReason = "공동수급협정서 접수 여부 변경",
             bidBeginAt = LocalDateTime.of(2026, 6, 25, 10, 0),
             bidCloseAt = LocalDateTime.of(2026, 7, 1, 10, 0),
             openAt = LocalDateTime.of(2026, 7, 1, 11, 0),

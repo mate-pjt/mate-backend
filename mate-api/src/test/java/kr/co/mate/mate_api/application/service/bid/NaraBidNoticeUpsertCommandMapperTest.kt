@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid
 
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
@@ -25,6 +26,9 @@ class NaraBidNoticeUpsertCommandMapperTest {
                 bidNtceOrd = "03",
                 bidType = BidType.CONSTRUCTION,
                 sourceVersionAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
+                status = BidNoticeStatus.NORMAL,
+                noticeChangedAt = null,
+                changeReason = null,
                 sourceItemKey = "20260623-002:03",
                 rawItemJson =
                     rawItemJson(
@@ -103,6 +107,25 @@ class NaraBidNoticeUpsertCommandMapperTest {
     }
 
     @Test
+    @DisplayName("검산된 상태·변경 시각·원문 사유를 저장 command에 그대로 전달한다")
+    fun toCommand_changeMetadata_preservesNormalizedValues() {
+        val changedAt = OffsetDateTime.parse("2026-08-11T14:30:00+09:00")
+        val command =
+            parsedItem(
+                bidNtceNo = "20260623-CHANGE",
+                bidNtceOrd = "00",
+                noticeName = "변경공고",
+                status = BidNoticeStatus.MODIFIED,
+                noticeChangedAt = changedAt,
+                changeReason = "  원문 사유  ",
+            ).toUpsertCommand()
+
+        assertThat(command.status).isEqualTo(BidNoticeStatus.MODIFIED)
+        assertThat(command.noticeChangedAt).isEqualTo(changedAt)
+        assertThat(command.changeReason).isEqualTo("  원문 사유  ")
+    }
+
+    @Test
     @DisplayName("여러 parsed item을 같은 순서의 upsert command 목록으로 변환한다")
     fun toCommands_parsedItems_preservesOrder() {
         val first = parsedItem(bidNtceNo = "A", bidNtceOrd = "00", noticeName = "첫 번째")
@@ -142,6 +165,9 @@ class NaraBidNoticeUpsertCommandMapperTest {
                 bidNtceOrd = "01",
                 bidType = BidType.CONSTRUCTION,
                 sourceVersionAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
+                status = BidNoticeStatus.NORMAL,
+                noticeChangedAt = null,
+                changeReason = null,
                 sourceItemKey = "PARSED:01",
                 rawItemJson =
                     rawItemJson(
@@ -174,6 +200,9 @@ class NaraBidNoticeUpsertCommandMapperTest {
                 bidNtceOrd = "00",
                 bidType = BidType.CONSTRUCTION,
                 sourceVersionAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
+                status = BidNoticeStatus.NORMAL,
+                noticeChangedAt = null,
+                changeReason = null,
                 sourceItemKey = "20260623-005:00",
                 rawItemJson =
                     rawItemJson(
@@ -198,6 +227,9 @@ class NaraBidNoticeUpsertCommandMapperTest {
         bidNtceOrd: String,
         noticeName: String,
         bidType: BidType = BidType.CONSTRUCTION,
+        status: BidNoticeStatus = BidNoticeStatus.NORMAL,
+        noticeChangedAt: OffsetDateTime? = null,
+        changeReason: String? = null,
     ): NaraBidNoticeListParsedItem =
         NaraBidNoticeListParsedItem(
             itemIndex = 0,
@@ -205,6 +237,9 @@ class NaraBidNoticeUpsertCommandMapperTest {
             bidNtceOrd = bidNtceOrd,
             bidType = bidType,
             sourceVersionAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
+            status = status,
+            noticeChangedAt = noticeChangedAt,
+            changeReason = changeReason,
             sourceItemKey = "$bidNtceNo:$bidNtceOrd",
             rawItemJson =
                 rawItemJson(

@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSource
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
@@ -124,6 +125,9 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
                                     bidNtceOrd = "00",
                                     bidType = BidType.CONSTRUCTION,
                                     sourceVersionAt = OffsetDateTime.parse("2026-07-15T08:00:00+09:00"),
+                                    status = BidNoticeStatus.NORMAL,
+                                    noticeChangedAt = null,
+                                    changeReason = null,
                                     sourceItemKey = "ROLLBACK-NOTICE-00",
                                     rawItemJson = jsonMapper.readTree("{\"bidNtceNm\":\"rollback\"}"),
                                 ),
@@ -184,6 +188,9 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
                 bidNtceOrd = key.bidNtceOrd,
                 bidType = BidType.CONSTRUCTION,
                 sourceVersionAt = oldVersion.plusSeconds(1),
+                status = BidNoticeStatus.NORMAL,
+                noticeChangedAt = null,
+                changeReason = null,
                 sourceItemKey = "${key.bidNtceNo}-${key.bidNtceOrd}",
                 rawItemJson = jsonMapper.readTree("{\"bidNtceNm\":\"new notice\"}"),
             )

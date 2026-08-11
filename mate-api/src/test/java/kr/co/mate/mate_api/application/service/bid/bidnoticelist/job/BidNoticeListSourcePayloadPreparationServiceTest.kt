@@ -63,6 +63,7 @@ class BidNoticeListSourcePayloadPreparationServiceTest {
                   "bidNtceNo":"2026000001",
                   "bidNtceOrd":"00",
                   "bidNtceNm":"첨부 공고",
+                  "ntceKindNm":"등록공고",
                   "rgstDt":"2026-08-01 10:00:00",
                   "ntceSpecFileNm4":"공고.pdf",
                   "ntceSpecDocUrl4":"https://www.g2b.go.kr/pn/pnp/pnpe/UntyAtchFile/downloadFile.do?bidPbancNo=2026000001&bidPbancOrd=00&fileSeq=77"

@@ -28,6 +28,7 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -137,6 +138,66 @@ class BidNoticeListSourcePayloadAsyncIntegrationTest {
         assertThat(collectionState["a_value_next_check_at"]).isNull()
     }
 
+    @Test
+    @DisplayName("변경공고 원문은 비동기 처리 후 상태·변경 시각·원문 사유를 함께 저장한다")
+    fun ingest_modifiedNotice_persistsChangeMetadata() {
+        val requestKey = "request-key-change-${System.nanoTime()}"
+        val bidNtceNo = "CHANGE-${System.nanoTime().toString().takeLast(12)}"
+        val itemJson =
+            validItemJson(
+                bidNtceNo = bidNtceNo,
+                businessType = BidType.CONSTRUCTION,
+                noticeKindName = "변경공고",
+                additionalFields =
+                    """
+                    "chgDt": "2026-08-11 14:30:00",
+                    "chgNtceRsn": "  공동수급협정서 접수 여부 변경  ",
+                    """.trimIndent(),
+            )
+
+        mockMvc
+            .perform(
+                post("/internal/v1/nara/source-payloads")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(validRequestJson(requestKey, itemJson = itemJson)),
+            ).andExpect(status().isCreated)
+
+        assertThat(awaitJobStatus(requestKey, NaraSourcePayloadJobStatus.PROCESSED.name)).isTrue()
+        val row = findBidNoticeChangeMetadata(bidNtceNo)
+        assertThat(row["status"]).isEqualTo("MODIFIED")
+        assertThat((row["notice_changed_at"] as Timestamp).toInstant())
+            .isEqualTo(OffsetDateTime.parse("2026-08-11T14:30:00+09:00").toInstant())
+        assertThat(row["change_reason"]).isEqualTo("  공동수급협정서 접수 여부 변경  ")
+    }
+
+    @Test
+    @DisplayName("긴 잘못된 공고 종류와 정상 item이 섞여도 정상 공고를 저장하고 실패를 기록한다")
+    fun ingest_longInvalidNoticeKindWithValidItem_partiallyProcessesBatch() {
+        val requestKey = "request-key-partial-${System.nanoTime()}"
+        val invalidNoticeNo = "INVALID-${System.nanoTime().toString().takeLast(12)}"
+        val validNoticeNo = "VALID-${System.nanoTime().toString().takeLast(12)}"
+        val invalidNoticeKind = "임의공고".repeat(300)
+        val items =
+            validItemJson(invalidNoticeNo, BidType.CONSTRUCTION, noticeKindName = invalidNoticeKind) +
+                "," +
+                validItemJson(validNoticeNo, BidType.CONSTRUCTION)
+
+        mockMvc
+            .perform(
+                post("/internal/v1/nara/source-payloads")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(validRequestJson(requestKey, itemJson = items)),
+            ).andExpect(status().isCreated)
+
+        assertThat(awaitJobStatus(requestKey, NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED.name)).isTrue()
+        assertThat(countBidNotice(invalidNoticeNo)).isZero()
+        assertThat(countBidNotice(validNoticeNo)).isOne()
+        val failure = findFailure(requestKey)
+        assertThat(failure["error_code"]).isEqualTo("INVALID_NOTICE_KIND")
+        assertThat(failure["error_field"]).isEqualTo("ntceKindNm")
+        assertThat(failure["source_item_key"]).isEqualTo("$invalidNoticeNo:00")
+    }
+
     private fun findJobStatus(requestKey: String): String? =
         jdbcTemplate.queryForObject(
             "SELECT status FROM nara_source_payload_processing_jobs WHERE request_key = ?",
@@ -156,6 +217,31 @@ class BidNoticeListSourcePayloadAsyncIntegrationTest {
             "SELECT bid_type FROM bid_notices WHERE bid_ntce_no = ? AND bid_ntce_ord = '00'",
             String::class.java,
             bidNtceNo,
+        )
+
+    private fun findBidNoticeChangeMetadata(bidNtceNo: String): Map<String, Any?> =
+        jdbcTemplate.queryForMap(
+            "SELECT status, notice_changed_at, change_reason FROM bid_notices WHERE bid_ntce_no = ? AND bid_ntce_ord = '00'",
+            bidNtceNo,
+        )
+
+    private fun countBidNotice(bidNtceNo: String): Int =
+        jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM bid_notices WHERE bid_ntce_no = ? AND bid_ntce_ord = '00'",
+            Int::class.java,
+            bidNtceNo,
+        ) ?: 0
+
+    private fun findFailure(requestKey: String): Map<String, Any?> =
+        jdbcTemplate.queryForMap(
+            """
+            SELECT failure.error_code, failure.error_field, failure.source_item_key
+            FROM bid_notice_source_payload_failures failure
+            JOIN bid_notice_source_payloads payload ON payload.id = failure.source_payload_id
+            JOIN nara_source_payload_processing_jobs job ON job.id = payload.processing_job_id
+            WHERE job.request_key = ?
+            """.trimIndent(),
+            requestKey,
         )
 
     private fun findCollectionState(bidNtceNo: String): Map<String, Any?> =
@@ -242,6 +328,8 @@ class BidNoticeListSourcePayloadAsyncIntegrationTest {
     private fun validItemJson(
         bidNtceNo: String,
         businessType: BidType,
+        noticeKindName: String = "등록공고",
+        additionalFields: String = "",
     ): String =
         """
         {
@@ -249,7 +337,9 @@ class BidNoticeListSourcePayloadAsyncIntegrationTest {
           "bidNtceOrd": "00",
           "bidNtceNm": "${businessType.description} 비동기 통합 테스트 공고",
           "bsnsDivNm": "${businessType.description}",
+          "ntceKindNm": "$noticeKindName",
           "rgstDt": "2026-06-18 02:00:00",
+          $additionalFields
           "bidBeginDt": "2026-06-18 03:00:00",
           "bidClseDt": "2026-06-19 03:00:00",
           "opengDt": "2026-06-20 03:00:00",

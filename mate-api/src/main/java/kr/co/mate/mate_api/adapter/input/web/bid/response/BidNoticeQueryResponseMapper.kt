@@ -43,6 +43,8 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
                 noticeName = header.noticeName,
                 bidType = header.bidType,
                 status = header.status,
+                noticeChangedAt = header.noticeChangedAt.toResponseOffsetDateTime(),
+                changeReason = header.changeReason,
                 noticeUrl = header.noticeUrl,
             ),
         amount =

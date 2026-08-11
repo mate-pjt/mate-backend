@@ -31,7 +31,7 @@ class BidNoticeListSourcePayloadFailurePersistenceAdapter(
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.SOURCE_ITEM_KEY, sourceItemKey)
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.ERROR_CODE, errorCode)
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.ERROR_FIELD, errorField)
-            .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.ERROR_MESSAGE, errorMessage)
+            .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.ERROR_MESSAGE, errorMessage.take(MAX_ERROR_MESSAGE_LENGTH))
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.RAW_ITEM_JSON, JSONB.valueOf(rawItemJson.toString()))
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.RESOLUTION_STATUS, BidNoticeListSourcePayloadFailureResolutionStatus.OPEN.name)
             .onConflict(
@@ -41,7 +41,7 @@ class BidNoticeListSourcePayloadFailurePersistenceAdapter(
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.SOURCE_ITEM_KEY, sourceItemKey)
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.ERROR_CODE, errorCode)
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.ERROR_FIELD, errorField)
-            .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.ERROR_MESSAGE, errorMessage)
+            .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.ERROR_MESSAGE, errorMessage.take(MAX_ERROR_MESSAGE_LENGTH))
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.RAW_ITEM_JSON, JSONB.valueOf(rawItemJson.toString()))
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.RESOLUTION_STATUS, BidNoticeListSourcePayloadFailureResolutionStatus.OPEN.name)
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.RESOLVED_AT, null as java.time.OffsetDateTime?)
@@ -49,4 +49,8 @@ class BidNoticeListSourcePayloadFailurePersistenceAdapter(
                 BID_NOTICE_SOURCE_PAYLOAD_FAILURES.UPDATED_AT,
                 DSL.field("CURRENT_TIMESTAMP", BID_NOTICE_SOURCE_PAYLOAD_FAILURES.UPDATED_AT.dataType),
             )
+
+    private companion object {
+        private const val MAX_ERROR_MESSAGE_LENGTH = 1000
+    }
 }

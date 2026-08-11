@@ -4,14 +4,17 @@ import kr.co.mate.mate_api.application.service.bid.attachment.NaraBidNoticeAttac
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.BUSINESS_TYPE_MISMATCH
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_ATTACHMENT_PAIR
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_ATTACHMENT_URL
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_CHANGE_REASON
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_DATE_TIME
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_ENVELOPE
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_NOTICE_KIND
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_NUMBER
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_SOURCE_VERSION
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.ITEM_NOT_OBJECT
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_NO
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_ORDER
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.NARA_RESULT_ERROR
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
@@ -21,6 +24,7 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.time.OffsetDateTime
 
 class NaraBidNoticeListPayloadParserTest {
     private val parser = NaraBidNoticeListPayloadParser(NaraBidNoticeAttachmentUrlPolicy())
@@ -359,6 +363,82 @@ class NaraBidNoticeListPayloadParserTest {
     }
 
     @Test
+    @DisplayName("변경공고의 상태·변경 시각·원문 사유를 parsed item에 보존한다")
+    fun parse_modifiedNotice_preservesChangeMetadata() {
+        val result =
+            parseConstruction(
+                successPayload(
+                    """
+                    "items":{"item":[
+                      ${
+                        validItem(
+                            "2026000001",
+                            "00",
+                            noticeKindName = "변경공고",
+                            extraFields = """"chgDt":"2026-08-11 14:30:00","chgNtceRsn":"원문 정정 사유"""",
+                        )
+                    }
+                    ]}
+                    """,
+                ),
+            )
+
+        assertThat(result.itemFailures).isEmpty()
+        val item = result.parsedItems.single()
+        assertThat(item.status).isEqualTo(BidNoticeStatus.MODIFIED)
+        assertThat(item.noticeChangedAt).isEqualTo(OffsetDateTime.parse("2026-08-11T14:30:00+09:00"))
+        assertThat(item.changeReason).isEqualTo("원문 정정 사유")
+    }
+
+    @Test
+    @DisplayName("잘못된 공고 종류 item을 격리하고 원문을 보존하며 정상 item은 계속 파싱한다")
+    fun parse_invalidNoticeKind_isolatesFailureAndPreservesRawItem() {
+        val invalidItem = validItem("2026000001", "00", noticeKindName = "임의공고")
+        val result =
+            parseConstruction(
+                successPayload(
+                    """
+                    "items":{"item":[$invalidItem,${validItem("2026000002", "01")} ]}
+                    """,
+                ),
+            )
+
+        val failure = result.itemFailures.single()
+        assertThat(failure.errorCode).isEqualTo(INVALID_NOTICE_KIND)
+        assertThat(failure.errorField).isEqualTo("ntceKindNm")
+        assertThat(failure.sourceItemKey).isEqualTo("2026000001:00")
+        assertThat(failure.rawItemJson).isEqualTo(json(invalidItem))
+        assertThat(result.parsedItems.single().sourceItemKey).isEqualTo("2026000002:01")
+    }
+
+    @Test
+    @DisplayName("4000자를 초과한 정정 사유 item을 격리하고 정상 item은 계속 파싱한다")
+    fun parse_changeReasonOverLimit_isolatesFailureAndContinues() {
+        val reason = "가".repeat(4_001)
+        val invalidItem =
+            validItem(
+                "2026000001",
+                "00",
+                noticeKindName = "취소공고",
+                extraFields = """"chgNtceRsn":"$reason"""",
+            )
+        val result =
+            parseConstruction(
+                successPayload(
+                    """
+                    "items":{"item":[$invalidItem,${validItem("2026000002", "01")} ]}
+                    """,
+                ),
+            )
+
+        val failure = result.itemFailures.single()
+        assertThat(failure.errorCode).isEqualTo(INVALID_CHANGE_REASON)
+        assertThat(failure.errorField).isEqualTo("chgNtceRsn")
+        assertThat(failure.rawItemJson).isEqualTo(json(invalidItem))
+        assertThat(result.parsedItems.single().sourceItemKey).isEqualTo("2026000002:01")
+    }
+
+    @Test
     @DisplayName("숫자 형식 오류는 INVALID_NUMBER 실패로 격리한다")
     fun parse_invalidNumber_isolatesItemFailureAndContinues() {
         val result =
@@ -628,6 +708,7 @@ class NaraBidNoticeListPayloadParserTest {
         overrideField: String? = null,
         businessTypeJson: String? = null,
         extraFields: String? = null,
+        noticeKindName: String = "등록공고",
     ): String {
         val dateField = overrideField ?: """"bidBeginDt":"2026-06-24 09:00:00""""
         val businessTypeField = businessTypeJson?.let { ",\"bsnsDivNm\":$it" }.orEmpty()
@@ -636,6 +717,7 @@ class NaraBidNoticeListPayloadParserTest {
             {
               "bidNtceNo":"$bidNtceNo",
               "bidNtceOrd":"$bidNtceOrd",
+              "ntceKindNm":"$noticeKindName",
               "rgstDt":"2026-06-24 08:00:00",
               $dateField,
               "bidClseDt":"2026-06-25 10:00:00",

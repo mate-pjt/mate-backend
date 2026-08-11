@@ -2,7 +2,6 @@ package kr.co.mate.mate_api.application.service.bid
 
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.common.vo.Money
 import org.springframework.util.StringUtils
 import tools.jackson.databind.JsonNode
@@ -20,7 +19,9 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
         sourceVersionAt = sourceVersionAt,
         noticeName = rawItem.fieldText(BID_NTCE_NM) ?: "",
         bidType = bidType,
-        status = BidNoticeStatus.NORMAL,
+        status = status,
+        noticeChangedAt = noticeChangedAt,
+        changeReason = changeReason,
         bidBeginDate = parseDate(rawItem.fieldText(BID_BEGIN_DT)),
         bidEndDate = parseDate(rawItem.fieldText(BID_CLSE_DT)),
         openDate = parseDate(rawItem.fieldText(OPENG_DT)),

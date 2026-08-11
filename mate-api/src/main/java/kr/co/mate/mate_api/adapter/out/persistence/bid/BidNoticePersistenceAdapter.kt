@@ -252,6 +252,8 @@ class BidNoticePersistenceAdapter(
             .set(BID_NOTICES.NOTICE_NAME, noticeName)
             .set(BID_NOTICES.BID_TYPE, bidType.name)
             .set(BID_NOTICES.STATUS, status.name)
+            .set(BID_NOTICES.NOTICE_CHANGED_AT, noticeChangedAt)
+            .set(BID_NOTICES.CHANGE_REASON, changeReason)
             .set(BID_NOTICES.BID_BEGIN_DATE, bidBeginDate.toApplicationOffsetDateTime())
             .set(BID_NOTICES.BID_END_DATE, bidEndDate.toApplicationOffsetDateTime())
             .set(BID_NOTICES.OPEN_DATE, openDate.toApplicationOffsetDateTime())
@@ -287,6 +289,8 @@ class BidNoticePersistenceAdapter(
             .set(BID_NOTICES.NOTICE_NAME, noticeName)
             .set(BID_NOTICES.BID_TYPE, bidType.name)
             .set(BID_NOTICES.STATUS, status.name)
+            .set(BID_NOTICES.NOTICE_CHANGED_AT, noticeChangedAt)
+            .set(BID_NOTICES.CHANGE_REASON, changeReason)
             .set(BID_NOTICES.BID_BEGIN_DATE, bidBeginDate.toApplicationOffsetDateTime())
             .set(BID_NOTICES.BID_END_DATE, bidEndDate.toApplicationOffsetDateTime())
             .set(BID_NOTICES.OPEN_DATE, openDate.toApplicationOffsetDateTime())
@@ -328,6 +332,8 @@ class BidNoticePersistenceAdapter(
             noticeName = required(noticeName, "저장된 공고명이 없습니다."),
             bidType = bidType.toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다."),
             status = status.toEnum<BidNoticeStatus>("저장된 공고 상태가 올바르지 않습니다."),
+            noticeChangedAt = noticeChangedAt.toApplicationLocalDateTime(),
+            changeReason = changeReason,
             bidBeginDate = bidBeginDate.toApplicationLocalDateTime(),
             bidEndDate = bidEndDate.toApplicationLocalDateTime(),
             openDate = openDate.toApplicationLocalDateTime(),

@@ -96,6 +96,8 @@ internal fun BidNoticeDetailReadModel.toDetailResult(): BidNoticeDetailResult =
                 noticeName = noticeName,
                 bidType = bidType,
                 status = status,
+                noticeChangedAt = noticeChangedAt,
+                changeReason = changeReason,
                 noticeUrl = noticeUrl,
             ),
         amount =
