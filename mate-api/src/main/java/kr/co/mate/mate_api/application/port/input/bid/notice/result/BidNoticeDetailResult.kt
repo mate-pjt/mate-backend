@@ -35,6 +35,8 @@ data class BidNoticeDetailResult(
         val noticeName: String,
         val bidType: BidType,
         val status: BidNoticeStatus,
+        val noticeChangedAt: LocalDateTime?,
+        val changeReason: String?,
         val noticeUrl: String?,
     )
 

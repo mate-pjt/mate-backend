@@ -13,6 +13,8 @@ class BidNotice(
     noticeName: String,
     bidType: BidType = BidType.CONSTRUCTION,
     status: BidNoticeStatus = BidNoticeStatus.NORMAL,
+    noticeChangedAt: LocalDateTime? = null,
+    changeReason: String? = null,
     bidBeginDate: LocalDateTime? = null,
     bidEndDate: LocalDateTime? = null,
     openDate: LocalDateTime? = null,
@@ -47,6 +49,14 @@ class BidNotice(
         protected set
 
     var status: BidNoticeStatus = status
+        protected set
+
+    /** 나라장터가 제공한 사용자 표시용 공고 변경·취소 시각이다. */
+    var noticeChangedAt: LocalDateTime? = noticeChangedAt
+        protected set
+
+    /** 나라장터가 제공한 변경·취소 사유 원문이다. */
+    var changeReason: String? = changeReason
         protected set
 
     var bidBeginDate: LocalDateTime? = bidBeginDate
@@ -124,6 +134,8 @@ class BidNotice(
         this.noticeName = updated.noticeName
         this.bidType = updated.bidType
         this.status = updated.status
+        this.noticeChangedAt = updated.noticeChangedAt
+        this.changeReason = updated.changeReason
         this.bidBeginDate = updated.bidBeginDate
         this.bidEndDate = updated.bidEndDate
         this.openDate = updated.openDate

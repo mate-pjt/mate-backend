@@ -49,6 +49,10 @@ data class BidNoticeDetailResponse(
         val bidType: BidType,
         @field:Schema(description = "공고 상태", example = "NORMAL")
         val status: BidNoticeStatus,
+        @field:Schema(description = "나라장터가 제공한 공고 변경·취소 시각", example = "2026-08-11T14:30:00+09:00")
+        val noticeChangedAt: OffsetDateTime?,
+        @field:Schema(description = "나라장터가 제공한 공고 변경·취소 사유", example = "공동수급협정서 접수 여부 변경")
+        val changeReason: String?,
         @field:Schema(description = "나라장터 공고 URL", example = "https://www.g2b.go.kr")
         val noticeUrl: String?,
     )

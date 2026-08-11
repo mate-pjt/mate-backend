@@ -9,6 +9,11 @@ import java.math.BigDecimal
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 
+/**
+ * 정규화를 마친 현재 공고를 조건부 저장하기 위해 persistence port에 전달하는 값이다.
+ *
+ * `sourceVersionAt`은 저장 최신성 기준이고 `noticeChangedAt`은 사용자 표시용 변경·취소 시각이다.
+ */
 data class BidNoticeUpsertCommand(
     val bidNtceNo: String,
     val bidNtceOrd: String,
@@ -16,6 +21,8 @@ data class BidNoticeUpsertCommand(
     val noticeName: String,
     val bidType: BidType = BidType.CONSTRUCTION,
     val status: BidNoticeStatus = BidNoticeStatus.NORMAL,
+    val noticeChangedAt: OffsetDateTime? = null,
+    val changeReason: String? = null,
     val bidBeginDate: LocalDateTime? = null,
     val bidEndDate: LocalDateTime? = null,
     val openDate: LocalDateTime? = null,

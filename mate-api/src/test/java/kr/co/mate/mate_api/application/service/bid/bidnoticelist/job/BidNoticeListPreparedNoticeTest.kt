@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 import kr.co.mate.mate_api.application.service.bid.BidNoticeSourceVersionConflictException
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedAttachment
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -57,6 +58,32 @@ class BidNoticeListPreparedNoticeTest {
     }
 
     @Test
+    @DisplayName("같은 공고·같은 버전인데 상태·정정 정보가 다르면 충돌로 중단한다")
+    fun consolidatePreparedNotices_sameVersionDifferentChangeMetadata_throwsConflict() {
+        val first =
+            parsedItem(
+                "B-1",
+                VERSION_1,
+                status = BidNoticeStatus.MODIFIED,
+                noticeChangedAt = VERSION_1,
+                changeReason = "첫 사유",
+            ).toPreparedNotice()
+        val second =
+            parsedItem(
+                "B-1",
+                VERSION_1,
+                status = BidNoticeStatus.CANCELLED,
+                noticeChangedAt = VERSION_1,
+                changeReason = "둘 사유",
+            ).toPreparedNotice()
+
+        assertThatThrownBy { listOf(first, second).consolidatePreparedNotices() }
+            .isInstanceOf(BidNoticeSourceVersionConflictException::class.java)
+            .hasMessageContaining("같은 원본 버전")
+            .hasMessageContaining("bidNtceNo=B-1")
+    }
+
+    @Test
     @DisplayName("같은 공고·같은 버전·같은 첨부파일의 중복 item은 하나로 수렴한다")
     fun consolidatePreparedNotices_identicalDuplicates_returnsSingleResult() {
         val prepared = parsedItem("B-1", VERSION_1, listOf(attachment(1, "동일.pdf", 1))).toPreparedNotice()
@@ -84,6 +111,9 @@ class BidNoticeListPreparedNoticeTest {
         version: OffsetDateTime,
         attachments: List<NaraBidNoticeListParsedAttachment> = emptyList(),
         order: String = "00",
+        status: BidNoticeStatus = BidNoticeStatus.NORMAL,
+        noticeChangedAt: OffsetDateTime? = null,
+        changeReason: String? = null,
     ): NaraBidNoticeListParsedItem =
         NaraBidNoticeListParsedItem(
             itemIndex = 0,
@@ -91,6 +121,9 @@ class BidNoticeListPreparedNoticeTest {
             bidNtceOrd = order,
             bidType = BidType.CONSTRUCTION,
             sourceVersionAt = version,
+            status = status,
+            noticeChangedAt = noticeChangedAt,
+            changeReason = changeReason,
             sourceItemKey = "$bidNtceNo:$order",
             attachments = attachments,
             rawItemJson =

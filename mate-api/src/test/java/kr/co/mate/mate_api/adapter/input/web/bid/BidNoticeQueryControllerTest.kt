@@ -72,6 +72,8 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.items[0].noticeName").value("대전보건대학교 혁신지원사업 학과 환경개선공사"))
             .andExpect(jsonPath("$.data.items[0].bidType").value("CONSTRUCTION"))
             .andExpect(jsonPath("$.data.items[0].status").value("NORMAL"))
+            .andExpect(jsonPath("$.data.items[0].noticeChangedAt").doesNotExist())
+            .andExpect(jsonPath("$.data.items[0].changeReason").doesNotExist())
             .andExpect(jsonPath("$.data.items[0].bidBeginAt").value("2026-06-25T10:00:00+09:00"))
             .andExpect(jsonPath("$.data.items[0].bidCloseAt").value("2026-07-01T10:00:00+09:00"))
             .andExpect(jsonPath("$.data.items[0].budgetAmount").value(83_100_000))
@@ -225,7 +227,9 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.sourceKey.bidNtceOrd").value("00"))
             .andExpect(jsonPath("$.data.header.noticeName").value("대전보건대학교 혁신지원사업 학과 환경개선공사"))
             .andExpect(jsonPath("$.data.header.bidType").value("CONSTRUCTION"))
-            .andExpect(jsonPath("$.data.header.status").value("NORMAL"))
+            .andExpect(jsonPath("$.data.header.status").value("MODIFIED"))
+            .andExpect(jsonPath("$.data.header.noticeChangedAt").value("2026-08-11T14:30:00+09:00"))
+            .andExpect(jsonPath("$.data.header.changeReason").value("공동수급협정서 접수 여부 변경"))
             .andExpect(jsonPath("$.data.amount.budgetAmount").value(83_100_000))
             .andExpect(jsonPath("$.data.amount.estimatedPrice").value(80_900_909))
             .andExpect(jsonPath("$.data.amount.pureConstructionCost").value(10_355_375))
@@ -266,6 +270,8 @@ class BidNoticeQueryControllerTest {
         mockMvc
             .perform(get("/api/v1/bid-notices/101"))
             .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.header.noticeChangedAt").value(nullValue()))
+            .andExpect(jsonPath("$.data.header.changeReason").value(nullValue()))
             .andExpect(jsonPath("$.data.header.noticeUrl").value(nullValue()))
             .andExpect(jsonPath("$.data.amount.budgetAmount").value(nullValue()))
             .andExpect(jsonPath("$.data.amount.estimatedPrice").value(nullValue()))
@@ -468,7 +474,9 @@ class BidNoticeQueryControllerTest {
                 BidNoticeDetailResult.Header(
                     noticeName = "대전보건대학교 혁신지원사업 학과 환경개선공사",
                     bidType = BidType.CONSTRUCTION,
-                    status = BidNoticeStatus.NORMAL,
+                    status = BidNoticeStatus.MODIFIED,
+                    noticeChangedAt = LocalDateTime.of(2026, 8, 11, 14, 30),
+                    changeReason = "공동수급협정서 접수 여부 변경",
                     noticeUrl = "https://example.com/notice",
                 ),
             amount =
@@ -519,7 +527,12 @@ class BidNoticeQueryControllerTest {
         val result = detailResult()
 
         return result.copy(
-            header = result.header.copy(noticeUrl = null),
+            header =
+                result.header.copy(
+                    noticeChangedAt = null,
+                    changeReason = null,
+                    noticeUrl = null,
+                ),
             amount =
                 result.amount.copy(
                     budgetAmount = null,

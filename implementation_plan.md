@@ -1,358 +1,415 @@
-# MAT-63 공고 첨부파일 저장·미리보기·다운로드 API
+# MAT-65 공고 상태·정정 시각·정정 사유 저장 및 조회
 
 ```yaml
 status: approved
 readiness: ready
-active_track: MAT-63-bid-notice-attachments
-linear_issue: MAT-63
+active_track: MAT-65-bid-notice-change-metadata
+linear_issue: MAT-65
 repo: mate-backend
 workflow: design
 phase: approved
 owner: design
-baseline: origin/main@c7fef8a
-frontend_follow_up: MAT-78
-pipeline_issue: MAT-64-canceled-no-code
+baseline: origin/main@8204bda82cb8
+pipeline_change: none
 ```
 
 ## 0. 한눈에 보는 결정
 
-공고 목록 원문에 이미 포함된 일반 첨부파일 메타데이터를 Backend가 공고 최신 버전과 함께 저장한다. 사용자는 공고 기본 상세와 분리된 section API로 목록을 조회하고, 파일 본문은 Mate에 영구 보관하지 않은 채 요청 시 나라장터에서 받아 고정 크기 버퍼로 스트리밍한다.
+나라장터 공고 목록 원문에 이미 포함된 `ntceKindNm`, `chgDt`, `chgNtceRsn`을 공고의 현재 상태와 사용자 표시용 정정 정보로 정규화한다.
 
 ```text
-기존 BID_NOTICE_LIST 원문
--> ntceSpecFileNm1..10 + ntceSpecDocUrl1..10 검증
--> 최신 공고 반영 여부 확정
--> 실제 insert/update 공고의 첨부파일 whole-set 교체
--> 별도 첨부파일 목록 API
--> attachmentId 기반 미리보기·다운로드 스트리밍
+기존 BID_NOTICE_LIST 원문 item
+-> ntceKindNm을 공식 네 종류로 변환
+-> chgDt와 chgNtceRsn에서 사용자 표시용 정정 정보 준비
+-> 기존 sourceVersionAt 최신성 판정과 함께 조건부 공고 저장
+-> 목록 status와 상세 header 응답에 반영
 ```
+
+공식 상태 매핑은 다음으로 고정한다.
+
+| 나라장터 `ntceKindNm` | Mate `BidNoticeStatus` |
+|---|---|
+| `등록공고` | `NORMAL` |
+| `변경공고` | `MODIFIED` |
+| `취소공고` | `CANCELLED` |
+| `재공고` | `REBID` |
 
 핵심 계약은 다음과 같다.
 
-- 대표 공고문을 선택하거나 source payload JSON을 사용자에게 노출하지 않는다.
-- 일반 첨부파일은 나라장터 공고 목록 API의 `ntceSpec*1..10`만 대상으로 한다.
-- e발주와 혁신장터 등 별도 첨부파일 API는 이번 범위에 포함하지 않는다.
-- 원천 URL과 나라장터 인증정보는 외부 응답·로그에 노출하지 않는다.
-- 파일 본문은 DB, 객체 저장소, 애플리케이션 메모리, 로컬 디스크에 전체 보관하지 않는다.
-- 공고 저장 transaction과 파일 다운로드 transaction을 분리한다.
-- PDF, 이미지, HWPX, XLSX는 미리보기를 지원하고 HWP·기타 형식은 다운로드만 지원한다.
+- `inqryDiv=1`과 `inqryDiv=3`은 검색 시각 기준일 뿐 공고 상태가 아니다. 어떤 조회 경로로 들어와도 각 item의 `ntceKindNm`을 직접 해석한다.
+- `sourceVersionAt`은 오래된 원문이 최신 공고를 덮어쓰지 못하게 하는 기술적 최신성 값이다.
+- `noticeChangedAt`은 사용자에게 보여주는 변경·취소 시각이다. 두 값은 같은 `chgDt`에서 유래할 수 있어도 의미와 DB 컬럼을 분리한다.
+- 상태, 정정 시각, 정정 사유는 공고 본문의 나머지 필드와 같은 조건부 UPDATE에서 함께 반영한다.
+- 같거나 오래된 `sourceVersionAt`의 원문은 상태·정정 정보도 덮어쓰지 않는다.
+- 나라장터가 제공하지 않은 사유를 Backend가 추측하거나 문구로 만들어내지 않는다.
+- 정정·취소·재공고를 숨기거나 목록에서 제외하지 않는다.
 
 ## 1. 목적과 비목표
 
 ### 1.1 목적
 
-- 공사·물품·용역 공고 원문에 포함된 일반 첨부파일을 공고별 활성 목록으로 저장한다.
-- 공고 source version과 첨부파일 목록의 최신성 판단을 하나로 통일한다.
-- 기존 공고 상세의 빈 `attachments` 필드를 제거하고 별도 section API를 단일 조회 원천으로 만든다.
-- 원천 URL을 숨긴 attachment ID 기반 content API를 제공한다.
-- 큰 파일도 JVM heap에 전체 적재하지 않고 사용자에게 스트리밍한다.
-- 형식별 미리보기 크기 제한과 SSRF 방어를 적용한다.
+- 현재 모든 공고를 `NORMAL`로 저장하는 잘못된 매핑을 제거한다.
+- 등록·변경·취소·재공고 상태를 `bid_notices.status`에 정확히 저장한다.
+- 변경·취소 공고의 유효한 `chgDt`를 사용자 표시용 정정 시각으로 저장한다.
+- `chgNtceRsn`을 나라장터가 제공한 원문 그대로 선택값으로 보존한다.
+- 공고 목록의 기존 `status`가 실제 공고 종류를 나타내게 한다.
+- 기존 공고 상세 API header에 상태, 정정 시각, 정정 사유를 제공한다.
+- 같은 공고가 등록일시 조회와 변경일시 조회에 모두 들어와도 기존 최신성 규칙으로 결정적으로 수렴하게 한다.
 
 ### 1.2 비목표
 
-- 파일 본문 사전 다운로드, 영구 저장, 임시 디스크 캐시와 자체 Range 서버
-- e발주 첨부파일과 혁신장터 최종제안요청서 수집
-- 대표 공고문 자동 선택
-- HWP 미리보기와 서버 측 PDF 변환
-- OCR, AI 문서 파싱과 추천
-- mate-frontend 화면과 HWPX/XLSX viewer 구현
-- Pipeline의 신규 API 호출, Task, Processing Job과 readiness 추가
+- 변경 전·후 값 비교, 차수별 타임라인과 정정 팝업
+- 정정공고 제외 필터와 추천 제외 정책
+- 취소공고 자동 삭제 또는 비노출
+- `chgNtceRsn`의 AI 요약, 품질 보정과 사유 추론
+- Pipeline DAG, 나라장터 호출 조건과 원문 접수 HTTP 계약 변경
+- 개찰·낙찰 결과 처리
+- 기존 공고 원문 JSON을 추측성으로 역산하는 데이터 backfill
 
-## 2. 확인한 원천 계약
+## 2. 현재 코드와 문제
 
-조달청 입찰공고정보서비스 1.2 명세에는 다음 20개 필드만 정의돼 있다.
+현재 Pipeline은 공사·물품·용역 일반 공고 API를 등록일시와 변경일시 기준으로 각각 호출하고, 원문 JSON을 그대로 Backend에 전달한다.
 
 ```text
-ntceSpecFileNm1..ntceSpecFileNm10
-ntceSpecDocUrl1..ntceSpecDocUrl10
+inqryDiv=1 -> 등록일시 기준 대상 조회
+inqryDiv=3 -> 변경일시 기준 대상 조회
 ```
 
-2026-08-01부터 2026-08-08까지 공사·물품·용역 각 67건, 총 201건을 실제 조회했다.
+두 값은 조회 기준이므로 한 페이지 안의 각 공고 상태는 `ntceKindNm`으로 별도 판단해야 한다. 같은 공고가 같은 실행의 두 조회 결과에 모두 포함될 수도 있다.
+
+현재 Backend 흐름은 다음과 같다.
 
 ```text
-검사한 attachment slot: 2,010
-파일명과 URL 모두 존재: 586
-둘 다 없음: 1,424
-파일명만 존재: 0
-URL만 존재: 0
+NaraBidNoticeListPayloadParser
+-> NaraBidNoticeListParsedItem
+-> NaraBidNoticeUpsertCommandMapper
+-> BidNoticeUpsertCommand
+-> BidNoticePersistenceAdapter.upsertAll()
 ```
 
-586개 URL은 모두 다음 형태였다.
+문제는 `NaraBidNoticeUpsertCommandMapper`가 원문과 무관하게 다음 값을 고정한다는 점이다.
 
-```text
-scheme: https
-host: www.g2b.go.kr
-path: /pn/pnp/pnpe/UntyAtchFile/downloadFile.do
+```kotlin
+status = BidNoticeStatus.NORMAL
 ```
 
-형식 분포는 PDF 238, HWP 164, HWPX 113, XLSX 54, ZIP 14, XLS 2, ODT 1이었다. 실제 파일에 `Range: bytes=0-0`을 보냈지만 나라장터는 `200 OK` 전체 응답을 반환했고 `Content-Range`, `Accept-Ranges`를 제공하지 않았다. 따라서 이번 범위에서는 Range를 전달하거나 합성하지 않는다.
+`chgDt`는 현재 `sourceVersionAt` 계산에만 사용되고, `chgNtceRsn`은 정규화되지 않는다. 따라서 원문 JSON에는 변경·취소 사실이 있어도 사용자 조회 모델에는 전달되지 않는다.
 
-## 3. DB 계약
+## 3. 데이터 모델과 DB 계약
 
-기존 `bid_notice_attachments`를 재사용하고 새 Flyway migration에서 다음을 적용한다.
+### 3.1 Flyway migration
+
+신규 migration은 현재 최신 V37 다음 번호를 사용한다.
 
 ```text
-id
-bid_notice_id
-file_order       1..10
-file_name
-file_url         내부 전용
-created_at
-updated_at
-deleted_at
+mate-api/src/main/resources/db/migration/
+V38__bid_notice_change_metadata.sql
 ```
 
-- `file_order SMALLINT NOT NULL`을 추가한다.
-- 활성 첨부파일에 `(bid_notice_id, file_order)` partial unique index를 둔다.
-- `file_order BETWEEN 1 AND 10` CHECK를 둔다.
-- 파일명은 조달청 명세의 최대 길이에 맞춰 `VARCHAR(400)`으로 확장한다.
-- URL은 원문 다운로드 URL 전체를 보존하되 사용자 조회 모델에는 포함하지 않는다.
-- `source_type`, MIME, file size, 본문, preview type을 저장하지 않는다.
-- 현재 운영 데이터가 없다는 전제에서 기존 attachment backfill은 하지 않는다.
+`bid_notices`에 다음 nullable 컬럼을 추가한다.
 
-`previewType`은 저장값이 아니라 안전한 파일 확장자 정책으로 계산한다.
-
-```text
-.pdf                 -> PDF
-.png/.jpg/.jpeg/.webp -> IMAGE
-.hwpx                -> HWPX
-.xlsx                -> SPREADSHEET
-그 밖의 형식          -> NONE
+```sql
+notice_changed_at TIMESTAMPTZ NULL
+change_reason VARCHAR(4000) NULL
 ```
 
-## 4. 원문 파싱과 item 실패
+선택 이유:
 
-공고 목록 parser는 각 정상 item에서 1번부터 10번까지 파일명과 URL을 짝으로 읽는다.
+- `notice_changed_at`은 사용자에게 보여줄 정정·취소 시각이며 기술적 최신성 값인 `source_version_at`과 분리한다.
+- 나라장터 명세에서 `chgNtceRsn` 최대 길이는 4000이므로 `VARCHAR(4000)`으로 원천 계약을 그대로 표현한다.
+- 두 원천 필드는 선택값이므로 DB에서도 nullable로 둔다.
+- 기존 `status` 컬럼과 공고 key 제약은 변경하지 않는다.
+
+기존 행은 다음처럼 유지한다.
 
 ```text
-파일명 없음 + URL 없음
--> 해당 slot은 비어 있음
-
-파일명 있음 + URL 있음
--> URL 안전성 검증 후 attachment 준비 결과 생성
-
-한쪽만 존재
--> INVALID_ATTACHMENT_PAIR item failure
-
-URL 계약 위반
--> INVALID_ATTACHMENT_URL item failure
+기존 status 값 유지
+notice_changed_at = NULL
+change_reason = NULL
 ```
 
-한쪽 값을 추측하거나 `첨부파일 N` 같은 임의 이름을 만들지 않는다. 문제 item은 기존 공고 목록 item failure 흐름으로 격리한다.
+운영 데이터 이관을 추측해 수행하지 않는다. 특히 과거 여러 원문 중 어느 버전이 현재 공고에 적용됐는지 migration SQL에서 재구성하지 않는다. MVP 운영 데이터가 없는 현재 전제에서는 신규 수집과 재수집부터 정확한 값을 저장한다.
 
-예를 들어 한 페이지 100건 중 한 공고의 파일명만 존재하면 정상 99건은 저장하고 문제 1건의 raw item과 오류를 실패 행에 보존한다. Job은 `PARTIALLY_PROCESSED`가 된다.
+### 3.2 application/domain 모델
 
-URL 검증은 저장 전 다음 조건을 모두 요구한다.
+다음 모델에 정정 정보를 추가한다.
 
-```text
-scheme == https
-host == www.g2b.go.kr
-path == /pn/pnp/pnpe/UntyAtchFile/downloadFile.do
-userinfo 없음
-fragment 없음
-허용된 query parameter만 존재
+```kotlin
+BidNoticeUpsertCommand(
+    status: BidNoticeStatus,
+    noticeChangedAt: OffsetDateTime?,
+    changeReason: String?,
+)
 ```
 
-허용 query key는 `bidPbancNo`, `bidPbancOrd`, `fileSeq`, `fileType`, `prcmBsneSeCd`다. query의 공고번호·차수는 현재 item과 일치하는지 검증하고 `fileSeq`는 양의 원천 파일 식별 순번인지 검증한다. `fileSeq`는 attachment slot 번호와 다른 원천 값일 수 있으므로 `file_order`와 같다고 강제하지 않는다.
+공고 도메인 엔티티에도 같은 의미의 상태를 보존하되, jOOQ 타입이나 원문 필드명은 노출하지 않는다.
 
-## 5. source version과 원자적 목록 교체
+```kotlin
+BidNotice(
+    status: BidNoticeStatus,
+    noticeChangedAt: LocalDateTime?,
+    changeReason: String?,
+)
+```
 
-준비 단계는 DB transaction 밖에서 수행한다.
+조회 경계에는 기존 패턴대로 read model과 use case result를 거쳐 전달한다.
 
 ```text
-원문 JSON 파싱
+BidNoticeDetailReadModel
+-> BidNoticeDetailResult.Header
+-> BidNoticeDetailResponse.HeaderResponse
+```
+
+## 4. 원문 정규화 규칙
+
+### 4.1 상태 해석 위치
+
+나라장터 문자열을 도메인 enum이 직접 알게 하지 않는다. 공고 목록 원문 parser 경계에서 공식 문자열을 `BidNoticeStatus`로 변환하고, 검산이 끝난 값을 `NaraBidNoticeListParsedItem`에 넣는다.
+
+```kotlin
+NaraBidNoticeListParsedItem(
+    status: BidNoticeStatus,
+    noticeChangedAt: OffsetDateTime?,
+    changeReason: String?,
+)
+```
+
+이렇게 하면 저장 mapper는 원문 JSON을 다시 해석하지 않고 준비된 값을 `BidNoticeUpsertCommand`로 옮기는 역할만 가진다.
+
+### 4.2 상태별 정정 정보
+
+| 상태 | `noticeChangedAt` | `changeReason` |
+|---|---|---|
+| `NORMAL` | `NULL` | `NULL` |
+| `MODIFIED` | 유효한 `chgDt`, 없으면 `NULL` | 비어 있지 않은 `chgNtceRsn`, 없으면 `NULL` |
+| `CANCELLED` | 유효한 `chgDt`, 없으면 `NULL` | 비어 있지 않은 `chgNtceRsn`, 없으면 `NULL` |
+| `REBID` | `NULL` | `NULL` |
+
+나라장터 명세에서 `chgDt`와 `chgNtceRsn`은 선택값이다. 따라서 변경·취소 상태 자체는 유효하지만 값이 비어 있는 경우, 공고를 버리거나 문구를 추측하지 않고 nullable 값으로 저장한다.
+
+비어 있지 않은 `chgDt`는 기존과 동일하게 `yyyy-MM-dd HH:mm:ss`, `Asia/Seoul` 기준으로 엄격하게 해석한다. 형식이 잘못되면 기존 원본 버전 검증에서 해당 item의 데이터 오류로 처리한다.
+
+`chgNtceRsn`은 다음 정책을 따른다.
+
+- 누락, `null`, 빈 문자열과 공백 문자열은 `NULL`
+- 값이 있으면 내용을 요약하거나 공고명 반복을 제거하지 않고 원문 그대로 저장
+- 명세 최대 길이를 초과하면 DB에서 잘라 저장하지 않고 원문 계약 오류로 처리
+
+### 4.3 명세 위반 방어
+
+공식 명세가 정의한 네 종류 외의 값 또는 필드 누락은 정상 상태로 추측하지 않는다. 이는 별도 제품 결정이 아니라 기존 원문 parser의 계약 검증이다.
+
+```text
+정상 item -> 나머지 공고와 함께 저장
+계약을 만족하지 않는 item -> 기존 item failure 기록
+정상 item이 남아 있음 -> Job PARTIALLY_PROCESSED
+```
+
+새 parse error code는 상태 계약 위반이라는 사실이 드러나도록 둔다. 페이지 envelope 전체가 깨진 경우와 개별 item의 값이 잘못된 경우를 섞지 않는다.
+
+## 5. 최신성 및 동시성
+
+기존 공고 저장은 다음 조건에서만 UPDATE한다.
+
+```sql
+source_version_at IS NULL
+OR source_version_at < incoming_source_version_at
+```
+
+MAT-65는 이 조건을 변경하지 않는다. 대신 같은 UPDATE 문에서 다음 세 값을 공고 본문과 함께 갱신한다.
+
+```text
+status
+notice_changed_at
+change_reason
+```
+
+예시:
+
+```text
+10:02 등록 원문: sourceVersionAt=10:02, status=NORMAL
+10:10 변경 원문: sourceVersionAt=10:10, status=MODIFIED
+```
+
+처리 순서가 뒤집혀도 결과는 같다.
+
+```text
+등록 원문 먼저 저장 -> 변경 원문이 최신 버전으로 UPDATE
+변경 원문 먼저 저장 -> 늦은 등록 원문은 unchanged
+```
+
+동일한 key와 동일한 `sourceVersionAt`인데 상태·정정 정보가 다르면 `BidNoticeUpsertCommand` 전체 비교 결과가 달라진다. 기존 consolidation 규칙에 따라 임의로 하나를 선택하지 않고 원문 계약 모순으로 처리한다.
+
+첨부파일 최신성도 같은 공고 command의 `appliedNoticeKeys`를 사용하므로 기존 whole-set 교체 계약은 유지된다.
+
+## 6. 저장과 트랜잭션 경계
+
+기존 경계를 유지한다.
+
+```text
+준비 단계, transaction 밖
+-> 원문 JSON 파싱
+-> 상태·정정 정보 정규화
 -> sourceVersionAt 계산
--> 공고 command 생성
--> attachment 0..10개 생성
--> 같은 공고 key·version의 정규화 결과 검산
-```
+-> 같은 key의 최신 command 선택
 
-같은 `bidNtceNo + bidNtceOrd + sourceVersionAt`인데 공고 또는 attachment 목록이 다르면 배열 순서로 선택하지 않고 기존 permanent failure 계약으로 중단한다.
-
-finalizer의 짧은 `REQUIRES_NEW` transaction에서는 다음을 수행한다.
-
-```text
-현재 processing token으로 Job 잠금
+Finalizer의 기존 REQUIRES_NEW transaction
+-> Job token 잠금과 소유권 확인
 -> 공고 조건부 insert/update
--> 실제 insert/update된 공고 key 확정
--> 해당 공고의 기존 활성 attachment soft delete
--> 새 attachment 목록 batch insert
--> Collection Run 공고 연결과 item failure 저장
--> Job terminal 상태 저장
--> commit
+-> 적용 공고의 첨부파일 교체
+-> Collection Run 연결
+-> item failure 저장
+-> Job terminal 상태 확정
 ```
 
-- 신규 또는 더 최신인 공고만 attachment 목록을 교체한다.
-- 같은 버전과 과거 버전으로 `unchanged`가 된 공고는 attachment도 건드리지 않는다.
-- 새 목록이 0건이면 기존 활성 attachment를 모두 soft delete해 정상적인 빈 목록을 표현한다.
-- 공고 저장과 attachment 저장 중 하나라도 실패하면 transaction 전체를 rollback한다.
-- 최신 공고 반영 key를 추측하지 않도록 `BidNoticeUpsertResult`가 실제 inserted/updated key를 제공한다.
-- attachment adapter는 source key를 활성 `bid_notice_id`로 일괄 해석하고 안정된 공고 key·file order 순서로 잠금과 batch write를 수행한다.
+상태·정정 정보만을 위한 별도 저장 transaction이나 별도 테이블을 만들지 않는다. 공고 저장이 실패하면 상태·정정 정보와 Job 확정도 함께 rollback된다.
 
-## 6. 목록 API
+## 7. 조회 API 계약
 
-기존 기본 상세에서 `attachments` 필드를 제거한다.
+신규 endpoint를 만들지 않고 기존 상세 조회를 확장한다.
 
 ```http
-GET /api/v1/bid-notices/{bidNoticeId}/attachments
+GET /api/v1/bid-notices/{id}
 ```
 
-응답은 기존 `CommonResponse`를 사용한다.
+성공 응답은 기존 `CommonResponse<BidNoticeDetailResponse>` 계약을 유지한다. `header`에 다음 필드를 추가한다.
 
 ```json
 {
-  "isSuccess": true,
-  "data": {
-    "bidNoticeId": 42,
-    "attachments": [
-      {
-        "attachmentId": 51,
-        "fileOrder": 1,
-        "fileName": "입찰공고서.pdf",
-        "previewType": "PDF"
-      }
-    ]
+  "header": {
+    "noticeName": "공동수급협정서 접수 여부 변경",
+    "bidType": "SERVICE",
+    "status": "MODIFIED",
+    "noticeChangedAt": "2026-08-11T14:30:00+09:00",
+    "changeReason": "공동수급협정서 접수 여부 변경",
+    "noticeUrl": "https://www.g2b.go.kr/..."
   }
 }
 ```
 
-- 활성 공고와 활성 attachment만 조회한다.
-- 결과는 `fileOrder`, `attachmentId` 순으로 안정 정렬한다.
-- 0건은 정상 빈 배열이다.
-- 공고 하나의 활성 일반 첨부파일은 최대 10개이므로 pagination을 만들지 않는다.
-- 원천 `fileUrl`은 응답하지 않는다.
+응답 규칙:
 
-## 7. Content API
+- `noticeChangedAt`: `OffsetDateTime?`, KST offset 포함
+- `changeReason`: `String?`
+- 값이 없으면 `null`이며 빈 문자열이나 생성한 안내 문구를 내려주지 않음
+- 기존 `status` enum 문자열과 상세 200/404 오류 계약 유지
+- 목록 API에는 새 필드를 추가하지 않고 기존 `status` 값만 실제 공고 종류로 바로잡음
+- 정정·취소 상태라고 목록이나 상세 조회 대상에서 제외하지 않음
 
-파일 본문은 하나의 resource에서 disposition만 선택한다.
-
-```http
-GET /api/v1/bid-notices/{bidNoticeId}/attachments/{attachmentId}/content?disposition=inline
-GET /api/v1/bid-notices/{bidNoticeId}/attachments/{attachmentId}/content?disposition=attachment
-```
-
-- `disposition`은 `inline`, `attachment`만 허용하고 기본값은 `attachment`다.
-- 바이너리 성공 응답은 `CommonResponse`로 감싸지 않는다.
-- `bidNoticeId`와 `attachmentId`의 활성 소유 관계를 검증한다.
-- `inline`은 `previewType != NONE`인 파일만 허용한다.
-- 응답의 `Content-Type`, `Content-Disposition`, 파일명은 Backend가 안전하게 다시 구성한다.
-- `X-Content-Type-Options: nosniff`를 적용한다.
-- 나라장터의 원천 `Content-Disposition`과 `application/octet-stream`을 그대로 전달하지 않는다.
-
-## 8. 스트리밍과 transaction 경계
-
-파일을 `ByteArray`, `readAllBytes()` 또는 일반 JSON body 변환으로 읽지 않는다. 첨부파일 전용 output port와 HTTP adapter는 원천 response stream을 열고 MVC streaming response에 고정 크기 버퍼로 복사한다.
+변경 경로:
 
 ```text
-짧은 read-only DB 조회
--> attachment metadata와 URL 확보
--> DB transaction 종료
--> URL 재검증
--> 나라장터 response header 확인
--> 첫 고정 buffer를 미리 읽어 body 시작 전 오류 확인
--> 첫 buffer와 남은 원천 stream을 사용자 output에 순차 복사
--> 사용자 연결 종료 시 원천 stream도 close
+BidNoticeQueryPersistenceAdapter
+-> BidNoticeQueryPersistenceMapper
+-> BidNoticeDetailReadModel
+-> BidNoticeQueryResultMapper
+-> BidNoticeDetailResult.Header
+-> BidNoticeQueryResponseMapper
+-> BidNoticeDetailResponse.HeaderResponse
 ```
 
-- 파일 전송 중 DB connection이나 row lock을 유지하지 않는다.
-- 원천 응답과 stream의 소유자는 하나의 closeable content resource로 묶는다. MVC streaming callback의 성공·실패·사용자 연결 종료 경로에서 정확히 한 번 닫고, callback 등록 전에 실패하면 생성한 쪽이 즉시 닫는다.
-- 원천 요청은 `Accept-Encoding: identity`를 사용하고 예상하지 못한 content encoding을 응답 계약 오류로 거부해 원천 `Content-Length`와 실제 byte 의미가 달라지지 않게 한다.
-- 유효한 `Content-Length`를 전달한 경우 실제 전송 byte 수를 세어 종료 시 일치 여부를 검산한다. 전송 시작 뒤 불일치가 발견되면 status를 바꾸지 못하므로 stream을 닫고 실패 로그와 metric으로 남긴다.
-- 현재 활성화된 Spring virtual thread 환경을 활용하되, 나라장터와 사용자 HTTP connection이 전송 완료까지 점유된다는 사실은 운영 지표로 관찰한다.
-- 나라장터가 Range를 지원하지 않으므로 client Range 요청에도 전체 `200 OK`를 반환하며 `Accept-Ranges`를 광고하지 않는다.
-- 서버 디스크·S3 cache와 자체 `206 Partial Content`는 후속 최적화다.
+## 8. 오류와 엣지 케이스
 
-## 9. 미리보기 크기 정책
+### 8.1 개별 원문 item 오류
 
-다운로드에는 애플리케이션 크기 제한을 두지 않고 끝까지 스트리밍한다. `inline` 요청만 원천 `Content-Length`를 body 전송 전에 검증한다.
+- `ntceKindNm` 누락 또는 공식 네 종류 외 값
+- 비어 있지 않은 `chgDt`의 형식 오류
+- `chgNtceRsn`의 명세 길이 초과
+
+해당 item은 기존 실패 행에 원문과 오류 필드를 보존하고, 같은 페이지의 정상 공고는 계속 처리한다.
+
+### 8.2 원문 전체 및 시스템 오류
+
+- 응답 envelope, result code 또는 items 구조 오류는 기존 batch failure 계약 유지
+- 같은 공고·같은 원본 버전의 정규화 결과가 다르면 영구 Job 실패
+- DB enum 또는 nullable 계약과 맞지 않는 저장 row는 기존 C006 내부 불변식 오류
+- 조건부 UPDATE 영향 건수 해석 실패는 기존 persistence 불변식 오류
+
+### 8.3 중복 및 오래된 원문
+
+- 같은 requestKey 재접수는 기존 Job 멱등 계약 유지
+- 같은 공고가 등록일시·변경일시 조회 양쪽에서 들어와도 공고 key와 `sourceVersionAt`으로 수렴
+- 동일 버전 재처리는 `unchanged`
+- 오래된 버전은 현재 상태·정정 정보·첨부파일을 덮어쓰지 않음
+- `unchanged`여도 이번 Collection Run에서 관찰한 활성 공고 연결은 기존대로 유지
+
+## 9. 변경 파일 예상
+
+### DB
+
+- 신규 `V38__bid_notice_change_metadata.sql`
+
+### 원문 parsing 및 준비
+
+- `NaraBidNoticeListPayloadParser.kt`
+- `NaraBidNoticeListParseErrorCode.kt`
+- `NaraBidNoticeListParsedItem.kt`
+- `NaraBidNoticeUpsertCommandMapper.kt`
+- 필요 시 나라장터 공고 상태·정정 메타데이터 변환을 담당하는 작은 application 정책 파일
+
+### 도메인 및 저장
+
+- `BidNotice.kt`
+- `BidNoticeUpsertCommand.kt`
+- `BidNoticePersistenceAdapter.kt`
+- Flyway 기반 jOOQ 생성 결과
+
+### 조회 application 및 web
+
+- `BidNoticeDetailReadModel.kt`
+- `BidNoticeDetailResult.kt`
+- `BidNoticeQueryPersistenceMapper.kt`
+- `BidNoticeQueryResultMapper.kt`
+- `BidNoticeDetailResponse.kt`
+- `BidNoticeQueryResponseMapper.kt`
+
+## 10. 구현 순서
+
+하나의 실행 가능한 수직 Slice로 구현한다.
 
 ```text
-PDF         50MB
-IMAGE       20MB
-HWPX        20MB
-SPREADSHEET 10MB
+V38 nullable 컬럼 추가
+-> parser에서 공식 상태와 정정 정보 준비
+-> command/domain 모델 확장
+-> 조건부 INSERT/UPDATE에 새 필드 연결
+-> 상세 read model과 header 응답 확장
+-> jOOQ 정합성과 전체 애플리케이션 실행 가능성 확인
 ```
 
-- 제한값은 configuration properties로 관리하고 시작 시 양수인지 검증한다.
-- 고정 buffer 크기는 기본값과 허용 상한을 함께 두어 잘못된 설정이 파일 크기에 비례한 메모리 점유로 바뀌지 않게 한다.
-- `Content-Length`가 없거나 잘못됐으면 미리보기를 거부하고 다운로드를 안내한다.
-- 크기 초과는 본문을 시작하기 전에 명시적인 API 오류로 반환한다.
-- Frontend HWPX/XLSX viewer는 압축 해제 크기, entry 수와 표시 행·열 제한을 별도로 적용한다.
-- 목록의 `previewType`은 형식 지원 가능성을 뜻하며 특정 파일의 크기 검사를 미리 수행했다는 뜻이 아니다.
+DB만 추가하고 애플리케이션 연결을 다음 Slice로 미루지 않는다. nullable Expand 단계만 별도 배포해야 할 운영 데이터와 rolling deployment 전제가 없고, 분리하면 한동안 상태가 계속 `NORMAL`로 저장되는 불완전한 단위가 남기 때문이다.
 
-## 10. 오류와 재시도
+## 11. 구현 workflow 검증
 
-```text
-없는 공고·attachment 또는 소유 관계 불일치 -> 404
-미지원 inline 형식                         -> 415
-inline Content-Length 확인 불가             -> 422
-미리보기 크기 초과                         -> 413
-나라장터 timeout                           -> 504
-나라장터 4xx/5xx·응답 계약 오류            -> 502
+구현 단계에서는 테스트 시나리오를 선결정하지 않고 다음 실행 가능성과 계약 정합성을 확인한다.
+
+```bash
+cd mate-api
+./gradlew clean compileKotlin
+./gradlew compileTestKotlin
+./gradlew test --tests '*MateApiApplicationTests'
+./gradlew ktlintCheck
+./gradlew test
+git diff --check
+.agents/bin/workflow check
 ```
 
-- 원천 body가 시작되기 전의 연결·일시 오류만 제한적으로 재시도한다.
-- 사용자에게 일부 byte가 전달된 뒤에는 자동 재시도하지 않는다. 같은 response에 처음 byte를 다시 섞으면 파일이 손상되기 때문이다.
-- 전송 중 오류가 발생하면 양쪽 stream을 닫고 사용자가 새 요청으로 처음부터 다시 받게 한다.
-- redirect를 자동 신뢰하지 않고 상대 `Location`을 현재 URI에 해석한 뒤 매 hop의 scheme·host·path·query를 같은 allowlist로 검증한다. query 중복과 percent-decoding 후 key 충돌도 매 hop 거부한다.
-- 로그에는 attachment ID, 공고 ID, 안전한 오류 분류, 전송 byte 수와 elapsed time만 남기고 원천 URL과 query를 남기지 않는다.
+추가로 승인 계획과 최종 diff를 항목별로 대조한다.
 
-## 11. 구현 Slice
+- `ntceKindNm` 하드코딩 제거
+- `sourceVersionAt`과 `noticeChangedAt` 의미 분리
+- 조건부 UPDATE에 상태·시각·사유가 함께 포함됨
+- 오래된 원문의 overwrite 차단 유지
+- 목록 status 및 상세 header까지 전달됨
+- Pipeline 범위 침범 없음
+- 원문 사유를 생성·요약·잘라 저장하지 않음
 
-### Slice 1: `mat-63-attachment-metadata-section`
+## 12. 승인 조건
 
-DB migration, 원문 attachment pair 검증, 공고 최신성에 결합된 whole-set 저장, 기존 상세 필드 제거와 목록 section API까지 완성한다.
+다음 계약을 승인하면 계획 metadata를 `status: approved`, `readiness: ready`, `phase: approved`로 변경하고 implement workflow로 넘긴다.
 
-이 Slice가 끝나면 새 공고와 변경 공고의 일반 첨부파일 목록을 독립 API로 조회할 수 있다. 구식 빈 필드와 새 API가 동시에 원천이 되는 상태를 남기지 않는다.
-
-### Slice 2: `mat-63-attachment-content-streaming`
-
-attachmentId 기반 URL 조회, SSRF 방어, 형식·크기 정책, inline/attachment 응답과 고정 버퍼 스트리밍을 완성한다.
-
-이 Slice가 끝나면 Frontend가 raw 나라장터 URL 없이 지원 형식의 미리보기와 모든 파일 다운로드를 연결할 수 있다.
-
-두 Slice는 각각 컴파일되고 Spring context가 시작되는 상태로 종료한다. Slice 1에서 미완성 content endpoint나 가짜 bean을 노출하지 않는다.
-
-## 12. 변경 예상 영역
-
-- Flyway migration과 jOOQ 생성 모델
-- 공고 목록 parser, prepared aggregate와 source-version consolidation
-- `BidNoticeUpsertResult`의 실제 applied key 계약
-- attachment persistence port/adapter와 batch whole-set replacement
-- 공고 목록 Job finalizer transaction
-- 기본 공고 상세 result/response/mapper
-- attachment section controller/use case/read adapter
-- attachment content controller와 전용 streaming client/adapter
-- attachment URL, preview type, disposition과 configuration properties
-- 기존 보안 config의 공개 공고 GET 계약 정합성
-
-## 13. 구현 검증
-
-구현 workflow에서는 Flyway와 jOOQ 정합성, Kotlin 컴파일, Spring context, 기존 공고 source-version·Job token·Collection Run transaction 회귀, HTTP endpoint 로드, 스트림이 전체 body buffering API를 사용하지 않는지와 저장소 형식 검사를 확인한다. 구체적인 테스트 시나리오와 테스트 매트릭스는 이 계획에서 선결하지 않는다.
-
-## 14. Cross-repo와 배포 순서
-
-Pipeline은 기존 BID_NOTICE_LIST 원문 전체를 이미 Backend에 전달하므로 MAT-64의 신규 구현은 없다. Backend MAT-63만 먼저 배포해도 기존 Pipeline 원문으로 attachment 저장이 시작된다.
-
-Frontend 후속 이슈는 MAT-63 목록·content 계약에 의존한다.
-
-```text
-Backend MAT-63 배포
--> Frontend attachment section 연결
--> PDF/IMAGE/HWPX/XLSX viewer 활성화
-```
-
-HWPX와 XLSX preview는 Frontend가 원본 byte를 받아 해석하는 기능이다. Backend의 `inline`은 안전한 content 전달과 크기 gate를 담당하고 문서 렌더링을 담당하지 않는다.
-
-## 15. 문서화 후속
-
-구현·test·review·inspect가 끝난 뒤 다음 내용을 블로그 글로 정리한다.
-
-- 파일 전체 응답과 전체 메모리 buffering이 다른 이유
-- 고정 크기 buffer streaming과 transaction/connection 경계
-- 나라장터 Range 미지원 실측과 cache·206을 MVP에서 제외한 판단
-- SSRF allowlist와 redirect 재검증
-- HWPX/XLSX 브라우저 미리보기의 메모리·압축 해제 제한
-- 전송 시작 전 실패와 전송 중 실패의 서로 다른 재시도 정책
-
-실제 구현 코드, 검증 결과와 운영 지표를 근거로 작성하고 설계 단계의 추측을 완료 사례처럼 표현하지 않는다.
+1. 공식 네 공고 종류를 기존 `BidNoticeStatus`에 정확히 매핑한다.
+2. 변경·취소 상태의 유효한 `chgDt`와 선택적인 `chgNtceRsn`만 사용자 정정 정보로 저장한다.
+3. `NORMAL`과 `REBID`의 사용자 정정 시각·사유는 `NULL`로 둔다.
+4. 상태·정정 정보는 기존 `sourceVersionAt` 조건부 저장과 원자적으로 함께 반영한다.
+5. 목록은 기존 status를 바로잡고, 상세 header만 `noticeChangedAt`, `changeReason`을 추가한다.
+6. Pipeline 변경과 정정공고 필터는 하지 않는다.

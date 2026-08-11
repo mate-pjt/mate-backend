@@ -28,6 +28,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.OffsetDateTime
 
 @SpringBootTest
@@ -216,6 +217,9 @@ class BidNoticeQueryPersistenceAdapterTest {
             id = 101L,
             bidNtceNo = "R25BK01252718",
             noticeName = "대전보건대학교 혁신지원사업 학과 환경개선공사",
+            status = BidNoticeStatus.MODIFIED,
+            noticeChangedAt = closeAt("2026-08-11T14:30:00+09:00"),
+            changeReason = "공동수급협정서 접수 여부 변경",
             orderAgencyName = "대전보건대학교",
             demandAgencyName = "대전보건대학교",
             orderingRegionName = "대전광역시",
@@ -246,7 +250,9 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(detail.bidNtceOrd).isEqualTo("00")
         assertThat(detail.noticeName).isEqualTo("대전보건대학교 혁신지원사업 학과 환경개선공사")
         assertThat(detail.bidType).isEqualTo(BidType.CONSTRUCTION)
-        assertThat(detail.status).isEqualTo(BidNoticeStatus.NORMAL)
+        assertThat(detail.status).isEqualTo(BidNoticeStatus.MODIFIED)
+        assertThat(detail.noticeChangedAt).isEqualTo(LocalDateTime.of(2026, 8, 11, 14, 30))
+        assertThat(detail.changeReason).isEqualTo("공동수급협정서 접수 여부 변경")
         assertThat(detail.bidBeginAt).isEqualTo(closeAt("2026-06-25T10:00:00+09:00").toLocalDateTime())
         assertThat(detail.bidCloseAt).isEqualTo(closeAt("2026-07-01T10:00:00+09:00").toLocalDateTime())
         assertThat(detail.openAt).isEqualTo(closeAt("2026-07-01T11:00:00+09:00").toLocalDateTime())
@@ -348,6 +354,8 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(result).isNotNull
         val detail = requireNotNull(result)
         assertThat(detail.bidBeginAt).isNull()
+        assertThat(detail.noticeChangedAt).isNull()
+        assertThat(detail.changeReason).isNull()
         assertThat(detail.bidCloseAt).isNull()
         assertThat(detail.openAt).isNull()
         assertThat(detail.noticeAgencyName).isNull()
@@ -396,6 +404,9 @@ class BidNoticeQueryPersistenceAdapterTest {
         bidNtceNo: String,
         bidNtceOrd: String = "00",
         noticeName: String = "테스트 공고",
+        status: BidNoticeStatus = BidNoticeStatus.NORMAL,
+        noticeChangedAt: OffsetDateTime? = null,
+        changeReason: String? = null,
         bidBeginDate: OffsetDateTime? = closeAt("2026-06-25T10:00:00+09:00"),
         bidEndDate: OffsetDateTime? = closeAt("2026-07-01T10:00:00+09:00"),
         openDate: OffsetDateTime? = closeAt("2026-07-01T11:00:00+09:00"),
@@ -433,6 +444,8 @@ class BidNoticeQueryPersistenceAdapterTest {
                 notice_name,
                 bid_type,
                 status,
+                notice_changed_at,
+                change_reason,
                 bid_begin_date,
                 bid_end_date,
                 open_date,
@@ -456,14 +469,16 @@ class BidNoticeQueryPersistenceAdapterTest {
                 joint_venture_method,
                 notice_url,
                 deleted_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             id,
             bidNtceNo,
             bidNtceOrd,
             noticeName,
             BidType.CONSTRUCTION.name,
-            BidNoticeStatus.NORMAL.name,
+            status.name,
+            noticeChangedAt,
+            changeReason,
             bidBeginDate,
             bidEndDate,
             openDate,

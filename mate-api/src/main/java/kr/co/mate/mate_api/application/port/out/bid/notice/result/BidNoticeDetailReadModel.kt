@@ -22,6 +22,8 @@ data class BidNoticeDetailReadModel(
     val noticeName: String,
     val bidType: BidType,
     val status: BidNoticeStatus,
+    val noticeChangedAt: LocalDateTime?,
+    val changeReason: String?,
     val bidBeginAt: LocalDateTime?,
     val bidCloseAt: LocalDateTime?,
     val openAt: LocalDateTime?,

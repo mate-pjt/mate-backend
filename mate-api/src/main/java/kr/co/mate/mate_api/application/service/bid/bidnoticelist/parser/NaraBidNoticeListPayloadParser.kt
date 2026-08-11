@@ -100,17 +100,42 @@ class NaraBidNoticeListPayloadParser(
                             )
                     ) {
                         is NaraBidNoticeSourceVersionResult.Success ->
-                            parsedItems +=
-                                NaraBidNoticeListParsedItem(
-                                    itemIndex = index,
-                                    bidNtceNo = bidNtceNo,
-                                    bidNtceOrd = bidNtceOrd,
-                                    bidType = expectedBusinessType,
-                                    sourceVersionAt = sourceVersion.sourceVersionAt,
-                                    sourceItemKey = sourceItemKey(bidNtceNo, bidNtceOrd),
-                                    attachments = attachmentResult.attachments,
-                                    rawItemJson = item,
-                                )
+                            when (
+                                val changeMetadata =
+                                    NaraBidNoticeChangeMetadataNormalizer.normalize(
+                                        noticeKindName = item.fieldText(NTCE_KIND_NM),
+                                        changedAtText = item.fieldText(CHG_DT),
+                                        changeReasonText = item.fieldText(CHG_NTCE_RSN),
+                                        sourceVersionAt = sourceVersion.sourceVersionAt,
+                                    )
+                            ) {
+                                is NaraBidNoticeChangeMetadataNormalizer.Result.Success ->
+                                    parsedItems +=
+                                        NaraBidNoticeListParsedItem(
+                                            itemIndex = index,
+                                            bidNtceNo = bidNtceNo,
+                                            bidNtceOrd = bidNtceOrd,
+                                            bidType = expectedBusinessType,
+                                            sourceVersionAt = sourceVersion.sourceVersionAt,
+                                            status = changeMetadata.status,
+                                            noticeChangedAt = changeMetadata.noticeChangedAt,
+                                            changeReason = changeMetadata.changeReason,
+                                            sourceItemKey = sourceItemKey(bidNtceNo, bidNtceOrd),
+                                            attachments = attachmentResult.attachments,
+                                            rawItemJson = item,
+                                        )
+
+                                is NaraBidNoticeChangeMetadataNormalizer.Result.Failure ->
+                                    itemFailures +=
+                                        itemFailure(
+                                            index,
+                                            sourceItemKey(bidNtceNo, bidNtceOrd),
+                                            changeMetadata.errorCode,
+                                            changeMetadata.errorField,
+                                            changeMetadata.errorMessage,
+                                            item,
+                                        )
+                            }
 
                         is NaraBidNoticeSourceVersionResult.Failure ->
                             itemFailures +=
@@ -321,7 +346,9 @@ class NaraBidNoticeListPayloadParser(
         private const val BID_NTCE_NO = "bidNtceNo"
         private const val BID_NTCE_ORD = "bidNtceOrd"
         private const val BSNS_DIV_NM = "bsnsDivNm"
+        private const val NTCE_KIND_NM = "ntceKindNm"
         private const val CHG_DT = "chgDt"
+        private const val CHG_NTCE_RSN = "chgNtceRsn"
         private const val RGST_DT = "rgstDt"
         private const val ATTACHMENT_FILE_NAME_PREFIX = "ntceSpecFileNm"
         private const val ATTACHMENT_FILE_URL_PREFIX = "ntceSpecDocUrl"

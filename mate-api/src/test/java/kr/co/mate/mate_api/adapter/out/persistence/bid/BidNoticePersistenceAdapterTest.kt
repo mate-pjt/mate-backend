@@ -331,12 +331,28 @@ class BidNoticePersistenceAdapterTest {
     fun upsertAll_equalAndOlderVersions_preserveLatestAsUnchanged() {
         val latestVersion = OffsetDateTime.parse("2026-07-29T10:00:00+09:00")
         bidNoticePersistencePort.upsertAll(
-            listOf(command(noticeName = "최신 공고", sourceVersionAt = latestVersion)),
+            listOf(
+                command(
+                    noticeName = "최신 공고",
+                    sourceVersionAt = latestVersion,
+                    status = BidNoticeStatus.MODIFIED,
+                    noticeChangedAt = latestVersion,
+                    changeReason = "최신 사유",
+                ),
+            ),
         )
 
         val equalResult =
             bidNoticePersistencePort.upsertAll(
-                listOf(command(noticeName = "같은 버전의 다른 내용", sourceVersionAt = latestVersion)),
+                listOf(
+                    command(
+                        noticeName = "같은 버전의 다른 내용",
+                        sourceVersionAt = latestVersion,
+                        status = BidNoticeStatus.CANCELLED,
+                        noticeChangedAt = latestVersion.minusHours(1),
+                        changeReason = "같은 버전 사유",
+                    ),
+                ),
             )
         val olderResult =
             bidNoticePersistencePort.upsertAll(
@@ -344,6 +360,9 @@ class BidNoticePersistenceAdapterTest {
                     command(
                         noticeName = "과거 공고",
                         sourceVersionAt = latestVersion.minusSeconds(1),
+                        status = BidNoticeStatus.CANCELLED,
+                        noticeChangedAt = latestVersion.minusHours(2),
+                        changeReason = "과거 사유",
                     ),
                 ),
             )
@@ -354,8 +373,44 @@ class BidNoticePersistenceAdapterTest {
         assertThat(olderResult.insertedCount).isZero()
         assertThat(olderResult.updatedCount).isZero()
         assertThat(olderResult.unchangedCount).isOne()
-        assertThat(findRow("2024001", "00")["notice_name"]).isEqualTo("최신 공고")
-        assertThat(findRow("2024001", "00")["source_version_at"].toInstant()).isEqualTo(latestVersion.toInstant())
+        val row = findRow("2024001", "00")
+        assertThat(row["notice_name"]).isEqualTo("최신 공고")
+        assertThat(row["source_version_at"].toInstant()).isEqualTo(latestVersion.toInstant())
+        assertThat(row["status"]).isEqualTo(BidNoticeStatus.MODIFIED.name)
+        assertThat(row["notice_changed_at"].toInstant()).isEqualTo(latestVersion.toInstant())
+        assertThat(row["change_reason"]).isEqualTo("최신 사유")
+    }
+
+    @Test
+    @DisplayName("더 최신 등록공고는 이전 상태를 NORMAL로 바꾸고 정정 정보를 null로 제거한다")
+    fun upsertAll_newerNormalNotice_clearsPreviousChangeMetadata() {
+        val changedVersion = OffsetDateTime.parse("2026-07-29T09:00:00+09:00")
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(
+                    sourceVersionAt = changedVersion,
+                    status = BidNoticeStatus.MODIFIED,
+                    noticeChangedAt = changedVersion,
+                    changeReason = "이전 사유",
+                ),
+            ),
+        )
+
+        val result =
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(
+                        sourceVersionAt = changedVersion.plusSeconds(1),
+                        status = BidNoticeStatus.NORMAL,
+                    ),
+                ),
+            )
+
+        val row = findRow("2024001", "00")
+        assertThat(result.updatedCount).isOne()
+        assertThat(row["status"]).isEqualTo(BidNoticeStatus.NORMAL.name)
+        assertThat(row["notice_changed_at"]).isNull()
+        assertThat(row["change_reason"]).isNull()
     }
 
     @Test
@@ -457,6 +512,9 @@ class BidNoticePersistenceAdapterTest {
                                     bidNtceNo = "CONCURRENT",
                                     noticeName = "최신",
                                     sourceVersionAt = newerVersion,
+                                    status = BidNoticeStatus.MODIFIED,
+                                    noticeChangedAt = newerVersion,
+                                    changeReason = "최신 사유",
                                 ),
                             ),
                         )
@@ -480,6 +538,9 @@ class BidNoticePersistenceAdapterTest {
                                 bidNtceNo = "CONCURRENT",
                                 noticeName = "과거",
                                 sourceVersionAt = olderVersion,
+                                status = BidNoticeStatus.CANCELLED,
+                                noticeChangedAt = olderVersion,
+                                changeReason = "과거 사유",
                             ),
                         ),
                     )
@@ -507,6 +568,9 @@ class BidNoticePersistenceAdapterTest {
         val row = findRow("CONCURRENT", "00")
         assertThat(row["notice_name"]).isEqualTo("최신")
         assertThat(row["source_version_at"].toInstant()).isEqualTo(newerVersion.toInstant())
+        assertThat(row["status"]).isEqualTo(BidNoticeStatus.MODIFIED.name)
+        assertThat(row["notice_changed_at"].toInstant()).isEqualTo(newerVersion.toInstant())
+        assertThat(row["change_reason"]).isEqualTo("최신 사유")
     }
 
     @Test
@@ -707,6 +771,40 @@ class BidNoticePersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("정정 사유 4000자 초과로 update가 실패하면 기존 상태·정정 정보를 롤백한다")
+    fun upsertAll_changeReasonOverLimit_restoresOriginalMetadata() {
+        val originalVersion = OffsetDateTime.parse("2026-07-29T09:00:00+09:00")
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(
+                    sourceVersionAt = originalVersion,
+                    status = BidNoticeStatus.MODIFIED,
+                    noticeChangedAt = originalVersion,
+                    changeReason = "원래 사유",
+                ),
+            ),
+        )
+
+        assertThatThrownBy {
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(
+                        sourceVersionAt = originalVersion.plusSeconds(1),
+                        status = BidNoticeStatus.CANCELLED,
+                        noticeChangedAt = originalVersion.plusSeconds(1),
+                        changeReason = "가".repeat(4_001),
+                    ),
+                ),
+            )
+        }.isInstanceOf(DataIntegrityViolationException::class.java)
+
+        val row = findRow("2024001", "00")
+        assertThat(row["status"]).isEqualTo(BidNoticeStatus.MODIFIED.name)
+        assertThat(row["notice_changed_at"].toInstant()).isEqualTo(originalVersion.toInstant())
+        assertThat(row["change_reason"]).isEqualTo("원래 사유")
+    }
+
+    @Test
     @DisplayName("repository bean은 transaction advisor를 가진 Spring AOP proxy이다")
     fun repositoryBean_springContext_hasTransactionAdvisor() {
         assertThat(AopUtils.isAopProxy(bidNoticePersistencePort)).isTrue()
@@ -733,6 +831,8 @@ class BidNoticePersistenceAdapterTest {
         assertThat(found.noticeName).isEqualTo(completeCommand.noticeName)
         assertThat(found.bidType).isEqualTo(BidType.SERVICE)
         assertThat(found.status).isEqualTo(BidNoticeStatus.MODIFIED)
+        assertThat(found.noticeChangedAt).isEqualTo(completeCommand.noticeChangedAt?.toLocalDateTime())
+        assertThat(found.changeReason).isEqualTo(completeCommand.changeReason)
         assertThat(found.bidBeginDate).isEqualTo(completeCommand.bidBeginDate)
         assertThat(found.bidEndDate).isEqualTo(completeCommand.bidEndDate)
         assertThat(found.openDate).isEqualTo(completeCommand.openDate)
@@ -863,6 +963,9 @@ class BidNoticePersistenceAdapterTest {
         isLocalRestricted: Boolean = false,
         sourceVersionAt: OffsetDateTime = OffsetDateTime.parse("2026-07-29T09:00:00+09:00"),
         bidType: BidType = BidType.CONSTRUCTION,
+        status: BidNoticeStatus = BidNoticeStatus.NORMAL,
+        noticeChangedAt: OffsetDateTime? = null,
+        changeReason: String? = null,
     ): BidNoticeUpsertCommand =
         BidNoticeUpsertCommand(
             bidNtceNo = bidNtceNo,
@@ -870,6 +973,9 @@ class BidNoticePersistenceAdapterTest {
             sourceVersionAt = sourceVersionAt,
             noticeName = noticeName,
             bidType = bidType,
+            status = status,
+            noticeChangedAt = noticeChangedAt,
+            changeReason = changeReason,
             budgetAmount = budgetAmount,
             isLocalRestricted = isLocalRestricted,
         )
@@ -882,6 +988,8 @@ class BidNoticePersistenceAdapterTest {
             noticeName = "전체 필드 공고",
             bidType = BidType.SERVICE,
             status = BidNoticeStatus.MODIFIED,
+            noticeChangedAt = OffsetDateTime.parse("2026-07-29T08:30:00+09:00"),
+            changeReason = "  전체 필드 원문 사유  ",
             bidBeginDate = LocalDateTime.of(2026, 6, 22, 9, 0),
             bidEndDate = LocalDateTime.of(2026, 6, 23, 18, 0),
             openDate = LocalDateTime.of(2026, 6, 24, 10, 30),

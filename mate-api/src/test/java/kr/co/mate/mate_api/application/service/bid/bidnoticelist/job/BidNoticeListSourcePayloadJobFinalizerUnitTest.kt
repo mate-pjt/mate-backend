@@ -18,6 +18,7 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
 import kr.co.mate.mate_api.application.service.bid.toUpsertCommands
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
@@ -389,6 +390,9 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             bidNtceOrd = "00",
             bidType = BidType.CONSTRUCTION,
             sourceVersionAt = OffsetDateTime.parse("2026-07-15T08:00:00+09:00").plusSeconds(index.toLong()),
+            status = BidNoticeStatus.NORMAL,
+            noticeChangedAt = null,
+            changeReason = null,
             sourceItemKey = "2026-$index-00",
             rawItemJson = jsonMapper.readTree("{\"bidNtceNm\":\"notice-$index\"}"),
         )
