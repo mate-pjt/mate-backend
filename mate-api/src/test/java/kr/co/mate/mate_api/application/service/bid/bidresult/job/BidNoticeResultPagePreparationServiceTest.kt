@@ -1,12 +1,16 @@
 package kr.co.mate.mate_api.application.service.bid.bidresult.job
 
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultRequestScope
+import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultSemanticGroup
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultSourceOperation
+import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultTargetBinding
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.BidNoticeResultSourceVersionSelector
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.FailingNormalizer
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.FinalAwardNormalizer
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultEnvelopeParser
+import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultEnvelopeStatus
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultFieldReader
+import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultItemContainerReader
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultNormalizerSupport
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultOpeningProgress
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultParseErrorCode
@@ -18,6 +22,8 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
@@ -29,7 +35,7 @@ class BidNoticeResultPagePreparationServiceTest {
     private val support = NaraBidResultNormalizerSupport(reader, BidNoticeResultSourceVersionSelector(reader))
     private val service =
         BidNoticeResultPagePreparationService(
-            NaraBidResultEnvelopeParser(),
+            NaraBidResultEnvelopeParser(NaraBidResultItemContainerReader()),
             listOf(
                 OpeningSummaryNormalizer(support),
                 ParticipantNormalizer(support),
@@ -199,6 +205,71 @@ class BidNoticeResultPagePreparationServiceTest {
         assertThat(result.itemFailures.single().errorCode).isEqualTo(NaraBidResultParseErrorCode.UNEXPECTED_TARGET_KEY)
     }
 
+    @ParameterizedTest(name = "{0} -> {2}")
+    @CsvSource(
+        "GET_OPENG_RESULT_LIST_INFO_THNG, GOODS, OPENING_SUMMARY",
+        "GET_OPENG_RESULT_LIST_INFO_CNSTWK, CONSTRUCTION, OPENING_SUMMARY",
+        "GET_OPENG_RESULT_LIST_INFO_SERVC, SERVICE, OPENING_SUMMARY",
+        "GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT, CONSTRUCTION, PARTICIPANT",
+        "GET_SCSBID_LIST_STTUS_THNG, GOODS, FINAL_AWARD",
+        "GET_SCSBID_LIST_STTUS_CNSTWK, CONSTRUCTION, FINAL_AWARD",
+        "GET_SCSBID_LIST_STTUS_SERVC, SERVICE, FINAL_AWARD",
+        "GET_OPENG_RESULT_LIST_INFO_FAILING, CONSTRUCTION, FAILING",
+        "GET_OPENG_RESULT_LIST_INFO_REBID, CONSTRUCTION, REBID",
+        "GET_OPENG_RESULT_LIST_INFO_THNG_PREPAR_PC_DETAIL, GOODS, RESERVE_PRICE",
+        "GET_OPENG_RESULT_LIST_INFO_CNSTWK_PREPAR_PC_DETAIL, CONSTRUCTION, RESERVE_PRICE",
+        "GET_OPENG_RESULT_LIST_INFO_SERVC_PREPAR_PC_DETAIL, SERVICE, RESERVE_PRICE",
+    )
+    @DisplayName("12개 BID_RESULT operation은 공식 배열에서 각 semantic subtype으로 dispatch된다")
+    fun prepare_directArray_dispatchesEverySourceOperation(
+        operation: BidNoticeResultSourceOperation,
+        businessType: BidType,
+        expectedGroup: BidNoticeResultSemanticGroup,
+    ) {
+        val result =
+            prepare(operationContext(operation, businessType, expectedGroup), itemFor(expectedGroup))
+                as BidNoticeResultPagePreparationResult.Page
+
+        assertThat(result.sourceOperation).isEqualTo(operation)
+        assertThat(operation.semanticGroup).isEqualTo(expectedGroup)
+        assertThat(result.observation.envelopeStatus).isEqualTo(NaraBidResultEnvelopeStatus.HAS_ROWS)
+        assertThat(result.observation.totalCount).isEqualTo(1)
+        assertThat(result.observation.succeededItemCount).isEqualTo(1)
+        assertThat(result.observation.failedItemCount).isZero()
+        assertThat(result.itemFailures).isEmpty()
+        when (expectedGroup) {
+            BidNoticeResultSemanticGroup.OPENING_SUMMARY ->
+                assertThat(result.items).isInstanceOf(BidNoticeResultPreparedItems.OpeningSummaries::class.java)
+            BidNoticeResultSemanticGroup.PARTICIPANT ->
+                assertThat(result.items).isInstanceOf(BidNoticeResultPreparedItems.Participants::class.java)
+            BidNoticeResultSemanticGroup.FINAL_AWARD ->
+                assertThat(result.items).isInstanceOf(BidNoticeResultPreparedItems.FinalAwards::class.java)
+            BidNoticeResultSemanticGroup.FAILING ->
+                assertThat(result.items).isInstanceOf(BidNoticeResultPreparedItems.Failures::class.java)
+            BidNoticeResultSemanticGroup.REBID ->
+                assertThat(result.items).isInstanceOf(BidNoticeResultPreparedItems.Rebids::class.java)
+            BidNoticeResultSemanticGroup.RESERVE_PRICE ->
+                assertThat(result.items).isInstanceOf(BidNoticeResultPreparedItems.ReservePrices::class.java)
+        }
+    }
+
+    @Test
+    @DisplayName("공식 배열의 비객체 item은 원문 index와 JSON을 유지해 실패로 격리한다")
+    fun prepare_directArrayWithNonObject_preservesFailureEvidence() {
+        val result =
+            prepare(summaryContext(), "[\"invalid\",${openingItem()}]", total = 2)
+                as BidNoticeResultPagePreparationResult.Page
+
+        val failure = result.itemFailures.single()
+        val success = (result.items as BidNoticeResultPreparedItems.OpeningSummaries).values.single()
+        assertThat(result.observation.succeededItemCount).isEqualTo(1)
+        assertThat(result.observation.failedItemCount).isEqualTo(1)
+        assertThat(failure.itemIndex).isZero()
+        assertThat(failure.rawItemJson.stringValue()).isEqualTo("invalid")
+        assertThat(success.itemIndex).isEqualTo(1)
+        assertThat(success.rawItemJson).isEqualTo(jsonMapper.readTree(openingItem()))
+    }
+
     @Test
     @DisplayName("NO_ROWS 응답은 item 없이 정상 page observation을 만든다")
     fun prepare_noRows_returnsEmptyPreparedItems() {
@@ -215,14 +286,18 @@ class BidNoticeResultPagePreparationServiceTest {
         context: BidNoticeResultPagePreparationContext,
         itemJson: String,
         total: Int = 1,
-    ): BidNoticeResultPagePreparationResult = service.prepare(context, payload(itemJson, total))
+    ): BidNoticeResultPagePreparationResult {
+        val parsed = jsonMapper.readTree(itemJson)
+        val items = if (parsed.isArray) parsed else jsonMapper.createArrayNode().add(parsed)
+        return service.prepare(context, payload(items, total))
+    }
 
     private fun payload(
-        itemJson: String,
+        items: JsonNode,
         total: Int,
     ): JsonNode =
         jsonMapper.readTree(
-            """{"response":{"header":{"resultCode":"00","resultMsg":"OK"},"body":{"pageNo":1,"numOfRows":100,"totalCount":$total,"items":{"item":$itemJson}}}}""",
+            """{"response":{"header":{"resultCode":"00","resultMsg":"OK"},"body":{"pageNo":1,"numOfRows":100,"totalCount":$total,"items":$items}}}""",
         )
 
     private fun summaryContext() =
@@ -253,6 +328,50 @@ class BidNoticeResultPagePreparationServiceTest {
         classificationNo,
         rebidNo,
     )
+
+    private fun operationContext(
+        operation: BidNoticeResultSourceOperation,
+        businessType: BidType,
+        expectedGroup: BidNoticeResultSemanticGroup,
+    ): BidNoticeResultPagePreparationContext {
+        val scope =
+            if (expectedGroup == BidNoticeResultSemanticGroup.OPENING_SUMMARY) {
+                BidNoticeResultRequestScope.WINDOW
+            } else {
+                BidNoticeResultRequestScope.BID_NOTICE
+            }
+        val resultBinding =
+            expectedGroup in
+                setOf(
+                    BidNoticeResultSemanticGroup.PARTICIPANT,
+                    BidNoticeResultSemanticGroup.FAILING,
+                    BidNoticeResultSemanticGroup.REBID,
+                )
+        assertThat(operation.targetBinding == BidNoticeResultTargetBinding.RESULT).isEqualTo(resultBinding)
+        return BidNoticeResultPagePreparationContext(
+            sourcePayloadId = 1,
+            sourceOperation = operation,
+            businessType = businessType,
+            requestScope = scope,
+            requestedPageNo = 1,
+            requestedNumOfRows = 100,
+            fetchedAt = fetchedAt,
+            requestedBidNoticeNo = "R26BK00000001".takeIf { scope == BidNoticeResultRequestScope.BID_NOTICE },
+            requestedBidNoticeOrder = "000".takeIf { scope == BidNoticeResultRequestScope.BID_NOTICE },
+            requestedBidClassificationNo = "1".takeIf { resultBinding },
+            requestedRebidNo = "001".takeIf { resultBinding },
+        )
+    }
+
+    private fun itemFor(group: BidNoticeResultSemanticGroup): String =
+        when (group) {
+            BidNoticeResultSemanticGroup.OPENING_SUMMARY -> openingItem()
+            BidNoticeResultSemanticGroup.PARTICIPANT -> participantItem()
+            BidNoticeResultSemanticGroup.FINAL_AWARD -> awardItem()
+            BidNoticeResultSemanticGroup.FAILING -> failingItem()
+            BidNoticeResultSemanticGroup.REBID -> rebidItem("002")
+            BidNoticeResultSemanticGroup.RESERVE_PRICE -> reserveItem(1, 1)
+        }
 
     private fun key(
         noticeNo: String = "R26BK00000001",
