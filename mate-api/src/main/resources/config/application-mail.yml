@@ -12,6 +12,9 @@ spring:
       mail:
         smtp:
           auth: true
+          connectiontimeout: ${MAIL_CONNECTION_TIMEOUT:5000}
+          timeout: ${MAIL_READ_TIMEOUT:5000}
+          writetimeout: ${MAIL_WRITE_TIMEOUT:5000}
           starttls:
             enable: true
 
@@ -30,6 +33,9 @@ spring:
       mail:
         smtp:
           auth: true
+          connectiontimeout: ${MAIL_CONNECTION_TIMEOUT:5000}
+          timeout: ${MAIL_READ_TIMEOUT:5000}
+          writetimeout: ${MAIL_WRITE_TIMEOUT:5000}
           starttls:
             enable: true
 
@@ -48,5 +54,26 @@ spring:
       mail:
         smtp:
           auth: true
+          connectiontimeout: ${MAIL_CONNECTION_TIMEOUT:5000}
+          timeout: ${MAIL_READ_TIMEOUT:5000}
+          writetimeout: ${MAIL_WRITE_TIMEOUT:5000}
           starttls:
             enable: true
+
+---
+spring:
+  config:
+    activate:
+      on-profile: test
+  mail:
+    host: localhost
+    port: 2525
+    username: test@mate.local
+    password: test
+    properties:
+      mail:
+        smtp:
+          auth: false
+          connectiontimeout: 1000
+          timeout: 1000
+          writetimeout: 1000

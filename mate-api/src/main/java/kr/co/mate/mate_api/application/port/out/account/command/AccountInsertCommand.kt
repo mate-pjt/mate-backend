@@ -15,4 +15,11 @@ data class AccountInsertCommand(
     val twoFactorEnabled: Boolean,
     val status: AccountStatus,
     val createdAt: OffsetDateTime,
-)
+) {
+    /** BCrypt 비밀번호 hash가 Account 저장 command logging에 노출되지 않게 한다. */
+    override fun toString(): String =
+        "AccountInsertCommand(" +
+            "email=$email, passwordHash=[REDACTED], name=$name, mobilePhone=$mobilePhone, " +
+            "profileImageUrl=$profileImageUrl, emailVerifiedAt=$emailVerifiedAt, " +
+            "twoFactorEnabled=$twoFactorEnabled, status=$status, createdAt=$createdAt)"
+}

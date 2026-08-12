@@ -48,7 +48,9 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-jooq")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.springframework.boot:spring-boot-starter-mail")
+    implementation("org.thymeleaf:thymeleaf-spring6")
     implementation("org.springframework.boot:spring-boot-starter-security")
+    implementation("org.springframework.security:spring-security-oauth2-jose")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-websocket")
@@ -136,6 +138,8 @@ tasks.named<KtLintCheckTask>("runKtlintCheckOverMainSourceSet") {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    maxHeapSize = "1g"
+    maxParallelForks = 1
     finalizedBy(tasks.jacocoTestReport)
 }
 
@@ -166,6 +170,15 @@ tasks.jacocoTestReport {
                         "**/MateApiApplication.class",
                         "**/MateApiApplicationKt.class",
                         "**/*\$DefaultImpls.class",
+                        // Kotlin creates a private getter class for the already behavior-tested URL encoder field.
+                        "**/JcaAuthenticationSecretAdapter\$Companion.class",
+                        // Kotlin private companion property getters are separate classes although their values and
+                        // every consumer branch are covered by controller/filter contract tests.
+                        "**/BrowserSessionController\$Companion.class",
+                        "**/UserAccessTokenFilter\$Companion.class",
+                        // The renderer's valid/invalid code behavior is covered; this class only holds Kotlin's
+                        // private Regex property getter.
+                        "**/SignupVerificationMailTemplateRenderer\$Companion.class",
                     )
                 }
             },
@@ -205,6 +218,12 @@ tasks.jacocoTestCoverageVerification {
                     "*.MateApiApplication",
                     "*.MateApiApplicationKt",
                     "*.DefaultImpls",
+                    // Matching Kotlin compiler artifact exclusion from the report configuration above.
+                    "kr.co.mate.mate_api.adapter.out.security.auth.JcaAuthenticationSecretAdapter.Companion",
+                    // Matching private companion property-getter artifacts from the report configuration above.
+                    "kr.co.mate.mate_api.adapter.input.web.auth.BrowserSessionController.Companion",
+                    "kr.co.mate.mate_api.global.security.UserAccessTokenFilter.Companion",
+                    "kr.co.mate.mate_api.adapter.out.mail.auth.SignupVerificationMailTemplateRenderer.Companion",
                 )
         }
     }

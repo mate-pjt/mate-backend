@@ -5,6 +5,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springframework.context.support.StaticMessageSource
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -31,6 +32,21 @@ class GlobalExceptionHandlerTest {
         assertThat(response.body?.isSuccess).isFalse()
         assertThat(response.body?.code).isEqualTo(GlobalErrorCode.FORBIDDEN.code)
         assertThat(response.body?.message).isEqualTo(GlobalErrorCode.FORBIDDEN.message)
+    }
+
+    @Test
+    fun `429 with retry seconds exposes header and optional response field only`() {
+        val response =
+            exceptionHandler.handleMateException(
+                MateException(AuthenticationErrorCode.EMAIL_VERIFICATION_RATE_LIMITED, 42),
+            )
+
+        assertThat(response.headers.getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("42")
+        assertThat(response.body?.retryAfterSeconds).isEqualTo(42)
+
+        val forbidden = exceptionHandler.handleMateException(MateException(GlobalErrorCode.FORBIDDEN))
+        assertThat(forbidden.headers.getFirst(HttpHeaders.RETRY_AFTER)).isNull()
+        assertThat(forbidden.body?.retryAfterSeconds).isNull()
     }
 
     @Test
