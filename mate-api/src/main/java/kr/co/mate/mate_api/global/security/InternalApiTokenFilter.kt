@@ -23,7 +23,9 @@ import java.nio.charset.StandardCharsets
 class InternalApiTokenFilter(
     private val properties: InternalApiProperties,
 ) : OncePerRequestFilter() {
-    override fun shouldNotFilter(request: HttpServletRequest): Boolean = INTERNAL_API_PATH_PREFIXES.none(request.requestURI::startsWith)
+    override fun shouldNotFilter(request: HttpServletRequest): Boolean =
+        request.requestURI != INTERNAL_MAIL_HEALTH_PATH &&
+            INTERNAL_API_PATH_PREFIXES.none(request.requestURI::startsWith)
 
     override fun doFilterInternal(
         request: HttpServletRequest,
@@ -31,9 +33,10 @@ class InternalApiTokenFilter(
         filterChain: FilterChain,
     ) {
         val configuredToken = properties.ingestionToken.trim()
+        val requiresConfiguredToken = request.requestURI == INTERNAL_MAIL_HEALTH_PATH
 
-        // local/dev E2E 편의를 위해 token이 비어 있고 필수 설정이 아니면 내부 호출로 간주한다.
-        if (configuredToken.isBlank() && !properties.tokenRequired) {
+        // mail health를 제외한 local/dev 내부 API는 optional blank token일 때 기존처럼 자동 인증한다.
+        if (!requiresConfiguredToken && configuredToken.isBlank() && !properties.tokenRequired) {
             authenticateInternalApi()
             filterChain.doFilter(request, response)
             return

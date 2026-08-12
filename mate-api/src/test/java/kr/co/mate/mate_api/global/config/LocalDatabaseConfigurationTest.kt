@@ -42,6 +42,28 @@ class LocalDatabaseConfigurationTest {
             .isEqualTo("./docker/postgres/init:/docker-entrypoint-initdb.d:ro")
     }
 
+    @DisplayName("docker-compose의 Mailpit SMTP/UI는 loopback에만 노출되고 PostgreSQL과 독립적이다")
+    @Test
+    fun dockerComposeMailpit_usesPinnedImageAndIndependentPorts() {
+        val dockerComposeProperties =
+            YamlPropertySourceLoader()
+                .load("docker-compose", FileSystemResource("docker-compose.yml"))
+                .first()
+
+        assertThat(dockerComposeProperties.getProperty("services.mailpit.image"))
+            .isEqualTo("axllent/mailpit:v1.30.6")
+        assertThat(dockerComposeProperties.getProperty("services.mailpit.container_name"))
+            .isEqualTo("mate-mailpit")
+        assertThat(dockerComposeProperties.getProperty("services.mailpit.ports[0]"))
+            .isEqualTo("127.0.0.1:1025:1025")
+        assertThat(dockerComposeProperties.getProperty("services.mailpit.ports[1]"))
+            .isEqualTo("127.0.0.1:8025:8025")
+        assertThat(dockerComposeProperties.containsProperty("services.mailpit.depends_on"))
+            .isFalse()
+        assertThat(dockerComposeProperties.containsProperty("services.mailpit.volumes"))
+            .isFalse()
+    }
+
     @DisplayName("PostgreSQL init SQL은 Airflow metadata용 mate_airflow DB를 생성한다")
     @Test
     fun postgresInitSql_createsMateAirflowDatabase() {

@@ -5,6 +5,8 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.annotation.web.configurers.AuthorizeHttpRequestsConfigurer
 import org.springframework.security.web.access.intercept.AuthorizationFilter
 
+internal const val INTERNAL_MAIL_HEALTH_PATH = "/actuator/health/mail"
+
 /**
  * internal API 경로의 보안 정책을 소유한다.
  *
@@ -21,7 +23,7 @@ class InternalApiSecurityConfigurer(
 
     override fun configureAuthorization(auth: AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizationManagerRequestMatcherRegistry) {
         auth
-            .requestMatchers(INTERNAL_API_PATTERN, ADMIN_API_PATTERN)
+            .requestMatchers(INTERNAL_API_PATTERN, ADMIN_API_PATTERN, INTERNAL_MAIL_HEALTH_PATH)
             .hasRole(INTERNAL_API_ROLE)
     }
 

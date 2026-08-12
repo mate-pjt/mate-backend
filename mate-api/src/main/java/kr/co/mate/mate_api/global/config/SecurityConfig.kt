@@ -44,8 +44,12 @@ class SecurityConfig {
                 auth
                     .requestMatchers("/api/v1/auth/**")
                     .permitAll()
-                    .requestMatchers("/actuator/health", "/actuator/info")
-                    .permitAll()
+                    .requestMatchers(
+                        "/actuator/health",
+                        "/actuator/health/liveness",
+                        "/actuator/health/readiness",
+                        "/actuator/info",
+                    ).permitAll()
                     .requestMatchers("/swagger-ui/**", "/v3/api-docs/**")
                     .permitAll()
                     .anyRequest()
