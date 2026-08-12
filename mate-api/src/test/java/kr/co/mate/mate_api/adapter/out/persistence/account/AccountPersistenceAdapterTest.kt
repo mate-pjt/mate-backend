@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.account
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.command.AccountInsertCommand
+import kr.co.mate.mate_api.application.port.out.account.exception.AccountEmailConflictException
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.common.vo.PhoneNumber
@@ -84,15 +85,23 @@ class AccountPersistenceAdapterTest {
                 ),
             )
 
-        val foundByEmail = accountPort.findByEmail(Email.of("USER@EXAMPLE.COM"))
+        val found = accountPort.findById(inserted.id)
+        val credential = accountPort.findAuthenticationCredentialByEmail(Email.of("USER@EXAMPLE.COM"))
+        val state = accountPort.findAuthenticationStateById(inserted.id)
 
-        assertThat(foundByEmail).isEqualTo(inserted)
-        assertThat(foundByEmail?.email).isEqualTo(Email.of("user@example.com"))
-        assertThat(foundByEmail?.passwordHash).isEqualTo("  encoded-hash  ")
-        assertThat(foundByEmail?.mobilePhone).isEqualTo(PhoneNumber.of("01012345678"))
-        assertThat(foundByEmail?.emailVerifiedAt).isEqualTo(verifiedAt)
-        assertThat(foundByEmail?.twoFactorEnabled).isTrue()
-        assertThat(foundByEmail?.status).isEqualTo(AccountStatus.SUSPENDED)
+        assertThat(found).isEqualTo(inserted)
+        assertThat(found?.email).isEqualTo(Email.of("user@example.com"))
+        assertThat(found?.passwordHash).isEqualTo("  encoded-hash  ")
+        assertThat(found?.mobilePhone).isEqualTo(PhoneNumber.of("01012345678"))
+        assertThat(found?.emailVerifiedAt).isEqualTo(verifiedAt)
+        assertThat(found?.twoFactorEnabled).isTrue()
+        assertThat(found?.status).isEqualTo(AccountStatus.SUSPENDED)
+        assertThat(credential?.accountId).isEqualTo(inserted.id)
+        assertThat(credential?.passwordHash).isEqualTo("  encoded-hash  ")
+        assertThat(credential?.status).isEqualTo(AccountStatus.SUSPENDED)
+        assertThat(state?.accountId).isEqualTo(inserted.id)
+        assertThat(state?.status).isEqualTo(AccountStatus.SUSPENDED)
+        assertThat(accountPort.existsByEmail(Email.of("USER@EXAMPLE.COM"))).isTrue()
     }
 
     @Test
@@ -104,7 +113,9 @@ class AccountPersistenceAdapterTest {
         val locked = TransactionTemplate(transactionManager).execute { accountPort.findByIdForUpdate(inserted.id) }
 
         assertThat(accountPort.findById(inserted.id)).isNull()
-        assertThat(accountPort.findByEmail(inserted.email)).isNull()
+        assertThat(accountPort.existsByEmail(inserted.email)).isFalse()
+        assertThat(accountPort.findAuthenticationCredentialByEmail(inserted.email)).isNull()
+        assertThat(accountPort.findAuthenticationStateById(inserted.id)).isNull()
         assertThat(locked).isNull()
         assertThat(accountPort.findById(Long.MAX_VALUE)).isNull()
     }
@@ -120,12 +131,53 @@ class AccountPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("정규화된 같은 이메일은 unique 제약으로 거부된다")
-    fun insert_duplicateNormalizedEmail_throwsDataIntegrityViolation() {
+    @DisplayName("정규화된 같은 이메일의 accounts_email_key 위반만 전용 기술 예외로 변환한다")
+    fun insert_duplicateNormalizedEmail_translatesExactConstraint() {
         accountPort.insert(command(email = Email.of("USER@example.com")))
 
         assertThatThrownBy { accountPort.insert(command(email = Email.of(" user@EXAMPLE.com "))) }
+            .isInstanceOfSatisfying(AccountEmailConflictException::class.java) { exception ->
+                assertThat(exception.email).isEqualTo(Email.of("user@example.com"))
+                assertThat(exception.cause).isInstanceOf(DataIntegrityViolationException::class.java)
+                assertThat(exception.message).doesNotContain("user@example.com")
+            }
+    }
+
+    @Test
+    @DisplayName("accounts_email_key가 아닌 DB 제약 위반은 이메일 충돌로 오인하지 않는다")
+    fun insert_nonEmailConstraintViolation_remainsDataIntegrityViolation() {
+        assertThatThrownBy { accountPort.insert(command(name = "가".repeat(21))) }
             .isInstanceOf(DataIntegrityViolationException::class.java)
+            .isNotInstanceOf(AccountEmailConflictException::class.java)
+    }
+
+    @Test
+    @DisplayName("정규화된 같은 이메일의 동시 가입 저장은 하나만 성공하고 하나만 이메일 충돌이 된다")
+    fun insert_concurrentNormalizedEmail_onlyOneSucceeds() {
+        val ready = CountDownLatch(2)
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val emails = listOf("USER@EXAMPLE.COM", " user@example.com ")
+            val futures =
+                emails.map { rawEmail ->
+                    executor.submit<Any> {
+                        ready.countDown()
+                        check(start.await(10, TimeUnit.SECONDS))
+                        runCatching { accountPort.insert(command(email = Email.of(rawEmail))) }.fold({ it }, { it })
+                    }
+                }
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue()
+            start.countDown()
+            val results = futures.map { it.get(20, TimeUnit.SECONDS) }
+
+            assertThat(results.count { it is kr.co.mate.mate_api.application.port.out.account.result.AccountRecord }).isOne()
+            assertThat(results.count { it is AccountEmailConflictException }).isOne()
+        } finally {
+            start.countDown()
+            executor.shutdownNow()
+            assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue()
+        }
     }
 
     @Test

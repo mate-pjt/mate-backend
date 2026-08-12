@@ -25,13 +25,13 @@ class BidNoticeResultMigrationTest {
     fun setUp() {
         jdbcTemplate = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
         flyway().clean()
-        migrateTo(39)
+        migrateTo(40)
     }
 
     @Test
-    @DisplayName("V40은 승인된 BID_RESULT 저장 구조 전체를 생성한다")
-    fun migrate_v40_createsAllBidResultTables() {
-        migrateTo(40)
+    @DisplayName("V41은 승인된 BID_RESULT 저장 구조 전체를 생성한다")
+    fun migrate_v41_createsAllBidResultTables() {
+        migrateTo(41)
 
         val tables =
             jdbcTemplate.queryForList(
@@ -69,7 +69,7 @@ class BidNoticeResultMigrationTest {
     @Test
     @DisplayName("result key는 공고·분류·3자리 재입찰 회차의 활성 조합으로 유일하다")
     fun result_activeKey_enforcesThreeDigitFormatAndPartialUniqueness() {
-        migrateTo(40)
+        migrateTo(41)
         val noticeId = insertNotice()
         val firstId = insertResult(noticeId, "1", "001")
 
@@ -89,7 +89,7 @@ class BidNoticeResultMigrationTest {
     @Test
     @DisplayName("결과 상태와 음수가 불가능한 집계·금액·예비가격 경계를 DB가 강제한다")
     fun result_invalidStatusAndNumericBoundaries_areRejected() {
-        migrateTo(40)
+        migrateTo(41)
         val noticeId = insertNotice()
 
         assertThatThrownBy {
@@ -126,7 +126,7 @@ class BidNoticeResultMigrationTest {
     @Test
     @DisplayName("기존 공통 Job 제약은 BID_RESULT와 operation의 정확한 pair만 허용한다")
     fun processingJob_payloadOperationPair_rejectsMismatchedOperation() {
-        migrateTo(40)
+        migrateTo(41)
         val runId = insertRun()
 
         assertThatThrownBy {

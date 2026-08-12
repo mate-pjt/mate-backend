@@ -318,9 +318,9 @@ nextCheckAt=NULL
 
 ## 5. DB 계약
 
-현재 최신 V38 다음 migration을 사용한다.
+현재 최신 `V39__authentication_foundation` 다음 migration을 사용한다.
 
-### 5.1 V39 공고기관·수요기관 담당자와 상세 URL
+### 5.1 V40 공고기관·수요기관 담당자와 상세 URL
 
 `bid_notices`에 다음 nullable 컬럼을 추가한다.
 
@@ -335,9 +335,9 @@ demand_agency_officer_email VARCHAR(100)
 
 기존 `notice_url VARCHAR(1000)`은 유지한다. 공식 상세 URL 최대 길이 512를 수용하며 기존 외부 계약을 깨지 않는다. 기존 데이터는 추측 backfill하지 않는다.
 
-V39에는 `department_name` 또는 같은 의미의 담당부서 컬럼을 만들지 않는다. 수요기관 담당자명·전화 컬럼도 공식 공고 원천에 없으므로 추가하지 않는다.
+V40에는 `department_name` 또는 같은 의미의 담당부서 컬럼을 만들지 않는다. 수요기관 담당자명·전화 컬럼도 공식 공고 원천에 없으므로 추가하지 않는다.
 
-### 5.2 V40 BID_RESULT 공통 계약
+### 5.2 V41 BID_RESULT 공통 계약
 
 - `NaraCollectionRunOperation.BID_RESULT`
 - `NaraSourcePayloadType.BID_RESULT`
@@ -1102,25 +1102,25 @@ GET /api/v1/bid-notices/{bidNoticeId}/bid-results/{bidResultId}/participants?pag
 
 ### Slice 1: `mat-67-bid-notice-contact-url`
 
-V39, 공고 목록 parser, validated prepared item, upsert/domain/persistence와 공고기관·수요기관을 분리한 상세 agencies/URL 응답을 한 수직 흐름으로 완성한다. 구현 diff에서 DB, command, domain, read model, application result와 response DTO에 담당부서 속성이 추가되지 않았는지 함께 확인한다. Pipeline과 공통 Job 동작은 바꾸지 않는다.
+V40, 공고 목록 parser, validated prepared item, upsert/domain/persistence와 공고기관·수요기관을 분리한 상세 agencies/URL 응답을 한 수직 흐름으로 완성한다. 구현 diff에서 DB, command, domain, read model, application result와 response DTO에 담당부서 속성이 추가되지 않았는지 함께 확인한다. Pipeline과 공통 Job 동작은 바꾸지 않는다.
 
 상태: **완료 (2026-08-11)**
 
 - 공식 문서와 실제 응답을 재검증해 `bidNtceDtlUrl`, `bidNtceUrl`의 현재 path/query 계약이 같음을 확인
 - 두 원천 필드의 `Source`/`Rule`, 우선순위와 fallback 정책은 독립 유지
-- V39부터 parser, 조건부 upsert, domain/read model과 상세 agencies 응답까지 연결 완료
+- V40부터 parser, 조건부 upsert, domain/read model과 상세 agencies 응답까지 연결 완료
 - 담당부서 및 수요기관 담당자명·전화 placeholder 미도입 확인
 - Kotlin 컴파일, Spring Context, 관련 회귀, 전체 테스트, ktlint, diff와 workflow 검사 통과
 
 ### Slice 2: `mat-67-bid-result-collection`
 
-V40, BID_RESULT operation과 공통 Job, 재확인 state/target, 명시적인 detail target snapshot marker, 모든 결과 source ingest, parser/handler/finalizer, staging과 whole-set 교체, 2단계 readiness/complete, 공개 결과·참여업체 API를 하나의 실행 가능한 수직 Slice로 완성한다.
+V41, BID_RESULT operation과 공통 Job, 재확인 state/target, 명시적인 detail target snapshot marker, 모든 결과 source ingest, parser/handler/finalizer, staging과 whole-set 교체, 2단계 readiness/complete, 공개 결과·참여업체 API를 하나의 실행 가능한 수직 Slice로 완성한다.
 
 내부 구현은 DB, ingestion, normalization, query 순으로 나눌 수 있지만 Slice 완료 시점에는 MAT-68이 정기 재확인과 Backfill을 실제 연결할 수 있어야 한다. source type만 활성화하고 handler가 없는 상태, summary 종료와 detail 완료를 구분할 수 없는 상태, snapshot marker 없이 complete할 수 있는 상태를 완료로 인정하지 않는다.
 
 ## 18. 변경 예상 영역
 
-- Flyway V39/V40과 jOOQ 생성 모델
+- Flyway V40/V41과 jOOQ 생성 모델
 - 공고 목록 parser/prepared item/upsert/domain/detail query
 - `NaraCollectionRunOperation`, `NaraSourcePayloadType`와 공통 Job DB 제약
 - `application/service/bid/bidresult` vertical
