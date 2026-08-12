@@ -243,6 +243,7 @@ class NaraCollectionRunControllerTest {
             noRowsCount = 2,
             failedCount = 0,
             targetSummary = null,
+            bidResultSummary = null,
             duplicate = false,
         )
 

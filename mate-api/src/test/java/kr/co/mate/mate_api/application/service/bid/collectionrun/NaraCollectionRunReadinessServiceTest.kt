@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.bid.collectionrun
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessQuery
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeSummary
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultReadinessPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationReadinessContext
@@ -11,6 +12,7 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.PurchaseItemTar
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobReadinessQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobReadinessResult
+import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStagePolicy
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -419,6 +421,8 @@ class NaraCollectionRunReadinessServiceTest {
                 runTargetPort = runTargetPort,
                 purchaseItemCollectionPort = purchaseItemCollectionPort,
                 sourcePayloadJobReadinessPort = NaraSourcePayloadJobReadinessPort(readiness),
+                bidNoticeResultReadinessPort = mock(BidNoticeResultReadinessPort::class.java),
+                bidNoticeResultStagePolicy = BidNoticeResultStagePolicy(),
                 clock = Clock.systemUTC(),
             )
         }

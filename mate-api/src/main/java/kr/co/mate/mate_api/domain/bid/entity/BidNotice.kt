@@ -19,7 +19,11 @@ class BidNotice(
     bidEndDate: LocalDateTime? = null,
     openDate: LocalDateTime? = null,
     orderAgencyName: String? = null,
+    noticeAgencyOfficerName: String? = null,
+    noticeAgencyOfficerPhone: String? = null,
+    noticeAgencyOfficerEmail: String? = null,
     demandAgencyName: String? = null,
+    demandAgencyOfficerEmail: String? = null,
     orderingRegion: Region? = null,
     orderingRegionName: String? = null,
     budgetAmount: Money? = Money.ZERO,
@@ -71,7 +75,19 @@ class BidNotice(
     var orderAgencyName: String? = orderAgencyName
         protected set
 
+    var noticeAgencyOfficerName: String? = noticeAgencyOfficerName
+        protected set
+
+    var noticeAgencyOfficerPhone: String? = noticeAgencyOfficerPhone
+        protected set
+
+    var noticeAgencyOfficerEmail: String? = noticeAgencyOfficerEmail
+        protected set
+
     var demandAgencyName: String? = demandAgencyName
+        protected set
+
+    var demandAgencyOfficerEmail: String? = demandAgencyOfficerEmail
         protected set
 
     var orderingRegion: Region? = orderingRegion
@@ -140,7 +156,11 @@ class BidNotice(
         this.bidEndDate = updated.bidEndDate
         this.openDate = updated.openDate
         this.orderAgencyName = updated.orderAgencyName
+        this.noticeAgencyOfficerName = updated.noticeAgencyOfficerName
+        this.noticeAgencyOfficerPhone = updated.noticeAgencyOfficerPhone
+        this.noticeAgencyOfficerEmail = updated.noticeAgencyOfficerEmail
         this.demandAgencyName = updated.demandAgencyName
+        this.demandAgencyOfficerEmail = updated.demandAgencyOfficerEmail
         this.orderingRegionName = updated.orderingRegionName
         this.budgetAmount = updated.budgetAmount
         this.estimatedPrice = updated.estimatedPrice

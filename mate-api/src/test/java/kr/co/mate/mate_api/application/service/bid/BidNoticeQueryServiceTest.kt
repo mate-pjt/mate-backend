@@ -105,7 +105,7 @@ class BidNoticeQueryServiceTest {
         assertThat(result.header.noticeChangedAt).isEqualTo(LocalDateTime.of(2026, 8, 11, 14, 30))
         assertThat(result.header.changeReason).isEqualTo("공동수급협정서 접수 여부 변경")
         assertThat(result.amount.budgetAmount?.longValue()).isEqualTo(83_100_000L)
-        assertThat(result.agencies.noticeAgencyName).isEqualTo("대전보건대학교")
+        assertThat(result.agencies.noticeAgency.name).isEqualTo("대전보건대학교")
         assertThat(result.eligibility.isLocalRestricted).isTrue()
         assertThat(result.eligibility.contractMethod).isEqualTo(ContractMethod.LIMITED)
         assertThat(result.eligibility.industries).isEmpty()

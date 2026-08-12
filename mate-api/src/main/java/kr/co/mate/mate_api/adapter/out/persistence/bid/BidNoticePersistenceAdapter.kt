@@ -258,7 +258,11 @@ class BidNoticePersistenceAdapter(
             .set(BID_NOTICES.BID_END_DATE, bidEndDate.toApplicationOffsetDateTime())
             .set(BID_NOTICES.OPEN_DATE, openDate.toApplicationOffsetDateTime())
             .set(BID_NOTICES.ORDER_AGENCY_NAME, orderAgencyName)
+            .set(BID_NOTICES.NOTICE_AGENCY_OFFICER_NAME, noticeAgencyOfficerName)
+            .set(BID_NOTICES.NOTICE_AGENCY_OFFICER_PHONE, noticeAgencyOfficerPhone)
+            .set(BID_NOTICES.NOTICE_AGENCY_OFFICER_EMAIL, noticeAgencyOfficerEmail)
             .set(BID_NOTICES.DEMAND_AGENCY_NAME, demandAgencyName)
+            .set(BID_NOTICES.DEMAND_AGENCY_OFFICER_EMAIL, demandAgencyOfficerEmail)
             .set(BID_NOTICES.ORDERING_REGION_ID, orderingRegionId)
             .set(BID_NOTICES.ORDERING_REGION_NAME, orderingRegionName)
             .set(BID_NOTICES.BUDGET_AMOUNT, budgetAmount?.longValue())
@@ -295,7 +299,11 @@ class BidNoticePersistenceAdapter(
             .set(BID_NOTICES.BID_END_DATE, bidEndDate.toApplicationOffsetDateTime())
             .set(BID_NOTICES.OPEN_DATE, openDate.toApplicationOffsetDateTime())
             .set(BID_NOTICES.ORDER_AGENCY_NAME, orderAgencyName)
+            .set(BID_NOTICES.NOTICE_AGENCY_OFFICER_NAME, noticeAgencyOfficerName)
+            .set(BID_NOTICES.NOTICE_AGENCY_OFFICER_PHONE, noticeAgencyOfficerPhone)
+            .set(BID_NOTICES.NOTICE_AGENCY_OFFICER_EMAIL, noticeAgencyOfficerEmail)
             .set(BID_NOTICES.DEMAND_AGENCY_NAME, demandAgencyName)
+            .set(BID_NOTICES.DEMAND_AGENCY_OFFICER_EMAIL, demandAgencyOfficerEmail)
             .set(BID_NOTICES.ORDERING_REGION_ID, orderingRegionId)
             .set(BID_NOTICES.ORDERING_REGION_NAME, orderingRegionName)
             .set(BID_NOTICES.BUDGET_AMOUNT, budgetAmount?.longValue())
@@ -338,7 +346,11 @@ class BidNoticePersistenceAdapter(
             bidEndDate = bidEndDate.toApplicationLocalDateTime(),
             openDate = openDate.toApplicationLocalDateTime(),
             orderAgencyName = orderAgencyName,
+            noticeAgencyOfficerName = noticeAgencyOfficerName,
+            noticeAgencyOfficerPhone = noticeAgencyOfficerPhone,
+            noticeAgencyOfficerEmail = noticeAgencyOfficerEmail,
             demandAgencyName = demandAgencyName,
+            demandAgencyOfficerEmail = demandAgencyOfficerEmail,
             orderingRegionName = orderingRegionName,
             budgetAmount = budgetAmount?.let { Money.wons(it) },
             estimatedPrice = estimatedPrice?.let { Money.wons(it) },

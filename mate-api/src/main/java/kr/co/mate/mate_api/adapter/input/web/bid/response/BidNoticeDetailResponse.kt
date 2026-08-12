@@ -75,12 +75,30 @@ data class BidNoticeDetailResponse(
     )
 
     data class AgenciesResponse(
-        @field:Schema(description = "공고기관명", example = "대전보건대학교")
-        val noticeAgencyName: String?,
-        @field:Schema(description = "수요기관명", example = "대전보건대학교")
-        val demandAgencyName: String?,
+        @field:Schema(description = "공고기관과 해당 공고 담당자")
+        val noticeAgency: NoticeAgencyResponse,
+        @field:Schema(description = "수요기관과 공식 응답의 담당자 이메일")
+        val demandAgency: DemandAgencyResponse,
         @field:Schema(description = "발주 지역명", example = "대전광역시")
         val orderingRegionName: String?,
+    )
+
+    data class NoticeAgencyResponse(
+        @field:Schema(description = "공고기관명", example = "조달청 대전지방조달청")
+        val name: String?,
+        @field:Schema(description = "공고기관 담당자명", example = "홍길동")
+        val officerName: String?,
+        @field:Schema(description = "공고기관 담당자 전화번호", example = "042-000-0000")
+        val officerPhone: String?,
+        @field:Schema(description = "공고기관 담당자 이메일", example = "officer@example.go.kr")
+        val officerEmail: String?,
+    )
+
+    data class DemandAgencyResponse(
+        @field:Schema(description = "수요기관명", example = "한국농어촌공사 충남지역본부 서천지사")
+        val name: String?,
+        @field:Schema(description = "수요기관 담당자 이메일", example = "null")
+        val officerEmail: String?,
     )
 
     data class EligibilityResponse(

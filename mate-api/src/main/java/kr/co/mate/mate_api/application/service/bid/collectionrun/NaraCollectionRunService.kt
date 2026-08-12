@@ -1,5 +1,10 @@
 package kr.co.mate.mate_api.application.service.bid.collectionrun
 
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunBidResultCompletionSummary
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunBidResultPayloadSummary
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunBidResultPhaseSummary
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunBidResultStage
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunBidResultTargetSummary
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunCreateCommand
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunCreateResult
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunCreateUseCase
@@ -16,6 +21,8 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollecti
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunTargetSummary
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeSummary
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultOperationSnapshot
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultReadinessPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
@@ -30,6 +37,8 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurcha
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobReadinessQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobReadinessResult
+import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStageDecision
+import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStagePolicy
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -52,6 +61,8 @@ class NaraCollectionRunService(
     private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort,
     private val purchaseItemCollectionPort: BidNoticePurchaseItemCollectionPort,
     private val sourcePayloadJobReadinessPort: NaraSourcePayloadJobReadinessPort,
+    private val bidNoticeResultReadinessPort: BidNoticeResultReadinessPort,
+    private val bidNoticeResultStagePolicy: BidNoticeResultStagePolicy,
     private val clock: Clock,
 ) : NaraCollectionRunCreateUseCase,
     NaraCollectionRunOperationCompleteUseCase,
@@ -118,7 +129,15 @@ class NaraCollectionRunService(
                 ),
             )
         val targetSummary = targetSummary(query.collectionRunId, query.operation)
+        val bidResultSnapshot =
+            if (query.operation == NaraCollectionRunOperation.BID_RESULT) {
+                bidNoticeResultReadinessPort.findSnapshot(query.collectionRunId)
+            } else {
+                null
+            }
+        val bidResultDecision = bidResultSnapshot?.let(bidNoticeResultStagePolicy::evaluate)
         validateReadinessAggregate(readiness)
+        validateBidResultJobAggregate(readiness, bidResultSnapshot)
         validateEnrichmentContext(context, readiness)
         if (query.operation == NaraCollectionRunOperation.BASE_AMOUNT) {
             validateAutomaticBaseAmountAggregate(runTargetPort.findOutcomeSummary(query.collectionRunId), readiness)
@@ -127,7 +146,8 @@ class NaraCollectionRunService(
         return readiness.toResult(
             context = context,
             targetSummary = targetSummary,
-            readyToComplete = isReadyToComplete(context, readiness, targetSummary),
+            bidResultStage = bidResultSnapshot?.toStage(bidResultDecision ?: internalError("BID_RESULT 단계 판정이 없습니다.")),
+            readyToComplete = bidResultDecision?.readyToComplete ?: isReadyToComplete(context, readiness, targetSummary),
         )
     }
 
@@ -163,6 +183,7 @@ class NaraCollectionRunService(
             NaraCollectionRunOperation.PARTICIPATION_REGION,
             NaraCollectionRunOperation.BASE_AMOUNT,
             NaraCollectionRunOperation.PURCHASE_ITEM,
+            NaraCollectionRunOperation.BID_RESULT,
             -> true
             else -> false
         }
@@ -218,6 +239,7 @@ class NaraCollectionRunService(
                 targetSummary?.missingTargetCount?.let { it == 0L } ?: (readiness.totalCount > 0)
             NaraCollectionRunOperation.PURCHASE_ITEM ->
                 readiness.failedCount == 0L && targetSummary != null && targetSummary.missingTargetCount == 0L
+            NaraCollectionRunOperation.BID_RESULT -> internalError("BID_RESULT readiness는 전용 단계 정책으로 계산해야 합니다.")
             else -> invalidInput("아직 완료 준비 상태 조회를 지원하지 않는 수집 작업입니다. operation=${context.operation}")
         }
     }
@@ -225,6 +247,7 @@ class NaraCollectionRunService(
     private fun NaraSourcePayloadJobReadinessResult.toResult(
         context: NaraCollectionRunOperationReadinessContext,
         targetSummary: NaraCollectionRunTargetSummary?,
+        bidResultStage: NaraCollectionRunBidResultStage?,
         readyToComplete: Boolean,
     ): NaraCollectionRunOperationReadinessResult =
         NaraCollectionRunOperationReadinessResult(
@@ -238,7 +261,56 @@ class NaraCollectionRunService(
             itemCount = itemCount,
             failedItemCount = failedItemCount,
             targetSummary = targetSummary,
+            bidResultStage = bidResultStage,
             readyToComplete = readyToComplete,
+        )
+
+    private fun validateBidResultJobAggregate(
+        readiness: NaraSourcePayloadJobReadinessResult,
+        snapshot: BidNoticeResultOperationSnapshot?,
+    ) {
+        if (snapshot == null) return
+        if (
+            readiness.totalCount != snapshot.totalPayloads.sourcePayloadCount ||
+            readiness.pendingCount != snapshot.totalPayloads.pendingPayloadCount ||
+            readiness.processedCount != snapshot.totalPayloads.processedPayloadCount ||
+            readiness.partiallyProcessedCount != snapshot.totalPayloads.partiallyProcessedPayloadCount ||
+            readiness.failedCount != snapshot.totalPayloads.failedPayloadCount ||
+            readiness.itemCount != snapshot.itemCount ||
+            readiness.failedItemCount != snapshot.failedItemCount
+        ) {
+            internalError("공통 Job 집계와 BID_RESULT 전용 집계가 일치하지 않습니다. readiness=$readiness, snapshot=$snapshot")
+        }
+    }
+
+    private fun BidNoticeResultOperationSnapshot.toStage(decision: BidNoticeResultStageDecision) =
+        NaraCollectionRunBidResultStage(
+            readyToFinalizeDetailTargets = decision.readyToFinalizeDetailTargets,
+            detailTargetsFinalized = decision.detailTargetsFinalized,
+            selectedDetailTargetCount = detailMarkerSelectedTargetCount,
+            summary = summary.toResult(),
+            detail = detail.toResult(),
+        )
+
+    private fun kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPhaseSnapshot.toResult() =
+        NaraCollectionRunBidResultPhaseSummary(
+            targets =
+                NaraCollectionRunBidResultTargetSummary(
+                    targets.selectedTargetCount,
+                    targets.pendingTargetCount,
+                    targets.sourcePayloadReceivedTargetCount,
+                    targets.noDataTargetCount,
+                    targets.externalCallFailedTargetCount,
+                    targets.noticeDeletedTargetCount,
+                ),
+            payloads =
+                NaraCollectionRunBidResultPayloadSummary(
+                    payloads.sourcePayloadCount,
+                    payloads.pendingPayloadCount,
+                    payloads.processedPayloadCount,
+                    payloads.partiallyProcessedPayloadCount,
+                    payloads.failedPayloadCount,
+                ),
         )
 
     private fun validateAutomaticBaseAmountAggregate(
@@ -384,7 +456,31 @@ class NaraCollectionRunService(
             noRowsCount = noRowsCount,
             failedCount = failedCount,
             targetSummary = targetSummary,
+            bidResultSummary = bidResultCompletion?.toResult(),
             duplicate = duplicate,
+        )
+
+    private fun kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultCompletionRecord.toResult() =
+        NaraCollectionRunBidResultCompletionSummary(
+            selectedDetailTargetCount = snapshot.detailMarkerSelectedTargetCount ?: 0,
+            summaryTargets = snapshot.summary.targets.toResult(),
+            detailTargets = snapshot.detail.targets.toResult(),
+            sourcePayloadCount = snapshot.totalPayloads.sourcePayloadCount,
+            processedPayloadCount = snapshot.totalPayloads.processedPayloadCount,
+            partiallyProcessedPayloadCount = snapshot.totalPayloads.partiallyProcessedPayloadCount,
+            failedPayloadCount = snapshot.totalPayloads.failedPayloadCount,
+            itemCount = snapshot.itemCount,
+            failedItemCount = snapshot.failedItemCount,
+        )
+
+    private fun kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultTargetOutcomeSummary.toResult() =
+        NaraCollectionRunBidResultTargetSummary(
+            selectedTargetCount,
+            pendingTargetCount,
+            sourcePayloadReceivedTargetCount,
+            noDataTargetCount,
+            externalCallFailedTargetCount,
+            noticeDeletedTargetCount,
         )
 
     private fun NaraCollectionRunOperationFailureSaveResult.toFailureResult(): NaraCollectionRunOperationFailureResult =

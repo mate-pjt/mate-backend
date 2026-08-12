@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.Nar
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.service.bid.baseamount.job.BidNoticeBaseAmountSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeListSourcePayloadJobPolicy
+import kr.co.mate.mate_api.application.service.bid.bidresult.job.BidNoticeResultSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.participationregion.job.BidNoticeParticipationRegionSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.purchaseitem.job.BidNoticePurchaseItemSourcePayloadJobPolicy
@@ -35,9 +36,17 @@ class NaraSourcePayloadJobClaimServiceTest {
     private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(properties)
     private val baseAmountPolicy = BidNoticeBaseAmountSourcePayloadJobPolicy(properties)
     private val purchaseItemPolicy = BidNoticePurchaseItemSourcePayloadJobPolicy(properties)
+    private val bidResultPolicy = BidNoticeResultSourcePayloadJobPolicy(properties)
     private val policyRegistry =
         NaraSourcePayloadJobPolicyRegistry(
-            listOf(participationRegionPolicy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy, purchaseItemPolicy),
+            listOf(
+                participationRegionPolicy,
+                bidNoticeListPolicy,
+                licenseLimitPolicy,
+                baseAmountPolicy,
+                purchaseItemPolicy,
+                bidResultPolicy,
+            ),
         )
     private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneOffset.ofHours(9))
     private val service = NaraSourcePayloadJobClaimService(port, policyRegistry, clock)
@@ -83,6 +92,7 @@ class NaraSourcePayloadJobClaimServiceTest {
                     licenseLimitPolicy,
                     baseAmountPolicy,
                     purchaseItemPolicy,
+                    bidResultPolicy,
                 ),
             )
         }.isInstanceOf(IllegalArgumentException::class.java)

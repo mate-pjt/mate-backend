@@ -29,6 +29,7 @@ import java.time.format.DateTimeParseException
 @Component
 class NaraBidNoticeListPayloadParser(
     private val attachmentUrlPolicy: NaraBidNoticeAttachmentUrlPolicy,
+    private val metadataNormalizer: NaraBidNoticeListMetadataNormalizer,
 ) {
     fun parse(
         payloadJson: JsonNode,
@@ -92,61 +93,34 @@ class NaraBidNoticeListPayloadParser(
                             item,
                         )
                 } else {
-                    when (
-                        val sourceVersion =
-                            selectNaraBidNoticeSourceVersion(
-                                chgDt = item.fieldText(CHG_DT),
-                                rgstDt = item.fieldText(RGST_DT),
-                            )
-                    ) {
-                        is NaraBidNoticeSourceVersionResult.Success ->
-                            when (
-                                val changeMetadata =
-                                    NaraBidNoticeChangeMetadataNormalizer.normalize(
-                                        noticeKindName = item.fieldText(NTCE_KIND_NM),
-                                        changedAtText = item.fieldText(CHG_DT),
-                                        changeReasonText = item.fieldText(CHG_NTCE_RSN),
-                                        sourceVersionAt = sourceVersion.sourceVersionAt,
-                                    )
-                            ) {
-                                is NaraBidNoticeChangeMetadataNormalizer.Result.Success ->
-                                    parsedItems +=
-                                        NaraBidNoticeListParsedItem(
-                                            itemIndex = index,
-                                            bidNtceNo = bidNtceNo,
-                                            bidNtceOrd = bidNtceOrd,
-                                            bidType = expectedBusinessType,
-                                            sourceVersionAt = sourceVersion.sourceVersionAt,
-                                            status = changeMetadata.status,
-                                            noticeChangedAt = changeMetadata.noticeChangedAt,
-                                            changeReason = changeMetadata.changeReason,
-                                            sourceItemKey = sourceItemKey(bidNtceNo, bidNtceOrd),
-                                            attachments = attachmentResult.attachments,
-                                            rawItemJson = item,
-                                        )
-
-                                is NaraBidNoticeChangeMetadataNormalizer.Result.Failure ->
-                                    itemFailures +=
-                                        itemFailure(
-                                            index,
-                                            sourceItemKey(bidNtceNo, bidNtceOrd),
-                                            changeMetadata.errorCode,
-                                            changeMetadata.errorField,
-                                            changeMetadata.errorMessage,
-                                            item,
-                                        )
-                            }
-
-                        is NaraBidNoticeSourceVersionResult.Failure ->
+                    when (val metadata = metadataNormalizer.normalize(item, bidNtceNo, bidNtceOrd)) {
+                        is NaraBidNoticeListMetadataNormalizer.Result.Failure ->
                             itemFailures +=
                                 itemFailure(
                                     index,
                                     sourceItemKey(bidNtceNo, bidNtceOrd),
-                                    INVALID_SOURCE_VERSION,
-                                    sourceVersion.field,
-                                    sourceVersion.message,
+                                    metadata.errorCode,
+                                    metadata.field,
+                                    metadata.message,
                                     item,
                                 )
+
+                        is NaraBidNoticeListMetadataNormalizer.Result.Success ->
+                            when (
+                                val parsed =
+                                    parseBusinessItem(
+                                        index = index,
+                                        item = item,
+                                        bidNtceNo = bidNtceNo,
+                                        bidNtceOrd = bidNtceOrd,
+                                        expectedBusinessType = expectedBusinessType,
+                                        metadata = metadata,
+                                        attachments = attachmentResult.attachments,
+                                    )
+                            ) {
+                                is ParsedItemResult.Success -> parsedItems += parsed.item
+                                is ParsedItemResult.Failure -> itemFailures += parsed.failure
+                            }
                     }
                 }
             }
@@ -157,6 +131,80 @@ class NaraBidNoticeListPayloadParser(
             itemFailures = itemFailures,
         )
     }
+
+    private fun parseBusinessItem(
+        index: Int,
+        item: JsonNode,
+        bidNtceNo: String,
+        bidNtceOrd: String,
+        expectedBusinessType: BidType,
+        metadata: NaraBidNoticeListMetadataNormalizer.Result.Success,
+        attachments: List<NaraBidNoticeListParsedAttachment>,
+    ): ParsedItemResult =
+        when (
+            val sourceVersion =
+                selectNaraBidNoticeSourceVersion(
+                    chgDt = item.fieldText(CHG_DT),
+                    rgstDt = item.fieldText(RGST_DT),
+                )
+        ) {
+            is NaraBidNoticeSourceVersionResult.Success ->
+                when (
+                    val changeMetadata =
+                        NaraBidNoticeChangeMetadataNormalizer.normalize(
+                            noticeKindName = item.fieldText(NTCE_KIND_NM),
+                            changedAtText = item.fieldText(CHG_DT),
+                            changeReasonText = item.fieldText(CHG_NTCE_RSN),
+                            sourceVersionAt = sourceVersion.sourceVersionAt,
+                        )
+                ) {
+                    is NaraBidNoticeChangeMetadataNormalizer.Result.Success ->
+                        ParsedItemResult.Success(
+                            NaraBidNoticeListParsedItem(
+                                itemIndex = index,
+                                bidNtceNo = bidNtceNo,
+                                bidNtceOrd = bidNtceOrd,
+                                bidType = expectedBusinessType,
+                                sourceVersionAt = sourceVersion.sourceVersionAt,
+                                status = changeMetadata.status,
+                                noticeChangedAt = changeMetadata.noticeChangedAt,
+                                changeReason = changeMetadata.changeReason,
+                                noticeAgencyOfficerName = metadata.noticeAgencyOfficerName,
+                                noticeAgencyOfficerPhone = metadata.noticeAgencyOfficerPhone,
+                                noticeAgencyOfficerEmail = metadata.noticeAgencyOfficerEmail,
+                                demandAgencyOfficerEmail = metadata.demandAgencyOfficerEmail,
+                                noticeUrl = metadata.noticeUrl,
+                                sourceItemKey = sourceItemKey(bidNtceNo, bidNtceOrd),
+                                attachments = attachments,
+                                rawItemJson = item,
+                            ),
+                        )
+
+                    is NaraBidNoticeChangeMetadataNormalizer.Result.Failure ->
+                        ParsedItemResult.Failure(
+                            itemFailure(
+                                index,
+                                sourceItemKey(bidNtceNo, bidNtceOrd),
+                                changeMetadata.errorCode,
+                                changeMetadata.errorField,
+                                changeMetadata.errorMessage,
+                                item,
+                            ),
+                        )
+                }
+
+            is NaraBidNoticeSourceVersionResult.Failure ->
+                ParsedItemResult.Failure(
+                    itemFailure(
+                        index,
+                        sourceItemKey(bidNtceNo, bidNtceOrd),
+                        INVALID_SOURCE_VERSION,
+                        sourceVersion.field,
+                        sourceVersion.message,
+                        item,
+                    ),
+                )
+        }
 
     private fun validateItem(
         index: Int,
@@ -379,4 +427,14 @@ class NaraBidNoticeListPayloadParser(
         val errorField: String,
         val errorMessage: String,
     )
+
+    private sealed interface ParsedItemResult {
+        data class Success(
+            val item: NaraBidNoticeListParsedItem,
+        ) : ParsedItemResult
+
+        data class Failure(
+            val failure: NaraBidNoticeListParseFailure,
+        ) : ParsedItemResult
+    }
 }

@@ -18,4 +18,7 @@ enum class NaraCollectionRunOperation {
 
     /** 물품·용역 공고의 구매대상 품목을 수집한다. */
     PURCHASE_ITEM,
+
+    /** 개찰·낙찰 결과와 참여업체·복수예비가격을 수집한다. */
+    BID_RESULT,
 }

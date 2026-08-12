@@ -26,7 +26,11 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
         bidEndDate = parseDate(rawItem.fieldText(BID_CLSE_DT)),
         openDate = parseDate(rawItem.fieldText(OPENG_DT)),
         orderAgencyName = rawItem.fieldText(NTCE_INSTT_NM) ?: "",
+        noticeAgencyOfficerName = noticeAgencyOfficerName,
+        noticeAgencyOfficerPhone = noticeAgencyOfficerPhone,
+        noticeAgencyOfficerEmail = noticeAgencyOfficerEmail,
         demandAgencyName = rawItem.fieldText(DMINSTT_NM) ?: "",
+        demandAgencyOfficerEmail = demandAgencyOfficerEmail,
         orderingRegionName = orderingRegionName(rawItem.fieldText(RGN_DUTY_JNTCONTRCT_YN)),
         budgetAmount = rawItem.fieldLong(ASIGN_BDGT_AMT).toMoneyOrZero(),
         estimatedPrice = rawItem.fieldLong(PRESMPT_PRCE).toMoneyOrZero(),
@@ -35,6 +39,7 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
         isJointVentureMandatory = rawItem.fieldText(RGN_DUTY_JNTCONTRCT_YN).isYes(),
         isDetailedBid = rawItem.fieldText(DTLS_BID_YN).isYes(),
         bidMethod = rawItem.fieldText(BID_METHD_NM) ?: "",
+        noticeUrl = noticeUrl,
     )
 }
 

@@ -2,6 +2,8 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeSummary
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultCompletionRecord
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultOperationCompletionPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
@@ -55,6 +57,7 @@ class NaraCollectionRunPersistenceAdapter(
     private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort,
     private val purchaseItemCollectionPort: BidNoticePurchaseItemCollectionPort,
     private val sourcePayloadJobReadinessPort: NaraSourcePayloadJobReadinessPort,
+    private val bidNoticeResultOperationCompletionPort: BidNoticeResultOperationCompletionPort,
 ) : NaraCollectionRunPort,
     NaraCollectionRunOperationAcceptancePort,
     NaraCollectionRunOperationReadinessContextPort {
@@ -151,6 +154,7 @@ class NaraCollectionRunPersistenceAdapter(
         val run = findRunForUpdate(command.collectionRunId)
         val operation = findOperationForUpdate(command.collectionRunId, command.operation)
         val duplicate = operation.isTerminal()
+        var bidResultCompletion: BidNoticeResultCompletionRecord? = null
 
         if (!duplicate) {
             when (command.operation) {
@@ -159,14 +163,33 @@ class NaraCollectionRunPersistenceAdapter(
                 NaraCollectionRunOperation.PARTICIPATION_REGION -> completeParticipationRegion(operation, command.completedAt)
                 NaraCollectionRunOperation.BASE_AMOUNT -> completeBaseAmount(operation, command.completedAt)
                 NaraCollectionRunOperation.PURCHASE_ITEM -> completePurchaseItem(operation, command.completedAt)
+                NaraCollectionRunOperation.BID_RESULT -> {
+                    bidResultCompletion =
+                        bidNoticeResultOperationCompletionPort.completeAfterOperationLock(
+                            collectionRunId = command.collectionRunId,
+                            completedAt = command.completedAt,
+                        )
+                    completeBidResult(operation, bidResultCompletion, command.completedAt)
+                }
                 else -> invalidInput("아직 완료 처리를 지원하지 않는 수집 작업입니다. operation=${command.operation}")
             }
             refreshRunStatus(run.idOrThrow(), command.completedAt)
+        } else if (command.operation == NaraCollectionRunOperation.BID_RESULT) {
+            bidResultCompletion =
+                bidNoticeResultOperationCompletionPort.readTerminalCompletion(
+                    collectionRunId = command.collectionRunId,
+                    operationStatus = parseOperationStatus(operation.status),
+                    totalCount = operation.totalCount?.toLong() ?: persistenceError("BID_RESULT 저장 totalCount가 없습니다."),
+                    fetchedCount = operation.fetchedCount?.toLong() ?: persistenceError("BID_RESULT 저장 fetchedCount가 없습니다."),
+                    sourcePayloadCount =
+                        operation.sourcePayloadCount?.toLong() ?: persistenceError("BID_RESULT 저장 sourcePayloadCount가 없습니다."),
+                )
         }
 
         return completeResult(
             collectionRunId = run.idOrThrow(),
             operation = command.operation,
+            bidResultCompletion = bidResultCompletion,
             duplicate = duplicate,
         )
     }
@@ -181,6 +204,9 @@ class NaraCollectionRunPersistenceAdapter(
                 ?: invalidInput("수집 실행 묶음에 작업이 등록되어 있지 않습니다. operation=${command.operation}")
         val operationStatus = parseOperationStatus(operation.status)
         if (operationStatus.isTerminal()) {
+            if (command.operation == NaraCollectionRunOperation.BID_RESULT) {
+                bidNoticeResultOperationCompletionPort.validateTerminalReservationsReleased(command.collectionRunId)
+            }
             return failureResult(
                 run = run,
                 operation = operation,
@@ -191,6 +217,9 @@ class NaraCollectionRunPersistenceAdapter(
         }
 
         validateFailurePredecessors(command, operations)
+        if (command.operation == NaraCollectionRunOperation.BID_RESULT) {
+            bidNoticeResultOperationCompletionPort.releaseReservationsAfterFailure(command.collectionRunId, command.failedAt)
+        }
         updateFailedOperation(operation, command)
         val terminated = terminateSuccessorOperations(command, operations)
         refreshRunStatus(run.idOrThrow(), command.failedAt)
@@ -790,6 +819,34 @@ class NaraCollectionRunPersistenceAdapter(
         )
     }
 
+    private fun completeBidResult(
+        operation: NaraCollectionRunOperationsRecord,
+        completion: BidNoticeResultCompletionRecord,
+        completedAt: OffsetDateTime,
+    ) {
+        val errorMessage =
+            when (completion.operationStatus) {
+                NaraCollectionRunOperationStatus.PARTIALLY_FAILED ->
+                    "개찰·낙찰 결과 일부 처리에 실패했습니다. failedEvidenceCount=${completion.snapshot.failureEvidenceCount}, " +
+                        "failedItemCount=${completion.failedItemCount}"
+                NaraCollectionRunOperationStatus.FAILED ->
+                    "개찰·낙찰 결과 정상 업무 증거 없이 전체 workload가 실패했습니다. " +
+                        "failedEvidenceCount=${completion.snapshot.failureEvidenceCount}, failedItemCount=${completion.failedItemCount}"
+                NaraCollectionRunOperationStatus.COMPLETED -> null
+                else -> persistenceError("BID_RESULT 완료 상태가 terminal 성공/실패 상태가 아닙니다. status=${completion.operationStatus}")
+            }
+        updateOperation(
+            operation = operation,
+            status = completion.operationStatus,
+            totalCount = toIntExact(completion.totalCount, "BID_RESULT 전체 workload 수"),
+            fetchedCount = toIntExact(completion.fetchedCount, "BID_RESULT 종결 workload 수"),
+            sourcePayloadCount = toIntExact(completion.sourcePayloadCount, "BID_RESULT 원문 수"),
+            completedAt = completedAt,
+            errorCode = if (completion.operationStatus == NaraCollectionRunOperationStatus.FAILED) BID_RESULT_FAILURE_CODE else null,
+            errorMessage = errorMessage,
+        )
+    }
+
     private fun updateOperation(
         operation: NaraCollectionRunOperationsRecord,
         status: NaraCollectionRunOperationStatus,
@@ -951,6 +1008,7 @@ class NaraCollectionRunPersistenceAdapter(
     private fun completeResult(
         collectionRunId: Long,
         operation: NaraCollectionRunOperation,
+        bidResultCompletion: BidNoticeResultCompletionRecord?,
         duplicate: Boolean,
     ): NaraCollectionRunOperationCompleteSaveResult {
         val run = findRunById(collectionRunId) ?: persistenceError("수집 실행 묶음을 다시 조회할 수 없습니다. id=$collectionRunId")
@@ -989,8 +1047,15 @@ class NaraCollectionRunPersistenceAdapter(
                         toIntExact(findBaseAmountReadiness(collectionRunId).failedItemCount, "기초금액 원문 실패 item 수")
                     NaraCollectionRunOperation.PURCHASE_ITEM ->
                         toIntExact(findPurchaseItemReadiness(collectionRunId).failedItemCount, "구매품목 원문 실패 item 수")
+                    NaraCollectionRunOperation.BID_RESULT ->
+                        toIntExact(
+                            bidResultCompletion?.failedItemCount
+                                ?: persistenceError("BID_RESULT 완료 결과가 없습니다."),
+                            "BID_RESULT 실패 item 수",
+                        )
                     else -> 0
                 },
+            bidResultCompletion = bidResultCompletion,
             duplicate = duplicate,
         )
     }
@@ -1568,5 +1633,6 @@ class NaraCollectionRunPersistenceAdapter(
         private const val BASE_AMOUNT_EXTERNAL_CALL_ALL_FAILED = "BASE_AMOUNT_EXTERNAL_CALL_ALL_FAILED"
         private const val BASE_AMOUNT_EXTERNAL_CALL_ALL_FAILED_MESSAGE =
             "기초금액 자동 재확인 대상의 나라장터 호출이 모두 실패했습니다."
+        private const val BID_RESULT_FAILURE_CODE = "BID_RESULT_ALL_WORKLOAD_FAILED"
     }
 }

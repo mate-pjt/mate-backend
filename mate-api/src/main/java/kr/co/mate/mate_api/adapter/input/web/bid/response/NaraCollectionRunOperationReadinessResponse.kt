@@ -1,6 +1,10 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import io.swagger.v3.oas.annotations.media.Schema
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunBidResultPayloadSummary
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunBidResultPhaseSummary
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunBidResultStage
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunBidResultTargetSummary
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessResult
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunTargetSummary
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -28,6 +32,8 @@ data class NaraCollectionRunOperationReadinessResponse(
     val failedItemCount: Long,
     @field:Schema(description = "자동 BASE_AMOUNT 또는 PURCHASE_ITEM Run의 대상 결과 집계이며 그 외 작업은 null")
     val targetSummary: NaraCollectionRunTargetSummaryResponse?,
+    @field:Schema(description = "BID_RESULT의 summary/detail 단계 집계이며 그 외 작업은 null")
+    val bidResultStage: NaraCollectionRunBidResultStageResponse?,
     @field:Schema(description = "모든 비동기 처리가 끝나 완료 여부를 판단할 수 있는지", example = "false")
     val readyToComplete: Boolean,
 )
@@ -44,7 +50,69 @@ fun NaraCollectionRunOperationReadinessResult.toResponse(): NaraCollectionRunOpe
         itemCount = itemCount,
         failedItemCount = failedItemCount,
         targetSummary = targetSummary?.toResponse(),
+        bidResultStage = bidResultStage?.toResponse(),
         readyToComplete = readyToComplete,
+    )
+
+data class NaraCollectionRunBidResultStageResponse(
+    val readyToFinalizeDetailTargets: Boolean,
+    val detailTargetsFinalized: Boolean,
+    val selectedDetailTargetCount: Long?,
+    val summary: NaraCollectionRunBidResultPhaseSummaryResponse,
+    val detail: NaraCollectionRunBidResultPhaseSummaryResponse,
+)
+
+data class NaraCollectionRunBidResultPhaseSummaryResponse(
+    val targets: NaraCollectionRunBidResultTargetSummaryResponse,
+    val payloads: NaraCollectionRunBidResultPayloadSummaryResponse,
+)
+
+data class NaraCollectionRunBidResultTargetSummaryResponse(
+    val selectedTargetCount: Long,
+    val pendingTargetCount: Long,
+    val sourcePayloadReceivedTargetCount: Long,
+    val noDataTargetCount: Long,
+    val externalCallFailedTargetCount: Long,
+    val noticeDeletedTargetCount: Long,
+)
+
+data class NaraCollectionRunBidResultPayloadSummaryResponse(
+    val sourcePayloadCount: Long,
+    val pendingPayloadCount: Long,
+    val processedPayloadCount: Long,
+    val partiallyProcessedPayloadCount: Long,
+    val failedPayloadCount: Long,
+)
+
+private fun NaraCollectionRunBidResultStage.toResponse() =
+    NaraCollectionRunBidResultStageResponse(
+        readyToFinalizeDetailTargets,
+        detailTargetsFinalized,
+        selectedDetailTargetCount,
+        summary.toResponse(),
+        detail.toResponse(),
+    )
+
+private fun NaraCollectionRunBidResultPhaseSummary.toResponse() =
+    NaraCollectionRunBidResultPhaseSummaryResponse(targets.toResponse(), payloads.toResponse())
+
+internal fun NaraCollectionRunBidResultTargetSummary.toResponse() =
+    NaraCollectionRunBidResultTargetSummaryResponse(
+        selectedTargetCount,
+        pendingTargetCount,
+        sourcePayloadReceivedTargetCount,
+        noDataTargetCount,
+        externalCallFailedTargetCount,
+        noticeDeletedTargetCount,
+    )
+
+private fun NaraCollectionRunBidResultPayloadSummary.toResponse() =
+    NaraCollectionRunBidResultPayloadSummaryResponse(
+        sourcePayloadCount,
+        pendingPayloadCount,
+        processedPayloadCount,
+        partiallyProcessedPayloadCount,
+        failedPayloadCount,
     )
 
 /** 자동 수집 operation의 immutable target snapshot 결과를 외부 호출자에게 전달한다. */

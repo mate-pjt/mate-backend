@@ -69,6 +69,21 @@ mate:
     recovery-lock-at-least-for: ${MATE_SOURCE_PAYLOAD_RECOVERY_LOCK_AT_LEAST_FOR:5s}
     recovery-lock-at-most-for: ${MATE_SOURCE_PAYLOAD_RECOVERY_LOCK_AT_MOST_FOR:5m}
 
+  bid-result:
+    recheck:
+      opening-initial-delay: ${MATE_BID_RESULT_OPENING_INITIAL_DELAY:10m}
+      opening-fast-until: ${MATE_BID_RESULT_OPENING_FAST_UNTIL:2h}
+      opening-fast-interval: ${MATE_BID_RESULT_OPENING_FAST_INTERVAL:10m}
+      opening-hourly-until: ${MATE_BID_RESULT_OPENING_HOURLY_UNTIL:3d}
+      opening-hourly-interval: ${MATE_BID_RESULT_OPENING_HOURLY_INTERVAL:1h}
+      opening-six-hourly-until: ${MATE_BID_RESULT_OPENING_SIX_HOURLY_UNTIL:7d}
+      opening-six-hourly-interval: ${MATE_BID_RESULT_OPENING_SIX_HOURLY_INTERVAL:6h}
+      opening-daily-until: ${MATE_BID_RESULT_OPENING_DAILY_UNTIL:30d}
+      opening-daily-interval: ${MATE_BID_RESULT_OPENING_DAILY_INTERVAL:1d}
+      award-initial-delay: ${MATE_BID_RESULT_AWARD_INITIAL_DELAY:1d}
+      award-interval: ${MATE_BID_RESULT_AWARD_INTERVAL:1d}
+      award-exhaust-after: ${MATE_BID_RESULT_AWARD_EXHAUST_AFTER:90d}
+
   bid-notice:
     attachment-content:
       pdf-preview-max-bytes: ${MATE_ATTACHMENT_PDF_PREVIEW_MAX_BYTES:52428800}

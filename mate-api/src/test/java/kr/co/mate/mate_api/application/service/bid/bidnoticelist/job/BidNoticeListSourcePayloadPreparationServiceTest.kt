@@ -2,6 +2,8 @@ package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.result.BidNoticeListSourcePayloadResult
 import kr.co.mate.mate_api.application.service.bid.attachment.NaraBidNoticeAttachmentUrlPolicy
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeDetailUrlPolicy
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListMetadataNormalizer
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListPayloadParser
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -19,7 +21,10 @@ class BidNoticeListSourcePayloadPreparationServiceTest {
     private val clock = Clock.fixed(Instant.parse("2026-07-15T00:00:00Z"), ZoneOffset.UTC)
     private val service =
         BidNoticeListSourcePayloadPreparationService(
-            NaraBidNoticeListPayloadParser(NaraBidNoticeAttachmentUrlPolicy()),
+            NaraBidNoticeListPayloadParser(
+                NaraBidNoticeAttachmentUrlPolicy(),
+                NaraBidNoticeListMetadataNormalizer(NaraBidNoticeDetailUrlPolicy()),
+            ),
             clock,
         )
 
