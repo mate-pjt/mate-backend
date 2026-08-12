@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 
@@ -16,6 +17,11 @@ data class NaraBidNoticeListParsedItem(
     val bidNtceOrd: String,
     val bidType: BidType,
     val sourceVersionAt: OffsetDateTime,
+    val noticeName: String,
+    val noticePublishedAt: OffsetDateTime,
+    val qualificationRegistrationDeadlineAt: OffsetDateTime?,
+    val contractMethod: ContractMethod,
+    val successfulBidMethod: String?,
     val status: BidNoticeStatus,
     val noticeChangedAt: OffsetDateTime?,
     val changeReason: String?,

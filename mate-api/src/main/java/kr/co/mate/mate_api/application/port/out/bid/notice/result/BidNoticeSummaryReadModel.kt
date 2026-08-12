@@ -1,11 +1,14 @@
 package kr.co.mate.mate_api.application.port.out.bid.notice.result
 
+import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.common.vo.Money
 import java.math.BigDecimal
 import java.time.LocalDateTime
@@ -22,6 +25,10 @@ data class BidNoticeSummaryReadModel(
     val noticeName: String,
     val bidType: BidType,
     val status: BidNoticeStatus,
+    val progressState: BidNoticeProgressState = BidNoticeProgressState.CLOSED,
+    val noticePublishedAt: LocalDateTime? = null,
+    val bidQualificationRegistrationDeadlineAt: LocalDateTime? = null,
+    val contractMethod: ContractMethod? = null,
     val noticeAgencyName: String?,
     val demandAgencyName: String?,
     val bidBeginAt: LocalDateTime?,
@@ -36,6 +43,25 @@ data class BidNoticeSummaryReadModel(
     val participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
     val participationRegionDisplayName: String? = null,
     val participationRegions: List<BidNoticeParticipationRegionReadModel> = emptyList(),
+    val industries: List<BidNoticeIndustryReadModel> = emptyList(),
+    val resultSummary: BidNoticeResultSummaryReadModel? = null,
+)
+
+/** 목록에서 상세 결과 API로 이동하기 전에 보여줄 최신 개찰·낙찰 결과 요약이다. */
+data class BidNoticeResultSummaryReadModel(
+    val bidResultId: Long,
+    val status: BidNoticeResultStatus,
+    val winnerName: String?,
+    val successfulBidAmount: BigDecimal?,
+    val successfulBidRate: BigDecimal?,
+    val participantCount: Int?,
+)
+
+/** 면허제한 정규화 결과에서 공개 공고 화면에 표시할 업종이다. */
+data class BidNoticeIndustryReadModel(
+    val code: String?,
+    val name: String,
+    val mappedToMaster: Boolean,
 )
 
 /**

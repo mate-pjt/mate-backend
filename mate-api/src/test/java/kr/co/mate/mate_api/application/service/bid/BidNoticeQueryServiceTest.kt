@@ -7,8 +7,11 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDet
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeIndustryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeResultSummaryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
+import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
@@ -22,8 +25,12 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
+import java.time.Clock
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailPortQuery
 
 class BidNoticeQueryServiceTest {
@@ -40,7 +47,7 @@ class BidNoticeQueryServiceTest {
                         totalElements = 21,
                     ),
             )
-        val service = BidNoticeQueryService(port)
+        val service = BidNoticeQueryService(port, FIXED_CLOCK)
         val query =
             BidNoticeListQuery(
                 keyword = "대전",
@@ -57,15 +64,45 @@ class BidNoticeQueryServiceTest {
             .isEqualTo(
                 BidNoticePageQuery(
                     keyword = "대전",
+                    bidTypes = emptySet(),
+                    statuses = emptySet(),
+                    progressStates = emptySet(),
+                    regionCodes = emptySet(),
+                    industryCodes = emptySet(),
+                    contractMethods = emptySet(),
+                    noticePublishedFrom = null,
+                    noticePublishedTo = null,
                     bidCloseFrom = LocalDate.of(2026, 7, 1),
                     bidCloseTo = LocalDate.of(2026, 7, 31),
+                    estimatedPriceMin = null,
+                    estimatedPriceMax = null,
                     page = 1,
                     size = 10,
                     sort = BidNoticeListSort.BID_CLOSE_ASC,
+                    requestedAt = OffsetDateTime.now(FIXED_CLOCK),
                 ),
             )
         assertThat(result.items).hasSize(1)
         assertThat(result.items.single().id).isEqualTo(10L)
+        assertThat(
+            result.items
+                .single()
+                .representativeIndustry
+                ?.code,
+        ).isEqualTo("5246")
+        assertThat(result.items.single().industryCount).isEqualTo(2)
+        assertThat(
+            result.items
+                .single()
+                .resultSummary
+                ?.bidResultId,
+        ).isEqualTo(30L)
+        assertThat(
+            result.items
+                .single()
+                .resultSummary
+                ?.status,
+        ).isEqualTo(BidNoticeResultStatus.AWARDED)
         assertThat(result.page).isEqualTo(1)
         assertThat(result.size).isEqualTo(10)
         assertThat(result.totalElements).isEqualTo(21)
@@ -80,7 +117,7 @@ class BidNoticeQueryServiceTest {
             FakeBidNoticeQueryPort(
                 pageResult = BidNoticePageResult(items = emptyList(), page = 0, size = 20, totalElements = 0),
             )
-        val service = BidNoticeQueryService(port)
+        val service = BidNoticeQueryService(port, FIXED_CLOCK)
 
         val result = service.getBidNotices(BidNoticeListQuery())
 
@@ -93,7 +130,7 @@ class BidNoticeQueryServiceTest {
     @DisplayName("상세 조회 id를 persistence port에 전달하고 섹션 결과로 변환한다")
     fun getBidNotice_existingDetail_returnsSectionResult() {
         val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L))
-        val service = BidNoticeQueryService(port)
+        val service = BidNoticeQueryService(port, FIXED_CLOCK)
 
         val result = service.getBidNotice(BidNoticeDetailQuery(id = 100L))
 
@@ -119,7 +156,7 @@ class BidNoticeQueryServiceTest {
     @DisplayName("상세 조회 대상이 없으면 404 MateException으로 변환한다")
     fun getBidNotice_missingDetail_throwsNotFound() {
         val port = FakeBidNoticeQueryPort(detailResult = null)
-        val service = BidNoticeQueryService(port)
+        val service = BidNoticeQueryService(port, FIXED_CLOCK)
 
         assertThatThrownBy { service.getBidNotice(BidNoticeDetailQuery(id = 404L)) }
             .isInstanceOf(MateException::class.java)
@@ -175,6 +212,20 @@ class BidNoticeQueryServiceTest {
             baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
             aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
             lowerBoundRate = BigDecimal("87.745"),
+            industries =
+                listOf(
+                    BidNoticeIndustryReadModel(code = "5246", name = "식품판매업", mappedToMaster = true),
+                    BidNoticeIndustryReadModel(code = "1399", name = "식품제조·가공업", mappedToMaster = true),
+                ),
+            resultSummary =
+                BidNoticeResultSummaryReadModel(
+                    bidResultId = 30L,
+                    status = BidNoticeResultStatus.AWARDED,
+                    winnerName = "주식회사 메이트",
+                    successfulBidAmount = BigDecimal("78000000"),
+                    successfulBidRate = BigDecimal("88.123"),
+                    participantCount = 12,
+                ),
         )
 
     private fun detailReadModel(id: Long): BidNoticeDetailReadModel =
@@ -215,3 +266,5 @@ class BidNoticeQueryServiceTest {
             noticeUrl = "https://example.com/notice",
         )
 }
+
+private val FIXED_CLOCK = Clock.fixed(Instant.parse("2026-06-22T00:00:00Z"), ZoneId.of("Asia/Seoul"))

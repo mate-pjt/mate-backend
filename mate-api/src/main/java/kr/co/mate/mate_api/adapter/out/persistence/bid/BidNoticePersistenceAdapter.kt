@@ -250,6 +250,8 @@ class BidNoticePersistenceAdapter(
             .set(BID_NOTICES.BID_NTCE_ORD, bidNtceOrd)
             .set(BID_NOTICES.SOURCE_VERSION_AT, sourceVersionAt)
             .set(BID_NOTICES.NOTICE_NAME, noticeName)
+            .set(BID_NOTICES.NOTICE_PUBLISHED_AT, noticePublishedAt)
+            .set(BID_NOTICES.BID_QUALIFICATION_REGISTRATION_DEADLINE_AT, bidQualificationRegistrationDeadlineAt)
             .set(BID_NOTICES.BID_TYPE, bidType.name)
             .set(BID_NOTICES.STATUS, status.name)
             .set(BID_NOTICES.NOTICE_CHANGED_AT, noticeChangedAt)
@@ -291,6 +293,8 @@ class BidNoticePersistenceAdapter(
             .update(BID_NOTICES)
             .set(BID_NOTICES.SOURCE_VERSION_AT, sourceVersionAt)
             .set(BID_NOTICES.NOTICE_NAME, noticeName)
+            .set(BID_NOTICES.NOTICE_PUBLISHED_AT, noticePublishedAt)
+            .set(BID_NOTICES.BID_QUALIFICATION_REGISTRATION_DEADLINE_AT, bidQualificationRegistrationDeadlineAt)
             .set(BID_NOTICES.BID_TYPE, bidType.name)
             .set(BID_NOTICES.STATUS, status.name)
             .set(BID_NOTICES.NOTICE_CHANGED_AT, noticeChangedAt)
@@ -338,6 +342,8 @@ class BidNoticePersistenceAdapter(
             bidNtceNo = required(bidNtceNo, "저장된 공고번호가 없습니다."),
             bidNtceOrd = required(bidNtceOrd, "저장된 공고차수가 없습니다."),
             noticeName = required(noticeName, "저장된 공고명이 없습니다."),
+            noticePublishedAt = noticePublishedAt.toApplicationLocalDateTime(),
+            bidQualificationRegistrationDeadlineAt = bidQualificationRegistrationDeadlineAt.toApplicationLocalDateTime(),
             bidType = bidType.toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다."),
             status = status.toEnum<BidNoticeStatus>("저장된 공고 상태가 올바르지 않습니다."),
             noticeChangedAt = noticeChangedAt.toApplicationLocalDateTime(),

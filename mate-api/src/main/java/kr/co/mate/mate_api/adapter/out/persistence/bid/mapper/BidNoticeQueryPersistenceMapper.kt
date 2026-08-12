@@ -31,6 +31,10 @@ fun Record.toSummaryReadModel(zoneId: ZoneId): BidNoticeSummaryReadModel {
         noticeName = required(this[BID_NOTICES.NOTICE_NAME], "저장된 공고명이 없습니다."),
         bidType = this[BID_NOTICES.BID_TYPE].toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다."),
         status = this[BID_NOTICES.STATUS].toEnum<BidNoticeStatus>("저장된 공고 상태가 올바르지 않습니다."),
+        noticePublishedAt = this[BID_NOTICES.NOTICE_PUBLISHED_AT].toApplicationLocalDateTime(zoneId),
+        bidQualificationRegistrationDeadlineAt =
+            this[BID_NOTICES.BID_QUALIFICATION_REGISTRATION_DEADLINE_AT].toApplicationLocalDateTime(zoneId),
+        contractMethod = this[BID_NOTICES.CONTRACT_METHOD].toNullableEnum<ContractMethod>("저장된 계약 방식이 올바르지 않습니다."),
         noticeAgencyName = this[BID_NOTICES.ORDER_AGENCY_NAME],
         demandAgencyName = this[BID_NOTICES.DEMAND_AGENCY_NAME],
         bidBeginAt = this[BID_NOTICES.BID_BEGIN_DATE].toApplicationLocalDateTime(zoneId),
@@ -59,6 +63,9 @@ fun Record.toDetailReadModel(zoneId: ZoneId): BidNoticeDetailReadModel {
         noticeName = required(this[BID_NOTICES.NOTICE_NAME], "저장된 공고명이 없습니다."),
         bidType = this[BID_NOTICES.BID_TYPE].toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다."),
         status = this[BID_NOTICES.STATUS].toEnum<BidNoticeStatus>("저장된 공고 상태가 올바르지 않습니다."),
+        noticePublishedAt = this[BID_NOTICES.NOTICE_PUBLISHED_AT].toApplicationLocalDateTime(zoneId),
+        bidQualificationRegistrationDeadlineAt =
+            this[BID_NOTICES.BID_QUALIFICATION_REGISTRATION_DEADLINE_AT].toApplicationLocalDateTime(zoneId),
         noticeChangedAt = this[BID_NOTICES.NOTICE_CHANGED_AT].toApplicationLocalDateTime(zoneId),
         changeReason = this[BID_NOTICES.CHANGE_REASON],
         bidBeginAt = this[BID_NOTICES.BID_BEGIN_DATE].toApplicationLocalDateTime(zoneId),

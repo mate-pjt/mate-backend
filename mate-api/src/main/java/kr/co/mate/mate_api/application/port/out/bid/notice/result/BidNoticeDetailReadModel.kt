@@ -22,6 +22,8 @@ data class BidNoticeDetailReadModel(
     val noticeName: String,
     val bidType: BidType,
     val status: BidNoticeStatus,
+    val noticePublishedAt: LocalDateTime? = null,
+    val bidQualificationRegistrationDeadlineAt: LocalDateTime? = null,
     val noticeChangedAt: LocalDateTime?,
     val changeReason: String?,
     val bidBeginAt: LocalDateTime?,
@@ -57,4 +59,5 @@ data class BidNoticeDetailReadModel(
     val participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
     val participationRegionDisplayName: String? = null,
     val participationRegions: List<BidNoticeParticipationRegionReadModel> = emptyList(),
+    val industries: List<BidNoticeIndustryReadModel> = emptyList(),
 )

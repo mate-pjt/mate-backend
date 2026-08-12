@@ -1,7 +1,12 @@
 package kr.co.mate.mate_api.application.port.out.bid.notice.query
 
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import java.time.LocalDate
+import java.time.OffsetDateTime
 
 /**
  * 목록 조회 persistence port 입력이다.
@@ -10,11 +15,22 @@ import java.time.LocalDate
  */
 data class BidNoticePageQuery(
     val keyword: String?,
+    val bidTypes: Set<BidType>,
+    val statuses: Set<BidNoticeStatus>,
+    val progressStates: Set<BidNoticeProgressState>,
+    val regionCodes: Set<String>,
+    val industryCodes: Set<String>,
+    val contractMethods: Set<ContractMethod>,
+    val noticePublishedFrom: LocalDate?,
+    val noticePublishedTo: LocalDate?,
     val bidCloseFrom: LocalDate?,
     val bidCloseTo: LocalDate?,
+    val estimatedPriceMin: Long?,
+    val estimatedPriceMax: Long?,
     val page: Int,
     val size: Int,
     val sort: BidNoticeListSort,
+    val requestedAt: OffsetDateTime,
 ) {
     /**
      * jOOQ page query에 사용할 offset이다.

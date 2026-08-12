@@ -831,6 +831,9 @@ class BidNoticePersistenceAdapterTest {
         assertThat(found.noticeName).isEqualTo(completeCommand.noticeName)
         assertThat(found.bidType).isEqualTo(BidType.SERVICE)
         assertThat(found.status).isEqualTo(BidNoticeStatus.MODIFIED)
+        assertThat(found.noticePublishedAt).isEqualTo(completeCommand.noticePublishedAt?.toLocalDateTime())
+        assertThat(found.bidQualificationRegistrationDeadlineAt)
+            .isEqualTo(completeCommand.bidQualificationRegistrationDeadlineAt?.toLocalDateTime())
         assertThat(found.noticeChangedAt).isEqualTo(completeCommand.noticeChangedAt?.toLocalDateTime())
         assertThat(found.changeReason).isEqualTo(completeCommand.changeReason)
         assertThat(found.bidBeginDate).isEqualTo(completeCommand.bidBeginDate)
@@ -988,6 +991,8 @@ class BidNoticePersistenceAdapterTest {
             noticeName = "전체 필드 공고",
             bidType = BidType.SERVICE,
             status = BidNoticeStatus.MODIFIED,
+            noticePublishedAt = OffsetDateTime.parse("2026-07-29T07:00:00+09:00"),
+            bidQualificationRegistrationDeadlineAt = OffsetDateTime.parse("2026-07-29T18:00:00+09:00"),
             noticeChangedAt = OffsetDateTime.parse("2026-07-29T08:30:00+09:00"),
             changeReason = "  전체 필드 원문 사유  ",
             bidBeginDate = LocalDateTime.of(2026, 6, 22, 9, 0),

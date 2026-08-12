@@ -137,6 +137,10 @@ data class BidNoticeDetailResponse(
     )
 
     data class ScheduleResponse(
+        @field:Schema(description = "나라장터 공고 게시일시", example = "2026-07-01T09:00:00+09:00")
+        val noticePublishedAt: OffsetDateTime?,
+        @field:Schema(description = "입찰참가자격등록 마감일시", example = "2026-07-08T18:00:00+09:00")
+        val bidQualificationRegistrationDeadlineAt: OffsetDateTime?,
         @field:Schema(description = "입찰 시작일시", example = "2026-06-25T10:00:00+09:00")
         val bidBeginAt: OffsetDateTime?,
         @field:Schema(description = "투찰 마감일시", example = "2026-07-01T10:00:00+09:00")
@@ -146,8 +150,12 @@ data class BidNoticeDetailResponse(
     )
 
     data class IndustryResponse(
+        @field:Schema(description = "나라장터 업종 코드", example = "0037")
+        val code: String?,
         @field:Schema(description = "업종명", example = "실내건축공사업")
         val name: String,
+        @field:Schema(description = "내부 업종 마스터와 매핑되었는지", example = "true")
+        val mappedToMaster: Boolean,
     )
 
     data class ParticipationRegionResponse(

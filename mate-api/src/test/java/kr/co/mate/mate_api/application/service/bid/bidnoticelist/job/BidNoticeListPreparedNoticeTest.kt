@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
@@ -121,6 +122,11 @@ class BidNoticeListPreparedNoticeTest {
             bidNtceOrd = order,
             bidType = BidType.CONSTRUCTION,
             sourceVersionAt = version,
+            noticeName = "공고",
+            noticePublishedAt = version,
+            qualificationRegistrationDeadlineAt = null,
+            contractMethod = ContractMethod.GENERAL,
+            successfulBidMethod = null,
             status = status,
             noticeChangedAt = noticeChangedAt,
             changeReason = changeReason,
