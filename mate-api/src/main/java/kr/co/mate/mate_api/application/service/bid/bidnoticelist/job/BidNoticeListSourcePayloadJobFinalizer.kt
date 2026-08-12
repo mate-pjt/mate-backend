@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 import kr.co.mate.mate_api.application.port.out.bid.attachment.BidNoticeAttachmentPersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.BidNoticeListSourcePayloadFailurePort
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.command.BidNoticeListSourcePayloadFailureSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultRecheckLifecyclePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunNoticePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunNoticeRecordCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
@@ -27,6 +28,7 @@ class BidNoticeListSourcePayloadJobFinalizer(
     private val sourcePayloadFailurePort: BidNoticeListSourcePayloadFailurePort,
     private val collectionRunNoticePort: NaraCollectionRunNoticePort,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
+    private val bidNoticeResultRecheckLifecyclePort: BidNoticeResultRecheckLifecyclePort,
 ) {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun finalize(
@@ -104,6 +106,15 @@ class BidNoticeListSourcePayloadJobFinalizer(
                     "jobId=${claim.jobId}, sourcePayloadId=${preparedResult.sourcePayloadId}",
             )
         }
+        val appliedCommands = preparedResult.upsertCommands.filter { it.key in upsertResult.appliedNoticeKeys }
+        if (appliedCommands.size != upsertResult.appliedNoticeKeys.size) {
+            throw NaraSourcePayloadJobPermanentException(
+                "공고 DB 반영 key와 recheck lifecycle 대상 건수가 일치하지 않습니다. " +
+                    "jobId=${claim.jobId}, appliedKeyCount=${upsertResult.appliedNoticeKeys.size}, " +
+                    "lifecycleTargetCount=${appliedCommands.size}",
+            )
+        }
+        bidNoticeResultRecheckLifecyclePort.synchronizeAppliedNotices(appliedCommands, preparedResult.processedAt)
         val attachmentReplacements =
             preparedResult.attachmentReplacements.filter { it.noticeKey in upsertResult.appliedNoticeKeys }
         if (attachmentReplacements.size != upsertResult.appliedNoticeKeys.size) {

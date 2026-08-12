@@ -22,6 +22,11 @@ data class NaraBidNoticeListParsedItem(
     val sourceItemKey: String,
     val attachments: List<NaraBidNoticeListParsedAttachment> = emptyList(),
     val rawItemJson: JsonNode,
+    val noticeAgencyOfficerName: String? = null,
+    val noticeAgencyOfficerPhone: String? = null,
+    val noticeAgencyOfficerEmail: String? = null,
+    val demandAgencyOfficerEmail: String? = null,
+    val noticeUrl: String? = null,
 )
 
 data class NaraBidNoticeListParsedAttachment(

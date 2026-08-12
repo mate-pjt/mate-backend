@@ -166,6 +166,7 @@ class NaraCollectionRunReadinessControllerTest {
             itemCount = 20,
             failedItemCount = 3,
             targetSummary = null,
+            bidResultStage = null,
             readyToComplete = true,
         )
 

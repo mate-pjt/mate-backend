@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import io.swagger.v3.oas.annotations.media.Schema
+import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunBidResultCompletionSummary
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
@@ -29,6 +30,8 @@ data class NaraCollectionRunOperationCompleteResponse(
     val failedCount: Int,
     @field:Schema(description = "자동 BASE_AMOUNT 또는 PURCHASE_ITEM Run의 대상 결과 집계이며 그 외 작업은 null")
     val targetSummary: NaraCollectionRunTargetSummaryResponse?,
+    @field:Schema(description = "BID_RESULT 완료 집계이며 그 외 작업은 null")
+    val bidResultSummary: NaraCollectionRunBidResultCompletionSummaryResponse?,
     @field:Schema(description = "이미 완료된 작업을 다시 완료 요청했는지 여부", example = "false")
     val duplicate: Boolean,
 )
@@ -44,5 +47,31 @@ fun NaraCollectionRunOperationCompleteResult.toResponse(): NaraCollectionRunOper
         noRowsCount = noRowsCount,
         failedCount = failedCount,
         targetSummary = targetSummary?.toResponse(),
+        bidResultSummary = bidResultSummary?.toResponse(),
         duplicate = duplicate,
+    )
+
+data class NaraCollectionRunBidResultCompletionSummaryResponse(
+    val selectedDetailTargetCount: Long,
+    val summaryTargets: NaraCollectionRunBidResultTargetSummaryResponse,
+    val detailTargets: NaraCollectionRunBidResultTargetSummaryResponse,
+    val sourcePayloadCount: Long,
+    val processedPayloadCount: Long,
+    val partiallyProcessedPayloadCount: Long,
+    val failedPayloadCount: Long,
+    val itemCount: Long,
+    val failedItemCount: Long,
+)
+
+private fun NaraCollectionRunBidResultCompletionSummary.toResponse() =
+    NaraCollectionRunBidResultCompletionSummaryResponse(
+        selectedDetailTargetCount,
+        summaryTargets.toResponse(),
+        detailTargets.toResponse(),
+        sourcePayloadCount,
+        processedPayloadCount,
+        partiallyProcessedPayloadCount,
+        failedPayloadCount,
+        itemCount,
+        failedItemCount,
     )

@@ -59,8 +59,18 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
             ),
         agencies =
             BidNoticeDetailResponse.AgenciesResponse(
-                noticeAgencyName = agencies.noticeAgencyName,
-                demandAgencyName = agencies.demandAgencyName,
+                noticeAgency =
+                    BidNoticeDetailResponse.NoticeAgencyResponse(
+                        name = agencies.noticeAgency.name,
+                        officerName = agencies.noticeAgency.officerName,
+                        officerPhone = agencies.noticeAgency.officerPhone,
+                        officerEmail = agencies.noticeAgency.officerEmail,
+                    ),
+                demandAgency =
+                    BidNoticeDetailResponse.DemandAgencyResponse(
+                        name = agencies.demandAgency.name,
+                        officerEmail = agencies.demandAgency.officerEmail,
+                    ),
                 orderingRegionName = agencies.orderingRegionName,
             ),
         eligibility =

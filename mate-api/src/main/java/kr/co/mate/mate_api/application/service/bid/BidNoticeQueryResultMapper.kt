@@ -112,8 +112,18 @@ internal fun BidNoticeDetailReadModel.toDetailResult(): BidNoticeDetailResult =
             ),
         agencies =
             BidNoticeDetailResult.Agencies(
-                noticeAgencyName = noticeAgencyName,
-                demandAgencyName = demandAgencyName,
+                noticeAgency =
+                    BidNoticeDetailResult.NoticeAgency(
+                        name = noticeAgencyName,
+                        officerName = noticeAgencyOfficerName,
+                        officerPhone = noticeAgencyOfficerPhone,
+                        officerEmail = noticeAgencyOfficerEmail,
+                    ),
+                demandAgency =
+                    BidNoticeDetailResult.DemandAgency(
+                        name = demandAgencyName,
+                        officerEmail = demandAgencyOfficerEmail,
+                    ),
                 orderingRegionName = orderingRegionName,
             ),
         eligibility =

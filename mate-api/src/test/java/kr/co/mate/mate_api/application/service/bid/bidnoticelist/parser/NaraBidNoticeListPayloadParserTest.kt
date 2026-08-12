@@ -27,7 +27,11 @@ import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
 
 class NaraBidNoticeListPayloadParserTest {
-    private val parser = NaraBidNoticeListPayloadParser(NaraBidNoticeAttachmentUrlPolicy())
+    private val parser =
+        NaraBidNoticeListPayloadParser(
+            NaraBidNoticeAttachmentUrlPolicy(),
+            NaraBidNoticeListMetadataNormalizer(NaraBidNoticeDetailUrlPolicy()),
+        )
     private val jsonMapper = JsonMapper.builder().build()
 
     private fun parseConstruction(payload: JsonNode): NaraBidNoticeListParseResult = parser.parse(payload, BidType.CONSTRUCTION)

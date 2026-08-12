@@ -19,7 +19,6 @@ import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
-import org.springframework.test.util.AopTestUtils
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
@@ -59,8 +58,6 @@ class NaraCollectionRunReadinessConsistencyTest {
         val releaseReadiness = CountDownLatch(1)
         val blockFirstRead = AtomicBoolean(true)
         val executor = Executors.newSingleThreadExecutor()
-        val readinessPortSpy =
-            AopTestUtils.getUltimateTargetObject<NaraSourcePayloadJobReadinessPort>(sourcePayloadJobReadinessPort)
         doAnswer { invocation ->
             val result = invocation.callRealMethod() as NaraSourcePayloadJobReadinessResult
             if (blockFirstRead.compareAndSet(true, false)) {
@@ -70,7 +67,7 @@ class NaraCollectionRunReadinessConsistencyTest {
                 }
             }
             result
-        }.`when`(readinessPortSpy).findReadiness(anyReadinessQuery())
+        }.`when`(sourcePayloadJobReadinessPort).findReadiness(anyReadinessQuery())
 
         try {
             val readiness =

@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.bid.attachment.BidNoticeAttachme
 import kr.co.mate.mate_api.application.port.out.bid.attachment.command.BidNoticeAttachmentReplaceCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.BidNoticeListSourcePayloadFailurePort
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.command.BidNoticeListSourcePayloadFailureSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultRecheckLifecyclePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunNoticePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunNoticeRecordCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
@@ -44,6 +45,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
     private val failurePort = mock(BidNoticeListSourcePayloadFailurePort::class.java)
     private val collectionRunNoticePort = mock(NaraCollectionRunNoticePort::class.java)
     private val processingJobPort = mock(NaraSourcePayloadProcessingJobPort::class.java)
+    private val recheckLifecyclePort = mock(BidNoticeResultRecheckLifecyclePort::class.java)
     private val finalizer =
         BidNoticeListSourcePayloadJobFinalizer(
             bidNoticePort,
@@ -51,6 +53,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             failurePort,
             collectionRunNoticePort,
             processingJobPort,
+            recheckLifecyclePort,
         )
     private val jsonMapper = JsonMapper.builder().build()
     private val claim = claim()

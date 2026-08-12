@@ -11,4 +11,5 @@ enum class NaraSourcePayloadType {
     LICENSE_LIMIT,
     BASE_AMOUNT,
     PURCHASE_ITEM,
+    BID_RESULT,
 }

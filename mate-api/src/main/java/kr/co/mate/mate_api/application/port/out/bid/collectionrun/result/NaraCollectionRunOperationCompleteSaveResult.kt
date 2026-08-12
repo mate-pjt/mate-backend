@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.bid.collectionrun.result
 
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultCompletionRecord
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
@@ -16,5 +17,6 @@ data class NaraCollectionRunOperationCompleteSaveResult(
     val hasRowsCount: Int,
     val noRowsCount: Int,
     val failedCount: Int,
+    val bidResultCompletion: BidNoticeResultCompletionRecord? = null,
     val duplicate: Boolean,
 )

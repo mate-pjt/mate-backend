@@ -11,6 +11,7 @@ object NaraCollectionRunOperationSequence {
             NaraCollectionRunOperation.PARTICIPATION_REGION,
             NaraCollectionRunOperation.PURCHASE_ITEM,
             NaraCollectionRunOperation.BASE_AMOUNT,
+            NaraCollectionRunOperation.BID_RESULT,
         )
 
     private val directPredecessors =
@@ -20,6 +21,7 @@ object NaraCollectionRunOperationSequence {
             NaraCollectionRunOperation.PARTICIPATION_REGION to setOf(NaraCollectionRunOperation.BID_NOTICE_LIST),
             NaraCollectionRunOperation.PURCHASE_ITEM to setOf(NaraCollectionRunOperation.BID_NOTICE_LIST),
             NaraCollectionRunOperation.BASE_AMOUNT to setOf(NaraCollectionRunOperation.BID_NOTICE_LIST),
+            NaraCollectionRunOperation.BID_RESULT to emptySet(),
         )
 
     fun predecessorsOf(operation: NaraCollectionRunOperation): Set<NaraCollectionRunOperation> = directPredecessors.getValue(operation)

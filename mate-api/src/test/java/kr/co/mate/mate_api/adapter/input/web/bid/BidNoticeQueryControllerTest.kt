@@ -236,7 +236,7 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.amount.baseAmountPublicationStatus").value("UNCHECKED"))
             .andExpect(jsonPath("$.data.amount.aValueAcquisitionStatus").value("WAITING_BASE_AMOUNT"))
             .andExpect(jsonPath("$.data.amount.hasAValue").doesNotExist())
-            .andExpect(jsonPath("$.data.agencies.noticeAgencyName").value("대전보건대학교"))
+            .andExpect(jsonPath("$.data.agencies.noticeAgency.name").value("대전보건대학교"))
             .andExpect(jsonPath("$.data.eligibility.isLocalRestricted").value(true))
             .andExpect(jsonPath("$.data.eligibility.contractMethod").value("LIMITED"))
             .andExpect(jsonPath("$.data.eligibility.industries").isEmpty)
@@ -281,8 +281,8 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.amount.baseAmountPublicationStatus").value("UNCHECKED"))
             .andExpect(jsonPath("$.data.amount.aValueAcquisitionStatus").value("WAITING_BASE_AMOUNT"))
             .andExpect(jsonPath("$.data.amount.hasAValue").doesNotExist())
-            .andExpect(jsonPath("$.data.agencies.noticeAgencyName").value(nullValue()))
-            .andExpect(jsonPath("$.data.agencies.demandAgencyName").value(nullValue()))
+            .andExpect(jsonPath("$.data.agencies.noticeAgency.name").value(nullValue()))
+            .andExpect(jsonPath("$.data.agencies.demandAgency.name").value(nullValue()))
             .andExpect(jsonPath("$.data.agencies.orderingRegionName").value(nullValue()))
             .andExpect(jsonPath("$.data.eligibility.bidMethod").value(nullValue()))
             .andExpect(jsonPath("$.data.eligibility.contractMethod").value(nullValue()))
@@ -491,8 +491,18 @@ class BidNoticeQueryControllerTest {
                 ),
             agencies =
                 BidNoticeDetailResult.Agencies(
-                    noticeAgencyName = "대전보건대학교",
-                    demandAgencyName = "대전보건대학교",
+                    noticeAgency =
+                        BidNoticeDetailResult.NoticeAgency(
+                            name = "대전보건대학교",
+                            officerName = null,
+                            officerPhone = null,
+                            officerEmail = null,
+                        ),
+                    demandAgency =
+                        BidNoticeDetailResult.DemandAgency(
+                            name = "대전보건대학교",
+                            officerEmail = null,
+                        ),
                     orderingRegionName = null,
                 ),
             eligibility =
@@ -543,8 +553,8 @@ class BidNoticeQueryControllerTest {
                 ),
             agencies =
                 result.agencies.copy(
-                    noticeAgencyName = null,
-                    demandAgencyName = null,
+                    noticeAgency = result.agencies.noticeAgency.copy(name = null),
+                    demandAgency = result.agencies.demandAgency.copy(name = null),
                     orderingRegionName = null,
                 ),
             eligibility =

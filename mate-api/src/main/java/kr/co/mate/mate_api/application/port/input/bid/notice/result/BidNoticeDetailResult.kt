@@ -51,9 +51,21 @@ data class BidNoticeDetailResult(
     )
 
     data class Agencies(
-        val noticeAgencyName: String?,
-        val demandAgencyName: String?,
+        val noticeAgency: NoticeAgency,
+        val demandAgency: DemandAgency,
         val orderingRegionName: String?,
+    )
+
+    data class NoticeAgency(
+        val name: String?,
+        val officerName: String?,
+        val officerPhone: String?,
+        val officerEmail: String?,
+    )
+
+    data class DemandAgency(
+        val name: String?,
+        val officerEmail: String?,
     )
 
     data class Eligibility(

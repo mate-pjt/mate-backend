@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollecti
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationCompleteCommand
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationFailureCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultReadinessPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
@@ -15,6 +16,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCol
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemCollectionPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
+import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStagePolicy
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
@@ -40,6 +42,8 @@ class NaraCollectionRunServiceTest {
     private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort = mock()
     private val purchaseItemCollectionPort: BidNoticePurchaseItemCollectionPort = mock()
     private val sourcePayloadJobReadinessPort: NaraSourcePayloadJobReadinessPort = mock()
+    private val bidNoticeResultReadinessPort: BidNoticeResultReadinessPort = mock()
+    private val bidNoticeResultStagePolicy = BidNoticeResultStagePolicy()
     private val clock: Clock = Clock.fixed(Instant.parse("2026-07-07T01:00:00Z"), ZoneId.of("Asia/Seoul"))
     private val service =
         NaraCollectionRunService(
@@ -48,6 +52,8 @@ class NaraCollectionRunServiceTest {
             runTargetPort,
             purchaseItemCollectionPort,
             sourcePayloadJobReadinessPort,
+            bidNoticeResultReadinessPort,
+            bidNoticeResultStagePolicy,
             clock,
         )
 

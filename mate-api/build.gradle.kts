@@ -136,6 +136,7 @@ tasks.named<KtLintCheckTask>("runKtlintCheckOverMainSourceSet") {
 
 tasks.withType<Test> {
     useJUnitPlatform()
+    systemProperty("spring.test.context.cache.maxSize", "8")
     finalizedBy(tasks.jacocoTestReport)
 }
 
@@ -158,6 +159,23 @@ tasks.jacocoTestReport {
                         "**/global/config/**",
                         "**/global/common/**",
                         "**/global/logging/AppLog.class",
+                        // Pure MAT-67 value carriers and Kotlin compiler-generated constant holders have no behavior to test.
+                        "**/BidNoticeResultSourceStateKey.class",
+                        "**/NaraCollectionRunBidResultCompletionSummary.class",
+                        "**/BidNoticeResultSummaryTargetState.class",
+                        "**/NaraBidNoticeListMetadataNormalizer\$TextExtractionResult\$Failure.class",
+                        "**/NaraBidResultFieldReader\$Companion.class",
+                        "**/BidNoticeResultProjectionPersistenceAdapter\$Companion.class",
+                        "**/BidNoticeResultWholeSetPersistenceAdapter\$Companion.class",
+                        "**/BidNoticeResultDetailTargetSnapshotPersistenceAdapter\$Companion.class",
+                        "**/BidNoticeResultScalarSourceStateStore\$Companion.class",
+                        "**/BidNoticeResultRecheckCompletionCoordinator\$Companion.class",
+                        "**/BidNoticeResultTargetFailureReportService\$Companion.class",
+                        "**/BidNoticeResultDetailTargetSelectionPolicy\$Companion.class",
+                        "**/BidNoticeResultDetailTargetSnapshotService\$Companion.class",
+                        "**/BidNoticeResultSourcePayloadIngestionValidator\$Companion.class",
+                        "**/BidNoticeResultSourcePayloadJobFinalizer\$Companion.class",
+                        "**/BidNoticeResultPagePreparationService\$Companion.class",
                         // DB NOT NULL/lifecycle constraints make only the defensive null arms unreachable.
                         // Query, ordering, limit, and result mapping are covered by the persistence adapter test.
                         "**/BidNoticeBaseAmountManualCollectionPersistenceAdapter\$findPending\$1.class",
@@ -192,6 +210,25 @@ tasks.jacocoTestCoverageVerification {
                     "*.global.config.*",
                     "*.global.common.*",
                     "*.global.logging.AppLog",
+                    // See the matching MAT-67 value-carrier/compiler-artifact report exclusions above.
+                    "kr.co.mate.mate_api.application.port.out.bid.bidresult.model.BidNoticeResultSourceStateKey",
+                    "kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunBidResultCompletionSummary",
+                    "kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSummaryTargetState",
+                    "kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser." +
+                        "NaraBidNoticeListMetadataNormalizer.TextExtractionResult.Failure",
+                    "kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultFieldReader.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.bidresult.BidNoticeResultProjectionPersistenceAdapter.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.bidresult.BidNoticeResultWholeSetPersistenceAdapter.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.bidresult." +
+                        "BidNoticeResultDetailTargetSnapshotPersistenceAdapter.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.bidresult.BidNoticeResultScalarSourceStateStore.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.bidresult.BidNoticeResultRecheckCompletionCoordinator.Companion",
+                    "kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultTargetFailureReportService.Companion",
+                    "kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultDetailTargetSelectionPolicy.Companion",
+                    "kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultDetailTargetSnapshotService.Companion",
+                    "kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultSourcePayloadIngestionValidator.Companion",
+                    "kr.co.mate.mate_api.application.service.bid.bidresult.job.BidNoticeResultSourcePayloadJobFinalizer.Companion",
+                    "kr.co.mate.mate_api.application.service.bid.bidresult.job.BidNoticeResultPagePreparationService.Companion",
                     // See the matching report exclusions above.
                     "kr.co.mate.mate_api.adapter.out.persistence.bid." +
                         "BidNoticeBaseAmountManualCollectionPersistenceAdapter.findPending.1",
