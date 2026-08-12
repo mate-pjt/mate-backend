@@ -5,7 +5,10 @@ import tools.jackson.databind.JsonNode
 
 /** 나라장터 공통 envelope과 pagination만 해석한다. */
 @Component
-class NaraBidResultEnvelopeParser {
+class NaraBidResultEnvelopeParser(
+    private val itemContainerReader: NaraBidResultItemContainerReader,
+) {
+    /** 원문 응답의 result code, pagination과 item container를 검증해 page envelope으로 변환한다. */
     fun parse(
         payloadJson: JsonNode,
         requestedPageNo: Int,
@@ -49,7 +52,11 @@ class NaraBidResultEnvelopeParser {
             )
         }
 
-        val items = extractItems(body, totalCount) ?: return invalidItems()
+        val items =
+            when (val readResult = itemContainerReader.read(body)) {
+                is NaraBidResultItemContainerReadResult.Resolved -> readResult.items
+                NaraBidResultItemContainerReadResult.Invalid -> return invalidItems()
+            }
         if (totalCount == 0 && items.isNotEmpty()) return invalidItems()
         if (totalCount > 0 && items.isEmpty()) return invalidItems()
         if (items.size > numOfRows || items.size > totalCount) return invalidItems()
@@ -89,10 +96,9 @@ class NaraBidResultEnvelopeParser {
                 val totalCount = body.optionalInt(TOTAL_COUNT) ?: return invalidNonNegativeInt(TOTAL_COUNT)
                 if (totalCount != 0) return invalidNonNegativeInt(TOTAL_COUNT)
             }
-            val items = body.path(ITEMS)
-            if (!items.isMissingNode && !items.isNull && !items.isEmptyString()) {
-                val parsedItems = extractItems(body, 0) ?: return invalidItems()
-                if (parsedItems.isNotEmpty()) return invalidItems()
+            when (val readResult = itemContainerReader.read(body)) {
+                is NaraBidResultItemContainerReadResult.Resolved -> if (readResult.items.isNotEmpty()) return invalidItems()
+                NaraBidResultItemContainerReadResult.Invalid -> return invalidItems()
             }
         }
         return NaraBidResultEnvelopeParseResult.Success(
@@ -104,23 +110,6 @@ class NaraBidResultEnvelopeParser {
                 items = emptyList(),
             ),
         )
-    }
-
-    private fun extractItems(
-        body: JsonNode,
-        totalCount: Int,
-    ): List<JsonNode>? {
-        val items = body.path(ITEMS)
-        if (items.isMissingNode || items.isNull || items.isEmptyString()) return if (totalCount == 0) emptyList() else null
-        if (!items.isObject) return null
-
-        val item = items.path(ITEM)
-        return when {
-            item.isArray -> item.toList()
-            item.isObject -> listOf(item)
-            item.isMissingNode || item.isNull || item.isEmptyString() -> if (totalCount == 0) emptyList() else null
-            else -> null
-        }
     }
 
     private fun JsonNode.positiveInt(field: String): Int? = optionalInt(field)?.takeIf { it > 0 }
@@ -142,8 +131,6 @@ class NaraBidResultEnvelopeParser {
             else -> null
         }
 
-    private fun JsonNode.isEmptyString(): Boolean = isString && stringValue().isBlank()
-
     private fun invalidPositiveInt(field: String) = failure(INVALID_ENVELOPE, "$RESPONSE.$BODY.$field", "$field 값은 요청과 일치하는 양의 정수여야 합니다.")
 
     private fun invalidNonNegativeInt(field: String) = failure(INVALID_ENVELOPE, "$RESPONSE.$BODY.$field", "$field 값은 0 이상의 정수여야 합니다.")
@@ -161,7 +148,6 @@ class NaraBidResultEnvelopeParser {
         const val HEADER = "header"
         const val BODY = "body"
         const val ITEMS = "items"
-        const val ITEM = "item"
         const val RESULT_CODE = "resultCode"
         const val RESULT_MESSAGE = "resultMsg"
         const val PAGE_NO = "pageNo"

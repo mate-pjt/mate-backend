@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSource
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobInsertCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.service.bid.bidresult.event.BidNoticeResultSourcePayloadReceivedPayload
+import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultItemContainerReader
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
@@ -55,7 +56,7 @@ class BidNoticeResultSourcePayloadIngestionServiceTest {
             sourcePort,
             jobPort,
             BidNoticeResultSourcePayloadIngestionValidator(),
-            BidNoticeResultRawItemCounter(),
+            BidNoticeResultRawItemCounter(NaraBidResultItemContainerReader()),
             publisher,
             Clock.fixed(Instant.parse("2026-08-12T00:00:00Z"), ZoneOffset.UTC),
         )
@@ -69,7 +70,7 @@ class BidNoticeResultSourcePayloadIngestionServiceTest {
     }
 
     @Test
-    @DisplayName("신규 direct page는 Job·원문을 저장하고 target page 수와 수신 완료를 확정한다")
+    @DisplayName("공식 배열의 신규 direct page는 실제 item 수로 Job·원문과 target 수신을 확정한다")
     fun ingest_newDirectPage_savesJobPayloadAndTargetProgress() {
         `when`(jobPort.insertIfAbsent(expectedJobCommand())).thenReturn(job())
         `when`(ingestionPort.establishExpectedPageCount(10, 1, ACCEPTED_AT)).thenReturn(true)
@@ -78,6 +79,7 @@ class BidNoticeResultSourcePayloadIngestionServiceTest {
         val result = service.ingest(command())
 
         assertThat(result.processingJobId).isEqualTo(20)
+        assertThat(result.receivedItemCount).isEqualTo(2)
         assertThat(result.duplicate).isFalse()
         verify(ingestionPort).establishExpectedPageCount(10, 1, ACCEPTED_AT)
         verify(ingestionPort).markSourceReceivedIfComplete(10, 1, ACCEPTED_AT)
@@ -86,14 +88,39 @@ class BidNoticeResultSourcePayloadIngestionServiceTest {
     }
 
     @Test
+    @DisplayName("malformed item container도 원문은 그대로 저장하고 파생 item count만 0으로 기록한다")
+    fun ingest_malformedItemContainer_preservesRawPayloadWithZeroCount() {
+        val malformedPayload = jsonMapper.readTree("""{"response":{"body":{"items":7}}}""")
+        val command = command().copy(payloadJson = malformedPayload)
+        val expectedJob = expectedJobCommand().copy(itemCount = 0)
+        val expectedSource = expectedSourceInsertCommand().copy(payloadJson = malformedPayload, itemCount = 0)
+        `when`(jobPort.insertIfAbsent(expectedJob)).thenReturn(job().copy(itemCount = 0))
+        `when`(ingestionPort.establishExpectedPageCount(10, 1, ACCEPTED_AT)).thenReturn(true)
+        `when`(ingestionPort.insert(expectedSource)).thenReturn(source().copy(payloadJson = malformedPayload, itemCount = 0))
+
+        val result = service.ingest(command)
+
+        assertThat(result.receivedItemCount).isZero()
+        verify(jobPort).insertIfAbsent(expectedJob)
+        verify(ingestionPort).insert(expectedSource)
+        assertThat(expectedSource.itemCount).isZero()
+        assertThat(expectedSource.payloadJson).isSameAs(malformedPayload)
+    }
+
+    @Test
     @DisplayName("동일 requestKey와 동일 identity의 기존 Job은 저장과 이벤트 없이 멱등 응답한다")
     fun ingest_existingSameIdentity_returnsDuplicateWithoutWrites() {
         `when`(jobPort.findByRequestKeyIncludingDeleted(REQUEST_KEY)).thenReturn(job(duplicate = true))
         `when`(sourcePort.findByProcessingJobId(20)).thenReturn(source())
+        val replacementPayload =
+            jsonMapper.readTree(
+                """{"response":{"body":{"items":[{"id":1},{"id":2},{"id":3}]}}}""",
+            )
 
-        val result = service.ingest(command())
+        val result = service.ingest(command().copy(payloadJson = replacementPayload))
 
         assertThat(result.duplicate).isTrue()
+        assertThat(result.receivedItemCount).isEqualTo(2)
         verify(jobPort, never()).insertIfAbsent(expectedJobCommand())
         verify(ingestionPort, never()).insert(expectedSourceInsertCommand())
         assertThat(events).isEmpty()
@@ -172,7 +199,7 @@ class BidNoticeResultSourcePayloadIngestionServiceTest {
             BidNoticeResultRequestKey.page(DIRECT_KEY, pageNo),
             params,
             jsonMapper.readTree(
-                """{"response":{"body":{"items":{"item":{"bidNtceNo":"R26BK00000001"}}}}}""",
+                """{"response":{"body":{"items":[{"bidNtceNo":"R26BK00000001"},{"bidNtceNo":"R26BK00000002"}]}}}""",
             ),
             OffsetDateTime.parse("2026-08-12T00:00:00Z"),
             1,
@@ -209,7 +236,7 @@ class BidNoticeResultSourcePayloadIngestionServiceTest {
         NaraSourcePayloadType.BID_RESULT,
         REQUEST_KEY,
         NaraSourcePayloadJobStatus.RECEIVED,
-        1,
+        2,
         0,
         0,
         0,
@@ -237,7 +264,7 @@ class BidNoticeResultSourcePayloadIngestionServiceTest {
             1,
             10,
             1,
-            1,
+            2,
         )
 
     private fun expectedJobCommand() =
@@ -248,7 +275,7 @@ class BidNoticeResultSourcePayloadIngestionServiceTest {
             NaraCollectionRunOperation.BID_RESULT,
             null,
             1,
-            1,
+            2,
             ACCEPTED_AT,
             null,
         )
@@ -268,7 +295,7 @@ class BidNoticeResultSourcePayloadIngestionServiceTest {
             1,
             10,
             1,
-            1,
+            2,
             ACCEPTED_AT,
         )
     }
