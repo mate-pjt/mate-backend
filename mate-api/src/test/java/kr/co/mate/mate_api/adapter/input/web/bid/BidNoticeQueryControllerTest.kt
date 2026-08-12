@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.bid
 
+import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticeListQueryParameterValidator
 import kr.co.mate.mate_api.application.port.input.bid.notice.BidNoticeQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
@@ -9,6 +10,7 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeLis
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
@@ -39,7 +41,7 @@ import java.time.LocalDateTime
 
 @WebMvcTest(BidNoticeQueryController::class)
 @AutoConfigureMockMvc
-@Import(SecurityConfig::class, BidNoticeAuthorizationConfigurer::class)
+@Import(SecurityConfig::class, BidNoticeAuthorizationConfigurer::class, BidNoticeListQueryParameterValidator::class)
 class BidNoticeQueryControllerTest {
     @Autowired
     private lateinit var mockMvc: MockMvc
@@ -92,6 +94,56 @@ class BidNoticeQueryControllerTest {
         assertThat(query.page).isEqualTo(1)
         assertThat(query.size).isEqualTo(10)
         assertThat(query.sort).isEqualTo(BidNoticeListSort.BID_CLOSE_ASC)
+    }
+
+    @Test
+    @DisplayName("공개 목록의 복수 필터와 범위를 use case query로 변환한다")
+    fun getBidNotices_extendedFilters_passesCompleteQuery() {
+        var capturedQuery: BidNoticeListQuery? = null
+        doAnswer { invocation ->
+            capturedQuery = invocation.getArgument(0)
+            BidNoticeListResult(items = emptyList(), page = 0, size = 20, totalElements = 0)
+        }.`when`(useCase).getBidNotices(anyListQuery())
+
+        mockMvc
+            .perform(
+                get("/api/v1/bid-notices")
+                    .param("bidTypes", "CONSTRUCTION", "GOODS")
+                    .param("statuses", "NORMAL", "MODIFIED")
+                    .param("progressStates", "OPEN", "RESULT_AVAILABLE")
+                    .param("regionCodes", "11", "30")
+                    .param("industryCodes", "0001", "4999")
+                    .param("contractMethods", "GENERAL", "LIMITED")
+                    .param("noticePublishedFrom", "2026-07-01")
+                    .param("noticePublishedTo", "2026-07-31")
+                    .param("estimatedPriceMin", "1000000")
+                    .param("estimatedPriceMax", "90000000")
+                    .param("sort", "estimatedPrice,desc"),
+            ).andExpect(status().isOk)
+
+        val query = requireNotNull(capturedQuery)
+        assertThat(query.bidTypes).containsExactlyInAnyOrder(BidType.CONSTRUCTION, BidType.GOODS)
+        assertThat(query.statuses).containsExactlyInAnyOrder(BidNoticeStatus.NORMAL, BidNoticeStatus.MODIFIED)
+        assertThat(query.progressStates).containsExactlyInAnyOrder(BidNoticeProgressState.OPEN, BidNoticeProgressState.RESULT_AVAILABLE)
+        assertThat(query.regionCodes).containsExactlyInAnyOrder("11", "30")
+        assertThat(query.industryCodes).containsExactlyInAnyOrder("0001", "4999")
+        assertThat(query.contractMethods).containsExactlyInAnyOrder(ContractMethod.GENERAL, ContractMethod.LIMITED)
+        assertThat(query.noticePublishedFrom).isEqualTo(LocalDate.of(2026, 7, 1))
+        assertThat(query.noticePublishedTo).isEqualTo(LocalDate.of(2026, 7, 31))
+        assertThat(query.estimatedPriceMin).isEqualTo(1_000_000L)
+        assertThat(query.estimatedPriceMax).isEqualTo(90_000_000L)
+        assertThat(query.sort).isEqualTo(BidNoticeListSort.ESTIMATED_PRICE_DESC)
+    }
+
+    @Test
+    @DisplayName("지원하지 않는 query parameter는 C001로 거부한다")
+    fun getBidNotices_unknownParameter_returnsBadRequest() {
+        mockMvc
+            .perform(get("/api/v1/bid-notices").param("silentTypo", "value"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("C001"))
+
+        verifyNoInteractions(useCase)
     }
 
     @Test

@@ -31,6 +31,7 @@ class NaraBidNoticeListPayloadParserTest {
         NaraBidNoticeListPayloadParser(
             NaraBidNoticeAttachmentUrlPolicy(),
             NaraBidNoticeListMetadataNormalizer(NaraBidNoticeDetailUrlPolicy()),
+            NaraBidNoticeListDisplayMetadataNormalizer(),
         )
     private val jsonMapper = JsonMapper.builder().build()
 
@@ -318,6 +319,10 @@ class NaraBidNoticeListPayloadParserTest {
             {
               "bidNtceNo":"2026000001",
               "bidNtceOrd":"00",
+              "bidNtceNm":"테스트 공고",
+              "bidNtceDt":"2026-06-24 08:00:00",
+              "cntrctCnclsMthdNm":"제한경쟁",
+              "ntceKindNm":"등록공고",
               "chgDt":"invalid",
               "rgstDt":"2026-06-24 08:00:00"
             }
@@ -349,7 +354,14 @@ class NaraBidNoticeListPayloadParserTest {
                     """
                     "items":{
                       "item":[
-                        {"bidNtceNo":"2026000001","bidNtceOrd":"00"},
+                        {
+                          "bidNtceNo":"2026000001",
+                          "bidNtceOrd":"00",
+                          "bidNtceNm":"테스트 공고",
+                          "bidNtceDt":"2026-06-24 08:00:00",
+                          "cntrctCnclsMthdNm":"제한경쟁",
+                          "ntceKindNm":"등록공고"
+                        },
                         ${validItem("2026000002", "01")}
                       ]
                     }
@@ -647,6 +659,9 @@ class NaraBidNoticeListPayloadParserTest {
                 {
                   "bidNtceNo":"2026000001",
                   "bidNtceOrd":"00",
+                  "bidNtceNm":"테스트 공고",
+                  "bidNtceDt":"2026-06-24 08:00:00",
+                  "cntrctCnclsMthdNm":"제한경쟁",
                   "bidBeginDt":"bad-date",
                   "unknownField":"keep-me",
                   "nested":{"value":"unchanged"}
@@ -721,6 +736,11 @@ class NaraBidNoticeListPayloadParserTest {
             {
               "bidNtceNo":"$bidNtceNo",
               "bidNtceOrd":"$bidNtceOrd",
+              "bidNtceNm":"테스트 공고",
+              "bidNtceDt":"2026-06-24 08:00:00",
+              "bidQlfctRgstDt":"2026-06-24 18:00:00",
+              "cntrctCnclsMthdNm":"제한경쟁",
+              "sucsfbidMthdNm":"적격심사",
               "ntceKindNm":"$noticeKindName",
               "rgstDt":"2026-06-24 08:00:00",
               $dateField,
@@ -737,6 +757,9 @@ class NaraBidNoticeListPayloadParserTest {
         {
           "bidNtceNo":"2026000001",
           "bidNtceOrd":"00",
+          "bidNtceNm":"테스트 공고",
+          "bidNtceDt":"2026-06-24 08:00:00",
+          "cntrctCnclsMthdNm":"제한경쟁",
           "bidBeginDt":"2026-06-24 09:00:00",
           "bidClseDt":"2026-06-25 10:00:00",
           "opengDt":"2026-06-26 11:00:00",

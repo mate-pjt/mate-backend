@@ -2,7 +2,9 @@ package kr.co.mate.mate_api.adapter.input.web.bid
 
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
+import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.Valid
+import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticeListQueryParameterValidator
 import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticeListRequest
 import kr.co.mate.mate_api.adapter.input.web.bid.request.toQuery
 import kr.co.mate.mate_api.adapter.input.web.bid.response.BidNoticeDetailResponse
@@ -29,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController
 @RequestMapping("/api/v1/bid-notices")
 class BidNoticeQueryController(
     private val useCase: BidNoticeQueryUseCase,
+    private val queryParameterValidator: BidNoticeListQueryParameterValidator,
 ) {
     @Operation(
         summary = "입찰공고 목록 조회",
@@ -37,7 +40,9 @@ class BidNoticeQueryController(
     @GetMapping(produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getBidNotices(
         @Valid @ModelAttribute request: BidNoticeListRequest,
+        servletRequest: HttpServletRequest,
     ): ResponseEntity<CommonResponse<BidNoticeListResponse>> {
+        queryParameterValidator.validate(servletRequest.parameterMap.keys)
         val result = useCase.getBidNotices(request.toQuery())
 
         return ResponseEntity.ok(CommonResponse.success(result.toResponse()))

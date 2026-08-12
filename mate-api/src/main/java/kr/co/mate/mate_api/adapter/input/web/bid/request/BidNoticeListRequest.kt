@@ -3,8 +3,13 @@ package kr.co.mate.mate_api.adapter.input.web.bid.request
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
+import jakarta.validation.constraints.Size
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.format.annotation.DateTimeFormat
@@ -17,14 +22,29 @@ import java.time.LocalDate
  */
 @Schema(description = "입찰공고 목록 조회 조건")
 data class BidNoticeListRequest(
+    @field:Size(max = 100)
     @field:Schema(description = "공고명, 공고기관, 수요기관, 공고번호 부분 검색어", example = "환경개선공사")
     val keyword: String? = null,
+    val bidTypes: Set<BidType> = emptySet(),
+    val statuses: Set<BidNoticeStatus> = emptySet(),
+    val progressStates: Set<BidNoticeProgressState> = emptySet(),
+    val regionCodes: Set<String> = emptySet(),
+    val industryCodes: Set<String> = emptySet(),
+    val contractMethods: Set<ContractMethod> = emptySet(),
+    @field:DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+    val noticePublishedFrom: LocalDate? = null,
+    @field:DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+    val noticePublishedTo: LocalDate? = null,
     @field:DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
     @field:Schema(description = "투찰 마감일 시작일. KST 날짜 기준", example = "2026-07-01", type = "string", format = "date")
     val bidCloseFrom: LocalDate? = null,
     @field:DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
     @field:Schema(description = "투찰 마감일 종료일. KST 날짜 기준", example = "2026-07-31", type = "string", format = "date")
     val bidCloseTo: LocalDate? = null,
+    @field:Min(0)
+    val estimatedPriceMin: Long? = null,
+    @field:Min(0)
+    val estimatedPriceMax: Long? = null,
     @field:Min(0)
     @field:Schema(description = "0부터 시작하는 page 번호", example = "0", defaultValue = "0", minimum = "0")
     val page: Int = BidNoticeListQuery.DEFAULT_PAGE,
@@ -33,10 +53,10 @@ data class BidNoticeListRequest(
     @field:Schema(description = "page 크기. 최대 100", example = "20", defaultValue = "20", minimum = "1", maximum = "100")
     val size: Int = BidNoticeListQuery.DEFAULT_SIZE,
     @field:Schema(
-        description = "정렬 조건. 1차 API는 투찰 마감일 오름차순만 지원한다.",
+        description = "정렬 조건.",
         example = "bidCloseAt,asc",
         defaultValue = "bidCloseAt,asc",
-        allowableValues = ["bidCloseAt,asc"],
+        allowableValues = ["bidCloseAt,asc", "noticePublishedAt,desc", "estimatedPrice,asc", "estimatedPrice,desc"],
     )
     val sort: String = BidNoticeListSort.BID_CLOSE_ASC.parameterValue,
 )
@@ -51,8 +71,18 @@ fun BidNoticeListRequest.toQuery(): BidNoticeListQuery {
 
     return BidNoticeListQuery(
         keyword = keyword?.trim()?.takeIf { it.isNotEmpty() },
+        bidTypes = bidTypes,
+        statuses = statuses,
+        progressStates = progressStates,
+        regionCodes = regionCodes,
+        industryCodes = industryCodes,
+        contractMethods = contractMethods,
+        noticePublishedFrom = noticePublishedFrom,
+        noticePublishedTo = noticePublishedTo,
         bidCloseFrom = bidCloseFrom,
         bidCloseTo = bidCloseTo,
+        estimatedPriceMin = estimatedPriceMin,
+        estimatedPriceMax = estimatedPriceMax,
         page = page,
         size = size,
         sort = parseSort(),
@@ -60,6 +90,9 @@ fun BidNoticeListRequest.toQuery(): BidNoticeListQuery {
 }
 
 private fun BidNoticeListRequest.validate() {
+    if (keyword != null && keyword.length > MAX_KEYWORD_LENGTH) {
+        invalidInput("keyword는 ${MAX_KEYWORD_LENGTH}자 이하여야 합니다.")
+    }
     if (page < 0) {
         invalidInput("page는 0 이상이어야 합니다.")
     }
@@ -69,8 +102,28 @@ private fun BidNoticeListRequest.validate() {
     if (bidCloseFrom != null && bidCloseTo != null && bidCloseFrom.isAfter(bidCloseTo)) {
         invalidInput("bidCloseFrom은 bidCloseTo보다 늦을 수 없습니다.")
     }
+    if (noticePublishedFrom != null && noticePublishedTo != null && noticePublishedFrom.isAfter(noticePublishedTo)) {
+        invalidInput("noticePublishedFrom은 noticePublishedTo보다 늦을 수 없습니다.")
+    }
+    if (estimatedPriceMin != null && estimatedPriceMax != null && estimatedPriceMin > estimatedPriceMax) {
+        invalidInput("estimatedPriceMin은 estimatedPriceMax보다 클 수 없습니다.")
+    }
+    validateCodes("regionCodes", regionCodes, MAX_REGION_CODES)
+    validateCodes("industryCodes", industryCodes, MAX_INDUSTRY_CODES)
     if (page.toLong() * size.toLong() > Int.MAX_VALUE) {
         invalidInput("page와 size 조합이 너무 큽니다.")
+    }
+}
+
+private fun validateCodes(
+    field: String,
+    values: Set<String>,
+    maxCount: Int,
+) {
+    if (values.size > maxCount ||
+        values.any { value -> value.isBlank() || value.length > MAX_CODE_LENGTH || !value.matches(CODE_PATTERN) }
+    ) {
+        invalidInput("$field 값이 허용 범위를 벗어났습니다.")
     }
 }
 
@@ -83,3 +136,9 @@ private fun invalidInput(message: String): Nothing =
         GlobalErrorCode.INVALID_INPUT_VALUE,
         message,
     )
+
+private const val MAX_REGION_CODES = 50
+private const val MAX_INDUSTRY_CODES = 100
+private const val MAX_KEYWORD_LENGTH = 100
+private const val MAX_CODE_LENGTH = 20
+private val CODE_PATTERN = Regex("[A-Za-z0-9_-]+")

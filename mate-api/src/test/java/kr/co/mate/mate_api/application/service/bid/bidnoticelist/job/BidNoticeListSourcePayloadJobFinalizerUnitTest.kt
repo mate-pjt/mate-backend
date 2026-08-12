@@ -21,6 +21,7 @@ import kr.co.mate.mate_api.application.service.bid.toUpsertCommands
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
@@ -393,6 +394,11 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             bidNtceOrd = "00",
             bidType = BidType.CONSTRUCTION,
             sourceVersionAt = OffsetDateTime.parse("2026-07-15T08:00:00+09:00").plusSeconds(index.toLong()),
+            noticeName = "공고 $index",
+            noticePublishedAt = OffsetDateTime.parse("2026-07-15T08:00:00+09:00").plusSeconds(index.toLong()),
+            qualificationRegistrationDeadlineAt = null,
+            contractMethod = ContractMethod.GENERAL,
+            successfulBidMethod = null,
             status = BidNoticeStatus.NORMAL,
             noticeChangedAt = null,
             changeReason = null,

@@ -88,13 +88,17 @@ data class BidNoticeDetailResult(
     )
 
     data class Schedule(
+        val noticePublishedAt: LocalDateTime? = null,
+        val bidQualificationRegistrationDeadlineAt: LocalDateTime? = null,
         val bidBeginAt: LocalDateTime?,
         val bidCloseAt: LocalDateTime?,
         val openAt: LocalDateTime?,
     )
 
     data class Industry(
+        val code: String? = null,
         val name: String,
+        val mappedToMaster: Boolean = false,
     )
 
     data class ParticipationRegion(

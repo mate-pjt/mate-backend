@@ -1,12 +1,15 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import io.swagger.v3.oas.annotations.media.Schema
+import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import java.math.BigDecimal
 import java.time.OffsetDateTime
 
@@ -29,6 +32,14 @@ data class BidNoticeSummaryResponse(
     val bidType: BidType,
     @field:Schema(description = "공고 상태", example = "NORMAL")
     val status: BidNoticeStatus,
+    @field:Schema(description = "조회 시점 기준 진행 상태", example = "OPEN")
+    val progressState: BidNoticeProgressState,
+    @field:Schema(description = "나라장터 공고 게시일시", example = "2026-07-01T09:00:00+09:00")
+    val noticePublishedAt: OffsetDateTime?,
+    @field:Schema(description = "입찰참가자격등록 마감일시", example = "2026-07-08T18:00:00+09:00")
+    val bidQualificationRegistrationDeadlineAt: OffsetDateTime?,
+    @field:Schema(description = "계약방법", example = "LIMITED")
+    val contractMethod: ContractMethod?,
     @field:Schema(description = "공고기관명", example = "대전보건대학교")
     val noticeAgencyName: String?,
     @field:Schema(description = "수요기관명", example = "대전보건대학교")
@@ -57,6 +68,27 @@ data class BidNoticeSummaryResponse(
     val participationRegionDisplayName: String?,
     @field:Schema(description = "목록 화면에 표시할 참가가능지역 목록")
     val participationRegions: List<ParticipationRegionSummaryResponse>,
+    @field:Schema(description = "면허제한에서 선정한 목록 표시용 대표 업종")
+    val representativeIndustry: IndustrySummaryResponse?,
+    @field:Schema(description = "공고에 연결된 distinct 업종 수", example = "2")
+    val industryCount: Int,
+    @field:Schema(description = "최신 개찰·낙찰 결과 요약")
+    val resultSummary: BidNoticeResultSummaryResponse?,
+)
+
+data class BidNoticeResultSummaryResponse(
+    val bidResultId: Long,
+    val status: BidNoticeResultStatus,
+    val winnerName: String?,
+    val successfulBidAmount: BigDecimal?,
+    val successfulBidRate: BigDecimal?,
+    val participantCount: Int?,
+)
+
+data class IndustrySummaryResponse(
+    val code: String?,
+    val name: String,
+    val mappedToMaster: Boolean,
 )
 
 /**

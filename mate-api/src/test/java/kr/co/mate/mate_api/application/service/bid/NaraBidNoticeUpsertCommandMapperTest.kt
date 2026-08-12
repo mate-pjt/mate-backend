@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.bid
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -26,6 +27,11 @@ class NaraBidNoticeUpsertCommandMapperTest {
                 bidNtceOrd = "03",
                 bidType = BidType.CONSTRUCTION,
                 sourceVersionAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
+                noticeName = "원본 payload 공고",
+                noticePublishedAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
+                qualificationRegistrationDeadlineAt = null,
+                contractMethod = ContractMethod.GENERAL,
+                successfulBidMethod = null,
                 status = BidNoticeStatus.NORMAL,
                 noticeChangedAt = null,
                 changeReason = null,
@@ -165,6 +171,11 @@ class NaraBidNoticeUpsertCommandMapperTest {
                 bidNtceOrd = "01",
                 bidType = BidType.CONSTRUCTION,
                 sourceVersionAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
+                noticeName = "원본 payload 공고",
+                noticePublishedAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
+                qualificationRegistrationDeadlineAt = null,
+                contractMethod = ContractMethod.GENERAL,
+                successfulBidMethod = null,
                 status = BidNoticeStatus.NORMAL,
                 noticeChangedAt = null,
                 changeReason = null,
@@ -200,6 +211,11 @@ class NaraBidNoticeUpsertCommandMapperTest {
                 bidNtceOrd = "00",
                 bidType = BidType.CONSTRUCTION,
                 sourceVersionAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
+                noticeName = "기본값 공고",
+                noticePublishedAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
+                qualificationRegistrationDeadlineAt = null,
+                contractMethod = ContractMethod.GENERAL,
+                successfulBidMethod = null,
                 status = BidNoticeStatus.NORMAL,
                 noticeChangedAt = null,
                 changeReason = null,
@@ -237,6 +253,11 @@ class NaraBidNoticeUpsertCommandMapperTest {
             bidNtceOrd = bidNtceOrd,
             bidType = bidType,
             sourceVersionAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
+            noticeName = noticeName,
+            noticePublishedAt = OffsetDateTime.parse("2026-06-23T08:00:00+09:00"),
+            qualificationRegistrationDeadlineAt = null,
+            contractMethod = ContractMethod.GENERAL,
+            successfulBidMethod = null,
             status = status,
             noticeChangedAt = noticeChangedAt,
             changeReason = changeReason,

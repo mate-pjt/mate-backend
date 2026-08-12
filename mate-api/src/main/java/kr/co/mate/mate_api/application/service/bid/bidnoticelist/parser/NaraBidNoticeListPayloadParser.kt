@@ -30,6 +30,7 @@ import java.time.format.DateTimeParseException
 class NaraBidNoticeListPayloadParser(
     private val attachmentUrlPolicy: NaraBidNoticeAttachmentUrlPolicy,
     private val metadataNormalizer: NaraBidNoticeListMetadataNormalizer,
+    private val displayMetadataNormalizer: NaraBidNoticeListDisplayMetadataNormalizer,
 ) {
     fun parse(
         payloadJson: JsonNode,
@@ -140,8 +141,24 @@ class NaraBidNoticeListPayloadParser(
         expectedBusinessType: BidType,
         metadata: NaraBidNoticeListMetadataNormalizer.Result.Success,
         attachments: List<NaraBidNoticeListParsedAttachment>,
-    ): ParsedItemResult =
-        when (
+    ): ParsedItemResult {
+        val displayMetadata =
+            when (val result = displayMetadataNormalizer.normalize(item)) {
+                is NaraBidNoticeListDisplayMetadataNormalizer.Result.Failure ->
+                    return ParsedItemResult.Failure(
+                        itemFailure(
+                            index,
+                            sourceItemKey(bidNtceNo, bidNtceOrd),
+                            result.errorCode,
+                            result.field,
+                            result.message,
+                            item,
+                        ),
+                    )
+                is NaraBidNoticeListDisplayMetadataNormalizer.Result.Success -> result
+            }
+
+        return when (
             val sourceVersion =
                 selectNaraBidNoticeSourceVersion(
                     chgDt = item.fieldText(CHG_DT),
@@ -166,6 +183,11 @@ class NaraBidNoticeListPayloadParser(
                                 bidNtceOrd = bidNtceOrd,
                                 bidType = expectedBusinessType,
                                 sourceVersionAt = sourceVersion.sourceVersionAt,
+                                noticeName = displayMetadata.noticeName,
+                                noticePublishedAt = displayMetadata.noticePublishedAt,
+                                qualificationRegistrationDeadlineAt = displayMetadata.qualificationRegistrationDeadlineAt,
+                                contractMethod = displayMetadata.contractMethod,
+                                successfulBidMethod = displayMetadata.successfulBidMethod,
                                 status = changeMetadata.status,
                                 noticeChangedAt = changeMetadata.noticeChangedAt,
                                 changeReason = changeMetadata.changeReason,
@@ -205,6 +227,7 @@ class NaraBidNoticeListPayloadParser(
                     ),
                 )
         }
+    }
 
     private fun validateItem(
         index: Int,

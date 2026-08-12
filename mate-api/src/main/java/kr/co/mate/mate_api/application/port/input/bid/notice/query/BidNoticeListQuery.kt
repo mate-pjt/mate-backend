@@ -1,5 +1,9 @@
 package kr.co.mate.mate_api.application.port.input.bid.notice.query
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import java.time.LocalDate
 
 /**
@@ -9,8 +13,18 @@ import java.time.LocalDate
  */
 data class BidNoticeListQuery(
     val keyword: String? = null,
+    val bidTypes: Set<BidType> = emptySet(),
+    val statuses: Set<BidNoticeStatus> = emptySet(),
+    val progressStates: Set<BidNoticeProgressState> = emptySet(),
+    val regionCodes: Set<String> = emptySet(),
+    val industryCodes: Set<String> = emptySet(),
+    val contractMethods: Set<ContractMethod> = emptySet(),
+    val noticePublishedFrom: LocalDate? = null,
+    val noticePublishedTo: LocalDate? = null,
     val bidCloseFrom: LocalDate? = null,
     val bidCloseTo: LocalDate? = null,
+    val estimatedPriceMin: Long? = null,
+    val estimatedPriceMax: Long? = null,
     val page: Int = DEFAULT_PAGE,
     val size: Int = DEFAULT_SIZE,
     val sort: BidNoticeListSort = BidNoticeListSort.BID_CLOSE_ASC,
@@ -31,4 +45,7 @@ enum class BidNoticeListSort(
     val parameterValue: String,
 ) {
     BID_CLOSE_ASC("bidCloseAt,asc"),
+    NOTICE_PUBLISHED_DESC("noticePublishedAt,desc"),
+    ESTIMATED_PRICE_ASC("estimatedPrice,asc"),
+    ESTIMATED_PRICE_DESC("estimatedPrice,desc"),
 }

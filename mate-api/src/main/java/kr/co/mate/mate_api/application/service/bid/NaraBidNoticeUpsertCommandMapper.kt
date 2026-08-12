@@ -17,7 +17,9 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
         bidNtceNo = bidNtceNo,
         bidNtceOrd = bidNtceOrd,
         sourceVersionAt = sourceVersionAt,
-        noticeName = rawItem.fieldText(BID_NTCE_NM) ?: "",
+        noticeName = noticeName,
+        noticePublishedAt = noticePublishedAt,
+        bidQualificationRegistrationDeadlineAt = qualificationRegistrationDeadlineAt,
         bidType = bidType,
         status = status,
         noticeChangedAt = noticeChangedAt,
@@ -34,6 +36,8 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
         orderingRegionName = orderingRegionName(rawItem.fieldText(RGN_DUTY_JNTCONTRCT_YN)),
         budgetAmount = rawItem.fieldLong(ASIGN_BDGT_AMT).toMoneyOrZero(),
         estimatedPrice = rawItem.fieldLong(PRESMPT_PRCE).toMoneyOrZero(),
+        contractMethod = contractMethod,
+        successfulBidMethod = successfulBidMethod,
         isLocalRestricted = rawItem.fieldText(BID_PRTCPT_LMT_YN).isYes(),
         isPqRequired = rawItem.fieldText(PQ_EVAL_YN).isYes(),
         isJointVentureMandatory = rawItem.fieldText(RGN_DUTY_JNTCONTRCT_YN).isYes(),
@@ -89,7 +93,6 @@ private fun JsonNode.textOrNull(): String? =
 private const val YES = "Y"
 private const val UNKNOWN_REGION_NAME = "기타(API 추가조회 필요)"
 
-private const val BID_NTCE_NM = "bidNtceNm"
 private const val BID_METHD_NM = "bidMethdNm"
 private const val BID_BEGIN_DT = "bidBeginDt"
 private const val BID_CLSE_DT = "bidClseDt"

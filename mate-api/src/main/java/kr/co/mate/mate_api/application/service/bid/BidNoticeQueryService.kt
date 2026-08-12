@@ -10,6 +10,8 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
+import java.time.OffsetDateTime
 
 /**
  * 공고 목록/상세 조회 use case를 구현한다.
@@ -21,10 +23,11 @@ import org.springframework.transaction.annotation.Transactional
 @Transactional(readOnly = true)
 class BidNoticeQueryService(
     private val bidNoticeQueryPort: BidNoticeQueryPort,
+    private val clock: Clock,
 ) : BidNoticeQueryUseCase {
     override fun getBidNotices(query: BidNoticeListQuery): BidNoticeListResult =
         bidNoticeQueryPort
-            .findPage(query.toPageQuery())
+            .findPage(query.toPageQuery(OffsetDateTime.now(clock)))
             .toListResult()
 
     override fun getBidNotice(query: BidNoticeDetailQuery): BidNoticeDetailResult =

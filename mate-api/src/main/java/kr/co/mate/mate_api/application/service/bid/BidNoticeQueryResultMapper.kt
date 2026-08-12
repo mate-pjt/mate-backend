@@ -3,13 +3,18 @@ package kr.co.mate.mate_api.application.service.bid
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeResultSummaryResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.IndustrySummaryResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.ParticipationRegionSummaryResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeIndustryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeParticipationRegionReadModel
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeResultSummaryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
+import java.time.OffsetDateTime
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailInputQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailPortQuery
 
@@ -18,14 +23,25 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetail
  *
  * `BidNoticeQueryService.getBidNotices`가 output port를 호출하기 직전에 사용한다.
  */
-internal fun BidNoticeListQuery.toPageQuery(): BidNoticePageQuery =
+internal fun BidNoticeListQuery.toPageQuery(requestedAt: OffsetDateTime): BidNoticePageQuery =
     BidNoticePageQuery(
         keyword = keyword,
+        bidTypes = bidTypes,
+        statuses = statuses,
+        progressStates = progressStates,
+        regionCodes = regionCodes,
+        industryCodes = industryCodes,
+        contractMethods = contractMethods,
+        noticePublishedFrom = noticePublishedFrom,
+        noticePublishedTo = noticePublishedTo,
         bidCloseFrom = bidCloseFrom,
         bidCloseTo = bidCloseTo,
+        estimatedPriceMin = estimatedPriceMin,
+        estimatedPriceMax = estimatedPriceMax,
         page = page,
         size = size,
         sort = sort,
+        requestedAt = requestedAt,
     )
 
 /**
@@ -62,6 +78,10 @@ private fun BidNoticeSummaryReadModel.toSummaryResult(): BidNoticeSummaryResult 
         noticeName = noticeName,
         bidType = bidType,
         status = status,
+        progressState = progressState,
+        noticePublishedAt = noticePublishedAt,
+        bidQualificationRegistrationDeadlineAt = bidQualificationRegistrationDeadlineAt,
+        contractMethod = contractMethod,
         noticeAgencyName = noticeAgencyName,
         demandAgencyName = demandAgencyName,
         bidBeginAt = bidBeginAt,
@@ -76,6 +96,9 @@ private fun BidNoticeSummaryReadModel.toSummaryResult(): BidNoticeSummaryResult 
         participationRegionStatus = participationRegionStatus,
         participationRegionDisplayName = participationRegionDisplayName,
         participationRegions = participationRegions.map { it.toSummaryResult() },
+        representativeIndustry = industries.firstOrNull()?.toSummaryResult(),
+        industryCount = industries.size,
+        resultSummary = resultSummary?.toSummaryResult(),
     )
 
 /**
@@ -140,12 +163,15 @@ internal fun BidNoticeDetailReadModel.toDetailResult(): BidNoticeDetailResult =
                 contractMethod = contractMethod,
                 successfulBidMethod = successfulBidMethod,
                 jointVentureMethod = jointVentureMethod,
+                industries = industries.map { it.toDetailResult() },
                 participationRegionStatus = participationRegionStatus,
                 participationRegionDisplayName = participationRegionDisplayName,
                 participationRegions = participationRegions.map { it.toDetailResult() },
             ),
         schedule =
             BidNoticeDetailResult.Schedule(
+                noticePublishedAt = noticePublishedAt,
+                bidQualificationRegistrationDeadlineAt = bidQualificationRegistrationDeadlineAt,
                 bidBeginAt = bidBeginAt,
                 bidCloseAt = bidCloseAt,
                 openAt = openAt,
@@ -170,3 +196,19 @@ private fun BidNoticeParticipationRegionReadModel.toDetailResult(): BidNoticeDet
         rawRegionName = rawRegionName,
         mappingStatus = mappingStatus,
     )
+
+private fun BidNoticeIndustryReadModel.toSummaryResult(): IndustrySummaryResult =
+    IndustrySummaryResult(code = code, name = name, mappedToMaster = mappedToMaster)
+
+private fun BidNoticeResultSummaryReadModel.toSummaryResult(): BidNoticeResultSummaryResult =
+    BidNoticeResultSummaryResult(
+        bidResultId = bidResultId,
+        status = status,
+        winnerName = winnerName,
+        successfulBidAmount = successfulBidAmount,
+        successfulBidRate = successfulBidRate,
+        participantCount = participantCount,
+    )
+
+private fun BidNoticeIndustryReadModel.toDetailResult(): BidNoticeDetailResult.Industry =
+    BidNoticeDetailResult.Industry(code = code, name = name, mappedToMaster = mappedToMaster)

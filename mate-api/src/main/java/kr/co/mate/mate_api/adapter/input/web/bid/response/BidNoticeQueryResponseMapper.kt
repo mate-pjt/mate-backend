@@ -94,6 +94,9 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
             ),
         schedule =
             BidNoticeDetailResponse.ScheduleResponse(
+                noticePublishedAt = schedule.noticePublishedAt.toResponseOffsetDateTime(),
+                bidQualificationRegistrationDeadlineAt =
+                    schedule.bidQualificationRegistrationDeadlineAt.toResponseOffsetDateTime(),
                 bidBeginAt = schedule.bidBeginAt.toResponseOffsetDateTime(),
                 bidCloseAt = schedule.bidCloseAt.toResponseOffsetDateTime(),
                 openAt = schedule.openAt.toResponseOffsetDateTime(),
@@ -118,6 +121,10 @@ private fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
         noticeName = noticeName,
         bidType = bidType,
         status = status,
+        progressState = progressState,
+        noticePublishedAt = noticePublishedAt.toResponseOffsetDateTime(),
+        bidQualificationRegistrationDeadlineAt = bidQualificationRegistrationDeadlineAt.toResponseOffsetDateTime(),
+        contractMethod = contractMethod,
         noticeAgencyName = noticeAgencyName,
         demandAgencyName = demandAgencyName,
         bidBeginAt = bidBeginAt.toResponseOffsetDateTime(),
@@ -132,10 +139,23 @@ private fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
         participationRegionStatus = participationRegionStatus,
         participationRegionDisplayName = participationRegionDisplayName,
         participationRegions = participationRegions.map { it.toResponse() },
+        representativeIndustry = representativeIndustry?.let { IndustrySummaryResponse(it.code, it.name, it.mappedToMaster) },
+        industryCount = industryCount,
+        resultSummary =
+            resultSummary?.let {
+                BidNoticeResultSummaryResponse(
+                    bidResultId = it.bidResultId,
+                    status = it.status,
+                    winnerName = it.winnerName,
+                    successfulBidAmount = it.successfulBidAmount,
+                    successfulBidRate = it.successfulBidRate,
+                    participantCount = it.participantCount,
+                )
+            },
     )
 
 private fun BidNoticeDetailResult.Industry.toResponse(): BidNoticeDetailResponse.IndustryResponse =
-    BidNoticeDetailResponse.IndustryResponse(name = name)
+    BidNoticeDetailResponse.IndustryResponse(code = code, name = name, mappedToMaster = mappedToMaster)
 
 private fun BidNoticeDetailResult.ParticipationRegion.toResponse(): BidNoticeDetailResponse.ParticipationRegionResponse =
     BidNoticeDetailResponse.ParticipationRegionResponse(

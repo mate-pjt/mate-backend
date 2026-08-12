@@ -19,6 +19,8 @@ data class BidNoticeUpsertCommand(
     val bidNtceOrd: String,
     val sourceVersionAt: OffsetDateTime,
     val noticeName: String,
+    val noticePublishedAt: OffsetDateTime? = null,
+    val bidQualificationRegistrationDeadlineAt: OffsetDateTime? = null,
     val bidType: BidType = BidType.CONSTRUCTION,
     val status: BidNoticeStatus = BidNoticeStatus.NORMAL,
     val noticeChangedAt: OffsetDateTime? = null,

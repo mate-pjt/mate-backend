@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
@@ -125,6 +126,11 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
                                     bidNtceOrd = "00",
                                     bidType = BidType.CONSTRUCTION,
                                     sourceVersionAt = OffsetDateTime.parse("2026-07-15T08:00:00+09:00"),
+                                    noticeName = "롤백 공고",
+                                    noticePublishedAt = OffsetDateTime.parse("2026-07-15T08:00:00+09:00"),
+                                    qualificationRegistrationDeadlineAt = null,
+                                    contractMethod = ContractMethod.GENERAL,
+                                    successfulBidMethod = null,
                                     status = BidNoticeStatus.NORMAL,
                                     noticeChangedAt = null,
                                     changeReason = null,
@@ -188,6 +194,11 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
                 bidNtceOrd = key.bidNtceOrd,
                 bidType = BidType.CONSTRUCTION,
                 sourceVersionAt = oldVersion.plusSeconds(1),
+                noticeName = "신규 공고",
+                noticePublishedAt = oldVersion.plusSeconds(1),
+                qualificationRegistrationDeadlineAt = null,
+                contractMethod = ContractMethod.GENERAL,
+                successfulBidMethod = null,
                 status = BidNoticeStatus.NORMAL,
                 noticeChangedAt = null,
                 changeReason = null,

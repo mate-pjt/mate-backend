@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.result.BidNoticeListSourcePayloadResult
 import kr.co.mate.mate_api.application.service.bid.attachment.NaraBidNoticeAttachmentUrlPolicy
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeDetailUrlPolicy
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListDisplayMetadataNormalizer
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListMetadataNormalizer
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListPayloadParser
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
@@ -24,6 +25,7 @@ class BidNoticeListSourcePayloadPreparationServiceTest {
             NaraBidNoticeListPayloadParser(
                 NaraBidNoticeAttachmentUrlPolicy(),
                 NaraBidNoticeListMetadataNormalizer(NaraBidNoticeDetailUrlPolicy()),
+                NaraBidNoticeListDisplayMetadataNormalizer(),
             ),
             clock,
         )
@@ -68,6 +70,9 @@ class BidNoticeListSourcePayloadPreparationServiceTest {
                   "bidNtceNo":"2026000001",
                   "bidNtceOrd":"00",
                   "bidNtceNm":"첨부 공고",
+                  "bidNtceDt":"2026-08-01 10:00:00",
+                  "bidQlfctRgstDt":"2026-08-01 18:00:00",
+                  "cntrctCnclsMthdNm":"제한경쟁",
                   "ntceKindNm":"등록공고",
                   "rgstDt":"2026-08-01 10:00:00",
                   "ntceSpecFileNm4":"공고.pdf",

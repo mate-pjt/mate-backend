@@ -11,6 +11,8 @@ class BidNotice(
     val bidNtceNo: String,
     bidNtceOrd: String,
     noticeName: String,
+    noticePublishedAt: LocalDateTime? = null,
+    bidQualificationRegistrationDeadlineAt: LocalDateTime? = null,
     bidType: BidType = BidType.CONSTRUCTION,
     status: BidNoticeStatus = BidNoticeStatus.NORMAL,
     noticeChangedAt: LocalDateTime? = null,
@@ -47,6 +49,12 @@ class BidNotice(
         protected set
 
     var noticeName: String = noticeName
+        protected set
+
+    var noticePublishedAt: LocalDateTime? = noticePublishedAt
+        protected set
+
+    var bidQualificationRegistrationDeadlineAt: LocalDateTime? = bidQualificationRegistrationDeadlineAt
         protected set
 
     var bidType: BidType = bidType
@@ -148,6 +156,8 @@ class BidNotice(
         // Kotlin의 run/apply 활용보다는 명시적 할당이 명확함
         this.bidNtceOrd = updated.bidNtceOrd
         this.noticeName = updated.noticeName
+        this.noticePublishedAt = updated.noticePublishedAt
+        this.bidQualificationRegistrationDeadlineAt = updated.bidQualificationRegistrationDeadlineAt
         this.bidType = updated.bidType
         this.status = updated.status
         this.noticeChangedAt = updated.noticeChangedAt
