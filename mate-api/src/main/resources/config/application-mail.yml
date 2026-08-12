@@ -3,20 +3,25 @@ spring:
     activate:
       on-profile: local
 
+  # Local mail is captured by Mailpit unless an external SMTP server is explicitly configured.
   mail:
-    host: smtp.gmail.com
-    port: 587
-    username: ${MAIL_USERNAME:test@gmail.com}
-    password: ${MAIL_PASSWORD:test}
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
     properties:
       mail:
         smtp:
-          auth: true
+          auth: ${MAIL_SMTP_AUTH:false}
           connectiontimeout: ${MAIL_CONNECTION_TIMEOUT:5000}
           timeout: ${MAIL_READ_TIMEOUT:5000}
           writetimeout: ${MAIL_WRITE_TIMEOUT:5000}
           starttls:
-            enable: true
+            enable: ${MAIL_STARTTLS_ENABLE:false}
+management:
+  health:
+    mail:
+      enabled: false
 
 ---
 spring:
@@ -38,6 +43,17 @@ spring:
           writetimeout: ${MAIL_WRITE_TIMEOUT:5000}
           starttls:
             enable: true
+management:
+  endpoint:
+    health:
+      group:
+        mail:
+          include: smtp
+          show-components: never
+          show-details: never
+  health:
+    mail:
+      enabled: true
 
 ---
 spring:
@@ -59,6 +75,17 @@ spring:
           writetimeout: ${MAIL_WRITE_TIMEOUT:5000}
           starttls:
             enable: true
+management:
+  endpoint:
+    health:
+      group:
+        mail:
+          include: smtp
+          show-components: never
+          show-details: never
+  health:
+    mail:
+      enabled: true
 
 ---
 spring:
@@ -77,3 +104,7 @@ spring:
           connectiontimeout: 1000
           timeout: 1000
           writetimeout: 1000
+management:
+  health:
+    mail:
+      enabled: false
