@@ -177,7 +177,7 @@ class BidNoticeResultPagePreparationServiceTest {
         val item = (result.items as BidNoticeResultPreparedItems.ReservePrices).values.single()
 
         assertThat(item.declaredReservePriceCount).isEqualTo(1)
-        assertThat(item.sequenceNo).isEqualTo(1)
+        assertThat(item.candidate?.sequenceNo).isEqualTo(1)
         assertThat(item.selected).isTrue()
     }
 
@@ -190,6 +190,34 @@ class BidNoticeResultPagePreparationServiceTest {
 
         assertThat(result.itemFailures.single().errorCode).isEqualTo(NaraBidResultParseErrorCode.INVALID_NUMBER)
         assertThat(result.itemFailures.single().errorField).isEqualTo("totRsrvtnPrceNum")
+    }
+
+    @Test
+    @DisplayName("선택형 후보 필드가 모두 비어 있으면 예비가격 공통값만 정규화한다")
+    fun prepare_reservePriceMetadataOnly_returnsNormalizedItemWithoutCandidate() {
+        val result =
+            prepare(
+                noticeContext(BidNoticeResultSourceOperation.GET_OPENG_RESULT_LIST_INFO_CNSTWK_PREPAR_PC_DETAIL),
+                reserveMetadataOnlyItem(),
+            ) as BidNoticeResultPagePreparationResult.Page
+        val item = (result.items as BidNoticeResultPreparedItems.ReservePrices).values.single()
+
+        assertThat(item.plannedPrice).isEqualByComparingTo("44216598")
+        assertThat(item.declaredReservePriceCount).isEqualTo(1)
+        assertThat(item.candidate).isNull()
+    }
+
+    @Test
+    @DisplayName("복수예가순번과 기초예정가격 중 하나만 있으면 item failure다")
+    fun prepare_reservePriceIncompleteCandidatePair_returnsInvalidFieldPair() {
+        val result =
+            prepare(
+                noticeContext(BidNoticeResultSourceOperation.GET_OPENG_RESULT_LIST_INFO_CNSTWK_PREPAR_PC_DETAIL),
+                """{${key()},"totRsrvtnPrceNum":"1","compnoRsrvtnPrceSno":"1","bsisPlnprc":"","drwtYn":"N","inptDt":"2026-08-12 12:30:00"}""",
+            ) as BidNoticeResultPagePreparationResult.Page
+
+        assertThat(result.itemFailures.single().errorCode).isEqualTo(NaraBidResultParseErrorCode.INVALID_FIELD_PAIR)
+        assertThat(result.itemFailures.single().errorField).isEqualTo("compnoRsrvtnPrceSno")
     }
 
     @Test
@@ -403,4 +431,7 @@ class BidNoticeResultPagePreparationServiceTest {
         sequence: Int,
     ) =
         """{${key()},"totRsrvtnPrceNum":"$declaredCount","compnoRsrvtnPrceSno":"$sequence","bsisPlnprc":"1000000","drwtYn":"Y","inptDt":"2026-08-12 12:30:00"}"""
+
+    private fun reserveMetadataOnlyItem() =
+        """{${key()},"plnprc":"44216598","totRsrvtnPrceNum":"1","compnoRsrvtnPrceSno":"","bsisPlnprc":"","drwtYn":"N","inptDt":"2026-08-12 12:30:00"}"""
 }

@@ -66,6 +66,51 @@ class BidNoticeResultReserveWholeSetWriterTest {
         assertThat(activePrices(conflicting.resultId)).isZero()
     }
 
+    @Test
+    fun `후보가 없는 정상 행은 기존 후보를 비우고 공통 메타데이터만 반영한다`() {
+        val fixture = fixture("METADATA-ONLY")
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_result_reserve_prices
+                (bid_result_id, sequence_no, candidate_price, selected, last_source_payload_id,
+                 last_target_id, source_operation)
+            VALUES (?, 1, 1000, false, ?, ?, ?)
+            """.trimIndent(),
+            fixture.resultId,
+            fixture.payloadId,
+            fixture.targetId,
+            OPERATION.name,
+        )
+        metadataOnlyStaging(fixture)
+
+        assertThat(writer.finalize(command(fixture.targetId))).isEqualTo(BidNoticeResultWholeSetFinalizeResult.APPLIED)
+        assertThat(activePrices(fixture.resultId)).isZero()
+        assertThat(
+            jdbc.queryForObject(
+                "SELECT planned_price FROM bid_notice_results WHERE id = ?",
+                java.math.BigDecimal::class.java,
+                fixture.resultId,
+            ),
+        ).isEqualByComparingTo("44216598".toBigDecimal())
+        assertThat(
+            jdbc.queryForObject(
+                "SELECT declared_reserve_price_count FROM bid_notice_results WHERE id = ?",
+                Int::class.java,
+                fixture.resultId,
+            ),
+        ).isEqualTo(1)
+    }
+
+    @Test
+    fun `후보 행과 metadata-only 행이 섞이면 영구 실패한다`() {
+        val fixture = fixture("MIXED")
+        staging(fixture, 1, "1000", selected = false, declared = 1)
+        metadataOnlyStaging(fixture, sourceItemIndex = 1)
+
+        assertThrows<NaraSourcePayloadJobPermanentException> { writer.finalize(command(fixture.targetId)) }
+        assertThat(activePrices(fixture.resultId)).isZero()
+    }
+
     private fun fixture(key: String): Fixture {
         val runId =
             id(
@@ -154,6 +199,27 @@ class BidNoticeResultReserveWholeSetWriterTest {
             selected,
             declared,
             commonPrice.toBigDecimal(),
+        )
+    }
+
+    private fun metadataOnlyStaging(
+        fixture: Fixture,
+        sourceItemIndex: Int = 0,
+    ) {
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_result_reserve_price_staging_rows
+                (target_id, source_payload_id, source_operation, source_page_no, source_item_index,
+                 bid_notice_id, bid_clsfc_no, rbid_no, source_version_at, sequence_no, candidate_price,
+                 selected, declared_reserve_price_count, planned_price, winner_selection_basis)
+            VALUES (?, ?, ?, 1, ?, ?, '1', '001', ?, NULL, NULL, false, 1, 44216598, 'LOWEST')
+            """.trimIndent(),
+            fixture.targetId,
+            fixture.payloadId,
+            OPERATION.name,
+            sourceItemIndex,
+            fixture.noticeId,
+            VERSION,
         )
     }
 

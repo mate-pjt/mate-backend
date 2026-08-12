@@ -16,20 +16,28 @@ class ReservePriceNormalizer(
         itemIndex: Int,
         item: JsonNode,
     ): NaraBidResultNormalizedItem {
-        val declaredCount = support.fieldReader.requiredNonNegativeInt(item, DECLARED_COUNT)
-        if (declaredCount !in 1..15) {
+        val declaredCount = support.fieldReader.optionalNonNegativeInt(item, DECLARED_COUNT)
+        if (declaredCount != null && declaredCount !in 0..15) {
             throw NaraBidResultItemParseException(
                 NaraBidResultParseErrorCode.INVALID_NUMBER,
                 DECLARED_COUNT,
-                "totRsrvtnPrceNum 값은 1..15여야 합니다.",
+                "totRsrvtnPrceNum 값은 0..15여야 합니다.",
             )
         }
-        val sequenceNo = support.fieldReader.requiredNonNegativeInt(item, SEQUENCE_NO)
-        if (sequenceNo !in 1..15) {
+        val sequenceNo = support.fieldReader.optionalNonNegativeInt(item, SEQUENCE_NO)
+        if (sequenceNo != null && sequenceNo !in 1..15) {
             throw NaraBidResultItemParseException(
                 NaraBidResultParseErrorCode.INVALID_NUMBER,
                 SEQUENCE_NO,
                 "compnoRsrvtnPrceSno 값은 1..15여야 합니다.",
+            )
+        }
+        val candidatePrice = support.fieldReader.optionalNonNegativeDecimal(item, CANDIDATE_PRICE)
+        if ((sequenceNo == null) != (candidatePrice == null)) {
+            throw NaraBidResultItemParseException(
+                NaraBidResultParseErrorCode.INVALID_FIELD_PAIR,
+                SEQUENCE_NO,
+                "compnoRsrvtnPrceSno와 bsisPlnprc는 함께 제공되어야 합니다.",
             )
         }
         return NaraBidResultReservePriceItem(
@@ -39,8 +47,13 @@ class ReservePriceNormalizer(
             plannedPrice = support.fieldReader.optionalNonNegativeDecimal(item, PLANNED_PRICE),
             baseAmount = support.fieldReader.optionalNonNegativeDecimal(item, BASE_AMOUNT),
             declaredReservePriceCount = declaredCount,
-            sequenceNo = sequenceNo,
-            candidatePrice = support.fieldReader.requiredNonNegativeDecimal(item, CANDIDATE_PRICE),
+            candidate =
+                sequenceNo?.let {
+                    NaraBidResultReservePriceCandidate(
+                        sequenceNo = it,
+                        price = requireNotNull(candidatePrice),
+                    )
+                },
             selected = support.fieldReader.requiredYn(item, SELECTED),
             drawCount = support.fieldReader.optionalNonNegativeInt(item, DRAW_COUNT),
             winnerSelectionBasis = support.fieldReader.optionalText(item, WINNER_SELECTION_BASIS, 200),
