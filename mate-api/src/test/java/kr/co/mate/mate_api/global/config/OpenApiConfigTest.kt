@@ -47,6 +47,67 @@ class OpenApiConfigTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.type").value("http"))
             .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"))
+            .andExpect(jsonPath("$.components.securitySchemes.userAccessJwt.type").value("http"))
+            .andExpect(jsonPath("$.components.securitySchemes.userAccessJwt.bearerFormat").value("JWT"))
+            .andExpect(jsonPath("$.components.securitySchemes.refreshCookieAuth.type").value("apiKey"))
+            .andExpect(jsonPath("$.components.securitySchemes.refreshCookieAuth.in").value("cookie"))
+            .andExpect(jsonPath("$.components.securitySchemes.refreshCookieAuth.name").value("mate_refresh_token"))
+            .andExpect(jsonPath("$.paths['/api/v1/auth/token/refresh'].post.security[0].refreshCookieAuth").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/logout'].post.security[0]").isEmpty())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/logout'].post.security[1].refreshCookieAuth").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.security").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.security").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/bid-notices'].get.security").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/industries'].get.security").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.tags[0]").value("이메일 인증 API"))
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.summary").value("이메일 인증번호 발송"))
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.description").isNotEmpty)
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.responses['409']").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.responses['429']").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.responses['503']").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.responses['502']").doesNotExist())
+            .andExpect(
+                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/resend'].post.summary")
+                    .value("이메일 인증번호 재발송"),
+            ).andExpect(
+                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/resend'].post.responses['400']")
+                    .exists(),
+            ).andExpect(
+                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/resend'].post.responses['410']")
+                    .exists(),
+            ).andExpect(
+                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/resend'].post.responses['503']")
+                    .exists(),
+            ).andExpect(
+                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/confirm'].post.summary")
+                    .value("이메일 인증번호 확인"),
+            ).andExpect(
+                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/confirm'].post.responses['400']").exists(),
+            ).andExpect(
+                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/confirm'].post.responses['409']").exists(),
+            ).andExpect(
+                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/confirm'].post.responses['410']").exists(),
+            ).andExpect(
+                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/confirm'].post.responses['429']").exists(),
+            ).andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.tags[0]").value("회원가입 API"))
+            .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.summary").value("회원가입"))
+            .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.description").isNotEmpty)
+            .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.responses['400']").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.responses['409']").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.responses['410']").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.tags[0]").value("로그인 API"))
+            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.summary").value("비밀번호 로그인"))
+            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.description").isNotEmpty)
+            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.responses['403']").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.responses['429']").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/token/refresh'].post.tags[0]").value("브라우저 세션 API"))
+            .andExpect(jsonPath("$.paths['/api/v1/auth/token/refresh'].post.summary").value("브라우저 세션 갱신"))
+            .andExpect(jsonPath("$.paths['/api/v1/auth/token/refresh'].post.description").isNotEmpty)
+            .andExpect(jsonPath("$.paths['/api/v1/auth/token/refresh'].post.responses['401']").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/token/refresh'].post.responses['403']").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/logout'].post.summary").value("현재 브라우저 로그아웃"))
+            .andExpect(jsonPath("$.paths['/api/v1/auth/logout'].post.responses['403']").exists())
             .andExpect(jsonPath("$.paths['/internal/v1/nara/source-payloads'].post.responses['400'].description").exists())
             .andExpect(jsonPath("$.paths['/internal/v1/nara/source-payloads'].post.responses['401'].description").exists())
             .andExpect(jsonPath("$.paths['/internal/v1/nara/source-payloads'].post.responses['403'].description").exists())

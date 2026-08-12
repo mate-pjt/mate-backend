@@ -5,6 +5,36 @@ spring:
       request-timeout: ${MATE_HTTP_ASYNC_REQUEST_TIMEOUT:5m}
 
 mate:
+  auth:
+    verification-code-validity: 3m
+    signup-grant-validity: 10m
+    refresh-session-validity: 7d
+    resend-after: 60s
+    mail-from: ${MATE_AUTH_MAIL_FROM:no-reply@mate.local}
+    cleanup:
+      cron: ${MATE_AUTH_CLEANUP_CRON:0 0 4 * * *}
+      zone: ${MATE_AUTH_CLEANUP_ZONE:UTC}
+      batch-size: ${MATE_AUTH_CLEANUP_BATCH_SIZE:500}
+      max-batches-per-run: ${MATE_AUTH_CLEANUP_MAX_BATCHES_PER_RUN:20}
+      pending-send-timeout: ${MATE_AUTH_CLEANUP_PENDING_SEND_TIMEOUT:15m}
+      challenge-retention: ${MATE_AUTH_CLEANUP_CHALLENGE_RETENTION:7d}
+      counter-retention: ${MATE_AUTH_CLEANUP_COUNTER_RETENTION:48h}
+      session-retention: ${MATE_AUTH_CLEANUP_SESSION_RETENTION:365d}
+      lock-at-least-for: ${MATE_AUTH_CLEANUP_LOCK_AT_LEAST_FOR:5s}
+      lock-at-most-for: ${MATE_AUTH_CLEANUP_LOCK_AT_MOST_FOR:30m}
+    http:
+      refresh-cookie-secure: true
+      refresh-origin-required: true
+    rate-limits:
+      email-send-hourly-limit: 5
+      email-send-daily-limit: 10
+      ip-send-hourly-limit: 30
+      ip-send-daily-limit: 100
+      ip-verification-failure-limit: 50
+      ip-verification-failure-window: 10m
+      email-ip-login-failure-limit: 5
+      ip-login-failure-limit: 50
+      login-failure-window: 15m
   api:
     nara-market:
       base-url: https://apis.data.go.kr/1230000
@@ -20,9 +50,9 @@ mate:
       retry-delay: ${MATE_AIRFLOW_RETRY_DELAY:500}
 
   jwt:
-    secret: ${JWT_SECRET:local-dev-secret-key-must-be-at-least-256-bits-long-for-hs256}
-    access-token-expiry: 1800000
-    refresh-token-expiry: 604800000
+    issuer: mate-api
+    audience: mate-web
+    access-token-validity: 30m
 
   internal-api:
     ingestion-token: ${MATE_BACKEND_INGESTION_TOKEN:}
@@ -51,3 +81,51 @@ mate:
       max-redirects: ${MATE_ATTACHMENT_MAX_REDIRECTS:3}
       max-open-attempts: ${MATE_ATTACHMENT_MAX_OPEN_ATTEMPTS:2}
       max-concurrent-streams: ${MATE_ATTACHMENT_MAX_CONCURRENT_STREAMS:8}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "local | test"
+server:
+  forward-headers-strategy: none
+mate:
+  auth:
+    verification-hmac-key: bG9jYWwtdmVyaWZpY2F0aW9uLWhtYWMta2V5LTMyLWJ5dGVzISE=
+    rate-limit-hmac-key: bG9jYWwtcmF0ZS1saW1pdC1obWFjLWtleS0zMi1ieXRlcyEhISE=
+    http:
+      frontend-origin: http://localhost:3000
+      refresh-cookie-secure: false
+      refresh-origin-required: false
+      forwarded-headers-enabled: false
+      trusted-proxy-cidrs: ""
+  jwt:
+    current-key:
+      id: local-access-v1
+      base64-key: QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=
+
+---
+spring:
+  config:
+    activate:
+      on-profile: "dev | prod"
+server:
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      remote-ip-header: X-Forwarded-For
+      protocol-header: X-Forwarded-Proto
+      internal-proxies: ${MATE_TRUSTED_PROXY_CIDRS:}
+mate:
+  auth:
+    mail-from: ${MATE_AUTH_MAIL_FROM}
+    verification-hmac-key: ${MATE_AUTH_VERIFICATION_HMAC_KEY}
+    rate-limit-hmac-key: ${MATE_AUTH_RATE_LIMIT_HMAC_KEY}
+    http:
+      frontend-origin: ${MATE_FRONTEND_ORIGIN}
+      forwarded-headers-enabled: true
+      trusted-proxy-cidrs: ${MATE_TRUSTED_PROXY_CIDRS:}
+  jwt:
+    current-key:
+      id: ${MATE_AUTH_JWT_CURRENT_KEY_ID}
+      base64-key: ${MATE_AUTH_JWT_CURRENT_BASE64_KEY}

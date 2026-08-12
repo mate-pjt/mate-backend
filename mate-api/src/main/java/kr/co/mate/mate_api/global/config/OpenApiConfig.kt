@@ -7,6 +7,7 @@ import io.swagger.v3.oas.models.info.Info
 import io.swagger.v3.oas.models.responses.ApiResponse
 import io.swagger.v3.oas.models.security.SecurityRequirement
 import io.swagger.v3.oas.models.security.SecurityScheme
+import kr.co.mate.mate_api.adapter.input.web.auth.BrowserSessionController
 import org.springdoc.core.customizers.OperationCustomizer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -32,6 +33,18 @@ class OpenApiConfig {
                             .type(SecurityScheme.Type.HTTP)
                             .scheme("bearer")
                             .bearerFormat("internal-token"),
+                    ).addSecuritySchemes(
+                        USER_ACCESS_JWT,
+                        SecurityScheme()
+                            .type(SecurityScheme.Type.HTTP)
+                            .scheme("bearer")
+                            .bearerFormat("JWT"),
+                    ).addSecuritySchemes(
+                        REFRESH_COOKIE_AUTH,
+                        SecurityScheme()
+                            .type(SecurityScheme.Type.APIKEY)
+                            .`in`(SecurityScheme.In.COOKIE)
+                            .name("mate_refresh_token"),
                     ),
             )
 
@@ -40,7 +53,7 @@ class OpenApiConfig {
         OperationCustomizer { operation, handlerMethod ->
             operation
                 .addCommonErrorResponses()
-                .applyInternalApiSecurity(handlerMethod)
+                .applyAuthenticationSecurity(handlerMethod)
         }
 
     private fun Operation.addCommonErrorResponses(): Operation {
@@ -50,22 +63,30 @@ class OpenApiConfig {
         return this
     }
 
-    private fun Operation.applyInternalApiSecurity(handlerMethod: HandlerMethod): Operation {
-        if (!handlerMethod.isInternalApi()) {
+    private fun Operation.applyAuthenticationSecurity(handlerMethod: HandlerMethod): Operation {
+        if (handlerMethod.isInternalOrAdminApi()) {
+            responses.addApiResponse("401", ApiResponse().description("내부 API 인증 실패"))
+            responses.addApiResponse("403", ApiResponse().description("내부 API 접근 권한 없음"))
+            addSecurityItem(SecurityRequirement().addList(BEARER_AUTH))
             return this
         }
 
-        responses.addApiResponse("401", ApiResponse().description("내부 API 인증 실패"))
-        responses.addApiResponse("403", ApiResponse().description("내부 API 접근 권한 없음"))
-        addSecurityItem(SecurityRequirement().addList(BEARER_AUTH))
+        if (handlerMethod.beanType == BrowserSessionController::class.java) {
+            when (handlerMethod.method.name) {
+                "refresh" -> addSecurityItem(SecurityRequirement().addList(REFRESH_COOKIE_AUTH))
+                "logout" -> {
+                    addSecurityItem(SecurityRequirement())
+                    addSecurityItem(SecurityRequirement().addList(REFRESH_COOKIE_AUTH))
+                }
+            }
+            return this
+        }
 
         return this
     }
 
-    private fun HandlerMethod.isInternalApi(): Boolean =
-        beanType
-            .requestMappingPaths()
-            .any { it.startsWith("/internal") }
+    private fun HandlerMethod.isInternalOrAdminApi(): Boolean =
+        beanType.requestMappingPaths().any { it.startsWith("/internal") || it.startsWith("/api/v1/admin") }
 
     private fun Class<*>.requestMappingPaths(): List<String> =
         AnnotatedElementUtils
@@ -83,5 +104,7 @@ class OpenApiConfig {
 
     private companion object {
         private const val BEARER_AUTH = "bearerAuth"
+        private const val USER_ACCESS_JWT = "userAccessJwt"
+        private const val REFRESH_COOKIE_AUTH = "refreshCookieAuth"
     }
 }

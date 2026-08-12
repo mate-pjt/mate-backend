@@ -5,9 +5,6 @@ spring:
   jooq:
     sql-dialect: postgres
 
-  profiles:
-    active: local
-
   threads:
     virtual:
       enabled: true

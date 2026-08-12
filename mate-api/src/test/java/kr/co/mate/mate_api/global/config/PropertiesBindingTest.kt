@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.global.config
 
 import kr.co.mate.mate_api.global.config.properties.AirflowProperties
+import kr.co.mate.mate_api.global.config.properties.AuthenticationCleanupProperties
+import kr.co.mate.mate_api.global.config.properties.AuthenticationHttpProperties
 import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
 import kr.co.mate.mate_api.global.config.properties.JwtProperties
 import kr.co.mate.mate_api.global.config.properties.NaraMarketProperties
@@ -15,11 +17,21 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import java.time.Duration
 
 class PropertiesBindingTest {
-    private val contextRunner =
+    private val unprofiledContextRunner =
         ApplicationContextRunner()
             .withInitializer(ConfigDataApplicationContextInitializer())
             .withConfiguration(AutoConfigurations.of(ConfigurationPropertiesAutoConfiguration::class.java))
             .withUserConfiguration(AppConfig::class.java)
+
+    private val contextRunner = unprofiledContextRunner.withPropertyValues("spring.profiles.active=local")
+
+    @Test
+    @DisplayName("프로필을 명시하지 않으면 개발용 인증 key 없이 시작에 실패한다")
+    fun authenticationPropertiesRequireExplicitProfile() {
+        unprofiledContextRunner.run { context ->
+            assertThat(context).hasFailed()
+        }
+    }
 
     @Test
     @DisplayName("구매품목 수동 Airflow 기본 DAG ID는 pipeline dag_id와 일치한다")
@@ -37,11 +49,92 @@ class PropertiesBindingTest {
         contextRunner.run { context ->
             val jwtProperties = context.getBean(JwtProperties::class.java)
 
-            assertThat(jwtProperties.secret).isNotBlank()
-            assertThat(jwtProperties.accessTokenExpiry).isEqualTo(1800000)
-            assertThat(jwtProperties.refreshTokenExpiry).isEqualTo(604800000)
-            assertThat(jwtProperties.refreshTokenExpiry).isGreaterThan(jwtProperties.accessTokenExpiry)
+            assertThat(jwtProperties.issuer).isEqualTo("mate-api")
+            assertThat(jwtProperties.audience).isEqualTo("mate-web")
+            assertThat(jwtProperties.accessTokenValidity).isEqualTo(Duration.ofMinutes(30))
+            assertThat(jwtProperties.currentSigningKey().id).isEqualTo("local-access-v1")
+            assertThat(jwtProperties.previousVerificationKey()).isNull()
         }
+    }
+
+    @Test
+    @DisplayName("브라우저 인증 HTTP 설정이 local profile 값으로 바인딩된다")
+    fun authenticationHttpPropertiesBinding() {
+        contextRunner.run { context ->
+            val properties = context.getBean(AuthenticationHttpProperties::class.java)
+
+            assertThat(properties.frontendOrigin).isEqualTo("http://localhost:3000")
+            assertThat(properties.refreshCookieSecure).isFalse()
+            assertThat(properties.refreshOriginRequired).isFalse()
+        }
+    }
+
+    @Test
+    @DisplayName("인증 cleanup 설정이 bounded 기본값으로 바인딩된다")
+    fun authenticationCleanupPropertiesBinding() {
+        contextRunner.run { context ->
+            val properties = context.getBean(AuthenticationCleanupProperties::class.java)
+
+            assertThat(properties.cron).isEqualTo("0 0 4 * * *")
+            assertThat(properties.zone).isEqualTo("UTC")
+            assertThat(properties.batchSize).isEqualTo(500)
+            assertThat(properties.maxBatchesPerRun).isEqualTo(20)
+            assertThat(properties.pendingSendTimeout).isEqualTo(Duration.ofMinutes(15))
+            assertThat(properties.challengeRetention).isEqualTo(Duration.ofDays(7))
+            assertThat(properties.counterRetention).isEqualTo(Duration.ofHours(48))
+            assertThat(properties.sessionRetention).isEqualTo(Duration.ofDays(365))
+        }
+    }
+
+    @Test
+    @DisplayName("인증 cleanup 설정은 batch와 실행 횟수의 하한·상한 위반을 각각 거부한다")
+    fun authenticationCleanupPropertiesRejectsBounds() {
+        contextRunner
+            .withPropertyValues(
+                "mate.auth.cleanup.batch-size=0",
+            ).run { context -> assertThat(context).hasFailed() }
+        contextRunner
+            .withPropertyValues(
+                "mate.auth.cleanup.batch-size=1001",
+            ).run { context -> assertThat(context).hasFailed() }
+        contextRunner
+            .withPropertyValues(
+                "mate.auth.cleanup.max-batches-per-run=0",
+            ).run { context -> assertThat(context).hasFailed() }
+        contextRunner
+            .withPropertyValues(
+                "mate.auth.cleanup.max-batches-per-run=101",
+            ).run { context -> assertThat(context).hasFailed() }
+    }
+
+    @Test
+    @DisplayName("인증 cleanup 설정은 lock 최소 시간이 최대 시간보다 큰 값을 거부한다")
+    fun authenticationCleanupPropertiesRejectsInvalidLockRange() {
+        contextRunner
+            .withPropertyValues(
+                "mate.auth.cleanup.lock-at-least-for=31m",
+                "mate.auth.cleanup.lock-at-most-for=30m",
+            ).run { context -> assertThat(context).hasFailed() }
+    }
+
+    @Test
+    @DisplayName("인증 cleanup 설정은 0 duration을 거부한다")
+    fun authenticationCleanupPropertiesRejectsZeroDuration() {
+        contextRunner
+            .withPropertyValues(
+                "mate.auth.cleanup.pending-send-timeout=0s",
+            ).run { context -> assertThat(context).hasFailed() }
+    }
+
+    @Test
+    @DisplayName("인증 cleanup 설정은 잘못된 cron과 timezone을 각각 거부한다")
+    fun authenticationCleanupPropertiesRejectsInvalidSchedule() {
+        contextRunner
+            .withPropertyValues("mate.auth.cleanup.cron=invalid")
+            .run { context -> assertThat(context).hasFailed() }
+        contextRunner
+            .withPropertyValues("mate.auth.cleanup.zone=Not/AZone")
+            .run { context -> assertThat(context).hasFailed() }
     }
 
     @Test

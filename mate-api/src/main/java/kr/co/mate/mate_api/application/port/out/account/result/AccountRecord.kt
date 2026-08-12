@@ -18,4 +18,12 @@ data class AccountRecord(
     val createdAt: OffsetDateTime,
     val updatedAt: OffsetDateTime,
     val deletedAt: OffsetDateTime?,
-)
+) {
+    /** DB에서 읽은 BCrypt 비밀번호 hash가 Account record logging에 노출되지 않게 한다. */
+    override fun toString(): String =
+        "AccountRecord(" +
+            "id=$id, email=$email, passwordHash=[REDACTED], name=$name, mobilePhone=$mobilePhone, " +
+            "profileImageUrl=$profileImageUrl, emailVerifiedAt=$emailVerifiedAt, " +
+            "twoFactorEnabled=$twoFactorEnabled, status=$status, createdAt=$createdAt, " +
+            "updatedAt=$updatedAt, deletedAt=$deletedAt)"
+}
