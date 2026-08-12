@@ -103,9 +103,8 @@ data class NaraBidResultReservePriceItem(
     override val sourceVersionAt: OffsetDateTime,
     val plannedPrice: BigDecimal?,
     val baseAmount: BigDecimal?,
-    val declaredReservePriceCount: Int,
-    val sequenceNo: Int,
-    val candidatePrice: BigDecimal,
+    val declaredReservePriceCount: Int?,
+    val candidate: NaraBidResultReservePriceCandidate?,
     val selected: Boolean,
     val drawCount: Int?,
     val winnerSelectionBasis: String?,
@@ -115,3 +114,8 @@ data class NaraBidResultReservePriceItem(
     val plannedPricePureConstructionCost: BigDecimal?,
     override val rawItemJson: JsonNode,
 ) : NaraBidResultNormalizedItem
+
+data class NaraBidResultReservePriceCandidate(
+    val sequenceNo: Int,
+    val price: BigDecimal,
+)

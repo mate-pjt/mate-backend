@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResul
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultOpeningSummaryItem
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultParticipantItem
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultRebidItem
+import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultReservePriceCandidate
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultReservePriceItem
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
@@ -144,8 +145,7 @@ class BidNoticeResultPersistenceCommandMapperTest {
             BigDecimal("1100"),
             BigDecimal("1000"),
             15,
-            1,
-            BigDecimal("990"),
+            NaraBidResultReservePriceCandidate(1, BigDecimal("990")),
             true,
             2,
             "기준",

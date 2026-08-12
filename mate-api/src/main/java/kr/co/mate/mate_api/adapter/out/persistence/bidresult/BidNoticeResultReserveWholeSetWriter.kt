@@ -14,7 +14,7 @@ import org.jooq.DSLContext
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 
-/** reserve staging의 실행별 공통값과 sequence 완결성을 검증한 뒤 전체 목록을 교체한다. */
+/** reserve staging의 공통값과 선택적인 후보 sequence를 검증한 뒤 전체 목록을 교체한다. */
 @Component
 class BidNoticeResultReserveWholeSetWriter(
     private val dsl: DSLContext,
@@ -53,11 +53,7 @@ class BidNoticeResultReserveWholeSetWriter(
         if (declared.size != 1 || versions.size != 1 || commonHashes.size != 1) {
             conflict("reserve 공통 증거가 서로 다릅니다.")
         }
-        val expected = required(declared.single(), "reserve 선언 건수가 없습니다.")
-        val sequences = rows.map { required(it.sequenceNo, "reserve 순번이 없습니다.") }
-        if (sequences.distinct().size != sequences.size || sequences.toSet() != (1..expected).toSet()) {
-            conflict("reserve sequence가 중복되거나 누락됐습니다.")
-        }
+        val candidateRows = validateCandidates(rows, declared.single())
         val resultId =
             resolveResult(
                 required(key.first, "reserve 공고 ID가 없습니다."),
@@ -65,8 +61,9 @@ class BidNoticeResultReserveWholeSetWriter(
                 required(key.third, "reserve 재입찰번호가 없습니다."),
                 command.finalizedAt,
             )
-        val ordered = rows.sortedBy { it.sequenceNo }
-        val hash = fingerprint.create(ordered.map(::rowValues))
+        val ordered = candidateRows.sortedBy { it.sequenceNo }
+        val fingerprintRows = ordered.ifEmpty { rows }
+        val hash = fingerprint.create(fingerprintRows.map(::rowValues))
         return stateStore.apply(
             resultId,
             command,
@@ -74,8 +71,29 @@ class BidNoticeResultReserveWholeSetWriter(
             hash,
         ) {
             replacePrices(resultId, command, ordered)
-            applyCommon(resultId, ordered.first(), command.finalizedAt)
+            applyCommon(resultId, rows.first(), command.finalizedAt)
         }
+    }
+
+    private fun validateCandidates(
+        rows: List<BidNoticeResultReservePriceStagingRowsRecord>,
+        declaredCount: Int?,
+    ): List<BidNoticeResultReservePriceStagingRowsRecord> {
+        val candidateRows = rows.filter { it.sequenceNo != null && it.candidatePrice != null }
+        if (candidateRows.isEmpty()) {
+            if (rows.size != 1 || rows.any { it.sequenceNo != null || it.candidatePrice != null }) {
+                conflict("reserve metadata-only 증거가 중복되거나 후보와 불완전하게 섞였습니다.")
+            }
+            return emptyList()
+        }
+        if (candidateRows.size != rows.size) conflict("reserve 후보와 metadata-only 증거가 섞였습니다.")
+
+        val expected = declaredCount ?: candidateRows.size
+        val sequences = candidateRows.map { required(it.sequenceNo, "reserve 순번이 없습니다.") }
+        if (sequences.distinct().size != sequences.size || sequences.toSet() != (1..expected).toSet()) {
+            conflict("reserve sequence가 중복되거나 누락됐습니다.")
+        }
+        return candidateRows
     }
 
     private fun resolveResult(
