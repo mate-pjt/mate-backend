@@ -1,8 +1,15 @@
 package kr.co.mate.mate_api.global.config
 
+import kr.co.mate.mate_api.global.config.properties.AccountBusinessConnectionEnrichmentJobProperties
 import kr.co.mate.mate_api.global.config.properties.AirflowProperties
 import kr.co.mate.mate_api.global.config.properties.AuthenticationCleanupProperties
 import kr.co.mate.mate_api.global.config.properties.AuthenticationHttpProperties
+import kr.co.mate.mate_api.global.config.properties.BusinessVerificationJobProperties
+import kr.co.mate.mate_api.global.config.properties.BusinessVerificationNaraProperties
+import kr.co.mate.mate_api.global.config.properties.BusinessVerificationNtsProperties
+import kr.co.mate.mate_api.global.config.properties.CompanyDocumentCleanupProperties
+import kr.co.mate.mate_api.global.config.properties.CompanyDocumentOcrProperties
+import kr.co.mate.mate_api.global.config.properties.CompanyDocumentStorageProperties
 import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
 import kr.co.mate.mate_api.global.config.properties.JwtProperties
 import kr.co.mate.mate_api.global.config.properties.NaraMarketProperties
@@ -67,6 +74,132 @@ class PropertiesBindingTest {
             assertThat(properties.refreshCookieSecure).isFalse()
             assertThat(properties.refreshOriginRequired).isFalse()
         }
+    }
+
+    @Test
+    @DisplayName("회사 문서 저장소 local 설정은 소비자별 MinIO endpoint와 고정 서명 시간으로 바인딩된다")
+    fun companyDocumentStoragePropertiesBinding() {
+        contextRunner.run { context ->
+            val properties = context.getBean(CompanyDocumentStorageProperties::class.java)
+
+            assertThat(properties.endpoint.toString()).isEqualTo("http://localhost:9000")
+            assertThat(properties.ocrEndpoint.toString()).isEqualTo("http://minio:9000")
+            assertThat(properties.bucket).isEqualTo("mate-local-company-documents")
+            assertThat(properties.pathStyleAccess).isTrue()
+            assertThat(properties.sseRequired).isFalse()
+            assertThat(properties.presignDuration).isEqualTo(Duration.ofMinutes(10))
+            assertThat(properties.ocrPresignDuration).isEqualTo(Duration.ofMinutes(2))
+            assertThat(properties.sessionDuration).isEqualTo(Duration.ofMinutes(30))
+            assertThat(properties.apiCallTimeout).isEqualTo(Duration.ofSeconds(5))
+            assertThat(properties.apiCallAttemptTimeout).isEqualTo(Duration.ofSeconds(3))
+            assertThat(properties.versioningRequired).isTrue()
+            assertThat(properties.toString()).doesNotContain("mate-local-access", "mate-local-secret")
+        }
+    }
+
+    @Test
+    @DisplayName("회사 문서 OCR local 설정은 30초 호출과 45초 lease를 사용하고 token을 숨긴다")
+    fun companyDocumentOcrPropertiesBinding() {
+        contextRunner.run { context ->
+            val properties = context.getBean(CompanyDocumentOcrProperties::class.java)
+
+            assertThat(properties.baseUrl.toString()).isEqualTo("http://localhost:8100")
+            assertThat(properties.connectTimeout).isEqualTo(Duration.ofSeconds(3))
+            assertThat(properties.readTimeout).isEqualTo(Duration.ofSeconds(30))
+            assertThat(properties.leaseDuration).isEqualTo(Duration.ofSeconds(45))
+            assertThat(properties.toString()).doesNotContain(properties.internalToken)
+        }
+    }
+
+    @Test
+    @DisplayName("회사 문서 cleanup local 설정은 enabled이고 무제한 재시도 cap과 lease를 바인딩한다")
+    fun companyDocumentCleanupPropertiesBinding() {
+        contextRunner.run { context ->
+            val properties = context.getBean(CompanyDocumentCleanupProperties::class.java)
+
+            assertThat(properties.schedulerEnabled).isTrue()
+            assertThat(properties.leaseDuration).isEqualTo(Duration.ofMinutes(10))
+            assertThat(properties.fixedDelay).isEqualTo(Duration.ofMinutes(1))
+            assertThat(properties.firstRetryDelay).isEqualTo(Duration.ofMinutes(1))
+            assertThat(properties.secondRetryDelay).isEqualTo(Duration.ofMinutes(5))
+            assertThat(properties.thirdRetryDelay).isEqualTo(Duration.ofMinutes(15))
+            assertThat(properties.fourthRetryDelay).isEqualTo(Duration.ofHours(1))
+            assertThat(properties.fifthRetryDelay).isEqualTo(Duration.ofHours(6))
+            assertThat(properties.retryDelayCap).isEqualTo(Duration.ofHours(24))
+        }
+    }
+
+    @Test
+    @DisplayName("회사 문서 cleanup scheduler는 test profile에서만 비활성화된다")
+    fun companyDocumentCleanupSchedulerDisabledForTestProfile() {
+        unprofiledContextRunner
+            .withPropertyValues("spring.profiles.active=test")
+            .run { context ->
+                assertThat(context.getBean(CompanyDocumentCleanupProperties::class.java).schedulerEnabled).isFalse()
+            }
+    }
+
+    @Test
+    @DisplayName("공식 사업자 검증 API 설정은 분리된 timeout과 응답 제한을 사용하고 key를 숨긴다")
+    fun businessVerificationPropertiesBinding() {
+        contextRunner.run { context ->
+            val nts = context.getBean(BusinessVerificationNtsProperties::class.java)
+            val nara = context.getBean(BusinessVerificationNaraProperties::class.java)
+            val job = context.getBean(BusinessVerificationJobProperties::class.java)
+
+            assertThat(nts.baseUrl.toString()).isEqualTo("https://api.odcloud.kr/api/nts-businessman/v1")
+            assertThat(nts.connectTimeout).isEqualTo(Duration.ofSeconds(3))
+            assertThat(nts.readTimeout).isEqualTo(Duration.ofSeconds(10))
+            assertThat(nts.maxResponseBytes).isEqualTo(262_144)
+            assertThat(nara.baseUrl.toString()).isEqualTo("https://apis.data.go.kr/1230000/ao/UsrInfoService02")
+            assertThat(nara.pageSize).isEqualTo(100)
+            assertThat(nara.maxPages).isEqualTo(20)
+            assertThat(job.leaseDuration).isEqualTo(Duration.ofMinutes(5))
+            assertThat(nts.toString()).contains("serviceKey=[REDACTED]")
+            assertThat(nara.toString()).contains("serviceKey=[REDACTED]")
+        }
+    }
+
+    @Test
+    @DisplayName("번호-only connection 보강 worker 설정은 5분 lease와 bounded scheduler lock을 사용한다")
+    fun accountBusinessConnectionEnrichmentPropertiesBinding() {
+        contextRunner.run { context ->
+            val properties = context.getBean(AccountBusinessConnectionEnrichmentJobProperties::class.java)
+
+            assertThat(properties.leaseDuration).isEqualTo(Duration.ofMinutes(5))
+            assertThat(properties.fixedDelay).isEqualTo(Duration.ofSeconds(1))
+            assertThat(properties.lockAtLeastFor).isEqualTo(Duration.ofMillis(100))
+            assertThat(properties.lockAtMostFor).isEqualTo(Duration.ofMinutes(6))
+        }
+    }
+
+    @Test
+    @DisplayName("번호-only connection 보강 worker lease는 5분을 초과할 수 없다")
+    fun accountBusinessConnectionEnrichmentPropertiesRejectsLongLease() {
+        contextRunner
+            .withPropertyValues("mate.account-business-connection.enrichment-job.lease-duration=301s")
+            .run { context -> assertThat(context).hasFailed() }
+    }
+
+    @Test
+    @DisplayName("회사 문서 저장소 credential은 access key와 secret key를 함께 요구한다")
+    fun companyDocumentStoragePropertiesRejectsPartialCredentials() {
+        contextRunner
+            .withPropertyValues("mate.company-document.storage.secret-key=")
+            .run { context -> assertThat(context).hasFailed() }
+    }
+
+    @Test
+    @DisplayName("회사 문서 저장소는 bucket versioning과 bounded 호출 timeout을 요구한다")
+    fun companyDocumentStoragePropertiesRequireVersioningAndValidTimeouts() {
+        contextRunner
+            .withPropertyValues("mate.company-document.storage.versioning-required=false")
+            .run { context -> assertThat(context).hasFailed() }
+        contextRunner
+            .withPropertyValues(
+                "mate.company-document.storage.api-call-timeout=2s",
+                "mate.company-document.storage.api-call-attempt-timeout=3s",
+            ).run { context -> assertThat(context).hasFailed() }
     }
 
     @Test

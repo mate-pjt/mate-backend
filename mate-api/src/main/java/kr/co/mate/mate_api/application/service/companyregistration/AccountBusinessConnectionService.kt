@@ -1,0 +1,91 @@
+package kr.co.mate.mate_api.application.service.companyregistration
+
+import kr.co.mate.mate_api.application.port.input.companyregistration.AccountBusinessConnectionPrimaryIndustryResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.AccountBusinessConnectionResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.ClearCurrentAccountBusinessConnectionUseCase
+import kr.co.mate.mate_api.application.port.input.companyregistration.CreateAccountBusinessConnectionCommand
+import kr.co.mate.mate_api.application.port.input.companyregistration.CreateAccountBusinessConnectionUseCase
+import kr.co.mate.mate_api.application.port.input.companyregistration.GetCurrentAccountBusinessConnectionUseCase
+import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionClearOutcome
+import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCreationOutcome
+import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCurrentRecord
+import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionPersistencePort
+import kr.co.mate.mate_api.application.port.out.companyregistration.ClearAccountBusinessConnectionPersistenceCommand
+import kr.co.mate.mate_api.application.port.out.companyregistration.CreateAccountBusinessConnectionPersistenceCommand
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
+import kr.co.mate.mate_api.global.exception.AccountErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.springframework.stereotype.Service
+import java.time.Clock
+import java.time.OffsetDateTime
+import java.util.UUID
+
+/** ACTIVE Account의 번호-only 연결을 회사 membership과 분리해 생성·조회·해제한다. */
+@Service
+class AccountBusinessConnectionService(
+    private val persistencePort: AccountBusinessConnectionPersistencePort,
+    private val digester: CompanyOnboardingRequestDigester,
+    private val clock: Clock,
+) : CreateAccountBusinessConnectionUseCase,
+    GetCurrentAccountBusinessConnectionUseCase,
+    ClearCurrentAccountBusinessConnectionUseCase {
+    override fun create(command: CreateAccountBusinessConnectionCommand): AccountBusinessConnectionResult {
+        val businessNumber = BusinessNumber.of(command.rawBusinessNumber)
+        val outcome =
+            persistencePort.create(
+                CreateAccountBusinessConnectionPersistenceCommand(
+                    connectionId = UUID.randomUUID(),
+                    enrichmentJobId = UUID.randomUUID(),
+                    accountId = command.accountId,
+                    businessNumber = businessNumber,
+                    idempotencyKey = command.idempotencyKey,
+                    requestDigest = digester.digestNumberOnly(businessNumber),
+                    connectedAt = OffsetDateTime.now(clock),
+                ),
+            )
+        return when (outcome) {
+            is AccountBusinessConnectionCreationOutcome.Accepted -> outcome.current.toResult()
+            AccountBusinessConnectionCreationOutcome.AccountNotActive -> throw MateException(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
+            AccountBusinessConnectionCreationOutcome.AccountAlreadyHasCompany ->
+                throw MateException(AccountBusinessConnectionErrorCode.ACCOUNT_ALREADY_HAS_COMPANY)
+            AccountBusinessConnectionCreationOutcome.BusinessAlreadyVerified ->
+                throw MateException(AccountBusinessConnectionErrorCode.COMPANY_ALREADY_VERIFIED)
+            AccountBusinessConnectionCreationOutcome.ActiveConnectionConflict ->
+                throw MateException(AccountBusinessConnectionErrorCode.CONNECTION_CONFLICT)
+            AccountBusinessConnectionCreationOutcome.IdempotencyConflict ->
+                throw MateException(AccountBusinessConnectionErrorCode.IDEMPOTENCY_CONFLICT)
+        }
+    }
+
+    override fun get(accountId: Long): AccountBusinessConnectionResult =
+        persistencePort.findCurrent(accountId)?.toResult()
+            ?: throw MateException(AccountBusinessConnectionErrorCode.NOT_FOUND)
+
+    override fun clear(accountId: Long) {
+        when (
+            persistencePort.clearCurrent(
+                ClearAccountBusinessConnectionPersistenceCommand(accountId, OffsetDateTime.now(clock)),
+            )
+        ) {
+            is AccountBusinessConnectionClearOutcome.Cleared,
+            AccountBusinessConnectionClearOutcome.NotConnected,
+            -> Unit
+            AccountBusinessConnectionClearOutcome.AccountNotActive -> throw MateException(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
+        }
+    }
+
+    private fun AccountBusinessConnectionCurrentRecord.toResult(): AccountBusinessConnectionResult =
+        AccountBusinessConnectionResult(
+            connectionId = connection.id,
+            businessNumber = connection.businessNumber.value,
+            connectionStatus = connection.status,
+            verificationStatus = identityStatus,
+            enrichmentStatus = enrichmentStatus,
+            primaryIndustry =
+                primaryIndustry?.let {
+                    AccountBusinessConnectionPrimaryIndustryResult(it.industryId, it.code, it.name, it.enrichedAt)
+                },
+            connectedAt = connection.connectedAt,
+        )
+}

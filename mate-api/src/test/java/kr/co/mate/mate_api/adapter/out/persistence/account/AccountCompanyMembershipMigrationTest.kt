@@ -229,16 +229,26 @@ class AccountCompanyMembershipMigrationTest {
             .isInstanceOf(DataAccessException::class.java)
     }
 
-    private fun insertCompany(businessNumber: String): Long =
-        jdbcTemplate.queryForObject(
-            """
-            INSERT INTO companies (type, company_name, business_number, representative_name)
-            VALUES ('CONSTRUCTION', '마이그레이션 테스트 회사', ?, '대표자')
-            RETURNING id
-            """.trimIndent(),
-            Long::class.java,
-            businessNumber,
-        ) ?: error("마이그레이션 테스트 회사를 저장할 수 없습니다.")
+    private fun insertCompany(businessNumber: String): Long {
+        val hasVerificationStatus = "verification_status" in columnNames("companies")
+        val sql =
+            if (hasVerificationStatus) {
+                """
+                INSERT INTO companies
+                    (type, company_name, business_number, representative_name, verification_status)
+                VALUES ('CONSTRUCTION', '마이그레이션 테스트 회사', ?, '대표자', 'LEGACY')
+                RETURNING id
+                """.trimIndent()
+            } else {
+                """
+                INSERT INTO companies (type, company_name, business_number, representative_name)
+                VALUES ('CONSTRUCTION', '마이그레이션 테스트 회사', ?, '대표자')
+                RETURNING id
+                """.trimIndent()
+            }
+        return jdbcTemplate.queryForObject(sql, Long::class.java, businessNumber)
+            ?: error("마이그레이션 테스트 회사를 저장할 수 없습니다.")
+    }
 
     private fun insertMember(companyId: Long): Long =
         jdbcTemplate.queryForObject(

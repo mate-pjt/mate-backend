@@ -1,0 +1,710 @@
+package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
+
+import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistenceOutcome
+import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistencePort
+import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
+import kr.co.mate.mate_api.domain.account.enums.AccountStatus
+import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionClearReason
+import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
+import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
+import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.domain.company.enums.CompanyType
+import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryRequirement
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustrySource
+import kr.co.mate.mate_api.generated.jooq.tables.records.AccountBusinessConnectionsRecord
+import kr.co.mate.mate_api.generated.jooq.tables.records.BusinessRegistrationVerificationResultsRecord
+import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS
+import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_IDENTITIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_REGISTRATION_OCR_RESULTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_REGISTRATION_VERIFICATION_JOBS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_REGISTRATION_VERIFICATION_RESULTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_REGISTRATION_REQUESTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.Condition
+import org.jooq.DSLContext
+import org.jooq.Record
+import org.jooq.impl.DSL
+import org.postgresql.util.PSQLException
+import org.springframework.dao.DataAccessException
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.stereotype.Repository
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.util.UUID
+
+/** 공식 proposal을 company·최초 ADMIN·문서 인증·connection 종료와 함께 확정하는 jOOQ adapter다. */
+@Repository
+class CompanyRegistrationPersistenceAdapter(
+    private val dsl: DSLContext,
+) : CompanyRegistrationPersistencePort {
+    /** 예상 충돌도 transaction 밖에서 outcome으로 바꿔 중간 write가 commit되지 않게 한다. */
+    override fun register(command: RegisterVerifiedCompanyPersistenceCommand): CompanyRegistrationPersistenceOutcome =
+        try {
+            dsl.transactionResult { configuration -> register(DSL.using(configuration), command) }
+        } catch (exception: RegistrationOutcomeException) {
+            exception.outcome
+        } catch (exception: DataIntegrityViolationException) {
+            mapConstraintViolation(exception)
+        } catch (exception: DataAccessException) {
+            mapConstraintViolation(exception)
+        }
+
+    private fun register(
+        tx: DSLContext,
+        command: RegisterVerifiedCompanyPersistenceCommand,
+    ): CompanyRegistrationPersistenceOutcome.Registered {
+        val accountStatus = tx.lockAccountStatus(command.accountId) ?: abort(CompanyRegistrationPersistenceOutcome.AccountNotActive)
+        if (accountStatus != AccountStatus.ACTIVE.name) abort(CompanyRegistrationPersistenceOutcome.AccountNotActive)
+
+        tx.findRegistrationRequest(command.accountId, command.idempotencyKey)?.let { request ->
+            if (!request.matches(command)) abort(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
+            return CompanyRegistrationPersistenceOutcome.Registered(
+                companyId = required(request[COMPANY_REGISTRATION_REQUESTS.COMPANY_ID], "등록 결과 회사 ID가 없습니다."),
+                membershipId =
+                    required(
+                        request[COMPANY_REGISTRATION_REQUESTS.MEMBERSHIP_ID],
+                        "등록 결과 membership ID가 없습니다.",
+                    ),
+                replayed = true,
+            )
+        }
+
+        if (tx.hasActiveMembership(command.accountId)) {
+            abort(CompanyRegistrationPersistenceOutcome.AccountAlreadyHasCompany)
+        }
+        val proposal = tx.lockOwnedProposal(command) ?: abort(CompanyRegistrationPersistenceOutcome.NotFound)
+        val current = tx.requireCurrentProposal(proposal, command)
+
+        tx.findUploaderActiveBusinessNumber(command.accountId)?.let { activeBusinessNumber ->
+            if (activeBusinessNumber != current.identity.businessNumber.value) {
+                abort(CompanyRegistrationPersistenceOutcome.ActiveConnectionBusinessNumberConflict)
+            }
+        }
+
+        val registeredAt = tx.databaseNow()
+        tx.ensureUnverifiedIdentity(current.identity.businessNumber, registeredAt)
+        val selectedIndustry = tx.lockAndResolvePrimaryIndustry(proposal.result, command)
+        val lockedConnections = tx.lockAffectedConnections(command.accountId, current.identity.businessNumber)
+        val terminalConnections = classifyConnections(lockedConnections, command.accountId, current.identity.businessNumber)
+        val lockedJobIds = tx.lockAndValidateEnrichmentJobs(terminalConnections.allConnectionIds)
+
+        val companyId = tx.insertVerifiedCompany(command, current.identity, registeredAt)
+        val membershipId = tx.insertAdminMembership(command.accountId, companyId, registeredAt)
+        tx.insertPrimaryCompanyIndustry(companyId, selectedIndustry.industryId, registeredAt)
+        tx.attachDocument(command, companyId, registeredAt)
+        tx.verifyDocumentVersion(command, registeredAt)
+        tx.verifyIdentity(current.identity.businessNumber, companyId, command.versionId, registeredAt)
+        tx.terminateConnections(
+            terminal = terminalConnections,
+            lockedJobIds = lockedJobIds,
+            uploaderAccountId = command.accountId,
+            businessNumber = current.identity.businessNumber,
+            registeredAt = registeredAt,
+        )
+        tx.insertRegistrationRequest(command, current.identity.businessNumber, selectedIndustry, companyId, membershipId, registeredAt)
+
+        return CompanyRegistrationPersistenceOutcome.Registered(companyId, membershipId, replayed = false)
+    }
+
+    private fun DSLContext.lockAccountStatus(accountId: Long): String? =
+        select(ACCOUNTS.STATUS)
+            .from(ACCOUNTS)
+            .where(ACCOUNTS.ID.eq(accountId))
+            .and(ACCOUNTS.DELETED_AT.isNull)
+            .forUpdate()
+            .fetchOne(ACCOUNTS.STATUS)
+
+    private fun DSLContext.findRegistrationRequest(
+        accountId: Long,
+        idempotencyKey: UUID,
+    ): Record? =
+        selectFrom(COMPANY_REGISTRATION_REQUESTS)
+            .where(COMPANY_REGISTRATION_REQUESTS.ACCOUNT_ID.eq(accountId))
+            .and(COMPANY_REGISTRATION_REQUESTS.IDEMPOTENCY_KEY.eq(idempotencyKey))
+            .fetchOne()
+
+    private fun Record.matches(command: RegisterVerifiedCompanyPersistenceCommand): Boolean =
+        this[COMPANY_REGISTRATION_REQUESTS.REQUEST_DIGEST]?.trim() == command.requestDigest.value &&
+            this[COMPANY_REGISTRATION_REQUESTS.PROPOSAL_ID] == command.proposalId.value &&
+            this[COMPANY_REGISTRATION_REQUESTS.PROPOSAL_REVISION] == command.proposalRevision.value &&
+            this[COMPANY_REGISTRATION_REQUESTS.DOCUMENT_ID] == command.documentId &&
+            this[COMPANY_REGISTRATION_REQUESTS.VERSION_ID] == command.versionId
+
+    private fun DSLContext.hasActiveMembership(accountId: Long): Boolean =
+        fetchExists(
+            selectOne()
+                .from(COMPANY_MEMBERSHIPS)
+                .where(COMPANY_MEMBERSHIPS.ACCOUNT_ID.eq(accountId))
+                .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name)),
+        )
+
+    /** result·version·document만 잠그며 job/OCR 누락은 이후 NOT_READY로 분류한다. */
+    private fun DSLContext.lockOwnedProposal(command: RegisterVerifiedCompanyPersistenceCommand): LockedProposal? {
+        val record =
+            select(
+                BUSINESS_REGISTRATION_VERIFICATION_RESULTS.asterisk(),
+                COMPANY_DOCUMENT_VERSIONS.ID,
+                COMPANY_DOCUMENT_VERSIONS.DOCUMENT_ID,
+                COMPANY_DOCUMENT_VERSIONS.STATUS,
+                COMPANY_DOCUMENTS.ID,
+                COMPANY_DOCUMENTS.COMPANY_ID,
+                COMPANY_DOCUMENTS.CURRENT_VERSION_ID,
+            ).from(BUSINESS_REGISTRATION_VERIFICATION_RESULTS)
+                .join(COMPANY_DOCUMENT_VERSIONS)
+                .on(COMPANY_DOCUMENT_VERSIONS.ID.eq(BUSINESS_REGISTRATION_VERIFICATION_RESULTS.VERSION_ID))
+                .join(COMPANY_DOCUMENTS)
+                .on(COMPANY_DOCUMENTS.ID.eq(COMPANY_DOCUMENT_VERSIONS.DOCUMENT_ID))
+                .where(BUSINESS_REGISTRATION_VERIFICATION_RESULTS.ID.eq(command.proposalId.value))
+                .and(COMPANY_DOCUMENTS.ID.eq(command.documentId))
+                .and(COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID.eq(command.accountId))
+                .and(COMPANY_DOCUMENTS.STATUS.eq(ACTIVE_DOCUMENT_STATUS))
+                .and(COMPANY_DOCUMENTS.DELETED_AT.isNull)
+                .forUpdate()
+                .fetchOne()
+                ?: return null
+        return LockedProposal(
+            result = record.into(BUSINESS_REGISTRATION_VERIFICATION_RESULTS),
+            versionId = required(record[COMPANY_DOCUMENT_VERSIONS.ID], "잠근 문서 version ID가 없습니다."),
+            versionDocumentId =
+                required(record[COMPANY_DOCUMENT_VERSIONS.DOCUMENT_ID], "잠근 문서 version의 document ID가 없습니다."),
+            versionStatus = required(record[COMPANY_DOCUMENT_VERSIONS.STATUS], "잠근 문서 version 상태가 없습니다."),
+            documentId = required(record[COMPANY_DOCUMENTS.ID], "잠근 문서 ID가 없습니다."),
+            documentCompanyId = record[COMPANY_DOCUMENTS.COMPANY_ID],
+            currentVersionId = required(record[COMPANY_DOCUMENTS.CURRENT_VERSION_ID], "현재 문서 version ID가 없습니다."),
+        )
+    }
+
+    private fun DSLContext.requireCurrentProposal(
+        proposal: LockedProposal,
+        command: RegisterVerifiedCompanyPersistenceCommand,
+    ): CurrentProposal {
+        val result = proposal.result
+        val resultVersionId = required(result.versionId, "제안 version ID가 없습니다.")
+        val resultRevision = result.proposalRevision
+        if (resultRevision != command.proposalRevision.value) {
+            abort(CompanyRegistrationPersistenceOutcome.ProposalRevisionConflict)
+        }
+        if (
+            resultRevision < 1 ||
+            resultVersionId != command.versionId ||
+            proposal.versionId != resultVersionId ||
+            proposal.currentVersionId != resultVersionId ||
+            proposal.versionDocumentId != proposal.documentId ||
+            proposal.versionStatus != CompanyDocumentVersionStatus.COMPANY_CONFIRMATION_REQUIRED.name ||
+            proposal.documentCompanyId != null ||
+            result.outcome != ACCEPTED_OUTCOME ||
+            result.ntsAuthenticityStatus != MATCHED_AUTHENTICITY ||
+            result.ntsBusinessStatus != ACTIVE_BUSINESS_STATUS ||
+            result.naraLookupStatus !in CURRENT_NARA_STATUSES ||
+            (result.primaryIndustryId == null) != (result.primaryNaraIndustryCode == null)
+        ) {
+            abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
+        }
+
+        val verificationJobId = required(result.verificationJobId, "제안 검증 job ID가 없습니다.")
+        val ocrResultId = required(result.ocrResultId, "제안 OCR 결과 ID가 없습니다.")
+        val resultDigest = required(result.resultDigest, "제안 결과 digest가 없습니다.")
+        val job =
+            selectFrom(BUSINESS_REGISTRATION_VERIFICATION_JOBS)
+                .where(BUSINESS_REGISTRATION_VERIFICATION_JOBS.ID.eq(verificationJobId))
+                .fetchOne()
+                ?: abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
+        if (
+            job.versionId != resultVersionId ||
+            job.ocrResultId != ocrResultId ||
+            job.status != SUCCEEDED_JOB_STATUS ||
+            job.resultDigest != resultDigest
+        ) {
+            abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
+        }
+        val ocr =
+            selectFrom(BUSINESS_REGISTRATION_OCR_RESULTS)
+                .where(BUSINESS_REGISTRATION_OCR_RESULTS.ID.eq(ocrResultId))
+                .fetchOne()
+                ?: abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
+        if (ocr.versionId != resultVersionId) abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
+
+        val businessNumber = verifiedBusinessNumber(ocr.businessNumberNormalized)
+        val representativeName = ocr.representativeNameNormalized?.trim().orEmpty()
+        val openingDate = verifiedOpeningDate(ocr.openingDateNormalized)
+        if (representativeName.isEmpty() || representativeName.length > 100) {
+            abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
+        }
+        return CurrentProposal(OfficialIdentity(businessNumber, representativeName, openingDate))
+    }
+
+    private fun DSLContext.findUploaderActiveBusinessNumber(accountId: Long): String? =
+        select(ACCOUNT_BUSINESS_CONNECTIONS.BUSINESS_NUMBER)
+            .from(ACCOUNT_BUSINESS_CONNECTIONS)
+            .where(ACCOUNT_BUSINESS_CONNECTIONS.ACCOUNT_ID.eq(accountId))
+            .and(ACCOUNT_BUSINESS_CONNECTIONS.STATUS.eq(AccountBusinessConnectionStatus.ACTIVE.name))
+            .fetchOne(ACCOUNT_BUSINESS_CONNECTIONS.BUSINESS_NUMBER)
+            ?.trim()
+
+    private fun DSLContext.ensureUnverifiedIdentity(
+        businessNumber: BusinessNumber,
+        registeredAt: OffsetDateTime,
+    ) {
+        val inserted =
+            insertInto(BUSINESS_IDENTITIES)
+                .set(BUSINESS_IDENTITIES.BUSINESS_NUMBER, businessNumber.value)
+                .set(BUSINESS_IDENTITIES.STATUS, BusinessIdentityStatus.UNVERIFIED.name)
+                .set(BUSINESS_IDENTITIES.CREATED_AT, registeredAt)
+                .set(BUSINESS_IDENTITIES.UPDATED_AT, registeredAt)
+                .onConflict(BUSINESS_IDENTITIES.BUSINESS_NUMBER)
+                .doNothing()
+                .execute()
+        if (inserted !in 0..1) persistenceError("사업자 identity 생성 결과가 올바르지 않습니다.")
+        val identityStatus =
+            select(BUSINESS_IDENTITIES.STATUS)
+                .from(BUSINESS_IDENTITIES)
+                .where(BUSINESS_IDENTITIES.BUSINESS_NUMBER.eq(businessNumber.value))
+                .forUpdate()
+                .fetchOne(BUSINESS_IDENTITIES.STATUS)
+                ?: persistenceError("사업자 identity를 잠글 수 없습니다.")
+        if (identityStatus == BusinessIdentityStatus.VERIFIED.name) {
+            abort(CompanyRegistrationPersistenceOutcome.BusinessAlreadyVerified)
+        }
+        if (identityStatus != BusinessIdentityStatus.UNVERIFIED.name) {
+            persistenceError("지원하지 않는 사업자 identity 상태입니다.")
+        }
+    }
+
+    /** proposal 저장 ID와 요청 code row를 ID 순서로 잠근 뒤 Nara echo 또는 사용자 선택을 확정한다. */
+    private fun DSLContext.lockAndResolvePrimaryIndustry(
+        result: BusinessRegistrationVerificationResultsRecord,
+        command: RegisterVerifiedCompanyPersistenceCommand,
+    ): ResolvedPrimaryIndustry {
+        var condition: Condition = INDUSTRIES.CODE.eq(command.requestedPrimaryIndustryCode.value)
+        result.primaryIndustryId?.let { condition = condition.or(INDUSTRIES.ID.eq(it)) }
+        val locked =
+            selectFrom(INDUSTRIES)
+                .where(condition)
+                .orderBy(INDUSTRIES.ID)
+                .forUpdate()
+                .fetch()
+        val requested =
+            locked.singleOrNull { it.code == command.requestedPrimaryIndustryCode.value }
+                ?: abort(CompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive)
+        if (requested.isActive != true || requested.deletedAt != null) {
+            abort(CompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive)
+        }
+        val proposed = result.primaryIndustryId?.let { proposedId -> locked.singleOrNull { it.id == proposedId } }
+        val validProposedCode =
+            proposed
+                ?.takeIf { it.isActive == true && it.deletedAt == null && it.code == result.primaryNaraIndustryCode }
+                ?.code
+        val requirement = CompanyRegistrationPrimaryIndustryRequirement.fromProposedIndustryCode(validProposedCode)
+        val selection =
+            try {
+                requirement.select(command.requestedPrimaryIndustryCode)
+            } catch (_: IllegalArgumentException) {
+                abort(CompanyRegistrationPersistenceOutcome.PrimaryIndustryMismatch)
+            }
+        return ResolvedPrimaryIndustry(
+            industryId = required(requested.id, "선택한 업종 ID가 없습니다."),
+            source = selection.source,
+        )
+    }
+
+    private fun DSLContext.lockAffectedConnections(
+        uploaderAccountId: Long,
+        businessNumber: BusinessNumber,
+    ): List<AccountBusinessConnectionsRecord> =
+        selectFrom(ACCOUNT_BUSINESS_CONNECTIONS)
+            .where(ACCOUNT_BUSINESS_CONNECTIONS.STATUS.eq(AccountBusinessConnectionStatus.ACTIVE.name))
+            .and(
+                ACCOUNT_BUSINESS_CONNECTIONS.ACCOUNT_ID
+                    .eq(uploaderAccountId)
+                    .or(ACCOUNT_BUSINESS_CONNECTIONS.BUSINESS_NUMBER.eq(businessNumber.value)),
+            ).orderBy(ACCOUNT_BUSINESS_CONNECTIONS.ID)
+            .forUpdate()
+            .fetch()
+
+    private fun classifyConnections(
+        locked: List<AccountBusinessConnectionsRecord>,
+        uploaderAccountId: Long,
+        businessNumber: BusinessNumber,
+    ): TerminalConnections {
+        val uploaderConnections = locked.filter { it.accountId == uploaderAccountId }
+        if (uploaderConnections.size > 1) persistenceError("등록 Account의 ACTIVE connection이 둘 이상입니다.")
+        val uploader = uploaderConnections.singleOrNull()
+        if (uploader != null && uploader.businessNumber?.trim() != businessNumber.value) {
+            abort(CompanyRegistrationPersistenceOutcome.ActiveConnectionBusinessNumberConflict)
+        }
+        val claimedConnectionId = uploader?.id?.let { required(it, "claim할 connection ID가 없습니다.") }
+        val clearedConnectionIds =
+            locked
+                .filter { it.accountId != uploaderAccountId && it.businessNumber?.trim() == businessNumber.value }
+                .map { required(it.id, "clear할 connection ID가 없습니다.") }
+                .sorted()
+        return TerminalConnections(claimedConnectionId, clearedConnectionIds)
+    }
+
+    /** 대상 connection마다 job이 정확히 하나인지 잠긴 ID 집합으로 검증한다. */
+    private fun DSLContext.lockAndValidateEnrichmentJobs(connectionIds: List<UUID>): Set<UUID> {
+        if (connectionIds.isEmpty()) return emptySet()
+        val jobs =
+            selectFrom(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS)
+                .where(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.CONNECTION_ID.`in`(connectionIds))
+                .orderBy(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.ID)
+                .forUpdate()
+                .fetch()
+        val jobIds = jobs.map { required(it.id, "잠근 보강 job ID가 없습니다.") }
+        val jobConnectionIds = jobs.map { required(it.connectionId, "잠근 보강 job connection ID가 없습니다.") }
+        if (
+            jobIds.toSet().size != jobs.size ||
+            jobConnectionIds.toSet() != connectionIds.toSet() ||
+            jobs.size != connectionIds.size ||
+            jobs.any { it.status == AccountBusinessConnectionEnrichmentStatus.CANCELLED.name }
+        ) {
+            persistenceError("종료할 ACTIVE connection과 보강 job 집합이 일치하지 않습니다.")
+        }
+        return jobIds.toSet()
+    }
+
+    private fun DSLContext.insertVerifiedCompany(
+        command: RegisterVerifiedCompanyPersistenceCommand,
+        identity: OfficialIdentity,
+        registeredAt: OffsetDateTime,
+    ): Long =
+        insertInto(COMPANIES)
+            .set(COMPANIES.TYPE, CompanyType.CLIENT.name)
+            .set(COMPANIES.COMPANY_NAME, command.confirmedProfile.companyName)
+            .set(COMPANIES.BUSINESS_NUMBER, identity.businessNumber.value)
+            .set(COMPANIES.REPRESENTATIVE_NAME, identity.representativeName)
+            .set(COMPANIES.BASE_ADDRESS, command.confirmedProfile.baseAddress)
+            .set(COMPANIES.DETAIL_ADDRESS, command.confirmedProfile.detailAddress)
+            .set(COMPANIES.PHONE, command.confirmedProfile.telephoneNumber)
+            .set(COMPANIES.OPENING_DATE, identity.openingDate)
+            .set(COMPANIES.VERIFICATION_STATUS, VERIFIED_COMPANY_STATUS)
+            .set(COMPANIES.VERIFIED_AT, registeredAt)
+            .set(COMPANIES.VERIFIED_BY_DOCUMENT_VERSION_ID, command.versionId)
+            .set(COMPANIES.CREATED_AT, registeredAt)
+            .set(COMPANIES.UPDATED_AT, registeredAt)
+            .returning(COMPANIES.ID)
+            .fetchOne(COMPANIES.ID)
+            ?: persistenceError("생성한 회사 ID를 반환받지 못했습니다.")
+
+    private fun DSLContext.insertAdminMembership(
+        accountId: Long,
+        companyId: Long,
+        registeredAt: OffsetDateTime,
+    ): Long =
+        insertInto(COMPANY_MEMBERSHIPS)
+            .set(COMPANY_MEMBERSHIPS.ACCOUNT_ID, accountId)
+            .set(COMPANY_MEMBERSHIPS.COMPANY_ID, companyId)
+            .set(COMPANY_MEMBERSHIPS.ROLE, CompanyRole.ADMIN.name)
+            .set(COMPANY_MEMBERSHIPS.STATUS, CompanyMembershipStatus.ACTIVE.name)
+            .set(COMPANY_MEMBERSHIPS.JOINED_AT, registeredAt)
+            .set(COMPANY_MEMBERSHIPS.CREATED_AT, registeredAt)
+            .set(COMPANY_MEMBERSHIPS.UPDATED_AT, registeredAt)
+            .returning(COMPANY_MEMBERSHIPS.ID)
+            .fetchOne(COMPANY_MEMBERSHIPS.ID)
+            ?: persistenceError("생성한 ADMIN membership ID를 반환받지 못했습니다.")
+
+    private fun DSLContext.insertPrimaryCompanyIndustry(
+        companyId: Long,
+        industryId: Long,
+        registeredAt: OffsetDateTime,
+    ) {
+        val inserted =
+            insertInto(COMPANY_INDUSTRIES)
+                .set(COMPANY_INDUSTRIES.COMPANY_ID, companyId)
+                .set(COMPANY_INDUSTRIES.INDUSTRY_ID, industryId)
+                .set(COMPANY_INDUSTRIES.IS_PRIMARY, true)
+                .set(COMPANY_INDUSTRIES.CREATED_AT, registeredAt)
+                .set(COMPANY_INDUSTRIES.UPDATED_AT, registeredAt)
+                .execute()
+        if (inserted != 1) persistenceError("주력 회사 업종을 정확히 한 건 저장해야 합니다.")
+    }
+
+    private fun DSLContext.attachDocument(
+        command: RegisterVerifiedCompanyPersistenceCommand,
+        companyId: Long,
+        registeredAt: OffsetDateTime,
+    ) {
+        val updated =
+            update(COMPANY_DOCUMENTS)
+                .set(COMPANY_DOCUMENTS.COMPANY_ID, companyId)
+                .set(COMPANY_DOCUMENTS.UPDATED_AT, registeredAt)
+                .where(COMPANY_DOCUMENTS.ID.eq(command.documentId))
+                .and(COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID.eq(command.accountId))
+                .and(COMPANY_DOCUMENTS.CURRENT_VERSION_ID.eq(command.versionId))
+                .and(COMPANY_DOCUMENTS.COMPANY_ID.isNull)
+                .and(COMPANY_DOCUMENTS.STATUS.eq(ACTIVE_DOCUMENT_STATUS))
+                .and(COMPANY_DOCUMENTS.DELETED_AT.isNull)
+                .execute()
+        if (updated != 1) abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+    }
+
+    private fun DSLContext.verifyDocumentVersion(
+        command: RegisterVerifiedCompanyPersistenceCommand,
+        registeredAt: OffsetDateTime,
+    ) {
+        val updated =
+            update(COMPANY_DOCUMENT_VERSIONS)
+                .set(COMPANY_DOCUMENT_VERSIONS.STATUS, CompanyDocumentVersionStatus.VERIFIED.name)
+                .set(COMPANY_DOCUMENT_VERSIONS.UPDATED_AT, registeredAt)
+                .where(COMPANY_DOCUMENT_VERSIONS.ID.eq(command.versionId))
+                .and(COMPANY_DOCUMENT_VERSIONS.DOCUMENT_ID.eq(command.documentId))
+                .and(
+                    COMPANY_DOCUMENT_VERSIONS.STATUS.eq(
+                        CompanyDocumentVersionStatus.COMPANY_CONFIRMATION_REQUIRED.name,
+                    ),
+                ).execute()
+        if (updated != 1) abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+    }
+
+    private fun DSLContext.verifyIdentity(
+        businessNumber: BusinessNumber,
+        companyId: Long,
+        versionId: UUID,
+        registeredAt: OffsetDateTime,
+    ) {
+        val updated =
+            update(BUSINESS_IDENTITIES)
+                .set(BUSINESS_IDENTITIES.STATUS, BusinessIdentityStatus.VERIFIED.name)
+                .set(BUSINESS_IDENTITIES.VERIFIED_COMPANY_ID, companyId)
+                .set(BUSINESS_IDENTITIES.VERIFIED_DOCUMENT_VERSION_ID, versionId)
+                .set(BUSINESS_IDENTITIES.VERIFIED_AT, registeredAt)
+                .set(BUSINESS_IDENTITIES.UPDATED_AT, registeredAt)
+                .where(BUSINESS_IDENTITIES.BUSINESS_NUMBER.eq(businessNumber.value))
+                .and(BUSINESS_IDENTITIES.STATUS.eq(BusinessIdentityStatus.UNVERIFIED.name))
+                .execute()
+        if (updated != 1) abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+    }
+
+    /** context 삭제, job 취소, connection terminal 전이를 모두 같은 DB 시각으로 처리한다. */
+    private fun DSLContext.terminateConnections(
+        terminal: TerminalConnections,
+        lockedJobIds: Set<UUID>,
+        uploaderAccountId: Long,
+        businessNumber: BusinessNumber,
+        registeredAt: OffsetDateTime,
+    ) {
+        val connectionIds = terminal.allConnectionIds
+        if (connectionIds.isEmpty()) {
+            if (lockedJobIds.isNotEmpty()) persistenceError("connection 없이 잠긴 보강 job이 있습니다.")
+            return
+        }
+        val deletedContexts =
+            deleteFrom(ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS)
+                .where(ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS.CONNECTION_ID.`in`(connectionIds))
+                .execute()
+        if (deletedContexts !in 0..connectionIds.size) {
+            persistenceError("connection 파생 filter 삭제 건수가 올바르지 않습니다.")
+        }
+        val cancelledConnectionIds =
+            update(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS)
+                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.STATUS, AccountBusinessConnectionEnrichmentStatus.CANCELLED.name)
+                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.NEXT_ATTEMPT_AT, null as OffsetDateTime?)
+                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LEASE_OWNER, null as UUID?)
+                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LEASE_UNTIL, null as OffsetDateTime?)
+                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LAST_FAILURE_CATEGORY, null as String?)
+                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.COMPLETED_AT, registeredAt)
+                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.UPDATED_AT, registeredAt)
+                .where(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.ID.`in`(lockedJobIds))
+                .returning(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.CONNECTION_ID)
+                .fetch(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.CONNECTION_ID)
+                .map { required(it, "취소한 보강 job connection ID가 없습니다.") }
+        if (
+            cancelledConnectionIds.size != connectionIds.size ||
+            cancelledConnectionIds.toSet() != connectionIds.toSet()
+        ) {
+            persistenceError("취소한 보강 job과 종료 connection 집합이 일치하지 않습니다.")
+        }
+
+        terminal.claimedConnectionId?.let { connectionId ->
+            val claimed =
+                update(ACCOUNT_BUSINESS_CONNECTIONS)
+                    .set(ACCOUNT_BUSINESS_CONNECTIONS.STATUS, AccountBusinessConnectionStatus.CLAIMED.name)
+                    .set(ACCOUNT_BUSINESS_CONNECTIONS.CLAIMED_AT, registeredAt)
+                    .set(ACCOUNT_BUSINESS_CONNECTIONS.CLEARED_AT, null as OffsetDateTime?)
+                    .set(ACCOUNT_BUSINESS_CONNECTIONS.CLEAR_REASON, null as String?)
+                    .set(ACCOUNT_BUSINESS_CONNECTIONS.UPDATED_AT, registeredAt)
+                    .where(ACCOUNT_BUSINESS_CONNECTIONS.ID.eq(connectionId))
+                    .and(ACCOUNT_BUSINESS_CONNECTIONS.ACCOUNT_ID.eq(uploaderAccountId))
+                    .and(ACCOUNT_BUSINESS_CONNECTIONS.BUSINESS_NUMBER.eq(businessNumber.value))
+                    .and(ACCOUNT_BUSINESS_CONNECTIONS.STATUS.eq(AccountBusinessConnectionStatus.ACTIVE.name))
+                    .execute()
+            if (claimed != 1) abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+        }
+        if (terminal.clearedConnectionIds.isNotEmpty()) {
+            val cleared =
+                update(ACCOUNT_BUSINESS_CONNECTIONS)
+                    .set(ACCOUNT_BUSINESS_CONNECTIONS.STATUS, AccountBusinessConnectionStatus.CLEARED.name)
+                    .set(ACCOUNT_BUSINESS_CONNECTIONS.CLAIMED_AT, null as OffsetDateTime?)
+                    .set(ACCOUNT_BUSINESS_CONNECTIONS.CLEARED_AT, registeredAt)
+                    .set(
+                        ACCOUNT_BUSINESS_CONNECTIONS.CLEAR_REASON,
+                        AccountBusinessConnectionClearReason.COMPANY_VERIFIED_BY_OTHER_ACCOUNT.name,
+                    ).set(ACCOUNT_BUSINESS_CONNECTIONS.UPDATED_AT, registeredAt)
+                    .where(ACCOUNT_BUSINESS_CONNECTIONS.ID.`in`(terminal.clearedConnectionIds))
+                    .and(ACCOUNT_BUSINESS_CONNECTIONS.ACCOUNT_ID.ne(uploaderAccountId))
+                    .and(ACCOUNT_BUSINESS_CONNECTIONS.BUSINESS_NUMBER.eq(businessNumber.value))
+                    .and(ACCOUNT_BUSINESS_CONNECTIONS.STATUS.eq(AccountBusinessConnectionStatus.ACTIVE.name))
+                    .execute()
+            if (cleared != terminal.clearedConnectionIds.size) {
+                abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+            }
+        }
+    }
+
+    private fun DSLContext.insertRegistrationRequest(
+        command: RegisterVerifiedCompanyPersistenceCommand,
+        businessNumber: BusinessNumber,
+        selectedIndustry: ResolvedPrimaryIndustry,
+        companyId: Long,
+        membershipId: Long,
+        registeredAt: OffsetDateTime,
+    ) {
+        val inserted =
+            insertInto(COMPANY_REGISTRATION_REQUESTS)
+                .set(COMPANY_REGISTRATION_REQUESTS.ACCOUNT_ID, command.accountId)
+                .set(COMPANY_REGISTRATION_REQUESTS.IDEMPOTENCY_KEY, command.idempotencyKey)
+                .set(COMPANY_REGISTRATION_REQUESTS.REQUEST_DIGEST, command.requestDigest.value)
+                .set(COMPANY_REGISTRATION_REQUESTS.PROPOSAL_ID, command.proposalId.value)
+                .set(COMPANY_REGISTRATION_REQUESTS.PROPOSAL_REVISION, command.proposalRevision.value)
+                .set(COMPANY_REGISTRATION_REQUESTS.DOCUMENT_ID, command.documentId)
+                .set(COMPANY_REGISTRATION_REQUESTS.VERSION_ID, command.versionId)
+                .set(COMPANY_REGISTRATION_REQUESTS.BUSINESS_NUMBER, businessNumber.value)
+                .set(COMPANY_REGISTRATION_REQUESTS.SELECTED_PRIMARY_INDUSTRY_ID, selectedIndustry.industryId)
+                .set(COMPANY_REGISTRATION_REQUESTS.PRIMARY_INDUSTRY_SOURCE, selectedIndustry.source.name)
+                .set(COMPANY_REGISTRATION_REQUESTS.COMPANY_ID, companyId)
+                .set(COMPANY_REGISTRATION_REQUESTS.MEMBERSHIP_ID, membershipId)
+                .set(COMPANY_REGISTRATION_REQUESTS.CREATED_AT, registeredAt)
+                .set(COMPANY_REGISTRATION_REQUESTS.COMPLETED_AT, registeredAt)
+                .execute()
+        if (inserted != 1) persistenceError("회사 등록 요청 결과를 정확히 한 건 저장해야 합니다.")
+    }
+
+    private fun DSLContext.databaseNow(): OffsetDateTime =
+        required(
+            select(DSL.currentOffsetDateTime()).fetchOne(0, OffsetDateTime::class.java),
+            "DB 현재시각을 조회할 수 없습니다.",
+        )
+
+    private fun verifiedBusinessNumber(value: String?): BusinessNumber =
+        try {
+            BusinessNumber.of(value?.trim())
+        } catch (_: MateException) {
+            abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
+        }
+
+    private fun verifiedOpeningDate(value: String?): LocalDate {
+        val normalized = value?.trim() ?: abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
+        return try {
+            LocalDate.parse(normalized, DateTimeFormatter.BASIC_ISO_DATE)
+        } catch (_: DateTimeParseException) {
+            abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
+        }
+    }
+
+    private fun mapConstraintViolation(exception: DataAccessException): CompanyRegistrationPersistenceOutcome {
+        val constraintName = exception.postgresConstraintName()
+        return when (constraintName) {
+            COMPANY_BUSINESS_NUMBER_UNIQUE -> CompanyRegistrationPersistenceOutcome.BusinessAlreadyVerified
+            COMPANY_VERIFIED_VERSION_UNIQUE,
+            IDENTITY_VERIFIED_VERSION_UNIQUE,
+            REGISTRATION_PROPOSAL_UNIQUE,
+            -> CompanyRegistrationPersistenceOutcome.ProposalNotReady
+            ACTIVE_MEMBERSHIP_UNIQUE -> CompanyRegistrationPersistenceOutcome.AccountAlreadyHasCompany
+            REGISTRATION_REQUEST_PRIMARY_KEY -> CompanyRegistrationPersistenceOutcome.IdempotencyConflict
+            null -> persistenceError("회사 등록 transaction을 완료할 수 없습니다.")
+            else -> persistenceError("회사 등록 DB 제약을 만족할 수 없습니다.")
+        }
+    }
+
+    private fun Throwable.postgresConstraintName(): String? {
+        var current: Throwable? = this
+        while (current != null) {
+            if (current is PSQLException) return current.serverErrorMessage?.constraint
+            current = current.cause
+        }
+        return null
+    }
+
+    private fun abort(outcome: CompanyRegistrationPersistenceOutcome): Nothing = throw RegistrationOutcomeException(outcome)
+
+    private fun <T : Any> required(
+        value: T?,
+        message: String,
+    ): T = value ?: persistenceError(message)
+
+    /** PostgreSQL SQL·detail이 로그 cause chain으로 전파되지 않도록 안전한 내부 오류만 만든다. */
+    private fun persistenceError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
+
+    private class RegistrationOutcomeException(
+        val outcome: CompanyRegistrationPersistenceOutcome,
+    ) : RuntimeException(null, null, false, false)
+
+    private data class LockedProposal(
+        val result: BusinessRegistrationVerificationResultsRecord,
+        val versionId: UUID,
+        val versionDocumentId: UUID,
+        val versionStatus: String,
+        val documentId: UUID,
+        val documentCompanyId: Long?,
+        val currentVersionId: UUID,
+    ) {
+        override fun toString(): String = "LockedProposal(versionId=$versionId, documentId=$documentId, values=[REDACTED])"
+    }
+
+    private data class CurrentProposal(
+        val identity: OfficialIdentity,
+    )
+
+    private data class OfficialIdentity(
+        val businessNumber: BusinessNumber,
+        val representativeName: String,
+        val openingDate: LocalDate,
+    ) {
+        override fun toString(): String = "OfficialIdentity(values=[REDACTED])"
+    }
+
+    private data class ResolvedPrimaryIndustry(
+        val industryId: Long,
+        val source: CompanyRegistrationPrimaryIndustrySource,
+    )
+
+    private data class TerminalConnections(
+        val claimedConnectionId: UUID?,
+        val clearedConnectionIds: List<UUID>,
+    ) {
+        val allConnectionIds: List<UUID> = (listOfNotNull(claimedConnectionId) + clearedConnectionIds).sorted()
+    }
+
+    private companion object {
+        const val ACTIVE_DOCUMENT_STATUS = "ACTIVE"
+        const val ACCEPTED_OUTCOME = "ACCEPTED"
+        const val MATCHED_AUTHENTICITY = "MATCHED"
+        const val ACTIVE_BUSINESS_STATUS = "ACTIVE"
+        const val SUCCEEDED_JOB_STATUS = "SUCCEEDED"
+        const val VERIFIED_COMPANY_STATUS = "VERIFIED"
+        val CURRENT_NARA_STATUSES = setOf("REGISTERED", "NOT_REGISTERED")
+
+        const val COMPANY_BUSINESS_NUMBER_UNIQUE = "companies_business_number_key"
+        const val COMPANY_VERIFIED_VERSION_UNIQUE = "uq_companies_verified_document_version"
+        const val IDENTITY_VERIFIED_VERSION_UNIQUE = "business_identities_verified_document_version_id_key"
+        const val ACTIVE_MEMBERSHIP_UNIQUE = "uq_company_memberships_active_account"
+        const val REGISTRATION_REQUEST_PRIMARY_KEY = "pk_company_registration_requests"
+        const val REGISTRATION_PROPOSAL_UNIQUE = "uq_company_registration_requests_proposal"
+    }
+}

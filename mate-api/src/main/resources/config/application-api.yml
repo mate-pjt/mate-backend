@@ -5,6 +5,68 @@ spring:
       request-timeout: ${MATE_HTTP_ASYNC_REQUEST_TIMEOUT:5m}
 
 mate:
+  account-business-connection:
+    enrichment-job:
+      scheduler-enabled: true
+      lease-duration: 5m
+      fixed-delay: 1s
+      lock-at-least-for: 100ms
+      lock-at-most-for: 6m
+  business-verification:
+    job:
+      scheduler-enabled: true
+      lease-duration: 5m
+      fixed-delay: 1s
+      lock-at-least-for: 100ms
+      lock-at-most-for: 6m
+    nts:
+      base-url: https://api.odcloud.kr/api/nts-businessman/v1
+      service-key: ""
+      connect-timeout: 3s
+      read-timeout: 10s
+      max-response-bytes: 262144
+    nara:
+      base-url: https://apis.data.go.kr/1230000/ao/UsrInfoService02
+      service-key: ""
+      connect-timeout: 3s
+      read-timeout: 10s
+      max-response-bytes: 524288
+      page-size: 100
+      max-pages: 20
+  company-document:
+    cleanup:
+      scheduler-enabled: true
+      lease-duration: 10m
+      fixed-delay: 1m
+      lock-at-least-for: 100ms
+      lock-at-most-for: 15m
+      first-retry-delay: 1m
+      second-retry-delay: 5m
+      third-retry-delay: 15m
+      fourth-retry-delay: 1h
+      fifth-retry-delay: 6h
+      retry-delay-cap: 24h
+    ocr:
+      base-url: ${MATE_COMPANY_DOCUMENT_OCR_BASE_URL:}
+      internal-token: ${MATE_COMPANY_DOCUMENT_OCR_INTERNAL_TOKEN:}
+      connect-timeout: 3s
+      read-timeout: 30s
+      lease-duration: 45s
+      fixed-delay: 1s
+      lock-at-least-for: 100ms
+      lock-at-most-for: 1m
+      scheduler-enabled: true
+    storage:
+      region: ${MATE_COMPANY_DOCUMENT_STORAGE_REGION:ap-northeast-2}
+      bucket: ${MATE_COMPANY_DOCUMENT_BUCKET:}
+      path-style-access: false
+      presign-duration: 10m
+      ocr-presign-duration: 2m
+      session-duration: 30m
+      api-call-timeout: 5s
+      api-call-attempt-timeout: 3s
+      versioning-required: true
+      sse-required: true
   auth:
     verification-code-validity: 3m
     signup-grant-validity: 10m
@@ -101,10 +163,27 @@ mate:
 spring:
   config:
     activate:
-      on-profile: "local | test"
+      on-profile: "local"
 server:
   forward-headers-strategy: none
 mate:
+  business-verification:
+    nts:
+      service-key: ${NTS_SERVICE_KEY:${NARA_SERVICE_KEY:}}
+    nara:
+      service-key: ${NARA_SERVICE_KEY:}
+  company-document:
+    ocr:
+      base-url: ${MATE_COMPANY_DOCUMENT_OCR_BASE_URL:http://localhost:8100}
+      internal-token: ${MATE_COMPANY_DOCUMENT_OCR_INTERNAL_TOKEN:mate-local-ocr-internal-token-0001}
+    storage:
+      endpoint: ${MATE_COMPANY_DOCUMENT_STORAGE_ENDPOINT:http://localhost:9000}
+      ocr-endpoint: ${MATE_COMPANY_DOCUMENT_OCR_STORAGE_ENDPOINT:http://minio:9000}
+      bucket: ${MATE_COMPANY_DOCUMENT_BUCKET:mate-local-company-documents}
+      path-style-access: true
+      sse-required: false
+      access-key: ${MATE_COMPANY_DOCUMENT_ACCESS_KEY:mate-local-access}
+      secret-key: ${MATE_COMPANY_DOCUMENT_SECRET_KEY:mate-local-secret}
   auth:
     verification-hmac-key: bG9jYWwtdmVyaWZpY2F0aW9uLWhtYWMta2V5LTMyLWJ5dGVzISE=
     rate-limit-hmac-key: bG9jYWwtcmF0ZS1saW1pdC1obWFjLWtleS0zMi1ieXRlcyEhISE=
@@ -123,6 +202,46 @@ mate:
 spring:
   config:
     activate:
+      on-profile: "test"
+mate:
+  account-business-connection:
+    enrichment-job:
+      scheduler-enabled: false
+  business-verification:
+    job:
+      scheduler-enabled: false
+    nts:
+      service-key: test-key
+    nara:
+      service-key: test-key
+  company-document:
+    cleanup:
+      scheduler-enabled: false
+    ocr:
+      base-url: ${MATE_COMPANY_DOCUMENT_OCR_BASE_URL:http://localhost:8100}
+      internal-token: ${MATE_COMPANY_DOCUMENT_OCR_INTERNAL_TOKEN:mate-test-ocr-internal-token-00001}
+      scheduler-enabled: false
+    storage:
+      bucket: mate-test-company-documents
+      sse-required: true
+  auth:
+    verification-hmac-key: bG9jYWwtdmVyaWZpY2F0aW9uLWhtYWMta2V5LTMyLWJ5dGVzISE=
+    rate-limit-hmac-key: bG9jYWwtcmF0ZS1saW1pdC1obWFjLWtleS0zMi1ieXRlcyEhISE=
+    http:
+      frontend-origin: http://localhost:3000
+      refresh-cookie-secure: false
+      refresh-origin-required: false
+      forwarded-headers-enabled: false
+      trusted-proxy-cidrs: ""
+  jwt:
+    current-key:
+      id: test-access-v1
+      base64-key: QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=
+
+---
+spring:
+  config:
+    activate:
       on-profile: "dev | prod"
 server:
   forward-headers-strategy: native
@@ -132,6 +251,18 @@ server:
       protocol-header: X-Forwarded-Proto
       internal-proxies: ${MATE_TRUSTED_PROXY_CIDRS:}
 mate:
+  business-verification:
+    nts:
+      service-key: ${NTS_SERVICE_KEY}
+    nara:
+      service-key: ${NARA_SERVICE_KEY}
+  company-document:
+    ocr:
+      base-url: ${MATE_COMPANY_DOCUMENT_OCR_BASE_URL}
+      internal-token: ${MATE_COMPANY_DOCUMENT_OCR_INTERNAL_TOKEN}
+    storage:
+      bucket: ${MATE_COMPANY_DOCUMENT_BUCKET}
+      sse-required: true
   auth:
     mail-from: ${MATE_AUTH_MAIL_FROM}
     verification-hmac-key: ${MATE_AUTH_VERIFICATION_HMAC_KEY}

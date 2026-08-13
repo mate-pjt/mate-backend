@@ -1,0 +1,228 @@
+package kr.co.mate.mate_api.application.service.companydocument
+
+import kr.co.mate.mate_api.application.port.input.companydocument.GetCompanyDocumentProcessingCommand
+import kr.co.mate.mate_api.application.port.input.companydocument.RetryCompanyDocumentOcrCommand
+import kr.co.mate.mate_api.application.port.out.companydocument.BusinessRegistrationExtractedFields
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrRetryOutcome
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentProcessingPersistencePort
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentProcessingSnapshot
+import kr.co.mate.mate_api.application.port.out.companydocument.FindCompanyDocumentProcessingCommand
+import kr.co.mate.mate_api.application.port.out.companydocument.RequestCompanyDocumentOcrRetryPersistenceCommand
+import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentType
+import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
+import kr.co.mate.mate_api.global.exception.CompanyDocumentErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.Test
+import java.time.Clock
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.util.UUID
+
+class CompanyDocumentProcessingServiceTest {
+    private val persistence = FakePersistence()
+    private val service = CompanyDocumentProcessingService(persistence, CLOCK)
+
+    @Test
+    fun `OCR_FAILED는 24시간 안에서만 같은 object 수동 재시도가 가능하다고 응답한다`() {
+        persistence.snapshot = snapshot(CompanyDocumentVersionStatus.OCR_FAILED, NOW.plusHours(1), "ENGINE_UNAVAILABLE")
+
+        val result = service.get(GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
+
+        assertThat(result.status).isEqualTo(CompanyDocumentVersionStatus.OCR_FAILED)
+        assertThat(result.canRetry).isTrue()
+        assertThat(result.failureCode).isEqualTo("ENGINE_UNAVAILABLE")
+        assertThat(result.extractedFields).isNull()
+        assertThat(persistence.findCommand).isEqualTo(FindCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
+    }
+
+    @Test
+    fun `OCR 성공 polling은 소유자에게 세 필드만 반환하고 진단 문자열에서는 값을 숨긴다`() {
+        val snapshot =
+            snapshot(CompanyDocumentVersionStatus.OCR_SUCCEEDED).copyWithFields(
+                BusinessRegistrationExtractedFields("1234567891", "테스트대표", "20200101"),
+            )
+        persistence.snapshot = snapshot
+
+        val result = service.get(GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
+
+        assertThat(result.extractedFields?.businessNumber).isEqualTo("1234567891")
+        assertThat(result.extractedFields?.representativeName).isEqualTo("테스트대표")
+        assertThat(result.extractedFields?.openingDate).isEqualTo("20200101")
+        assertThat(result.toString()).doesNotContain("1234567891", "테스트대표", "20200101")
+    }
+
+    @Test
+    fun `일반 ACTIVE 구성원은 OCR 완료 상태에서도 metadata만 받고 재시도 권한은 없다`() {
+        persistence.snapshot =
+            CompanyDocumentProcessingSnapshot(
+                documentId = DOCUMENT_ID,
+                versionId = VERSION_ID,
+                versionNumber = 1,
+                documentType = CompanyDocumentType.BUSINESS_REGISTRATION,
+                status = CompanyDocumentVersionStatus.VERIFICATION_FAILED,
+                failureCode = "NTS_UNAVAILABLE",
+                retryExpiresAt = NOW.plusMinutes(10),
+                proposalId = UUID.randomUUID(),
+                updatedAt = NOW.minusSeconds(1),
+                extractedFields = null,
+                filename = "document.pdf",
+                contentType = "application/pdf",
+                sizeBytes = 1024,
+                canViewOriginal = false,
+            )
+
+        val result = service.get(GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
+
+        assertThat(result.filename).isEqualTo("document.pdf")
+        assertThat(result.extractedFields).isNull()
+        assertThat(result.proposalId).isNull()
+        assertThat(result.canRetry).isFalse()
+    }
+
+    @Test
+    fun `교체 후보 polling은 실제 current 여부 false를 그대로 반환한다`() {
+        persistence.snapshot = snapshot(CompanyDocumentVersionStatus.OCR_PENDING, current = false)
+
+        val result = service.get(GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
+
+        assertThat(result.versionId).isEqualTo(VERSION_ID)
+        assertThat(result.current).isFalse()
+    }
+
+    @Test
+    fun `검증 실패는 OCR 결과를 유지하고 검증 재시도 만료를 반환한다`() {
+        persistence.snapshot =
+            snapshot(
+                CompanyDocumentVersionStatus.VERIFICATION_FAILED,
+                NOW.plusMinutes(10),
+                "NTS_UNAVAILABLE",
+                BusinessRegistrationExtractedFields("1234567891", "테스트대표", "20200101"),
+            )
+
+        val result = service.get(GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
+
+        assertThat(result.canRetry).isTrue()
+        assertThat(result.retryExpiresAt).isEqualTo(NOW.plusMinutes(10))
+        assertThat(result.extractedFields?.businessNumber).isEqualTo("1234567891")
+    }
+
+    @Test
+    fun `회사 확인 대기 상태는 제안 ID와 OCR 핵심값을 함께 반환한다`() {
+        val proposalId = UUID.randomUUID()
+        persistence.snapshot =
+            snapshot(
+                CompanyDocumentVersionStatus.COMPANY_CONFIRMATION_REQUIRED,
+                fields = BusinessRegistrationExtractedFields("1234567891", "테스트대표", "20200101"),
+                proposalId = proposalId,
+            )
+
+        val result = service.get(GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
+
+        assertThat(result.proposalId).isEqualTo(proposalId)
+        assertThat(result.canRetry).isFalse()
+        assertThat(result.extractedFields?.representativeName).isEqualTo("테스트대표")
+    }
+
+    @Test
+    fun `수동 재시도는 principal과 UUID 멱등 키를 전달하고 OCR_PENDING으로 반환한다`() {
+        persistence.retryOutcome =
+            CompanyDocumentOcrRetryOutcome.Accepted(
+                snapshot(CompanyDocumentVersionStatus.OCR_PENDING),
+                replayed = false,
+            )
+
+        val result =
+            service.retry(
+                RetryCompanyDocumentOcrCommand(ACCOUNT_ID, DOCUMENT_ID, VERSION_ID, IDEMPOTENCY_KEY),
+            )
+
+        assertThat(result.status).isEqualTo(CompanyDocumentVersionStatus.OCR_PENDING)
+        assertThat(persistence.retryCommand?.accountId).isEqualTo(ACCOUNT_ID)
+        assertThat(persistence.retryCommand?.documentId).isEqualTo(DOCUMENT_ID)
+        assertThat(persistence.retryCommand?.versionId).isEqualTo(VERSION_ID)
+        assertThat(persistence.retryCommand?.idempotencyKey).isEqualTo(IDEMPOTENCY_KEY)
+        assertThat(persistence.retryCommand?.requestedAt).isEqualTo(NOW)
+    }
+
+    @Test
+    fun `다른 소유자 문서와 만료된 수동 재시도는 구분된 안전한 오류로 반환한다`() {
+        persistence.snapshot = null
+        assertThatThrownBy { service.get(GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID)) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyDocumentErrorCode.NOT_FOUND)
+            }
+
+        persistence.retryOutcome = CompanyDocumentOcrRetryOutcome.Expired
+        assertThatThrownBy {
+            service.retry(RetryCompanyDocumentOcrCommand(ACCOUNT_ID, DOCUMENT_ID, VERSION_ID, IDEMPOTENCY_KEY))
+        }.isInstanceOfSatisfying(MateException::class.java) {
+            assertThat(it.errorCode).isEqualTo(CompanyDocumentErrorCode.OCR_RETRY_EXPIRED)
+        }
+    }
+
+    private fun snapshot(
+        status: CompanyDocumentVersionStatus,
+        retryExpiresAt: OffsetDateTime? = null,
+        failureCode: String? = null,
+        fields: BusinessRegistrationExtractedFields? = null,
+        proposalId: UUID? = null,
+        current: Boolean = true,
+    ) = CompanyDocumentProcessingSnapshot(
+        DOCUMENT_ID,
+        VERSION_ID,
+        1,
+        CompanyDocumentType.BUSINESS_REGISTRATION,
+        status,
+        failureCode,
+        retryExpiresAt,
+        proposalId,
+        NOW.minusSeconds(1),
+        fields,
+        current = current,
+    )
+
+    private fun CompanyDocumentProcessingSnapshot.copyWithFields(fields: BusinessRegistrationExtractedFields) =
+        CompanyDocumentProcessingSnapshot(
+            documentId,
+            versionId,
+            versionNumber,
+            documentType,
+            status,
+            failureCode,
+            retryExpiresAt,
+            proposalId,
+            updatedAt,
+            fields,
+            current = current,
+            canViewOriginal = canViewOriginal,
+        )
+
+    private class FakePersistence : CompanyDocumentProcessingPersistencePort {
+        var snapshot: CompanyDocumentProcessingSnapshot? = null
+        var retryOutcome: CompanyDocumentOcrRetryOutcome = CompanyDocumentOcrRetryOutcome.InvalidState
+        var findCommand: FindCompanyDocumentProcessingCommand? = null
+        var retryCommand: RequestCompanyDocumentOcrRetryPersistenceCommand? = null
+
+        override fun findCurrentProcessing(command: FindCompanyDocumentProcessingCommand): CompanyDocumentProcessingSnapshot? {
+            findCommand = command
+            return snapshot
+        }
+
+        override fun requestManualRetry(command: RequestCompanyDocumentOcrRetryPersistenceCommand): CompanyDocumentOcrRetryOutcome {
+            retryCommand = command
+            return retryOutcome
+        }
+    }
+
+    private companion object {
+        const val ACCOUNT_ID = 42L
+        val DOCUMENT_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000074")
+        val VERSION_ID: UUID = UUID.fromString("20000000-0000-0000-0000-000000000074")
+        val IDEMPOTENCY_KEY: UUID = UUID.fromString("40000000-0000-0000-0000-000000000074")
+        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-13T12:00:00+09:00")
+        val CLOCK: Clock = Clock.fixed(Instant.parse("2026-08-13T03:00:00Z"), ZoneOffset.ofHours(9))
+    }
+}

@@ -1,0 +1,74 @@
+package kr.co.mate.mate_api.application.port.input.companydocument
+
+import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentType
+import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.util.UUID
+
+fun interface GetCompanyDocumentProcessingUseCase {
+    fun get(command: GetCompanyDocumentProcessingCommand): CompanyDocumentProcessingResult
+}
+
+fun interface RetryCompanyDocumentOcrUseCase {
+    fun retry(command: RetryCompanyDocumentOcrCommand): RetryCompanyDocumentOcrResult
+}
+
+data class GetCompanyDocumentProcessingCommand(
+    val accountId: Long,
+    val documentId: UUID,
+)
+
+data class RetryCompanyDocumentOcrCommand(
+    val accountId: Long,
+    val documentId: UUID,
+    val versionId: UUID,
+    val idempotencyKey: UUID,
+)
+
+/** 사용자에게 공개할 현재 처리 상태이며 storage·checksum·OCR confidence는 포함하지 않는다. */
+class CompanyDocumentProcessingResult(
+    val documentId: UUID,
+    val versionId: UUID,
+    val versionNumber: Int,
+    val documentType: CompanyDocumentType,
+    val status: CompanyDocumentVersionStatus,
+    val failureCode: String?,
+    val canRetry: Boolean,
+    val retryExpiresAt: OffsetDateTime?,
+    val proposalId: UUID?,
+    val updatedAt: OffsetDateTime,
+    val extractedFields: BusinessRegistrationFieldsResult?,
+    val filename: String? = null,
+    val contentType: String? = null,
+    val sizeBytes: Long? = null,
+    val pageCount: Int? = null,
+    val uploaderAccountId: Long? = null,
+    val uploaderDisplayName: String? = null,
+    val uploadedAt: OffsetDateTime? = null,
+    val modifiedAt: OffsetDateTime? = null,
+    val validFrom: LocalDate? = null,
+    val validUntil: LocalDate? = null,
+    val current: Boolean = true,
+) {
+    override fun toString(): String =
+        "CompanyDocumentProcessingResult(documentId=$documentId, versionId=$versionId, " +
+            "versionNumber=$versionNumber, documentType=$documentType, status=$status, failureCode=$failureCode, " +
+            "canRetry=$canRetry, retryExpiresAt=$retryExpiresAt, proposalId=$proposalId, " +
+            "updatedAt=$updatedAt, metadata=[REDACTED], fields=[REDACTED])"
+}
+
+class BusinessRegistrationFieldsResult(
+    val businessNumber: String,
+    val representativeName: String,
+    val openingDate: String,
+) {
+    override fun toString(): String = "BusinessRegistrationFieldsResult(values=[REDACTED])"
+}
+
+data class RetryCompanyDocumentOcrResult(
+    val documentId: UUID,
+    val versionId: UUID,
+    val versionNumber: Int,
+    val status: CompanyDocumentVersionStatus,
+)
