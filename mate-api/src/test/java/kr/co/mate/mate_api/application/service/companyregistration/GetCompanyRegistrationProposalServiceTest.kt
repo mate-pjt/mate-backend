@@ -1,0 +1,136 @@
+package kr.co.mate.mate_api.application.service.companyregistration
+
+import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalQuery
+import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationProposalQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.FindOwnedCompanyRegistrationProposalQuery
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalIdentity
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalPrimaryIndustry
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadSnapshot
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
+import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
+import java.util.UUID
+
+class GetCompanyRegistrationProposalServiceTest {
+    private val queryPort = mock(CompanyRegistrationProposalQueryPort::class.java)
+    private val service = GetCompanyRegistrationProposalService(queryPort)
+
+    @Test
+    fun `현재 제안은 yyyyMMdd identity와 유효한 주력 업종 한 건만 반환한다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(PRIMARY_INDUSTRY))
+
+        val result = service.get(INPUT)
+
+        assertThat(result.proposalId).isEqualTo(PROPOSAL_ID)
+        assertThat(result.revision).isEqualTo(1)
+        assertThat(result.documentId).isEqualTo(DOCUMENT_ID)
+        assertThat(result.versionId).isEqualTo(VERSION_ID)
+        assertThat(result.businessNumber).isEqualTo("1234567891")
+        assertThat(result.representativeName).isEqualTo("테스트대표")
+        assertThat(result.openingDate).isEqualTo("20200101")
+        assertThat(result.primaryIndustry?.code).isEqualTo("4991")
+        assertThat(result.primaryIndustry.toString()).doesNotContain("4991", "금속창호공사업")
+        assertThat(result.primaryIndustrySelectionRequired).isFalse()
+        assertThat(result.toString()).doesNotContain("1234567891", "테스트대표", "대전광역시", "02-0000-0000")
+    }
+
+    @Test
+    fun `주력 업종이 현재 유효하지 않으면 제안은 유지하고 사용자 선택을 요구한다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(null))
+
+        val result = service.get(INPUT)
+
+        assertThat(result.primaryIndustry).isNull()
+        assertThat(result.primaryIndustrySelectionRequired).isTrue()
+        assertThat(result.companyName).isEqualTo("(주)테스트건설")
+    }
+
+    @Test
+    fun `나라장터 미등록 profile null을 다른 값으로 보완하지 않는다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(null, EMPTY_PROFILE))
+
+        val result = service.get(INPUT)
+
+        assertThat(result.companyName).isNull()
+        assertThat(result.baseAddress).isNull()
+        assertThat(result.detailAddress).isNull()
+        assertThat(result.telephoneNumber).isNull()
+        assertThat(result.representativeName).isEqualTo("테스트대표")
+    }
+
+    @Test
+    fun `미존재 타 owner soft-deleted masking 결과는 공통 404로 변환한다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(null)
+
+        assertError(CompanyRegistrationProposalErrorCode.NOT_FOUND)
+    }
+
+    @Test
+    fun `current 관계가 stale이면 계획의 NOT_READY 409로 변환한다`() {
+        `when`(queryPort.findOwned(QUERY))
+            .thenReturn(
+                CompanyRegistrationProposalReadSnapshot(
+                    CompanyRegistrationProposalId(PROPOSAL_ID),
+                    CompanyRegistrationProposalRevision(1),
+                    DOCUMENT_ID,
+                    VERSION_ID,
+                    CompanyRegistrationProposalReadState.STALE,
+                    IDENTITY,
+                    PROFILE,
+                    PRIMARY_INDUSTRY,
+                ),
+            )
+
+        assertError(CompanyRegistrationProposalErrorCode.NOT_READY)
+        assertThat(CompanyRegistrationProposalErrorCode.NOT_READY.code)
+            .isEqualTo("COMPANY_REGISTRATION_PROPOSAL_NOT_READY")
+    }
+
+    private fun currentSnapshot(
+        primaryIndustry: CompanyRegistrationProposalPrimaryIndustry?,
+        profile: CompanyRegistrationProposalProfile = PROFILE,
+    ): CompanyRegistrationProposalReadSnapshot =
+        CompanyRegistrationProposalReadSnapshot(
+            CompanyRegistrationProposalId(PROPOSAL_ID),
+            CompanyRegistrationProposalRevision(1),
+            DOCUMENT_ID,
+            VERSION_ID,
+            CompanyRegistrationProposalReadState.CURRENT,
+            IDENTITY,
+            profile,
+            primaryIndustry,
+        )
+
+    private fun assertError(expected: CompanyRegistrationProposalErrorCode) {
+        assertThatThrownBy { service.get(INPUT) }
+            .isInstanceOfSatisfying(MateException::class.java) { assertThat(it.errorCode).isEqualTo(expected) }
+    }
+
+    private companion object {
+        const val ACCOUNT_ID = 42L
+        val PROPOSAL_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000063")
+        val DOCUMENT_ID: UUID = UUID.fromString("20000000-0000-0000-0000-000000000063")
+        val VERSION_ID: UUID = UUID.fromString("30000000-0000-0000-0000-000000000063")
+        val INPUT = GetCompanyRegistrationProposalQuery(ACCOUNT_ID, PROPOSAL_ID)
+        val QUERY = FindOwnedCompanyRegistrationProposalQuery(ACCOUNT_ID, PROPOSAL_ID)
+        val IDENTITY = CompanyRegistrationProposalIdentity(BusinessNumber("1234567891"), "테스트대표", "20200101")
+        val PROFILE =
+            CompanyRegistrationProposalProfile(
+                "(주)테스트건설",
+                "서울특별시 테스트구",
+                "상세주소",
+                "02-0000-0000",
+            )
+        val EMPTY_PROFILE = CompanyRegistrationProposalProfile(null, null, null, null)
+        val PRIMARY_INDUSTRY = CompanyRegistrationProposalPrimaryIndustry("4991", "금속창호공사업")
+    }
+}

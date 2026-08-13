@@ -215,8 +215,9 @@ class CompanyMembershipServiceConcurrencyTest {
     private fun insertCompany(businessNumber: String): Long =
         jdbcTemplate.queryForObject(
             """
-            INSERT INTO companies (type, company_name, business_number, representative_name)
-            VALUES ('CONSTRUCTION', '테스트 회사', ?, '대표자')
+            INSERT INTO companies
+                (type, company_name, business_number, representative_name, verification_status)
+            VALUES ('CONSTRUCTION', '테스트 회사', ?, '대표자', 'LEGACY')
             RETURNING id
             """.trimIndent(),
             Long::class.java,

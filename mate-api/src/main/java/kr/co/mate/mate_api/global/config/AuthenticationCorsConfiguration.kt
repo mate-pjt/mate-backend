@@ -20,7 +20,7 @@ import tools.jackson.databind.ObjectMapper
 @Configuration
 @EnableConfigurationProperties(AuthenticationHttpProperties::class)
 class AuthenticationCorsConfiguration {
-    /** 사용자 API의 표준 메서드와 Content-Type·Authorization을 허용하고 Retry-After를 노출한다. */
+    /** 사용자 API의 표준 메서드와 인증·멱등 header를 허용하고 Retry-After를 노출한다. */
     @Bean
     fun corsConfigurationSource(properties: AuthenticationHttpProperties): CorsConfigurationSource {
         val configuration = CorsConfiguration()
@@ -34,7 +34,7 @@ class AuthenticationCorsConfiguration {
                 HttpMethod.DELETE.name(),
                 HttpMethod.OPTIONS.name(),
             )
-        configuration.allowedHeaders = listOf(HttpHeaders.CONTENT_TYPE, HttpHeaders.AUTHORIZATION)
+        configuration.allowedHeaders = listOf(HttpHeaders.CONTENT_TYPE, HttpHeaders.AUTHORIZATION, "Idempotency-Key")
         configuration.allowCredentials = true
         configuration.exposedHeaders = listOf(HttpHeaders.RETRY_AFTER)
         return UrlBasedCorsConfigurationSource().apply {

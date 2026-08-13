@@ -1,0 +1,158 @@
+package kr.co.mate.mate_api.adapter.input.web.companyregistration
+
+import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationCommand
+import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationUseCase
+import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
+import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalPrimaryIndustryResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalQuery
+import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalUseCase
+import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
+import kr.co.mate.mate_api.global.config.SecurityConfig
+import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.any
+import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.context.annotation.Import
+import org.springframework.http.HttpHeaders
+import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.util.UUID
+
+@WebMvcTest(CompanyRegistrationProposalController::class)
+@AutoConfigureMockMvc
+@Import(SecurityConfig::class, AuthenticationCorsConfiguration::class, UserApiSecurityConfiguration::class)
+@TestPropertySource(
+    properties = [
+        "mate.internal-api.ingestion-token=operations-token",
+        "mate.internal-api.token-required=true",
+        "mate.auth.http.frontend-origin=https://app.mate.example",
+        "mate.auth.http.refresh-cookie-secure=true",
+        "mate.auth.http.refresh-origin-required=true",
+    ],
+)
+class CompanyRegistrationProposalControllerTest {
+    @Autowired
+    private lateinit var mockMvc: MockMvc
+
+    @MockitoBean
+    private lateinit var authentication: AccessAuthenticationUseCase
+
+    @MockitoBean
+    private lateinit var getUseCase: GetCompanyRegistrationProposalUseCase
+
+    @Test
+    fun `JWT가 없으면 제안 use case 전에 공통 401을 반환한다`() {
+        mockMvc
+            .perform(get(PATH))
+            .andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value(AuthenticationErrorCode.ACCESS_TOKEN_INVALID.code))
+
+        verifyNoInteractions(getUseCase)
+    }
+
+    @Test
+    fun `owner는 UUID와 가입 화면에 필요한 단순 제안값만 조회한다`() {
+        givenAuthentication()
+        var received: GetCompanyRegistrationProposalQuery? = null
+        doAnswer { invocation ->
+            received = invocation.getArgument(0)
+            RESULT
+        }.`when`(getUseCase).get(anyQuery())
+
+        val response =
+            mockMvc
+                .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.data.proposalId").value(PROPOSAL_ID.toString()))
+                .andExpect(jsonPath("$.data.revision").value(1))
+                .andExpect(jsonPath("$.data.documentId").value(DOCUMENT_ID.toString()))
+                .andExpect(jsonPath("$.data.versionId").value(VERSION_ID.toString()))
+                .andExpect(jsonPath("$.data.businessNumber").value("1234567891"))
+                .andExpect(jsonPath("$.data.representativeName").value("테스트대표"))
+                .andExpect(jsonPath("$.data.openingDate").value("20200101"))
+                .andExpect(jsonPath("$.data.primaryIndustry.code").value("4991"))
+                .andExpect(jsonPath("$.data.primaryIndustrySelectionRequired").value(false))
+                .andExpect(jsonPath("$.data.status").doesNotExist())
+                .andExpect(jsonPath("$.data.source").doesNotExist())
+                .andExpect(jsonPath("$.data.editable").doesNotExist())
+                .andExpect(jsonPath("$.data.selectionMode").doesNotExist())
+                .andExpect(jsonPath("$.data.candidates").doesNotExist())
+                .andReturn()
+
+        assertThat(received).isEqualTo(GetCompanyRegistrationProposalQuery(42L, PROPOSAL_ID))
+        assertThat(response.response.contentAsString)
+            .doesNotContain("resultDigest", "ntsAuthenticity", "naraLookupStatus", "industryId")
+    }
+
+    @Test
+    fun `소유권 masking과 stale 제안은 각각 공통 404와 NOT_READY 409로 반환한다`() {
+        givenAuthentication()
+        doThrow(MateException(CompanyRegistrationProposalErrorCode.NOT_FOUND))
+            .doThrow(MateException(CompanyRegistrationProposalErrorCode.NOT_READY))
+            .`when`(getUseCase)
+            .get(anyQuery())
+
+        mockMvc
+            .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
+            .andExpect(status().isNotFound)
+            .andExpect(jsonPath("$.code").value("COMPANY_REGISTRATION_PROPOSAL_NOT_FOUND"))
+
+        mockMvc
+            .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("COMPANY_REGISTRATION_PROPOSAL_NOT_READY"))
+    }
+
+    private fun givenAuthentication() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+    }
+
+    private fun anyAccessCommand(): AccessAuthenticationCommand {
+        any<AccessAuthenticationCommand>()
+        return AccessAuthenticationCommand("placeholder")
+    }
+
+    private fun anyQuery(): GetCompanyRegistrationProposalQuery {
+        any<GetCompanyRegistrationProposalQuery>()
+        return GetCompanyRegistrationProposalQuery(1L, UUID.randomUUID())
+    }
+
+    private companion object {
+        const val ACCESS_TOKEN = "header.payload.signature"
+        val PROPOSAL_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000063")
+        val DOCUMENT_ID: UUID = UUID.fromString("20000000-0000-0000-0000-000000000063")
+        val VERSION_ID: UUID = UUID.fromString("30000000-0000-0000-0000-000000000063")
+        val PATH = "/api/v1/company-registration-proposals/$PROPOSAL_ID"
+        val PRINCIPAL = AccountPrincipal(42L, UUID.fromString("40000000-0000-0000-0000-000000000063"))
+        val RESULT =
+            CompanyRegistrationProposalResult(
+                PROPOSAL_ID,
+                1,
+                DOCUMENT_ID,
+                VERSION_ID,
+                "1234567891",
+                "테스트대표",
+                "20200101",
+                "(주)테스트건설",
+                "서울특별시 테스트구",
+                null,
+                "02-0000-0000",
+                CompanyRegistrationProposalPrimaryIndustryResult("4991", "금속창호공사업"),
+                false,
+            )
+    }
+}

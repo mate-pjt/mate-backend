@@ -11,6 +11,71 @@ services:
     volumes:
       - mate-postgres-data:/var/lib/postgresql/data
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - mate-data-internal
+
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: mate-minio
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: mate-local-access
+      MINIO_ROOT_PASSWORD: mate-local-secret
+    volumes:
+      - mate-minio-data:/data
+    networks:
+      - mate-storage-internal
+
+  minio-bucket-bootstrap:
+    image: minio/mc:RELEASE.2025-04-16T18-13-26Z
+    depends_on:
+      - minio
+    networks:
+      - mate-storage-internal
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        until mc alias set local http://minio:9000 mate-local-access mate-local-secret; do sleep 1; done;
+        mc mb --ignore-existing local/mate-local-company-documents;
+        mc anonymous set none local/mate-local-company-documents;
+        mc version enable local/mate-local-company-documents;
+        mc ilm rule add --expire-days 1 --noncurrent-expire-days 1 --prefix quarantine/ local/mate-local-company-documents
+
+  mate-ocr:
+    platform: linux/amd64
+    build:
+      context: ../mate-ocr
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:8100:8000"
+    environment:
+      MATE_OCR_ENVIRONMENT: local
+      MATE_OCR_INTERNAL_TOKEN: mate-local-ocr-internal-token-0001
+      MATE_OCR_DOWNLOAD_ALLOWED_HOSTS: '["minio"]'
+      MATE_OCR_ALLOW_HTTP_DOWNLOAD: "true"
+      MATE_OCR_MINIMUM_CONFIDENCE: "0.80"
+      PADDLE_PDX_CACHE_HOME: /models
+      PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "True"
+    depends_on:
+      - minio
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    volumes:
+      - mate-ocr-models:/models
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    cpus: 4.0
+    mem_limit: 6g
+    networks:
+      - mate-storage-internal
 
   mailpit:
     image: axllent/mailpit:v1.30.6
@@ -21,3 +86,11 @@ services:
 
 volumes:
   mate-postgres-data:
+  mate-minio-data:
+  mate-ocr-models:
+
+networks:
+  mate-data-internal:
+    internal: true
+  mate-storage-internal:
+    internal: true
