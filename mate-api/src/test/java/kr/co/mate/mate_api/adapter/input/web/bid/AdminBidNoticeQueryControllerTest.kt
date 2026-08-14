@@ -145,6 +145,7 @@ class AdminBidNoticeQueryControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.items[0].notice.id").value(17))
             .andExpect(jsonPath("$.data.items[0].notice.noticeName").value("업무용 노트북 구매"))
+            .andExpect(jsonPath("$.data.items[0].management.licenseLimitStatus").value("NO_ROWS"))
             .andExpect(jsonPath("$.data.items[0].management.dataQualityStatus").value("HEALTHY"))
             .andExpect(jsonPath("$.data.items[0].management.qualityIssueCount").value(0))
             .andExpect(jsonPath("$.data.items[0].id").doesNotExist())
@@ -157,6 +158,7 @@ class AdminBidNoticeQueryControllerTest {
         doAnswer {
             AdminBidNoticeManagementResult(
                 bidNoticeId = 17L,
+                licenseLimitStatus = BidNoticeEnrichmentStatus.FETCH_FAILED,
                 dataQualityStatus = AdminBidNoticeDataQualityStatus.INCOMPLETE,
                 qualityIssueCount = 1,
                 qualityIssueCodes = emptyList(),
@@ -175,6 +177,7 @@ class AdminBidNoticeQueryControllerTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.isSuccess").value(true))
             .andExpect(jsonPath("$.data.bidNoticeId").value(17))
+            .andExpect(jsonPath("$.data.licenseLimitStatus").value("FETCH_FAILED"))
             .andExpect(jsonPath("$.data.dataQualityStatus").value("INCOMPLETE"))
             .andExpect(jsonPath("$.data.latestCollectionRunId").value(21))
             .andExpect(jsonPath("$.data.revision").value("17:3"))
@@ -265,6 +268,7 @@ class AdminBidNoticeQueryControllerTest {
                             ),
                         admin =
                             AdminBidNoticeListMetadataResult(
+                                licenseLimitStatus = BidNoticeEnrichmentStatus.NO_ROWS,
                                 dataQualityStatus = AdminBidNoticeDataQualityStatus.HEALTHY,
                                 qualityIssueCount = 0,
                                 qualityIssueCodes = emptyList(),

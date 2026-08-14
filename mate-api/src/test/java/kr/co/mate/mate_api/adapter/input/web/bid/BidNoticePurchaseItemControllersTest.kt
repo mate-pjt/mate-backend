@@ -159,6 +159,13 @@ class BidNoticePurchaseItemControllersTest {
                 .claim(11L, BidNoticePurchaseItemManualCollectionClaimRequest(3L))
                 .body
                 ?.data
+                ?.sourceOperation,
+        ).isEqualTo(BidNoticePurchaseItemSourceOperation.GOODS.apiOperation)
+        assertThat(
+            controller
+                .claim(11L, BidNoticePurchaseItemManualCollectionClaimRequest(3L))
+                .body
+                ?.data
                 ?.processingToken,
         ).isEqualTo(token)
         assertThat(

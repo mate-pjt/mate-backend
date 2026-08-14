@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFa
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.application.service.bid.toListResult
 import kr.co.mate.mate_api.application.service.bid.toPageQuery
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -50,6 +51,7 @@ class AdminBidNoticeListQueryService(
                     notice = notice,
                     admin =
                         AdminBidNoticeListMetadataResult(
+                            licenseLimitStatus = facts.licenseLimitStatus ?: BidNoticeEnrichmentStatus.UNKNOWN,
                             dataQualityStatus = quality.status,
                             qualityIssueCount = quality.issues.size,
                             qualityIssueCodes = quality.issues.map { it.code },

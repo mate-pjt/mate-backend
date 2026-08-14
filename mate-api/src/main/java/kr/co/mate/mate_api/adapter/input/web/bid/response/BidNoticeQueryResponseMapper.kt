@@ -4,6 +4,8 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDet
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.ParticipationRegionSummaryResult
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLowerBoundRateStatus
+import java.math.BigDecimal
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -55,6 +57,7 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
                 baseAmountPublicationStatus = amount.baseAmountPublicationStatus,
                 aValueAcquisitionStatus = amount.aValueAcquisitionStatus,
                 lowerBoundRate = amount.lowerBoundRate,
+                lowerBoundRateStatus = amount.lowerBoundRate.toAvailabilityStatus(),
                 pureConstructionCost = amount.pureConstructionCost?.longValue(),
             ),
         agencies =
@@ -137,6 +140,7 @@ internal fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
         baseAmountPublicationStatus = baseAmountPublicationStatus,
         aValueAcquisitionStatus = aValueAcquisitionStatus,
         lowerBoundRate = lowerBoundRate,
+        lowerBoundRateStatus = lowerBoundRate.toAvailabilityStatus(),
         participationRegionStatus = participationRegionStatus,
         participationRegionDisplayName = participationRegionDisplayName,
         participationRegions = participationRegions.map { it.toResponse() },
@@ -173,3 +177,6 @@ private fun ParticipationRegionSummaryResult.toResponse(): ParticipationRegionSu
     )
 
 private fun LocalDateTime?.toResponseOffsetDateTime(): OffsetDateTime? = this?.atZone(RESPONSE_ZONE)?.toOffsetDateTime()
+
+private fun BigDecimal?.toAvailabilityStatus(): BidNoticeLowerBoundRateStatus =
+    if (this == null) BidNoticeLowerBoundRateStatus.NOT_PROVIDED else BidNoticeLowerBoundRateStatus.PROVIDED

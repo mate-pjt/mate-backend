@@ -105,11 +105,11 @@ class NaraBidNoticePurchaseItemPayloadParser {
                         item.textAny("prdctSpecNm", "specification"),
                         item.decimalAny("qty", "quantity"),
                         item.textAny("unit", "unitNm"),
-                        item.decimalAny("unitPrice", "unitPrc"),
+                        item.decimalAny("uprc", "unitPrice", "unitPrc"),
                         item.textAny("dlvrTmlmtDt", "deliveryDeadline"),
                         item.intAny("dlvrDaynum", "deliveryDays"),
                         item.textAny("dlvrPlce", "deliveryPlace"),
-                        item.textAny("dlvrCndtn", "deliveryCondition"),
+                        item.textAny("dlvryCndtnNm", "dlvrCndtn", "deliveryCondition"),
                     )
             } catch (exception: IllegalArgumentException) {
                 failures +=

@@ -4,7 +4,6 @@ import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurc
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionCreateResult
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionTerminalResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualCollectionStatus
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -41,7 +40,7 @@ data class BidNoticePurchaseItemManualCollectionClaimResponse(
     val bidNtceNo: String?,
     val bidNtceOrd: String?,
     val businessType: BidType?,
-    val sourceOperation: BidNoticePurchaseItemSourceOperation?,
+    val sourceOperation: String?,
     val directRequestKey: String?,
     val processingToken: UUID?,
     val triggerGeneration: Long,
@@ -59,7 +58,7 @@ fun BidNoticePurchaseItemManualCollectionClaimResult.toResponse() =
         bidNtceNo,
         bidNtceOrd,
         businessType,
-        sourceOperation,
+        sourceOperation?.apiOperation,
         directRequestKey,
         processingToken,
         triggerGeneration,

@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLowerBoundRateStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -70,6 +71,8 @@ data class BidNoticeDetailResponse(
         val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
         @field:Schema(description = "낙찰하한율", example = "87.745")
         val lowerBoundRate: BigDecimal?,
+        @field:Schema(description = "나라장터 낙찰하한율 제공 상태", example = "PROVIDED")
+        val lowerBoundRateStatus: BidNoticeLowerBoundRateStatus,
         @field:Schema(description = "순공사비", example = "10355375")
         val pureConstructionCost: Long?,
     )

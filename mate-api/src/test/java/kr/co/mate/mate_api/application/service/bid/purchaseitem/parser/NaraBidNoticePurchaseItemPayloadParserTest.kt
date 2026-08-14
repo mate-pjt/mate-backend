@@ -33,7 +33,7 @@ class NaraBidNoticePurchaseItemPayloadParserTest {
             json(
                 """
                 {"response":{"body":{"items":{"item":[
-                  {"bidNtceNo":"20260807001","bidNtceOrd":"00","bsnsDivNm":"물품","bidClsfcNo":"1","prdctSno":"1","qty":"1,200.50","unitPrice":"30.00"},
+                  {"bidNtceNo":"20260807001","bidNtceOrd":"00","bsnsDivNm":"물품","bidClsfcNo":"1","prdctSno":"1","qty":"1,200.50","uprc":"30.00","dlvryCndtnNm":"분할 납품 가능"},
                   {"bidNtceNo":"20260807001","bidNtceOrd":"00","bsnsDivNm":"물품","bidClsfcNo":"1","prdctSno":"0"},
                   {"bidNtceNo":"OUTSIDE","bidNtceOrd":"00","bidClsfcNo":"2","prdctSno":"1"}
                 ]}}}}
@@ -48,6 +48,7 @@ class NaraBidNoticePurchaseItemPayloadParserTest {
         assertThat(row.targetId).isEqualTo(target.id)
         assertThat(row.quantity).isEqualByComparingTo("1200.50")
         assertThat(row.unitPrice).isEqualByComparingTo("30.00")
+        assertThat(row.deliveryCondition).isEqualTo("분할 납품 가능")
         assertThat(result.failures).hasSize(1)
         val failure = result.failures.single()
         assertThat(failure.errorCode).isEqualTo("PURCHASE_ITEM_SOURCE_KEY_INVALID")
