@@ -1,0 +1,168 @@
+package kr.co.mate.mate_api.adapter.input.web.companyregistration
+
+import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationCommand
+import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationUseCase
+import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
+import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterVerifiedCompanyCommand
+import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterVerifiedCompanyUseCase
+import kr.co.mate.mate_api.application.port.input.companyregistration.RegisteredCompanyResult
+import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
+import kr.co.mate.mate_api.global.config.SecurityConfig
+import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
+import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.any
+import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.context.annotation.Import
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
+import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.util.UUID
+
+@WebMvcTest(CompanyRegistrationController::class)
+@AutoConfigureMockMvc
+@Import(SecurityConfig::class, AuthenticationCorsConfiguration::class, UserApiSecurityConfiguration::class)
+@TestPropertySource(
+    properties = [
+        "mate.internal-api.ingestion-token=operations-token",
+        "mate.internal-api.token-required=true",
+        "mate.auth.http.frontend-origin=https://app.mate.example",
+        "mate.auth.http.refresh-cookie-secure=true",
+        "mate.auth.http.refresh-origin-required=true",
+    ],
+)
+class CompanyRegistrationControllerTest {
+    @Autowired
+    private lateinit var mockMvc: MockMvc
+
+    @MockitoBean
+    private lateinit var authentication: AccessAuthenticationUseCase
+
+    @MockitoBean
+    private lateinit var registerUseCase: RegisterVerifiedCompanyUseCase
+
+    @Test
+    fun `JWT가 없으면 회사 등록 use case 전에 공통 401을 반환한다`() {
+        mockMvc
+            .perform(
+                post(PATH)
+                    .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(REQUEST),
+            ).andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value(AuthenticationErrorCode.ACCESS_TOKEN_INVALID.code))
+
+        verifyNoInteractions(registerUseCase)
+    }
+
+    @Test
+    fun `ACTIVE Account는 확인 profile로 회사와 최초 ADMIN을 201 생성한다`() {
+        givenAuthentication()
+        var received: RegisterVerifiedCompanyCommand? = null
+        doAnswer { invocation ->
+            received = invocation.getArgument(0)
+            RegisteredCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyDocumentVersionStatus.VERIFIED)
+        }.`when`(registerUseCase).register(anyRegisterCommand())
+
+        val response =
+            mockMvc
+                .perform(
+                    post(PATH)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
+                        .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(REQUEST),
+                ).andExpect(status().isCreated)
+                .andExpect(jsonPath("$.data.companyId").value(11))
+                .andExpect(jsonPath("$.data.membershipId").value(22))
+                .andExpect(jsonPath("$.data.role").value("ADMIN"))
+                .andExpect(jsonPath("$.data.documentStatus").value("VERIFIED"))
+                .andReturn()
+
+        assertThat(received?.accountId).isEqualTo(42L)
+        assertThat(received?.proposalId).isEqualTo(PROPOSAL_ID)
+        assertThat(received?.documentId).isEqualTo(DOCUMENT_ID)
+        assertThat(received?.versionId).isEqualTo(VERSION_ID)
+        assertThat(received?.primaryIndustryCode).isEqualTo("4991")
+        assertThat(response.response.contentAsString)
+            .doesNotContain("businessNumber", "representativeName", "openingDate", "requestDigest", "replayed")
+    }
+
+    @Test
+    fun `필수 회사명과 업종 code가 blank이면 use case 전에 400을 반환한다`() {
+        givenAuthentication()
+
+        mockMvc
+            .perform(
+                post(PATH)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
+                    .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(REQUEST.replace("(주)테스트건설", " ").replace("4991", " ")),
+            ).andExpect(status().isBadRequest)
+
+        verifyNoInteractions(registerUseCase)
+    }
+
+    private fun givenAuthentication() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+    }
+
+    private fun anyAccessCommand(): AccessAuthenticationCommand {
+        any<AccessAuthenticationCommand>()
+        return AccessAuthenticationCommand("placeholder")
+    }
+
+    private fun anyRegisterCommand(): RegisterVerifiedCompanyCommand {
+        any<RegisterVerifiedCompanyCommand>()
+        return RegisterVerifiedCompanyCommand(
+            1L,
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            1,
+            UUID.randomUUID(),
+            UUID.randomUUID(),
+            "회사",
+            null,
+            null,
+            null,
+            "4991",
+        )
+    }
+
+    private companion object {
+        const val PATH = "/api/v1/company-registrations"
+        const val ACCESS_TOKEN = "header.payload.signature"
+        const val IDEMPOTENCY_KEY = "00000000-0000-0000-0000-000000000064"
+        val PROPOSAL_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000064")
+        val DOCUMENT_ID: UUID = UUID.fromString("20000000-0000-0000-0000-000000000064")
+        val VERSION_ID: UUID = UUID.fromString("30000000-0000-0000-0000-000000000064")
+        val PRINCIPAL = AccountPrincipal(42L, UUID.fromString("40000000-0000-0000-0000-000000000064"))
+        val REQUEST =
+            """
+            {
+              "proposalId":"$PROPOSAL_ID",
+              "documentId":"$DOCUMENT_ID",
+              "versionId":"$VERSION_ID",
+              "revision":1,
+              "companyName":"(주)테스트건설",
+              "baseAddress":"서울특별시 테스트구",
+              "detailAddress":null,
+              "telephoneNumber":"02-0000-0000",
+              "primaryIndustryCode":"4991"
+            }
+            """.trimIndent()
+    }
+}

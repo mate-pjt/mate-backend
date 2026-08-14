@@ -1,0 +1,169 @@
+package kr.co.mate.mate_api.adapter.input.web.companyregistration
+
+import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationCommand
+import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationUseCase
+import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
+import kr.co.mate.mate_api.application.port.input.companyregistration.AccountBusinessConnectionPrimaryIndustryResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.AccountBusinessConnectionResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.ClearCurrentAccountBusinessConnectionUseCase
+import kr.co.mate.mate_api.application.port.input.companyregistration.CreateAccountBusinessConnectionCommand
+import kr.co.mate.mate_api.application.port.input.companyregistration.CreateAccountBusinessConnectionUseCase
+import kr.co.mate.mate_api.application.port.input.companyregistration.GetCurrentAccountBusinessConnectionUseCase
+import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
+import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
+import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
+import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
+import kr.co.mate.mate_api.global.config.SecurityConfig
+import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
+import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.any
+import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.context.annotation.Import
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
+import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.time.OffsetDateTime
+import java.util.UUID
+
+@WebMvcTest(AccountBusinessConnectionController::class)
+@AutoConfigureMockMvc
+@Import(SecurityConfig::class, AuthenticationCorsConfiguration::class, UserApiSecurityConfiguration::class)
+@TestPropertySource(
+    properties = [
+        "mate.internal-api.ingestion-token=operations-token",
+        "mate.internal-api.token-required=true",
+        "mate.auth.http.frontend-origin=https://app.mate.example",
+        "mate.auth.http.refresh-cookie-secure=true",
+        "mate.auth.http.refresh-origin-required=true",
+    ],
+)
+class AccountBusinessConnectionControllerTest {
+    @Autowired
+    private lateinit var mockMvc: MockMvc
+
+    @MockitoBean
+    private lateinit var authentication: AccessAuthenticationUseCase
+
+    @MockitoBean
+    private lateinit var createUseCase: CreateAccountBusinessConnectionUseCase
+
+    @MockitoBean
+    private lateinit var getUseCase: GetCurrentAccountBusinessConnectionUseCase
+
+    @MockitoBean
+    private lateinit var clearUseCase: ClearCurrentAccountBusinessConnectionUseCase
+
+    @Test
+    fun `JWT가 없으면 번호-only 연결 use case 전에 공통 401을 반환한다`() {
+        mockMvc
+            .perform(
+                post(PATH)
+                    .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(REQUEST),
+            ).andExpect(status().isUnauthorized)
+            .andExpect(jsonPath("$.code").value(AuthenticationErrorCode.ACCESS_TOKEN_INVALID.code))
+
+        verifyNoInteractions(createUseCase)
+    }
+
+    @Test
+    fun `ACTIVE Account는 사업자번호만으로 201 연결 응답을 받는다`() {
+        givenAuthentication()
+        var received: CreateAccountBusinessConnectionCommand? = null
+        doAnswer { invocation ->
+            received = invocation.getArgument(0)
+            RESULT
+        }.`when`(createUseCase).create(anyCreateCommand())
+
+        val response =
+            mockMvc
+                .perform(
+                    post(PATH)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
+                        .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(REQUEST),
+                ).andExpect(status().isCreated)
+                .andExpect(jsonPath("$.data.connectionId").value(CONNECTION_ID.toString()))
+                .andExpect(jsonPath("$.data.businessNumber").value("1234567891"))
+                .andExpect(jsonPath("$.data.verificationStatus").value("UNVERIFIED"))
+                .andExpect(jsonPath("$.data.enrichmentStatus").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.data.primaryIndustry.code").value("4991"))
+                .andReturn()
+
+        assertThat(received?.accountId).isEqualTo(42L)
+        assertThat(received?.idempotencyKey).isEqualTo(UUID.fromString(IDEMPOTENCY_KEY))
+        assertThat(received?.rawBusinessNumber).isEqualTo("123-45-67891")
+        assertThat(response.response.contentAsString).doesNotContain("representativeName", "telephoneNumber", "address")
+    }
+
+    @Test
+    fun `현재 연결 조회와 해제는 인증 principal Account만 사용한다`() {
+        givenAuthentication()
+        doAnswer { RESULT }.`when`(getUseCase).get(42L)
+
+        mockMvc
+            .perform(get("$PATH/current").header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.connectionStatus").value("ACTIVE"))
+
+        mockMvc
+            .perform(delete("$PATH/current").header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.isSuccess").value(true))
+            .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("businessNumber"))))
+    }
+
+    private fun givenAuthentication() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+    }
+
+    private fun anyAccessCommand(): AccessAuthenticationCommand {
+        any<AccessAuthenticationCommand>()
+        return AccessAuthenticationCommand("placeholder")
+    }
+
+    private fun anyCreateCommand(): CreateAccountBusinessConnectionCommand {
+        any<CreateAccountBusinessConnectionCommand>()
+        return CreateAccountBusinessConnectionCommand(1, UUID.randomUUID(), "1234567891")
+    }
+
+    private companion object {
+        const val PATH = "/api/v1/account-business-connections"
+        const val ACCESS_TOKEN = "header.payload.signature"
+        const val IDEMPOTENCY_KEY = "00000000-0000-0000-0000-000000000062"
+        const val REQUEST = """{"businessNumber":"123-45-67891"}"""
+        val CONNECTION_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000062")
+        val PRINCIPAL = AccountPrincipal(42L, UUID.fromString("20000000-0000-0000-0000-000000000062"))
+        val RESULT =
+            AccountBusinessConnectionResult(
+                CONNECTION_ID,
+                "1234567891",
+                AccountBusinessConnectionStatus.ACTIVE,
+                BusinessIdentityStatus.UNVERIFIED,
+                AccountBusinessConnectionEnrichmentStatus.SUCCEEDED,
+                AccountBusinessConnectionPrimaryIndustryResult(
+                    7,
+                    "4991",
+                    "금속창호·지붕건축물조립공사업",
+                    OffsetDateTime.parse("2026-08-13T01:00:01Z"),
+                ),
+                OffsetDateTime.parse("2026-08-13T01:00:00Z"),
+            )
+    }
+}

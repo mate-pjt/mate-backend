@@ -28,11 +28,11 @@ class AdminAuditEventMigrationTest {
                 DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password),
             )
         flyway().clean()
-        flyway("43").migrate()
+        flyway("53").migrate()
     }
 
     @Test
-    @DisplayName("V44는 명령별 접수 event와 terminal event를 각각 하나만 허용한다")
+    @DisplayName("V54는 명령별 접수 event와 terminal event를 각각 하나만 허용한다")
     fun migrate_duplicateEvents_rejectsConflictingHistory() {
         val noticeId = insertNotice()
         flyway().migrate()
@@ -56,7 +56,7 @@ class AdminAuditEventMigrationTest {
     }
 
     @Test
-    @DisplayName("V44는 실패 event의 오류 코드와 성공 event의 비어 있는 오류 코드를 강제한다")
+    @DisplayName("V54는 실패 event의 오류 코드와 성공 event의 비어 있는 오류 코드를 강제한다")
     fun migrate_invalidErrorCode_rejectsEvent() {
         val noticeId = insertNotice()
         flyway().migrate()
@@ -68,7 +68,7 @@ class AdminAuditEventMigrationTest {
     }
 
     @Test
-    @DisplayName("V44는 허용되지 않은 action·target·result를 거부한다")
+    @DisplayName("V54는 허용되지 않은 action·target·result를 거부한다")
     fun migrate_invalidEnumValues_rejectsEvent() {
         val noticeId = insertNotice()
         flyway().migrate()
@@ -82,7 +82,7 @@ class AdminAuditEventMigrationTest {
     }
 
     @Test
-    @DisplayName("V44는 존재하지 않는 공고를 감사 event target으로 저장하지 못하게 한다")
+    @DisplayName("V54는 존재하지 않는 공고를 감사 event target으로 저장하지 못하게 한다")
     fun migrate_unknownTarget_rejectsForeignKeyViolation() {
         flyway().migrate()
 

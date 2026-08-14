@@ -43,6 +43,9 @@ val jooqCodegenSourceSet =
     }
 
 dependencies {
+    implementation(platform("software.amazon.awssdk:bom:2.49.6"))
+    implementation("software.amazon.awssdk:s3")
+    implementation("software.amazon.awssdk:auth")
     implementation("org.springframework.boot:spring-boot-micrometer-tracing-brave")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-jooq")
@@ -200,6 +203,44 @@ tasks.jacocoTestReport {
                         // Every consumer branch is covered; only Kotlin's private companion property getters remain.
                         "**/AdminBidNoticeFilterConditionFactory\$Companion.class",
                         "**/AdminBidNoticeCoreCollectionFactsReader\$Companion.class",
+                        // MAT-74/75 compiler-only private constant holders have no callable contract;
+                        // their public consumers and every policy branch remain covered by focused tests.
+                        "**/BusinessRegistrationVerificationScheduler\$Companion.class",
+                        "**/CompanyDocumentObjectCleanupScheduler\$Companion.class",
+                        "**/CompanyDocumentOcrScheduler\$Companion.class",
+                        "**/CompanyDocumentPurgeScheduler\$Companion.class",
+                        "**/AccountBusinessConnectionEnrichmentScheduler\$Companion.class",
+                        "**/NaraCompanyInformationHttpAdapter\$Companion.class",
+                        "**/NtsBusinessVerificationHttpAdapter\$Companion.class",
+                        "**/FastApiCompanyDocumentOcrClient\$Companion.class",
+                        "**/CompanyDocumentObjectCleanupPersistenceAdapter\$Companion.class",
+                        "**/CompanyDocumentProcessingPersistenceAdapter\$Companion.class",
+                        "**/CompanyDocumentReadPersistenceAdapter\$Companion.class",
+                        "**/CompanyRegistrationPersistenceAdapter\$Companion.class",
+                        "**/CompanyRegistrationProposalQueryPersistenceAdapter\$Companion.class",
+                        "**/CompanyDocumentS3Gateway\$Companion.class",
+                        "**/BusinessVerificationJobClaim\$Companion.class",
+                        "**/NtsBusinessValidationCommand\$Companion.class",
+                        "**/BusinessRegistrationOcrResult\$Companion.class",
+                        "**/AccountBusinessConnectionEnrichmentClaim\$Companion.class",
+                        "**/ClaimAccountBusinessConnectionEnrichmentCommand\$Companion.class",
+                        "**/CompanyDocumentProcessingService\$Companion.class",
+                        "**/CompanyDocumentReadService\$Companion.class",
+                        "**/CompleteCompanyDocumentUploadService\$Companion.class",
+                        "**/ProcessCompanyDocumentObjectCleanupService\$Companion.class",
+                        "**/ProcessCompanyDocumentOcrService\$Companion.class",
+                        "**/ProcessCompanyDocumentPurgeService\$Companion.class",
+                        "**/BusinessVerificationResultDigest\$Companion.class",
+                        "**/CompanyDocumentOcrJobIdentity\$Companion.class",
+                        "**/CompanyRegistrationProposalIdentity\$Companion.class",
+                        // Private CAS sentinels and private HTTP/S3 traversal tuples only carry control state.
+                        "**/AccountBusinessConnectionEnrichmentPersistenceAdapter\$EnrichmentCasConflictException.class",
+                        "**/CompanyDocumentOcrJobPersistenceAdapter\$OcrCasConflictException.class",
+                        "**/CompanyDocumentProcessingPersistenceAdapter\$PersistenceConsistencyException.class",
+                        "**/CompanyDocumentUploadPersistenceAdapter\$ReplacementCandidateCasConflictException.class",
+                        "**/FastApiCompanyDocumentOcrClient\$OcrField.class",
+                        "**/CompanyDocumentS3Gateway\$PaginationMarker.class",
+                        "**/CompanyDocumentS3Gateway\$StoredObjectVersion.class",
                     )
                 }
             },
@@ -269,6 +310,53 @@ tasks.jacocoTestCoverageVerification {
                         "AdminBidNoticeFilterConditionFactory.Companion",
                     "kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts." +
                         "AdminBidNoticeCoreCollectionFactsReader.Companion",
+                    // Matching MAT-74/75 compiler-artifact exclusions from the report configuration above.
+                    "kr.co.mate.mate_api.adapter.input.scheduler.businessverification." +
+                        "BusinessRegistrationVerificationScheduler.Companion",
+                    "kr.co.mate.mate_api.adapter.input.scheduler.companydocument.CompanyDocumentObjectCleanupScheduler.Companion",
+                    "kr.co.mate.mate_api.adapter.input.scheduler.companydocument.CompanyDocumentOcrScheduler.Companion",
+                    "kr.co.mate.mate_api.adapter.input.scheduler.companydocument.CompanyDocumentPurgeScheduler.Companion",
+                    "kr.co.mate.mate_api.adapter.input.scheduler.companyregistration." +
+                        "AccountBusinessConnectionEnrichmentScheduler.Companion",
+                    "kr.co.mate.mate_api.adapter.out.http.nara.company.NaraCompanyInformationHttpAdapter.Companion",
+                    "kr.co.mate.mate_api.adapter.out.http.nts.NtsBusinessVerificationHttpAdapter.Companion",
+                    "kr.co.mate.mate_api.adapter.out.ocr.companydocument.FastApiCompanyDocumentOcrClient.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.companydocument." +
+                        "CompanyDocumentObjectCleanupPersistenceAdapter.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.companydocument.CompanyDocumentProcessingPersistenceAdapter.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.companydocument.CompanyDocumentReadPersistenceAdapter.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.companyregistration.CompanyRegistrationPersistenceAdapter.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.companyregistration." +
+                        "CompanyRegistrationProposalQueryPersistenceAdapter.Companion",
+                    "kr.co.mate.mate_api.adapter.out.storage.companydocument.CompanyDocumentS3Gateway.Companion",
+                    "kr.co.mate.mate_api.application.port.out.businessverification.BusinessVerificationJobClaim.Companion",
+                    "kr.co.mate.mate_api.application.port.out.businessverification.NtsBusinessValidationCommand.Companion",
+                    "kr.co.mate.mate_api.application.port.out.companydocument.BusinessRegistrationOcrResult.Companion",
+                    "kr.co.mate.mate_api.application.port.out.companyregistration." +
+                        "AccountBusinessConnectionEnrichmentClaim.Companion",
+                    "kr.co.mate.mate_api.application.port.out.companyregistration." +
+                        "ClaimAccountBusinessConnectionEnrichmentCommand.Companion",
+                    "kr.co.mate.mate_api.application.service.companydocument.CompanyDocumentProcessingService.Companion",
+                    "kr.co.mate.mate_api.application.service.companydocument.CompanyDocumentReadService.Companion",
+                    "kr.co.mate.mate_api.application.service.companydocument.CompleteCompanyDocumentUploadService.Companion",
+                    "kr.co.mate.mate_api.application.service.companydocument." +
+                        "ProcessCompanyDocumentObjectCleanupService.Companion",
+                    "kr.co.mate.mate_api.application.service.companydocument.ProcessCompanyDocumentOcrService.Companion",
+                    "kr.co.mate.mate_api.application.service.companydocument.ProcessCompanyDocumentPurgeService.Companion",
+                    "kr.co.mate.mate_api.domain.businessverification.BusinessVerificationResultDigest.Companion",
+                    "kr.co.mate.mate_api.domain.companydocument.CompanyDocumentOcrJobIdentity.Companion",
+                    "kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalIdentity.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.businessidentity." +
+                        "AccountBusinessConnectionEnrichmentPersistenceAdapter.EnrichmentCasConflictException",
+                    "kr.co.mate.mate_api.adapter.out.persistence.companydocument." +
+                        "CompanyDocumentOcrJobPersistenceAdapter.OcrCasConflictException",
+                    "kr.co.mate.mate_api.adapter.out.persistence.companydocument." +
+                        "CompanyDocumentProcessingPersistenceAdapter.PersistenceConsistencyException",
+                    "kr.co.mate.mate_api.adapter.out.persistence.companydocument." +
+                        "CompanyDocumentUploadPersistenceAdapter.ReplacementCandidateCasConflictException",
+                    "kr.co.mate.mate_api.adapter.out.ocr.companydocument.FastApiCompanyDocumentOcrClient.OcrField",
+                    "kr.co.mate.mate_api.adapter.out.storage.companydocument.CompanyDocumentS3Gateway.PaginationMarker",
+                    "kr.co.mate.mate_api.adapter.out.storage.companydocument.CompanyDocumentS3Gateway.StoredObjectVersion",
                 )
         }
     }

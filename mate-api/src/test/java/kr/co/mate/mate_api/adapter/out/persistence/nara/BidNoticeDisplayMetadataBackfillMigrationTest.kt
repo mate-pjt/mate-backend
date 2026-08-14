@@ -26,11 +26,11 @@ class BidNoticeDisplayMetadataBackfillMigrationTest {
                 DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password),
             )
         flyway().clean()
-        flyway("44").migrate()
+        flyway("54").migrate()
     }
 
     @Test
-    @DisplayName("V45는 보존된 최신 원문에서 공고일, 계약 방식, 공사 지역을 복구한다")
+    @DisplayName("V55는 보존된 최신 원문에서 공고일, 계약 방식, 공사 지역을 복구한다")
     fun migrate_legacyConstructionNotice_backfillsDisplayMetadata() {
         val noticeId = insertNotice(contractMethod = null, orderingRegionName = "기타(API 추가조회 필요)")
         val runId = insertRun()
@@ -59,7 +59,7 @@ class BidNoticeDisplayMetadataBackfillMigrationTest {
     }
 
     @Test
-    @DisplayName("V45는 이미 확정된 공고 표시값을 과거 원문으로 덮어쓰지 않는다")
+    @DisplayName("V55는 이미 확정된 공고 표시값을 과거 원문으로 덮어쓰지 않는다")
     fun migrate_noticeWithExistingValues_preservesExistingMetadata() {
         val noticeId = insertNotice(contractMethod = "GENERAL", orderingRegionName = "기존 공사 지역")
         val runId = insertRun()
@@ -78,7 +78,7 @@ class BidNoticeDisplayMetadataBackfillMigrationTest {
     }
 
     @Test
-    @DisplayName("V45는 형식만 맞는 잘못된 달력·시각 값을 null로 처리하고 나머지 표시값을 복구한다")
+    @DisplayName("V55는 형식만 맞는 잘못된 달력·시각 값을 null로 처리하고 나머지 표시값을 복구한다")
     fun migrate_invalidCalendarAndTimeValues_skipsInvalidTimestampsAndBackfillsOtherMetadata() {
         val noticeId = insertNotice(contractMethod = null, orderingRegionName = "기타(API 추가조회 필요)")
         val runId = insertRun()
@@ -134,7 +134,7 @@ class BidNoticeDisplayMetadataBackfillMigrationTest {
                 """
                 INSERT INTO nara_collection_runs (
                     collection_run_key, collection_mode, window_start, window_end, status, started_at
-                ) VALUES ('V45-BACKFILL-RUN', 'INCREMENTAL', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'RUNNING', CURRENT_TIMESTAMP)
+                ) VALUES ('V55-BACKFILL-RUN', 'INCREMENTAL', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'RUNNING', CURRENT_TIMESTAMP)
                 RETURNING id
                 """.trimIndent(),
                 Long::class.java,
@@ -154,7 +154,7 @@ class BidNoticeDisplayMetadataBackfillMigrationTest {
                         payload_type, request_key, query_type, business_type, status,
                         item_count, succeeded_item_count, collection_run_id, collection_operation, page_no
                     ) VALUES (
-                        'BID_NOTICE_LIST', 'V45-BACKFILL-REQUEST', 'REGISTERED_AT', 'CONSTRUCTION', 'PROCESSED',
+                        'BID_NOTICE_LIST', 'V55-BACKFILL-REQUEST', 'REGISTERED_AT', 'CONSTRUCTION', 'PROCESSED',
                         1, 1, ?, 'BID_NOTICE_LIST', 1
                     ) RETURNING id
                     """.trimIndent(),
@@ -188,7 +188,7 @@ class BidNoticeDisplayMetadataBackfillMigrationTest {
                     payload_json, fetched_at, item_count, collection_run_id,
                     collection_operation, processing_job_id
                 ) VALUES (
-                    'NARA', 'getBidPblancListInfoCnstwkPPSSrch', 'INCREMENTAL', 'V45-BACKFILL-REQUEST', '{}'::jsonb,
+                    'NARA', 'getBidPblancListInfoCnstwkPPSSrch', 'INCREMENTAL', 'V55-BACKFILL-REQUEST', '{}'::jsonb,
                     ?::jsonb, CURRENT_TIMESTAMP, 1, ?, 'BID_NOTICE_LIST', ?
                 ) RETURNING id
                 """.trimIndent(),
