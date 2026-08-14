@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.bid.notice.query
 
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
@@ -31,6 +32,7 @@ data class BidNoticePageQuery(
     val size: Int,
     val sort: BidNoticeListSort,
     val requestedAt: OffsetDateTime,
+    val adminQuery: AdminBidNoticeListQuery? = null,
 ) {
     /**
      * jOOQ page query에 사용할 offset이다.

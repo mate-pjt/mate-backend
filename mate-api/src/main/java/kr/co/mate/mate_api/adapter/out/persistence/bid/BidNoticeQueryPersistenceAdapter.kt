@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNoticeFilterConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toDetailReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toSummaryReadModel
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
@@ -50,6 +51,7 @@ import java.time.OffsetDateTime
 class BidNoticeQueryPersistenceAdapter(
     private val dsl: DSLContext,
     private val clock: Clock,
+    private val adminFilterFactory: AdminBidNoticeFilterConditionFactory,
 ) : BidNoticeQueryPort {
     /**
      * 목록 조건으로 total count와 현재 page rows를 조회한다.
@@ -74,7 +76,7 @@ class BidNoticeQueryPersistenceAdapter(
                 .leftJoin(BID_NOTICE_A_VALUES)
                 .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
                 .where(condition)
-                .orderBy(query.sortFields())
+                .orderBy(query.adminQuery?.let(adminFilterFactory::sortFields) ?: query.sortFields())
                 .limit(query.size)
                 .offset(query.offset)
                 .fetch()
@@ -139,6 +141,7 @@ class BidNoticeQueryPersistenceAdapter(
                 val industries = findIndustries(listOf(query.id))[query.id].orEmpty()
 
                 row.toDetailReadModel(clock.zone).copy(
+                    licenseLimitStatus = industryStatus,
                     participationRegionStatus = status,
                     participationRegionDisplayName = status.toDisplayName(regions),
                     participationRegions = regions,
@@ -450,7 +453,7 @@ class BidNoticeQueryPersistenceAdapter(
             condition = condition.and(BID_NOTICES.ESTIMATED_PRICE.le(maximum))
         }
 
-        return condition
+        return adminQuery?.let { condition.and(adminFilterFactory.condition(it, requestedAt)) } ?: condition
     }
 
     private fun BidNoticePageQuery.progressCondition(state: BidNoticeProgressState): Condition {

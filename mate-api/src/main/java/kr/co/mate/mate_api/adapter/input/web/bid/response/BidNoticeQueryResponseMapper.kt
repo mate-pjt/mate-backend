@@ -88,6 +88,7 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
                 successfulBidMethod = eligibility.successfulBidMethod,
                 jointVentureMethod = eligibility.jointVentureMethod,
                 industries = eligibility.industries.map { it.toResponse() },
+                licenseLimitStatus = eligibility.licenseLimitStatus,
                 participationRegionStatus = eligibility.participationRegionStatus,
                 participationRegionDisplayName = eligibility.participationRegionDisplayName,
                 participationRegions = eligibility.participationRegions.map { it.toResponse() },
@@ -113,7 +114,7 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
  *
  * application layer의 `LocalDateTime`은 API 응답에서 KST offset이 붙은 `OffsetDateTime`으로 노출한다.
  */
-private fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
+internal fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
     BidNoticeSummaryResponse(
         id = id,
         bidNtceNo = bidNtceNo,

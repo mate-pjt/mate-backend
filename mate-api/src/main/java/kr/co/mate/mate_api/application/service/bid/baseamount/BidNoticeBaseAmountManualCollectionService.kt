@@ -15,6 +15,8 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNotice
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
+import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
 import kr.co.mate.mate_api.application.service.bid.baseamount.event.BidNoticeBaseAmountManualCollectionRequestedPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -33,6 +35,7 @@ import java.util.UUID
 class BidNoticeBaseAmountManualCollectionService(
     private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
     private val collectionRunPort: NaraCollectionRunPort,
+    private val auditRecorder: AdminAuditEventRecorder,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
 ) : BidNoticeBaseAmountManualCollectionCreateUseCase,
@@ -45,12 +48,14 @@ class BidNoticeBaseAmountManualCollectionService(
         manualCollectionPort.lockIdempotencyKey(idempotencyKey)
         manualCollectionPort.findByIdempotencyKey(idempotencyKey)?.let { existing ->
             validateLogicalRequest(existing, command)
+            auditRecorder.recordAccepted(existing.toAdminAuditContext(), existing.createdAt)
             return existing.toCreateResult(duplicate = true)
         }
 
         manualCollectionPort.lockActiveNotice(command.bidNoticeId)
             ?: invalidInput("존재하지 않거나 삭제된 공고에는 수동 수집을 요청할 수 없습니다.")
         manualCollectionPort.findActive(command.bidNoticeId, command.targetType)?.let { active ->
+            auditRecorder.recordAccepted(active.toAdminAuditContext(), active.createdAt)
             return active.toCreateResult(duplicate = true)
         }
 
@@ -87,6 +92,7 @@ class BidNoticeBaseAmountManualCollectionService(
                     createdAt = createdAt,
                 ),
             )
+        auditRecorder.recordAccepted(saved.toAdminAuditContext(), createdAt)
         eventPublisher.publishEvent(
             MateEvent.create(BidNoticeBaseAmountManualCollectionRequestedPayload(saved.requestId), clock),
         )

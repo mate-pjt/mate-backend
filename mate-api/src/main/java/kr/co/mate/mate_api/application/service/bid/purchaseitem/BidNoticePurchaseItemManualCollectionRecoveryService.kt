@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.bid.purchaseitem
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionCompleteCommand
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionCompleteUseCase
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionFailureCommand
+import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionFailureOrigin
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionFailureUseCase
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemManualCollectionPort
@@ -102,6 +103,7 @@ class BidNoticePurchaseItemManualCollectionProcessingRecoveryTransaction(
                     candidate.processingToken,
                     "PURCHASE_ITEM_MANUAL_JOB_FAILED",
                     "구매품목 수동 수집 원문 처리 Job이 최종 실패했습니다.",
+                    BidNoticePurchaseItemManualCollectionFailureOrigin.SOURCE_JOB_RECOVERY,
                 ),
             )
             return

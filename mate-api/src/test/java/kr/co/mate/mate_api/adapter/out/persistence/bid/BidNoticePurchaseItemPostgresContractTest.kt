@@ -10,6 +10,11 @@ import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurc
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionFailureUseCase
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemQuery
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemTargetSnapshotUseCase
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditAction
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditEventAppendCommand
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditEventAppendPort
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditTargetType
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
@@ -39,6 +44,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -66,6 +72,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -119,8 +126,12 @@ class BidNoticePurchaseItemPostgresContractTest {
     @Autowired
     private lateinit var transactionManager: PlatformTransactionManager
 
+    @Autowired
+    private lateinit var auditAppendPort: AdminAuditEventAppendPort
+
     @BeforeEach
     fun cleanDatabase() {
+        jdbc.execute("TRUNCATE TABLE admin_audit_events RESTART IDENTITY CASCADE")
         jdbc.execute("TRUNCATE TABLE nara_collection_runs RESTART IDENTITY CASCADE")
         jdbc.execute("TRUNCATE TABLE bid_notices RESTART IDENTITY CASCADE")
     }
@@ -853,12 +864,11 @@ class BidNoticePurchaseItemPostgresContractTest {
     @Test
     @DisplayName("동시 complete와 failure는 PostgreSQL 잠금을 통과해 하나의 terminal 상태로 수렴한다")
     fun manualTerminalCallbacks_concurrently_finishWithoutDeadlock() {
-        val noticeId = insertNotice("20260807035", AT)
-        val target = createManualTarget("manual-terminal-race", noticeId)
-        val saved = manualPort.insert(manualInsert("manual-terminal-race", noticeId, target))
-        val submission = submit(saved.requestId, AT)
+        val saved = insertManualRequest("manual-terminal-race", "20260807035")
+        val target = TargetContext(saved.collectionRunId, saved.collectionTargetId)
+        forceSubmitted(saved.requestId)
         val token = UUID.fromString("00000000-0000-0000-0000-000000000099")
-        manualPort.claim(saved.requestId, submission.triggerGeneration, token, AT)
+        manualPort.claim(saved.requestId, 1L, token, AT)
         attachProcessedPage(target.runId, target.targetId, listOf(Staging("A", 1, "경합 품목", BigDecimal.ONE, BigDecimal.TEN)))
         val ready = CountDownLatch(2)
         val start = CountDownLatch(1)
@@ -885,13 +895,23 @@ class BidNoticePurchaseItemPostgresContractTest {
             assertThat(ready.await(2, TimeUnit.SECONDS)).isTrue()
             start.countDown()
 
-            val results = listOf(complete.get(5, TimeUnit.SECONDS), failure.get(5, TimeUnit.SECONDS))
-            assertThat(results.map { it.status }.distinct()).hasSize(1)
-            assertThat(results.map { it.duplicate }).containsExactlyInAnyOrder(false, true)
+            val outcomes =
+                listOf(
+                    runCatching { complete.get(5, TimeUnit.SECONDS) },
+                    runCatching { failure.get(5, TimeUnit.SECONDS) },
+                )
+            val result = outcomes.single { it.isSuccess }.getOrThrow()
+            val executionException = outcomes.single { it.isFailure }.exceptionOrNull()
+            assertThat(executionException).isInstanceOf(ExecutionException::class.java)
+            assertThat(executionException?.cause)
+                .isInstanceOfSatisfying(MateException::class.java) { exception ->
+                    assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+                }
+            assertThat(result.duplicate).isFalse()
             val persisted = manualPort.findByIdForUpdate(saved.requestId)!!
-            assertThat(persisted.status).isEqualTo(results.first().status)
+            assertThat(persisted.status).isEqualTo(result.status)
             assertThat(persisted.completedAt).isNotNull()
-            assertThat(operationStatus(target.runId)).isEqualTo(results.first().operationStatus.name)
+            assertThat(operationStatus(target.runId)).isEqualTo(result.operationStatus.name)
         } finally {
             executor.shutdownNow()
             assertThat(executor.awaitTermination(2, TimeUnit.SECONDS)).isTrue()
@@ -1163,7 +1183,23 @@ class BidNoticePurchaseItemPostgresContractTest {
     ): PurchaseItemManualCollectionRecord {
         val noticeId = insertNotice(noticeNo, AT)
         val target = createManualTarget(key, noticeId)
-        return manualPort.insert(manualInsert(key, noticeId, target))
+        val saved = manualPort.insert(manualInsert(key, noticeId, target))
+        auditAppendPort.append(
+            AdminAuditEventAppendCommand(
+                action = AdminAuditAction.RECOLLECT_PURCHASE_ITEMS,
+                commandId = saved.manualExecutionId,
+                targetType = AdminAuditTargetType.BID_NOTICE,
+                targetId = saved.bidNoticeId,
+                actorPrincipal = saved.requestedByPrincipal,
+                actorOperatorId = saved.requestedByOperatorId,
+                result = AdminAuditResult.ACCEPTED,
+                safeSummary = "구매품목 수동 재수집 요청이 접수되었습니다.",
+                errorCode = null,
+                occurredAt = saved.createdAt,
+                createdAt = saved.createdAt,
+            ),
+        )
+        return saved
     }
 
     private fun seedCurrentItem(

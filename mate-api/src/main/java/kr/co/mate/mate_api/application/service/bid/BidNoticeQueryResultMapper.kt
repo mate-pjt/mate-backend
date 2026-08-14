@@ -164,6 +164,7 @@ internal fun BidNoticeDetailReadModel.toDetailResult(): BidNoticeDetailResult =
                 successfulBidMethod = successfulBidMethod,
                 jointVentureMethod = jointVentureMethod,
                 industries = industries.map { it.toDetailResult() },
+                licenseLimitStatus = licenseLimitStatus,
                 participationRegionStatus = participationRegionStatus,
                 participationRegionDisplayName = participationRegionDisplayName,
                 participationRegions = participationRegions.map { it.toDetailResult() },

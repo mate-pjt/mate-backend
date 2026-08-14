@@ -1,6 +1,13 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountType
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeEligibilityFlag
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListQuery
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListSort
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeQuickFilter
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeScheduleStatus
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery
@@ -404,6 +411,349 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("관리자 목록은 서로 다른 필터 그룹을 모두 만족하는 공고만 반환한다")
+    fun findPage_adminFilterGroups_combinesWithAnd() {
+        insertNotice(
+            id = 1L,
+            bidNtceNo = "MATCH",
+            bidBeginDate = closeAt("2026-06-21T10:00:00+09:00"),
+            bidEndDate = closeAt("2026-06-23T10:00:00+09:00"),
+            isLocalRestricted = true,
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 50_000_000L,
+        )
+        insertNotice(
+            id = 2L,
+            bidNtceNo = "MISS-FLAG",
+            bidBeginDate = closeAt("2026-06-21T10:00:00+09:00"),
+            bidEndDate = closeAt("2026-06-23T10:00:00+09:00"),
+            isLocalRestricted = false,
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 50_000_000L,
+        )
+        insertNotice(
+            id = 3L,
+            bidNtceNo = "MISS-AMOUNT",
+            bidBeginDate = closeAt("2026-06-21T10:00:00+09:00"),
+            bidEndDate = closeAt("2026-06-23T10:00:00+09:00"),
+            isLocalRestricted = true,
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 100_000_000L,
+        )
+
+        val adminQuery =
+            AdminBidNoticeListQuery(
+                publicQuery = BidNoticeListQuery(),
+                scheduleStatus = AdminBidNoticeScheduleStatus.OPEN,
+                eligibilityFlags = setOf(AdminBidNoticeEligibilityFlag.LOCAL_RESTRICTED),
+                amountType = AdminBidNoticeAmountType.BASE_PRICE,
+                amountMin = 40_000_000L,
+                amountMax = 60_000_000L,
+            )
+
+        val result = bidNoticeQueryPort.findPage(pageQuery(adminQuery = adminQuery, size = 10))
+
+        assertThat(result.totalElements).isEqualTo(1)
+        assertThat(result.items.single().bidNtceNo).isEqualTo("MATCH")
+    }
+
+    @Test
+    @DisplayName("관리자 목록은 상태 행이 없는 보강 데이터를 UNKNOWN으로 조회한다")
+    fun findPage_adminUnknownEnrichment_includesMissingStatusRow() {
+        insertNotice(id = 1L, bidNtceNo = "MISSING-STATUS")
+        insertNotice(id = 2L, bidNtceNo = "FAILED-STATUS")
+        insertEnrichmentStatus(2L, BidNoticeEnrichmentStatus.FETCH_FAILED)
+
+        val result =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            participationRegionStatuses = setOf(BidNoticeEnrichmentStatus.UNKNOWN),
+                        ),
+                    size = 10,
+                ),
+            )
+
+        assertThat(result.items)
+            .extracting<String> { it.bidNtceNo }
+            .containsExactly("MISSING-STATUS")
+    }
+
+    @Test
+    @DisplayName("보강 미완료 빠른 필터는 면허제한 미수집과 실패 공고를 포함한다")
+    fun findPage_enrichmentIncomplete_includesLicenseLimitIncompleteStatuses() {
+        insertNotice(
+            id = 1L,
+            bidNtceNo = "LICENSE-MISSING",
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 10_000L,
+            aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.PUBLISHED,
+            isApplicable = true,
+        )
+        insertNotice(
+            id = 2L,
+            bidNtceNo = "LICENSE-FAILED",
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 10_000L,
+            aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.PUBLISHED,
+            isApplicable = true,
+        )
+        insertNotice(
+            id = 3L,
+            bidNtceNo = "COMPLETE",
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 10_000L,
+            aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.PUBLISHED,
+            isApplicable = true,
+        )
+        listOf(1L, 2L, 3L).forEach {
+            insertEnrichmentStatus(it, BidNoticeEnrichmentStatus.HAS_ROWS)
+        }
+        insertEnrichmentStatus(2L, BidNoticeEnrichmentStatus.FETCH_FAILED, BidNoticeEnrichmentType.LICENSE_LIMIT)
+        insertEnrichmentStatus(3L, BidNoticeEnrichmentStatus.HAS_ROWS, BidNoticeEnrichmentType.LICENSE_LIMIT)
+
+        val result =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            quickFilters = setOf(AdminBidNoticeQuickFilter.ENRICHMENT_INCOMPLETE),
+                        ),
+                    size = 10,
+                ),
+            )
+
+        assertThat(result.items)
+            .extracting<String> { it.bidNtceNo }
+            .containsExactly("LICENSE-MISSING", "LICENSE-FAILED")
+    }
+
+    @Test
+    @DisplayName("수집 실패 빠른 필터는 최신 Collection Run이 최종 실패한 공고를 포함한다")
+    fun findPage_collectionFailed_includesLatestFailedCollectionRun() {
+        insertNotice(id = 1L, bidNtceNo = "RUN-FAILED")
+        insertNotice(id = 2L, bidNtceNo = "RUN-PARTIALLY-FAILED")
+        insertNotice(id = 3L, bidNtceNo = "RUN-COMPLETED")
+        insertLatestCollectionRun(1L, "RUN-FAILED", "FAILED")
+        insertLatestCollectionRun(2L, "RUN-PARTIALLY-FAILED", "PARTIALLY_FAILED")
+        insertLatestCollectionRun(3L, "RUN-COMPLETED", "COMPLETED")
+
+        val result =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            quickFilters = setOf(AdminBidNoticeQuickFilter.COLLECTION_FAILED),
+                        ),
+                    size = 10,
+                ),
+            )
+
+        assertThat(result.items)
+            .extracting<String> { it.bidNtceNo }
+            .containsExactlyInAnyOrder("RUN-FAILED", "RUN-PARTIALLY-FAILED")
+    }
+
+    @Test
+    @DisplayName("수집 실패 빠른 필터는 active 기초금액 실패만 포함하고 삭제된 원문과 A값 Job은 제외한다")
+    fun findPage_collectionFailed_excludesSoftDeletedBaseAndAValueSources() {
+        insertNotice(
+            id = 1L,
+            bidNtceNo = "ACTIVE-BASE-FAILURE",
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 10_000L,
+        )
+        insertNotice(
+            id = 2L,
+            bidNtceNo = "DELETED-BASE-PAYLOAD",
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 10_000L,
+        )
+        insertNotice(
+            id = 3L,
+            bidNtceNo = "DELETED-A-VALUE-JOB",
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 10_000L,
+        )
+        val activePayloadId = baseAmountPayloadId(1L)
+        val deletedPayloadId = baseAmountPayloadId(2L)
+        val deletedJobPayloadId = baseAmountPayloadId(3L)
+        jdbcTemplate.update(
+            "UPDATE nara_source_payload_processing_jobs " +
+                "SET status = 'FAILED', succeeded_item_count = 0, failed_item_count = 1 " +
+                "WHERE id IN (SELECT processing_job_id FROM bid_notice_base_amount_source_payloads WHERE id IN (?, ?, ?))",
+            activePayloadId,
+            deletedPayloadId,
+            deletedJobPayloadId,
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notice_base_amount_source_payloads SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?",
+            deletedPayloadId,
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notice_a_values SET last_source_payload_id = ? WHERE bid_notice_id = 3",
+            deletedJobPayloadId,
+        )
+        jdbcTemplate.update(
+            "UPDATE nara_source_payload_processing_jobs SET deleted_at = CURRENT_TIMESTAMP " +
+                "WHERE id = (SELECT processing_job_id FROM bid_notice_base_amount_source_payloads WHERE id = ?)",
+            deletedJobPayloadId,
+        )
+
+        val result =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            quickFilters = setOf(AdminBidNoticeQuickFilter.COLLECTION_FAILED),
+                        ),
+                    size = 10,
+                ),
+            )
+
+        assertThat(result.items)
+            .extracting<String> { it.bidNtceNo }
+            .containsExactly("ACTIVE-BASE-FAILURE")
+    }
+
+    @Test
+    @DisplayName("관리자 품질 빠른 필터는 각 기능의 최신 source Job 상태를 projector와 동일하게 분류한다")
+    fun findPage_qualityQuickFilters_matchLatestFeatureSourceJobStatuses() {
+        val failedNoticeIds =
+            listOf(
+                insertHealthyQualityNotice(11L, "BASE-FAILED", BidType.CONSTRUCTION),
+                insertHealthyQualityNotice(12L, "A-VALUE-FAILED", BidType.CONSTRUCTION),
+                insertHealthyQualityNotice(13L, "PURCHASE-FAILED", BidType.GOODS),
+                insertHealthyQualityNotice(14L, "RESULT-FAILED", BidType.CONSTRUCTION),
+            )
+        val partialNoticeIds =
+            listOf(
+                insertHealthyQualityNotice(21L, "BASE-PARTIAL", BidType.CONSTRUCTION),
+                insertHealthyQualityNotice(22L, "A-VALUE-PARTIAL", BidType.CONSTRUCTION),
+                insertHealthyQualityNotice(23L, "PURCHASE-PARTIAL", BidType.GOODS),
+                insertHealthyQualityNotice(24L, "RESULT-PARTIAL", BidType.CONSTRUCTION),
+            )
+        attachBaseAmountSourceJob(11L, "FAILED", forAValue = false)
+        attachBaseAmountSourceJob(12L, "FAILED", forAValue = true)
+        attachPurchaseItemSourceJob(13L, "FAILED")
+        attachBidResultSourceJob(14L, "FAILED")
+        attachBaseAmountSourceJob(21L, "PARTIALLY_PROCESSED", forAValue = false)
+        attachBaseAmountSourceJob(22L, "PARTIALLY_PROCESSED", forAValue = true)
+        attachPurchaseItemSourceJob(23L, "PARTIALLY_PROCESSED")
+        attachBidResultSourceJob(24L, "PARTIALLY_PROCESSED")
+
+        val collectionFailed = findNoticeIds(AdminBidNoticeQuickFilter.COLLECTION_FAILED)
+        val actionRequired = findNoticeIds(AdminBidNoticeQuickFilter.ACTION_REQUIRED)
+        val dataAnomaly = findNoticeIds(AdminBidNoticeQuickFilter.DATA_ANOMALY)
+
+        assertThat(collectionFailed).containsExactlyInAnyOrderElementsOf(failedNoticeIds)
+        assertThat(actionRequired).containsExactlyInAnyOrderElementsOf(partialNoticeIds)
+        assertThat(dataAnomaly).containsExactlyInAnyOrderElementsOf(failedNoticeIds + partialNoticeIds)
+    }
+
+    @Test
+    @DisplayName("구매품목과 개찰결과 빠른 필터는 같은 target의 최신 active source Job만 사용한다")
+    fun findPage_qualityQuickFilters_useLatestActivePurchaseAndResultSourceJobs() {
+        val purchaseNoticeId = insertHealthyQualityNotice(31L, "PURCHASE-LATEST", BidType.GOODS)
+        val resultNoticeId = insertHealthyQualityNotice(32L, "RESULT-LATEST", BidType.CONSTRUCTION)
+        val purchaseTarget = attachPurchaseItemSourceJob(purchaseNoticeId, "FAILED")
+        val resultTarget = attachBidResultSourceJob(resultNoticeId, "FAILED")
+        appendPurchaseItemSourceJob(purchaseNoticeId, purchaseTarget, "PROCESSED")
+        appendBidResultSourceJob(resultNoticeId, resultTarget, "PROCESSED")
+
+        assertThat(findNoticeIds(AdminBidNoticeQuickFilter.COLLECTION_FAILED))
+            .doesNotContain(purchaseNoticeId, resultNoticeId)
+        assertThat(findNoticeIds(AdminBidNoticeQuickFilter.ACTION_REQUIRED))
+            .doesNotContain(purchaseNoticeId, resultNoticeId)
+        assertThat(findNoticeIds(AdminBidNoticeQuickFilter.DATA_ANOMALY))
+            .doesNotContain(purchaseNoticeId, resultNoticeId)
+    }
+
+    @Test
+    @DisplayName("구매품목과 개찰결과 빠른 필터는 soft-delete된 최신 source Job 후보를 제외한다")
+    fun findPage_qualityQuickFilters_excludeSoftDeletedPurchaseAndResultSourceJobs() {
+        val purchaseNoticeId = insertHealthyQualityNotice(33L, "PURCHASE-DELETED", BidType.GOODS)
+        val resultNoticeId = insertHealthyQualityNotice(34L, "RESULT-DELETED", BidType.CONSTRUCTION)
+        val purchaseTarget = attachPurchaseItemSourceJob(purchaseNoticeId, "PROCESSED")
+        val resultTarget = attachBidResultSourceJob(resultNoticeId, "PROCESSED")
+        appendPurchaseItemSourceJob(purchaseNoticeId, purchaseTarget, "FAILED", deletePayload = true)
+        appendBidResultSourceJob(resultNoticeId, resultTarget, "FAILED", deleteJob = true)
+
+        assertThat(findNoticeIds(AdminBidNoticeQuickFilter.COLLECTION_FAILED))
+            .doesNotContain(purchaseNoticeId, resultNoticeId)
+        assertThat(findNoticeIds(AdminBidNoticeQuickFilter.DATA_ANOMALY))
+            .doesNotContain(purchaseNoticeId, resultNoticeId)
+    }
+
+    @Test
+    @DisplayName("구매품목 FETCH_FAILED와 개찰결과 EXTERNAL_FAILED는 source Job 성공과 무관하게 실패로 유지한다")
+    fun findPage_qualityQuickFilters_preserveSectionAndExternalFailures() {
+        val purchaseNoticeId = insertHealthyQualityNotice(35L, "PURCHASE-FETCH-FAIL", BidType.GOODS)
+        val resultNoticeId = insertHealthyQualityNotice(36L, "RESULT-EXTERNAL-FAIL", BidType.CONSTRUCTION)
+        attachPurchaseItemSourceJob(purchaseNoticeId, "PROCESSED")
+        val resultTarget = attachBidResultSourceJob(resultNoticeId, "PROCESSED")
+        jdbcTemplate.update(
+            """
+            UPDATE bid_notice_purchase_item_section_states
+            SET status = 'FETCH_FAILED', error_code = 'HTTP_500', error_message = 'external failure'
+            WHERE bid_notice_id = ?
+            """.trimIndent(),
+            purchaseNoticeId,
+        )
+        markBidResultTargetExternalFailed(resultTarget.targetId)
+
+        assertThat(findNoticeIds(AdminBidNoticeQuickFilter.COLLECTION_FAILED))
+            .contains(purchaseNoticeId, resultNoticeId)
+        assertThat(findNoticeIds(AdminBidNoticeQuickFilter.DATA_ANOMALY))
+            .contains(purchaseNoticeId, resultNoticeId)
+    }
+
+    @Test
+    @DisplayName("관리자 금액 정렬은 선택한 금액 유형과 ID로 안정 정렬한다")
+    fun findPage_adminAmountSort_usesSelectedAmountAndStableId() {
+        insertNotice(
+            id = 3L,
+            bidNtceNo = "LOW",
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 10_000L,
+        )
+        insertNotice(
+            id = 2L,
+            bidNtceNo = "HIGH-SECOND",
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 20_000L,
+        )
+        insertNotice(
+            id = 1L,
+            bidNtceNo = "HIGH-FIRST",
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 20_000L,
+        )
+
+        val result =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            amountType = AdminBidNoticeAmountType.BASE_PRICE,
+                            sort = AdminBidNoticeListSort.AMOUNT_DESC,
+                        ),
+                    size = 10,
+                ),
+            )
+
+        assertThat(result.items)
+            .extracting<String> { it.bidNtceNo }
+            .containsExactly("HIGH-FIRST", "HIGH-SECOND", "LOW")
+    }
+
+    @Test
     @DisplayName("상세 조회는 active 공고를 상세 read model로 반환한다")
     fun findDetail_activeNotice_returnsDetailReadModel() {
         insertNotice(
@@ -594,6 +944,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         size: Int = 20,
         sort: BidNoticeListSort = BidNoticeListSort.BID_CLOSE_ASC,
         requestedAt: OffsetDateTime = OffsetDateTime.parse("2026-06-22T09:00:00+09:00"),
+        adminQuery: AdminBidNoticeListQuery? = null,
     ): BidNoticePageQuery =
         BidNoticePageQuery(
             keyword = keyword,
@@ -613,6 +964,7 @@ class BidNoticeQueryPersistenceAdapterTest {
             size = size,
             sort = sort,
             requestedAt = requestedAt,
+            adminQuery = adminQuery,
         )
 
     private fun insertNotice(
@@ -638,6 +990,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         successfulBidMethod: String? = null,
         lowerBoundRate: BigDecimal? = BigDecimal("87.745"),
         baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
+        baseAmount: Long? = null,
         aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
         isApplicable: Boolean? = null,
         pureConstructionCost: Long? = null,
@@ -726,17 +1079,29 @@ class BidNoticeQueryPersistenceAdapterTest {
             noticeUrl,
             if (deleted) closeAt("2026-07-01T12:00:00+09:00") else null,
         )
+        val baseAmountSourcePayloadId =
+            if (baseAmountPublicationStatus == BidNoticeBaseAmountPublicationStatus.PUBLISHED) {
+                insertBaseAmountSourcePayload(id, bidNtceNo, bidNtceOrd)
+            } else {
+                null
+            }
         jdbcTemplate.update(
             """
             INSERT INTO bid_notice_base_amounts (
                 bid_notice_id,
                 publication_status,
-                pure_construction_cost
-            ) VALUES (?, ?, ?)
+                base_amount,
+                pure_construction_cost,
+                source_input_at,
+                last_source_payload_id
+            ) VALUES (?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             id,
             baseAmountPublicationStatus.name,
+            baseAmount,
             pureConstructionCost,
+            baseAmountSourcePayloadId?.let { closeAt("2026-06-20T10:00:00+09:00") },
+            baseAmountSourcePayloadId,
         )
         jdbcTemplate.update(
             """
@@ -752,6 +1117,549 @@ class BidNoticeQueryPersistenceAdapterTest {
             isApplicable,
         )
     }
+
+    private fun insertBaseAmountSourcePayload(
+        bidNoticeId: Long,
+        bidNtceNo: String,
+        bidNtceOrd: String,
+    ): Long {
+        val requestKey = "query-published-$bidNoticeId-${UUID.randomUUID()}"
+        val runId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO nara_collection_runs (
+                        collection_run_key, collection_mode, window_start, window_end, status, started_at
+                    ) VALUES (?, 'MANUAL_REPAIR', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'RUNNING', CURRENT_TIMESTAMP)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    requestKey,
+                ),
+            )
+        jdbcTemplate.update(
+            """
+            INSERT INTO nara_collection_run_operations (collection_run_id, operation, status)
+            VALUES (?, 'BASE_AMOUNT', 'PENDING')
+            """.trimIndent(),
+            runId,
+        )
+        val jobId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO nara_source_payload_processing_jobs (
+                        payload_type, request_key, collection_run_id, collection_operation,
+                        status, item_count, succeeded_item_count, failed_item_count, excluded_item_count
+                    ) VALUES ('BASE_AMOUNT', ?, ?, 'BASE_AMOUNT', 'PROCESSED', 1, 1, 0, 0)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    requestKey,
+                    runId,
+                ),
+            )
+        return requireNotNull(
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO bid_notice_base_amount_source_payloads (
+                    processing_job_id, collection_run_id, collection_operation, source_operation,
+                    request_scope, request_key, request_params, target_bid_notice_id,
+                    requested_bid_ntce_no, requested_bid_ntce_ord, item_count, payload_json, fetched_at
+                ) VALUES (
+                    ?, ?, 'BASE_AMOUNT', 'BASE_AMOUNT', 'BID_NOTICE', ?, '{}'::jsonb, ?,
+                    ?, ?, 1, '{}'::jsonb, CURRENT_TIMESTAMP
+                )
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                jobId,
+                runId,
+                requestKey,
+                bidNoticeId,
+                bidNtceNo,
+                bidNtceOrd,
+            ),
+        )
+    }
+
+    private fun insertLatestCollectionRun(
+        bidNoticeId: Long,
+        requestKey: String,
+        runStatus: String,
+    ): Long {
+        val runId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO nara_collection_runs (
+                        collection_run_key, collection_mode, window_start, window_end, status, started_at
+                    ) VALUES (?, 'INCREMENTAL', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, ?, CURRENT_TIMESTAMP)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    "FILTER-$requestKey",
+                    runStatus,
+                ),
+            )
+        val jobId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO nara_source_payload_processing_jobs (
+                        payload_type, request_key, collection_run_id, collection_operation, page_no,
+                        status, business_type, query_type, item_count, succeeded_item_count
+                    ) VALUES ('BID_NOTICE_LIST', ?, ?, 'BID_NOTICE_LIST', 1,
+                              'PROCESSED', 'CONSTRUCTION', 'REGISTERED_AT', 1, 1)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    "FILTER-$requestKey",
+                    runId,
+                ),
+            )
+        val payloadId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO bid_notice_source_payloads (
+                        processing_job_id, source, operation, collection_mode, request_key,
+                        request_params, payload_json, fetched_at, item_count,
+                        collection_run_id, collection_operation
+                    ) VALUES (?, 'NARA', 'GET_BID_PBLANC_LIST_INFO', 'INCREMENTAL', ?,
+                              '{}'::jsonb, '{}'::jsonb, CURRENT_TIMESTAMP, 1, ?, 'BID_NOTICE_LIST')
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    jobId,
+                    "FILTER-$requestKey",
+                    runId,
+                ),
+            )
+        jdbcTemplate.update(
+            """
+            INSERT INTO nara_collection_run_notices (
+                collection_run_id, bid_notice_id, bid_ntce_no, bid_ntce_ord, source_payload_id
+            ) SELECT ?, id, bid_ntce_no, bid_ntce_ord, ? FROM bid_notices WHERE id = ?
+            """.trimIndent(),
+            runId,
+            payloadId,
+            bidNoticeId,
+        )
+        return runId
+    }
+
+    private fun insertHealthyQualityNotice(
+        id: Long,
+        bidNtceNo: String,
+        bidType: BidType,
+    ): Long {
+        insertNotice(
+            id = id,
+            bidNtceNo = bidNtceNo,
+            bidType = bidType,
+            noticePublishedAt = closeAt("2026-06-20T09:00:00+09:00"),
+            contractMethod = ContractMethod.GENERAL,
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 10_000L,
+            aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.PUBLISHED,
+            isApplicable = true,
+        )
+        insertEnrichmentStatus(id, BidNoticeEnrichmentStatus.HAS_ROWS, BidNoticeEnrichmentType.LICENSE_LIMIT)
+        insertEnrichmentStatus(id, BidNoticeEnrichmentStatus.HAS_ROWS, BidNoticeEnrichmentType.PARTICIPATION_REGION)
+        val runId = insertLatestCollectionRun(id, "QUALITY-$bidNtceNo", "COMPLETED")
+        insertTerminalCoreJob(runId, bidNtceNo, "LICENSE_LIMIT")
+        insertTerminalCoreJob(runId, bidNtceNo, "PARTICIPATION_REGION")
+        return id
+    }
+
+    private fun insertTerminalCoreJob(
+        runId: Long,
+        bidNtceNo: String,
+        operation: String,
+    ) {
+        jdbcTemplate.update(
+            """
+            INSERT INTO nara_source_payload_processing_jobs (
+                payload_type, request_key, collection_run_id, collection_operation,
+                status, item_count, succeeded_item_count, failed_item_count, excluded_item_count
+            ) VALUES (?, ?, ?, ?, 'PROCESSED', 1, 1, 0, 0)
+            """.trimIndent(),
+            operation,
+            "QUALITY-$bidNtceNo-$operation",
+            runId,
+            operation,
+        )
+    }
+
+    private fun attachBaseAmountSourceJob(
+        bidNoticeId: Long,
+        status: String,
+        forAValue: Boolean,
+    ) {
+        if (forAValue) {
+            val payloadId = insertAValueSourcePayload(bidNoticeId, status)
+            jdbcTemplate.update(
+                "UPDATE bid_notice_a_values SET last_source_payload_id = ? WHERE bid_notice_id = ?",
+                payloadId,
+                bidNoticeId,
+            )
+        } else {
+            updateJobStatusForPayload("bid_notice_base_amount_source_payloads", baseAmountPayloadId(bidNoticeId), status)
+        }
+    }
+
+    private fun insertAValueSourcePayload(
+        bidNoticeId: Long,
+        status: String,
+    ): Long {
+        val runId = insertCollectionRunForFeature("QUALITY-A-VALUE-$bidNoticeId")
+        val jobId = insertFeatureJob(runId, "BASE_AMOUNT", "QUALITY-A-VALUE-JOB-$bidNoticeId", status)
+        return requireNotNull(
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO bid_notice_base_amount_source_payloads (
+                    processing_job_id, collection_run_id, collection_operation, source_operation,
+                    request_scope, request_key, request_params, target_bid_notice_id,
+                    requested_bid_ntce_no, requested_bid_ntce_ord, item_count, payload_json, fetched_at
+                ) SELECT ?, ?, 'BASE_AMOUNT', 'A_VALUE', 'BID_NOTICE', ?, '{}'::jsonb, id,
+                         bid_ntce_no, bid_ntce_ord, 1, '{}'::jsonb, CURRENT_TIMESTAMP
+                  FROM bid_notices
+                 WHERE id = ?
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                jobId,
+                runId,
+                "QUALITY-A-VALUE-PAYLOAD-$bidNoticeId",
+                bidNoticeId,
+            ),
+        )
+    }
+
+    private fun attachPurchaseItemSourceJob(
+        bidNoticeId: Long,
+        status: String,
+    ): FeatureTarget {
+        val runId = insertCollectionRunForFeature("QUALITY-PURCHASE-$bidNoticeId")
+        val jobId = insertFeatureJob(runId, "PURCHASE_ITEM", "QUALITY-PURCHASE-JOB-$bidNoticeId", status, "GOODS", "BID_NOTICE_NO")
+        val targetId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO bid_notice_purchase_item_collection_targets (
+                        collection_run_id, bid_notice_id, business_type, direct_request_key,
+                        outcome, resolved_at, apply_result
+                    ) VALUES (?, ?, 'GOODS', ?, 'SOURCE_RECEIVED', CURRENT_TIMESTAMP, 'APPLIED')
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    runId,
+                    bidNoticeId,
+                    "QUALITY-PURCHASE-TARGET-$bidNoticeId",
+                ),
+            )
+        val payloadId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO bid_notice_purchase_item_source_payloads (
+                        processing_job_id, request_key, source, source_operation, collection_mode,
+                        request_params, payload_json, fetched_at, collection_run_id, collection_operation,
+                        business_type, query_type, page_no, collection_target_id, target_page_count, item_count
+                    ) VALUES (?, ?, 'NARA', 'GET_PRCHS_PROD_INFO', 'INCREMENTAL', '{}'::jsonb, '{}'::jsonb,
+                              CURRENT_TIMESTAMP, ?, 'PURCHASE_ITEM', 'GOODS', 'BID_NOTICE_NO', 1, ?, 1, 1)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    jobId,
+                    "QUALITY-PURCHASE-PAYLOAD-$bidNoticeId",
+                    runId,
+                    targetId,
+                ),
+            )
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_purchase_item_target_payloads (target_id, source_payload_id) VALUES (?, ?)",
+            targetId,
+            payloadId,
+        )
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_purchase_item_section_states (
+                bid_notice_id, status, applied_target_id, last_attempted_at, collection_run_id
+            ) VALUES (?, 'HAS_ROWS', ?, CURRENT_TIMESTAMP, ?)
+            """.trimIndent(),
+            bidNoticeId,
+            targetId,
+            runId,
+        )
+        return FeatureTarget(runId, targetId)
+    }
+
+    private fun attachBidResultSourceJob(
+        bidNoticeId: Long,
+        status: String,
+    ): FeatureTarget {
+        val runId = insertCollectionRunForFeature("QUALITY-RESULT-$bidNoticeId")
+        val jobId = insertFeatureJob(runId, "BID_RESULT", "QUALITY-RESULT-JOB-$bidNoticeId", status)
+        val targetId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO bid_notice_result_collection_targets (
+                        collection_run_id, target_stage, source_operation, bid_notice_id, business_type,
+                        direct_request_key, expected_payload_count, outcome, resolved_at,
+                        recheck_phase, selected_next_check_at
+                    ) VALUES (?, 'SUMMARY', 'GET_OPENG_RESULT_LIST_INFO_CNSTWK', ?, 'CONSTRUCTION', ?, 1,
+                              'SOURCE_RECEIVED', CURRENT_TIMESTAMP, 'OPENING_RESULT', CURRENT_TIMESTAMP)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    runId,
+                    bidNoticeId,
+                    "QUALITY-RESULT-TARGET-$bidNoticeId",
+                ),
+            )
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_result_source_payloads (
+                processing_job_id, request_key, source, source_operation, request_scope, business_type,
+                request_params, payload_json, fetched_at, collection_run_id, collection_operation,
+                page_no, collection_target_id, target_page_count, item_count
+            ) VALUES (?, ?, 'NARA', 'GET_OPENG_RESULT_LIST_INFO_CNSTWK', 'BID_NOTICE', 'CONSTRUCTION',
+                      '{}'::jsonb, '{}'::jsonb, CURRENT_TIMESTAMP, ?, 'BID_RESULT', 1, ?, 1, 1)
+            """.trimIndent(),
+            jobId,
+            "QUALITY-RESULT-PAYLOAD-$bidNoticeId",
+            runId,
+            targetId,
+        )
+        return FeatureTarget(runId, targetId)
+    }
+
+    private fun appendPurchaseItemSourceJob(
+        bidNoticeId: Long,
+        target: FeatureTarget,
+        status: String,
+        deletePayload: Boolean = false,
+        deleteJob: Boolean = false,
+    ) {
+        val requestKey = "QUALITY-PURCHASE-PAGE-2-$bidNoticeId"
+        val jobId = insertFeatureJob(target.runId, "PURCHASE_ITEM", requestKey, status, "GOODS", "BID_NOTICE_NO", pageNo = 2)
+        val payloadId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO bid_notice_purchase_item_source_payloads (
+                        processing_job_id, request_key, source, source_operation, collection_mode,
+                        request_params, payload_json, fetched_at, collection_run_id, collection_operation,
+                        business_type, query_type, page_no, collection_target_id, target_page_count, item_count
+                    ) VALUES (?, ?, 'NARA', 'GET_PRCHS_PROD_INFO', 'INCREMENTAL', '{}'::jsonb, '{}'::jsonb,
+                              CURRENT_TIMESTAMP, ?, 'PURCHASE_ITEM', 'GOODS', 'BID_NOTICE_NO', 2, ?, 2, 1)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    jobId,
+                    requestKey,
+                    target.runId,
+                    target.targetId,
+                ),
+            )
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_purchase_item_target_payloads (target_id, source_payload_id) VALUES (?, ?)",
+            target.targetId,
+            payloadId,
+        )
+        if (deletePayload) {
+            jdbcTemplate.update(
+                "UPDATE bid_notice_purchase_item_source_payloads SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?",
+                payloadId,
+            )
+        }
+        if (deleteJob) {
+            jdbcTemplate.update("UPDATE nara_source_payload_processing_jobs SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", jobId)
+        }
+    }
+
+    private fun appendBidResultSourceJob(
+        bidNoticeId: Long,
+        target: FeatureTarget,
+        status: String,
+        deletePayload: Boolean = false,
+        deleteJob: Boolean = false,
+    ) {
+        val requestKey = "QUALITY-RESULT-PAGE-2-$bidNoticeId"
+        val jobId = insertFeatureJob(target.runId, "BID_RESULT", requestKey, status, pageNo = 2)
+        val payloadId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO bid_notice_result_source_payloads (
+                        processing_job_id, request_key, source, source_operation, request_scope, business_type,
+                        request_params, payload_json, fetched_at, collection_run_id, collection_operation,
+                        page_no, collection_target_id, target_page_count, item_count
+                    ) VALUES (?, ?, 'NARA', 'GET_OPENG_RESULT_LIST_INFO_CNSTWK', 'BID_NOTICE', 'CONSTRUCTION',
+                              '{}'::jsonb, '{}'::jsonb, CURRENT_TIMESTAMP, ?, 'BID_RESULT', 2, ?, 2, 1)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    jobId,
+                    requestKey,
+                    target.runId,
+                    target.targetId,
+                ),
+            )
+        if (deletePayload) {
+            jdbcTemplate.update(
+                "UPDATE bid_notice_result_source_payloads SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?",
+                payloadId,
+            )
+        }
+        if (deleteJob) {
+            jdbcTemplate.update("UPDATE nara_source_payload_processing_jobs SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", jobId)
+        }
+    }
+
+    private fun insertCollectionRunForFeature(runKey: String): Long =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO nara_collection_runs (
+                    collection_run_key, collection_mode, window_start, window_end, status, started_at
+                ) VALUES (?, 'INCREMENTAL', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 'RUNNING', CURRENT_TIMESTAMP)
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                runKey,
+            ),
+        )
+
+    private fun insertFeatureJob(
+        runId: Long,
+        operation: String,
+        requestKey: String,
+        status: String,
+        businessType: String? = null,
+        queryType: String? = null,
+        pageNo: Int = 1,
+    ): Long {
+        val (itemCount, succeededCount, failedCount) = terminalCounts(status)
+        return requireNotNull(
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO nara_source_payload_processing_jobs (
+                    payload_type, request_key, collection_run_id, collection_operation, page_no,
+                    status, business_type, query_type, item_count, succeeded_item_count,
+                    failed_item_count, excluded_item_count, processing_attempt_count
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1)
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                operation,
+                requestKey,
+                runId,
+                operation,
+                pageNo,
+                status,
+                businessType,
+                queryType,
+                itemCount,
+                succeededCount,
+                failedCount,
+            ),
+        )
+    }
+
+    private fun markBidResultTargetExternalFailed(targetId: Long) {
+        val requestKey =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    "SELECT direct_request_key FROM bid_notice_result_collection_targets WHERE id = ?",
+                    String::class.java,
+                    targetId,
+                ),
+            )
+        val failureEventId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO bid_notice_result_collection_failure_events (
+                        target_id, direct_request_key, failed_page_no, error_type, error_code,
+                        error_message, retryable, failed_at
+                    ) VALUES (?, ?, 1, 'HTTP', 'HTTP_500', 'external failure', true, CURRENT_TIMESTAMP)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    targetId,
+                    requestKey,
+                ),
+            )
+        jdbcTemplate.update(
+            """
+            UPDATE bid_notice_result_collection_targets
+            SET outcome = 'EXTERNAL_FAILED', external_failure_event_id = ?, resolved_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """.trimIndent(),
+            failureEventId,
+            targetId,
+        )
+    }
+
+    private fun updateJobStatusForPayload(
+        payloadTable: String,
+        payloadId: Long,
+        status: String,
+    ) {
+        val (itemCount, succeededCount, failedCount) = terminalCounts(status)
+        jdbcTemplate.update(
+            """
+            UPDATE nara_source_payload_processing_jobs
+            SET status = ?, item_count = ?, succeeded_item_count = ?, failed_item_count = ?, excluded_item_count = 0
+            WHERE id = (SELECT processing_job_id FROM $payloadTable WHERE id = ?)
+            """.trimIndent(),
+            status,
+            itemCount,
+            succeededCount,
+            failedCount,
+            payloadId,
+        )
+    }
+
+    private fun terminalCounts(status: String): Triple<Int, Int, Int> =
+        when (status) {
+            "PROCESSED" -> Triple(1, 1, 0)
+            "FAILED" -> Triple(1, 0, 1)
+            "PARTIALLY_PROCESSED" -> Triple(2, 1, 1)
+            else -> error("unsupported test Job status: $status")
+        }
+
+    private data class FeatureTarget(
+        val runId: Long,
+        val targetId: Long,
+    )
+
+    private fun findNoticeIds(filter: AdminBidNoticeQuickFilter): List<Long> =
+        bidNoticeQueryPort
+            .findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            quickFilters = setOf(filter),
+                        ),
+                    size = 20,
+                ),
+            ).items
+            .map { it.id }
+
+    private fun baseAmountPayloadId(bidNoticeId: Long): Long =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT last_source_payload_id FROM bid_notice_base_amounts WHERE bid_notice_id = ?",
+                Long::class.java,
+                bidNoticeId,
+            ),
+        )
 
     private fun insertEnrichmentStatus(
         bidNoticeId: Long,

@@ -82,6 +82,7 @@ data class BidNoticeDetailResult(
         val successfulBidMethod: String?,
         val jointVentureMethod: String?,
         val industries: List<Industry> = emptyList(),
+        val licenseLimitStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
         val participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
         val participationRegionDisplayName: String? = null,
         val participationRegions: List<ParticipationRegion> = emptyList(),

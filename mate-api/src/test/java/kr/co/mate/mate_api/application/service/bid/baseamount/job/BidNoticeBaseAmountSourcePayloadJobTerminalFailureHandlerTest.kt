@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeB
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountTechnicalStateResumeLockResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureService
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureContext
@@ -68,6 +69,7 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
                 manualCollectionPort = manualCollectionPort,
                 collectionRunPort = collectionRunPort,
                 technicalFailureService = technicalFailureService,
+                auditRecorder = mock(AdminAuditEventRecorder::class.java),
             )
     }
 
@@ -253,6 +255,9 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
             processingToken = UUID.fromString("29138ebd-e335-4288-b95a-12ea03123645"),
             processingStartedAt = FAILED_AT.minusMinutes(10),
             createdAt = FAILED_AT.minusMinutes(20),
+            requestedByPrincipal = "test-operator",
+            requestedByOperatorId = null,
+            completedAt = null,
         )
 
     private class RecordingRecoveryPort : BidNoticeBaseAmountCollectionRecoveryPort {

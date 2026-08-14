@@ -26,6 +26,9 @@ data class BidNoticeBaseAmountManualCollectionRecord(
     val processingToken: UUID?,
     val processingStartedAt: OffsetDateTime?,
     val createdAt: OffsetDateTime,
+    val requestedByPrincipal: String,
+    val requestedByOperatorId: Long?,
+    val completedAt: OffsetDateTime?,
 )
 
 data class BidNoticeBaseAmountManualCollectionPendingRecord(

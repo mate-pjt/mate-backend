@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionM
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.time.LocalDate
 
 class BidNoticeParticipationRegionMatcherTest {
     private val lookupPort = FakeRegionNameLookupPort()
@@ -112,6 +113,64 @@ class BidNoticeParticipationRegionMatcherTest {
     }
 
     @Test
+    @DisplayName("동일한 공식 지역명이 과거와 현재 코드에 있으면 원문 기준일에 유효한 지역을 선택한다")
+    fun match_sameOfficialNameAcrossHistory_selectsCandidateValidOnReferenceDate() {
+        lookupPort.register(
+            region(
+                id = 481,
+                code = "48110",
+                fullName = "경상남도 창원시",
+                active = false,
+                validFrom = LocalDate.parse("1988-04-23"),
+                validTo = LocalDate.parse("2010-07-01"),
+            ),
+        )
+        lookupPort.register(
+            region(
+                id = 482,
+                code = "48120",
+                fullName = "경상남도 창원시",
+                validFrom = LocalDate.parse("2010-07-01"),
+            ),
+        )
+
+        val currentResult = matcher.match("경상남도 창원시", LocalDate.parse("2026-08-12"))
+        val historicalResult = matcher.match("경상남도 창원시", LocalDate.parse("2009-12-31"))
+
+        assertThat(currentResult.regionCode).isEqualTo("48120")
+        assertThat(currentResult.mappingStatus).isEqualTo(BidNoticeParticipationRegionMappingStatus.MATCHED_EXACT)
+        assertThat(historicalResult.regionCode).isEqualTo("48110")
+        assertThat(historicalResult.mappingStatus).isEqualTo(BidNoticeParticipationRegionMappingStatus.MATCHED_EXACT)
+    }
+
+    @Test
+    @DisplayName("지역 변경 경계일에는 종료일이 같은 과거 코드가 아니라 새 코드를 선택한다")
+    fun match_onValidityBoundary_selectsNewRegion() {
+        lookupPort.register(
+            region(
+                id = 481,
+                code = "48110",
+                fullName = "경상남도 창원시",
+                active = false,
+                validFrom = LocalDate.parse("1988-04-23"),
+                validTo = LocalDate.parse("2010-07-01"),
+            ),
+        )
+        lookupPort.register(
+            region(
+                id = 482,
+                code = "48120",
+                fullName = "경상남도 창원시",
+                validFrom = LocalDate.parse("2010-07-01"),
+            ),
+        )
+
+        val result = matcher.match("경상남도 창원시", LocalDate.parse("2010-07-01"))
+
+        assertThat(result.regionCode).isEqualTo("48120")
+    }
+
+    @Test
     @DisplayName("지역명으로 볼 수 없는 값은 원문만 보존하고 미매칭 처리한다")
     fun match_unmatchedName() {
         val result = matcher.match("공고서 참조")
@@ -139,6 +198,8 @@ class BidNoticeParticipationRegionMatcherTest {
         active: Boolean = true,
         normalizedName: String = fullName,
         nameType: String = "OFFICIAL_FULL_NAME",
+        validFrom: LocalDate? = null,
+        validTo: LocalDate? = null,
     ): RegionNameLookupResult =
         RegionNameLookupResult(
             regionId = id,
@@ -148,5 +209,7 @@ class BidNoticeParticipationRegionMatcherTest {
             matchedName = normalizedName,
             normalizedName = normalizedName,
             nameType = nameType,
+            validFrom = validFrom,
+            validTo = validTo,
         )
 }

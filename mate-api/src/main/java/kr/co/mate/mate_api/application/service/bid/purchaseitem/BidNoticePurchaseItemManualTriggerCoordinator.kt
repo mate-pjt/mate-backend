@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.purchaseitem
 
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditFailureReason
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemManualCollectionPort
@@ -7,6 +9,8 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurcha
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.ManualCollectionTriggerPermanentException
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.ManualCollectionTriggerTransientException
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.PurchaseItemManualTriggerSubmission
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
+import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualTriggerStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -49,6 +53,7 @@ class BidNoticePurchaseItemManualTriggerCoordinator(
 class BidNoticePurchaseItemManualTriggerTransaction(
     private val manualPort: BidNoticePurchaseItemManualCollectionPort,
     private val runPort: NaraCollectionRunPort,
+    private val auditRecorder: AdminAuditEventRecorder,
 ) {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun claim(
@@ -103,6 +108,12 @@ class BidNoticePurchaseItemManualTriggerTransaction(
         check(manualPort.markTriggerPermanentFailure(submission, errorCode, errorMessage, failedAt)) {
             "현재 Airflow 제출 소유권으로 수동 요청을 실패 처리할 수 없습니다. requestId=${submission.requestId}"
         }
+        auditRecorder.recordTerminal(
+            manual.toAdminAuditContext(),
+            AdminAuditResult.FAILED,
+            AdminAuditFailureReason.AIRFLOW_TRIGGER_REJECTED,
+            failedAt,
+        )
     }
 
     companion object {

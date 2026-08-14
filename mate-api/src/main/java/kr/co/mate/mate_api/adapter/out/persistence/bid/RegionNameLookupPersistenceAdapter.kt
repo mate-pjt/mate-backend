@@ -29,6 +29,8 @@ class RegionNameLookupPersistenceAdapter(
                 REGIONS.CODE,
                 REGIONS.FULL_NAME,
                 REGIONS.IS_ACTIVE,
+                REGIONS.VALID_FROM,
+                REGIONS.VALID_TO,
                 REGION_NAMES.NAME,
                 REGION_NAMES.NORMALIZED_NAME,
                 REGION_NAMES.NAME_TYPE,
@@ -51,6 +53,8 @@ private fun Record.toLookupResult(): RegionNameLookupResult =
         matchedName = required(get(REGION_NAMES.NAME), "지역명 색인의 name이 없습니다."),
         normalizedName = required(get(REGION_NAMES.NORMALIZED_NAME), "지역명 색인의 normalized name이 없습니다."),
         nameType = required(get(REGION_NAMES.NAME_TYPE), "지역명 색인의 name type이 없습니다."),
+        validFrom = get(REGIONS.VALID_FROM),
+        validTo = get(REGIONS.VALID_TO),
     )
 
 private fun <T : Any> required(
