@@ -1,0 +1,70 @@
+package kr.co.mate.mate_api.application.service.bid.adminnotice
+
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeExclusionStatus
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListItemResult
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListMetadataResult
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListQuery
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListQueryUseCase
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListResult
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
+import kr.co.mate.mate_api.application.service.bid.toListResult
+import kr.co.mate.mate_api.application.service.bid.toPageQuery
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
+import java.time.OffsetDateTime
+
+@Service
+@Transactional(readOnly = true)
+class AdminBidNoticeListQueryService(
+    private val bidNoticeQueryPort: BidNoticeQueryPort,
+    private val factsPort: AdminBidNoticeFactsPort,
+    private val qualityProjector: AdminBidNoticeQualityProjector,
+    private val actionPolicy: AdminBidNoticeActionPolicy,
+    private val revisionPolicy: AdminBidNoticeRevisionPolicy,
+    private val clock: Clock,
+) : AdminBidNoticeListQueryUseCase {
+    override fun getBidNotices(query: AdminBidNoticeListQuery): AdminBidNoticeListResult {
+        val publicResult =
+            bidNoticeQueryPort
+                .findPage(
+                    query.publicQuery
+                        .toPageQuery(OffsetDateTime.now(clock))
+                        .copy(adminQuery = query),
+                ).toListResult()
+        if (publicResult.items.isEmpty()) {
+            return AdminBidNoticeListResult(emptyList(), publicResult.page, publicResult.size, publicResult.totalElements)
+        }
+
+        val factsById = factsPort.findByBidNoticeIds(publicResult.items.map { it.id }.toSet())
+        val items =
+            publicResult.items.map { notice ->
+                val facts =
+                    factsById[notice.id]
+                        ?: consistencyError("공개 목록의 active 공고 facts가 없습니다. bidNoticeId=${notice.id}")
+                val quality = qualityProjector.project(facts)
+                AdminBidNoticeListItemResult(
+                    notice = notice,
+                    admin =
+                        AdminBidNoticeListMetadataResult(
+                            dataQualityStatus = quality.status,
+                            qualityIssueCount = quality.issues.size,
+                            qualityIssueCodes = quality.issues.map { it.code },
+                            latestCollectionRunId = facts.latestCollectionRunId,
+                            lastCollectedAt = facts.lastCollectedAt,
+                            lastEnrichedAt = facts.lastEnrichedAt,
+                            updatedAt = facts.updatedAt,
+                            revision = revisionPolicy.create(facts.bidNoticeId, facts.updatedAt),
+                            exclusionStatus = AdminBidNoticeExclusionStatus.INCLUDED,
+                            availableActions = actionPolicy.availableActions(facts.bidType),
+                        ),
+                )
+            }
+        return AdminBidNoticeListResult(items, publicResult.page, publicResult.size, publicResult.totalElements)
+    }
+
+    private fun consistencyError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
+}

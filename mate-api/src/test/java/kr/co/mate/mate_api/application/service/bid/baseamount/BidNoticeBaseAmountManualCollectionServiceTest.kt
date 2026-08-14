@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollection
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.mockito.Mockito.mock
 import org.springframework.context.ApplicationEventPublisher
 import java.lang.reflect.Proxy
 import java.time.Clock
@@ -44,7 +46,14 @@ class BidNoticeBaseAmountManualCollectionServiceTest {
         manualStub = RecordingManualCollectionPort()
         collectionRunStub = RecordingCollectionRunPort()
         eventPublisher = RecordingEventPublisher()
-        service = BidNoticeBaseAmountManualCollectionService(manualStub.port, collectionRunStub.port, eventPublisher, clock)
+        service =
+            BidNoticeBaseAmountManualCollectionService(
+                manualStub.port,
+                collectionRunStub.port,
+                mock(AdminAuditEventRecorder::class.java),
+                eventPublisher,
+                clock,
+            )
     }
 
     @DisplayName("신규 수동 요청은 Backend UUID Run key와 canonical 원문 key를 사용하고 commit event를 발행한다")
@@ -244,6 +253,9 @@ class BidNoticeBaseAmountManualCollectionServiceTest {
         processingToken = null,
         processingStartedAt = null,
         createdAt = OffsetDateTime.now(clock),
+        requestedByPrincipal = "test-operator",
+        requestedByOperatorId = null,
+        completedAt = null,
     )
 
     private inner class RecordingManualCollectionPort {

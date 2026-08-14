@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCo
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureService
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureHandlerRegistry
@@ -49,6 +50,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
             processingJobPort = processingJobStub.port,
             terminalFailureHandlerRegistry = terminalRegistry,
             technicalFailureService = technicalFailureService,
+            auditRecorder = mock(AdminAuditEventRecorder::class.java),
         )
 
     @DisplayName("현재 token이 아닌 worker는 정규화와 Job 완료를 모두 수행하지 않는다")
@@ -169,6 +171,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
                     processingJobPort = localJobStub.port,
                     terminalFailureHandlerRegistry = terminalRegistry,
                     technicalFailureService = technicalFailureService,
+                    auditRecorder = mock(AdminAuditEventRecorder::class.java),
                 )
             val claim = claim(itemCount = normalized.itemCount)
             val prepared = normalizePrepared(itemCount = normalized.itemCount)
@@ -213,6 +216,9 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
                 processingToken = UUID.randomUUID(),
                 processingStartedAt = COMPLETED_AT.minusMinutes(1),
                 createdAt = COMPLETED_AT.minusMinutes(2),
+                requestedByPrincipal = "test-operator",
+                requestedByOperatorId = null,
+                completedAt = null,
             )
         processingJobStub.claimForUpdate = claim
         manualCollectionStub.foundRecord = manual

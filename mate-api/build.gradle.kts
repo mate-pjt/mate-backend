@@ -200,6 +200,9 @@ tasks.jacocoTestReport {
                         // The renderer's valid/invalid code behavior is covered; this class only holds Kotlin's
                         // private Regex property getter.
                         "**/SignupVerificationMailTemplateRenderer\$Companion.class",
+                        // Every consumer branch is covered; only Kotlin's private companion property getters remain.
+                        "**/AdminBidNoticeFilterConditionFactory\$Companion.class",
+                        "**/AdminBidNoticeCoreCollectionFactsReader\$Companion.class",
                         // MAT-74/75 compiler-only private constant holders have no callable contract;
                         // their public consumers and every policy branch remain covered by focused tests.
                         "**/BusinessRegistrationVerificationScheduler\$Companion.class",
@@ -302,6 +305,11 @@ tasks.jacocoTestCoverageVerification {
                     "kr.co.mate.mate_api.adapter.input.web.auth.BrowserSessionController.Companion",
                     "kr.co.mate.mate_api.global.security.UserAccessTokenFilter.Companion",
                     "kr.co.mate.mate_api.adapter.out.mail.auth.SignupVerificationMailTemplateRenderer.Companion",
+                    // Matching private companion property-getter artifacts from the report configuration above.
+                    "kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter." +
+                        "AdminBidNoticeFilterConditionFactory.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts." +
+                        "AdminBidNoticeCoreCollectionFactsReader.Companion",
                     // Matching MAT-74/75 compiler-artifact exclusions from the report configuration above.
                     "kr.co.mate.mate_api.adapter.input.scheduler.businessverification." +
                         "BusinessRegistrationVerificationScheduler.Companion",

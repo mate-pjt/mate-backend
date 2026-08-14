@@ -73,7 +73,14 @@ data class BidNoticePurchaseItemManualCollectionFailureCommand(
     val manualProcessingToken: UUID,
     val errorCode: String,
     val errorMessage: String,
+    val auditOrigin: BidNoticePurchaseItemManualCollectionFailureOrigin =
+        BidNoticePurchaseItemManualCollectionFailureOrigin.CALLBACK,
 )
+
+enum class BidNoticePurchaseItemManualCollectionFailureOrigin {
+    CALLBACK,
+    SOURCE_JOB_RECOVERY,
+}
 
 data class BidNoticePurchaseItemManualCollectionTerminalResult(
     val requestId: Long,

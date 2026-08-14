@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid.baseamount.job
 
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionCompleteCommand
@@ -9,6 +10,8 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCo
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
+import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureService
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureContext
@@ -31,6 +34,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val terminalFailureHandlerRegistry: NaraSourcePayloadJobTerminalFailureHandlerRegistry,
     private val technicalFailureService: BidNoticeBaseAmountTechnicalFailureService,
+    private val auditRecorder: AdminAuditEventRecorder,
 ) {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun finalize(
@@ -155,6 +159,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
                 completedAt = completedAt,
             ),
         )
+        auditRecorder.recordTerminal(manual.toAdminAuditContext(), AdminAuditResult.COMPLETED, null, completedAt)
     }
 
     private fun handleTerminalFailure(

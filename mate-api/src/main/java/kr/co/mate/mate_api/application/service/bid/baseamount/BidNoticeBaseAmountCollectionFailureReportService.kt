@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.application.service.bid.baseamount
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountCollectionFailureReportCommand
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountCollectionFailureReportResult
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountCollectionFailureReportUseCase
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditFailureReason
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRecoveryPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeTargetRecord
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
@@ -11,6 +13,8 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNotice
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
+import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionFailureSource
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -31,6 +35,7 @@ class BidNoticeBaseAmountCollectionFailureReportService(
     private val operationAcceptancePort: NaraCollectionRunOperationAcceptancePort,
     private val collectionRunPort: NaraCollectionRunPort,
     private val technicalFailureService: BidNoticeBaseAmountTechnicalFailureService,
+    private val auditRecorder: AdminAuditEventRecorder,
     private val clock: Clock,
 ) : BidNoticeBaseAmountCollectionFailureReportUseCase {
     @Transactional
@@ -121,7 +126,18 @@ class BidNoticeBaseAmountCollectionFailureReportService(
             invalidInput("현재 수동 수집 처리권과 일치하지 않는 token입니다.")
         }
         if (manual.status == BidNoticeBaseAmountManualCollectionStatus.FAILED) {
+            auditRecorder.recordTerminal(
+                manual.toAdminAuditContext(),
+                AdminAuditResult.FAILED,
+                AdminAuditFailureReason.EXTERNAL_CALL_FAILED,
+                manual.completedAt ?: consistencyError("실패한 수동 요청 완료시각이 없습니다."),
+            )
             return recordTechnicalFailure(command).toReportResult()
+        }
+        if (manual.status == BidNoticeBaseAmountManualCollectionStatus.SUCCEEDED ||
+            manual.status == BidNoticeBaseAmountManualCollectionStatus.NO_DATA
+        ) {
+            consistencyError("완료된 수동 요청에 반대 외부 실패 결과가 전달됐습니다.")
         }
         if (manual.status != BidNoticeBaseAmountManualCollectionStatus.PROCESSING || manual.processingJobId != null) {
             invalidInput("나라장터 호출 단계의 PROCESSING 수동 요청만 이 실패 API로 확정할 수 있습니다.")
@@ -157,6 +173,12 @@ class BidNoticeBaseAmountCollectionFailureReportService(
                 errorMessage = command.errorMessage.trim(),
                 failedAt = failedAt,
             ),
+        )
+        auditRecorder.recordTerminal(
+            manual.toAdminAuditContext(),
+            AdminAuditResult.FAILED,
+            AdminAuditFailureReason.EXTERNAL_CALL_FAILED,
+            failedAt,
         )
         return result.toReportResult()
     }

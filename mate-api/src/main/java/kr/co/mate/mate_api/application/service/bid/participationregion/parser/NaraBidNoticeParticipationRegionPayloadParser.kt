@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.service.bid.participationregion.parser
 
 import kr.co.mate.mate_api.application.service.bid.participationregion.parser.NaraBidNoticeParticipationRegionParseErrorCode.INVALID_ENVELOPE
 import kr.co.mate.mate_api.application.service.bid.participationregion.parser.NaraBidNoticeParticipationRegionParseErrorCode.INVALID_LIMIT_SEQUENCE_NO
+import kr.co.mate.mate_api.application.service.bid.participationregion.parser.NaraBidNoticeParticipationRegionParseErrorCode.INVALID_REGISTRATION_DATE
 import kr.co.mate.mate_api.application.service.bid.participationregion.parser.NaraBidNoticeParticipationRegionParseErrorCode.ITEM_NOT_OBJECT
 import kr.co.mate.mate_api.application.service.bid.participationregion.parser.NaraBidNoticeParticipationRegionParseErrorCode.MISSING_BID_NOTICE_NO
 import kr.co.mate.mate_api.application.service.bid.participationregion.parser.NaraBidNoticeParticipationRegionParseErrorCode.MISSING_BID_NOTICE_ORDER
@@ -9,12 +10,17 @@ import kr.co.mate.mate_api.application.service.bid.participationregion.parser.Na
 import kr.co.mate.mate_api.application.service.bid.participationregion.parser.NaraBidNoticeParticipationRegionParseErrorCode.NARA_RESULT_ERROR
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.time.format.ResolverStyle
 
 /**
  * 나라장터 참가가능지역 원문 JSON을 정규화 전 중간 모델로 파싱한다.
  *
  * 이 parser는 DB 저장이나 지역 마스터 매칭을 하지 않는다.
- * 응답 envelope 확인, 공고번호/차수/제한순번/참가가능지역명 추출만 담당한다.
+ * 응답 envelope 확인과 공고번호/차수/제한순번/참가가능지역명, 지역 유효기간 판단용 등록일 추출만 담당한다.
  */
 @Component
 class NaraBidNoticeParticipationRegionPayloadParser {
@@ -144,6 +150,21 @@ class NaraBidNoticeParticipationRegionPayloadParser {
             )
         }
 
+        val registrationDateText = item.fieldText(REGISTRATION_DATE).normalizeBlank()
+        if (registrationDateText != null && registrationDateText.toRegionReferenceDateOrNull() == null) {
+            return itemFailure(
+                index,
+                sourceItemKey,
+                bidNtceNo,
+                bidNtceOrd,
+                rawRegionName,
+                INVALID_REGISTRATION_DATE,
+                REGISTRATION_DATE,
+                "등록일시 rgstDt를 yyyy-MM-dd HH:mm:ss 시각으로 해석할 수 없습니다.",
+                item,
+            )
+        }
+
         return null
     }
 
@@ -160,6 +181,7 @@ class NaraBidNoticeParticipationRegionPayloadParser {
             sourceItemKey = sourceItemKey(bidNtceNo, bidNtceOrd, limitSequenceNo, rawRegionName),
             limitSequenceNo = limitSequenceNo,
             rawRegionName = rawRegionName,
+            regionReferenceDate = fieldText(REGISTRATION_DATE).toRegionReferenceDateOrNull(),
             rawItemJson = this,
         )
     }
@@ -200,6 +222,15 @@ class NaraBidNoticeParticipationRegionPayloadParser {
         normalizeBlank()
             ?.toIntOrNull()
             ?.takeIf { it > 0 }
+
+    private fun String?.toRegionReferenceDateOrNull(): LocalDate? {
+        val text = normalizeBlank() ?: return null
+        return try {
+            LocalDateTime.parse(text, NARA_DATE_TIME_FORMATTER).toLocalDate()
+        } catch (_: DateTimeParseException) {
+            null
+        }
+    }
 
     private fun itemFailure(
         itemIndex: Int,
@@ -268,6 +299,11 @@ class NaraBidNoticeParticipationRegionPayloadParser {
         private const val BID_NTCE_ORD = "bidNtceOrd"
         private const val LIMIT_SEQUENCE_NO = "lmtSno"
         private const val PARTICIPATION_REGION_NAME = "prtcptPsblRgnNm"
+        private const val REGISTRATION_DATE = "rgstDt"
         private val SUCCESS_RESULT_CODES = setOf("00", "0", "NORMAL_SERVICE")
+        private val NARA_DATE_TIME_FORMATTER =
+            DateTimeFormatter
+                .ofPattern("uuuu-MM-dd HH:mm:ss")
+                .withResolverStyle(ResolverStyle.STRICT)
     }
 }

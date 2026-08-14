@@ -182,6 +182,8 @@ class BidNoticeParticipationRegionSourcePayloadPreparationServiceTest {
             matchedName = fullName,
             normalizedName = fullName,
             nameType = "OFFICIAL_FULL_NAME",
+            validFrom = null,
+            validTo = null,
         )
 
     private companion object {

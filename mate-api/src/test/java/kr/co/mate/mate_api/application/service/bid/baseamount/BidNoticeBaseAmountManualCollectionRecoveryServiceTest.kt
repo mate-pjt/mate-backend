@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCol
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationFailureSaveResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobStateResult
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -25,6 +26,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.mockito.Mockito.mock
 import java.lang.reflect.Proxy
 import java.time.Clock
 import java.time.Instant
@@ -200,6 +202,7 @@ class BidNoticeBaseAmountManualCollectionRecoveryServiceTest {
                         NaraCollectionRunOperationStatus.PENDING
                     },
                 collectionRunPort = collectionRun.port,
+                auditRecorder = mock(AdminAuditEventRecorder::class.java),
                 clock = CLOCK,
             )
     }
@@ -339,6 +342,9 @@ class BidNoticeBaseAmountManualCollectionRecoveryServiceTest {
                 processingToken = PROCESSING_TOKEN,
                 processingStartedAt = NOW.minusMinutes(31),
                 createdAt = NOW.minusHours(1),
+                requestedByPrincipal = "test-operator",
+                requestedByOperatorId = null,
+                completedAt = null,
             )
 
         private fun job(

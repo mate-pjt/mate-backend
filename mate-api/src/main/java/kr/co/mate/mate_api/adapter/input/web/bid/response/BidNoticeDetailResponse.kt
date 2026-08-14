@@ -128,6 +128,8 @@ data class BidNoticeDetailResponse(
         val jointVentureMethod: String?,
         @field:Schema(description = "참여 가능 업종. 후속 수집 전까지 빈 배열이다.")
         val industries: List<IndustryResponse>,
+        @field:Schema(description = "면허제한·업종 수집 상태", example = "HAS_ROWS")
+        val licenseLimitStatus: BidNoticeEnrichmentStatus,
         @field:Schema(description = "참가가능지역 수집 상태", example = "HAS_ROWS")
         val participationRegionStatus: BidNoticeEnrichmentStatus,
         @field:Schema(description = "상세 화면 표시용 참가가능지역 문구. NO_ROWS이면 지역 제한 없음으로 내려간다.", example = "대전광역시 외 1개")
