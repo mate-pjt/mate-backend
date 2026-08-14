@@ -23,6 +23,7 @@ fun AdminBidNoticeListResult.toResponse(): AdminBidNoticeListResponse =
 fun AdminBidNoticeManagementResult.toResponse(): AdminBidNoticeManagementResponse =
     AdminBidNoticeManagementResponse(
         bidNoticeId = bidNoticeId,
+        licenseLimitStatus = licenseLimitStatus,
         dataQualityStatus = dataQualityStatus,
         qualityIssueCount = qualityIssueCount,
         qualityIssueCodes = qualityIssueCodes,
@@ -37,6 +38,7 @@ fun AdminBidNoticeManagementResult.toResponse(): AdminBidNoticeManagementRespons
 
 private fun AdminBidNoticeListMetadataResult.toResponse(): AdminBidNoticeManagementSummaryResponse =
     AdminBidNoticeManagementSummaryResponse(
+        licenseLimitStatus = licenseLimitStatus,
         dataQualityStatus = dataQualityStatus,
         qualityIssueCount = qualityIssueCount,
         qualityIssueCodes = qualityIssueCodes,

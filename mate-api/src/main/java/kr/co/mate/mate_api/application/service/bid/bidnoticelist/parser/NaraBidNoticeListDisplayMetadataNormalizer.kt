@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
+import java.math.BigDecimal
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -55,6 +56,11 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
                 is TextResult.Failure -> return value.toFailure(NaraBidNoticeListParseErrorCode.INVALID_SUCCESSFUL_BID_METHOD)
                 is TextResult.Success -> value.value
             }
+        val lowerBoundRate =
+            when (val value = item.optionalPercentage(LOWER_BOUND_RATE)) {
+                is PercentageResult.Failure -> return value.toFailure(NaraBidNoticeListParseErrorCode.INVALID_LOWER_BOUND_RATE)
+                is PercentageResult.Success -> value.value
+            }
 
         return Result.Success(
             noticeName = noticeName,
@@ -62,6 +68,7 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
             qualificationRegistrationDeadlineAt = qualificationDeadlineAt,
             contractMethod = contractMethod,
             successfulBidMethod = successfulBidMethod,
+            lowerBoundRate = lowerBoundRate,
         )
     }
 
@@ -112,6 +119,23 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
         return text.toDateTime(field)
     }
 
+    private fun JsonNode.optionalPercentage(field: String): PercentageResult {
+        val node = path(field)
+        if (node.isMissingNode || node.isNull) return PercentageResult.Success(null)
+        if (!node.isString && !node.isNumber) {
+            return PercentageResult.Failure(field, "선택 비율 필드의 타입이 올바르지 않습니다. field=$field")
+        }
+        val text = if (node.isString) node.stringValue().trim() else node.numberValue().toString()
+        if (text.isEmpty()) return PercentageResult.Success(null)
+        val value =
+            text.toBigDecimalOrNull()
+                ?: return PercentageResult.Failure(field, "선택 비율 필드의 숫자 형식이 올바르지 않습니다. field=$field")
+        if (value < BigDecimal.ZERO || value > ONE_HUNDRED || value.stripTrailingZeros().scale() > MAX_RATE_SCALE) {
+            return PercentageResult.Failure(field, "선택 비율 필드가 허용 범위를 벗어났습니다. field=$field")
+        }
+        return PercentageResult.Success(value)
+    }
+
     private fun String.toDateTime(field: String): DateTimeResult =
         try {
             DateTimeResult.Success(LocalDateTime.parse(this, DATE_TIME_FORMATTER).atZone(NARA_ZONE).toOffsetDateTime())
@@ -126,6 +150,7 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
             val qualificationRegistrationDeadlineAt: OffsetDateTime?,
             val contractMethod: ContractMethod,
             val successfulBidMethod: String?,
+            val lowerBoundRate: BigDecimal?,
         ) : Result
 
         data class Failure(
@@ -157,9 +182,22 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
         ) : DateTimeResult
     }
 
+    private sealed interface PercentageResult {
+        data class Success(
+            val value: BigDecimal?,
+        ) : PercentageResult
+
+        data class Failure(
+            val field: String,
+            val message: String,
+        ) : PercentageResult
+    }
+
     private fun TextResult.Failure.toFailure(errorCode: NaraBidNoticeListParseErrorCode) = Result.Failure(errorCode, field, message)
 
     private fun DateTimeResult.Failure.toFailure(errorCode: NaraBidNoticeListParseErrorCode) = Result.Failure(errorCode, field, message)
+
+    private fun PercentageResult.Failure.toFailure(errorCode: NaraBidNoticeListParseErrorCode) = Result.Failure(errorCode, field, message)
 
     private fun missingRequiredText(
         errorCode: NaraBidNoticeListParseErrorCode,
@@ -176,10 +214,13 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
         private const val QUALIFICATION_DEADLINE_AT = "bidQlfctRgstDt"
         private const val CONTRACT_METHOD = "cntrctCnclsMthdNm"
         private const val SUCCESSFUL_BID_METHOD = "sucsfbidMthdNm"
+        private const val LOWER_BOUND_RATE = "sucsfbidLwltRate"
         private const val MAX_NOTICE_NAME_LENGTH = 500
         private const val MAX_CONTRACT_METHOD_LENGTH = 30
         private const val MAX_SUCCESSFUL_BID_METHOD_LENGTH = 100
         private const val MAX_DATE_TIME_LENGTH = 19
+        private const val MAX_RATE_SCALE = 3
+        private val ONE_HUNDRED = BigDecimal("100")
         private val DATE_TIME_FORMATTER =
             DateTimeFormatterBuilder()
                 .appendPattern("yyyy-MM-dd HH:mm")

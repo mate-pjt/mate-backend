@@ -38,6 +38,7 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
         estimatedPrice = rawItem.fieldLong(PRESMPT_PRCE).toMoneyOrZero(),
         contractMethod = contractMethod,
         successfulBidMethod = successfulBidMethod,
+        lowerBoundRate = lowerBoundRate,
         isLocalRestricted = rawItem.fieldText(BID_PRTCPT_LMT_YN).isYes(),
         isPqRequired = rawItem.fieldText(PQ_EVAL_YN).isYes(),
         isJointVentureMandatory = rawItem.fieldText(RGN_DUTY_JNTCONTRCT_YN).isYes(),

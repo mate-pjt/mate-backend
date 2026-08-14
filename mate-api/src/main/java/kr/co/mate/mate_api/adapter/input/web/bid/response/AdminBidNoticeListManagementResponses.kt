@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidN
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.management.AdminBidNoticeAction
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminBidNoticeDataQualityStatus
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminBidNoticeQualityIssueCode
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import java.time.OffsetDateTime
 
 data class AdminBidNoticeListResponse(
@@ -21,6 +22,7 @@ data class AdminBidNoticeListItemResponse(
 )
 
 data class AdminBidNoticeManagementSummaryResponse(
+    val licenseLimitStatus: BidNoticeEnrichmentStatus,
     val dataQualityStatus: AdminBidNoticeDataQualityStatus,
     val qualityIssueCount: Int,
     val qualityIssueCodes: List<AdminBidNoticeQualityIssueCode>,
@@ -35,6 +37,7 @@ data class AdminBidNoticeManagementSummaryResponse(
 
 data class AdminBidNoticeManagementResponse(
     val bidNoticeId: Long,
+    val licenseLimitStatus: BidNoticeEnrichmentStatus,
     val dataQualityStatus: AdminBidNoticeDataQualityStatus,
     val qualityIssueCount: Int,
     val qualityIssueCodes: List<AdminBidNoticeQualityIssueCode>,

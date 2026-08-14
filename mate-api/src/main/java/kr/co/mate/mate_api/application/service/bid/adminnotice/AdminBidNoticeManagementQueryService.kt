@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.management.Adm
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.management.AdminBidNoticeManagementQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.management.AdminBidNoticeManagementResult
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -24,6 +25,7 @@ class AdminBidNoticeManagementQueryService(
         val quality = qualityProjector.project(facts)
         return AdminBidNoticeManagementResult(
             bidNoticeId = facts.bidNoticeId,
+            licenseLimitStatus = facts.licenseLimitStatus ?: BidNoticeEnrichmentStatus.UNKNOWN,
             dataQualityStatus = quality.status,
             qualityIssueCount = quality.issues.size,
             qualityIssueCodes = quality.issues.map { it.code },

@@ -24,6 +24,7 @@ class NaraBidNoticeListDisplayMetadataNormalizerTest {
                       "bidQlfctRgstDt":"2026-08-20 18:00",
                       "cntrctCnclsMthdNm":"제한경쟁",
                       "sucsfbidMthdNm":" 적격심사 "
+                      ,"sucsfbidLwltRate":"87.745"
                     }
                     """.trimIndent(),
                 ),
@@ -36,6 +37,7 @@ class NaraBidNoticeListDisplayMetadataNormalizerTest {
         assertThat(result.qualificationRegistrationDeadlineAt).isEqualTo(OffsetDateTime.parse("2026-08-20T18:00:00+09:00"))
         assertThat(result.contractMethod).isEqualTo(ContractMethod.LIMITED)
         assertThat(result.successfulBidMethod).isEqualTo("적격심사")
+        assertThat(result.lowerBoundRate).isEqualByComparingTo("87.745")
     }
 
     @Test
@@ -58,6 +60,7 @@ class NaraBidNoticeListDisplayMetadataNormalizerTest {
 
         assertThat(result.qualificationRegistrationDeadlineAt).isNull()
         assertThat(result.successfulBidMethod).isNull()
+        assertThat(result.lowerBoundRate).isNull()
     }
 
     @Test
@@ -127,5 +130,28 @@ class NaraBidNoticeListDisplayMetadataNormalizerTest {
         result as NaraBidNoticeListDisplayMetadataNormalizer.Result.Failure
         assertThat(result.errorCode).isEqualTo(NaraBidNoticeListParseErrorCode.INVALID_NOTICE_NAME)
         assertThat(result.field).isEqualTo("bidNtceNm")
+    }
+
+    @Test
+    @DisplayName("낙찰하한율이 숫자가 아니거나 허용 범위를 벗어나면 해당 item 오류로 분류한다")
+    fun normalize_invalidLowerBoundRate_returnsFailure() {
+        val result =
+            normalizer.normalize(
+                jsonMapper.readTree(
+                    """
+                    {
+                      "bidNtceNm":"테스트 공고",
+                      "bidNtceDt":"2026-08-13 09:30:00",
+                      "cntrctCnclsMthdNm":"일반경쟁",
+                      "sucsfbidLwltRate":"100.001"
+                    }
+                    """.trimIndent(),
+                ),
+            )
+
+        assertThat(result).isInstanceOf(NaraBidNoticeListDisplayMetadataNormalizer.Result.Failure::class.java)
+        result as NaraBidNoticeListDisplayMetadataNormalizer.Result.Failure
+        assertThat(result.errorCode).isEqualTo(NaraBidNoticeListParseErrorCode.INVALID_LOWER_BOUND_RATE)
+        assertThat(result.field).isEqualTo("sucsfbidLwltRate")
     }
 }
