@@ -9,23 +9,18 @@ Focus on practical security risks in Mate backend changes.
 
 ## Workflow
 
-1. Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
+1. Confirm the active workflow ran `.agents/bin/refresh-rules`; run it again at a workflow or session transition.
 2. Identify changed files and security-relevant data flows.
 3. Check authentication, authorization, input validation, output exposure, secrets, logging, persistence, and external calls.
-4. Read `references/original-guidance.md` only when a broader security checklist or compliance detail is needed.
-5. Report findings with concrete file and line references.
-6. Propose fixes, but wait for the active workflow's approval before editing.
+4. Report findings with concrete file and line references.
+5. Apply an approved security finding through the active workflow edit gate.
 
 ## Mate Security Checklist
 
-- No credentials, tokens, business numbers, or secrets in code, logs, tests, or config defaults.
-- No auth/authorization bypass in Controller or Service paths.
+- Credentials and tokens come from approved runtime secret stores; code, logs, tests, and defaults use safe placeholders.
+- Every protected Controller and Service path authenticates and authorizes the required actor.
 - Validation failures produce safe error responses.
-- Exception messages do not leak internals.
-- Logs avoid sensitive values and use approved structured logging.
-- Repository queries are parameterized and do not build unsafe SQL strings.
+- Exception messages expose the approved public error contract.
+- Logs contain safe identifiers and approved structured outcomes.
+- Repository queries bind parameters through the established jOOQ patterns.
 - External calls have bounded behavior and safe error handling.
-
-## References
-
-- `references/original-guidance.md`: original downloaded long-form security guidance.

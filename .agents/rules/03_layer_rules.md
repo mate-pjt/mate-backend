@@ -4,14 +4,14 @@
 
 - HTTP request, scheduler trigger, event payload를 입력 port가 이해하는 값으로 변환한다.
 - 인증 주체, validation 오류, HTTP status와 응답 포맷을 처리한다.
-- DB 조회와 핵심 비즈니스 분기를 직접 수행하지 않는다.
+- DB 조회와 핵심 비즈니스 분기는 input port와 application service로 위임한다.
 - HTTP 응답은 프로젝트의 `CommonResponse<T>` 계약을 따른다.
 
 ## Application Service
 
 - 하나의 use case 흐름과 트랜잭션 경계를 소유한다.
 - domain 규칙과 output port를 조합한다.
-- 외부 API 대기, 긴 파싱, 대량 계산을 DB 트랜잭션 안에 두지 않는다.
+- DB 트랜잭션은 짧은 원자적 읽기·쓰기 구간을 포함하고 외부 API, 긴 파싱, 대량 계산은 그 밖에서 실행한다.
 - 이벤트 발행 시 commit 전후 의미와 유실·중복 처리 방식을 명시한다.
 - 여러 service를 연쇄 호출하기 전에 하나의 use case로 조합할 책임인지 검토한다.
 
@@ -34,4 +34,4 @@
 - `@Transactional`은 실제 원자성이 필요한 application service 또는 전용 finalizer 경계에 둔다.
 - 긴 작업은 트랜잭션 밖에서 준비하고, 검증과 DB 반영만 짧은 트랜잭션으로 묶는다.
 - `REQUIRES_NEW`는 독립 커밋이 필요한 이유와 실패 시 의미가 분명할 때 사용한다.
-- 코드 검사와 DB constraint가 서로 다른 규칙을 말하지 않도록 함께 검증한다.
+- 코드 검사와 DB constraint가 같은 불변식을 표현하는지 함께 검증한다.
