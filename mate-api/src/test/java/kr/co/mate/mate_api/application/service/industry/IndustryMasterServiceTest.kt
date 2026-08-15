@@ -378,7 +378,8 @@ class IndustryMasterServiceTest {
             categoryCodes = listOf("ELECTRIC_COMM_FIRE"),
         )
 
-    private fun service(port: IndustryMasterPort): IndustryMasterService = IndustryMasterService(port, FIXED_CLOCK)
+    private fun service(port: IndustryMasterPort): IndustryMasterService =
+        IndustryMasterService(port, IndustryMasterWriter(port, FIXED_CLOCK))
 
     companion object {
         private val FIXED_CLOCK: Clock = Clock.fixed(Instant.parse("2026-07-02T00:00:00Z"), ZoneId.of("Asia/Seoul"))

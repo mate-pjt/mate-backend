@@ -1,5 +1,8 @@
 package kr.co.mate.mate_api.application.service.industry.sourcepayload
 
+import kr.co.mate.mate_api.application.port.input.industry.command.IndustryInclusionRelationUpsertCommand
+import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterSourcePayloadNormalizationCommand
+import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterSourcePayloadNormalizationItem
 import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterUpsertCommand
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestCommand
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestResult
@@ -44,6 +47,28 @@ fun NaraIndustryMasterParsedItem.toUpsertCommand(): IndustryMasterUpsertCommand 
         registeredAt = registeredAt,
         changedAt = changedAt,
         categoryCodes = categoryCodes,
+    )
+
+/**
+ * 검증된 업종 item 전체를 원문 근거가 포함된 원자적 정규화 command로 변환한다.
+ */
+fun List<NaraIndustryMasterParsedItem>.toNormalizationCommand(sourcePayloadId: Long): IndustryMasterSourcePayloadNormalizationCommand =
+    IndustryMasterSourcePayloadNormalizationCommand(
+        sourcePayloadId = sourcePayloadId,
+        items =
+            map { item ->
+                IndustryMasterSourcePayloadNormalizationItem(
+                    industry = item.toUpsertCommand(),
+                    inclusionRelations =
+                        item.inclusionRelations.map { relation ->
+                            IndustryInclusionRelationUpsertCommand(
+                                sequenceNo = relation.sequenceNo,
+                                includedIndustryCode = relation.includedIndustryCode,
+                                includedIndustryName = relation.includedIndustryName,
+                            )
+                        },
+                )
+            },
     )
 
 /**

@@ -1,6 +1,5 @@
 package kr.co.mate.mate_api.application.service.bid.licenselimit.job
 
-import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
@@ -14,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional
 /** 면허제한 결과와 공통 Job 상태를 하나의 짧은 transaction에서 확정한다. */
 @Service
 class BidNoticeLicenseLimitSourcePayloadJobFinalizer(
-    private val sourcePayloadPort: BidNoticeLicenseLimitSourcePayloadPort,
+    private val normalizationCoordinator: BidNoticeLicenseLimitNormalizationCoordinator,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
 ) {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -51,7 +50,7 @@ class BidNoticeLicenseLimitSourcePayloadJobFinalizer(
         claim: NaraSourcePayloadJobClaimResult,
         preparedResult: BidNoticeLicenseLimitSourcePayloadPreparedResult.Normalize,
     ): NaraSourcePayloadJobCompleteCommand {
-        val normalized = sourcePayloadPort.normalize(preparedResult.command)
+        val normalized = normalizationCoordinator.normalize(preparedResult.command)
         val excludedItemCount = normalized.itemCount - normalized.succeededItemCount - normalized.failedItemCount
         if (
             excludedItemCount < 0 ||

@@ -9,4 +9,5 @@ enum class NaraIndustryMasterParseErrorCode {
     ITEM_NOT_OBJECT,
     MISSING_INDUSTRY_CODE,
     MISSING_INDUSTRY_NAME,
+    INVALID_INCLUDED_LICENSE_RELATION,
 }

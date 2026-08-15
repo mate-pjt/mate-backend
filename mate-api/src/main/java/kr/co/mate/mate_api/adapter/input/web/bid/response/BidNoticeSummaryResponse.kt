@@ -5,6 +5,8 @@ import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStat
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustryReferenceStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustrySource
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLowerBoundRateStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
@@ -92,6 +94,8 @@ data class IndustrySummaryResponse(
     val code: String?,
     val name: String,
     val mappedToMaster: Boolean,
+    val referenceStatus: BidNoticeIndustryReferenceStatus,
+    val sources: List<BidNoticeIndustrySource>,
 )
 
 /**

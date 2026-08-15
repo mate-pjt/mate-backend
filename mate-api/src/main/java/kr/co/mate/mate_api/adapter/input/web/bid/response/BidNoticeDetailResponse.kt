@@ -4,6 +4,8 @@ import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustryReferenceStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustrySource
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLowerBoundRateStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
@@ -161,6 +163,10 @@ data class BidNoticeDetailResponse(
         val name: String,
         @field:Schema(description = "내부 업종 마스터와 매핑되었는지", example = "true")
         val mappedToMaster: Boolean,
+        @field:Schema(description = "업종 마스터 참조 상태", example = "ACTIVE")
+        val referenceStatus: BidNoticeIndustryReferenceStatus,
+        @field:Schema(description = "최종 업종에 포함된 근거")
+        val sources: List<BidNoticeIndustrySource>,
     )
 
     data class ParticipationRegionResponse(

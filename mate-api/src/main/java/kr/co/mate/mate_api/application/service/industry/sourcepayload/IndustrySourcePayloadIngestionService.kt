@@ -1,6 +1,6 @@
 package kr.co.mate.mate_api.application.service.industry.sourcepayload
 
-import kr.co.mate.mate_api.application.port.input.industry.IndustryMasterUseCase
+import kr.co.mate.mate_api.application.port.input.industry.IndustryMasterSourcePayloadNormalizationUseCase
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestCommand
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestResult
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestionUseCase
@@ -25,7 +25,7 @@ import java.time.OffsetDateTime
 class IndustrySourcePayloadIngestionService(
     private val sourcePayloadPort: IndustrySourcePayloadPort,
     private val payloadParser: NaraIndustryMasterPayloadParser,
-    private val industryMasterUseCase: IndustryMasterUseCase,
+    private val normalizationUseCase: IndustryMasterSourcePayloadNormalizationUseCase,
     private val clock: Clock,
 ) : IndustrySourcePayloadIngestionUseCase {
     /**
@@ -62,10 +62,8 @@ class IndustrySourcePayloadIngestionService(
                 ).toIngestResult(duplicate = duplicate)
         }
 
-        val commands = parseResult.parsedItems.map { it.toUpsertCommand() }
-
         return try {
-            val upsertResult = industryMasterUseCase.upsertAll(commands)
+            val upsertResult = normalizationUseCase.normalize(parseResult.parsedItems.toNormalizationCommand(saved.id))
             sourcePayloadPort
                 .markProcessed(
                     IndustrySourcePayloadMarkProcessedCommand(

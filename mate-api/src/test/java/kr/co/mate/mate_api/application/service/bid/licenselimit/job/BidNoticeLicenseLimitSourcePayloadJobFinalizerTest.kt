@@ -1,6 +1,5 @@
 package kr.co.mate.mate_api.application.service.bid.licenselimit.job
 
-import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitNormalizeCommand
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitNormalizeResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
@@ -23,9 +22,9 @@ import java.time.OffsetDateTime
 import java.util.UUID
 
 class BidNoticeLicenseLimitSourcePayloadJobFinalizerTest {
-    private val sourcePayloadPort = mock(BidNoticeLicenseLimitSourcePayloadPort::class.java)
+    private val normalizationCoordinator = mock(BidNoticeLicenseLimitNormalizationCoordinator::class.java)
     private val processingJobPort = mock(NaraSourcePayloadProcessingJobPort::class.java)
-    private val finalizer = BidNoticeLicenseLimitSourcePayloadJobFinalizer(sourcePayloadPort, processingJobPort)
+    private val finalizer = BidNoticeLicenseLimitSourcePayloadJobFinalizer(normalizationCoordinator, processingJobPort)
     private val claim = claim()
 
     @Test
@@ -43,7 +42,7 @@ class BidNoticeLicenseLimitSourcePayloadJobFinalizerTest {
         assertThat(finalizer.finalize(claim, result)).isTrue()
 
         verify(processingJobPort).complete(expected)
-        verifyNoInteractions(sourcePayloadPort)
+        verifyNoInteractions(normalizationCoordinator)
     }
 
     @Test
@@ -52,7 +51,7 @@ class BidNoticeLicenseLimitSourcePayloadJobFinalizerTest {
         val prepared = normalizePrepared(BidNoticeLicenseLimitRequestScope.WINDOW)
         val expected = completion(NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED, 4, 1, 1, 2)
         stubClaimAndCompletion(expected)
-        `when`(sourcePayloadPort.normalize(prepared.command)).thenReturn(normalizeResult(4, 1, 1))
+        `when`(normalizationCoordinator.normalize(prepared.command)).thenReturn(normalizeResult(4, 1, 1))
 
         finalizer.finalize(claim, prepared)
 
@@ -65,7 +64,7 @@ class BidNoticeLicenseLimitSourcePayloadJobFinalizerTest {
         val prepared = normalizePrepared(BidNoticeLicenseLimitRequestScope.BID_NOTICE)
         val expected = completion(NaraSourcePayloadJobStatus.FAILED, 2, 0, 2, 0)
         stubClaimAndCompletion(expected)
-        `when`(sourcePayloadPort.normalize(prepared.command)).thenReturn(normalizeResult(2, 0, 2))
+        `when`(normalizationCoordinator.normalize(prepared.command)).thenReturn(normalizeResult(2, 0, 2))
 
         finalizer.finalize(claim, prepared)
 
@@ -78,7 +77,7 @@ class BidNoticeLicenseLimitSourcePayloadJobFinalizerTest {
         val prepared = normalizePrepared(BidNoticeLicenseLimitRequestScope.BID_NOTICE)
         val expected = completion(NaraSourcePayloadJobStatus.PROCESSED, 2, 2, 0, 0)
         stubClaimAndCompletion(expected)
-        `when`(sourcePayloadPort.normalize(prepared.command)).thenReturn(normalizeResult(2, 2, 0))
+        `when`(normalizationCoordinator.normalize(prepared.command)).thenReturn(normalizeResult(2, 2, 0))
 
         finalizer.finalize(claim, prepared)
 
@@ -91,7 +90,7 @@ class BidNoticeLicenseLimitSourcePayloadJobFinalizerTest {
         val prepared = normalizePrepared(BidNoticeLicenseLimitRequestScope.WINDOW)
         val expected = completion(NaraSourcePayloadJobStatus.PROCESSED, 3, 0, 0, 3)
         stubClaimAndCompletion(expected)
-        `when`(sourcePayloadPort.normalize(prepared.command)).thenReturn(normalizeResult(3, 0, 0))
+        `when`(normalizationCoordinator.normalize(prepared.command)).thenReturn(normalizeResult(3, 0, 0))
 
         finalizer.finalize(claim, prepared)
 
@@ -103,7 +102,7 @@ class BidNoticeLicenseLimitSourcePayloadJobFinalizerTest {
     fun finalize_bidNoticeWithExcludedItem_throwsPermanentException() {
         `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
         val prepared = normalizePrepared(BidNoticeLicenseLimitRequestScope.BID_NOTICE)
-        `when`(sourcePayloadPort.normalize(prepared.command)).thenReturn(normalizeResult(2, 1, 0))
+        `when`(normalizationCoordinator.normalize(prepared.command)).thenReturn(normalizeResult(2, 1, 0))
 
         assertThatThrownBy {
             finalizer.finalize(claim, prepared)
@@ -118,7 +117,7 @@ class BidNoticeLicenseLimitSourcePayloadJobFinalizerTest {
     fun finalize_windowWithNegativeExcludedCount_throwsPermanentException() {
         `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
         val prepared = normalizePrepared(BidNoticeLicenseLimitRequestScope.WINDOW)
-        `when`(sourcePayloadPort.normalize(prepared.command)).thenReturn(normalizeResult(2, 2, 1))
+        `when`(normalizationCoordinator.normalize(prepared.command)).thenReturn(normalizeResult(2, 2, 1))
 
         assertThatThrownBy {
             finalizer.finalize(claim, prepared)
@@ -135,7 +134,7 @@ class BidNoticeLicenseLimitSourcePayloadJobFinalizerTest {
 
         assertThat(finalizer.finalize(claim, normalizePrepared(BidNoticeLicenseLimitRequestScope.BID_NOTICE))).isFalse()
 
-        verifyNoInteractions(sourcePayloadPort)
+        verifyNoInteractions(normalizationCoordinator)
         verify(processingJobPort).findClaimForUpdate(claim.jobId, claim.processingToken)
         verifyNoMoreInteractions(processingJobPort)
     }

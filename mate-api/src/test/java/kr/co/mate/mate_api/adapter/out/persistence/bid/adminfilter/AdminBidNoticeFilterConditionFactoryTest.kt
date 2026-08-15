@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeFinalIndustryConditionBuilder
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountPresence
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountType
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeDataQualityFlag
@@ -22,7 +23,7 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 
 class AdminBidNoticeFilterConditionFactoryTest {
-    private val factory = AdminBidNoticeFilterConditionFactory()
+    private val factory = AdminBidNoticeFilterConditionFactory(BidNoticeFinalIndustryConditionBuilder())
     private val evaluatedAt = OffsetDateTime.parse("2026-08-14T09:30:00+09:00")
 
     @Test
