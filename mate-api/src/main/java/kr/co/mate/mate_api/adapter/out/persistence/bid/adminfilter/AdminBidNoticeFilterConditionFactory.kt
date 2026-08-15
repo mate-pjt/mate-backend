@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeFinalIndustryConditionBuilder
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountPresence
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountType
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeDataQualityFlag
@@ -22,7 +23,6 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOU
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ENRICHMENT_STATUSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_INDUSTRIES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_GROUPS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGIONS
@@ -32,7 +32,6 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PURCHASE_
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_COLLECTION_TARGETS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_SOURCE_PAYLOADS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_SOURCE_PAYLOADS
-import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
@@ -47,7 +46,9 @@ import java.time.OffsetDateTime
 
 /** 관리자 전용 필터를 공고 목록의 correlated SQL 조건으로 변환한다. */
 @Component
-class AdminBidNoticeFilterConditionFactory {
+class AdminBidNoticeFilterConditionFactory(
+    private val finalIndustryConditionBuilder: BidNoticeFinalIndustryConditionBuilder,
+) {
     fun condition(
         query: AdminBidNoticeListQuery,
         evaluatedAt: OffsetDateTime,
@@ -58,7 +59,7 @@ class AdminBidNoticeFilterConditionFactory {
         if (query.from != null || query.to != null) {
             condition = condition.and(dateCondition(query.dateType, query.from, query.to, evaluatedAt))
         }
-        query.industryKeyword?.let { condition = condition.and(industryKeywordCondition(it)) }
+        query.industryKeyword?.let { condition = condition.and(finalIndustryConditionBuilder.keywordExists(it)) }
         query.participationRegionKeyword?.let { condition = condition.and(regionKeywordCondition(it)) }
         if (query.eligibilityFlags.isNotEmpty()) {
             condition = condition.and(query.eligibilityFlags.map(::eligibilityCondition).reduce(Condition::or))
@@ -128,61 +129,6 @@ class AdminBidNoticeFilterConditionFactory {
         from?.let { condition = condition.and(field.ge(it.atStartOfDay(evaluatedAt.offset).toOffsetDateTime())) }
         to?.let { condition = condition.and(field.lt(it.plusDays(1).atStartOfDay(evaluatedAt.offset).toOffsetDateTime())) }
         return condition
-    }
-
-    private fun industryKeywordCondition(keyword: String): Condition {
-        val groups = BID_NOTICE_LICENSE_LIMIT_GROUPS.`as`("admin_filter_license_groups")
-        val requirements = BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.`as`("admin_filter_license_requirements")
-        val allowed = BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.`as`("admin_filter_allowed_industries")
-        val master = INDUSTRIES.`as`("admin_filter_industries")
-        val normalized = "%${escapeLike(keyword)}%"
-        val normalizedExists =
-            DSL.exists(
-                DSL
-                    .selectOne()
-                    .from(groups)
-                    .join(requirements)
-                    .on(requirements.GROUP_ID.eq(groups.ID))
-                    .leftJoin(allowed)
-                    .on(allowed.REQUIREMENT_ID.eq(requirements.ID).and(allowed.DELETED_AT.isNull))
-                    .leftJoin(master)
-                    .on(
-                        master.ID
-                            .eq(requirements.REQUIRED_INDUSTRY_ID)
-                            .or(master.ID.eq(allowed.INDUSTRY_ID))
-                            .and(master.DELETED_AT.isNull),
-                    ).where(groups.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                    .and(groups.DELETED_AT.isNull)
-                    .and(requirements.DELETED_AT.isNull)
-                    .and(
-                        requirements.RAW_LICENSE_NAME
-                            .likeIgnoreCase(normalized, LIKE_ESCAPE)
-                            .or(requirements.PARSED_LICENSE_NAME.likeIgnoreCase(normalized, LIKE_ESCAPE))
-                            .or(requirements.PARSED_LICENSE_CODE.likeIgnoreCase(normalized, LIKE_ESCAPE))
-                            .or(allowed.RAW_INDUSTRY_NAME.likeIgnoreCase(normalized, LIKE_ESCAPE))
-                            .or(allowed.PARSED_INDUSTRY_NAME.likeIgnoreCase(normalized, LIKE_ESCAPE))
-                            .or(allowed.PARSED_INDUSTRY_CODE.likeIgnoreCase(normalized, LIKE_ESCAPE))
-                            .or(master.NAME.likeIgnoreCase(normalized, LIKE_ESCAPE))
-                            .or(master.CODE.likeIgnoreCase(normalized, LIKE_ESCAPE)),
-                    ),
-            )
-        val mappedExists =
-            DSL.exists(
-                DSL
-                    .selectOne()
-                    .from(BID_NOTICE_INDUSTRIES)
-                    .join(INDUSTRIES)
-                    .on(INDUSTRIES.ID.eq(BID_NOTICE_INDUSTRIES.INDUSTRY_ID))
-                    .where(BID_NOTICE_INDUSTRIES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                    .and(BID_NOTICE_INDUSTRIES.DELETED_AT.isNull)
-                    .and(INDUSTRIES.DELETED_AT.isNull)
-                    .and(
-                        INDUSTRIES.NAME
-                            .likeIgnoreCase(normalized, LIKE_ESCAPE)
-                            .or(INDUSTRIES.CODE.likeIgnoreCase(normalized, LIKE_ESCAPE)),
-                    ),
-            )
-        return mappedExists.or(normalizedExists)
     }
 
     private fun regionKeywordCondition(keyword: String): Condition {

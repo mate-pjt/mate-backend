@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoti
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitNormalizeItem
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitSourcePayloadInsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitSourcePayloadResult
+import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitNormalizationCoordinator
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import org.assertj.core.api.Assertions.assertThat
@@ -22,16 +23,24 @@ import org.springframework.test.context.ActiveProfiles
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
+import java.util.UUID
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Import(BidNoticeLicenseLimitSourcePayloadPersistenceAdapter::class, TestcontainersConfiguration::class)
+@Import(
+    BidNoticeLicenseLimitSourcePayloadPersistenceAdapter::class,
+    BidNoticeLicenseLimitDirectNormalizationPersistenceAdapter::class,
+    TestcontainersConfiguration::class,
+)
 class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     private val jsonMapper = JsonMapper.builder().build()
     private var nextProcessingJobId = 1L
 
     @Autowired
     private lateinit var port: BidNoticeLicenseLimitSourcePayloadPort
+
+    @Autowired
+    private lateinit var directNormalizationPort: BidNoticeLicenseLimitNormalizationCoordinator
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
@@ -103,7 +112,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         insertIndustry(code = "1468", name = "소프트웨어사업자")
 
         val result =
-            port.normalize(
+            directNormalizationPort.normalize(
                 normalizeCommand(
                     sourcePayloadId = sourcePayload.id,
                     items =
@@ -140,6 +149,58 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("정규화는 active·legacy 포함 관계 snapshot을 저장하고 반복 실행해도 중복 없이 active 업종만 색인한다")
+    fun normalize_inclusionRelations_persistsIdempotentSnapshotsAndIndexesOnlyActiveIndustries() {
+        val sourcePayload = insertPayload(insertCommand(requestKey = "$REQUEST_KEY:inclusion", itemCount = 1))
+        insertBidNotice("R25BK00937461", "000")
+        insertIndustry(code = "5246", name = "식품판매업")
+        insertIndustry(code = "1399", name = "식품제조·가공업")
+        insertIndustryInclusionRelations(
+            sourceCode = "5246",
+            relations =
+                listOf(
+                    "1399" to "식품제조·가공업",
+                    "4013" to "축산물판매업",
+                    "5211" to "식품소분업",
+                ),
+        )
+        val command =
+            normalizeCommand(
+                sourcePayloadId = sourcePayload.id,
+                items =
+                    listOf(
+                        normalizeItem(
+                            itemIndex = 0,
+                            requiredLicense = industryCandidate("식품판매업/5246", "식품판매업", "5246"),
+                            allowedIndustries = listOf(industryCandidate("식품제조·가공업/1399", "식품제조·가공업", "1399")),
+                        ),
+                    ),
+                itemCount = 1,
+            )
+
+        directNormalizationPort.normalize(command)
+        directNormalizationPort.normalize(command)
+
+        val snapshots =
+            jdbcTemplate.queryForList(
+                """
+                SELECT industry_code, reference_status, industry_id
+                FROM bid_notice_license_limit_inclusion_snapshots
+                WHERE deleted_at IS NULL
+                ORDER BY industry_code
+                """.trimIndent(),
+            )
+        assertThat(snapshots.map { it["industry_code"] }).containsExactly("1399", "4013", "5211")
+        assertThat(snapshots.associate { it["industry_code"] to it["reference_status"] })
+            .containsEntry("1399", "ACTIVE")
+            .containsEntry("4013", "LEGACY_COMPATIBLE")
+            .containsEntry("5211", "LEGACY_COMPATIBLE")
+        assertThat(snapshots.single { it["industry_code"] == "1399" }["industry_id"]).isNotNull()
+        assertThat(snapshots.filter { it["industry_code"] != "1399" }).allSatisfy { assertThat(it["industry_id"]).isNull() }
+        assertThat(activeIndustryIndexCodes()).containsExactly("1399", "5246")
+    }
+
+    @Test
     @DisplayName("업종 매칭은 이름 매칭과 미매핑, 동명이업종, null 후보를 구분해 저장한다")
     fun normalize_industryCandidates_persistsNameUnmappedAmbiguousAndNullStatuses() {
         val sourcePayload = insertPayload(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
@@ -149,7 +210,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         insertIndustry(code = "9002", name = "동명이업종")
 
         val result =
-            port.normalize(
+            directNormalizationPort.normalize(
                 normalizeCommand(
                     sourcePayloadId = sourcePayload.id,
                     items =
@@ -213,7 +274,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         insertIndustry(code = "0037", name = "전기공사업")
         insertIndustry(code = "0036", name = "정보통신공사업")
 
-        port.normalize(
+        directNormalizationPort.normalize(
             normalizeCommand(
                 sourcePayloadId = firstPayload.id,
                 items =
@@ -228,7 +289,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
             ),
         )
 
-        port.normalize(
+        directNormalizationPort.normalize(
             normalizeCommand(
                 sourcePayloadId = secondPayload.id,
                 items =
@@ -254,7 +315,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         insertIndustry(code = "0037", name = "전기공사업")
 
         val result =
-            port.normalize(
+            directNormalizationPort.normalize(
                 normalizeCommand(
                     sourcePayloadId = sourcePayload.id,
                     items =
@@ -304,7 +365,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         val sourcePayload = insertPayload(insertCommand(requestKey = REQUEST_KEY, itemCount = 1))
 
         val result =
-            port.normalize(
+            directNormalizationPort.normalize(
                 normalizeCommand(
                     sourcePayloadId = sourcePayload.id,
                     items = listOf(normalizeItem(itemIndex = 0, bidNtceNo = "MISSING")),
@@ -334,7 +395,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
             )
 
         val result =
-            port.normalize(
+            directNormalizationPort.normalize(
                 normalizeCommand(
                     sourcePayloadId = sourcePayload.id,
                     items = emptyList(),
@@ -467,6 +528,43 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
             code,
             name,
         )
+    }
+
+    private fun insertIndustryInclusionRelations(
+        sourceCode: String,
+        relations: List<Pair<String, String>>,
+    ) {
+        val sourceIndustryId =
+            requireNotNull(jdbcTemplate.queryForObject("SELECT id FROM industries WHERE code = ?", Long::class.java, sourceCode))
+        val industrySourcePayloadId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO industry_source_payloads (
+                        source, operation, request_key, request_params, payload_json, fetched_at, status
+                    ) VALUES ('NARA', 'getIndstrytyBaseLawrgltInfoList', ?, '{}'::jsonb, '{}'::jsonb,
+                              CURRENT_TIMESTAMP, 'PROCESSED')
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    "license-snapshot-${UUID.randomUUID()}",
+                ),
+            )
+        relations.forEachIndexed { index, (code, name) ->
+            jdbcTemplate.update(
+                """
+                INSERT INTO industry_inclusion_relations (
+                    source_industry_id, source_payload_id, sequence_no,
+                    included_industry_code, included_industry_name
+                ) VALUES (?, ?, ?, ?, ?)
+                """.trimIndent(),
+                sourceIndustryId,
+                industrySourcePayloadId,
+                index + 1,
+                code,
+                name,
+            )
+        }
     }
 
     private fun insertCollectionRun(): Long =

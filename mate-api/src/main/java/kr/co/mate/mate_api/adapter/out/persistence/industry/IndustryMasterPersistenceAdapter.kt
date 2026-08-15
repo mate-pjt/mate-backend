@@ -52,6 +52,7 @@ class IndustryMasterPersistenceAdapter(
                 insertedCount = 0,
                 updatedCount = 0,
                 skippedDeletedCount = 0,
+                savedIndustryCodes = emptyList(),
             )
         }
 
@@ -71,6 +72,7 @@ class IndustryMasterPersistenceAdapter(
             insertedCount = savableCommands.count { it.code !in activeExistingCodes },
             updatedCount = savableCommands.count { it.code in activeExistingCodes },
             skippedDeletedCount = uniqueCommands.count { it.code in deletedCodes },
+            savedIndustryCodes = savableCommands.map { it.code }.distinct(),
         )
     }
 

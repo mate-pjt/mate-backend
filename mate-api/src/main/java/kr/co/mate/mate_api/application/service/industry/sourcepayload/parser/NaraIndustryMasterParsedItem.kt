@@ -19,6 +19,7 @@ data class NaraIndustryMasterParsedItem(
     val baseLawUrl: String?,
     val relatedRegulation: String?,
     val includedLicenseText: String?,
+    val inclusionRelations: List<NaraIndustryInclusionRelation>,
     val isActive: Boolean,
     val registeredAt: LocalDateTime?,
     val changedAt: LocalDateTime?,

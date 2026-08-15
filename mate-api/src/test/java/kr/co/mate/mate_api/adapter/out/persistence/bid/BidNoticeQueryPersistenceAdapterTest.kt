@@ -7,8 +7,11 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidN
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListSort
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeQuickFilter
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeScheduleStatus
+import kr.co.mate.mate_api.application.port.input.bid.notice.BidNoticeQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitIndustryIndexPort
+import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitIndustryIndexSyncCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
@@ -17,6 +20,8 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionSta
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustryReferenceStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustrySource
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
@@ -48,6 +53,12 @@ import java.util.UUID
 class BidNoticeQueryPersistenceAdapterTest {
     @Autowired
     private lateinit var bidNoticeQueryPort: BidNoticeQueryPort
+
+    @Autowired
+    private lateinit var industryIndexPort: BidNoticeLicenseLimitIndustryIndexPort
+
+    @Autowired
+    private lateinit var bidNoticeQueryUseCase: BidNoticeQueryUseCase
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
@@ -408,6 +419,130 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(detail.industries)
             .extracting<String?> { it.code }
             .containsExactly("5246", "1399")
+    }
+
+    @Test
+    @DisplayName("업종 코드와 이름이 모두 없는 면허 요구조건은 목록과 상세의 최종 업종에서 제외한다")
+    fun findPage_licenseRequirementWithoutIndustryMeaning_ignoresEmptyCandidate() {
+        insertNotice(id = 1L, bidNtceNo = "LICENSE-INDUSTRIES")
+        insertEnrichmentStatus(1L, BidNoticeEnrichmentStatus.HAS_ROWS, BidNoticeEnrichmentType.LICENSE_LIMIT)
+        insertLicenseLimitNormalization(
+            bidNoticeId = 1L,
+            requiredIndustry = null,
+            allowedIndustries = emptyList(),
+        )
+
+        val page = bidNoticeQueryPort.findPage(pageQuery(size = 10))
+        val detail = requireNotNull(bidNoticeQueryPort.findDetail(BidNoticeDetailQuery(1L)))
+
+        assertThat(page.items.single().industries).isEmpty()
+        assertThat(detail.industries).isEmpty()
+    }
+
+    @Test
+    @DisplayName("파싱값 없이 원문 이름만 있는 직접 허용 업종은 목록과 상세의 최종 업종에 보존한다")
+    fun findPage_allowedIndustryWithRawNameOnly_preservesNoticeSourceCandidate() {
+        insertNotice(id = 1L, bidNtceNo = "LICENSE-INDUSTRIES")
+        insertEnrichmentStatus(1L, BidNoticeEnrichmentStatus.HAS_ROWS, BidNoticeEnrichmentType.LICENSE_LIMIT)
+        val requirementId =
+            insertLicenseLimitNormalization(
+                bidNoticeId = 1L,
+                requiredIndustry = null,
+                allowedIndustries = listOf("1399" to "임시 파싱 이름"),
+            )
+        jdbcTemplate.update(
+            """
+            UPDATE bid_notice_license_limit_allowed_industries
+            SET raw_industry_name = '원문 허용 업종',
+                parsed_industry_name = NULL,
+                parsed_industry_code = NULL
+            WHERE requirement_id = ?
+            """.trimIndent(),
+            requirementId,
+        )
+
+        val pageIndustry =
+            bidNoticeQueryPort
+                .findPage(pageQuery(size = 10))
+                .items
+                .single()
+                .industries
+                .single()
+        val detailIndustry = requireNotNull(bidNoticeQueryPort.findDetail(BidNoticeDetailQuery(1L))).industries.single()
+
+        assertThat(pageIndustry.code).isNull()
+        assertThat(pageIndustry.name).isEqualTo("원문 허용 업종")
+        assertThat(pageIndustry.referenceStatus).isEqualTo(BidNoticeIndustryReferenceStatus.UNMAPPED)
+        assertThat(pageIndustry.sources).containsExactly(BidNoticeIndustrySource.NOTICE_API)
+        assertThat(detailIndustry).isEqualTo(pageIndustry)
+    }
+
+    @Test
+    @DisplayName("목록·상세는 직접 원천과 snapshot을 결정적으로 정렬하고 첫 업종을 대표 업종으로 사용한다")
+    fun findPage_inclusionSnapshots_mergesSourcesAndSupportsPublicAndAdminFilters() {
+        insertNotice(id = 1L, bidNtceNo = "LICENSE-INDUSTRIES")
+        insertEnrichmentStatus(1L, BidNoticeEnrichmentStatus.HAS_ROWS, BidNoticeEnrichmentType.LICENSE_LIMIT)
+        val requirementId =
+            insertLicenseLimitNormalization(
+                bidNoticeId = 1L,
+                requiredIndustry = "5246" to "식품판매업",
+                allowedIndustries = listOf("1399" to "식품제조·가공업 직접 원천"),
+            )
+        insertInclusionSnapshots(
+            requirementId = requirementId,
+            snapshots =
+                listOf(
+                    SnapshotFixture("5211", "식품소분업", active = false),
+                    SnapshotFixture("1399", "식품제조·가공업 마스터", active = true),
+                    SnapshotFixture("4013", "축산물판매업", active = false),
+                ),
+        )
+        industryIndexPort.synchronize(
+            BidNoticeLicenseLimitIndustryIndexSyncCommand(
+                bidNoticeIds = setOf(1L),
+                synchronizedAt = closeAt("2026-07-01T12:30:00+09:00"),
+            ),
+        )
+
+        val publicByLegacyCode = bidNoticeQueryPort.findPage(pageQuery(industryCodes = setOf("4013"), size = 10))
+        val adminByLegacyName =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            industryKeyword = "식품소분업",
+                        ),
+                    size = 10,
+                ),
+            )
+        val detail = requireNotNull(bidNoticeQueryPort.findDetail(BidNoticeDetailQuery(1L)))
+        val firstPublicList = bidNoticeQueryUseCase.getBidNotices(BidNoticeListQuery(size = 10))
+        val secondPublicList = bidNoticeQueryUseCase.getBidNotices(BidNoticeListQuery(size = 10))
+        val firstRepresentative = firstPublicList.items.single().representativeIndustry
+        val secondRepresentative = secondPublicList.items.single().representativeIndustry
+
+        assertThat(publicByLegacyCode.items).extracting<String> { it.bidNtceNo }.containsExactly("LICENSE-INDUSTRIES")
+        assertThat(adminByLegacyName.items).extracting<String> { it.bidNtceNo }.containsExactly("LICENSE-INDUSTRIES")
+        assertThat(detail.industries).extracting<String?> { it.code }.containsExactly("5246", "1399", "5211", "4013")
+        assertThat(firstRepresentative?.code).isEqualTo("5246")
+        assertThat(secondRepresentative).isEqualTo(firstRepresentative)
+        assertThat(firstPublicList.items.single().industryCount).isEqualTo(4)
+
+        val activeDuplicate = detail.industries.single { it.code == "1399" }
+        assertThat(activeDuplicate.name).isEqualTo("식품제조·가공업 마스터")
+        assertThat(activeDuplicate.mappedToMaster).isTrue()
+        assertThat(activeDuplicate.referenceStatus).isEqualTo(BidNoticeIndustryReferenceStatus.ACTIVE)
+        assertThat(activeDuplicate.sources)
+            .containsExactly(BidNoticeIndustrySource.NOTICE_API, BidNoticeIndustrySource.INDUSTRY_MASTER)
+
+        listOf("4013", "5211").forEach { code ->
+            val legacy = detail.industries.single { it.code == code }
+            assertThat(legacy.mappedToMaster).isFalse()
+            assertThat(legacy.referenceStatus).isEqualTo(BidNoticeIndustryReferenceStatus.LEGACY_COMPATIBLE)
+            assertThat(legacy.sources).containsExactly(BidNoticeIndustrySource.INDUSTRY_MASTER)
+        }
+        assertThat(activeLicenseLimitIndexCodes(1L)).containsExactly("1399")
     }
 
     @Test
@@ -1755,9 +1890,9 @@ class BidNoticeQueryPersistenceAdapterTest {
 
     private fun insertLicenseLimitNormalization(
         bidNoticeId: Long,
-        requiredIndustry: Pair<String, String>,
+        requiredIndustry: Pair<String, String>?,
         allowedIndustries: List<Pair<String, String>>,
-    ) {
+    ): Long {
         val requestKey = "query-license-${UUID.randomUUID()}"
         val processingJobId =
             requireNotNull(
@@ -1840,8 +1975,8 @@ class BidNoticeQueryPersistenceAdapterTest {
                     Long::class.java,
                     groupId,
                     sourcePayloadId,
-                    requiredIndustry.second,
-                    requiredIndustry.first,
+                    requiredIndustry?.second,
+                    requiredIndustry?.first,
                 ),
             )
 
@@ -1860,7 +1995,104 @@ class BidNoticeQueryPersistenceAdapterTest {
                 code,
             )
         }
+        return requirementId
     }
+
+    private fun insertInclusionSnapshots(
+        requirementId: Long,
+        snapshots: List<SnapshotFixture>,
+    ) {
+        val sourceIndustryId = ensureIndustry("5246", "식품판매업")
+        val sourcePayloadId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO industry_source_payloads (
+                        source, operation, request_key, request_params, payload_json, fetched_at, status
+                    ) VALUES ('NARA', 'getIndstrytyBaseLawrgltInfoList', ?, '{}'::jsonb, '{}'::jsonb,
+                              CURRENT_TIMESTAMP, 'PROCESSED')
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    "query-industry-${UUID.randomUUID()}",
+                ),
+            )
+
+        snapshots.forEachIndexed { index, snapshot ->
+            val relationId =
+                requireNotNull(
+                    jdbcTemplate.queryForObject(
+                        """
+                        INSERT INTO industry_inclusion_relations (
+                            source_industry_id, source_payload_id, sequence_no,
+                            included_industry_code, included_industry_name
+                        ) VALUES (?, ?, ?, ?, ?)
+                        RETURNING id
+                        """.trimIndent(),
+                        Long::class.java,
+                        sourceIndustryId,
+                        sourcePayloadId,
+                        index + 1,
+                        snapshot.code,
+                        snapshot.name,
+                    ),
+                )
+            val industryId = if (snapshot.active) ensureIndustry(snapshot.code, snapshot.name) else null
+            jdbcTemplate.update(
+                """
+                INSERT INTO bid_notice_license_limit_inclusion_snapshots (
+                    requirement_id, industry_inclusion_relation_id, industry_source_payload_id,
+                    industry_id, industry_code, industry_name, reference_status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent(),
+                requirementId,
+                relationId,
+                sourcePayloadId,
+                industryId,
+                snapshot.code,
+                snapshot.name,
+                if (snapshot.active) "ACTIVE" else "LEGACY_COMPATIBLE",
+            )
+        }
+    }
+
+    private fun ensureIndustry(
+        code: String,
+        name: String,
+    ): Long {
+        jdbcTemplate.update(
+            """
+            INSERT INTO industries (name, code, is_active)
+            VALUES (?, ?, TRUE)
+            ON CONFLICT (code) DO UPDATE
+            SET name = EXCLUDED.name, is_active = TRUE, deleted_at = NULL
+            """.trimIndent(),
+            name,
+            code,
+        )
+        return requireNotNull(jdbcTemplate.queryForObject("SELECT id FROM industries WHERE code = ?", Long::class.java, code))
+    }
+
+    private fun activeLicenseLimitIndexCodes(bidNoticeId: Long): List<String> =
+        jdbcTemplate.queryForList(
+            """
+            SELECT i.code
+            FROM bid_notice_industries bni
+            JOIN industries i ON i.id = bni.industry_id
+            WHERE bni.bid_notice_id = ?
+              AND bni.source_type = 'LICENSE_LIMIT'
+              AND bni.deleted_at IS NULL
+            ORDER BY i.code
+            """.trimIndent(),
+            String::class.java,
+            bidNoticeId,
+        )
+
+    private data class SnapshotFixture(
+        val code: String,
+        val name: String,
+        val active: Boolean,
+    )
 
     private fun insertResult(
         bidNoticeId: Long,

@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDet
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.ParticipationRegionSummaryResult
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustrySource
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLowerBoundRateStatus
 import java.math.BigDecimal
 import java.time.LocalDateTime
@@ -144,7 +145,10 @@ internal fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
         participationRegionStatus = participationRegionStatus,
         participationRegionDisplayName = participationRegionDisplayName,
         participationRegions = participationRegions.map { it.toResponse() },
-        representativeIndustry = representativeIndustry?.let { IndustrySummaryResponse(it.code, it.name, it.mappedToMaster) },
+        representativeIndustry =
+            representativeIndustry?.let {
+                IndustrySummaryResponse(it.code, it.name, it.mappedToMaster, it.referenceStatus, it.sources.toResponseOrder())
+            },
         industryCount = industryCount,
         resultSummary =
             resultSummary?.let {
@@ -160,7 +164,13 @@ internal fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
     )
 
 private fun BidNoticeDetailResult.Industry.toResponse(): BidNoticeDetailResponse.IndustryResponse =
-    BidNoticeDetailResponse.IndustryResponse(code = code, name = name, mappedToMaster = mappedToMaster)
+    BidNoticeDetailResponse.IndustryResponse(
+        code = code,
+        name = name,
+        mappedToMaster = mappedToMaster,
+        referenceStatus = referenceStatus,
+        sources = sources.toResponseOrder(),
+    )
 
 private fun BidNoticeDetailResult.ParticipationRegion.toResponse(): BidNoticeDetailResponse.ParticipationRegionResponse =
     BidNoticeDetailResponse.ParticipationRegionResponse(
@@ -177,6 +187,9 @@ private fun ParticipationRegionSummaryResult.toResponse(): ParticipationRegionSu
     )
 
 private fun LocalDateTime?.toResponseOffsetDateTime(): OffsetDateTime? = this?.atZone(RESPONSE_ZONE)?.toOffsetDateTime()
+
+private fun Set<BidNoticeIndustrySource>.toResponseOrder(): List<BidNoticeIndustrySource> =
+    listOf(BidNoticeIndustrySource.NOTICE_API, BidNoticeIndustrySource.INDUSTRY_MASTER).filter(::contains)
 
 private fun BigDecimal?.toAvailabilityStatus(): BidNoticeLowerBoundRateStatus =
     if (this == null) BidNoticeLowerBoundRateStatus.NOT_PROVIDED else BidNoticeLowerBoundRateStatus.PROVIDED

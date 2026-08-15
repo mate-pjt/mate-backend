@@ -9,7 +9,7 @@ import java.time.LocalDateTime
 
 class NaraIndustryMasterPayloadParserTest {
     private val jsonMapper = JsonMapper.builder().build()
-    private val parser = NaraIndustryMasterPayloadParser()
+    private val parser = NaraIndustryMasterPayloadParser(NaraIndustryInclusionRelationParser())
 
     @Test
     @DisplayName("정상 items.item 배열은 업종 마스터 의미로 파싱된다")
@@ -30,7 +30,7 @@ class NaraIndustryMasterPayloadParserTest {
         assertThat(first.baseLawArticle).isEqualTo("제4조")
         assertThat(first.baseLawUrl).isEqualTo("https://example.com/law/electric")
         assertThat(first.relatedRegulation).isEqualTo("관련 규정 원문")
-        assertThat(first.includedLicenseText).isEqualTo("포함 면허 원문")
+        assertThat(first.includedLicenseText).isEqualTo("[1^0037^전기공사업^0031^전기공사업]")
         assertThat(first.isActive).isFalse()
         assertThat(first.registeredAt).isEqualTo(LocalDateTime.parse("2020-01-01T00:00:00"))
         assertThat(first.changedAt).isEqualTo(LocalDateTime.parse("2025-01-01T00:00:00"))
@@ -204,7 +204,7 @@ class NaraIndustryMasterPayloadParserTest {
           "bsisLawArtclClauseNm": "제4조",
           "baseLawordUrl": "https://example.com/law/electric",
           "rltnRgltCntnts": "관련 규정 원문",
-          "inclsnLcns": "포함 면허 원문",
+          "inclsnLcns": "[1^0037^전기공사업^0031^전기공사업]",
           "indstrytyUseYn": "N",
           "indstrytyRgstDt": "2020-01-01T00:00:00",
           "indstrytyChgDt": "2025-01-01 00:00:00"
