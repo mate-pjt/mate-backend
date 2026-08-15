@@ -7,7 +7,7 @@
 - 상태 변경에는 `markProcessed`, `cancel`, `changeName`처럼 의미가 드러나는 메서드를 사용한다.
 - 불변 값은 `val`을 기본으로 하고, 상태 전이가 필요한 값만 제한적으로 `var`를 사용한다.
 - enum과 value object는 재사용과 탐색이 쉬운 독립 타입으로 둔다.
-- 도메인 모델을 DB row 모양이나 jOOQ Record 모양에 억지로 맞추지 않는다.
+- 도메인 모델은 비즈니스 의미와 상태 전이에 맞춘다.
 
 ## ID와 객체 참조
 
@@ -20,9 +20,9 @@
 
 - HTTP request/response는 Kotlin `data class`를 기본으로 한다.
 - 입력 검증은 Jakarta Validation과 애플리케이션 규칙을 구분한다.
-- application command/result/read model은 특정 transport나 jOOQ에 의존하지 않는다.
-- `Map<String, Any>`로 계약을 대신하지 않는다.
-- API 응답에서 도메인 객체나 jOOQ Record를 직접 노출하지 않는다.
+- application command/result/read model은 use case 계약을 명시하는 순수 Kotlin 타입이다.
+- 명시적 타입으로 필드와 의미를 표현한다.
+- API 응답은 HTTP response DTO로 경계를 표현한다.
 
 ## 변환
 

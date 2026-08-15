@@ -1,29 +1,38 @@
 # AI Process
 
-세부 실행 순서와 승인 gate는 활성 workflow가 소유한다. 이 문서는 모든 workflow에 공통인 판단만 둔다.
+## PR slice
 
-## 설계와 구현
+- 하나의 Linear child issue는 하나의 repository, worktree, branch, issue-specific plan, PR을 소유한다.
+- PR slice는 단독 merge, test, review, revert 가능한 최소 기능 완성 단위다.
+- Coding step은 PR slice 내부의 구현 순서다.
+- Linear child는 `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 제공한다.
 
-- 설계 workflow에서는 사용자와 요구사항, 대안, 실패 흐름을 합의하고 구현으로 넘어가지 않는다.
-- 구현 workflow에서는 논리적 slice별 상세 전략과 수정 파일을 먼저 보고한다.
-- 각 slice마다 사용자가 직접 작성할지 agent가 적용할지 확인한다.
-- 파일 수가 아니라 리뷰 가능한 동작과 검증 단위로 slice를 나눈다.
+## 단계 책임
 
-## 검증과 복구
+- Design은 merge-safe PR slice와 계약을 확정한다.
+- Implement는 approved slice와 coding-step focused validation을 수행한다.
+- Test는 실제 diff에서 PR-slice matrix를 독립적으로 만든다.
+- Review는 언어·프레임워크, 아키텍처·인프라·책임, 도메인·보안, 검증 무결성을 순서대로 판단한다.
+- Inspect는 local full QC와 PR decision document를 준비한다.
+- PR CI는 clean environment full validation, 사용자는 final diff와 merge를 담당한다.
 
-- 실패하면 재현, 가설, 최소 계측, 수정, 재검증 순서로 진행한다.
-- 같은 원인에 대한 자동 수정은 최대 3회까지만 시도하고, 이후에는 근거와 막힌 지점을 보고한다.
-- 테스트를 통과시키기 위해 승인된 계약의 기대값을 현재 코드에 맞추지 않는다.
-- 테스트/커버리지 수치만을 위한 production 왜곡이나 광범위한 제외를 만들지 않는다.
+## 복구와 학습
 
-## 설명
+- 실패는 재현, 가설, 최소 계측, 수정, 재검증 순서로 처리한다.
+- 반복 실패는 lesson, workflow rule, eval, automated check 후보로 승격한다.
+- 보안·권한·데이터 손상 위험은 첫 발견부터 승격 후보로 평가한다.
+- `test_pass`, `scope_violation`, `human_intervention_count`, `time_to_pass`를 workflow 관측 신호로 사용한다.
 
-- 내부 용어보다 실제 데이터가 어디서 와서 어디에 저장되고 어떻게 쓰이는지 먼저 설명한다.
-- 정확한 코드 식별자를 말할 때는 이름을 유지하고 바로 한국어 의미를 붙인다.
-- 동시성, 트랜잭션, 인덱스, DB constraint, 재시도 정책은 구현 전에 사용자에게 보고한다.
+## 설명과 범위
 
-## 범위
+- 실제 데이터 출처, 저장 위치, 사용 흐름을 먼저 설명한다.
+- 정확한 code identifier에는 한국어 의미를 함께 붙인다.
+- 사용자 변경을 보존하고 child issue의 allowed scope를 편집한다.
+- dependency와 cross-repo 계약의 이유, 영향, rollback을 먼저 보고한다.
 
-- 사용자 변경과 관련 없는 코드를 되돌리거나 정리하지 않는다.
-- dependency 추가와 cross-repo 계약 변경은 이유와 영향 범위를 먼저 설명한다.
-- 장기 결정과 반복 교훈만 LLM Wiki에 남기고 진행 로그는 남기지 않는다.
+## 실행 경계
+
+- 현재 repository/worktree, 명시된 공유 문서, Linear child의 allowed scope 안에서 작업한다.
+- 현재 child 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
+- 비밀값과 private payload를 읽거나 출력하거나 저장소 기록에 남기지 않는다.
+- commit, push, PR과 외부 상태 변경은 해당 workflow의 사용자 승인 gate를 통과한 뒤 수행한다.
