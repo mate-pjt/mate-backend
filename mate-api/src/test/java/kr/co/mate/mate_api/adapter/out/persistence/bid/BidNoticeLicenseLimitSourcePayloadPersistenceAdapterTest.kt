@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLic
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -34,7 +35,7 @@ import java.util.UUID
 )
 class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     private val jsonMapper = JsonMapper.builder().build()
-    private var nextProcessingJobId = 1L
+    private var nextProcessingJobId = PROCESSING_JOB_ID_START
 
     @Autowired
     private lateinit var port: BidNoticeLicenseLimitSourcePayloadPort
@@ -47,17 +48,13 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
 
     @BeforeEach
     fun setUp() {
-        nextProcessingJobId = 1L
-        jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_failures RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_allowed_industries RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_requirements RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE bid_notice_license_limit_groups RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE nara_source_payload_processing_jobs RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE nara_collection_run_operations RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE nara_collection_runs RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE bid_notice_industries RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE bid_notices RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE industries RESTART IDENTITY CASCADE")
+        nextProcessingJobId = PROCESSING_JOB_ID_START
+        cleanupOwnedRows()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        cleanupOwnedRows()
     }
 
     @Test
@@ -107,9 +104,9 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     fun normalize_validItems_persistsNormalizedModelAndIndustryIndexes() {
         val sourcePayload = insertPayload(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
         insertBidNotice("R25BK00937461", "000")
-        insertIndustry(code = "0037", name = "전기공사업")
-        insertIndustry(code = "0036", name = "정보통신공사업")
-        insertIndustry(code = "1468", name = "소프트웨어사업자")
+        insertIndustry(code = REQUIRED_INDUSTRY_CODE, name = "전기공사업")
+        insertIndustry(code = ALLOWED_INDUSTRY_CODE, name = "정보통신공사업")
+        insertIndustry(code = SOFTWARE_INDUSTRY_CODE, name = "소프트웨어사업자")
 
         val result =
             directNormalizationPort.normalize(
@@ -121,14 +118,31 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
                                 itemIndex = 0,
                                 groupNo = 1,
                                 sequenceNo = 1,
-                                requiredLicense = industryCandidate("전기공사업/0037", "전기공사업", "0037"),
-                                allowedIndustries = listOf(industryCandidate("정보통신공사업/0036", "정보통신공사업", "0036")),
+                                requiredLicense =
+                                    industryCandidate(
+                                        "전기공사업/$REQUIRED_INDUSTRY_CODE",
+                                        "전기공사업",
+                                        REQUIRED_INDUSTRY_CODE,
+                                    ),
+                                allowedIndustries =
+                                    listOf(
+                                        industryCandidate(
+                                            "정보통신공사업/$ALLOWED_INDUSTRY_CODE",
+                                            "정보통신공사업",
+                                            ALLOWED_INDUSTRY_CODE,
+                                        ),
+                                    ),
                             ),
                             normalizeItem(
                                 itemIndex = 1,
                                 groupNo = 1,
                                 sequenceNo = 2,
-                                requiredLicense = industryCandidate("소프트웨어사업자/1468", "소프트웨어사업자", "1468"),
+                                requiredLicense =
+                                    industryCandidate(
+                                        "소프트웨어사업자/$SOFTWARE_INDUSTRY_CODE",
+                                        "소프트웨어사업자",
+                                        SOFTWARE_INDUSTRY_CODE,
+                                    ),
                                 allowedIndustries = emptyList(),
                             ),
                         ),
@@ -205,9 +219,9 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     fun normalize_industryCandidates_persistsNameUnmappedAmbiguousAndNullStatuses() {
         val sourcePayload = insertPayload(insertCommand(requestKey = REQUEST_KEY, itemCount = 2))
         insertBidNotice("R25BK00937461", "000")
-        insertIndustry(code = "0037", name = "전기공사업")
-        insertIndustry(code = "9001", name = "동명이업종")
-        insertIndustry(code = "9002", name = "동명이업종")
+        insertIndustry(code = REQUIRED_INDUSTRY_CODE, name = "전기공사업")
+        insertIndustry(code = AMBIGUOUS_INDUSTRY_CODE_ONE, name = "동명이업종")
+        insertIndustry(code = AMBIGUOUS_INDUSTRY_CODE_TWO, name = "동명이업종")
 
         val result =
             directNormalizationPort.normalize(
@@ -236,7 +250,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
             )
 
         assertThat(result.indexedIndustryCount).isEqualTo(1)
-        assertThat(activeIndustryIndexCodes()).containsExactly("0037")
+        assertThat(activeIndustryIndexCodes()).containsExactly(REQUIRED_INDUSTRY_CODE)
 
         val requirements =
             jdbcTemplate.queryForList(
@@ -271,8 +285,8 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         val firstPayload = insertPayload(insertCommand(requestKey = "$REQUEST_KEY:first", itemCount = 1))
         val secondPayload = insertPayload(insertCommand(requestKey = "$REQUEST_KEY:second", itemCount = 1))
         insertBidNotice("R25BK00937461", "000")
-        insertIndustry(code = "0037", name = "전기공사업")
-        insertIndustry(code = "0036", name = "정보통신공사업")
+        insertIndustry(code = REQUIRED_INDUSTRY_CODE, name = "전기공사업")
+        insertIndustry(code = ALLOWED_INDUSTRY_CODE, name = "정보통신공사업")
 
         directNormalizationPort.normalize(
             normalizeCommand(
@@ -281,8 +295,20 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
                     listOf(
                         normalizeItem(
                             itemIndex = 0,
-                            requiredLicense = industryCandidate("전기공사업/0037", "전기공사업", "0037"),
-                            allowedIndustries = listOf(industryCandidate("정보통신공사업/0036", "정보통신공사업", "0036")),
+                            requiredLicense =
+                                industryCandidate(
+                                    "전기공사업/$REQUIRED_INDUSTRY_CODE",
+                                    "전기공사업",
+                                    REQUIRED_INDUSTRY_CODE,
+                                ),
+                            allowedIndustries =
+                                listOf(
+                                    industryCandidate(
+                                        "정보통신공사업/$ALLOWED_INDUSTRY_CODE",
+                                        "정보통신공사업",
+                                        ALLOWED_INDUSTRY_CODE,
+                                    ),
+                                ),
                         ),
                     ),
                 itemCount = 1,
@@ -296,15 +322,20 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
                     listOf(
                         normalizeItem(
                             itemIndex = 0,
-                            requiredLicense = industryCandidate("전기공사업/0037", "전기공사업", "0037"),
+                            requiredLicense =
+                                industryCandidate(
+                                    "전기공사업/$REQUIRED_INDUSTRY_CODE",
+                                    "전기공사업",
+                                    REQUIRED_INDUSTRY_CODE,
+                                ),
                         ),
                     ),
                 itemCount = 1,
             ),
         )
 
-        assertThat(activeIndustryIndexCodes()).containsExactly("0037")
-        assertThat(deletedIndustryIndexCodes()).containsExactly("0036")
+        assertThat(activeIndustryIndexCodes()).containsExactly(REQUIRED_INDUSTRY_CODE)
+        assertThat(deletedIndustryIndexCodes()).containsExactly(ALLOWED_INDUSTRY_CODE)
     }
 
     @Test
@@ -312,7 +343,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     fun normalize_failures_persistsFailuresAndPartialStatus() {
         val sourcePayload = insertPayload(insertCommand(requestKey = REQUEST_KEY, itemCount = 3))
         insertBidNotice("R25BK00937461", "000")
-        insertIndustry(code = "0037", name = "전기공사업")
+        insertIndustry(code = REQUIRED_INDUSTRY_CODE, name = "전기공사업")
 
         val result =
             directNormalizationPort.normalize(
@@ -323,7 +354,12 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
                             normalizeItem(
                                 itemIndex = 0,
                                 bidNtceNo = "R25BK00937461",
-                                requiredLicense = industryCandidate("전기공사업/0037", "전기공사업", "0037"),
+                                requiredLicense =
+                                    industryCandidate(
+                                        "전기공사업/$REQUIRED_INDUSTRY_CODE",
+                                        "전기공사업",
+                                        REQUIRED_INDUSTRY_CODE,
+                                    ),
                             ),
                             normalizeItem(
                                 itemIndex = 1,
@@ -581,7 +617,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
             RETURNING id
             """.trimIndent(),
             Long::class.java,
-            "nara-20260707-1000-1029-incremental",
+            COLLECTION_RUN_KEY,
             SAVED_AT.minusMinutes(30),
             SAVED_AT,
             SAVED_AT.minusMinutes(30),
@@ -635,10 +671,114 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
             String::class.java,
         )
 
+    private fun cleanupOwnedRows() {
+        jdbcTemplate.update(
+            """
+            DELETE FROM bid_notice_license_limit_inclusion_snapshots
+            WHERE requirement_id IN (
+                SELECT r.id
+                FROM bid_notice_license_limit_requirements r
+                JOIN bid_notice_license_limit_source_payloads p ON p.id = r.source_payload_id
+                WHERE p.request_key LIKE ?
+            )
+            """.trimIndent(),
+            "$REQUEST_KEY%",
+        )
+        jdbcTemplate.update(
+            """
+            DELETE FROM bid_notice_license_limit_allowed_industries
+            WHERE requirement_id IN (
+                SELECT r.id
+                FROM bid_notice_license_limit_requirements r
+                JOIN bid_notice_license_limit_source_payloads p ON p.id = r.source_payload_id
+                WHERE p.request_key LIKE ?
+            )
+            """.trimIndent(),
+            "$REQUEST_KEY%",
+        )
+        jdbcTemplate.update(
+            """
+            DELETE FROM bid_notice_license_limit_requirements
+            WHERE source_payload_id IN (
+                SELECT id FROM bid_notice_license_limit_source_payloads WHERE request_key LIKE ?
+            )
+            """.trimIndent(),
+            "$REQUEST_KEY%",
+        )
+        jdbcTemplate.update(
+            """
+            DELETE FROM bid_notice_license_limit_groups
+            WHERE source_payload_id IN (
+                SELECT id FROM bid_notice_license_limit_source_payloads WHERE request_key LIKE ?
+            )
+            """.trimIndent(),
+            "$REQUEST_KEY%",
+        )
+        jdbcTemplate.update(
+            """
+            DELETE FROM bid_notice_license_limit_failures
+            WHERE source_payload_id IN (
+                SELECT id FROM bid_notice_license_limit_source_payloads WHERE request_key LIKE ?
+            )
+            """.trimIndent(),
+            "$REQUEST_KEY%",
+        )
+        jdbcTemplate.update(
+            "DELETE FROM bid_notice_license_limit_source_payloads WHERE request_key LIKE ?",
+            "$REQUEST_KEY%",
+        )
+        jdbcTemplate.update(
+            "DELETE FROM nara_source_payload_processing_jobs WHERE request_key LIKE ?",
+            "$REQUEST_KEY%",
+        )
+        jdbcTemplate.update(
+            """
+            DELETE FROM nara_collection_run_operations
+            WHERE collection_run_id IN (
+                SELECT id FROM nara_collection_runs WHERE collection_run_key = ?
+            )
+            """.trimIndent(),
+            COLLECTION_RUN_KEY,
+        )
+        jdbcTemplate.update("DELETE FROM nara_collection_runs WHERE collection_run_key = ?", COLLECTION_RUN_KEY)
+        jdbcTemplate.update(
+            """
+            DELETE FROM bid_notice_industries
+            WHERE bid_notice_id IN (
+                SELECT id FROM bid_notices WHERE bid_ntce_no = ? AND bid_ntce_ord = ?
+            )
+            """.trimIndent(),
+            TEST_NOTICE_NO,
+            TEST_NOTICE_ORD,
+        )
+        jdbcTemplate.update(
+            "DELETE FROM bid_notices WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
+            TEST_NOTICE_NO,
+            TEST_NOTICE_ORD,
+        )
+        jdbcTemplate.update(
+            "DELETE FROM industries WHERE code IN (?, ?, ?, ?, ?)",
+            REQUIRED_INDUSTRY_CODE,
+            ALLOWED_INDUSTRY_CODE,
+            SOFTWARE_INDUSTRY_CODE,
+            AMBIGUOUS_INDUSTRY_CODE_ONE,
+            AMBIGUOUS_INDUSTRY_CODE_TWO,
+        )
+    }
+
     private companion object {
         private const val REQUEST_KEY = "nara-license-limit:2026-07-05:1"
         private const val BID_NTCE_NO = "20260700001"
         private const val BID_NTCE_ORD = "00"
+        private const val TEST_NOTICE_NO = "R25BK00937461"
+        private const val TEST_NOTICE_ORD = "000"
+        private const val COLLECTION_RUN_KEY = "nara-20260707-1000-1029-incremental"
+        private const val REQUIRED_INDUSTRY_CODE = "9401"
+        private const val ALLOWED_INDUSTRY_CODE = "9402"
+        private const val SOFTWARE_INDUSTRY_CODE = "9403"
+        private const val AMBIGUOUS_INDUSTRY_CODE_ONE = "9404"
+        private const val AMBIGUOUS_INDUSTRY_CODE_TWO = "9405"
+        private const val PROCESSING_JOB_ID_START = 9_400_001L
         private val SAVED_AT: OffsetDateTime = OffsetDateTime.parse("2026-07-05T10:30:00+09:00")
     }
 }

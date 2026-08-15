@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.application.service.companyregistration
 
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentRunResult
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentStepResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CreateAccountBusinessConnectionCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionClearOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCreationOutcome
@@ -13,6 +15,10 @@ import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionSour
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
 import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.AccountErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -128,13 +134,14 @@ class AccountBusinessConnectionServiceTest {
 
     private fun placeholder(): CreateAccountBusinessConnectionPersistenceCommand =
         CreateAccountBusinessConnectionPersistenceCommand(
-            UUID.randomUUID(),
-            UUID.randomUUID(),
-            ACCOUNT_ID,
-            BusinessNumber("1234567891"),
-            UUID.randomUUID(),
-            CompanyOnboardingRequestDigester().digestNumberOnly(BusinessNumber("1234567891")),
-            NOW,
+            connectionId = UUID.randomUUID(),
+            enrichmentRunId = UUID.randomUUID(),
+            enrichmentStepIds = stepIds(),
+            accountId = ACCOUNT_ID,
+            businessNumber = BusinessNumber("1234567891"),
+            idempotencyKey = UUID.randomUUID(),
+            requestDigest = CompanyOnboardingRequestDigester().digestNumberOnly(BusinessNumber("1234567891")),
+            connectedAt = NOW,
         )
 
     private fun current(
@@ -157,8 +164,26 @@ class AccountBusinessConnectionServiceTest {
             ),
             BusinessIdentityStatus.UNVERIFIED,
             AccountBusinessConnectionEnrichmentStatus.PENDING,
-            null,
             primaryIndustry,
+            runResult(),
+        )
+
+    private fun stepIds() = CompanyProfileEnrichmentPolicy.STEP_ORDER.associateWith { UUID.randomUUID() }
+
+    private fun runResult() =
+        CompanyProfileEnrichmentRunResult(
+            UUID.randomUUID(),
+            CompanyProfileEnrichmentTriggerType.SIGNUP,
+            CompanyProfileEnrichmentRunStatus.PENDING,
+            3,
+            0,
+            CompanyProfileEnrichmentPolicy.STEP_ORDER.map {
+                CompanyProfileEnrichmentStepResult(it, CompanyProfileEnrichmentStepStatus.PENDING, 0, NOW, null)
+            },
+            null,
+            null,
+            NOW,
+            NOW,
         )
 
     private companion object {

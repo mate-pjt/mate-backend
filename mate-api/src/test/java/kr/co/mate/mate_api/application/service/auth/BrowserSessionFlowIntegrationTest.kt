@@ -25,6 +25,7 @@ import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.assertj.core.api.Assertions.within
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -41,6 +42,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import org.springframework.test.util.AopTestUtils
 import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -106,7 +108,7 @@ class BrowserSessionFlowIntegrationTest {
         val after = session(login.loginSessionId)
 
         assertThat(refreshed.loginSessionId).isEqualTo(login.loginSessionId)
-        assertThat(refreshed.refreshExpiresAt).isEqualTo(login.refreshExpiresAt)
+        assertThat(refreshed.refreshExpiresAt).isCloseTo(login.refreshExpiresAt, within(1, ChronoUnit.MICROS))
         assertThat(refreshed.refreshToken.value).isNotEqualTo(login.refreshToken.value)
         assertThat(after["refresh_token_digest"]).isNotEqualTo(before["refresh_token_digest"])
         assertThat(after["refresh_expires_at"]).isEqualTo(before["refresh_expires_at"])

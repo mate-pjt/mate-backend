@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.domain.industry.entity.enums.IndustrySourcePayloadSta
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -48,9 +49,12 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
 
     @BeforeEach
     fun setUp() {
-        jdbcTemplate.execute("TRUNCATE TABLE industry_category_mappings RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE industries RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE industry_source_payloads RESTART IDENTITY CASCADE")
+        cleanupOwnedRows()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        cleanupOwnedRows()
     }
 
     @Test
@@ -70,10 +74,10 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
         assertThat(result.skippedCount).isZero()
         assertThat(countSourcePayloadRows(command.requestKey)).isOne()
         assertThat(findSourcePayloadStatus(command.requestKey)).isEqualTo(IndustrySourcePayloadStatus.PROCESSED)
-        assertThat(findIndustryName("0031")).isEqualTo("전기공사업")
-        assertThat(findIndustryName("0036")).isEqualTo("정보통신공사업")
-        assertThat(findActiveCategoryCodes("0031")).containsExactly("ETC")
-        assertThat(findActiveCategoryCodes("0036")).containsExactly("ETC")
+        assertThat(findIndustryName(ELECTRIC_INDUSTRY_CODE)).isEqualTo("전기공사업")
+        assertThat(findIndustryName(ICT_INDUSTRY_CODE)).isEqualTo("정보통신공사업")
+        assertThat(findActiveCategoryCodes(ELECTRIC_INDUSTRY_CODE)).containsExactly("ETC")
+        assertThat(findActiveCategoryCodes(ICT_INDUSTRY_CODE)).containsExactly("ETC")
     }
 
     @Test
@@ -89,7 +93,7 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
         assertThat(second.sourcePayloadId).isEqualTo(first.sourcePayloadId)
         assertThat(second.status).isEqualTo(IndustrySourcePayloadStatus.PROCESSED)
         assertThat(countSourcePayloadRows(command.requestKey)).isOne()
-        assertThat(countIndustriesByCodes("0031", "0036")).isEqualTo(2)
+        assertThat(countIndustriesByCodes(ELECTRIC_INDUSTRY_CODE, ICT_INDUSTRY_CODE)).isEqualTo(2)
     }
 
     @Test
@@ -114,12 +118,13 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
         assertThat(countSourcePayloadRows(command.requestKey)).isOne()
         assertThat(findSourcePayloadStatus(command.requestKey)).isEqualTo(IndustrySourcePayloadStatus.FAILED)
         assertThat(findSourcePayloadErrorMessage(command.requestKey)).contains("resultCode=99")
-        assertThat(countIndustriesByCodes("0031", "0036")).isZero()
+        assertThat(countIndustriesByCodes(ELECTRIC_INDUSTRY_CODE, ICT_INDUSTRY_CODE)).isZero()
     }
 
     @Test
     @DisplayName("inclsnLcns 관계는 원문과 함께 저장되고 legacy 허용 코드는 active 업종으로 생성하지 않는다")
     fun ingest_inclusionRelations_persistsRelationsWithoutCreatingLegacyIndustries() {
+        val includedIndustryCountBefore = countIndustriesByCodes("4013", "5211")
         val command =
             command(
                 requestKey = "$REQUEST_KEY_PREFIX:relations",
@@ -135,7 +140,7 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
                 mapOf("sequence_no" to 2, "included_industry_code" to "5211", "included_industry_name" to "식품소분업"),
             )
         assertThat(countIndustriesByCodes("5246")).isOne()
-        assertThat(countIndustriesByCodes("4013", "5211")).isZero()
+        assertThat(countIndustriesByCodes("4013", "5211")).isEqualTo(includedIndustryCountBefore)
     }
 
     @Test
@@ -342,14 +347,14 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
                   "items": {
                     "item": [
                       {
-                        "indstrytyCd": "0031",
+                        "indstrytyCd": "$ELECTRIC_INDUSTRY_CODE",
                         "indstrytyNm": "전기공사업",
                         "indstrytyClCd": "04",
                         "indstrytyClNm": "전기/통신/소방",
                         "bsisLawNm": "전기공사업법"
                       },
                       {
-                        "indstrytyCd": "0036",
+                        "indstrytyCd": "$ICT_INDUSTRY_CODE",
                         "indstrytyNm": "정보통신공사업",
                         "indstrytyClCd": "05",
                         "indstrytyClNm": "정보통신",
@@ -469,6 +474,66 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
             String::class.java,
             industryCode,
         )
+
+    private fun cleanupOwnedRows() {
+        jdbcTemplate.update(
+            """
+            DELETE FROM bid_notice_license_limit_inclusion_snapshots
+            WHERE industry_inclusion_relation_id IN (
+                SELECT relation.id
+                FROM industry_inclusion_relations relation
+                JOIN industries industry ON industry.id = relation.source_industry_id
+                WHERE industry.code = ?
+            ) OR industry_source_payload_id IN (
+                SELECT id FROM industry_source_payloads WHERE request_key LIKE ?
+            )
+            """.trimIndent(),
+            INCLUSION_SOURCE_INDUSTRY_CODE,
+            "$REQUEST_KEY_PREFIX%",
+        )
+        jdbcTemplate.update(
+            """
+            DELETE FROM industry_inclusion_relation_sync_versions
+            WHERE source_industry_id IN (
+                SELECT id FROM industries WHERE code = ?
+            ) OR source_payload_id IN (
+                SELECT id FROM industry_source_payloads WHERE request_key LIKE ?
+            )
+            """.trimIndent(),
+            INCLUSION_SOURCE_INDUSTRY_CODE,
+            "$REQUEST_KEY_PREFIX%",
+        )
+        jdbcTemplate.update(
+            """
+            DELETE FROM industry_inclusion_relations
+            WHERE source_industry_id IN (
+                SELECT id FROM industries WHERE code = ?
+            ) OR source_payload_id IN (
+                SELECT id FROM industry_source_payloads WHERE request_key LIKE ?
+            )
+            """.trimIndent(),
+            INCLUSION_SOURCE_INDUSTRY_CODE,
+            "$REQUEST_KEY_PREFIX%",
+        )
+        jdbcTemplate.update(
+            "DELETE FROM industry_source_payloads WHERE request_key LIKE ?",
+            "$REQUEST_KEY_PREFIX%",
+        )
+        jdbcTemplate.update(
+            """
+            DELETE FROM industry_category_mappings
+            WHERE industry_id IN (SELECT id FROM industries WHERE code IN (?, ?, ?))
+            """.trimIndent(),
+            ELECTRIC_INDUSTRY_CODE,
+            ICT_INDUSTRY_CODE,
+            INCLUSION_SOURCE_INDUSTRY_CODE,
+        )
+        jdbcTemplate.update(
+            "DELETE FROM industries WHERE code IN (?, ?)",
+            ELECTRIC_INDUSTRY_CODE,
+            ICT_INDUSTRY_CODE,
+        )
+    }
 
     private fun findActiveRelations(sourceIndustryCode: String): List<Map<String, Any?>> =
         jdbcTemplate.queryForList(
@@ -603,5 +668,8 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
 
     companion object {
         private const val REQUEST_KEY_PREFIX = "nara-industry-master:getIndstrytyBaseLawrgltInfoList:2026-07-03"
+        private const val ELECTRIC_INDUSTRY_CODE = "9201"
+        private const val ICT_INDUSTRY_CODE = "9202"
+        private const val INCLUSION_SOURCE_INDUSTRY_CODE = "5246"
     }
 }

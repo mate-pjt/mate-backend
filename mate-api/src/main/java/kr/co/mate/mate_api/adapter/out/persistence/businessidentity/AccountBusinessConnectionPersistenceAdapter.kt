@@ -1,16 +1,15 @@
 package kr.co.mate.mate_api.adapter.out.persistence.businessidentity
 
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.SignupProfileRunTransactionSupport
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionClearOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCreationOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCurrentRecord
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionPersistencePort
-import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionPrimaryIndustryRecord
 import kr.co.mate.mate_api.application.port.out.companyregistration.ClearAccountBusinessConnectionPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.CreateAccountBusinessConnectionPersistenceCommand
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnection
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionClearReason
-import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentFailureCategory
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionSource
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
@@ -26,7 +25,6 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CON
 import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_IDENTITIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
-import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
@@ -41,6 +39,8 @@ import java.util.UUID
 @Repository
 class AccountBusinessConnectionPersistenceAdapter(
     private val dsl: DSLContext,
+    private val signupRunSupport: SignupProfileRunTransactionSupport,
+    private val profileQuery: AccountBusinessConnectionProfileQuery,
 ) : AccountBusinessConnectionPersistencePort {
     override fun create(command: CreateAccountBusinessConnectionPersistenceCommand): AccountBusinessConnectionCreationOutcome =
         try {
@@ -66,7 +66,7 @@ class AccountBusinessConnectionPersistenceAdapter(
                             "연결 요청의 connection ID가 없습니다.",
                         )
                     val current =
-                        tx.findCurrent(command.accountId, connectionId)
+                        profileQuery.findCurrent(tx, command.accountId, connectionId)
                             ?: return@transactionResult AccountBusinessConnectionCreationOutcome.ActiveConnectionConflict
                     return@transactionResult AccountBusinessConnectionCreationOutcome.Accepted(current, replayed = true)
                 }
@@ -114,7 +114,7 @@ class AccountBusinessConnectionPersistenceAdapter(
                     val connectionId = required(activeConnection.id, "활성 connection ID가 없습니다.")
                     tx.insertRequest(command, connectionId)
                     val current =
-                        tx.findCurrent(command.accountId, connectionId)
+                        profileQuery.findCurrent(tx, command.accountId, connectionId)
                             ?: persistenceError("재사용할 활성 connection을 조회할 수 없습니다.")
                     return@transactionResult AccountBusinessConnectionCreationOutcome.Accepted(current, replayed = true)
                 }
@@ -131,18 +131,16 @@ class AccountBusinessConnectionPersistenceAdapter(
                     .set(ACCOUNT_BUSINESS_CONNECTIONS.UPDATED_AT, command.connectedAt)
                     .execute()
                 tx.insertRequest(command, command.connectionId)
-                tx
-                    .insertInto(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS)
-                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.ID, command.enrichmentJobId)
-                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.CONNECTION_ID, command.connectionId)
-                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.STATUS, AccountBusinessConnectionEnrichmentStatus.PENDING.name)
-                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.ATTEMPT_COUNT, 0)
-                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.NEXT_ATTEMPT_AT, command.connectedAt)
-                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.CREATED_AT, command.connectedAt)
-                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.UPDATED_AT, command.connectedAt)
-                    .execute()
+                signupRunSupport.insert(
+                    tx = tx,
+                    connectionId = command.connectionId,
+                    accountId = command.accountId,
+                    runId = command.enrichmentRunId,
+                    stepIds = command.enrichmentStepIds,
+                    now = command.connectedAt,
+                )
                 val current =
-                    tx.findCurrent(command.accountId, command.connectionId)
+                    profileQuery.findCurrent(tx, command.accountId, command.connectionId)
                         ?: persistenceError("생성한 활성 connection을 조회할 수 없습니다.")
                 AccountBusinessConnectionCreationOutcome.Accepted(current, replayed = false)
             }
@@ -153,7 +151,7 @@ class AccountBusinessConnectionPersistenceAdapter(
     override fun findCurrent(accountId: Long): AccountBusinessConnectionCurrentRecord? {
         require(accountId > 0L) { "Business connection account ID must be positive" }
         return try {
-            dsl.findCurrent(accountId, null)
+            profileQuery.findCurrent(dsl, accountId, null)
         } catch (_: DataAccessException) {
             persistenceError("현재 사업자 연결을 조회할 수 없습니다.")
         }
@@ -178,6 +176,10 @@ class AccountBusinessConnectionPersistenceAdapter(
                     .deleteFrom(ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS)
                     .where(ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS.CONNECTION_ID.eq(connectionId))
                     .execute()
+                val signupRun =
+                    signupRunSupport.lock(tx, connectionId)
+                        ?: persistenceError("활성 connection의 가입 프로필 보강 run이 없습니다.")
+                signupRunSupport.cancelActive(tx, signupRun, command.clearedAt)
                 val cancelledJobs =
                     tx
                         .update(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS)
@@ -189,8 +191,14 @@ class AccountBusinessConnectionPersistenceAdapter(
                         .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.COMPLETED_AT, command.clearedAt)
                         .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.UPDATED_AT, command.clearedAt)
                         .where(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.CONNECTION_ID.eq(connectionId))
-                        .execute()
-                if (cancelledJobs != 1) persistenceError("활성 connection의 보강 job을 정확히 한 건 취소해야 합니다.")
+                        .and(
+                            ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.STATUS.`in`(
+                                AccountBusinessConnectionEnrichmentStatus.PENDING.name,
+                                AccountBusinessConnectionEnrichmentStatus.PROCESSING.name,
+                                AccountBusinessConnectionEnrichmentStatus.RETRY_WAIT.name,
+                            ),
+                        ).execute()
+                if (cancelledJobs !in 0..1) persistenceError("활성 connection의 legacy 보강 job 취소 건수가 올바르지 않습니다.")
                 val transitioned =
                     tx
                         .update(ACCOUNT_BUSINESS_CONNECTIONS)
@@ -267,85 +275,6 @@ class AccountBusinessConnectionPersistenceAdapter(
             .set(ACCOUNT_BUSINESS_CONNECTION_REQUESTS.CONNECTION_ID, connectionId)
             .set(ACCOUNT_BUSINESS_CONNECTION_REQUESTS.CREATED_AT, command.connectedAt)
             .execute()
-    }
-
-    private fun DSLContext.findCurrent(
-        accountId: Long,
-        connectionId: UUID?,
-    ): AccountBusinessConnectionCurrentRecord? {
-        var condition =
-            ACCOUNT_BUSINESS_CONNECTIONS.ACCOUNT_ID
-                .eq(accountId)
-                .and(ACCOUNT_BUSINESS_CONNECTIONS.STATUS.eq(AccountBusinessConnectionStatus.ACTIVE.name))
-        if (connectionId != null) condition = condition.and(ACCOUNT_BUSINESS_CONNECTIONS.ID.eq(connectionId))
-        val record =
-            select(
-                ACCOUNT_BUSINESS_CONNECTIONS.asterisk(),
-                BUSINESS_IDENTITIES.STATUS,
-                ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.STATUS,
-                ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LAST_FAILURE_CATEGORY,
-                ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS.PRIMARY_INDUSTRY_ID,
-                ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS.ENRICHED_AT,
-                INDUSTRIES.ID,
-                INDUSTRIES.CODE,
-                INDUSTRIES.NAME,
-            ).from(ACCOUNT_BUSINESS_CONNECTIONS)
-                .join(BUSINESS_IDENTITIES)
-                .on(BUSINESS_IDENTITIES.BUSINESS_NUMBER.eq(ACCOUNT_BUSINESS_CONNECTIONS.BUSINESS_NUMBER))
-                .join(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS)
-                .on(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.CONNECTION_ID.eq(ACCOUNT_BUSINESS_CONNECTIONS.ID))
-                .leftJoin(ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS)
-                .on(ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS.CONNECTION_ID.eq(ACCOUNT_BUSINESS_CONNECTIONS.ID))
-                .leftJoin(INDUSTRIES)
-                .on(
-                    INDUSTRIES.ID
-                        .eq(ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS.PRIMARY_INDUSTRY_ID)
-                        .and(INDUSTRIES.IS_ACTIVE.isTrue)
-                        .and(INDUSTRIES.DELETED_AT.isNull),
-                ).where(condition)
-                .fetchOne()
-                ?: return null
-        val connection = record.into(ACCOUNT_BUSINESS_CONNECTIONS).toDomain()
-        val identityStatus =
-            enumValue<BusinessIdentityStatus>(
-                record[BUSINESS_IDENTITIES.STATUS],
-                "사업자 identity 상태가 없습니다.",
-            )
-        val enrichmentStatus =
-            enumValue<AccountBusinessConnectionEnrichmentStatus>(
-                record[ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.STATUS],
-                "사업자 연결 보강 상태가 없습니다.",
-            )
-        val failureCategory =
-            if (enrichmentStatus == AccountBusinessConnectionEnrichmentStatus.FAILED) {
-                enumValue<AccountBusinessConnectionEnrichmentFailureCategory>(
-                    record[ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LAST_FAILURE_CATEGORY],
-                    "실패한 사업자 연결 보강 분류가 없습니다.",
-                )
-            } else {
-                null
-            }
-        val primaryIndustryId = record[INDUSTRIES.ID]
-        val primaryIndustry =
-            primaryIndustryId?.let {
-                AccountBusinessConnectionPrimaryIndustryRecord(
-                    industryId = it,
-                    code = required(record[INDUSTRIES.CODE], "주력업종 code가 없습니다."),
-                    name = required(record[INDUSTRIES.NAME], "주력업종 이름이 없습니다."),
-                    enrichedAt =
-                        required(
-                            record[ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS.ENRICHED_AT],
-                            "업종 보강 시각이 없습니다.",
-                        ),
-                )
-            }
-        return AccountBusinessConnectionCurrentRecord(
-            connection,
-            identityStatus,
-            enrichmentStatus,
-            failureCategory,
-            primaryIndustry,
-        )
     }
 
     private fun AccountBusinessConnectionsRecord.toDomain(): AccountBusinessConnection =

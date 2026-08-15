@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.global.exception.IndustryErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -37,9 +38,14 @@ class IndustryMasterPersistenceAdapterTest {
 
     @BeforeEach
     fun setUp() {
-        jdbcTemplate.execute("TRUNCATE TABLE industry_category_mappings RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE industries RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("UPDATE industry_categories SET is_active = TRUE, deleted_at = NULL")
+        cleanupOwnedRows()
+        restoreModifiedCategoryStates()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        cleanupOwnedRows()
+        restoreModifiedCategoryStates()
     }
 
     @Test
@@ -49,15 +55,15 @@ class IndustryMasterPersistenceAdapterTest {
             saveAll(
                 listOf(
                     command(
-                        code = "0001",
+                        code = PRIMARY_INDUSTRY_CODE,
                         name = "토목공사업",
                         categoryCodes = listOf("GENERAL_CONSTRUCTION", "SPECIALTY_CONSTRUCTION"),
                     ),
                 ),
             )
 
-        val row = findIndustryRow("0001")
-        val categoryCodes = findActiveCategoryCodes("0001")
+        val row = findIndustryRow(PRIMARY_INDUSTRY_CODE)
+        val categoryCodes = findActiveCategoryCodes(PRIMARY_INDUSTRY_CODE)
 
         assertThat(result.requestedCount).isEqualTo(1)
         assertThat(result.insertedCount).isEqualTo(1)
@@ -74,13 +80,13 @@ class IndustryMasterPersistenceAdapterTest {
     @Test
     @DisplayName("active row의 같은 code 재수신은 기존 업종을 update한다")
     fun saveAll_sameActiveCode_updatesIndustry() {
-        saveAll(listOf(command(code = "0001", name = "기존 업종")))
+        saveAll(listOf(command(code = PRIMARY_INDUSTRY_CODE, name = "기존 업종")))
 
         val result =
             saveAll(
                 listOf(
                     command(
-                        code = "0001",
+                        code = PRIMARY_INDUSTRY_CODE,
                         name = "수정 업종",
                         isActive = false,
                         categoryCodes = listOf("IT_SOFTWARE"),
@@ -88,8 +94,8 @@ class IndustryMasterPersistenceAdapterTest {
                 ),
             )
 
-        val row = findIndustryRow("0001")
-        val categoryCodes = findActiveCategoryCodes("0001")
+        val row = findIndustryRow(PRIMARY_INDUSTRY_CODE)
+        val categoryCodes = findActiveCategoryCodes(PRIMARY_INDUSTRY_CODE)
 
         assertThat(result.insertedCount).isZero()
         assertThat(result.updatedCount).isEqualTo(1)
@@ -102,12 +108,12 @@ class IndustryMasterPersistenceAdapterTest {
     @Test
     @DisplayName("soft-delete된 같은 code는 자동 복구하지 않고 skip한다")
     fun saveAll_softDeletedCode_skipsWithoutRestore() {
-        saveAll(listOf(command(code = "0001", name = "삭제 전 업종")))
-        jdbcTemplate.update("UPDATE industries SET deleted_at = CURRENT_TIMESTAMP WHERE code = ?", "0001")
+        saveAll(listOf(command(code = PRIMARY_INDUSTRY_CODE, name = "삭제 전 업종")))
+        jdbcTemplate.update("UPDATE industries SET deleted_at = CURRENT_TIMESTAMP WHERE code = ?", PRIMARY_INDUSTRY_CODE)
 
-        val result = saveAll(listOf(command(code = "0001", name = "재수집 업종")))
+        val result = saveAll(listOf(command(code = PRIMARY_INDUSTRY_CODE, name = "재수집 업종")))
 
-        val row = findIndustryRow("0001")
+        val row = findIndustryRow(PRIMARY_INDUSTRY_CODE)
 
         assertThat(result.insertedCount).isZero()
         assertThat(result.updatedCount).isZero()
@@ -115,16 +121,16 @@ class IndustryMasterPersistenceAdapterTest {
         assertThat(countIndustries()).isEqualTo(1)
         assertThat(row["name"]).isEqualTo("삭제 전 업종")
         assertThat(row["deleted_at"]).isNotNull()
-        assertThat(industryMasterPort.findByCode("0001")).isNull()
+        assertThat(industryMasterPort.findByCode(PRIMARY_INDUSTRY_CODE)).isNull()
     }
 
     @Test
     @DisplayName("is_active=false는 삭제가 아니라 나라장터 공식 비활성 상태로 저장된다")
     fun saveAll_inactiveOfficialIndustry_keepsActiveRowWithInactiveFlag() {
-        saveAll(listOf(command(code = "0001", isActive = false)))
+        saveAll(listOf(command(code = PRIMARY_INDUSTRY_CODE, isActive = false)))
 
-        val row = findIndustryRow("0001")
-        val found = industryMasterPort.findByCode("0001")
+        val row = findIndustryRow(PRIMARY_INDUSTRY_CODE)
+        val found = industryMasterPort.findByCode(PRIMARY_INDUSTRY_CODE)
 
         assertThat(row["is_active"]).isEqualTo(false)
         assertThat(row["deleted_at"]).isNull()
@@ -137,8 +143,8 @@ class IndustryMasterPersistenceAdapterTest {
         val result =
             saveAll(
                 listOf(
-                    command(code = "0001", name = "첫 번째 업종", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
-                    command(code = "0001", name = "마지막 업종", categoryCodes = listOf("IT_SOFTWARE")),
+                    command(code = PRIMARY_INDUSTRY_CODE, name = "첫 번째 업종", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
+                    command(code = PRIMARY_INDUSTRY_CODE, name = "마지막 업종", categoryCodes = listOf("IT_SOFTWARE")),
                 ),
             )
 
@@ -146,8 +152,8 @@ class IndustryMasterPersistenceAdapterTest {
         assertThat(result.insertedCount).isEqualTo(1)
         assertThat(result.updatedCount).isZero()
         assertThat(countIndustries()).isEqualTo(1)
-        assertThat(findIndustryRow("0001")["name"]).isEqualTo("마지막 업종")
-        assertThat(findActiveCategoryCodes("0001")).containsExactly("IT_SOFTWARE")
+        assertThat(findIndustryRow(PRIMARY_INDUSTRY_CODE)["name"]).isEqualTo("마지막 업종")
+        assertThat(findActiveCategoryCodes(PRIMARY_INDUSTRY_CODE)).containsExactly("IT_SOFTWARE")
     }
 
     @Test
@@ -156,7 +162,7 @@ class IndustryMasterPersistenceAdapterTest {
         saveAll(
             listOf(
                 command(
-                    code = "0001",
+                    code = PRIMARY_INDUSTRY_CODE,
                     categoryCodes = listOf("GENERAL_CONSTRUCTION", "SPECIALTY_CONSTRUCTION"),
                 ),
             ),
@@ -165,14 +171,14 @@ class IndustryMasterPersistenceAdapterTest {
         saveAll(
             listOf(
                 command(
-                    code = "0001",
+                    code = PRIMARY_INDUSTRY_CODE,
                     categoryCodes = listOf("SPECIALTY_CONSTRUCTION", "IT_SOFTWARE"),
                 ),
             ),
         )
 
-        assertThat(findActiveCategoryCodes("0001")).containsExactly("SPECIALTY_CONSTRUCTION", "IT_SOFTWARE")
-        assertThat(isMappingDeleted("0001", "GENERAL_CONSTRUCTION")).isTrue()
+        assertThat(findActiveCategoryCodes(PRIMARY_INDUSTRY_CODE)).containsExactly("SPECIALTY_CONSTRUCTION", "IT_SOFTWARE")
+        assertThat(isMappingDeleted(PRIMARY_INDUSTRY_CODE, "GENERAL_CONSTRUCTION")).isTrue()
     }
 
     @Test
@@ -181,7 +187,7 @@ class IndustryMasterPersistenceAdapterTest {
         assertThatThrownBy {
             saveAll(
                 listOf(
-                    command(code = "0002", categoryCodes = listOf("UNKNOWN_CATEGORY")),
+                    command(code = SECONDARY_INDUSTRY_CODE, categoryCodes = listOf("UNKNOWN_CATEGORY")),
                 ),
             )
         }.isInstanceOf(MateException::class.java)
@@ -192,7 +198,7 @@ class IndustryMasterPersistenceAdapterTest {
     @Test
     @DisplayName("code 기반 조회는 active row와 active mapping만 반환한다")
     fun findByCode_activeIndustry_returnsReadModelWithActiveCategoryCodes() {
-        saveAll(listOf(command(code = "0001", categoryCodes = listOf("GENERAL_CONSTRUCTION"))))
+        saveAll(listOf(command(code = PRIMARY_INDUSTRY_CODE, categoryCodes = listOf("GENERAL_CONSTRUCTION"))))
         jdbcTemplate.update(
             """
             INSERT INTO industry_category_mappings (industry_id, category_id, deleted_at)
@@ -200,13 +206,13 @@ class IndustryMasterPersistenceAdapterTest {
             FROM industries i, industry_categories c
             WHERE i.code = ? AND c.code = ?
             """.trimIndent(),
-            "0001",
+            PRIMARY_INDUSTRY_CODE,
             "IT_SOFTWARE",
         )
 
-        val found = industryMasterPort.findByCode("0001")
+        val found = industryMasterPort.findByCode(PRIMARY_INDUSTRY_CODE)
 
-        assertThat(found?.code).isEqualTo("0001")
+        assertThat(found?.code).isEqualTo(PRIMARY_INDUSTRY_CODE)
         assertThat(found?.name).isEqualTo("테스트 업종")
         assertThat(found?.categoryCodes).containsExactly("GENERAL_CONSTRUCTION")
     }
@@ -230,14 +236,19 @@ class IndustryMasterPersistenceAdapterTest {
     fun findFilterCategories_returnsVisibleSearchOnlyCategoriesWithActiveIndustryCount() {
         saveAll(
             listOf(
-                command(code = "0001", name = "활성 종합건설", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
-                command(code = "0002", name = "비활성 종합건설", isActive = false, categoryCodes = listOf("GENERAL_CONSTRUCTION")),
-                command(code = "0003", name = "삭제 종합건설", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
-                command(code = "0004", name = "숨김 검토 업종", categoryCodes = listOf("ETC")),
-                command(code = "0005", name = "제조 업종", categoryCodes = listOf("MANUFACTURING_SUPPLY")),
+                command(code = PRIMARY_INDUSTRY_CODE, name = "활성 종합건설", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
+                command(
+                    code = SECONDARY_INDUSTRY_CODE,
+                    name = "비활성 종합건설",
+                    isActive = false,
+                    categoryCodes = listOf("GENERAL_CONSTRUCTION"),
+                ),
+                command(code = THIRD_INDUSTRY_CODE, name = "삭제 종합건설", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
+                command(code = FOURTH_INDUSTRY_CODE, name = "숨김 검토 업종", categoryCodes = listOf("ETC")),
+                command(code = FIFTH_INDUSTRY_CODE, name = "제조 업종", categoryCodes = listOf("MANUFACTURING_SUPPLY")),
             ),
         )
-        jdbcTemplate.update("UPDATE industries SET deleted_at = CURRENT_TIMESTAMP WHERE code = ?", "0003")
+        jdbcTemplate.update("UPDATE industries SET deleted_at = CURRENT_TIMESTAMP WHERE code = ?", THIRD_INDUSTRY_CODE)
         jdbcTemplate.update("UPDATE industry_categories SET is_active = FALSE WHERE code = ?", "TRANSPORT_LOGISTICS")
         jdbcTemplate.update("UPDATE industry_categories SET deleted_at = CURRENT_TIMESTAMP WHERE code = ?", "PROFESSIONAL_SERVICE")
 
@@ -261,14 +272,23 @@ class IndustryMasterPersistenceAdapterTest {
     fun searchIndustries_filtersActiveIndustriesByCategoryAndKeyword() {
         saveAll(
             listOf(
-                command(code = "0002", name = "Alpha Electric", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
-                command(code = "0001", name = "Alpha Electric", categoryCodes = listOf("SPECIALTY_CONSTRUCTION")),
-                command(code = "0003", name = "Beta Software", categoryCodes = listOf("GENERAL_CONSTRUCTION", "IT_SOFTWARE")),
-                command(code = "0004", name = "Hidden Electric", isActive = false, categoryCodes = listOf("GENERAL_CONSTRUCTION")),
-                command(code = "0005", name = "Deleted Electric", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
+                command(code = SECONDARY_INDUSTRY_CODE, name = "Alpha Electric", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
+                command(code = PRIMARY_INDUSTRY_CODE, name = "Alpha Electric", categoryCodes = listOf("SPECIALTY_CONSTRUCTION")),
+                command(
+                    code = THIRD_INDUSTRY_CODE,
+                    name = "Beta Software",
+                    categoryCodes = listOf("GENERAL_CONSTRUCTION", "IT_SOFTWARE"),
+                ),
+                command(
+                    code = FOURTH_INDUSTRY_CODE,
+                    name = "Hidden Electric",
+                    isActive = false,
+                    categoryCodes = listOf("GENERAL_CONSTRUCTION"),
+                ),
+                command(code = FIFTH_INDUSTRY_CODE, name = "Deleted Electric", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
             ),
         )
-        jdbcTemplate.update("UPDATE industries SET deleted_at = CURRENT_TIMESTAMP WHERE code = ?", "0005")
+        jdbcTemplate.update("UPDATE industries SET deleted_at = CURRENT_TIMESTAMP WHERE code = ?", FIFTH_INDUSTRY_CODE)
 
         val all = industryMasterPort.searchIndustries(IndustrySearchPortQuery(categoryCode = null, keyword = null))
         val general = industryMasterPort.searchIndustries(IndustrySearchPortQuery(categoryCode = "GENERAL_CONSTRUCTION", keyword = null))
@@ -282,15 +302,18 @@ class IndustryMasterPersistenceAdapterTest {
             )
         val unknown = industryMasterPort.searchIndustries(IndustrySearchPortQuery(categoryCode = "UNKNOWN_CATEGORY", keyword = null))
 
-        assertThat(all.items.map { it.code }).containsExactly("0001", "0002", "0003")
-        assertThat(all.totalCount).isEqualTo(3)
-        assertThat(general.items.map { it.code }).containsExactly("0002", "0003")
-        assertThat(electric.items.map { it.code }).containsExactly("0001", "0002")
-        assertThat(generalElectric.items.map { it.code }).containsExactly("0002")
+        val allCodes = all.items.map { it.code }
+        assertThat(allCodes)
+            .contains(PRIMARY_INDUSTRY_CODE, SECONDARY_INDUSTRY_CODE, THIRD_INDUSTRY_CODE)
+            .doesNotContain(FOURTH_INDUSTRY_CODE, FIFTH_INDUSTRY_CODE)
+        assertThat(all.totalCount).isEqualTo(countActiveIndustries())
+        assertThat(general.items.map { it.code }).containsExactly(SECONDARY_INDUSTRY_CODE, THIRD_INDUSTRY_CODE)
+        assertThat(electric.items.map { it.code }).containsExactly(PRIMARY_INDUSTRY_CODE, SECONDARY_INDUSTRY_CODE)
+        assertThat(generalElectric.items.map { it.code }).containsExactly(SECONDARY_INDUSTRY_CODE)
         assertThat(unknown.items).isEmpty()
         assertThat(unknown.totalCount).isZero()
 
-        val betaSoftware = all.items.single { it.code == "0003" }
+        val betaSoftware = all.items.single { it.code == THIRD_INDUSTRY_CODE }
         assertThat(betaSoftware.categoryCodes).containsExactly("GENERAL_CONSTRUCTION", "IT_SOFTWARE")
     }
 
@@ -299,23 +322,23 @@ class IndustryMasterPersistenceAdapterTest {
     fun searchIndustries_likeWildcardKeyword_treatsWildcardsAsLiteralText() {
         saveAll(
             listOf(
-                command(code = "0001", name = "Percent % License"),
-                command(code = "0002", name = "Under_score License"),
-                command(code = "0003", name = "Plain License"),
+                command(code = PRIMARY_INDUSTRY_CODE, name = "Percent % License"),
+                command(code = SECONDARY_INDUSTRY_CODE, name = "Under_score License"),
+                command(code = THIRD_INDUSTRY_CODE, name = "Plain License"),
             ),
         )
 
         val percent = industryMasterPort.searchIndustries(IndustrySearchPortQuery(categoryCode = null, keyword = "%"))
         val underscore = industryMasterPort.searchIndustries(IndustrySearchPortQuery(categoryCode = null, keyword = "_"))
 
-        assertThat(percent.items.map { it.code }).containsExactly("0001")
+        assertThat(percent.items.map { it.code }).containsExactly(PRIMARY_INDUSTRY_CODE)
         assertThat(percent.totalCount).isEqualTo(1)
-        assertThat(underscore.items.map { it.code }).containsExactly("0002")
+        assertThat(underscore.items.map { it.code }).containsExactly(SECONDARY_INDUSTRY_CODE)
         assertThat(underscore.totalCount).isEqualTo(1)
     }
 
     private fun command(
-        code: String = "0001",
+        code: String = PRIMARY_INDUSTRY_CODE,
         name: String = "테스트 업종",
         classificationCode: String? = "01",
         classificationName: String? = "공사업",
@@ -381,9 +404,54 @@ class IndustryMasterPersistenceAdapterTest {
             categoryCode,
         ) ?: false
 
-    private fun countIndustries(): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM industries", Int::class.java) ?: 0
+    private fun cleanupOwnedRows() {
+        jdbcTemplate.update(
+            """
+            DELETE FROM industry_category_mappings
+            WHERE industry_id IN (SELECT id FROM industries WHERE code IN (?, ?, ?, ?, ?))
+            """.trimIndent(),
+            PRIMARY_INDUSTRY_CODE,
+            SECONDARY_INDUSTRY_CODE,
+            THIRD_INDUSTRY_CODE,
+            FOURTH_INDUSTRY_CODE,
+            FIFTH_INDUSTRY_CODE,
+        )
+        jdbcTemplate.update(
+            "DELETE FROM industries WHERE code IN (?, ?, ?, ?, ?)",
+            PRIMARY_INDUSTRY_CODE,
+            SECONDARY_INDUSTRY_CODE,
+            THIRD_INDUSTRY_CODE,
+            FOURTH_INDUSTRY_CODE,
+            FIFTH_INDUSTRY_CODE,
+        )
+    }
 
-    private fun countMappings(): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM industry_category_mappings", Int::class.java) ?: 0
+    private fun restoreModifiedCategoryStates() {
+        jdbcTemplate.update(
+            """
+            UPDATE industry_categories
+            SET is_active = TRUE, deleted_at = NULL
+            WHERE code IN ('GENERAL_CONSTRUCTION', 'TRANSPORT_LOGISTICS', 'PROFESSIONAL_SERVICE')
+            """.trimIndent(),
+        )
+    }
+
+    private fun countIndustries(): Int =
+        jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM industries WHERE code IN (?, ?, ?, ?, ?)",
+            Int::class.java,
+            PRIMARY_INDUSTRY_CODE,
+            SECONDARY_INDUSTRY_CODE,
+            THIRD_INDUSTRY_CODE,
+            FOURTH_INDUSTRY_CODE,
+            FIFTH_INDUSTRY_CODE,
+        ) ?: 0
+
+    private fun countActiveIndustries(): Int =
+        jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM industries WHERE is_active = TRUE AND deleted_at IS NULL",
+            Int::class.java,
+        ) ?: 0
 
     private fun Any?.toInstant(): Instant =
         when (this) {
@@ -393,6 +461,11 @@ class IndustryMasterPersistenceAdapterTest {
         }
 
     companion object {
+        private const val PRIMARY_INDUSTRY_CODE = "9301"
+        private const val SECONDARY_INDUSTRY_CODE = "9302"
+        private const val THIRD_INDUSTRY_CODE = "9303"
+        private const val FOURTH_INDUSTRY_CODE = "9304"
+        private const val FIFTH_INDUSTRY_CODE = "9305"
         private val SAVED_AT: OffsetDateTime = OffsetDateTime.parse("2026-07-02T09:00:00+09:00")
     }
 }

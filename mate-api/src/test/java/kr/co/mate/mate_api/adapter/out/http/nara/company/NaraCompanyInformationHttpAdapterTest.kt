@@ -2,6 +2,8 @@ package kr.co.mate.mate_api.adapter.out.http.nara.company
 
 import kr.co.mate.mate_api.application.port.out.businessverification.NaraCompanyLookupResult
 import kr.co.mate.mate_api.application.port.out.businessverification.OfficialBusinessVerificationException
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupResult
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryProviderFailureCategory
 import kr.co.mate.mate_api.domain.businessverification.BusinessVerificationFailureCategory
 import kr.co.mate.mate_api.global.config.properties.BusinessVerificationNaraProperties
 import okhttp3.mockwebserver.MockResponse
@@ -67,6 +69,79 @@ class NaraCompanyInformationHttpAdapterTest {
 
         assertThat(result).isEqualTo(NaraCompanyLookupResult.NotRegistered(result.checkedAt))
         assertThat(server.requestCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `MAT-77 업종 전용 조회는 basic 호출 없이 exact duplicate와 원래 순서를 보존한다`() {
+        server.enqueue(
+            jsonResponse(
+                envelope(
+                    3,
+                    """
+                    [
+                      {"bizno":"$BUSINESS_NUMBER","indstrytyCd":"1440","indstrytyNm":"토목공사업","rprsntIndstrytyYn":"Y"},
+                      {"bizno":"$BUSINESS_NUMBER","indstrytyCd":"1440","indstrytyNm":"토목공사업","rprsntIndstrytyYn":"Y"},
+                      {"bizno":"$BUSINESS_NUMBER","indstrytyCd":"4991","indstrytyNm":"","rprsntIndstrytyYn":"N"}
+                    ]
+                    """.trimIndent(),
+                ),
+            ),
+        )
+
+        val result = adapter.findAllByBusinessNumber(BUSINESS_NUMBER) as NaraRegisteredIndustryLookupResult.Found
+
+        assertThat(result.rows.map { it.registrationOrder }).containsExactly(1, 2, 3)
+        assertThat(result.rows.map { it.code }).containsExactly("1440", "1440", "4991")
+        assertThat(result.rows.last().sourceName).isNull()
+        assertThat(server.takeRequest().path).startsWith("/getPrcrmntCorpIndstrytyInfo02?")
+        assertThat(server.requestCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `기존 full-company lookup은 duplicate code를 계속 invalid response로 거부한다`() {
+        server.enqueue(jsonResponse(basicResponse()))
+        server.enqueue(
+            jsonResponse(
+                envelope(
+                    2,
+                    """
+                    [
+                      {"bizno":"$BUSINESS_NUMBER","indstrytyCd":"1440","indstrytyNm":"토목공사업","rprsntIndstrytyYn":"Y"},
+                      {"bizno":"$BUSINESS_NUMBER","indstrytyCd":"1440","indstrytyNm":"토목공사업","rprsntIndstrytyYn":"Y"}
+                    ]
+                    """.trimIndent(),
+                ),
+            ),
+        )
+
+        assertInvalidResponse("legacy duplicate code")
+    }
+
+    @Test
+    fun `업종 전용 조회는 no data identity mismatch provider failure와 bounds를 안전하게 구분한다`() {
+        server.enqueue(jsonResponse(envelope(0, "[]")))
+        assertThat(adapter.findAllByBusinessNumber(BUSINESS_NUMBER))
+            .isInstanceOf(NaraRegisteredIndustryLookupResult.NoData::class.java)
+
+        server.enqueue(jsonResponse(envelope(1, industryItem("9999999999", "4991"))))
+        assertThat(adapter.findAllByBusinessNumber(BUSINESS_NUMBER))
+            .isInstanceOf(NaraRegisteredIndustryLookupResult.IdentityMismatch::class.java)
+
+        server.enqueue(MockResponse().setResponseCode(503).setBody("sensitive upstream body"))
+        val unavailable = adapter.findAllByBusinessNumber(BUSINESS_NUMBER) as NaraRegisteredIndustryLookupResult.ProviderFailure
+        assertThat(unavailable.category).isEqualTo(NaraRegisteredIndustryProviderFailureCategory.TRANSIENT_UNAVAILABLE)
+
+        adapter = adapter(BusinessVerificationNaraProperties(serviceKey = SERVICE_KEY, pageSize = 1, maxPages = 2))
+        server.enqueue(jsonResponse(envelope(3, industryItem(BUSINESS_NUMBER, "4991"))))
+        val bounded = adapter.findAllByBusinessNumber(BUSINESS_NUMBER) as NaraRegisteredIndustryLookupResult.ProviderFailure
+        assertThat(bounded.category).isEqualTo(NaraRegisteredIndustryProviderFailureCategory.BOUNDS_EXCEEDED)
+        assertThat(bounded.toString()).doesNotContain(BUSINESS_NUMBER, SERVICE_KEY)
+
+        adapter = adapter(BusinessVerificationNaraProperties(serviceKey = SERVICE_KEY, pageSize = 1000, maxPages = 3))
+        server.enqueue(jsonResponse(envelope(2001, industryItem(BUSINESS_NUMBER, "4991"))))
+        val rowBound = adapter.findAllByBusinessNumber(BUSINESS_NUMBER) as NaraRegisteredIndustryLookupResult.ProviderFailure
+        assertThat(rowBound.category).isEqualTo(NaraRegisteredIndustryProviderFailureCategory.BOUNDS_EXCEEDED)
+        assertThat(server.requestCount).isEqualTo(5)
     }
 
     @Test

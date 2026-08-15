@@ -68,6 +68,7 @@ class RegisterVerifiedCompanyService(
                 fail(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE)
             CompanyRegistrationPersistenceOutcome.ProposalNotReady,
             CompanyRegistrationPersistenceOutcome.ProposalRevisionConflict,
+            CompanyRegistrationPersistenceOutcome.SignupEnrichmentNotReady,
             CompanyRegistrationPersistenceOutcome.StateConflict,
             -> fail(CompanyRegistrationProposalErrorCode.NOT_READY)
             CompanyRegistrationPersistenceOutcome.AccountAlreadyHasCompany ->

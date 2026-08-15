@@ -29,6 +29,7 @@ import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatusEvidence
 import kr.co.mate.mate_api.domain.businessverification.NtsValidationEvidence
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -68,8 +69,13 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
 
     @BeforeEach
     fun setUp() {
-        jdbcTemplate.execute("TRUNCATE TABLE company_documents, industries, accounts CASCADE")
+        cleanupOwnedGraph()
         fixture = insertOcrSucceededFixture()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        cleanupOwnedGraph()
     }
 
     @Test
@@ -282,8 +288,8 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
 
     @Test
     fun `빈 나라장터 업종명은 active master 이름으로 보강하고 대표 업종을 주력으로 선택한다`() {
-        val masterIndustryId = insertIndustry("1440", "금속·창호·지붕·건축물조립공사업", true)
-        insertIndustry("4991", "기타 공사업", true)
+        val masterIndustryId = insertIndustry(FIRST_INDUSTRY_CODE, "금속·창호·지붕·건축물조립공사업", true)
+        insertIndustry(REPRESENTATIVE_INDUSTRY_CODE, "기타 공사업", true)
         enqueueInitial()
         val claim =
             requireNotNull(
@@ -312,8 +318,8 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
                             telephoneNumber = "02-0000-0000",
                             industries =
                                 listOf(
-                                    NaraIndustryCandidate(1, "1440", "", true),
-                                    NaraIndustryCandidate(2, "4991", "기타 공사업", false),
+                                    NaraIndustryCandidate(1, FIRST_INDUSTRY_CODE, "", true),
+                                    NaraIndustryCandidate(2, REPRESENTATIVE_INDUSTRY_CODE, "기타 공사업", false),
                                 ),
                         ),
                     resultDigest = BusinessVerificationResultDigest(RESULT_DIGEST),
@@ -352,18 +358,19 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
                 """
                 SELECT resolved_industry_name
                 FROM business_registration_verification_industry_matches
-                WHERE verification_result_id = ? AND nara_industry_code = '1440'
+                WHERE verification_result_id = ? AND nara_industry_code = ?
                 """.trimIndent(),
                 String::class.java,
                 RESULT_ID,
+                FIRST_INDUSTRY_CODE,
             ),
         ).isEqualTo("금속·창호·지붕·건축물조립공사업")
     }
 
     @Test
     fun `owner 조회는 전체 후보를 조인하지 않고 대표 우선 주력 업종 한 건만 반환한다`() {
-        insertIndustry("1440", "앞 순서 비대표 업종", true)
-        val representativeIndustryId = insertIndustry("4991", "뒤 순서 대표 업종", true)
+        insertIndustry(FIRST_INDUSTRY_CODE, "앞 순서 비대표 업종", true)
+        val representativeIndustryId = insertIndustry(REPRESENTATIVE_INDUSTRY_CODE, "뒤 순서 대표 업종", true)
         completeAccepted(
             NaraCompanyProposal(
                 lookupStatus = NaraCompanyLookupStatus.REGISTERED,
@@ -375,8 +382,8 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
                 telephoneNumber = "02-0000-0000",
                 industries =
                     listOf(
-                        NaraIndustryCandidate(1, "1440", "앞 순서 비대표 업종", false),
-                        NaraIndustryCandidate(2, "4991", "뒤 순서 대표 업종", true),
+                        NaraIndustryCandidate(1, FIRST_INDUSTRY_CODE, "앞 순서 비대표 업종", false),
+                        NaraIndustryCandidate(2, REPRESENTATIVE_INDUSTRY_CODE, "뒤 순서 대표 업종", true),
                     ),
             ),
         )
@@ -390,7 +397,7 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
         assertThat(snapshot?.identity?.businessNumber?.value).isEqualTo("1234567891")
         assertThat(snapshot?.identity?.representativeName).isEqualTo("테스트대표")
         assertThat(snapshot?.identity?.openingDate).isEqualTo("20200101")
-        assertThat(snapshot?.primaryIndustry?.code).isEqualTo("4991")
+        assertThat(snapshot?.primaryIndustry?.code).isEqualTo(REPRESENTATIVE_INDUSTRY_CODE)
         assertThat(snapshot?.primaryIndustry?.name).isEqualTo("뒤 순서 대표 업종")
         assertThat(
             jdbcTemplate.queryForObject(
@@ -410,18 +417,27 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
 
     @Test
     fun `저장된 주력 업종이 inactive deleted code drift이면 제안은 current이고 업종만 null이다`() {
-        val industryId = insertIndustry("4991", "금속창호공사업", true)
+        val industryId = insertIndustry(REPRESENTATIVE_INDUSTRY_CODE, "금속창호공사업", true)
         completeAccepted(registeredProposal())
 
-        assertThat(findOwnedProposal()?.primaryIndustry?.code).isEqualTo("4991")
+        assertThat(findOwnedProposal()?.primaryIndustry?.code).isEqualTo(REPRESENTATIVE_INDUSTRY_CODE)
 
         jdbcTemplate.update("UPDATE industries SET is_active = FALSE WHERE id = ?", industryId)
         assertCurrentWithoutPrimaryIndustry()
 
-        jdbcTemplate.update("UPDATE industries SET is_active = TRUE, code = '4991-CHANGED' WHERE id = ?", industryId)
+        jdbcTemplate.update(
+            "UPDATE industries SET is_active = TRUE, code = ? WHERE id = ?",
+            DRIFTED_INDUSTRY_CODE,
+            industryId,
+        )
         assertCurrentWithoutPrimaryIndustry()
 
-        jdbcTemplate.update("UPDATE industries SET code = '4991', deleted_at = ? WHERE id = ?", OCR_COMPLETED_AT, industryId)
+        jdbcTemplate.update(
+            "UPDATE industries SET code = ?, deleted_at = ? WHERE id = ?",
+            REPRESENTATIVE_INDUSTRY_CODE,
+            OCR_COMPLETED_AT,
+            industryId,
+        )
         assertCurrentWithoutPrimaryIndustry()
     }
 
@@ -453,7 +469,7 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
 
     @Test
     fun `미존재와 다른 owner는 같은 null로 masking하고 current status 불일치는 stale이다`() {
-        insertIndustry("4991", "금속창호공사업", true)
+        insertIndustry(REPRESENTATIVE_INDUSTRY_CODE, "금속창호공사업", true)
         completeAccepted(registeredProposal())
 
         assertThat(
@@ -664,7 +680,7 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
         assertThat(completeAccepted(mismatch)).isEqualTo(BusinessVerificationCompletionOutcome.REJECTED)
         assertNoAcceptedPartialWrite(mismatch)
 
-        jdbcTemplate.execute("TRUNCATE TABLE company_documents, industries, accounts CASCADE")
+        cleanupOwnedGraph()
         val staleBase = insertOcrSucceededFixture("stale-candidate@example.com")
         val stale = insertCandidate(staleBase, "VERIFICATION_FAILED", attached = false)
         enqueueCandidate(stale)
@@ -750,7 +766,7 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
         assertThat(manualRetry(candidate, candidate.candidateUploaderAccountId, MANUAL_IDEMPOTENCY_KEY))
             .isEqualTo(BusinessVerificationManualRetryOutcome.NotFound)
 
-        jdbcTemplate.execute("TRUNCATE TABLE company_documents, industries, accounts CASCADE")
+        cleanupOwnedGraph()
         val uploaderBase = insertOcrSucceededFixture("candidate-uploader@example.com")
         val uploaderCandidate = insertCandidate(uploaderBase, "VERIFIED", attached = true)
         makeCandidateVerificationFailed(uploaderCandidate)
@@ -1156,7 +1172,7 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
             baseAddress = "서울특별시 테스트구",
             detailAddress = "상세주소",
             telephoneNumber = "02-0000-0000",
-            industries = listOf(NaraIndustryCandidate(1, "4991", "금속창호공사업", true)),
+            industries = listOf(NaraIndustryCandidate(1, REPRESENTATIVE_INDUSTRY_CODE, "금속창호공사업", true)),
         )
 
     private fun findOwnedProposal() =
@@ -1290,6 +1306,16 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
             ),
         )
 
+    private fun cleanupOwnedGraph() {
+        jdbcTemplate.execute("TRUNCATE TABLE company_documents, accounts CASCADE")
+        jdbcTemplate.update(
+            "DELETE FROM industries WHERE code IN (?, ?, ?)",
+            FIRST_INDUSTRY_CODE,
+            REPRESENTATIVE_INDUSTRY_CODE,
+            DRIFTED_INDUSTRY_CODE,
+        )
+    }
+
     private fun versionStatus(): String = versionStatus(fixture.versionId)
 
     private fun versionStatus(versionId: UUID): String =
@@ -1330,5 +1356,8 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
         const val OCR_RESULT_DIGEST = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
         const val RESULT_DIGEST = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
         const val BUSINESS_NUMBER = "1234567891"
+        const val FIRST_INDUSTRY_CODE = "9501"
+        const val REPRESENTATIVE_INDUSTRY_CODE = "9502"
+        const val DRIFTED_INDUSTRY_CODE = "9599"
     }
 }

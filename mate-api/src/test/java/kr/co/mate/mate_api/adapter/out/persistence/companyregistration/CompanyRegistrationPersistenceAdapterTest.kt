@@ -9,10 +9,10 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirm
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
-import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -22,6 +22,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -45,11 +46,16 @@ class CompanyRegistrationPersistenceAdapterTest {
 
     @BeforeEach
     fun setUp() {
-        jdbcTemplate.execute("TRUNCATE TABLE accounts, companies, business_identities, industries CASCADE")
+        cleanFixtures()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        cleanFixtures()
     }
 
     @Test
-    fun `connection 없이 company ADMIN 문서 identity 주력업종 request를 같은 DB 시각으로 확정한다`() {
+    fun `완료된 signup run과 company ADMIN 문서 identity 주력업종 request를 같은 DB 시각으로 확정한다`() {
         val fixture = insertAcceptedProposal("success@example.com")
 
         val outcome = port.register(command(fixture))
@@ -157,13 +163,15 @@ class CompanyRegistrationPersistenceAdapterTest {
 
     @Test
     fun `uploader 동일 번호는 CLAIMED 다른 Account 동일 번호는 CLEARED하고 context와 job을 종료한다`() {
-        val fixture = insertAcceptedProposal("claim@example.com")
+        val fixture = insertAcceptedProposal("claim@example.com", withConnection = false)
         val otherAccountId = insertAccount("other@example.com")
         val unrelatedAccountId = insertAccount("unrelated@example.com")
-        val uploaderConnection = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId)
-        val otherConnection = insertConnection(otherAccountId, BUSINESS_NUMBER, fixture.primaryIndustryId)
+        val uploaderConnection =
+            insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId, withLegacyJob = true)
+        val otherConnection =
+            insertConnection(otherAccountId, BUSINESS_NUMBER, fixture.primaryIndustryId, withLegacyJob = true)
         val unrelatedConnection =
-            insertConnection(unrelatedAccountId, OTHER_BUSINESS_NUMBER, fixture.primaryIndustryId)
+            insertConnection(unrelatedAccountId, OTHER_BUSINESS_NUMBER, fixture.primaryIndustryId, withLegacyJob = true)
 
         val outcome = port.register(command(fixture))
 
@@ -185,9 +193,9 @@ class CompanyRegistrationPersistenceAdapterTest {
                 UUID::class.java,
             ),
         ).isEqualTo(unrelatedConnection.connectionId)
-        assertThat(jobStatus(uploaderConnection.jobId)).isEqualTo("CANCELLED")
-        assertThat(jobStatus(otherConnection.jobId)).isEqualTo("CANCELLED")
-        assertThat(jobStatus(unrelatedConnection.jobId)).isEqualTo("PENDING")
+        assertThat(jobStatus(requireNotNull(uploaderConnection.jobId))).isEqualTo("CANCELLED")
+        assertThat(jobStatus(requireNotNull(otherConnection.jobId))).isEqualTo("CANCELLED")
+        assertThat(jobStatus(requireNotNull(unrelatedConnection.jobId))).isEqualTo("PENDING")
         assertThat(count("account_business_connection_requests")).isEqualTo(3)
         assertThat(count("accounts")).isEqualTo(3)
         assertThat(
@@ -221,8 +229,8 @@ class CompanyRegistrationPersistenceAdapterTest {
                 Boolean::class.java,
                 uploaderConnection.connectionId,
                 otherConnection.connectionId,
-                uploaderConnection.jobId,
-                otherConnection.jobId,
+                requireNotNull(uploaderConnection.jobId),
+                requireNotNull(otherConnection.jobId),
                 fixture.documentId,
                 fixture.versionId,
             ),
@@ -231,7 +239,7 @@ class CompanyRegistrationPersistenceAdapterTest {
 
     @Test
     fun `uploader의 다른 번호 ACTIVE connection은 어떤 등록 write보다 먼저 충돌한다`() {
-        val fixture = insertAcceptedProposal("other-number@example.com")
+        val fixture = insertAcceptedProposal("other-number@example.com", withConnection = false)
         val connection = insertConnection(fixture.accountId, OTHER_BUSINESS_NUMBER, fixture.primaryIndustryId)
 
         val outcome = port.register(command(fixture))
@@ -247,7 +255,7 @@ class CompanyRegistrationPersistenceAdapterTest {
             ),
         ).isZero()
         assertThat(connectionStatus(connection.connectionId)).isEqualTo("ACTIVE")
-        assertThat(jobStatus(connection.jobId)).isEqualTo("PENDING")
+        assertThat(connection.jobId).isNull()
         assertThat(versionStatus(fixture.versionId)).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
     }
 
@@ -280,7 +288,7 @@ class CompanyRegistrationPersistenceAdapterTest {
 
     @Test
     fun `이미 VERIFIED identity면 기존 회사 식별자 없이 충돌하고 proposal을 변경하지 않는다`() {
-        val fixture = insertAcceptedProposal("verified-identity@example.com")
+        val fixture = insertAcceptedProposal("verified-identity@example.com", withConnection = false)
         val existingCompanyId =
             requireNotNull(
                 jdbcTemplate.queryForObject(
@@ -319,14 +327,12 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
-    fun `ACTIVE connection의 job 누락은 company와 문서 connection 변경을 모두 rollback한다`() {
-        val fixture = insertAcceptedProposal("missing-job@example.com")
-        val connection = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId, withJob = false)
+    fun `ACTIVE connection의 signup run 누락은 company와 문서 connection 변경을 모두 rollback한다`() {
+        val fixture = insertAcceptedProposal("missing-run@example.com", withConnection = false)
+        val connection = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId, withProfileRun = false)
 
-        assertThatThrownBy { port.register(command(fixture)) }
-            .isInstanceOfSatisfying(MateException::class.java) {
-                assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
-            }
+        assertThat(port.register(command(fixture)))
+            .isEqualTo(CompanyRegistrationPersistenceOutcome.SignupEnrichmentNotReady)
 
         assertThat(count("companies")).isZero()
         assertThat(count("company_memberships")).isZero()
@@ -418,14 +424,20 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     /** 문서와 current version의 deferrable 순환 FK를 생산 경로처럼 한 transaction에서 만든다. */
-    private fun insertAcceptedProposal(email: String): ProposalFixture =
+    private fun insertAcceptedProposal(
+        email: String,
+        withConnection: Boolean = true,
+    ): ProposalFixture =
         requireNotNull(
             TransactionTemplate(transactionManager).execute {
-                insertAcceptedProposalInTransaction(email)
+                insertAcceptedProposalInTransaction(email, withConnection)
             },
         )
 
-    private fun insertAcceptedProposalInTransaction(email: String): ProposalFixture {
+    private fun insertAcceptedProposalInTransaction(
+        email: String,
+        withConnection: Boolean,
+    ): ProposalFixture {
         val accountId = insertAccount(email)
         val primaryIndustryId = findOrInsertIndustry("4991", "금속창호공사업")
         val documentId = UUID.randomUUID()
@@ -562,8 +574,238 @@ class CompanyRegistrationPersistenceAdapterTest {
             RESULT_TIME,
             RESULT_TIME,
         )
-        return ProposalFixture(accountId, documentId, versionId, proposalId, primaryIndustryId)
+        val fixture = ProposalFixture(accountId, documentId, versionId, proposalId, primaryIndustryId)
+        if (withConnection) insertConnection(accountId, BUSINESS_NUMBER, primaryIndustryId)
+        return fixture
     }
+
+    @Test
+    fun `등록은 competing active run만 취소하고 uploader와 completed competing run은 보존한다`() {
+        val fixture = insertAcceptedProposal("run-preservation@example.com", withConnection = false)
+        val uploader = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId)
+        val pendingCompetitor =
+            insertConnection(insertAccount("pending-competitor@example.com"), BUSINESS_NUMBER, fixture.primaryIndustryId)
+        val completedCompetitor =
+            insertConnection(insertAccount("completed-competitor@example.com"), BUSINESS_NUMBER, fixture.primaryIndustryId)
+        makeRunPending(requireNotNull(pendingCompetitor.runId))
+
+        assertThat(port.register(command(fixture))).isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
+
+        assertThat(runStatus(requireNotNull(uploader.runId))).isEqualTo("COMPLETED")
+        assertThat(runStatus(requireNotNull(pendingCompetitor.runId))).isEqualTo("CANCELLED")
+        assertThat(runStatus(requireNotNull(completedCompetitor.runId))).isEqualTo("COMPLETED")
+        assertThat(connectionStatus(pendingCompetitor.connectionId)).isEqualTo("CLEARED")
+        assertThat(connectionStatus(completedCompetitor.connectionId)).isEqualTo("CLEARED")
+    }
+
+    private fun seedNaraObservations(
+        runId: UUID,
+        primaryIndustryId: Long,
+        secondaryIndustryId: Long,
+        representativeIndustryId: Long = primaryIndustryId,
+    ) {
+        val stepId = stepId(runId, "NARA_REGISTERED_INDUSTRIES")
+        listOf(
+            NaraObservationSeed(
+                1,
+                "4991",
+                "금속창호공사업",
+                representativeIndustryId == primaryIndustryId,
+                "RESOLVED",
+                primaryIndustryId,
+            ),
+            NaraObservationSeed(
+                2,
+                "1440",
+                "토공사업",
+                representativeIndustryId == secondaryIndustryId,
+                "RESOLVED",
+                secondaryIndustryId,
+            ),
+            NaraObservationSeed(3, "9999", "확인불가업종", false, "UNMAPPED", null),
+        ).forEach { seed ->
+            jdbcTemplate.update(
+                """
+                INSERT INTO company_industry_observations
+                    (run_id, step_id, registration_order, raw_industry_code, raw_industry_name,
+                     representative, normalized_source_name, resolution_status, resolution_kind,
+                     matched_industry_id, observed_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent(),
+                runId,
+                stepId,
+                seed.order,
+                seed.code,
+                seed.name,
+                seed.representative,
+                seed.name,
+                seed.status,
+                if (seed.status == "RESOLVED") "CURRENT_CODE" else null,
+                seed.industryId,
+                RESULT_TIME,
+                RESULT_TIME,
+            )
+        }
+        jdbcTemplate.update(
+            "UPDATE company_profile_enrichment_steps SET status='SUCCESS' WHERE id=?",
+            stepId,
+        )
+    }
+
+    private fun seedReportSnapshot(
+        runId: UUID,
+        industryId: Long,
+    ): UUID {
+        val snapshotId = UUID.randomUUID()
+        jdbcTemplate.update(
+            """
+            INSERT INTO procurement_company_report_snapshots
+                (id, source, report_name, snapshot_date, original_filename, content_sha256, status,
+                 total_row_count, success_row_count, failure_row_count, duplicate_row_count, company_count,
+                 uploaded_at, processing_started_at, processed_at, created_at, updated_at)
+            VALUES (?, 'G2B_REPORT', ?, ?, 'synthetic-signup.tsv', ?, 'PROCESSED',
+                    1, 1, 0, 0, 1, ?, ?, ?, ?, ?)
+            """.trimIndent(),
+            snapshotId,
+            "UI-ADOAAA-010R-${snapshotId.toString().take(8)}",
+            LocalDate.of(2026, 8, 13),
+            snapshotId.toString().replace("-", "").repeat(2),
+            RESULT_TIME.minusSeconds(2),
+            RESULT_TIME.minusSeconds(1),
+            RESULT_TIME,
+            RESULT_TIME.minusSeconds(2),
+            RESULT_TIME,
+        )
+        val reportCompanyId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO procurement_company_report_companies(snapshot_id, business_number, created_at)
+                    VALUES (?, ?, ?) RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    snapshotId,
+                    BUSINESS_NUMBER,
+                    RESULT_TIME,
+                ),
+            )
+        jdbcTemplate.update(
+            """
+            INSERT INTO procurement_company_capability_observations
+                (report_company_id, source_row_number, row_fingerprint, raw_industry_name,
+                 normalized_source_name, raw_amount_text, amount_krw, raw_representative_license,
+                 representative_license, mapping_status, target_industry_id, created_at)
+            VALUES (?, 1, ?, '토공사업', '토공사업', '1,000', 1000, 'N', FALSE,
+                    'CURRENT_CODE', ?, ?)
+            """.trimIndent(),
+            reportCompanyId,
+            "c".repeat(64),
+            industryId,
+            RESULT_TIME,
+        )
+        listOf("WOMEN_OWNED" to "YES", "DISABLED_OWNED" to "NO", "SOCIAL_ENTERPRISE" to "UNKNOWN")
+            .forEach { (type, status) ->
+                jdbcTemplate.update(
+                    """
+                    INSERT INTO procurement_company_certification_observations
+                        (report_company_id, source_row_number, certification_type, raw_value,
+                         normalized_status, created_at)
+                    VALUES (?, 1, ?, '', ?, ?)
+                    """.trimIndent(),
+                    reportCompanyId,
+                    type,
+                    status,
+                    RESULT_TIME,
+                )
+            }
+        jdbcTemplate.update(
+            "UPDATE company_profile_enrichment_steps SET status='SUCCESS', report_snapshot_id=? WHERE id=?",
+            snapshotId,
+            stepId(runId, "G2B_CAPABILITY_REPORT"),
+        )
+        return snapshotId
+    }
+
+    private fun seedReusedPerformanceObservation(currentRunId: UUID): UUID {
+        val sourceAccountId = insertAccount("performance-source-${UUID.randomUUID()}@example.com")
+        val sourceConnection = insertConnection(sourceAccountId, BUSINESS_NUMBER, findOrInsertIndustry("4991", "금속창호공사업"))
+        jdbcTemplate.update(
+            """
+            UPDATE account_business_connections
+            SET status='CLEARED', cleared_at=?, clear_reason='USER_DISCONNECTED', updated_at=?
+            WHERE id=?
+            """.trimIndent(),
+            RESULT_TIME,
+            RESULT_TIME,
+            sourceConnection.connectionId,
+        )
+        jdbcTemplate.update(
+            "DELETE FROM account_business_connection_filter_contexts WHERE connection_id=?",
+            sourceConnection.connectionId,
+        )
+        val sourceRunId = requireNotNull(sourceConnection.runId)
+        val sourceStepId = stepId(sourceRunId, "PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE")
+        val observationId = UUID.randomUUID()
+        jdbcTemplate.update(
+            """
+            INSERT INTO company_procurement_performance_observations
+                (id, run_id, step_id, basis_year, period_type, period_start, period_end,
+                 link_system_name, construction_contract_count, construction_contract_amount,
+                 observed_at, created_at)
+            VALUES (?, ?, ?, 2025, 'COMPLETED_YEAR', DATE '2025-01-01', DATE '2025-12-31',
+                    'synthetic-system', 2, 1000, ?, ?)
+            """.trimIndent(),
+            observationId,
+            sourceRunId,
+            sourceStepId,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        insertPerformanceResult(sourceRunId, sourceStepId, observationId, "FRESH")
+        val currentStepId = stepId(currentRunId, "PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE")
+        insertPerformanceResult(currentRunId, currentStepId, observationId, "REUSED_COMPLETED_YEAR")
+        jdbcTemplate.update("UPDATE company_profile_enrichment_steps SET status='SUCCESS' WHERE id=?", currentStepId)
+        return observationId
+    }
+
+    private fun insertPerformanceResult(
+        runId: UUID,
+        stepId: UUID,
+        observationId: UUID,
+        acquisitionMode: String,
+    ) {
+        jdbcTemplate.update(
+            """
+            INSERT INTO company_procurement_performance_period_results
+                (id, run_id, step_id, period_ordinal, basis_year, period_type, period_start, period_end,
+                 status, last_attempt_no, acquisition_mode, resolved_observation_id,
+                 resolved_at, version, created_at, updated_at)
+            VALUES (?, ?, ?, 1, 2025, 'COMPLETED_YEAR', DATE '2025-01-01', DATE '2025-12-31',
+                    'SUCCESS', 1, ?, ?, ?, 1, ?, ?)
+            """.trimIndent(),
+            UUID.randomUUID(),
+            runId,
+            stepId,
+            acquisitionMode,
+            observationId,
+            RESULT_TIME,
+            BASE_TIME,
+            RESULT_TIME,
+        )
+    }
+
+    private fun stepId(
+        runId: UUID,
+        stepType: String,
+    ): UUID =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT id FROM company_profile_enrichment_steps WHERE run_id=? AND step_type=?",
+                UUID::class.java,
+                runId,
+                stepType,
+            ),
+        )
 
     private fun insertAccount(email: String): Long =
         requireNotNull(
@@ -571,6 +813,23 @@ class CompanyRegistrationPersistenceAdapterTest {
                 "INSERT INTO accounts (email, password_hash, status) VALUES (?, 'encoded', 'ACTIVE') RETURNING id",
                 Long::class.java,
                 email,
+            ),
+        )
+
+    private fun insertLegacyCompany(businessNumber: String): Long =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO companies
+                    (type, company_name, business_number, representative_name, verification_status,
+                     created_at, updated_at)
+                VALUES ('CONSTRUCTION', '기존 소유 회사', ?, '기존 대표', 'LEGACY', ?, ?)
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                businessNumber,
+                BASE_TIME,
+                BASE_TIME,
             ),
         )
 
@@ -602,10 +861,11 @@ class CompanyRegistrationPersistenceAdapterTest {
         accountId: Long,
         businessNumber: String,
         industryId: Long,
-        withJob: Boolean = true,
+        withProfileRun: Boolean = true,
+        withLegacyJob: Boolean = false,
     ): ConnectionFixture {
         val connectionId = UUID.randomUUID()
-        val jobId = UUID.randomUUID()
+        val jobId = if (withLegacyJob) UUID.randomUUID() else null
         jdbcTemplate.update(
             """
             INSERT INTO business_identities (business_number, status, created_at, updated_at)
@@ -655,7 +915,8 @@ class CompanyRegistrationPersistenceAdapterTest {
             BASE_TIME,
             BASE_TIME,
         )
-        if (withJob) {
+        val runId = if (withProfileRun) insertCompletedSignupRun(accountId, connectionId) else null
+        if (jobId != null) {
             jdbcTemplate.update(
                 """
                 INSERT INTO account_business_connection_enrichment_jobs
@@ -669,7 +930,275 @@ class CompanyRegistrationPersistenceAdapterTest {
                 BASE_TIME,
             )
         }
-        return ConnectionFixture(connectionId, jobId)
+        return ConnectionFixture(connectionId, jobId, runId)
+    }
+
+    @Test
+    fun `등록 승격은 고정 NARA report와 current period provenance만 원자 반영하고 회사 기본정보를 보존한다`() {
+        val fixture = insertAcceptedProposal("promotion@example.com", withConnection = false)
+        val secondaryIndustryId = insertIndustry("1440", "토공사업")
+        val uploader = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId)
+        val uploaderRunId = requireNotNull(uploader.runId)
+        seedNaraObservations(uploaderRunId, fixture.primaryIndustryId, secondaryIndustryId)
+        val snapshotId = seedReportSnapshot(uploaderRunId, secondaryIndustryId)
+        val reusedObservationId = seedReusedPerformanceObservation(uploaderRunId)
+
+        val key = UUID.randomUUID()
+        val outcome = port.register(command(fixture, idempotencyKey = key)) as CompanyRegistrationPersistenceOutcome.Registered
+        val replay = port.register(command(fixture, idempotencyKey = key)) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(outcome.replayed).isFalse()
+        assertThat(replay).isEqualTo(outcome.copy(replayed = true))
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT company_name, representative_name, base_address FROM companies WHERE id=?",
+                outcome.companyId,
+            ),
+        ).containsEntry("company_name", "(주)테스트건설")
+            .containsEntry("representative_name", "테스트대표")
+            .containsEntry("base_address", "서울특별시 테스트구")
+        assertThat(
+            jdbcTemplate.queryForList(
+                """
+                SELECT industry_id, is_primary, value_source
+                FROM company_industries
+                WHERE company_id=? AND deleted_at IS NULL
+                ORDER BY is_primary DESC, industry_id
+                """.trimIndent(),
+                outcome.companyId,
+            ),
+        ).containsExactly(
+            mapOf("industry_id" to fixture.primaryIndustryId, "is_primary" to true, "value_source" to "USER_CONFIRMED"),
+            mapOf("industry_id" to secondaryIndustryId, "is_primary" to false, "value_source" to "AUTO_INITIAL"),
+        )
+        assertThat(count("company_industry_provenances")).isEqualTo(2)
+        assertThat(count("company_construction_capability_entries")).isEqualTo(1)
+        assertThat(count("company_construction_capability_entry_history")).isEqualTo(1)
+        assertThat(count("company_construction_capability_provenances")).isEqualTo(1)
+        assertThat(count("company_public_certification_values")).isEqualTo(3)
+        assertThat(count("company_public_certification_value_history")).isEqualTo(3)
+        assertThat(count("company_public_certification_provenances")).isEqualTo(3)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT last_snapshot_id FROM company_profile_report_projection_states WHERE company_id=?",
+                UUID::class.java,
+                outcome.companyId,
+            ),
+        ).isEqualTo(snapshotId)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT company_id FROM company_procurement_performance_observations WHERE id=?",
+                Long::class.java,
+                reusedObservationId,
+            ),
+        ).isEqualTo(outcome.companyId)
+        assertThat(count("company_profile_change_proposals")).isZero()
+    }
+
+    @Test
+    fun `profile 승격 실패는 회사 생성과 모든 family write를 함께 rollback한다`() {
+        val fixture = insertAcceptedProposal("promotion-rollback@example.com", withConnection = false)
+        val connection = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId)
+        val observationId = seedReusedPerformanceObservation(requireNotNull(connection.runId))
+        val existingOwnerId = insertLegacyCompany(OTHER_BUSINESS_NUMBER)
+        jdbcTemplate.update(
+            "UPDATE company_procurement_performance_observations SET company_id=? WHERE id=?",
+            existingOwnerId,
+            observationId,
+        )
+
+        assertThatThrownBy { port.register(command(fixture)) }.isInstanceOf(MateException::class.java)
+
+        assertThat(count("companies")).isEqualTo(1)
+        assertThat(count("company_memberships")).isZero()
+        assertThat(count("company_registration_requests")).isZero()
+        assertThat(count("company_industries")).isZero()
+        assertThat(connectionStatus(connection.connectionId)).isEqualTo("ACTIVE")
+        assertThat(versionStatus(fixture.versionId)).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
+    }
+
+    @Test
+    fun `signup 세 step의 실패 terminal도 readiness를 충족해 등록을 끝낸다`() {
+        val fixture = insertAcceptedProposal("terminal-failure@example.com")
+        jdbcTemplate.update(
+            """
+            UPDATE company_profile_enrichment_steps
+            SET status='PERMANENT_FAILURE', last_failure_category='SAFE_TERMINAL_FAILURE'
+            WHERE run_id=(
+                SELECT id FROM company_profile_enrichment_runs
+                WHERE requested_by_account_id=? AND trigger_type='SIGNUP'
+            ) AND step_type='NARA_REGISTERED_INDUSTRIES'
+            """.trimIndent(),
+            fixture.accountId,
+        )
+
+        assertThat(port.register(command(fixture))).isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
+    }
+
+    @Test
+    fun `signup NARA 승격은 resolved secondary만 추가하고 unmapped는 membership으로 만들지 않는다`() {
+        val fixture = insertAcceptedProposal("nara-promotion@example.com", withConnection = false)
+        val secondaryIndustryId = insertIndustry("1440", "토공사업")
+        val connection = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId)
+        seedNaraObservations(requireNotNull(connection.runId), fixture.primaryIndustryId, secondaryIndustryId)
+
+        val registered = port.register(command(fixture)) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM company_industries WHERE company_id=? AND deleted_at IS NULL",
+                Long::class.java,
+                registered.companyId,
+            ),
+        ).isEqualTo(2)
+        assertThat(count("company_industry_provenances")).isEqualTo(2)
+    }
+
+    @Test
+    fun `signup NARA 대표가 onboarding primary와 같으면 상태를 유지하고 대표 provenance를 추가한다`() {
+        val fixture = insertAcceptedProposal("representative-match@example.com", withConnection = false)
+        val secondaryIndustryId = insertIndustry("1440", "토공사업")
+        val connection = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId)
+        seedNaraObservations(requireNotNull(connection.runId), fixture.primaryIndustryId, secondaryIndustryId)
+
+        val registered = port.register(command(fixture)) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(selectedRepresentativeIndustryId(registered.companyId)).isEqualTo(fixture.primaryIndustryId)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                """
+                SELECT observation.raw_industry_code
+                FROM company_industry_representative_provenances provenance
+                JOIN company_industry_observations observation
+                  ON observation.id=provenance.selected_source_observation_id
+                WHERE provenance.company_id=?
+                """.trimIndent(),
+                String::class.java,
+                registered.companyId,
+            ),
+        ).isEqualTo("4991")
+    }
+
+    @Test
+    fun `signup NARA 대표가 onboarding primary와 다르면 primary 상태와 provenance를 그대로 둔다`() {
+        val fixture = insertAcceptedProposal("representative-different@example.com", withConnection = false)
+        val secondaryIndustryId = insertIndustry("1440", "토공사업")
+        val connection = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId)
+        seedNaraObservations(
+            requireNotNull(connection.runId),
+            fixture.primaryIndustryId,
+            secondaryIndustryId,
+            representativeIndustryId = secondaryIndustryId,
+        )
+
+        val registered = port.register(command(fixture)) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(selectedRepresentativeIndustryId(registered.companyId)).isEqualTo(fixture.primaryIndustryId)
+        assertThat(count("company_industry_representative_provenances")).isZero()
+    }
+
+    @Test
+    fun `signup report 승격은 fixed snapshot의 capability와 세 certification만 초기화한다`() {
+        val fixture = insertAcceptedProposal("report-promotion@example.com", withConnection = false)
+        val connection = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId)
+        val snapshotId = seedReportSnapshot(requireNotNull(connection.runId), fixture.primaryIndustryId)
+
+        val registered = port.register(command(fixture)) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(count("company_construction_capability_entries")).isEqualTo(1)
+        assertThat(count("company_public_certification_values")).isEqualTo(3)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT last_snapshot_id FROM company_profile_report_projection_states WHERE company_id=?",
+                UUID::class.java,
+                registered.companyId,
+            ),
+        ).isEqualTo(snapshotId)
+    }
+
+    @Test
+    fun `signup performance 승격은 current result가 참조한 unowned reuse observation만 attach한다`() {
+        val fixture = insertAcceptedProposal("performance-promotion@example.com", withConnection = false)
+        val connection = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId)
+        val observationId = seedReusedPerformanceObservation(requireNotNull(connection.runId))
+
+        val registered = port.register(command(fixture)) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT company_id FROM company_procurement_performance_observations WHERE id=?",
+                Long::class.java,
+                observationId,
+            ),
+        ).isEqualTo(registered.companyId)
+    }
+
+    private fun insertCompletedSignupRun(
+        accountId: Long,
+        connectionId: UUID,
+    ): UUID {
+        val runId = UUID.randomUUID()
+        jdbcTemplate.update(
+            """
+            INSERT INTO company_profile_enrichment_runs
+                (id, account_business_connection_id, requested_by_account_id, trigger_type, status,
+                 total_steps, completed_steps, started_at, completed_at, created_at, updated_at)
+            VALUES (?, ?, ?, 'SIGNUP', 'COMPLETED', 3, 3, ?, ?, ?, ?)
+            """.trimIndent(),
+            runId,
+            connectionId,
+            accountId,
+            BASE_TIME.plusSeconds(1),
+            BASE_TIME.plusSeconds(3),
+            BASE_TIME,
+            BASE_TIME.plusSeconds(3),
+        )
+        listOf(
+            "NARA_REGISTERED_INDUSTRIES",
+            "G2B_CAPABILITY_REPORT",
+            "PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE",
+        ).forEachIndexed { index, stepType ->
+            val completedAt = BASE_TIME.plusSeconds(index.toLong() + 1)
+            jdbcTemplate.update(
+                """
+                INSERT INTO company_profile_enrichment_steps
+                    (id, run_id, step_type, status, attempt_count, last_attempt_started_at,
+                     completed_at, created_at, updated_at)
+                VALUES (?, ?, ?, 'NO_DATA', 1, ?, ?, ?, ?)
+                """.trimIndent(),
+                UUID.randomUUID(),
+                runId,
+                stepType,
+                completedAt,
+                completedAt,
+                BASE_TIME,
+                completedAt,
+            )
+        }
+        return runId
+    }
+
+    private fun makeRunPending(runId: UUID) {
+        jdbcTemplate.update(
+            """
+            UPDATE company_profile_enrichment_steps
+            SET status='PENDING', attempt_count=0, next_attempt_at=created_at,
+                lease_owner=NULL, lease_until=NULL, last_attempt_started_at=NULL,
+                last_failure_category=NULL, report_snapshot_id=NULL, completed_at=NULL,
+                updated_at=created_at
+            WHERE run_id=?
+            """.trimIndent(),
+            runId,
+        )
+        jdbcTemplate.update(
+            """
+            UPDATE company_profile_enrichment_runs
+            SET status='PENDING', completed_steps=0, started_at=NULL, completed_at=NULL,
+                updated_at=created_at
+            WHERE id=?
+            """.trimIndent(),
+            runId,
+        )
     }
 
     private fun connectionStatus(connectionId: UUID): String =
@@ -679,6 +1208,28 @@ class CompanyRegistrationPersistenceAdapterTest {
                 String::class.java,
                 connectionId,
             ),
+        )
+
+    private fun runStatus(runId: UUID): String =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT status FROM company_profile_enrichment_runs WHERE id=?",
+                String::class.java,
+                runId,
+            ),
+        )
+
+    private fun selectedRepresentativeIndustryId(companyId: Long): Long? =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT membership.industry_id
+            FROM company_industry_representative_states representative
+            LEFT JOIN company_industries membership
+              ON membership.id=representative.selected_company_industry_id
+            WHERE representative.company_id=?
+            """.trimIndent(),
+            Long::class.java,
+            companyId,
         )
 
     private fun jobStatus(jobId: UUID): String =
@@ -702,6 +1253,16 @@ class CompanyRegistrationPersistenceAdapterTest {
     private fun count(tableName: String): Long =
         requireNotNull(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM $tableName", Long::class.java))
 
+    private fun cleanFixtures() {
+        jdbcTemplate.execute("TRUNCATE TABLE accounts, companies, business_identities CASCADE")
+        jdbcTemplate.execute("TRUNCATE TABLE procurement_company_report_snapshots CASCADE")
+        jdbcTemplate.update("DELETE FROM industries WHERE code IN ('1440')")
+        jdbcTemplate.update(
+            "UPDATE industries SET is_active=TRUE, deleted_at=NULL WHERE code IN (${V55_ANCHOR_CODES.joinToString { "?" }})",
+            *V55_ANCHOR_CODES.toTypedArray(),
+        )
+    }
+
     private data class ProposalFixture(
         val accountId: Long,
         val documentId: UUID,
@@ -712,10 +1273,21 @@ class CompanyRegistrationPersistenceAdapterTest {
 
     private data class ConnectionFixture(
         val connectionId: UUID,
-        val jobId: UUID,
+        val jobId: UUID?,
+        val runId: UUID?,
+    )
+
+    private data class NaraObservationSeed(
+        val order: Int,
+        val code: String,
+        val name: String,
+        val representative: Boolean,
+        val status: String,
+        val industryId: Long?,
     )
 
     private companion object {
+        val V55_ANCHOR_CODES = listOf("4989", "4991", "4992", "4993", "4995", "4998", "4999", "6201", "6202", "6203")
         const val BUSINESS_NUMBER = "1234567891"
         const val OTHER_BUSINESS_NUMBER = "1111111119"
         const val SHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

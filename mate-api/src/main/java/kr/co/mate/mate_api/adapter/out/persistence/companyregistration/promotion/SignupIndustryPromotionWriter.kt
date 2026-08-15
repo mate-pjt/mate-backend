@@ -1,0 +1,213 @@
+package kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion
+
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyIndustryObservationPersistenceAdapter
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyIndustryRepresentativePersistenceAdapter
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.LockedSignupProfileRun
+import kr.co.mate.mate_api.application.port.out.companyprofile.AddCompanyIndustryRepresentativeProvenanceCommand
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepType
+import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativePolicy
+import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeStatus
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_HISTORY
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_PROJECTION_STATES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_PROVENANCES
+import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.DSLContext
+import org.springframework.stereotype.Component
+import java.time.OffsetDateTime
+
+/** Onboarding primary를 보존하면서 resolved active NARA 업종만 초기 membership으로 승격한다. */
+@Component
+class SignupIndustryPromotionWriter(
+    private val observationAdapter: CompanyIndustryObservationPersistenceAdapter,
+    private val representativeAdapter: CompanyIndustryRepresentativePersistenceAdapter,
+) {
+    /** Onboarding primary를 먼저 만들고 같은 target의 NARA 관측은 provenance로만 연결한다. */
+    fun promote(
+        tx: DSLContext,
+        run: LockedSignupProfileRun,
+        accountId: Long,
+        companyId: Long,
+        primaryIndustryId: Long,
+        now: OffsetDateTime,
+    ) {
+        val primaryMembershipId = insertPrimary(tx, accountId, companyId, primaryIndustryId, now)
+        val currentRepresentative = representativeAdapter.lockOrCreate(tx, companyId, now)
+        val naraStep = run.step(CompanyProfileEnrichmentStepType.NARA_REGISTERED_INDUSTRIES)
+        if (naraStep.status != CompanyProfileEnrichmentStepStatus.SUCCESS) return
+
+        val observations = observationAdapter.findSuccessfulRun(tx, run.id)
+        if (observations.isEmpty()) persistenceError("성공한 가입 NARA step에 업종 관측이 없습니다.")
+        val targetIds = observations.mapNotNull { it.candidate.matchedIndustryId }.distinct().sorted()
+        val activeTargetIds =
+            tx
+                .select(INDUSTRIES.ID)
+                .from(INDUSTRIES)
+                .where(INDUSTRIES.ID.`in`(targetIds))
+                .and(INDUSTRIES.IS_ACTIVE.isTrue)
+                .and(INDUSTRIES.DELETED_AT.isNull)
+                .orderBy(INDUSTRIES.ID)
+                .forKeyShare()
+                .fetch(INDUSTRIES.ID)
+                .filterNotNull()
+                .toSet()
+        val membershipByIndustry = mutableMapOf(primaryIndustryId to primaryMembershipId)
+        observations
+            .filter { it.candidate.matchedIndustryId in activeTargetIds }
+            .groupBy { requireNotNull(it.candidate.matchedIndustryId) }
+            .toSortedMap()
+            .forEach { (industryId, sourceRows) ->
+                val first = sourceRows.first()
+                val membershipId =
+                    membershipByIndustry.getOrPut(industryId) {
+                        insertSecondary(tx, run.id, naraStep.id, first.id, companyId, industryId, now)
+                    }
+                sourceRows.forEach { source ->
+                    val inserted =
+                        tx
+                            .insertInto(COMPANY_INDUSTRY_PROVENANCES)
+                            .set(COMPANY_INDUSTRY_PROVENANCES.COMPANY_INDUSTRY_ID, membershipId)
+                            .set(COMPANY_INDUSTRY_PROVENANCES.COMPANY_ID, companyId)
+                            .set(COMPANY_INDUSTRY_PROVENANCES.SOURCE_RUN_ID, run.id)
+                            .set(COMPANY_INDUSTRY_PROVENANCES.SOURCE_STEP_ID, naraStep.id)
+                            .set(COMPANY_INDUSTRY_PROVENANCES.SOURCE_OBSERVATION_ID, source.id)
+                            .set(COMPANY_INDUSTRY_PROVENANCES.OBSERVED_AT, source.observedAt)
+                            .set(COMPANY_INDUSTRY_PROVENANCES.CREATED_AT, now)
+                            .onConflict(COMPANY_INDUSTRY_PROVENANCES.SOURCE_OBSERVATION_ID)
+                            .doNothing()
+                            .execute()
+                    if (inserted != 1) persistenceError("가입 NARA 업종 provenance가 이미 사용되었습니다.")
+                }
+            }
+        val representative = CompanyIndustryRepresentativePolicy.derive(observations)
+        if (
+            representative.status == CompanyIndustryRepresentativeStatus.SELECTED &&
+            representative.selectedIndustryId == primaryIndustryId &&
+            currentRepresentative.status == CompanyIndustryRepresentativeStatus.SELECTED &&
+            currentRepresentative.selectedIndustryId == primaryIndustryId
+        ) {
+            representativeAdapter.addProvenance(
+                tx,
+                AddCompanyIndustryRepresentativeProvenanceCommand(
+                    companyId = companyId,
+                    runId = run.id,
+                    stepId = naraStep.id,
+                    candidate = representative,
+                    observedAt = requireNotNull(representative.sourceObservation).observedAt,
+                    now = now,
+                ),
+            )
+        }
+        val observedAt = observations.first().observedAt
+        val cursorInserted =
+            tx
+                .insertInto(COMPANY_INDUSTRY_PROJECTION_STATES)
+                .set(COMPANY_INDUSTRY_PROJECTION_STATES.COMPANY_ID, companyId)
+                .set(COMPANY_INDUSTRY_PROJECTION_STATES.SOURCE, "NARA_REGISTERED_INDUSTRIES")
+                .set(COMPANY_INDUSTRY_PROJECTION_STATES.LAST_RUN_ID, run.id)
+                .set(COMPANY_INDUSTRY_PROJECTION_STATES.LAST_STEP_ID, naraStep.id)
+                .set(COMPANY_INDUSTRY_PROJECTION_STATES.OBSERVED_AT, observedAt)
+                .set(COMPANY_INDUSTRY_PROJECTION_STATES.VERSION, 1L)
+                .set(COMPANY_INDUSTRY_PROJECTION_STATES.CREATED_AT, now)
+                .set(COMPANY_INDUSTRY_PROJECTION_STATES.UPDATED_AT, now)
+                .execute()
+        if (cursorInserted != 1) persistenceError("가입 NARA 업종 projection cursor를 생성할 수 없습니다.")
+    }
+
+    private fun insertPrimary(
+        tx: DSLContext,
+        accountId: Long,
+        companyId: Long,
+        industryId: Long,
+        now: OffsetDateTime,
+    ): Long {
+        val membershipId =
+            tx
+                .insertInto(COMPANY_INDUSTRIES)
+                .set(COMPANY_INDUSTRIES.COMPANY_ID, companyId)
+                .set(COMPANY_INDUSTRIES.INDUSTRY_ID, industryId)
+                .set(COMPANY_INDUSTRIES.IS_PRIMARY, true)
+                .set(COMPANY_INDUSTRIES.VALUE_SOURCE, "USER_CONFIRMED")
+                .set(COMPANY_INDUSTRIES.CONFIRMED_BY_ACCOUNT_ID, accountId)
+                .set(COMPANY_INDUSTRIES.CONFIRMED_AT, now)
+                .set(COMPANY_INDUSTRIES.VERSION, 1L)
+                .set(COMPANY_INDUSTRIES.CREATED_AT, now)
+                .set(COMPANY_INDUSTRIES.UPDATED_AT, now)
+                .returning(COMPANY_INDUSTRIES.ID)
+                .fetchOne(COMPANY_INDUSTRIES.ID)
+                ?: persistenceError("가입 주력 회사 업종을 생성할 수 없습니다.")
+        insertHistory(tx, membershipId, companyId, industryId, true, "USER_CONFIRMED", null, null, null, accountId, now)
+        return membershipId
+    }
+
+    private fun insertSecondary(
+        tx: DSLContext,
+        runId: java.util.UUID,
+        stepId: java.util.UUID,
+        observationId: Long,
+        companyId: Long,
+        industryId: Long,
+        now: OffsetDateTime,
+    ): Long {
+        val membershipId =
+            tx
+                .insertInto(COMPANY_INDUSTRIES)
+                .set(COMPANY_INDUSTRIES.COMPANY_ID, companyId)
+                .set(COMPANY_INDUSTRIES.INDUSTRY_ID, industryId)
+                .set(COMPANY_INDUSTRIES.IS_PRIMARY, false)
+                .set(COMPANY_INDUSTRIES.VALUE_SOURCE, "AUTO_INITIAL")
+                .set(COMPANY_INDUSTRIES.SOURCE_RUN_ID, runId)
+                .set(COMPANY_INDUSTRIES.SOURCE_STEP_ID, stepId)
+                .set(COMPANY_INDUSTRIES.SOURCE_OBSERVATION_ID, observationId)
+                .set(COMPANY_INDUSTRIES.CONFIRMED_AT, now)
+                .set(COMPANY_INDUSTRIES.VERSION, 1L)
+                .set(COMPANY_INDUSTRIES.CREATED_AT, now)
+                .set(COMPANY_INDUSTRIES.UPDATED_AT, now)
+                .returning(COMPANY_INDUSTRIES.ID)
+                .fetchOne(COMPANY_INDUSTRIES.ID)
+                ?: persistenceError("가입 보조 회사 업종을 생성할 수 없습니다.")
+        insertHistory(tx, membershipId, companyId, industryId, false, "AUTO_INITIAL", runId, stepId, observationId, null, now)
+        return membershipId
+    }
+
+    private fun insertHistory(
+        tx: DSLContext,
+        membershipId: Long,
+        companyId: Long,
+        industryId: Long,
+        primary: Boolean,
+        source: String,
+        runId: java.util.UUID?,
+        stepId: java.util.UUID?,
+        observationId: Long?,
+        confirmerId: Long?,
+        now: OffsetDateTime,
+    ) {
+        val inserted =
+            tx
+                .insertInto(COMPANY_INDUSTRY_HISTORY)
+                .set(COMPANY_INDUSTRY_HISTORY.COMPANY_INDUSTRY_ID, membershipId)
+                .set(COMPANY_INDUSTRY_HISTORY.COMPANY_ID, companyId)
+                .set(COMPANY_INDUSTRY_HISTORY.INDUSTRY_ID, industryId)
+                .set(COMPANY_INDUSTRY_HISTORY.ACTION, "ADD")
+                .set(COMPANY_INDUSTRY_HISTORY.BEFORE_ACTIVE, false)
+                .set(COMPANY_INDUSTRY_HISTORY.AFTER_ACTIVE, true)
+                .set(COMPANY_INDUSTRY_HISTORY.BEFORE_PRIMARY, false)
+                .set(COMPANY_INDUSTRY_HISTORY.AFTER_PRIMARY, primary)
+                .set(COMPANY_INDUSTRY_HISTORY.RESULTING_VERSION, 1L)
+                .set(COMPANY_INDUSTRY_HISTORY.VALUE_SOURCE, source)
+                .set(COMPANY_INDUSTRY_HISTORY.SOURCE_RUN_ID, runId)
+                .set(COMPANY_INDUSTRY_HISTORY.SOURCE_STEP_ID, stepId)
+                .set(COMPANY_INDUSTRY_HISTORY.SOURCE_OBSERVATION_ID, observationId)
+                .set(COMPANY_INDUSTRY_HISTORY.CONFIRMED_BY_ACCOUNT_ID, confirmerId)
+                .set(COMPANY_INDUSTRY_HISTORY.VALID_FROM, now)
+                .set(COMPANY_INDUSTRY_HISTORY.CREATED_AT, now)
+                .execute()
+        if (inserted != 1) persistenceError("가입 회사 업종 이력을 생성할 수 없습니다.")
+    }
+
+    private fun persistenceError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
+}

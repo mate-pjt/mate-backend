@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.participationregion
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.input.scheduler.nara.NaraSourcePayloadJobRecoveryScheduler
 import kr.co.mate.mate_api.application.port.input.bid.participationregion.BidNoticeParticipationRegionSourcePayloadIngestCommand
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobDispatcher
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionRequestScope
@@ -40,6 +41,9 @@ class BidNoticeParticipationRegionSourcePayloadIngestionTransactionTest {
 
     @MockitoBean
     private lateinit var dispatcher: NaraSourcePayloadJobDispatcher
+
+    @MockitoBean
+    private lateinit var recoveryScheduler: NaraSourcePayloadJobRecoveryScheduler
 
     @BeforeEach
     fun setUp() {

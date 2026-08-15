@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.global.exception
 
+import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.ConstraintViolationException
 import kr.co.mate.mate_api.global.common.CommonResponse
 import kr.co.mate.mate_api.global.logging.AppLog
@@ -17,6 +18,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import org.springframework.web.multipart.MaxUploadSizeExceededException
+import org.springframework.web.multipart.MultipartException
 import org.springframework.web.servlet.resource.NoResourceFoundException
 
 @RestControllerAdvice
@@ -25,6 +28,8 @@ class GlobalExceptionHandler(
 ) {
     companion object {
         private val log = LoggerFactory.getLogger(GlobalExceptionHandler::class.java)
+        private val UPLOAD_SIZE_EXCEPTION_NAMES = setOf("FileSizeLimitExceededException", "SizeLimitExceededException")
+        private const val PROCUREMENT_REPORT_UPLOAD_PATH = "/api/v1/admin/procurement-company-report-snapshots"
     }
 
     /** MateException을 공통 오류 응답으로 만들고 429의 명시적 대기시간에만 Retry-After를 설정한다. */
@@ -131,6 +136,26 @@ class GlobalExceptionHandler(
             .body(CommonResponse.fail(errorCode.code, errorCode.message, traceId))
     }
 
+    /** 조달 보고서 multipart 오류만 raw 정보 없이 400/413으로 바꾸고 다른 경로의 기존 500 계약은 유지한다. */
+    @ExceptionHandler(MultipartException::class)
+    fun handleMultipartException(
+        ex: MultipartException,
+        request: HttpServletRequest,
+    ): ResponseEntity<CommonResponse<Unit>> {
+        if (request.requestURI != PROCUREMENT_REPORT_UPLOAD_PATH) return handleException(ex)
+        val traceId = MDC.get("traceId")
+        val errorCode =
+            if (ex is MaxUploadSizeExceededException || ex.hasUploadSizeCause()) {
+                ProcurementCompanyReportErrorCode.LIMIT_EXCEEDED
+            } else {
+                ProcurementCompanyReportErrorCode.INVALID_REPORT_FORMAT
+            }
+        AppLog.validationFailed(log, errorCode.code, 1, errorCode.message)
+        return ResponseEntity
+            .status(errorCode.httpStatus)
+            .body(CommonResponse.fail(errorCode.code, errorCode.message, traceId))
+    }
+
     /** 지원하지 않는 HTTP method 요청을 공통 method 오류로 응답한다. */
     @ExceptionHandler(HttpRequestMethodNotSupportedException::class)
     fun handleMethodNotAllowed(ex: HttpRequestMethodNotSupportedException): ResponseEntity<CommonResponse<Unit>> {
@@ -192,5 +217,14 @@ class GlobalExceptionHandler(
         return ResponseEntity
             .status(errorCode.httpStatus)
             .body(CommonResponse.fail(errorCode.code, i18nMessage, traceId))
+    }
+
+    private fun Throwable.hasUploadSizeCause(): Boolean {
+        var current: Throwable? = this
+        while (current != null) {
+            if (current.javaClass.simpleName in UPLOAD_SIZE_EXCEPTION_NAMES) return true
+            current = current.cause
+        }
+        return false
     }
 }

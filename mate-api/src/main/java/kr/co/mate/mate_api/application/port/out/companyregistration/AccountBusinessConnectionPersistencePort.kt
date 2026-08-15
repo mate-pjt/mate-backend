@@ -1,12 +1,14 @@
 package kr.co.mate.mate_api.application.port.out.companyregistration
 
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentRunResult
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnection
-import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentFailureCategory
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionSource
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
 import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepType
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -15,7 +17,7 @@ import java.util.UUID
 interface AccountBusinessConnectionPersistencePort {
     /**
      * Account row를 먼저 잠근 뒤 ACTIVE membership을 확인하고 business identity를 잠근다.
-     * 같은 transaction에서 connection, 멱등 요청 이력과 durable enrichment job을 함께 만든다.
+     * 같은 transaction에서 connection, 멱등 요청 이력과 SIGNUP run·세 step을 함께 만든다.
      */
     fun create(command: CreateAccountBusinessConnectionPersistenceCommand): AccountBusinessConnectionCreationOutcome
 
@@ -32,7 +34,8 @@ interface AccountBusinessConnectionPersistencePort {
 /** 번호-only connection과 최초 enrichment job을 원자적으로 만들기 위한 입력이다. */
 data class CreateAccountBusinessConnectionPersistenceCommand(
     val connectionId: UUID,
-    val enrichmentJobId: UUID,
+    val enrichmentRunId: UUID,
+    val enrichmentStepIds: Map<CompanyProfileEnrichmentStepType, UUID>,
     val accountId: Long,
     val businessNumber: BusinessNumber,
     val idempotencyKey: UUID,
@@ -41,11 +44,14 @@ data class CreateAccountBusinessConnectionPersistenceCommand(
 ) {
     init {
         require(accountId > 0L) { "Business connection account ID must be positive" }
+        require(enrichmentStepIds.keys == CompanyProfileEnrichmentPolicy.STEP_ORDER.toSet()) {
+            "Business connection enrichment step IDs must contain the exact step set"
+        }
     }
 
     override fun toString(): String =
         "CreateAccountBusinessConnectionPersistenceCommand(" +
-            "connectionId=$connectionId, enrichmentJobId=$enrichmentJobId, " +
+            "connectionId=$connectionId, enrichmentRunId=$enrichmentRunId, " +
             "accountId=$accountId, idempotencyKey=$idempotencyKey, request=[REDACTED])"
 }
 
@@ -93,21 +99,18 @@ data class AccountBusinessConnectionCurrentRecord(
     val connection: AccountBusinessConnection,
     val identityStatus: BusinessIdentityStatus,
     val enrichmentStatus: AccountBusinessConnectionEnrichmentStatus,
-    val enrichmentFailureCategory: AccountBusinessConnectionEnrichmentFailureCategory?,
     val primaryIndustry: AccountBusinessConnectionPrimaryIndustryRecord?,
+    val enrichmentRun: CompanyProfileEnrichmentRunResult,
 ) {
     init {
         require(connection.status == AccountBusinessConnectionStatus.ACTIVE) { "Current connection must be active" }
         require(connection.source == AccountBusinessConnectionSource.NUMBER_ONLY) { "Current connection must be number-only" }
         require(identityStatus == BusinessIdentityStatus.UNVERIFIED) { "Current connection identity must be unverified" }
-        require((enrichmentFailureCategory == null) == (enrichmentStatus != AccountBusinessConnectionEnrichmentStatus.FAILED)) {
-            "Only failed enrichment can expose a failure category"
-        }
     }
 
     override fun toString(): String =
         "AccountBusinessConnectionCurrentRecord(connectionId=${connection.id}, " +
-            "identityStatus=$identityStatus, enrichmentStatus=$enrichmentStatus, values=[REDACTED])"
+            "identityStatus=$identityStatus, enrichmentStatus=$enrichmentStatus, runId=${enrichmentRun.id}, values=[REDACTED])"
 }
 
 /** 파생 filter에서 사용자에게 보여줄 active 업종 마스터 최소 정보다. */

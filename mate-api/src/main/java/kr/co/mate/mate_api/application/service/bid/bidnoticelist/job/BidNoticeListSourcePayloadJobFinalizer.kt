@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollection
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunNoticeRecordCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.notice.constructioncapability.BidNoticeConstructionCapabilityLimitPersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
@@ -25,6 +26,7 @@ import org.springframework.transaction.annotation.Transactional
 class BidNoticeListSourcePayloadJobFinalizer(
     private val bidNoticePersistencePort: BidNoticePersistencePort,
     private val attachmentPersistencePort: BidNoticeAttachmentPersistencePort,
+    private val constructionCapabilityLimitPersistencePort: BidNoticeConstructionCapabilityLimitPersistencePort,
     private val sourcePayloadFailurePort: BidNoticeListSourcePayloadFailurePort,
     private val collectionRunNoticePort: NaraCollectionRunNoticePort,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
@@ -75,7 +77,7 @@ class BidNoticeListSourcePayloadJobFinalizer(
             )
         }
 
-        validateUpsertCommands(preparedResult)
+        BidNoticeListReplacementConsistency.validatePrepared(preparedResult)
         val upsertResult =
             try {
                 bidNoticePersistencePort.upsertAll(preparedResult.upsertCommands)
@@ -106,25 +108,14 @@ class BidNoticeListSourcePayloadJobFinalizer(
                     "jobId=${claim.jobId}, sourcePayloadId=${preparedResult.sourcePayloadId}",
             )
         }
-        val appliedCommands = preparedResult.upsertCommands.filter { it.key in upsertResult.appliedNoticeKeys }
-        if (appliedCommands.size != upsertResult.appliedNoticeKeys.size) {
-            throw NaraSourcePayloadJobPermanentException(
-                "공고 DB 반영 key와 recheck lifecycle 대상 건수가 일치하지 않습니다. " +
-                    "jobId=${claim.jobId}, appliedKeyCount=${upsertResult.appliedNoticeKeys.size}, " +
-                    "lifecycleTargetCount=${appliedCommands.size}",
-            )
-        }
-        bidNoticeResultRecheckLifecyclePort.synchronizeAppliedNotices(appliedCommands, preparedResult.processedAt)
-        val attachmentReplacements =
-            preparedResult.attachmentReplacements.filter { it.noticeKey in upsertResult.appliedNoticeKeys }
-        if (attachmentReplacements.size != upsertResult.appliedNoticeKeys.size) {
-            throw NaraSourcePayloadJobPermanentException(
-                "공고 DB 반영 key와 첨부파일 교체 대상 건수가 일치하지 않습니다. " +
-                    "jobId=${claim.jobId}, appliedKeyCount=${upsertResult.appliedNoticeKeys.size}, " +
-                    "attachmentReplacementCount=${attachmentReplacements.size}",
-            )
-        }
-        attachmentPersistencePort.replaceAll(attachmentReplacements)
+        val applied = BidNoticeListReplacementConsistency.selectApplied(preparedResult, upsertResult.appliedNoticeKeys)
+        bidNoticeResultRecheckLifecyclePort.synchronizeAppliedNotices(applied.upsertCommands, preparedResult.processedAt)
+        attachmentPersistencePort.replaceAll(applied.attachments)
+        constructionCapabilityLimitPersistencePort.replaceAll(
+            sourcePayloadId = preparedResult.sourcePayloadId,
+            processedAt = preparedResult.processedAt,
+            replacements = applied.constructionCapabilityLimits,
+        )
         recordCollectionRunNotices(preparedResult, upsertResult.activeNoticeKeys)
         sourcePayloadFailurePort.saveFailures(parseResult.itemFailures.map { it.toSaveCommand(preparedResult.sourcePayloadId) })
 
@@ -138,28 +129,6 @@ class BidNoticeListSourcePayloadJobFinalizer(
             excludedItemCount = 0,
             completedAt = preparedResult.processedAt,
         )
-    }
-
-    private fun validateUpsertCommands(preparedResult: BidNoticeListSourcePayloadPreparedResult.Page) {
-        val uniqueKeyCount =
-            preparedResult.upsertCommands
-                .map { it.key }
-                .distinct()
-                .size
-        if (uniqueKeyCount != preparedResult.upsertCommands.size) {
-            throw NaraSourcePayloadJobPermanentException(
-                "준비된 공고 저장 대상에 중복 key가 있습니다. sourcePayloadId=${preparedResult.sourcePayloadId}",
-            )
-        }
-        val upsertKeys = preparedResult.upsertCommands.map { it.key }.toSet()
-        val attachmentKeys = preparedResult.attachmentReplacements.map { it.noticeKey }
-        if (attachmentKeys.size != preparedResult.attachmentReplacements.distinctBy { it.noticeKey }.size ||
-            attachmentKeys.toSet() != upsertKeys
-        ) {
-            throw NaraSourcePayloadJobPermanentException(
-                "준비된 공고와 첨부파일 교체 대상 key가 일치하지 않습니다. sourcePayloadId=${preparedResult.sourcePayloadId}",
-            )
-        }
     }
 
     private fun recordCollectionRunNotices(

@@ -8,6 +8,7 @@ import io.swagger.v3.oas.models.responses.ApiResponse
 import io.swagger.v3.oas.models.security.SecurityRequirement
 import io.swagger.v3.oas.models.security.SecurityScheme
 import kr.co.mate.mate_api.adapter.input.web.auth.BrowserSessionController
+import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import org.springdoc.core.customizers.OperationCustomizer
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -71,6 +72,13 @@ class OpenApiConfig {
             return this
         }
 
+        if (handlerMethod.hasAccountPrincipal()) {
+            responses.addApiResponse("401", ApiResponse().description("사용자 access token 인증 실패"))
+            responses.addApiResponse("403", ApiResponse().description("회사 또는 기능 접근 권한 없음"))
+            addSecurityItem(SecurityRequirement().addList(USER_ACCESS_JWT))
+            return this
+        }
+
         if (handlerMethod.beanType == BrowserSessionController::class.java) {
             when (handlerMethod.method.name) {
                 "refresh" -> addSecurityItem(SecurityRequirement().addList(REFRESH_COOKIE_AUTH))
@@ -87,6 +95,8 @@ class OpenApiConfig {
 
     private fun HandlerMethod.isInternalOrAdminApi(): Boolean =
         beanType.requestMappingPaths().any { it.startsWith("/internal") || it.startsWith("/api/v1/admin") }
+
+    private fun HandlerMethod.hasAccountPrincipal(): Boolean = methodParameters.any { it.parameterType == AccountPrincipal::class.java }
 
     private fun Class<*>.requestMappingPaths(): List<String> =
         AnnotatedElementUtils
