@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollection
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationFailureSaveResult
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTechnicalStatus
@@ -61,6 +62,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
                 acceptancePort,
                 collectionRunPort,
                 technicalFailureService,
+                mock(AdminAuditEventRecorder::class.java),
                 Clock.fixed(FAILED_AT.toInstant(), ZoneOffset.UTC),
             )
         `when`(technicalFailureService.recordFailure(anyTechnicalCommand())).thenAnswer { invocation ->
@@ -290,6 +292,9 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
         processingToken = PROCESSING_TOKEN,
         processingStartedAt = FAILED_AT.minusMinutes(1),
         createdAt = FAILED_AT.minusMinutes(2),
+        requestedByPrincipal = "test-operator",
+        requestedByOperatorId = null,
+        completedAt = if (status == BidNoticeBaseAmountManualCollectionStatus.FAILED) FAILED_AT else null,
     )
 
     private fun technicalResult(requestKey: String) =

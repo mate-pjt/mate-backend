@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.industry.sourcepayload.parser
 
 import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParseErrorCode.INVALID_ENVELOPE
+import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParseErrorCode.INVALID_INCLUDED_LICENSE_RELATION
 import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParseErrorCode.ITEM_NOT_OBJECT
 import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParseErrorCode.MISSING_INDUSTRY_CODE
 import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParseErrorCode.MISSING_INDUSTRY_NAME
@@ -18,7 +19,9 @@ import java.time.format.DateTimeParseException
  * 이 parser는 DB 저장을 하지 않고, 원문 JSON 구조와 필수 업종 코드/명을 해석하는 책임만 가진다.
  */
 @Component
-class NaraIndustryMasterPayloadParser {
+class NaraIndustryMasterPayloadParser(
+    private val inclusionRelationParser: NaraIndustryInclusionRelationParser,
+) {
     /**
      * 나라장터 응답 envelope를 확인하고 업종 item 목록을 추출한다.
      */
@@ -73,7 +76,18 @@ class NaraIndustryMasterPayloadParser {
                 return batchFailure(MISSING_INDUSTRY_NAME, INDUSTRY_NAME, "업종명 indstrytyNm이 없습니다. itemIndex=$index", items.size)
             }
 
-            parsedItems += item.toParsedItem(index, code, name)
+            val includedLicenseText = item.fieldText(INCLUDED_LICENSE_TEXT)
+            val relationResult = inclusionRelationParser.parse(includedLicenseText, code)
+            if (!relationResult.isSuccess) {
+                return batchFailure(
+                    INVALID_INCLUDED_LICENSE_RELATION,
+                    INCLUDED_LICENSE_TEXT,
+                    "${relationResult.errorMessage} itemIndex=$index",
+                    items.size,
+                )
+            }
+
+            parsedItems += item.toParsedItem(index, code, name, includedLicenseText, relationResult.relations)
         }
 
         return NaraIndustryMasterParseResult(
@@ -87,6 +101,8 @@ class NaraIndustryMasterPayloadParser {
         index: Int,
         code: String,
         name: String,
+        includedLicenseText: String?,
+        inclusionRelations: List<NaraIndustryInclusionRelation>,
     ): NaraIndustryMasterParsedItem =
         NaraIndustryMasterParsedItem(
             itemIndex = index,
@@ -98,7 +114,8 @@ class NaraIndustryMasterPayloadParser {
             baseLawArticle = fieldText(BASE_LAW_ARTICLE) ?: fieldText(BASE_LAW_ARTICLE_ALT),
             baseLawUrl = fieldText(BASE_LAW_URL),
             relatedRegulation = fieldText(RELATED_REGULATION),
-            includedLicenseText = fieldText(INCLUDED_LICENSE_TEXT),
+            includedLicenseText = includedLicenseText,
+            inclusionRelations = inclusionRelations,
             isActive = fieldText(INDUSTRY_USE_YN)?.equals("N", ignoreCase = true) != true,
             registeredAt = fieldText(INDUSTRY_REGISTERED_AT).toNaraDateTimeOrNull(),
             changedAt = fieldText(INDUSTRY_CHANGED_AT).toNaraDateTimeOrNull(),

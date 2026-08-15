@@ -24,4 +24,7 @@ enum class NaraBidNoticeParticipationRegionParseErrorCode {
 
     /** 제한순번이 숫자가 아니거나 0 이하 값이다. */
     INVALID_LIMIT_SEQUENCE_NO,
+
+    /** 등록일시가 존재하지만 나라장터 시각 형식으로 해석할 수 없다. */
+    INVALID_REGISTRATION_DATE,
 }

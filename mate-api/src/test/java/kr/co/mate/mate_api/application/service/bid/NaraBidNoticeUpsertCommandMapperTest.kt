@@ -11,6 +11,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.math.BigDecimal
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 
@@ -32,6 +33,7 @@ class NaraBidNoticeUpsertCommandMapperTest {
                 qualificationRegistrationDeadlineAt = null,
                 contractMethod = ContractMethod.GENERAL,
                 successfulBidMethod = null,
+                lowerBoundRate = BigDecimal("87.745"),
                 status = BidNoticeStatus.NORMAL,
                 noticeChangedAt = null,
                 changeReason = null,
@@ -53,6 +55,7 @@ class NaraBidNoticeUpsertCommandMapperTest {
                           "presmptPrce": 120000,
                           "bidPrtcptLmtYn": "Y",
                           "rgnDutyJntcontrctYn": "Y",
+                          "cnstrtsiteRgnNm": "경상남도 밀양시",
                           "pqEvalYn": "Y",
                           "dtlsBidYn": "Y"
                         }
@@ -72,8 +75,10 @@ class NaraBidNoticeUpsertCommandMapperTest {
         assertThat(command.openDate).isEqualTo(LocalDateTime.of(2026, 6, 25, 10, 30))
         assertThat(command.orderAgencyName).isEqualTo("원본 공고기관")
         assertThat(command.demandAgencyName).isEqualTo("원본 수요기관")
+        assertThat(command.orderingRegionName).isEqualTo("경상남도 밀양시")
         assertThat(command.budgetAmount?.longValue()).isEqualTo(150_000L)
         assertThat(command.estimatedPrice?.longValue()).isEqualTo(120_000L)
+        assertThat(command.lowerBoundRate).isEqualByComparingTo(BigDecimal("87.745"))
         assertThat(command.isLocalRestricted).isTrue()
         assertThat(command.isJointVentureMandatory).isTrue()
         assertThat(command.isPqRequired).isTrue()

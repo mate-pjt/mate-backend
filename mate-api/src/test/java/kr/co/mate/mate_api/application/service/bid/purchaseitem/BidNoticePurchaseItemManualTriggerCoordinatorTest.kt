@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.ManualCollectio
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.ManualCollectionTriggerTransientException
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.PurchaseItemManualCollectionRecord
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.PurchaseItemManualTriggerSubmission
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualTriggerStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -93,7 +94,8 @@ class BidNoticePurchaseItemManualTriggerCoordinatorTest {
             ),
         ).thenReturn(true)
 
-        BidNoticePurchaseItemManualTriggerTransaction(manual, run).markPermanentFailure(SUBMISSION, 403, NOW)
+        BidNoticePurchaseItemManualTriggerTransaction(manual, run, mock(AdminAuditEventRecorder::class.java))
+            .markPermanentFailure(SUBMISSION, 403, NOW)
 
         inOrder(manual, run).apply {
             verify(manual).findByIdForUpdate(REQUEST_ID)
@@ -109,7 +111,8 @@ class BidNoticePurchaseItemManualTriggerCoordinatorTest {
         val run = mock(NaraCollectionRunPort::class.java)
         `when`(manual.findByIdForUpdate(REQUEST_ID)).thenReturn(record().copy(triggerSubmissionToken = UUID.randomUUID()))
 
-        BidNoticePurchaseItemManualTriggerTransaction(manual, run).markPermanentFailure(SUBMISSION, 400, NOW)
+        BidNoticePurchaseItemManualTriggerTransaction(manual, run, mock(AdminAuditEventRecorder::class.java))
+            .markPermanentFailure(SUBMISSION, 400, NOW)
 
         verify(manual).findByIdForUpdate(REQUEST_ID)
         verifyNoMoreInteractions(manual)
@@ -151,6 +154,8 @@ class BidNoticePurchaseItemManualTriggerCoordinatorTest {
                 BidNoticePurchaseItemManualTriggerStatus.SUBMITTING,
                 SUBMISSION_TOKEN,
                 NOW.minusMinutes(1),
+                null,
+                "test-operator",
                 null,
             )
     }

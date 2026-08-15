@@ -33,11 +33,12 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
         noticeAgencyOfficerEmail = noticeAgencyOfficerEmail,
         demandAgencyName = rawItem.fieldText(DMINSTT_NM) ?: "",
         demandAgencyOfficerEmail = demandAgencyOfficerEmail,
-        orderingRegionName = orderingRegionName(rawItem.fieldText(RGN_DUTY_JNTCONTRCT_YN)),
+        orderingRegionName = rawItem.fieldText(CNSTR_SITE_RGN_NM)?.trim()?.takeIf(String::isNotEmpty),
         budgetAmount = rawItem.fieldLong(ASIGN_BDGT_AMT).toMoneyOrZero(),
         estimatedPrice = rawItem.fieldLong(PRESMPT_PRCE).toMoneyOrZero(),
         contractMethod = contractMethod,
         successfulBidMethod = successfulBidMethod,
+        lowerBoundRate = lowerBoundRate,
         isLocalRestricted = rawItem.fieldText(BID_PRTCPT_LMT_YN).isYes(),
         isPqRequired = rawItem.fieldText(PQ_EVAL_YN).isYes(),
         isJointVentureMandatory = rawItem.fieldText(RGN_DUTY_JNTCONTRCT_YN).isYes(),
@@ -65,13 +66,6 @@ private fun Long?.toMoneyOrZero(): Money = this?.let(Money::wons) ?: Money.ZERO
 
 private fun String?.isYes(): Boolean = this == YES
 
-private fun orderingRegionName(rgnDutyJntcontrctYn: String?): String? =
-    if (rgnDutyJntcontrctYn != null) {
-        UNKNOWN_REGION_NAME
-    } else {
-        null
-    }
-
 private fun JsonNode.fieldText(fieldName: String): String? = path(fieldName).textOrNull()
 
 private fun JsonNode.fieldLong(fieldName: String): Long? {
@@ -91,8 +85,6 @@ private fun JsonNode.textOrNull(): String? =
     }
 
 private const val YES = "Y"
-private const val UNKNOWN_REGION_NAME = "기타(API 추가조회 필요)"
-
 private const val BID_METHD_NM = "bidMethdNm"
 private const val BID_BEGIN_DT = "bidBeginDt"
 private const val BID_CLSE_DT = "bidClseDt"
@@ -103,6 +95,7 @@ private const val ASIGN_BDGT_AMT = "asignBdgtAmt"
 private const val PRESMPT_PRCE = "presmptPrce"
 private const val BID_PRTCPT_LMT_YN = "bidPrtcptLmtYn"
 private const val RGN_DUTY_JNTCONTRCT_YN = "rgnDutyJntcontrctYn"
+private const val CNSTR_SITE_RGN_NM = "cnstrtsiteRgnNm"
 private const val PQ_EVAL_YN = "pqEvalYn"
 private const val DTLS_BID_YN = "dtlsBidYn"
 

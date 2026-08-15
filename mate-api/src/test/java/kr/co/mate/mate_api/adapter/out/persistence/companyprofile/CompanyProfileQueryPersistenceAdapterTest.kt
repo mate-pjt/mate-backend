@@ -203,7 +203,7 @@ class CompanyProfileQueryPersistenceAdapterTest {
     }
 
     @Test
-    fun `V62는 승인된 두 partial and temporal index 정의만 추가한다`() {
+    fun `V68는 승인된 두 partial and temporal index 정의만 추가한다`() {
         val definitions =
             jdbc
                 .query(

@@ -96,7 +96,7 @@ class IndustryReferenceResolutionMigrationTest {
 
     @Test
     fun `기존 target 이름과 metadata는 표기 차이가 있어도 덮어쓰지 않는다`() {
-        flyway(target = "54").migrate()
+        flyway(target = "60").migrate()
         jdbc.update(
             """
             INSERT INTO industries (code, name, classification_code, base_law_name, is_active)
@@ -146,7 +146,7 @@ class IndustryReferenceResolutionMigrationTest {
     }
 
     @Test
-    fun `V55 index와 constraint는 active deterministic lookup 계약을 선언한다`() {
+    fun `V61 index와 constraint는 active deterministic lookup 계약을 선언한다`() {
         flyway().migrate()
 
         val indexes =

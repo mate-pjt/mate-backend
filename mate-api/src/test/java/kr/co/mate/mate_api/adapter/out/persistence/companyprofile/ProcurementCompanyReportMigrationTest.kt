@@ -30,7 +30,7 @@ class ProcurementCompanyReportMigrationTest {
     }
 
     @Test
-    fun `V56은 report ingest가 소유하는 여섯 table만 생성한다`() {
+    fun `V62은 report ingest가 소유하는 여섯 table만 생성한다`() {
         val tables =
             jdbc.queryForList(
                 """
@@ -77,7 +77,7 @@ class ProcurementCompanyReportMigrationTest {
     }
 
     @Test
-    fun `V56은 bounded text digest amount count status와 lifecycle 제약을 선언한다`() {
+    fun `V62은 bounded text digest amount count status와 lifecycle 제약을 선언한다`() {
         val definitions =
             jdbc
                 .queryForList(

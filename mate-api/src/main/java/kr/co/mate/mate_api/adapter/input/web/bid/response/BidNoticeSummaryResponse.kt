@@ -5,6 +5,9 @@ import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStat
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustryReferenceStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustrySource
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLowerBoundRateStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
@@ -62,6 +65,8 @@ data class BidNoticeSummaryResponse(
     val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
     @field:Schema(description = "낙찰하한율", example = "87.745")
     val lowerBoundRate: BigDecimal?,
+    @field:Schema(description = "나라장터 낙찰하한율 제공 상태", example = "PROVIDED")
+    val lowerBoundRateStatus: BidNoticeLowerBoundRateStatus,
     @field:Schema(description = "참가가능지역 수집 상태", example = "HAS_ROWS")
     val participationRegionStatus: BidNoticeEnrichmentStatus,
     @field:Schema(description = "목록 화면 표시용 참가가능지역 문구. NO_ROWS이면 지역 제한 없음으로 내려간다.", example = "대전광역시 외 1개")
@@ -89,6 +94,8 @@ data class IndustrySummaryResponse(
     val code: String?,
     val name: String,
     val mappedToMaster: Boolean,
+    val referenceStatus: BidNoticeIndustryReferenceStatus,
+    val sources: List<BidNoticeIndustrySource>,
 )
 
 /**

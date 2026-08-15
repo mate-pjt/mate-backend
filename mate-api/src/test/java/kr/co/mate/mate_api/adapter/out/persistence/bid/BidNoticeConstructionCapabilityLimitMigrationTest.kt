@@ -24,12 +24,12 @@ class BidNoticeConstructionCapabilityLimitMigrationTest {
     fun setUp() {
         jdbc = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
         flyway().clean()
-        migrateTo(63)
-        migrateTo(64)
+        migrateTo(69)
+        migrateTo(70)
     }
 
     @Test
-    @DisplayName("V64는 V8과 분리된 sibling table과 current 조회 index만 만든다")
+    @DisplayName("V70는 V8과 분리된 sibling table과 current 조회 index만 만든다")
     fun migrate_createsSeparateTableWithoutV8ForeignKey() {
         assertThat(jdbc.queryForObject("SELECT to_regclass('bid_notice_construction_capability_limits')", String::class.java))
             .isEqualTo("bid_notice_construction_capability_limits")
@@ -88,7 +88,7 @@ class BidNoticeConstructionCapabilityLimitMigrationTest {
     }
 
     @Test
-    @DisplayName("V64는 mapping shape와 target provenance와 active position을 각각 강제한다")
+    @DisplayName("V70는 mapping shape와 target provenance와 active position을 각각 강제한다")
     fun constraints_rejectInvalidShapesAndDuplicateCurrentPosition() {
         val fixture = fixture()
         val wrongMappingTargetIndustryId = industryId("4991")
@@ -135,7 +135,7 @@ class BidNoticeConstructionCapabilityLimitMigrationTest {
         val bidNoticeId =
             required(
                 jdbc.queryForObject(
-                    "INSERT INTO bid_notices(bid_ntce_no,bid_ntce_ord,notice_name,bid_type,status) VALUES ('MAT77-V64','00','migration fixture','CONSTRUCTION','NORMAL') RETURNING id",
+                    "INSERT INTO bid_notices(bid_ntce_no,bid_ntce_ord,notice_name,bid_type,status) VALUES ('MAT77-V70','00','migration fixture','CONSTRUCTION','NORMAL') RETURNING id",
                     Long::class.java,
                 ),
             )
@@ -187,7 +187,7 @@ class BidNoticeConstructionCapabilityLimitMigrationTest {
                 RETURNING id
                 """.trimIndent(),
                 Long::class.java,
-                "v64-$suffix",
+                "v70-$suffix",
             ),
         )
 

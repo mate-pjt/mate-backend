@@ -24,14 +24,14 @@ class CompanyProfileProposalDecisionMigrationTest {
     @BeforeEach
     fun setUp() {
         dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-        flyway("62").clean()
-        flyway("62").migrate()
+        flyway("68").clean()
+        flyway("68").migrate()
         jdbc = JdbcTemplate(dataSource)
-        flyway("63").migrate()
+        flyway("69").migrate()
     }
 
     @Test
-    fun `V63 item version과 proposal 조회 index를 추가한다`() {
+    fun `V69 item version과 proposal 조회 index를 추가한다`() {
         assertThat(
             jdbc.queryForObject(
                 "SELECT column_default FROM information_schema.columns WHERE table_name='company_profile_change_proposal_items' AND column_name='version'",
@@ -62,7 +62,7 @@ class CompanyProfileProposalDecisionMigrationTest {
     }
 
     @Test
-    fun `V63 report accepted ADD와 REMOVE provenance shape은 valid와 invalid를 구분한다`() {
+    fun `V69 report accepted ADD와 REMOVE provenance shape은 valid와 invalid를 구분한다`() {
         val fixture = reportFixture()
         val activeCapability = insertCapability(fixture, active = true, observationId = fixture.capabilityObservationId, suffix = "active")
         val removedCapability = insertCapability(fixture, active = false, observationId = null, suffix = "removed")
@@ -88,7 +88,7 @@ class CompanyProfileProposalDecisionMigrationTest {
     }
 
     @Test
-    fun `V63 NARA REMOVE와 representative NONE shape은 observation 부재만 허용한다`() {
+    fun `V69 NARA REMOVE와 representative NONE shape은 observation 부재만 허용한다`() {
         val fixture = naraFixture()
         val validMembership = insertAcceptedMembership(fixture, deleted = true, observationId = null)
         insertMembershipHistory(fixture, validMembership, "REMOVE", null)

@@ -46,7 +46,10 @@ class BidNoticeParticipationRegionSourcePayloadPreparationService(
         return BidNoticeParticipationRegionSourcePayloadPreparedResult.Normalize(
             BidNoticeParticipationRegionNormalizeCommand(
                 sourcePayloadId = saved.id,
-                parsedItems = scoped.items.map { item -> item.toNormalizeItem(regionMatcher.match(item.rawRegionName)) },
+                parsedItems =
+                    scoped.items.map { item ->
+                        item.toNormalizeItem(regionMatcher.match(item.rawRegionName, item.regionReferenceDate))
+                    },
                 itemFailures = scoped.failures.map { failure -> failure.toNormalizeFailure() },
                 itemCount = parseResult.itemCount,
                 normalizedAt = preparedAt,

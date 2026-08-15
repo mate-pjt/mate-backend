@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.application.port.input.bid.notice.result
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustryReferenceStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustrySource
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -82,6 +84,7 @@ data class BidNoticeDetailResult(
         val successfulBidMethod: String?,
         val jointVentureMethod: String?,
         val industries: List<Industry> = emptyList(),
+        val licenseLimitStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
         val participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
         val participationRegionDisplayName: String? = null,
         val participationRegions: List<ParticipationRegion> = emptyList(),
@@ -99,6 +102,9 @@ data class BidNoticeDetailResult(
         val code: String? = null,
         val name: String,
         val mappedToMaster: Boolean = false,
+        val referenceStatus: BidNoticeIndustryReferenceStatus =
+            if (mappedToMaster) BidNoticeIndustryReferenceStatus.ACTIVE else BidNoticeIndustryReferenceStatus.UNMAPPED,
+        val sources: Set<BidNoticeIndustrySource> = setOf(BidNoticeIndustrySource.NOTICE_API),
     )
 
     data class ParticipationRegion(

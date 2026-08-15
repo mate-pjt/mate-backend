@@ -79,6 +79,8 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.items[0].bidBeginAt").value("2026-06-25T10:00:00+09:00"))
             .andExpect(jsonPath("$.data.items[0].bidCloseAt").value("2026-07-01T10:00:00+09:00"))
             .andExpect(jsonPath("$.data.items[0].budgetAmount").value(83_100_000))
+            .andExpect(jsonPath("$.data.items[0].lowerBoundRate").value(87.745))
+            .andExpect(jsonPath("$.data.items[0].lowerBoundRateStatus").value("PROVIDED"))
             .andExpect(jsonPath("$.data.items[0].baseAmountPublicationStatus").value("UNCHECKED"))
             .andExpect(jsonPath("$.data.items[0].aValueAcquisitionStatus").value("WAITING_BASE_AMOUNT"))
             .andExpect(jsonPath("$.data.page").value(1))
@@ -230,6 +232,7 @@ class BidNoticeQueryControllerTest {
                             budgetAmount = null,
                             estimatedPrice = null,
                             basePrice = null,
+                            lowerBoundRate = null,
                         ),
                     ),
                 page = 0,
@@ -247,6 +250,8 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.items[0].budgetAmount").value(nullValue()))
             .andExpect(jsonPath("$.data.items[0].estimatedPrice").value(nullValue()))
             .andExpect(jsonPath("$.data.items[0].basePrice").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[0].lowerBoundRate").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[0].lowerBoundRateStatus").value("NOT_PROVIDED"))
     }
 
     @Test
@@ -284,6 +289,8 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.header.changeReason").value("공동수급협정서 접수 여부 변경"))
             .andExpect(jsonPath("$.data.amount.budgetAmount").value(83_100_000))
             .andExpect(jsonPath("$.data.amount.estimatedPrice").value(80_900_909))
+            .andExpect(jsonPath("$.data.amount.lowerBoundRate").value(87.745))
+            .andExpect(jsonPath("$.data.amount.lowerBoundRateStatus").value("PROVIDED"))
             .andExpect(jsonPath("$.data.amount.pureConstructionCost").value(10_355_375))
             .andExpect(jsonPath("$.data.amount.baseAmountPublicationStatus").value("UNCHECKED"))
             .andExpect(jsonPath("$.data.amount.aValueAcquisitionStatus").value("WAITING_BASE_AMOUNT"))
@@ -329,6 +336,7 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.amount.estimatedPrice").value(nullValue()))
             .andExpect(jsonPath("$.data.amount.basePrice").value(nullValue()))
             .andExpect(jsonPath("$.data.amount.lowerBoundRate").value(nullValue()))
+            .andExpect(jsonPath("$.data.amount.lowerBoundRateStatus").value("NOT_PROVIDED"))
             .andExpect(jsonPath("$.data.amount.pureConstructionCost").value(nullValue()))
             .andExpect(jsonPath("$.data.amount.baseAmountPublicationStatus").value("UNCHECKED"))
             .andExpect(jsonPath("$.data.amount.aValueAcquisitionStatus").value("WAITING_BASE_AMOUNT"))
@@ -493,6 +501,7 @@ class BidNoticeQueryControllerTest {
         budgetAmount: Money? = Money.wons(83_100_000L),
         estimatedPrice: Money? = Money.wons(80_900_909L),
         basePrice: Money? = null,
+        lowerBoundRate: BigDecimal? = BigDecimal("87.745"),
     ): BidNoticeSummaryResult =
         BidNoticeSummaryResult(
             id = 101L,
@@ -511,7 +520,7 @@ class BidNoticeQueryControllerTest {
             basePrice = basePrice,
             baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
             aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
-            lowerBoundRate = BigDecimal("87.745"),
+            lowerBoundRate = lowerBoundRate,
         )
 
     private fun detailResult(): BidNoticeDetailResult =

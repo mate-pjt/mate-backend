@@ -34,7 +34,7 @@ class CompanyProfileEnrichmentFoundationMigrationTest {
     }
 
     @Test
-    fun `V54는 run step 상태와 동시성 index의 승인된 계약을 선언한다`() {
+    fun `V60는 run step 상태와 동시성 index의 승인된 계약을 선언한다`() {
         val tables =
             jdbc.queryForList(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'",

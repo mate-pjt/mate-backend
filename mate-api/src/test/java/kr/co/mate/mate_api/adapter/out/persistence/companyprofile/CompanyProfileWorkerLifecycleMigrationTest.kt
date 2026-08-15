@@ -29,7 +29,7 @@ class CompanyProfileWorkerLifecycleMigrationTest {
     }
 
     @Test
-    fun `V58은 cross-admin ledger와 G2B snapshot shape 및 expired attempt index를 강제한다`() {
+    fun `V64은 cross-admin ledger와 G2B snapshot shape 및 expired attempt index를 강제한다`() {
         val companyId = insertCompany("7012345679")
         val adminA = insertAccount()
         val adminB = insertAccount()
@@ -55,8 +55,8 @@ class CompanyProfileWorkerLifecycleMigrationTest {
     }
 
     @Test
-    fun `V58 backfill은 최신 authoritative snapshot 한 건과 활성 등록 회사 upper bound만 사용한다`() {
-        migrateTo57()
+    fun `V64 backfill은 최신 authoritative snapshot 한 건과 활성 등록 회사 upper bound만 사용한다`() {
+        migrateTo63()
         val companyId = insertCompany("7112345678")
         val accountId = insertAccount()
         insertMembership(accountId, companyId)
@@ -83,7 +83,7 @@ class CompanyProfileWorkerLifecycleMigrationTest {
 
     @Test
     fun `활성 등록 회사가 없는 backfill job은 upper bound 0으로 생성된다`() {
-        migrateTo57()
+        migrateTo63()
         val snapshotId = insertProcessedSnapshot(LocalDate.of(2026, 8, 13), "d".repeat(64))
 
         migrateAll(clean = false)
@@ -119,7 +119,7 @@ class CompanyProfileWorkerLifecycleMigrationTest {
         }.isInstanceOf(DataAccessException::class.java)
     }
 
-    private fun migrateTo57() {
+    private fun migrateTo63() {
         Flyway
             .configure()
             .dataSource(dataSource)
@@ -131,7 +131,7 @@ class CompanyProfileWorkerLifecycleMigrationTest {
             .configure()
             .dataSource(dataSource)
             .locations(MIGRATION_LOCATION)
-            .target("57")
+            .target("63")
             .load()
             .migrate()
     }

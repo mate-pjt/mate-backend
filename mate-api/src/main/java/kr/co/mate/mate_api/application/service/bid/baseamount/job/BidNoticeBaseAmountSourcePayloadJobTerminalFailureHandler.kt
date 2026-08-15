@@ -1,10 +1,14 @@
 package kr.co.mate.mate_api.application.service.bid.baseamount.job
 
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditFailureReason
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionFailCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
+import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureCommand
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureService
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
@@ -25,6 +29,7 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandler(
     private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
     private val collectionRunPort: NaraCollectionRunPort,
     private val technicalFailureService: BidNoticeBaseAmountTechnicalFailureService,
+    private val auditRecorder: AdminAuditEventRecorder,
 ) : NaraSourcePayloadJobTerminalFailureHandler {
     override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.BASE_AMOUNT
 
@@ -102,6 +107,12 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandler(
                     errorMessage = context.errorMessage,
                     failedAt = context.failedAt,
                 ),
+            )
+            auditRecorder.recordTerminal(
+                it.toAdminAuditContext(),
+                AdminAuditResult.FAILED,
+                AdminAuditFailureReason.SOURCE_JOB_TERMINAL_FAILED,
+                context.failedAt,
             )
         }
     }

@@ -164,6 +164,7 @@ internal fun BidNoticeDetailReadModel.toDetailResult(): BidNoticeDetailResult =
                 successfulBidMethod = successfulBidMethod,
                 jointVentureMethod = jointVentureMethod,
                 industries = industries.map { it.toDetailResult() },
+                licenseLimitStatus = licenseLimitStatus,
                 participationRegionStatus = participationRegionStatus,
                 participationRegionDisplayName = participationRegionDisplayName,
                 participationRegions = participationRegions.map { it.toDetailResult() },
@@ -198,7 +199,13 @@ private fun BidNoticeParticipationRegionReadModel.toDetailResult(): BidNoticeDet
     )
 
 private fun BidNoticeIndustryReadModel.toSummaryResult(): IndustrySummaryResult =
-    IndustrySummaryResult(code = code, name = name, mappedToMaster = mappedToMaster)
+    IndustrySummaryResult(
+        code = code,
+        name = name,
+        mappedToMaster = mappedToMaster,
+        referenceStatus = referenceStatus,
+        sources = sources,
+    )
 
 private fun BidNoticeResultSummaryReadModel.toSummaryResult(): BidNoticeResultSummaryResult =
     BidNoticeResultSummaryResult(
@@ -211,4 +218,10 @@ private fun BidNoticeResultSummaryReadModel.toSummaryResult(): BidNoticeResultSu
     )
 
 private fun BidNoticeIndustryReadModel.toDetailResult(): BidNoticeDetailResult.Industry =
-    BidNoticeDetailResult.Industry(code = code, name = name, mappedToMaster = mappedToMaster)
+    BidNoticeDetailResult.Industry(
+        code = code,
+        name = name,
+        mappedToMaster = mappedToMaster,
+        referenceStatus = referenceStatus,
+        sources = sources,
+    )

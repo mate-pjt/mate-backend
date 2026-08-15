@@ -56,6 +56,7 @@ data class BidNoticeDetailReadModel(
     val noticeAgencyOfficerPhone: String? = null,
     val noticeAgencyOfficerEmail: String? = null,
     val demandAgencyOfficerEmail: String? = null,
+    val licenseLimitStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
     val participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
     val participationRegionDisplayName: String? = null,
     val participationRegions: List<BidNoticeParticipationRegionReadModel> = emptyList(),

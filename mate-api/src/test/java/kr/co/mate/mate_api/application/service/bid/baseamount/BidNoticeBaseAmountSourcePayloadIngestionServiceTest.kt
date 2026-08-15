@@ -654,6 +654,9 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
             processingToken = MANUAL_PROCESSING_TOKEN,
             processingStartedAt = OffsetDateTime.parse("2026-07-25T10:20:00+09:00"),
             createdAt = OffsetDateTime.parse("2026-07-25T10:00:00+09:00"),
+            requestedByPrincipal = "test-operator",
+            requestedByOperatorId = null,
+            completedAt = null,
         )
 
     private fun jobResult(

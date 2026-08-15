@@ -188,6 +188,7 @@ class NaraBidNoticeListPayloadParser(
                                 qualificationRegistrationDeadlineAt = displayMetadata.qualificationRegistrationDeadlineAt,
                                 contractMethod = displayMetadata.contractMethod,
                                 successfulBidMethod = displayMetadata.successfulBidMethod,
+                                lowerBoundRate = displayMetadata.lowerBoundRate,
                                 status = changeMetadata.status,
                                 noticeChangedAt = changeMetadata.noticeChangedAt,
                                 changeReason = changeMetadata.changeReason,

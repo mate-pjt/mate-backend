@@ -1,19 +1,16 @@
 package kr.co.mate.mate_api.application.service.industry.sourcepayload
 
-import kr.co.mate.mate_api.application.port.input.industry.IndustryMasterUseCase
+import kr.co.mate.mate_api.application.port.input.industry.IndustryMasterSourcePayloadNormalizationUseCase
+import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterSourcePayloadNormalizationCommand
 import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterUpsertCommand
-import kr.co.mate.mate_api.application.port.input.industry.query.IndustrySearchQuery
-import kr.co.mate.mate_api.application.port.input.industry.result.IndustryCategoryResult
-import kr.co.mate.mate_api.application.port.input.industry.result.IndustryFilterCategoryListResult
-import kr.co.mate.mate_api.application.port.input.industry.result.IndustryMasterResult
 import kr.co.mate.mate_api.application.port.input.industry.result.IndustryMasterUpsertResult
-import kr.co.mate.mate_api.application.port.input.industry.result.IndustrySearchResult
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestCommand
 import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.IndustrySourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.command.IndustrySourcePayloadInsertCommand
 import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.command.IndustrySourcePayloadMarkFailedCommand
 import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.command.IndustrySourcePayloadMarkProcessedCommand
 import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.result.IndustrySourcePayloadResult
+import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryInclusionRelationParser
 import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterPayloadParser
 import kr.co.mate.mate_api.domain.industry.entity.enums.IndustrySourcePayloadStatus
 import org.assertj.core.api.Assertions.assertThat
@@ -203,12 +200,12 @@ class IndustrySourcePayloadIngestionServiceTest {
 
     private fun service(
         port: IndustrySourcePayloadPort,
-        industryUseCase: IndustryMasterUseCase,
+        industryUseCase: IndustryMasterSourcePayloadNormalizationUseCase,
     ): IndustrySourcePayloadIngestionService =
         IndustrySourcePayloadIngestionService(
             sourcePayloadPort = port,
-            payloadParser = NaraIndustryMasterPayloadParser(),
-            industryMasterUseCase = industryUseCase,
+            payloadParser = NaraIndustryMasterPayloadParser(NaraIndustryInclusionRelationParser()),
+            normalizationUseCase = industryUseCase,
             clock = clock,
         )
 
@@ -251,28 +248,14 @@ class IndustrySourcePayloadIngestionServiceTest {
     private class FakeIndustryMasterUseCase(
         private val upsertResult: IndustryMasterUpsertResult = IndustryMasterUpsertResult.empty(),
         private val exception: Exception? = null,
-    ) : IndustryMasterUseCase {
+    ) : IndustryMasterSourcePayloadNormalizationUseCase {
         val upsertCommands = mutableListOf<IndustryMasterUpsertCommand>()
 
-        override fun upsertAll(commands: List<IndustryMasterUpsertCommand>): IndustryMasterUpsertResult {
-            upsertCommands += commands
+        override fun normalize(command: IndustryMasterSourcePayloadNormalizationCommand): IndustryMasterUpsertResult {
+            upsertCommands += command.items.map { it.industry }
             exception?.let { throw it }
             return upsertResult
         }
-
-        override fun upsert(command: IndustryMasterUpsertCommand): IndustryMasterUpsertResult = upsertAll(listOf(command))
-
-        override fun getIndustryByCode(code: String): IndustryMasterResult? = null
-
-        override fun getCategories(): List<IndustryCategoryResult> = emptyList()
-
-        override fun getFilterCategories(): IndustryFilterCategoryListResult = IndustryFilterCategoryListResult(emptyList())
-
-        override fun searchIndustries(query: IndustrySearchQuery): IndustrySearchResult =
-            IndustrySearchResult(
-                items = emptyList(),
-                totalCount = 0,
-            )
     }
 
     private fun command(payloadJson: JsonNode): IndustrySourcePayloadIngestCommand =

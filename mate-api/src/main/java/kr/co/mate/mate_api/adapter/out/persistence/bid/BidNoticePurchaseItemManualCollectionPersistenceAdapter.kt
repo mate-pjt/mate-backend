@@ -351,6 +351,11 @@ class BidNoticePurchaseItemManualCollectionPersistenceAdapter(
             row[BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.TRIGGER_SUBMISSION_TOKEN],
             row[BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.TRIGGER_SUBMISSION_STARTED_AT],
             row[BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.NEXT_RETRY_AT],
+            required(
+                row[BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.REQUESTED_BY_PRINCIPAL],
+                "수동 요청자 principal이 없습니다.",
+            ),
+            row[BID_NOTICE_PURCHASE_ITEM_MANUAL_COLLECTION_REQUESTS.REQUESTED_BY_OPERATOR_ID],
         )
 
     private fun currentSubmissionCondition(submission: PurchaseItemManualTriggerSubmission): Condition =

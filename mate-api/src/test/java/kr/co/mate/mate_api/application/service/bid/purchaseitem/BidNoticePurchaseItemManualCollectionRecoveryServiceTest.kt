@@ -159,6 +159,8 @@ class BidNoticePurchaseItemManualCollectionRecoveryServiceTest {
                 null,
                 null,
                 NOW.minusHours(2),
+                requestedByPrincipal = "test-operator",
+                requestedByOperatorId = null,
             )
 
         fun readiness(

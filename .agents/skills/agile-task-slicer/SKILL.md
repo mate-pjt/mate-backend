@@ -1,22 +1,24 @@
 ---
 name: agile-task-slicer
-description: Use when turning an approved implementation plan or test matrix into workflow-specific logical slices for incremental implementation or testing.
+description: Break one approved PR slice or test matrix into small coding or test steps.
 ---
 
 # Agile Task Slicer
 
-Create logical, verifiable slices without writing production or test code.
+A coding step is smaller than a PR slice and stays inside the same Linear child issue.
 
 ## Workflow
 
-1. Confirm the active workflow already ran `.agents/bin/refresh-rules`; rerun it only when the workflow or session changed.
-2. Read the approved plan or test matrix.
-3. Group work into slices that are small enough to validate but not one-test-method tiny.
-4. Separate layers when the test workflow needs layer-specific execution.
-5. Add a validation checkpoint to each major slice.
-6. Present the slice list to the user for approval.
-7. If persistent status is needed, keep it short in Linear or the final response.
+1. Read the approved issue-specific plan or test matrix.
+2. Group work by one behavior, responsibility, or test risk.
+3. Give each step an expected file area and focused validation command.
+4. Order steps so every checkpoint leaves the worktree understandable and testable.
+5. Present the short step list for approval when the active workflow requires it.
 
-## Stop Condition
+## Output
 
-Stop after producing the approved slice proposal. Do not implement code.
+- Step label
+- Outcome
+- Expected files
+- Risk addressed
+- Focused validation

@@ -35,7 +35,7 @@ class PublicProcurementPerformanceMigrationTest {
     }
 
     @Test
-    fun `V60 SUCCESS cursor는 observation FK와 acquisition mode를 강제한다`() {
+    fun `V66 SUCCESS cursor는 observation FK와 acquisition mode를 강제한다`() {
         val fixture = insertProcessingAdminFixture()
 
         assertThrows<DataAccessException> {
@@ -74,7 +74,7 @@ class PublicProcurementPerformanceMigrationTest {
     }
 
     @Test
-    fun `V60 SUCCESS cursor는 observation ID와 exact 같은 기간만 연결한다`() {
+    fun `V66 SUCCESS cursor는 observation ID와 exact 같은 기간만 연결한다`() {
         val fixture = insertProcessingAdminFixture()
         val otherPeriodObservationId =
             insertObservation(
@@ -102,7 +102,7 @@ class PublicProcurementPerformanceMigrationTest {
     }
 
     @Test
-    fun `V60 observation은 company ownership만 null에서 한 번 설정할 수 있다`() {
+    fun `V66 observation은 company ownership만 null에서 한 번 설정할 수 있다`() {
         val fixture = insertProcessingAdminFixture()
         val observationId = insertObservation(fixture, null)
 
@@ -129,7 +129,7 @@ class PublicProcurementPerformanceMigrationTest {
     }
 
     @Test
-    fun `V60 period attempt와 numeric bounds를 DB에서 거부한다`() {
+    fun `V66 period attempt와 numeric bounds를 DB에서 거부한다`() {
         val fixture = insertProcessingAdminFixture()
 
         assertThrows<DataAccessException> {

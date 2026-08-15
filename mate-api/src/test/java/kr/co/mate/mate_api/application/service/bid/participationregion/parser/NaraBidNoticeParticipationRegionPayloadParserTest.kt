@@ -24,6 +24,7 @@ class NaraBidNoticeParticipationRegionPayloadParserTest {
         assertThat(first.bidNtceOrd).isEqualTo("000")
         assertThat(first.limitSequenceNo).isEqualTo(1)
         assertThat(first.rawRegionName).isEqualTo("전라남도 고흥군")
+        assertThat(first.regionReferenceDate).isEqualTo(java.time.LocalDate.parse("2026-08-12"))
         assertThat(first.sourceItemKey).isEqualTo("R25BK00989566:000:1:전라남도 고흥군")
         assertThat(first.rawItemJson["prtcptPsblRgnNm"].stringValue()).isEqualTo("전라남도 고흥군")
     }
@@ -85,7 +86,8 @@ class NaraBidNoticeParticipationRegionPayloadParserTest {
                         ${itemJson(bidNtceNo = "")},
                         ${itemJson(bidNtceOrd = "")},
                         ${itemJson(regionName = "")},
-                        ${itemJson(limitSequenceNo = "x")}
+                        ${itemJson(limitSequenceNo = "x")},
+                        ${itemJson(registrationDate = "2026-02-30 10:00:00")}
                       ]
                     }
                     """.trimIndent(),
@@ -102,8 +104,9 @@ class NaraBidNoticeParticipationRegionPayloadParserTest {
                 NaraBidNoticeParticipationRegionParseErrorCode.MISSING_BID_NOTICE_ORDER,
                 NaraBidNoticeParticipationRegionParseErrorCode.MISSING_REGION_NAME,
                 NaraBidNoticeParticipationRegionParseErrorCode.INVALID_LIMIT_SEQUENCE_NO,
+                NaraBidNoticeParticipationRegionParseErrorCode.INVALID_REGISTRATION_DATE,
             )
-        assertThat(result.itemCount).isEqualTo(6)
+        assertThat(result.itemCount).isEqualTo(7)
     }
 
     private fun payloadWithItems(itemsJson: String) =
@@ -138,13 +141,15 @@ class NaraBidNoticeParticipationRegionPayloadParserTest {
         bidNtceOrd: String = "000",
         limitSequenceNo: String = "1",
         regionName: String = "전라남도 고흥군",
+        registrationDate: String = "2026-08-12 14:00:54",
     ): String =
         """
         {
           "bidNtceNo": "$bidNtceNo",
           "bidNtceOrd": "$bidNtceOrd",
           "lmtSno": "$limitSequenceNo",
-          "prtcptPsblRgnNm": "$regionName"
+          "prtcptPsblRgnNm": "$regionName",
+          "rgstDt": "$registrationDate"
         }
         """.trimIndent()
 }

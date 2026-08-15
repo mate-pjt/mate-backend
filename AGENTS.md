@@ -1,10 +1,16 @@
 # Mate Backend Codex Harness
 
-이 저장소는 workflow 파일을 최상위 작업 계약으로 사용한다. workflow 파일은 가볍게 참고하는 문서가 아니라, 작업을 시작할 때 따라야 하는 실행 계약이다.
+이 저장소는 PR slice를 하나의 Linear child issue로 전달한다.
 
-## 필수 진입점
+```text
+1 child issue = 1 worktree = 1 branch = 1 issue-specific plan = 1 PR
+```
 
-사용자 요청이 workflow를 직접 언급하거나 암시하면, 계획을 세우거나 파일을 수정하기 전에 반드시 workflow launcher를 실행한다.
+PR slice는 독립적으로 merge, test, review, revert 가능한 최소 기능 완성 단위다.
+
+## Entry point
+
+요청의 단계에 맞는 launcher를 계획과 편집보다 먼저 실행한다.
 
 ```bash
 .agents/bin/workflow design
@@ -14,40 +20,37 @@
 .agents/bin/workflow inspect
 ```
 
-사용자가 "기획", "설계", "구현", "개발", "테스트", "리뷰", "점검", "QC"처럼 말하면 가장 가까운 workflow를 선택한다.
+Launcher가 출력한 workflow file, state, approval gate, validation 책임을 현재 실행 계약으로 사용한다. Workflow 시작과 재개 시 `.agents/bin/workflow check`, 편집 직전 `guard edit`, commit·push·PR 직전 `guard commit`을 실행한다.
 
-launcher 실행 후에는 다음을 지킨다.
+## Workflow map
 
-- launcher가 출력한 state file은 현재 workflow와 track 상태로 사용한다.
-- launcher가 출력한 workflow file을 현재 실행 계약으로 읽는다.
-- 참조된 skill은 workflow를 대체하는 것이 아니라 보조 절차로 사용한다.
-- approval gate와 stop condition을 그대로 지킨다.
-- workflow 시작 후와 재개 전에는 `.agents/bin/workflow check`를 실행한다.
-- workflow 작업 중 파일을 수정하기 직전에는 workflow가 정한 승인 label 또는 허용 경로를 넣어 `.agents/bin/workflow guard edit ...`를 실행한다.
-- 사용자가 gate를 명시적으로 승인하면 대응되는 launcher approval command로 기록한다.
-- commit/push/PR 직전에는 inspect workflow에서 승인 label을 기록하고 `.agents/bin/workflow guard commit <label>`을 통과한다.
+- `design`: parent 설계를 merge-safe child PR slice로 나누고 issue-specific plan 승인을 받는다.
+- `implement`: 승인된 PR slice를 coding step으로 구현하고 focused validation을 실행한다.
+- `test`: 실제 diff와 위험을 독립적으로 분석해 PR-slice test matrix를 작성·실행한다.
+- `review`: 언어·프레임워크, 아키텍처·인프라·책임, 도메인·보안, 검증 무결성을 순서대로 검토한다.
+- `inspect`: 변경 경로와 위험에 맞는 pre-PR final QC, PR decision document, commit·push·PR 승인 gate를 담당한다.
 
-## Workflow Map
+## Delivery state
 
-- `design`: 요구사항을 명확히 하고 `implementation_plan.md`를 작성한 뒤 승인 전까지 멈춘다.
-- `implement`: 승인된 계획을 읽고 논리적 slice를 제안한 뒤, 한 번에 하나의 slice만 구현한다.
-- `test`: 코드와 diff에서 테스트 범위를 판단하고 test matrix를 제안한 뒤, slice 단위로 테스트를 작성한다.
-- `review`: 변경 파일을 아키텍처, 보안, QA, 리팩터링 관점에서 검토한다.
-- `inspect`: 최종 QC gate를 실행하고 commit/PR 내용을 제안한 뒤, 사용자 승인 후에만 실행한다.
+```text
+Ready
+→ In Progress: implement / test / review / inspect
+→ In Review: PR created
+→ Ready to Merge: clean CI + user final diff check
+→ Done: merge confirmed
+```
 
-## Project Rules
+## Project rules
 
-- 공유 Mate 맥락은 `../mate-docs/llms.md`에 있다. 이 파일은 색인으로만 사용하고, 필요한 장기 문서만 골라서 연다.
-- 현재 작업 상태는 Linear에 있다. issue 선택, track 정합성 확인, context mismatch 처리는 workflow preflight의 책임이다.
-- `../mate-docs/docs/architecture/context-budget-policy.md`를 따른다. 전체 문서, 긴 diff, 긴 로그를 열기 전에 metadata, 요약, diff stat, 필요한 섹션부터 확인한다.
-- Cycle, due date, parent/child 구조와 blocking 관계는 design/orchestrator가 관리한다. 실행 workflow는 현재 issue의 상태만 자기 단계에 맞게 전환한다.
-- 브랜치명에는 가능하면 Linear issue key를 포함한다: `<type>/<MAT-123>-<short-description>`.
-- PR은 Linear와 의도적으로 연결한다. 완료되는 child issue는 `Fixes MAT-child`, 관련 parent issue는 `Refs MAT-parent`를 사용한다.
-- 오래 남길 도메인, 아키텍처, 의사결정, 교훈이 생기면 Wiki Update Check를 수행한다.
-- `AGENTS.md`는 고수준 하네스 계약으로 유지한다. 자세한 도메인, 기능, 학습, 교훈, 의사결정 기준은 `mate-docs` 또는 workflow 파일에 둔다.
-- 사용자 변경사항을 보존한다. 명시적 승인 없이 관련 없는 변경을 reset, checkout, revert하지 않는다.
-- backend 코드는 `mate-api` 아래에 있으며, 검증은 해당 디렉터리에서 Gradle로 수행한다.
-- 구현은 임의의 파일 개수 기준이 아니라 논리적 도메인/기능 slice로 나눈다.
-- implement workflow에서는 파일 수정 전에 slice 전략을 보고하고, 각 slice마다 사용자가 직접 코드를 입력할지 agent가 적용할지 묻는다.
-- Git 작업과 PR 생성은 사용자가 해당 작업을 처리하는 workflow를 명시적으로 요청했을 때만 수행한다.
-- 사용자에게 설명하거나 진행 상황을 보고할 때 `source payload` 같은 내부 영어 용어를 그대로 쓰지 않는다. 코드 식별자, DB 테이블명, API 필드명처럼 정확한 이름을 말해야 하는 경우를 제외하고는 `원문 응답`, `원문 저장 데이터`, `나라장터 원문`, `원문 JSON 저장`처럼 한국어로 풀어쓴다.
+- 현재 상태와 범위는 Linear child issue의 `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 기준으로 판단한다.
+- 현재 repository/worktree와 명시된 `mate-docs` 공유 문서 밖의 파일에 접근하거나 편집하지 않는다. cross-repo 변경은 사용자와 Linear child가 명시한 repository별 slice에서 수행한다.
+- 공유 장기 맥락은 `../mate-docs/llms.md`에서 필요한 문서 하나를 골라 읽는다.
+- 컨텍스트는 branch/issue key, plan metadata, diff stat, path-scoped diff 순서로 펼친다.
+- Backend 코드는 `mate-api` 아래에 있으며 Gradle 검증도 해당 디렉터리에서 수행한다.
+- 현재 child issue 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
+- 비밀값, 실제 환경값, access token, private payload를 읽거나 출력하거나 파일·로그·commit에 기록하지 않는다.
+- 오래 사용할 도메인·아키텍처 결정과 반복 lesson은 Wiki Update Check로 연결한다.
+- 브랜치와 PR 제목은 Linear child key를 포함한다.
+- PR은 child에 `Fixes MAT-child`, parent에 `Refs MAT-parent`를 사용한다.
+- 사용자 승인 전에는 commit, push, PR 생성과 외부 상태 변경을 수행하지 않는다.
+- 사용자 설명은 실제 데이터 흐름과 한국어 의미를 먼저 전달한다.

@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.out.bid.participationregion.result.R
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.LocalDate
 
 /**
  * 나라장터 원문 지역명을 regions/region_names 기준으로 매칭하는 application service다.
@@ -18,9 +19,12 @@ class BidNoticeParticipationRegionMatcher(
     private val regionNameLookupPort: RegionNameLookupPort,
 ) {
     /**
-     * 원문 지역명을 내부 지역 마스터 후보와 연결한다.
+     * 원문 지역명을 기준일에 유효한 내부 지역 마스터 후보와 연결한다.
      */
-    fun match(rawRegionName: String): BidNoticeParticipationRegionMatchResult {
+    fun match(
+        rawRegionName: String,
+        referenceDate: LocalDate? = null,
+    ): BidNoticeParticipationRegionMatchResult {
         val cleanedName = rawRegionName.cleanRegionName()
         if (cleanedName.isBlank()) {
             return cleanedName.toUnmatchedResult()
@@ -29,7 +33,7 @@ class BidNoticeParticipationRegionMatcher(
         val exactMatch =
             regionNameLookupPort
                 .findByNormalizedName(cleanedName)
-                .toMatchResult(cleanedName, cleanedName)
+                .toMatchResult(cleanedName, cleanedName, referenceDate)
         if (exactMatch != null) {
             return exactMatch
         }
@@ -41,7 +45,12 @@ class BidNoticeParticipationRegionMatcher(
 
         return regionNameLookupPort
             .findByNormalizedName(normalizedName)
-            .toMatchResult(cleanedName, normalizedName, BidNoticeParticipationRegionMappingStatus.MATCHED_BY_NORMALIZATION)
+            .toMatchResult(
+                cleanedName,
+                normalizedName,
+                referenceDate,
+                BidNoticeParticipationRegionMappingStatus.MATCHED_BY_NORMALIZATION,
+            )
             ?: BidNoticeParticipationRegionMatchResult(
                 rawRegionName = cleanedName,
                 normalizedRegionName = normalizedName,
@@ -55,9 +64,22 @@ class BidNoticeParticipationRegionMatcher(
     private fun List<RegionNameLookupResult>.toMatchResult(
         rawRegionName: String,
         normalizedName: String,
+        referenceDate: LocalDate?,
         matchedStatus: BidNoticeParticipationRegionMappingStatus = BidNoticeParticipationRegionMappingStatus.MATCHED_EXACT,
     ): BidNoticeParticipationRegionMatchResult? {
-        val candidatesByRegion = groupBy { it.regionId }
+        if (isEmpty()) return null
+
+        val effectiveCandidates =
+            if (referenceDate == null) {
+                this
+            } else {
+                filter { candidate -> candidate.isValidOn(referenceDate) }
+            }
+        if (effectiveCandidates.isEmpty()) {
+            return rawRegionName.toNeedsReviewResult(normalizedName)
+        }
+
+        val candidatesByRegion = effectiveCandidates.groupBy { it.regionId }
 
         return when (candidatesByRegion.size) {
             0 -> null
@@ -93,6 +115,11 @@ class BidNoticeParticipationRegionMatcher(
         }
 
     private fun String.matchPriority(): Int = if (this in OFFICIAL_NAME_TYPES) 0 else 1
+
+    /** 지역 마스터의 유효기간은 시작일 포함, 종료일 미포함 구간으로 해석한다. */
+    private fun RegionNameLookupResult.isValidOn(referenceDate: LocalDate): Boolean =
+        (validFrom == null || !referenceDate.isBefore(validFrom)) &&
+            (validTo == null || referenceDate.isBefore(validTo))
 
     private fun String.toNeedsReviewResult(normalizedName: String): BidNoticeParticipationRegionMatchResult =
         BidNoticeParticipationRegionMatchResult(

@@ -293,9 +293,18 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
                 rawItemJson = jsonMapper.readTree("{\"bidNtceNm\":\"rollback capability\"}"),
             )
         val industry =
-            jdbcTemplate.queryForMap("SELECT id,code,name FROM industries WHERE code='4989'").let { row ->
-                IndustryReferenceTarget(row["id"] as Long, row["code"] as String, row["name"] as String)
-            }
+            jdbcTemplate
+                .queryForMap(
+                    """
+                    INSERT INTO industries(code, name, is_active)
+                    VALUES ('9706', '시공능력 롤백 테스트 업종', TRUE)
+                    ON CONFLICT (code) DO UPDATE
+                    SET name=EXCLUDED.name, is_active=TRUE, deleted_at=NULL
+                    RETURNING id, code, name
+                    """.trimIndent(),
+                ).let { row ->
+                    IndustryReferenceTarget(row["id"] as Long, row["code"] as String, row["name"] as String)
+                }
         val prepared =
             BidNoticeListSourcePayloadPreparedResult.Page(
                 sourcePayloadId = Long.MAX_VALUE,
@@ -321,9 +330,9 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
                                 BidNoticeConstructionCapabilityLimit(
                                     groupNo = 1,
                                     sequenceNo = 1,
-                                    rawEntry = "[1^지반조성ㆍ포장공사업^4989^100]",
-                                    rawIndustryName = "지반조성ㆍ포장공사업",
-                                    rawIndustryCode = "4989",
+                                    rawEntry = "[1^시공능력 롤백 테스트 업종^9706^100]",
+                                    rawIndustryName = "시공능력 롤백 테스트 업종",
+                                    rawIndustryCode = "9706",
                                     requiredAmountKrw = BigDecimal("100"),
                                     mappingStatus = BidNoticeConstructionCapabilityLimitMappingStatus.CURRENT_CODE,
                                     matchedIndustry = industry,
@@ -357,7 +366,7 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
 
     private fun insertProcessingJob(itemCount: Int): NaraSourcePayloadJobClaimResult {
         val token = UUID.randomUUID()
-        val startedAt = OffsetDateTime.parse("2026-07-15T09:00:00+09:00")
+        val startedAt = OffsetDateTime.now()
         val jobId =
             requireNotNull(
                 jdbcTemplate.queryForObject(

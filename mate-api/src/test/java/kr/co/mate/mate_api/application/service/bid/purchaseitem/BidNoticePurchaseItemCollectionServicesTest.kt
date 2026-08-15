@@ -228,6 +228,8 @@ class BidNoticePurchaseItemCollectionServicesTest {
             null,
             null,
             AT.minusHours(2),
+            requestedByPrincipal = "test-operator",
+            requestedByOperatorId = null,
         )
 
     private companion object {

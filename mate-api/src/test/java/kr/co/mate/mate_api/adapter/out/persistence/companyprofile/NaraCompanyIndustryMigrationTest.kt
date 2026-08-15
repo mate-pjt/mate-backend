@@ -24,14 +24,14 @@ class NaraCompanyIndustryMigrationTest {
     @BeforeEach
     fun setUp() {
         dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-        val flyway = flyway("58")
+        val flyway = flyway("64")
         flyway.clean()
         flyway.migrate()
         jdbc = JdbcTemplate(dataSource)
     }
 
     @Test
-    fun `V59 representative baseline은 active primary가 정확히 하나일 때만 SELECTED다`() {
+    fun `V65 representative baseline은 active primary가 정확히 하나일 때만 SELECTED다`() {
         val zeroPrimaryCompany = insertCompany()
         val onePrimaryCompany = insertCompany()
         val multiplePrimaryCompany = insertCompany()
@@ -43,7 +43,7 @@ class NaraCompanyIndustryMigrationTest {
         insertCompanyIndustry(multiplePrimaryCompany, firstIndustryId, true)
         insertCompanyIndustry(multiplePrimaryCompany, secondIndustryId, true)
 
-        migrateV59()
+        migrateV65()
 
         assertThat(representativeState(zeroPrimaryCompany))
             .containsEntry("representative_status", "UNDETERMINED")
@@ -57,11 +57,11 @@ class NaraCompanyIndustryMigrationTest {
     }
 
     @Test
-    fun `V59 legacy baseline은 confirmer와 외부 provenance 없이 유효하다`() {
+    fun `V65 legacy baseline은 confirmer와 외부 provenance 없이 유효하다`() {
         val companyId = insertCompany()
         val membershipId = insertCompanyIndustry(companyId, industryId("4989"), true)
 
-        migrateV59()
+        migrateV65()
 
         assertThat(
             jdbc.queryForMap(
@@ -105,8 +105,8 @@ class NaraCompanyIndustryMigrationTest {
     }
 
     @Test
-    fun `V59은 NARA source를 seed 없이 허용하고 report와 NARA proposal source XOR를 강제한다`() {
-        migrateV59()
+    fun `V65은 NARA source를 seed 없이 허용하고 report와 NARA proposal source XOR를 강제한다`() {
+        migrateV65()
 
         assertThat(
             jdbc.queryForObject(
@@ -163,8 +163,8 @@ class NaraCompanyIndustryMigrationTest {
     }
 
     @Test
-    fun `V59 INDUSTRY typed payload와 source별 supersession lifecycle을 강제한다`() {
-        migrateV59()
+    fun `V65 INDUSTRY typed payload와 source별 supersession lifecycle을 강제한다`() {
+        migrateV65()
         val companyId = insertCompany()
         val fixture = insertProcessingRunFixture(companyId)
         val industryId = industryId("4989")
@@ -577,7 +577,7 @@ class NaraCompanyIndustryMigrationTest {
     private fun industryId(code: String): Long =
         requireNotNull(jdbc.queryForObject("SELECT id FROM industries WHERE code=?", Long::class.java, code))
 
-    private fun migrateV59() {
+    private fun migrateV65() {
         flyway(null).migrate()
     }
 

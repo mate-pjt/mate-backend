@@ -111,6 +111,8 @@ data class PurchaseItemManualCollectionRecord(
     val triggerSubmissionToken: UUID? = null,
     val triggerSubmissionStartedAt: OffsetDateTime? = null,
     val nextRetryAt: OffsetDateTime? = null,
+    val requestedByPrincipal: String,
+    val requestedByOperatorId: Long?,
 )
 
 data class PurchaseItemManualStaleRecord(

@@ -1,0 +1,377 @@
+package kr.co.mate.mate_api.adapter.out.persistence.bid
+
+import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.context.ActiveProfiles
+import org.springframework.transaction.annotation.Transactional
+import java.time.OffsetDateTime
+
+@SpringBootTest
+@ActiveProfiles("test")
+@Import(TestcontainersConfiguration::class)
+@Transactional
+class AdminBidNoticeMetadataPersistenceAdapterTest {
+    @Autowired
+    private lateinit var factsPort: AdminBidNoticeFactsPort
+
+    @Autowired
+    private lateinit var jdbcTemplate: JdbcTemplate
+
+    @Test
+    @DisplayName("metadata facts는 active 공고만 반환하고 관련 facts가 없으면 nullable 상태를 보존한다")
+    fun findByBidNoticeIds_activeAndDeletedNotices_returnsOnlyActiveNullableFacts() {
+        val activeId = insertNotice("META-TEST-ACTIVE", deleted = false)
+        val deletedId = insertNotice("META-TEST-DELETED", deleted = true)
+
+        val facts = factsPort.findByBidNoticeIds(setOf(activeId, deletedId))
+
+        assertThat(facts).containsOnlyKeys(activeId)
+        assertThat(facts.getValue(activeId).bidNoticeId).isEqualTo(activeId)
+        assertThat(facts.getValue(activeId).latestCollectionRunId).isNull()
+        assertThat(facts.getValue(activeId).latestCollectionRunStatus).isNull()
+        assertThat(facts.getValue(activeId).lastCollectedAt).isNull()
+        assertThat(facts.getValue(activeId).participationRegionStatus).isNull()
+        assertThat(facts.getValue(activeId).licenseLimitStatus).isNull()
+        assertThat(facts.getValue(activeId).baseAmountPublicationStatus).isNull()
+        assertThat(facts.getValue(activeId).aValueAcquisitionStatus).isNull()
+        assertThat(facts.getValue(activeId).purchaseItemState).isNull()
+        assertThat(facts.getValue(activeId).bidResultState).isNull()
+    }
+
+    @Test
+    @DisplayName("빈 공고 집합은 reader를 호출하지 않고 빈 facts를 반환한다")
+    fun findByBidNoticeIds_emptySet_returnsEmptyMap() {
+        assertThat(factsPort.findByBidNoticeIds(emptySet())).isEmpty()
+    }
+
+    @Test
+    @DisplayName("populated facts는 최신 active run과 각 section의 최신 상태·source Job을 결합한다")
+    fun findByBidNoticeIds_populatedFacts_selectsCurrentRunAndFeatureStates() {
+        val noticeId = insertNotice("META-TEST-POPULATED", deleted = false)
+        val oldRunId = insertCollectionRun("META-TEST-OLD-RUN")
+        val currentRunId = insertCollectionRun("META-TEST-CURRENT-RUN")
+        val deletedRunId = insertCollectionRun("META-TEST-DELETED-RUN")
+        val oldPayloadId = insertCorePayload("META-TEST-OLD-PAYLOAD", oldRunId, "2026-08-14T08:00:00+09:00")
+        val currentPayloadId = insertCorePayload("META-TEST-CURRENT-PAYLOAD", currentRunId, "2026-08-14T08:10:00+09:00")
+        val deletedPayloadId = insertCorePayload("META-TEST-DELETED-PAYLOAD", deletedRunId, "2026-08-14T08:20:00+09:00")
+        insertRunNotice(oldRunId, noticeId, oldPayloadId)
+        insertRunNotice(currentRunId, noticeId, currentPayloadId)
+        insertRunNotice(deletedRunId, noticeId, deletedPayloadId)
+        jdbcTemplate.update("UPDATE nara_collection_run_notices SET deleted_at = ? WHERE collection_run_id = ?", NOW, deletedRunId)
+
+        insertJob("META-TEST-CURRENT-LICENSE-JOB", currentRunId, "LICENSE_LIMIT", "LICENSE_LIMIT", "FAILED", 0, 0, 0)
+        insertJob(
+            "META-TEST-CURRENT-PARTIAL-JOB",
+            currentRunId,
+            "PARTICIPATION_REGION",
+            "PARTICIPATION_REGION",
+            "PARTIALLY_PROCESSED",
+            2,
+            1,
+            1,
+        )
+        insertJob("META-TEST-IGNORED-OPERATION-JOB", currentRunId, "BASE_AMOUNT", "BASE_AMOUNT", "RECEIVED", 0, 0, 0)
+        insertEnrichment(noticeId, "LICENSE_LIMIT", "FETCH_FAILED", NOW.plusMinutes(1))
+        insertEnrichment(noticeId, "PARTICIPATION_REGION", "HAS_ROWS", NOW.plusMinutes(2))
+        val regionId = jdbcTemplate.queryForObject("SELECT id FROM regions LIMIT 1", Long::class.java)!!
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_participation_regions (bid_notice_id, region_id, raw_region_name, mapping_status) VALUES (?, ?, '테스트 지역', 'NEEDS_REVIEW')",
+            noticeId,
+            regionId,
+        )
+
+        val baseJobId = insertJob("META-TEST-BASE-JOB", currentRunId, "BASE_AMOUNT", "BASE_AMOUNT", "PROCESSED", 1, 1, 0)
+        val basePayloadId =
+            insertBasePayload(baseJobId, currentRunId, noticeId, "META-TEST-BASE-PAYLOAD", "BASE_AMOUNT", NOW.plusMinutes(3))
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_base_amounts (bid_notice_id, publication_status, base_amount, source_input_at, last_source_payload_id, updated_at) VALUES (?, 'PUBLISHED', 100, ?, ?, ?)",
+            noticeId,
+            NOW.plusMinutes(3),
+            basePayloadId,
+            NOW.plusMinutes(4),
+        )
+        val aJobId = insertJob("META-TEST-A-JOB", currentRunId, "BASE_AMOUNT", "BASE_AMOUNT", "FAILED", 0, 0, 0)
+        val aPayloadId = insertBasePayload(aJobId, currentRunId, noticeId, "META-TEST-A-PAYLOAD", "A_VALUE", NOW.plusMinutes(5))
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_a_values (bid_notice_id, acquisition_status, is_applicable, last_source_payload_id, updated_at) VALUES (?, 'RECONCILIATION_REQUIRED', TRUE, ?, ?)",
+            noticeId,
+            aPayloadId,
+            NOW.plusMinutes(6),
+        )
+
+        val purchaseJobId =
+            insertJob(
+                "META-TEST-PURCHASE-JOB",
+                currentRunId,
+                "PURCHASE_ITEM",
+                "PURCHASE_ITEM",
+                "PROCESSED",
+                1,
+                1,
+                0,
+                queryType = "BID_NOTICE_NO",
+                businessType = "GOODS",
+            )
+        val purchaseTargetId =
+            jdbcTemplate.queryForObject(
+                "INSERT INTO bid_notice_purchase_item_collection_targets (collection_run_id, bid_notice_id, business_type, direct_request_key, outcome, resolved_at, apply_result) VALUES (?, ?, 'GOODS', 'META-TEST-PURCHASE-REQUEST', 'SOURCE_RECEIVED', ?, 'APPLIED') RETURNING id",
+                Long::class.java,
+                currentRunId,
+                noticeId,
+                NOW.plusMinutes(7),
+            )!!
+        val purchasePayloadId =
+            jdbcTemplate.queryForObject(
+                "INSERT INTO bid_notice_purchase_item_source_payloads (processing_job_id, request_key, source, source_operation, collection_mode, request_params, payload_json, fetched_at, collection_run_id, collection_operation, business_type, query_type, page_no, collection_target_id, target_page_count, item_count) VALUES (?, 'META-TEST-PURCHASE-PAYLOAD', 'NARA', 'GET_PRCHS_PROD_INFO', 'INCREMENTAL', '{}'::jsonb, '{}'::jsonb, ?, ?, 'PURCHASE_ITEM', 'GOODS', 'BID_NOTICE_NO', 1, ?, 1, 1) RETURNING id",
+                Long::class.java,
+                purchaseJobId,
+                NOW.plusMinutes(7),
+                currentRunId,
+                purchaseTargetId,
+            )!!
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_purchase_item_target_payloads (target_id, source_payload_id) VALUES (?, ?)",
+            purchaseTargetId,
+            purchasePayloadId,
+        )
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_purchase_item_section_states (bid_notice_id, status, applied_target_id, last_attempted_at, collection_run_id, updated_at) VALUES (?, 'HAS_ROWS', ?, ?, ?, ?)",
+            noticeId,
+            purchaseTargetId,
+            NOW.plusMinutes(7),
+            currentRunId,
+            NOW.plusMinutes(8),
+        )
+
+        val resultJobId = insertJob("META-TEST-RESULT-JOB", currentRunId, "BID_RESULT", "BID_RESULT", "FAILED", 0, 0, 0)
+        val resultTargetId =
+            jdbcTemplate.queryForObject(
+                "INSERT INTO bid_notice_result_collection_targets (collection_run_id, target_stage, source_operation, bid_notice_id, business_type, direct_request_key, expected_payload_count, outcome, resolved_at, recheck_phase, selected_next_check_at, updated_at) VALUES (?, 'SUMMARY', 'GET_OPENG_RESULT_LIST_INFO_THNG', ?, 'GOODS', 'META-TEST-RESULT-REQUEST', 1, 'NO_DATA', ?, 'OPENING_RESULT', ?, ?) RETURNING id",
+                Long::class.java,
+                currentRunId,
+                noticeId,
+                NOW.plusMinutes(9),
+                NOW.plusMinutes(9),
+                NOW.plusMinutes(10),
+            )!!
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_result_source_payloads (processing_job_id, request_key, source, source_operation, request_scope, business_type, request_params, payload_json, fetched_at, collection_run_id, collection_operation, page_no, collection_target_id, target_page_count, item_count) VALUES (?, 'META-TEST-RESULT-PAYLOAD', 'NARA', 'GET_OPENG_RESULT_LIST_INFO_THNG', 'BID_NOTICE', 'GOODS', '{}'::jsonb, '{}'::jsonb, ?, ?, 'BID_RESULT', 1, ?, 1, 0)",
+            resultJobId,
+            NOW.plusMinutes(10),
+            currentRunId,
+            resultTargetId,
+        )
+
+        val facts = factsPort.findByBidNoticeIds(setOf(noticeId)).getValue(noticeId)
+
+        assertThat(facts.latestCollectionRunId).isEqualTo(currentRunId)
+        assertThat(facts.lastCollectedAt).isEqualTo(OffsetDateTime.parse("2026-08-14T08:10:00+09:00"))
+        assertThat(facts.lastEnrichedAt).isEqualTo(NOW.plusMinutes(10))
+        assertThat(facts.currentRunOperationJobs).containsKeys(
+            kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation.BID_NOTICE_LIST,
+            kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation.LICENSE_LIMIT,
+            kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation.PARTICIPATION_REGION,
+        )
+        assertThat(
+            facts.currentRunOperationJobs[kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation.BID_NOTICE_LIST]
+                ?.totalCount,
+        ).isEqualTo(1)
+        assertThat(
+            facts.participationRegionStatus,
+        ).isEqualTo(kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus.HAS_ROWS)
+        assertThat(facts.licenseLimitStatus).isEqualTo(kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus.FETCH_FAILED)
+        assertThat(facts.regionMappingReviewCount).isEqualTo(1)
+        assertThat(
+            facts.baseAmountPublicationStatus,
+        ).isEqualTo(kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus.PUBLISHED)
+        assertThat(
+            facts.aValueAcquisitionStatus,
+        ).isEqualTo(kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED)
+        assertThat(facts.purchaseItemState?.hasCurrentFailure).isFalse()
+        assertThat(
+            facts.purchaseItemState?.lastSourceJobStatus,
+        ).isEqualTo(kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus.PROCESSED)
+        assertThat(facts.bidResultState?.hasCurrentFailure).isFalse()
+        assertThat(
+            facts.bidResultState?.lastSourceJobStatus,
+        ).isEqualTo(kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus.FAILED)
+    }
+
+    @Test
+    @DisplayName("기초금액과 A값 facts는 상태 행을 유지하고 soft-delete된 원문과 Job 상태만 제외한다")
+    fun findByBidNoticeIds_softDeletedBaseAValueSources_keepsStateAndExcludesJobStatus() {
+        val noticeId = insertNotice("META-DEL-SOURCE", deleted = false)
+        val runId = insertCollectionRun("META-TEST-DELETED-SOURCE-RUN")
+        val baseJobId = insertJob("META-TEST-DELETED-BASE-JOB", runId, "BASE_AMOUNT", "BASE_AMOUNT", "FAILED", 0, 0, 0)
+        val basePayloadId =
+            insertBasePayload(baseJobId, runId, noticeId, "META-TEST-DELETED-BASE-PAYLOAD", "BASE_AMOUNT", NOW)
+        val aJobId = insertJob("META-TEST-DELETED-A-JOB", runId, "BASE_AMOUNT", "BASE_AMOUNT", "FAILED", 0, 0, 0)
+        val aPayloadId = insertBasePayload(aJobId, runId, noticeId, "META-TEST-DELETED-A-PAYLOAD", "A_VALUE", NOW)
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_base_amounts (bid_notice_id, publication_status, last_source_payload_id) VALUES (?, 'UNCHECKED', ?)",
+            noticeId,
+            basePayloadId,
+        )
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_a_values (bid_notice_id, acquisition_status, calculation_status, last_source_payload_id) VALUES (?, 'WAITING_BASE_AMOUNT', 'NOT_REQUESTED', ?)",
+            noticeId,
+            aPayloadId,
+        )
+        jdbcTemplate.update("UPDATE bid_notice_base_amount_source_payloads SET deleted_at = ? WHERE id = ?", NOW, basePayloadId)
+        jdbcTemplate.update("UPDATE nara_source_payload_processing_jobs SET deleted_at = ? WHERE id = ?", NOW, aJobId)
+
+        val facts = factsPort.findByBidNoticeIds(setOf(noticeId)).getValue(noticeId)
+
+        assertThat(facts.baseAmountPublicationStatus)
+            .isEqualTo(kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus.UNCHECKED)
+        assertThat(facts.aValueAcquisitionStatus)
+            .isEqualTo(kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT)
+        assertThat(facts.baseAmountSourceJobStatus).isNull()
+        assertThat(facts.aValueSourceJobStatus).isNull()
+    }
+
+    private fun insertNotice(
+        noticeNo: String,
+        deleted: Boolean,
+    ): Long =
+        jdbcTemplate.queryForObject(
+            """
+            INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status, updated_at, deleted_at)
+            VALUES (?, '000', ?, 'GOODS', 'NORMAL', ?, CASE WHEN ? THEN ? ELSE NULL END) RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+            noticeNo,
+            noticeNo,
+            NOW,
+            deleted,
+            NOW,
+        ) ?: error("notice id missing")
+
+    private companion object {
+        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-14T09:00:00+09:00")
+    }
+
+    private fun insertCollectionRun(runKey: String): Long =
+        jdbcTemplate.queryForObject(
+            "INSERT INTO nara_collection_runs (collection_run_key, collection_mode, window_start, window_end, status, started_at) VALUES (?, 'INCREMENTAL', ?, ?, 'COMPLETED', ?) RETURNING id",
+            Long::class.java,
+            runKey,
+            NOW,
+            NOW.plusHours(1),
+            NOW,
+        )!!
+
+    private fun insertCorePayload(
+        requestKey: String,
+        runId: Long,
+        fetchedAt: String,
+    ): Long {
+        val jobId =
+            insertJob(
+                "$requestKey-JOB",
+                runId,
+                "BID_NOTICE_LIST",
+                "BID_NOTICE_LIST",
+                "PROCESSED",
+                1,
+                1,
+                0,
+                queryType = "REGISTERED_AT",
+                businessType = "GOODS",
+            )
+        return jdbcTemplate.queryForObject(
+            "INSERT INTO bid_notice_source_payloads (processing_job_id, source, operation, collection_mode, request_key, request_params, payload_json, fetched_at, item_count, collection_run_id, collection_operation) VALUES (?, 'NARA', 'GET_BID_PBLANC_LIST_INFO', 'INCREMENTAL', ?, '{}'::jsonb, '{}'::jsonb, ?, 1, ?, 'BID_NOTICE_LIST') RETURNING id",
+            Long::class.java,
+            jobId,
+            requestKey,
+            OffsetDateTime.parse(fetchedAt),
+            runId,
+        )!!
+    }
+
+    private fun insertRunNotice(
+        runId: Long,
+        noticeId: Long,
+        payloadId: Long,
+    ) = jdbcTemplate.update(
+        "INSERT INTO nara_collection_run_notices (collection_run_id, bid_notice_id, bid_ntce_no, bid_ntce_ord, source_payload_id) SELECT ?, id, bid_ntce_no, bid_ntce_ord, ? FROM bid_notices WHERE id = ?",
+        runId,
+        payloadId,
+        noticeId,
+    )
+
+    private fun insertJob(
+        requestKey: String,
+        runId: Long,
+        payloadType: String,
+        operation: String,
+        status: String,
+        itemCount: Int,
+        succeeded: Int,
+        failed: Int,
+        queryType: String? = null,
+        businessType: String? = null,
+    ): Long =
+        jdbcTemplate.queryForObject(
+            "INSERT INTO nara_source_payload_processing_jobs (payload_type, request_key, collection_run_id, collection_operation, page_no, status, query_type, business_type, item_count, succeeded_item_count, failed_item_count, excluded_item_count, processing_attempt_count, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?) RETURNING id",
+            Long::class.java,
+            payloadType,
+            requestKey,
+            runId,
+            operation,
+            if (queryType ==
+                null
+            ) {
+                null
+            } else {
+                1
+            },
+            status,
+            queryType,
+            businessType,
+            itemCount,
+            succeeded,
+            failed,
+            NOW,
+        )!!
+
+    private fun insertEnrichment(
+        noticeId: Long,
+        type: String,
+        status: String,
+        updatedAt: OffsetDateTime,
+    ) = jdbcTemplate.update(
+        "INSERT INTO bid_notice_enrichment_statuses (bid_notice_id, enrichment_type, status, processed_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        noticeId,
+        type,
+        status,
+        updatedAt,
+        updatedAt,
+    )
+
+    private fun insertBasePayload(
+        jobId: Long,
+        runId: Long,
+        noticeId: Long,
+        requestKey: String,
+        operation: String,
+        fetchedAt: OffsetDateTime,
+    ): Long =
+        jdbcTemplate.queryForObject(
+            "INSERT INTO bid_notice_base_amount_source_payloads (processing_job_id, collection_run_id, collection_operation, source_operation, request_scope, request_key, request_params, target_bid_notice_id, requested_bid_ntce_no, requested_bid_ntce_ord, payload_json, fetched_at) SELECT ?, ?, 'BASE_AMOUNT', ?, 'BID_NOTICE', ?, '{}'::jsonb, id, bid_ntce_no, bid_ntce_ord, '{}'::jsonb, ? FROM bid_notices WHERE id = ? RETURNING id",
+            Long::class.java,
+            jobId,
+            runId,
+            operation,
+            requestKey,
+            fetchedAt,
+            noticeId,
+        )!!
+}

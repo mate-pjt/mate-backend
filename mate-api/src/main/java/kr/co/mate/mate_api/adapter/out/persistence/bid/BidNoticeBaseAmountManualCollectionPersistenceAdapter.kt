@@ -300,7 +300,10 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapter(
                 BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.PROCESSING_JOB_ID,
                 BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.PROCESSING_TOKEN,
                 BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.PROCESSING_STARTED_AT,
+                BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.REQUESTED_BY_PRINCIPAL,
+                BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.REQUESTED_BY_OPERATOR_ID,
                 BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.CREATED_AT,
+                BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.COMPLETED_AT,
             ).from(BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.BID_NOTICE_ID))
@@ -342,9 +345,14 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapter(
             processingJobId = record[BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.PROCESSING_JOB_ID],
             processingToken = record[BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.PROCESSING_TOKEN],
             processingStartedAt = record[BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.PROCESSING_STARTED_AT],
+            requestedByPrincipal =
+                record[BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.REQUESTED_BY_PRINCIPAL]
+                    ?: persistenceError("수동 요청자 principal이 없습니다."),
+            requestedByOperatorId = record[BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.REQUESTED_BY_OPERATOR_ID],
             createdAt =
                 record[BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.CREATED_AT]
                     ?: persistenceError("수동 요청 생성 시각이 없습니다."),
+            completedAt = record[BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.COMPLETED_AT],
         )
 
     private fun parseTargetType(value: String): BidNoticeBaseAmountCollectionTargetType =

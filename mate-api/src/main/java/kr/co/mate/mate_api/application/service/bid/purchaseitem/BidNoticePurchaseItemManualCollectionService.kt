@@ -8,8 +8,11 @@ import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurc
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionCreateResult
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionCreateUseCase
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionFailureCommand
+import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionFailureOrigin
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionFailureUseCase
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionTerminalResult
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditFailureReason
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
@@ -21,6 +24,8 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.Purchas
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.PurchaseItemManualCollectionFailCommand
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.PurchaseItemManualCollectionInsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.result.PurchaseItemAppliedResult
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
+import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
 import kr.co.mate.mate_api.application.service.bid.purchaseitem.event.BidNoticePurchaseItemManualCollectionRequestedPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemApplyResult
@@ -46,6 +51,7 @@ class BidNoticePurchaseItemManualCollectionService(
     private val manualPort: BidNoticePurchaseItemManualCollectionPort,
     private val collectionPort: BidNoticePurchaseItemCollectionPort,
     private val runPort: NaraCollectionRunPort,
+    private val auditRecorder: AdminAuditEventRecorder,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
 ) : BidNoticePurchaseItemManualCollectionCreateUseCase,
@@ -61,13 +67,17 @@ class BidNoticePurchaseItemManualCollectionService(
         manualPort.lockIdempotencyKey(key)
         manualPort.findByIdempotencyKey(key)?.let {
             if (it.bidNoticeId != command.bidNoticeId) conflict("같은 idempotencyKey가 다른 공고에 사용됐습니다.")
+            auditRecorder.recordAccepted(it.toAdminAuditContext(), it.createdAt)
             return it.toCreateResult(duplicate = true)
         }
         val notice = manualPort.lockNotice(command.bidNoticeId) ?: invalidInput("존재하지 않거나 삭제된 공고입니다.")
-        if (notice.businessType !in setOf(BidType.GOODS, BidType.SERVICE)) {
-            invalidInput("물품·용역 공고만 구매품목을 수동 수집할 수 있습니다.")
+        if (notice.businessType != BidType.GOODS) {
+            invalidInput("물품 공고만 구매품목을 수동 수집할 수 있습니다.")
         }
-        manualPort.findActive(command.bidNoticeId)?.let { return it.toCreateResult(duplicate = true) }
+        manualPort.findActive(command.bidNoticeId)?.let {
+            auditRecorder.recordAccepted(it.toAdminAuditContext(), it.createdAt)
+            return it.toCreateResult(duplicate = true)
+        }
 
         val createdAt = OffsetDateTime.now(clock)
         val executionId = UUID.randomUUID()
@@ -98,6 +108,7 @@ class BidNoticePurchaseItemManualCollectionService(
                     createdAt,
                 ),
             )
+        auditRecorder.recordAccepted(saved.toAdminAuditContext(), createdAt)
         eventPublisher.publishEvent(MateEvent.create(BidNoticePurchaseItemManualCollectionRequestedPayload(saved.requestId), clock))
         return saved.toCreateResult(duplicate = false)
     }
@@ -149,7 +160,13 @@ class BidNoticePurchaseItemManualCollectionService(
         command: BidNoticePurchaseItemManualCollectionCompleteCommand,
     ): BidNoticePurchaseItemManualCollectionTerminalResult {
         val manual = lockCurrent(command.requestId, command.manualProcessingToken)
-        if (manual.status.isTerminal()) return manual.terminalResult(duplicate = true)
+        if (manual.status.isTerminal()) {
+            if (manual.status == BidNoticePurchaseItemManualCollectionStatus.FAILED) {
+                consistencyError("실패한 구매품목 수동 요청에 반대 완료 결과가 전달됐습니다.")
+            }
+            recordExistingTerminal(manual)
+            return manual.terminalResult(duplicate = true)
+        }
         val completedAt = OffsetDateTime.now(clock)
         val operation =
             runPort.completeOperation(
@@ -175,6 +192,12 @@ class BidNoticePurchaseItemManualCollectionService(
                     ),
                 ),
             ) { "구매품목 수동 요청을 실패 상태로 저장할 수 없습니다. requestId=${manual.requestId}" }
+            auditRecorder.recordTerminal(
+                manual.toAdminAuditContext(),
+                AdminAuditResult.FAILED,
+                AdminAuditFailureReason.COLLECTION_RESULT_FAILED,
+                completedAt,
+            )
         } else {
             check(
                 manualPort.complete(
@@ -186,6 +209,7 @@ class BidNoticePurchaseItemManualCollectionService(
                     ),
                 ),
             ) { "구매품목 수동 요청을 완료할 수 없습니다. requestId=${manual.requestId}" }
+            auditRecorder.recordTerminal(manual.toAdminAuditContext(), AdminAuditResult.COMPLETED, null, completedAt)
         }
         return BidNoticePurchaseItemManualCollectionTerminalResult(
             manual.requestId,
@@ -201,7 +225,13 @@ class BidNoticePurchaseItemManualCollectionService(
     override fun fail(command: BidNoticePurchaseItemManualCollectionFailureCommand): BidNoticePurchaseItemManualCollectionTerminalResult {
         validateFailure(command)
         val manual = lockCurrent(command.requestId, command.manualProcessingToken)
-        if (manual.status.isTerminal()) return manual.terminalResult(duplicate = true)
+        if (manual.status.isTerminal()) {
+            if (manual.status != BidNoticePurchaseItemManualCollectionStatus.FAILED) {
+                consistencyError("완료된 구매품목 수동 요청에 반대 실패 결과가 전달됐습니다.")
+            }
+            recordExistingTerminal(manual)
+            return manual.terminalResult(duplicate = true)
+        }
         val failedAt = OffsetDateTime.now(clock)
         val operation =
             runPort.failOperation(
@@ -224,6 +254,12 @@ class BidNoticePurchaseItemManualCollectionService(
                 ),
             ),
         ) { "구매품목 수동 요청을 실패 상태로 저장할 수 없습니다. requestId=${manual.requestId}" }
+        auditRecorder.recordTerminal(
+            manual.toAdminAuditContext(),
+            AdminAuditResult.FAILED,
+            command.auditOrigin.toAuditFailureReason(),
+            failedAt,
+        )
         return BidNoticePurchaseItemManualCollectionTerminalResult(
             manual.requestId,
             BidNoticePurchaseItemManualCollectionStatus.FAILED,
@@ -312,6 +348,27 @@ class BidNoticePurchaseItemManualCollectionService(
             },
             duplicate,
         )
+
+    private fun recordExistingTerminal(manual: PurchaseItemManualCollectionRecord) {
+        val completedAt = manual.completedAt ?: consistencyError("terminal 수동 요청 완료시각이 없습니다.")
+        if (manual.status == BidNoticePurchaseItemManualCollectionStatus.FAILED) {
+            auditRecorder.recordTerminal(
+                manual.toAdminAuditContext(),
+                AdminAuditResult.FAILED,
+                AdminAuditFailureReason.COLLECTION_RESULT_FAILED,
+                completedAt,
+            )
+        } else {
+            auditRecorder.recordTerminal(manual.toAdminAuditContext(), AdminAuditResult.COMPLETED, null, completedAt)
+        }
+    }
+
+    private fun BidNoticePurchaseItemManualCollectionFailureOrigin.toAuditFailureReason() =
+        when (this) {
+            BidNoticePurchaseItemManualCollectionFailureOrigin.CALLBACK -> AdminAuditFailureReason.CALLBACK_REPORTED_FAILURE
+            BidNoticePurchaseItemManualCollectionFailureOrigin.SOURCE_JOB_RECOVERY ->
+                AdminAuditFailureReason.STALE_SOURCE_JOB_FAILED
+        }
 
     private fun BidNoticePurchaseItemManualCollectionStatus.isTerminal() =
         this in

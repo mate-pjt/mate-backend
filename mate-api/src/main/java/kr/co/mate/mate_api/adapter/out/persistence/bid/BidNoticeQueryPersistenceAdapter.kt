@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNoticeFilterConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toDetailReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toSummaryReadModel
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
@@ -21,13 +22,8 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ENRICHMENT_STATUSES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_INDUSTRIES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_GROUPS
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
-import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -50,6 +46,9 @@ import java.time.OffsetDateTime
 class BidNoticeQueryPersistenceAdapter(
     private val dsl: DSLContext,
     private val clock: Clock,
+    private val adminFilterFactory: AdminBidNoticeFilterConditionFactory,
+    private val finalIndustryReader: BidNoticeFinalIndustryReader,
+    private val finalIndustryConditionBuilder: BidNoticeFinalIndustryConditionBuilder,
 ) : BidNoticeQueryPort {
     /**
      * 목록 조건으로 total count와 현재 page rows를 조회한다.
@@ -74,7 +73,7 @@ class BidNoticeQueryPersistenceAdapter(
                 .leftJoin(BID_NOTICE_A_VALUES)
                 .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
                 .where(condition)
-                .orderBy(query.sortFields())
+                .orderBy(query.adminQuery?.let(adminFilterFactory::sortFields) ?: query.sortFields())
                 .limit(query.size)
                 .offset(query.offset)
                 .fetch()
@@ -139,6 +138,7 @@ class BidNoticeQueryPersistenceAdapter(
                 val industries = findIndustries(listOf(query.id))[query.id].orEmpty()
 
                 row.toDetailReadModel(clock.zone).copy(
+                    licenseLimitStatus = industryStatus,
                     participationRegionStatus = status,
                     participationRegionDisplayName = status.toDisplayName(regions),
                     participationRegions = regions,
@@ -146,127 +146,8 @@ class BidNoticeQueryPersistenceAdapter(
                 )
             }
 
-    private fun findIndustries(bidNoticeIds: List<Long>): Map<Long, List<BidNoticeIndustryReadModel>> {
-        if (bidNoticeIds.isEmpty()) return emptyMap()
-
-        val requiredIndustries = findRequiredIndustries(bidNoticeIds)
-        val allowedIndustries = findAllowedIndustries(bidNoticeIds)
-
-        return bidNoticeIds.associateWith { bidNoticeId ->
-            (requiredIndustries[bidNoticeId].orEmpty() + allowedIndustries[bidNoticeId].orEmpty())
-                .distinctBy { it.code ?: it.name }
-        }
-    }
-
-    private fun findRequiredIndustries(bidNoticeIds: List<Long>): Map<Long, List<BidNoticeIndustryReadModel>> {
-        val latestGroups = BID_NOTICE_LICENSE_LIMIT_GROUPS.`as`("latest_required_license_groups")
-
-        return dsl
-            .select(
-                BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID,
-                BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.REQUIRED_INDUSTRY_ID,
-                BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.PARSED_LICENSE_CODE,
-                BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.PARSED_LICENSE_NAME,
-                BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.RAW_LICENSE_NAME,
-                INDUSTRIES.CODE,
-                INDUSTRIES.NAME,
-            ).from(BID_NOTICE_LICENSE_LIMIT_GROUPS)
-            .join(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS)
-            .on(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.GROUP_ID.eq(BID_NOTICE_LICENSE_LIMIT_GROUPS.ID))
-            .leftJoin(INDUSTRIES)
-            .on(
-                INDUSTRIES.ID
-                    .eq(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.REQUIRED_INDUSTRY_ID)
-                    .and(INDUSTRIES.DELETED_AT.isNull),
-            ).where(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID.`in`(bidNoticeIds))
-            .and(BID_NOTICE_LICENSE_LIMIT_GROUPS.DELETED_AT.isNull)
-            .and(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.DELETED_AT.isNull)
-            .and(
-                BID_NOTICE_LICENSE_LIMIT_GROUPS.SOURCE_PAYLOAD_ID.eq(
-                    DSL
-                        .select(DSL.max(latestGroups.SOURCE_PAYLOAD_ID))
-                        .from(latestGroups)
-                        .where(latestGroups.BID_NOTICE_ID.eq(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID))
-                        .and(latestGroups.DELETED_AT.isNull),
-                ),
-            ).orderBy(
-                BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID.asc(),
-                BID_NOTICE_LICENSE_LIMIT_GROUPS.GROUP_NO.asc(),
-                BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.SEQUENCE_NO.asc(),
-            ).fetchGroups(
-                { row -> required(row[BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID], "면허제한 그룹의 공고 ID가 없습니다.") },
-                { row ->
-                    val name =
-                        row[INDUSTRIES.NAME]
-                            ?: row[BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.PARSED_LICENSE_NAME]
-                            ?: row[BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.RAW_LICENSE_NAME]
-                    name?.trim()?.takeIf(String::isNotEmpty)?.let {
-                        BidNoticeIndustryReadModel(
-                            code = row[INDUSTRIES.CODE] ?: row[BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.PARSED_LICENSE_CODE],
-                            name = it,
-                            mappedToMaster = row[BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.REQUIRED_INDUSTRY_ID] != null,
-                        )
-                    }
-                },
-            ).mapValues { (_, values) -> values.filterNotNull() }
-    }
-
-    private fun findAllowedIndustries(bidNoticeIds: List<Long>): Map<Long, List<BidNoticeIndustryReadModel>> {
-        val latestGroups = BID_NOTICE_LICENSE_LIMIT_GROUPS.`as`("latest_allowed_license_groups")
-
-        return dsl
-            .select(
-                BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID,
-                BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.INDUSTRY_ID,
-                BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.PARSED_INDUSTRY_CODE,
-                BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.PARSED_INDUSTRY_NAME,
-                BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.RAW_INDUSTRY_NAME,
-                INDUSTRIES.CODE,
-                INDUSTRIES.NAME,
-            ).from(BID_NOTICE_LICENSE_LIMIT_GROUPS)
-            .join(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS)
-            .on(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.GROUP_ID.eq(BID_NOTICE_LICENSE_LIMIT_GROUPS.ID))
-            .join(BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES)
-            .on(BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.REQUIREMENT_ID.eq(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.ID))
-            .leftJoin(INDUSTRIES)
-            .on(
-                INDUSTRIES.ID
-                    .eq(BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.INDUSTRY_ID)
-                    .and(INDUSTRIES.DELETED_AT.isNull),
-            ).where(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID.`in`(bidNoticeIds))
-            .and(BID_NOTICE_LICENSE_LIMIT_GROUPS.DELETED_AT.isNull)
-            .and(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.DELETED_AT.isNull)
-            .and(BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.DELETED_AT.isNull)
-            .and(
-                BID_NOTICE_LICENSE_LIMIT_GROUPS.SOURCE_PAYLOAD_ID.eq(
-                    DSL
-                        .select(DSL.max(latestGroups.SOURCE_PAYLOAD_ID))
-                        .from(latestGroups)
-                        .where(latestGroups.BID_NOTICE_ID.eq(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID))
-                        .and(latestGroups.DELETED_AT.isNull),
-                ),
-            ).orderBy(
-                BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID.asc(),
-                BID_NOTICE_LICENSE_LIMIT_GROUPS.GROUP_NO.asc(),
-                BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.SEQUENCE_NO.asc(),
-                BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.ID.asc(),
-            ).fetchGroups(
-                { row -> required(row[BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID], "면허제한 그룹의 공고 ID가 없습니다.") },
-                { row ->
-                    val name =
-                        row[INDUSTRIES.NAME]
-                            ?: row[BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.PARSED_INDUSTRY_NAME]
-                            ?: row[BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.RAW_INDUSTRY_NAME]
-                    name?.trim()?.takeIf(String::isNotEmpty)?.let {
-                        BidNoticeIndustryReadModel(
-                            code = row[INDUSTRIES.CODE] ?: row[BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.PARSED_INDUSTRY_CODE],
-                            name = it,
-                            mappedToMaster = row[BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.INDUSTRY_ID] != null,
-                        )
-                    }
-                },
-            ).mapValues { (_, values) -> values.filterNotNull() }
-    }
+    private fun findIndustries(bidNoticeIds: List<Long>): Map<Long, List<BidNoticeIndustryReadModel>> =
+        finalIndustryReader.findByBidNoticeIds(bidNoticeIds)
 
     private fun findLatestResultSummaries(bidNoticeIds: List<Long>): Map<Long, BidNoticeResultSummaryReadModel> {
         if (bidNoticeIds.isEmpty()) return emptyMap()
@@ -450,7 +331,7 @@ class BidNoticeQueryPersistenceAdapter(
             condition = condition.and(BID_NOTICES.ESTIMATED_PRICE.le(maximum))
         }
 
-        return condition
+        return adminQuery?.let { condition.and(adminFilterFactory.condition(it, requestedAt)) } ?: condition
     }
 
     private fun BidNoticePageQuery.progressCondition(state: BidNoticeProgressState): Condition {
@@ -497,54 +378,7 @@ class BidNoticeQueryPersistenceAdapter(
                 .and(REGIONS.CODE.`in`(regionCodes)),
         )
 
-    private fun industryExistsCondition(industryCodes: Set<String>): Condition =
-        mappedIndustryExistsCondition(industryCodes).or(normalizedIndustryExistsCondition(industryCodes))
-
-    private fun mappedIndustryExistsCondition(industryCodes: Set<String>): Condition =
-        DSL.exists(
-            DSL
-                .selectOne()
-                .from(BID_NOTICE_INDUSTRIES)
-                .join(INDUSTRIES)
-                .on(INDUSTRIES.ID.eq(BID_NOTICE_INDUSTRIES.INDUSTRY_ID))
-                .where(BID_NOTICE_INDUSTRIES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_INDUSTRIES.DELETED_AT.isNull)
-                .and(INDUSTRIES.DELETED_AT.isNull)
-                .and(INDUSTRIES.CODE.`in`(industryCodes)),
-        )
-
-    private fun normalizedIndustryExistsCondition(industryCodes: Set<String>): Condition {
-        val groups = BID_NOTICE_LICENSE_LIMIT_GROUPS.`as`("filter_license_groups")
-        val latestGroups = BID_NOTICE_LICENSE_LIMIT_GROUPS.`as`("latest_license_groups")
-        val requirements = BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.`as`("filter_license_requirements")
-        val allowed = BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.`as`("filter_allowed_industries")
-
-        return DSL.exists(
-            DSL
-                .selectOne()
-                .from(groups)
-                .join(requirements)
-                .on(requirements.GROUP_ID.eq(groups.ID))
-                .leftJoin(allowed)
-                .on(allowed.REQUIREMENT_ID.eq(requirements.ID).and(allowed.DELETED_AT.isNull))
-                .where(groups.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(groups.DELETED_AT.isNull)
-                .and(requirements.DELETED_AT.isNull)
-                .and(
-                    groups.SOURCE_PAYLOAD_ID.eq(
-                        DSL
-                            .select(DSL.max(latestGroups.SOURCE_PAYLOAD_ID))
-                            .from(latestGroups)
-                            .where(latestGroups.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                            .and(latestGroups.DELETED_AT.isNull),
-                    ),
-                ).and(
-                    requirements.PARSED_LICENSE_CODE
-                        .`in`(industryCodes)
-                        .or(allowed.PARSED_INDUSTRY_CODE.`in`(industryCodes)),
-                ),
-        )
-    }
+    private fun industryExistsCondition(industryCodes: Set<String>): Condition = finalIndustryConditionBuilder.codeExists(industryCodes)
 
     private fun BidNoticePageQuery.sortFields(): List<SortField<*>> =
         when (sort) {

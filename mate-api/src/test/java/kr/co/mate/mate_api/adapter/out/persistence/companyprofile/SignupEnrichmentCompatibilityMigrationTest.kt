@@ -25,11 +25,11 @@ class SignupEnrichmentCompatibilityMigrationTest {
     fun setUp() {
         dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         jdbc = JdbcTemplate(dataSource)
-        migrateTo60()
+        migrateTo66()
     }
 
     @Test
-    fun `V61은 active connection을 legacy terminal 여부와 무관하게 pending signup run으로 backfill한다`() {
+    fun `V67은 active connection을 legacy terminal 여부와 무관하게 pending signup run으로 backfill한다`() {
         val pendingConnection = insertConnection(insertAccount(), "1234567891")
         val terminalConnection = insertConnection(insertAccount(), "1111111119")
         val pendingJob = insertLegacyJob(pendingConnection, "PROCESSING")
@@ -50,7 +50,7 @@ class SignupEnrichmentCompatibilityMigrationTest {
     }
 
     @Test
-    fun `V61은 connection 역사 전체에서 SIGNUP run을 한 건만 허용한다`() {
+    fun `V67은 connection 역사 전체에서 SIGNUP run을 한 건만 허용한다`() {
         val accountId = insertAccount()
         val connectionId = insertConnection(accountId, "1234567891")
         migrateAll()
@@ -73,7 +73,7 @@ class SignupEnrichmentCompatibilityMigrationTest {
     }
 
     @Test
-    fun `V61은 active number-only connection의 cancelled signup run을 재사용하지 않는다`() {
+    fun `V67은 active number-only connection의 cancelled signup run을 재사용하지 않는다`() {
         val accountId = insertAccount()
         val connectionId = insertConnection(accountId, "1234567891")
         insertSignupRun(accountId, connectionId, "CANCELLED", STEP_TYPES)
@@ -85,7 +85,7 @@ class SignupEnrichmentCompatibilityMigrationTest {
     }
 
     @Test
-    fun `V61은 active signup run의 exact 세 step 집합이 아니면 거부한다`() {
+    fun `V67은 active signup run의 exact 세 step 집합이 아니면 거부한다`() {
         val accountId = insertAccount()
         val connectionId = insertConnection(accountId, "1234567891")
         insertSignupRun(accountId, connectionId, "PENDING", STEP_TYPES.take(2))
@@ -120,7 +120,7 @@ class SignupEnrichmentCompatibilityMigrationTest {
         )
     }
 
-    private fun migrateTo60() {
+    private fun migrateTo66() {
         val flyway =
             Flyway
                 .configure()
@@ -133,7 +133,7 @@ class SignupEnrichmentCompatibilityMigrationTest {
             .configure()
             .dataSource(dataSource)
             .locations(MIGRATION_LOCATION)
-            .target("60")
+            .target("66")
             .load()
             .migrate()
     }

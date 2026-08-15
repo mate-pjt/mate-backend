@@ -1,11 +1,14 @@
 package kr.co.mate.mate_api.application.service.bid
 
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.IndustrySummaryResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeParticipationRegionReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustryReferenceStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustrySource
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -15,6 +18,21 @@ import org.junit.jupiter.api.Test
 import java.time.LocalDateTime
 
 class BidNoticeQueryResultMapperTest {
+    @Test
+    @DisplayName("대표 업종 결과의 기본 referenceStatus와 source는 master 매핑 여부에서 결정된다")
+    fun industrySummaryResult_defaultMetadata_reflectsMasterMapping() {
+        val active = IndustrySummaryResult(code = "5246", name = "식품판매업", mappedToMaster = true)
+        val unmapped = IndustrySummaryResult(code = null, name = "원문 업종", mappedToMaster = false)
+
+        assertThat(active.code).isEqualTo("5246")
+        assertThat(active.name).isEqualTo("식품판매업")
+        assertThat(active.mappedToMaster).isTrue()
+        assertThat(active.referenceStatus).isEqualTo(BidNoticeIndustryReferenceStatus.ACTIVE)
+        assertThat(active.sources).containsExactly(BidNoticeIndustrySource.NOTICE_API)
+        assertThat(unmapped.referenceStatus).isEqualTo(BidNoticeIndustryReferenceStatus.UNMAPPED)
+        assertThat(unmapped.sources).containsExactly(BidNoticeIndustrySource.NOTICE_API)
+    }
+
     @Test
     @DisplayName("목록 변환은 참가가능지역 상태와 표시명, 원문명, 매핑 상태를 보존한다")
     fun toListResult_withParticipationRegions_mapsRegionResultFields() {

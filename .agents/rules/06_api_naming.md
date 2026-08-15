@@ -4,7 +4,7 @@
 
 - URI는 자원 중심의 복수형 명사를 사용하고 프로젝트의 `/api/v1` 또는 `/internal/v1` 경계를 따른다.
 - internal API는 외부 사용자 API와 인증, 오류, idempotency 책임을 구분한다.
-- request/response 필드는 도메인 의미가 드러나게 하고 외부 원문 필드와 내부 필드를 섞지 않는다.
+- request/response 필드는 도메인 의미를 드러내고 외부 원문 필드와 내부 필드는 각 경계 모델로 분리한다.
 - 목록 API는 pagination, 정렬 기준, 최대 size를 명시한다.
 - 중복 요청이 가능한 쓰기 API는 request key와 중복 응답 의미를 정의한다.
 - 기존 HTTP status와 `CommonResponse<T>` 계약을 우선한다.

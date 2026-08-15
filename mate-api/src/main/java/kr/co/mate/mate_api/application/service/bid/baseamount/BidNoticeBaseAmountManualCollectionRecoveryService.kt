@@ -1,8 +1,11 @@
 package kr.co.mate.mate_api.application.service.bid.baseamount
 
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditFailureReason
+import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionCompleteCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionFailCommand
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionStaleRecord
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
@@ -10,6 +13,8 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCo
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobStateResult
+import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
+import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
@@ -50,6 +55,7 @@ class BidNoticeBaseAmountManualCollectionRecoveryTransaction(
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val operationAcceptancePort: NaraCollectionRunOperationAcceptancePort,
     private val collectionRunPort: NaraCollectionRunPort,
+    private val auditRecorder: AdminAuditEventRecorder,
     private val clock: Clock,
 ) {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -110,17 +116,16 @@ class BidNoticeBaseAmountManualCollectionRecoveryTransaction(
             NaraSourcePayloadJobStatus.RETRY_WAIT,
             -> Unit
 
-            NaraSourcePayloadJobStatus.FAILED -> fail(manual.requestId, manual.collectionRunId, job)
+            NaraSourcePayloadJobStatus.FAILED -> fail(manual, job)
 
             NaraSourcePayloadJobStatus.PROCESSED,
             NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED,
-            -> complete(manual.requestId, manual.collectionRunId, job)
+            -> complete(manual, job)
         }
     }
 
     private fun complete(
-        requestId: Long,
-        collectionRunId: Long,
+        manual: BidNoticeBaseAmountManualCollectionRecord,
         job: NaraSourcePayloadJobStateResult,
     ) {
         validateItemCount(job)
@@ -138,27 +143,27 @@ class BidNoticeBaseAmountManualCollectionRecoveryTransaction(
         check(
             manualCollectionPort.complete(
                 BidNoticeBaseAmountManualCollectionCompleteCommand(
-                    requestId = requestId,
+                    requestId = manual.requestId,
                     processingJobId = job.jobId,
                     status = status,
                     completedAt = completedAt,
                 ),
             ),
         ) {
-            "stale 수동 요청을 완료 상태로 정합화할 수 없습니다. requestId=$requestId"
+            "stale 수동 요청을 완료 상태로 정합화할 수 없습니다. requestId=${manual.requestId}"
         }
         collectionRunPort.completeOperation(
             NaraCollectionRunOperationCompleteSaveCommand(
-                collectionRunId = collectionRunId,
+                collectionRunId = manual.collectionRunId,
                 operation = NaraCollectionRunOperation.BASE_AMOUNT,
                 completedAt = completedAt,
             ),
         )
+        auditRecorder.recordTerminal(manual.toAdminAuditContext(), AdminAuditResult.COMPLETED, null, completedAt)
     }
 
     private fun fail(
-        requestId: Long,
-        collectionRunId: Long,
+        manual: BidNoticeBaseAmountManualCollectionRecord,
         job: NaraSourcePayloadJobStateResult,
     ) {
         val completedAt = OffsetDateTime.now(clock)
@@ -166,7 +171,7 @@ class BidNoticeBaseAmountManualCollectionRecoveryTransaction(
         check(
             manualCollectionPort.fail(
                 BidNoticeBaseAmountManualCollectionFailCommand(
-                    requestId = requestId,
+                    requestId = manual.requestId,
                     processingJobId = job.jobId,
                     errorCode = STALE_JOB_FAILED_CODE,
                     errorMessage = message,
@@ -174,16 +179,22 @@ class BidNoticeBaseAmountManualCollectionRecoveryTransaction(
                 ),
             ),
         ) {
-            "stale 수동 요청을 실패 상태로 정합화할 수 없습니다. requestId=$requestId"
+            "stale 수동 요청을 실패 상태로 정합화할 수 없습니다. requestId=${manual.requestId}"
         }
         collectionRunPort.failOperation(
             NaraCollectionRunOperationFailureSaveCommand(
-                collectionRunId = collectionRunId,
+                collectionRunId = manual.collectionRunId,
                 operation = NaraCollectionRunOperation.BASE_AMOUNT,
                 errorCode = STALE_JOB_FAILED_CODE,
                 errorMessage = message,
                 failedAt = completedAt,
             ),
+        )
+        auditRecorder.recordTerminal(
+            manual.toAdminAuditContext(),
+            AdminAuditResult.FAILED,
+            AdminAuditFailureReason.STALE_SOURCE_JOB_FAILED,
+            completedAt,
         )
     }
 

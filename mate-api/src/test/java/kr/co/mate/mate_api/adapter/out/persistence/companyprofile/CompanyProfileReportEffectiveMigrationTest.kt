@@ -24,15 +24,15 @@ class CompanyProfileReportEffectiveMigrationTest {
     @BeforeEach
     fun setUp() {
         dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-        val flyway = flyway("56")
+        val flyway = flyway("62")
         flyway.clean()
         flyway.migrate()
         jdbc = JdbcTemplate(dataSource)
     }
 
     @Test
-    fun `V57은 stable effective history provenance cursor proposal schema만 추가한다`() {
-        migrateV57()
+    fun `V63은 stable effective history provenance cursor proposal schema만 추가한다`() {
+        migrateV63()
 
         val tables =
             jdbc.queryForList(
@@ -69,13 +69,13 @@ class CompanyProfileReportEffectiveMigrationTest {
     }
 
     @Test
-    fun `V57 company industry dedupe는 primary row와 duplicate history를 보존하고 모두 USER_CONFIRMED다`() {
+    fun `V63 company industry dedupe는 primary row와 duplicate history를 보존하고 모두 USER_CONFIRMED다`() {
         val companyId = insertCompany()
         val industryId = requireNotNull(jdbc.queryForObject("SELECT id FROM industries WHERE code='4989'", Long::class.java))
         val nonPrimaryId = insertCompanyIndustry(companyId, industryId, false)
         val primaryId = insertCompanyIndustry(companyId, industryId, true)
 
-        migrateV57()
+        migrateV63()
 
         val rows =
             jdbc.queryForList(
@@ -98,8 +98,8 @@ class CompanyProfileReportEffectiveMigrationTest {
     }
 
     @Test
-    fun `V57 effective와 history는 세 source의 올바른 provenance confirmer shape을 허용한다`() {
-        migrateV57()
+    fun `V63 effective와 history는 세 source의 올바른 provenance confirmer shape을 허용한다`() {
+        migrateV63()
         val fixture = insertAuditFixture()
         val sources = listOf("AUTO_INITIAL", "ADMIN_ACCEPTED_EXTERNAL", "ADMIN_MANUAL")
         val certificationTypes = listOf("WOMEN_OWNED", "DISABLED_OWNED", "SOCIAL_ENTERPRISE")
@@ -135,8 +135,8 @@ class CompanyProfileReportEffectiveMigrationTest {
     }
 
     @Test
-    fun `V57 effective와 history는 source와 confirmer가 교차된 shape을 거부한다`() {
-        migrateV57()
+    fun `V63 effective와 history는 source와 confirmer가 교차된 shape을 거부한다`() {
+        migrateV63()
 
         assertThrows<DataIntegrityViolationException> {
             val fixture = insertAuditFixture()
@@ -178,8 +178,8 @@ class CompanyProfileReportEffectiveMigrationTest {
     }
 
     @Test
-    fun `V57 proposal display JSON은 4096 bytes 이내 object만 허용한다`() {
-        migrateV57()
+    fun `V63 proposal display JSON은 4096 bytes 이내 object만 허용한다`() {
+        migrateV63()
         val fixture = insertAuditFixture()
         val proposalId = insertProposal(fixture)
 
@@ -473,8 +473,8 @@ class CompanyProfileReportEffectiveMigrationTest {
             ),
         )
 
-    private fun migrateV57() {
-        flyway("57").migrate()
+    private fun migrateV63() {
+        flyway("63").migrate()
     }
 
     private fun flyway(target: String): Flyway =
