@@ -1,5 +1,5 @@
 ---
-description: Pre-PR backend full QC and PR preparation
+description: Risk-based pre-PR backend QC and PR preparation
 ---
 
 # 품질 검사와 PR 준비
@@ -7,10 +7,20 @@ description: Pre-PR backend full QC and PR preparation
 1. `.agents/bin/refresh-rules`와 `.agents/bin/workflow check`를 실행한다.
 2. Linear child, approved plan, actual diff, test matrix 결과, review finding 처리표를 확인하고 `In Progress`를 유지한다.
 3. `done_when`, `allowed_files`, `risk_checks`, rollback, Wiki Update Check를 최종 대조한다.
-4. `mate-api`에서 repository full QC를 한 Gradle invocation으로 실행한다.
+4. Linear `validation_commands`, 실제 변경 경로, risk checks에 맞는 final QC를 한 번 실행한다.
+
+제품 코드가 포함된 slice:
 
 ```bash
+cd mate-api
 ./gradlew clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g
+```
+
+하네스 전용 slice:
+
+```bash
+bash .agents/bin/workflow-self-test
+bash -n .agents/bin/workflow .agents/bin/workflow-self-test
 ```
 
 5. 실패는 `diagnose` 절차로 원인을 분류하고 해결 후보와 현재 gate 상태를 보고한다.

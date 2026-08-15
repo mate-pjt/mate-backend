@@ -26,8 +26,8 @@
 implement  coding-step focused test
 test       PR-slice approved matrix
 review     finding-scoped validation
-inspect    ./gradlew clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g
-PR CI      같은 full QC를 clean environment에서 실행
+inspect    Linear validation_commands와 변경 경로에 맞는 final QC
+PR CI      mate-api 변경은 full Gradle QC, harness 변경은 workflow self-test와 shell QC
 ```
 
 ## 검증 무결성

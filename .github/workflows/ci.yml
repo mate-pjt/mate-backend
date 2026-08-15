@@ -2,9 +2,13 @@ name: CI
 
 on:
   pull_request:
+    paths:
+      - "mate-api/**"
   push:
     branches:
       - main
+    paths:
+      - "mate-api/**"
 
 permissions:
   contents: read

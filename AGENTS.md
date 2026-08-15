@@ -28,7 +28,7 @@ Launcher가 출력한 workflow file, state, approval gate, validation 책임을 
 - `implement`: 승인된 PR slice를 coding step으로 구현하고 focused validation을 실행한다.
 - `test`: 실제 diff와 위험을 독립적으로 분석해 PR-slice test matrix를 작성·실행한다.
 - `review`: 언어·프레임워크, 아키텍처·인프라·책임, 도메인·보안, 검증 무결성을 순서대로 검토한다.
-- `inspect`: pre-PR full QC, PR decision document, commit·push·PR 승인 gate를 담당한다.
+- `inspect`: 변경 경로와 위험에 맞는 pre-PR final QC, PR decision document, commit·push·PR 승인 gate를 담당한다.
 
 ## Delivery state
 
