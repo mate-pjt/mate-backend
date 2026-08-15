@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompleteCompanyD
 import kr.co.mate.mate_api.application.port.out.companydocument.DeleteCompanyDocumentPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.FailCompanyDocumentPurgeCommand
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -44,7 +45,12 @@ class CompanyDocumentPurgePersistenceAdapterTest {
 
     @BeforeEach
     fun setUp() {
-        jdbc.execute("TRUNCATE TABLE company_documents, industries, accounts CASCADE")
+        cleanupOwnedGraph()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        cleanupOwnedGraph()
     }
 
     @Test
@@ -274,7 +280,7 @@ class CompanyDocumentPurgePersistenceAdapterTest {
         val industryId =
             requireNotNull(
                 jdbc.queryForObject(
-                    "INSERT INTO industries (code, name, is_active) VALUES ('4991', '금속창호공사업', TRUE) RETURNING id",
+                    "SELECT id FROM industries WHERE code = '4991' AND is_active = TRUE AND deleted_at IS NULL",
                     Long::class.java,
                 ),
             )
@@ -528,6 +534,10 @@ class CompanyDocumentPurgePersistenceAdapterTest {
                 "purge-${UUID.randomUUID()}@example.com",
             ),
         )
+
+    private fun cleanupOwnedGraph() {
+        jdbc.execute("TRUNCATE TABLE company_documents, accounts CASCADE")
+    }
 
     private fun timestamp(
         sql: String,

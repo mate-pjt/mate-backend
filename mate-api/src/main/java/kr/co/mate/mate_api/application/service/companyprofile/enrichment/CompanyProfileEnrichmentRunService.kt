@@ -1,0 +1,157 @@
+package kr.co.mate.mate_api.application.service.companyprofile.enrichment
+
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipQueryUseCase
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentRunResult
+import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyProfileAdminRefreshRunCommand
+import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyProfileAdminRefreshRunUseCase
+import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyProfileEnrichmentRunStatusCommand
+import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyProfileEnrichmentRunStatusUseCase
+import kr.co.mate.mate_api.application.port.out.companyprofile.BindCompanyProfileEnrichmentRunRequestCommand
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentQueryPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentRunPersistencePort
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepPersistencePort
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRun
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStep
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepType
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
+import kr.co.mate.mate_api.global.exception.CompanyProfileEnrichmentErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
+import java.time.OffsetDateTime
+import java.util.UUID
+
+/** ADMIN refresh 멱등 생성과 signup connection run lifecycle을 짧은 transaction으로 조정한다. */
+@Service
+class CompanyProfileEnrichmentRunService(
+    private val membershipQuery: CompanyMembershipQueryUseCase,
+    private val runPort: CompanyProfileEnrichmentRunPersistencePort,
+    private val stepPort: CompanyProfileEnrichmentStepPersistencePort,
+    private val queryPort: CompanyProfileEnrichmentQueryPort,
+    private val clock: Clock,
+) : CreateCompanyProfileAdminRefreshRunUseCase,
+    GetCompanyProfileEnrichmentRunStatusUseCase {
+    /** 권한을 먼저 확인한 뒤 account-scoped key를 회사의 단일 active run에 연결한다. */
+    @Transactional
+    override fun create(command: CreateCompanyProfileAdminRefreshRunCommand): CompanyProfileEnrichmentRunResult {
+        require(command.accountId > 0L && command.companyId > 0L) { "Profile enrichment IDs must be positive" }
+        requireCompanyAdmin(command.accountId, command.companyId)
+        if (!runPort.lockActiveCompany(command.companyId)) notFound()
+
+        runPort.findRequest(command.accountId, command.idempotencyKey)?.let { request ->
+            if (request.companyId != command.companyId) conflict()
+            return requiredResult(request.runId)
+        }
+        val now = OffsetDateTime.now(clock)
+        val run =
+            runPort.findActiveByCompany(command.companyId)
+                ?: createRun(
+                    accountId = command.accountId,
+                    triggerType = CompanyProfileEnrichmentTriggerType.ADMIN_REFRESH,
+                    companyId = command.companyId,
+                    accountBusinessConnectionId = null,
+                    now = now,
+                )
+        bindRequest(command, run.id, now)
+        return requiredResult(run.id)
+    }
+
+    /** active ADMIN만 같은 회사 run을 읽으며 cross-company ID는 not-found로 축약한다. */
+    @Transactional(readOnly = true)
+    override fun get(command: GetCompanyProfileEnrichmentRunStatusCommand): CompanyProfileEnrichmentRunResult {
+        requireCompanyAdmin(command.accountId, command.companyId)
+        val run = runPort.findById(command.runId)
+        if (run?.companyId != command.companyId || run.triggerType != CompanyProfileEnrichmentTriggerType.ADMIN_REFRESH) notFound()
+        return requiredResult(command.runId)
+    }
+
+    private fun requireCompanyAdmin(
+        accountId: Long,
+        companyId: Long,
+    ) {
+        val membership = membershipQuery.requireRole(accountId, CompanyRole.ADMIN)
+        if (membership.companyId != companyId) {
+            throw MateException(kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
+        }
+    }
+
+    private fun createRun(
+        accountId: Long,
+        triggerType: CompanyProfileEnrichmentTriggerType,
+        companyId: Long?,
+        accountBusinessConnectionId: UUID?,
+        now: OffsetDateTime,
+    ): CompanyProfileEnrichmentRun {
+        val run =
+            CompanyProfileEnrichmentRun(
+                id = UUID.randomUUID(),
+                accountBusinessConnectionId = accountBusinessConnectionId,
+                companyId = companyId,
+                requestedByAccountId = accountId,
+                triggerType = triggerType,
+                status = CompanyProfileEnrichmentRunStatus.PENDING,
+                totalSteps = CompanyProfileEnrichmentPolicy.TOTAL_STEPS,
+                completedSteps = 0,
+                startedAt = null,
+                completedAt = null,
+                createdAt = now,
+                updatedAt = now,
+            )
+        runPort.insert(run)
+        stepPort.insertAll(CompanyProfileEnrichmentStepType.entries.map { newStep(run.id, it, now) })
+        return run
+    }
+
+    private fun newStep(
+        runId: UUID,
+        type: CompanyProfileEnrichmentStepType,
+        now: OffsetDateTime,
+    ): CompanyProfileEnrichmentStep =
+        CompanyProfileEnrichmentStep(
+            id = UUID.randomUUID(),
+            runId = runId,
+            type = type,
+            status = CompanyProfileEnrichmentStepStatus.PENDING,
+            attemptCount = 0,
+            nextAttemptAt = now,
+            leaseOwner = null,
+            leaseUntil = null,
+            lastAttemptStartedAt = null,
+            lastFailureCategory = null,
+            completedAt = null,
+            createdAt = now,
+            updatedAt = now,
+        )
+
+    private fun bindRequest(
+        command: CreateCompanyProfileAdminRefreshRunCommand,
+        runId: UUID,
+        now: OffsetDateTime,
+    ) {
+        val inserted =
+            runPort.bindRequest(
+                BindCompanyProfileEnrichmentRunRequestCommand(
+                    accountId = command.accountId,
+                    idempotencyKey = command.idempotencyKey,
+                    companyId = command.companyId,
+                    runId = runId,
+                    createdAt = now,
+                ),
+            )
+        if (!inserted) {
+            val existing = runPort.findRequest(command.accountId, command.idempotencyKey)
+            if (existing?.companyId != command.companyId || existing.runId != runId) conflict()
+        }
+    }
+
+    private fun requiredResult(runId: UUID): CompanyProfileEnrichmentRunResult = queryPort.findRun(runId) ?: notFound()
+
+    private fun conflict(): Nothing = throw MateException(CompanyProfileEnrichmentErrorCode.IDEMPOTENCY_CONFLICT)
+
+    private fun notFound(): Nothing = throw MateException(CompanyProfileEnrichmentErrorCode.RUN_NOT_FOUND)
+}

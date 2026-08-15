@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.companyregistration
 
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentRunResult
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnection
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentFailureCategory
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
@@ -9,6 +10,7 @@ import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
 import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -87,7 +89,7 @@ class AccountBusinessConnectionEnrichmentPersistenceContractTest {
                 BusinessIdentityStatus.VERIFIED,
                 AccountBusinessConnectionEnrichmentStatus.PENDING,
                 null,
-                null,
+                mock(CompanyProfileEnrichmentRunResult::class.java),
             )
         }.isInstanceOf(IllegalArgumentException::class.java)
         assertThatThrownBy {

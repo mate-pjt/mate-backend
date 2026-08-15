@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.adapter.input.web.companyregistration
 import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationCommand
 import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationUseCase
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentRunResult
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentStepResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.AccountBusinessConnectionPrimaryIndustryResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.AccountBusinessConnectionResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.ClearCurrentAccountBusinessConnectionUseCase
@@ -12,6 +14,10 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.GetCurrent
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
 import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
@@ -34,6 +40,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delet
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.OffsetDateTime
@@ -99,11 +106,15 @@ class AccountBusinessConnectionControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(REQUEST),
                 ).andExpect(status().isCreated)
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(jsonPath("$.data.connectionId").value(CONNECTION_ID.toString()))
                 .andExpect(jsonPath("$.data.businessNumber").value("1234567891"))
                 .andExpect(jsonPath("$.data.verificationStatus").value("UNVERIFIED"))
                 .andExpect(jsonPath("$.data.enrichmentStatus").value("SUCCEEDED"))
                 .andExpect(jsonPath("$.data.primaryIndustry.code").value("4991"))
+                .andExpect(jsonPath("$.data.enrichmentRun.steps[0].type").value("NARA_REGISTERED_INDUSTRIES"))
+                .andExpect(jsonPath("$.data.enrichmentRun.steps[1].type").value("G2B_CAPABILITY_REPORT"))
+                .andExpect(jsonPath("$.data.enrichmentRun.steps[2].type").value("PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE"))
                 .andReturn()
 
         assertThat(received?.accountId).isEqualTo(42L)
@@ -120,6 +131,7 @@ class AccountBusinessConnectionControllerTest {
         mockMvc
             .perform(get("$PATH/current").header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
             .andExpect(status().isOk)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
             .andExpect(jsonPath("$.data.connectionStatus").value("ACTIVE"))
 
         mockMvc
@@ -150,6 +162,7 @@ class AccountBusinessConnectionControllerTest {
         const val REQUEST = """{"businessNumber":"123-45-67891"}"""
         val CONNECTION_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000062")
         val PRINCIPAL = AccountPrincipal(42L, UUID.fromString("20000000-0000-0000-0000-000000000062"))
+        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-13T01:00:00Z")
         val RESULT =
             AccountBusinessConnectionResult(
                 CONNECTION_ID,
@@ -162,6 +175,20 @@ class AccountBusinessConnectionControllerTest {
                     "4991",
                     "금속창호·지붕건축물조립공사업",
                     OffsetDateTime.parse("2026-08-13T01:00:01Z"),
+                ),
+                CompanyProfileEnrichmentRunResult(
+                    UUID.fromString("30000000-0000-0000-0000-000000000062"),
+                    CompanyProfileEnrichmentTriggerType.SIGNUP,
+                    CompanyProfileEnrichmentRunStatus.COMPLETED,
+                    3,
+                    3,
+                    CompanyProfileEnrichmentPolicy.STEP_ORDER.map {
+                        CompanyProfileEnrichmentStepResult(it, CompanyProfileEnrichmentStepStatus.NO_DATA, 1, null, NOW)
+                    },
+                    NOW,
+                    NOW,
+                    NOW,
+                    NOW,
                 ),
                 OffsetDateTime.parse("2026-08-13T01:00:00Z"),
             )

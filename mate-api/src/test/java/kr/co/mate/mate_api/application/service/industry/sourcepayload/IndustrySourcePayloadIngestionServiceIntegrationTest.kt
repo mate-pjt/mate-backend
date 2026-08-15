@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.Industr
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestionUseCase
 import kr.co.mate.mate_api.domain.industry.entity.enums.IndustrySourcePayloadStatus
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -31,9 +32,12 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
 
     @BeforeEach
     fun setUp() {
-        jdbcTemplate.execute("TRUNCATE TABLE industry_category_mappings RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE industries RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE industry_source_payloads RESTART IDENTITY CASCADE")
+        cleanupOwnedRows()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        cleanupOwnedRows()
     }
 
     @Test
@@ -53,10 +57,10 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
         assertThat(result.skippedCount).isZero()
         assertThat(countSourcePayloadRows(command.requestKey)).isOne()
         assertThat(findSourcePayloadStatus(command.requestKey)).isEqualTo(IndustrySourcePayloadStatus.PROCESSED)
-        assertThat(findIndustryName("0031")).isEqualTo("전기공사업")
-        assertThat(findIndustryName("0036")).isEqualTo("정보통신공사업")
-        assertThat(findActiveCategoryCodes("0031")).containsExactly("ETC")
-        assertThat(findActiveCategoryCodes("0036")).containsExactly("ETC")
+        assertThat(findIndustryName(ELECTRIC_INDUSTRY_CODE)).isEqualTo("전기공사업")
+        assertThat(findIndustryName(ICT_INDUSTRY_CODE)).isEqualTo("정보통신공사업")
+        assertThat(findActiveCategoryCodes(ELECTRIC_INDUSTRY_CODE)).containsExactly("ETC")
+        assertThat(findActiveCategoryCodes(ICT_INDUSTRY_CODE)).containsExactly("ETC")
     }
 
     @Test
@@ -72,7 +76,7 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
         assertThat(second.sourcePayloadId).isEqualTo(first.sourcePayloadId)
         assertThat(second.status).isEqualTo(IndustrySourcePayloadStatus.PROCESSED)
         assertThat(countSourcePayloadRows(command.requestKey)).isOne()
-        assertThat(countIndustriesByCodes("0031", "0036")).isEqualTo(2)
+        assertThat(countIndustriesByCodes(ELECTRIC_INDUSTRY_CODE, ICT_INDUSTRY_CODE)).isEqualTo(2)
     }
 
     @Test
@@ -97,7 +101,7 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
         assertThat(countSourcePayloadRows(command.requestKey)).isOne()
         assertThat(findSourcePayloadStatus(command.requestKey)).isEqualTo(IndustrySourcePayloadStatus.FAILED)
         assertThat(findSourcePayloadErrorMessage(command.requestKey)).contains("resultCode=99")
-        assertThat(countIndustriesByCodes("0031", "0036")).isZero()
+        assertThat(countIndustriesByCodes(ELECTRIC_INDUSTRY_CODE, ICT_INDUSTRY_CODE)).isZero()
     }
 
     private fun command(
@@ -126,14 +130,14 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
                   "items": {
                     "item": [
                       {
-                        "indstrytyCd": "0031",
+                        "indstrytyCd": "$ELECTRIC_INDUSTRY_CODE",
                         "indstrytyNm": "전기공사업",
                         "indstrytyClCd": "04",
                         "indstrytyClNm": "전기/통신/소방",
                         "bsisLawNm": "전기공사업법"
                       },
                       {
-                        "indstrytyCd": "0036",
+                        "indstrytyCd": "$ICT_INDUSTRY_CODE",
                         "indstrytyNm": "정보통신공사업",
                         "indstrytyClCd": "05",
                         "indstrytyClNm": "정보통신",
@@ -216,9 +220,31 @@ class IndustrySourcePayloadIngestionServiceIntegrationTest {
             industryCode,
         )
 
+    private fun cleanupOwnedRows() {
+        jdbcTemplate.update(
+            "DELETE FROM industry_source_payloads WHERE request_key LIKE ?",
+            "$REQUEST_KEY_PREFIX%",
+        )
+        jdbcTemplate.update(
+            """
+            DELETE FROM industry_category_mappings
+            WHERE industry_id IN (SELECT id FROM industries WHERE code IN (?, ?))
+            """.trimIndent(),
+            ELECTRIC_INDUSTRY_CODE,
+            ICT_INDUSTRY_CODE,
+        )
+        jdbcTemplate.update(
+            "DELETE FROM industries WHERE code IN (?, ?)",
+            ELECTRIC_INDUSTRY_CODE,
+            ICT_INDUSTRY_CODE,
+        )
+    }
+
     private fun json(value: String): JsonNode = jsonMapper.readTree(value)
 
     companion object {
         private const val REQUEST_KEY_PREFIX = "nara-industry-master:getIndstrytyBaseLawrgltInfoList:2026-07-03"
+        private const val ELECTRIC_INDUSTRY_CODE = "9201"
+        private const val ICT_INDUSTRY_CODE = "9202"
     }
 }

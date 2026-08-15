@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.global.config
 import io.swagger.v3.oas.models.Operation
 import io.swagger.v3.oas.models.responses.ApiResponses
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -146,9 +147,26 @@ class OpenApiConfigTest {
         assertThat(operation.security).isNullOrEmpty()
     }
 
+    @DisplayName("OpenAPI customizer는 AccountPrincipal handler에 user access JWT 보안을 적용한다")
+    @Test
+    fun commonOperationCustomizer_accountPrincipal_addsUserAccessJwtSecurity() {
+        val operation = operationCustomizer.customize(Operation().responses(ApiResponses()), userHandlerMethod())
+
+        assertThat(operation.responses).containsKeys("400", "401", "403", "500")
+        assertThat(operation.security).hasSize(1)
+        assertThat(operation.security.single()).containsKey("userAccessJwt")
+    }
+
     private fun publicHandlerMethod(): HandlerMethod {
         val controller = PublicApiController()
         val method = PublicApiController::class.java.getDeclaredMethod("ping")
+
+        return HandlerMethod(controller, method)
+    }
+
+    private fun userHandlerMethod(): HandlerMethod {
+        val controller = UserApiController()
+        val method = UserApiController::class.java.getDeclaredMethod("current", AccountPrincipal::class.java)
 
         return HandlerMethod(controller, method)
     }
@@ -158,5 +176,12 @@ class OpenApiConfigTest {
     private class PublicApiController {
         @GetMapping("/ping")
         fun ping(): String = "pong"
+    }
+
+    @RestController
+    @RequestMapping("/api/user")
+    private class UserApiController {
+        @GetMapping("/current")
+        fun current(principal: AccountPrincipal): Long = principal.accountId
     }
 }

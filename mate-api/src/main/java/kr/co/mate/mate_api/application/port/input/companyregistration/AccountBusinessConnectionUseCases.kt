@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.companyregistration
 
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentRunResult
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
 import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
@@ -39,11 +40,12 @@ data class AccountBusinessConnectionResult(
     val verificationStatus: BusinessIdentityStatus,
     val enrichmentStatus: AccountBusinessConnectionEnrichmentStatus,
     val primaryIndustry: AccountBusinessConnectionPrimaryIndustryResult?,
+    val enrichmentRun: CompanyProfileEnrichmentRunResult,
     val connectedAt: OffsetDateTime,
 ) {
     override fun toString(): String =
         "AccountBusinessConnectionResult(connectionId=$connectionId, connectionStatus=$connectionStatus, " +
-            "verificationStatus=$verificationStatus, enrichmentStatus=$enrichmentStatus, values=[REDACTED])"
+            "verificationStatus=$verificationStatus, enrichmentStatus=$enrichmentStatus, runId=${enrichmentRun.id}, values=[REDACTED])"
 }
 
 data class AccountBusinessConnectionPrimaryIndustryResult(

@@ -1,10 +1,49 @@
 spring:
+  servlet:
+    multipart:
+      # Servlet가 controller 호출 전에 temp-file 기반으로 강제하는 절대 upload 상한이다.
+      max-file-size: ${MATE_PROCUREMENT_REPORT_MULTIPART_MAX_FILE_SIZE:66MB}
+      max-request-size: ${MATE_PROCUREMENT_REPORT_MULTIPART_MAX_REQUEST_SIZE:68MB}
+      file-size-threshold: 0
   mvc:
     async:
       # 나라장터 read timeout과 별개로 StreamingResponseBody를 포함한 MVC 비동기 요청 전체에 적용한다.
       request-timeout: ${MATE_HTTP_ASYNC_REQUEST_TIMEOUT:5m}
 
 mate:
+  company-profile:
+    report-ingestion:
+      max-file-bytes: ${MATE_PROCUREMENT_REPORT_MAX_FILE_BYTES:67108864}
+      max-rows: ${MATE_PROCUREMENT_REPORT_MAX_ROWS:500000}
+      max-preamble-records: ${MATE_PROCUREMENT_REPORT_MAX_PREAMBLE_RECORDS:64}
+      max-columns: ${MATE_PROCUREMENT_REPORT_MAX_COLUMNS:128}
+      max-field-characters: ${MATE_PROCUREMENT_REPORT_MAX_FIELD_CHARACTERS:4096}
+      max-record-characters: ${MATE_PROCUREMENT_REPORT_MAX_RECORD_CHARACTERS:32768}
+      batch-size: ${MATE_PROCUREMENT_REPORT_BATCH_SIZE:500}
+    enrichment-worker:
+      scheduler-enabled: ${MATE_COMPANY_PROFILE_ENRICHMENT_SCHEDULER_ENABLED:true}
+      fixed-delay: ${MATE_COMPANY_PROFILE_ENRICHMENT_FIXED_DELAY:1s}
+      lease-duration: ${MATE_COMPANY_PROFILE_ENRICHMENT_LEASE_DURATION:30s}
+      lock-at-least-for: ${MATE_COMPANY_PROFILE_ENRICHMENT_LOCK_AT_LEAST_FOR:100ms}
+      lock-at-most-for: ${MATE_COMPANY_PROFILE_ENRICHMENT_LOCK_AT_MOST_FOR:1m}
+    report-projection-worker:
+      scheduler-enabled: ${MATE_COMPANY_PROFILE_REPORT_PROJECTION_SCHEDULER_ENABLED:true}
+      fixed-delay: ${MATE_COMPANY_PROFILE_REPORT_PROJECTION_FIXED_DELAY:1s}
+      lease-duration: ${MATE_COMPANY_PROFILE_REPORT_PROJECTION_LEASE_DURATION:30s}
+      page-size: ${MATE_COMPANY_PROFILE_REPORT_PROJECTION_PAGE_SIZE:50}
+      lock-at-least-for: ${MATE_COMPANY_PROFILE_REPORT_PROJECTION_LOCK_AT_LEAST_FOR:100ms}
+      lock-at-most-for: ${MATE_COMPANY_PROFILE_REPORT_PROJECTION_LOCK_AT_MOST_FOR:1m}
+    public-statistics:
+      base-url: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_BASE_URL:https://apis.data.go.kr/1230000/at/PubPrcrmntStatInfoService}
+      service-key: ${NARA_SERVICE_KEY:}
+      connect-timeout: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_CONNECT_TIMEOUT:3s}
+      read-timeout: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_READ_TIMEOUT:10s}
+      max-response-bytes: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_MAX_RESPONSE_BYTES:524288}
+      page-size: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_PAGE_SIZE:100}
+      max-pages: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_MAX_PAGES:2}
+      max-rows: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_MAX_ROWS:200}
+      max-requests-per-second: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_MAX_TPS:10}
+      parse-margin: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_PARSE_MARGIN:3s}
   account-business-connection:
     enrichment-job:
       scheduler-enabled: true
@@ -204,6 +243,14 @@ spring:
     activate:
       on-profile: "test"
 mate:
+  company-profile:
+    enrichment-worker:
+      scheduler-enabled: false
+    report-projection-worker:
+      scheduler-enabled: false
+    public-statistics:
+      service-key: test-key
+      max-requests-per-second: 15
   account-business-connection:
     enrichment-job:
       scheduler-enabled: false

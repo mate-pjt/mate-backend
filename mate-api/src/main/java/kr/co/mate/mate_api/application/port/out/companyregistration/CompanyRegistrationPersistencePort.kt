@@ -59,6 +59,8 @@ sealed interface CompanyRegistrationPersistenceOutcome {
 
     data object ProposalRevisionConflict : CompanyRegistrationPersistenceOutcome
 
+    data object SignupEnrichmentNotReady : CompanyRegistrationPersistenceOutcome
+
     data object AccountAlreadyHasCompany : CompanyRegistrationPersistenceOutcome
 
     data object BusinessAlreadyVerified : CompanyRegistrationPersistenceOutcome

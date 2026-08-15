@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.global.exception.IndustryErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -38,8 +39,12 @@ class IndustryMasterServiceIntegrationTest {
 
     @BeforeEach
     fun setUp() {
-        jdbcTemplate.execute("TRUNCATE TABLE industry_category_mappings RESTART IDENTITY CASCADE")
-        jdbcTemplate.execute("TRUNCATE TABLE industries RESTART IDENTITY CASCADE")
+        cleanupOwnedIndustries()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        cleanupOwnedIndustries()
     }
 
     @Test
@@ -47,12 +52,12 @@ class IndustryMasterServiceIntegrationTest {
     fun upsertAll_thenGetIndustryByCode_returnsSavedApplicationMeaning() {
         val command =
             command(
-                code = "0001",
+                code = INDUSTRY_CODE,
                 categoryCodes = listOf("GENERAL_CONSTRUCTION"),
             )
 
         val saveResult = industryMasterUseCase.upsertAll(listOf(command))
-        val industry = requireNotNull(industryMasterUseCase.getIndustryByCode("0001"))
+        val industry = requireNotNull(industryMasterUseCase.getIndustryByCode(INDUSTRY_CODE))
 
         assertThat(saveResult.requestedCount).isEqualTo(1)
         assertThat(saveResult.insertedCount).isEqualTo(1)
@@ -91,8 +96,8 @@ class IndustryMasterServiceIntegrationTest {
         assertThatThrownBy {
             industryMasterUseCase.upsertAll(
                 listOf(
-                    command(code = "0001", categoryCodes = listOf("GENERAL_CONSTRUCTION")),
-                    command(code = "0002", categoryCodes = listOf("UNKNOWN_CATEGORY")),
+                    command(code = INDUSTRY_CODE, categoryCodes = listOf("GENERAL_CONSTRUCTION")),
+                    command(code = ROLLBACK_INDUSTRY_CODE, categoryCodes = listOf("UNKNOWN_CATEGORY")),
                 ),
             )
         }.isInstanceOf(MateException::class.java)
@@ -132,9 +137,47 @@ class IndustryMasterServiceIntegrationTest {
             categoryCodes = categoryCodes,
         )
 
-    private fun countIndustries(): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM industries", Int::class.java) ?: 0
+    private fun cleanupOwnedIndustries() {
+        jdbcTemplate.update(
+            """
+            DELETE FROM industry_category_mappings
+            WHERE industry_id IN (SELECT id FROM industries WHERE code IN (?, ?))
+            """.trimIndent(),
+            INDUSTRY_CODE,
+            ROLLBACK_INDUSTRY_CODE,
+        )
+        jdbcTemplate.update(
+            "DELETE FROM industries WHERE code IN (?, ?)",
+            INDUSTRY_CODE,
+            ROLLBACK_INDUSTRY_CODE,
+        )
+    }
 
-    private fun countMappings(): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM industry_category_mappings", Int::class.java) ?: 0
+    private fun countIndustries(): Int =
+        jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM industries WHERE code IN (?, ?)",
+            Int::class.java,
+            INDUSTRY_CODE,
+            ROLLBACK_INDUSTRY_CODE,
+        ) ?: 0
+
+    private fun countMappings(): Int =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT COUNT(*)
+            FROM industry_category_mappings m
+            JOIN industries i ON i.id = m.industry_id
+            WHERE i.code IN (?, ?)
+            """.trimIndent(),
+            Int::class.java,
+            INDUSTRY_CODE,
+            ROLLBACK_INDUSTRY_CODE,
+        ) ?: 0
+
+    private companion object {
+        const val INDUSTRY_CODE = "9101"
+        const val ROLLBACK_INDUSTRY_CODE = "9102"
+    }
 }
 
 @TestConfiguration(proxyBeanMethods = false)

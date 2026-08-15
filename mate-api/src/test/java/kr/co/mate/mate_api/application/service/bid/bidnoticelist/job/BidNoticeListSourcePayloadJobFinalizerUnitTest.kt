@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollection
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunNoticeRecordCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.notice.constructioncapability.BidNoticeConstructionCapabilityLimitPersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
@@ -43,6 +44,7 @@ import java.util.UUID
 class BidNoticeListSourcePayloadJobFinalizerUnitTest {
     private val bidNoticePort = mock(BidNoticePersistencePort::class.java)
     private val attachmentPort = mock(BidNoticeAttachmentPersistencePort::class.java)
+    private val constructionCapabilityLimitPort = mock(BidNoticeConstructionCapabilityLimitPersistencePort::class.java)
     private val failurePort = mock(BidNoticeListSourcePayloadFailurePort::class.java)
     private val collectionRunNoticePort = mock(NaraCollectionRunNoticePort::class.java)
     private val processingJobPort = mock(NaraSourcePayloadProcessingJobPort::class.java)
@@ -51,6 +53,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
         BidNoticeListSourcePayloadJobFinalizer(
             bidNoticePort,
             attachmentPort,
+            constructionCapabilityLimitPort,
             failurePort,
             collectionRunNoticePort,
             processingJobPort,
@@ -138,7 +141,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
 
         assertThat(finalizer.finalize(claim, pageResult(listOf(parsedItem(0)), emptyList()))).isFalse()
 
-        verifyNoInteractions(bidNoticePort, attachmentPort, failurePort, collectionRunNoticePort)
+        verifyNoInteractions(bidNoticePort, attachmentPort, constructionCapabilityLimitPort, failurePort, collectionRunNoticePort)
     }
 
     @Test
@@ -151,7 +154,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             finalizer.finalize(claim, result)
         }.isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
 
-        verifyNoInteractions(bidNoticePort, attachmentPort, failurePort, collectionRunNoticePort)
+        verifyNoInteractions(bidNoticePort, attachmentPort, constructionCapabilityLimitPort, failurePort, collectionRunNoticePort)
     }
 
     @Test
@@ -169,7 +172,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             finalizer.finalize(claim, result)
         }.isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
 
-        verifyNoInteractions(bidNoticePort, attachmentPort, failurePort, collectionRunNoticePort)
+        verifyNoInteractions(bidNoticePort, attachmentPort, constructionCapabilityLimitPort, failurePort, collectionRunNoticePort)
     }
 
     @Test
@@ -269,6 +272,11 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
         assertThat(finalizer.finalize(claim, prepared)).isTrue()
 
         verify(attachmentPort).replaceAll(replacements.filter { it.noticeKey in appliedKeys })
+        verify(constructionCapabilityLimitPort).replaceAll(
+            prepared.sourcePayloadId,
+            prepared.processedAt,
+            prepared.constructionCapabilityLimitReplacements.filter { it.noticeKey in appliedKeys },
+        )
     }
 
     @Test
@@ -290,6 +298,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
         assertThat(finalizer.finalize(claim, result)).isTrue()
 
         verify(attachmentPort).replaceAll(emptyList())
+        verify(constructionCapabilityLimitPort).replaceAll(result.sourcePayloadId, result.processedAt, emptyList())
     }
 
     @Test
@@ -322,9 +331,26 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
 
         assertThatThrownBy { finalizer.finalize(claim, prepared) }
             .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
-            .hasMessageContaining("준비된 공고와 첨부파일 교체 대상 key")
+            .hasMessageContaining("준비된 공고와 sibling 교체 대상 key")
 
-        verifyNoInteractions(bidNoticePort, attachmentPort, failurePort, collectionRunNoticePort)
+        verifyNoInteractions(bidNoticePort, attachmentPort, constructionCapabilityLimitPort, failurePort, collectionRunNoticePort)
+    }
+
+    @Test
+    @DisplayName("DB 쓰기 전에 시공능력 제한 replacement key가 공고 key와 정확히 일치해야 한다")
+    fun finalize_missingCapabilityReplacement_rejectsBeforeWrites() {
+        val result = pageResult(listOf(parsedItem(0), parsedItem(1)), emptyList())
+        val prepared =
+            result.copy(
+                constructionCapabilityLimitReplacements = listOf(result.constructionCapabilityLimitReplacements.first()),
+            )
+        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
+
+        assertThatThrownBy { finalizer.finalize(claim, prepared) }
+            .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
+            .hasMessageContaining("sibling 교체 대상 key")
+
+        verifyNoInteractions(bidNoticePort, attachmentPort, constructionCapabilityLimitPort, failurePort, collectionRunNoticePort)
     }
 
     private fun stubClaimAndCompletion(result: BidNoticeListSourcePayloadPreparedResult.Page) {

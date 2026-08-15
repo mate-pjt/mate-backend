@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
+import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CompanyRegistrationProfilePromotionCoordinator
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
@@ -28,7 +29,6 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_REGISTRATIO
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
-import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_REGISTRATION_REQUESTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
@@ -52,6 +52,7 @@ import java.util.UUID
 @Repository
 class CompanyRegistrationPersistenceAdapter(
     private val dsl: DSLContext,
+    private val profilePromotionCoordinator: CompanyRegistrationProfilePromotionCoordinator,
 ) : CompanyRegistrationPersistencePort {
     /** 예상 충돌도 transaction 밖에서 outcome으로 바꿔 중간 write가 commit되지 않게 한다. */
     override fun register(command: RegisterVerifiedCompanyPersistenceCommand): CompanyRegistrationPersistenceOutcome =
@@ -102,11 +103,26 @@ class CompanyRegistrationPersistenceAdapter(
         val selectedIndustry = tx.lockAndResolvePrimaryIndustry(proposal.result, command)
         val lockedConnections = tx.lockAffectedConnections(command.accountId, current.identity.businessNumber)
         val terminalConnections = classifyConnections(lockedConnections, command.accountId, current.identity.businessNumber)
-        val lockedJobIds = tx.lockAndValidateEnrichmentJobs(terminalConnections.allConnectionIds)
+        val lockedPromotion =
+            profilePromotionCoordinator.lockAndValidate(
+                tx = tx,
+                uploaderConnectionId = terminalConnections.claimedConnectionId,
+                uploaderAccountId = command.accountId,
+                competingConnectionIds = terminalConnections.clearedConnectionIds,
+            ) ?: abort(CompanyRegistrationPersistenceOutcome.SignupEnrichmentNotReady)
+        val lockedJobIds = tx.lockLegacyEnrichmentJobs(terminalConnections.allConnectionIds)
 
         val companyId = tx.insertVerifiedCompany(command, current.identity, registeredAt)
         val membershipId = tx.insertAdminMembership(command.accountId, companyId, registeredAt)
-        tx.insertPrimaryCompanyIndustry(companyId, selectedIndustry.industryId, registeredAt)
+        profilePromotionCoordinator.promote(
+            tx = tx,
+            locked = lockedPromotion,
+            accountId = command.accountId,
+            companyId = companyId,
+            businessNumber = current.identity.businessNumber.value,
+            primaryIndustryId = selectedIndustry.industryId,
+            now = registeredAt,
+        )
         tx.attachDocument(command, companyId, registeredAt)
         tx.verifyDocumentVersion(command, registeredAt)
         tx.verifyIdentity(current.identity.businessNumber, companyId, command.versionId, registeredAt)
@@ -357,8 +373,8 @@ class CompanyRegistrationPersistenceAdapter(
         return TerminalConnections(claimedConnectionId, clearedConnectionIds)
     }
 
-    /** 대상 connection마다 job이 정확히 하나인지 잠긴 ID 집합으로 검증한다. */
-    private fun DSLContext.lockAndValidateEnrichmentJobs(connectionIds: List<UUID>): Set<UUID> {
+    /** rollout 이전 legacy job을 잠그고 non-terminal row만 방어적 취소 대상으로 반환한다. */
+    private fun DSLContext.lockLegacyEnrichmentJobs(connectionIds: List<UUID>): Set<UUID> {
         if (connectionIds.isEmpty()) return emptySet()
         val jobs =
             selectFrom(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS)
@@ -366,17 +382,17 @@ class CompanyRegistrationPersistenceAdapter(
                 .orderBy(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.ID)
                 .forUpdate()
                 .fetch()
-        val jobIds = jobs.map { required(it.id, "잠근 보강 job ID가 없습니다.") }
-        val jobConnectionIds = jobs.map { required(it.connectionId, "잠근 보강 job connection ID가 없습니다.") }
-        if (
-            jobIds.toSet().size != jobs.size ||
-            jobConnectionIds.toSet() != connectionIds.toSet() ||
-            jobs.size != connectionIds.size ||
-            jobs.any { it.status == AccountBusinessConnectionEnrichmentStatus.CANCELLED.name }
-        ) {
-            persistenceError("종료할 ACTIVE connection과 보강 job 집합이 일치하지 않습니다.")
-        }
-        return jobIds.toSet()
+        if (jobs.mapNotNull { it.id }.toSet().size != jobs.size) persistenceError("legacy 보강 job ID가 중복되었습니다.")
+        return jobs
+            .filter {
+                it.status in
+                    setOf(
+                        AccountBusinessConnectionEnrichmentStatus.PENDING.name,
+                        AccountBusinessConnectionEnrichmentStatus.PROCESSING.name,
+                        AccountBusinessConnectionEnrichmentStatus.RETRY_WAIT.name,
+                    )
+            }.map { required(it.id, "잠근 legacy 보강 job ID가 없습니다.") }
+            .toSet()
     }
 
     private fun DSLContext.insertVerifiedCompany(
@@ -418,22 +434,6 @@ class CompanyRegistrationPersistenceAdapter(
             .returning(COMPANY_MEMBERSHIPS.ID)
             .fetchOne(COMPANY_MEMBERSHIPS.ID)
             ?: persistenceError("생성한 ADMIN membership ID를 반환받지 못했습니다.")
-
-    private fun DSLContext.insertPrimaryCompanyIndustry(
-        companyId: Long,
-        industryId: Long,
-        registeredAt: OffsetDateTime,
-    ) {
-        val inserted =
-            insertInto(COMPANY_INDUSTRIES)
-                .set(COMPANY_INDUSTRIES.COMPANY_ID, companyId)
-                .set(COMPANY_INDUSTRIES.INDUSTRY_ID, industryId)
-                .set(COMPANY_INDUSTRIES.IS_PRIMARY, true)
-                .set(COMPANY_INDUSTRIES.CREATED_AT, registeredAt)
-                .set(COMPANY_INDUSTRIES.UPDATED_AT, registeredAt)
-                .execute()
-        if (inserted != 1) persistenceError("주력 회사 업종을 정확히 한 건 저장해야 합니다.")
-    }
 
     private fun DSLContext.attachDocument(
         command: RegisterVerifiedCompanyPersistenceCommand,
@@ -511,25 +511,22 @@ class CompanyRegistrationPersistenceAdapter(
         if (deletedContexts !in 0..connectionIds.size) {
             persistenceError("connection 파생 filter 삭제 건수가 올바르지 않습니다.")
         }
-        val cancelledConnectionIds =
-            update(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS)
-                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.STATUS, AccountBusinessConnectionEnrichmentStatus.CANCELLED.name)
-                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.NEXT_ATTEMPT_AT, null as OffsetDateTime?)
-                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LEASE_OWNER, null as UUID?)
-                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LEASE_UNTIL, null as OffsetDateTime?)
-                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LAST_FAILURE_CATEGORY, null as String?)
-                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.COMPLETED_AT, registeredAt)
-                .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.UPDATED_AT, registeredAt)
-                .where(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.ID.`in`(lockedJobIds))
-                .returning(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.CONNECTION_ID)
-                .fetch(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.CONNECTION_ID)
-                .map { required(it, "취소한 보강 job connection ID가 없습니다.") }
-        if (
-            cancelledConnectionIds.size != connectionIds.size ||
-            cancelledConnectionIds.toSet() != connectionIds.toSet()
-        ) {
-            persistenceError("취소한 보강 job과 종료 connection 집합이 일치하지 않습니다.")
-        }
+        val cancelledJobs =
+            if (lockedJobIds.isEmpty()) {
+                0
+            } else {
+                update(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS)
+                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.STATUS, AccountBusinessConnectionEnrichmentStatus.CANCELLED.name)
+                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.NEXT_ATTEMPT_AT, null as OffsetDateTime?)
+                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LEASE_OWNER, null as UUID?)
+                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LEASE_UNTIL, null as OffsetDateTime?)
+                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LAST_FAILURE_CATEGORY, null as String?)
+                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.COMPLETED_AT, registeredAt)
+                    .set(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.UPDATED_AT, registeredAt)
+                    .where(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.ID.`in`(lockedJobIds))
+                    .execute()
+            }
+        if (cancelledJobs != lockedJobIds.size) persistenceError("legacy 보강 job 취소 상태가 충돌했습니다.")
 
         terminal.claimedConnectionId?.let { connectionId ->
             val claimed =

@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusin
 import kr.co.mate.mate_api.application.port.out.companyregistration.ClearAccountBusinessConnectionPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.CreateAccountBusinessConnectionPersistenceCommand
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.AccountErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -32,11 +33,13 @@ class AccountBusinessConnectionService(
     ClearCurrentAccountBusinessConnectionUseCase {
     override fun create(command: CreateAccountBusinessConnectionCommand): AccountBusinessConnectionResult {
         val businessNumber = BusinessNumber.of(command.rawBusinessNumber)
+        val connectionId = UUID.randomUUID()
         val outcome =
             persistencePort.create(
                 CreateAccountBusinessConnectionPersistenceCommand(
-                    connectionId = UUID.randomUUID(),
-                    enrichmentJobId = UUID.randomUUID(),
+                    connectionId = connectionId,
+                    enrichmentRunId = UUID.randomUUID(),
+                    enrichmentStepIds = CompanyProfileEnrichmentPolicy.STEP_ORDER.associateWith { UUID.randomUUID() },
                     accountId = command.accountId,
                     businessNumber = businessNumber,
                     idempotencyKey = command.idempotencyKey,
@@ -86,6 +89,7 @@ class AccountBusinessConnectionService(
                 primaryIndustry?.let {
                     AccountBusinessConnectionPrimaryIndustryResult(it.industryId, it.code, it.name, it.enrichedAt)
                 },
+            enrichmentRun = enrichmentRun,
             connectedAt = connection.connectedAt,
         )
 }

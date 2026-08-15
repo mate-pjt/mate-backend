@@ -26,5 +26,13 @@ class CommonResponse<T> private constructor(
             traceId: String?,
             retryAfterSeconds: Long? = null,
         ): CommonResponse<T> = CommonResponse(false, null, code, message, traceId, retryAfterSeconds)
+
+        /** 최신 상태를 함께 돌려줘야 하는 optimistic conflict 응답을 만든다. */
+        fun <T> failWithData(
+            data: T,
+            code: String,
+            message: String,
+            traceId: String?,
+        ): CommonResponse<T> = CommonResponse(false, data, code, message, traceId, null)
     }
 }

@@ -5,6 +5,10 @@ import kr.co.mate.mate_api.application.port.out.businessverification.NaraCompany
 import kr.co.mate.mate_api.application.port.out.businessverification.NaraCompanyLookupResult
 import kr.co.mate.mate_api.application.port.out.businessverification.NaraRegisteredIndustry
 import kr.co.mate.mate_api.application.port.out.businessverification.OfficialBusinessVerificationException
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupResult
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryProviderFailureCategory
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustrySourceRow
 import kr.co.mate.mate_api.domain.businessverification.BusinessVerificationFailureCategory
 import kr.co.mate.mate_api.global.config.properties.BusinessVerificationNaraProperties
 import org.springframework.beans.factory.annotation.Qualifier
@@ -26,7 +30,8 @@ class NaraCompanyInformationHttpAdapter(
     private val properties: BusinessVerificationNaraProperties,
     objectMapper: ObjectMapper,
     private val clock: Clock,
-) : NaraCompanyInformationPort {
+) : NaraCompanyInformationPort,
+    NaraRegisteredIndustryLookupPort {
     private val boundedReader = BoundedOfficialApiJsonReader(objectMapper)
 
     override fun findByBusinessNumber(businessNumber: String): NaraCompanyLookupResult {
@@ -49,18 +54,41 @@ class NaraCompanyInformationHttpAdapter(
         )
     }
 
-    private fun fetchAllIndustries(businessNumber: String): List<NaraRegisteredIndustry> {
-        val first = fetchPage(INDUSTRY_PATH, INDUSTRY_INQUIRY_DIV, businessNumber, 1)
-        if (first.totalCount == 0) return emptyList()
-        val pageCount = ceil(first.totalCount.toDouble() / properties.pageSize).toInt()
-        if (pageCount !in 1..properties.maxPages) invalidResponse()
-        val items = first.items.toMutableList()
-        for (pageNumber in 2..pageCount) {
-            val page = fetchPage(INDUSTRY_PATH, INDUSTRY_INQUIRY_DIV, businessNumber, pageNumber)
-            if (page.totalCount != first.totalCount) invalidResponse()
-            items += page.items
+    override fun findAllByBusinessNumber(businessNumber: String): NaraRegisteredIndustryLookupResult {
+        require(BUSINESS_NUMBER.matches(businessNumber)) { "Invalid business number" }
+        return try {
+            val items = fetchAllIndustryItems(businessNumber, MAX_PROFILE_INDUSTRY_ROWS)
+            val checkedAt = OffsetDateTime.now(clock)
+            if (items.isEmpty()) {
+                NaraRegisteredIndustryLookupResult.NoData(checkedAt)
+            } else if (items.any { it.requiredText("bizno") != businessNumber }) {
+                NaraRegisteredIndustryLookupResult.IdentityMismatch(checkedAt)
+            } else {
+                NaraRegisteredIndustryLookupResult.Found(
+                    checkedAt = checkedAt,
+                    rows = items.mapIndexed { index, item -> item.toIndustrySourceRow(index + 1) },
+                )
+            }
+        } catch (_: NaraIndustryBoundsException) {
+            NaraRegisteredIndustryLookupResult.ProviderFailure(
+                OffsetDateTime.now(clock),
+                NaraRegisteredIndustryProviderFailureCategory.BOUNDS_EXCEEDED,
+            )
+        } catch (exception: OfficialBusinessVerificationException) {
+            NaraRegisteredIndustryLookupResult.ProviderFailure(
+                checkedAt = OffsetDateTime.now(clock),
+                category = exception.failureCategory.toIndustryFailureCategory(),
+            )
         }
-        if (items.size != first.totalCount) invalidResponse()
+    }
+
+    private fun fetchAllIndustries(businessNumber: String): List<NaraRegisteredIndustry> {
+        val items =
+            try {
+                fetchAllIndustryItems(businessNumber)
+            } catch (_: NaraIndustryBoundsException) {
+                invalidResponse()
+            }
 
         val seenCodes = mutableSetOf<String>()
         return items.mapIndexed { index, item ->
@@ -81,6 +109,53 @@ class NaraCompanyInformationHttpAdapter(
             )
         }
     }
+
+    private fun fetchAllIndustryItems(
+        businessNumber: String,
+        maxItemCount: Int? = null,
+    ): List<JsonNode> {
+        val first = fetchPage(INDUSTRY_PATH, INDUSTRY_INQUIRY_DIV, businessNumber, 1)
+        if (first.totalCount == 0) return emptyList()
+        if (maxItemCount != null && first.totalCount > maxItemCount) throw NaraIndustryBoundsException()
+        val pageCount = ceil(first.totalCount.toDouble() / properties.pageSize).toInt()
+        if (pageCount !in 1..properties.maxPages) throw NaraIndustryBoundsException()
+        val items = first.items.toMutableList()
+        for (pageNumber in 2..pageCount) {
+            val page = fetchPage(INDUSTRY_PATH, INDUSTRY_INQUIRY_DIV, businessNumber, pageNumber)
+            if (page.totalCount != first.totalCount) invalidResponse()
+            items += page.items
+        }
+        if (items.size != first.totalCount) invalidResponse()
+        return items
+    }
+
+    private fun JsonNode.toIndustrySourceRow(registrationOrder: Int): NaraRegisteredIndustrySourceRow {
+        val code = requiredText("indstrytyCd")
+        if (!INDUSTRY_CODE.matches(code)) invalidResponse()
+        val representative =
+            when (requiredText("rprsntIndstrytyYn")) {
+                "Y" -> true
+                "N" -> false
+                else -> invalidResponse()
+            }
+        return NaraRegisteredIndustrySourceRow(
+            registrationOrder = registrationOrder,
+            code = code,
+            sourceName = optionalText("indstrytyNm", 200),
+            representative = representative,
+        )
+    }
+
+    private fun BusinessVerificationFailureCategory.toIndustryFailureCategory(): NaraRegisteredIndustryProviderFailureCategory =
+        when (this) {
+            BusinessVerificationFailureCategory.NARA_UNAVAILABLE ->
+                NaraRegisteredIndustryProviderFailureCategory.TRANSIENT_UNAVAILABLE
+
+            BusinessVerificationFailureCategory.NARA_RATE_LIMITED ->
+                NaraRegisteredIndustryProviderFailureCategory.TRANSIENT_RATE_LIMITED
+
+            else -> NaraRegisteredIndustryProviderFailureCategory.PERMANENT_RESPONSE
+        }
 
     private fun fetchPage(
         path: String,
@@ -216,6 +291,8 @@ class NaraCompanyInformationHttpAdapter(
         val items: List<JsonNode>,
     )
 
+    private class NaraIndustryBoundsException : RuntimeException()
+
     private companion object {
         const val BASIC_PATH = "/getPrcrmntCorpBasicInfo02"
         const val INDUSTRY_PATH = "/getPrcrmntCorpIndstrytyInfo02"
@@ -239,5 +316,6 @@ class NaraCompanyInformationHttpAdapter(
         val BUSINESS_NUMBER = Regex("^[0-9]{10}$")
         val INDUSTRY_CODE = Regex("^[0-9]{4}$")
         val NON_NEGATIVE_INTEGER = Regex("^(0|[1-9][0-9]*)$")
+        const val MAX_PROFILE_INDUSTRY_ROWS = 2000
     }
 }

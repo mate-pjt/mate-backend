@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.records.AccountBusinessConnecti
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -49,6 +50,7 @@ class AccountBusinessConnectionEnrichmentPersistenceAdapter(
                         ),
                     ).and(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LEASE_UNTIL.le(DSL.currentOffsetDateTime()))
                     .and(ACCOUNT_BUSINESS_CONNECTIONS.STATUS.eq(AccountBusinessConnectionStatus.ACTIVE.name))
+                    .and(noSignupRun())
                     .orderBy(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.LEASE_UNTIL, ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.ID)
                     .limit(1)
                     .fetchOne()
@@ -59,6 +61,7 @@ class AccountBusinessConnectionEnrichmentPersistenceAdapter(
                     "회수할 connection ID가 없습니다.",
                 )
             tx.lockActiveConnection(connectionId, skipLocked = true) ?: return@transitionOrFalse false
+            if (tx.hasSignupRun(connectionId)) return@transitionOrFalse false
             val jobId = required(candidate[ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.ID], "회수할 job ID가 없습니다.")
             val lockedJob = tx.lockJob(jobId) ?: return@transitionOrFalse false
             val databaseNow = tx.databaseNow()
@@ -99,6 +102,7 @@ class AccountBusinessConnectionEnrichmentPersistenceAdapter(
                         .on(ACCOUNT_BUSINESS_CONNECTIONS.ID.eq(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.CONNECTION_ID))
                         .where(claimableNow())
                         .and(ACCOUNT_BUSINESS_CONNECTIONS.STATUS.eq(AccountBusinessConnectionStatus.ACTIVE.name))
+                        .and(noSignupRun())
                         .orderBy(
                             DSL.coalesce(
                                 ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.NEXT_ATTEMPT_AT,
@@ -115,6 +119,7 @@ class AccountBusinessConnectionEnrichmentPersistenceAdapter(
                         "선점할 connection ID가 없습니다.",
                     )
                 val connection = tx.lockActiveConnection(connectionId, skipLocked = true) ?: return@transactionResult null
+                if (tx.hasSignupRun(connectionId)) return@transactionResult null
                 val jobId = required(candidate[ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.ID], "선점할 job ID가 없습니다.")
                 val job = tx.lockJob(jobId) ?: return@transactionResult null
                 val databaseNow = tx.databaseNow()
@@ -231,6 +236,7 @@ class AccountBusinessConnectionEnrichmentPersistenceAdapter(
     ): Boolean =
         transitionOrFalse(message) { tx ->
             tx.lockActiveConnection(connectionId, skipLocked = false) ?: return@transitionOrFalse false
+            if (tx.hasSignupRun(connectionId)) return@transitionOrFalse false
             apply(tx, tx.databaseNow())
         }
 
@@ -263,6 +269,14 @@ class AccountBusinessConnectionEnrichmentPersistenceAdapter(
             .where(ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.ID.eq(jobId))
             .forUpdate()
             .fetchOne()
+
+    private fun DSLContext.hasSignupRun(connectionId: UUID): Boolean =
+        fetchExists(
+            selectOne()
+                .from(COMPANY_PROFILE_ENRICHMENT_RUNS)
+                .where(COMPANY_PROFILE_ENRICHMENT_RUNS.ACCOUNT_BUSINESS_CONNECTION_ID.eq(connectionId))
+                .and(COMPANY_PROFILE_ENRICHMENT_RUNS.TRIGGER_TYPE.eq("SIGNUP")),
+        )
 
     private fun AccountBusinessConnectionEnrichmentJobsRecord.isClaimableAt(now: OffsetDateTime): Boolean =
         when (status) {
@@ -315,6 +329,18 @@ class AccountBusinessConnectionEnrichmentPersistenceAdapter(
                         ),
                     ),
             )
+
+    private fun noSignupRun(): Condition =
+        DSL.notExists(
+            DSL
+                .selectOne()
+                .from(COMPANY_PROFILE_ENRICHMENT_RUNS)
+                .where(
+                    COMPANY_PROFILE_ENRICHMENT_RUNS.ACCOUNT_BUSINESS_CONNECTION_ID.eq(
+                        ACCOUNT_BUSINESS_CONNECTION_ENRICHMENT_JOBS.CONNECTION_ID,
+                    ),
+                ).and(COMPANY_PROFILE_ENRICHMENT_RUNS.TRIGGER_TYPE.eq("SIGNUP")),
+        )
 
     /** representative 우선, 같은 우선순위에서는 나라장터 등록순으로 exact active match 한 건을 고른다. */
     private fun DSLContext.selectPrimaryIndustry(candidates: List<AccountBusinessConnectionIndustryCandidate>): ResolvedIndustry? {

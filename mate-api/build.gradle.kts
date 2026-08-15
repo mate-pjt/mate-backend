@@ -147,6 +147,68 @@ tasks.withType<Test> {
     finalizedBy(tasks.jacocoTestReport)
 }
 
+// Exact compiler artifacts and behavior-free carriers excluded from both JaCoCo report and verification.
+// Internal JVM names are the single source of truth; no behavioral service, adapter, or nested class is excluded.
+val mat77CoverageArtifactInternalNames =
+    listOf(
+        "kr/co/mate/mate_api/adapter/input/scheduler/companyprofile/CompanyProfileEnrichmentStepScheduler\$Companion",
+        "kr/co/mate/mate_api/adapter/input/scheduler/companyprofile/CompanyProfileReportProjectionScheduler\$Companion",
+        "kr/co/mate/mate_api/adapter/out/http/nara/statistics/PublicProcurementStatisticsHttpAdapter\$Companion",
+        "kr/co/mate/mate_api/adapter/out/persistence/companyprofile/CompanyCapabilityProposalAuditWriter\$Companion",
+        "kr/co/mate/mate_api/adapter/out/persistence/companyprofile/CompanyCapabilityProposalDecisionAdapter\$Companion",
+        "kr/co/mate/mate_api/adapter/out/persistence/companyprofile/CompanyCertificationProposalDecisionAdapter\$Companion",
+        "kr/co/mate/mate_api/adapter/out/persistence/companyprofile/CompanyProfileEnrichmentRunPersistenceAdapter\$Companion",
+        "kr/co/mate/mate_api/adapter/out/persistence/companyprofile/CompanyProfileEnrichmentStepPersistenceAdapter\$Companion",
+        "kr/co/mate/mate_api/adapter/out/persistence/companyprofile/CompanyProfileReportProjectionJobPersistenceAdapter\$Companion",
+        "kr/co/mate/mate_api/adapter/out/persistence/companyprofile/ProcurementCompanyReportStepSourcePersistenceAdapter\$Companion",
+        "kr/co/mate/mate_api/adapter/out/persistence/companyprofile/SignupProfileRunTransactionSupport\$Companion",
+        "kr/co/mate/mate_api/application/port/out/companyprofile/CompanyProfileEnrichmentTargetBusinessNumber\$Companion",
+        "kr/co/mate/mate_api/application/port/out/companyprofile/NaraRegisteredIndustrySourceRow\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/enrichment/ApplyNaraRegisteredIndustriesStepService\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/enrichment/CompanyProfileEnrichmentStepExecution\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/enrichment/CompleteCompanyProfileEnrichmentStepService\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/enrichment/PrepareNaraRegisteredIndustriesStepService\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/enrichment/ProcessCompanyProfileEnrichmentStepService\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/enrichment/PublicProcurementPerformancePeriodTransactionService\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/manual/CompanyCapabilityManualCommandService\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/projection/job/ProcessCompanyProfileReportProjectionPageService\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/proposal/CompanyProfileChangeProposalQueryService\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/query/CompanyConstructionCapabilityQueryService\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/query/CompanyPublicCertificationQueryService\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/query/CompanyPublicProcurementPerformanceQueryService\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/report/IngestProcurementCompanyReportService\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/report/ProcurementCompanyReportFieldPolicy\$Companion",
+        "kr/co/mate/mate_api/application/service/companyprofile/report/ProcurementCompanyReportParser\$Companion",
+        "kr/co/mate/mate_api/domain/companyprofile/industry/CompanyIndustryObservationCandidate\$Companion",
+        "kr/co/mate/mate_api/domain/companyprofile/statistics/PublicProcurementPerformanceAcquisitionMode",
+        "kr/co/mate/mate_api/application/port/out/companyprofile/ProcurementCompanyReportStepSourceResult\$InvalidSchema",
+        "kr/co/mate/mate_api/application/port/out/companyprofile/CompanyProcurementPerformanceFreshOutcome\$IdentityMismatch",
+        // The sealed base constructor is already verification-excluded; keep report filtering symmetrical.
+        "kr/co/mate/mate_api/application/port/out/bid/attachment/BidNoticeAttachmentContentOpenException",
+    )
+val mat77CoverageArtifactReportExclusions = mat77CoverageArtifactInternalNames.map { "$it.class" }
+val mat77CoverageArtifactVerificationExclusions =
+    mat77CoverageArtifactInternalNames.map { it.replace('/', '.').replace('$', '.') }
+
+val verifyMat77CoverageArtifactPolicy by tasks.registering {
+    doLast {
+        check(mat77CoverageArtifactInternalNames.size == 33) { "Unexpected MAT-77 coverage artifact count" }
+        check(mat77CoverageArtifactInternalNames.distinct().size == mat77CoverageArtifactInternalNames.size) {
+            "MAT-77 coverage artifacts must be unique"
+        }
+        check(mat77CoverageArtifactInternalNames.none { '*' in it || '?' in it }) {
+            "MAT-77 coverage artifacts must use exact class names"
+        }
+        val reportCanonicalNames =
+            mat77CoverageArtifactReportExclusions.map {
+                it.removeSuffix(".class").replace('/', '.').replace('$', '.')
+            }
+        check(reportCanonicalNames == mat77CoverageArtifactVerificationExclusions) {
+            "MAT-77 report and verification exclusions must be symmetrical"
+        }
+    }
+}
+
 tasks.jacocoTestReport {
     dependsOn(tasks.test)
     reports {
@@ -238,6 +300,7 @@ tasks.jacocoTestReport {
                         "**/FastApiCompanyDocumentOcrClient\$OcrField.class",
                         "**/CompanyDocumentS3Gateway\$PaginationMarker.class",
                         "**/CompanyDocumentS3Gateway\$StoredObjectVersion.class",
+                        *mat77CoverageArtifactReportExclusions.toTypedArray(),
                     )
                 }
             },
@@ -246,6 +309,7 @@ tasks.jacocoTestReport {
 }
 
 tasks.jacocoTestCoverageVerification {
+    dependsOn(verifyMat77CoverageArtifactPolicy)
     violationRules {
         rule {
             element = "CLASS"
@@ -288,10 +352,6 @@ tasks.jacocoTestCoverageVerification {
                         "BidNoticeBaseAmountManualCollectionPersistenceAdapter.findPending.1",
                     "kr.co.mate.mate_api.adapter.out.persistence.bid." +
                         "BidNoticeBaseAmountManualCollectionPersistenceAdapter.findStaleProcessing.1",
-                    // The sealed base constructor's Kotlin default-argument path is unreachable;
-                    // concrete Timeout and BadGateway contracts remain subject to this rule.
-                    "kr.co.mate.mate_api.application.port.out.bid.attachment." +
-                        "BidNoticeAttachmentContentOpenException",
                     "kr.co.mate.mate_api.generated.jooq.*",
                     "*.MateApiApplication",
                     "*.MateApiApplicationKt",
@@ -349,7 +409,7 @@ tasks.jacocoTestCoverageVerification {
                     "kr.co.mate.mate_api.adapter.out.ocr.companydocument.FastApiCompanyDocumentOcrClient.OcrField",
                     "kr.co.mate.mate_api.adapter.out.storage.companydocument.CompanyDocumentS3Gateway.PaginationMarker",
                     "kr.co.mate.mate_api.adapter.out.storage.companydocument.CompanyDocumentS3Gateway.StoredObjectVersion",
-                )
+                ) + mat77CoverageArtifactVerificationExclusions
         }
     }
 }

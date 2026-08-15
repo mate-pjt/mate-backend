@@ -5,14 +5,18 @@ import kr.co.mate.mate_api.application.port.out.bid.attachment.BidNoticeAttachme
 import kr.co.mate.mate_api.application.port.out.bid.attachment.command.BidNoticeAttachmentReplaceCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
+import kr.co.mate.mate_api.application.port.out.bid.notice.constructioncapability.BidNoticeConstructionCapabilityLimitReplacement
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeConstructionCapabilityLimit
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeConstructionCapabilityLimitMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.companyprofile.IndustryReferenceTarget
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import org.assertj.core.api.Assertions.assertThat
@@ -27,6 +31,7 @@ import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import tools.jackson.databind.json.JsonMapper
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -257,6 +262,93 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
         assertThat(
             jdbcTemplate.queryForObject(
                 "SELECT status FROM nara_source_payload_processing_jobs WHERE id = ?",
+                String::class.java,
+                claim.jobId,
+            ),
+        ).isEqualTo("PROCESSING")
+    }
+
+    @Test
+    @DisplayName("시공능력 제한 교체가 실패하면 공고·첨부·Job 완료도 모두 rollback한다")
+    fun finalize_capabilityReplacementFailure_rollsBackNoticeAttachmentAndCompletion() {
+        val key = BidNoticeSourceKey("ROLLBACK-CAPABILITY", "00")
+        val claim = insertProcessingJob(itemCount = 1)
+        val sourceVersion = claim.processingStartedAt.plusSeconds(1)
+        val parsedItem =
+            NaraBidNoticeListParsedItem(
+                itemIndex = 0,
+                bidNtceNo = key.bidNtceNo,
+                bidNtceOrd = key.bidNtceOrd,
+                bidType = BidType.CONSTRUCTION,
+                sourceVersionAt = sourceVersion,
+                noticeName = "시공능력 롤백 공고",
+                noticePublishedAt = sourceVersion,
+                qualificationRegistrationDeadlineAt = null,
+                contractMethod = ContractMethod.GENERAL,
+                successfulBidMethod = null,
+                status = BidNoticeStatus.NORMAL,
+                noticeChangedAt = null,
+                changeReason = null,
+                sourceItemKey = "${key.bidNtceNo}-${key.bidNtceOrd}",
+                rawItemJson = jsonMapper.readTree("{\"bidNtceNm\":\"rollback capability\"}"),
+            )
+        val industry =
+            jdbcTemplate.queryForMap("SELECT id,code,name FROM industries WHERE code='4989'").let { row ->
+                IndustryReferenceTarget(row["id"] as Long, row["code"] as String, row["name"] as String)
+            }
+        val prepared =
+            BidNoticeListSourcePayloadPreparedResult.Page(
+                sourcePayloadId = Long.MAX_VALUE,
+                itemCount = 1,
+                processedAt = sourceVersion,
+                collectionRunId = null,
+                collectionOperation = null,
+                parseResult = NaraBidNoticeListParseResult(listOf(parsedItem), emptyList()),
+                upsertCommands = listOf(BidNoticeUpsertCommand(key.bidNtceNo, key.bidNtceOrd, sourceVersion, "new notice")),
+                attachmentReplacements =
+                    listOf(
+                        BidNoticeAttachmentReplaceCommand(
+                            key,
+                            listOf(BidNoticeAttachmentReplaceCommand.Item(1, "new.pdf", "https://www.g2b.go.kr/new")),
+                        ),
+                    ),
+                constructionCapabilityLimitReplacements =
+                    listOf(
+                        BidNoticeConstructionCapabilityLimitReplacement(
+                            key,
+                            0,
+                            listOf(
+                                BidNoticeConstructionCapabilityLimit(
+                                    groupNo = 1,
+                                    sequenceNo = 1,
+                                    rawEntry = "[1^지반조성ㆍ포장공사업^4989^100]",
+                                    rawIndustryName = "지반조성ㆍ포장공사업",
+                                    rawIndustryCode = "4989",
+                                    requiredAmountKrw = BigDecimal("100"),
+                                    mappingStatus = BidNoticeConstructionCapabilityLimitMappingStatus.CURRENT_CODE,
+                                    matchedIndustry = industry,
+                                    industryReferenceMappingId = null,
+                                ),
+                            ),
+                        ),
+                    ),
+            )
+
+        assertThatThrownBy { finalizer.finalize(claim, prepared) }
+            .isInstanceOf(DataIntegrityViolationException::class.java)
+
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM bid_notices WHERE bid_ntce_no=?",
+                Int::class.java,
+                key.bidNtceNo,
+            ),
+        ).isZero()
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM bid_notice_attachments", Int::class.java)).isZero()
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM bid_notice_construction_capability_limits", Int::class.java)).isZero()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT status FROM nara_source_payload_processing_jobs WHERE id=?",
                 String::class.java,
                 claim.jobId,
             ),

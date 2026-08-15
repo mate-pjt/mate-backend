@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
+import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CompanyRegistrationProfilePromotionCoordinator
 import kr.co.mate.mate_api.generated.jooq.tables.records.BusinessRegistrationVerificationResultsRecord
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -17,7 +18,11 @@ import java.lang.reflect.InvocationTargetException
 import java.util.UUID
 
 class CompanyRegistrationPersistenceAdapterSecurityTest {
-    private val adapter = CompanyRegistrationPersistenceAdapter(mock(DSLContext::class.java))
+    private val adapter =
+        CompanyRegistrationPersistenceAdapter(
+            mock(DSLContext::class.java),
+            mock(CompanyRegistrationProfilePromotionCoordinator::class.java),
+        )
 
     @Test
     fun `unknown 또는 constraint 없는 DataAccessException은 SQL 원인 체인을 MateException에 연결하지 않는다`() {
