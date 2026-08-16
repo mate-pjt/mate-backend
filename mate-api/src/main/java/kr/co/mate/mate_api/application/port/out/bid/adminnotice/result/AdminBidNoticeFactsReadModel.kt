@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.bid.adminnotice.result
 
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
@@ -15,6 +16,9 @@ data class AdminBidNoticeFactsReadModel(
     val bidType: BidType,
     val noticePublishedAt: OffsetDateTime?,
     val contractMethod: ContractMethod?,
+    val estimatedPrice: Long? = null,
+    val vatAmount: Long? = null,
+    val pureConstructionCost: Long? = null,
     val updatedAt: OffsetDateTime,
     val latestCollectionRunId: Long?,
     val latestCollectionRunStatus: NaraCollectionRunStatus?,
@@ -23,13 +27,20 @@ data class AdminBidNoticeFactsReadModel(
     val currentRunOperationJobs: Map<NaraCollectionRunOperation, AdminBidNoticeCurrentOperationJobs>,
     val participationRegionStatus: BidNoticeEnrichmentStatus?,
     val licenseLimitStatus: BidNoticeEnrichmentStatus?,
+    val participationRegionCollectionFacts: BidNoticeSectionCollectionFacts = BidNoticeSectionCollectionFacts(false),
+    val licenseLimitCollectionFacts: BidNoticeSectionCollectionFacts = BidNoticeSectionCollectionFacts(false),
     val regionMappingReviewCount: Int,
     val purchaseItemState: AdminBidNoticeCurrentFeatureState?,
+    val purchaseItemCollectionFacts: BidNoticeSectionCollectionFacts = BidNoticeSectionCollectionFacts(false),
     val baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus?,
     val baseAmountSourceJobStatus: NaraSourcePayloadJobStatus?,
+    val baseAmountCollectionFacts: BidNoticeSectionCollectionFacts = BidNoticeSectionCollectionFacts(false),
     val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus?,
     val aValueSourceJobStatus: NaraSourcePayloadJobStatus?,
+    val aValueCollectionFacts: BidNoticeSectionCollectionFacts = BidNoticeSectionCollectionFacts(false),
     val bidResultState: AdminBidNoticeCurrentFeatureState?,
+    val bidResultCollectionFacts: BidNoticeSectionCollectionFacts = BidNoticeSectionCollectionFacts(false),
+    val bidResultHasResults: Boolean = false,
 )
 
 data class AdminBidNoticeCurrentOperationJobs(

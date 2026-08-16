@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.bid.bidresult
 
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultRecheckPhase
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultRecheckStatus
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
@@ -19,6 +20,8 @@ data class BidNoticeResultSectionResult(
     val bidNoticeId: Long,
     val noticeLevelState: NoticeLevelState?,
     val results: List<ResultSummary>,
+    val sectionCollectionState: BidNoticeSectionCollectionState,
+    val completeness: BidNoticeResultSectionCompleteness,
 ) {
     data class NoticeLevelState(
         val resultStatus: BidNoticeResultStatus,
@@ -33,7 +36,7 @@ data class BidNoticeResultSectionResult(
         val resultStatus: BidNoticeResultStatus,
         val plannedOpenAt: OffsetDateTime?,
         val actualOpenAt: OffsetDateTime?,
-        /** 나라장터 결과 원문이 제공한 공식 집계값이며 현재 활성 participant row 수와 별도다. */
+        /** 결과 summary가 존재할 때 null은 나라장터 원천 미제공이며 현재 활성 participant row 수와 별도다. */
         val participantCount: Int?,
         val openingResultMessage: String?,
         val openingFirstPlace: Participant?,
@@ -81,6 +84,12 @@ data class BidNoticeResultSectionResult(
         val status: BidNoticeResultRecheckStatus,
         val nextCheckAt: OffsetDateTime?,
     )
+}
+
+enum class BidNoticeResultSectionCompleteness {
+    NOT_EVALUATED,
+    NOT_PUBLISHED,
+    RESULTS_AVAILABLE,
 }
 
 fun interface BidNoticeResultParticipantQueryUseCase {

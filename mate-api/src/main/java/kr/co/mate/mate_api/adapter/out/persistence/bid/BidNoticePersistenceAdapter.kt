@@ -6,6 +6,11 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpse
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
 import kr.co.mate.mate_api.domain.bid.entity.BidNotice
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeAmountMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeEligibilityMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeProcedureMetadata
+import kr.co.mate.mate_api.domain.bid.entity.RegionalMandatoryJointContractRule
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueCalculationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
@@ -267,21 +272,32 @@ class BidNoticePersistenceAdapter(
             .set(BID_NOTICES.DEMAND_AGENCY_OFFICER_EMAIL, demandAgencyOfficerEmail)
             .set(BID_NOTICES.ORDERING_REGION_ID, orderingRegionId)
             .set(BID_NOTICES.ORDERING_REGION_NAME, orderingRegionName)
-            .set(BID_NOTICES.BUDGET_AMOUNT, budgetAmount?.longValue())
-            .set(BID_NOTICES.ESTIMATED_PRICE, estimatedPrice?.longValue())
+            .set(BID_NOTICES.BUDGET_AMOUNT, amountMetadata.budgetAmount?.longValue())
+            .set(BID_NOTICES.ESTIMATED_PRICE, amountMetadata.estimatedPrice?.longValue())
+            .set(BID_NOTICES.VAT_AMOUNT, amountMetadata.vatAmount?.longValue())
+            .set(BID_NOTICES.PRICE_DECISION_METHOD_NAME, amountMetadata.priceDecisionMethodName)
+            .set(BID_NOTICES.REFERENCE_NUMBER, procedureMetadata.referenceNumber)
+            .set(BID_NOTICES.SUCCESSFUL_BID_METHOD_STANDARD, procedureMetadata.successfulBidMethodStandard)
+            .set(BID_NOTICES.INTERNATIONAL_BID, procedureMetadata.internationalBid)
+            .set(BID_NOTICES.REBID_ALLOWED, procedureMetadata.rebidAllowed)
+            .set(BID_NOTICES.BID_SECURITY_CREDITOR_NAME, procedureMetadata.bidSecurityCreditorName)
             .set(BID_NOTICES.CONTRACT_METHOD, contractMethod?.name)
             .set(BID_NOTICES.SUCCESSFUL_BID_METHOD, successfulBidMethod)
             .set(BID_NOTICES.LOWER_BOUND_RATE, lowerBoundRate)
             .set(BID_NOTICES.IS_LOCAL_RESTRICTED, isLocalRestricted)
             .set(BID_NOTICES.IS_INDUSTRY_RESTRICTED, isIndustryRestricted)
             .set(BID_NOTICES.IS_SITE_EXPLANATION_REQUIRED, isSiteExplanationRequired)
-            .set(BID_NOTICES.IS_JOINT_VENTURE_MANDATORY, isJointVentureMandatory)
             .set(BID_NOTICES.IS_PQ_REQUIRED, isPqRequired)
-            .set(BID_NOTICES.IS_PERFORMANCE_RECORD_REQUIRED, isPerformanceRecordRequired)
-            .set(BID_NOTICES.IS_CROSS_MARKET_ALLOWED, isCrossMarketAllowed)
+            .set(BID_NOTICES.PERFORMANCE_COMPETITION, eligibilityMetadata.performanceCompetition)
+            .set(BID_NOTICES.MANUFACTURING_RESTRICTION_REQUIRED, eligibilityMetadata.manufacturingRestrictionRequired)
+            .set(BID_NOTICES.MUTUAL_MARKET_ENTRY_ALLOWED, eligibilityMetadata.mutualMarketEntryAllowed)
             .set(BID_NOTICES.IS_DETAILED_BID, isDetailedBid)
             .set(BID_NOTICES.BID_METHOD, bidMethod)
-            .set(BID_NOTICES.JOINT_VENTURE_METHOD, jointVentureMethod)
+            .set(BID_NOTICES.JOINT_SUPPLY_METHOD_CODE, jointSupplyMetadata.methodCode)
+            .set(BID_NOTICES.JOINT_SUPPLY_METHOD_NAME, jointSupplyMetadata.methodName)
+            .set(BID_NOTICES.JOINT_SUPPLY_AGREEMENT_RECEIPT_METHOD, jointSupplyMetadata.agreementReceiptMethod)
+            .set(BID_NOTICES.JOINT_SUPPLY_AGREEMENT_DEADLINE_AT, jointSupplyMetadata.agreementDeadlineAt.toApplicationOffsetDateTime())
+            .set(BID_NOTICES.REGIONAL_MANDATORY_JOINT_CONTRACT_RULE, jointSupplyMetadata.regionalMandatoryRule?.name)
             .set(BID_NOTICES.NOTICE_URL, noticeUrl)
             .set(BID_NOTICES.CREATED_AT, savedAt)
             .set(BID_NOTICES.UPDATED_AT, savedAt)
@@ -310,21 +326,32 @@ class BidNoticePersistenceAdapter(
             .set(BID_NOTICES.DEMAND_AGENCY_OFFICER_EMAIL, demandAgencyOfficerEmail)
             .set(BID_NOTICES.ORDERING_REGION_ID, orderingRegionId)
             .set(BID_NOTICES.ORDERING_REGION_NAME, orderingRegionName)
-            .set(BID_NOTICES.BUDGET_AMOUNT, budgetAmount?.longValue())
-            .set(BID_NOTICES.ESTIMATED_PRICE, estimatedPrice?.longValue())
+            .set(BID_NOTICES.BUDGET_AMOUNT, amountMetadata.budgetAmount?.longValue())
+            .set(BID_NOTICES.ESTIMATED_PRICE, amountMetadata.estimatedPrice?.longValue())
+            .set(BID_NOTICES.VAT_AMOUNT, amountMetadata.vatAmount?.longValue())
+            .set(BID_NOTICES.PRICE_DECISION_METHOD_NAME, amountMetadata.priceDecisionMethodName)
+            .set(BID_NOTICES.REFERENCE_NUMBER, procedureMetadata.referenceNumber)
+            .set(BID_NOTICES.SUCCESSFUL_BID_METHOD_STANDARD, procedureMetadata.successfulBidMethodStandard)
+            .set(BID_NOTICES.INTERNATIONAL_BID, procedureMetadata.internationalBid)
+            .set(BID_NOTICES.REBID_ALLOWED, procedureMetadata.rebidAllowed)
+            .set(BID_NOTICES.BID_SECURITY_CREDITOR_NAME, procedureMetadata.bidSecurityCreditorName)
             .set(BID_NOTICES.CONTRACT_METHOD, contractMethod?.name)
             .set(BID_NOTICES.SUCCESSFUL_BID_METHOD, successfulBidMethod)
             .set(BID_NOTICES.LOWER_BOUND_RATE, lowerBoundRate)
             .set(BID_NOTICES.IS_LOCAL_RESTRICTED, isLocalRestricted)
             .set(BID_NOTICES.IS_INDUSTRY_RESTRICTED, isIndustryRestricted)
             .set(BID_NOTICES.IS_SITE_EXPLANATION_REQUIRED, isSiteExplanationRequired)
-            .set(BID_NOTICES.IS_JOINT_VENTURE_MANDATORY, isJointVentureMandatory)
             .set(BID_NOTICES.IS_PQ_REQUIRED, isPqRequired)
-            .set(BID_NOTICES.IS_PERFORMANCE_RECORD_REQUIRED, isPerformanceRecordRequired)
-            .set(BID_NOTICES.IS_CROSS_MARKET_ALLOWED, isCrossMarketAllowed)
+            .set(BID_NOTICES.PERFORMANCE_COMPETITION, eligibilityMetadata.performanceCompetition)
+            .set(BID_NOTICES.MANUFACTURING_RESTRICTION_REQUIRED, eligibilityMetadata.manufacturingRestrictionRequired)
+            .set(BID_NOTICES.MUTUAL_MARKET_ENTRY_ALLOWED, eligibilityMetadata.mutualMarketEntryAllowed)
             .set(BID_NOTICES.IS_DETAILED_BID, isDetailedBid)
             .set(BID_NOTICES.BID_METHOD, bidMethod)
-            .set(BID_NOTICES.JOINT_VENTURE_METHOD, jointVentureMethod)
+            .set(BID_NOTICES.JOINT_SUPPLY_METHOD_CODE, jointSupplyMetadata.methodCode)
+            .set(BID_NOTICES.JOINT_SUPPLY_METHOD_NAME, jointSupplyMetadata.methodName)
+            .set(BID_NOTICES.JOINT_SUPPLY_AGREEMENT_RECEIPT_METHOD, jointSupplyMetadata.agreementReceiptMethod)
+            .set(BID_NOTICES.JOINT_SUPPLY_AGREEMENT_DEADLINE_AT, jointSupplyMetadata.agreementDeadlineAt.toApplicationOffsetDateTime())
+            .set(BID_NOTICES.REGIONAL_MANDATORY_JOINT_CONTRACT_RULE, jointSupplyMetadata.regionalMandatoryRule?.name)
             .set(BID_NOTICES.NOTICE_URL, noticeUrl)
             .set(BID_NOTICES.UPDATED_AT, savedAt)
             .where(BID_NOTICES.BID_NTCE_NO.eq(bidNtceNo))
@@ -358,21 +385,47 @@ class BidNoticePersistenceAdapter(
             demandAgencyName = demandAgencyName,
             demandAgencyOfficerEmail = demandAgencyOfficerEmail,
             orderingRegionName = orderingRegionName,
-            budgetAmount = budgetAmount?.let { Money.wons(it) },
-            estimatedPrice = estimatedPrice?.let { Money.wons(it) },
+            amountMetadata =
+                BidNoticeAmountMetadata(
+                    budgetAmount = budgetAmount?.let { Money.wons(it) },
+                    estimatedPrice = estimatedPrice?.let { Money.wons(it) },
+                    vatAmount = vatAmount?.let { Money.wons(it) },
+                    priceDecisionMethodName = priceDecisionMethodName,
+                ),
+            procedureMetadata =
+                BidNoticeProcedureMetadata(
+                    referenceNumber = referenceNumber,
+                    successfulBidMethodStandard = successfulBidMethodStandard,
+                    internationalBid = internationalBid,
+                    rebidAllowed = rebidAllowed,
+                    bidSecurityCreditorName = bidSecurityCreditorName,
+                ),
+            eligibilityMetadata =
+                BidNoticeEligibilityMetadata(
+                    performanceCompetition = performanceCompetition,
+                    manufacturingRestrictionRequired = manufacturingRestrictionRequired,
+                    mutualMarketEntryAllowed = mutualMarketEntryAllowed,
+                ),
+            jointSupplyMetadata =
+                BidNoticeJointSupplyMetadata(
+                    methodCode = jointSupplyMethodCode,
+                    methodName = jointSupplyMethodName,
+                    agreementReceiptMethod = jointSupplyAgreementReceiptMethod,
+                    agreementDeadlineAt = jointSupplyAgreementDeadlineAt.toApplicationLocalDateTime(),
+                    regionalMandatoryRule =
+                        regionalMandatoryJointContractRule.toNullableEnum<RegionalMandatoryJointContractRule>(
+                            "저장된 지역의무공동도급 규칙이 올바르지 않습니다.",
+                        ),
+                ),
             contractMethod = contractMethod.toNullableEnum<ContractMethod>("저장된 계약방법이 올바르지 않습니다."),
             successfulBidMethod = successfulBidMethod,
             lowerBoundRate = lowerBoundRate,
             isLocalRestricted = isLocalRestricted ?: false,
             isIndustryRestricted = isIndustryRestricted ?: false,
             isSiteExplanationRequired = isSiteExplanationRequired ?: false,
-            isJointVentureMandatory = isJointVentureMandatory ?: false,
             isPqRequired = isPqRequired ?: false,
-            isPerformanceRecordRequired = isPerformanceRecordRequired ?: false,
-            isCrossMarketAllowed = isCrossMarketAllowed ?: false,
             isDetailedBid = isDetailedBid ?: false,
             bidMethod = bidMethod,
-            jointVentureMethod = jointVentureMethod,
             noticeUrl = noticeUrl,
         )
 

@@ -4,12 +4,14 @@ import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidN
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_SOURCE_PAYLOADS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_NOTICES
+import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_OPERATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
@@ -26,6 +28,7 @@ internal class AdminBidNoticeCoreCollectionFactsReader(
         return AdminBidNoticeCoreCollectionFacts(
             notices = findNotices(bidNoticeIds),
             latestRuns = latestRuns,
+            currentRunOperations = findCurrentRunOperations(latestRuns.values.map { it.id }.toSet()),
             currentRunJobs = findCurrentRunJobs(latestRuns.values.map { it.id }.toSet()),
             lastCollectedAt = findLastCollectedAt(bidNoticeIds),
         )
@@ -38,6 +41,8 @@ internal class AdminBidNoticeCoreCollectionFactsReader(
                 BID_NOTICES.BID_TYPE,
                 BID_NOTICES.NOTICE_PUBLISHED_AT,
                 BID_NOTICES.CONTRACT_METHOD,
+                BID_NOTICES.ESTIMATED_PRICE,
+                BID_NOTICES.VAT_AMOUNT,
                 BID_NOTICES.UPDATED_AT,
             ).from(BID_NOTICES)
             .where(BID_NOTICES.ID.`in`(bidNoticeIds))
@@ -49,6 +54,8 @@ internal class AdminBidNoticeCoreCollectionFactsReader(
                         bidType = adminFactEnum(requiredAdminFact(it[BID_NOTICES.BID_TYPE], "공고 유형이 없습니다.")),
                         noticePublishedAt = it[BID_NOTICES.NOTICE_PUBLISHED_AT],
                         contractMethod = it[BID_NOTICES.CONTRACT_METHOD]?.let { value -> adminFactEnum<ContractMethod>(value) },
+                        estimatedPrice = it[BID_NOTICES.ESTIMATED_PRICE],
+                        vatAmount = it[BID_NOTICES.VAT_AMOUNT],
                         updatedAt = requiredAdminFact(it[BID_NOTICES.UPDATED_AT], "공고 수정시각이 없습니다."),
                     )
                 },
@@ -129,6 +136,39 @@ internal class AdminBidNoticeCoreCollectionFactsReader(
             }
     }
 
+    private fun findCurrentRunOperations(
+        collectionRunIds: Set<Long>,
+    ): Map<Long, Map<NaraCollectionRunOperation, AdminBidNoticeOperationFacts>> {
+        if (collectionRunIds.isEmpty()) return emptyMap()
+        return dsl
+            .select(
+                NARA_COLLECTION_RUN_OPERATIONS.COLLECTION_RUN_ID,
+                NARA_COLLECTION_RUN_OPERATIONS.OPERATION,
+                NARA_COLLECTION_RUN_OPERATIONS.STATUS,
+                NARA_COLLECTION_RUN_OPERATIONS.UPDATED_AT,
+            ).from(NARA_COLLECTION_RUN_OPERATIONS)
+            .where(NARA_COLLECTION_RUN_OPERATIONS.COLLECTION_RUN_ID.`in`(collectionRunIds))
+            .and(NARA_COLLECTION_RUN_OPERATIONS.DELETED_AT.isNull)
+            .fetchGroups {
+                requiredAdminFact(it[NARA_COLLECTION_RUN_OPERATIONS.COLLECTION_RUN_ID], "operation Run ID가 없습니다.")
+            }.mapValues { (_, rows) ->
+                rows.associate { row ->
+                    val operation =
+                        adminFactEnum<NaraCollectionRunOperation>(
+                            requiredAdminFact(row[NARA_COLLECTION_RUN_OPERATIONS.OPERATION], "operation 유형이 없습니다."),
+                        )
+                    operation to
+                        AdminBidNoticeOperationFacts(
+                            status =
+                                adminFactEnum(
+                                    requiredAdminFact(row[NARA_COLLECTION_RUN_OPERATIONS.STATUS], "operation 상태가 없습니다."),
+                                ),
+                            updatedAt = requiredAdminFact(row[NARA_COLLECTION_RUN_OPERATIONS.UPDATED_AT], "operation 수정시각이 없습니다."),
+                        )
+                }
+            }
+    }
+
     private fun findLastCollectedAt(bidNoticeIds: Set<Long>): Map<Long, OffsetDateTime> {
         val lastFetchedAt = DSL.max(BID_NOTICE_SOURCE_PAYLOADS.FETCHED_AT)
         return dsl
@@ -165,14 +205,22 @@ internal class AdminBidNoticeCoreCollectionFactsReader(
 internal data class AdminBidNoticeCoreCollectionFacts(
     val notices: Map<Long, AdminBidNoticeCoreFacts>,
     val latestRuns: Map<Long, AdminBidNoticeLatestRunFacts>,
+    val currentRunOperations: Map<Long, Map<NaraCollectionRunOperation, AdminBidNoticeOperationFacts>>,
     val currentRunJobs: Map<Long, Map<NaraCollectionRunOperation, AdminBidNoticeCurrentOperationJobs>>,
     val lastCollectedAt: Map<Long, OffsetDateTime>,
+)
+
+internal data class AdminBidNoticeOperationFacts(
+    val status: NaraCollectionRunOperationStatus,
+    val updatedAt: OffsetDateTime,
 )
 
 internal data class AdminBidNoticeCoreFacts(
     val bidType: BidType,
     val noticePublishedAt: OffsetDateTime?,
     val contractMethod: ContractMethod?,
+    val estimatedPrice: Long?,
+    val vatAmount: Long?,
     val updatedAt: OffsetDateTime,
 )
 

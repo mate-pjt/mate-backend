@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid
 
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeProcedureMetadata
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
@@ -37,6 +38,17 @@ class BidNoticeUpsertCommandConsolidatorTest {
         }.isInstanceOf(BidNoticeSourceVersionConflictException::class.java)
     }
 
+    @DisplayName("같은 공고·버전의 신규 공식 메타데이터가 다르면 원천 충돌로 거부한다")
+    @Test
+    fun consolidate_sameLatestVersionDifferentOfficialMetadata_rejectsConflict() {
+        val first = command(referenceNumber = "REF-1")
+        val second = command(referenceNumber = "REF-2")
+
+        assertThatThrownBy {
+            listOf(first, second).consolidateBySourceVersion()
+        }.isInstanceOf(BidNoticeSourceVersionConflictException::class.java)
+    }
+
     @DisplayName("공고차수가 다르면 같은 공고번호여도 별도 command로 유지한다")
     @Test
     fun consolidate_differentOrders_keepsSeparateCommands() {
@@ -50,11 +62,13 @@ class BidNoticeUpsertCommandConsolidatorTest {
         bidNtceOrd: String = "00",
         version: String = "2026-07-01T10:00:00+09:00",
         noticeName: String = "공고",
+        referenceNumber: String? = null,
     ): BidNoticeUpsertCommand =
         BidNoticeUpsertCommand(
             bidNtceNo = "2026000001",
             bidNtceOrd = bidNtceOrd,
             sourceVersionAt = OffsetDateTime.parse(version),
             noticeName = noticeName,
+            procedureMetadata = BidNoticeProcedureMetadata(referenceNumber = referenceNumber),
         )
 }

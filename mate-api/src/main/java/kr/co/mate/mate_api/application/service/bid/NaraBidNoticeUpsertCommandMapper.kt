@@ -2,7 +2,6 @@ package kr.co.mate.mate_api.application.service.bid
 
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
-import kr.co.mate.mate_api.domain.common.vo.Money
 import org.springframework.util.StringUtils
 import tools.jackson.databind.JsonNode
 import java.time.LocalDateTime
@@ -34,14 +33,15 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
         demandAgencyName = rawItem.fieldText(DMINSTT_NM) ?: "",
         demandAgencyOfficerEmail = demandAgencyOfficerEmail,
         orderingRegionName = rawItem.fieldText(CNSTR_SITE_RGN_NM)?.trim()?.takeIf(String::isNotEmpty),
-        budgetAmount = rawItem.fieldLong(ASIGN_BDGT_AMT).toMoneyOrZero(),
-        estimatedPrice = rawItem.fieldLong(PRESMPT_PRCE).toMoneyOrZero(),
+        amountMetadata = amountMetadata,
+        procedureMetadata = procedureMetadata,
+        eligibilityMetadata = eligibilityMetadata,
+        jointSupplyMetadata = jointSupplyMetadata,
         contractMethod = contractMethod,
         successfulBidMethod = successfulBidMethod,
         lowerBoundRate = lowerBoundRate,
         isLocalRestricted = rawItem.fieldText(BID_PRTCPT_LMT_YN).isYes(),
         isPqRequired = rawItem.fieldText(PQ_EVAL_YN).isYes(),
-        isJointVentureMandatory = rawItem.fieldText(RGN_DUTY_JNTCONTRCT_YN).isYes(),
         isDetailedBid = rawItem.fieldText(DTLS_BID_YN).isYes(),
         bidMethod = rawItem.fieldText(BID_METHD_NM) ?: "",
         noticeUrl = noticeUrl,
@@ -62,19 +62,9 @@ private fun parseDate(dateStr: String?): LocalDateTime? {
     }
 }
 
-private fun Long?.toMoneyOrZero(): Money = this?.let(Money::wons) ?: Money.ZERO
-
 private fun String?.isYes(): Boolean = this == YES
 
 private fun JsonNode.fieldText(fieldName: String): String? = path(fieldName).textOrNull()
-
-private fun JsonNode.fieldLong(fieldName: String): Long? {
-    val value = path(fieldName)
-    if (value.isMissingNode || value.isNull) return null
-    if (value.isIntegralNumber) return value.longValue()
-
-    return value.textOrNull()?.takeIf(String::isNotBlank)?.toLongOrNull()
-}
 
 private fun JsonNode.textOrNull(): String? =
     when {
@@ -91,10 +81,7 @@ private const val BID_CLSE_DT = "bidClseDt"
 private const val OPENG_DT = "opengDt"
 private const val NTCE_INSTT_NM = "ntceInsttNm"
 private const val DMINSTT_NM = "dminsttNm"
-private const val ASIGN_BDGT_AMT = "asignBdgtAmt"
-private const val PRESMPT_PRCE = "presmptPrce"
 private const val BID_PRTCPT_LMT_YN = "bidPrtcptLmtYn"
-private const val RGN_DUTY_JNTCONTRCT_YN = "rgnDutyJntcontrctYn"
 private const val CNSTR_SITE_RGN_NM = "cnstrtsiteRgnNm"
 private const val PQ_EVAL_YN = "pqEvalYn"
 private const val DTLS_BID_YN = "dtlsBidYn"

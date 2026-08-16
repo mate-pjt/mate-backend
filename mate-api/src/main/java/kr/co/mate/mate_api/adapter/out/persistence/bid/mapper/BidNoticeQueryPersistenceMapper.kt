@@ -2,6 +2,11 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid.mapper
 
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeAmountMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeEligibilityMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeProcedureMetadata
+import kr.co.mate.mate_api.domain.bid.entity.RegionalMandatoryJointContractRule
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
@@ -78,8 +83,37 @@ fun Record.toDetailReadModel(zoneId: ZoneId): BidNoticeDetailReadModel {
         demandAgencyName = this[BID_NOTICES.DEMAND_AGENCY_NAME],
         demandAgencyOfficerEmail = this[BID_NOTICES.DEMAND_AGENCY_OFFICER_EMAIL],
         orderingRegionName = this[BID_NOTICES.ORDERING_REGION_NAME],
-        budgetAmount = this[BID_NOTICES.BUDGET_AMOUNT]?.let { Money.wons(it) },
-        estimatedPrice = this[BID_NOTICES.ESTIMATED_PRICE]?.let { Money.wons(it) },
+        amountMetadata =
+            BidNoticeAmountMetadata(
+                budgetAmount = this[BID_NOTICES.BUDGET_AMOUNT]?.let { Money.wons(it) },
+                estimatedPrice = this[BID_NOTICES.ESTIMATED_PRICE]?.let { Money.wons(it) },
+                vatAmount = this[BID_NOTICES.VAT_AMOUNT]?.let { Money.wons(it) },
+                priceDecisionMethodName = this[BID_NOTICES.PRICE_DECISION_METHOD_NAME],
+            ),
+        procedureMetadata =
+            BidNoticeProcedureMetadata(
+                referenceNumber = this[BID_NOTICES.REFERENCE_NUMBER],
+                successfulBidMethodStandard = this[BID_NOTICES.SUCCESSFUL_BID_METHOD_STANDARD],
+                internationalBid = this[BID_NOTICES.INTERNATIONAL_BID],
+                rebidAllowed = this[BID_NOTICES.REBID_ALLOWED],
+                bidSecurityCreditorName = this[BID_NOTICES.BID_SECURITY_CREDITOR_NAME],
+            ),
+        eligibilityMetadata =
+            BidNoticeEligibilityMetadata(
+                performanceCompetition = this[BID_NOTICES.PERFORMANCE_COMPETITION],
+                manufacturingRestrictionRequired = this[BID_NOTICES.MANUFACTURING_RESTRICTION_REQUIRED],
+                mutualMarketEntryAllowed = this[BID_NOTICES.MUTUAL_MARKET_ENTRY_ALLOWED],
+            ),
+        jointSupplyMetadata =
+            BidNoticeJointSupplyMetadata(
+                methodCode = this[BID_NOTICES.JOINT_SUPPLY_METHOD_CODE],
+                methodName = this[BID_NOTICES.JOINT_SUPPLY_METHOD_NAME],
+                agreementReceiptMethod = this[BID_NOTICES.JOINT_SUPPLY_AGREEMENT_RECEIPT_METHOD],
+                agreementDeadlineAt = this[BID_NOTICES.JOINT_SUPPLY_AGREEMENT_DEADLINE_AT].toApplicationLocalDateTime(zoneId),
+                regionalMandatoryRule =
+                    this[BID_NOTICES.REGIONAL_MANDATORY_JOINT_CONTRACT_RULE]
+                        .toNullableEnum<RegionalMandatoryJointContractRule>("저장된 지역의무공동도급 규칙이 올바르지 않습니다."),
+            ),
         basePrice = amountState.baseAmount?.let { Money.wons(it) },
         baseAmountPublicationStatus = amountState.publicationStatus,
         aValueAcquisitionStatus = amountState.acquisitionStatus,
@@ -90,13 +124,9 @@ fun Record.toDetailReadModel(zoneId: ZoneId): BidNoticeDetailReadModel {
         isLocalRestricted = this[BID_NOTICES.IS_LOCAL_RESTRICTED] ?: false,
         isIndustryRestricted = this[BID_NOTICES.IS_INDUSTRY_RESTRICTED] ?: false,
         isSiteExplanationRequired = this[BID_NOTICES.IS_SITE_EXPLANATION_REQUIRED] ?: false,
-        isJointVentureMandatory = this[BID_NOTICES.IS_JOINT_VENTURE_MANDATORY] ?: false,
         isPqRequired = this[BID_NOTICES.IS_PQ_REQUIRED] ?: false,
-        isPerformanceRecordRequired = this[BID_NOTICES.IS_PERFORMANCE_RECORD_REQUIRED] ?: false,
-        isCrossMarketAllowed = this[BID_NOTICES.IS_CROSS_MARKET_ALLOWED] ?: false,
         isDetailedBid = this[BID_NOTICES.IS_DETAILED_BID] ?: false,
         bidMethod = this[BID_NOTICES.BID_METHOD],
-        jointVentureMethod = this[BID_NOTICES.JOINT_VENTURE_METHOD],
         noticeUrl = this[BID_NOTICES.NOTICE_URL],
     )
 }

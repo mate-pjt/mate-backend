@@ -1,8 +1,8 @@
 package kr.co.mate.mate_api.application.port.out.bid.purchaseitem
 
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemQuery
-import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemSectionResult
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemUnresolvedTarget
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.PurchaseItemDirectPageCommand
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.PurchaseItemExternalFailureCommand
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.PurchaseItemFinalizeCommand
@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.result.Purchase
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.result.PurchaseItemExternalFailureResult
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.result.PurchaseItemFinalizeResult
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.result.PurchaseItemReconciliationResult
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemTargetOutcome
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
@@ -151,5 +152,44 @@ data class PurchaseItemFailure(
 )
 
 interface BidNoticePurchaseItemQueryPort {
-    fun find(query: BidNoticePurchaseItemQuery): BidNoticePurchaseItemSectionResult?
+    fun find(query: BidNoticePurchaseItemQuery): BidNoticePurchaseItemSectionReadModel?
+}
+
+data class BidNoticePurchaseItemSectionReadModel(
+    val bidNoticeId: Long,
+    val businessType: BidType,
+    val status: BidNoticeEnrichmentStatus,
+    val collectionFacts: BidNoticeSectionCollectionFacts,
+    val sourceVersionAt: OffsetDateTime?,
+    val lastSuccessfulCollectedAt: OffsetDateTime?,
+    val summary: Summary,
+    val items: List<Item>,
+    val totalElements: Long,
+) {
+    data class Summary(
+        val itemCount: Long,
+        val totalQuantity: BigDecimal?,
+        val totalAmount: BigDecimal?,
+        val quantityValueCount: Long,
+        val unitPriceValueCount: Long,
+        val minUnitPrice: BigDecimal?,
+        val maxUnitPrice: BigDecimal?,
+    )
+
+    data class Item(
+        val bidClsfcNo: String,
+        val productSequenceNo: Int,
+        val itemClassificationNo: String?,
+        val itemClassificationName: String?,
+        val detailedItemNo: String?,
+        val detailedItemName: String?,
+        val specification: String?,
+        val quantity: BigDecimal?,
+        val unit: String?,
+        val unitPrice: BigDecimal?,
+        val deliveryDeadline: String?,
+        val deliveryDays: Int?,
+        val deliveryPlace: String?,
+        val deliveryCondition: String?,
+    )
 }

@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPar
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultParticipantPageReadModel
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPublicQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionReadModel
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultRecheckPhase
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultRecheckStatus
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
@@ -23,15 +24,20 @@ import java.time.OffsetDateTime
 
 /** 활성 공고의 공개 개찰·낙찰 section과 최신 결과의 참여업체 page를 조회한다. */
 @Repository
-class BidNoticeResultPublicQueryPersistenceAdapter(
+internal class BidNoticeResultPublicQueryPersistenceAdapter(
     private val dsl: DSLContext,
+    private val factsReader: BidNoticeResultCollectionFactsReader,
 ) : BidNoticeResultPublicQueryPort {
     override fun findSection(bidNoticeId: Long): BidNoticeResultSectionReadModel? {
         val notice = findActiveNotice(bidNoticeId) ?: return null
+        val collectionFacts =
+            factsReader.read(setOf(bidNoticeId))[bidNoticeId]?.collectionFacts
+                ?: BidNoticeSectionCollectionFacts(false)
         val latestResults = findLatestResults(bidNoticeId)
         if (latestResults.isEmpty()) {
             return BidNoticeResultSectionReadModel(
                 bidNoticeId = bidNoticeId,
+                collectionFacts = collectionFacts,
                 noticePlannedOpenAt = notice.plannedOpenAt,
                 noticeRecheck = findNoticeRecheck(bidNoticeId),
                 results = emptyList(),
@@ -44,6 +50,7 @@ class BidNoticeResultPublicQueryPersistenceAdapter(
         val previousRebids = findPreviousRebids(resultIds)
         return BidNoticeResultSectionReadModel(
             bidNoticeId = bidNoticeId,
+            collectionFacts = collectionFacts,
             noticePlannedOpenAt = notice.plannedOpenAt,
             noticeRecheck = null,
             results =

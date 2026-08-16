@@ -31,6 +31,7 @@ class NaraBidNoticeListPayloadParser(
     private val attachmentUrlPolicy: NaraBidNoticeAttachmentUrlPolicy,
     private val metadataNormalizer: NaraBidNoticeListMetadataNormalizer,
     private val displayMetadataNormalizer: NaraBidNoticeListDisplayMetadataNormalizer,
+    private val officialMetadataNormalizer: NaraBidNoticeOfficialMetadataNormalizer,
 ) {
     fun parse(
         payloadJson: JsonNode,
@@ -157,12 +158,31 @@ class NaraBidNoticeListPayloadParser(
                     )
                 is NaraBidNoticeListDisplayMetadataNormalizer.Result.Success -> result
             }
+        val officialMetadata =
+            when (val result = officialMetadataNormalizer.normalize(item, expectedBusinessType)) {
+                is NaraBidNoticeOfficialMetadataNormalizer.Result.Failure ->
+                    return ParsedItemResult.Failure(
+                        itemFailure(
+                            index,
+                            sourceItemKey(bidNtceNo, bidNtceOrd),
+                            if (result.field in OFFICIAL_AMOUNT_FIELDS) {
+                                INVALID_NUMBER
+                            } else {
+                                NaraBidNoticeListParseErrorCode.INVALID_OFFICIAL_DISPLAY_METADATA
+                            },
+                            result.field,
+                            result.message,
+                            item,
+                        ),
+                    )
+                is NaraBidNoticeOfficialMetadataNormalizer.Result.Success -> result
+            }
 
         return when (
             val sourceVersion =
                 selectNaraBidNoticeSourceVersion(
-                    chgDt = item.fieldText(CHG_DT),
-                    rgstDt = item.fieldText(RGST_DT),
+                    chgDt = item.sourceVersionFieldText(CHG_DT),
+                    rgstDt = item.sourceVersionFieldText(RGST_DT),
                 )
         ) {
             is NaraBidNoticeSourceVersionResult.Success ->
@@ -189,6 +209,10 @@ class NaraBidNoticeListPayloadParser(
                                 contractMethod = displayMetadata.contractMethod,
                                 successfulBidMethod = displayMetadata.successfulBidMethod,
                                 lowerBoundRate = displayMetadata.lowerBoundRate,
+                                amountMetadata = officialMetadata.amount,
+                                procedureMetadata = officialMetadata.procedure,
+                                eligibilityMetadata = officialMetadata.eligibility,
+                                jointSupplyMetadata = officialMetadata.jointSupply,
                                 status = changeMetadata.status,
                                 noticeChangedAt = changeMetadata.noticeChangedAt,
                                 changeReason = changeMetadata.changeReason,
@@ -354,6 +378,16 @@ class NaraBidNoticeListPayloadParser(
 
     private fun JsonNode.fieldText(fieldName: String): String? = path(fieldName).textOrNull()
 
+    /** nonblank 비문자 값도 invalid 원천 버전으로 전달해 rgstDt fallback을 막는다. */
+    private fun JsonNode.sourceVersionFieldText(fieldName: String): String? {
+        val value = path(fieldName)
+        return when {
+            value.isMissingNode || value.isNull -> null
+            value.isString -> value.stringValue()
+            else -> value.toString()
+        }
+    }
+
     private fun JsonNode.textOrNull(): String? =
         when {
             isMissingNode || isNull -> null
@@ -430,7 +464,8 @@ class NaraBidNoticeListPayloadParser(
         private val SUCCESS_RESULT_CODES = setOf("00", "03")
         private val NARA_DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         private val DATE_FIELDS = listOf("bidBeginDt", "bidClseDt", "opengDt")
-        private val NUMBER_FIELDS = listOf("asignBdgtAmt", "presmptPrce")
+        private val NUMBER_FIELDS = emptyList<String>()
+        private val OFFICIAL_AMOUNT_FIELDS = setOf("bdgtAmt", "asignBdgtAmt", "presmptPrce", "VAT")
     }
 
     private data class AttachmentParseResult(

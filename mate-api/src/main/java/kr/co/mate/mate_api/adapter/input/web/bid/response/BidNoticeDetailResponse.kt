@@ -1,6 +1,11 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import io.swagger.v3.oas.annotations.media.Schema
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeJointSupplyAgreementReceiptType
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeMetadataAvailability
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeRegionalMandatoryStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
@@ -17,7 +22,7 @@ import java.time.OffsetDateTime
 /**
  * 공고 상세 조회 API의 최상위 data payload다.
  *
- * 화면이 섹션 단위로 렌더링하기 쉽도록 원본키, 헤더, 금액, 기관, 참여자격, 일정, 첨부, 원문 정보를 나눠 내려준다.
+ * 화면이 섹션 단위로 렌더링하기 쉽도록 원본키, 헤더, amount, procedure, agencies, eligibility, jointSupply, schedule, 원문 정보를 나눠 내려준다.
  */
 @Schema(description = "입찰공고 상세 조회 결과")
 data class BidNoticeDetailResponse(
@@ -29,10 +34,14 @@ data class BidNoticeDetailResponse(
     val header: HeaderResponse,
     @field:Schema(description = "입찰 금액 요약")
     val amount: AmountResponse,
+    @field:Schema(description = "입찰 절차")
+    val procedure: ProcedureResponse,
     @field:Schema(description = "공고/수요기관 정보")
     val agencies: AgenciesResponse,
     @field:Schema(description = "참여자격 요약")
     val eligibility: EligibilityResponse,
+    @field:Schema(description = "공동수급 정보")
+    val jointSupply: JointSupplyResponse,
     @field:Schema(description = "입찰 일정")
     val schedule: ScheduleResponse,
     @field:Schema(description = "나라장터 원문 정보")
@@ -58,25 +67,47 @@ data class BidNoticeDetailResponse(
         val changeReason: String?,
         @field:Schema(description = "나라장터 공고 URL", example = "https://www.g2b.go.kr")
         val noticeUrl: String?,
+        @field:Schema(description = "나라장터 참조번호")
+        val referenceNumber: String?,
     )
 
     data class AmountResponse(
-        @field:Schema(description = "배정예산", example = "83100000")
+        @field:Schema(description = "공사 예산금액 또는 물품·용역 배정예산금액", example = "83100000")
         val budgetAmount: Long?,
         @field:Schema(description = "추정가격", example = "80900909")
         val estimatedPrice: Long?,
+        @field:Schema(description = "부가가치세")
+        val vatAmount: Long?,
+        @field:Schema(description = "추정가격과 부가가치세의 합")
+        val projectAmount: Long?,
+        val projectAmountAvailability: BidNoticeValueAvailability,
+        @field:Schema(description = "예정가격 결정방법")
+        val priceDecisionMethod: String?,
         @field:Schema(description = "기초금액", example = "null")
         val basePrice: Long?,
         @field:Schema(description = "기초금액 공개 상태", example = "UNCHECKED")
         val baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus,
+        val baseAmountCollectionState: BidNoticeSectionCollectionState,
         @field:Schema(description = "A 획득 상태", example = "WAITING_BASE_AMOUNT")
         val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
+        val aValueCollectionState: BidNoticeSectionCollectionState,
         @field:Schema(description = "낙찰하한율", example = "87.745")
         val lowerBoundRate: BigDecimal?,
         @field:Schema(description = "나라장터 낙찰하한율 제공 상태", example = "PROVIDED")
         val lowerBoundRateStatus: BidNoticeLowerBoundRateStatus,
         @field:Schema(description = "순공사비", example = "10355375")
         val pureConstructionCost: Long?,
+        val pureConstructionCostAvailability: BidNoticeValueAvailability,
+    )
+
+    data class ProcedureResponse(
+        val bidMethod: String?,
+        val contractMethod: ContractMethod?,
+        val successfulBidMethod: String?,
+        val successfulBidMethodStandard: String?,
+        val internationalBid: BooleanMetadataResponse,
+        val rebidAllowed: BooleanMetadataResponse,
+        val bidSecurityCreditorName: String?,
     )
 
     data class AgenciesResponse(
@@ -113,34 +144,40 @@ data class BidNoticeDetailResponse(
         val isIndustryRestricted: Boolean,
         @field:Schema(description = "현장설명 필요 여부", example = "false")
         val isSiteExplanationRequired: Boolean,
-        @field:Schema(description = "공동수급 필수 여부", example = "false")
-        val isJointVentureMandatory: Boolean,
         @field:Schema(description = "PQ 필요 여부", example = "false")
         val isPqRequired: Boolean,
-        @field:Schema(description = "실적 제한 여부", example = "false")
-        val isPerformanceRecordRequired: Boolean,
-        @field:Schema(description = "상호시장 진출 허용 여부", example = "false")
-        val isCrossMarketAllowed: Boolean,
+        val performanceCompetition: BooleanMetadataResponse,
+        val manufacturingRestriction: BooleanMetadataResponse,
+        val mutualMarketEntry: BooleanMetadataResponse,
         @field:Schema(description = "내역입찰 여부", example = "false")
         val isDetailedBid: Boolean,
-        @field:Schema(description = "입찰 방식", example = "전자입찰")
-        val bidMethod: String?,
-        @field:Schema(description = "계약 방식", example = "LIMITED")
-        val contractMethod: ContractMethod?,
-        @field:Schema(description = "낙찰자 결정 방식", example = "적격심사")
-        val successfulBidMethod: String?,
-        @field:Schema(description = "공동수급 방식", example = "공동이행")
-        val jointVentureMethod: String?,
         @field:Schema(description = "참여 가능 업종. 후속 수집 전까지 빈 배열이다.")
         val industries: List<IndustryResponse>,
         @field:Schema(description = "면허제한·업종 수집 상태", example = "HAS_ROWS")
         val licenseLimitStatus: BidNoticeEnrichmentStatus,
+        val licenseLimitCollectionState: BidNoticeSectionCollectionState,
         @field:Schema(description = "참가가능지역 수집 상태", example = "HAS_ROWS")
         val participationRegionStatus: BidNoticeEnrichmentStatus,
+        val participationRegionCollectionState: BidNoticeSectionCollectionState,
         @field:Schema(description = "상세 화면 표시용 참가가능지역 문구. NO_ROWS이면 지역 제한 없음으로 내려간다.", example = "대전광역시 외 1개")
         val participationRegionDisplayName: String?,
         @field:Schema(description = "참여 가능 지역")
         val participationRegions: List<ParticipationRegionResponse>,
+    )
+
+    data class BooleanMetadataResponse(
+        val value: Boolean?,
+        val availability: BidNoticeMetadataAvailability,
+    )
+
+    data class JointSupplyResponse(
+        val methodCode: String?,
+        val methodName: String?,
+        val agreementReceiptMethod: String?,
+        val agreementReceiptType: BidNoticeJointSupplyAgreementReceiptType,
+        val agreementDeadlineAt: OffsetDateTime?,
+        val agreementDeadlineAvailability: BidNoticeMetadataAvailability,
+        val regionalMandatoryStatus: BidNoticeRegionalMandatoryStatus,
     )
 
     data class ScheduleResponse(

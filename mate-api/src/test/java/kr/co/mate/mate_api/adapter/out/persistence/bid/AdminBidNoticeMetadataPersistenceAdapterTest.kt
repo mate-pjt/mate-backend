@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeDisplayFactsPort
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -22,6 +23,9 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
     private lateinit var factsPort: AdminBidNoticeFactsPort
 
     @Autowired
+    private lateinit var displayFactsPort: BidNoticeDisplayFactsPort
+
+    @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
 
     @Test
@@ -31,8 +35,11 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         val deletedId = insertNotice("META-TEST-DELETED", deleted = true)
 
         val facts = factsPort.findByBidNoticeIds(setOf(activeId, deletedId))
+        val displayFacts = displayFactsPort.findDisplayFactsByBidNoticeIds(setOf(activeId, deletedId))
 
         assertThat(facts).containsOnlyKeys(activeId)
+        assertThat(displayFacts).containsOnlyKeys(activeId)
+        assertThat(displayFacts.getValue(activeId).participationRegionCollectionFacts.requestExists).isFalse()
         assertThat(facts.getValue(activeId).bidNoticeId).isEqualTo(activeId)
         assertThat(facts.getValue(activeId).latestCollectionRunId).isNull()
         assertThat(facts.getValue(activeId).latestCollectionRunStatus).isNull()
@@ -66,6 +73,15 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         insertRunNotice(deletedRunId, noticeId, deletedPayloadId)
         jdbcTemplate.update("UPDATE nara_collection_run_notices SET deleted_at = ? WHERE collection_run_id = ?", NOW, deletedRunId)
 
+        listOf("PARTICIPATION_REGION", "LICENSE_LIMIT").forEach { operation ->
+            jdbcTemplate.update(
+                "INSERT INTO nara_collection_run_operations (collection_run_id, operation, status, updated_at) VALUES (?, ?, 'COMPLETED', ?)",
+                currentRunId,
+                operation,
+                NOW,
+            )
+        }
+
         insertJob("META-TEST-CURRENT-LICENSE-JOB", currentRunId, "LICENSE_LIMIT", "LICENSE_LIMIT", "FAILED", 0, 0, 0)
         insertJob(
             "META-TEST-CURRENT-PARTIAL-JOB",
@@ -78,8 +94,8 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
             1,
         )
         insertJob("META-TEST-IGNORED-OPERATION-JOB", currentRunId, "BASE_AMOUNT", "BASE_AMOUNT", "RECEIVED", 0, 0, 0)
-        insertEnrichment(noticeId, "LICENSE_LIMIT", "FETCH_FAILED", NOW.plusMinutes(1))
-        insertEnrichment(noticeId, "PARTICIPATION_REGION", "HAS_ROWS", NOW.plusMinutes(2))
+        insertEnrichment(noticeId, "LICENSE_LIMIT", "FETCH_FAILED", NOW.plusMinutes(1), currentRunId)
+        insertEnrichment(noticeId, "PARTICIPATION_REGION", "HAS_ROWS", NOW.plusMinutes(2), currentRunId)
         val regionId = jdbcTemplate.queryForObject("SELECT id FROM regions LIMIT 1", Long::class.java)!!
         jdbcTemplate.update(
             "INSERT INTO bid_notice_participation_regions (bid_notice_id, region_id, raw_region_name, mapping_status) VALUES (?, ?, '테스트 지역', 'NEEDS_REVIEW')",
@@ -97,6 +113,7 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
             basePayloadId,
             NOW.plusMinutes(4),
         )
+        insertBaseAmountTarget(currentRunId, noticeId, "BASE_AMOUNT", "META-TEST-BASE-TARGET", basePayloadId)
         val aJobId = insertJob("META-TEST-A-JOB", currentRunId, "BASE_AMOUNT", "BASE_AMOUNT", "FAILED", 0, 0, 0)
         val aPayloadId = insertBasePayload(aJobId, currentRunId, noticeId, "META-TEST-A-PAYLOAD", "A_VALUE", NOW.plusMinutes(5))
         jdbcTemplate.update(
@@ -105,6 +122,7 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
             aPayloadId,
             NOW.plusMinutes(6),
         )
+        insertBaseAmountTarget(currentRunId, noticeId, "A_VALUE", "META-TEST-A-TARGET", aPayloadId)
 
         val purchaseJobId =
             insertJob(
@@ -170,6 +188,7 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         )
 
         val facts = factsPort.findByBidNoticeIds(setOf(noticeId)).getValue(noticeId)
+        val displayFacts = displayFactsPort.findDisplayFactsByBidNoticeId(noticeId)!!
 
         assertThat(facts.latestCollectionRunId).isEqualTo(currentRunId)
         assertThat(facts.lastCollectedAt).isEqualTo(OffsetDateTime.parse("2026-08-14T08:10:00+09:00"))
@@ -202,6 +221,35 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         assertThat(
             facts.bidResultState?.lastSourceJobStatus,
         ).isEqualTo(kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus.FAILED)
+        assertThat(facts.licenseLimitCollectionFacts.operationStatus?.name).isEqualTo("COMPLETED")
+        assertThat(facts.participationRegionCollectionFacts.currentAttemptMatchesContent).isTrue()
+        assertThat(facts.baseAmountCollectionFacts.requestExists).isTrue()
+        assertThat(facts.baseAmountCollectionFacts.currentAttemptMatchesContent).isTrue()
+        assertThat(displayFacts.bidNoticeId).isEqualTo(noticeId)
+        assertThat(displayFacts.licenseLimitCollectionFacts.sourceJobStatus?.name).isEqualTo("FAILED")
+        assertThat(displayFacts.participationRegionCollectionFacts.currentAttemptMatchesContent).isTrue()
+        assertThat(displayFacts.baseAmountCollectionFacts.currentAttemptMatchesContent).isTrue()
+    }
+
+    @Test
+    @DisplayName("미해결 구매품목 target은 생성시각을 마지막 시도시각으로 사용한다")
+    fun findDisplayFacts_unresolvedPurchaseTarget_usesCreatedAtAsAttemptedAt() {
+        val noticeId = insertNotice("META-PENDING-PURCH", deleted = false)
+        val runId = insertCollectionRun("META-TEST-PENDING-PURCHASE-RUN")
+        val createdAt = NOW.plusMinutes(11)
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_purchase_item_collection_targets (collection_run_id, bid_notice_id, business_type, direct_request_key, outcome, created_at, updated_at) VALUES (?, ?, 'GOODS', 'META-TEST-PENDING-PURCHASE-REQUEST', 'PENDING', ?, ?)",
+            runId,
+            noticeId,
+            createdAt,
+            createdAt,
+        )
+
+        val facts = factsPort.findByBidNoticeIds(setOf(noticeId)).getValue(noticeId).purchaseItemCollectionFacts
+
+        assertThat(facts.requestExists).isTrue()
+        assertThat(facts.lastAttemptedAt).isEqualTo(createdAt)
+        assertThat(facts.currentAttemptMatchesContent).isFalse()
     }
 
     @Test
@@ -347,13 +395,32 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         type: String,
         status: String,
         updatedAt: OffsetDateTime,
+        collectionRunId: Long? = null,
     ) = jdbcTemplate.update(
-        "INSERT INTO bid_notice_enrichment_statuses (bid_notice_id, enrichment_type, status, processed_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO bid_notice_enrichment_statuses (bid_notice_id, enrichment_type, status, processed_at, updated_at, collection_run_id) VALUES (?, ?, ?, ?, ?, ?)",
         noticeId,
         type,
         status,
         updatedAt,
         updatedAt,
+        collectionRunId,
+    )
+
+    private fun insertBaseAmountTarget(
+        runId: Long,
+        noticeId: Long,
+        targetType: String,
+        requestKey: String,
+        payloadId: Long,
+    ) = jdbcTemplate.update(
+        "INSERT INTO bid_notice_base_amount_collection_run_targets (collection_run_id, bid_notice_id, target_type, selected_next_check_at, request_key, source_payload_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        runId,
+        noticeId,
+        targetType,
+        NOW,
+        requestKey,
+        payloadId,
+        NOW,
     )
 
     private fun insertBasePayload(

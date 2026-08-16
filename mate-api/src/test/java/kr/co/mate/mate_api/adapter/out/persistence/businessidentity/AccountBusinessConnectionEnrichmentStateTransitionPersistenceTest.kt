@@ -34,10 +34,12 @@ class AccountBusinessConnectionEnrichmentStateTransitionPersistenceTest {
         val fixture = insertProcessingJob("7000000001", attemptCount = 1)
         jdbc.update(
             """
+            WITH lifecycle AS (SELECT clock_timestamp() AS current_at)
             UPDATE account_business_connection_enrichment_jobs
-            SET lease_until=clock_timestamp() - INTERVAL '1 second',
-                last_attempt_started_at=clock_timestamp() - INTERVAL '2 seconds',
-                updated_at=clock_timestamp() - INTERVAL '2 seconds'
+            SET lease_until=lifecycle.current_at - INTERVAL '1 second',
+                last_attempt_started_at=lifecycle.current_at - INTERVAL '2 seconds',
+                updated_at=lifecycle.current_at - INTERVAL '2 seconds'
+            FROM lifecycle
             WHERE id=?
             """.trimIndent(),
             fixture.jobId,

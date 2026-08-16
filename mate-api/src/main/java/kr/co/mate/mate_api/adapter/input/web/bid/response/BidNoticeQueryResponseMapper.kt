@@ -49,17 +49,35 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
                 noticeChangedAt = header.noticeChangedAt.toResponseOffsetDateTime(),
                 changeReason = header.changeReason,
                 noticeUrl = header.noticeUrl,
+                referenceNumber = header.referenceNumber,
             ),
         amount =
             BidNoticeDetailResponse.AmountResponse(
                 budgetAmount = amount.budgetAmount?.longValue(),
                 estimatedPrice = amount.estimatedPrice?.longValue(),
+                vatAmount = amount.vatAmount?.longValue(),
+                projectAmount = amount.projectAmount?.longValue(),
+                projectAmountAvailability = amount.projectAmountAvailability,
+                priceDecisionMethod = amount.priceDecisionMethod,
                 basePrice = amount.basePrice?.longValue(),
                 baseAmountPublicationStatus = amount.baseAmountPublicationStatus,
+                baseAmountCollectionState = amount.baseAmountCollectionState,
                 aValueAcquisitionStatus = amount.aValueAcquisitionStatus,
+                aValueCollectionState = amount.aValueCollectionState,
                 lowerBoundRate = amount.lowerBoundRate,
                 lowerBoundRateStatus = amount.lowerBoundRate.toAvailabilityStatus(),
                 pureConstructionCost = amount.pureConstructionCost?.longValue(),
+                pureConstructionCostAvailability = amount.pureConstructionCostAvailability,
+            ),
+        procedure =
+            BidNoticeDetailResponse.ProcedureResponse(
+                bidMethod = procedure.bidMethod,
+                contractMethod = procedure.contractMethod,
+                successfulBidMethod = procedure.successfulBidMethod,
+                successfulBidMethodStandard = procedure.successfulBidMethodStandard,
+                internationalBid = procedure.internationalBid.toResponse(),
+                rebidAllowed = procedure.rebidAllowed.toResponse(),
+                bidSecurityCreditorName = procedure.bidSecurityCreditorName,
             ),
         agencies =
             BidNoticeDetailResponse.AgenciesResponse(
@@ -82,20 +100,28 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
                 isLocalRestricted = eligibility.isLocalRestricted,
                 isIndustryRestricted = eligibility.isIndustryRestricted,
                 isSiteExplanationRequired = eligibility.isSiteExplanationRequired,
-                isJointVentureMandatory = eligibility.isJointVentureMandatory,
                 isPqRequired = eligibility.isPqRequired,
-                isPerformanceRecordRequired = eligibility.isPerformanceRecordRequired,
-                isCrossMarketAllowed = eligibility.isCrossMarketAllowed,
+                performanceCompetition = eligibility.performanceCompetition.toResponse(),
+                manufacturingRestriction = eligibility.manufacturingRestriction.toResponse(),
+                mutualMarketEntry = eligibility.mutualMarketEntry.toResponse(),
                 isDetailedBid = eligibility.isDetailedBid,
-                bidMethod = eligibility.bidMethod,
-                contractMethod = eligibility.contractMethod,
-                successfulBidMethod = eligibility.successfulBidMethod,
-                jointVentureMethod = eligibility.jointVentureMethod,
                 industries = eligibility.industries.map { it.toResponse() },
                 licenseLimitStatus = eligibility.licenseLimitStatus,
+                licenseLimitCollectionState = eligibility.licenseLimitCollectionState,
                 participationRegionStatus = eligibility.participationRegionStatus,
+                participationRegionCollectionState = eligibility.participationRegionCollectionState,
                 participationRegionDisplayName = eligibility.participationRegionDisplayName,
                 participationRegions = eligibility.participationRegions.map { it.toResponse() },
+            ),
+        jointSupply =
+            BidNoticeDetailResponse.JointSupplyResponse(
+                methodCode = jointSupply.methodCode,
+                methodName = jointSupply.methodName,
+                agreementReceiptMethod = jointSupply.agreementReceiptMethod,
+                agreementReceiptType = jointSupply.agreementReceiptType,
+                agreementDeadlineAt = jointSupply.agreementDeadlineAt.toResponseOffsetDateTime(),
+                agreementDeadlineAvailability = jointSupply.agreementDeadlineAvailability,
+                regionalMandatoryStatus = jointSupply.regionalMandatoryStatus,
             ),
         schedule =
             BidNoticeDetailResponse.ScheduleResponse(
@@ -193,3 +219,6 @@ private fun Set<BidNoticeIndustrySource>.toResponseOrder(): List<BidNoticeIndust
 
 private fun BigDecimal?.toAvailabilityStatus(): BidNoticeLowerBoundRateStatus =
     if (this == null) BidNoticeLowerBoundRateStatus.NOT_PROVIDED else BidNoticeLowerBoundRateStatus.PROVIDED
+
+private fun kr.co.mate.mate_api.application.port.input.bid.notice.result.BooleanMetadata.toResponse() =
+    BidNoticeDetailResponse.BooleanMetadataResponse(value, availability)

@@ -6,6 +6,10 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistenceP
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeAmountMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeEligibilityMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeProcedureMetadata
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
@@ -338,6 +342,8 @@ class BidNoticePersistenceAdapterTest {
                     status = BidNoticeStatus.MODIFIED,
                     noticeChangedAt = latestVersion,
                     changeReason = "최신 사유",
+                    amountMetadata = BidNoticeAmountMetadata(budgetAmount = Money.wons(300L)),
+                    procedureMetadata = BidNoticeProcedureMetadata(referenceNumber = "LATEST-REF"),
                 ),
             ),
         )
@@ -351,6 +357,8 @@ class BidNoticePersistenceAdapterTest {
                         status = BidNoticeStatus.CANCELLED,
                         noticeChangedAt = latestVersion.minusHours(1),
                         changeReason = "같은 버전 사유",
+                        amountMetadata = BidNoticeAmountMetadata(budgetAmount = Money.wons(200L)),
+                        procedureMetadata = BidNoticeProcedureMetadata(referenceNumber = "EQUAL-REF"),
                     ),
                 ),
             )
@@ -363,6 +371,8 @@ class BidNoticePersistenceAdapterTest {
                         status = BidNoticeStatus.CANCELLED,
                         noticeChangedAt = latestVersion.minusHours(2),
                         changeReason = "과거 사유",
+                        amountMetadata = BidNoticeAmountMetadata(budgetAmount = Money.wons(100L)),
+                        procedureMetadata = BidNoticeProcedureMetadata(referenceNumber = "OLDER-REF"),
                     ),
                 ),
             )
@@ -379,6 +389,8 @@ class BidNoticePersistenceAdapterTest {
         assertThat(row["status"]).isEqualTo(BidNoticeStatus.MODIFIED.name)
         assertThat(row["notice_changed_at"].toInstant()).isEqualTo(latestVersion.toInstant())
         assertThat(row["change_reason"]).isEqualTo("최신 사유")
+        assertThat(row["budget_amount"]).isEqualTo(300L)
+        assertThat(row["reference_number"]).isEqualTo("LATEST-REF")
     }
 
     @Test
@@ -515,6 +527,8 @@ class BidNoticePersistenceAdapterTest {
                                     status = BidNoticeStatus.MODIFIED,
                                     noticeChangedAt = newerVersion,
                                     changeReason = "최신 사유",
+                                    amountMetadata = BidNoticeAmountMetadata(vatAmount = Money.wons(30L)),
+                                    procedureMetadata = BidNoticeProcedureMetadata(referenceNumber = "NEWER-REF"),
                                 ),
                             ),
                         )
@@ -541,6 +555,8 @@ class BidNoticePersistenceAdapterTest {
                                 status = BidNoticeStatus.CANCELLED,
                                 noticeChangedAt = olderVersion,
                                 changeReason = "과거 사유",
+                                amountMetadata = BidNoticeAmountMetadata(vatAmount = Money.wons(20L)),
+                                procedureMetadata = BidNoticeProcedureMetadata(referenceNumber = "OLDER-REF"),
                             ),
                         ),
                     )
@@ -571,6 +587,8 @@ class BidNoticePersistenceAdapterTest {
         assertThat(row["status"]).isEqualTo(BidNoticeStatus.MODIFIED.name)
         assertThat(row["notice_changed_at"].toInstant()).isEqualTo(newerVersion.toInstant())
         assertThat(row["change_reason"]).isEqualTo("최신 사유")
+        assertThat(row["vat_amount"]).isEqualTo(30L)
+        assertThat(row["reference_number"]).isEqualTo("NEWER-REF")
     }
 
     @Test
@@ -842,21 +860,18 @@ class BidNoticePersistenceAdapterTest {
         assertThat(found.orderAgencyName).isEqualTo(completeCommand.orderAgencyName)
         assertThat(found.demandAgencyName).isEqualTo(completeCommand.demandAgencyName)
         assertThat(found.orderingRegionName).isEqualTo(completeCommand.orderingRegionName)
-        assertThat(found.budgetAmount).isEqualTo(completeCommand.budgetAmount)
-        assertThat(found.estimatedPrice).isEqualTo(completeCommand.estimatedPrice)
+        assertThat(found.amountMetadata).isEqualTo(completeCommand.amountMetadata)
         assertThat(found.contractMethod).isEqualTo(completeCommand.contractMethod)
         assertThat(found.successfulBidMethod).isEqualTo(completeCommand.successfulBidMethod)
         assertThat(found.lowerBoundRate).isEqualByComparingTo(completeCommand.lowerBoundRate)
         assertThat(found.isLocalRestricted).isTrue()
         assertThat(found.isIndustryRestricted).isTrue()
         assertThat(found.isSiteExplanationRequired).isTrue()
-        assertThat(found.isJointVentureMandatory).isTrue()
         assertThat(found.isPqRequired).isTrue()
-        assertThat(found.isPerformanceRecordRequired).isTrue()
-        assertThat(found.isCrossMarketAllowed).isTrue()
+        assertThat(found.eligibilityMetadata).isEqualTo(completeCommand.eligibilityMetadata)
         assertThat(found.isDetailedBid).isTrue()
         assertThat(found.bidMethod).isEqualTo(completeCommand.bidMethod)
-        assertThat(found.jointVentureMethod).isEqualTo(completeCommand.jointVentureMethod)
+        assertThat(found.jointSupplyMetadata).isEqualTo(completeCommand.jointSupplyMetadata)
         assertThat(found.noticeUrl).isEqualTo(completeCommand.noticeUrl)
     }
 
@@ -969,6 +984,8 @@ class BidNoticePersistenceAdapterTest {
         status: BidNoticeStatus = BidNoticeStatus.NORMAL,
         noticeChangedAt: OffsetDateTime? = null,
         changeReason: String? = null,
+        amountMetadata: BidNoticeAmountMetadata = BidNoticeAmountMetadata(budgetAmount = budgetAmount),
+        procedureMetadata: BidNoticeProcedureMetadata = BidNoticeProcedureMetadata(),
     ): BidNoticeUpsertCommand =
         BidNoticeUpsertCommand(
             bidNtceNo = bidNtceNo,
@@ -979,7 +996,8 @@ class BidNoticePersistenceAdapterTest {
             status = status,
             noticeChangedAt = noticeChangedAt,
             changeReason = changeReason,
-            budgetAmount = budgetAmount,
+            amountMetadata = amountMetadata,
+            procedureMetadata = procedureMetadata,
             isLocalRestricted = isLocalRestricted,
         )
 
@@ -1001,21 +1019,27 @@ class BidNoticePersistenceAdapterTest {
             orderAgencyName = "공고기관",
             demandAgencyName = "수요기관",
             orderingRegionName = "서울특별시",
-            budgetAmount = Money.wons(100_000L),
-            estimatedPrice = Money.wons(90_000L),
+            amountMetadata =
+                BidNoticeAmountMetadata(
+                    budgetAmount = Money.wons(100_000L),
+                    estimatedPrice = Money.wons(90_000L),
+                    vatAmount = Money.wons(9_000L),
+                ),
             contractMethod = ContractMethod.LIMITED,
             successfulBidMethod = "적격심사",
             lowerBoundRate = BigDecimal("87.745"),
             isLocalRestricted = true,
             isIndustryRestricted = true,
             isSiteExplanationRequired = true,
-            isJointVentureMandatory = true,
             isPqRequired = true,
-            isPerformanceRecordRequired = true,
-            isCrossMarketAllowed = true,
+            eligibilityMetadata =
+                BidNoticeEligibilityMetadata(
+                    performanceCompetition = true,
+                    manufacturingRestrictionRequired = true,
+                ),
             isDetailedBid = true,
             bidMethod = "전자입찰",
-            jointVentureMethod = "공동이행",
+            jointSupplyMetadata = BidNoticeJointSupplyMetadata(methodName = "공동이행"),
             noticeUrl = "https://example.com/notices/COMPLETE-001",
         )
 

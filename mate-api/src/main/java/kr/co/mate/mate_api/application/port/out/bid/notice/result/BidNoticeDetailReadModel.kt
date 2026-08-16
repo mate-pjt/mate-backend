@@ -1,5 +1,9 @@
 package kr.co.mate.mate_api.application.port.out.bid.notice.result
 
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeAmountMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeEligibilityMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeProcedureMetadata
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
@@ -32,8 +36,10 @@ data class BidNoticeDetailReadModel(
     val noticeAgencyName: String?,
     val demandAgencyName: String?,
     val orderingRegionName: String?,
-    val budgetAmount: Money?,
-    val estimatedPrice: Money?,
+    val amountMetadata: BidNoticeAmountMetadata,
+    val procedureMetadata: BidNoticeProcedureMetadata,
+    val eligibilityMetadata: BidNoticeEligibilityMetadata,
+    val jointSupplyMetadata: BidNoticeJointSupplyMetadata,
     val basePrice: Money?,
     val baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus,
     val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
@@ -44,13 +50,9 @@ data class BidNoticeDetailReadModel(
     val isLocalRestricted: Boolean,
     val isIndustryRestricted: Boolean,
     val isSiteExplanationRequired: Boolean,
-    val isJointVentureMandatory: Boolean,
     val isPqRequired: Boolean,
-    val isPerformanceRecordRequired: Boolean,
-    val isCrossMarketAllowed: Boolean,
     val isDetailedBid: Boolean,
     val bidMethod: String?,
-    val jointVentureMethod: String?,
     val noticeUrl: String?,
     val noticeAgencyOfficerName: String? = null,
     val noticeAgencyOfficerPhone: String? = null,

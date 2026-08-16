@@ -2,10 +2,13 @@ package kr.co.mate.mate_api.application.service.bid.bidresult
 
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultParticipantQuery
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultPublicQuery
+import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionCompleteness
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultParticipantPageCondition
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultParticipantPageReadModel
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPublicQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionReadModel
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -29,11 +32,12 @@ class BidNoticeResultPublicQueryServiceTest {
                 BidNoticeResultRecheckStatus.ACTIVE,
                 time(),
             )
-        val service = service(section = BidNoticeResultSectionReadModel(1, time(), recheck, emptyList()))
+        val service = service(section = BidNoticeResultSectionReadModel(1, time(), recheck, emptyList(), successfulFacts()))
 
         val result = service.get(BidNoticeResultPublicQuery(1))
 
         assertThat(result.noticeLevelState?.resultStatus).isEqualTo(BidNoticeResultStatus.NOT_PUBLISHED)
+        assertThat(result.completeness).isEqualTo(BidNoticeResultSectionCompleteness.NOT_PUBLISHED)
         assertThat(
             result.noticeLevelState
                 ?.plannedOpenAt
@@ -44,8 +48,25 @@ class BidNoticeResultPublicQueryServiceTest {
     }
 
     @Test
+    fun `수집이 끝나지 않은 빈 section은 결과 미공개로 추측하지 않는다`() {
+        val section =
+            BidNoticeResultSectionReadModel(
+                1,
+                time(),
+                null,
+                emptyList(),
+                BidNoticeSectionCollectionFacts(requestExists = true, sourceJobStatus = NaraSourcePayloadJobStatus.PROCESSING),
+            )
+
+        val result = service(section = section).get(BidNoticeResultPublicQuery(1))
+
+        assertThat(result.noticeLevelState).isNull()
+        assertThat(result.completeness).isEqualTo(BidNoticeResultSectionCompleteness.NOT_EVALUATED)
+    }
+
+    @Test
     fun `결과가 있으면 공고 단위 상태를 섞지 않는다`() {
-        val service = service(section = BidNoticeResultSectionReadModel(1, time(), null, listOf(summary())))
+        val service = service(section = BidNoticeResultSectionReadModel(1, time(), null, listOf(summary()), successfulFacts()))
 
         val result = service.get(BidNoticeResultPublicQuery(1))
 
@@ -62,8 +83,8 @@ class BidNoticeResultPublicQueryServiceTest {
                 time(),
             )
         listOf(
-            BidNoticeResultSectionReadModel(1, time(), recheck, listOf(summary())),
-            BidNoticeResultSectionReadModel(1, time(), null, listOf(summary(10), summary(11))),
+            BidNoticeResultSectionReadModel(1, time(), recheck, listOf(summary()), successfulFacts()),
+            BidNoticeResultSectionReadModel(1, time(), null, listOf(summary(10), summary(11)), successfulFacts()),
         ).forEach { section ->
             val exception = assertThrows<MateException> { service(section = section).get(BidNoticeResultPublicQuery(1)) }
             assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
@@ -148,7 +169,7 @@ class BidNoticeResultPublicQueryServiceTest {
 
         val result =
             service(
-                section = BidNoticeResultSectionReadModel(1, time(), null, listOf(summary)),
+                section = BidNoticeResultSectionReadModel(1, time(), null, listOf(summary), successfulFacts()),
             ).get(BidNoticeResultPublicQuery(1)).results.single()
 
         assertThat(result.openingFirstPlace?.companyName).isEqualTo("선두")
@@ -200,7 +221,7 @@ class BidNoticeResultPublicQueryServiceTest {
 
     @Test
     fun `잘못된 ID와 section 정렬 및 상태별 유찰 사유 불변식을 거부한다`() {
-        val service = service(section = BidNoticeResultSectionReadModel(1, time(), null, listOf(summary())))
+        val service = service(section = BidNoticeResultSectionReadModel(1, time(), null, listOf(summary()), successfulFacts()))
         listOf(
             { service.get(BidNoticeResultPublicQuery(0)) },
             { service.get(BidNoticeResultParticipantQuery(1, 0, 0, 10)) },
@@ -208,7 +229,7 @@ class BidNoticeResultPublicQueryServiceTest {
             assertThat(assertThrows<MateException> { call() }.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
         }
 
-        val unsorted = BidNoticeResultSectionReadModel(1, time(), null, listOf(summary(11, "2"), summary(10, "1")))
+        val unsorted = BidNoticeResultSectionReadModel(1, time(), null, listOf(summary(11, "2"), summary(10, "1")), successfulFacts())
         assertThat(assertThrows<MateException> { service(section = unsorted).get(BidNoticeResultPublicQuery(1)) }.errorCode)
             .isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
 
@@ -216,7 +237,7 @@ class BidNoticeResultPublicQueryServiceTest {
         assertThat(
             assertThrows<MateException> {
                 service(
-                    section = BidNoticeResultSectionReadModel(1, time(), null, listOf(invalidReason)),
+                    section = BidNoticeResultSectionReadModel(1, time(), null, listOf(invalidReason), successfulFacts()),
                 ).get(BidNoticeResultPublicQuery(1))
             }.errorCode,
         ).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
@@ -235,6 +256,14 @@ class BidNoticeResultPublicQueryServiceTest {
         section: BidNoticeResultSectionReadModel? = null,
         participants: BidNoticeResultParticipantPageReadModel? = null,
     ) = BidNoticeResultPublicQueryService(FakePort(section, participants), clock)
+
+    private fun successfulFacts() =
+        BidNoticeSectionCollectionFacts(
+            requestExists = true,
+            sourceJobStatus = NaraSourcePayloadJobStatus.PROCESSED,
+            currentAttemptMatchesContent = true,
+            lastSuccessfulAt = time(),
+        )
 
     private fun summary(
         id: Long = 10,

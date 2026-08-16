@@ -4,6 +4,9 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidN
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.management.AdminBidNoticeAction
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminBidNoticeDataQualityStatus
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminBidNoticeQualityIssueCode
+import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionCompleteness
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import java.time.OffsetDateTime
 
@@ -23,6 +26,7 @@ data class AdminBidNoticeListItemResponse(
 
 data class AdminBidNoticeManagementSummaryResponse(
     val licenseLimitStatus: BidNoticeEnrichmentStatus,
+    val displayState: AdminBidNoticeCompactDisplayStateResponse,
     val dataQualityStatus: AdminBidNoticeDataQualityStatus,
     val qualityIssueCount: Int,
     val qualityIssueCodes: List<AdminBidNoticeQualityIssueCode>,
@@ -33,6 +37,19 @@ data class AdminBidNoticeManagementSummaryResponse(
     val revision: String,
     val exclusionStatus: AdminBidNoticeExclusionStatus,
     val availableActions: List<AdminBidNoticeAction>,
+)
+
+data class AdminBidNoticeCompactDisplayStateResponse(
+    val licenseLimit: BidNoticeSectionCollectionState,
+    val participationRegion: BidNoticeSectionCollectionState,
+    val baseAmount: BidNoticeSectionCollectionState,
+    val aValue: BidNoticeSectionCollectionState,
+    val purchaseItem: BidNoticeSectionCollectionState,
+    val purchaseItemStatus: BidNoticeEnrichmentStatus,
+    val bidResult: BidNoticeSectionCollectionState,
+    val bidResultCompleteness: BidNoticeResultSectionCompleteness,
+    val projectAmountAvailability: BidNoticeValueAvailability,
+    val pureConstructionCostAvailability: BidNoticeValueAvailability,
 )
 
 data class AdminBidNoticeManagementResponse(

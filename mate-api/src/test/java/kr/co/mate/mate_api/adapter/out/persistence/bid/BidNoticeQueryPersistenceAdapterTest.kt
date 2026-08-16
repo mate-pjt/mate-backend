@@ -643,11 +643,25 @@ class BidNoticeQueryPersistenceAdapterTest {
             aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.PUBLISHED,
             isApplicable = true,
         )
-        listOf(1L, 2L, 3L).forEach {
+        listOf(1L, 2L).forEach {
             insertEnrichmentStatus(it, BidNoticeEnrichmentStatus.HAS_ROWS)
         }
         insertEnrichmentStatus(2L, BidNoticeEnrichmentStatus.FETCH_FAILED, BidNoticeEnrichmentType.LICENSE_LIMIT)
-        insertEnrichmentStatus(3L, BidNoticeEnrichmentStatus.HAS_ROWS, BidNoticeEnrichmentType.LICENSE_LIMIT)
+        val completeRunId = insertLatestCollectionRun(3L, "COMPLETE", "COMPLETED")
+        listOf("PARTICIPATION_REGION", "LICENSE_LIMIT").forEach { operation ->
+            jdbcTemplate.update(
+                "INSERT INTO nara_collection_run_operations (collection_run_id, operation, status) VALUES (?, ?, 'COMPLETED')",
+                completeRunId,
+                operation,
+            )
+        }
+        insertEnrichmentStatus(3L, BidNoticeEnrichmentStatus.HAS_ROWS, collectionRunId = completeRunId)
+        insertEnrichmentStatus(
+            3L,
+            BidNoticeEnrichmentStatus.HAS_ROWS,
+            BidNoticeEnrichmentType.LICENSE_LIMIT,
+            completeRunId,
+        )
 
         val result =
             bidNoticeQueryPort.findPage(
@@ -909,13 +923,13 @@ class BidNoticeQueryPersistenceAdapterTest {
             isLocalRestricted = true,
             isIndustryRestricted = true,
             isSiteExplanationRequired = true,
-            isJointVentureMandatory = true,
+            regionalMandatoryRule = "APPLICABLE",
             isPqRequired = true,
-            isPerformanceRecordRequired = true,
-            isCrossMarketAllowed = true,
+            performanceCompetition = true,
+            mutualMarketEntryAllowed = true,
             isDetailedBid = true,
             bidMethod = "전자입찰",
-            jointVentureMethod = "공동이행",
+            jointSupplyMethodName = "공동이행",
             noticeUrl = "https://example.com/notice",
         )
 
@@ -937,8 +951,8 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(detail.noticeAgencyName).isEqualTo("대전보건대학교")
         assertThat(detail.demandAgencyName).isEqualTo("대전보건대학교")
         assertThat(detail.orderingRegionName).isEqualTo("대전광역시")
-        assertThat(detail.budgetAmount?.longValue()).isEqualTo(83_100_000L)
-        assertThat(detail.estimatedPrice?.longValue()).isEqualTo(80_900_909L)
+        assertThat(detail.amountMetadata.budgetAmount?.longValue()).isEqualTo(83_100_000L)
+        assertThat(detail.amountMetadata.estimatedPrice?.longValue()).isEqualTo(80_900_909L)
         assertThat(detail.basePrice).isNull()
         assertThat(detail.contractMethod).isEqualTo(ContractMethod.LIMITED)
         assertThat(detail.successfulBidMethod).isEqualTo("적격심사")
@@ -949,13 +963,12 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(detail.isLocalRestricted).isTrue()
         assertThat(detail.isIndustryRestricted).isTrue()
         assertThat(detail.isSiteExplanationRequired).isTrue()
-        assertThat(detail.isJointVentureMandatory).isTrue()
         assertThat(detail.isPqRequired).isTrue()
-        assertThat(detail.isPerformanceRecordRequired).isTrue()
-        assertThat(detail.isCrossMarketAllowed).isTrue()
+        assertThat(detail.eligibilityMetadata.performanceCompetition).isTrue()
+        assertThat(detail.eligibilityMetadata.mutualMarketEntryAllowed).isTrue()
         assertThat(detail.isDetailedBid).isTrue()
         assertThat(detail.bidMethod).isEqualTo("전자입찰")
-        assertThat(detail.jointVentureMethod).isEqualTo("공동이행")
+        assertThat(detail.jointSupplyMetadata.methodName).isEqualTo("공동이행")
         assertThat(detail.noticeUrl).isEqualTo("https://example.com/notice")
     }
 
@@ -1023,7 +1036,7 @@ class BidNoticeQueryPersistenceAdapterTest {
             lowerBoundRate = null,
             pureConstructionCost = null,
             bidMethod = null,
-            jointVentureMethod = null,
+            jointSupplyMethodName = null,
             noticeUrl = null,
         )
 
@@ -1039,8 +1052,8 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(detail.noticeAgencyName).isNull()
         assertThat(detail.demandAgencyName).isNull()
         assertThat(detail.orderingRegionName).isNull()
-        assertThat(detail.budgetAmount).isNull()
-        assertThat(detail.estimatedPrice).isNull()
+        assertThat(detail.amountMetadata.budgetAmount).isNull()
+        assertThat(detail.amountMetadata.estimatedPrice).isNull()
         assertThat(detail.basePrice).isNull()
         assertThat(detail.contractMethod).isNull()
         assertThat(detail.successfulBidMethod).isNull()
@@ -1051,13 +1064,12 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(detail.isLocalRestricted).isFalse()
         assertThat(detail.isIndustryRestricted).isFalse()
         assertThat(detail.isSiteExplanationRequired).isFalse()
-        assertThat(detail.isJointVentureMandatory).isFalse()
         assertThat(detail.isPqRequired).isFalse()
-        assertThat(detail.isPerformanceRecordRequired).isFalse()
-        assertThat(detail.isCrossMarketAllowed).isFalse()
+        assertThat(detail.eligibilityMetadata.performanceCompetition).isNull()
+        assertThat(detail.eligibilityMetadata.mutualMarketEntryAllowed).isNull()
         assertThat(detail.isDetailedBid).isFalse()
         assertThat(detail.bidMethod).isNull()
-        assertThat(detail.jointVentureMethod).isNull()
+        assertThat(detail.jointSupplyMetadata.methodName).isNull()
         assertThat(detail.noticeUrl).isNull()
     }
 
@@ -1132,13 +1144,13 @@ class BidNoticeQueryPersistenceAdapterTest {
         isLocalRestricted: Boolean = false,
         isIndustryRestricted: Boolean = false,
         isSiteExplanationRequired: Boolean = false,
-        isJointVentureMandatory: Boolean = false,
+        regionalMandatoryRule: String? = null,
         isPqRequired: Boolean = false,
-        isPerformanceRecordRequired: Boolean = false,
-        isCrossMarketAllowed: Boolean = false,
+        performanceCompetition: Boolean? = null,
+        mutualMarketEntryAllowed: Boolean? = null,
         isDetailedBid: Boolean = false,
         bidMethod: String? = null,
-        jointVentureMethod: String? = null,
+        jointSupplyMethodName: String? = null,
         noticeUrl: String? = null,
         deleted: Boolean = false,
     ) {
@@ -1169,13 +1181,13 @@ class BidNoticeQueryPersistenceAdapterTest {
                 is_local_restricted,
                 is_industry_restricted,
                 is_site_explanation_required,
-                is_joint_venture_mandatory,
+                regional_mandatory_joint_contract_rule,
                 is_pq_required,
-                is_performance_record_required,
-                is_cross_market_allowed,
+                performance_competition,
+                mutual_market_entry_allowed,
                 is_detailed_bid,
                 bid_method,
-                joint_venture_method,
+                joint_supply_method_name,
                 notice_url,
                 deleted_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1204,13 +1216,13 @@ class BidNoticeQueryPersistenceAdapterTest {
             isLocalRestricted,
             isIndustryRestricted,
             isSiteExplanationRequired,
-            isJointVentureMandatory,
+            regionalMandatoryRule,
             isPqRequired,
-            isPerformanceRecordRequired,
-            isCrossMarketAllowed,
+            performanceCompetition,
+            mutualMarketEntryAllowed,
             isDetailedBid,
             bidMethod,
-            jointVentureMethod,
+            jointSupplyMethodName,
             noticeUrl,
             if (deleted) closeAt("2026-07-01T12:00:00+09:00") else null,
         )
@@ -1800,6 +1812,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         bidNoticeId: Long,
         status: BidNoticeEnrichmentStatus,
         enrichmentType: BidNoticeEnrichmentType = BidNoticeEnrichmentType.PARTICIPATION_REGION,
+        collectionRunId: Long? = null,
     ) {
         jdbcTemplate.update(
             """
@@ -1807,13 +1820,15 @@ class BidNoticeQueryPersistenceAdapterTest {
                 bid_notice_id,
                 enrichment_type,
                 status,
-                processed_at
-            ) VALUES (?, ?, ?, ?)
+                processed_at,
+                collection_run_id
+            ) VALUES (?, ?, ?, ?, ?)
             """.trimIndent(),
             bidNoticeId,
             enrichmentType.name,
             status.name,
             closeAt("2026-07-01T12:00:00+09:00"),
+            collectionRunId,
         )
     }
 

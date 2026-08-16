@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.input.web.bid
 import kr.co.mate.mate_api.adapter.input.web.bid.request.AdminBidNoticeListQueryParameterValidator
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountPresence
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountType
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeCompactDisplayStateResult
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeDataQualityFlag
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeDateType
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeEligibilityFlag
@@ -20,6 +21,12 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.management.Adm
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.management.AdminBidNoticeManagementQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.management.AdminBidNoticeManagementResult
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminBidNoticeDataQualityStatus
+import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionCompleteness
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionReasonCode
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionFreshness
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
@@ -269,6 +276,7 @@ class AdminBidNoticeQueryControllerTest {
                         admin =
                             AdminBidNoticeListMetadataResult(
                                 licenseLimitStatus = BidNoticeEnrichmentStatus.NO_ROWS,
+                                displayState = compactDisplayState(),
                                 dataQualityStatus = AdminBidNoticeDataQualityStatus.HEALTHY,
                                 qualityIssueCount = 0,
                                 qualityIssueCodes = emptyList(),
@@ -286,4 +294,28 @@ class AdminBidNoticeQueryControllerTest {
             size = 20,
             totalElements = 1,
         )
+
+    private fun compactDisplayState(): AdminBidNoticeCompactDisplayStateResult {
+        val state =
+            BidNoticeSectionCollectionState(
+                status = BidNoticeSectionCollectionStatus.NOT_REQUESTED,
+                reasonCode = BidNoticeSectionCollectionReasonCode.NO_COLLECTION_REQUEST,
+                freshness = BidNoticeSectionFreshness.NO_SUCCESS,
+                lastAttemptedAt = null,
+                lastSuccessfulAt = null,
+                sourceVersionAt = null,
+            )
+        return AdminBidNoticeCompactDisplayStateResult(
+            licenseLimit = state,
+            participationRegion = state,
+            baseAmount = state,
+            aValue = state,
+            purchaseItem = state,
+            purchaseItemStatus = BidNoticeEnrichmentStatus.UNKNOWN,
+            bidResult = state,
+            projectAmountAvailability = BidNoticeValueAvailability.INCOMPLETE_INPUT,
+            pureConstructionCostAvailability = BidNoticeValueAvailability.NOT_APPLICABLE,
+            bidResultCompleteness = BidNoticeResultSectionCompleteness.NOT_EVALUATED,
+        )
+    }
 }

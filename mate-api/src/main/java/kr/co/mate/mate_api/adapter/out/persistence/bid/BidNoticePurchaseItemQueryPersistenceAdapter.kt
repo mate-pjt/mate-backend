@@ -1,8 +1,10 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.purchaseitem.BidNoticePurchaseItemCollectionFactsReader
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemQuery
-import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemSectionResult
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemQueryPort
+import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemSectionReadModel
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
@@ -16,10 +18,11 @@ import org.springframework.stereotype.Repository
 
 /** 공고별 현재 구매품목 상태, 요약과 활성 목록을 조회한다. */
 @Repository
-class BidNoticePurchaseItemQueryPersistenceAdapter(
+internal class BidNoticePurchaseItemQueryPersistenceAdapter(
     private val dsl: DSLContext,
+    private val factsReader: BidNoticePurchaseItemCollectionFactsReader,
 ) : BidNoticePurchaseItemQueryPort {
-    override fun find(query: BidNoticePurchaseItemQuery): BidNoticePurchaseItemSectionResult? {
+    override fun find(query: BidNoticePurchaseItemQuery): BidNoticePurchaseItemSectionReadModel? {
         val notice =
             dsl
                 .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE)
@@ -39,17 +42,19 @@ class BidNoticePurchaseItemQueryPersistenceAdapter(
                 .selectFrom(BID_NOTICE_PURCHASE_ITEM_SECTION_STATES)
                 .where(BID_NOTICE_PURCHASE_ITEM_SECTION_STATES.BID_NOTICE_ID.eq(query.bidNoticeId))
                 .fetchOne()
+        val collectionFacts =
+            factsReader.read(setOf(query.bidNoticeId))[query.bidNoticeId]?.collectionFacts
+                ?: BidNoticeSectionCollectionFacts(false)
         if (state == null) {
-            return BidNoticePurchaseItemSectionResult(
+            return BidNoticePurchaseItemSectionReadModel(
                 bidNoticeId = query.bidNoticeId,
                 businessType = businessType,
                 status = BidNoticeEnrichmentStatus.UNKNOWN,
+                collectionFacts = collectionFacts,
                 sourceVersionAt = null,
                 lastSuccessfulCollectedAt = null,
-                summary = BidNoticePurchaseItemSectionResult.Summary(0, null, null, null, null),
+                summary = BidNoticePurchaseItemSectionReadModel.Summary(0, null, null, 0, 0, null, null),
                 items = emptyList(),
-                page = query.page,
-                size = query.size,
                 totalElements = 0,
             )
         }
@@ -90,7 +95,7 @@ class BidNoticePurchaseItemQueryPersistenceAdapter(
                 ).limit(query.size)
                 .offset(query.offset)
                 .fetch { row ->
-                    BidNoticePurchaseItemSectionResult.Item(
+                    BidNoticePurchaseItemSectionReadModel.Item(
                         required(row.bidClsfcNo, "품목 분류번호가 없습니다."),
                         required(row.productSequenceNo, "품목 순번이 없습니다."),
                         row.itemClassificationNo,
@@ -107,22 +112,23 @@ class BidNoticePurchaseItemQueryPersistenceAdapter(
                         row.deliveryCondition,
                     )
                 }
-        return BidNoticePurchaseItemSectionResult(
+        return BidNoticePurchaseItemSectionReadModel(
             query.bidNoticeId,
             businessType,
             enumValue<BidNoticeEnrichmentStatus>(state.status, "구매품목 section 상태"),
+            collectionFacts,
             state.appliedSourceVersionAt,
             state.lastSuccessfulCollectedAt,
-            BidNoticePurchaseItemSectionResult.Summary(
+            BidNoticePurchaseItemSectionReadModel.Summary(
                 total,
                 aggregate[sumQuantity]?.takeIf { allQuantity },
                 aggregate[sumAmount]?.takeIf { allQuantity && allPrice },
+                aggregate[quantityCount].toLong(),
+                aggregate[unitPriceCount].toLong(),
                 aggregate[minPrice]?.takeIf { allPrice },
                 aggregate[maxPrice]?.takeIf { allPrice },
             ),
             items,
-            query.page,
-            query.size,
             total,
         )
     }

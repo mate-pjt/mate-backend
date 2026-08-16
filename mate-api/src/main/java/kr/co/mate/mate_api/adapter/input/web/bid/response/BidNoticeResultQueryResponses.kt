@@ -1,13 +1,17 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultParticipantPageResult
+import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionCompleteness
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionResult
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.OffsetDateTime
 
 data class BidNoticeResultSectionResponse(
     val bidNoticeId: Long,
+    val sectionCollectionState: BidNoticeSectionCollectionState,
+    val completeness: BidNoticeResultSectionCompleteness,
     val noticeLevelState: NoticeLevelState?,
     val results: List<ResultSummary>,
 ) {
@@ -24,6 +28,7 @@ data class BidNoticeResultSectionResponse(
         val resultStatus: String,
         val plannedOpenAt: OffsetDateTime?,
         val actualOpenAt: OffsetDateTime?,
+        /** 결과 summary가 존재할 때 null은 나라장터 원천 미제공을 뜻한다. */
         val participantCount: Int?,
         val openingResultMessage: String?,
         val openingFirstPlace: Participant?,
@@ -99,6 +104,8 @@ data class BidNoticeResultParticipantPageResponse(
 fun BidNoticeResultSectionResult.toResponse() =
     BidNoticeResultSectionResponse(
         bidNoticeId = bidNoticeId,
+        sectionCollectionState = sectionCollectionState,
+        completeness = completeness,
         noticeLevelState =
             noticeLevelState?.let {
                 BidNoticeResultSectionResponse.NoticeLevelState(

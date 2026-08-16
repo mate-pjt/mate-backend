@@ -85,11 +85,11 @@ class AdminBidNoticeFilterConditionFactoryTest {
 
         assertThat(sql).contains(
             "is_local_restricted",
-            "is_joint_venture_mandatory",
+            "regional_mandatory_joint_contract_rule",
             "is_pq_required",
-            "is_performance_record_required",
+            "performance_competition",
             "is_site_explanation_required",
-            "is_cross_market_allowed",
+            "mutual_market_entry_allowed",
             "is_detailed_bid",
             "bid_notice_base_amounts",
             "bid_notice_a_values",
