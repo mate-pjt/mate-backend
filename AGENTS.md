@@ -3,10 +3,18 @@
 이 저장소는 PR slice를 하나의 Linear child issue로 전달한다.
 
 ```text
-1 child issue = 1 worktree = 1 branch = 1 issue-specific plan = 1 PR
+1 child issue = 1 branch = 1 issue-specific plan = 1 PR
 ```
 
 PR slice는 독립적으로 merge, test, review, revert 가능한 최소 기능 완성 단위다.
+Worktree는 서로 다른 미병합 branch를 실제로 동시에 작업할 때만 추가한다. 순차 작업은 기본 repository에서 branch를 전환한다.
+
+## Machine-wide Gradle gate
+
+- 모든 Backend Gradle 명령은 workflow 종류와 성공·실패 여부에 관계없이 repository root의 `.agents/bin/gradle-safe <args...>`로 실행한다.
+- `mate-api`에서 `./gradlew`를 직접 실행하거나 다른 wrapper로 우회하지 않는다. compile과 code generation도 Testcontainers를 시작할 수 있어 예외가 아니다.
+- 공통 lock이 사용 중이면 두 번째 Gradle JVM을 시작하지 않고 기다린다. 살아 있는 owner의 lock, Gradle worker, Ryuk, PostgreSQL container를 임의로 제거하지 않는다.
+- 현재 worktree에 wrapper가 없으면 직접 Gradle로 fallback하지 않고 harness를 최신화한다.
 
 ## Entry point
 
@@ -25,9 +33,9 @@ Launcher가 출력한 workflow file, state, approval gate, validation 책임을 
 ## Workflow map
 
 - `design`: parent 설계를 merge-safe child PR slice로 나누고 issue-specific plan 승인을 받는다.
-- `implement`: 승인된 PR slice를 coding step으로 구현하고 focused validation을 실행한다.
+- `implement`: 승인된 PR slice를 coding step으로 구현하고 focused validation과 근거 기반 implementation self-audit을 완료한다.
 - `test`: 실제 diff와 위험을 독립적으로 분석해 PR-slice test matrix를 작성·실행한다.
-- `review`: 언어·프레임워크, 아키텍처·인프라·책임, 도메인·보안, 검증 무결성을 순서대로 검토한다.
+- `review`: 코드 정확성, 책임 응집도·분리, Mate 계층 규칙, 보안, 테스트 검증 무결성을 필수 Skill로 독립 검토한다.
 - `inspect`: 변경 경로와 위험에 맞는 pre-PR final QC, PR decision document, commit·push·PR 승인 gate를 담당한다.
 
 ## Delivery state
@@ -50,6 +58,7 @@ Ready
 - 현재 child issue 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
 - 비밀값, 실제 환경값, access token, private payload를 읽거나 출력하거나 파일·로그·commit에 기록하지 않는다.
 - 오래 사용할 도메인·아키텍처 결정과 반복 lesson은 Wiki Update Check로 연결한다.
+- 구현 완료 보고 전 승인 계약과 최종 diff를 `PASS`, `FAIL`, `N/A + 근거`로 대조하며, 미해결 `FAIL`이 있으면 test workflow로 인계하지 않는다.
 - 브랜치와 PR 제목은 Linear child key를 포함한다.
 - PR은 child에 `Fixes MAT-child`, parent에 `Refs MAT-parent`를 사용한다.
 - 사용자 승인 전에는 commit, push, PR 생성과 외부 상태 변경을 수행하지 않는다.

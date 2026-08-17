@@ -7,6 +7,7 @@ MATE backend rule refresh
 Re-anchor the work in the current workflow and repository rules.
 
 Required checks before acting:
+- Run every Backend Gradle command through `.agents/bin/gradle-safe`; never start a second Gradle/Testcontainers session while its machine-wide lock is occupied.
 - Run `.agents/bin/workflow check` when workflow state is unclear.
 - Follow the active workflow preflight before skill-specific guidance.
 - Read the active workflow first. Open each required skill only when its step begins.
@@ -21,4 +22,7 @@ Backend invariants:
 - Domain/business failures use `MateException` and `ErrorCode`.
 - Time-dependent code uses injected `Clock`.
 - Keep changes within the active Linear issue and logical slice.
+- Create a worktree only for genuinely concurrent unmerged branches; use the default repository for sequential issues.
+- Before implementation handoff, complete `implementation-self-audit` with PASS/FAIL/N/A evidence and resolve every FAIL.
+- Review every new or meaningfully changed production function for Korean KDoc or a reason comment; omit only self-explanatory accessors and one-line delegation.
 EOF

@@ -7,6 +7,8 @@ TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mate-workflow-self-test.XXXXXX")"
 PLAN_FILE="$TMP_DIR/implementation_plan.md"
 STATE_DIR="$TMP_DIR/state"
 TEST_BRANCH_NAME=""
+IMPLEMENT_OUTPUT=""
+WORKFLOW_OUTPUT=""
 
 cleanup() {
   rm -rf "$TMP_DIR"
@@ -15,6 +17,25 @@ trap cleanup EXIT
 
 run_workflow() {
   MATE_WORKFLOW_STATE_DIR="$STATE_DIR" MATE_IMPLEMENTATION_PLAN_FILE="$PLAN_FILE" MATE_WORKFLOW_BRANCH_NAME="$TEST_BRANCH_NAME" "$WORKFLOW" "$@"
+}
+
+expect_output_contains() {
+  local output="$1"
+  local expected="$2"
+  local workflow_name="$3"
+  [[ "$output" == *"$expected"* ]] || {
+    echo "FAIL: $workflow_name workflow is missing $expected" >&2
+    exit 1
+  }
+}
+
+expect_file_contains() {
+  local file="$1"
+  local expected="$2"
+  grep -Fq "$expected" "$file" || {
+    echo "FAIL: $file does not invoke $expected" >&2
+    exit 1
+  }
 }
 
 expect_failure() {
@@ -37,14 +58,45 @@ write_ready_plan() {
 }
 
 write_ready_plan MAT-105-self-test MAT-105
+expect_file_contains "$ROOT_DIR/AGENTS.md" "모든 Backend Gradle 명령"
+expect_file_contains "$ROOT_DIR/AGENTS.md" "./gradlew"
+expect_file_contains "$ROOT_DIR/AGENTS.md" ".agents/bin/gradle-safe"
+for skill in design-first-gate grill-me backend-architect api-design-principles security-auditor to-issues; do
+  expect_file_contains "$ROOT_DIR/.agents/workflows/design.md" "$skill"
+done
+for skill in agile-task-slicer mate-conventions-check code-refactoring-refactor-clean implementation-self-audit diagnose error-recovery; do
+  expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "$skill"
+done
+for skill in unit-testing-test-generate spring-test-implementer qa-test-reviewer diagnose error-recovery; do
+  expect_file_contains "$ROOT_DIR/.agents/workflows/test.md" "$skill"
+done
+for skill in code-review-ai-ai-review code-refactoring-refactor-clean mate-conventions-check api-design-principles security-auditor qa-test-reviewer; do
+  expect_file_contains "$ROOT_DIR/.agents/workflows/review.md" "$skill"
+done
+for skill in diagnose error-recovery git-commit-formatter; do
+  expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "$skill"
+done
 TEST_BRANCH_NAME="codex/MAT-106-mismatched-plan"
 expect_failure inspect
 TEST_BRANCH_NAME="codex/MAT-105-matched-plan"
-run_workflow inspect >/dev/null
+WORKFLOW_OUTPUT="$(run_workflow inspect)"
+expect_output_contains "$WORKFLOW_OUTPUT" "diagnose" "inspect"
+expect_output_contains "$WORKFLOW_OUTPUT" "error-recovery" "inspect"
+expect_output_contains "$WORKFLOW_OUTPUT" "git-commit-formatter" "inspect"
 TEST_BRANCH_NAME=""
 
 write_ready_plan MAT-100-self-test
-run_workflow implement >/dev/null
+IMPLEMENT_OUTPUT="$(run_workflow implement)"
+expect_output_contains "$IMPLEMENT_OUTPUT" "agile-task-slicer" "implement"
+expect_output_contains "$IMPLEMENT_OUTPUT" "mate-conventions-check" "implement"
+expect_output_contains "$IMPLEMENT_OUTPUT" "code-refactoring-refactor-clean" "implement"
+expect_output_contains "$IMPLEMENT_OUTPUT" "implementation-self-audit" "implement"
+expect_output_contains "$IMPLEMENT_OUTPUT" "diagnose" "implement"
+expect_output_contains "$IMPLEMENT_OUTPUT" "error-recovery" "implement"
+[[ -f "$ROOT_DIR/.agents/skills/implementation-self-audit/SKILL.md" ]] || {
+  echo "FAIL: implementation-self-audit skill is missing" >&2
+  exit 1
+}
 run_workflow approve slice slice-1 >/dev/null
 run_workflow guard edit slice-1 >/dev/null
 expect_failure guard edit slice-2
@@ -54,16 +106,33 @@ expect_failure check
 run_workflow implement >/dev/null
 expect_failure guard edit slice-1
 
-run_workflow design >/dev/null
+WORKFLOW_OUTPUT="$(run_workflow design)"
+expect_output_contains "$WORKFLOW_OUTPUT" "design-first-gate" "design"
+expect_output_contains "$WORKFLOW_OUTPUT" "grill-me" "design"
+expect_output_contains "$WORKFLOW_OUTPUT" "backend-architect" "design"
+expect_output_contains "$WORKFLOW_OUTPUT" "api-design-principles" "design"
+expect_output_contains "$WORKFLOW_OUTPUT" "security-auditor" "design"
+expect_output_contains "$WORKFLOW_OUTPUT" "to-issues" "design"
 run_workflow guard edit implementation_plan.md >/dev/null
 expect_failure guard edit mate-api/src/main/java/Example.kt
 
-run_workflow test >/dev/null
+WORKFLOW_OUTPUT="$(run_workflow test)"
+expect_output_contains "$WORKFLOW_OUTPUT" "unit-testing-test-generate" "test"
+expect_output_contains "$WORKFLOW_OUTPUT" "spring-test-implementer" "test"
+expect_output_contains "$WORKFLOW_OUTPUT" "qa-test-reviewer" "test"
+expect_output_contains "$WORKFLOW_OUTPUT" "diagnose" "test"
+expect_output_contains "$WORKFLOW_OUTPUT" "error-recovery" "test"
 run_workflow approve matrix matrix-1 >/dev/null
 run_workflow guard edit matrix-1 >/dev/null
 expect_failure guard edit matrix-2
 
-run_workflow review >/dev/null
+WORKFLOW_OUTPUT="$(run_workflow review)"
+expect_output_contains "$WORKFLOW_OUTPUT" "code-review-ai-ai-review" "review"
+expect_output_contains "$WORKFLOW_OUTPUT" "code-refactoring-refactor-clean" "review"
+expect_output_contains "$WORKFLOW_OUTPUT" "mate-conventions-check" "review"
+expect_output_contains "$WORKFLOW_OUTPUT" "api-design-principles" "review"
+expect_output_contains "$WORKFLOW_OUTPUT" "security-auditor" "review"
+expect_output_contains "$WORKFLOW_OUTPUT" "qa-test-reviewer" "review"
 run_workflow approve review-fixes finding-1 >/dev/null
 run_workflow guard edit finding-1 >/dev/null
 expect_failure guard edit finding-2

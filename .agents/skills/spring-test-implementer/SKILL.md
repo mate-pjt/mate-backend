@@ -17,7 +17,7 @@ Implement exactly one approved test slice at a time.
    - HTTP boundary: MockMvc or the existing controller test pattern.
    - Wiring/configuration: SpringBootTest when the Spring context is part of the behavior.
 4. Write tests only for that slice.
-5. Run `./gradlew test --tests *ClassName*` from `mate-api`.
+5. Run `.agents/bin/gradle-safe test --tests *ClassName*` from the repository root.
 6. A failing signal enters the `diagnose` loop before scope expansion.
 7. Report changed files, validation result, remaining gaps, and the next workflow handoff.
 
