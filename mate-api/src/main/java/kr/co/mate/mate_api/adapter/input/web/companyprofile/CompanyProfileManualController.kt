@@ -72,6 +72,7 @@ class CompanyProfileManualController(
                     request.assessmentSubjectName,
                     request.amountKrw,
                     request.assessmentYear,
+                    request.representativeLicense,
                 ),
             )
         return ResponseEntity
@@ -81,8 +82,8 @@ class CompanyProfileManualController(
             .body(CommonResponse.success(result.toManualResponse()))
     }
 
-    /** capability 금액·연도를 exact expectedVersion으로 수정한다. */
-    @Operation(summary = "시공능력평가 수기 수정", description = "exact expectedVersion으로 금액과 nullable 평가연도를 수정한다.")
+    /** capability 금액·연도·대표면허를 exact expectedVersion으로 수정한다. */
+    @Operation(summary = "시공능력평가 수기 수정", description = "exact expectedVersion으로 금액·nullable 평가연도·대표면허를 수정한다.")
     @ApiResponses(
         ApiResponse(responseCode = "404", description = "회사에 속한 활성 평가 항목 없음"),
         ApiResponse(responseCode = "409", description = "expectedVersion 충돌"),
@@ -106,6 +107,7 @@ class CompanyProfileManualController(
                     assessmentId,
                     request.amountKrw,
                     request.assessmentYear,
+                    request.representativeLicense,
                     request.expectedVersion,
                 ),
             )

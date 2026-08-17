@@ -17,6 +17,7 @@ class CompanyProfileManualPoliciesTest {
                 "  지반조성ㆍ포장공사업  ",
                 CompanyProfileManualLimits.MAX_CAPABILITY_AMOUNT,
                 null,
+                null,
                 2026,
             )
 
@@ -29,21 +30,21 @@ class CompanyProfileManualPoliciesTest {
     fun `capability는 음수 소수 overflow 미래연도 control char와 비어지는 subject를 거부한다`() {
         listOf(BigDecimal("-1"), BigDecimal("1.0"), BigDecimal("100000000000000000000")).forEach { amount ->
             assertThrows<IllegalArgumentException> {
-                CompanyCapabilityManualPolicy.validateValues(amount, null, 2026)
+                CompanyCapabilityManualPolicy.validateValues(amount, null, null, 2026)
             }
         }
-        assertThrows<IllegalArgumentException> { CompanyCapabilityManualPolicy.validateValues(BigDecimal.ONE, 2027, 2026) }
+        assertThrows<IllegalArgumentException> { CompanyCapabilityManualPolicy.validateValues(BigDecimal.ONE, 2027, null, 2026) }
         assertThrows<IllegalArgumentException> {
-            CompanyCapabilityManualPolicy.validateCreate("토\t공사", BigDecimal.ONE, 2026, 2026)
+            CompanyCapabilityManualPolicy.validateCreate("토\t공사", BigDecimal.ONE, 2026, true, 2026)
         }
         assertThrows<IllegalArgumentException> {
-            CompanyCapabilityManualPolicy.validateCreate("ㆍ · .", BigDecimal.ONE, 2026, 2026)
+            CompanyCapabilityManualPolicy.validateCreate("ㆍ · .", BigDecimal.ONE, 2026, false, 2026)
         }
     }
 
     @Test
     fun `capability create는 active duplicate이고 inactive는 stable version 재활성화다`() {
-        val input = CompanyCapabilityManualPolicy.validateCreate("토공사", BigDecimal.TEN, 2025, 2026)
+        val input = CompanyCapabilityManualPolicy.validateCreate("토공사", BigDecimal.TEN, 2025, true, 2026)
 
         assertThat(CompanyCapabilityManualPolicy.planCreate(null, input)).isInstanceOf(CompanyCapabilityCreatePlan.Insert::class.java)
         assertThat(CompanyCapabilityManualPolicy.planCreate(current(active = true), input)).isEqualTo(CompanyCapabilityCreatePlan.Duplicate)
@@ -53,9 +54,12 @@ class CompanyProfileManualPoliciesTest {
 
     @Test
     fun `capability same manual update만 no-op이고 external same value는 material ownership transfer다`() {
-        val values = CompanyCapabilityManualValues(BigDecimal("100"), 2025)
+        val values = CompanyCapabilityManualValues(BigDecimal("100"), 2025, true)
 
         assertThat(CompanyCapabilityManualPolicy.planUpdate(current(), 3L, values)).isEqualTo(CompanyCapabilityUpdatePlan.NoOp)
+        val representativeChanged = values.copy(representativeLicense = false)
+        assertThat(CompanyCapabilityManualPolicy.planUpdate(current(), 3L, representativeChanged))
+            .isEqualTo(CompanyCapabilityUpdatePlan.Update(representativeChanged, 4L))
         assertThat(
             CompanyCapabilityManualPolicy.planUpdate(
                 current(source = CompanyProfileValueSource.AUTO_INITIAL),
@@ -68,8 +72,21 @@ class CompanyProfileManualPoliciesTest {
     }
 
     @Test
+    fun `capability representativeLicense explicit null 전체값 replay는 no-op이다`() {
+        val values = CompanyCapabilityManualValues(BigDecimal("100"), 2025, null)
+
+        assertThat(
+            CompanyCapabilityManualPolicy.planUpdate(
+                current(representativeLicense = null),
+                3L,
+                values,
+            ),
+        ).isEqualTo(CompanyCapabilityUpdatePlan.NoOp)
+    }
+
+    @Test
     fun `capability manual values는 금액과 연도를 문자열 표현에서 숨긴다`() {
-        val values = CompanyCapabilityManualValues(BigDecimal("9007199254740993"), 2025)
+        val values = CompanyCapabilityManualValues(BigDecimal("9007199254740993"), 2025, null)
 
         assertThat(values.toString()).isEqualTo("CompanyCapabilityManualValues(values=[REDACTED])")
     }
@@ -114,6 +131,7 @@ class CompanyProfileManualPoliciesTest {
     private fun current(
         active: Boolean = true,
         source: CompanyProfileValueSource = CompanyProfileValueSource.ADMIN_MANUAL,
+        representativeLicense: Boolean? = true,
     ) = CompanyCapabilityManualCurrent(
         UUID.randomUUID(),
         1L,
@@ -121,7 +139,7 @@ class CompanyProfileManualPoliciesTest {
         "토공사",
         BigDecimal("100"),
         2025,
-        true,
+        representativeLicense,
         source,
         3L,
         active,

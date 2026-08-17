@@ -121,7 +121,7 @@ class Mat77OpenApiContractTest {
     }
 
     @Test
-    fun `progress version nullable amount year report count의 위험 schema가 명시된다`() {
+    fun `progress version nullable manual values report count의 위험 schema가 명시된다`() {
         mockMvc
             .perform(get("/v3/api-docs"))
             .andExpect(status().isOk)
@@ -141,6 +141,18 @@ class Mat77OpenApiContractTest {
             ).andExpect(
                 jsonPath("$.components.schemas.CompanyConstructionCapabilityAssessmentResponse.properties.assessmentYear.type")
                     .value(hasItems("integer", "null")),
+            ).andExpect(
+                jsonPath("$.components.schemas.CreateCompanyCapabilityAssessmentRequest.required")
+                    .value(hasItems("representativeLicense")),
+            ).andExpect(
+                jsonPath("$.components.schemas.CreateCompanyCapabilityAssessmentRequest.properties.representativeLicense.type")
+                    .value(hasItems("boolean", "null")),
+            ).andExpect(
+                jsonPath("$.components.schemas.UpdateCompanyCapabilityAssessmentRequest.required")
+                    .value(hasItems("representativeLicense")),
+            ).andExpect(
+                jsonPath("$.components.schemas.UpdateCompanyCapabilityAssessmentRequest.properties.representativeLicense.type")
+                    .value(hasItems("boolean", "null")),
             ).andExpect(jsonPath("$.components.schemas.CompanyPublicCertificationResponse.properties.version.minimum").value(0))
             .andExpect(
                 jsonPath("$.components.schemas.UpdateCompanyPublicCertificationRequest.required")

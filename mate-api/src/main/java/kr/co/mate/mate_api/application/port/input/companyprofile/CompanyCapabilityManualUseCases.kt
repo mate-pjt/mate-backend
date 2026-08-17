@@ -9,9 +9,9 @@ fun interface CreateCompanyCapabilityAssessmentUseCase {
     fun create(command: CreateCompanyCapabilityAssessmentCommand): CompanyConstructionCapabilityAssessmentResult
 }
 
-/** active company ADMIN이 capability 수기 항목의 금액·연도를 수정하는 경계다. */
+/** active company ADMIN이 capability 수기 항목의 금액·연도·대표면허를 수정하는 경계다. */
 fun interface UpdateCompanyCapabilityAssessmentUseCase {
-    /** exact expectedVersion으로 금액·연도를 수기 변경한다. */
+    /** exact expectedVersion으로 전체 수기값을 변경한다. */
     fun update(command: UpdateCompanyCapabilityAssessmentCommand): CompanyConstructionCapabilityAssessmentResult
 }
 
@@ -29,6 +29,7 @@ data class CreateCompanyCapabilityAssessmentCommand(
     val assessmentSubjectName: String,
     val amountKrw: BigDecimal,
     val assessmentYear: Int?,
+    val representativeLicense: Boolean?,
 ) {
     override fun toString(): String = "CreateCompanyCapabilityAssessmentCommand(companyId=$companyId, values=[REDACTED])"
 }
@@ -40,6 +41,7 @@ data class UpdateCompanyCapabilityAssessmentCommand(
     val assessmentId: UUID,
     val amountKrw: BigDecimal,
     val assessmentYear: Int?,
+    val representativeLicense: Boolean?,
     val expectedVersion: Long,
 ) {
     override fun toString(): String =

@@ -76,6 +76,7 @@ class CompanyCapabilityManualPersistenceAdapter(
             .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.ASSESSMENT_SUBJECT_NAME, command.input.subjectName)
             .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.AMOUNT_KRW, values.amountKrw.toBigIntegerExact())
             .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.ASSESSMENT_YEAR, values.assessmentYear?.toShort())
+            .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.REPRESENTATIVE_LICENSE, values.representativeLicense)
             .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.VALUE_SOURCE, CompanyProfileValueSource.ADMIN_MANUAL.name)
             .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.VERSION, 1L)
             .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.IS_ACTIVE, true)
@@ -100,7 +101,7 @@ class CompanyCapabilityManualPersistenceAdapter(
             command.input.subjectName,
             values.amountKrw,
             values.assessmentYear,
-            null,
+            values.representativeLicense,
             command.now,
         )
     }
@@ -111,7 +112,7 @@ class CompanyCapabilityManualPersistenceAdapter(
         version: Long,
     ): CompanyCapabilityManualStoredValue {
         val values = command.input.values
-        stateStore.updateManualCurrent(current, values, null, version, command.accountId, command.now, true)
+        stateStore.updateManualCurrent(current, values, version, command.accountId, command.now, true)
         historyWriter.appendReactivation(dsl, current, command.companyId, values, command.accountId, version, command.now)
         return CompanyCapabilityManualStoredValue(
             current.id,
@@ -119,7 +120,7 @@ class CompanyCapabilityManualPersistenceAdapter(
             current.subjectName,
             values.amountKrw,
             values.assessmentYear,
-            null,
+            values.representativeLicense,
             command.now,
         )
     }
@@ -132,7 +133,6 @@ class CompanyCapabilityManualPersistenceAdapter(
         stateStore.updateManualCurrent(
             current,
             command.values,
-            current.representativeLicense,
             version,
             command.accountId,
             command.now,
@@ -145,7 +145,7 @@ class CompanyCapabilityManualPersistenceAdapter(
             current.subjectName,
             command.values.amountKrw,
             command.values.assessmentYear,
-            current.representativeLicense,
+            command.values.representativeLicense,
             command.now,
         )
     }
@@ -158,8 +158,7 @@ class CompanyCapabilityManualPersistenceAdapter(
         stateStore.updateManualCurrent(
             current,
             kr.co.mate.mate_api.domain.companyprofile
-                .CompanyCapabilityManualValues(current.amountKrw, current.assessmentYear),
-            current.representativeLicense,
+                .CompanyCapabilityManualValues(current.amountKrw, current.assessmentYear, current.representativeLicense),
             version,
             command.accountId,
             command.now,

@@ -24,7 +24,7 @@ class CompanyCapabilityManualHistoryWriter {
         values: CompanyCapabilityManualValues,
         accountId: Long,
         now: OffsetDateTime,
-    ) = insert(dsl, entryId, companyId, industryId, normalizedSubjectName, "ADD", null, values, null, 1L, accountId, now)
+    ) = insert(dsl, entryId, companyId, industryId, normalizedSubjectName, "ADD", null, values, 1L, accountId, now)
 
     /** inactive REMOVE 구간을 닫고 stable ID의 새 ADD 구간을 연다. */
     fun appendReactivation(
@@ -46,14 +46,13 @@ class CompanyCapabilityManualHistoryWriter {
             "ADD",
             null,
             values,
-            null,
             version,
             accountId,
             now,
         )
     }
 
-    /** active 구간을 닫고 변경된 금액·연도와 보존된 representative의 UPDATE 구간을 연다. */
+    /** active 구간을 닫고 변경 전·후 전체 수기값의 UPDATE 구간을 연다. */
     fun appendUpdate(
         dsl: DSLContext,
         current: CompanyCapabilityManualCurrent,
@@ -71,9 +70,8 @@ class CompanyCapabilityManualHistoryWriter {
             current.displayIndustryId,
             current.normalizedSubjectName,
             "UPDATE",
-            CompanyCapabilityManualValues(current.amountKrw, current.assessmentYear),
+            CompanyCapabilityManualValues(current.amountKrw, current.assessmentYear, current.representativeLicense),
             values,
-            current.representativeLicense,
             version,
             accountId,
             now,
@@ -97,9 +95,8 @@ class CompanyCapabilityManualHistoryWriter {
             current.displayIndustryId,
             current.normalizedSubjectName,
             "REMOVE",
-            CompanyCapabilityManualValues(current.amountKrw, current.assessmentYear),
+            CompanyCapabilityManualValues(current.amountKrw, current.assessmentYear, current.representativeLicense),
             null,
-            current.representativeLicense,
             version,
             accountId,
             now,
@@ -131,7 +128,6 @@ class CompanyCapabilityManualHistoryWriter {
         action: String,
         before: CompanyCapabilityManualValues?,
         after: CompanyCapabilityManualValues?,
-        representativeLicense: Boolean?,
         version: Long,
         accountId: Long,
         now: OffsetDateTime,
@@ -145,8 +141,8 @@ class CompanyCapabilityManualHistoryWriter {
             .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY.ACTION, action)
             .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY.BEFORE_AMOUNT_KRW, before?.amountKrw?.toBigIntegerExact())
             .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY.AFTER_AMOUNT_KRW, after?.amountKrw?.toBigIntegerExact())
-            .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY.BEFORE_REPRESENTATIVE_LICENSE, representativeLicense)
-            .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY.AFTER_REPRESENTATIVE_LICENSE, after?.let { representativeLicense })
+            .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY.BEFORE_REPRESENTATIVE_LICENSE, before?.representativeLicense)
+            .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY.AFTER_REPRESENTATIVE_LICENSE, after?.representativeLicense)
             .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY.BEFORE_ASSESSMENT_YEAR, before?.assessmentYear?.toShort())
             .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY.AFTER_ASSESSMENT_YEAR, after?.assessmentYear?.toShort())
             .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY.RESULTING_VERSION, version)

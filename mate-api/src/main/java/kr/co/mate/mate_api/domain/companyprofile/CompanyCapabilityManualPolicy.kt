@@ -7,11 +7,12 @@ import java.util.UUID
 
 /** 수기 capability 입력 검증과 stable aggregate의 create·update·remove 전이를 결정한다. */
 object CompanyCapabilityManualPolicy {
-    /** 표시명·정규화 identity와 금액·연도를 검증한다. */
+    /** 표시명·정규화 identity와 전체 수기값을 검증한다. */
     fun validateCreate(
         rawSubject: String,
         amountKrw: BigDecimal,
         assessmentYear: Int?,
+        representativeLicense: Boolean?,
         currentYear: Int,
     ): CompanyCapabilityManualInput {
         val subject = rawSubject.trim()
@@ -19,19 +20,24 @@ object CompanyCapabilityManualPolicy {
         require(subject.none(Char::isISOControl))
         val normalized = IndustryNameNormalizer.normalize(subject)
         require(normalized.isNotBlank())
-        return CompanyCapabilityManualInput(subject, normalized, validateValues(amountKrw, assessmentYear, currentYear))
+        return CompanyCapabilityManualInput(
+            subject,
+            normalized,
+            validateValues(amountKrw, assessmentYear, representativeLicense, currentYear),
+        )
     }
 
-    /** 수정 가능한 원 단위 금액과 nullable 평가연도를 검증한다. */
+    /** 수정 가능한 원 단위 금액과 nullable 평가연도를 검증하고 대표면허 상태를 보존한다. */
     fun validateValues(
         amountKrw: BigDecimal,
         assessmentYear: Int?,
+        representativeLicense: Boolean?,
         currentYear: Int,
     ): CompanyCapabilityManualValues {
         require(amountKrw.scale() <= 0)
         require(amountKrw.signum() >= 0 && amountKrw <= CompanyProfileManualLimits.MAX_CAPABILITY_AMOUNT)
         require(assessmentYear == null || assessmentYear in CompanyProfileManualLimits.MIN_ASSESSMENT_YEAR..currentYear)
-        return CompanyCapabilityManualValues(amountKrw, assessmentYear)
+        return CompanyCapabilityManualValues(amountKrw, assessmentYear, representativeLicense)
     }
 
     /** 동일 identity의 active row는 충돌시키고 inactive row는 stable ID로 재활성화한다. */
@@ -56,6 +62,7 @@ object CompanyCapabilityManualPolicy {
             expectedVersion <= 0L || current.version != expectedVersion -> CompanyCapabilityUpdatePlan.VersionConflict
             current.amountKrw.compareTo(values.amountKrw) == 0 &&
                 current.assessmentYear == values.assessmentYear &&
+                current.representativeLicense == values.representativeLicense &&
                 current.valueSource == CompanyProfileValueSource.ADMIN_MANUAL -> CompanyCapabilityUpdatePlan.NoOp
             else -> CompanyCapabilityUpdatePlan.Update(values, current.version + 1)
         }
@@ -78,10 +85,11 @@ data class CompanyCapabilityManualInput(
     override fun toString(): String = "CompanyCapabilityManualInput(values=[REDACTED])"
 }
 
-/** 검증된 capability 금액과 연도다. */
+/** 검증된 capability 금액·연도·대표면허 전체 값이다. */
 data class CompanyCapabilityManualValues(
     val amountKrw: BigDecimal,
     val assessmentYear: Int?,
+    val representativeLicense: Boolean?,
 ) {
     override fun toString(): String = "CompanyCapabilityManualValues(values=[REDACTED])"
 }

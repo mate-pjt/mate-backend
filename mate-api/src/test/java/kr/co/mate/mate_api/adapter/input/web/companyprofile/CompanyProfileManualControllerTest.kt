@@ -111,6 +111,87 @@ class CompanyProfileManualControllerTest {
     }
 
     @Test
+    fun `capability representativeLicense true와 explicit null은 command로 손실 없이 전달된다`() {
+        givenAuthentication()
+        var created: CreateCompanyCapabilityAssessmentCommand? = null
+        var updated: UpdateCompanyCapabilityAssessmentCommand? = null
+        doAnswer { invocation ->
+            created = invocation.getArgument(0)
+            CAPABILITY_RESULT.copy(representativeLicense = true)
+        }.`when`(createCapability).create(anyCreateCommand())
+        doAnswer { invocation ->
+            updated = invocation.getArgument(0)
+            CAPABILITY_RESULT.copy(version = 2L, representativeLicense = null)
+        }.`when`(updateCapability).update(anyUpdateCommand())
+
+        mockMvc
+            .perform(authenticated(post(CAPABILITY_PATH)).contentType(MediaType.APPLICATION_JSON).content(CREATE_BODY))
+            .andExpect(status().isCreated)
+            .andExpect(jsonPath("$.data.representativeLicense").value(true))
+        mockMvc
+            .perform(authenticated(patch("$CAPABILITY_PATH/$ASSESSMENT_ID")).contentType(MediaType.APPLICATION_JSON).content(UPDATE_BODY))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.representativeLicense").doesNotExist())
+
+        assertThat(created?.representativeLicense).isTrue()
+        assertThat(updated?.representativeLicense).isNull()
+    }
+
+    @Test
+    fun `capability representativeLicense key 누락은 create update 모두 400이고 use case를 호출하지 않는다`() {
+        givenAuthentication()
+
+        mockMvc
+            .perform(
+                authenticated(post(CAPABILITY_PATH))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"industryId":1,"assessmentSubjectName":"토공사","amountKrw":100,"assessmentYear":2025}"""),
+            ).andExpect(status().isBadRequest)
+        mockMvc
+            .perform(
+                authenticated(patch("$CAPABILITY_PATH/$ASSESSMENT_ID"))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"amountKrw":200,"assessmentYear":null,"expectedVersion":1}"""),
+            ).andExpect(status().isBadRequest)
+
+        verifyNoInteractions(createCapability, updateCapability)
+    }
+
+    @Test
+    fun `capability create representativeLicense 문자열 타입은 400이고 use case를 호출하지 않는다`() {
+        givenAuthentication()
+        doAnswer { CAPABILITY_RESULT }.`when`(createCapability).create(anyCreateCommand())
+
+        mockMvc
+            .perform(
+                authenticated(post(CAPABILITY_PATH))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        """{"industryId":1,"assessmentSubjectName":"토공사","amountKrw":100,"assessmentYear":2025,"representativeLicense":"true"}""",
+                    ),
+            ).andExpect(status().isBadRequest)
+
+        verifyNoInteractions(createCapability)
+    }
+
+    @Test
+    fun `capability update representativeLicense 문자열 타입은 400이고 use case를 호출하지 않는다`() {
+        givenAuthentication()
+        doAnswer { CAPABILITY_RESULT.copy(version = 2L) }.`when`(updateCapability).update(anyUpdateCommand())
+
+        mockMvc
+            .perform(
+                authenticated(patch("$CAPABILITY_PATH/$ASSESSMENT_ID"))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(
+                        """{"amountKrw":200,"assessmentYear":null,"representativeLicense":"false","expectedVersion":1}""",
+                    ),
+            ).andExpect(status().isBadRequest)
+
+        verifyNoInteractions(updateCapability)
+    }
+
+    @Test
     fun `capability expectedVersion zero는 validation을 통과해 domain conflict 409다`() {
         givenAuthentication()
         var captured: UpdateCompanyCapabilityAssessmentCommand? = null
@@ -123,11 +204,12 @@ class CompanyProfileManualControllerTest {
             .perform(
                 authenticated(patch("$CAPABILITY_PATH/$ASSESSMENT_ID"))
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{"amountKrw":200,"assessmentYear":null,"expectedVersion":0}"""),
+                    .content("""{"amountKrw":200,"assessmentYear":null,"representativeLicense":false,"expectedVersion":0}"""),
             ).andExpect(status().isConflict)
             .andExpect(jsonPath("$.code").value(CompanyProfileManualErrorCode.CAPABILITY_VERSION_CONFLICT.code))
 
         assertThat(captured?.expectedVersion).isZero()
+        assertThat(captured?.representativeLicense).isFalse()
     }
 
     @Test
@@ -138,7 +220,7 @@ class CompanyProfileManualControllerTest {
             .perform(
                 authenticated(patch("$CAPABILITY_PATH/$ASSESSMENT_ID"))
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content("""{"amountKrw":200,"assessmentYear":null,"expectedVersion":-1}"""),
+                    .content("""{"amountKrw":200,"assessmentYear":null,"representativeLicense":false,"expectedVersion":-1}"""),
             ).andExpect(status().isBadRequest)
 
         verifyNoInteractions(updateCapability)
@@ -194,12 +276,12 @@ class CompanyProfileManualControllerTest {
 
     private fun anyCreateCommand(): CreateCompanyCapabilityAssessmentCommand {
         any<CreateCompanyCapabilityAssessmentCommand>()
-        return CreateCompanyCapabilityAssessmentCommand(1L, 1L, 1L, "placeholder", BigDecimal.ZERO, null)
+        return CreateCompanyCapabilityAssessmentCommand(1L, 1L, 1L, "placeholder", BigDecimal.ZERO, null, null)
     }
 
     private fun anyUpdateCommand(): UpdateCompanyCapabilityAssessmentCommand {
         any<UpdateCompanyCapabilityAssessmentCommand>()
-        return UpdateCompanyCapabilityAssessmentCommand(1L, 1L, UUID.randomUUID(), BigDecimal.ZERO, null, 1L)
+        return UpdateCompanyCapabilityAssessmentCommand(1L, 1L, UUID.randomUUID(), BigDecimal.ZERO, null, null, 1L)
     }
 
     private fun anyCertificationCommand(): UpdateCompanyPublicCertificationCommand {
@@ -211,8 +293,9 @@ class CompanyProfileManualControllerTest {
         const val TOKEN = "header.payload.signature"
         const val CAPABILITY_PATH = "/api/v1/companies/77/construction-capability-assessments"
         const val CERTIFICATION_PATH = "/api/v1/companies/77/public-certifications/WOMEN_OWNED"
-        const val CREATE_BODY = """{"industryId":1,"assessmentSubjectName":"토공사","amountKrw":100,"assessmentYear":2025}"""
-        const val UPDATE_BODY = """{"amountKrw":200,"assessmentYear":null,"expectedVersion":1}"""
+        const val CREATE_BODY =
+            """{"industryId":1,"assessmentSubjectName":"토공사","amountKrw":100,"assessmentYear":2025,"representativeLicense":true}"""
+        const val UPDATE_BODY = """{"amountKrw":200,"assessmentYear":null,"representativeLicense":null,"expectedVersion":1}"""
         val ASSESSMENT_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000010")
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-15T10:00:00+09:00")
         val PRINCIPAL = AccountPrincipal(42L, UUID.fromString("20000000-0000-0000-0000-000000000010"))
