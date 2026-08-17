@@ -76,17 +76,36 @@ class CompanyProfileManualPersistenceTest {
 
     @Test
     fun `capability create no-op update delete reactivation은 stable ID와 반개구간 history를 보존한다`() {
-        val created = tx { capabilityAdapter.create(createCapability("토ㆍ공사", "100", null, NOW)) }
+        val created =
+            tx {
+                capabilityAdapter.create(
+                    createCapability("토ㆍ공사", "100", null, NOW, representativeLicense = true),
+                )
+            }
         val replayed =
             tx {
                 capabilityAdapter.update(
-                    updateCapability(created.assessmentId, "100", null, 1L, NOW.plusMinutes(1)),
+                    updateCapability(
+                        created.assessmentId,
+                        "100",
+                        null,
+                        1L,
+                        NOW.plusMinutes(1),
+                        representativeLicense = true,
+                    ),
                 )
             }
         val updated =
             tx {
                 capabilityAdapter.update(
-                    updateCapability(created.assessmentId, MAX_AMOUNT, 2026, 1L, NOW.plusMinutes(2)),
+                    updateCapability(
+                        created.assessmentId,
+                        MAX_AMOUNT,
+                        2026,
+                        1L,
+                        NOW.plusMinutes(2),
+                        representativeLicense = false,
+                    ),
                 )
             }
         tx {
@@ -94,11 +113,20 @@ class CompanyProfileManualPersistenceTest {
                 DeleteCompanyCapabilityManualPersistenceCommand(companyId, accountId, created.assessmentId, NOW.plusMinutes(3)),
             )
         }
+        val removedCurrent =
+            jdbc.queryForMap(
+                "SELECT is_active,representative_license FROM company_construction_capability_entries WHERE id=?",
+                created.assessmentId,
+            )
         val reactivated = tx { capabilityAdapter.create(createCapability("토공사", "0", 2025, NOW.plusMinutes(4))) }
 
         assertThat(replayed.version).isEqualTo(1L)
         assertThat(replayed.confirmedAt).isEqualTo(NOW)
+        assertThat(replayed.representativeLicense).isTrue()
         assertThat(updated.version).isEqualTo(2L)
+        assertThat(updated.representativeLicense).isFalse()
+        assertThat(removedCurrent["is_active"]).isEqualTo(false)
+        assertThat(removedCurrent["representative_license"]).isEqualTo(false)
         assertThat(reactivated.assessmentId).isEqualTo(created.assessmentId)
         assertThat(reactivated.version).isEqualTo(4L)
         assertThat(reactivated.assessmentSubjectName).isEqualTo("토ㆍ공사")
@@ -109,10 +137,11 @@ class CompanyProfileManualPersistenceTest {
         assertThat(current["version"]).isEqualTo(4L)
         assertThat(current["is_active"]).isEqualTo(true)
         assertThat(current["assessment_subject_name"]).isEqualTo("토ㆍ공사")
+        assertThat(current["representative_license"]).isNull()
         assertThat(current["source_snapshot_id"]).isNull()
         val histories =
             jdbc.queryForList(
-                "SELECT action,resulting_version,valid_from,valid_to,before_amount_krw,after_amount_krw FROM company_construction_capability_entry_history WHERE capability_entry_id=? ORDER BY resulting_version",
+                "SELECT action,resulting_version,valid_from,valid_to,before_amount_krw,after_amount_krw,before_representative_license,after_representative_license FROM company_construction_capability_entry_history WHERE capability_entry_id=? ORDER BY resulting_version",
                 created.assessmentId,
             )
         assertThat(histories.map { it["action"] }).containsExactly("ADD", "UPDATE", "REMOVE", "ADD")
@@ -121,6 +150,79 @@ class CompanyProfileManualPersistenceTest {
         assertThat(histories.last()["valid_to"]).isNull()
         assertThat(histories[2]["before_amount_krw"].toString()).isEqualTo(MAX_AMOUNT)
         assertThat(histories[2]["after_amount_krw"]).isNull()
+        assertThat(histories.map { it["before_representative_license"] }).containsExactly(null, true, false, null)
+        assertThat(histories.map { it["after_representative_license"] }).containsExactly(true, false, null, null)
+    }
+
+    @Test
+    fun `capability create false와 explicit null은 current와 ADD history after에 저장한다`() {
+        listOf("대표면허없음" to false, "대표면허미확인" to null).forEach { (subject, representativeLicense) ->
+            val created =
+                tx {
+                    capabilityAdapter.create(
+                        createCapability(subject, "100", 2025, NOW, representativeLicense),
+                    )
+                }
+
+            assertThat(created.representativeLicense).isEqualTo(representativeLicense)
+            val current =
+                jdbc.queryForMap(
+                    "SELECT representative_license FROM company_construction_capability_entries WHERE id=?",
+                    created.assessmentId,
+                )
+            assertThat(current["representative_license"]).isEqualTo(representativeLicense)
+            val history =
+                jdbc.queryForMap(
+                    "SELECT before_representative_license,after_representative_license FROM company_construction_capability_entry_history WHERE capability_entry_id=?",
+                    created.assessmentId,
+                )
+            assertThat(history["before_representative_license"]).isNull()
+            assertThat(history["after_representative_license"]).isEqualTo(representativeLicense)
+        }
+    }
+
+    @Test
+    fun `capability representativeLicense만 변경해도 current와 UPDATE history가 새 version을 기록한다`() {
+        val created =
+            tx {
+                capabilityAdapter.create(
+                    createCapability("대표면허단독수정", "100", 2025, NOW, representativeLicense = true),
+                )
+            }
+
+        val updated =
+            tx {
+                capabilityAdapter.update(
+                    updateCapability(
+                        created.assessmentId,
+                        "100",
+                        2025,
+                        1L,
+                        NOW.plusMinutes(1),
+                        representativeLicense = false,
+                    ),
+                )
+            }
+
+        assertThat(updated.version).isEqualTo(2L)
+        assertThat(updated.representativeLicense).isFalse()
+        val current =
+            jdbc.queryForMap(
+                "SELECT amount_krw,assessment_year,representative_license,version FROM company_construction_capability_entries WHERE id=?",
+                created.assessmentId,
+            )
+        assertThat(current["amount_krw"].toString()).isEqualTo("100")
+        assertThat(current["assessment_year"]).isEqualTo(2025)
+        assertThat(current["representative_license"]).isEqualTo(false)
+        assertThat(current["version"]).isEqualTo(2L)
+        val histories =
+            jdbc.queryForList(
+                "SELECT action,before_representative_license,after_representative_license FROM company_construction_capability_entry_history WHERE capability_entry_id=? ORDER BY resulting_version",
+                created.assessmentId,
+            )
+        assertThat(histories.map { it["action"] }).containsExactly("ADD", "UPDATE")
+        assertThat(histories.map { it["before_representative_license"] }).containsExactly(null, true)
+        assertThat(histories.map { it["after_representative_license"] }).containsExactly(true, false)
     }
 
     @Test
@@ -128,7 +230,12 @@ class CompanyProfileManualPersistenceTest {
         val source = insertExternalSource(includeCapability = true, includeCertification = false)
         val entryId = insertExternalCapability(source)
 
-        val result = tx { capabilityAdapter.update(updateCapability(entryId, "100", 2025, 1L, NOW.plusDays(1))) }
+        val result =
+            tx {
+                capabilityAdapter.update(
+                    updateCapability(entryId, "100", 2025, 1L, NOW.plusDays(1), representativeLicense = true),
+                )
+            }
 
         assertThat(result.version).isEqualTo(2L)
         assertThat(result.representativeLicense).isTrue()
@@ -311,11 +418,12 @@ class CompanyProfileManualPersistenceTest {
         amount: String,
         year: Int?,
         now: OffsetDateTime,
+        representativeLicense: Boolean? = null,
     ) = CreateCompanyCapabilityManualPersistenceCommand(
         companyId,
         accountId,
         industryId(),
-        CompanyCapabilityManualPolicy.validateCreate(subject, BigDecimal(amount), year, 2026),
+        CompanyCapabilityManualPolicy.validateCreate(subject, BigDecimal(amount), year, representativeLicense, 2026),
         now,
     )
 
@@ -325,11 +433,12 @@ class CompanyProfileManualPersistenceTest {
         year: Int?,
         version: Long,
         now: OffsetDateTime,
+        representativeLicense: Boolean? = null,
     ) = UpdateCompanyCapabilityManualPersistenceCommand(
         companyId,
         accountId,
         id,
-        CompanyCapabilityManualValues(BigDecimal(amount), year),
+        CompanyCapabilityManualValues(BigDecimal(amount), year, representativeLicense),
         version,
         now,
     )

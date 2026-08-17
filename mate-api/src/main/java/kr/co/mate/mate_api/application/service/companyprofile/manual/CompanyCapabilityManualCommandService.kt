@@ -44,6 +44,7 @@ class CompanyCapabilityManualCommandService(
                     command.assessmentSubjectName,
                     command.amountKrw,
                     command.assessmentYear,
+                    command.representativeLicense,
                     currentYear(),
                 )
             }
@@ -65,7 +66,12 @@ class CompanyCapabilityManualCommandService(
         val values =
             validate {
                 require(command.expectedVersion >= 0L)
-                CompanyCapabilityManualPolicy.validateValues(command.amountKrw, command.assessmentYear, currentYear())
+                CompanyCapabilityManualPolicy.validateValues(
+                    command.amountKrw,
+                    command.assessmentYear,
+                    command.representativeLicense,
+                    currentYear(),
+                )
             }
         return persistencePort
             .update(

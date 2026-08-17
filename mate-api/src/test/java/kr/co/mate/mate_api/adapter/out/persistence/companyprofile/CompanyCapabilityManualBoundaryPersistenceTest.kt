@@ -105,7 +105,7 @@ class CompanyCapabilityManualBoundaryPersistenceTest {
                         companyId,
                         accountId,
                         id,
-                        CompanyCapabilityManualValues(BigDecimal("200"), 2026),
+                        CompanyCapabilityManualValues(BigDecimal("200"), 2026, false),
                         1L,
                         NOW.plusMinutes(1),
                     ),
@@ -115,11 +115,12 @@ class CompanyCapabilityManualBoundaryPersistenceTest {
 
         val current =
             jdbc.queryForMap(
-                "SELECT amount_krw,assessment_year,version,confirmed_at FROM company_construction_capability_entries WHERE id=?",
+                "SELECT amount_krw,assessment_year,representative_license,version,confirmed_at FROM company_construction_capability_entries WHERE id=?",
                 id,
             )
         assertThat(current["amount_krw"].toString()).isEqualTo("100")
         assertThat(current["assessment_year"]).isEqualTo(2025)
+        assertThat(current["representative_license"]).isNull()
         assertThat(current["version"]).isEqualTo(1L)
         assertThat((current["confirmed_at"] as java.sql.Timestamp).toInstant()).isEqualTo(NOW.toInstant())
     }
@@ -142,7 +143,7 @@ class CompanyCapabilityManualBoundaryPersistenceTest {
         companyId,
         confirmerId,
         targetIndustryId,
-        CompanyCapabilityManualPolicy.validateCreate(subject, BigDecimal("100"), 2025, 2026),
+        CompanyCapabilityManualPolicy.validateCreate(subject, BigDecimal("100"), 2025, null, 2026),
         NOW,
     )
 

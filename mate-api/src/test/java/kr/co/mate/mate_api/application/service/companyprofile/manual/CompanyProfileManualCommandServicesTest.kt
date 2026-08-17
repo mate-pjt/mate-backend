@@ -39,10 +39,24 @@ class CompanyProfileManualCommandServicesTest {
 
         val result =
             service.create(
-                CreateCompanyCapabilityAssessmentCommand(ACCOUNT_ID, COMPANY_ID, 9L, " 지반조성ㆍ포장공사업 ", BigDecimal("100"), 2026),
+                CreateCompanyCapabilityAssessmentCommand(
+                    ACCOUNT_ID,
+                    COMPANY_ID,
+                    9L,
+                    " 지반조성ㆍ포장공사업 ",
+                    BigDecimal("100"),
+                    2026,
+                    true,
+                ),
             )
 
         assertThat(port.created?.input?.normalizedSubjectName).isEqualTo("지반조성포장공사업")
+        assertThat(
+            port.created
+                ?.input
+                ?.values
+                ?.representativeLicense,
+        ).isTrue()
         assertThat(port.created?.now).isEqualTo(NOW)
         assertThat(result.provenanceType).isEqualTo(CompanyProfileValueSource.ADMIN_MANUAL)
         assertThat(result.snapshotDate).isNull()
@@ -55,7 +69,9 @@ class CompanyProfileManualCommandServicesTest {
 
         val error =
             assertThrows<MateException> {
-                service.create(CreateCompanyCapabilityAssessmentCommand(ACCOUNT_ID, COMPANY_ID, 9L, "토공사", BigDecimal("1.5"), null))
+                service.create(
+                    CreateCompanyCapabilityAssessmentCommand(ACCOUNT_ID, COMPANY_ID, 9L, "토공사", BigDecimal("1.5"), null, null),
+                )
             }
 
         assertThat(error.errorCode).isEqualTo(CompanyProfileManualErrorCode.INVALID_CAPABILITY_INPUT)
@@ -74,11 +90,13 @@ class CompanyProfileManualCommandServicesTest {
                 ASSESSMENT_ID,
                 BigDecimal("100"),
                 2026,
+                false,
                 0L,
             ),
         )
 
         assertThat(port.updated?.expectedVersion).isZero()
+        assertThat(port.updated?.values?.representativeLicense).isFalse()
     }
 
     @Test
@@ -88,7 +106,9 @@ class CompanyProfileManualCommandServicesTest {
 
         val error =
             assertThrows<MateException> {
-                service.create(CreateCompanyCapabilityAssessmentCommand(ACCOUNT_ID, COMPANY_ID, 9L, "토공사", BigDecimal.ONE, null))
+                service.create(
+                    CreateCompanyCapabilityAssessmentCommand(ACCOUNT_ID, COMPANY_ID, 9L, "토공사", BigDecimal.ONE, null, null),
+                )
             }
 
         assertThat(error.errorCode).isEqualTo(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)

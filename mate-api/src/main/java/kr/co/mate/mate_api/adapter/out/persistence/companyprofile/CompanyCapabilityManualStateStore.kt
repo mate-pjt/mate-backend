@@ -85,7 +85,6 @@ class CompanyCapabilityManualStateStore(
     fun updateManualCurrent(
         current: CompanyCapabilityManualCurrent,
         values: CompanyCapabilityManualValues,
-        representative: Boolean?,
         version: Long,
         accountId: Long,
         now: OffsetDateTime,
@@ -96,7 +95,7 @@ class CompanyCapabilityManualStateStore(
                 .update(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES)
                 .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.AMOUNT_KRW, values.amountKrw.toBigIntegerExact())
                 .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.ASSESSMENT_YEAR, values.assessmentYear?.toShort())
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.REPRESENTATIVE_LICENSE, representative)
+                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.REPRESENTATIVE_LICENSE, values.representativeLicense)
                 .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.VALUE_SOURCE, CompanyProfileValueSource.ADMIN_MANUAL.name)
                 .setNull(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.SOURCE_SNAPSHOT_ID)
                 .setNull(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.SOURCE_OBSERVATION_ID)
