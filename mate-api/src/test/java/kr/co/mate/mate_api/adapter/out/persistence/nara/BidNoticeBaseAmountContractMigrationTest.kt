@@ -114,6 +114,221 @@ class BidNoticeBaseAmountContractMigrationTest {
             .hasMessageContaining("기초금액 상태가 연결되지 않은 공고가 존재합니다")
     }
 
+    @DisplayName("V72는 기존 공사 공식 값과 출처를 NOTICE로 보존하고 물품 A 상태를 보정한다")
+    @Test
+    fun migrate_publishedConstructionValue_preservesOfficialValueAndCorrectsGoodsAState() {
+        migrateTo(71)
+        val sourceInputAt = OffsetDateTime.parse("2026-08-01T09:30:00+09:00")
+        val createdAt = OffsetDateTime.parse("2026-08-01T10:00:00+09:00")
+        val updatedAt = createdAt.plusMinutes(5)
+        val constructionNoticeId = insertCurrentBidNotice("R26BK-V72-C", "CONSTRUCTION", createdAt)
+        val goodsNoticeId = insertCurrentBidNotice("R26BK-V72-G", "GOODS", createdAt)
+        val sourcePayloadId = insertCurrentBaseAmountPayload(constructionNoticeId, createdAt)
+        val collectionStateId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO bid_notice_base_amounts (
+                        bid_notice_id, publication_status, base_amount, evaluation_base_amount,
+                        pure_construction_cost, available_amount, source_input_at,
+                        reserve_price_range_begin_rate, reserve_price_range_end_rate,
+                        last_source_payload_id, last_checked_at, created_at, updated_at
+                    ) VALUES (?, 'PUBLISHED', 1000000, 990000, 800000, 950000, ?, 97.0, 103.0, ?, ?, ?, ?)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    constructionNoticeId,
+                    sourceInputAt,
+                    sourcePayloadId,
+                    updatedAt,
+                    createdAt,
+                    updatedAt,
+                ),
+            )
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_base_amounts (bid_notice_id, publication_status, created_at, updated_at) VALUES (?, 'UNCHECKED', ?, ?)",
+            goodsNoticeId,
+            createdAt,
+            createdAt,
+        )
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_a_values (bid_notice_id, acquisition_status, calculation_status) VALUES (?, 'WAITING_BASE_AMOUNT', 'NOT_REQUESTED')",
+            constructionNoticeId,
+        )
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_a_values (
+                bid_notice_id, acquisition_status, calculation_status, next_check_at,
+                recheck_ended_at, recheck_end_reason
+            ) VALUES (?, 'WAITING_BASE_AMOUNT', 'NOT_REQUESTED', ?, ?, 'legacy')
+            """.trimIndent(),
+            goodsNoticeId,
+            updatedAt,
+            updatedAt,
+        )
+
+        migrateTo(72)
+
+        val state =
+            jdbcTemplate.queryForMap(
+                "SELECT * FROM bid_notice_base_amount_collection_states WHERE bid_notice_id = ?",
+                constructionNoticeId,
+            )
+        assertThat(state["id"]).isEqualTo(collectionStateId)
+        assertThat(state["publication_status"]).isEqualTo("PUBLISHED")
+        assertThat((state["last_checked_at"] as java.sql.Timestamp).toInstant()).isEqualTo(updatedAt.toInstant())
+        assertThat(state["last_complete_snapshot_at"]).isNull()
+        assertThat(state["last_complete_source_payload_id"]).isNull()
+        assertThat(columnNames("bid_notice_base_amount_collection_states"))
+            .doesNotContain("base_amount", "source_input_at", "last_source_payload_id")
+
+        val officialValue =
+            jdbcTemplate.queryForMap(
+                "SELECT * FROM bid_notice_base_amounts WHERE bid_notice_id = ? AND scope = 'NOTICE'",
+                constructionNoticeId,
+            )
+        assertThat(officialValue["bid_classification_no"]).isNull()
+        assertThat(officialValue["base_amount"]).isEqualTo(1_000_000L)
+        assertThat(officialValue["evaluation_base_amount"]).isEqualTo(990_000L)
+        assertThat(officialValue["pure_construction_cost"]).isEqualTo(800_000L)
+        assertThat(officialValue["available_amount"]).isEqualTo(950_000L)
+        assertThat((officialValue["source_input_at"] as java.sql.Timestamp).toInstant()).isEqualTo(sourceInputAt.toInstant())
+        assertThat(officialValue["source_payload_id"]).isEqualTo(sourcePayloadId)
+        assertThat((officialValue["created_at"] as java.sql.Timestamp).toInstant()).isEqualTo(createdAt.toInstant())
+        assertThat((officialValue["updated_at"] as java.sql.Timestamp).toInstant()).isEqualTo(updatedAt.toInstant())
+
+        val goodsAState =
+            jdbcTemplate.queryForMap(
+                "SELECT acquisition_status, is_applicable, next_check_at, recheck_ended_at, recheck_end_reason FROM bid_notice_a_values WHERE bid_notice_id = ?",
+                goodsNoticeId,
+            )
+        assertThat(goodsAState["acquisition_status"]).isEqualTo("NOT_APPLICABLE")
+        assertThat(goodsAState["is_applicable"]).isEqualTo(false)
+        assertThat(goodsAState["next_check_at"]).isNull()
+        assertThat(goodsAState["recheck_ended_at"]).isNull()
+        assertThat(goodsAState["recheck_end_reason"]).isNull()
+
+        assertThat(constraintNames("bid_notice_base_amount_collection_states"))
+            .contains(
+                "uq_bn_base_amount_collection_state_notice",
+                "fk_bn_base_amount_collection_state_notice",
+                "fk_bn_base_amount_collection_state_complete_payload",
+                "chk_bn_base_amount_collection_state_complete_snapshot",
+            ).doesNotContain(
+                "uq_bid_notice_base_amount_notice",
+                "fk_bid_notice_base_amount_notice",
+                "fk_bid_notice_base_amount_last_payload",
+            )
+        assertThat(indexNames("bid_notice_base_amount_collection_states"))
+            .contains("idx_bn_base_amount_collection_state_recheck")
+            .doesNotContain("idx_bid_notice_base_amount_recheck")
+
+        assertThatThrownBy {
+            jdbcTemplate.update(
+                "UPDATE bid_notice_base_amount_collection_states SET last_complete_snapshot_at = ? WHERE bid_notice_id = ?",
+                updatedAt,
+                constructionNoticeId,
+            )
+        }.isInstanceOf(RuntimeException::class.java)
+        assertThatThrownBy {
+            jdbcTemplate.update(
+                """
+                INSERT INTO bid_notice_base_amounts (
+                    bid_notice_id, scope, bid_classification_no, base_amount,
+                    source_input_at, source_payload_id
+                ) VALUES (?, 'CLASSIFICATION', '0', 1, ?, ?)
+                """.trimIndent(),
+                constructionNoticeId,
+                sourceInputAt,
+                sourcePayloadId,
+            )
+        }.isInstanceOf(RuntimeException::class.java)
+    }
+
+    private fun insertCurrentBidNotice(
+        bidNtceNo: String,
+        bidType: String,
+        createdAt: OffsetDateTime,
+    ): Long =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO bid_notices (
+                    bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status, created_at, updated_at
+                ) VALUES (?, '000', '마이그레이션 테스트 공고', ?, 'NORMAL', ?, ?)
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                bidNtceNo,
+                bidType,
+                createdAt,
+                createdAt,
+            ),
+        )
+
+    private fun insertCurrentBaseAmountPayload(
+        bidNoticeId: Long,
+        fetchedAt: OffsetDateTime,
+    ): Long {
+        val requestKey = "base-amount:v72:migration"
+        val runId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO nara_collection_runs (
+                        collection_run_key, collection_mode, window_start, window_end, status, started_at
+                    ) VALUES (?, 'MANUAL_REPAIR', ?, ?, 'RUNNING', ?)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    requestKey,
+                    fetchedAt,
+                    fetchedAt,
+                    fetchedAt,
+                ),
+            )
+        jdbcTemplate.update(
+            "INSERT INTO nara_collection_run_operations (collection_run_id, operation, status) VALUES (?, 'BASE_AMOUNT', 'PENDING')",
+            runId,
+        )
+        val jobId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO nara_source_payload_processing_jobs (
+                        payload_type, request_key, collection_run_id, collection_operation,
+                        status, item_count, succeeded_item_count, failed_item_count, excluded_item_count
+                    ) VALUES ('BASE_AMOUNT', ?, ?, 'BASE_AMOUNT', 'PROCESSED', 1, 1, 0, 0)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    requestKey,
+                    runId,
+                ),
+            )
+        return requireNotNull(
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO bid_notice_base_amount_source_payloads (
+                    processing_job_id, collection_run_id, collection_operation, source_operation,
+                    request_scope, request_key, request_params, target_bid_notice_id,
+                    requested_bid_ntce_no, requested_bid_ntce_ord, item_count, payload_json, fetched_at
+                ) SELECT ?, ?, 'BASE_AMOUNT', 'BASE_AMOUNT', 'BID_NOTICE', ?, '{}'::jsonb, id,
+                         bid_ntce_no, bid_ntce_ord, 1, '{}'::jsonb, ?
+                  FROM bid_notices
+                 WHERE id = ?
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                jobId,
+                runId,
+                requestKey,
+                fetchedAt,
+                bidNoticeId,
+            ),
+        )
+    }
+
     private fun insertBidNotice(
         bidNtceNo: String,
         createdAt: OffsetDateTime,
@@ -163,6 +378,30 @@ class BidNoticeBaseAmountContractMigrationTest {
             FROM information_schema.columns
             WHERE table_schema = 'public'
               AND table_name = ?
+            """.trimIndent(),
+            String::class.java,
+            tableName,
+        )
+
+    private fun constraintNames(tableName: String): List<String> =
+        jdbcTemplate.queryForList(
+            """
+            SELECT constraint_name
+            FROM information_schema.table_constraints
+            WHERE table_schema = 'public'
+              AND table_name = ?
+            """.trimIndent(),
+            String::class.java,
+            tableName,
+        )
+
+    private fun indexNames(tableName: String): List<String> =
+        jdbcTemplate.queryForList(
+            """
+            SELECT indexname
+            FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = ?
             """.trimIndent(),
             String::class.java,
             tableName,

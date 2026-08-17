@@ -21,6 +21,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ENRICHMENT_STATUSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_INDUSTRIES
@@ -186,7 +187,9 @@ class AdminBidNoticeFilterConditionFactory(
                     DSL
                         .select(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT)
                         .from(BID_NOTICE_BASE_AMOUNTS)
-                        .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID)),
+                        .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                        .and(BID_NOTICE_BASE_AMOUNTS.SCOPE.eq("NOTICE"))
+                        .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
                 )
         }
 
@@ -195,9 +198,9 @@ class AdminBidNoticeFilterConditionFactory(
         return DSL.exists(
             DSL
                 .selectOne()
-                .from(BID_NOTICE_BASE_AMOUNTS)
-                .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS.`in`(statuses.map { it.name })),
+                .from(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
+                .where(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS.`in`(statuses.map { it.name })),
         )
     }
 
@@ -486,9 +489,9 @@ class AdminBidNoticeFilterConditionFactory(
         DSL.exists(
             DSL
                 .selectOne()
-                .from(BID_NOTICE_BASE_AMOUNTS)
-                .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS.`in`(statuses)),
+                .from(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
+                .where(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS.`in`(statuses)),
         )
 
     private fun aValueStatusExists(statuses: Set<String>): Condition =
@@ -600,9 +603,11 @@ class AdminBidNoticeFilterConditionFactory(
     private fun baseAmountLastPayloadId(): Field<Long?> =
         DSL.field(
             DSL
-                .select(BID_NOTICE_BASE_AMOUNTS.LAST_SOURCE_PAYLOAD_ID)
+                .select(BID_NOTICE_BASE_AMOUNTS.SOURCE_PAYLOAD_ID)
                 .from(BID_NOTICE_BASE_AMOUNTS)
-                .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID)),
+                .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                .and(BID_NOTICE_BASE_AMOUNTS.SCOPE.eq("NOTICE"))
+                .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
         )
 
     private fun aValueLastPayloadId(): Field<Long?> =

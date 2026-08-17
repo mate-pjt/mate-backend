@@ -1,8 +1,8 @@
 package kr.co.mate.mate_api.application.service.bid.baseamount.job
 
+import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountNormalizationUseCase
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
-import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionCompleteCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
@@ -28,7 +28,7 @@ import org.springframework.transaction.annotation.Transactional
 /** 기초금액/A 결과와 공통 Job 상태를 같은 짧은 transaction에서 확정한다. */
 @Service
 class BidNoticeBaseAmountSourcePayloadJobFinalizer(
-    private val sourcePayloadPort: BidNoticeBaseAmountSourcePayloadPort,
+    private val normalizationUseCase: BidNoticeBaseAmountNormalizationUseCase,
     private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
     private val collectionRunPort: NaraCollectionRunPort,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
@@ -70,7 +70,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
                 }
 
                 is BidNoticeBaseAmountSourcePayloadPreparedResult.Normalize -> {
-                    val normalized = sourcePayloadPort.normalize(preparedResult.command)
+                    val normalized = normalizationUseCase.normalize(preparedResult.command)
                     validateCounts(
                         normalized.itemCount,
                         normalized.succeededItemCount,

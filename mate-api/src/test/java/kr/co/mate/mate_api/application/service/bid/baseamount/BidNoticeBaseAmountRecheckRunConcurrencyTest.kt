@@ -207,7 +207,7 @@ class BidNoticeBaseAmountRecheckRunConcurrencyTest {
             )
         jdbcTemplate.update(
             """
-            INSERT INTO bid_notice_base_amounts (bid_notice_id, publication_status, next_check_at)
+            INSERT INTO bid_notice_base_amount_collection_states (bid_notice_id, publication_status, next_check_at)
             VALUES (?, 'UNCHECKED', ?)
             """.trimIndent(),
             bidNoticeId,

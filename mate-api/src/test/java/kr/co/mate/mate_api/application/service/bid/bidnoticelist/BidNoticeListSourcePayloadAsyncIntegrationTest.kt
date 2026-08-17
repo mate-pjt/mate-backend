@@ -252,7 +252,7 @@ class BidNoticeListSourcePayloadAsyncIntegrationTest {
                    MAX(base_amount.next_check_at) AS base_amount_next_check_at,
                    MAX(a_value.next_check_at) AS a_value_next_check_at
             FROM bid_notices notice
-            LEFT JOIN bid_notice_base_amounts base_amount ON base_amount.bid_notice_id = notice.id
+            LEFT JOIN bid_notice_base_amount_collection_states base_amount ON base_amount.bid_notice_id = notice.id
             LEFT JOIN bid_notice_a_values a_value ON a_value.bid_notice_id = notice.id
             WHERE notice.bid_ntce_no = ?
               AND notice.bid_ntce_ord = '00'

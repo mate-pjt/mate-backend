@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+APP_DIR="$ROOT_DIR/mate-api"
+LOCK_DIR="${MATE_BACKEND_GRADLE_LOCK_DIR:-/private/tmp/mate-backend-gradle-testcontainers.lock}"
+OWNER_FILE="$LOCK_DIR/owner"
+WAIT_SECONDS="${MATE_BACKEND_GRADLE_LOCK_WAIT_SECONDS:-5}"
+
+usage() {
+  echo "Usage: .agents/bin/gradle-safe <gradle-task-or-option> [...]" >&2
+}
+
+owner_pid() {
+  [[ -f "$OWNER_FILE" ]] || return 0
+  sed -n 's/^pid=//p' "$OWNER_FILE" | head -n 1
+}
+
+clear_stale_lock() {
+  local pid
+  if [[ ! -f "$OWNER_FILE" ]]; then
+    sleep 1
+    [[ -f "$OWNER_FILE" ]] || {
+      rmdir "$LOCK_DIR" 2>/dev/null || return 1
+      echo "Removed ownerless stale Backend Gradle lock."
+      return 0
+    }
+  fi
+  pid="$(owner_pid)"
+  if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+    return 1
+  fi
+
+  rm -f "$OWNER_FILE"
+  rmdir "$LOCK_DIR" 2>/dev/null || return 1
+  echo "Removed stale Backend Gradle lock."
+}
+
+acquire_lock() {
+  local reported=false
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    if clear_stale_lock; then
+      continue
+    fi
+    if [[ "$reported" == false ]]; then
+      echo "Another Backend Gradle/Testcontainers run is active. Waiting for the shared lock..."
+      [[ -f "$OWNER_FILE" ]] && sed -n '1,4p' "$OWNER_FILE"
+      reported=true
+    fi
+    sleep "$WAIT_SECONDS"
+  done
+
+  {
+    printf 'pid=%s\n' "$$"
+    printf 'repository=%s\n' "$ROOT_DIR"
+    printf 'started_at=%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')"
+    printf 'command=./gradlew'
+    printf ' %q' "$@"
+    printf '\n'
+  } > "$OWNER_FILE"
+}
+
+release_lock() {
+  local pid
+  pid="$(owner_pid)"
+  if [[ "$pid" == "$$" ]]; then
+    rm -f "$OWNER_FILE"
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+  fi
+}
+
+[[ $# -gt 0 ]] || {
+  usage
+  exit 2
+}
+
+acquire_lock "$@"
+trap release_lock EXIT INT TERM HUP
+
+cd "$APP_DIR"
+./gradlew "$@"

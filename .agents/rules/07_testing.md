@@ -30,6 +30,10 @@ inspect    Linear validation_commands와 변경 경로에 맞는 final QC
 PR CI      mate-api 변경은 full Gradle QC, harness 변경은 workflow self-test와 shell QC
 ```
 
+Backend Gradle command는 repository root에서 `.agents/bin/gradle-safe <tasks...>`로 실행한다. `maxParallelForks=1`은 한 Gradle JVM 내부만 직렬화하므로, 다른 대화창이나 worktree의 Testcontainers 실행과 겹치는 문제는 공통 wrapper lock으로 막는다.
+
+Kotlin compile OOM을 진단할 때는 Gradle JVM과 Kotlin compiler daemon을 구분한다. Kotlin heap override는 `-Pkotlin.daemon.jvmargs=-Xmx<size>`로 검증하며, Gradle JVM 옵션만 올린 결과를 Kotlin heap 검증으로 보고하지 않는다.
+
 ## 검증 무결성
 
 - 테스트 이름, fixture, assertion은 조건과 기대 결과를 구체적으로 표현한다.

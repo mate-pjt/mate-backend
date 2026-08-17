@@ -4,11 +4,13 @@
 
 ## 기본 원칙
 
-- 새 코드 또는 의미가 바뀐 코드에는 필요한 만큼 한국어 주석이나 KDoc을 남긴다.
+- 새로 만들거나 의미를 바꾼 모든 production 함수는 주석 필요 여부를 하나도 건너뛰지 않고 검토한다.
+- public/protected 함수, interface 함수, application·domain·adapter 경계 함수에는 역할 중심의 간략한 한국어 KDoc을 남긴다.
+- private 함수도 정책 판단, 검증, 변환, transaction, locking, retry, 자원 수명, 외부 시스템 의미를 담으면 한국어 KDoc 또는 가까운 이유 주석을 남긴다.
 - 주석은 파일을 처음 여는 사람이 역할을 바로 이해할 수 있게 쓴다.
 - 주석은 코드의 현재 책임, 사용 위치, 동작 방식, 값의 의미를 설명한다.
 - 처리 과정이 복잡하거나 사용자와 논의해 정한 정책이면 "어떻게 작동하는지"도 함께 적는다.
-- 단순 getter, 자명한 private helper, 반복되는 필드는 명확한 이름으로 의미를 전달한다.
+- 단순 getter, 한 줄 위임, 자명한 private helper는 코드 번역식 주석을 강제하지 않는다. 생략은 이름만으로 책임·부작용·실패 조건이 분명할 때만 허용한다.
 - 값의 의미가 헷갈리는 필드에는 KDoc 또는 가까운 주석으로 설명한다.
 
 ## 반드시 설명할 대상
@@ -37,4 +39,4 @@ public/protected 함수와 interface 함수에는 간략한 KDoc을 남긴다. p
 - 외부 시스템과 내부 값의 의미 차이
 - transaction, idempotency, 동시성처럼 별도 설명으로 의도가 선명해지는 결정
 
-구현 완료 전 `mate-conventions-check` 단계에서 주석과 코드의 현재 동작이 일치하는지 확인한다.
+구현 완료 전 변경된 production 함수 목록을 기준으로 누락과 오래된 주석을 확인한다. `mate-conventions-check`와 `implementation-self-audit`에서는 주석이 코드의 현재 동작과 일치하는지, 생략한 함수가 실제로 자명한지 근거와 함께 확인한다.

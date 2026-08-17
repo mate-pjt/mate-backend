@@ -21,7 +21,7 @@ import kr.co.mate.mate_api.domain.common.vo.Money
 import kr.co.mate.mate_api.generated.jooq.tables.records.BidNoticesRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
@@ -191,31 +191,41 @@ class BidNoticePersistenceAdapter(
                 val noticeSavedAt = required(notice[BID_NOTICES.CREATED_AT], "기본 상태를 생성할 공고 저장 시각이 없습니다.")
 
                 dsl
-                    .insertInto(BID_NOTICE_BASE_AMOUNTS)
-                    .set(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID, noticeId)
+                    .insertInto(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
+                    .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID, noticeId)
                     .set(
-                        BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS,
+                        BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS,
                         BidNoticeBaseAmountPublicationStatus.UNCHECKED.name,
-                    ).set(BID_NOTICE_BASE_AMOUNTS.LAST_CHECKED_AT, null as OffsetDateTime?)
+                    ).set(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.LAST_CHECKED_AT, null as OffsetDateTime?)
                     .set(
-                        BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT,
+                        BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT,
                         noticeSavedAt.takeIf { businessType == BidType.CONSTRUCTION },
-                    ).set(BID_NOTICE_BASE_AMOUNTS.CREATED_AT, noticeSavedAt)
-                    .set(BID_NOTICE_BASE_AMOUNTS.UPDATED_AT, noticeSavedAt)
-                    .onConflict(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
+                    ).set(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.CREATED_AT, noticeSavedAt)
+                    .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.UPDATED_AT, noticeSavedAt)
+                    .onConflict(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID)
                     .doNothing()
             }
         val aValueQueries =
             notices.map { notice ->
                 val noticeId = required(notice[BID_NOTICES.ID], "기본 상태를 생성할 공고 ID가 없습니다.")
+                val businessType = required(notice[BID_NOTICES.BID_TYPE], "기본 상태를 생성할 공고 업무 유형이 없습니다.").toBidType()
                 val noticeSavedAt = required(notice[BID_NOTICES.CREATED_AT], "기본 상태를 생성할 공고 저장 시각이 없습니다.")
+                val acquisitionStatus =
+                    if (businessType == BidType.CONSTRUCTION) {
+                        BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT
+                    } else {
+                        BidNoticeAValueAcquisitionStatus.NOT_APPLICABLE
+                    }
 
                 dsl
                     .insertInto(BID_NOTICE_A_VALUES)
                     .set(BID_NOTICE_A_VALUES.BID_NOTICE_ID, noticeId)
                     .set(
                         BID_NOTICE_A_VALUES.ACQUISITION_STATUS,
-                        BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT.name,
+                        acquisitionStatus.name,
+                    ).set(
+                        BID_NOTICE_A_VALUES.IS_APPLICABLE,
+                        false.takeIf { businessType != BidType.CONSTRUCTION },
                     ).set(
                         BID_NOTICE_A_VALUES.CALCULATION_STATUS,
                         BidNoticeAValueCalculationStatus.NOT_REQUESTED.name,

@@ -76,7 +76,7 @@ class BidNoticePersistenceAdapterTest {
         val result = bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "신규 공고")))
 
         val row = findRow("2024001", "00")
-        val baseAmountState = findStateRow("bid_notice_base_amounts", "2024001", "00")
+        val baseAmountState = findStateRow("bid_notice_base_amount_collection_states", "2024001", "00")
         val aValueState = findStateRow("bid_notice_a_values", "2024001", "00")
 
         assertThat(result.insertedCount).isEqualTo(1)
@@ -100,12 +100,13 @@ class BidNoticePersistenceAdapterTest {
     fun upsertAll_nonConstructionNotice_createsInactiveBaseAmountAndAStates(bidType: BidType) {
         bidNoticePersistencePort.upsertAll(listOf(command(bidType = bidType)))
 
-        val baseAmountState = findStateRow("bid_notice_base_amounts", "2024001", "00")
+        val baseAmountState = findStateRow("bid_notice_base_amount_collection_states", "2024001", "00")
         val aValueState = findStateRow("bid_notice_a_values", "2024001", "00")
 
         assertThat(baseAmountState["publication_status"]).isEqualTo("UNCHECKED")
         assertThat(baseAmountState["next_check_at"]).isNull()
-        assertThat(aValueState["acquisition_status"]).isEqualTo("WAITING_BASE_AMOUNT")
+        assertThat(aValueState["acquisition_status"]).isEqualTo("NOT_APPLICABLE")
+        assertThat(aValueState["is_applicable"]).isEqualTo(false)
         assertThat(aValueState["calculation_status"]).isEqualTo("NOT_REQUESTED")
         assertThat(aValueState["next_check_at"]).isNull()
     }
@@ -116,7 +117,7 @@ class BidNoticePersistenceAdapterTest {
         bidNoticePersistencePort.upsertAll(listOf(command()))
         jdbcTemplate.update(
             """
-            UPDATE bid_notice_base_amounts
+            UPDATE bid_notice_base_amount_collection_states
             SET publication_status = 'RECHECK_EXHAUSTED',
                 next_check_at = NULL,
                 recheck_ended_at = CURRENT_TIMESTAMP,
@@ -143,13 +144,12 @@ class BidNoticePersistenceAdapterTest {
 
         bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "재수집 공고")))
 
-        val baseAmountState = findStateRow("bid_notice_base_amounts", "2024001", "00")
+        val baseAmountState = findStateRow("bid_notice_base_amount_collection_states", "2024001", "00")
         val aValueState = findStateRow("bid_notice_a_values", "2024001", "00")
         assertThat(baseAmountState["publication_status"]).isEqualTo("RECHECK_EXHAUSTED")
-        assertThat(baseAmountState["base_amount"]).isNull()
         assertThat(aValueState["acquisition_status"]).isEqualTo("NOT_APPLICABLE")
         assertThat(aValueState["is_applicable"]).isEqualTo(false)
-        assertThat(countStateRows("bid_notice_base_amounts")).isEqualTo(1)
+        assertThat(countStateRows("bid_notice_base_amount_collection_states")).isEqualTo(1)
         assertThat(countStateRows("bid_notice_a_values")).isEqualTo(1)
     }
 
@@ -181,9 +181,9 @@ class BidNoticePersistenceAdapterTest {
             ),
         )
 
-        assertThat(countStateRows("bid_notice_base_amounts")).isEqualTo(2)
+        assertThat(countStateRows("bid_notice_base_amount_collection_states")).isEqualTo(2)
         assertThat(countStateRows("bid_notice_a_values")).isEqualTo(2)
-        assertThat(countStateRowsForNotice("bid_notice_base_amounts", "CROSS", "02")).isZero()
+        assertThat(countStateRowsForNotice("bid_notice_base_amount_collection_states", "CROSS", "02")).isZero()
         assertThat(countStateRowsForNotice("bid_notice_a_values", "CROSS", "02")).isZero()
     }
 
@@ -906,7 +906,7 @@ class BidNoticePersistenceAdapterTest {
     @DisplayName("soft-delete된 공고를 upsert해도 삭제 상태를 복원하지 않는다")
     fun upsertAll_softDeletedNotice_keepsDeletedAndExcludedFromActiveReads() {
         bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "삭제 전 공고")))
-        jdbcTemplate.update("DELETE FROM bid_notice_base_amounts")
+        jdbcTemplate.update("DELETE FROM bid_notice_base_amount_collection_states")
         jdbcTemplate.update("DELETE FROM bid_notice_a_values")
         jdbcTemplate.update(
             "UPDATE bid_notices SET deleted_at = CURRENT_TIMESTAMP WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
@@ -927,7 +927,7 @@ class BidNoticePersistenceAdapterTest {
         assertThat(row["notice_name"]).isEqualTo("삭제 전 공고")
         assertThat(row["deleted_at"]).isNotNull()
         assertThat(bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd("2024001", "00")).isNull()
-        assertThat(countStateRows("bid_notice_base_amounts")).isZero()
+        assertThat(countStateRows("bid_notice_base_amount_collection_states")).isZero()
         assertThat(countStateRows("bid_notice_a_values")).isZero()
     }
 

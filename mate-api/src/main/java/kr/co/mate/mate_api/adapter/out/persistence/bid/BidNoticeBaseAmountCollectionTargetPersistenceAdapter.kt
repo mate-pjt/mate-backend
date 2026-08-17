@@ -10,8 +10,8 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicatio
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTechnicalStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_OPERATIONS
@@ -115,15 +115,17 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         val expiredCondition = expiredCondition(query.currentAt)
         val expiredBaseNoticeIds =
             dsl
-                .select(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
-                .from(BID_NOTICE_BASE_AMOUNTS)
+                .select(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID)
+                .from(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
                 .join(BID_NOTICES)
-                .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID))
-                .where(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS.eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name))
-                .and(expiredCondition)
+                .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID))
+                .where(
+                    BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS
+                        .eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name),
+                ).and(expiredCondition)
                 .and(BID_NOTICES.DELETED_AT.isNull)
-                .orderBy(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
-                .fetch(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
+                .orderBy(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID)
+                .fetch(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID)
                 .filterNotNull()
         val expiredAValueNoticeIds =
             dsl
@@ -146,16 +148,20 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         if (expiredBaseNoticeIds.isNotEmpty()) {
             val actuallyExpiredBaseNoticeIds =
                 dsl
-                    .update(BID_NOTICE_BASE_AMOUNTS)
-                    .set(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS, BidNoticeBaseAmountPublicationStatus.RECHECK_EXHAUSTED.name)
-                    .set(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT, null as OffsetDateTime?)
-                    .set(BID_NOTICE_BASE_AMOUNTS.RECHECK_ENDED_AT, query.currentAt)
-                    .set(BID_NOTICE_BASE_AMOUNTS.RECHECK_END_REASON, EXHAUSTED_REASON)
-                    .set(BID_NOTICE_BASE_AMOUNTS.UPDATED_AT, query.currentAt)
-                    .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.`in`(expiredBaseNoticeIds))
-                    .and(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS.eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name))
-                    .returning(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
-                    .fetch(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID)
+                    .update(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
+                    .set(
+                        BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS,
+                        BidNoticeBaseAmountPublicationStatus.RECHECK_EXHAUSTED.name,
+                    ).set(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT, null as OffsetDateTime?)
+                    .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.RECHECK_ENDED_AT, query.currentAt)
+                    .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.RECHECK_END_REASON, EXHAUSTED_REASON)
+                    .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.UPDATED_AT, query.currentAt)
+                    .where(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID.`in`(expiredBaseNoticeIds))
+                    .and(
+                        BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS
+                            .eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name),
+                    ).returning(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID)
+                    .fetch(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID)
                     .filterNotNull()
             if (actuallyExpiredBaseNoticeIds.isNotEmpty()) {
                 dsl
@@ -194,10 +200,10 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
     ) {
         if (baseNoticeIds.isNotEmpty()) {
             dsl
-                .select(BID_NOTICE_BASE_AMOUNTS.ID)
-                .from(BID_NOTICE_BASE_AMOUNTS)
-                .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.`in`(baseNoticeIds))
-                .orderBy(BID_NOTICE_BASE_AMOUNTS.ID)
+                .select(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.ID)
+                .from(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
+                .where(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID.`in`(baseNoticeIds))
+                .orderBy(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.ID)
                 .forUpdate()
                 .fetch()
         }
@@ -223,26 +229,28 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
                 BID_NOTICES.BID_NTCE_NO,
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICES.BID_END_DATE,
-                BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT,
+                BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT,
                 technicalRetryAt,
-            ).from(BID_NOTICE_BASE_AMOUNTS)
+            ).from(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
             .join(BID_NOTICES)
-            .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID))
-            .where(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS.eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name))
-            .and(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT.le(query.currentAt))
-            .and(BID_NOTICE_BASE_AMOUNTS.RECHECK_ENDED_AT.isNull)
+            .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID))
+            .where(
+                BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS
+                    .eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name),
+            ).and(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT.le(query.currentAt))
+            .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.RECHECK_ENDED_AT.isNull)
             .and(expiredCondition(query.currentAt).not())
             .and(technicalReadyCondition(targetType, query.currentAt))
             .and(notInActiveAutomaticRun(targetType))
             .and(notInNonTerminalSingleJob(targetType))
             .and(activeNoticeWithEndDate())
             .orderBy(
-                effectiveReadyAtField(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT, technicalRetryAt),
+                effectiveReadyAtField(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT, technicalRetryAt),
                 BID_NOTICES.ID,
             ).limit(query.limit)
             .fetch { record ->
                 record.toReadModel(
-                    BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT,
+                    BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT,
                     technicalRetryAt,
                     targetType,
                 )
@@ -331,12 +339,14 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         val baseCount =
             dsl
                 .selectCount()
-                .from(BID_NOTICE_BASE_AMOUNTS)
+                .from(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
                 .join(BID_NOTICES)
-                .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID))
-                .where(BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS.eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name))
-                .and(BID_NOTICE_BASE_AMOUNTS.NEXT_CHECK_AT.le(currentAt))
-                .and(BID_NOTICE_BASE_AMOUNTS.RECHECK_ENDED_AT.isNull)
+                .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID))
+                .where(
+                    BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS
+                        .eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name),
+                ).and(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT.le(currentAt))
+                .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.RECHECK_ENDED_AT.isNull)
                 .and(activeWithoutEndDate)
                 .fetchOne(0, Long::class.java) ?: 0L
         val aValueCount =

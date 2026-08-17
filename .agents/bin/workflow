@@ -159,7 +159,7 @@ workflow_contract() {
       TITLE="기능 설계"
       FILE=".agents/workflows/design.md"
       PHASE="interviewing"
-      SKILLS="grill-me, backend-architect, to-issues"
+      SKILLS="design-first-gate, grill-me, backend-architect, api-design-principles, security-auditor, to-issues"
       GATES="요구사항과 tradeoff를 합의하고 merge-safe child PR slice와 issue-specific plan을 승인받는다."
       VALIDATION="각 child의 standalone merge, test, review, rollback 가능성을 대조한다."
       ;;
@@ -167,15 +167,15 @@ workflow_contract() {
       TITLE="코드 개발"
       FILE=".agents/workflows/implement.md"
       PHASE="slice-planning"
-      SKILLS="agile-task-slicer, mate-conventions-check, diagnose"
-      GATES="승인된 child PR slice, allowed files, coding steps, 코드 적용 주체를 확인하고 승인 label로 편집한다."
-      VALIDATION="각 coding step의 focused test 또는 compile check를 실행한다."
+      SKILLS="agile-task-slicer, mate-conventions-check, code-refactoring-refactor-clean, implementation-self-audit, diagnose, error-recovery"
+      GATES="승인된 child PR slice, allowed files, coding steps, 코드 적용 주체를 확인하고 승인 label로 편집한다. 완료 전 self-audit의 모든 항목을 근거와 함께 닫는다."
+      VALIDATION="각 coding step의 focused test 또는 compile check와 최종 implementation self-audit을 실행한다."
       ;;
     test)
       TITLE="테스트 생성"
       FILE=".agents/workflows/test.md"
       PHASE="matrix-planning"
-      SKILLS="unit-testing-test-generate, spring-test-implementer, diagnose"
+      SKILLS="unit-testing-test-generate, spring-test-implementer, qa-test-reviewer, diagnose, error-recovery"
       GATES="승인된 계약과 risk checks로 PR-slice matrix를 만들고 반례·경계·오류 시나리오를 연결한다. 승인된 matrix label로 테스트를 편집한다."
       VALIDATION="승인된 PR-slice matrix의 focused command를 실행한다."
       ;;
@@ -183,17 +183,17 @@ workflow_contract() {
       TITLE="코드 및 테스트 리뷰"
       FILE=".agents/workflows/review.md"
       PHASE="reviewing"
-      SKILLS="code-review-ai-ai-review, security-auditor, qa-test-reviewer"
-      GATES="실제 diff를 네 관점으로 독립 검토하고 path:line finding과 최종 요약을 만든다. Finding 수정은 승인 label로 적용한다."
+      SKILLS="code-review-ai-ai-review, code-refactoring-refactor-clean, mate-conventions-check, api-design-principles, security-auditor, qa-test-reviewer"
+      GATES="실제 diff와 변경된 production 타입 전체를 필수 Skill 관점으로 독립 검토하고 path:line finding과 최종 요약을 만든다. Finding 수정은 승인 label로 적용한다."
       VALIDATION="수정된 finding의 focused validation과 review 관점을 갱신한다."
       ;;
     inspect)
       TITLE="품질 검사 및 커밋 준비"
       FILE=".agents/workflows/inspect.md"
       PHASE="qc"
-      SKILLS="diagnose"
+      SKILLS="diagnose, error-recovery, git-commit-formatter"
       GATES="Pre-PR full QC와 PR decision document를 준비하고 승인 label로 commit/push/PR을 수행한다."
-      VALIDATION="./gradlew clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g"
+      VALIDATION=".agents/bin/gradle-safe clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g"
       ;;
     *)
       usage

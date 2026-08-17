@@ -1,7 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.baseamount.job
 
+import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountNormalizationUseCase
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
-import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionCompleteCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountNormalizeCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
@@ -36,7 +36,7 @@ import java.time.OffsetDateTime
 import java.util.UUID
 
 class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
-    private val sourcePayloadPort = mock(BidNoticeBaseAmountSourcePayloadPort::class.java)
+    private val normalizationPort = mock(BidNoticeBaseAmountNormalizationUseCase::class.java)
     private val processingJobStub = RecordingProcessingJobPort()
     private val manualCollectionStub = RecordingManualCollectionPort()
     private val collectionRunStub = RecordingCollectionRunPort()
@@ -44,7 +44,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
     private val technicalFailureService = mock(BidNoticeBaseAmountTechnicalFailureService::class.java)
     private val finalizer =
         BidNoticeBaseAmountSourcePayloadJobFinalizer(
-            sourcePayloadPort = sourcePayloadPort,
+            normalizationUseCase = normalizationPort,
             manualCollectionPort = manualCollectionStub.port,
             collectionRunPort = collectionRunStub.port,
             processingJobPort = processingJobStub.port,
@@ -62,7 +62,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
 
         assertThat(finalizer.finalize(claim, prepared)).isFalse()
 
-        verify(sourcePayloadPort, never()).normalize(prepared.command)
+        verify(normalizationPort, never()).normalize(prepared.command)
         assertThat(processingJobStub.completedCommand).isNull()
     }
 
@@ -100,7 +100,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
                     failedAt = COMPLETED_AT,
                 ),
             )
-        verify(sourcePayloadPort, never()).normalize(normalizePrepared().command)
+        verify(normalizationPort, never()).normalize(normalizePrepared().command)
     }
 
     @DisplayName("단건 대상 전체 실패는 terminal handler를 한 번 호출한 뒤 Job을 FAILED로 완료한다")
@@ -119,7 +119,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
                 )
             }
         processingJobStub.claimForUpdate = claim
-        `when`(sourcePayloadPort.normalize(prepared.command))
+        `when`(normalizationPort.normalize(prepared.command))
             .thenReturn(
                 BidNoticeBaseAmountNormalizeResult(
                     sourcePayloadId = 12L,
@@ -161,11 +161,11 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
             )
 
         cases.forEach { (normalized, expectedStatus) ->
-            val localSourcePort = mock(BidNoticeBaseAmountSourcePayloadPort::class.java)
+            val localNormalizationPort = mock(BidNoticeBaseAmountNormalizationUseCase::class.java)
             val localJobStub = RecordingProcessingJobPort()
             val localFinalizer =
                 BidNoticeBaseAmountSourcePayloadJobFinalizer(
-                    sourcePayloadPort = localSourcePort,
+                    normalizationUseCase = localNormalizationPort,
                     manualCollectionPort = manualCollectionStub.port,
                     collectionRunPort = collectionRunStub.port,
                     processingJobPort = localJobStub.port,
@@ -176,7 +176,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
             val claim = claim(itemCount = normalized.itemCount)
             val prepared = normalizePrepared(itemCount = normalized.itemCount)
             localJobStub.claimForUpdate = claim
-            `when`(localSourcePort.normalize(prepared.command)).thenReturn(normalized)
+            `when`(localNormalizationPort.normalize(prepared.command)).thenReturn(normalized)
 
             assertThat(localFinalizer.finalize(claim, prepared)).isTrue()
 
@@ -222,7 +222,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
             )
         processingJobStub.claimForUpdate = claim
         manualCollectionStub.foundRecord = manual
-        `when`(sourcePayloadPort.normalize(prepared.command))
+        `when`(normalizationPort.normalize(prepared.command))
             .thenReturn(
                 BidNoticeBaseAmountNormalizeResult(
                     sourcePayloadId = 12L,
@@ -249,7 +249,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
         val claim = claim(itemCount = 3)
         val prepared = normalizePrepared(itemCount = 3)
         processingJobStub.claimForUpdate = claim
-        `when`(sourcePayloadPort.normalize(prepared.command))
+        `when`(normalizationPort.normalize(prepared.command))
             .thenReturn(BidNoticeBaseAmountNormalizeResult(12L, 3, 1, 1, 0))
 
         assertThatThrownBy { finalizer.finalize(claim, prepared) }
@@ -264,7 +264,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
         val claim = claim()
         val prepared = normalizePrepared()
         processingJobStub.claimForUpdate = claim
-        `when`(sourcePayloadPort.normalize(prepared.command))
+        `when`(normalizationPort.normalize(prepared.command))
             .thenReturn(BidNoticeBaseAmountNormalizeResult(12L, 0, 0, 0, 0))
         processingJobStub.completeResult = false
 
@@ -286,6 +286,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
                 items = emptyList(),
                 failures = emptyList(),
                 candidates = emptyList(),
+                sourcePayloadFetchedAt = COMPLETED_AT.minusMinutes(1),
                 checkedAt = COMPLETED_AT.minusMinutes(1),
                 normalizedAt = COMPLETED_AT,
             ),

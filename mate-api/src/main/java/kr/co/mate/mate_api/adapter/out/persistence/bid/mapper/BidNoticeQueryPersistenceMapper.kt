@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.domain.common.vo.Money
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.Record
@@ -133,14 +134,14 @@ fun Record.toDetailReadModel(zoneId: ZoneId): BidNoticeDetailReadModel {
 
 private fun Record.toAmountState(): AmountState {
     val publicationStatus =
-        this[BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS]
+        this[BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS]
             .toEnum<BidNoticeBaseAmountPublicationStatus>("공고 기초금액 공개 상태가 없거나 올바르지 않습니다.")
     val acquisitionStatus =
         this[BID_NOTICE_A_VALUES.ACQUISITION_STATUS]
             .toEnum<BidNoticeAValueAcquisitionStatus>("공고 A 획득 상태가 없거나 올바르지 않습니다.")
     val baseAmount = this[BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT]
     val sourceInputAt = this[BID_NOTICE_BASE_AMOUNTS.SOURCE_INPUT_AT]
-    val lastSourcePayloadId = this[BID_NOTICE_BASE_AMOUNTS.LAST_SOURCE_PAYLOAD_ID]
+    val lastSourcePayloadId = this[BID_NOTICE_BASE_AMOUNTS.SOURCE_PAYLOAD_ID]
 
     when (publicationStatus) {
         BidNoticeBaseAmountPublicationStatus.PUBLISHED -> {
