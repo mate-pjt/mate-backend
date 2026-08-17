@@ -5,11 +5,9 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmou
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
-import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountNormalizeCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountSourcePayloadInsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeAValueComponentDefinitionResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
-import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountNormalizeResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountSourcePayloadResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
@@ -749,9 +747,6 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
         }
 
         override fun findComponentDefinitions(): List<BidNoticeAValueComponentDefinitionResult> = error("이 테스트에서는 component 정의를 조회하지 않습니다.")
-
-        override fun normalize(command: BidNoticeBaseAmountNormalizeCommand): BidNoticeBaseAmountNormalizeResult =
-            error("이 테스트에서는 정규화하지 않습니다.")
     }
 
     private inner class FakeProcessingJobPort : NaraSourcePayloadProcessingJobPort {

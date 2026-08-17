@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
 import org.jooq.DSLContext
@@ -58,16 +59,23 @@ internal class AdminBidNoticeBaseAValueFactsReader(
     private fun findBaseAmounts(bidNoticeIds: Set<Long>): Map<Long, BaseAmountFacts> =
         dsl
             .select(
-                BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID,
-                BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS,
+                BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID,
+                BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS,
                 BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST,
+                BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.UPDATED_AT,
                 BID_NOTICE_BASE_AMOUNTS.UPDATED_AT,
                 BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.FETCHED_AT,
                 NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS,
-            ).from(BID_NOTICE_BASE_AMOUNTS)
-            .leftJoin(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS)
+            ).from(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
+            .leftJoin(BID_NOTICE_BASE_AMOUNTS)
             .on(
-                BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.ID.eq(BID_NOTICE_BASE_AMOUNTS.LAST_SOURCE_PAYLOAD_ID).and(
+                BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID
+                    .eq(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID)
+                    .and(BID_NOTICE_BASE_AMOUNTS.SCOPE.eq("NOTICE"))
+                    .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
+            ).leftJoin(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS)
+            .on(
+                BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.ID.eq(BID_NOTICE_BASE_AMOUNTS.SOURCE_PAYLOAD_ID).and(
                     BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.DELETED_AT.isNull,
                 ),
             ).leftJoin(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
@@ -75,19 +83,31 @@ internal class AdminBidNoticeBaseAValueFactsReader(
                 NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.PROCESSING_JOB_ID).and(
                     NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull,
                 ),
-            ).where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.`in`(bidNoticeIds))
+            ).where(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID.`in`(bidNoticeIds))
             .fetchMap(
-                { requiredAdminFact(it[BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID], "기초금액 공고 ID가 없습니다.") },
+                { requiredAdminFact(it[BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID], "기초금액 공고 ID가 없습니다.") },
                 {
                     BaseAmountFacts(
                         publicationStatus =
-                            adminFactEnum(requiredAdminFact(it[BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS], "기초금액 상태가 없습니다.")),
+                            adminFactEnum(
+                                requiredAdminFact(
+                                    it[BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS],
+                                    "기초금액 상태가 없습니다.",
+                                ),
+                            ),
                         pureConstructionCost = it[BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST],
                         jobStatus =
                             it[NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS]?.let { value ->
                                 adminFactEnum<NaraSourcePayloadJobStatus>(value)
                             },
-                        updatedAt = requiredAdminFact(it[BID_NOTICE_BASE_AMOUNTS.UPDATED_AT], "기초금액 수정시각이 없습니다."),
+                        updatedAt =
+                            requiredAdminFact(
+                                listOfNotNull(
+                                    it[BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.UPDATED_AT],
+                                    it[BID_NOTICE_BASE_AMOUNTS.UPDATED_AT],
+                                ).maxOrNull(),
+                                "기초금액 수정시각이 없습니다.",
+                            ),
                         successfulFetchedAt = it[BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.FETCHED_AT],
                     )
                 },

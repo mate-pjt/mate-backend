@@ -59,6 +59,7 @@ class BidNoticeBaseAmountSourcePayloadPreparationService(
                 items = parsed.items,
                 failures = parsed.failures,
                 candidates = parsed.candidates,
+                sourcePayloadFetchedAt = saved.fetchedAt,
                 checkedAt = saved.fetchedAt,
                 normalizedAt = preparedAt,
             ),

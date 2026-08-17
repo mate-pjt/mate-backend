@@ -21,6 +21,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ENRICHMENT_STATUSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
@@ -68,9 +69,15 @@ class BidNoticeQueryPersistenceAdapter(
             dsl
                 .select(readFields())
                 .from(BID_NOTICES)
+                .leftJoin(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
+                .on(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
                 .leftJoin(BID_NOTICE_BASE_AMOUNTS)
-                .on(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .leftJoin(BID_NOTICE_A_VALUES)
+                .on(
+                    BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID
+                        .eq(BID_NOTICES.ID)
+                        .and(BID_NOTICE_BASE_AMOUNTS.SCOPE.eq("NOTICE"))
+                        .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
+                ).leftJoin(BID_NOTICE_A_VALUES)
                 .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
                 .where(condition)
                 .orderBy(query.adminQuery?.let(adminFilterFactory::sortFields) ?: query.sortFields())
@@ -121,9 +128,15 @@ class BidNoticeQueryPersistenceAdapter(
         dsl
             .select(readFields())
             .from(BID_NOTICES)
+            .leftJoin(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
+            .on(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
             .leftJoin(BID_NOTICE_BASE_AMOUNTS)
-            .on(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-            .leftJoin(BID_NOTICE_A_VALUES)
+            .on(
+                BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID
+                    .eq(BID_NOTICES.ID)
+                    .and(BID_NOTICE_BASE_AMOUNTS.SCOPE.eq("NOTICE"))
+                    .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
+            ).leftJoin(BID_NOTICE_A_VALUES)
             .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
             .where(BID_NOTICES.ID.eq(query.id))
             .and(BID_NOTICES.DELETED_AT.isNull)
@@ -200,11 +213,11 @@ class BidNoticeQueryPersistenceAdapter(
     private fun readFields() =
         BID_NOTICES.fields().toList() +
             listOf(
-                BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS,
+                BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS,
                 BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT,
                 BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST,
                 BID_NOTICE_BASE_AMOUNTS.SOURCE_INPUT_AT,
-                BID_NOTICE_BASE_AMOUNTS.LAST_SOURCE_PAYLOAD_ID,
+                BID_NOTICE_BASE_AMOUNTS.SOURCE_PAYLOAD_ID,
                 BID_NOTICE_A_VALUES.ACQUISITION_STATUS,
             )
 

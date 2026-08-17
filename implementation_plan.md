@@ -1,266 +1,420 @@
-# MAT-113 대표면허 여부 수기 보완 누락 수정
+# MAT-110 기초금액 수집 상태·공식 값 저장 구조 분리
 
-```yaml
 status: approved
 readiness: ready
-active_track: MAT-113-representative-license-manual
-linear_issue: MAT-113
+active_track: MAT-110-base-amount-storage-foundation
+linear_issue: MAT-110
 repository: mate-backend
-parent_issue: MAT-71
-related_issue: MAT-77
-workflow: design
+parent_issue: MAT-109
+workflow: implement
 phase: approved
-owner: design
-baseline: origin/main@b0764b8
-database_migration: none
-```
+baseline: origin/main@90f4473
+dependency: MAT-96 PR #48 merged
+database_migration: required
 
 ## 1. 목적
 
-회원가입 프로필 자동조회가 실패했을 때 회사 ADMIN이 화면에서 입력한 최근 시공능력평가액과 대표면허 보유 여부를 하나의 시공능력평가 수기 항목으로 저장하고 이후 같은 aggregate에서 수정할 수 있게 한다.
+현재 `bid_notice_base_amounts` 한 행에 함께 들어 있는 두 책임을 분리한다.
 
-MAT-77이 이미 제공하는 시공능력평가 수기 생성·수정·삭제, 조회, optimistic version, provenance, typed history, 외부 변경 proposal 경계를 확장한다. 새로운 endpoint나 테이블을 만들지 않는다.
+- 공고 단위 기초금액 수집 생명주기와 재확인 상태
+- 나라장터가 공개한 실제 기초금액·A값 관련 공식 값
 
-## 2. 기획 플로우와 완료 결과
-
-확인한 signup 흐름은 다음과 같다.
+이번 PR은 저장 구조를 분리하면서 기존 공사 기초금액 수집, 자동 재확인, 수동 재수집, 상세·관리자 조회 계약을 그대로 유지한다.
 
 ```text
-회사 등록
--> 사업자등록증 OCR 및 회사정보 확인
--> 회사 프로필 자동조회
--> 성공: 최근 시공능력평가액과 네 가지 여부 확인
--> 실패: 금액 + 대표면허 + 여성/장애인/사회적기업 여부 직접입력
--> 모든 필수 입력 완료 후 메이트 시작
+기존 공사 원문
+-> 기존 parser와 준비 결과
+-> 분리된 collection state와 NOTICE official value 저장
+-> 기존 공사 상세·관리자 응답
 ```
 
-직접입력 화면의 대표면허 선택지는 `네, 있어요!`와 `아니요, 없어요!`다. Backend 계약은 MAT-113 Acceptance Criteria에 따라 `true`, `false`, 명시적 `null`을 모두 보존한다. 화면은 정상 입력에서 `true/false`를 전송하고, `null`은 Backend의 `확인 불가·미확인` 상태로 남긴다.
+물품·용역 원문 처리, 분류별 신규 조회 API, Pipeline과 Admin 변경은 후속 child에서 수행한다.
 
-완료 결과는 기존 생성·수정 API의 응답과 시공능력평가 조회 응답에서 동일한 `representativeLicense`가 반환되는 것이다.
+## 2. PR slice 성립 조건
+
+- 단독 merge 후 기존 공사 기초금액 전체 흐름이 정상 실행된다.
+- Flyway migration이 기존 공사 값, `source_input_at`, source payload FK를 보존한다.
+- 후속 MAT-114와 MAT-115가 같은 state/value 경계에서 독립적으로 구현 가능하다.
+- 이 PR만 독립적으로 test, review, rollback 판단이 가능하다.
+- 외부 HTTP 요청·응답 JSON 계약은 바뀌지 않는다.
 
 ## 3. 범위
 
 ### 포함
 
-- 시공능력평가 수기 생성 요청에 `representativeLicense` 추가
-- 시공능력평가 수기 수정 요청에 `representativeLicense` 추가
-- transport DTO, application command, domain values, persistence command로 값 전달
-- 생성·재활성화·수정 current row에 `true/false/null` 저장
-- ADD·UPDATE·REMOVE history의 대표면허 before/after 정확성 보장
-- 금액·평가연도·대표면허 전체 값과 provenance를 기준으로 no-op 판단
-- 기존 조회 응답과 자동수집 proposal 우선순위 회귀 검증
-- Web, OpenAPI, application, domain, PostgreSQL persistence 테스트 보완
+- Flyway V72 상태·값 schema 분리
+- 기존 공사 기초금액 데이터의 NOTICE value forward migration
+- 상태와 값의 domain/application model 분리
+- 상태 persistence와 값 persistence 책임 분리
+- 기존 공사 finalizer의 값·상태·A값·Job terminal 원자성 유지
+- 기존 공사 자동 재확인·수동 재수집 상태 조회 유지
+- 기존 공사 상세·관리자 조회 호환
+- 물품·용역 A 상태를 `NOT_APPLICABLE`로 정렬
 
 ### 제외
 
-- signup frontend 구현
-- 대표업종·주력업종 선택 정책 변경
-- 여성·장애인·사회적기업 인증 API 변경
-- 신규 회사 프로필 aggregate API
-- 신규 DB migration 또는 schema 변경
-- 자동수집 parser·worker·proposal 알고리즘 변경
-- 추천 알고리즘 또는 법적 입찰 가능 여부 판정
+- 원문 접수 `businessType`
+- 물품·용역 공식 endpoint 원문 파싱
+- 양의 `bidClsfcNo` 실제 저장 흐름
+- 신규 base-amounts section API
+- 구매품목·개찰결과 분류 필터
+- 관리자 목록 분류별 요약
+- 구매품목 규격 표시 상태
+- Pipeline DAG와 Admin UI
 
-## 4. API 계약
+## 4. DB 계약
 
-기존 endpoint를 유지한다.
+신규 migration은 MAT-96의 V71 다음 번호인 `V72`를 사용한다. jOOQ 코드는 migration 기준으로 빌드에서 재생성하며 수동 수정하지 않는다.
 
-```http
-POST  /api/v1/companies/{companyId}/construction-capability-assessments
-PATCH /api/v1/companies/{companyId}/construction-capability-assessments/{assessmentId}
-```
+### 4.1 Collection state table
 
-생성 요청 예시:
+기존 `bid_notice_base_amounts`를 `bid_notice_base_amount_collection_states`로 rename한다.
 
-```json
-{
-  "industryId": 9,
-  "assessmentSubjectName": "토공사",
-  "amountKrw": 120000000,
-  "assessmentYear": 2025,
-  "representativeLicense": true
-}
-```
+공고당 한 행인 다음 생명주기 컬럼을 유지한다.
 
-수정 요청 예시:
+- `id`
+- `bid_notice_id`
+- `publication_status`
+- `last_checked_at`
+- `last_complete_snapshot_at`
+- `last_complete_source_payload_id`
+- `next_check_at`
+- `recheck_ended_at`
+- `recheck_end_reason`
+- `created_at`, `updated_at`
 
-```json
-{
-  "amountKrw": 130000000,
-  "assessmentYear": 2025,
-  "representativeLicense": null,
-  "expectedVersion": 3
-}
-```
+`last_complete_snapshot_at`은 item의 `sourceInputAt`이 아니라 source payload의 `fetchedAt`이다. 정상 0건 응답에도 snapshot 시각이 존재해야 하기 때문이다.
 
-`representativeLicense` 계약:
+두 snapshot 컬럼은 모두 null이거나 모두 non-null이어야 한다. `last_complete_source_payload_id` FK는 `ON DELETE RESTRICT`다. 기존 데이터는 완전 단건 여부를 추정하지 않고 둘 다 null로 시작한다.
 
-- key는 생성·수정 모두 필수다.
-- `true`: 회사 대표면허 보유
-- `false`: 회사 대표면허 미보유
-- 명시적 `null`: 확인 불가·미확인
-- key 누락은 `400`이며 조용히 `null`로 바꾸지 않는다.
-- 수정은 기존 capability API처럼 금액·평가연도·대표면허 전체 상태를 전달한다.
-- `expectedVersion` exact match가 아니면 기존 `409`를 유지한다.
-- 응답 DTO와 조회 API의 기존 `representativeLicense: Boolean?` 계약은 변경하지 않는다.
+기존 `last_source_payload_id`는 현재 공식 값의 출처이므로 state에 남기지 않고 신규 공식 값 행의 `source_payload_id`로 이동한다. 공고와 생명주기를 공유하는 state에는 독립 `deleted_at`을 추가하지 않는다.
 
-요청 DTO는 nullable 값과 key 누락을 구분하도록 기존 public certification 요청의 `@JsonCreator`·required `@JsonProperty` 패턴을 재사용한다. Springdoc에는 required이면서 `boolean | null`인 schema로 노출한다.
+table rename 뒤 기존 constraint와 index 이름도 명시적으로 변경해 PostgreSQL schema-level 이름 충돌을 막는다.
 
-## 5. 도메인과 애플리케이션 경계
+### 4.2 Official value table
 
-`CompanyCapabilityManualValues`를 capability의 수기 전체 값으로 확장한다.
+새 `bid_notice_base_amounts`는 실제 공식 값만 저장한다.
 
-```kotlin
-data class CompanyCapabilityManualValues(
-    val amountKrw: BigDecimal,
-    val assessmentYear: Int?,
-    val representativeLicense: Boolean?,
-)
-```
+- `id`
+- `bid_notice_id`
+- `scope`
+- `bid_classification_no`
+- 현재 기초금액 공식 값 컬럼 전체
+- `source_input_at`
+- `source_payload_id`
+- `created_at`, `updated_at`, `deleted_at`
 
-- `validateCreate`와 `validateValues`는 대표면허를 손실 없이 포함한다.
-- Boolean 자체에는 추가 validation을 두지 않는다. 세 상태 모두 유효하다.
-- `planUpdate`는 금액, 평가연도, 대표면허가 모두 같고 현재 source가 `ADMIN_MANUAL`일 때만 no-op이다.
-- 외부 source의 값이 우연히 같아도 기존처럼 ownership을 `ADMIN_MANUAL`로 전환하는 material update다.
-- application input command와 persistence command는 이 값을 명시적으로 전달한다.
-- 기존 ADMIN membership 검증, 주입된 `Clock`, 짧은 `@Transactional` 경계를 유지한다.
+이번 PR에서 사용하는 scope는 `NOTICE`뿐이다. 후속 MAT-114가 `CLASSIFICATION`을 사용할 수 있도록 DB 제약은 두 값을 모두 표현한다.
 
-## 6. Persistence와 history
+제약:
 
-기존 컬럼을 재사용한다.
+- `scope IN ('NOTICE', 'CLASSIFICATION')`
+- `NOTICE`이면 `bid_classification_no IS NULL`
+- `CLASSIFICATION`이면 정규화된 양의 decimal 문자열
+- 활성 공고당 `NOTICE` 값 최대 한 건인 partial unique
+- 활성 `(bid_notice_id, bid_classification_no)` 분류 값 partial unique
+- 기존 금액·비율 non-negative 제약 유지
+- `source_payload_id` FK는 `ON DELETE RESTRICT`
+- 공고 FK는 기존 생명주기 계약과 같은 `ON DELETE CASCADE`
+
+공식 값 테이블은 current projection이다. 더 최신인 같은 identity는 활성 행을 update한다. 후속 MAT-114가 완전 단건 whole-set에서 사라진 CLASSIFICATION을 처리할 때만 `deleted_at`으로 비활성화한다. immutable 이력은 source payload가 담당한다. WINDOW나 불완전 단건은 기존 활성 값을 비활성화하지 않는다.
+
+### 4.3 Migration 순서와 보존
+
+1. 기존 table rename
+2. state constraint/index rename
+3. 신규 official value table과 제약 생성
+4. 기존 `PUBLISHED` 공식 값을 NOTICE로 복사
+5. 데이터 검산
+6. state의 공식 값 컬럼과 `last_source_payload_id` 제거
+7. 완전 snapshot 컬럼과 pair constraint 추가
+
+기존 정상 공사 값은 다음처럼 이동한다.
+
+- `scope=NOTICE`
+- `bid_classification_no=NULL`
+- 공식 금액 컬럼 그대로 복사
+- 기존 `source_input_at` 그대로 유지
+- 기존 `last_source_payload_id`를 value의 `source_payload_id`로 이동
+- 기존 생성·수정시각 그대로 유지
+- state의 기존 `id`와 lifecycle 시각 유지
+
+현재 시각이나 공고 저장시각으로 값을 추정하지 않는다. 값이 없는 상태 행은 신규 value 행을 만들지 않는다.
+
+migration은 다음 조건이 맞지 않으면 exception으로 전체 rollback한다.
+
+- 기존 `PUBLISHED` 수와 신규 활성 NOTICE 값 수 일치
+- source payload 연결 수 일치
+- PUBLISHED 행의 필수 `base_amount`, `source_input_at`, source payload 존재
+- PUBLISHED가 아닌 행에 공식 값이 잔존하지 않음
+- 공고당 state 한 행
+- 공고당 활성 NOTICE 값 최대 한 행
+- snapshot 시각과 payload ID pair 일치
+
+### 4.4 물품·용역 A 기본 상태
+
+- 기존 공사 A 상태와 재확인 일정은 변경하지 않는다.
+- 기존 물품·용역 A 상태는 `NOT_APPLICABLE`, `is_applicable=false`, `next_check_at=NULL`로 보정한다.
+- V72 이후 신규 공사 공고는 기존 A 기본 상태를 유지한다.
+- V72 이후 신규 물품·용역 공고는 처음부터 `NOT_APPLICABLE`로 생성한다.
+- 물품·용역 기초금액 collection state는 후속 MAT-114가 활성화할 수 있도록 유지한다.
+
+## 5. Domain과 application 모델
+
+### Class와 package 경계
+
+- `domain/bid/entity/baseamount/BidNoticeBaseAmountCollectionState`: 공고 단위 공개·재확인 생명주기
+- `domain/bid/entity/baseamount/BidNoticeBaseAmountOfficialValue`: 한 identity의 현재 공식 값과 출처
+- `domain/bid/entity/baseamount/BidNoticeBaseAmountIdentity`: scope와 optional 분류번호 결합 불변식
+- `domain/bid/entity/enums/BidNoticeBaseAmountScope`: `NOTICE`, `CLASSIFICATION`
+- `application/port/input/bid/baseamount`: normalization use case
+- `application/port/out/bid/baseamount`: state, official value, A state와 normalization evidence port
+- `application/service/bid/baseamount`: normalization orchestration, A normalization과 lifecycle policy
+- `adapter/out/persistence/bid/baseamount`: state, official value, A state, normalization evidence adapter
+
+nullable `scope + bidClassificationNo` 조합을 application service나 jOOQ record가 각자 해석하지 않는다. identity 생성 경계에서 NOTICE의 null 분류와 CLASSIFICATION의 정규화된 양의 decimal 분류번호를 검증한다.
+
+### Collection state
+
+공고 단위로 다음 의미만 표현한다.
+
+- 공개 상태
+- 마지막 확인시각
+- 마지막으로 완전성이 검증된 단건 원문의 snapshot 시각과 payload ID
+- 다음 재확인시각
+- 재확인 종료시각과 사유
+
+### Official value
+
+공식 값 한 건으로 다음 의미만 표현한다.
+
+- 공고 ID
+- scope와 optional 분류번호 identity
+- 기초금액 공식 값
+- 원천 입력시각 `sourceInputAt`
+- 원천 payload ID
+
+## 6. Port와 adapter 책임
+
+### Collection state port
+
+- 공고 단위 state 조회와 잠금
+- 확인·공개·재확인 lifecycle 전진
+- 완전 단건 snapshot 증거의 원자적 기록
+- 자동 재확인 대상 선정에 필요한 상태 제공
+
+### Official value port
+
+- NOTICE 값 조회
+- `sourceInputAt` 조건부 insert/update/unchanged
+- 기존 공사 상세 조회에 필요한 활성 NOTICE 값 제공
+
+공식 값 저장 결과는 `INSERTED`, `UPDATED`, `UNCHANGED`를 구분한다. 같은 `sourceInputAt`의 상이한 값은 정상 결과로 반환하지 않고 기존 item failure 계약으로 보낸다. state port는 값 적용 결과와 observation을 받아 lifecycle만 전진하며 공식 금액 필드를 알지 않는다.
+
+### Adapter 구성
+
+- collection state adapter
+- official value adapter
+- A state/component adapter
+- 공고 mapping과 후보·실패를 저장하는 normalization evidence adapter
+
+jOOQ record와 generated table은 persistence adapter 밖으로 노출하지 않는다.
+
+기존 `BidNoticeBaseAmountSourcePayloadPort`는 원문 보존·조회와 normalize orchestration 책임을 분리한다. finalizer는 application use case만 의존한다. application normalization service가 collection state → NOTICE official value → A state → A component 순서로 port 잠금을 요청하고, 각 persistence adapter가 row mapping과 예상 영향 건수를 검산한다.
+
+## 7. 기존 공사 저장 흐름
+
+기존 원문 접수·파싱 계약은 변경하지 않는다.
+
+준비 단계:
 
 ```text
-company_construction_capability_entries.representative_license
-company_construction_capability_entry_history.before_representative_license
-company_construction_capability_entry_history.after_representative_license
+원문 JSON 파싱
+-> 공사 기초금액 command 생성
+-> 기존 최신성 입력 준비
 ```
 
-저장 규칙:
+finalizer의 기존 `REQUIRES_NEW` transaction:
 
-- 신규 ADD: current와 history after에 요청값 저장
-- 재활성화 ADD: current와 새 history after에 요청값 저장
-- UPDATE: current에 요청값 저장, history before에는 잠근 기존값, after에는 요청값 저장
-- REMOVE: current 값은 보존한 채 비활성화하고 history before에 기존값, after는 null
-- 모든 material 수기 저장은 `ADMIN_MANUAL`, `confirmed_by_account_id`, `confirmed_at`, 다음 version을 유지한다.
-- state store는 `CompanyCapabilityManualValues` 전체를 기록하고 대표면허를 별도 보존 인자로 받지 않도록 정리한다.
-- history writer는 before/after `CompanyCapabilityManualValues?`에서 각각 대표면허를 기록해 현재의 동일값 기록 오류를 없앤다.
+```text
+Job processing token 잠금
+-> NOTICE official value 조건부 저장
+-> collection state lifecycle 전진
+-> 완전 단건이면 payload fetchedAt과 payload ID 기록
+-> 기존 A값 적용
+-> item failure 저장
+-> Job terminal 확정
+```
 
-DB migration과 jOOQ 재생성은 없다.
+공식 값, 상태, A값, Job terminal은 계속 하나의 transaction에서 원자적으로 처리한다.
 
-## 7. 자동수집과 조회 우선순위
+## 8. 최신성과 snapshot 계약
 
-- 수기 current는 기존 `ADMIN_MANUAL` effective value다.
-- 이후 자동수집 값이 다르면 current를 직접 overwrite하지 않고 기존 MAT-77 change proposal 흐름을 사용한다.
-- 이번 slice는 reconciliation policy를 변경하지 않고 회귀 테스트로 계약을 고정한다.
-- 시공능력평가 조회 adapter와 response에는 대표면허 경로가 이미 있으므로 신규 조회 모델을 만들지 않는다.
+기존 공사 공식 값의 `sourceInputAt` 판정은 유지한다.
 
-## 8. 실패·동시성·보안·rollback
+- 신규 값: `INSERTED`
+- 더 최신: `UPDATED`
+- 더 과거: `UNCHANGED`
+- 같은 시각·같은 값: `UNCHANGED`
+- 같은 준비 batch의 같은 key/version 상이한 값: 기존 영구 item failure
 
-- 인증 없음: 기존 `401`
-- 다른 회사 또는 ADMIN 아님: 기존 `403`, persistence 호출 전 차단
-- 대표면허 key 누락 또는 잘못된 타입: `400`, use case 미호출
-- 존재하지 않거나 비활성 assessment: 기존 `404`
-- stale/zero `expectedVersion`: 기존 `409`
-- 동일 전체 수기값 replay: `200`, version/history 증가 없음
-- material 변경: row lock 안에서 current와 열린 history를 같은 transaction으로 갱신
-- 저장 실패: current와 history 전체 rollback
+별도 정상 Job 재호출에서 같은 버전인 DB 값을 새 계약으로 재정의하지 않는다.
 
-Schema 변경이 없어 rollback은 이 PR을 되돌리는 것으로 끝난다. 기존 DB의 representative 값과 자동수집·조회 경로는 영향을 받지 않는다.
+공고 단위 `last_checked_at`과 재확인 lifecycle은 대상 응답이 정상 관찰된 경우 전진하며 정상 0건도 포함한다. 공식 값 결과가 `INSERTED`, `UPDATED`, `UNCHANGED`인 정상 1건도 동일하게 상태를 전진시킨다.
 
-## 9. PR slice와 coding steps
+`last_complete_snapshot_at`과 payload ID는 다음 조건을 모두 만족할 때만 함께 갱신한다.
 
-MAT-113 하나를 하나의 수직 PR slice로 유지한다. 단독 merge 후 생성·수정·조회가 완결되고 독립 test, review, rollback이 가능하다.
+- `requestScope=BID_NOTICE`
+- batch failure 없음
+- item failure 없음
+- 요청 대상과 응답 대상 일치
+- 대상 전체를 정상 판단한 성공 1건 또는 정상 0건
 
-1. HTTP 생성·수정 DTO에 required nullable 대표면허를 추가하고 Controller mapping을 연결한다.
-2. application input command와 service에서 대표면허를 domain values로 전달한다.
-3. `CompanyCapabilityManualValues`와 no-op 전이를 세 값 기준으로 확장한다.
-4. persistence port·adapter·state store가 생성·재활성화·수정에서 요청 대표면허를 저장하게 한다.
-5. history writer가 대표면허 before/after를 분리 기록하게 한다.
-6. 계층별 테스트와 OpenAPI 계약을 보완하고 기존 자동수집 우선순위·조회 응답을 회귀 검증한다.
+시각은 source payload의 `fetchedAt`을 사용한다. WINDOW, 일부 실패, 대상 불일치 응답은 완전 snapshot 증거를 갱신하지 않는다.
 
-## 10. allowed_files
+## 9. 기존 조회 호환
 
-Production:
+기존 공사 상세와 관리자 조회가 참조하던 notice-level 기초금액은 다음 조합으로 복원한다.
 
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/companyprofile/request/CompanyProfileManualRequests.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/companyprofile/CompanyProfileManualController.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/companyprofile/CompanyCapabilityManualUseCases.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/companyprofile/manual/CompanyCapabilityManualCommandService.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/domain/companyprofile/CompanyCapabilityManualPolicy.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/companyprofile/CompanyCapabilityManualPersistencePort.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/companyprofile/CompanyCapabilityManualPersistenceAdapter.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/companyprofile/CompanyCapabilityManualStateStore.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/companyprofile/CompanyCapabilityManualHistoryWriter.kt`
+```text
+collection state
++ 활성 NOTICE official value
+```
 
-Tests:
+응답 field, null 의미, availability, A값 표현은 변경하지 않는다. 신규 section API는 만들지 않는다.
 
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/companyprofile/CompanyProfileManualControllerTest.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/companyprofile/manual/CompanyProfileManualCommandServicesTest.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/domain/companyprofile/CompanyProfileManualPoliciesTest.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/companyprofile/CompanyProfileManualPersistenceTest.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/companyprofile/CompanyCapabilityManualBoundaryPersistenceTest.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/domain/companyprofile/projection/CompanyProfileCapabilityReconciliationPolicyTest.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/Mat77OpenApiContractTest.kt`
-- 테스트 fixture나 compile 보정이 필요한 동일 bounded-context 테스트 파일
+기존 조회가 migration 전 테이블의 상태 컬럼을 직접 읽는 경우 persistence read adapter에서 두 테이블을 명시적으로 조합한다. Web mapper에 저장 구조 변경을 노출하지 않는다.
+
+## 10. 자동 재확인·수동 재수집 호환
+
+대상 선정과 claim은 collection state만 사용하도록 정렬한다.
+
+- 기존 공사 target 수와 우선순위 유지
+- 기존 token, lease, claim 계약 유지
+- 기존 성공 원문과 외부 실패 연결 유지
+- existing requestKey 형식 유지
+- 기존 공사 Pipeline 요청 DTO 유지
+- 물품·용역은 MAT-114 전까지 자동 재확인 대상에 포함하지 않음
+
+MAT-114가 `businessType`을 추가하기 전까지 기존 공사 Pipeline이 그대로 호출할 수 있어야 한다.
+
+## 11. 트랜잭션과 잠금
+
+- 외부 API 호출 없음
+- 원문 JSON 파싱은 transaction 밖
+- finalizer는 기존 processing token 잠금과 `REQUIRES_NEW` 유지
+- 잠금 순서는 공고 ID의 collection state, official identity의 scope·분류번호, A state 순으로 고정
+- 자동 target selection은 기존 skip-locked 및 lease 계약 유지
+- migration은 Flyway transaction 안에서 검산 실패 시 전체 rollback
+
+## 12. 오류 계약
+
+외부 공개 오류 코드는 추가하지 않는다.
+
+다음 내부 불변식 위반은 기존 C006 경로를 사용한다.
+
+- NOTICE인데 분류번호가 존재
+- CLASSIFICATION인데 유효한 분류번호가 없음
+- migration 전후 공식 값 수 불일치
+- official value의 `source_input_at`·payload 연결 불일치
+- 완전 snapshot 시각과 payload ID 중 하나만 존재
+- 예상하지 못한 batch 영향 건수
+
+DB 오류로 finalizer가 실패하면 value, state, A값, Job terminal 변경이 함께 rollback된다.
+
+## 13. 책임 점검
+
+### Web
+
+- 외부 계약 변경 없음
+- 생성자·mapper 호환 수정만 허용
+- DB 분리 사실을 알지 않음
+
+### Application
+
+- state lifecycle과 official value 적용 orchestration
+- jOOQ와 HTTP DTO를 알지 않음
+
+### Domain
+
+- scope와 분류번호 identity 불변식
+- collection state와 official value의 업무 의미
+
+### Persistence
+
+- DB 잠금, migration 이후 row mapping, 조건부 저장
+- transaction 영향 건수 검산
+
+## 14. Coding steps
+
+1. V72 table rename, constraint/index rename, 신규 value table 생성
+2. 기존 공사 공식 값과 source payload FK migration, snapshot 컬럼 추가, SQL 검산
+3. 물품·용역 A 상태 data correction과 신규 공고 기본 상태 정책 정렬
+4. jOOQ 재생성 정합성 확인
+5. collection state, official identity/value model과 port 분리
+6. application normalization orchestration과 state/value/A/evidence persistence adapter 분리
+7. 기존 공사 finalizer 연결과 완전 단건 snapshot 증거 기록
+8. 자동 재확인·수동 재수집 state 조회 정렬
+9. 기존 공사 상세·관리자 read adapter 호환
+10. 영향받는 기존 fixture와 테스트 최소 정렬
+
+## 15. Allowed files
+
+- `mate-api/src/main/resources/db/migration/V72__*.sql`
+- `mate-api/src/main/java/**/baseamount/**`
+- `mate-api/src/main/java/**/adapter/out/persistence/bid/**BaseAmount**`
+- 기존 공사 기초금액 finalizer·recheck·manual 연결 파일
+- 기존 공사 상세·관리자 read adapter의 호환 수정
+- 공고 생성 시 기초금액·A 기본 상태 연결 파일
+- 관련 기존 fixture와 test source
 - `implementation_plan.md`
 
-## 11. done_when
+Pipeline, Admin, 다른 공고 원문 처리 기능과 무관한 리팩토링은 금지한다.
 
-- 회사 ADMIN이 생성 요청의 `true/false/null` 대표면허를 current와 ADD history에 저장한다.
-- 회사 ADMIN이 exact version 수정으로 대표면허를 변경하고 UPDATE history에 정확한 before/after를 남긴다.
-- 재활성화와 REMOVE가 대표면허 및 stable ID/history 불변식을 지킨다.
-- 동일 ADMIN_MANUAL 전체 값 replay는 no-op이고 대표면허만 달라져도 material update다.
-- 생성·수정 요청에서 대표면허 key 누락은 400이고 explicit null은 정상 저장된다.
-- 저장된 값이 기존 응답과 조회 API의 `representativeLicense`에 동일하게 반환된다.
-- 이후 자동수집이 수기 current를 직접 overwrite하지 않는 기존 proposal 계약이 유지된다.
-- 권한, validation, version conflict, OpenAPI, persistence 테스트가 통과한다.
+## 16. Risk checks
 
-## 12. risk_checks
+- table rename 뒤 constraint와 index 이름이 충돌하지 않는가
+- 기존 공사 공식 값·source payload FK·`sourceInputAt`이 손실되지 않는가
+- state와 official value가 다시 한 모델에 섞이지 않는가
+- state에 기존 공식 값 출처인 `last_source_payload_id`가 중복 잔존하지 않는가
+- finalizer transaction 원자성이 유지되는가
+- 기존 자동 재확인 target 수와 claim 순서가 바뀌지 않는가
+- 물품·용역 A 상태가 대기나 실패로 오해되지 않는가
+- 기존 공사 API JSON이 의도치 않게 바뀌지 않는가
+- window 확인시각과 완전 단건 snapshot 시각이 섞이지 않는가
+- 정상 0건 완전 단건도 payload `fetchedAt`으로 snapshot 증거를 남기는가
+- 후속 MAT-114가 CLASSIFICATION 값을 추가할 수 있는 제약인가
 
-- nullable Boolean을 key 누락과 혼동해 의도하지 않은 UNKNOWN을 저장하지 않는가
-- 대표면허만 변경했는데 no-op으로 분류되지 않는가
-- 금액·연도만 변경할 때 기존 대표면허가 요청값과 다르게 보존되지 않는가
-- history before/after가 같은 대표면허로 잘못 기록되지 않는가
-- insert·reactivation이 representative column을 빠뜨리지 않는가
-- external source와 값이 같아도 수기 ownership transfer가 사라지지 않는가
-- 수기 current가 후속 자동수집에 직접 overwrite되지 않는가
-- cross-company 또는 비ADMIN 사용자가 current/history를 변경할 수 없는가
-- 실제 값이 로그·`toString`에 노출되지 않는가
+## 17. Implementation validation
 
-## 13. validation_commands
-
-Focused implementation validation, `mate-api`에서 실행:
+Implement 단계에서는 다음 명령으로 focused validation을 수행한다.
 
 ```bash
-./gradlew test --tests '*CompanyProfileManualPoliciesTest' --tests '*CompanyProfileManualCommandServicesTest' --tests '*CompanyProfileManualControllerTest'
-./gradlew test --tests '*CompanyProfileManualPersistenceTest' --tests '*CompanyCapabilityManualBoundaryPersistenceTest'
-./gradlew test --tests '*CompanyProfileCapabilityReconciliationPolicyTest' --tests '*Mat77OpenApiContractTest'
+cd mate-api
+./gradlew clean compileKotlin
+./gradlew compileTestKotlin
+./gradlew test --tests '*BaseAmount*'
+./gradlew test --tests '*MateApiApplicationTests'
 ./gradlew ktlintCheck
-```
-
-Inspect full QC, `mate-api`에서 실행:
-
-```bash
-./gradlew clean test jacocoTestReport jacocoTestCoverageVerification ktlintCheck
-```
-
-Repository checks:
-
-```bash
 git diff --check
-.agents/bin/workflow check
+../.agents/bin/workflow check
 ```
 
-## 14. 승인 gate와 후속 작업
+inspect workflow에서는 Flyway V1~V72, 전체 테스트, JaCoCo, 최종 diff와 아키텍처 경계를 확인한다.
 
-사용자 승인 전에는 이 계획을 `approved`로 바꾸지 않고 구현·Linear 수정·commit·push·PR을 시작하지 않는다.
+## 18. Rollback
 
-승인 후:
+PR은 기존 데이터를 보존하는 forward migration으로 검증한다. V72가 적용된 뒤에는 단순 down migration으로 되돌리지 않고 후속 forward migration을 사용한다.
 
-1. metadata를 `status: approved`, `readiness: ready`, `phase: approved`로 변경한다.
-2. `.agents/bin/workflow approve plan`을 기록한다.
-3. MAT-113 Linear에 `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`와 승인된 API 계약을 반영하고 실행 가능 상태로 정렬한다.
-4. Wiki Update Check를 수행한다. 기존 MAT-77 계약의 누락 보완으로 장기 신규 결정이 없으면 Wiki 변경 없음으로 기록한다.
-5. implement workflow를 별도 구현 작업에서 시작한다.
+코드 rollback 시에도 migration이 남을 수 있으므로 기존 공사 Pipeline과 API가 분리 schema를 읽는 이 PR 자체를 하나의 배포 단위로 취급한다.
 
-Wiki Update Check 결과: 신규 aggregate·schema·우선순위 정책을 도입하지 않고 MAT-77의 기존 수기 계약 누락만 보완하므로 공유 Wiki 변경은 필요하지 않다. 승인된 HTTP 세부 계약은 이 plan, Linear, OpenAPI 테스트가 소유한다.
+## 19. Done when
+
+- 기존 공사 state와 official value가 분리된 테이블에 손실 없이 존재한다.
+- 기존 공식 값의 `sourceInputAt`과 source payload FK가 NOTICE value에 보존된다.
+- 완전 단건 snapshot의 payload `fetchedAt`과 payload ID를 collection state에 기록할 수 있다.
+- 기존 공사 원문 처리, 재확인, 수동 재수집, 상세·관리자 조회가 유지된다.
+- state와 value의 model·port·adapter 책임이 분리된다.
+- 물품·용역 A 상태가 `NOT_APPLICABLE`로 정렬된다.
+- 후속 MAT-114와 MAT-115가 같은 schema에 독립적으로 연결될 수 있다.
+- PR 단독 merge 후 main이 migration, compile, Spring context 기준으로 정상이다.

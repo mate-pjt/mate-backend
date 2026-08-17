@@ -107,7 +107,12 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         val basePayloadId =
             insertBasePayload(baseJobId, currentRunId, noticeId, "META-TEST-BASE-PAYLOAD", "BASE_AMOUNT", NOW.plusMinutes(3))
         jdbcTemplate.update(
-            "INSERT INTO bid_notice_base_amounts (bid_notice_id, publication_status, base_amount, source_input_at, last_source_payload_id, updated_at) VALUES (?, 'PUBLISHED', 100, ?, ?, ?)",
+            "INSERT INTO bid_notice_base_amount_collection_states (bid_notice_id, publication_status, updated_at) VALUES (?, 'PUBLISHED', ?)",
+            noticeId,
+            NOW.plusMinutes(4),
+        )
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_base_amounts (bid_notice_id, scope, base_amount, source_input_at, source_payload_id, updated_at) VALUES (?, 'NOTICE', 100, ?, ?, ?)",
             noticeId,
             NOW.plusMinutes(3),
             basePayloadId,
@@ -263,9 +268,8 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         val aJobId = insertJob("META-TEST-DELETED-A-JOB", runId, "BASE_AMOUNT", "BASE_AMOUNT", "FAILED", 0, 0, 0)
         val aPayloadId = insertBasePayload(aJobId, runId, noticeId, "META-TEST-DELETED-A-PAYLOAD", "A_VALUE", NOW)
         jdbcTemplate.update(
-            "INSERT INTO bid_notice_base_amounts (bid_notice_id, publication_status, last_source_payload_id) VALUES (?, 'UNCHECKED', ?)",
+            "INSERT INTO bid_notice_base_amount_collection_states (bid_notice_id, publication_status) VALUES (?, 'UNCHECKED')",
             noticeId,
-            basePayloadId,
         )
         jdbcTemplate.update(
             "INSERT INTO bid_notice_a_values (bid_notice_id, acquisition_status, calculation_status, last_source_payload_id) VALUES (?, 'WAITING_BASE_AMOUNT', 'NOT_REQUESTED', ?)",

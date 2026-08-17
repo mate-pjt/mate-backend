@@ -3,7 +3,9 @@ package kr.co.mate.mate_api.application.service.bid.baseamount
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeAValueComponentApproveCommand
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestCommand
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionStatePort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionTargetPort
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountOfficialValuePort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.query.BidNoticeBaseAmountCollectionTargetReadQuery
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobCoordinator
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobDispatcher
@@ -45,6 +47,12 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     private lateinit var collectionTargetPort: BidNoticeBaseAmountCollectionTargetPort
 
     @Autowired
+    private lateinit var collectionStatePort: BidNoticeBaseAmountCollectionStatePort
+
+    @Autowired
+    private lateinit var officialValuePort: BidNoticeBaseAmountOfficialValuePort
+
+    @Autowired
     private lateinit var reviewService: BidNoticeAValueComponentReviewService
 
     @Autowired
@@ -63,6 +71,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         jdbcTemplate.execute("DELETE FROM bid_notice_base_amount_collection_run_targets")
         jdbcTemplate.execute("DELETE FROM bid_notice_a_value_components")
         jdbcTemplate.execute("DELETE FROM bid_notice_base_amounts")
+        jdbcTemplate.execute("DELETE FROM bid_notice_base_amount_collection_states")
         jdbcTemplate.execute("DELETE FROM bid_notice_a_values")
         jdbcTemplate.execute("DELETE FROM bid_notice_base_amount_source_payload_failures")
         jdbcTemplate.execute(
@@ -78,6 +87,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         jdbcTemplate.execute("DELETE FROM bid_notice_a_value_component_definitions WHERE review_status = 'NEEDS_REVIEW'")
         jdbcTemplate.execute("DELETE FROM bid_notice_base_amount_source_payloads")
         jdbcTemplate.execute("DELETE FROM bid_notice_source_payloads")
+        jdbcTemplate.execute("DELETE FROM bid_notice_base_amount_collection_failure_events")
         jdbcTemplate.execute("DELETE FROM nara_source_payload_processing_jobs")
         jdbcTemplate.execute("DELETE FROM nara_collection_run_notices")
         jdbcTemplate.execute("DELETE FROM nara_collection_run_operations")
@@ -169,6 +179,90 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
         insertAutomaticSnapshot(collectionRunId, bidNoticeId, requestKey)
 
+        val ingestionResult =
+            ingestionService.ingest(
+                command(
+                    requestKey = requestKey,
+                    collectionRunId = collectionRunId,
+                    requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                    pageNo = null,
+                    targetBidNoticeId = bidNoticeId,
+                    requestedBidNtceNo = "R26BK000001",
+                    requestedBidNtceOrd = "000",
+                    fetchedAt = SAVED_AT,
+                    payloadJson = emptyPayload(),
+                ),
+            )
+        coordinator.process(findJobId(requestKey))
+
+        assertThat(findBaseStatus(bidNoticeId)).isEqualTo("UNCHECKED")
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_checked_at")).isEqualTo(SAVED_AT)
+        assertThat(findBaseLifecycleAt(bidNoticeId, "next_check_at")).isEqualTo(SAVED_AT.plusMinutes(10))
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isEqualTo(SAVED_AT)
+        assertThat(findCompleteSnapshotPayloadId(bidNoticeId)).isEqualTo(ingestionResult.sourcePayloadId)
+    }
+
+    @Test
+    @DisplayName("완전 단건 snapshot 시각은 item 입력시각이 아니라 payload fetchedAt을 사용한다")
+    fun process_targetedSingle_recordsPayloadFetchedAtAsCompleteSnapshot() {
+        val collectionRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice()
+        insertInitialStates(bidNoticeId)
+        val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
+        val fetchedAt = SAVED_AT.plusMinutes(5)
+        insertAutomaticSnapshot(collectionRunId, bidNoticeId, requestKey)
+
+        val ingestionResult =
+            ingestionService.ingest(
+                command(
+                    requestKey = requestKey,
+                    collectionRunId = collectionRunId,
+                    requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                    pageNo = null,
+                    targetBidNoticeId = bidNoticeId,
+                    requestedBidNtceNo = "R26BK000001",
+                    requestedBidNtceOrd = "000",
+                    fetchedAt = fetchedAt,
+                    payloadJson = successPayload(),
+                ),
+            )
+        coordinator.process(findJobId(requestKey))
+
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isEqualTo(fetchedAt)
+        assertThat(findCompleteSnapshotPayloadId(bidNoticeId)).isEqualTo(ingestionResult.sourcePayloadId)
+    }
+
+    @Test
+    @DisplayName("WINDOW 응답은 정상 1건이어도 완전 단건 snapshot 증거를 기록하지 않는다")
+    fun process_windowSingle_doesNotRecordCompleteSnapshot() {
+        val collectionRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice()
+        insertInitialStates(bidNoticeId)
+        val requestKey = "base-amount-window-${UUID.randomUUID()}"
+
+        ingestionService.ingest(
+            command(
+                requestKey = requestKey,
+                collectionRunId = collectionRunId,
+                payloadJson = successPayload(),
+            ),
+        )
+        coordinator.process(findJobId(requestKey))
+
+        assertThat(findBaseAmount(bidNoticeId)).isEqualTo(1_000_000L)
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isNull()
+        assertThat(findCompleteSnapshotPayloadId(bidNoticeId)).isNull()
+    }
+
+    @Test
+    @DisplayName("단건 item 실패는 완전 snapshot 증거를 기록하지 않는다")
+    fun process_targetedItemFailure_doesNotRecordCompleteSnapshot() {
+        val collectionRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice()
+        insertInitialStates(bidNoticeId)
+        val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
+        insertAutomaticSnapshot(collectionRunId, bidNoticeId, requestKey)
+
         ingestionService.ingest(
             command(
                 requestKey = requestKey,
@@ -178,15 +272,89 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
                 targetBidNoticeId = bidNoticeId,
                 requestedBidNtceNo = "R26BK000001",
                 requestedBidNtceOrd = "000",
-                fetchedAt = SAVED_AT,
-                payloadJson = emptyPayload(),
+                payloadJson = unknownNoticePayload(),
             ),
         )
-        coordinator.process(findJobId(requestKey))
+        val jobId = findJobId(requestKey)
+        coordinator.process(jobId)
 
+        assertThat(findJobCount(jobId, "failed_item_count")).isOne()
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isNull()
+        assertThat(findCompleteSnapshotPayloadId(bidNoticeId)).isNull()
+    }
+
+    @Test
+    @DisplayName("A 상태 저장이 실패하면 공식 값과 collection state와 Job 완료가 함께 롤백된다")
+    fun process_aStateWriteFailure_rollsBackOfficialValueCollectionStateAndJobCompletion() {
+        val collectionRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice()
+        insertInitialStates(bidNoticeId)
+        val requestKey = "base-amount-rollback-${UUID.randomUUID()}"
+
+        ingestionService.ingest(command(requestKey, collectionRunId, payloadJson = successPayload()))
+        val jobId = findJobId(requestKey)
+        jdbcTemplate.execute(
+            "ALTER TABLE bid_notice_a_values ADD CONSTRAINT test_mat110_a_write_failure CHECK (updated_at IS NULL) NOT VALID",
+        )
+        try {
+            coordinator.process(jobId)
+        } finally {
+            jdbcTemplate.execute("ALTER TABLE bid_notice_a_values DROP CONSTRAINT test_mat110_a_write_failure")
+        }
+
+        assertThat(countOfficialValues(bidNoticeId)).isZero()
         assertThat(findBaseStatus(bidNoticeId)).isEqualTo("UNCHECKED")
-        assertThat(findBaseLifecycleAt(bidNoticeId, "last_checked_at")).isEqualTo(SAVED_AT)
-        assertThat(findBaseLifecycleAt(bidNoticeId, "next_check_at")).isEqualTo(SAVED_AT.plusMinutes(10))
+        assertThat(findAStatus(bidNoticeId)).isEqualTo("WAITING_BASE_AMOUNT")
+        assertThat(findJobStatus(jobId)).isNotEqualTo(NaraSourcePayloadJobStatus.PROCESSED.name)
+    }
+
+    @Test
+    @DisplayName("state와 공식 값 조회는 중복 입력을 정리하고 활성 NOTICE domain만 반환한다")
+    fun findStateAndOfficialValue_duplicateIds_returnsMappedActiveNoticeValues() {
+        val collectionRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice()
+        insertInitialStates(bidNoticeId)
+        val requestKey = "base-amount-read-${UUID.randomUUID()}"
+
+        ingestionService.ingest(command(requestKey, collectionRunId, payloadJson = successPayload()))
+        coordinator.process(findJobId(requestKey))
+        val sourcePayloadId = findSourcePayloadId(requestKey)
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_base_amounts (
+                bid_notice_id, scope, bid_classification_no, base_amount,
+                source_input_at, source_payload_id, created_at, updated_at
+            ) VALUES (?, 'CLASSIFICATION', '1', 900000, ?, ?, ?, ?)
+            """.trimIndent(),
+            bidNoticeId,
+            SAVED_AT,
+            sourcePayloadId,
+            SAVED_AT,
+            SAVED_AT,
+        )
+
+        val states = collectionStatePort.findAll(listOf(bidNoticeId, bidNoticeId))
+        val values = officialValuePort.findNoticeValues(listOf(bidNoticeId, bidNoticeId))
+
+        assertThat(states).hasSize(1)
+        val state = states.getValue(bidNoticeId)
+        assertThat(state.bidNoticeId).isEqualTo(bidNoticeId)
+        assertThat(state.publicationStatus.name).isEqualTo("PUBLISHED")
+        assertThat(state.lastCheckedAt).isEqualTo(SAVED_AT)
+        assertThat(values).hasSize(1)
+        val value = values.getValue(bidNoticeId)
+        assertThat(value.bidNoticeId).isEqualTo(bidNoticeId)
+        assertThat(value.identity.scope.name).isEqualTo("NOTICE")
+        assertThat(value.identity.bidClassificationNo).isNull()
+        assertThat(value.baseAmount).isEqualTo(1_000_000L)
+        assertThat(value.sourcePayloadId).isEqualTo(sourcePayloadId)
+    }
+
+    @Test
+    @DisplayName("state와 공식 값 조회는 빈 공고 ID 입력에 DB 조회 없이 빈 결과를 반환한다")
+    fun findStateAndOfficialValue_emptyIds_returnsEmptyMaps() {
+        assertThat(collectionStatePort.findAll(emptyList())).isEmpty()
+        assertThat(officialValuePort.findNoticeValues(emptyList())).isEmpty()
     }
 
     @Test
@@ -231,19 +399,20 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         insertAutomaticSnapshot(newerCollectionRunId, bidNoticeId, newerKey)
         insertAutomaticSnapshot(olderCollectionRunId, bidNoticeId, olderKey)
 
-        ingestionService.ingest(
-            command(
-                requestKey = newerKey,
-                collectionRunId = newerCollectionRunId,
-                requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
-                pageNo = null,
-                targetBidNoticeId = bidNoticeId,
-                requestedBidNtceNo = "R26BK000001",
-                requestedBidNtceOrd = "000",
-                fetchedAt = newerFetchedAt,
-                payloadJson = emptyPayload(),
-            ),
-        )
+        val newerIngestion =
+            ingestionService.ingest(
+                command(
+                    requestKey = newerKey,
+                    collectionRunId = newerCollectionRunId,
+                    requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                    pageNo = null,
+                    targetBidNoticeId = bidNoticeId,
+                    requestedBidNtceNo = "R26BK000001",
+                    requestedBidNtceOrd = "000",
+                    fetchedAt = newerFetchedAt,
+                    payloadJson = emptyPayload(),
+                ),
+            )
         ingestionService.ingest(
             command(
                 requestKey = olderKey,
@@ -263,6 +432,8 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
 
         assertThat(findBaseLifecycleAt(bidNoticeId, "last_checked_at")).isEqualTo(newerFetchedAt)
         assertThat(findBaseLifecycleAt(bidNoticeId, "next_check_at")).isEqualTo(newerFetchedAt.plusMinutes(10))
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isEqualTo(newerFetchedAt)
+        assertThat(findCompleteSnapshotPayloadId(bidNoticeId)).isEqualTo(newerIngestion.sourcePayloadId)
     }
 
     @Test
@@ -458,7 +629,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         val bidNoticeId = insertBidNotice(bidEndAt)
         insertInitialStates(bidNoticeId)
         jdbcTemplate.update(
-            "UPDATE bid_notice_base_amounts SET next_check_at = ? WHERE bid_notice_id = ?",
+            "UPDATE bid_notice_base_amount_collection_states SET next_check_at = ? WHERE bid_notice_id = ?",
             OffsetDateTime.parse("2026-07-31T10:00:00+09:00"),
             bidNoticeId,
         )
@@ -583,7 +754,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     private fun insertInitialStates(bidNoticeId: Long) {
         jdbcTemplate.update(
             """
-            INSERT INTO bid_notice_base_amounts (bid_notice_id, publication_status, next_check_at)
+            INSERT INTO bid_notice_base_amount_collection_states (bid_notice_id, publication_status, next_check_at)
             VALUES (?, 'UNCHECKED', ?)
             """.trimIndent(),
             bidNoticeId,
@@ -745,9 +916,18 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
             bidNoticeId,
         )
 
+    private fun countOfficialValues(bidNoticeId: Long): Int =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM bid_notice_base_amounts WHERE bid_notice_id = ?",
+                Int::class.java,
+                bidNoticeId,
+            ),
+        )
+
     private fun findBaseStatus(bidNoticeId: Long): String? =
         jdbcTemplate.queryForObject(
-            "SELECT publication_status FROM bid_notice_base_amounts WHERE bid_notice_id = ?",
+            "SELECT publication_status FROM bid_notice_base_amount_collection_states WHERE bid_notice_id = ?",
             String::class.java,
             bidNoticeId,
         )
@@ -757,8 +937,15 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         column: String,
     ): OffsetDateTime? =
         jdbcTemplate.queryForObject(
-            "SELECT $column FROM bid_notice_base_amounts WHERE bid_notice_id = ?",
+            "SELECT $column FROM bid_notice_base_amount_collection_states WHERE bid_notice_id = ?",
             OffsetDateTime::class.java,
+            bidNoticeId,
+        )
+
+    private fun findCompleteSnapshotPayloadId(bidNoticeId: Long): Long? =
+        jdbcTemplate.queryForObject(
+            "SELECT last_complete_source_payload_id FROM bid_notice_base_amount_collection_states WHERE bid_notice_id = ?",
+            Long::class.java,
             bidNoticeId,
         )
 

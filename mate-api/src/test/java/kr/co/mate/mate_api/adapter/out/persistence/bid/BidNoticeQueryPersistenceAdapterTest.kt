@@ -97,7 +97,7 @@ class BidNoticeQueryPersistenceAdapterTest {
     @DisplayName("목록 조회는 기초금액 상태 행 누락을 C006으로 거부한다")
     fun findPage_missingBaseAmountState_throwsInternalError() {
         insertNotice(id = 1L, bidNtceNo = "MISSING-STATE")
-        jdbcTemplate.update("DELETE FROM bid_notice_base_amounts WHERE bid_notice_id = ?", 1L)
+        jdbcTemplate.update("DELETE FROM bid_notice_base_amount_collection_states WHERE bid_notice_id = ?", 1L)
 
         assertThatThrownBy { bidNoticeQueryPort.findPage(pageQuery(size = 10)) }
             .isInstanceOfSatisfying(MateException::class.java) { exception ->
@@ -919,6 +919,8 @@ class BidNoticeQueryPersistenceAdapterTest {
             successfulBidMethod = "적격심사",
             aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED,
             isApplicable = true,
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 80_900_909L,
             pureConstructionCost = 10_355_375L,
             isLocalRestricted = true,
             isIndustryRestricted = true,
@@ -953,11 +955,11 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(detail.orderingRegionName).isEqualTo("대전광역시")
         assertThat(detail.amountMetadata.budgetAmount?.longValue()).isEqualTo(83_100_000L)
         assertThat(detail.amountMetadata.estimatedPrice?.longValue()).isEqualTo(80_900_909L)
-        assertThat(detail.basePrice).isNull()
+        assertThat(detail.basePrice?.longValue()).isEqualTo(80_900_909L)
         assertThat(detail.contractMethod).isEqualTo(ContractMethod.LIMITED)
         assertThat(detail.successfulBidMethod).isEqualTo("적격심사")
         assertThat(detail.lowerBoundRate).isEqualByComparingTo("87.745")
-        assertThat(detail.baseAmountPublicationStatus).isEqualTo(BidNoticeBaseAmountPublicationStatus.UNCHECKED)
+        assertThat(detail.baseAmountPublicationStatus).isEqualTo(BidNoticeBaseAmountPublicationStatus.PUBLISHED)
         assertThat(detail.aValueAcquisitionStatus).isEqualTo(BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED)
         assertThat(detail.pureConstructionCost?.longValue()).isEqualTo(10_355_375L)
         assertThat(detail.isLocalRestricted).isTrue()
@@ -1234,22 +1236,31 @@ class BidNoticeQueryPersistenceAdapterTest {
             }
         jdbcTemplate.update(
             """
-            INSERT INTO bid_notice_base_amounts (
-                bid_notice_id,
-                publication_status,
-                base_amount,
-                pure_construction_cost,
-                source_input_at,
-                last_source_payload_id
-            ) VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO bid_notice_base_amount_collection_states (bid_notice_id, publication_status)
+            VALUES (?, ?)
             """.trimIndent(),
             id,
             baseAmountPublicationStatus.name,
-            baseAmount,
-            pureConstructionCost,
-            baseAmountSourcePayloadId?.let { closeAt("2026-06-20T10:00:00+09:00") },
-            baseAmountSourcePayloadId,
         )
+        if (baseAmountSourcePayloadId != null) {
+            jdbcTemplate.update(
+                """
+                INSERT INTO bid_notice_base_amounts (
+                    bid_notice_id,
+                    scope,
+                    base_amount,
+                    pure_construction_cost,
+                    source_input_at,
+                    source_payload_id
+                ) VALUES (?, 'NOTICE', ?, ?, ?, ?)
+                """.trimIndent(),
+                id,
+                requireNotNull(baseAmount),
+                pureConstructionCost,
+                closeAt("2026-06-20T10:00:00+09:00"),
+                baseAmountSourcePayloadId,
+            )
+        }
         jdbcTemplate.update(
             """
             INSERT INTO bid_notice_a_values (
@@ -1802,7 +1813,7 @@ class BidNoticeQueryPersistenceAdapterTest {
     private fun baseAmountPayloadId(bidNoticeId: Long): Long =
         requireNotNull(
             jdbcTemplate.queryForObject(
-                "SELECT last_source_payload_id FROM bid_notice_base_amounts WHERE bid_notice_id = ?",
+                "SELECT source_payload_id FROM bid_notice_base_amounts WHERE bid_notice_id = ? AND scope = 'NOTICE' AND deleted_at IS NULL",
                 Long::class.java,
                 bidNoticeId,
             ),

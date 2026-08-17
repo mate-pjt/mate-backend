@@ -218,7 +218,7 @@ class BidNoticeBaseAmountAdminQueryPersistenceAdapterTest {
                 NOW.plusDays(1),
             ) ?: error("관리자 조회 공고를 저장할 수 없습니다.")
         jdbcTemplate.update(
-            "INSERT INTO bid_notice_base_amounts (bid_notice_id, publication_status) VALUES (?, 'UNCHECKED')",
+            "INSERT INTO bid_notice_base_amount_collection_states (bid_notice_id, publication_status) VALUES (?, 'UNCHECKED')",
             id,
         )
         jdbcTemplate.update(

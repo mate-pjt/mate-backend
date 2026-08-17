@@ -20,8 +20,8 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_FAILURE_EVENTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS
@@ -271,10 +271,10 @@ class BidNoticeBaseAmountCollectionTargetAdminQueryPersistenceAdapter(
                 dsl
                     .selectOne()
                     .from(BID_NOTICES)
-                    .leftJoin(BID_NOTICE_BASE_AMOUNTS)
-                    .on(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                    .leftJoin(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
+                    .on(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
                     .where(BID_NOTICES.DELETED_AT.isNull)
-                    .and(BID_NOTICE_BASE_AMOUNTS.ID.isNull),
+                    .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.ID.isNull),
             )
         val missingAValue =
             dsl.fetchExists(
@@ -293,19 +293,19 @@ class BidNoticeBaseAmountCollectionTargetAdminQueryPersistenceAdapter(
 
     private fun businessTable(targetType: BidNoticeBaseAmountCollectionTargetType) =
         when (targetType) {
-            BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT -> BID_NOTICE_BASE_AMOUNTS
+            BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT -> BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
             BidNoticeBaseAmountCollectionTargetType.A_VALUE -> BID_NOTICE_A_VALUES
         }
 
     private fun businessNoticeId(targetType: BidNoticeBaseAmountCollectionTargetType): Field<Long?> =
         when (targetType) {
-            BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT -> BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID
+            BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT -> BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID
             BidNoticeBaseAmountCollectionTargetType.A_VALUE -> BID_NOTICE_A_VALUES.BID_NOTICE_ID
         }
 
     private fun businessStatusField(targetType: BidNoticeBaseAmountCollectionTargetType): Field<String?> =
         when (targetType) {
-            BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT -> BID_NOTICE_BASE_AMOUNTS.PUBLICATION_STATUS
+            BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT -> BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS
             BidNoticeBaseAmountCollectionTargetType.A_VALUE -> BID_NOTICE_A_VALUES.ACQUISITION_STATUS
         }
 }

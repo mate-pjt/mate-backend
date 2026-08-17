@@ -19,10 +19,12 @@ data class BidNoticeBaseAmountNormalizeCommand(
     val items: List<BidNoticeBaseAmountNormalizeItem>,
     val failures: List<BidNoticeBaseAmountNormalizeFailure>,
     val candidates: List<BidNoticeAValueComponentCandidate>,
+    val sourcePayloadFetchedAt: OffsetDateTime,
     val checkedAt: OffsetDateTime,
     val normalizedAt: OffsetDateTime,
 )
 
+/** payload item 한 건의 공고 식별자, 파싱 snapshot과 실패 보존용 원문이다. */
 data class BidNoticeBaseAmountNormalizeItem(
     val itemIndex: Int,
     val bidNtceNo: String,
@@ -33,6 +35,7 @@ data class BidNoticeBaseAmountNormalizeItem(
     val rawItemJson: JsonNode,
 )
 
+/** 나라장터 기초금액 응답에서 파싱한 NOTICE 공식 값 snapshot이다. */
 data class BidNoticeBaseAmountSnapshot(
     val sourceInputAt: OffsetDateTime,
     val baseAmount: Long,
@@ -53,6 +56,7 @@ data class BidNoticeBaseAmountSnapshot(
     val remark2: String?,
 )
 
+/** A 적용 여부와 구성항목 및 출처 version을 함께 표현한 snapshot이다. */
 data class BidNoticeAValueSnapshot(
     val sourceAt: OffsetDateTime,
     val openedAt: OffsetDateTime?,
@@ -63,6 +67,7 @@ data class BidNoticeAValueSnapshot(
     val isComplete: Boolean,
 )
 
+/** 정의된 A 구성항목 하나의 금액·포함 여부·원문 flag 값이다. */
 data class BidNoticeAValueComponentValue(
     val definitionId: Long,
     val amount: Long?,
@@ -70,12 +75,14 @@ data class BidNoticeAValueComponentValue(
     val sourceFlagValue: String?,
 )
 
+/** 아직 정의되지 않은 A 금액 필드를 검토 대상으로 저장하기 위한 값이다. */
 data class BidNoticeAValueComponentCandidate(
     val sourceAmountField: String,
     val itemIndex: Int,
     val firstSeenAt: OffsetDateTime,
 )
 
+/** item 단위 영구 실패의 식별자·오류·원문을 보존하는 값이다. */
 data class BidNoticeBaseAmountNormalizeFailure(
     val itemIndex: Int,
     val bidNtceNo: String?,
