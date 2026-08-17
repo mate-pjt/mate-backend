@@ -1,10 +1,13 @@
 package kr.co.mate.mate_api.application.port.out.bid.notice.command
 
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeAmountMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeEligibilityMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeProcedureMetadata
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
-import kr.co.mate.mate_api.domain.common.vo.Money
 import java.math.BigDecimal
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -36,21 +39,19 @@ data class BidNoticeUpsertCommand(
     val demandAgencyOfficerEmail: String? = null,
     val orderingRegionId: Long? = null,
     val orderingRegionName: String? = null,
-    val budgetAmount: Money? = Money.ZERO,
-    val estimatedPrice: Money? = null,
+    val amountMetadata: BidNoticeAmountMetadata = BidNoticeAmountMetadata(),
+    val procedureMetadata: BidNoticeProcedureMetadata = BidNoticeProcedureMetadata(),
+    val eligibilityMetadata: BidNoticeEligibilityMetadata = BidNoticeEligibilityMetadata(),
+    val jointSupplyMetadata: BidNoticeJointSupplyMetadata = BidNoticeJointSupplyMetadata(),
     val contractMethod: ContractMethod? = null,
     val successfulBidMethod: String? = null,
     val lowerBoundRate: BigDecimal? = null,
     val isLocalRestricted: Boolean = false,
     val isIndustryRestricted: Boolean = false,
     val isSiteExplanationRequired: Boolean = false,
-    val isJointVentureMandatory: Boolean = false,
     val isPqRequired: Boolean = false,
-    val isPerformanceRecordRequired: Boolean = false,
-    val isCrossMarketAllowed: Boolean = false,
     val isDetailedBid: Boolean = false,
     val bidMethod: String? = null,
-    val jointVentureMethod: String? = null,
     val noticeUrl: String? = null,
 ) {
     val key: BidNoticeSourceKey

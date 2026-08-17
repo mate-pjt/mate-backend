@@ -1,17 +1,26 @@
 package kr.co.mate.mate_api.application.service.bid
 
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeDisplayFactsPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDisplayFactsReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeIndustryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeResultSummaryReadModel
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeAmountMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeEligibilityMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeProcedureMetadata
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
@@ -47,7 +56,7 @@ class BidNoticeQueryServiceTest {
                         totalElements = 21,
                     ),
             )
-        val service = BidNoticeQueryService(port, FIXED_CLOCK)
+        val service = BidNoticeQueryService(port, FakeAdminBidNoticeFactsPort(), FIXED_CLOCK)
         val query =
             BidNoticeListQuery(
                 keyword = "대전",
@@ -117,7 +126,7 @@ class BidNoticeQueryServiceTest {
             FakeBidNoticeQueryPort(
                 pageResult = BidNoticePageResult(items = emptyList(), page = 0, size = 20, totalElements = 0),
             )
-        val service = BidNoticeQueryService(port, FIXED_CLOCK)
+        val service = BidNoticeQueryService(port, FakeAdminBidNoticeFactsPort(), FIXED_CLOCK)
 
         val result = service.getBidNotices(BidNoticeListQuery())
 
@@ -130,7 +139,7 @@ class BidNoticeQueryServiceTest {
     @DisplayName("상세 조회 id를 persistence port에 전달하고 섹션 결과로 변환한다")
     fun getBidNotice_existingDetail_returnsSectionResult() {
         val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L))
-        val service = BidNoticeQueryService(port, FIXED_CLOCK)
+        val service = BidNoticeQueryService(port, FakeAdminBidNoticeFactsPort(factsReadModel(100L)), FIXED_CLOCK)
 
         val result = service.getBidNotice(BidNoticeDetailQuery(id = 100L))
 
@@ -142,11 +151,19 @@ class BidNoticeQueryServiceTest {
         assertThat(result.header.noticeChangedAt).isEqualTo(LocalDateTime.of(2026, 8, 11, 14, 30))
         assertThat(result.header.changeReason).isEqualTo("공동수급협정서 접수 여부 변경")
         assertThat(result.amount.budgetAmount?.longValue()).isEqualTo(83_100_000L)
+        assertThat(result.amount.projectAmountAvailability).isEqualTo(BidNoticeValueAvailability.INCOMPLETE_INPUT)
+        assertThat(result.amount.baseAmountCollectionState.status).isEqualTo(BidNoticeSectionCollectionStatus.NOT_REQUESTED)
+        assertThat(result.amount.aValueCollectionState.status).isEqualTo(BidNoticeSectionCollectionStatus.NOT_REQUESTED)
+        assertThat(result.amount.pureConstructionCostAvailability).isEqualTo(BidNoticeValueAvailability.PROVIDED)
         assertThat(result.agencies.noticeAgency.name).isEqualTo("대전보건대학교")
         assertThat(result.eligibility.isLocalRestricted).isTrue()
-        assertThat(result.eligibility.contractMethod).isEqualTo(ContractMethod.LIMITED)
+        assertThat(result.procedure.contractMethod).isEqualTo(ContractMethod.LIMITED)
         assertThat(result.eligibility.industries).isEmpty()
         assertThat(result.eligibility.participationRegions).isEmpty()
+        assertThat(result.eligibility.licenseLimitCollectionState.status)
+            .isEqualTo(BidNoticeSectionCollectionStatus.NOT_REQUESTED)
+        assertThat(result.eligibility.participationRegionCollectionState.status)
+            .isEqualTo(BidNoticeSectionCollectionStatus.NOT_REQUESTED)
         assertThat(result.schedule.bidCloseAt).isEqualTo(LocalDateTime.of(2026, 7, 1, 10, 0))
         assertThat(result.originalNotice.available).isFalse()
         assertThat(result.originalNotice.noticeUrl).isEqualTo("https://example.com/notice")
@@ -156,13 +173,25 @@ class BidNoticeQueryServiceTest {
     @DisplayName("상세 조회 대상이 없으면 404 MateException으로 변환한다")
     fun getBidNotice_missingDetail_throwsNotFound() {
         val port = FakeBidNoticeQueryPort(detailResult = null)
-        val service = BidNoticeQueryService(port, FIXED_CLOCK)
+        val service = BidNoticeQueryService(port, FakeAdminBidNoticeFactsPort(), FIXED_CLOCK)
 
         assertThatThrownBy { service.getBidNotice(BidNoticeDetailQuery(id = 404L)) }
             .isInstanceOf(MateException::class.java)
             .hasMessage("입찰공고를 찾을 수 없습니다. id=404")
             .extracting("errorCode")
             .isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
+    }
+
+    @Test
+    @DisplayName("상세 공고는 존재하지만 표시 facts가 누락되면 부분 응답 대신 C006으로 중단한다")
+    fun getBidNotice_missingDisplayFacts_throwsConsistencyError() {
+        val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 101L))
+        val service = BidNoticeQueryService(port, FakeAdminBidNoticeFactsPort(), FIXED_CLOCK)
+
+        assertThatThrownBy { service.getBidNotice(BidNoticeDetailQuery(id = 101L)) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+            }
     }
 
     @Test
@@ -192,6 +221,26 @@ class BidNoticeQueryServiceTest {
             return detailResult
         }
     }
+
+    private class FakeAdminBidNoticeFactsPort(
+        private val facts: BidNoticeDisplayFactsReadModel? = null,
+    ) : BidNoticeDisplayFactsPort {
+        override fun findDisplayFactsByBidNoticeIds(bidNoticeIds: Set<Long>): Map<Long, BidNoticeDisplayFactsReadModel> =
+            facts?.takeIf { it.bidNoticeId in bidNoticeIds }?.let { mapOf(it.bidNoticeId to it) }.orEmpty()
+    }
+
+    private fun factsReadModel(id: Long) =
+        BidNoticeDisplayFactsReadModel(
+            bidNoticeId = id,
+            bidType = BidType.CONSTRUCTION,
+            estimatedPrice = 80_900_909L,
+            vatAmount = null,
+            pureConstructionCost = null,
+            participationRegionCollectionFacts = BidNoticeSectionCollectionFacts(false),
+            licenseLimitCollectionFacts = BidNoticeSectionCollectionFacts(false),
+            baseAmountCollectionFacts = BidNoticeSectionCollectionFacts(false),
+            aValueCollectionFacts = BidNoticeSectionCollectionFacts(false),
+        )
 
     private fun summaryReadModel(id: Long): BidNoticeSummaryReadModel =
         BidNoticeSummaryReadModel(
@@ -244,8 +293,14 @@ class BidNoticeQueryServiceTest {
             noticeAgencyName = "대전보건대학교",
             demandAgencyName = "대전보건대학교",
             orderingRegionName = null,
-            budgetAmount = Money.wons(83_100_000L),
-            estimatedPrice = Money.wons(80_900_909L),
+            amountMetadata =
+                BidNoticeAmountMetadata(
+                    budgetAmount = Money.wons(83_100_000L),
+                    estimatedPrice = Money.wons(80_900_909L),
+                ),
+            procedureMetadata = BidNoticeProcedureMetadata(),
+            eligibilityMetadata = BidNoticeEligibilityMetadata(),
+            jointSupplyMetadata = BidNoticeJointSupplyMetadata(),
             basePrice = null,
             baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
             aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
@@ -256,13 +311,9 @@ class BidNoticeQueryServiceTest {
             isLocalRestricted = true,
             isIndustryRestricted = false,
             isSiteExplanationRequired = false,
-            isJointVentureMandatory = false,
             isPqRequired = false,
-            isPerformanceRecordRequired = false,
-            isCrossMarketAllowed = false,
             isDetailedBid = false,
             bidMethod = "전자입찰",
-            jointVentureMethod = null,
             noticeUrl = "https://example.com/notice",
         )
 }

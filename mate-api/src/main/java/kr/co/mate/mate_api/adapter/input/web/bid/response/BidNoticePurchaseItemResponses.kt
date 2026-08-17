@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.response
 
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemCollectionFailureResult
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemSectionResult
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemSourcePayloadIngestResult
@@ -96,6 +98,7 @@ data class BidNoticePurchaseItemSectionResponse(
     val bidNoticeId: Long,
     val businessType: String,
     val status: String,
+    val sectionCollectionState: BidNoticeSectionCollectionState,
     val sourceVersionAt: OffsetDateTime?,
     val lastSuccessfulCollectedAt: OffsetDateTime?,
     val summary: Summary,
@@ -108,9 +111,12 @@ data class BidNoticePurchaseItemSectionResponse(
     data class Summary(
         val itemCount: Long,
         val totalQuantity: BigDecimal?,
+        val totalQuantityAvailability: BidNoticeValueAvailability,
         val totalAmount: BigDecimal?,
+        val totalAmountAvailability: BidNoticeValueAvailability,
         val minUnitPrice: BigDecimal?,
         val maxUnitPrice: BigDecimal?,
+        val unitPriceRangeAvailability: BidNoticeValueAvailability,
     )
 
     data class Item(
@@ -124,6 +130,7 @@ data class BidNoticePurchaseItemSectionResponse(
         val quantity: BigDecimal?,
         val unit: String?,
         val unitPrice: BigDecimal?,
+        val unitPriceAvailability: BidNoticeValueAvailability,
         val deliveryDeadline: String?,
         val deliveryDays: Int?,
         val deliveryPlace: String?,
@@ -136,14 +143,18 @@ fun BidNoticePurchaseItemSectionResult.toResponse() =
         bidNoticeId,
         businessType.name,
         status.name,
+        sectionCollectionState,
         sourceVersionAt,
         lastSuccessfulCollectedAt,
         BidNoticePurchaseItemSectionResponse.Summary(
             summary.itemCount,
             summary.totalQuantity,
+            summary.totalQuantityAvailability,
             summary.totalAmount,
+            summary.totalAmountAvailability,
             summary.minUnitPrice,
             summary.maxUnitPrice,
+            summary.unitPriceRangeAvailability,
         ),
         items.map {
             BidNoticePurchaseItemSectionResponse.Item(
@@ -157,6 +168,7 @@ fun BidNoticePurchaseItemSectionResult.toResponse() =
                 it.quantity,
                 it.unit,
                 it.unitPrice,
+                it.unitPriceAvailability,
                 it.deliveryDeadline,
                 it.deliveryDays,
                 it.deliveryPlace,

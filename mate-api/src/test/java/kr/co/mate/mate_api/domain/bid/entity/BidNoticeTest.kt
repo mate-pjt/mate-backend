@@ -29,13 +29,12 @@ class BidNoticeTest {
                     orderAgencyName = "기존 발주기관",
                     demandAgencyName = "기존 수요기관",
                     orderingRegionName = "서울특별시",
-                    budgetAmount = 10_000_000.wons,
-                    estimatedPrice = 9_000_000.wons,
+                    amountMetadata = BidNoticeAmountMetadata(10_000_000.wons, 9_000_000.wons),
                     contractMethod = ContractMethod.GENERAL,
                     successfulBidMethod = "적격심사",
                     lowerBoundRate = BigDecimal("87.745"),
                     bidMethod = "전자입찰",
-                    jointVentureMethod = "공동이행",
+                    jointSupplyMetadata = BidNoticeJointSupplyMetadata(methodName = "공동이행"),
                     noticeUrl = "https://example.com/original",
                 )
             val updated =
@@ -51,21 +50,23 @@ class BidNoticeTest {
                     orderAgencyName = "변경 발주기관",
                     demandAgencyName = "변경 수요기관",
                     orderingRegionName = "부산광역시",
-                    budgetAmount = 20_000_000.wons,
-                    estimatedPrice = 19_000_000.wons,
+                    amountMetadata = BidNoticeAmountMetadata(20_000_000.wons, 19_000_000.wons),
                     contractMethod = ContractMethod.LIMITED,
                     successfulBidMethod = "최저가",
                     lowerBoundRate = BigDecimal("86.500"),
                     isLocalRestricted = true,
                     isIndustryRestricted = true,
                     isSiteExplanationRequired = true,
-                    isJointVentureMandatory = true,
                     isPqRequired = true,
-                    isPerformanceRecordRequired = true,
-                    isCrossMarketAllowed = true,
+                    eligibilityMetadata =
+                        BidNoticeEligibilityMetadata(
+                            performanceCompetition = true,
+                            manufacturingRestrictionRequired = true,
+                            mutualMarketEntryAllowed = true,
+                        ),
                     isDetailedBid = true,
                     bidMethod = "직찰",
-                    jointVentureMethod = "분담이행",
+                    jointSupplyMetadata = BidNoticeJointSupplyMetadata(methodName = "분담이행"),
                     noticeUrl = "https://example.com/updated",
                 )
 
@@ -82,21 +83,20 @@ class BidNoticeTest {
             assertThat(original.orderAgencyName).isEqualTo("변경 발주기관")
             assertThat(original.demandAgencyName).isEqualTo("변경 수요기관")
             assertThat(original.orderingRegionName).isEqualTo("부산광역시")
-            assertThat(original.budgetAmount).isEqualTo(20_000_000.wons)
-            assertThat(original.estimatedPrice).isEqualTo(19_000_000.wons)
+            assertThat(original.amountMetadata.budgetAmount).isEqualTo(20_000_000.wons)
+            assertThat(original.amountMetadata.estimatedPrice).isEqualTo(19_000_000.wons)
             assertThat(original.contractMethod).isEqualTo(ContractMethod.LIMITED)
             assertThat(original.successfulBidMethod).isEqualTo("최저가")
             assertThat(original.lowerBoundRate).isEqualByComparingTo(BigDecimal("86.500"))
             assertThat(original.isLocalRestricted).isTrue()
             assertThat(original.isIndustryRestricted).isTrue()
             assertThat(original.isSiteExplanationRequired).isTrue()
-            assertThat(original.isJointVentureMandatory).isTrue()
             assertThat(original.isPqRequired).isTrue()
-            assertThat(original.isPerformanceRecordRequired).isTrue()
-            assertThat(original.isCrossMarketAllowed).isTrue()
+            assertThat(original.eligibilityMetadata.performanceCompetition).isTrue()
+            assertThat(original.eligibilityMetadata.mutualMarketEntryAllowed).isTrue()
             assertThat(original.isDetailedBid).isTrue()
             assertThat(original.bidMethod).isEqualTo("직찰")
-            assertThat(original.jointVentureMethod).isEqualTo("분담이행")
+            assertThat(original.jointSupplyMetadata.methodName).isEqualTo("분담이행")
             assertThat(original.noticeUrl).isEqualTo("https://example.com/updated")
         }
     }

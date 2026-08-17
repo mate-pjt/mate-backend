@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid.adminnotice
 
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeCompactDisplayStateResult
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeExclusionStatus
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListItemResult
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListMetadataResult
@@ -8,6 +9,10 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidN
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListResult
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
+import kr.co.mate.mate_api.application.service.bid.BidNoticeDisplayMetadataPolicy
+import kr.co.mate.mate_api.application.service.bid.BidNoticeSectionCollectionPolicy
+import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultDisplayPolicy
+import kr.co.mate.mate_api.application.service.bid.purchaseitem.BidNoticePurchaseItemDisplayPolicy
 import kr.co.mate.mate_api.application.service.bid.toListResult
 import kr.co.mate.mate_api.application.service.bid.toPageQuery
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
@@ -47,11 +52,42 @@ class AdminBidNoticeListQueryService(
                     factsById[notice.id]
                         ?: consistencyError("공개 목록의 active 공고 facts가 없습니다. bidNoticeId=${notice.id}")
                 val quality = qualityProjector.project(facts)
+                val baseAmountCollectionState = BidNoticeSectionCollectionPolicy.project(facts.baseAmountCollectionFacts)
+                val purchaseItemCollectionState =
+                    BidNoticeSectionCollectionPolicy.projectEnrichment(facts.purchaseItemCollectionFacts)
+                val bidResultDisplay = BidNoticeResultDisplayPolicy.project(facts.bidResultCollectionFacts, facts.bidResultHasResults)
                 AdminBidNoticeListItemResult(
                     notice = notice,
                     admin =
                         AdminBidNoticeListMetadataResult(
                             licenseLimitStatus = facts.licenseLimitStatus ?: BidNoticeEnrichmentStatus.UNKNOWN,
+                            displayState =
+                                AdminBidNoticeCompactDisplayStateResult(
+                                    licenseLimit = BidNoticeSectionCollectionPolicy.projectEnrichment(facts.licenseLimitDisplayFacts()),
+                                    participationRegion =
+                                        BidNoticeSectionCollectionPolicy.projectEnrichment(facts.participationRegionDisplayFacts()),
+                                    baseAmount = baseAmountCollectionState,
+                                    aValue = BidNoticeSectionCollectionPolicy.project(facts.aValueCollectionFacts),
+                                    purchaseItem = purchaseItemCollectionState,
+                                    purchaseItemStatus =
+                                        BidNoticePurchaseItemDisplayPolicy.contentStatus(
+                                            purchaseItemCollectionState.status,
+                                            facts.purchaseItemCollectionFacts.contentStatus,
+                                        ),
+                                    bidResult = bidResultDisplay.collectionState,
+                                    bidResultCompleteness = bidResultDisplay.completeness,
+                                    projectAmountAvailability =
+                                        BidNoticeDisplayMetadataPolicy.projectAmountAvailability(
+                                            facts.estimatedPrice != null,
+                                            facts.vatAmount != null,
+                                        ),
+                                    pureConstructionCostAvailability =
+                                        BidNoticeDisplayMetadataPolicy.pureConstructionCostAvailability(
+                                            facts.bidType,
+                                            baseAmountCollectionState.status,
+                                            facts.pureConstructionCost != null,
+                                        ),
+                                ),
                             dataQualityStatus = quality.status,
                             qualityIssueCount = quality.issues.size,
                             qualityIssueCodes = quality.issues.map { it.code },

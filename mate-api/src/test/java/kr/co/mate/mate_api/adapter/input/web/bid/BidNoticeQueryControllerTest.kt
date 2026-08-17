@@ -1,13 +1,22 @@
 package kr.co.mate.mate_api.adapter.input.web.bid
 
 import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticeListQueryParameterValidator
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionReasonCode
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionFreshness
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.application.port.input.bid.notice.BidNoticeQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeJointSupplyAgreementReceiptType
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeMetadataAvailability
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeRegionalMandatoryStatus
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BooleanMetadata
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
@@ -297,7 +306,7 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.amount.hasAValue").doesNotExist())
             .andExpect(jsonPath("$.data.agencies.noticeAgency.name").value("대전보건대학교"))
             .andExpect(jsonPath("$.data.eligibility.isLocalRestricted").value(true))
-            .andExpect(jsonPath("$.data.eligibility.contractMethod").value("LIMITED"))
+            .andExpect(jsonPath("$.data.procedure.contractMethod").value("LIMITED"))
             .andExpect(jsonPath("$.data.eligibility.industries").isEmpty)
             .andExpect(jsonPath("$.data.eligibility.participationRegions").isEmpty)
             .andExpect(jsonPath("$.data.schedule.bidCloseAt").value("2026-07-01T10:00:00+09:00"))
@@ -344,10 +353,10 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.agencies.noticeAgency.name").value(nullValue()))
             .andExpect(jsonPath("$.data.agencies.demandAgency.name").value(nullValue()))
             .andExpect(jsonPath("$.data.agencies.orderingRegionName").value(nullValue()))
-            .andExpect(jsonPath("$.data.eligibility.bidMethod").value(nullValue()))
-            .andExpect(jsonPath("$.data.eligibility.contractMethod").value(nullValue()))
-            .andExpect(jsonPath("$.data.eligibility.successfulBidMethod").value(nullValue()))
-            .andExpect(jsonPath("$.data.eligibility.jointVentureMethod").value(nullValue()))
+            .andExpect(jsonPath("$.data.procedure.bidMethod").value(nullValue()))
+            .andExpect(jsonPath("$.data.procedure.contractMethod").value(nullValue()))
+            .andExpect(jsonPath("$.data.procedure.successfulBidMethod").value(nullValue()))
+            .andExpect(jsonPath("$.data.jointSupply.methodName").value(nullValue()))
             .andExpect(jsonPath("$.data.eligibility.industries").isEmpty)
             .andExpect(jsonPath("$.data.eligibility.participationRegions").isEmpty)
             .andExpect(jsonPath("$.data.schedule.bidBeginAt").value(nullValue()))
@@ -539,16 +548,34 @@ class BidNoticeQueryControllerTest {
                     noticeChangedAt = LocalDateTime.of(2026, 8, 11, 14, 30),
                     changeReason = "공동수급협정서 접수 여부 변경",
                     noticeUrl = "https://example.com/notice",
+                    referenceNumber = null,
                 ),
             amount =
                 BidNoticeDetailResult.Amount(
                     budgetAmount = Money.wons(83_100_000L),
                     estimatedPrice = Money.wons(80_900_909L),
+                    vatAmount = null,
+                    projectAmount = null,
+                    projectAmountAvailability = BidNoticeValueAvailability.INCOMPLETE_INPUT,
+                    priceDecisionMethod = null,
                     basePrice = null,
                     baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
+                    baseAmountCollectionState = notRequestedState(),
                     aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
+                    aValueCollectionState = notRequestedState(),
                     lowerBoundRate = BigDecimal("87.745"),
                     pureConstructionCost = Money.wons(10_355_375L),
+                    pureConstructionCostAvailability = BidNoticeValueAvailability.PROVIDED,
+                ),
+            procedure =
+                BidNoticeDetailResult.Procedure(
+                    bidMethod = "전자입찰",
+                    contractMethod = ContractMethod.LIMITED,
+                    successfulBidMethod = "적격심사",
+                    successfulBidMethodStandard = null,
+                    internationalBid = BooleanMetadata(false, BidNoticeMetadataAvailability.PROVIDED),
+                    rebidAllowed = BooleanMetadata(false, BidNoticeMetadataAvailability.PROVIDED),
+                    bidSecurityCreditorName = null,
                 ),
             agencies =
                 BidNoticeDetailResult.Agencies(
@@ -571,15 +598,23 @@ class BidNoticeQueryControllerTest {
                     isLocalRestricted = true,
                     isIndustryRestricted = false,
                     isSiteExplanationRequired = false,
-                    isJointVentureMandatory = false,
                     isPqRequired = false,
-                    isPerformanceRecordRequired = false,
-                    isCrossMarketAllowed = false,
+                    performanceCompetition = BooleanMetadata(false, BidNoticeMetadataAvailability.PROVIDED),
+                    manufacturingRestriction = BooleanMetadata(null, BidNoticeMetadataAvailability.NOT_APPLICABLE),
+                    mutualMarketEntry = BooleanMetadata(false, BidNoticeMetadataAvailability.PROVIDED),
                     isDetailedBid = false,
-                    bidMethod = "전자입찰",
-                    contractMethod = ContractMethod.LIMITED,
-                    successfulBidMethod = "적격심사",
-                    jointVentureMethod = null,
+                    licenseLimitCollectionState = notRequestedState(),
+                    participationRegionCollectionState = notRequestedState(),
+                ),
+            jointSupply =
+                BidNoticeDetailResult.JointSupply(
+                    methodCode = null,
+                    methodName = null,
+                    agreementReceiptMethod = null,
+                    agreementReceiptType = BidNoticeJointSupplyAgreementReceiptType.NOT_PROVIDED,
+                    agreementDeadlineAt = null,
+                    agreementDeadlineAvailability = BidNoticeMetadataAvailability.NOT_PROVIDED,
+                    regionalMandatoryStatus = BidNoticeRegionalMandatoryStatus.NOT_PROVIDED,
                 ),
             schedule =
                 BidNoticeDetailResult.Schedule(
@@ -618,12 +653,14 @@ class BidNoticeQueryControllerTest {
                     demandAgency = result.agencies.demandAgency.copy(name = null),
                     orderingRegionName = null,
                 ),
-            eligibility =
-                result.eligibility.copy(
+            procedure =
+                result.procedure.copy(
                     bidMethod = null,
                     contractMethod = null,
                     successfulBidMethod = null,
-                    jointVentureMethod = null,
+                ),
+            eligibility =
+                result.eligibility.copy(
                     industries = emptyList(),
                     participationRegions = emptyList(),
                 ),
@@ -636,4 +673,14 @@ class BidNoticeQueryControllerTest {
             originalNotice = result.originalNotice.copy(available = false, noticeUrl = null),
         )
     }
+
+    private fun notRequestedState() =
+        BidNoticeSectionCollectionState(
+            status = BidNoticeSectionCollectionStatus.NOT_REQUESTED,
+            reasonCode = BidNoticeSectionCollectionReasonCode.NO_COLLECTION_REQUEST,
+            freshness = BidNoticeSectionFreshness.NO_SUCCESS,
+            lastAttemptedAt = null,
+            lastSuccessfulAt = null,
+            sourceVersionAt = null,
+        )
 }

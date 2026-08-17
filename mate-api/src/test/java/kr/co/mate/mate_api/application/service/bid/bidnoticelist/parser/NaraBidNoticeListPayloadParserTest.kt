@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_ENVELOPE
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_NOTICE_KIND
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_NUMBER
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_OFFICIAL_DISPLAY_METADATA
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_SOURCE_VERSION
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.ITEM_NOT_OBJECT
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_NO
@@ -32,6 +33,7 @@ class NaraBidNoticeListPayloadParserTest {
             NaraBidNoticeAttachmentUrlPolicy(),
             NaraBidNoticeListMetadataNormalizer(NaraBidNoticeDetailUrlPolicy()),
             NaraBidNoticeListDisplayMetadataNormalizer(),
+            NaraBidNoticeOfficialMetadataNormalizer(),
         )
     private val jsonMapper = JsonMapper.builder().build()
 
@@ -477,6 +479,50 @@ class NaraBidNoticeListPayloadParserTest {
         assertThat(result.itemFailures[0].sourceItemKey).isEqualTo("2026000001:00")
         assertThat(result.parsedItems).hasSize(1)
         assertThat(result.parsedItems[0].sourceItemKey).isEqualTo("2026000002:01")
+    }
+
+    @Test
+    @DisplayName("공식 표시 메타데이터를 parsed item에 연결하고 공사 예산 원천을 구분한다")
+    fun parse_officialDisplayMetadata_mapsNormalizedValues() {
+        val item =
+            validItem(
+                "2026000001",
+                "00",
+                extraFields =
+                    """
+                    "bdgtAmt":"3000",
+                    "VAT":"200",
+                    "intrbidYn":"N",
+                    "rgnDutyJntcontrctYn":"N",
+                    "cmmnSpldmdAgrmntClseDt":"2026-08-15 18:30"
+                    """.trimIndent(),
+            )
+
+        val result = parseConstruction(successPayload(""""items":{"item":$item}"""))
+
+        assertThat(result.itemFailures).isEmpty()
+        val parsed = result.parsedItems.single()
+        assertThat(parsed.amountMetadata.budgetAmount?.longValue()).isEqualTo(3_000L)
+        assertThat(parsed.amountMetadata.estimatedPrice?.longValue()).isEqualTo(2_000L)
+        assertThat(parsed.amountMetadata.vatAmount?.longValue()).isEqualTo(200L)
+        assertThat(parsed.procedureMetadata.internationalBid).isFalse()
+        assertThat(parsed.jointSupplyMetadata.regionalMandatoryRule?.name).isEqualTo("REFER_TO_NOTICE")
+        assertThat(parsed.jointSupplyMetadata.agreementDeadlineAt?.second).isZero()
+    }
+
+    @Test
+    @DisplayName("공식 표시 메타데이터 오류 item만 격리하고 raw 원문과 정상 item을 보존한다")
+    fun parse_invalidOfficialDisplayMetadata_isolatesFailureAndContinues() {
+        val invalid = validItem("2026000001", "00", extraFields = """"intrbidYn":"y"""")
+        val normal = validItem("2026000002", "01")
+        val result = parseConstruction(successPayload(""""items":{"item":[$invalid,$normal]}"""))
+
+        val failure = result.itemFailures.single()
+        assertThat(failure.errorCode).isEqualTo(INVALID_OFFICIAL_DISPLAY_METADATA)
+        assertThat(failure.errorField).isEqualTo("intrbidYn")
+        assertThat(failure.sourceItemKey).isEqualTo("2026000001:00")
+        assertThat(failure.rawItemJson.path("intrbidYn").stringValue()).isEqualTo("y")
+        assertThat(result.parsedItems.single().sourceItemKey).isEqualTo("2026000002:01")
     }
 
     @Test

@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.result.IndustrySumm
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.ParticipationRegionSummaryResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDisplayFactsReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeIndustryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeParticipationRegionReadModel
@@ -106,8 +107,12 @@ private fun BidNoticeSummaryReadModel.toSummaryResult(): BidNoticeSummaryResult 
  *
  * Q3 상세 API에서 controller response mapper가 이 result를 받아 web DTO로 한 번 더 변환한다.
  */
-internal fun BidNoticeDetailReadModel.toDetailResult(): BidNoticeDetailResult =
-    BidNoticeDetailResult(
+internal fun BidNoticeDetailReadModel.toDetailResult(facts: BidNoticeDisplayFactsReadModel): BidNoticeDetailResult {
+    val baseAmountCollectionState = BidNoticeSectionCollectionPolicy.project(facts.baseAmountCollectionFacts)
+    val aValueCollectionState = BidNoticeSectionCollectionPolicy.project(facts.aValueCollectionFacts)
+    val licenseLimitCollectionState = BidNoticeSectionCollectionPolicy.projectEnrichment(facts.licenseLimitCollectionFacts)
+    val participationRegionCollectionState = BidNoticeSectionCollectionPolicy.projectEnrichment(facts.participationRegionCollectionFacts)
+    return BidNoticeDetailResult(
         id = id,
         sourceKey =
             BidNoticeDetailResult.SourceKey(
@@ -122,16 +127,55 @@ internal fun BidNoticeDetailReadModel.toDetailResult(): BidNoticeDetailResult =
                 noticeChangedAt = noticeChangedAt,
                 changeReason = changeReason,
                 noticeUrl = noticeUrl,
+                referenceNumber = procedureMetadata.referenceNumber,
             ),
         amount =
             BidNoticeDetailResult.Amount(
-                budgetAmount = budgetAmount,
-                estimatedPrice = estimatedPrice,
+                budgetAmount = amountMetadata.budgetAmount,
+                estimatedPrice = amountMetadata.estimatedPrice,
+                vatAmount = amountMetadata.vatAmount,
+                projectAmount =
+                    BidNoticeDisplayMetadataPolicy.projectAmount(
+                        amountMetadata.estimatedPrice,
+                        amountMetadata.vatAmount,
+                    ),
+                projectAmountAvailability =
+                    BidNoticeDisplayMetadataPolicy.projectAmountAvailability(
+                        amountMetadata.estimatedPrice,
+                        amountMetadata.vatAmount,
+                    ),
+                priceDecisionMethod = amountMetadata.priceDecisionMethodName,
                 basePrice = basePrice,
                 baseAmountPublicationStatus = baseAmountPublicationStatus,
+                baseAmountCollectionState = baseAmountCollectionState,
                 aValueAcquisitionStatus = aValueAcquisitionStatus,
+                aValueCollectionState = aValueCollectionState,
                 lowerBoundRate = lowerBoundRate,
                 pureConstructionCost = pureConstructionCost,
+                pureConstructionCostAvailability =
+                    BidNoticeDisplayMetadataPolicy.pureConstructionCostAvailability(
+                        bidType,
+                        baseAmountCollectionState.status,
+                        pureConstructionCost,
+                    ),
+            ),
+        procedure =
+            BidNoticeDetailResult.Procedure(
+                bidMethod = bidMethod,
+                contractMethod = contractMethod,
+                successfulBidMethod = successfulBidMethod,
+                successfulBidMethodStandard = procedureMetadata.successfulBidMethodStandard,
+                internationalBid =
+                    BidNoticeDisplayMetadataPolicy.booleanMetadata(
+                        procedureMetadata.internationalBid,
+                        applicable = true,
+                    ),
+                rebidAllowed =
+                    BidNoticeDisplayMetadataPolicy.booleanMetadata(
+                        procedureMetadata.rebidAllowed,
+                        applicable = true,
+                    ),
+                bidSecurityCreditorName = procedureMetadata.bidSecurityCreditorName,
             ),
         agencies =
             BidNoticeDetailResult.Agencies(
@@ -154,21 +198,49 @@ internal fun BidNoticeDetailReadModel.toDetailResult(): BidNoticeDetailResult =
                 isLocalRestricted = isLocalRestricted,
                 isIndustryRestricted = isIndustryRestricted,
                 isSiteExplanationRequired = isSiteExplanationRequired,
-                isJointVentureMandatory = isJointVentureMandatory,
                 isPqRequired = isPqRequired,
-                isPerformanceRecordRequired = isPerformanceRecordRequired,
-                isCrossMarketAllowed = isCrossMarketAllowed,
+                performanceCompetition =
+                    BidNoticeDisplayMetadataPolicy.booleanMetadata(
+                        eligibilityMetadata.performanceCompetition,
+                        applicable = bidType != kr.co.mate.mate_api.domain.bid.entity.enums.BidType.GOODS,
+                    ),
+                manufacturingRestriction =
+                    BidNoticeDisplayMetadataPolicy.booleanMetadata(
+                        eligibilityMetadata.manufacturingRestrictionRequired,
+                        applicable = bidType != kr.co.mate.mate_api.domain.bid.entity.enums.BidType.CONSTRUCTION,
+                    ),
+                mutualMarketEntry =
+                    BidNoticeDisplayMetadataPolicy.booleanMetadata(
+                        eligibilityMetadata.mutualMarketEntryAllowed,
+                        applicable = bidType == kr.co.mate.mate_api.domain.bid.entity.enums.BidType.CONSTRUCTION,
+                    ),
                 isDetailedBid = isDetailedBid,
-                bidMethod = bidMethod,
-                contractMethod = contractMethod,
-                successfulBidMethod = successfulBidMethod,
-                jointVentureMethod = jointVentureMethod,
                 industries = industries.map { it.toDetailResult() },
                 licenseLimitStatus = licenseLimitStatus,
+                licenseLimitCollectionState = licenseLimitCollectionState,
                 participationRegionStatus = participationRegionStatus,
+                participationRegionCollectionState = participationRegionCollectionState,
                 participationRegionDisplayName = participationRegionDisplayName,
                 participationRegions = participationRegions.map { it.toDetailResult() },
             ),
+        jointSupply =
+            jointSupplyMetadata.let { metadata ->
+                val receiptType = BidNoticeDisplayMetadataPolicy.agreementReceiptType(metadata.agreementReceiptMethod)
+                BidNoticeDetailResult.JointSupply(
+                    methodCode = metadata.methodCode,
+                    methodName = metadata.methodName,
+                    agreementReceiptMethod = metadata.agreementReceiptMethod,
+                    agreementReceiptType = receiptType,
+                    agreementDeadlineAt = metadata.agreementDeadlineAt,
+                    agreementDeadlineAvailability =
+                        BidNoticeDisplayMetadataPolicy.agreementDeadlineAvailability(
+                            metadata.agreementDeadlineAt != null,
+                            receiptType,
+                        ),
+                    regionalMandatoryStatus =
+                        BidNoticeDisplayMetadataPolicy.regionalMandatoryStatus(bidType, metadata.regionalMandatoryRule),
+                )
+            },
         schedule =
             BidNoticeDetailResult.Schedule(
                 noticePublishedAt = noticePublishedAt,
@@ -183,6 +255,7 @@ internal fun BidNoticeDetailReadModel.toDetailResult(): BidNoticeDetailResult =
                 noticeUrl = noticeUrl,
             ),
     )
+}
 
 private fun BidNoticeParticipationRegionReadModel.toSummaryResult(): ParticipationRegionSummaryResult =
     ParticipationRegionSummaryResult(

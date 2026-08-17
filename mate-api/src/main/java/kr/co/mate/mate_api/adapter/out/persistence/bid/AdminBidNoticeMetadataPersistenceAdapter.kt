@@ -1,12 +1,15 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeBaseAValueFactsReader
-import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeBidResultFactsReader
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeCoreCollectionFactsReader
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeEnrichmentFactsReader
-import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticePurchaseFactsReader
+import kr.co.mate.mate_api.adapter.out.persistence.bid.purchaseitem.BidNoticePurchaseItemCollectionFactsReader
+import kr.co.mate.mate_api.adapter.out.persistence.bidresult.BidNoticeResultCollectionFactsReader
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeFactsReadModel
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.springframework.stereotype.Repository
 
 /** 독립 reader의 현재 공고 facts를 page 단위 read model로 결합한다. */
@@ -14,9 +17,9 @@ import org.springframework.stereotype.Repository
 internal class AdminBidNoticeMetadataPersistenceAdapter(
     private val coreReader: AdminBidNoticeCoreCollectionFactsReader,
     private val enrichmentReader: AdminBidNoticeEnrichmentFactsReader,
-    private val purchaseReader: AdminBidNoticePurchaseFactsReader,
+    private val purchaseReader: BidNoticePurchaseItemCollectionFactsReader,
     private val baseAValueReader: AdminBidNoticeBaseAValueFactsReader,
-    private val bidResultReader: AdminBidNoticeBidResultFactsReader,
+    private val bidResultReader: BidNoticeResultCollectionFactsReader,
 ) : AdminBidNoticeFactsPort {
     override fun findByBidNoticeIds(bidNoticeIds: Set<Long>): Map<Long, AdminBidNoticeFactsReadModel> {
         if (bidNoticeIds.isEmpty()) return emptyMap()
@@ -33,11 +36,15 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
             val purchase = purchases[bidNoticeId]
             val baseAValue = baseAValues[bidNoticeId]
             val bidResult = bidResults[bidNoticeId]
+            val runId = latestRun?.id
             AdminBidNoticeFactsReadModel(
                 bidNoticeId = bidNoticeId,
                 bidType = notice.bidType,
                 noticePublishedAt = notice.noticePublishedAt,
                 contractMethod = notice.contractMethod,
+                estimatedPrice = notice.estimatedPrice,
+                vatAmount = notice.vatAmount,
+                pureConstructionCost = baseAValue?.pureConstructionCost,
                 updatedAt = notice.updatedAt,
                 latestCollectionRunId = latestRun?.id,
                 latestCollectionRunStatus = latestRun?.status,
@@ -52,16 +59,82 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
                 currentRunOperationJobs = latestRun?.let { core.currentRunJobs[it.id].orEmpty() }.orEmpty(),
                 participationRegionStatus = enrichment?.participationRegionStatus,
                 licenseLimitStatus = enrichment?.licenseLimitStatus,
+                participationRegionCollectionFacts =
+                    enrichmentCollectionFacts(
+                        runId,
+                        core,
+                        NaraCollectionRunOperation.PARTICIPATION_REGION,
+                        enrichment?.participationRegionStatus,
+                        enrichment?.participationRegionCollectionRunId,
+                        enrichment?.participationRegionProcessedAt,
+                    ),
+                licenseLimitCollectionFacts =
+                    enrichmentCollectionFacts(
+                        runId,
+                        core,
+                        NaraCollectionRunOperation.LICENSE_LIMIT,
+                        enrichment?.licenseLimitStatus,
+                        enrichment?.licenseLimitCollectionRunId,
+                        enrichment?.licenseLimitProcessedAt,
+                    ),
                 regionMappingReviewCount = enrichment?.regionMappingReviewCount ?: 0,
-                purchaseItemState = purchase?.state,
+                purchaseItemState =
+                    purchase?.let {
+                        kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeCurrentFeatureState(
+                            it.hasCurrentFailure,
+                            it.lastSourceJobStatus,
+                        )
+                    },
+                purchaseItemCollectionFacts = purchase?.collectionFacts ?: BidNoticeSectionCollectionFacts(false),
                 baseAmountPublicationStatus = baseAValue?.baseAmountPublicationStatus,
                 baseAmountSourceJobStatus = baseAValue?.baseAmountSourceJobStatus,
+                baseAmountCollectionFacts = baseAValue?.baseAmountCollectionFacts ?: BidNoticeSectionCollectionFacts(false),
                 aValueAcquisitionStatus = baseAValue?.aValueAcquisitionStatus,
                 aValueSourceJobStatus = baseAValue?.aValueSourceJobStatus,
-                bidResultState = bidResult?.state,
+                aValueCollectionFacts = baseAValue?.aValueCollectionFacts ?: BidNoticeSectionCollectionFacts(false),
+                bidResultState =
+                    bidResult?.let {
+                        kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeCurrentFeatureState(
+                            it.hasCurrentFailure,
+                            it.lastSourceJobStatus,
+                        )
+                    },
+                bidResultCollectionFacts = bidResult?.collectionFacts ?: BidNoticeSectionCollectionFacts(false),
+                bidResultHasResults = bidResult?.hasResults ?: false,
             )
         }
     }
 
     override fun findByBidNoticeId(bidNoticeId: Long): AdminBidNoticeFactsReadModel? = findByBidNoticeIds(setOf(bidNoticeId))[bidNoticeId]
+
+    private fun enrichmentCollectionFacts(
+        latestRunId: Long?,
+        core: kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeCoreCollectionFacts,
+        operation: NaraCollectionRunOperation,
+        contentStatus: kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus?,
+        contentRunId: Long?,
+        processedAt: java.time.OffsetDateTime?,
+    ): BidNoticeSectionCollectionFacts {
+        val operationFacts = latestRunId?.let { core.currentRunOperations[it]?.get(operation) }
+        val jobs = latestRunId?.let { core.currentRunJobs[it]?.get(operation) }
+        val jobStatus =
+            when {
+                jobs == null -> null
+                jobs.failedCount == jobs.totalCount && jobs.totalCount > 0 -> NaraSourcePayloadJobStatus.FAILED
+                jobs.failedCount > 0 || jobs.partiallyProcessedCount > 0 -> NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED
+                jobs.pendingCount > 0 -> NaraSourcePayloadJobStatus.RECEIVED
+                jobs.totalCount > 0 -> NaraSourcePayloadJobStatus.PROCESSED
+                else -> null
+            }
+        return BidNoticeSectionCollectionFacts(
+            requestExists = operationFacts != null,
+            operationStatus = operationFacts?.status,
+            sourceJobStatus = jobStatus,
+            contentStatus = contentStatus,
+            currentAttemptMatchesContent = latestRunId != null && latestRunId == contentRunId,
+            lastAttemptedAt = operationFacts?.updatedAt,
+            lastSuccessfulAt = processedAt,
+            sourceVersionAt = null,
+        )
+    }
 }

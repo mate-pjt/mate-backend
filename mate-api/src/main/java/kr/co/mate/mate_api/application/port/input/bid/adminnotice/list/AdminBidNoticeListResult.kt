@@ -3,6 +3,9 @@ package kr.co.mate.mate_api.application.port.input.bid.adminnotice.list
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.management.AdminBidNoticeAction
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminBidNoticeDataQualityStatus
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminBidNoticeQualityIssueCode
+import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionCompleteness
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import java.time.OffsetDateTime
@@ -26,6 +29,7 @@ data class AdminBidNoticeListItemResult(
 
 data class AdminBidNoticeListMetadataResult(
     val licenseLimitStatus: BidNoticeEnrichmentStatus,
+    val displayState: AdminBidNoticeCompactDisplayStateResult,
     val dataQualityStatus: AdminBidNoticeDataQualityStatus,
     val qualityIssueCount: Int,
     val qualityIssueCodes: List<AdminBidNoticeQualityIssueCode>,
@@ -36,6 +40,19 @@ data class AdminBidNoticeListMetadataResult(
     val revision: String,
     val exclusionStatus: AdminBidNoticeExclusionStatus,
     val availableActions: List<AdminBidNoticeAction>,
+)
+
+data class AdminBidNoticeCompactDisplayStateResult(
+    val licenseLimit: BidNoticeSectionCollectionState,
+    val participationRegion: BidNoticeSectionCollectionState,
+    val baseAmount: BidNoticeSectionCollectionState,
+    val aValue: BidNoticeSectionCollectionState,
+    val purchaseItem: BidNoticeSectionCollectionState,
+    val purchaseItemStatus: BidNoticeEnrichmentStatus,
+    val bidResult: BidNoticeSectionCollectionState,
+    val projectAmountAvailability: BidNoticeValueAvailability,
+    val pureConstructionCostAvailability: BidNoticeValueAvailability,
+    val bidResultCompleteness: BidNoticeResultSectionCompleteness,
 )
 
 enum class AdminBidNoticeExclusionStatus {

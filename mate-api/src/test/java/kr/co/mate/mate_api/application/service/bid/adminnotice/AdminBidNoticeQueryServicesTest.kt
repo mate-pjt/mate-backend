@@ -4,6 +4,10 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.audit.AdminBid
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.management.AdminBidNoticeManagementQuery
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminBidNoticeQualityQuery
+import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionCompleteness
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionFreshness
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditAction
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditEventPageReadModel
@@ -18,6 +22,7 @@ import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidN
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
@@ -26,6 +31,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -85,6 +91,16 @@ class AdminBidNoticeQueryServicesTest {
         assertThat(item.notice.id).isEqualTo(17L)
         assertThat(item.admin.dataQualityStatus.name).isEqualTo("HEALTHY")
         assertThat(item.admin.qualityIssueCount).isZero()
+        assertThat(item.admin.displayState.licenseLimit.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
+        assertThat(item.admin.displayState.participationRegion.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
+        assertThat(item.admin.displayState.baseAmount.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
+        assertThat(item.admin.displayState.aValue.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
+        assertThat(item.admin.displayState.purchaseItem.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
+        assertThat(item.admin.displayState.bidResult.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
+        assertThat(item.admin.displayState.bidResult.freshness).isEqualTo(BidNoticeSectionFreshness.CURRENT)
+        assertThat(item.admin.displayState.bidResultCompleteness).isEqualTo(BidNoticeResultSectionCompleteness.RESULTS_AVAILABLE)
+        assertThat(item.admin.displayState.projectAmountAvailability).isEqualTo(BidNoticeValueAvailability.PROVIDED)
+        assertThat(item.admin.displayState.pureConstructionCostAvailability).isEqualTo(BidNoticeValueAvailability.NOT_APPLICABLE)
         assertThat(item.admin.revision).isEqualTo("17:${UPDATED_AT.toInstant().toEpochMilli()}")
         assertThat(item.admin.availableActions.map { it.name }).containsExactly(
             "RECOLLECT_PURCHASE_ITEMS",
@@ -303,6 +319,8 @@ class AdminBidNoticeQueryServicesTest {
             bidType = BidType.GOODS,
             noticePublishedAt = UPDATED_AT.minusDays(1),
             contractMethod = ContractMethod.GENERAL,
+            estimatedPrice = 100L,
+            vatAmount = 10L,
             updatedAt = UPDATED_AT,
             latestCollectionRunId = 900L,
             latestCollectionRunStatus = NaraCollectionRunStatus.COMPLETED,
@@ -311,15 +329,37 @@ class AdminBidNoticeQueryServicesTest {
             currentRunOperationJobs = NaraCollectionRunOperation.entries.associateWith { completeJobs },
             participationRegionStatus = BidNoticeEnrichmentStatus.HAS_ROWS,
             licenseLimitStatus = BidNoticeEnrichmentStatus.NO_ROWS,
+            participationRegionCollectionFacts = successfulEnrichmentFacts(BidNoticeEnrichmentStatus.HAS_ROWS),
+            licenseLimitCollectionFacts = successfulEnrichmentFacts(BidNoticeEnrichmentStatus.NO_ROWS),
             regionMappingReviewCount = 0,
             purchaseItemState = AdminBidNoticeCurrentFeatureState(false, NaraSourcePayloadJobStatus.PROCESSED),
+            purchaseItemCollectionFacts = successfulEnrichmentFacts(BidNoticeEnrichmentStatus.HAS_ROWS),
             baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
             baseAmountSourceJobStatus = NaraSourcePayloadJobStatus.PROCESSED,
+            baseAmountCollectionFacts = successfulFacts(),
             aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.PUBLISHED,
             aValueSourceJobStatus = NaraSourcePayloadJobStatus.PROCESSED,
+            aValueCollectionFacts = successfulFacts(),
             bidResultState = AdminBidNoticeCurrentFeatureState(false, NaraSourcePayloadJobStatus.PROCESSED),
+            bidResultCollectionFacts = successfulFacts(),
+            bidResultHasResults = true,
         )
     }
+
+    private fun successfulFacts() =
+        BidNoticeSectionCollectionFacts(
+            requestExists = true,
+            sourceJobStatus = NaraSourcePayloadJobStatus.PROCESSED,
+            currentAttemptMatchesContent = true,
+            lastAttemptedAt = UPDATED_AT.minusHours(1),
+            lastSuccessfulAt = UPDATED_AT.minusHours(1),
+        )
+
+    private fun successfulEnrichmentFacts(contentStatus: BidNoticeEnrichmentStatus) =
+        successfulFacts().copy(
+            operationStatus = NaraCollectionRunOperationStatus.COMPLETED,
+            contentStatus = contentStatus,
+        )
 
     private companion object {
         val CLOCK: Clock = Clock.fixed(OffsetDateTime.parse("2026-08-14T09:00:00Z").toInstant(), ZoneOffset.UTC)

@@ -6,6 +6,11 @@ import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticePurchaseItemMa
 import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticePurchaseItemManualCollectionCreateRequest
 import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticePurchaseItemManualCollectionFailureRequest
 import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticePurchaseItemSourcePayloadIngestRequest
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionReasonCode
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionFreshness
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemCollectionFailureResult
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionClaimResult
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionCreateCommand
@@ -63,16 +68,35 @@ class BidNoticePurchaseItemControllersTest {
             BidNoticePurchaseItemQueryController { query ->
                 captured = query
                 BidNoticePurchaseItemSectionResult(
-                    query.bidNoticeId,
-                    BidType.GOODS,
-                    BidNoticeEnrichmentStatus.FETCH_FAILED,
-                    null,
-                    null,
-                    BidNoticePurchaseItemSectionResult.Summary(101, null, null, null, null),
-                    emptyList(),
-                    query.page,
-                    query.size,
-                    101,
+                    bidNoticeId = query.bidNoticeId,
+                    businessType = BidType.GOODS,
+                    status = BidNoticeEnrichmentStatus.FETCH_FAILED,
+                    sourceVersionAt = null,
+                    lastSuccessfulCollectedAt = null,
+                    summary =
+                        BidNoticePurchaseItemSectionResult.Summary(
+                            itemCount = 101,
+                            totalQuantity = null,
+                            totalQuantityAvailability = BidNoticeValueAvailability.NOT_EVALUATED,
+                            totalAmount = null,
+                            minUnitPrice = null,
+                            maxUnitPrice = null,
+                            totalAmountAvailability = BidNoticeValueAvailability.NOT_EVALUATED,
+                            unitPriceRangeAvailability = BidNoticeValueAvailability.NOT_EVALUATED,
+                        ),
+                    items = emptyList(),
+                    page = query.page,
+                    size = query.size,
+                    totalElements = 101,
+                    sectionCollectionState =
+                        BidNoticeSectionCollectionState(
+                            BidNoticeSectionCollectionStatus.FAILED,
+                            BidNoticeSectionCollectionReasonCode.SOURCE_PROCESSING_FAILED,
+                            BidNoticeSectionFreshness.NO_SUCCESS,
+                            null,
+                            null,
+                            null,
+                        ),
                 )
             }
 

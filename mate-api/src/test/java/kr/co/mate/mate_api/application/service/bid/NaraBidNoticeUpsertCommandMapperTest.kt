@@ -1,9 +1,13 @@
 package kr.co.mate.mate_api.application.service.bid
 
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeAmountMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
+import kr.co.mate.mate_api.domain.bid.entity.RegionalMandatoryJointContractRule
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.domain.common.vo.Money
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -34,6 +38,15 @@ class NaraBidNoticeUpsertCommandMapperTest {
                 contractMethod = ContractMethod.GENERAL,
                 successfulBidMethod = null,
                 lowerBoundRate = BigDecimal("87.745"),
+                amountMetadata =
+                    BidNoticeAmountMetadata(
+                        budgetAmount = Money.wons(150_000L),
+                        estimatedPrice = Money.wons(120_000L),
+                    ),
+                jointSupplyMetadata =
+                    BidNoticeJointSupplyMetadata(
+                        regionalMandatoryRule = RegionalMandatoryJointContractRule.APPLICABLE,
+                    ),
                 status = BidNoticeStatus.NORMAL,
                 noticeChangedAt = null,
                 changeReason = null,
@@ -76,11 +89,11 @@ class NaraBidNoticeUpsertCommandMapperTest {
         assertThat(command.orderAgencyName).isEqualTo("원본 공고기관")
         assertThat(command.demandAgencyName).isEqualTo("원본 수요기관")
         assertThat(command.orderingRegionName).isEqualTo("경상남도 밀양시")
-        assertThat(command.budgetAmount?.longValue()).isEqualTo(150_000L)
-        assertThat(command.estimatedPrice?.longValue()).isEqualTo(120_000L)
+        assertThat(command.amountMetadata.budgetAmount?.longValue()).isEqualTo(150_000L)
+        assertThat(command.amountMetadata.estimatedPrice?.longValue()).isEqualTo(120_000L)
         assertThat(command.lowerBoundRate).isEqualByComparingTo(BigDecimal("87.745"))
         assertThat(command.isLocalRestricted).isTrue()
-        assertThat(command.isJointVentureMandatory).isTrue()
+        assertThat(command.jointSupplyMetadata.regionalMandatoryRule).isEqualTo(RegionalMandatoryJointContractRule.APPLICABLE)
         assertThat(command.isPqRequired).isTrue()
         assertThat(command.isDetailedBid).isTrue()
         assertThat(command.bidMethod).isEqualTo("전자입찰")
@@ -99,10 +112,9 @@ class NaraBidNoticeUpsertCommandMapperTest {
         assertThat(command.orderAgencyName).isEqualTo("")
         assertThat(command.demandAgencyName).isEqualTo("")
         assertThat(command.orderingRegionName).isNull()
-        assertThat(command.budgetAmount?.longValue()).isEqualTo(0L)
-        assertThat(command.estimatedPrice?.longValue()).isEqualTo(0L)
+        assertThat(command.amountMetadata.budgetAmount).isNull()
+        assertThat(command.amountMetadata.estimatedPrice).isNull()
         assertThat(command.isLocalRestricted).isFalse()
-        assertThat(command.isJointVentureMandatory).isFalse()
         assertThat(command.isPqRequired).isFalse()
         assertThat(command.isDetailedBid).isFalse()
         assertThat(command.bidMethod).isEqualTo("")
@@ -239,8 +251,8 @@ class NaraBidNoticeUpsertCommandMapperTest {
         val command = parsedItem.toUpsertCommand()
 
         assertThat(command.bidBeginDate).isNull()
-        assertThat(command.budgetAmount?.longValue()).isEqualTo(0L)
-        assertThat(command.estimatedPrice?.longValue()).isEqualTo(0L)
+        assertThat(command.amountMetadata.budgetAmount).isNull()
+        assertThat(command.amountMetadata.estimatedPrice).isNull()
     }
 
     private fun parsedItem(

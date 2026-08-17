@@ -20,12 +20,14 @@ import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ENRICHMENT_STATUSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_GROUPS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PURCHASE_ITEM_SECTION_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PURCHASE_ITEM_SOURCE_PAYLOADS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PURCHASE_ITEM_TARGET_PAYLOADS
@@ -34,6 +36,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_SO
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_SOURCE_PAYLOADS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_NOTICES
+import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_OPERATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
 import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
 import org.jooq.Condition
@@ -154,11 +157,12 @@ class AdminBidNoticeFilterConditionFactory(
     private fun eligibilityCondition(flag: AdminBidNoticeEligibilityFlag): Condition =
         when (flag) {
             AdminBidNoticeEligibilityFlag.LOCAL_RESTRICTED -> BID_NOTICES.IS_LOCAL_RESTRICTED.isTrue
-            AdminBidNoticeEligibilityFlag.JOINT_VENTURE_MANDATORY -> BID_NOTICES.IS_JOINT_VENTURE_MANDATORY.isTrue
+            AdminBidNoticeEligibilityFlag.JOINT_VENTURE_MANDATORY ->
+                BID_NOTICES.REGIONAL_MANDATORY_JOINT_CONTRACT_RULE.eq("APPLICABLE")
             AdminBidNoticeEligibilityFlag.PQ_REQUIRED -> BID_NOTICES.IS_PQ_REQUIRED.isTrue
-            AdminBidNoticeEligibilityFlag.PERFORMANCE_RECORD_REQUIRED -> BID_NOTICES.IS_PERFORMANCE_RECORD_REQUIRED.isTrue
+            AdminBidNoticeEligibilityFlag.PERFORMANCE_RECORD_REQUIRED -> BID_NOTICES.PERFORMANCE_COMPETITION.isTrue
             AdminBidNoticeEligibilityFlag.SITE_EXPLANATION_REQUIRED -> BID_NOTICES.IS_SITE_EXPLANATION_REQUIRED.isTrue
-            AdminBidNoticeEligibilityFlag.CROSS_MARKET_ALLOWED -> BID_NOTICES.IS_CROSS_MARKET_ALLOWED.isTrue
+            AdminBidNoticeEligibilityFlag.CROSS_MARKET_ALLOWED -> BID_NOTICES.MUTUAL_MARKET_ENTRY_ALLOWED.isTrue
             AdminBidNoticeEligibilityFlag.DETAILED_BID -> BID_NOTICES.IS_DETAILED_BID.isTrue
         }
 
@@ -298,10 +302,8 @@ class AdminBidNoticeFilterConditionFactory(
                 aValueStatusExists(
                     setOf("WAITING_BASE_AMOUNT", "APPLICABILITY_UNKNOWN", "RECONCILIATION_REQUIRED", "RECHECK_EXHAUSTED"),
                 ),
-            ).or(enrichmentStatusExists("PARTICIPATION_REGION", setOf("UNKNOWN", "FETCH_FAILED")))
-            .or(enrichmentStatusExists("PARTICIPATION_REGION").not())
-            .or(enrichmentStatusExists("LICENSE_LIMIT", setOf("UNKNOWN", "FETCH_FAILED")))
-            .or(enrichmentStatusExists("LICENSE_LIMIT").not())
+            ).or(currentEnrichmentSucceeded("PARTICIPATION_REGION", NaraCollectionRunOperation.PARTICIPATION_REGION).not())
+            .or(currentEnrichmentSucceeded("LICENSE_LIMIT", NaraCollectionRunOperation.LICENSE_LIMIT).not())
 
     private fun warningIssueExists(): Condition =
         currentRunJobStatusExists(setOf(NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED.name))
@@ -312,9 +314,13 @@ class AdminBidNoticeFilterConditionFactory(
     private fun collectionFailureExists(): Condition =
         latestCollectionRunStatusExists(setOf("FAILED", "PARTIALLY_FAILED"))
             .or(currentRunJobStatusExists(setOf(NaraSourcePayloadJobStatus.FAILED.name)))
-            .or(enrichmentStatusExists("PARTICIPATION_REGION", setOf(BidNoticeEnrichmentStatus.FETCH_FAILED.name)))
-            .or(enrichmentStatusExists("LICENSE_LIMIT", setOf(BidNoticeEnrichmentStatus.FETCH_FAILED.name)))
+            .or(currentEnrichmentFailed("PARTICIPATION_REGION"))
+            .or(currentEnrichmentFailed("LICENSE_LIMIT"))
+            .or(currentOperationFailed(NaraCollectionRunOperation.PARTICIPATION_REGION))
+            .or(currentOperationFailed(NaraCollectionRunOperation.LICENSE_LIMIT))
+            .or(currentOperationFailed(NaraCollectionRunOperation.BASE_AMOUNT))
             .or(currentFeatureSourceJobStatusExists(setOf(NaraSourcePayloadJobStatus.FAILED.name)))
+            .or(latestBaseAmountTargetFailureExists())
             .or(purchaseItemSectionFailed())
             .or(latestBidResultExternalFailureExists())
 
@@ -431,6 +437,51 @@ class AdminBidNoticeFilterConditionFactory(
         return DSL.exists(query)
     }
 
+    private fun currentEnrichmentSucceeded(
+        type: String,
+        operation: NaraCollectionRunOperation,
+    ): Condition =
+        DSL
+            .exists(
+                DSL
+                    .selectOne()
+                    .from(BID_NOTICE_ENRICHMENT_STATUSES)
+                    .where(BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                    .and(BID_NOTICE_ENRICHMENT_STATUSES.ENRICHMENT_TYPE.eq(type))
+                    .and(BID_NOTICE_ENRICHMENT_STATUSES.STATUS.`in`("HAS_ROWS", "NO_ROWS"))
+                    .and(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID.eq(latestCollectionRunId()))
+                    .and(BID_NOTICE_ENRICHMENT_STATUSES.DELETED_AT.isNull),
+            ).and(currentOperationStatusExists(operation, setOf("COMPLETED")))
+
+    private fun currentEnrichmentFailed(type: String): Condition =
+        DSL.exists(
+            DSL
+                .selectOne()
+                .from(BID_NOTICE_ENRICHMENT_STATUSES)
+                .where(BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                .and(BID_NOTICE_ENRICHMENT_STATUSES.ENRICHMENT_TYPE.eq(type))
+                .and(BID_NOTICE_ENRICHMENT_STATUSES.STATUS.eq(BidNoticeEnrichmentStatus.FETCH_FAILED.name))
+                .and(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID.eq(latestCollectionRunId()))
+                .and(BID_NOTICE_ENRICHMENT_STATUSES.DELETED_AT.isNull),
+        )
+
+    private fun currentOperationFailed(operation: NaraCollectionRunOperation): Condition =
+        currentOperationStatusExists(operation, setOf("PARTIALLY_FAILED", "FAILED", "SKIPPED", "ABORTED"))
+
+    private fun currentOperationStatusExists(
+        operation: NaraCollectionRunOperation,
+        statuses: Set<String>,
+    ): Condition =
+        DSL.exists(
+            DSL
+                .selectOne()
+                .from(NARA_COLLECTION_RUN_OPERATIONS)
+                .where(NARA_COLLECTION_RUN_OPERATIONS.COLLECTION_RUN_ID.eq(latestCollectionRunId()))
+                .and(NARA_COLLECTION_RUN_OPERATIONS.OPERATION.eq(operation.name))
+                .and(NARA_COLLECTION_RUN_OPERATIONS.STATUS.`in`(statuses))
+                .and(NARA_COLLECTION_RUN_OPERATIONS.DELETED_AT.isNull),
+        )
+
     private fun baseAmountStatusExists(statuses: Set<String>): Condition =
         DSL.exists(
             DSL
@@ -482,75 +533,67 @@ class AdminBidNoticeFilterConditionFactory(
             .or(latestBidResultSourceJobStatusExists(statuses))
 
     private fun latestPurchaseItemSourceJobStatusExists(statuses: Set<String>): Condition {
-        val section = BID_NOTICE_PURCHASE_ITEM_SECTION_STATES.`as`("admin_purchase_section")
-        val targetPayload = BID_NOTICE_PURCHASE_ITEM_TARGET_PAYLOADS.`as`("admin_purchase_target_payload")
-        val sourcePayload = BID_NOTICE_PURCHASE_ITEM_SOURCE_PAYLOADS.`as`("admin_purchase_source_payload")
-        val job = NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.`as`("admin_purchase_source_job")
-        val latestTargetPayload = BID_NOTICE_PURCHASE_ITEM_TARGET_PAYLOADS.`as`("admin_latest_purchase_target_payload")
-        val latestSourcePayload = BID_NOTICE_PURCHASE_ITEM_SOURCE_PAYLOADS.`as`("admin_latest_purchase_source_payload")
-        val latestJob = NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.`as`("admin_latest_purchase_source_job")
-        val latestJobId =
-            DSL.field(
-                DSL
-                    .select(latestJob.ID)
-                    .from(latestTargetPayload)
-                    .join(latestSourcePayload)
-                    .on(latestSourcePayload.ID.eq(latestTargetPayload.SOURCE_PAYLOAD_ID))
-                    .join(latestJob)
-                    .on(latestJob.ID.eq(latestSourcePayload.PROCESSING_JOB_ID))
-                    .where(latestTargetPayload.TARGET_ID.eq(section.APPLIED_TARGET_ID))
-                    .and(latestSourcePayload.DELETED_AT.isNull)
-                    .and(latestJob.DELETED_AT.isNull)
-                    .orderBy(latestJob.UPDATED_AT.desc(), latestJob.ID.desc())
-                    .limit(1),
-            )
+        val job = NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.`as`("admin_latest_purchase_source_job")
         return DSL.exists(
             DSL
                 .selectOne()
-                .from(section)
-                .join(targetPayload)
-                .on(targetPayload.TARGET_ID.eq(section.APPLIED_TARGET_ID))
-                .join(sourcePayload)
-                .on(sourcePayload.ID.eq(targetPayload.SOURCE_PAYLOAD_ID))
-                .join(job)
-                .on(job.ID.eq(sourcePayload.PROCESSING_JOB_ID))
-                .where(section.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(sourcePayload.DELETED_AT.isNull)
-                .and(job.DELETED_AT.isNull)
-                .and(job.ID.eq(latestJobId))
+                .from(job)
+                .where(job.ID.eq(latestPurchaseItemSourceJobId()))
                 .and(job.STATUS.`in`(statuses)),
         )
     }
 
+    /** 최신 구매품목 target에 연결된 활성 Job 중 현재 상태를 대표하는 한 건을 찾는다. */
+    private fun latestPurchaseItemSourceJobId(): Field<Long?> {
+        val targetPayload = BID_NOTICE_PURCHASE_ITEM_TARGET_PAYLOADS.`as`("admin_purchase_target_payload")
+        val sourcePayload = BID_NOTICE_PURCHASE_ITEM_SOURCE_PAYLOADS.`as`("admin_purchase_source_payload")
+        val job = NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.`as`("admin_purchase_source_job")
+        return DSL.field(
+            DSL
+                .select(job.ID)
+                .from(targetPayload)
+                .join(sourcePayload)
+                .on(sourcePayload.ID.eq(targetPayload.SOURCE_PAYLOAD_ID))
+                .join(job)
+                .on(job.ID.eq(sourcePayload.PROCESSING_JOB_ID))
+                .where(targetPayload.TARGET_ID.eq(latestPurchaseItemTargetId()))
+                .and(sourcePayload.DELETED_AT.isNull)
+                .and(job.DELETED_AT.isNull)
+                .orderBy(job.UPDATED_AT.desc(), job.ID.desc())
+                .limit(1),
+        )
+    }
+
     private fun latestBidResultSourceJobStatusExists(statuses: Set<String>): Condition {
-        val sourcePayload = BID_NOTICE_RESULT_SOURCE_PAYLOADS.`as`("admin_result_source_payload")
-        val job = NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.`as`("admin_result_source_job")
-        val latestSourcePayload = BID_NOTICE_RESULT_SOURCE_PAYLOADS.`as`("admin_latest_result_source_payload")
-        val latestJob = NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.`as`("admin_latest_result_source_job")
-        val latestJobId =
-            DSL.field(
-                DSL
-                    .select(latestJob.ID)
-                    .from(latestSourcePayload)
-                    .join(latestJob)
-                    .on(latestJob.ID.eq(latestSourcePayload.PROCESSING_JOB_ID))
-                    .where(latestSourcePayload.COLLECTION_TARGET_ID.eq(latestBidResultTargetId()))
-                    .and(latestSourcePayload.DELETED_AT.isNull)
-                    .and(latestJob.DELETED_AT.isNull)
-                    .orderBy(latestJob.UPDATED_AT.desc(), latestJob.ID.desc())
-                    .limit(1),
-            )
+        val target = BID_NOTICE_RESULT_COLLECTION_TARGETS.`as`("admin_result_target")
+        val job = NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.`as`("admin_latest_result_source_job")
         return DSL.exists(
             DSL
                 .selectOne()
+                .from(target)
+                .join(job)
+                .on(job.ID.eq(latestBidResultSourceJobId(target.ID)))
+                .where(target.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                .and(target.COLLECTION_RUN_ID.eq(latestBidResultRunId()))
+                .and(job.STATUS.`in`(statuses)),
+        )
+    }
+
+    /** 개찰결과 target 하나에 연결된 활성 Job 중 현재 상태를 대표하는 한 건을 찾는다. */
+    private fun latestBidResultSourceJobId(targetId: Field<Long?>): Field<Long?> {
+        val sourcePayload = BID_NOTICE_RESULT_SOURCE_PAYLOADS.`as`("admin_result_source_payload")
+        val job = NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.`as`("admin_result_source_job")
+        return DSL.field(
+            DSL
+                .select(job.ID)
                 .from(sourcePayload)
                 .join(job)
                 .on(job.ID.eq(sourcePayload.PROCESSING_JOB_ID))
-                .where(sourcePayload.COLLECTION_TARGET_ID.eq(latestBidResultTargetId()))
+                .where(sourcePayload.COLLECTION_TARGET_ID.eq(targetId))
                 .and(sourcePayload.DELETED_AT.isNull)
                 .and(job.DELETED_AT.isNull)
-                .and(job.ID.eq(latestJobId))
-                .and(job.STATUS.`in`(statuses)),
+                .orderBy(job.UPDATED_AT.desc(), job.ID.desc())
+                .limit(1),
         )
     }
 
@@ -571,13 +614,23 @@ class AdminBidNoticeFilterConditionFactory(
         )
 
     private fun purchaseItemSectionFailed(): Condition =
-        DSL.exists(
-            DSL
-                .selectOne()
-                .from(BID_NOTICE_PURCHASE_ITEM_SECTION_STATES)
-                .where(BID_NOTICE_PURCHASE_ITEM_SECTION_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_PURCHASE_ITEM_SECTION_STATES.STATUS.eq(BidNoticeEnrichmentStatus.FETCH_FAILED.name)),
-        )
+        DSL
+            .exists(
+                DSL
+                    .selectOne()
+                    .from(BID_NOTICE_PURCHASE_ITEM_SECTION_STATES)
+                    .where(BID_NOTICE_PURCHASE_ITEM_SECTION_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                    .and(BID_NOTICE_PURCHASE_ITEM_SECTION_STATES.APPLIED_TARGET_ID.eq(latestPurchaseItemTargetId()))
+                    .and(BID_NOTICE_PURCHASE_ITEM_SECTION_STATES.STATUS.eq(BidNoticeEnrichmentStatus.FETCH_FAILED.name)),
+            ).or(
+                DSL.exists(
+                    DSL
+                        .selectOne()
+                        .from(BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS)
+                        .where(BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.ID.eq(latestPurchaseItemTargetId()))
+                        .and(BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.OUTCOME.eq("EXTERNAL_FAILED")),
+                ),
+            )
 
     private fun latestBidResultExternalFailureExists(): Condition {
         val latestTarget = BID_NOTICE_RESULT_COLLECTION_TARGETS.`as`("admin_latest_result_target")
@@ -587,18 +640,66 @@ class AdminBidNoticeFilterConditionFactory(
                 .from(latestTarget)
                 .where(latestTarget.BID_NOTICE_ID.eq(BID_NOTICES.ID))
                 .and(latestTarget.OUTCOME.eq("EXTERNAL_FAILED"))
-                .and(latestTarget.ID.eq(latestBidResultTargetId())),
+                .and(latestTarget.COLLECTION_RUN_ID.eq(latestBidResultRunId())),
         )
     }
 
-    private fun latestBidResultTargetId(): Field<Long?> =
+    private fun latestPurchaseItemTargetId(): Field<Long?> =
         DSL.field(
             DSL
-                .select(BID_NOTICE_RESULT_COLLECTION_TARGETS.ID)
+                .select(BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.ID)
+                .from(BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS)
+                .where(BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                .orderBy(
+                    BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.COLLECTION_RUN_ID.desc(),
+                    BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.ID.desc(),
+                ).limit(1),
+        )
+
+    private fun latestBaseAmountTargetFailureExists(): Condition =
+        listOf("BASE_AMOUNT", "A_VALUE")
+            .map { targetType ->
+                val target = BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.`as`("admin_${targetType.lowercase()}_target")
+                val payload = BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.`as`("admin_${targetType.lowercase()}_payload")
+                val job = NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.`as`("admin_${targetType.lowercase()}_job")
+                DSL.exists(
+                    DSL
+                        .selectOne()
+                        .from(target)
+                        .leftJoin(payload)
+                        .on(payload.ID.eq(target.SOURCE_PAYLOAD_ID))
+                        .leftJoin(job)
+                        .on(job.ID.eq(payload.PROCESSING_JOB_ID))
+                        .where(target.ID.eq(latestBaseAmountTargetId(targetType)))
+                        .and(
+                            target.EXTERNAL_FAILURE_EVENT_ID
+                                .isNotNull
+                                .or(job.STATUS.eq(NaraSourcePayloadJobStatus.FAILED.name)),
+                        ),
+                )
+            }.reduce(Condition::or)
+
+    private fun latestBaseAmountTargetId(targetType: String): Field<Long?> =
+        DSL.field(
+            DSL
+                .select(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.ID)
+                .from(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS)
+                .where(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.TARGET_TYPE.eq(targetType))
+                .orderBy(
+                    BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.COLLECTION_RUN_ID.desc(),
+                    BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.ID.desc(),
+                ).limit(1),
+        )
+
+    private fun latestBidResultRunId(): Field<Long?> =
+        DSL.field(
+            DSL
+                .select(BID_NOTICE_RESULT_COLLECTION_TARGETS.COLLECTION_RUN_ID)
                 .from(BID_NOTICE_RESULT_COLLECTION_TARGETS)
                 .where(BID_NOTICE_RESULT_COLLECTION_TARGETS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
                 .orderBy(
-                    BID_NOTICE_RESULT_COLLECTION_TARGETS.UPDATED_AT.desc(),
+                    BID_NOTICE_RESULT_COLLECTION_TARGETS.COLLECTION_RUN_ID.desc(),
                     BID_NOTICE_RESULT_COLLECTION_TARGETS.ID.desc(),
                 ).limit(1),
         )

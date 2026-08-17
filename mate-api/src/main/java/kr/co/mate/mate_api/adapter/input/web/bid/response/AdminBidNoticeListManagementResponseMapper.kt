@@ -39,6 +39,19 @@ fun AdminBidNoticeManagementResult.toResponse(): AdminBidNoticeManagementRespons
 private fun AdminBidNoticeListMetadataResult.toResponse(): AdminBidNoticeManagementSummaryResponse =
     AdminBidNoticeManagementSummaryResponse(
         licenseLimitStatus = licenseLimitStatus,
+        displayState =
+            AdminBidNoticeCompactDisplayStateResponse(
+                licenseLimit = displayState.licenseLimit,
+                participationRegion = displayState.participationRegion,
+                baseAmount = displayState.baseAmount,
+                aValue = displayState.aValue,
+                purchaseItem = displayState.purchaseItem,
+                purchaseItemStatus = displayState.purchaseItemStatus,
+                bidResult = displayState.bidResult,
+                bidResultCompleteness = displayState.bidResultCompleteness,
+                projectAmountAvailability = displayState.projectAmountAvailability,
+                pureConstructionCostAvailability = displayState.pureConstructionCostAvailability,
+            ),
         dataQualityStatus = dataQualityStatus,
         qualityIssueCount = qualityIssueCount,
         qualityIssueCodes = qualityIssueCodes,

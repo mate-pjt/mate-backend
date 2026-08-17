@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.bid.bidresult
 
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultRecheckPhase
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultRecheckStatus
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
@@ -25,6 +26,7 @@ data class BidNoticeResultSectionReadModel(
     val noticePlannedOpenAt: OffsetDateTime?,
     val noticeRecheck: Recheck?,
     val results: List<ResultSummary>,
+    val collectionFacts: BidNoticeSectionCollectionFacts,
 ) {
     data class ResultSummary(
         val bidResultId: Long,

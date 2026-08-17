@@ -1,5 +1,9 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
 
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeAmountMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeEligibilityMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
+import kr.co.mate.mate_api.domain.bid.entity.BidNoticeProcedureMetadata
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
@@ -24,6 +28,10 @@ data class NaraBidNoticeListParsedItem(
     val contractMethod: ContractMethod,
     val successfulBidMethod: String?,
     val lowerBoundRate: BigDecimal? = null,
+    val amountMetadata: BidNoticeAmountMetadata = BidNoticeAmountMetadata(),
+    val procedureMetadata: BidNoticeProcedureMetadata = BidNoticeProcedureMetadata(),
+    val eligibilityMetadata: BidNoticeEligibilityMetadata = BidNoticeEligibilityMetadata(),
+    val jointSupplyMetadata: BidNoticeJointSupplyMetadata = BidNoticeJointSupplyMetadata(),
     val status: BidNoticeStatus,
     val noticeChangedAt: OffsetDateTime?,
     val changeReason: String?,

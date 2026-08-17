@@ -23,6 +23,10 @@ internal class AdminBidNoticeEnrichmentFactsReader(
                 licenseLimitStatus = noticeStatuses[LICENSE_LIMIT]?.status,
                 regionMappingReviewCount = reviewCounts[bidNoticeId] ?: 0,
                 lastEnrichedAt = noticeStatuses.values.maxOfOrNull { it.updatedAt },
+                participationRegionCollectionRunId = noticeStatuses[PARTICIPATION_REGION]?.collectionRunId,
+                participationRegionProcessedAt = noticeStatuses[PARTICIPATION_REGION]?.processedAt,
+                licenseLimitCollectionRunId = noticeStatuses[LICENSE_LIMIT]?.collectionRunId,
+                licenseLimitProcessedAt = noticeStatuses[LICENSE_LIMIT]?.processedAt,
             )
         }
     }
@@ -38,6 +42,8 @@ internal class AdminBidNoticeEnrichmentFactsReader(
                 BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID,
                 BID_NOTICE_ENRICHMENT_STATUSES.ENRICHMENT_TYPE,
                 BID_NOTICE_ENRICHMENT_STATUSES.STATUS,
+                BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID,
+                BID_NOTICE_ENRICHMENT_STATUSES.PROCESSED_AT,
                 effectiveUpdatedAt,
             ).from(BID_NOTICE_ENRICHMENT_STATUSES)
             .where(BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID.`in`(bidNoticeIds))
@@ -50,6 +56,8 @@ internal class AdminBidNoticeEnrichmentFactsReader(
                     type to
                         EnrichmentStatusFacts(
                             status = adminFactEnum(requiredAdminFact(it[BID_NOTICE_ENRICHMENT_STATUSES.STATUS], "보강 상태가 없습니다.")),
+                            collectionRunId = it[BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID],
+                            processedAt = it[BID_NOTICE_ENRICHMENT_STATUSES.PROCESSED_AT],
                             updatedAt = requiredAdminFact(it[effectiveUpdatedAt], "보강 수정시각이 없습니다."),
                         )
                 }
@@ -73,6 +81,8 @@ internal class AdminBidNoticeEnrichmentFactsReader(
 
     private data class EnrichmentStatusFacts(
         val status: BidNoticeEnrichmentStatus,
+        val collectionRunId: Long?,
+        val processedAt: OffsetDateTime?,
         val updatedAt: OffsetDateTime,
     )
 
@@ -87,4 +97,8 @@ internal data class AdminBidNoticeEnrichmentFacts(
     val licenseLimitStatus: BidNoticeEnrichmentStatus?,
     val regionMappingReviewCount: Int,
     val lastEnrichedAt: OffsetDateTime?,
+    val participationRegionCollectionRunId: Long? = null,
+    val participationRegionProcessedAt: OffsetDateTime? = null,
+    val licenseLimitCollectionRunId: Long? = null,
+    val licenseLimitProcessedAt: OffsetDateTime? = null,
 )

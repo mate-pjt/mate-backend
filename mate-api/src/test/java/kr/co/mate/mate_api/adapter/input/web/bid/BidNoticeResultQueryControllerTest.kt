@@ -5,7 +5,12 @@ import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultP
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultParticipantQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultPublicQuery
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultPublicQueryUseCase
+import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionCompleteness
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionResult
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionReasonCode
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionFreshness
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import org.assertj.core.api.Assertions.assertThat
@@ -43,6 +48,15 @@ class BidNoticeResultQueryControllerTest {
                 7,
                 BidNoticeResultSectionResult.NoticeLevelState(BidNoticeResultStatus.NOT_PUBLISHED, null, null),
                 emptyList(),
+                BidNoticeSectionCollectionState(
+                    BidNoticeSectionCollectionStatus.SUCCEEDED,
+                    BidNoticeSectionCollectionReasonCode.COLLECTION_COMPLETED,
+                    BidNoticeSectionFreshness.CURRENT,
+                    null,
+                    null,
+                    null,
+                ),
+                BidNoticeResultSectionCompleteness.NOT_PUBLISHED,
             )
         }.`when`(resultUseCase).get(BidNoticeResultPublicQuery(7))
 

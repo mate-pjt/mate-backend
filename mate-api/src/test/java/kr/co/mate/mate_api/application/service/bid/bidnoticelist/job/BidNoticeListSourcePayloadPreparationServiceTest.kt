@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListDisplayMetadataNormalizer
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListMetadataNormalizer
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListPayloadParser
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeOfficialMetadataNormalizer
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
@@ -31,6 +32,7 @@ class BidNoticeListSourcePayloadPreparationServiceTest {
                 NaraBidNoticeAttachmentUrlPolicy(),
                 NaraBidNoticeListMetadataNormalizer(NaraBidNoticeDetailUrlPolicy()),
                 NaraBidNoticeListDisplayMetadataNormalizer(),
+                NaraBidNoticeOfficialMetadataNormalizer(),
             ),
             BidNoticeConstructionCapabilityLimitPreparationService(
                 NaraBidNoticeConstructionCapabilityLimitParser(),

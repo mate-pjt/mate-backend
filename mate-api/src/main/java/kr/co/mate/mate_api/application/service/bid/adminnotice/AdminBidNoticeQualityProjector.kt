@@ -4,10 +4,11 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminB
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminBidNoticeQualityIssue
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminBidNoticeQualityIssueCode
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminBidNoticeQualitySeverity
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeCurrentFeatureState
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeFactsReadModel
+import kr.co.mate.mate_api.application.service.bid.BidNoticeSectionCollectionPolicy
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
@@ -50,23 +51,33 @@ class AdminBidNoticeQualityProjector {
             }
         }
 
-        when (facts.participationRegionStatus) {
-            BidNoticeEnrichmentStatus.FETCH_FAILED -> {
+        when (BidNoticeSectionCollectionPolicy.projectEnrichment(facts.participationRegionDisplayFacts()).status) {
+            BidNoticeSectionCollectionStatus.FAILED -> {
                 issueCodes += AdminBidNoticeQualityIssueCode.PARTICIPATION_REGION_FETCH_FAILED
                 hasCurrentCollectionFailure = true
             }
-            null, BidNoticeEnrichmentStatus.UNKNOWN ->
+            BidNoticeSectionCollectionStatus.PARTIALLY_FAILED ->
+                issueCodes += AdminBidNoticeQualityIssueCode.SOURCE_JOB_PARTIALLY_PROCESSED
+            BidNoticeSectionCollectionStatus.NOT_REQUESTED,
+            BidNoticeSectionCollectionStatus.PENDING,
+            BidNoticeSectionCollectionStatus.PROCESSING,
+            ->
                 issueCodes += AdminBidNoticeQualityIssueCode.PARTICIPATION_REGION_PENDING
-            else -> Unit
+            BidNoticeSectionCollectionStatus.SUCCEEDED -> Unit
         }
-        when (facts.licenseLimitStatus) {
-            BidNoticeEnrichmentStatus.FETCH_FAILED -> {
+        when (BidNoticeSectionCollectionPolicy.projectEnrichment(facts.licenseLimitDisplayFacts()).status) {
+            BidNoticeSectionCollectionStatus.FAILED -> {
                 issueCodes += AdminBidNoticeQualityIssueCode.LICENSE_LIMIT_FETCH_FAILED
                 hasCurrentCollectionFailure = true
             }
-            null, BidNoticeEnrichmentStatus.UNKNOWN ->
+            BidNoticeSectionCollectionStatus.PARTIALLY_FAILED ->
+                issueCodes += AdminBidNoticeQualityIssueCode.SOURCE_JOB_PARTIALLY_PROCESSED
+            BidNoticeSectionCollectionStatus.NOT_REQUESTED,
+            BidNoticeSectionCollectionStatus.PENDING,
+            BidNoticeSectionCollectionStatus.PROCESSING,
+            ->
                 issueCodes += AdminBidNoticeQualityIssueCode.LICENSE_LIMIT_PENDING
-            else -> Unit
+            BidNoticeSectionCollectionStatus.SUCCEEDED -> Unit
         }
         if (facts.regionMappingReviewCount > 0) {
             issueCodes += AdminBidNoticeQualityIssueCode.REGION_MAPPING_REVIEW_REQUIRED

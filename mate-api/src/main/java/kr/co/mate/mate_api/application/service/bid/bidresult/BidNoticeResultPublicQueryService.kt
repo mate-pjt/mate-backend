@@ -32,10 +32,15 @@ class BidNoticeResultPublicQueryService(
             queryPort.findSection(query.bidNoticeId)
                 ?: notFound(query.bidNoticeId, null)
         validateSection(readModel)
+        val display = BidNoticeResultDisplayPolicy.project(readModel.collectionFacts, readModel.results.isNotEmpty())
         return BidNoticeResultSectionResult(
             bidNoticeId = readModel.bidNoticeId,
+            sectionCollectionState = display.collectionState,
+            completeness = display.completeness,
             noticeLevelState =
-                if (readModel.results.isEmpty()) {
+                if (display.completeness ==
+                    kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionCompleteness.NOT_PUBLISHED
+                ) {
                     BidNoticeResultSectionResult.NoticeLevelState(
                         resultStatus = BidNoticeResultStatus.NOT_PUBLISHED,
                         plannedOpenAt = readModel.noticePlannedOpenAt.toApplicationOffset(),

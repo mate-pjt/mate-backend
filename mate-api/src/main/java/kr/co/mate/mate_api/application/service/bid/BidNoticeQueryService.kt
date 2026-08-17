@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDeta
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeDisplayFactsPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -23,6 +24,7 @@ import java.time.OffsetDateTime
 @Transactional(readOnly = true)
 class BidNoticeQueryService(
     private val bidNoticeQueryPort: BidNoticeQueryPort,
+    private val bidNoticeDisplayFactsPort: BidNoticeDisplayFactsPort,
     private val clock: Clock,
 ) : BidNoticeQueryUseCase {
     override fun getBidNotices(query: BidNoticeListQuery): BidNoticeListResult =
@@ -30,12 +32,16 @@ class BidNoticeQueryService(
             .findPage(query.toPageQuery(OffsetDateTime.now(clock)))
             .toListResult()
 
-    override fun getBidNotice(query: BidNoticeDetailQuery): BidNoticeDetailResult =
-        bidNoticeQueryPort
-            .findDetail(query.toDetailPortQuery())
-            ?.toDetailResult()
-            ?: throw MateException(
-                GlobalErrorCode.RESOURCE_NOT_FOUND,
-                "입찰공고를 찾을 수 없습니다. id=${query.id}",
-            )
+    override fun getBidNotice(query: BidNoticeDetailQuery): BidNoticeDetailResult {
+        val readModel =
+            bidNoticeQueryPort.findDetail(query.toDetailPortQuery())
+                ?: throw MateException(
+                    GlobalErrorCode.RESOURCE_NOT_FOUND,
+                    "입찰공고를 찾을 수 없습니다. id=${query.id}",
+                )
+        val facts =
+            bidNoticeDisplayFactsPort.findDisplayFactsByBidNoticeId(query.id)
+                ?: throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "공고 수집 상태 facts가 없습니다. id=${query.id}")
+        return readModel.toDetailResult(facts)
+    }
 }

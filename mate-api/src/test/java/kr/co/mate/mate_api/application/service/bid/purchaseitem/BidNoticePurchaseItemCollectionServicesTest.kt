@@ -1,12 +1,15 @@
 package kr.co.mate.mate_api.application.service.bid.purchaseitem
 
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemCollectionFailureCommand
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemQuery
-import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemSectionResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemQueryPort
+import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemSectionReadModel
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.PurchaseItemManualCollectionRecord
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.PurchaseItemSnapshotRecord
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.PurchaseItemExternalFailureCommand
@@ -31,6 +34,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -168,24 +172,112 @@ class BidNoticePurchaseItemCollectionServicesTest {
         val port = mock(BidNoticePurchaseItemQueryPort::class.java)
         val query = BidNoticePurchaseItemQuery(9L, 0, 20)
         val saved =
-            BidNoticePurchaseItemSectionResult(
-                9L,
-                BidType.GOODS,
-                BidNoticeEnrichmentStatus.UNKNOWN,
-                null,
-                null,
-                BidNoticePurchaseItemSectionResult.Summary(0, null, null, null, null),
-                emptyList(),
-                0,
-                20,
-                0,
+            BidNoticePurchaseItemSectionReadModel(
+                bidNoticeId = 9L,
+                businessType = BidType.GOODS,
+                status = BidNoticeEnrichmentStatus.UNKNOWN,
+                collectionFacts =
+                    kr.co.mate.mate_api.application.port.out.bid.notice.result
+                        .BidNoticeSectionCollectionFacts(false),
+                sourceVersionAt = null,
+                lastSuccessfulCollectedAt = null,
+                summary = BidNoticePurchaseItemSectionReadModel.Summary(0, null, null, 0, 0, null, null),
+                items = emptyList(),
+                totalElements = 0,
             )
         `when`(port.find(query)).thenReturn(saved).thenReturn(null)
         val service = BidNoticePurchaseItemQueryService(port)
 
-        assertThat(service.get(query)).isSameAs(saved)
+        assertThat(service.get(query).bidNoticeId).isEqualTo(saved.bidNoticeId)
         val exception = assertThrows<MateException> { service.get(query) }
         assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
+    }
+
+    @Test
+    @DisplayName("query service는 성공한 품목의 summary와 item availability를 실제 값 완전성으로 계산한다")
+    fun query_succeededItems_projectsSummaryAndItemAvailability() {
+        val port = mock(BidNoticePurchaseItemQueryPort::class.java)
+        val query = BidNoticePurchaseItemQuery(10L, 1, 20)
+        val sourceVersionAt = AT.minusMinutes(1)
+        val readModel =
+            BidNoticePurchaseItemSectionReadModel(
+                bidNoticeId = 10L,
+                businessType = BidType.GOODS,
+                status = BidNoticeEnrichmentStatus.HAS_ROWS,
+                collectionFacts =
+                    BidNoticeSectionCollectionFacts(
+                        requestExists = true,
+                        sourceJobStatus = kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus.PROCESSED,
+                        contentStatus = BidNoticeEnrichmentStatus.HAS_ROWS,
+                        currentAttemptMatchesContent = true,
+                        lastAttemptedAt = AT,
+                        lastSuccessfulAt = AT,
+                        sourceVersionAt = sourceVersionAt,
+                    ),
+                sourceVersionAt = sourceVersionAt,
+                lastSuccessfulCollectedAt = AT,
+                summary =
+                    BidNoticePurchaseItemSectionReadModel.Summary(
+                        itemCount = 2,
+                        totalQuantity = BigDecimal("3"),
+                        totalAmount = BigDecimal("5000"),
+                        quantityValueCount = 2,
+                        unitPriceValueCount = 1,
+                        minUnitPrice = BigDecimal("1000"),
+                        maxUnitPrice = BigDecimal("1000"),
+                    ),
+                items =
+                    listOf(
+                        BidNoticePurchaseItemSectionReadModel.Item(
+                            "1",
+                            1,
+                            "111",
+                            "분류",
+                            "11101",
+                            "세부품명",
+                            "규격",
+                            BigDecimal("2"),
+                            "개",
+                            BigDecimal("1000"),
+                            "계약 후 10일",
+                            10,
+                            "현장",
+                            "납품",
+                        ),
+                        BidNoticePurchaseItemSectionReadModel.Item(
+                            "1",
+                            2,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            BigDecimal.ONE,
+                            "개",
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                        ),
+                    ),
+                totalElements = 2,
+            )
+        `when`(port.find(query)).thenReturn(readModel)
+
+        val result = BidNoticePurchaseItemQueryService(port).get(query)
+
+        assertThat(result.sectionCollectionState.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
+        assertThat(result.summary.totalQuantityAvailability).isEqualTo(BidNoticeValueAvailability.PROVIDED)
+        assertThat(result.summary.totalAmountAvailability).isEqualTo(BidNoticeValueAvailability.PROVIDED)
+        assertThat(result.summary.unitPriceRangeAvailability).isEqualTo(BidNoticeValueAvailability.INCOMPLETE_INPUT)
+        assertThat(result.items.map { it.unitPriceAvailability }).containsExactly(
+            BidNoticeValueAvailability.PROVIDED,
+            BidNoticeValueAvailability.SOURCE_NOT_PROVIDED,
+        )
+        assertThat(result.items.first().detailedItemName).isEqualTo("세부품명")
+        assertThat(result.page).isEqualTo(1)
+        assertThat(result.totalElements).isEqualTo(2)
     }
 
     private fun readinessResult(

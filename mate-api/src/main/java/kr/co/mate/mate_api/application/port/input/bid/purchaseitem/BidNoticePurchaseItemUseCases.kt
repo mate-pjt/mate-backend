@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.application.port.input.bid.purchaseitem
 
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -124,15 +126,19 @@ data class BidNoticePurchaseItemSectionResult(
     val page: Int,
     val size: Int,
     val totalElements: Long,
+    val sectionCollectionState: BidNoticeSectionCollectionState,
 ) {
     val totalPages: Int get() = if (totalElements == 0L) 0 else ((totalElements - 1) / size + 1).toInt()
 
     data class Summary(
         val itemCount: Long,
         val totalQuantity: BigDecimal?,
+        val totalQuantityAvailability: BidNoticeValueAvailability,
         val totalAmount: BigDecimal?,
         val minUnitPrice: BigDecimal?,
         val maxUnitPrice: BigDecimal?,
+        val totalAmountAvailability: BidNoticeValueAvailability,
+        val unitPriceRangeAvailability: BidNoticeValueAvailability,
     )
 
     data class Item(
@@ -150,6 +156,7 @@ data class BidNoticePurchaseItemSectionResult(
         val deliveryDays: Int?,
         val deliveryPlace: String?,
         val deliveryCondition: String?,
+        val unitPriceAvailability: BidNoticeValueAvailability,
     )
 }
 
