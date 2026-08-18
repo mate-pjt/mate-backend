@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.nara
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
@@ -13,7 +14,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import java.time.OffsetDateTime
 
 @Testcontainers
@@ -30,8 +30,7 @@ class BidNoticeBaseAmountContractMigrationTest {
                     postgres.password,
                 ),
             )
-        flyway().clean()
-        migrateTo(20)
+        SharedPostgresTestServers.migration.resetMigrationDatabase(20)
     }
 
     @DisplayName("V21~V25는 기존 활성 공고의 상태를 만들고 구식 금액 컬럼을 제거한다")
@@ -430,6 +429,6 @@ class BidNoticeBaseAmountContractMigrationTest {
 
         @Container
         @JvmStatic
-        val postgres: PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16"))
+        val postgres: PostgreSQLContainer = kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
     }
 }

@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.nara
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
 import org.flywaydb.core.Flyway
 import org.flywaydb.core.api.MigrationVersion
@@ -11,7 +12,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 
 @Testcontainers
 class BidNoticePublicDisplayMetadataMigrationTest {
@@ -27,8 +27,7 @@ class BidNoticePublicDisplayMetadataMigrationTest {
                     postgres.password,
                 ),
             )
-        flyway().clean()
-        flyway("42").migrate()
+        SharedPostgresTestServers.migration.resetMigrationDatabase(42)
     }
 
     @Test
@@ -107,6 +106,6 @@ class BidNoticePublicDisplayMetadataMigrationTest {
 
         @Container
         @JvmStatic
-        val postgres: PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16"))
+        val postgres: PostgreSQLContainer = kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
     }
 }

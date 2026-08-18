@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.account
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
@@ -14,7 +15,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import java.time.OffsetDateTime
 
 @Testcontainers
@@ -31,8 +31,7 @@ class AccountCompanyMembershipMigrationTest {
                     postgres.password,
                 ),
             )
-        flyway().clean()
-        migrateTo(35)
+        SharedPostgresTestServers.migration.resetMigrationDatabase(35)
     }
 
     @DisplayName("V36은 기존 member가 있으면 명확히 실패하고 모든 스키마 변경을 롤백한다")
@@ -493,6 +492,6 @@ class AccountCompanyMembershipMigrationTest {
 
         @Container
         @JvmStatic
-        val postgres: PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16"))
+        val postgres: PostgreSQLContainer = kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
     }
 }

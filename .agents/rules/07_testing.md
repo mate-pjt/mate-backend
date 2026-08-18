@@ -34,6 +34,16 @@ Backend Gradle command는 repository root에서 `.agents/bin/gradle-safe <tasks.
 
 Kotlin compile OOM을 진단할 때는 Gradle JVM과 Kotlin compiler daemon을 구분한다. Kotlin heap override는 `-Pkotlin.daemon.jvmargs=-Xmx<size>`로 검증하며, Gradle JVM 옵션만 올린 결과를 Kotlin heap 검증으로 보고하지 않는다.
 
+## Testcontainers PostgreSQL 수명
+
+- 일반 Spring 통합 테스트는 `TestcontainersConfiguration`을 사용한다. test worker JVM 안에서는 application PostgreSQL 서버 하나를 공유하되, Spring Context마다 Flyway 적용이 끝난 template에서 독립 database를 복제한다.
+- migration 계약 테스트는 `SharedPostgresTestServers.migration.resetMigrationDatabase(version)`으로 시작한다. 처음 요청된 버전은 가장 가까운 하위 snapshot에서 자동 생성되고 같은 test worker JVM에서 재사용되므로, 새 migration 버전을 공용 목록에 등록하지 않는다.
+- `*MigrationTest`는 Gradle의 `migrationTest` task가 자동 분류해 별도 PostgreSQL server에서 순차 실행한다. 일반 `test` task의 Spring 통합 테스트와 동시에 같은 database를 조작하지 않는다.
+- 공유 container의 image, database name, username, password를 개별 테스트에서 변경하지 않는다. 필요한 데이터와 schema 변화는 각 테스트 database 안에서만 만든다.
+- 새 통합 테스트를 위해 `PostgreSQLContainer`를 직접 생성하기 전에 기존 application 또는 migration 수명 모델로 표현할 수 있는지 먼저 확인한다.
+- `check`는 테스트의 직접 `PostgreSQLContainer` 생성과 migration test의 `Flyway.clean()` 재도입을 거부한다. 테스트가 늘어나도 공유 수명과 snapshot 최적화가 기본 적용되어야 한다.
+- 전체 suite 성능을 비교할 때는 `clean test`의 실제 경과 시간, Spring Context 시작 횟수, 동시에 실행된 test PostgreSQL container 최대 수를 함께 기록한다.
+
 ## 검증 무결성
 
 - 테스트 이름, fixture, assertion은 조건과 기대 결과를 구체적으로 표현한다.

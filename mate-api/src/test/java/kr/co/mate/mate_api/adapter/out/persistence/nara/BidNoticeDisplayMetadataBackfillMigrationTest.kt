@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.nara
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
 import org.flywaydb.core.Flyway
 import org.flywaydb.core.api.MigrationVersion
@@ -11,7 +12,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import java.sql.Timestamp
 import java.time.OffsetDateTime
 
@@ -25,8 +25,7 @@ class BidNoticeDisplayMetadataBackfillMigrationTest {
             JdbcTemplate(
                 DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password),
             )
-        flyway().clean()
-        flyway("54").migrate()
+        SharedPostgresTestServers.migration.resetMigrationDatabase(54)
     }
 
     @Test
@@ -233,6 +232,6 @@ class BidNoticeDisplayMetadataBackfillMigrationTest {
 
         @Container
         @JvmStatic
-        val postgres: PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16"))
+        val postgres: PostgreSQLContainer = kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
     }
 }
