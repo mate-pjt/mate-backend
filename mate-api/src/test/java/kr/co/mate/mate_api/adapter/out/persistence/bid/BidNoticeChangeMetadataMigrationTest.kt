@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
@@ -13,7 +14,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 
 @Testcontainers
 class BidNoticeChangeMetadataMigrationTest {
@@ -22,8 +22,7 @@ class BidNoticeChangeMetadataMigrationTest {
     @BeforeEach
     fun setUp() {
         jdbcTemplate = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
-        flyway().clean()
-        migrateTo(37)
+        SharedPostgresTestServers.migration.resetMigrationDatabase(37)
     }
 
     @Test
@@ -94,6 +93,6 @@ class BidNoticeChangeMetadataMigrationTest {
 
         @Container
         @JvmStatic
-        val postgres: PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16"))
+        val postgres: PostgreSQLContainer = kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
     }
 }

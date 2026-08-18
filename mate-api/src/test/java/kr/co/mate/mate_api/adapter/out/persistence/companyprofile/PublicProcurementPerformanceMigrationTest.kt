@@ -1,7 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
-import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -11,7 +11,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -22,15 +21,8 @@ class PublicProcurementPerformanceMigrationTest {
 
     @BeforeEach
     fun setUp() {
+        SharedPostgresTestServers.migration.resetMigrationDatabase()
         val dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-        Flyway
-            .configure()
-            .dataSource(dataSource)
-            .locations("classpath:db/migration")
-            .cleanDisabled(false)
-            .load()
-            .also { it.clean() }
-            .migrate()
         jdbc = JdbcTemplate(dataSource)
     }
 
@@ -302,10 +294,7 @@ class PublicProcurementPerformanceMigrationTest {
     private companion object {
         @Container
         val postgres: PostgreSQLContainer =
-            PostgreSQLContainer(DockerImageName.parse("postgres:16-alpine"))
-                .withDatabaseName("mate_app")
-                .withUsername("mate")
-                .withPassword("mate")
+            kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
 
         val sequence = AtomicLong(8_000_000_000L)
     }

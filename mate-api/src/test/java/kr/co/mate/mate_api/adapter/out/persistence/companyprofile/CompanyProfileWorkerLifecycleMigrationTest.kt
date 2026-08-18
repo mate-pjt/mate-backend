@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
@@ -11,7 +12,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -23,9 +23,9 @@ class CompanyProfileWorkerLifecycleMigrationTest {
 
     @BeforeEach
     fun setUp() {
+        SharedPostgresTestServers.migration.resetMigrationDatabase()
         dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         jdbc = JdbcTemplate(dataSource)
-        migrateAll(clean = true)
     }
 
     @Test
@@ -63,7 +63,7 @@ class CompanyProfileWorkerLifecycleMigrationTest {
         val older = insertProcessedSnapshot(LocalDate.of(2026, 8, 12), "b".repeat(64))
         val latest = insertProcessedSnapshot(LocalDate.of(2026, 8, 13), "c".repeat(64))
 
-        migrateAll(clean = false)
+        migrateAll()
 
         assertThat(count("company_profile_report_projection_jobs")).isEqualTo(1)
         assertThat(
@@ -86,7 +86,7 @@ class CompanyProfileWorkerLifecycleMigrationTest {
         migrateTo63()
         val snapshotId = insertProcessedSnapshot(LocalDate.of(2026, 8, 13), "d".repeat(64))
 
-        migrateAll(clean = false)
+        migrateAll()
 
         assertThat(
             jdbc.queryForMap(
@@ -120,13 +120,7 @@ class CompanyProfileWorkerLifecycleMigrationTest {
     }
 
     private fun migrateTo63() {
-        Flyway
-            .configure()
-            .dataSource(dataSource)
-            .locations(MIGRATION_LOCATION)
-            .cleanDisabled(false)
-            .load()
-            .clean()
+        SharedPostgresTestServers.migration.resetMigrationDatabase(62)
         Flyway
             .configure()
             .dataSource(dataSource)
@@ -136,17 +130,13 @@ class CompanyProfileWorkerLifecycleMigrationTest {
             .migrate()
     }
 
-    private fun migrateAll(clean: Boolean) {
-        val flyway =
-            Flyway
-                .configure()
-                .dataSource(dataSource)
-                .locations(MIGRATION_LOCATION)
-                .cleanDisabled(false)
-                .load()
-        if (clean) flyway.clean()
-        flyway.migrate()
-    }
+    private fun migrateAll() =
+        Flyway
+            .configure()
+            .dataSource(dataSource)
+            .locations(MIGRATION_LOCATION)
+            .load()
+            .migrate()
 
     private fun insertAccount(): Long =
         requireNotNull(
@@ -283,6 +273,6 @@ class CompanyProfileWorkerLifecycleMigrationTest {
 
         @Container
         @JvmStatic
-        val postgres: PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16"))
+        val postgres: PostgreSQLContainer = kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
     }
 }

@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.industry
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import kr.co.mate.mate_api.application.port.out.industry.command.IndustryInclusionRelationSaveCommand
 import kr.co.mate.mate_api.application.port.out.industry.command.IndustryInclusionRelationSyncCommand
 import kr.co.mate.mate_api.global.exception.MateException
@@ -18,7 +19,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -31,8 +31,7 @@ class IndustryInclusionSyncVersionMigrationTest {
     fun setUp() {
         dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         jdbcTemplate = JdbcTemplate(dataSource)
-        flyway().clean()
-        flyway("58").migrate()
+        SharedPostgresTestServers.migration.resetMigrationDatabase(58)
     }
 
     @Test
@@ -372,6 +371,6 @@ class IndustryInclusionSyncVersionMigrationTest {
 
         @Container
         @JvmStatic
-        val postgres: PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16"))
+        val postgres: PostgreSQLContainer = kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
     }
 }

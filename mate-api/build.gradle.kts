@@ -120,6 +120,7 @@ val jooqCodegen by tasks.registering(JavaExec::class) {
     inputs.dir(migrationDir)
     inputs.files(jooqCodegenSourceSet.allSource)
     outputs.dir(jooqGeneratedDir)
+    outputs.cacheIf("Flyway migrations and generator inputs define deterministic jOOQ sources") { true }
 }
 
 tasks.named("compileKotlin") {
@@ -143,8 +144,65 @@ tasks.withType<Test> {
     useJUnitPlatform()
     systemProperty("spring.test.context.cache.maxSize", "8")
     maxHeapSize = "1g"
+    outputs.doNotCacheIf("Verification tests must execute against fresh PostgreSQL databases") { true }
+}
+
+val migrationTest by tasks.registering(Test::class) {
+    description = "Flyway migration 계약 테스트를 version snapshot PostgreSQL에서 순차 실행합니다."
+    group = "verification"
+    testClassesDirs =
+        sourceSets.test
+            .get()
+            .output.classesDirs
+    classpath =
+        sourceSets.test
+            .get()
+            .runtimeClasspath
+    include("**/*MigrationTest.class")
     maxParallelForks = 1
+    shouldRunAfter(tasks.test)
+}
+
+val verifyTestInfrastructureConventions by tasks.registering {
+    description = "새 테스트가 JVM 공유 PostgreSQL과 migration snapshot 규칙을 우회하지 않는지 확인합니다."
+    group = "verification"
+
+    val kotlinTestSources =
+        fileTree("src/test/java") {
+            include("**/*.kt")
+        }
+    inputs.files(kotlinTestSources)
+
+    doLast {
+        val sharedServerFile = "SharedPostgresTestServers.kt"
+        val directPostgresContainers =
+            kotlinTestSources.files.filter { file ->
+                file.name != sharedServerFile && "PostgreSQLContainer(" in file.readText()
+            }
+        check(directPostgresContainers.isEmpty()) {
+            "Use SharedPostgresTestServers instead of creating PostgreSQLContainer directly: " +
+                directPostgresContainers.joinToString { it.relativeTo(projectDir).path }
+        }
+
+        val repeatedFlywayClean =
+            kotlinTestSources.files.filter { file ->
+                file.name.endsWith("MigrationTest.kt") && Regex("""\.clean\s*\(""").containsMatchIn(file.readText())
+            }
+        check(repeatedFlywayClean.isEmpty()) {
+            "Use resetMigrationDatabase(version) instead of replaying Flyway after clean(): " +
+                repeatedFlywayClean.joinToString { it.relativeTo(projectDir).path }
+        }
+    }
+}
+
+tasks.test {
+    exclude("**/*MigrationTest.class")
+    maxParallelForks = 2
     finalizedBy(tasks.jacocoTestReport)
+}
+
+tasks.check {
+    dependsOn(migrationTest, verifyTestInfrastructureConventions)
 }
 
 // Exact compiler artifacts and behavior-free carriers excluded from both JaCoCo report and verification.

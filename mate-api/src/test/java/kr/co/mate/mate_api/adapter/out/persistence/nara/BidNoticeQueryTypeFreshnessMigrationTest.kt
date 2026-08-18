@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.nara
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
@@ -16,7 +17,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import java.time.OffsetDateTime
 
 @Testcontainers
@@ -33,8 +33,7 @@ class BidNoticeQueryTypeFreshnessMigrationTest {
                     postgres.password,
                 ),
             )
-        flyway().clean()
-        flyway(target = "25").migrate()
+        SharedPostgresTestServers.migration.resetMigrationDatabase(25)
     }
 
     @DisplayName("V26은 문자열과 정수 공식 조회값을 역채움하고 기존 공고에 가짜 버전을 넣지 않는다")
@@ -371,8 +370,7 @@ class BidNoticeQueryTypeFreshnessMigrationTest {
     }
 
     private fun resetToMigration(version: String) {
-        flyway().clean()
-        flyway(target = version).migrate()
+        SharedPostgresTestServers.migration.resetMigrationDatabase(version.toInt())
     }
 
     private fun insertCollectionRun(): Long =
@@ -425,6 +423,6 @@ class BidNoticeQueryTypeFreshnessMigrationTest {
 
         @Container
         @JvmStatic
-        val postgres: PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16"))
+        val postgres: PostgreSQLContainer = kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
     }
 }

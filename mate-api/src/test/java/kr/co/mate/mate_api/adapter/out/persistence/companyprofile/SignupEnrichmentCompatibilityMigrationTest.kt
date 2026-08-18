@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
@@ -12,7 +13,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -23,9 +23,9 @@ class SignupEnrichmentCompatibilityMigrationTest {
 
     @BeforeEach
     fun setUp() {
+        SharedPostgresTestServers.migration.resetMigrationDatabase(66)
         dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         jdbc = JdbcTemplate(dataSource)
-        migrateTo66()
     }
 
     @Test
@@ -118,24 +118,6 @@ class SignupEnrichmentCompatibilityMigrationTest {
             "NARA_REGISTERED_INDUSTRIES",
             "PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE",
         )
-    }
-
-    private fun migrateTo66() {
-        val flyway =
-            Flyway
-                .configure()
-                .dataSource(dataSource)
-                .locations(MIGRATION_LOCATION)
-                .cleanDisabled(false)
-                .load()
-        flyway.clean()
-        Flyway
-            .configure()
-            .dataSource(dataSource)
-            .locations(MIGRATION_LOCATION)
-            .target("66")
-            .load()
-            .migrate()
     }
 
     private fun migrateAll() {
@@ -288,6 +270,6 @@ class SignupEnrichmentCompatibilityMigrationTest {
 
         @Container
         @JvmStatic
-        val postgres: PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16"))
+        val postgres: PostgreSQLContainer = kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
     }
 }

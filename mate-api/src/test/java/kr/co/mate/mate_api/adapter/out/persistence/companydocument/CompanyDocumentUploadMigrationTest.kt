@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companydocument
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
@@ -14,7 +15,6 @@ import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -28,8 +28,7 @@ class CompanyDocumentUploadMigrationTest {
         val dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         jdbcTemplate = JdbcTemplate(dataSource)
         transactionTemplate = TransactionTemplate(DataSourceTransactionManager(dataSource))
-        flyway().clean()
-        migrateTo(44)
+        SharedPostgresTestServers.migration.resetMigrationDatabase(44)
     }
 
     @Test
@@ -234,6 +233,6 @@ class CompanyDocumentUploadMigrationTest {
 
         @Container
         @JvmStatic
-        val postgres: PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16"))
+        val postgres: PostgreSQLContainer = kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
     }
 }

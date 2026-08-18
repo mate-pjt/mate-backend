@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.BeforeEach
@@ -11,7 +12,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -23,10 +23,8 @@ class NaraCompanyIndustryMigrationTest {
 
     @BeforeEach
     fun setUp() {
+        SharedPostgresTestServers.migration.resetMigrationDatabase(64)
         dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-        val flyway = flyway("64")
-        flyway.clean()
-        flyway.migrate()
         jdbc = JdbcTemplate(dataSource)
     }
 
@@ -609,10 +607,7 @@ class NaraCompanyIndustryMigrationTest {
     private companion object {
         @Container
         val postgres: PostgreSQLContainer =
-            PostgreSQLContainer(DockerImageName.parse("postgres:16-alpine"))
-                .withDatabaseName("mate_app")
-                .withUsername("mate")
-                .withPassword("mate")
+            kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
 
         val sequence = AtomicLong(7_000_000_000L)
     }

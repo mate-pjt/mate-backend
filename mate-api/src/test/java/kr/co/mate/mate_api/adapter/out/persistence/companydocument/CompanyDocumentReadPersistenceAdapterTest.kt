@@ -1,24 +1,22 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companydocument
 
+import kr.co.mate.mate_api.IsolatedPostgresTestDatabase
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
-import org.flywaydb.core.Flyway
 import org.jooq.SQLDialect
 import org.jooq.impl.DSL
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.support.TransactionTemplate
-import org.testcontainers.junit.jupiter.Container
-import org.testcontainers.junit.jupiter.Testcontainers
-import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import java.time.OffsetDateTime
 import java.util.UUID
 
-@Testcontainers
 class CompanyDocumentReadPersistenceAdapterTest {
+    private lateinit var database: IsolatedPostgresTestDatabase
     private lateinit var jdbc: JdbcTemplate
     private lateinit var adapter: CompanyDocumentReadPersistenceAdapter
     private lateinit var transaction: TransactionTemplate
@@ -26,20 +24,18 @@ class CompanyDocumentReadPersistenceAdapterTest {
 
     @BeforeEach
     fun setUp() {
-        val dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
+        database = SharedPostgresTestServers.application.createDatabase()
+        val dataSource = DriverManagerDataSource(database.jdbcUrl, database.username, database.password)
         jdbc = JdbcTemplate(dataSource)
-        Flyway
-            .configure()
-            .dataSource(dataSource)
-            .locations("classpath:db/migration")
-            .cleanDisabled(false)
-            .load()
-            .also { it.clean() }
-            .migrate()
         jdbc.execute("ALTER TABLE company_document_versions DROP CONSTRAINT chk_company_document_versions_completion_lifecycle")
         adapter = CompanyDocumentReadPersistenceAdapter(DSL.using(dataSource, SQLDialect.POSTGRES))
         transaction = TransactionTemplate(DataSourceTransactionManager(dataSource))
         fixture = insertFixture()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        database.close()
     }
 
     @Test
@@ -236,9 +232,5 @@ class CompanyDocumentReadPersistenceAdapterTest {
     private companion object {
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-13T09:00:00+09:00")
         const val SHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
-        @Container
-        @JvmStatic
-        val postgres: PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16"))
     }
 }

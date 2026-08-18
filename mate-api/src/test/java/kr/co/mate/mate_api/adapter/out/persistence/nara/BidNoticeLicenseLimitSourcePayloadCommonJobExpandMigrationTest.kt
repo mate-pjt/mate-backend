@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.nara
 
+import kr.co.mate.mate_api.SharedPostgresTestServers
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
@@ -14,7 +15,6 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import java.time.OffsetDateTime
 
 /**
@@ -34,8 +34,7 @@ class BidNoticeLicenseLimitSourcePayloadCommonJobExpandMigrationTest {
                     postgres.password,
                 ),
             )
-        cleanDatabase()
-        migrateToVersion(18)
+        SharedPostgresTestServers.migration.resetMigrationDatabase(18)
     }
 
     @Test
@@ -183,16 +182,6 @@ class BidNoticeLicenseLimitSourcePayloadCommonJobExpandMigrationTest {
         }.isInstanceOf(DataIntegrityViolationException::class.java)
     }
 
-    private fun cleanDatabase() {
-        Flyway
-            .configure()
-            .dataSource(postgres.jdbcUrl, postgres.username, postgres.password)
-            .locations(MIGRATION_LOCATION)
-            .cleanDisabled(false)
-            .load()
-            .clean()
-    }
-
     private fun migrateToVersion(version: Int) {
         Flyway
             .configure()
@@ -321,6 +310,6 @@ class BidNoticeLicenseLimitSourcePayloadCommonJobExpandMigrationTest {
 
         @Container
         @JvmStatic
-        val postgres: PostgreSQLContainer = PostgreSQLContainer(DockerImageName.parse("postgres:16"))
+        val postgres: PostgreSQLContainer = kr.co.mate.mate_api.SharedPostgresTestServers.migration.container
     }
 }
