@@ -8,7 +8,6 @@ import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurc
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionCreateUseCase
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionFailureCommand
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionFailureUseCase
-import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemQuery
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemTargetSnapshotUseCase
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditAction
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditEventAppendCommand
@@ -22,6 +21,7 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurcha
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemManualCollectionTriggerPort
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemQueryPort
+import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemSectionReadQuery
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.ManualCollectionTriggerPermanentException
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.ManualCollectionTriggerTransientException
@@ -390,7 +390,7 @@ class BidNoticePurchaseItemPostgresContractTest {
         attachProcessedPage(other.runId, other.targetId, listOf(Staging("B", 1, "다른 공고", BigDecimal.ONE, BigDecimal.TEN)))
         complete(other.runId)
 
-        val active = queryPort.find(BidNoticePurchaseItemQuery(noticeId, 0, 10))!!
+        val active = queryPort.find(BidNoticePurchaseItemSectionReadQuery(noticeId, BidType.GOODS, null, 0, 10))!!
 
         assertThat(active.items.map { it.itemClassificationName }).containsExactly("활성 품목")
         assertThat(active.summary.totalQuantity).isEqualByComparingTo("2")
@@ -398,10 +398,40 @@ class BidNoticePurchaseItemPostgresContractTest {
         assertThat(collectionPort.findTargets(target.runId, BidType.GOODS).map { it.bidNoticeId }).containsExactly(noticeId)
 
         jdbc.update("UPDATE bid_notice_purchase_items SET deleted_at=? WHERE bid_notice_id=?", AT.plusHours(1), noticeId)
-        val deleted = queryPort.find(BidNoticePurchaseItemQuery(noticeId, 0, 10))!!
+        val deleted = queryPort.find(BidNoticePurchaseItemSectionReadQuery(noticeId, BidType.GOODS, null, 0, 10))!!
         assertThat(deleted.items).isEmpty()
         assertThat(deleted.totalElements).isZero()
         assertThat(deleted.summary.totalQuantity).isNull()
+    }
+
+    @Test
+    @DisplayName("선택 분류는 count, summary와 page item 모두에 같은 범위로 적용된다")
+    fun query_selectedClassification_scopesCountSummaryAndPage() {
+        val noticeId = insertNotice("20260807112", AT)
+        val target = createManualTarget("query-classification", noticeId)
+        attachProcessedPage(
+            target.runId,
+            target.targetId,
+            listOf(
+                Staging("10", 1, "열 번째 분류", BigDecimal("3"), BigDecimal("100")),
+                Staging("2", 2, "두 번째 분류 첫 품목", BigDecimal("2"), BigDecimal("40")),
+                Staging("2", 1, "두 번째 분류 선행 품목", BigDecimal("1"), BigDecimal("20")),
+            ),
+        )
+        complete(target.runId)
+
+        val selected =
+            queryPort.find(BidNoticePurchaseItemSectionReadQuery(noticeId, BidType.GOODS, "2", 0, 1))!!
+        val all =
+            queryPort.find(BidNoticePurchaseItemSectionReadQuery(noticeId, BidType.GOODS, null, 0, 10))!!
+
+        assertThat(selected.totalElements).isEqualTo(2)
+        assertThat(selected.summary.itemCount).isEqualTo(2)
+        assertThat(selected.summary.totalQuantity).isEqualByComparingTo("3")
+        assertThat(selected.summary.totalAmount).isEqualByComparingTo("100")
+        assertThat(selected.items.map { it.itemClassificationName }).containsExactly("두 번째 분류 선행 품목")
+        assertThat(all.totalElements).isEqualTo(3)
+        assertThat(all.items.map { it.bidClsfcNo }).containsExactly("2", "2", "10")
     }
 
     @Test

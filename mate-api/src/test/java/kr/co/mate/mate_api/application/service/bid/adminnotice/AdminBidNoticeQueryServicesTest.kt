@@ -16,6 +16,8 @@ import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditEventReadMo
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditTargetType
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.baseamount.AdminBidNoticeBaseAmountSummaryFacts
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.baseamount.AdminBidNoticeBaseAmountSummaryPort
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeCurrentFeatureState
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeCurrentOperationJobs
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeFactsReadModel
@@ -61,6 +63,8 @@ class AdminBidNoticeQueryServicesTest {
             AdminBidNoticeListQueryService(
                 publicQuery,
                 facts,
+                baseAmountSummaryPort(),
+                AdminBidNoticeBaseAmountSummaryProjector(),
                 AdminBidNoticeQualityProjector(),
                 AdminBidNoticeActionPolicy(),
                 AdminBidNoticeRevisionPolicy(),
@@ -285,11 +289,29 @@ class AdminBidNoticeQueryServicesTest {
     ) = AdminBidNoticeListQueryService(
         publicQuery,
         facts,
+        baseAmountSummaryPort(),
+        AdminBidNoticeBaseAmountSummaryProjector(),
         AdminBidNoticeQualityProjector(),
         AdminBidNoticeActionPolicy(),
         AdminBidNoticeRevisionPolicy(),
         CLOCK,
     )
+
+    private fun baseAmountSummaryPort() =
+        AdminBidNoticeBaseAmountSummaryPort { bidNoticeIds ->
+            bidNoticeIds.associateWith { id ->
+                AdminBidNoticeBaseAmountSummaryFacts(
+                    bidNoticeId = id,
+                    bidType = BidType.GOODS,
+                    knownClassificationCount = 0,
+                    providedValueCount = 0,
+                    minBaseAmount = null,
+                    maxBaseAmount = null,
+                    lastCompleteSnapshotAt = null,
+                    lastCompleteSourcePayloadId = null,
+                )
+            }
+        }
 
     private fun notice(id: Long) =
         BidNoticeSummaryReadModel(

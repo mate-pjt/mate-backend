@@ -29,13 +29,14 @@ import java.time.ZoneId
  * `BidNoticeQueryPersistenceAdapter.findPage`가 DB row를 adapter 밖으로 내보내기 직전에 사용한다.
  */
 fun Record.toSummaryReadModel(zoneId: ZoneId): BidNoticeSummaryReadModel {
-    val amountState = toAmountState()
+    val bidType = this[BID_NOTICES.BID_TYPE].toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다.")
+    val amountState = toAmountState(bidType)
     return BidNoticeSummaryReadModel(
         id = required(this[BID_NOTICES.ID], "저장된 공고 ID가 없습니다."),
         bidNtceNo = required(this[BID_NOTICES.BID_NTCE_NO], "저장된 공고번호가 없습니다."),
         bidNtceOrd = required(this[BID_NOTICES.BID_NTCE_ORD], "저장된 공고차수가 없습니다."),
         noticeName = required(this[BID_NOTICES.NOTICE_NAME], "저장된 공고명이 없습니다."),
-        bidType = this[BID_NOTICES.BID_TYPE].toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다."),
+        bidType = bidType,
         status = this[BID_NOTICES.STATUS].toEnum<BidNoticeStatus>("저장된 공고 상태가 올바르지 않습니다."),
         noticePublishedAt = this[BID_NOTICES.NOTICE_PUBLISHED_AT].toApplicationLocalDateTime(zoneId),
         bidQualificationRegistrationDeadlineAt =
@@ -61,13 +62,14 @@ fun Record.toSummaryReadModel(zoneId: ZoneId): BidNoticeSummaryReadModel {
  * DB row 하나를 화면 섹션 구조로 나누기 전의 application read model로 접어 넣는다.
  */
 fun Record.toDetailReadModel(zoneId: ZoneId): BidNoticeDetailReadModel {
-    val amountState = toAmountState()
+    val bidType = this[BID_NOTICES.BID_TYPE].toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다.")
+    val amountState = toAmountState(bidType)
     return BidNoticeDetailReadModel(
         id = required(this[BID_NOTICES.ID], "저장된 공고 ID가 없습니다."),
         bidNtceNo = required(this[BID_NOTICES.BID_NTCE_NO], "저장된 공고번호가 없습니다."),
         bidNtceOrd = required(this[BID_NOTICES.BID_NTCE_ORD], "저장된 공고차수가 없습니다."),
         noticeName = required(this[BID_NOTICES.NOTICE_NAME], "저장된 공고명이 없습니다."),
-        bidType = this[BID_NOTICES.BID_TYPE].toEnum<BidType>("저장된 공고 유형이 올바르지 않습니다."),
+        bidType = bidType,
         status = this[BID_NOTICES.STATUS].toEnum<BidNoticeStatus>("저장된 공고 상태가 올바르지 않습니다."),
         noticePublishedAt = this[BID_NOTICES.NOTICE_PUBLISHED_AT].toApplicationLocalDateTime(zoneId),
         bidQualificationRegistrationDeadlineAt =
@@ -132,7 +134,7 @@ fun Record.toDetailReadModel(zoneId: ZoneId): BidNoticeDetailReadModel {
     )
 }
 
-private fun Record.toAmountState(): AmountState {
+private fun Record.toAmountState(bidType: BidType): AmountState {
     val publicationStatus =
         this[BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS]
             .toEnum<BidNoticeBaseAmountPublicationStatus>("공고 기초금액 공개 상태가 없거나 올바르지 않습니다.")
@@ -143,20 +145,22 @@ private fun Record.toAmountState(): AmountState {
     val sourceInputAt = this[BID_NOTICE_BASE_AMOUNTS.SOURCE_INPUT_AT]
     val lastSourcePayloadId = this[BID_NOTICE_BASE_AMOUNTS.SOURCE_PAYLOAD_ID]
 
-    when (publicationStatus) {
-        BidNoticeBaseAmountPublicationStatus.PUBLISHED -> {
-            required(baseAmount, "공개된 기초금액 값이 없습니다.")
-            required(sourceInputAt, "공개된 기초금액의 입력일시가 없습니다.")
-            required(lastSourcePayloadId, "공개된 기초금액의 원문 근거가 없습니다.")
+    if (bidType == BidType.CONSTRUCTION) {
+        when (publicationStatus) {
+            BidNoticeBaseAmountPublicationStatus.PUBLISHED -> {
+                required(baseAmount, "공개된 공사 NOTICE 기초금액 값이 없습니다.")
+                required(sourceInputAt, "공개된 공사 NOTICE 기초금액의 입력일시가 없습니다.")
+                required(lastSourcePayloadId, "공개된 공사 NOTICE 기초금액의 원문 근거가 없습니다.")
+            }
+            else -> if (baseAmount != null) persistenceError("미공개 공사 NOTICE 기초금액 상태에 금액이 존재합니다.")
         }
-        else -> if (baseAmount != null) persistenceError("미공개 기초금액 상태에 금액이 존재합니다.")
     }
 
     return AmountState(
         publicationStatus = publicationStatus,
         acquisitionStatus = acquisitionStatus,
-        baseAmount = baseAmount,
-        pureConstructionCost = this[BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST],
+        baseAmount = baseAmount.takeIf { bidType == BidType.CONSTRUCTION },
+        pureConstructionCost = this[BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST].takeIf { bidType == BidType.CONSTRUCTION },
     )
 }
 

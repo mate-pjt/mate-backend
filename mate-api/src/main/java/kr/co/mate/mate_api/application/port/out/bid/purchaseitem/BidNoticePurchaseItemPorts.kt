@@ -1,6 +1,5 @@
 package kr.co.mate.mate_api.application.port.out.bid.purchaseitem
 
-import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemQuery
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemUnresolvedTarget
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.PurchaseItemDirectPageCommand
@@ -152,7 +151,18 @@ data class PurchaseItemFailure(
 )
 
 interface BidNoticePurchaseItemQueryPort {
-    fun find(query: BidNoticePurchaseItemQuery): BidNoticePurchaseItemSectionReadModel?
+    fun find(query: BidNoticePurchaseItemSectionReadQuery): BidNoticePurchaseItemSectionReadModel?
+}
+
+/** 공통 catalog가 검증한 물품·용역 selection을 persistence 조회 범위로 전달한다. */
+data class BidNoticePurchaseItemSectionReadQuery(
+    val bidNoticeId: Long,
+    val businessType: BidType,
+    val bidClsfcNo: String?,
+    val page: Int,
+    val size: Int,
+) {
+    val offset: Int get() = page * size
 }
 
 data class BidNoticePurchaseItemSectionReadModel(

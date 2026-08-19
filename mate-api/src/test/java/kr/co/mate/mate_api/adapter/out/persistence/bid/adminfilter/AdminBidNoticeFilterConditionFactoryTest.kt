@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicatio
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import org.assertj.core.api.Assertions.assertThat
+import org.jooq.impl.DSL
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
@@ -24,6 +25,16 @@ import java.time.OffsetDateTime
 
 class AdminBidNoticeFilterConditionFactoryTest {
     private val factory = AdminBidNoticeFilterConditionFactory(BidNoticeFinalIndustryConditionBuilder())
+    private val baseAmountAggregate =
+        AdminBidNoticeBaseAmountAggregate(
+            table = DSL.table(DSL.name("bid_notice_base_amounts")),
+            bidNoticeId = DSL.field(DSL.name("bid_notice_base_amounts", "bid_notice_id"), Long::class.java),
+            rawValueCount = DSL.field(DSL.name("bid_notice_base_amounts", "raw_value_count"), Int::class.java),
+            canonicalValueCount = DSL.field(DSL.name("bid_notice_base_amounts", "canonical_value_count"), Int::class.java),
+            minBaseAmount = DSL.field(DSL.name("bid_notice_base_amounts", "min_base_amount"), Long::class.java),
+            maxBaseAmount = DSL.field(DSL.name("bid_notice_base_amounts", "max_base_amount"), Long::class.java),
+            matchesRequestedRange = DSL.field(DSL.name("bid_notice_base_amounts", "matches_requested_range"), Boolean::class.java),
+        )
     private val evaluatedAt = OffsetDateTime.parse("2026-08-14T09:30:00+09:00")
 
     @Test
@@ -81,6 +92,7 @@ class AdminBidNoticeFilterConditionFactoryTest {
                         regionMappingStatuses = BidNoticeParticipationRegionMappingStatus.entries.toSet(),
                     ),
                     evaluatedAt,
+                    baseAmountAggregate,
                 ).toString()
 
         assertThat(sql).contains(
@@ -112,6 +124,7 @@ class AdminBidNoticeFilterConditionFactoryTest {
                         quickFilters = AdminBidNoticeQuickFilter.entries.toSet(),
                     ),
                     evaluatedAt,
+                    baseAmountAggregate,
                 ).toString()
 
         assertThat(sql).contains(
@@ -135,11 +148,13 @@ class AdminBidNoticeFilterConditionFactoryTest {
                 factory.condition(
                     query(amountType = amountType, amountPresence = AdminBidNoticeAmountPresence.HAS_VALUE),
                     evaluatedAt,
+                    baseAmountAggregate,
                 )
             val missing =
                 factory.condition(
                     query(amountType = amountType, amountPresence = AdminBidNoticeAmountPresence.MISSING),
                     evaluatedAt,
+                    baseAmountAggregate,
                 )
 
             assertThat(hasValue.toString()).contains("is not null")

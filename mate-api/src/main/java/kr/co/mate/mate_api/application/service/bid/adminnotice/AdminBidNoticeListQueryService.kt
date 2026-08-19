@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidN
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListResult
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.baseamount.AdminBidNoticeBaseAmountSummaryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.application.service.bid.BidNoticeDisplayMetadataPolicy
 import kr.co.mate.mate_api.application.service.bid.BidNoticeSectionCollectionPolicy
@@ -19,15 +20,18 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
 
 @Service
-@Transactional(readOnly = true)
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 class AdminBidNoticeListQueryService(
     private val bidNoticeQueryPort: BidNoticeQueryPort,
     private val factsPort: AdminBidNoticeFactsPort,
+    private val baseAmountSummaryPort: AdminBidNoticeBaseAmountSummaryPort,
+    private val baseAmountSummaryProjector: AdminBidNoticeBaseAmountSummaryProjector,
     private val qualityProjector: AdminBidNoticeQualityProjector,
     private val actionPolicy: AdminBidNoticeActionPolicy,
     private val revisionPolicy: AdminBidNoticeRevisionPolicy,
@@ -45,13 +49,22 @@ class AdminBidNoticeListQueryService(
             return AdminBidNoticeListResult(emptyList(), publicResult.page, publicResult.size, publicResult.totalElements)
         }
 
-        val factsById = factsPort.findByBidNoticeIds(publicResult.items.map { it.id }.toSet())
+        val bidNoticeIds = publicResult.items.map { it.id }.toSet()
+        val factsById = factsPort.findByBidNoticeIds(bidNoticeIds)
+        val baseAmountSummaries = baseAmountSummaryPort.findByBidNoticeIds(bidNoticeIds)
         val items =
             publicResult.items.map { notice ->
                 val facts =
                     factsById[notice.id]
                         ?: consistencyError("공개 목록의 active 공고 facts가 없습니다. bidNoticeId=${notice.id}")
                 val quality = qualityProjector.project(facts)
+                val baseAmountSummaryFacts =
+                    baseAmountSummaries[notice.id]
+                        ?: consistencyError("관리자 목록의 기초금액 summary가 없습니다. bidNoticeId=${notice.id}")
+                if (baseAmountSummaryFacts.bidType != notice.bidType || baseAmountSummaryFacts.bidType != facts.bidType) {
+                    consistencyError("관리자 목록의 공고 유형과 기초금액 summary가 일치하지 않습니다. bidNoticeId=${notice.id}")
+                }
+                val baseAmountSummary = baseAmountSummaryProjector.project(baseAmountSummaryFacts)
                 val baseAmountCollectionState = BidNoticeSectionCollectionPolicy.project(facts.baseAmountCollectionFacts)
                 val purchaseItemCollectionState =
                     BidNoticeSectionCollectionPolicy.projectEnrichment(facts.purchaseItemCollectionFacts)
@@ -60,6 +73,14 @@ class AdminBidNoticeListQueryService(
                     notice = notice,
                     admin =
                         AdminBidNoticeListMetadataResult(
+                            scope = baseAmountSummary.scope,
+                            knownClassificationCount = baseAmountSummary.knownClassificationCount,
+                            providedValueCount = baseAmountSummary.providedValueCount,
+                            minBaseAmount = baseAmountSummary.minBaseAmount,
+                            maxBaseAmount = baseAmountSummary.maxBaseAmount,
+                            singleBaseAmount = baseAmountSummary.singleBaseAmount,
+                            lastCompleteSnapshotAt = baseAmountSummary.lastCompleteSnapshotAt,
+                            classificationCatalogAvailability = baseAmountSummary.classificationCatalogAvailability,
                             licenseLimitStatus = facts.licenseLimitStatus ?: BidNoticeEnrichmentStatus.UNKNOWN,
                             displayState =
                                 AdminBidNoticeCompactDisplayStateResult(

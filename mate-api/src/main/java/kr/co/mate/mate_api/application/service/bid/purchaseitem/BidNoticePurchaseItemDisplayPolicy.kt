@@ -30,6 +30,7 @@ internal object BidNoticePurchaseItemDisplayPolicy {
     ): BidNoticeValueAvailability =
         when {
             collectionStatus != BidNoticeSectionCollectionStatus.SUCCEEDED -> BidNoticeValueAvailability.NOT_EVALUATED
+            itemCount == 0L -> BidNoticeValueAvailability.NOT_APPLICABLE
             contentStatus == BidNoticeEnrichmentStatus.NO_ROWS -> BidNoticeValueAvailability.NOT_APPLICABLE
             contentStatus != BidNoticeEnrichmentStatus.HAS_ROWS -> invariantViolation("성공한 구매품목 section 상태가 확정되지 않았습니다.")
             hasTotalQuantity && itemCount > 0 && quantityValueCount == itemCount -> BidNoticeValueAvailability.PROVIDED
@@ -41,9 +42,11 @@ internal object BidNoticePurchaseItemDisplayPolicy {
         collectionStatus: BidNoticeSectionCollectionStatus,
         contentStatus: BidNoticeEnrichmentStatus,
         hasTotalAmount: Boolean,
+        itemCount: Long = 1,
     ): BidNoticeValueAvailability =
         when {
             collectionStatus != BidNoticeSectionCollectionStatus.SUCCEEDED -> BidNoticeValueAvailability.NOT_EVALUATED
+            itemCount == 0L -> BidNoticeValueAvailability.NOT_APPLICABLE
             contentStatus == BidNoticeEnrichmentStatus.NO_ROWS -> BidNoticeValueAvailability.NOT_APPLICABLE
             contentStatus != BidNoticeEnrichmentStatus.HAS_ROWS -> invariantViolation("성공한 구매품목 section 상태가 확정되지 않았습니다.")
             hasTotalAmount -> BidNoticeValueAvailability.PROVIDED
@@ -59,6 +62,7 @@ internal object BidNoticePurchaseItemDisplayPolicy {
     ): BidNoticeValueAvailability =
         when {
             collectionStatus != BidNoticeSectionCollectionStatus.SUCCEEDED -> BidNoticeValueAvailability.NOT_EVALUATED
+            itemCount == 0L -> BidNoticeValueAvailability.NOT_APPLICABLE
             contentStatus == BidNoticeEnrichmentStatus.NO_ROWS -> BidNoticeValueAvailability.NOT_APPLICABLE
             contentStatus != BidNoticeEnrichmentStatus.HAS_ROWS -> invariantViolation("성공한 구매품목 section 상태가 확정되지 않았습니다.")
             hasRange && itemCount > 0 && unitPriceValueCount == itemCount -> BidNoticeValueAvailability.PROVIDED

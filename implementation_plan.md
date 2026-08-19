@@ -1,434 +1,443 @@
-# MAT-114 물품·용역 분류별 기초금액 원문 처리와 재확인 계약 확장
+# MAT-115 분류별 기초금액과 연관 공고 Section 조회 API
 
 status: approved
 readiness: ready
-active_track: MAT-114-base-amount-business-type
-linear_issue: MAT-114
+active_track: MAT-115-base-amount-query-api
+linear_issue: MAT-115
 repository: mate-backend
 parent_issue: MAT-109
 workflow: implement
 phase: approved
-baseline: origin/main@6faaa37
+baseline: origin/main@7511667
 dependency: MAT-110 merged
-database_migration: V73
+integration_dependency: MAT-114 merged
+database_migration: none
 
 ## 1. 목적
 
-MAT-110에서 분리한 기초금액 수집 상태와 공식 값 저장 구조를 공사뿐 아니라 물품·용역까지 확장한다.
+MAT-110에서 분리한 기초금액 수집 상태와 공식 값 저장 구조를 공개·관리자 조회 API에 연결한다. 물품·용역에서는 하나의 공고에 여러 `bidClsfcNo`가 존재하므로 Backend가 임의 대표 기초금액을 선택하거나 공고 전체 값을 합산하지 않는다.
 
-현재 Backend는 공사 기초금액만 처리할 수 있다. `bidClsfcNo=0` 한 건을 공고 단위 값으로 저장하고, 자동 재확인과 수동 재수집에서도 업무 유형을 전달하지 않는다. 물품·용역은 하나의 공고에 여러 분류별 기초금액이 올 수 있으므로 기존 공사 계약을 그대로 반복해서는 값을 정확히 식별하거나 완전한 목록을 교체할 수 없다.
-
-이번 작업은 다음 흐름을 하나의 실행 가능한 Backend 단위로 완성한다.
+같은 `bidClsfcNo` 선택을 다음 세 section에 일관되게 적용한다.
 
 ```text
-업무 유형이 포함된 원문 접수
--> 공고 업무 유형과 정합성 검증
--> 공사 공고 단위 / 물품·용역 분류 단위 값 정규화
--> 개별 값 최신성 반영
--> 완전한 단건 응답일 때만 전체 목록 교체
--> 수집 상태와 완전 snapshot 증거 갱신
--> 자동 재확인·수동 재수집 응답에 업무 유형 전달
+기초금액
+구매품목
+개찰·낙찰 결과
 ```
 
-## 2. 현재 기준
+사용자는 공고 공통 상세로 들어올 수 있고, 특정 분류를 선택해 같은 공고의 분류별 상세를 볼 수도 있다. Backend는 값이 없는 이유를 null로 추측하게 하지 않고 수집 상태와 값 availability를 함께 반환한다.
 
-- `bid_notice_base_amount_collection_states`는 수집 상태와 완전 snapshot 증거를 관리한다.
-- `bid_notice_base_amounts`는 `NOTICE` 또는 `CLASSIFICATION` 단위 공식 값을 관리한다.
-- 개별 공식 값 최신성은 `sourceInputAt`으로 비교한다.
-- 완전한 단건 snapshot의 관찰 시각은 원문을 실제로 받은 `fetchedAt`이며, 근거 원문은 `sourcePayloadId`로 기록한다.
-- 공사 A값은 기초금액과 별도 상태·값으로 유지한다.
-- 물품·용역 A값은 `NOT_APPLICABLE`이며 이번 작업에서도 수집하지 않는다.
-- 원문 Job의 token, lease, terminal callback과 Finalizer의 `REQUIRES_NEW` 트랜잭션 계약은 유지한다.
+## 2. 현재 문제
+
+- 공사 기초금액은 기존 공고 상세와 목록에 NOTICE 값 하나로 포함돼 있지만 분류별 공식 값 조회 API는 없다.
+- 물품·용역 공고의 기초금액은 여러 CLASSIFICATION 값이 될 수 있어 기존 `basePrice` 한 칸으로 표현할 수 없다.
+- 구매품목 API는 모든 분류를 한 page에 섞어 반환하며 `bidClsfcNo` 선택을 받지 않는다.
+- 개찰결과 API는 분류별 결과를 반환하지만 특정 분류를 선택하는 입력이 없다.
+- 각 API가 독립적으로 분류 소유권을 판단하면 동일한 `bidClsfcNo`가 한 section에서는 유효하고 다른 section에서는 404가 되는 불일치가 생길 수 있다.
+- 구매품목 `specification=null`만으로는 원천 미제공인지 규격서 참조인지 구분할 수 없다.
+- 관리자 목록은 공고 pagination을 유지해야 하므로 물품·용역 분류 수만큼 공고 row를 복제할 수 없다.
 
 ## 3. 범위
 
 ### 포함
 
-- 기초금액 원문 접수와 외부 호출 실패 보고의 `businessType` 계약
-- 공통 원문 처리 Job, 기초금액 원문, 자동 재확인 target, 수동 재수집 request의 업무 유형 저장
-- 공사 `NOTICE`, 물품·용역 `CLASSIFICATION` 값 정규화와 저장
-- 완전한 `BID_NOTICE` 응답의 whole-set 교체
-- 기존 물품·용역 공고의 자동 재확인 활성화
-- 자동 재확인 target과 수동 claim 응답의 `businessType`
-- 기존 공사 수집과 멱등 계약 보존
+- 공개 기초금액 section API
+- 공고별 분류 catalog와 소유권 검증
+- 구매품목 API의 optional `bidClsfcNo`
+- 개찰·낙찰 결과 API의 optional `bidClsfcNo`
+- 구매품목 규격 표시 상태
+- 관리자 목록의 기초금액 요약, 필터와 정렬
+- section 수집 상태와 값 availability의 명시적 응답
 
 ### 제외
 
-- 공개·관리자 기초금액 조회 API와 상태 표현: MAT-115
-- Airflow Window·재확인·수동 수집 호출: MAT-111
-- 관리자 화면: MAT-112
-- 물품·용역 A값
-- 구매품목과 기초금액 분류의 별도 관계 테이블
-- 공고 목록, 첨부파일, 구매품목 원문 처리 변경
+- 기초금액 원문 접수·파싱·저장과 자동 재확인: MAT-114
+- Pipeline DAG와 나라장터 HTTP 호출: MAT-111
+- Admin 화면: MAT-112
+- 공개 공고 목록 pagination 단위 변경
+- 참여업체 page API의 선택 방식 변경
+- 구매품목과 첨부파일의 확정적 관계
+- 신규 DB table 또는 migration
 
-## 4. 업무 유형 계약
+## 4. 공통 분류 Catalog
 
-### 4.1 전송 경계와 내부 타입
+### 4.1 책임
 
-기초금액 원문 접수 요청과 외부 호출 실패 보고 요청에 `businessType`을 추가한다.
-
-```text
-CONSTRUCTION
-GOODS
-SERVICE
-```
-
-- 신규 Pipeline은 항상 값을 명시한다.
-- 기존 요청의 필드 누락 또는 `null`은 하위 호환을 위해 `CONSTRUCTION`으로만 해석한다.
-- Web DTO에서 application command로 변환된 뒤에는 non-null enum만 사용한다.
-- 명시된 알 수 없는 값은 기존 입력 오류 계약으로 거부한다.
-- 요청 업무 유형이 공고의 `BidType`, 자동 target 또는 수동 request의 저장 업무 유형과 다르면 정상 중복이나 item 실패로 숨기지 않고 정합성 오류로 거부한다.
-- 원문 전체를 대표하는 값이므로 item별로 서로 다른 업무 유형을 허용하지 않는다.
-
-### 4.2 A값 제한
-
-- `BASE_AMOUNT`는 세 업무 유형을 모두 허용한다.
-- `A_VALUE`는 `CONSTRUCTION`만 허용한다.
-- 물품·용역 공고에 대한 A값 자동 target 생성, 수동 요청 생성, 원문 접수와 실패 보고는 모두 거부한다.
-- 기초금액 파싱 과정에서 A값 snapshot을 만드는 현재 흐름도 공사일 때만 실행한다.
-
-### 4.3 멱등성
-
-- 기존 자동·수동 `requestKey` 문자열 형식은 유지한다. 공고 ID의 업무 유형은 변경되지 않으므로 키 형식을 바꿔 과거 요청 호환성을 깨지 않는다.
-- 대신 기존 `requestKey`로 찾은 Job, 원문, target 또는 수동 request와 신규 요청의 `businessType`을 반드시 비교한다.
-- 같은 키와 같은 논리 요청은 기존처럼 멱등 성공한다.
-- 같은 키를 다른 업무 유형에 재사용하면 C006 정합성 오류로 중단한다.
-
-## 5. DB 계약
-
-`V73`에서 다음 저장 계약을 함께 적용한다.
-
-### 5.1 업무 유형 컬럼
-
-다음 데이터에 non-null `business_type`을 추가한다.
-
-- 기초금액 원문 payload
-- 자동 재확인 Run target
-- 수동 재수집 request
-
-공통 원문 처리 Job에는 기존 nullable `business_type` 컬럼을 사용하되 결합 제약을 확장한다.
-
-- `BASE_AMOUNT`: 세 업무 유형 중 하나 필수
-- `A_VALUE`: `CONSTRUCTION` 필수
-- 다른 원문 operation: 기존 계약 유지
-
-### 5.2 안전한 backfill
-
-- 기존 기초금액 원문과 공통 Job은 MAT-114 이전에 공사만 지원했으므로 `CONSTRUCTION`으로 backfill한다.
-- 자동 target과 수동 request는 연결된 공고의 `bid_type`으로 backfill한다.
-- 연결 누락, 원문·Job 1:1 위반, 지원하지 않는 조합이 발견되면 임의 추정하지 않고 migration을 중단한다.
-- backfill과 사전 검증이 끝난 뒤 non-null 및 업무 유형·operation 결합 제약을 적용한다.
-
-### 5.3 페이지 중복 제약
-
-기초금액 `WINDOW` 원문은 같은 Run 안에서도 업무 유형별 페이지를 구분할 수 있도록 공통 Job의 partial unique 계약에 `business_type`을 포함한다.
-
-- `BASE_AMOUNT`: Run + operation + businessType + pageNo
-- 그 밖의 Job: 기존 unique 계약 유지
-
-### 5.4 기존 물품·용역 상태 활성화
-
-MAT-110에서 생성됐지만 `next_check_at`이 비어 있는 기존 물품·용역 기초금액 수집 상태를 자동 재확인 대상으로 전환한다.
-
-- 활성 공고이며 아직 정상 확인되지 않은 상태만 대상으로 한다.
-- 기존 성공·종료 증거를 덮어쓰지 않는다.
-- 초기 `next_check_at`은 기존 행의 생성 시각을 기준으로 설정해 재확인 대상 조회가 제한된 batch로 순차 처리하도록 한다.
-- 신규 공고는 업무 유형과 관계없이 기초금액 수집 상태의 최초 `next_check_at`을 공고 저장 시각으로 설정한다.
-
-별도 신규 테이블은 만들지 않는다.
-
-## 6. 값 식별과 최신성
-
-### 6.1 공사
+기초금액·구매품목·개찰결과가 공통으로 사용하는 조회 전용 분류 catalog를 둔다.
 
 ```text
-businessType = CONSTRUCTION
-bidClsfcNo = 0
--> scope = NOTICE
--> classificationNo = null
+공고 ID
+-> 활성 공고와 BidType 조회
+-> 현재 활성 기초금액 분류
+-> 현재 활성 구매품목 분류
+-> 현재 활성 최신 개찰결과 분류
+-> 분류별 최초 관찰 시각 결합
+-> 정렬된 catalog 반환
 ```
 
-- 공사에서 양의 분류 번호가 오면 item 오류로 격리한다.
-- 기존 공사 저장·조회 계약을 유지한다.
+이 component는 값을 조립하거나 HTTP 응답을 만들지 않는다. 다음만 책임진다.
 
-### 6.2 물품·용역
+- 분류가 해당 공고에 속하는지 검증
+- soft-delete row 제외
+- 여러 section에서 관찰된 동일 분류 결합
+- 분류별 안정적인 최초 `observedAt` 계산
+- 정규화된 양의 10진 문자열 순서 제공
 
-```text
-businessType = GOODS | SERVICE
-bidClsfcNo = 양의 정수 문자열
--> scope = CLASSIFICATION
--> classificationNo = 정규화된 양의 10진 문자열
+### 4.2 Catalog 원천과 observedAt
+
+물품·용역의 알려진 분류는 다음 활성 데이터의 합집합이다.
+
+- CLASSIFICATION 기초금액
+- 구매품목
+- 최신 회차 개찰결과
+
+분류별 `observedAt`은 현재 활성 projection에서 해당 분류가 처음 정상 관찰된 시각 중 가장 이른 값이다.
+
+- 기초금액: 활성 공식 값의 안정된 `createdAt`
+- 구매품목: 해당 분류 활성 품목의 가장 이른 `createdAt`
+- 개찰결과: 해당 분류 활성 결과의 가장 이른 `createdAt`
+
+`updatedAt`이나 세 원천의 최근 관찰 최댓값을 사용하지 않는다. 이후 재수집 시각을 사용하면 이미 완전 snapshot으로 평가한 분류가 다시 `NOT_EVALUATED`로 되돌아갈 수 있기 때문이다. 활성 projection의 최초 관찰 근거가 없다면 시간을 추측하지 않고 C006 정합성 오류로 처리한다.
+
+### 4.3 업무 유형
+
+- `CONSTRUCTION`: 분류 catalog를 사용하지 않고 NOTICE scope만 사용한다.
+- `GOODS`, `SERVICE`: 양의 `bidClsfcNo` catalog를 사용한다.
+- 공사 요청에 `bidClsfcNo`를 전달하면 400 입력 오류로 거부한다.
+- 물품·용역에 전달된 분류가 현재 공고 catalog에 없으면 404로 거부한다.
+- 다른 공고에 같은 번호가 존재하더라도 현재 공고 소유가 아니면 404다.
+
+## 5. 기초금액 Section API
+
+### 5.1 Endpoint
+
+```http
+GET /api/v1/bid-notices/{bidNoticeId}/base-amounts
+GET /api/v1/bid-notices/{bidNoticeId}/base-amounts?bidClsfcNo=3
 ```
 
-- `0`, 음수, 소수, boolean, blank, 숫자가 아닌 값은 item 오류로 격리한다.
-- 숫자 문자열은 정규화해 같은 분류가 표기 차이로 중복 저장되지 않게 한다.
-- 하나의 원문에서 같은 분류와 같은 `sourceInputAt`인데 정규화 결과가 다르면 배열 순서로 선택하지 않고 영구 처리 실패로 확정한다.
+- `bidNoticeId`는 양수여야 한다.
+- `bidClsfcNo`는 생략 가능하며, 값이 있으면 정규화된 양의 10진 문자열이어야 한다.
+- 빈 문자열, boolean에 해당하는 표현, 소수, 음수, 0과 비정규 숫자 형식은 입력 오류다.
+- 활성 공고가 없으면 404다.
 
-### 6.3 두 시각의 역할
+### 5.2 선택 동작
 
-두 시각은 섞지 않는다.
+공사:
 
-- `sourceInputAt`: 개별 공고 또는 분류 값의 최신성 비교
-- `fetchedAt`: 완전한 단건 응답 전체를 언제 관찰했는지 비교
+- query를 생략한다.
+- NOTICE entry 한 건을 반환한다.
+- 원천의 `bidClsfcNo=0`은 공개 응답에 노출하지 않고 `bidClsfcNo=null`로 표현한다.
+- 공식 값이 없더라도 NOTICE entry를 반환하고 availability로 이유를 설명한다.
 
-개별 공식 값은 기존 규칙을 유지한다.
+물품·용역:
 
-```text
-저장값 없음
--> insert
+- query 생략: catalog의 모든 분류를 반환한다.
+- query 존재: 소유권을 검증한 해당 분류 한 건만 반환한다.
+- query 생략 시 특정 분류를 대표값으로 선택하거나 금액을 합산하지 않는다.
+- catalog가 비어 있어도 정상 빈 목록과 catalog availability를 반환한다.
 
-incoming.sourceInputAt > stored.sourceInputAt
--> update
+### 5.3 Response
 
-incoming.sourceInputAt == stored.sourceInputAt
--> unchanged
-
-incoming.sourceInputAt < stored.sourceInputAt
--> unchanged
+```json
+{
+  "bidNoticeId": 42,
+  "businessType": "GOODS",
+  "scope": "CLASSIFICATION",
+  "requestedBidClsfcNo": null,
+  "publicationStatus": "PUBLISHED",
+  "classificationCatalogAvailability": "PROVIDED",
+  "lastCompleteSnapshotAt": "2026-08-18T12:00:00+09:00",
+  "sectionCollectionState": {
+    "status": "SUCCEEDED",
+    "reasonCode": "COLLECTION_COMPLETED",
+    "freshness": "CURRENT",
+    "lastAttemptedAt": "2026-08-18T12:00:00+09:00",
+    "lastSuccessfulAt": "2026-08-18T12:00:00+09:00",
+    "sourceVersionAt": "2026-08-18T12:00:00+09:00"
+  },
+  "items": [
+    {
+      "bidClsfcNo": "3",
+      "observedAt": "2026-08-18T11:58:00+09:00",
+      "availability": "PROVIDED",
+      "sourceInputAt": "2026-08-18T11:57:00+09:00",
+      "baseAmount": 3322297,
+      "evaluationBaseAmount": null,
+      "pureConstructionCost": null,
+      "availableAmount": null,
+      "baseAmountOpenedAt": "2026-08-18T11:57:00+09:00",
+      "reservePriceRangeBeginRate": null,
+      "reservePriceRangeEndRate": null,
+      "difficultyCoefficient": null,
+      "otherGeneralExpenseBaseRate": null,
+      "generalManagementBaseRate": null,
+      "profitBaseRate": null,
+      "laborCostBaseRate": null,
+      "environmentConservationCost": null,
+      "subcontractPaymentGuaranteeFee": null,
+      "remark1": null,
+      "remark2": null
+    }
+  ]
+}
 ```
 
-같은 준비 batch 안에서 동일 identity와 동일 `sourceInputAt`의 정규화 결과가 다르면 저장 전에 영구 처리 실패로 확정한다. 반면 별도 Job에서 이미 저장된 값과 같은 `sourceInputAt`이 다시 도착하면 기존 승인 계약대로 `unchanged`로 처리하며, DB의 동일 시각 값을 새로운 비교 기준으로 확장하지 않는다.
+- 원문 JSON과 source payload ID는 공개하지 않는다.
+- 금액과 비율은 DB의 공식 타입을 유지하고 문자열로 임의 변환하지 않는다.
+- section collection state는 현재 시도와 이전 성공의 stale 여부를 표현한다.
+- stale이어도 마지막 정상 공식 값은 숨기지 않는다.
 
-## 7. 완전 응답과 whole-set 교체
+### 5.4 기존 공고 상세·목록 호환
 
-### 7.1 완전성 판정
+- 기존 `GET /api/v1/bid-notices/{id}`와 공개 목록의 단일 `basePrice`는 공사 NOTICE 값만 사용한다.
+- 공사에서 `publicationStatus=PUBLISHED`이면 NOTICE 값이 반드시 있어야 한다는 기존 불변식을 유지한다.
+- 물품·용역에서 `publicationStatus=PUBLISHED`는 CLASSIFICATION 값이 존재한다는 뜻이므로 단일 `basePrice`는 null이어도 정상이다.
+- 기존 mapper가 물품·용역의 PUBLISHED 상태에서 NOTICE 값을 요구하지 않도록 업무 유형별 불변식을 분리한다.
+- 물품·용역의 실제 값은 새 `base-amounts` section에서만 제공하고 대표값이나 합계로 축약하지 않는다.
 
-`BID_NOTICE` 원문만 전체 목록 교체 후보가 된다. 준비 단계에서 원문 envelope와 요청 조건을 함께 검증한다.
+### 5.5 Availability
 
-- 단건 공고 요청이다.
-- 첫 페이지 요청이다.
-- `numOfRows`가 유효한 양의 정수다.
-- 원천 `totalCount`와 실제 원문 item 수가 일치한다.
-- `totalCount`가 한 페이지 크기를 넘지 않아 남은 페이지가 없다.
-- 모든 item의 공고번호·차수가 target 공고와 일치한다.
-- parser item failure와 정규화 제외가 없다.
-- 공사는 정상 1건 또는 나라장터가 명시한 정상 0건이다.
-- 물품·용역은 분류별 정상 item 전체이거나 나라장터가 명시한 정상 0건이다.
+공식 값과 수집 상태를 분리한다.
 
-필드 누락, 타입 오류, 불완전 pagination 또는 target 불일치는 완전 snapshot으로 인정하지 않는다.
+- 활성 공식 값 존재: `PROVIDED`
+- 알려진 분류의 `observedAt`이 완전 snapshot보다 늦거나 완전 snapshot이 아직 없음: `NOT_EVALUATED`
+- 알려진 분류를 포함할 수 있는 완전 snapshot이 분류 관찰 이후 완료됐지만 공식 값이 없음: `SOURCE_NOT_PROVIDED`
+- 공사 NOTICE에서 아직 완전 snapshot이 없음: `NOT_EVALUATED`
+- 공사 NOTICE에서 정상 0건 완전 snapshot을 확인함: `SOURCE_NOT_PROVIDED`
 
-### 7.2 WINDOW
+`classificationCatalogAvailability`은 분류 목록 자체의 상태다.
 
-`WINDOW` 원문은 관찰한 공고·분류 값만 개별 최신성 규칙으로 반영한다.
+- 공사: `NOT_APPLICABLE`
+- 물품·용역에서 catalog가 존재: `PROVIDED`
+- catalog가 없고 완전 snapshot도 없음: `NOT_EVALUATED`
+- catalog가 없고 정상 완전 snapshot이 있음: `SOURCE_NOT_PROVIDED`
 
-- 원문에 보이지 않은 기존 분류를 삭제하지 않는다.
-- collection state의 완전 snapshot 증거를 갱신하지 않는다.
-- 일부 item 실패가 있어도 기존 item failure 계약에 따라 나머지 정상 값은 처리할 수 있다.
+실패·부분 실패·재시도 대기는 값을 삭제하거나 availability를 실패로 덮지 않는다. 해당 상태는 `sectionCollectionState`로 전달한다.
 
-### 7.3 BID_NOTICE
+## 6. 구매품목 Section
 
-완전하고 item failure가 없는 단건 응답만 whole-set을 교체한다.
+### 6.1 Optional 분류 선택
 
-- 공사 정상 1건: `NOTICE` 값 반영
-- 물품·용역 정상 N건: 관찰한 `CLASSIFICATION` 값 반영 후, 더 최신인 완전 snapshot에서 관찰되지 않은 기존 활성 분류를 soft delete
-- 정상 0건: 수집 사실과 snapshot 증거는 갱신하지만 기존 정상 공식 값은 삭제하지 않음
-- 불완전 응답 또는 item failure: 기존 값을 삭제하지 않고 완전 snapshot 증거도 갱신하지 않음
+기존 endpoint에 optional query를 추가한다.
 
-완전 snapshot이 기존 `lastCompleteSnapshotAt`보다 오래되면 전체 목록을 되돌리지 않는다. 최신 snapshot을 적용한 경우에만 다음을 함께 기록한다.
-
-```text
-lastCompleteSnapshotAt = sourcePayload.fetchedAt
-lastCompleteSourcePayloadId = sourcePayload.id
+```http
+GET /api/v1/bid-notices/{bidNoticeId}/purchase-items?page=0&size=50
+GET /api/v1/bid-notices/{bidNoticeId}/purchase-items?bidClsfcNo=3&page=0&size=50
 ```
 
-따라서 `sourceInputAt`은 값의 최신성, `fetchedAt`은 전체 관찰의 최신성을 담당한다. 정상 0건도 값을 임의 삭제하지 않으면서 “언제 0건을 확인했는지”를 남길 수 있다.
+- query 생략: 기존처럼 모든 활성 구매품목을 분류·품목 순으로 반환한다.
+- query 존재: 공통 catalog로 소유권을 확인한 뒤 해당 분류의 구매품목만 반환한다.
+- 알려진 분류지만 구매품목이 없으면 404가 아니라 정상 빈 page를 반환한다.
+- summary, `totalElements`, `totalPages`와 금액 범위는 선택된 분류 범위에서 계산한다.
+- section collection state와 freshness는 공고 전체 구매품목 수집 상태를 유지한다.
 
-## 8. 준비·저장 책임 분리
+### 6.2 규격 상태
 
-한 서비스나 Persistence Adapter에 책임을 몰지 않는다.
+각 구매품목은 원문 `specification`과 별도로 `specificationType`을 반환한다.
 
-### 8.1 Parser와 준비 단계
+- `INLINE_TEXT`: 화면에 바로 표시할 실제 규격 문자열
+- `DOCUMENT_REFERENCE`: 규격서·첨부 문서를 확인하라는 원천 표시
+- `SOURCE_NOT_PROVIDED`: 원천 필드가 null 또는 blank
 
-DB transaction 밖에서 다음을 수행한다.
+원문 문자열은 보존한다. `DOCUMENT_REFERENCE` 판정은 별도 순수 policy가 정규화한 문자열에서 다음 두 종류가 함께 발견될 때만 적용한다.
 
-```text
-원문 envelope·pagination 검증
--> businessType별 identity 정규화
--> sourceInputAt과 공식 값 정규화
--> 같은 identity의 중복·모순 검증
--> 완전성 판정과 whole-set 준비 결과 생성
+- 문서 종류: `규격서`, `사양서`, `제안요청서`
+- 참조 표현: `참조`, `첨부`, `별첨`, `확인`
+
+그 밖의 비어 있지 않은 문자열은 `INLINE_TEXT`다. Controller나 Svelte가 문구를 추측하지 않으며 품목과 특정 첨부파일을 확정적으로 연결하지 않는다.
+
+## 7. 개찰·낙찰 결과 Section
+
+기존 endpoint에 같은 optional query를 추가한다.
+
+```http
+GET /api/v1/bid-notices/{bidNoticeId}/bid-results
+GET /api/v1/bid-notices/{bidNoticeId}/bid-results?bidClsfcNo=3
 ```
 
-Parser는 원천 필드 해석만 담당하고 DB 상태나 삭제 정책을 판단하지 않는다.
+- query 생략: 기존처럼 분류별 최신 결과를 모두 반환한다.
+- query 존재: 공통 catalog 소유권 검증 후 해당 분류의 최신 결과만 반환한다.
+- 알려진 분류지만 아직 결과가 없으면 정상 빈 result와 명시적인 completeness를 반환한다.
+- 다른 분류의 결과가 존재한다는 이유로 선택 분류의 빈 상태를 404나 500으로 바꾸지 않는다.
+- participant endpoint는 이미 `bidResultId` 소유권을 검증하므로 변경하지 않는다.
+- 분류를 선택해도 notice-level 및 result-level recheck 상태의 기존 의미는 유지한다.
 
-### 8.2 공식 값 적용 component
+## 8. 관리자 목록
 
-공고 또는 분류 identity별로 다음 책임만 담당한다.
+### 8.1 공고 pagination 유지
 
-- 안정된 순서로 기존 공식 값 잠금
-- `sourceInputAt` 비교
-- insert, update, unchanged, conflict 결과 산출
+- 관리자 목록 한 row는 계속 공고 한 건이다.
+- 물품·용역 분류 수만큼 row를 복제하지 않는다.
+- `totalElements`, page와 size는 공고 수 기준을 유지한다.
 
-업무 유형별 전체 목록 교체나 collection state 전이는 담당하지 않는다.
+각 row의 관리자 metadata에 다음 기초금액 요약을 추가한다.
 
-### 8.3 완전 snapshot reconciler
+- scope: `NOTICE | CLASSIFICATION`
+- knownClassificationCount
+- providedValueCount
+- minBaseAmount
+- maxBaseAmount
+- singleBaseAmount: 활성 값이 정확히 한 건일 때만 값, 그 외 null
+- lastCompleteSnapshotAt
+- classificationCatalogAvailability
 
-다음 책임을 별도 component로 둔다.
+공사는 NOTICE 값 한 건으로 같은 응답 구조를 사용한다. 물품·용역 다중 값은 range와 count로 표현하고 임의 대표값을 선택하지 않는다.
 
-- 완전 `BID_NOTICE` 여부 재검증
-- `fetchedAt` 기준 snapshot 최신성 판단
-- 물품·용역의 미관찰 활성 분류 soft delete
-- 정상 0건의 값 보존
-- collection state의 `fetchedAt + sourcePayloadId` 증거 갱신
+### 8.2 필터와 정렬
 
-### 8.4 Normalization service와 Finalizer
+`amountType=BASE_PRICE`의 계약을 다음처럼 확정한다.
 
-- Normalization service는 공식 값 component, snapshot reconciler와 기존 A값 component를 조합한다.
-- A값 component는 공사일 때만 호출한다.
-- Finalizer는 기존 `REQUIRES_NEW` 트랜잭션과 Job token 검증을 유지한다.
-- 최종 transaction 안에서 공식 값, collection state, item failure, 수동 요청 결과와 Job terminal 상태가 함께 확정된다.
-- 중간 저장이 실패하면 모두 rollback한다.
+- 금액 존재: 활성 공식 값이 하나 이상 존재
+- 금액 누락: 활성 공식 값이 없음
+- 범위 필터: 공고의 활성 공식 값 중 하나라도 요청 범위에 포함
+- `AMOUNT_DESC`: 공고의 활성 공식 값 중 최댓값 내림차순
+- 값 없는 공고는 뒤에 배치
+- 동일 값은 기존 안정 정렬 기준으로 순서를 확정
 
-## 9. 접수와 트랜잭션
+공개 목록의 단일 `basePrice`에는 공사 NOTICE 값만 유지한다. 물품·용역 값을 임의로 넣지 않는다.
 
-### 9.1 접수 transaction
+### 8.3 관리자 상태
 
-```text
-Web 입력 검증·businessType 확정
--> operation/target/manual request 잠금
--> 공고 BidType 정합성 검증
--> requestKey 기존 Job 조회와 논리 요청 비교
--> Job과 원문 저장
--> 자동 target 또는 수동 request 결과 연결
--> commit
--> AFTER_COMMIT 처리 이벤트
-```
+- base amount collection state는 collection state의 완전 snapshot과 최신 target을 사용한다.
+- 다중 분류 중 하나의 source payload를 공고 전체 성공 근거로 임의 선택하지 않는다.
+- 이전 성공 값이 있고 현재 시도가 실패하면 stale 값과 실패 상태를 함께 반환한다.
+- 품질 판단의 “공개 상태인데 기초금액 없음”은 공사 NOTICE와 물품·용역 분류 값을 구분한다.
 
-- 외부 호출과 JSON 파싱은 이 transaction 안에서 수행하지 않는다.
-- 기존 requestKey가 있으면 terminal operation에서도 같은 논리 요청에 한해 멱등 응답을 유지한다.
-- 신규 requestKey는 기존 operation 상태 계약을 그대로 적용한다.
+## 9. 책임 분리
 
-### 9.2 Finalizer transaction
+### 9.1 Classification catalog
 
-```text
-Job processing token 잠금
--> 준비 결과와 저장 업무 유형 재검증
--> 공식 값 반영
--> 완전 snapshot reconcile
--> 공사 A값 반영
--> collection state·item failure·수동 결과 반영
--> Job terminal 확정
-```
+- application query model과 selection policy
+- 조회 전용 output port
+- catalog persistence adapter
 
-- 다른 token의 늦은 worker는 저장하지 못한다.
-- 기술적 일시 오류는 기존 lease·재시도 경로를 유지한다.
-- 영구 원문 모순은 Job을 `FAILED`로 확정한다.
+공통 분류 소유권과 observedAt만 담당한다.
 
-## 10. 자동 재확인과 수동 재수집
+### 9.2 Base amount query
 
-### 10.1 자동 재확인
+- Controller: HTTP 입력을 query로 변환하고 response mapper 호출
+- Query service: 공고 업무 유형, catalog, collection state와 availability 조합
+- Query adapter: collection state와 활성 공식 값 조회
+- Availability policy: complete snapshot과 observedAt 비교
+- Response mapper: application result를 공개 DTO로 변환
 
-- 대상 조회는 공고의 `BidType`을 함께 반환한다.
-- snapshot target에도 동일한 업무 유형을 저장한다.
-- 결과 claim과 외부 실패 보고 시 저장된 업무 유형과 요청을 비교한다.
-- 기초금액 대상은 세 업무 유형 모두 가능하다.
-- 적용 여부 및 A값 대상은 공사로 명시적으로 제한한다.
-- 기존 batch 상한, nextCheckAt, 다른 활성 Run 중복 방지와 고정 재확인 스케줄은 유지한다.
+### 9.3 Purchase item과 bid result
 
-### 10.2 수동 재수집
+기존 query service와 persistence adapter를 유지하되 selection을 명시적인 query 객체로 전달한다. 공통 catalog를 직접 SQL로 복제하지 않는다.
 
-- 수동 요청 생성 API 입력에는 `businessType`을 받지 않는다.
-- Backend가 잠근 공고의 `BidType`에서 업무 유형을 확정해 저장한다.
-- claim 응답은 저장된 `businessType`을 필수로 반환한다.
-- `BASE_AMOUNT`는 세 업무 유형 모두 생성할 수 있다.
-- `A_VALUE`는 공사 공고만 생성할 수 있다.
-- 원문 접수와 외부 실패 보고는 claim의 업무 유형과 일치해야 한다.
+### 9.4 Admin
 
-## 11. API 변경
+기존 독립 facts reader 구조를 유지한다. 기초금액 summary reader가 page의 공고 ID 집합을 batch 조회하고, 목록 service는 결과를 response metadata로 조립한다. 공고별 반복 SQL을 만들지 않는다.
 
-기존 endpoint 경로는 유지한다.
+## 10. 트랜잭션과 성능
 
-- 기초금액 원문 접수 request: nullable transport `businessType` 추가
-- 외부 호출 실패 보고 request: nullable transport `businessType` 추가
-- 자동 재확인 target response: 필수 `businessType` 추가
-- 수동 재수집 claim response: 필수 `businessType` 추가
-- 수동 재수집 생성 request: 변경 없음
+- 분류 소유권 검증과 선택 section 조회는 같은 `readOnly + REPEATABLE_READ` transaction에서 수행한다.
+- 관리자 목록 batch facts 조회는 기존 read-only transaction을 유지한다.
+- 외부 HTTP 호출과 원문 JSON parsing은 없다.
+- 공통 catalog는 한 공고 section 조회에서는 한 번만 읽는다.
+- 관리자 목록은 page의 공고 ID 집합을 batch query하며 N+1을 만들지 않는다.
+- 분류 정렬은 숫자 의미를 보존한다. 문자열 사전식으로 `10`이 `2`보다 앞서지 않게 한다.
+- 기존 공고 목록 count query에 분류 join을 직접 추가해 row를 증폭시키지 않는다.
 
-원천 JSON, service key와 내부 token의 공개 범위는 늘리지 않는다. 기존 내부 인증과 수동 재수집 token 검증도 유지한다.
+## 11. 오류 계약
+
+- 잘못된 공고 ID, page, size, `bidClsfcNo`: 기존 C001 입력 오류
+- 활성 공고 없음: 404
+- 현재 공고에 속하지 않는 분류: 404
+- 공사에 분류 query 전달: C001
+- 저장 enum, scope/identity, snapshot pair와 관찰 증거 불변식 위반: C006
+- 정상적인 값 없음, 미수집, 원천 미제공와 stale: HTTP 오류가 아니라 상태가 포함된 200
 
 ## 12. 변경 파일 경계
 
 allowed_files:
 
-- `mate-api/src/main/resources/db/migration/V73__*.sql`
-- `mate-api/src/main/java/**/baseamount/**`
-- 업무 유형 전달에 필요한 `sourcepayloadjob`·`collectionrun` 공통 계약
-- 기초금액 web request, response, controller와 mapper
-- 기초금액 persistence adapter와 mapper
-- 공고 최초 기초금액 상태 생성 코드
-- 관련 기존 fixture와 test source
+- `mate-api/src/main/java/**/baseamount/**` 조회 경계
+- 신규 공통 classification 조회 경계
+- `mate-api/src/main/java/**/purchaseitem/**` 조회·표시 경계
+- `mate-api/src/main/java/**/bidresult/**` 공개 조회 경계
+- `mate-api/src/main/java/**/adminnotice/**`
+- 공고 public/admin web DTO, controller와 mapper
+- 관련 persistence query adapter와 기존 fixture
 - `implementation_plan.md`
 
-공통 모듈 변경은 기초금액 `businessType` 전달과 DB 제약에 필요한 최소 범위로 제한한다. 공고 목록이나 다른 원문 Job의 계약은 변경하지 않는다.
+Production command, ingestion, scheduler와 DB migration은 변경하지 않는다.
 
-## 13. 위험과 방어
+## 13. 병렬 구현 경계
+
+MAT-115는 MAT-110 schema만 읽고 신규 migration을 만들지 않는다. MAT-114와 병렬 구현하되 다음 경계를 지킨다.
+
+- MAT-114: 원문 접수, businessType 저장, normalization, whole-set reconcile, 재확인·수동 claim
+- MAT-115: 조회 전용 port, policy, adapter와 web response
+- MAT-115는 MAT-114의 미병합 production 타입을 import하지 않는다.
+- MAT-114 병합 뒤 `businessType` 컬럼과 생성 jOOQ 모델 정합성을 최신 main에서 다시 확인한다.
+- 공통 파일 충돌이 생기면 양쪽 기능을 섞어 해결하지 않고 승인 계획의 소유 책임에 따라 병합한다.
+
+## 14. 위험과 방어
 
 risk_checks:
 
-- legacy 요청을 공사로 해석하는 구간이 Web adapter 밖으로 퍼지지 않는가
-- 명시된 businessType과 공고 BidType이 다른 원문이 저장되지 않는가
-- requestKey 중복 검증에 businessType이 포함되는가
-- 공사 `0`과 물품·용역 양의 분류가 서로 다른 identity로 저장되는가
-- 물품·용역 처리 중 공사 A값 상태를 건드리지 않는가
-- WINDOW, pagination 불완전 응답과 item failure가 기존 분류를 삭제하지 않는가
-- 정상 0건이 기존 정상 값을 삭제하지 않는가
-- 개별 값의 `sourceInputAt`과 전체 snapshot의 `fetchedAt`이 혼용되지 않는가
-- 오래된 완전 snapshot이 최신 분류 목록과 증거를 되돌리지 않는가
-- Job token, lease, manual result와 terminal callback이 exactly-once인가
-- V73 backfill이 기존 공사 Job과 다른 원문 operation을 오분류하지 않는가
-- 기존 물품·용역 backlog 활성화가 대상 batch 상한을 우회하지 않는가
+- 공사 raw `bidClsfcNo=0`이 공개 응답에 노출되지 않는가
+- 다른 공고의 같은 분류번호가 소유권 검증을 통과하지 않는가
+- soft-delete 값·품목·결과가 catalog에 포함되지 않는가
+- WINDOW 관찰만으로 `SOURCE_NOT_PROVIDED`를 단정하지 않는가
+- complete snapshot보다 늦게 발견된 분류가 미제공으로 오인되지 않는가
+- stale 이전 성공 값이 현재 실패 때문에 숨겨지지 않는가
+- 구매품목 summary와 pagination이 선택 분류 범위와 일치하는가
+- 선택 분류가 기초금액·구매품목·개찰결과에 동일하게 적용되는가
+- 관리자 목록 sub-row가 공고 pagination을 변경하지 않는가
+- BASE_PRICE 필터와 정렬이 다중 분류에서 비결정적이지 않은가
+- 규격서 참조 문구를 실제 inline 규격으로 오인하지 않는가
+- 관리자 page에서 N+1 query가 생기지 않는가
 
-## 14. 구현 자가 점검
+## 15. 구현 자가 점검
 
-구현자는 각 Slice를 마칠 때 승인 계획과 실제 diff를 항목별로 대조한다.
+- Controller에 availability, catalog와 규격 판정 정책이 들어가지 않는다.
+- 공통 catalog SQL과 소유권 규칙을 세 section이 복제하지 않는다.
+- Base amount query service가 persistence row 조립까지 맡지 않는다.
+- Admin facts reader는 batch 조회를 유지하고 목록 service에 jOOQ가 역류하지 않는다.
+- null을 화면 문구로 추론하게 하지 않고 Backend enum으로 이유를 전달한다.
+- 새·변경 production 함수의 한국어 KDoc과 비직관적인 상태 비교 이유를 확인한다.
+- 긴 함수, 혼합 책임, 중복 분기와 서로 다른 시간 의미의 혼용 여부를 implementation-self-audit로 점검한다.
 
-- Controller는 전송 타입 변환만 하고 업무 규칙을 판단하지 않는다.
-- Parser, 개별 값 적용, whole-set 교체, 재확인 orchestration의 책임이 분리되어 있다.
-- 한 클래스에 parsing, DB 접근, 상태 전이와 HTTP 응답 조립이 함께 모이지 않는다.
-- transaction 안에 외부 호출이나 불필요한 JSON 처리가 없다.
-- public 경계와 비직관적인 최신성·0건 보존 규칙에는 역할과 이유를 설명하는 KDoc을 둔다.
-- 같은 계약을 여러 계층에서 서로 다른 enum·문자열 분기로 중복 구현하지 않는다.
-- 기존 공사 흐름과 다른 원문 operation의 diff를 불필요하게 넓히지 않는다.
+## 16. 구현 중 검증
 
-## 15. 구현 중 검증
-
-테스트 시나리오와 테스트 매트릭스는 이 계획에서 미리 지정하지 않는다. 구현 workflow는 기본 실행 가능성과 관련 회귀만 확인하고, test workflow가 승인 계약과 실제 diff를 독립적으로 분석한다.
+구체적인 테스트 시나리오와 테스트 매트릭스는 이 계획에서 미리 지정하지 않는다. 구현 workflow는 기본 실행 가능성과 관련 회귀를 확인하고, test workflow가 승인 계약과 실제 diff를 독립적으로 분석한다.
 
 ```bash
 .agents/bin/gradle-safe clean compileKotlin
 .agents/bin/gradle-safe compileTestKotlin
 .agents/bin/gradle-safe test --tests '*BaseAmount*'
+.agents/bin/gradle-safe test --tests '*PurchaseItem*'
+.agents/bin/gradle-safe test --tests '*BidNotice*Query*'
 .agents/bin/gradle-safe test --tests '*MateApiApplicationTests'
 .agents/bin/gradle-safe ktlintCheck
 git diff --check
 .agents/bin/workflow check
 ```
 
-모든 Backend Gradle 실행은 `.agents/bin/gradle-safe`를 사용한다. 공통 lock이 사용 중이면 기다리고 별도 Gradle JVM이나 Testcontainers 세션을 시작하지 않는다.
+모든 Backend Gradle 실행은 `.agents/bin/gradle-safe`를 사용한다. 공통 lock이 사용 중이면 기다리고 두 번째 Gradle JVM이나 Testcontainers 세션을 시작하지 않는다.
 
-## 16. 완료 조건
+## 17. 완료 조건
 
 done_when:
 
-- 원문 접수와 실패 보고에서 업무 유형이 공고·target·수동 request와 일치한다.
-- application과 DB의 기초금액 업무 유형은 non-null이다.
-- 공사는 공고 단위, 물품·용역은 분류 단위 공식 값으로 저장된다.
-- 개별 값은 `sourceInputAt`, 완전 snapshot은 `fetchedAt + sourcePayloadId` 계약을 사용한다.
-- WINDOW와 불완전 응답은 기존 분류를 삭제하지 않는다.
-- 완전하고 실패 없는 단건 응답만 whole-set을 교체한다.
-- 정상 0건은 관찰 증거를 남기되 기존 정상 값을 삭제하지 않는다.
-- 자동 재확인과 수동 claim이 정확한 업무 유형을 반환한다.
-- 물품·용역 A값 경로가 생성되거나 실행되지 않는다.
-- 기존 공사와 공통 Job 멱등·token·transaction 계약이 유지된다.
-- 구현 검증과 workflow check가 통과한다.
+- 기초금액 API가 공사 NOTICE와 물품·용역 CLASSIFICATION을 구분한다.
+- query 생략 시 알려진 분류를 모두 반환하고 임의 대표값을 선택하지 않는다.
+- query 존재 시 같은 공고의 분류만 선택한다.
+- 완전 snapshot과 observedAt으로 `NOT_EVALUATED`와 `SOURCE_NOT_PROVIDED`를 구분한다.
+- 구매품목과 개찰결과가 같은 optional `bidClsfcNo` 선택 계약을 사용한다.
+- 구매품목 규격 상태가 세 가지 명시적 enum으로 반환된다.
+- 관리자 목록은 공고 수 pagination을 유지하면서 분류별 기초금액 요약을 제공한다.
+- 다중 분류 BASE_PRICE 필터와 정렬 기준이 적용된다.
+- 실패·부분 실패·stale은 section 상태로 전달되고 이전 정상 값은 유지된다.
+- 관련 구현 검증과 workflow check가 통과한다.
 
-## 17. Rollback
+## 18. Rollback
 
-- 배포 전에는 MAT-114 코드와 V73을 함께 revert한다.
-- V73이 적용된 환경에서는 과거 migration을 수정하거나 삭제하지 않고 후속 migration으로 제약과 컬럼을 되돌린다.
-- 기존 공사 데이터의 의미는 유지되므로 rollback 중 임의 데이터 삭제는 하지 않는다.
-- 물품·용역 분류 값이 이미 수집됐다면 원문과 공식 값을 보존한 채 기능 노출만 중단한다.
+DB migration이 없으므로 MAT-115의 조회 port, service, adapter, DTO와 controller 변경을 함께 revert한다. MAT-114가 수집한 분류별 공식 값은 삭제하지 않으며, 조회 API만 이전 상태로 되돌린다.
 
-## 18. Wiki Update Check
+## 19. Wiki Update Check
 
-새로운 공통 운영 교훈은 발견되지 않았다. `sourceInputAt`과 `fetchedAt` 역할 분리, whole-set 완전성, 공통 Gradle lock은 기존 계획과 하네스 규칙을 따른다. 구현 중 반복 가능한 새 실패 패턴이 확인될 때만 별도 승인 후 Wiki 후보로 올린다.
+분류 catalog와 complete snapshot 대비 availability 판정은 공고 section 전반에 재사용 가능성이 있다. 구현과 독립 test/review에서 계약이 안정적임이 확인되면 “여러 비동기 section이 공유하는 선택 key와 값 없음 상태”를 Wiki 후보로 제안하되, 이번 구현에서 문서를 선반영하지 않는다.

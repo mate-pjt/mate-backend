@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.domain.bid.entity.baseamount
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountScope
+import kr.co.mate.mate_api.domain.bid.service.BidNoticeClassificationIdentityPolicy
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 
@@ -20,7 +21,10 @@ data class BidNoticeBaseAmountIdentity private constructor(
 
         /** 정규화된 양의 decimal 분류번호로 CLASSIFICATION identity를 생성한다. */
         fun classification(bidClassificationNo: String): BidNoticeBaseAmountIdentity {
-            if (!CLASSIFICATION_PATTERN.matches(bidClassificationNo)) {
+            if (
+                !BidNoticeClassificationIdentityPolicy.isCanonical(bidClassificationNo) ||
+                bidClassificationNo.length > MAX_BASE_AMOUNT_CLASSIFICATION_LENGTH
+            ) {
                 throw MateException(
                     GlobalErrorCode.INTERNAL_SERVER_ERROR,
                     "기초금액 분류번호는 정규화된 양의 decimal 문자열이어야 합니다.",
@@ -32,6 +36,6 @@ data class BidNoticeBaseAmountIdentity private constructor(
             )
         }
 
-        private val CLASSIFICATION_PATTERN = Regex("^[1-9][0-9]{0,19}$")
+        private const val MAX_BASE_AMOUNT_CLASSIFICATION_LENGTH = 20
     }
 }

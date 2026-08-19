@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidN
 import kr.co.mate.mate_api.application.port.input.bid.notice.BidNoticeQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.baseamount.AdminBidNoticeBaseAmountSummaryPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitIndustryIndexPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitIndustryIndexSyncCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
@@ -59,6 +60,9 @@ class BidNoticeQueryPersistenceAdapterTest {
 
     @Autowired
     private lateinit var bidNoticeQueryUseCase: BidNoticeQueryUseCase
+
+    @Autowired
+    private lateinit var baseAmountSummaryPort: AdminBidNoticeBaseAmountSummaryPort
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
@@ -903,6 +907,85 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("관리자 BASE_PRICE는 분류 값 중 하나라도 범위에 들면 매칭하고 공고 pagination을 유지한다")
+    fun findPage_adminClassificationAmounts_matchAnyValueWithoutRowMultiplication() {
+        insertNotice(id = 1L, bidNtceNo = "MULTI", bidType = BidType.GOODS)
+        insertNotice(id = 2L, bidNtceNo = "SINGLE", bidType = BidType.SERVICE)
+        insertNotice(id = 3L, bidNtceNo = "MISSING", bidType = BidType.GOODS)
+        insertClassificationBaseAmounts(1L, "MULTI", "00", 100L, 1_000L)
+        insertClassificationBaseAmounts(2L, "SINGLE", "00", 500L)
+
+        val ranged =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            amountType = AdminBidNoticeAmountType.BASE_PRICE,
+                            amountMin = 900L,
+                            amountMax = 1_100L,
+                        ),
+                    size = 10,
+                ),
+            )
+        val firstPage =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            amountType = AdminBidNoticeAmountType.BASE_PRICE,
+                            sort = AdminBidNoticeListSort.AMOUNT_DESC,
+                        ),
+                    page = 0,
+                    size = 2,
+                ),
+            )
+        val secondPage =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            amountType = AdminBidNoticeAmountType.BASE_PRICE,
+                            sort = AdminBidNoticeListSort.AMOUNT_DESC,
+                        ),
+                    page = 1,
+                    size = 2,
+                ),
+            )
+
+        assertThat(ranged.items.map { it.bidNtceNo }).containsExactly("MULTI")
+        assertThat(ranged.totalElements).isEqualTo(1)
+        assertThat(ranged.items.single().basePrice).isNull()
+        assertThat(ranged.items.single().baseAmountPublicationStatus).isEqualTo(BidNoticeBaseAmountPublicationStatus.PUBLISHED)
+        assertThat(firstPage.totalElements).isEqualTo(3)
+        assertThat(firstPage.items.map { it.bidNtceNo }).containsExactly("MULTI", "SINGLE")
+        assertThat(secondPage.totalElements).isEqualTo(3)
+        assertThat(secondPage.items.map { it.bidNtceNo }).containsExactly("MISSING")
+    }
+
+    @Test
+    @DisplayName("관리자 batch summary는 다중 분류 count와 범위를 대표값 없이 반환한다")
+    fun baseAmountSummary_classificationValues_returnsCountsRangeAndCatalogAvailability() {
+        insertNotice(id = 1L, bidNtceNo = "SUMMARY-MULTI", bidType = BidType.GOODS)
+        insertNotice(id = 2L, bidNtceNo = "SUMMARY-EMPTY", bidType = BidType.SERVICE)
+        insertClassificationBaseAmounts(1L, "SUMMARY-MULTI", "00", 100L, 1_000L)
+
+        val summaries = baseAmountSummaryPort.findByBidNoticeIds(setOf(1L, 2L))
+        val multi = requireNotNull(summaries[1L])
+        val empty = requireNotNull(summaries[2L])
+
+        assertThat(multi.knownClassificationCount).isEqualTo(2)
+        assertThat(multi.providedValueCount).isEqualTo(2)
+        assertThat(multi.minBaseAmount).isEqualTo(100L)
+        assertThat(multi.maxBaseAmount).isEqualTo(1_000L)
+        assertThat(multi.lastCompleteSnapshotAt).isNotNull()
+        assertThat(empty.knownClassificationCount).isZero()
+        assertThat(empty.providedValueCount).isZero()
+    }
+
+    @Test
     @DisplayName("상세 조회는 active 공고를 상세 read model로 반환한다")
     fun findDetail_activeNotice_returnsDetailReadModel() {
         insertNotice(
@@ -1344,6 +1427,43 @@ class BidNoticeQueryPersistenceAdapterTest {
                 bidNtceNo,
                 bidNtceOrd,
             ),
+        )
+    }
+
+    private fun insertClassificationBaseAmounts(
+        bidNoticeId: Long,
+        bidNtceNo: String,
+        bidNtceOrd: String,
+        vararg amounts: Long,
+    ) {
+        val payloadId = insertBaseAmountSourcePayload(bidNoticeId, bidNtceNo, bidNtceOrd)
+        amounts.forEachIndexed { index, amount ->
+            jdbcTemplate.update(
+                """
+                INSERT INTO bid_notice_base_amounts (
+                    bid_notice_id, scope, bid_classification_no, base_amount,
+                    source_input_at, source_payload_id, created_at
+                ) VALUES (?, 'CLASSIFICATION', ?, ?, ?, ?, ?)
+                """.trimIndent(),
+                bidNoticeId,
+                (index + 1).toString(),
+                amount,
+                closeAt("2026-06-20T10:00:00+09:00"),
+                payloadId,
+                closeAt("2026-06-${20 + index}T10:00:00+09:00"),
+            )
+        }
+        jdbcTemplate.update(
+            """
+            UPDATE bid_notice_base_amount_collection_states
+               SET publication_status='PUBLISHED',
+                   last_complete_snapshot_at=?,
+                   last_complete_source_payload_id=?
+             WHERE bid_notice_id=?
+            """.trimIndent(),
+            closeAt("2026-06-30T10:00:00+09:00"),
+            payloadId,
+            bidNoticeId,
         )
     }
 

@@ -1,0 +1,179 @@
+package kr.co.mate.mate_api.application.service.bid.classification
+
+import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogQueryPort
+import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogReadModel
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.service.BidNoticeClassificationIdentityPolicy
+import kr.co.mate.mate_api.domain.bid.service.BidNoticeResultClassificationIdentityPolicy
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
+import java.time.OffsetDateTime
+
+class BidNoticeClassificationSelectionPolicyTest {
+    @ParameterizedTest
+    @ValueSource(strings = ["", "0", "01", "-1", "1.0", "true", " 1"])
+    @DisplayName("분류 query는 정규화된 양의 10진 문자열이 아니면 C001로 거부한다")
+    fun select_invalidRequestedClassification_throwsInvalidInput(value: String) {
+        val resolver = resolver(catalog(BidType.GOODS, "1"))
+
+        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) {
+            resolver.resolve(BidNoticeClassificationSelectionQuery(1L, value))
+        }
+    }
+
+    @Test
+    @DisplayName("공사 공고는 분류 query를 C001로 거부한다")
+    fun select_constructionWithClassification_throwsInvalidInput() {
+        val resolver = resolver(catalog(BidType.CONSTRUCTION))
+
+        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) {
+            resolver.resolve(BidNoticeClassificationSelectionQuery(1L, "1"))
+        }
+    }
+
+    @Test
+    @DisplayName("현재 공고 catalog가 소유하지 않은 분류는 C003으로 거부한다")
+    fun select_classificationOwnedByAnotherNotice_throwsNotFound() {
+        val resolver = resolver(catalog(BidType.SERVICE, "2"))
+
+        assertError(GlobalErrorCode.RESOURCE_NOT_FOUND) {
+            resolver.resolve(BidNoticeClassificationSelectionQuery(1L, "3"))
+        }
+    }
+
+    @Test
+    @DisplayName("전체 분류는 overflow 없이 숫자 의미 순서로 정렬된다")
+    fun select_allClassifications_sortsByNumericMeaning() {
+        val resolver = resolver(catalog(BidType.GOODS, MAX_LENGTH_VALUE, "10", "2", "1"))
+
+        val selection =
+            resolver.resolve(BidNoticeClassificationSelectionQuery(1L, null))
+                as BidNoticeClassificationSelection.AllClassifications
+
+        assertThat(selection.classifications.map { it.bidClsfcNo })
+            .containsExactly("1", "2", "10", MAX_LENGTH_VALUE)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "1, true",
+        "2, true",
+        "10, true",
+        "01, false",
+        "0, false",
+        "가, false",
+    )
+    @DisplayName("canonical identity는 ASCII 양의 10진 문자열만 허용한다")
+    fun identityPolicy_asciiPositiveDecimalBoundary(
+        value: String,
+        expected: Boolean,
+    ) {
+        assertThat(BidNoticeClassificationIdentityPolicy.isCanonical(value)).isEqualTo(expected)
+    }
+
+    @Test
+    @DisplayName("canonical identity는 50자를 허용하고 51자를 거부한다")
+    fun identityPolicy_maxLengthBoundary() {
+        assertThat(BidNoticeClassificationIdentityPolicy.isCanonical(MAX_LENGTH_VALUE)).isTrue()
+        assertThat(BidNoticeClassificationIdentityPolicy.isCanonical("1".repeat(51))).isFalse()
+        assertThat(BidNoticeClassificationIdentityPolicy.isCanonical("")).isFalse()
+    }
+
+    @Test
+    @DisplayName("공통 comparator는 길이 다음 문자열 순서로 숫자 의미를 정렬한다")
+    fun identityPolicy_comparator_ordersByLengthThenString() {
+        val values = listOf(MAX_LENGTH_VALUE, "10", "2", "1").sortedWith(BidNoticeClassificationIdentityPolicy.comparator)
+
+        assertThat(values).containsExactly("1", "2", "10", MAX_LENGTH_VALUE)
+    }
+
+    @Test
+    @DisplayName("공사 결과 key는 trim된 1..5자이고 물품 용역 결과는 positive canonical이다")
+    fun resultIdentityPolicy_preservesBusinessTypeBoundaries() {
+        listOf("0", "1", "ABCDE").forEach { value ->
+            assertThat(BidNoticeResultClassificationIdentityPolicy.isValid(BidType.CONSTRUCTION, value)).isTrue()
+        }
+        listOf<String?>(null, "", " ", " 1", "1 ", "123456").forEach { value ->
+            assertThat(BidNoticeResultClassificationIdentityPolicy.isValid(BidType.CONSTRUCTION, value)).isFalse()
+        }
+        listOf(BidType.GOODS, BidType.SERVICE).forEach { bidType ->
+            assertThat(BidNoticeResultClassificationIdentityPolicy.isValid(bidType, "2")).isTrue()
+            assertThat(BidNoticeResultClassificationIdentityPolicy.isValid(bidType, "0")).isFalse()
+        }
+    }
+
+    @Test
+    @DisplayName("저장 catalog의 중복 분류 identity는 C006으로 거부한다")
+    fun select_duplicateStoredClassification_throwsConsistencyError() {
+        val resolver = resolver(catalog(BidType.GOODS, "1", "1"))
+
+        assertError(GlobalErrorCode.INTERNAL_SERVER_ERROR) {
+            resolver.resolve(BidNoticeClassificationSelectionQuery(1L, null))
+        }
+    }
+
+    @Test
+    @DisplayName("0 이하 공고 ID는 persistence 조회 전에 C001로 거부한다")
+    fun resolve_nonPositiveNoticeId_doesNotQueryPersistence() {
+        var called = false
+        val resolver =
+            BidNoticeClassificationSelectionResolver(
+                BidNoticeClassificationCatalogQueryPort {
+                    called = true
+                    null
+                },
+            )
+
+        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) {
+            resolver.resolve(BidNoticeClassificationSelectionQuery(0L, null))
+        }
+        assertThat(called).isFalse()
+    }
+
+    @Test
+    @DisplayName("활성 공고가 없으면 C003으로 거부한다")
+    fun resolve_missingNotice_throwsNotFound() {
+        val resolver = BidNoticeClassificationSelectionResolver(BidNoticeClassificationCatalogQueryPort { null })
+
+        assertError(GlobalErrorCode.RESOURCE_NOT_FOUND) {
+            resolver.resolve(BidNoticeClassificationSelectionQuery(1L, null))
+        }
+    }
+
+    private fun resolver(readModel: BidNoticeClassificationCatalogReadModel) =
+        BidNoticeClassificationSelectionResolver(BidNoticeClassificationCatalogQueryPort { readModel })
+
+    private fun catalog(
+        bidType: BidType,
+        vararg classificationNos: String,
+    ) = BidNoticeClassificationCatalogReadModel(
+        bidNoticeId = 1L,
+        businessType = bidType,
+        items =
+            classificationNos.mapIndexed { index, value ->
+                BidNoticeClassificationCatalogReadModel.Item(value, OBSERVED_AT.plusMinutes(index.toLong()))
+            },
+    )
+
+    private fun assertError(
+        errorCode: GlobalErrorCode,
+        action: () -> Unit,
+    ) {
+        assertThatThrownBy(action)
+            .isInstanceOfSatisfying(MateException::class.java) { exception ->
+                assertThat(exception.errorCode).isEqualTo(errorCode)
+            }
+    }
+
+    private companion object {
+        val OBSERVED_AT: OffsetDateTime = OffsetDateTime.parse("2026-08-18T10:00:00+09:00")
+        const val MAX_LENGTH_VALUE = "99999999999999999999999999999999999999999999999999"
+    }
+}

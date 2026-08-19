@@ -71,6 +71,36 @@ class BidNoticeResultQueryControllerTest {
     }
 
     @Test
+    fun `공개 결과 endpoint는 optional 분류 query를 use case에 보존한다`() {
+        var query: BidNoticeResultPublicQuery? = null
+        val controller =
+            BidNoticeResultQueryController(
+                { captured ->
+                    query = captured
+                    BidNoticeResultSectionResult(
+                        7,
+                        null,
+                        emptyList(),
+                        BidNoticeSectionCollectionState(
+                            BidNoticeSectionCollectionStatus.SUCCEEDED,
+                            BidNoticeSectionCollectionReasonCode.COLLECTION_COMPLETED,
+                            BidNoticeSectionFreshness.CURRENT,
+                            null,
+                            null,
+                            null,
+                        ),
+                        BidNoticeResultSectionCompleteness.NOT_PUBLISHED,
+                    )
+                },
+                { error("참여업체 use case가 호출되면 안 됩니다") },
+            )
+
+        controller.getBidResults(7L, "2")
+
+        assertThat(query).isEqualTo(BidNoticeResultPublicQuery(7L, "2"))
+    }
+
+    @Test
     fun `참여업체 endpoint는 생략 시 page 0 size 50을 사용한다`() {
         var query: BidNoticeResultParticipantQuery? = null
         doAnswer { invocation ->

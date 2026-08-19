@@ -3,9 +3,13 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeDisplayFactsPort
+import kr.co.mate.mate_api.application.service.bid.BidNoticeSectionCollectionPolicy
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -269,7 +273,7 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
     @Test
     @DisplayName("기초금액과 A값 facts는 상태 행을 유지하고 soft-delete된 원문과 Job 상태만 제외한다")
     fun findByBidNoticeIds_softDeletedBaseAValueSources_keepsStateAndExcludesJobStatus() {
-        val noticeId = insertNotice("META-DEL-SOURCE", deleted = false, businessType = "CONSTRUCTION")
+        val noticeId = insertNotice("META-DEL-SOURCE", deleted = false, bidType = "CONSTRUCTION")
         val runId = insertCollectionRun("META-TEST-DELETED-SOURCE-RUN")
         val baseJobId =
             insertJob(
@@ -320,10 +324,235 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         assertThat(facts.aValueSourceJobStatus).isNull()
     }
 
+    @Test
+    @DisplayName("GOODS/SERVICE 관리자 facts는 최신 실패에도 complete snapshot 성공시각을 유지한다")
+    fun findByBidNoticeIds_classificationSnapshotAndLatestFailure_reportsStaleCompleteSnapshot() {
+        val fixtures =
+            listOf("GOODS", "SERVICE").mapIndexed { index, bidType ->
+                insertClassificationFailureFixture(bidType, index)
+            }
+
+        val noticeIds = fixtures.mapTo(mutableSetOf()) { it.noticeId }
+        val adminFacts = factsPort.findByBidNoticeIds(noticeIds)
+        val displayFacts = displayFactsPort.findDisplayFactsByBidNoticeIds(noticeIds)
+
+        fixtures.forEach { fixture ->
+            val facts = adminFacts.getValue(fixture.noticeId).baseAmountCollectionFacts
+            val displayInput = displayFacts.getValue(fixture.noticeId).baseAmountCollectionFacts
+            val projected = BidNoticeSectionCollectionPolicy.project(facts)
+
+            assertThat(fixture.laterClassificationPayloadAt).isAfter(fixture.snapshotAt)
+            assertThat(facts.lastSuccessfulAt).isEqualTo(fixture.snapshotAt)
+            assertThat(displayInput.lastSuccessfulAt).isEqualTo(fixture.snapshotAt)
+            assertThat(facts.lastAttemptedAt).isEqualTo(fixture.failedAt)
+            assertThat(facts.currentAttemptHasExternalFailure).isTrue()
+            assertThat(facts.currentAttemptMatchesContent).isFalse()
+            assertThat(projected.status.name).isEqualTo("FAILED")
+            assertThat(projected.freshness.name).isEqualTo("STALE")
+            assertThat(projected.lastSuccessfulAt).isEqualTo(fixture.snapshotAt)
+        }
+    }
+
+    @Test
+    @DisplayName("complete snapshot timestamp/payload pair 한쪽만 존재하면 C006이다")
+    fun findByBidNoticeIds_incompleteSnapshotPair_throwsConsistencyError() {
+        val timestampOnlyNoticeId = insertNotice("META-PAIR-AT", deleted = false)
+        val payloadOnlyNoticeId = insertNotice("META-PAIR-ID", deleted = false)
+        val runId = insertCollectionRun("META-INCOMPLETE-SNAPSHOT-RUN")
+        val jobId =
+            insertJob(
+                "META-INCOMPLETE-SNAPSHOT-JOB",
+                runId,
+                "BASE_AMOUNT",
+                "BASE_AMOUNT",
+                "PROCESSED",
+                1,
+                1,
+                0,
+                businessType = "GOODS",
+            )
+        val payloadId =
+            insertBasePayload(
+                jobId,
+                runId,
+                payloadOnlyNoticeId,
+                "META-INCOMPLETE-SNAPSHOT-PAYLOAD",
+                "BASE_AMOUNT",
+                NOW,
+            )
+        jdbcTemplate.execute(
+            "ALTER TABLE bid_notice_base_amount_collection_states " +
+                "DROP CONSTRAINT chk_bn_base_amount_collection_state_complete_snapshot",
+        )
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_base_amount_collection_states " +
+                "(bid_notice_id, publication_status, last_complete_snapshot_at) VALUES (?, 'PUBLISHED', ?)",
+            timestampOnlyNoticeId,
+            NOW,
+        )
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_base_amount_collection_states " +
+                "(bid_notice_id, publication_status, last_complete_source_payload_id) VALUES (?, 'PUBLISHED', ?)",
+            payloadOnlyNoticeId,
+            payloadId,
+        )
+
+        listOf(timestampOnlyNoticeId, payloadOnlyNoticeId).forEach { noticeId ->
+            val exception = assertThrows<MateException> { factsPort.findByBidNoticeIds(setOf(noticeId)) }
+
+            assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+            assertThat(exception.errorCode.code).isEqualTo("C006")
+        }
+    }
+
+    private fun insertClassificationFailureFixture(
+        bidType: String,
+        index: Int,
+    ): ClassificationFailureFixture {
+        val prefix = "META-$bidType-SNAPSHOT"
+        val snapshotAt = NOW.plusMinutes(20L + index * 10L)
+        val laterClassificationPayloadAt = snapshotAt.plusMinutes(1)
+        val failedAt = snapshotAt.plusMinutes(2)
+        val noticeId = insertNotice("${bidType.take(3)}-ADMIN-SNAP", deleted = false, bidType = bidType)
+        val successRunId = insertCollectionRun("$prefix-SUCCESS-RUN")
+        insertBaseAmountOperation(successRunId, "COMPLETED")
+        val completeJobId =
+            insertJob(
+                "$prefix-COMPLETE-JOB",
+                successRunId,
+                "BASE_AMOUNT",
+                "BASE_AMOUNT",
+                "PROCESSED",
+                1,
+                1,
+                0,
+                businessType = bidType,
+            )
+        val completePayloadId =
+            insertBasePayload(
+                completeJobId,
+                successRunId,
+                noticeId,
+                "$prefix-COMPLETE-PAYLOAD",
+                "BASE_AMOUNT",
+                snapshotAt,
+            )
+        val laterRunId = insertCollectionRun("$prefix-LATER-RUN")
+        insertBaseAmountOperation(laterRunId, "COMPLETED")
+        val laterJobId =
+            insertJob(
+                "$prefix-LATER-JOB",
+                laterRunId,
+                "BASE_AMOUNT",
+                "BASE_AMOUNT",
+                "PROCESSED",
+                1,
+                1,
+                0,
+                businessType = bidType,
+            )
+        val laterPayloadId =
+            insertBasePayload(
+                laterJobId,
+                laterRunId,
+                noticeId,
+                "$prefix-LATER-PAYLOAD",
+                "BASE_AMOUNT",
+                laterClassificationPayloadAt,
+            )
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_base_amount_collection_states " +
+                "(bid_notice_id, publication_status, last_complete_snapshot_at, last_complete_source_payload_id, updated_at) " +
+                "VALUES (?, 'PUBLISHED', ?, ?, ?)",
+            noticeId,
+            snapshotAt,
+            completePayloadId,
+            snapshotAt,
+        )
+        insertClassificationBaseAmount(noticeId, "1", 100, completePayloadId, snapshotAt)
+        insertClassificationBaseAmount(noticeId, "2", 200, laterPayloadId, laterClassificationPayloadAt)
+
+        val failedRunId = insertCollectionRun("$prefix-FAILED-RUN", status = "FAILED")
+        insertBaseAmountOperation(failedRunId, "FAILED")
+        val failedRequestKey = "$prefix-FAILED-REQUEST"
+        val failureEventId = insertBaseAmountExternalFailure(failedRunId, noticeId, failedRequestKey, failedAt)
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_base_amount_collection_run_targets " +
+                "(collection_run_id, bid_notice_id, business_type, target_type, selected_next_check_at, request_key, " +
+                "external_failure_event_id, updated_at) VALUES (?, ?, ?, 'BASE_AMOUNT', ?, ?, ?, ?)",
+            failedRunId,
+            noticeId,
+            bidType,
+            failedAt,
+            failedRequestKey,
+            failureEventId,
+            failedAt,
+        )
+        return ClassificationFailureFixture(
+            noticeId = noticeId,
+            snapshotAt = snapshotAt,
+            laterClassificationPayloadAt = laterClassificationPayloadAt,
+            failedAt = failedAt,
+        )
+    }
+
+    private fun insertBaseAmountOperation(
+        runId: Long,
+        status: String,
+    ) = jdbcTemplate.update(
+        "INSERT INTO nara_collection_run_operations " +
+            "(collection_run_id, operation, status, error_code, error_message, updated_at) " +
+            "VALUES (?, 'BASE_AMOUNT', ?, CASE WHEN ? = 'FAILED' THEN 'TEST_FAILURE' ELSE NULL END, " +
+            "CASE WHEN ? = 'FAILED' THEN 'test failure' ELSE NULL END, ?)",
+        runId,
+        status,
+        status,
+        status,
+        NOW,
+    )
+
+    private fun insertClassificationBaseAmount(
+        noticeId: Long,
+        bidClassificationNo: String,
+        baseAmount: Long,
+        payloadId: Long,
+        sourceInputAt: OffsetDateTime,
+        deletedAt: OffsetDateTime? = null,
+    ) = jdbcTemplate.update(
+        "INSERT INTO bid_notice_base_amounts " +
+            "(bid_notice_id, scope, bid_classification_no, base_amount, source_input_at, source_payload_id, " +
+            "updated_at, deleted_at) VALUES (?, 'CLASSIFICATION', ?, ?, ?, ?, ?, ?)",
+        noticeId,
+        bidClassificationNo,
+        baseAmount,
+        sourceInputAt,
+        payloadId,
+        sourceInputAt,
+        deletedAt,
+    )
+
+    private fun insertBaseAmountExternalFailure(
+        runId: Long,
+        noticeId: Long,
+        requestKey: String,
+        failedAt: OffsetDateTime,
+    ): Long =
+        jdbcTemplate.queryForObject(
+            "INSERT INTO bid_notice_base_amount_collection_failure_events " +
+                "(request_key, collection_run_id, bid_notice_id, target_type, failure_source, " +
+                "error_code, error_message, failed_at) " +
+                "VALUES (?, ?, ?, 'BASE_AMOUNT', 'NARA_CALL', 'TEST_FAILURE', 'test failure', ?) RETURNING id",
+            Long::class.java,
+            requestKey,
+            runId,
+            noticeId,
+            failedAt,
+        )!!
+
     private fun insertNotice(
         noticeNo: String,
         deleted: Boolean,
-        businessType: String = "GOODS",
+        bidType: String = "GOODS",
     ): Long =
         jdbcTemplate.queryForObject(
             """
@@ -333,7 +562,7 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
             Long::class.java,
             noticeNo,
             noticeNo,
-            businessType,
+            bidType,
             NOW,
             deleted,
             NOW,
@@ -343,13 +572,26 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-14T09:00:00+09:00")
     }
 
-    private fun insertCollectionRun(runKey: String): Long =
+    private data class ClassificationFailureFixture(
+        val noticeId: Long,
+        val snapshotAt: OffsetDateTime,
+        val laterClassificationPayloadAt: OffsetDateTime,
+        val failedAt: OffsetDateTime,
+    )
+
+    private fun insertCollectionRun(
+        runKey: String,
+        status: String = "COMPLETED",
+    ): Long =
         jdbcTemplate.queryForObject(
-            "INSERT INTO nara_collection_runs (collection_run_key, collection_mode, window_start, window_end, status, started_at) VALUES (?, 'INCREMENTAL', ?, ?, 'COMPLETED', ?) RETURNING id",
+            "INSERT INTO nara_collection_runs " +
+                "(collection_run_key, collection_mode, window_start, window_end, status, started_at) " +
+                "VALUES (?, 'INCREMENTAL', ?, ?, ?, ?) RETURNING id",
             Long::class.java,
             runKey,
             NOW,
             NOW.plusHours(1),
+            status,
             NOW,
         )!!
 
