@@ -26,14 +26,18 @@ class BidNoticeResultQueryController(
     private val resultQueryUseCase: BidNoticeResultPublicQueryUseCase,
     private val participantQueryUseCase: BidNoticeResultParticipantQueryUseCase,
 ) {
+    /**
+     * [bidClsfcNo]를 생략하면 분류별 최신 결과 전체를, 지정하면 공고 소유권이 확인된 해당 분류의 최신 결과를 조회한다.
+     */
     @Operation(summary = "입찰공고 개찰·낙찰 결과 조회")
     @GetMapping("/{bidNoticeId}/bid-results", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getBidResults(
         @PathVariable bidNoticeId: Long,
+        @RequestParam(required = false) bidClsfcNo: String? = null,
     ): ResponseEntity<CommonResponse<BidNoticeResultSectionResponse>> =
         ResponseEntity.ok(
             CommonResponse.success(
-                resultQueryUseCase.get(BidNoticeResultPublicQuery(bidNoticeId)).toResponse(),
+                resultQueryUseCase.get(BidNoticeResultPublicQuery(bidNoticeId, bidClsfcNo)).toResponse(),
             ),
         )
 

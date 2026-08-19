@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurcha
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemSectionReadModel
+import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemSectionReadQuery
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.PurchaseItemManualCollectionRecord
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.PurchaseItemSnapshotRecord
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.PurchaseItemExternalFailureCommand
@@ -17,6 +18,9 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.result.Purchase
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobReadinessQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobReadinessResult
+import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelection
+import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionQuery
+import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemTargetOutcome
@@ -170,7 +174,9 @@ class BidNoticePurchaseItemCollectionServicesTest {
     @DisplayName("query service는 저장 결과를 반환하고 존재하지 않는 공고를 RESOURCE_NOT_FOUND로 변환한다")
     fun query_foundAndMissing_preservesBoundaryContract() {
         val port = mock(BidNoticePurchaseItemQueryPort::class.java)
+        val selectionResolver = mock(BidNoticeClassificationSelectionResolver::class.java)
         val query = BidNoticePurchaseItemQuery(9L, 0, 20)
+        val readQuery = BidNoticePurchaseItemSectionReadQuery(9L, BidType.GOODS, null, 0, 20)
         val saved =
             BidNoticePurchaseItemSectionReadModel(
                 bidNoticeId = 9L,
@@ -185,8 +191,10 @@ class BidNoticePurchaseItemCollectionServicesTest {
                 items = emptyList(),
                 totalElements = 0,
             )
-        `when`(port.find(query)).thenReturn(saved).thenReturn(null)
-        val service = BidNoticePurchaseItemQueryService(port)
+        `when`(selectionResolver.resolve(BidNoticeClassificationSelectionQuery(9L, null)))
+            .thenReturn(BidNoticeClassificationSelection.AllClassifications(9L, BidType.GOODS, emptyList()))
+        `when`(port.find(readQuery)).thenReturn(saved).thenReturn(null)
+        val service = BidNoticePurchaseItemQueryService(selectionResolver, port)
 
         assertThat(service.get(query).bidNoticeId).isEqualTo(saved.bidNoticeId)
         val exception = assertThrows<MateException> { service.get(query) }
@@ -197,7 +205,9 @@ class BidNoticePurchaseItemCollectionServicesTest {
     @DisplayName("query service는 성공한 품목의 summary와 item availability를 실제 값 완전성으로 계산한다")
     fun query_succeededItems_projectsSummaryAndItemAvailability() {
         val port = mock(BidNoticePurchaseItemQueryPort::class.java)
+        val selectionResolver = mock(BidNoticeClassificationSelectionResolver::class.java)
         val query = BidNoticePurchaseItemQuery(10L, 1, 20)
+        val readQuery = BidNoticePurchaseItemSectionReadQuery(10L, BidType.GOODS, null, 1, 20)
         val sourceVersionAt = AT.minusMinutes(1)
         val readModel =
             BidNoticePurchaseItemSectionReadModel(
@@ -263,9 +273,11 @@ class BidNoticePurchaseItemCollectionServicesTest {
                     ),
                 totalElements = 2,
             )
-        `when`(port.find(query)).thenReturn(readModel)
+        `when`(selectionResolver.resolve(BidNoticeClassificationSelectionQuery(10L, null)))
+            .thenReturn(BidNoticeClassificationSelection.AllClassifications(10L, BidType.GOODS, emptyList()))
+        `when`(port.find(readQuery)).thenReturn(readModel)
 
-        val result = BidNoticePurchaseItemQueryService(port).get(query)
+        val result = BidNoticePurchaseItemQueryService(selectionResolver, port).get(query)
 
         assertThat(result.sectionCollectionState.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
         assertThat(result.summary.totalQuantityAvailability).isEqualTo(BidNoticeValueAvailability.PROVIDED)

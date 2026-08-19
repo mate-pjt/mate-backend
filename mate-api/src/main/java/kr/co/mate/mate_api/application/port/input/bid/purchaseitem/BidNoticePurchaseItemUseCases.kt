@@ -111,6 +111,7 @@ data class BidNoticePurchaseItemQuery(
     val bidNoticeId: Long,
     val page: Int,
     val size: Int,
+    val bidClsfcNo: String? = null,
 ) {
     val offset: Int get() = page * size
 }
@@ -149,6 +150,7 @@ data class BidNoticePurchaseItemSectionResult(
         val detailedItemNo: String?,
         val detailedItemName: String?,
         val specification: String?,
+        val specificationType: BidNoticePurchaseItemSpecificationType,
         val quantity: BigDecimal?,
         val unit: String?,
         val unitPrice: BigDecimal?,
@@ -158,6 +160,13 @@ data class BidNoticePurchaseItemSectionResult(
         val deliveryCondition: String?,
         val unitPriceAvailability: BidNoticeValueAvailability,
     )
+}
+
+/** 구매품목 원문 specification의 표시 가능 형태를 값과 분리해 설명한다. */
+enum class BidNoticePurchaseItemSpecificationType {
+    INLINE_TEXT,
+    DOCUMENT_REFERENCE,
+    SOURCE_NOT_PROVIDED,
 }
 
 internal fun BidNoticePurchaseItemSourcePayloadIngestCommand.queryType(): NaraBidNoticeQueryType =

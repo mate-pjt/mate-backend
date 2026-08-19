@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNoticeBaseAmountAggregate
+import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNoticeBaseAmountAggregateRelation
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNoticeFilterConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toDetailReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toSummaryReadModel
@@ -48,6 +50,7 @@ class BidNoticeQueryPersistenceAdapter(
     private val dsl: DSLContext,
     private val clock: Clock,
     private val adminFilterFactory: AdminBidNoticeFilterConditionFactory,
+    private val adminBaseAmountAggregateRelation: AdminBidNoticeBaseAmountAggregateRelation,
     private val finalIndustryReader: BidNoticeFinalIndustryReader,
     private val finalIndustryConditionBuilder: BidNoticeFinalIndustryConditionBuilder,
 ) : BidNoticeQueryPort {
@@ -57,15 +60,29 @@ class BidNoticeQueryPersistenceAdapter(
      * 두 query는 같은 condition을 공유하고, 기본 정렬은 투찰 마감일 오름차순과 id 내림차순이다.
      */
     override fun findPage(query: BidNoticePageQuery): BidNoticePageResult {
-        val condition = query.toCondition()
+        val baseAmountAggregate =
+            query.adminQuery
+                ?.takeIf(adminBaseAmountAggregateRelation::isRequired)
+                ?.let(adminBaseAmountAggregateRelation::create)
+        baseAmountAggregate?.let(adminBaseAmountAggregateRelation::validateCanonicalIdentities)
+        val condition = query.toCondition(baseAmountAggregate)
         val totalElements =
-            dsl
-                .selectCount()
-                .from(BID_NOTICES)
-                .where(condition)
-                .fetchOne(0, Long::class.java)
-                ?: 0L
-        val rows =
+            if (baseAmountAggregate == null) {
+                dsl
+                    .selectCount()
+                    .from(BID_NOTICES)
+                    .where(condition)
+                    .fetchOne(0, Long::class.java)
+            } else {
+                dsl
+                    .selectCount()
+                    .from(BID_NOTICES)
+                    .leftJoin(baseAmountAggregate.table)
+                    .on(baseAmountAggregate.bidNoticeId.eq(BID_NOTICES.ID))
+                    .where(condition)
+                    .fetchOne(0, Long::class.java)
+            } ?: 0L
+        val pageFrom =
             dsl
                 .select(readFields())
                 .from(BID_NOTICES)
@@ -79,9 +96,20 @@ class BidNoticeQueryPersistenceAdapter(
                         .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
                 ).leftJoin(BID_NOTICE_A_VALUES)
                 .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+        val joinedPage =
+            if (baseAmountAggregate == null) {
+                pageFrom
+            } else {
+                pageFrom
+                    .leftJoin(baseAmountAggregate.table)
+                    .on(baseAmountAggregate.bidNoticeId.eq(BID_NOTICES.ID))
+            }
+        val rows =
+            joinedPage
                 .where(condition)
-                .orderBy(query.adminQuery?.let(adminFilterFactory::sortFields) ?: query.sortFields())
-                .limit(query.size)
+                .orderBy(
+                    query.adminQuery?.let { adminFilterFactory.sortFields(it, baseAmountAggregate) } ?: query.sortFields(),
+                ).limit(query.size)
                 .offset(query.offset)
                 .fetch()
         val bidNoticeIds = rows.mapNotNull { it[BID_NOTICES.ID] }
@@ -282,7 +310,7 @@ class BidNoticeQueryPersistenceAdapter(
             )
     }
 
-    private fun BidNoticePageQuery.toCondition(): Condition {
+    private fun BidNoticePageQuery.toCondition(baseAmountAggregate: AdminBidNoticeBaseAmountAggregate?): Condition {
         var condition = BID_NOTICES.DELETED_AT.isNull
 
         normalizedKeyword()?.let { keyword ->
@@ -344,7 +372,7 @@ class BidNoticeQueryPersistenceAdapter(
             condition = condition.and(BID_NOTICES.ESTIMATED_PRICE.le(maximum))
         }
 
-        return adminQuery?.let { condition.and(adminFilterFactory.condition(it, requestedAt)) } ?: condition
+        return adminQuery?.let { condition.and(adminFilterFactory.condition(it, requestedAt, baseAmountAggregate)) } ?: condition
     }
 
     private fun BidNoticePageQuery.progressCondition(state: BidNoticeProgressState): Condition {

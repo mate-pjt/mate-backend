@@ -33,6 +33,7 @@ class BidNoticeQueryController(
     private val useCase: BidNoticeQueryUseCase,
     private val queryParameterValidator: BidNoticeListQueryParameterValidator,
 ) {
+    /** 공개 공고 page를 조회하며 단일 기초금액은 공사 NOTICE 값만 반환한다. */
     @Operation(
         summary = "입찰공고 목록 조회",
         description = "적재된 입찰공고를 keyword, 투찰 마감일, pagination 조건으로 조회한다.",
@@ -48,6 +49,7 @@ class BidNoticeQueryController(
         return ResponseEntity.ok(CommonResponse.success(result.toResponse()))
     }
 
+    /** 공고 공통 상세를 조회하며 물품·용역의 분류별 기초금액은 별도 section에 남긴다. */
     @Operation(
         summary = "입찰공고 상세 조회",
         description = "backend 공고 ID로 적재된 입찰공고 상세 정보를 조회한다.",

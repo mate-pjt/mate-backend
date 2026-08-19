@@ -1,13 +1,12 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
 import kr.co.mate.mate_api.adapter.out.persistence.bid.purchaseitem.BidNoticePurchaseItemCollectionFactsReader
-import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemSectionReadModel
+import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemSectionReadQuery
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PURCHASE_ITEMS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PURCHASE_ITEM_SECTION_STATES
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -22,21 +21,16 @@ internal class BidNoticePurchaseItemQueryPersistenceAdapter(
     private val dsl: DSLContext,
     private val factsReader: BidNoticePurchaseItemCollectionFactsReader,
 ) : BidNoticePurchaseItemQueryPort {
-    override fun find(query: BidNoticePurchaseItemQuery): BidNoticePurchaseItemSectionReadModel? {
-        val notice =
-            dsl
-                .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE)
-                .from(BID_NOTICES)
-                .where(BID_NOTICES.ID.eq(query.bidNoticeId))
-                .and(BID_NOTICES.DELETED_AT.isNull)
-                .fetchOne() ?: return null
-        val businessType = enumValue<BidType>(notice[BID_NOTICES.BID_TYPE], "공고 업무 유형")
-        if (businessType == BidType.CONSTRUCTION) {
-            throw MateException(
-                GlobalErrorCode.INVALID_INPUT_VALUE,
-                "공사 공고는 구매품목 section을 지원하지 않습니다.",
-            )
-        }
+    /** count, aggregate와 page item에 같은 selection condition을 적용한다. */
+    override fun find(query: BidNoticePurchaseItemSectionReadQuery): BidNoticePurchaseItemSectionReadModel {
+        val selectionCondition =
+            BID_NOTICE_PURCHASE_ITEMS.BID_NOTICE_ID
+                .eq(query.bidNoticeId)
+                .and(BID_NOTICE_PURCHASE_ITEMS.DELETED_AT.isNull)
+                .and(
+                    query.bidClsfcNo?.let(BID_NOTICE_PURCHASE_ITEMS.BID_CLSFC_NO::eq)
+                        ?: DSL.noCondition(),
+                )
         val state =
             dsl
                 .selectFrom(BID_NOTICE_PURCHASE_ITEM_SECTION_STATES)
@@ -48,7 +42,7 @@ internal class BidNoticePurchaseItemQueryPersistenceAdapter(
         if (state == null) {
             return BidNoticePurchaseItemSectionReadModel(
                 bidNoticeId = query.bidNoticeId,
-                businessType = businessType,
+                businessType = query.businessType,
                 status = BidNoticeEnrichmentStatus.UNKNOWN,
                 collectionFacts = collectionFacts,
                 sourceVersionAt = null,
@@ -62,7 +56,7 @@ internal class BidNoticePurchaseItemQueryPersistenceAdapter(
             dsl
                 .fetchCount(
                     BID_NOTICE_PURCHASE_ITEMS,
-                    BID_NOTICE_PURCHASE_ITEMS.BID_NOTICE_ID.eq(query.bidNoticeId).and(BID_NOTICE_PURCHASE_ITEMS.DELETED_AT.isNull),
+                    selectionCondition,
                 ).toLong()
         val count = DSL.count()
         val quantityCount = DSL.count(BID_NOTICE_PURCHASE_ITEMS.QUANTITY)
@@ -78,20 +72,20 @@ internal class BidNoticePurchaseItemQueryPersistenceAdapter(
             dsl
                 .select(count, quantityCount, unitPriceCount, sumQuantity, sumAmount, minPrice, maxPrice)
                 .from(BID_NOTICE_PURCHASE_ITEMS)
-                .where(BID_NOTICE_PURCHASE_ITEMS.BID_NOTICE_ID.eq(query.bidNoticeId))
-                .and(BID_NOTICE_PURCHASE_ITEMS.DELETED_AT.isNull)
+                .where(selectionCondition)
                 .fetchOne()!!
         val allQuantity = total > 0 && aggregate[quantityCount].toLong() == total
         val allPrice = total > 0 && aggregate[unitPriceCount].toLong() == total
         val items =
             dsl
                 .selectFrom(BID_NOTICE_PURCHASE_ITEMS)
-                .where(BID_NOTICE_PURCHASE_ITEMS.BID_NOTICE_ID.eq(query.bidNoticeId))
-                .and(BID_NOTICE_PURCHASE_ITEMS.DELETED_AT.isNull)
+                .where(selectionCondition)
                 .orderBy(
-                    BID_NOTICE_PURCHASE_ITEMS.BID_CLSFC_NO,
-                    BID_NOTICE_PURCHASE_ITEMS.PRODUCT_SEQUENCE_NO,
-                    BID_NOTICE_PURCHASE_ITEMS.ID,
+                    BidNoticeClassificationSqlOrder.ascending(BID_NOTICE_PURCHASE_ITEMS.BID_CLSFC_NO) +
+                        listOf(
+                            BID_NOTICE_PURCHASE_ITEMS.PRODUCT_SEQUENCE_NO.asc(),
+                            BID_NOTICE_PURCHASE_ITEMS.ID.asc(),
+                        ),
                 ).limit(query.size)
                 .offset(query.offset)
                 .fetch { row ->
@@ -114,7 +108,7 @@ internal class BidNoticePurchaseItemQueryPersistenceAdapter(
                 }
         return BidNoticePurchaseItemSectionReadModel(
             query.bidNoticeId,
-            businessType,
+            query.businessType,
             enumValue<BidNoticeEnrichmentStatus>(state.status, "구매품목 section 상태"),
             collectionFacts,
             state.appliedSourceVersionAt,

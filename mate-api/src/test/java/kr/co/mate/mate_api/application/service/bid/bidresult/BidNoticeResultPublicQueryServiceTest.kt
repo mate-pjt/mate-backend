@@ -6,8 +6,12 @@ import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultS
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultParticipantPageCondition
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultParticipantPageReadModel
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPublicQueryPort
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionCondition
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionReadModel
+import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
+import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -92,10 +96,19 @@ class BidNoticeResultPublicQueryServiceTest {
     }
 
     @Test
-    fun `참여업체 page 계산은 0건과 마지막 page 경계를 보존한다`() {
+    fun `참여업체 page는 selection resolver 없이 원래 condition과 page 경계를 보존한다`() {
+        var catalogQueried = false
+        val resolver =
+            BidNoticeClassificationSelectionResolver {
+                catalogQueried = true
+                null
+            }
         val port = FakePort(participants = participantPage(total = 101))
-        val result = BidNoticeResultPublicQueryService(port, clock).get(BidNoticeResultParticipantQuery(1, 10, 2, 50))
+        val result =
+            BidNoticeResultPublicQueryService(resolver, port, clock)
+                .get(BidNoticeResultParticipantQuery(1, 10, 2, 50))
 
+        assertThat(catalogQueried).isFalse()
         assertThat(port.condition).isEqualTo(BidNoticeResultParticipantPageCondition(1, 10, 100, 50))
         assertThat(result.totalPages).isEqualTo(3)
         assertThat(result.hasNext).isFalse()
@@ -230,8 +243,11 @@ class BidNoticeResultPublicQueryServiceTest {
         }
 
         val unsorted = BidNoticeResultSectionReadModel(1, time(), null, listOf(summary(11, "2"), summary(10, "1")), successfulFacts())
-        assertThat(assertThrows<MateException> { service(section = unsorted).get(BidNoticeResultPublicQuery(1)) }.errorCode)
-            .isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+        assertThat(
+            assertThrows<MateException> {
+                service(section = unsorted, bidType = BidType.GOODS).get(BidNoticeResultPublicQuery(1))
+            }.errorCode,
+        ).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
 
         val invalidReason = summary().copy(failingReason = "있으면 안 됨")
         assertThat(
@@ -252,10 +268,48 @@ class BidNoticeResultPublicQueryServiceTest {
         assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
     }
 
+    @Test
+    fun `알려진 선택 분류에 결과가 없어도 다른 분류 결과를 notice 미공개 상태로 축약하지 않는다`() {
+        val section =
+            BidNoticeResultSectionReadModel(
+                bidNoticeId = 1L,
+                noticePlannedOpenAt = time(),
+                noticeRecheck = null,
+                results = emptyList(),
+                collectionFacts = successfulFacts(),
+                hasAnyNoticeResults = true,
+            )
+        val port = FakePort(section)
+        val catalog =
+            BidNoticeClassificationCatalogReadModel(
+                1L,
+                BidType.GOODS,
+                listOf(BidNoticeClassificationCatalogReadModel.Item("2", time())),
+            )
+        val service =
+            BidNoticeResultPublicQueryService(
+                BidNoticeClassificationSelectionResolver { catalog },
+                port,
+                clock,
+            )
+
+        val result = service.get(BidNoticeResultPublicQuery(1L, "2"))
+
+        assertThat(port.sectionCondition).isEqualTo(BidNoticeResultSectionCondition(1L, BidType.GOODS, "2"))
+        assertThat(result.results).isEmpty()
+        assertThat(result.noticeLevelState).isNull()
+    }
+
     private fun service(
         section: BidNoticeResultSectionReadModel? = null,
         participants: BidNoticeResultParticipantPageReadModel? = null,
-    ) = BidNoticeResultPublicQueryService(FakePort(section, participants), clock)
+        bidType: BidType = BidType.CONSTRUCTION,
+    ) = BidNoticeResultPublicQueryService(selectionResolver(bidType), FakePort(section, participants), clock)
+
+    private fun selectionResolver(bidType: BidType = BidType.CONSTRUCTION) =
+        BidNoticeClassificationSelectionResolver { bidNoticeId ->
+            BidNoticeClassificationCatalogReadModel(bidNoticeId, bidType, emptyList())
+        }
 
     private fun successfulFacts() =
         BidNoticeSectionCollectionFacts(
@@ -293,8 +347,12 @@ class BidNoticeResultPublicQueryServiceTest {
         private val participants: BidNoticeResultParticipantPageReadModel? = null,
     ) : BidNoticeResultPublicQueryPort {
         var condition: BidNoticeResultParticipantPageCondition? = null
+        var sectionCondition: BidNoticeResultSectionCondition? = null
 
-        override fun findSection(bidNoticeId: Long) = section
+        override fun findSection(condition: BidNoticeResultSectionCondition): BidNoticeResultSectionReadModel? {
+            sectionCondition = condition
+            return section
+        }
 
         override fun findParticipants(condition: BidNoticeResultParticipantPageCondition): BidNoticeResultParticipantPageReadModel? {
             this.condition = condition

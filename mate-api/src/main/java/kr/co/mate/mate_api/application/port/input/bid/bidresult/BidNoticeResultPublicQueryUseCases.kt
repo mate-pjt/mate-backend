@@ -14,6 +14,7 @@ fun interface BidNoticeResultPublicQueryUseCase {
 
 data class BidNoticeResultPublicQuery(
     val bidNoticeId: Long,
+    val bidClsfcNo: String? = null,
 )
 
 data class BidNoticeResultSectionResult(

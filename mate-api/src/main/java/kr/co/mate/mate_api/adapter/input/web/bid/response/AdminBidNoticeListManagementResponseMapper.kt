@@ -38,6 +38,14 @@ fun AdminBidNoticeManagementResult.toResponse(): AdminBidNoticeManagementRespons
 
 private fun AdminBidNoticeListMetadataResult.toResponse(): AdminBidNoticeManagementSummaryResponse =
     AdminBidNoticeManagementSummaryResponse(
+        scope = scope,
+        knownClassificationCount = knownClassificationCount,
+        providedValueCount = providedValueCount,
+        minBaseAmount = minBaseAmount,
+        maxBaseAmount = maxBaseAmount,
+        singleBaseAmount = singleBaseAmount,
+        lastCompleteSnapshotAt = lastCompleteSnapshotAt,
+        classificationCatalogAvailability = classificationCatalogAvailability,
         licenseLimitStatus = licenseLimitStatus,
         displayState =
             AdminBidNoticeCompactDisplayStateResponse(

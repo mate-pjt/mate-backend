@@ -89,15 +89,24 @@ class BidNoticePurchaseItemInternalController(
 class BidNoticePurchaseItemQueryController(
     private val useCase: BidNoticePurchaseItemQueryUseCase,
 ) {
+    /**
+     * 물품·용역 공고의 구매품목 section을 조회한다.
+     * [bidClsfcNo]를 생략하면 전체 분류를, 지정하면 공고 소유권이 확인된 해당 분류만 조회하며 공사는 기존 미지원 오류를 유지한다.
+     */
     @GetMapping("/{bidNoticeId}/purchase-items", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun get(
         @PathVariable bidNoticeId: Long,
         @RequestParam(defaultValue = "0") page: Int,
         @RequestParam(defaultValue = "50") size: Int,
+        @RequestParam(required = false) bidClsfcNo: String? = null,
     ): ResponseEntity<CommonResponse<BidNoticePurchaseItemSectionResponse>> {
         if (bidNoticeId <= 0 || page < 0 || size !in 1..100 || page.toLong() * size > Int.MAX_VALUE) {
             throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "구매품목 조회 page, size 또는 공고 ID가 올바르지 않습니다.")
         }
-        return ResponseEntity.ok(CommonResponse.success(useCase.get(BidNoticePurchaseItemQuery(bidNoticeId, page, size)).toResponse()))
+        return ResponseEntity.ok(
+            CommonResponse.success(
+                useCase.get(BidNoticePurchaseItemQuery(bidNoticeId, page, size, bidClsfcNo)).toResponse(),
+            ),
+        )
     }
 }

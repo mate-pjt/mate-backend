@@ -56,11 +56,14 @@ internal class AdminBidNoticeBaseAValueFactsReader(
         }
     }
 
+    /** complete snapshot pair를 공고 전체 성공 근거로 삼고 NOTICE 값의 source 시각은 legacy fallback으로만 사용한다. */
     private fun findBaseAmounts(bidNoticeIds: Set<Long>): Map<Long, BaseAmountFacts> =
         dsl
             .select(
                 BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID,
                 BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS,
+                BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.LAST_COMPLETE_SNAPSHOT_AT,
+                BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.LAST_COMPLETE_SOURCE_PAYLOAD_ID,
                 BID_NOTICE_BASE_AMOUNTS.PURE_CONSTRUCTION_COST,
                 BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.UPDATED_AT,
                 BID_NOTICE_BASE_AMOUNTS.UPDATED_AT,
@@ -87,6 +90,17 @@ internal class AdminBidNoticeBaseAValueFactsReader(
             .fetchMap(
                 { requiredAdminFact(it[BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID], "기초금액 공고 ID가 없습니다.") },
                 {
+                    val bidNoticeId =
+                        requiredAdminFact(
+                            it[BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID],
+                            "기초금액 공고 ID가 없습니다.",
+                        )
+                    val lastCompleteSnapshotAt = it[BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.LAST_COMPLETE_SNAPSHOT_AT]
+                    val lastCompleteSourcePayloadId =
+                        it[BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.LAST_COMPLETE_SOURCE_PAYLOAD_ID]
+                    if ((lastCompleteSnapshotAt == null) != (lastCompleteSourcePayloadId == null)) {
+                        adminFactConsistencyError("기초금액 complete snapshot pair가 불완전합니다. bidNoticeId=$bidNoticeId")
+                    }
                     BaseAmountFacts(
                         publicationStatus =
                             adminFactEnum(
@@ -108,7 +122,8 @@ internal class AdminBidNoticeBaseAValueFactsReader(
                                 ).maxOrNull(),
                                 "기초금액 수정시각이 없습니다.",
                             ),
-                        successfulFetchedAt = it[BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.FETCHED_AT],
+                        successfulFetchedAt =
+                            lastCompleteSnapshotAt ?: it[BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.FETCHED_AT],
                     )
                 },
             )

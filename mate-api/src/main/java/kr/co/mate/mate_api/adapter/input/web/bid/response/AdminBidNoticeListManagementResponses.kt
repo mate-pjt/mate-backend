@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminB
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionCompleteness
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import java.time.OffsetDateTime
 
@@ -25,6 +26,14 @@ data class AdminBidNoticeListItemResponse(
 )
 
 data class AdminBidNoticeManagementSummaryResponse(
+    val scope: BidNoticeBaseAmountScope,
+    val knownClassificationCount: Int,
+    val providedValueCount: Int,
+    val minBaseAmount: Long?,
+    val maxBaseAmount: Long?,
+    val singleBaseAmount: Long?,
+    val lastCompleteSnapshotAt: OffsetDateTime?,
+    val classificationCatalogAvailability: BidNoticeValueAvailability,
     val licenseLimitStatus: BidNoticeEnrichmentStatus,
     val displayState: AdminBidNoticeCompactDisplayStateResponse,
     val dataQualityStatus: AdminBidNoticeDataQualityStatus,

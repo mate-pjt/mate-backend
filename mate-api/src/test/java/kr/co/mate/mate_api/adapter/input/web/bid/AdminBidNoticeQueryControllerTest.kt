@@ -31,6 +31,7 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeList
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
@@ -275,6 +276,14 @@ class AdminBidNoticeQueryControllerTest {
                             ),
                         admin =
                             AdminBidNoticeListMetadataResult(
+                                scope = BidNoticeBaseAmountScope.CLASSIFICATION,
+                                knownClassificationCount = 0,
+                                providedValueCount = 0,
+                                minBaseAmount = null,
+                                maxBaseAmount = null,
+                                singleBaseAmount = null,
+                                lastCompleteSnapshotAt = null,
+                                classificationCatalogAvailability = BidNoticeValueAvailability.NOT_EVALUATED,
                                 licenseLimitStatus = BidNoticeEnrichmentStatus.NO_ROWS,
                                 displayState = compactDisplayState(),
                                 dataQualityStatus = AdminBidNoticeDataQualityStatus.HEALTHY,

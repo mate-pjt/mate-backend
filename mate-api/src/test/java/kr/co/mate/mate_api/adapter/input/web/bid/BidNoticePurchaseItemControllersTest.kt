@@ -100,9 +100,9 @@ class BidNoticePurchaseItemControllersTest {
                 )
             }
 
-        val response = controller.get(42L, 1, 50)
+        val response = controller.get(42L, 1, 50, "2")
 
-        assertThat(captured).isEqualTo(BidNoticePurchaseItemQuery(42L, 1, 50))
+        assertThat(captured).isEqualTo(BidNoticePurchaseItemQuery(42L, 1, 50, "2"))
         assertThat(response.body?.data?.status).isEqualTo("FETCH_FAILED")
         assertThat(
             response.body
