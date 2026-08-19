@@ -137,8 +137,8 @@ class NaraCollectionRunReadinessConsistencyTest {
         jdbcTemplate.update(
             """
             INSERT INTO bid_notice_base_amount_collection_run_targets (
-                collection_run_id, bid_notice_id, target_type, selected_next_check_at, request_key
-            ) VALUES (?, ?, 'BASE_AMOUNT', ?, ?)
+                collection_run_id, bid_notice_id, target_type, business_type, selected_next_check_at, request_key
+            ) VALUES (?, ?, 'BASE_AMOUNT', 'CONSTRUCTION', ?, ?)
             """.trimIndent(),
             runId,
             noticeId,
@@ -162,9 +162,9 @@ class NaraCollectionRunReadinessConsistencyTest {
                 jdbcTemplate.queryForObject(
                     """
                     INSERT INTO nara_source_payload_processing_jobs (
-                        payload_type, request_key, collection_run_id, collection_operation, status,
+                        payload_type, request_key, collection_run_id, collection_operation, business_type, status,
                         item_count, succeeded_item_count, failed_item_count, excluded_item_count, processed_at
-                    ) VALUES ('BASE_AMOUNT', ?, ?, 'BASE_AMOUNT', 'PROCESSED', 1, 1, 0, 0, ?)
+                    ) VALUES ('BASE_AMOUNT', ?, ?, 'BASE_AMOUNT', 'CONSTRUCTION', 'PROCESSED', 1, 1, 0, 0, ?)
                     RETURNING id
                     """.trimIndent(),
                     Long::class.java,
@@ -179,9 +179,9 @@ class NaraCollectionRunReadinessConsistencyTest {
                     """
                     INSERT INTO bid_notice_base_amount_source_payloads (
                         processing_job_id, collection_run_id, collection_operation, source_operation,
-                        request_scope, request_key, request_params, target_bid_notice_id,
+                        business_type, request_scope, request_key, request_params, target_bid_notice_id,
                         requested_bid_ntce_no, requested_bid_ntce_ord, item_count, payload_json, fetched_at
-                    ) VALUES (?, ?, 'BASE_AMOUNT', 'BASE_AMOUNT', 'BID_NOTICE', ?, '{}'::jsonb, ?,
+                    ) VALUES (?, ?, 'BASE_AMOUNT', 'BASE_AMOUNT', 'CONSTRUCTION', 'BID_NOTICE', ?, '{}'::jsonb, ?,
                               'READINESS-1', '00', 1, '{}'::jsonb, ?)
                     RETURNING id
                     """.trimIndent(),

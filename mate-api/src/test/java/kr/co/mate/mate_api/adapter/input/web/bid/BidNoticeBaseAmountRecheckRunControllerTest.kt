@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAm
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountRecheckRunCreateUseCase
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountRecheckRunTarget
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
 import kr.co.mate.mate_api.global.config.SecurityConfig
@@ -46,6 +47,7 @@ class BidNoticeBaseAmountRecheckRunControllerTest {
             .andExpect(status().isCreated)
             .andExpect(jsonPath("$.data.collectionRunId").value(91))
             .andExpect(jsonPath("$.data.selectedTargetCount").value(1))
+            .andExpect(jsonPath("$.data.targets[0].businessType").value("CONSTRUCTION"))
             .andExpect(jsonPath("$.data.targets[0].requestKey").value(REQUEST_KEY))
             .andExpect(jsonPath("$.data.duplicate").value(false))
     }
@@ -157,6 +159,7 @@ class BidNoticeBaseAmountRecheckRunControllerTest {
             bidNtceNo = "R26BK000001",
             bidNtceOrd = "00",
             targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             nextCheckAt = OffsetDateTime.parse("2026-08-05T00:50:00Z"),
             requestKey = REQUEST_KEY,
         )

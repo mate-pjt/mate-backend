@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeAValue
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeAValueComponentReviewResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeAValueComponentReprocessFinalizeCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 
@@ -67,6 +68,7 @@ data class BidNoticeAValueComponentReprocessClaim(
 data class BidNoticeAValueComponentReprocessPayload(
     val sourcePayloadId: Long,
     val sourceOperation: BidNoticeBaseAmountSourceOperation,
+    val businessType: BidType,
     val fetchedAt: OffsetDateTime,
     val payloadJson: JsonNode,
 )

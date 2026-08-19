@@ -244,6 +244,32 @@ class BidNoticeBaseAmountContractMigrationTest {
         }.isInstanceOf(RuntimeException::class.java)
     }
 
+    @DisplayName("V73은 기초금액 원문이 BASE_AMOUNT가 아닌 Job에 연결된 V72 데이터에서 중단한다")
+    @Test
+    fun migrate_baseAmountPayloadLinkedToWrongJobPayloadType_fails() {
+        migrateTo(72)
+        val createdAt = OffsetDateTime.parse("2026-08-18T10:00:00+09:00")
+        val noticeId = insertCurrentBidNotice("R26BK-V73-WRONG-JOB", "CONSTRUCTION", createdAt)
+        val payloadId = insertCurrentBaseAmountPayload(noticeId, createdAt)
+        jdbcTemplate.update(
+            """
+            UPDATE nara_source_payload_processing_jobs
+               SET payload_type = 'BID_RESULT',
+                   collection_operation = 'BID_RESULT'
+             WHERE id = (
+                 SELECT processing_job_id
+                   FROM bid_notice_base_amount_source_payloads
+                  WHERE id = ?
+             )
+            """.trimIndent(),
+            payloadId,
+        )
+
+        assertThatThrownBy { flyway().migrate() }
+            .isInstanceOf(FlywayException::class.java)
+            .hasMessageContaining("기초금액 원문과 연결된 Job의 유형 또는 업무 유형이 올바르지 않습니다")
+    }
+
     private fun insertCurrentBidNotice(
         bidNtceNo: String,
         bidType: String,

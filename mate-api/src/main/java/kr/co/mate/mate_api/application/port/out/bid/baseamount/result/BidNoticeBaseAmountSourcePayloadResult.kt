@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.port.out.bid.baseamount.result
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
@@ -13,6 +14,7 @@ data class BidNoticeBaseAmountSourcePayloadResult(
     val collectionRunId: Long,
     val collectionOperation: NaraCollectionRunOperation,
     val sourceOperation: BidNoticeBaseAmountSourceOperation,
+    val businessType: BidType,
     val requestScope: BidNoticeBaseAmountRequestScope,
     val requestKey: String,
     val requestParams: JsonNode,

@@ -38,6 +38,7 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
     private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val operationAcceptancePort: NaraCollectionRunOperationAcceptancePort,
+    private val businessTypePolicy: BidNoticeBaseAmountBusinessTypePolicy,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
 ) : BidNoticeBaseAmountSourcePayloadIngestionUseCase {
@@ -134,10 +135,12 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
         return saved.toIngestResult(job)
     }
 
+    /** 잠근 자동 target과 원문 요청의 업무 유형 및 immutable 식별자를 대조한다. */
     private fun validateAutomaticTarget(
         target: BidNoticeBaseAmountCollectionRunOutcomeTargetRecord,
         command: BidNoticeBaseAmountSourcePayloadIngestCommand,
     ) {
+        businessTypePolicy.requireSame(target.businessType, command.businessType, "자동 재확인 target과 원문 접수")
         val nextCheckAt = command.nextCheckAt ?: consistencyError("자동 재확인 nextCheckAt이 없습니다.")
         if (
             target.collectionRunId != command.collectionRunId ||
@@ -226,11 +229,15 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
         return saved.toIngestResult(duplicate)
     }
 
+    /** requestKey 중복을 포함해 Job, 원문과 논리 요청의 업무 유형까지 동일한지 확인한다. */
     private fun validateConsistency(
         job: NaraSourcePayloadJobInsertResult,
         saved: BidNoticeBaseAmountSourcePayloadResult,
         command: BidNoticeBaseAmountSourcePayloadIngestCommand,
     ) {
+        val jobBusinessType = job.businessType ?: consistencyError("기초금액 Job 업무 유형이 없습니다.")
+        businessTypePolicy.requireSame(jobBusinessType, command.businessType, "기초금액 Job과 원문 접수")
+        businessTypePolicy.requireSame(saved.businessType, command.businessType, "저장 원문과 원문 접수")
         if (
             job.payloadType != NaraSourcePayloadType.BASE_AMOUNT ||
             job.collectionRunId != command.collectionRunId ||
@@ -254,7 +261,9 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
         }
     }
 
+    /** source operation과 업무 유형의 허용 조합 및 요청 범위별 필수값을 검증한다. */
     private fun validateCommand(command: BidNoticeBaseAmountSourcePayloadIngestCommand) {
+        businessTypePolicy.validateAllowed(command.sourceOperation.toTargetType(), command.businessType)
         if ((command.manualCollectionRequestId == null) != (command.manualProcessingToken == null)) {
             invalidInput("manualCollectionRequestId와 manualProcessingToken은 함께 전달해야 합니다.")
         }
@@ -314,10 +323,12 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
         }
     }
 
+    /** 잠근 수동 요청과 원문 접수의 업무 유형 및 canonical 식별자를 대조한다. */
     private fun validateManualIdentity(
         manual: BidNoticeBaseAmountManualCollectionRecord,
         command: BidNoticeBaseAmountSourcePayloadIngestCommand,
     ) {
+        businessTypePolicy.requireSame(manual.businessType, command.businessType, "수동 수집 요청과 원문 접수")
         if (
             manual.collectionRunId != command.collectionRunId ||
             manual.bidNoticeId != command.targetBidNoticeId ||

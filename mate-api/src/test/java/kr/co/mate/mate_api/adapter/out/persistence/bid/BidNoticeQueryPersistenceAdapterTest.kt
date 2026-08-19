@@ -1282,6 +1282,10 @@ class BidNoticeQueryPersistenceAdapterTest {
         bidNtceOrd: String,
     ): Long {
         val requestKey = "query-published-$bidNoticeId-${UUID.randomUUID()}"
+        val businessType =
+            requireNotNull(
+                jdbcTemplate.queryForObject("SELECT bid_type FROM bid_notices WHERE id = ?", String::class.java, bidNoticeId),
+            )
         val runId =
             requireNotNull(
                 jdbcTemplate.queryForObject(
@@ -1308,13 +1312,14 @@ class BidNoticeQueryPersistenceAdapterTest {
                     """
                     INSERT INTO nara_source_payload_processing_jobs (
                         payload_type, request_key, collection_run_id, collection_operation,
-                        status, item_count, succeeded_item_count, failed_item_count, excluded_item_count
-                    ) VALUES ('BASE_AMOUNT', ?, ?, 'BASE_AMOUNT', 'PROCESSED', 1, 1, 0, 0)
+                        business_type, status, item_count, succeeded_item_count, failed_item_count, excluded_item_count
+                    ) VALUES ('BASE_AMOUNT', ?, ?, 'BASE_AMOUNT', ?, 'PROCESSED', 1, 1, 0, 0)
                     RETURNING id
                     """.trimIndent(),
                     Long::class.java,
                     requestKey,
                     runId,
+                    businessType,
                 ),
             )
         return requireNotNull(
@@ -1322,10 +1327,10 @@ class BidNoticeQueryPersistenceAdapterTest {
                 """
                 INSERT INTO bid_notice_base_amount_source_payloads (
                     processing_job_id, collection_run_id, collection_operation, source_operation,
-                    request_scope, request_key, request_params, target_bid_notice_id,
+                    business_type, request_scope, request_key, request_params, target_bid_notice_id,
                     requested_bid_ntce_no, requested_bid_ntce_ord, item_count, payload_json, fetched_at
                 ) VALUES (
-                    ?, ?, 'BASE_AMOUNT', 'BASE_AMOUNT', 'BID_NOTICE', ?, '{}'::jsonb, ?,
+                    ?, ?, 'BASE_AMOUNT', 'BASE_AMOUNT', ?, 'BID_NOTICE', ?, '{}'::jsonb, ?,
                     ?, ?, 1, '{}'::jsonb, CURRENT_TIMESTAMP
                 )
                 RETURNING id
@@ -1333,6 +1338,7 @@ class BidNoticeQueryPersistenceAdapterTest {
                 Long::class.java,
                 jobId,
                 runId,
+                businessType,
                 requestKey,
                 bidNoticeId,
                 bidNtceNo,
@@ -1472,15 +1478,30 @@ class BidNoticeQueryPersistenceAdapterTest {
         status: String,
     ): Long {
         val runId = insertCollectionRunForFeature("QUALITY-A-VALUE-$bidNoticeId")
-        val jobId = insertFeatureJob(runId, "BASE_AMOUNT", "QUALITY-A-VALUE-JOB-$bidNoticeId", status)
+        val businessType =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    "SELECT bid_type FROM bid_notices WHERE id = ?",
+                    String::class.java,
+                    bidNoticeId,
+                ),
+            )
+        val jobId =
+            insertFeatureJob(
+                runId,
+                "BASE_AMOUNT",
+                "QUALITY-A-VALUE-JOB-$bidNoticeId",
+                status,
+                businessType,
+            )
         return requireNotNull(
             jdbcTemplate.queryForObject(
                 """
                 INSERT INTO bid_notice_base_amount_source_payloads (
                     processing_job_id, collection_run_id, collection_operation, source_operation,
-                    request_scope, request_key, request_params, target_bid_notice_id,
+                    business_type, request_scope, request_key, request_params, target_bid_notice_id,
                     requested_bid_ntce_no, requested_bid_ntce_ord, item_count, payload_json, fetched_at
-                ) SELECT ?, ?, 'BASE_AMOUNT', 'A_VALUE', 'BID_NOTICE', ?, '{}'::jsonb, id,
+                ) SELECT ?, ?, 'BASE_AMOUNT', 'A_VALUE', bid_type, 'BID_NOTICE', ?, '{}'::jsonb, id,
                          bid_ntce_no, bid_ntce_ord, 1, '{}'::jsonb, CURRENT_TIMESTAMP
                   FROM bid_notices
                  WHERE id = ?

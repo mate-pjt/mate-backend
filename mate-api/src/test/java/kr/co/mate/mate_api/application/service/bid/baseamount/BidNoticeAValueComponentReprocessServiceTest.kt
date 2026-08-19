@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNotice
 import kr.co.mate.mate_api.application.service.bid.baseamount.parser.NaraBidNoticeBaseAmountPayloadParser
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueComponentReprocessStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -89,6 +90,7 @@ class BidNoticeAValueComponentReprocessServiceTest {
                 BidNoticeAValueComponentReprocessPayload(
                     sourcePayloadId = 101L,
                     sourceOperation = BidNoticeBaseAmountSourceOperation.A_VALUE,
+                    businessType = BidType.CONSTRUCTION,
                     fetchedAt = CURRENT_AT.minusMinutes(1),
                     payloadJson = jsonMapper.readTree("{}"),
                 ),
@@ -139,6 +141,7 @@ class BidNoticeAValueComponentReprocessServiceTest {
         BidNoticeAValueComponentReprocessPayload(
             sourcePayloadId = sourcePayloadId,
             sourceOperation = BidNoticeBaseAmountSourceOperation.A_VALUE,
+            businessType = BidType.CONSTRUCTION,
             fetchedAt = CURRENT_AT.minusMinutes(1),
             payloadJson =
                 jsonMapper.readTree(

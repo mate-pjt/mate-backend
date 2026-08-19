@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionSta
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTechnicalStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS
@@ -226,6 +227,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         return dsl
             .select(
                 BID_NOTICES.ID,
+                BID_NOTICES.BID_TYPE,
                 BID_NOTICES.BID_NTCE_NO,
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICES.BID_END_DATE,
@@ -265,6 +267,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         return dsl
             .select(
                 BID_NOTICES.ID,
+                BID_NOTICES.BID_TYPE,
                 BID_NOTICES.BID_NTCE_NO,
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICES.BID_END_DATE,
@@ -274,6 +277,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_A_VALUES.BID_NOTICE_ID))
             .where(BID_NOTICE_A_VALUES.ACQUISITION_STATUS.eq(BidNoticeAValueAcquisitionStatus.APPLICABILITY_UNKNOWN.name))
+            .and(BID_NOTICES.BID_TYPE.eq(BidType.CONSTRUCTION.name))
             .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
             .and(expiredCondition(query.currentAt).not())
@@ -302,6 +306,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         return dsl
             .select(
                 BID_NOTICES.ID,
+                BID_NOTICES.BID_TYPE,
                 BID_NOTICES.BID_NTCE_NO,
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICES.BID_END_DATE,
@@ -311,6 +316,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_A_VALUES.BID_NOTICE_ID))
             .where(BID_NOTICE_A_VALUES.ACQUISITION_STATUS.eq(BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED.name))
+            .and(BID_NOTICES.BID_TYPE.eq(BidType.CONSTRUCTION.name))
             .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
             .and(expiredCondition(query.currentAt).not())
@@ -408,8 +414,16 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
                     nextCheckAt
                 },
             targetType = targetType,
+            businessType =
+                required(get(BID_NOTICES.BID_TYPE), "기초금액 재확인 대상 업무 유형이 없습니다.")
+                    .toBusinessType(),
         )
     }
+
+    /** DB 업무 유형 문자열을 자동 재확인 계약의 enum으로 복원한다. */
+    private fun String.toBusinessType(): BidType =
+        runCatching { BidType.valueOf(this) }
+            .getOrElse { persistenceError("지원하지 않는 기초금액 재확인 업무 유형입니다. businessType=$this") }
 
     private fun technicalReadyCondition(
         targetType: BidNoticeBaseAmountCollectionTargetType,

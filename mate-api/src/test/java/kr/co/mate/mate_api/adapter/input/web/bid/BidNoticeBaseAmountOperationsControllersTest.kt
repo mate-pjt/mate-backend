@@ -25,6 +25,7 @@ import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAm
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTechnicalStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.global.security.AdminRequestActor
 import kr.co.mate.mate_api.global.security.AdminRequestActorResolver
 import org.assertj.core.api.Assertions.assertThat
@@ -169,6 +170,7 @@ class BidNoticeBaseAmountOperationsControllersTest {
                         "R26BK001",
                         "000",
                         BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                        BidType.CONSTRUCTION,
                         "request-key",
                         PROCESSING_TOKEN,
                     )
@@ -187,6 +189,7 @@ class BidNoticeBaseAmountOperationsControllersTest {
                 ?.requestId,
         ).isEqualTo(REQUEST_ID)
         assertThat(claimId).isEqualTo(REQUEST_ID)
+        assertThat(claimed.body?.data?.businessType).isEqualTo(BidType.CONSTRUCTION)
         assertThat(claimed.body?.data?.processingToken).isEqualTo(PROCESSING_TOKEN)
     }
 
@@ -222,6 +225,7 @@ class BidNoticeBaseAmountOperationsControllersTest {
             )
 
         assertThat(captured?.collectionRunId).isEqualTo(RUN_ID)
+        assertThat(captured?.businessType).isEqualTo(BidType.CONSTRUCTION)
         assertThat(captured?.errorMessage).isEqualTo("일시 장애")
         assertThat(response.body?.data?.consecutiveFailureCount).isEqualTo(1)
     }

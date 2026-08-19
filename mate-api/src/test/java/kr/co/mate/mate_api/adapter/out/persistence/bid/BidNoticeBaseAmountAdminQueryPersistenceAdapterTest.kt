@@ -301,8 +301,8 @@ class BidNoticeBaseAmountAdminQueryPersistenceAdapterTest {
             """
             INSERT INTO nara_source_payload_processing_jobs (
                 payload_type, request_key, collection_run_id, collection_operation,
-                status, item_count, succeeded_item_count, failed_item_count, excluded_item_count
-            ) VALUES ('BASE_AMOUNT', ?, ?, 'BASE_AMOUNT', 'PROCESSED', 1, 1, 0, 0)
+                business_type, status, item_count, succeeded_item_count, failed_item_count, excluded_item_count
+            ) VALUES ('BASE_AMOUNT', ?, ?, 'BASE_AMOUNT', 'CONSTRUCTION', 'PROCESSED', 1, 1, 0, 0)
             RETURNING id
             """.trimIndent(),
             Long::class.java,
@@ -320,11 +320,11 @@ class BidNoticeBaseAmountAdminQueryPersistenceAdapterTest {
         jdbcTemplate.queryForObject(
             """
             INSERT INTO bid_notice_base_amount_manual_collection_requests (
-                manual_execution_id, idempotency_key, bid_notice_id, target_type, status,
+                manual_execution_id, idempotency_key, bid_notice_id, target_type, business_type, status,
                 collection_run_id, request_key, processing_job_id, processing_token,
                 processing_started_at, requested_by_principal, requested_by_operator_id,
                 completed_at, created_at, updated_at
-            ) VALUES (?, ?, ?, 'BASE_AMOUNT', 'SUCCEEDED', ?, ?, ?, ?, ?, 'operator', ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, 'BASE_AMOUNT', 'CONSTRUCTION', 'SUCCEEDED', ?, ?, ?, ?, ?, 'operator', ?, ?, ?, ?)
             RETURNING id
             """.trimIndent(),
             Long::class.java,
@@ -364,10 +364,10 @@ class BidNoticeBaseAmountAdminQueryPersistenceAdapterTest {
             """
             INSERT INTO bid_notice_base_amount_source_payloads (
                 processing_job_id, collection_run_id, collection_operation, source_operation,
-                request_scope, request_key, request_params, target_bid_notice_id,
+                business_type, request_scope, request_key, request_params, target_bid_notice_id,
                 requested_bid_ntce_no, requested_bid_ntce_ord, item_count, payload_json,
                 fetched_at, manual_collection_request_id
-            ) VALUES (?, ?, 'BASE_AMOUNT', 'BASE_AMOUNT', 'BID_NOTICE', ?, '{}'::jsonb, ?,
+            ) VALUES (?, ?, 'BASE_AMOUNT', 'BASE_AMOUNT', 'CONSTRUCTION', 'BID_NOTICE', ?, '{}'::jsonb, ?,
                 'AQ004', '000', 1, '{}'::jsonb, ?, ?)
             """.trimIndent(),
             jobId,

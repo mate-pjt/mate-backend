@@ -11,17 +11,20 @@ import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 
+/** 접수 command의 non-null 업무 유형을 공통 Job 저장 계약에 전달한다. */
 fun BidNoticeBaseAmountSourcePayloadIngestCommand.toJobInsertCommand(savedAt: OffsetDateTime): NaraSourcePayloadJobInsertCommand =
     NaraSourcePayloadJobInsertCommand(
         payloadType = NaraSourcePayloadType.BASE_AMOUNT,
         requestKey = requestKey,
         collectionRunId = collectionRunId,
         collectionOperation = collectionOperation,
+        businessType = businessType,
         pageNo = pageNo,
         itemCount = payloadJson.calculateItemCount(),
         savedAt = savedAt,
     )
 
+/** 접수 command를 Job과 동일한 업무 유형을 가진 원문 저장 command로 변환한다. */
 fun BidNoticeBaseAmountSourcePayloadIngestCommand.toInsertCommand(
     processingJobId: Long,
     savedAt: OffsetDateTime,
@@ -31,6 +34,7 @@ fun BidNoticeBaseAmountSourcePayloadIngestCommand.toInsertCommand(
         collectionRunId = collectionRunId,
         collectionOperation = collectionOperation,
         sourceOperation = sourceOperation,
+        businessType = businessType,
         requestScope = requestScope,
         requestKey = requestKey,
         requestParams = requestParams,

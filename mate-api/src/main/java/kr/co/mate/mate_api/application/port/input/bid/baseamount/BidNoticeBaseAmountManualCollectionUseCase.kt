@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.port.input.bid.baseamount
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -61,6 +62,7 @@ data class BidNoticeBaseAmountManualCollectionClaimResult(
     val bidNtceNo: String?,
     val bidNtceOrd: String?,
     val targetType: BidNoticeBaseAmountCollectionTargetType?,
+    val businessType: BidType?,
     val requestKey: String?,
     val processingToken: UUID?,
 )

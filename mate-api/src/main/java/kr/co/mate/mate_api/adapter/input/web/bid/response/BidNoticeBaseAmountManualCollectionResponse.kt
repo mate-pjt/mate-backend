@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAm
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountManualCollectionPendingResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -48,6 +49,7 @@ fun BidNoticeBaseAmountManualCollectionPendingResult.toResponse(): BidNoticeBase
             },
     )
 
+/** 처리권 획득 성공 시 MAT-111이 호출할 공고와 업무 유형을 함께 반환한다. */
 @Schema(description = "수동 수집 처리권 획득 결과")
 data class BidNoticeBaseAmountManualCollectionClaimResponse(
     val requestId: Long,
@@ -57,10 +59,12 @@ data class BidNoticeBaseAmountManualCollectionClaimResponse(
     val bidNtceNo: String?,
     val bidNtceOrd: String?,
     val targetType: BidNoticeBaseAmountCollectionTargetType?,
+    val businessType: BidType?,
     val requestKey: String?,
     val processingToken: UUID?,
 )
 
+/** application claim 결과를 내부 Pipeline 응답으로 변환한다. */
 fun BidNoticeBaseAmountManualCollectionClaimResult.toResponse(): BidNoticeBaseAmountManualCollectionClaimResponse =
     BidNoticeBaseAmountManualCollectionClaimResponse(
         requestId = requestId,
@@ -70,6 +74,7 @@ fun BidNoticeBaseAmountManualCollectionClaimResult.toResponse(): BidNoticeBaseAm
         bidNtceNo = bidNtceNo,
         bidNtceOrd = bidNtceOrd,
         targetType = targetType,
+        businessType = businessType,
         requestKey = requestKey,
         processingToken = processingToken,
     )

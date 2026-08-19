@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorde
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTechnicalStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
@@ -62,6 +63,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
                 acceptancePort,
                 collectionRunPort,
                 technicalFailureService,
+                BidNoticeBaseAmountBusinessTypePolicy(),
                 mock(AdminAuditEventRecorder::class.java),
                 Clock.fixed(FAILED_AT.toInstant(), ZoneOffset.UTC),
             )
@@ -115,6 +117,16 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
             .thenReturn(outcomeTarget().copy(bidNoticeId = BID_NOTICE_ID + 1))
 
         assertError(GlobalErrorCode.RESOURCE_CONFLICT) { service.report(automaticCommand()) }
+
+        verify(technicalFailureService, never()).recordFailure(anyTechnicalCommand())
+    }
+
+    @DisplayName("자동 snapshot과 외부 실패 보고의 업무 유형이 다르면 C006으로 거부한다")
+    @Test
+    fun report_automaticSnapshotWithDifferentBusinessType_rejectsConsistencyError() {
+        assertError(GlobalErrorCode.INTERNAL_SERVER_ERROR) {
+            service.report(automaticCommand().copy(businessType = BidType.GOODS))
+        }
 
         verify(technicalFailureService, never()).recordFailure(anyTechnicalCommand())
     }
@@ -266,6 +278,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
         collectionRunId = COLLECTION_RUN_ID,
         bidNoticeId = BID_NOTICE_ID,
         targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+        businessType = BidType.CONSTRUCTION,
         nextCheckAt = nextCheckAt,
         manualCollectionRequestId = manualCollectionRequestId,
         manualProcessingToken = manualProcessingToken,
@@ -285,6 +298,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
         bidNtceNo = "R26BK001",
         bidNtceOrd = "000",
         targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+        businessType = BidType.CONSTRUCTION,
         status = status,
         collectionRunId = COLLECTION_RUN_ID,
         requestKey = MANUAL_REQUEST_KEY,
@@ -314,6 +328,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
             collectionRunId = COLLECTION_RUN_ID,
             bidNoticeId = BID_NOTICE_ID,
             targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             selectedNextCheckAt = NEXT_CHECK_AT,
             requestKey = AUTOMATIC_REQUEST_KEY,
             sourcePayloadId = null,

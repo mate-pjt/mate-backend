@@ -1474,6 +1474,7 @@ class NaraCollectionRunPersistenceAdapterTest {
                 request_key,
                 collection_run_id,
                 collection_operation,
+                business_type,
                 page_no,
                 status,
                 item_count,
@@ -1481,7 +1482,7 @@ class NaraCollectionRunPersistenceAdapterTest {
                 failed_item_count,
                 excluded_item_count,
                 processed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING id
             """.trimIndent(),
             Long::class.java,
@@ -1489,6 +1490,7 @@ class NaraCollectionRunPersistenceAdapterTest {
             requestKey,
             collectionRunId,
             operation.name,
+            if (operation == NaraCollectionRunOperation.BASE_AMOUNT) "CONSTRUCTION" else null,
             pageNo,
             status,
             itemCount,

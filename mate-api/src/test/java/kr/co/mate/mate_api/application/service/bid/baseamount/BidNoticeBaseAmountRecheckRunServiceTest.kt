@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCo
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
@@ -328,6 +329,7 @@ class BidNoticeBaseAmountRecheckRunServiceTest {
             bidNtceNo = bidNtceNo,
             bidNtceOrd = bidNtceOrd,
             targetType = targetType,
+            businessType = businessType,
             nextCheckAt = selectedNextCheckAt,
             requestKey = requestKey,
         )
@@ -340,6 +342,7 @@ class BidNoticeBaseAmountRecheckRunServiceTest {
             bidEndDate = NOW.plusDays(1),
             nextCheckAt = NOW.minusMinutes(10),
             targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
         )
 
     private fun snapshot(id: Long) =
@@ -350,6 +353,7 @@ class BidNoticeBaseAmountRecheckRunServiceTest {
             bidNtceNo = "R26BK${id.toString().padStart(6, '0')}",
             bidNtceOrd = "00",
             targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             selectedNextCheckAt = NOW.minusMinutes(10),
             requestKey = "BASE_AMOUNT_RECHECK:91:BASE_AMOUNT:$id:2026-08-05T00:50:00Z",
         )

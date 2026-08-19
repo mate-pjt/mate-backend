@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.Nar
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
@@ -335,6 +336,7 @@ class BidNoticeBaseAmountManualCollectionRecoveryServiceTest {
                 bidNtceNo = "R26BK000001",
                 bidNtceOrd = "000",
                 targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                businessType = BidType.CONSTRUCTION,
                 status = BidNoticeBaseAmountManualCollectionStatus.PROCESSING,
                 collectionRunId = COLLECTION_RUN_ID,
                 requestKey = "BASE_AMOUNT_MANUAL:71:BASE_AMOUNT:61",

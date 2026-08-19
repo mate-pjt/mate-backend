@@ -35,6 +35,7 @@ import java.util.UUID
 class BidNoticeBaseAmountManualCollectionService(
     private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
     private val collectionRunPort: NaraCollectionRunPort,
+    private val businessTypePolicy: BidNoticeBaseAmountBusinessTypePolicy,
     private val auditRecorder: AdminAuditEventRecorder,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
@@ -52,9 +53,12 @@ class BidNoticeBaseAmountManualCollectionService(
             return existing.toCreateResult(duplicate = true)
         }
 
-        manualCollectionPort.lockActiveNotice(command.bidNoticeId)
-            ?: invalidInput("존재하지 않거나 삭제된 공고에는 수동 수집을 요청할 수 없습니다.")
+        val notice =
+            manualCollectionPort.lockActiveNotice(command.bidNoticeId)
+                ?: invalidInput("존재하지 않거나 삭제된 공고에는 수동 수집을 요청할 수 없습니다.")
+        businessTypePolicy.validateAllowed(command.targetType, notice.businessType)
         manualCollectionPort.findActive(command.bidNoticeId, command.targetType)?.let { active ->
+            businessTypePolicy.requireSame(active.businessType, notice.businessType, "활성 수동 수집 요청과 공고")
             auditRecorder.recordAccepted(active.toAdminAuditContext(), active.createdAt)
             return active.toCreateResult(duplicate = true)
         }
@@ -80,6 +84,7 @@ class BidNoticeBaseAmountManualCollectionService(
                     idempotencyKey = idempotencyKey,
                     bidNoticeId = command.bidNoticeId,
                     targetType = command.targetType,
+                    businessType = notice.businessType,
                     collectionRunId = run.collectionRunId,
                     requestKey =
                         BidNoticeBaseAmountManualRequestKey.requestKey(
@@ -125,6 +130,7 @@ class BidNoticeBaseAmountManualCollectionService(
                 bidNtceNo = null,
                 bidNtceOrd = null,
                 targetType = null,
+                businessType = null,
                 requestKey = null,
                 processingToken = null,
             )
@@ -136,6 +142,7 @@ class BidNoticeBaseAmountManualCollectionService(
             bidNtceNo = claimed.bidNtceNo,
             bidNtceOrd = claimed.bidNtceOrd,
             targetType = claimed.targetType,
+            businessType = claimed.businessType,
             requestKey = claimed.requestKey,
             processingToken = claimed.processingToken,
         )
@@ -154,10 +161,12 @@ class BidNoticeBaseAmountManualCollectionService(
         }
     }
 
+    /** 기존 idempotency key가 같은 공고·대상과 허용된 업무 유형을 가리키는지 확인한다. */
     private fun validateLogicalRequest(
         existing: BidNoticeBaseAmountManualCollectionRecord,
         command: BidNoticeBaseAmountManualCollectionCreateCommand,
     ) {
+        businessTypePolicy.validateAllowed(existing.targetType, existing.businessType)
         if (existing.bidNoticeId != command.bidNoticeId || existing.targetType != command.targetType) {
             consistencyError("같은 idempotencyKey가 다른 공고 또는 대상 유형에 사용됐습니다.")
         }

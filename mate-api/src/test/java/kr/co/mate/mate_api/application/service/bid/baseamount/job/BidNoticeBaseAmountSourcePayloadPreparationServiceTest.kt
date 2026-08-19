@@ -2,12 +2,14 @@ package kr.co.mate.mate_api.application.service.bid.baseamount.job
 
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountSourcePayloadResult
+import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountBusinessTypePolicy
 import kr.co.mate.mate_api.application.service.bid.baseamount.parser.NaraBidNoticeBaseAmountBatchFailure
 import kr.co.mate.mate_api.application.service.bid.baseamount.parser.NaraBidNoticeBaseAmountParseResult
 import kr.co.mate.mate_api.application.service.bid.baseamount.parser.NaraBidNoticeBaseAmountPayloadParser
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -21,7 +23,13 @@ import java.time.OffsetDateTime
 class BidNoticeBaseAmountSourcePayloadPreparationServiceTest {
     private val sourcePayloadPort = mock(BidNoticeBaseAmountSourcePayloadPort::class.java)
     private val parser = mock(NaraBidNoticeBaseAmountPayloadParser::class.java)
-    private val service = BidNoticeBaseAmountSourcePayloadPreparationService(sourcePayloadPort, parser)
+    private val service =
+        BidNoticeBaseAmountSourcePayloadPreparationService(
+            sourcePayloadPort,
+            parser,
+            BidNoticeBaseAmountBusinessTypePolicy(),
+            BidNoticeBaseAmountPreparationPolicy(),
+        )
 
     @Test
     @DisplayName("응답 전체 실패는 item 정규화를 시도하지 않고 배치 실패 결과로 준비한다")
@@ -32,6 +40,7 @@ class BidNoticeBaseAmountSourcePayloadPreparationServiceTest {
             parser.parse(
                 saved.payloadJson,
                 saved.sourceOperation,
+                saved.businessType,
                 saved.requestScope,
                 saved.requestedBidNtceNo,
                 saved.requestedBidNtceOrd,
@@ -45,6 +54,7 @@ class BidNoticeBaseAmountSourcePayloadPreparationServiceTest {
                 candidates = emptyList(),
                 excludedItemCount = 0,
                 batchFailure = NaraBidNoticeBaseAmountBatchFailure("REMOTE_ERROR", "resultCode", "원격 오류"),
+                envelope = null,
             ),
         )
 
@@ -66,6 +76,7 @@ class BidNoticeBaseAmountSourcePayloadPreparationServiceTest {
             parser.parse(
                 saved.payloadJson,
                 saved.sourceOperation,
+                saved.businessType,
                 saved.requestScope,
                 saved.requestedBidNtceNo,
                 saved.requestedBidNtceOrd,
@@ -79,6 +90,7 @@ class BidNoticeBaseAmountSourcePayloadPreparationServiceTest {
                 candidates = emptyList(),
                 excludedItemCount = 0,
                 batchFailure = null,
+                envelope = null,
             ),
         )
 
@@ -95,6 +107,7 @@ class BidNoticeBaseAmountSourcePayloadPreparationServiceTest {
             collectionRunId = 43L,
             collectionOperation = NaraCollectionRunOperation.BASE_AMOUNT,
             sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             requestScope = BidNoticeBaseAmountRequestScope.WINDOW,
             requestKey = "base-amount-preparation",
             requestParams = JSON_MAPPER.readTree("{}"),

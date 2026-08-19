@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.port.input.bid.baseamount
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
 import java.time.OffsetDateTime
@@ -35,6 +36,7 @@ data class BidNoticeBaseAmountRecheckRunTarget(
     val bidNtceNo: String,
     val bidNtceOrd: String,
     val targetType: BidNoticeBaseAmountCollectionTargetType,
+    val businessType: BidType,
     val nextCheckAt: OffsetDateTime,
     val requestKey: String,
 )

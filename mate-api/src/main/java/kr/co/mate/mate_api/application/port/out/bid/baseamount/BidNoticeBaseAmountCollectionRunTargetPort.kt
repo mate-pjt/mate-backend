@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.port.out.bid.baseamount
 
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountCollectionRunTargetsInsertCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
@@ -60,6 +61,7 @@ data class BidNoticeBaseAmountCollectionRunTargetRecord(
     val bidNtceNo: String,
     val bidNtceOrd: String,
     val targetType: BidNoticeBaseAmountCollectionTargetType,
+    val businessType: BidType,
     val selectedNextCheckAt: OffsetDateTime,
     val requestKey: String,
 )
@@ -70,6 +72,7 @@ data class BidNoticeBaseAmountCollectionRunOutcomeTargetRecord(
     val collectionRunId: Long,
     val bidNoticeId: Long,
     val targetType: BidNoticeBaseAmountCollectionTargetType,
+    val businessType: BidType,
     val selectedNextCheckAt: OffsetDateTime,
     val requestKey: String,
     val sourcePayloadId: Long?,

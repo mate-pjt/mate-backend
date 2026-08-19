@@ -86,6 +86,7 @@ class BidNoticeBaseAmountRecheckRunService(
                 BidNoticeBaseAmountCollectionRunTargetInsertItem(
                     bidNoticeId = target.bidNoticeId,
                     targetType = target.targetType,
+                    businessType = target.businessType,
                     selectedNextCheckAt = target.nextCheckAt,
                     requestKey =
                         BidNoticeBaseAmountAutomaticRequestKey.create(
@@ -161,6 +162,7 @@ class BidNoticeBaseAmountRecheckRunService(
                         bidNtceNo = target.bidNtceNo,
                         bidNtceOrd = target.bidNtceOrd,
                         targetType = target.targetType,
+                        businessType = target.businessType,
                         nextCheckAt = target.selectedNextCheckAt,
                         requestKey = target.requestKey,
                     )
@@ -192,6 +194,7 @@ class BidNoticeBaseAmountRecheckRunService(
                         bidNtceNo = target.bidNtceNo,
                         bidNtceOrd = target.bidNtceOrd,
                         targetType = target.targetType,
+                        businessType = target.businessType,
                         nextCheckAt = target.nextCheckAt,
                         requestKey = snapshotTargets[index].requestKey,
                     )

@@ -240,7 +240,7 @@ class AdminBidNoticeSourceTracePersistenceAdapterTest {
             runId,
             operation.name,
         )
-        val jobId = insertOperationJob(operation, runId, "$key-JOB")
+        val jobId = insertOperationJob(operation, noticeId, runId, "$key-JOB")
         val payloadId =
             when (operation) {
                 NaraCollectionRunOperation.BID_NOTICE_LIST -> insertBidNoticeListTrace(noticeId, runId, jobId, key)
@@ -256,6 +256,7 @@ class AdminBidNoticeSourceTracePersistenceAdapterTest {
 
     private fun insertOperationJob(
         operation: NaraCollectionRunOperation,
+        noticeId: Long,
         runId: Long,
         requestKey: String,
     ): Long {
@@ -263,6 +264,12 @@ class AdminBidNoticeSourceTracePersistenceAdapterTest {
             when (operation) {
                 NaraCollectionRunOperation.BID_NOTICE_LIST -> "GOODS"
                 NaraCollectionRunOperation.PURCHASE_ITEM -> "GOODS"
+                NaraCollectionRunOperation.BASE_AMOUNT ->
+                    jdbcTemplate.queryForObject(
+                        "SELECT bid_type FROM bid_notices WHERE id = ?",
+                        String::class.java,
+                        noticeId,
+                    )
                 else -> null
             }
         val queryType =
@@ -385,9 +392,9 @@ class AdminBidNoticeSourceTracePersistenceAdapterTest {
             """
             INSERT INTO bid_notice_base_amount_source_payloads (
                 processing_job_id, collection_run_id, collection_operation, source_operation,
-                request_scope, request_key, request_params, target_bid_notice_id,
+                business_type, request_scope, request_key, request_params, target_bid_notice_id,
                 requested_bid_ntce_no, requested_bid_ntce_ord, item_count, payload_json, fetched_at
-            ) SELECT ?, ?, 'BASE_AMOUNT', 'BASE_AMOUNT', 'BID_NOTICE', ?, '{}'::jsonb, id,
+            ) SELECT ?, ?, 'BASE_AMOUNT', 'BASE_AMOUNT', bid_type, 'BID_NOTICE', ?, '{}'::jsonb, id,
                      bid_ntce_no, bid_ntce_ord, 1, '{}'::jsonb, ?
                 FROM bid_notices WHERE id = ?
             RETURNING id

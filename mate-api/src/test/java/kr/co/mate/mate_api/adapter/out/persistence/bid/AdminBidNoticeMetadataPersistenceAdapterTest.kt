@@ -93,7 +93,17 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
             1,
             1,
         )
-        insertJob("META-TEST-IGNORED-OPERATION-JOB", currentRunId, "BASE_AMOUNT", "BASE_AMOUNT", "RECEIVED", 0, 0, 0)
+        insertJob(
+            "META-TEST-IGNORED-OPERATION-JOB",
+            currentRunId,
+            "BASE_AMOUNT",
+            "BASE_AMOUNT",
+            "RECEIVED",
+            0,
+            0,
+            0,
+            businessType = "GOODS",
+        )
         insertEnrichment(noticeId, "LICENSE_LIMIT", "FETCH_FAILED", NOW.plusMinutes(1), currentRunId)
         insertEnrichment(noticeId, "PARTICIPATION_REGION", "HAS_ROWS", NOW.plusMinutes(2), currentRunId)
         val regionId = jdbcTemplate.queryForObject("SELECT id FROM regions LIMIT 1", Long::class.java)!!
@@ -103,7 +113,18 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
             regionId,
         )
 
-        val baseJobId = insertJob("META-TEST-BASE-JOB", currentRunId, "BASE_AMOUNT", "BASE_AMOUNT", "PROCESSED", 1, 1, 0)
+        val baseJobId =
+            insertJob(
+                "META-TEST-BASE-JOB",
+                currentRunId,
+                "BASE_AMOUNT",
+                "BASE_AMOUNT",
+                "PROCESSED",
+                1,
+                1,
+                0,
+                businessType = "GOODS",
+            )
         val basePayloadId =
             insertBasePayload(baseJobId, currentRunId, noticeId, "META-TEST-BASE-PAYLOAD", "BASE_AMOUNT", NOW.plusMinutes(3))
         jdbcTemplate.update(
@@ -119,16 +140,6 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
             NOW.plusMinutes(4),
         )
         insertBaseAmountTarget(currentRunId, noticeId, "BASE_AMOUNT", "META-TEST-BASE-TARGET", basePayloadId)
-        val aJobId = insertJob("META-TEST-A-JOB", currentRunId, "BASE_AMOUNT", "BASE_AMOUNT", "FAILED", 0, 0, 0)
-        val aPayloadId = insertBasePayload(aJobId, currentRunId, noticeId, "META-TEST-A-PAYLOAD", "A_VALUE", NOW.plusMinutes(5))
-        jdbcTemplate.update(
-            "INSERT INTO bid_notice_a_values (bid_notice_id, acquisition_status, is_applicable, last_source_payload_id, updated_at) VALUES (?, 'RECONCILIATION_REQUIRED', TRUE, ?, ?)",
-            noticeId,
-            aPayloadId,
-            NOW.plusMinutes(6),
-        )
-        insertBaseAmountTarget(currentRunId, noticeId, "A_VALUE", "META-TEST-A-TARGET", aPayloadId)
-
         val purchaseJobId =
             insertJob(
                 "META-TEST-PURCHASE-JOB",
@@ -215,9 +226,7 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         assertThat(
             facts.baseAmountPublicationStatus,
         ).isEqualTo(kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus.PUBLISHED)
-        assertThat(
-            facts.aValueAcquisitionStatus,
-        ).isEqualTo(kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED)
+        assertThat(facts.aValueAcquisitionStatus).isNull()
         assertThat(facts.purchaseItemState?.hasCurrentFailure).isFalse()
         assertThat(
             facts.purchaseItemState?.lastSourceJobStatus,
@@ -260,12 +269,34 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
     @Test
     @DisplayName("기초금액과 A값 facts는 상태 행을 유지하고 soft-delete된 원문과 Job 상태만 제외한다")
     fun findByBidNoticeIds_softDeletedBaseAValueSources_keepsStateAndExcludesJobStatus() {
-        val noticeId = insertNotice("META-DEL-SOURCE", deleted = false)
+        val noticeId = insertNotice("META-DEL-SOURCE", deleted = false, businessType = "CONSTRUCTION")
         val runId = insertCollectionRun("META-TEST-DELETED-SOURCE-RUN")
-        val baseJobId = insertJob("META-TEST-DELETED-BASE-JOB", runId, "BASE_AMOUNT", "BASE_AMOUNT", "FAILED", 0, 0, 0)
+        val baseJobId =
+            insertJob(
+                "META-TEST-DELETED-BASE-JOB",
+                runId,
+                "BASE_AMOUNT",
+                "BASE_AMOUNT",
+                "FAILED",
+                0,
+                0,
+                0,
+                businessType = "CONSTRUCTION",
+            )
         val basePayloadId =
             insertBasePayload(baseJobId, runId, noticeId, "META-TEST-DELETED-BASE-PAYLOAD", "BASE_AMOUNT", NOW)
-        val aJobId = insertJob("META-TEST-DELETED-A-JOB", runId, "BASE_AMOUNT", "BASE_AMOUNT", "FAILED", 0, 0, 0)
+        val aJobId =
+            insertJob(
+                "META-TEST-DELETED-A-JOB",
+                runId,
+                "BASE_AMOUNT",
+                "BASE_AMOUNT",
+                "FAILED",
+                0,
+                0,
+                0,
+                businessType = "CONSTRUCTION",
+            )
         val aPayloadId = insertBasePayload(aJobId, runId, noticeId, "META-TEST-DELETED-A-PAYLOAD", "A_VALUE", NOW)
         jdbcTemplate.update(
             "INSERT INTO bid_notice_base_amount_collection_states (bid_notice_id, publication_status) VALUES (?, 'UNCHECKED')",
@@ -292,15 +323,17 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
     private fun insertNotice(
         noticeNo: String,
         deleted: Boolean,
+        businessType: String = "GOODS",
     ): Long =
         jdbcTemplate.queryForObject(
             """
             INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status, updated_at, deleted_at)
-            VALUES (?, '000', ?, 'GOODS', 'NORMAL', ?, CASE WHEN ? THEN ? ELSE NULL END) RETURNING id
+            VALUES (?, '000', ?, ?, 'NORMAL', ?, CASE WHEN ? THEN ? ELSE NULL END) RETURNING id
             """.trimIndent(),
             Long::class.java,
             noticeNo,
             noticeNo,
+            businessType,
             NOW,
             deleted,
             NOW,
@@ -417,14 +450,14 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         requestKey: String,
         payloadId: Long,
     ) = jdbcTemplate.update(
-        "INSERT INTO bid_notice_base_amount_collection_run_targets (collection_run_id, bid_notice_id, target_type, selected_next_check_at, request_key, source_payload_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO bid_notice_base_amount_collection_run_targets (collection_run_id, bid_notice_id, target_type, business_type, selected_next_check_at, request_key, source_payload_id, updated_at) SELECT ?, id, ?, bid_type, ?, ?, ?, ? FROM bid_notices WHERE id = ?",
         runId,
-        noticeId,
         targetType,
         NOW,
         requestKey,
         payloadId,
         NOW,
+        noticeId,
     )
 
     private fun insertBasePayload(
@@ -436,7 +469,7 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         fetchedAt: OffsetDateTime,
     ): Long =
         jdbcTemplate.queryForObject(
-            "INSERT INTO bid_notice_base_amount_source_payloads (processing_job_id, collection_run_id, collection_operation, source_operation, request_scope, request_key, request_params, target_bid_notice_id, requested_bid_ntce_no, requested_bid_ntce_ord, payload_json, fetched_at) SELECT ?, ?, 'BASE_AMOUNT', ?, 'BID_NOTICE', ?, '{}'::jsonb, id, bid_ntce_no, bid_ntce_ord, '{}'::jsonb, ? FROM bid_notices WHERE id = ? RETURNING id",
+            "INSERT INTO bid_notice_base_amount_source_payloads (processing_job_id, collection_run_id, collection_operation, source_operation, business_type, request_scope, request_key, request_params, target_bid_notice_id, requested_bid_ntce_no, requested_bid_ntce_ord, payload_json, fetched_at) SELECT ?, ?, 'BASE_AMOUNT', ?, bid_type, 'BID_NOTICE', ?, '{}'::jsonb, id, bid_ntce_no, bid_ntce_ord, '{}'::jsonb, ? FROM bid_notices WHERE id = ? RETURNING id",
             Long::class.java,
             jobId,
             runId,

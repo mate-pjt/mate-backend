@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.port.input.bid.baseamount
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -10,6 +11,7 @@ data class BidNoticeBaseAmountCollectionFailureReportCommand(
     val collectionRunId: Long,
     val bidNoticeId: Long,
     val targetType: BidNoticeBaseAmountCollectionTargetType,
+    val businessType: BidType,
     val nextCheckAt: OffsetDateTime?,
     val manualCollectionRequestId: Long?,
     val manualProcessingToken: UUID?,

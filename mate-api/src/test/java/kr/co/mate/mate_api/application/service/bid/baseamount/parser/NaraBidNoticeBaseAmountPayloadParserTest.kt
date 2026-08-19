@@ -3,10 +3,12 @@ package kr.co.mate.mate_api.application.service.bid.baseamount.parser
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeAValueComponentDefinitionResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -38,6 +40,7 @@ class NaraBidNoticeBaseAmountPayloadParserTest {
                         """.trimIndent(),
                     ),
                 sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+                businessType = BidType.CONSTRUCTION,
                 requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
                 requestedBidNtceNo = "R26BK000001",
                 requestedBidNtceOrd = "000",
@@ -71,6 +74,7 @@ class NaraBidNoticeBaseAmountPayloadParserTest {
                         """.trimIndent(),
                     ),
                 sourceOperation = BidNoticeBaseAmountSourceOperation.A_VALUE,
+                businessType = BidType.CONSTRUCTION,
                 requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
                 requestedBidNtceNo = "R26BK000001",
                 requestedBidNtceOrd = "000",
@@ -142,6 +146,120 @@ class NaraBidNoticeBaseAmountPayloadParserTest {
         assertThat(result.items).isEmpty()
         assertThat(result.failures.single().errorCode).isEqualTo("UNSUPPORTED_BID_CLASSIFICATION_NO")
         assertThat(result.failures.single().errorField).isEqualTo("bidClsfcNo")
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BidType::class, names = ["GOODS", "SERVICE"])
+    @DisplayName("물품과 용역의 양의 분류번호는 선행 0 없는 CLASSIFICATION identity로 정규화한다")
+    fun parse_classifiedBusinessType_canonicalizesPositiveClassificationNo(businessType: BidType) {
+        val item =
+            baseAmountItem("R26BK000001", "000")
+                .replace("\"bidClsfcNo\":\"0\"", "\"bidClsfcNo\":\"000123\"")
+
+        val result =
+            parser.parse(
+                payloadJson = successPayload(item),
+                sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+                businessType = businessType,
+                requestScope = BidNoticeBaseAmountRequestScope.WINDOW,
+                requestedBidNtceNo = null,
+                requestedBidNtceOrd = null,
+                fetchedAt = FETCHED_AT,
+                definitions = definitions(),
+            )
+
+        assertThat(result.failures).isEmpty()
+        assertThat(
+            result.items
+                .single()
+                .identity.scope.name,
+        ).isEqualTo("CLASSIFICATION")
+        assertThat(
+            result.items
+                .single()
+                .identity.bidClassificationNo,
+        ).isEqualTo("123")
+        assertThat(result.items.single().aValueSnapshot).isNull()
+        assertThat(result.candidates).isEmpty()
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["\"\"", "\"0\"", "\"-1\"", "\"1.5\"", "true", "\"not-a-number\""])
+    @DisplayName("물품 분류번호가 양의 정수가 아니면 해당 item을 실패로 격리한다")
+    fun parse_goodsInvalidClassificationNo_returnsItemFailure(rawClassificationNo: String) {
+        val item =
+            baseAmountItem("R26BK000001", "000")
+                .replace("\"bidClsfcNo\":\"0\"", "\"bidClsfcNo\":$rawClassificationNo")
+
+        val result =
+            parser.parse(
+                payloadJson = successPayload(item),
+                sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+                businessType = BidType.GOODS,
+                requestScope = BidNoticeBaseAmountRequestScope.WINDOW,
+                requestedBidNtceNo = null,
+                requestedBidNtceOrd = null,
+                fetchedAt = FETCHED_AT,
+                definitions = definitions(),
+            )
+
+        assertThat(result.items).isEmpty()
+        assertThat(result.failures.single().errorCode).isEqualTo("INVALID_BID_CLASSIFICATION_NO")
+        assertThat(result.failures.single().errorField).isEqualTo("bidClsfcNo")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["１２３", "١٢٣"])
+    @DisplayName("Unicode 숫자 분류번호는 item 실패로 격리하고 다음 정상 item은 계속 처리한다")
+    fun parse_unicodeClassificationNo_isolatesFailureAndContinues(rawClassificationNo: String) {
+        val invalid =
+            baseAmountItem("R26BK000001", "000")
+                .replace("\"bidClsfcNo\":\"0\"", "\"bidClsfcNo\":\"$rawClassificationNo\"")
+        val valid =
+            baseAmountItem("R26BK000002", "000")
+                .replace("\"bidClsfcNo\":\"0\"", "\"bidClsfcNo\":\"000123\"")
+
+        val result =
+            parser.parse(
+                payloadJson = successPayload("[$invalid,$valid]"),
+                sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+                businessType = BidType.GOODS,
+                requestScope = BidNoticeBaseAmountRequestScope.WINDOW,
+                requestedBidNtceNo = null,
+                requestedBidNtceOrd = null,
+                fetchedAt = FETCHED_AT,
+                definitions = definitions(),
+            )
+
+        assertThat(result.items.single().itemIndex).isEqualTo(1)
+        assertThat(
+            result.items
+                .single()
+                .identity.bidClassificationNo,
+        ).isEqualTo("123")
+        assertThat(result.failures.single().itemIndex).isZero()
+        assertThat(result.failures.single().errorCode).isEqualTo("INVALID_BID_CLASSIFICATION_NO")
+        assertThat(result.batchFailure).isNull()
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BidType::class, names = ["GOODS", "SERVICE"])
+    @DisplayName("물품과 용역 A_VALUE 원문은 item 실패로 격리한다")
+    fun parse_nonConstructionAValue_returnsItemFailure(businessType: BidType) {
+        val result =
+            parser.parse(
+                payloadJson = successPayload(baseAmountItem("R26BK000001", "000")),
+                sourceOperation = BidNoticeBaseAmountSourceOperation.A_VALUE,
+                businessType = businessType,
+                requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                requestedBidNtceNo = "R26BK000001",
+                requestedBidNtceOrd = "000",
+                fetchedAt = FETCHED_AT,
+                definitions = definitions(),
+            )
+
+        assertThat(result.items).isEmpty()
+        assertThat(result.failures.single().errorCode).isEqualTo("UNSUPPORTED_A_VALUE_BUSINESS_TYPE")
     }
 
     @ParameterizedTest
@@ -251,6 +369,7 @@ class NaraBidNoticeBaseAmountPayloadParserTest {
                         """.trimIndent(),
                     ),
                 sourceOperation = BidNoticeBaseAmountSourceOperation.A_VALUE,
+                businessType = BidType.CONSTRUCTION,
                 requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
                 requestedBidNtceNo = "R26BK000001",
                 requestedBidNtceOrd = "000",
@@ -267,6 +386,7 @@ class NaraBidNoticeBaseAmountPayloadParserTest {
         parser.parse(
             payloadJson = payloadJson,
             sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             requestScope = BidNoticeBaseAmountRequestScope.WINDOW,
             requestedBidNtceNo = null,
             requestedBidNtceOrd = null,
