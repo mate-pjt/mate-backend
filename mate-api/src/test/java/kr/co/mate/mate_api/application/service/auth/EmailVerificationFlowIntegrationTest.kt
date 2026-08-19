@@ -21,6 +21,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoBean
+import java.time.Clock
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -36,6 +37,9 @@ class EmailVerificationFlowIntegrationTest {
 
     @Autowired
     private lateinit var transactions: EmailVerificationTransactionService
+
+    @Autowired
+    private lateinit var clock: Clock
 
     @MockitoBean
     private lateinit var mailPort: VerificationMailPort
@@ -252,17 +256,18 @@ class EmailVerificationFlowIntegrationTest {
     @Test
     fun `successful resend supersedes a stale pending request`() {
         val email = Email.of("stale-pending@example.com")
-        val prepared = transactions.prepareRequest(email, "127.0.0.60") as SendPreparationOutcome.Prepared
-        jdbcTemplate.execute("TRUNCATE TABLE auth_rate_limit_counters")
-        useCase.request(EmailVerificationRequestCommand(email, "127.0.0.60"))
+        val stale =
+            insertPendingVerification(
+                UUID.randomUUID(),
+                email,
+                OffsetDateTime.now(clock).minusMinutes(1),
+            )
+        val current = useCase.request(EmailVerificationRequestCommand(email, "127.0.0.60"))
+        val currentState = verificationStateOf(current.verificationId)
 
-        assertThat(
-            jdbcTemplate.queryForObject(
-                "SELECT status FROM email_verification_challenges WHERE id = ?",
-                String::class.java,
-                prepared.value.verificationId,
-            ),
-        ).isEqualTo("SUPERSEDED")
+        assertThat(statusOf(stale.verificationId)).isEqualTo("SUPERSEDED")
+        assertThat(currentState["status"]).isEqualTo("SENT")
+        assertThat(currentState["code_digest"]).isNotNull()
     }
 
     @Test
