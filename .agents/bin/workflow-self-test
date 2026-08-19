@@ -76,6 +76,16 @@ done
 for skill in diagnose error-recovery git-commit-formatter; do
   expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "$skill"
 done
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "개발자 인수 요약"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "핵심 비즈니스·도메인 규칙"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "실제 동작 흐름"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "변경 규모에 따라 실행 흐름 순서대로 1~5개의"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "검증 결과와 남은 위험"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "도메인 의미부터 설명"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "핵심 운영 계약으로 대체"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "중요한 실패·재시도 경로만 한 갈래"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "어떤 질문에 답하는지 설명"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "5분 안에 읽을 수 있는 한 화면"
 TEST_BRANCH_NAME="codex/MAT-106-mismatched-plan"
 expect_failure inspect
 TEST_BRANCH_NAME="codex/MAT-105-matched-plan"
