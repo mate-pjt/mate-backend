@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueComponentRepro
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueComponentReviewStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.assertj.core.api.Assertions.assertThat
@@ -47,6 +48,7 @@ class BidNoticeBaseAmountInternalControllersTest {
         assertThat(ok.statusCode).isEqualTo(HttpStatus.OK)
         assertThat(created.body?.data?.requestKey).isEqualTo(REQUEST_KEY)
         assertThat(requireNotNull(captured).requestedBidNtceNo).isNull()
+        assertThat(requireNotNull(captured).businessType).isEqualTo(BidType.CONSTRUCTION)
         assertThat(requireNotNull(captured).payloadJson).isEqualTo(request.payload)
     }
 

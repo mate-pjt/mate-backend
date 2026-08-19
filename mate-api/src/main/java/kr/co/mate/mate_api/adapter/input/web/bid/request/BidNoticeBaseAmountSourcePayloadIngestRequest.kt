@@ -8,6 +8,7 @@ import jakarta.validation.constraints.Size
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSourcePayloadIngestCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.validation.JsonObject
 import tools.jackson.databind.JsonNode
@@ -26,6 +27,7 @@ data class BidNoticeBaseAmountSourcePayloadIngestRequest(
     val collectionOperation: NaraCollectionRunOperation,
     @field:NotNull
     val sourceOperation: BidNoticeBaseAmountSourceOperation,
+    val businessType: BidType? = null,
     @field:NotNull
     val requestScope: BidNoticeBaseAmountRequestScope,
     @field:Positive
@@ -50,12 +52,14 @@ data class BidNoticeBaseAmountSourcePayloadIngestRequest(
     val payload: JsonNode,
 )
 
+/** legacy 업무 유형 누락을 공사로 확정하고 application의 non-null command로 변환한다. */
 fun BidNoticeBaseAmountSourcePayloadIngestRequest.toCommand(): BidNoticeBaseAmountSourcePayloadIngestCommand =
     BidNoticeBaseAmountSourcePayloadIngestCommand(
         requestKey = requestKey,
         collectionRunId = collectionRunId,
         collectionOperation = collectionOperation,
         sourceOperation = sourceOperation,
+        businessType = businessType ?: BidType.CONSTRUCTION,
         requestScope = requestScope,
         pageNo = pageNo,
         targetBidNoticeId = targetBidNoticeId,

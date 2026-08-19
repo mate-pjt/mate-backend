@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueComponentInclu
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.assertj.core.api.Assertions.assertThat
@@ -20,6 +21,8 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.springframework.beans.factory.annotation.Autowired
@@ -252,6 +255,335 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         assertThat(findBaseAmount(bidNoticeId)).isEqualTo(1_000_000L)
         assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isNull()
         assertThat(findCompleteSnapshotPayloadId(bidNoticeId)).isNull()
+    }
+
+    @Test
+    @DisplayName("물품 WINDOW가 공사 공고를 포함하면 정합성 오류로 거부하고 공식 값을 저장하지 않는다")
+    fun process_goodsWindowForConstructionNotice_rejectsWithoutOfficialValue() {
+        val collectionRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice()
+        insertInitialStates(bidNoticeId)
+        val requestKey = "base-amount-business-mismatch-${UUID.randomUUID()}"
+
+        ingestionService.ingest(
+            command(
+                requestKey = requestKey,
+                collectionRunId = collectionRunId,
+                businessType = BidType.GOODS,
+                payloadJson = goodsPayload(),
+            ),
+        )
+        val jobId = findJobId(requestKey)
+        coordinator.process(jobId)
+
+        assertThat(countOfficialValues(bidNoticeId)).isZero()
+        assertThat(findJobStatus(jobId)).isNotEqualTo(NaraSourcePayloadJobStatus.PROCESSED.name)
+    }
+
+    @Test
+    @DisplayName("물품 WINDOW는 관찰하지 않은 기존 분류를 삭제하지 않는다")
+    fun process_goodsWindow_preservesUnobservedClassification() {
+        val firstRunId = insertCollectionRun()
+        val secondRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+
+        ingestAndProcessGoodsWindow(
+            firstRunId,
+            goodsPayload(classifiedItem("001", 1_000_000L), classifiedItem("2", 2_000_000L)),
+        )
+        ingestAndProcessGoodsWindow(
+            secondRunId,
+            goodsPayload(classifiedItem("1", 1_100_000L, "2026-07-25 09:10:00")),
+        )
+
+        assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1", "2")
+        assertThat(findClassificationAmount(bidNoticeId, "1")).isEqualTo(1_100_000L)
+        assertThat(findClassificationAmount(bidNoticeId, "2")).isEqualTo(2_000_000L)
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isNull()
+    }
+
+    @Test
+    @DisplayName("완전한 물품 단건 응답은 미관찰 분류를 삭제하고 fetchedAt 증거를 기록한다")
+    fun process_completeGoodsBidNotice_replacesWholeSetAndRecordsEvidence() {
+        val seedRunId = insertCollectionRun()
+        val targetRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+        ingestAndProcessGoodsWindow(
+            seedRunId,
+            goodsPayload(classifiedItem("1", 1_000_000L), classifiedItem("2", 2_000_000L)),
+        )
+        val requestKey = automaticRequestKey(targetRunId, bidNoticeId)
+        insertAutomaticSnapshot(targetRunId, bidNoticeId, requestKey, BidType.GOODS)
+
+        val result =
+            ingestionService.ingest(
+                command(
+                    requestKey = requestKey,
+                    collectionRunId = targetRunId,
+                    requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                    pageNo = null,
+                    targetBidNoticeId = bidNoticeId,
+                    requestedBidNtceNo = "R26BK000001",
+                    requestedBidNtceOrd = "000",
+                    fetchedAt = SAVED_AT.plusMinutes(10),
+                    businessType = BidType.GOODS,
+                    payloadJson = goodsPayload(classifiedItem("1", 1_100_000L, "2026-07-25 09:10:00")),
+                ),
+            )
+        coordinator.process(findJobId(requestKey))
+
+        assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1")
+        assertThat(findClassificationDeletedAt(bidNoticeId, "2")).isNotNull()
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isEqualTo(SAVED_AT.plusMinutes(10))
+        assertThat(findCompleteSnapshotPayloadId(bidNoticeId)).isEqualTo(result.sourcePayloadId)
+    }
+
+    @Test
+    @DisplayName("오래된 complete가 더 최신 값을 반영해도 최신 complete에서 삭제된 분류는 비활성을 유지한다")
+    fun process_olderCompleteWithNewerValue_preservesLatestMembershipDeletion() {
+        val initialRunId = insertCollectionRun()
+        val latestRunId = insertCollectionRun()
+        val delayedRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+        ingestAndProcessCompleteGoodsBidNotice(
+            initialRunId,
+            bidNoticeId,
+            SAVED_AT.plusMinutes(10),
+            classifiedItem("1", 1_000_000L),
+            classifiedItem("2", 2_000_000L),
+        )
+        ingestAndProcessCompleteGoodsBidNotice(
+            latestRunId,
+            bidNoticeId,
+            SAVED_AT.plusMinutes(30),
+            classifiedItem("1", 1_100_000L, "2026-07-25 09:10:00"),
+        )
+        val deletedAt = requireNotNull(findClassificationDeletedAt(bidNoticeId, "2"))
+
+        ingestAndProcessCompleteGoodsBidNotice(
+            delayedRunId,
+            bidNoticeId,
+            SAVED_AT.plusMinutes(20),
+            classifiedItem("2", 2_200_000L, "2026-07-25 09:30:00"),
+        )
+
+        assertThat(findClassificationAmount(bidNoticeId, "2")).isEqualTo(2_200_000L)
+        assertThat(findClassificationDeletedAt(bidNoticeId, "2")).isEqualTo(deletedAt)
+        assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1")
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isEqualTo(SAVED_AT.plusMinutes(30))
+    }
+
+    @Test
+    @DisplayName("최신 complete 이력 후 오래된 WINDOW에서 처음 본 분류는 비활성으로 생성한다")
+    fun process_olderWindowAfterComplete_insertsNewClassificationInactive() {
+        val completeRunId = insertCollectionRun()
+        val delayedRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+        ingestAndProcessCompleteGoodsBidNotice(
+            completeRunId,
+            bidNoticeId,
+            SAVED_AT.plusMinutes(30),
+            classifiedItem("1", 1_000_000L),
+        )
+
+        ingestAndProcessGoodsWindow(
+            delayedRunId,
+            goodsPayload(classifiedItem("2", 2_000_000L, "2026-07-25 09:30:00")),
+        )
+
+        assertThat(findClassificationAmount(bidNoticeId, "2")).isEqualTo(2_000_000L)
+        assertThat(findClassificationDeletedAt(bidNoticeId, "2")).isNotNull()
+        assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1")
+    }
+
+    @Test
+    @DisplayName("complete 이력 전 처음 본 분류는 활성으로 생성한다")
+    fun process_firstClassificationBeforeComplete_insertsActive() {
+        val collectionRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+
+        ingestAndProcessGoodsWindow(
+            collectionRunId,
+            goodsPayload(classifiedItem("1", 1_000_000L)),
+        )
+
+        assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1")
+        assertThat(findClassificationDeletedAt(bidNoticeId, "1")).isNull()
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isNull()
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["2026-07-25 09:20:00", "2026-07-25 09:30:00"])
+    @DisplayName("최신 complete보다 새로운 WINDOW는 값 version이 오래되거나 같아도 삭제된 분류 membership을 복원한다")
+    fun process_newerWindowWithNonNewerValue_restoresDeletedMembership(sourceInputAt: String) {
+        val seedRunId = insertCollectionRun()
+        val completeRunId = insertCollectionRun()
+        val windowRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+        ingestAndProcessGoodsWindow(
+            seedRunId,
+            goodsPayload(classifiedItem("1", 1_000_000L), classifiedItem("2", 2_000_000L, "2026-07-25 09:30:00")),
+        )
+        ingestAndProcessCompleteGoodsBidNotice(
+            completeRunId,
+            bidNoticeId,
+            SAVED_AT.plusMinutes(30),
+            classifiedItem("1", 1_100_000L, "2026-07-25 09:10:00"),
+        )
+
+        ingestAndProcessGoodsWindow(
+            windowRunId,
+            goodsPayload(classifiedItem("2", 9_999_999L, sourceInputAt)),
+            SAVED_AT.plusMinutes(31),
+        )
+
+        assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1", "2")
+        assertThat(findClassificationDeletedAt(bidNoticeId, "2")).isNull()
+        assertThat(findClassificationAmount(bidNoticeId, "2")).isEqualTo(2_000_000L)
+        assertThat(findClassificationSourceInputAt(bidNoticeId, "2"))
+            .isEqualTo(OffsetDateTime.parse("2026-07-25T09:30:00+09:00"))
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isEqualTo(SAVED_AT.plusMinutes(30))
+    }
+
+    @Test
+    @DisplayName("최신 complete보다 새로운 WINDOW에서 처음 본 분류는 활성으로 생성한다")
+    fun process_newerWindowAfterComplete_insertsNewClassificationActive() {
+        val completeRunId = insertCollectionRun()
+        val windowRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+        ingestAndProcessCompleteGoodsBidNotice(
+            completeRunId,
+            bidNoticeId,
+            SAVED_AT.plusMinutes(30),
+            classifiedItem("1", 1_000_000L),
+        )
+
+        ingestAndProcessGoodsWindow(
+            windowRunId,
+            goodsPayload(classifiedItem("3", 3_000_000L, "2026-07-25 09:30:00")),
+            SAVED_AT.plusMinutes(31),
+        )
+
+        assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1", "3")
+        assertThat(findClassificationDeletedAt(bidNoticeId, "3")).isNull()
+        assertThat(findClassificationAmount(bidNoticeId, "3")).isEqualTo(3_000_000L)
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [-1, 0])
+    @DisplayName("complete보다 오래되거나 같은 WINDOW는 최신 값을 반영해도 기존·신규 분류 membership을 비활성으로 유지한다")
+    fun process_nonNewerWindow_preservesInactiveMembershipWhileApplyingNewerValue(fetchedAtOffsetMinutes: Int) {
+        val seedRunId = insertCollectionRun()
+        val completeRunId = insertCollectionRun()
+        val windowRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+        ingestAndProcessGoodsWindow(
+            seedRunId,
+            goodsPayload(classifiedItem("1", 1_000_000L), classifiedItem("2", 2_000_000L)),
+        )
+        ingestAndProcessCompleteGoodsBidNotice(
+            completeRunId,
+            bidNoticeId,
+            SAVED_AT.plusMinutes(30),
+            classifiedItem("1", 1_100_000L, "2026-07-25 09:10:00"),
+        )
+
+        ingestAndProcessGoodsWindow(
+            windowRunId,
+            goodsPayload(
+                classifiedItem("2", 2_200_000L, "2026-07-25 09:40:00"),
+                classifiedItem("3", 3_000_000L, "2026-07-25 09:40:00"),
+            ),
+            SAVED_AT.plusMinutes(30L + fetchedAtOffsetMinutes),
+        )
+
+        assertThat(findClassificationAmount(bidNoticeId, "2")).isEqualTo(2_200_000L)
+        assertThat(findClassificationSourceInputAt(bidNoticeId, "2"))
+            .isEqualTo(OffsetDateTime.parse("2026-07-25T09:40:00+09:00"))
+        assertThat(findClassificationDeletedAt(bidNoticeId, "2")).isNotNull()
+        assertThat(findClassificationDeletedAt(bidNoticeId, "3")).isNotNull()
+        assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1")
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isEqualTo(SAVED_AT.plusMinutes(30))
+    }
+
+    @Test
+    @DisplayName("item 실패가 있는 물품 단건 응답은 기존 분류와 complete evidence를 보존한다")
+    fun process_incompleteGoodsBidNotice_preservesWholeSetAndEvidence() {
+        val seedRunId = insertCollectionRun()
+        val targetRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+        ingestAndProcessGoodsWindow(
+            seedRunId,
+            goodsPayload(classifiedItem("1", 1_000_000L), classifiedItem("2", 2_000_000L)),
+        )
+        val requestKey = automaticRequestKey(targetRunId, bidNoticeId)
+        insertAutomaticSnapshot(targetRunId, bidNoticeId, requestKey, BidType.GOODS)
+
+        ingestionService.ingest(
+            command(
+                requestKey = requestKey,
+                collectionRunId = targetRunId,
+                requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                pageNo = null,
+                targetBidNoticeId = bidNoticeId,
+                requestedBidNtceNo = "R26BK000001",
+                requestedBidNtceOrd = "000",
+                businessType = BidType.GOODS,
+                payloadJson = goodsPayload(classifiedItem("1", 1_100_000L), classifiedItem("0", 3_000_000L)),
+            ),
+        )
+        val jobId = findJobId(requestKey)
+        coordinator.process(jobId)
+
+        assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1", "2")
+        assertThat(findJobCount(jobId, "failed_item_count")).isOne()
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isNull()
+        assertThat(findCompleteSnapshotPayloadId(bidNoticeId)).isNull()
+    }
+
+    @Test
+    @DisplayName("물품 정상 0건 단건 응답은 기존 분류를 보존하고 complete evidence만 갱신한다")
+    fun process_emptyGoodsBidNotice_preservesValuesAndRecordsEvidence() {
+        val seedRunId = insertCollectionRun()
+        val targetRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+        ingestAndProcessGoodsWindow(
+            seedRunId,
+            goodsPayload(classifiedItem("1", 1_000_000L), classifiedItem("2", 2_000_000L)),
+        )
+        val requestKey = automaticRequestKey(targetRunId, bidNoticeId)
+        insertAutomaticSnapshot(targetRunId, bidNoticeId, requestKey, BidType.GOODS)
+
+        val result =
+            ingestionService.ingest(
+                command(
+                    requestKey = requestKey,
+                    collectionRunId = targetRunId,
+                    requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                    pageNo = null,
+                    targetBidNoticeId = bidNoticeId,
+                    requestedBidNtceNo = "R26BK000001",
+                    requestedBidNtceOrd = "000",
+                    fetchedAt = SAVED_AT.plusMinutes(10),
+                    businessType = BidType.GOODS,
+                    payloadJson = emptyPayload(),
+                ),
+            )
+        coordinator.process(findJobId(requestKey))
+
+        assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1", "2")
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isEqualTo(SAVED_AT.plusMinutes(10))
+        assertThat(findCompleteSnapshotPayloadId(bidNoticeId)).isEqualTo(result.sourcePayloadId)
     }
 
     @Test
@@ -519,8 +851,8 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     }
 
     @Test
-    @DisplayName("같은 입력 시각의 공식 기초금액이 달라지면 기존 값을 유지하고 충돌 실패를 보존한다")
-    fun process_sameSourceTimeDifferentAmount_recordsConflictWithoutOverwrite() {
+    @DisplayName("별도 Job의 같은 입력 시각 기초금액이 달라도 기존 값과 출처를 유지하고 성공 처리한다")
+    fun process_sameSourceTimeDifferentAmount_keepsExistingValueAndSucceeds() {
         val initialRunId = insertCollectionRun()
         val conflictRunId = insertCollectionRun()
         val bidNoticeId = insertBidNotice()
@@ -528,22 +860,23 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         val initialKey = "base-amount-initial-${UUID.randomUUID()}"
         val conflictKey = "base-amount-conflict-${UUID.randomUUID()}"
 
-        ingestionService.ingest(command(initialKey, initialRunId, payloadJson = successPayload()))
+        val initial = ingestionService.ingest(command(initialKey, initialRunId, payloadJson = successPayload()))
         coordinator.process(findJobId(initialKey))
         ingestionService.ingest(command(conflictKey, conflictRunId, payloadJson = conflictingAmountPayload()))
         val conflictJobId = findJobId(conflictKey)
         coordinator.process(conflictJobId)
 
         assertThat(findBaseAmount(bidNoticeId)).isEqualTo(1_000_000L)
-        assertThat(findJobCount(conflictJobId, "succeeded_item_count")).isZero()
-        assertThat(findJobCount(conflictJobId, "failed_item_count")).isOne()
+        assertThat(findBaseSourcePayloadId(bidNoticeId)).isEqualTo(initial.sourcePayloadId)
+        assertThat(findJobCount(conflictJobId, "succeeded_item_count")).isOne()
+        assertThat(findJobCount(conflictJobId, "failed_item_count")).isZero()
         assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT error_code FROM bid_notice_base_amount_source_payload_failures WHERE source_payload_id = ?",
-                String::class.java,
+                "SELECT COUNT(*) FROM bid_notice_base_amount_source_payload_failures WHERE source_payload_id = ?",
+                Int::class.java,
                 findSourcePayloadId(conflictKey),
             ),
-        ).isEqualTo("BASE_AMOUNT_SOURCE_TIME_CONFLICT")
+        ).isZero()
     }
 
     @Test
@@ -664,12 +997,14 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         requestedBidNtceNo: String? = null,
         requestedBidNtceOrd: String? = null,
         fetchedAt: OffsetDateTime = SAVED_AT,
+        businessType: BidType = BidType.CONSTRUCTION,
         payloadJson: JsonNode,
     ) = BidNoticeBaseAmountSourcePayloadIngestCommand(
         requestKey = requestKey,
         collectionRunId = collectionRunId,
         collectionOperation = NaraCollectionRunOperation.BASE_AMOUNT,
         sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+        businessType = businessType,
         requestScope = requestScope,
         pageNo = pageNo,
         targetBidNoticeId = targetBidNoticeId,
@@ -696,15 +1031,17 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         collectionRunId: Long,
         bidNoticeId: Long,
         requestKey: String,
+        businessType: BidType = BidType.CONSTRUCTION,
     ) {
         jdbcTemplate.update(
             """
             INSERT INTO bid_notice_base_amount_collection_run_targets (
-                collection_run_id, bid_notice_id, target_type, selected_next_check_at, request_key
-            ) VALUES (?, ?, 'BASE_AMOUNT', ?, ?)
+                collection_run_id, bid_notice_id, target_type, business_type, selected_next_check_at, request_key
+            ) VALUES (?, ?, 'BASE_AMOUNT', ?, ?, ?)
             """.trimIndent(),
             collectionRunId,
             bidNoticeId,
+            businessType.name,
             SAVED_AT,
             requestKey,
         )
@@ -740,18 +1077,25 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         return collectionRunId
     }
 
-    private fun insertBidNotice(bidEndAt: OffsetDateTime = SAVED_AT.plusDays(1)): Long =
+    private fun insertBidNotice(
+        bidEndAt: OffsetDateTime = SAVED_AT.plusDays(1),
+        bidType: BidType = BidType.CONSTRUCTION,
+    ): Long =
         jdbcTemplate.queryForObject(
             """
             INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status, bid_end_date)
-            VALUES ('R26BK000001', '000', '기초금액 통합 테스트 공고', 'CONSTRUCTION', 'NORMAL', ?)
+            VALUES ('R26BK000001', '000', '기초금액 통합 테스트 공고', ?, 'NORMAL', ?)
             RETURNING id
             """.trimIndent(),
             Long::class.java,
+            bidType.name,
             bidEndAt,
         ) ?: error("공고 테스트 데이터를 만들 수 없습니다.")
 
-    private fun insertInitialStates(bidNoticeId: Long) {
+    private fun insertInitialStates(
+        bidNoticeId: Long,
+        bidType: BidType = BidType.CONSTRUCTION,
+    ) {
         jdbcTemplate.update(
             """
             INSERT INTO bid_notice_base_amount_collection_states (bid_notice_id, publication_status, next_check_at)
@@ -762,11 +1106,56 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         )
         jdbcTemplate.update(
             """
-            INSERT INTO bid_notice_a_values (bid_notice_id, acquisition_status, calculation_status)
-            VALUES (?, 'WAITING_BASE_AMOUNT', 'NOT_REQUESTED')
+            INSERT INTO bid_notice_a_values (bid_notice_id, acquisition_status, is_applicable, calculation_status)
+            VALUES (?, ?, ?, 'NOT_REQUESTED')
             """.trimIndent(),
             bidNoticeId,
+            if (bidType == BidType.CONSTRUCTION) "WAITING_BASE_AMOUNT" else "NOT_APPLICABLE",
+            if (bidType == BidType.CONSTRUCTION) null else false,
         )
+    }
+
+    private fun ingestAndProcessGoodsWindow(
+        collectionRunId: Long,
+        payloadJson: JsonNode,
+        fetchedAt: OffsetDateTime = SAVED_AT,
+    ) {
+        val requestKey = "base-amount-goods-window-${UUID.randomUUID()}"
+        ingestionService.ingest(
+            command(
+                requestKey = requestKey,
+                collectionRunId = collectionRunId,
+                businessType = BidType.GOODS,
+                fetchedAt = fetchedAt,
+                payloadJson = payloadJson,
+            ),
+        )
+        coordinator.process(findJobId(requestKey))
+    }
+
+    private fun ingestAndProcessCompleteGoodsBidNotice(
+        collectionRunId: Long,
+        bidNoticeId: Long,
+        fetchedAt: OffsetDateTime,
+        vararg items: String,
+    ) {
+        val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
+        insertAutomaticSnapshot(collectionRunId, bidNoticeId, requestKey, BidType.GOODS)
+        ingestionService.ingest(
+            command(
+                requestKey = requestKey,
+                collectionRunId = collectionRunId,
+                requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                pageNo = null,
+                targetBidNoticeId = bidNoticeId,
+                requestedBidNtceNo = "R26BK000001",
+                requestedBidNtceOrd = "000",
+                fetchedAt = fetchedAt,
+                businessType = BidType.GOODS,
+                payloadJson = goodsPayload(*items),
+            ),
+        )
+        coordinator.process(findJobId(requestKey))
     }
 
     private fun successPayload(): JsonNode =
@@ -776,6 +1165,9 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
               "response": {
                 "header": {"resultCode": "00"},
                 "body": {
+                  "pageNo": 1,
+                  "numOfRows": 100,
+                  "totalCount": 1,
                   "items": {
                     "item": {
                       "bidNtceNo": "R26BK000001",
@@ -810,6 +1202,45 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
                 .replace("R26BK000001", "R26BK999999"),
         )
 
+    private fun goodsPayload(): JsonNode =
+        jsonMapper.readTree(
+            successPayload()
+                .toString()
+                .replace("\"bidClsfcNo\":\"0\"", "\"bidClsfcNo\":\"1\""),
+        )
+
+    private fun goodsPayload(vararg items: String): JsonNode =
+        jsonMapper.readTree(
+            """
+            {
+              "response": {
+                "header": {"resultCode": "00"},
+                "body": {
+                  "pageNo": 1,
+                  "numOfRows": 100,
+                  "totalCount": ${items.size},
+                  "items": {"item": [${items.joinToString(",")}]}
+                }
+              }
+            }
+            """.trimIndent(),
+        )
+
+    private fun classifiedItem(
+        classificationNo: String,
+        amount: Long,
+        sourceInputAt: String = "2026-07-25 09:00:00",
+    ): String =
+        """
+        {
+          "bidNtceNo":"R26BK000001",
+          "bidNtceOrd":"000",
+          "bidClsfcNo":"$classificationNo",
+          "inptDt":"$sourceInputAt",
+          "bssamt":"$amount"
+        }
+        """.trimIndent()
+
     private fun conflictingAmountPayload(): JsonNode =
         jsonMapper.readTree(
             successPayload()
@@ -827,7 +1258,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     private fun emptyPayload(): JsonNode =
         jsonMapper.readTree(
             """
-            {"response":{"header":{"resultCode":"00"},"body":{"items":{"item":[]}}}}
+            {"response":{"header":{"resultCode":"03"},"body":{"pageNo":1,"numOfRows":100,"totalCount":0,"items":{"item":[]}}}}
             """.trimIndent(),
         )
 
@@ -912,6 +1343,70 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     private fun findBaseAmount(bidNoticeId: Long): Long? =
         jdbcTemplate.queryForObject(
             "SELECT base_amount FROM bid_notice_base_amounts WHERE bid_notice_id = ?",
+            Long::class.java,
+            bidNoticeId,
+        )
+
+    private fun findActiveClassifications(bidNoticeId: Long): List<String> =
+        jdbcTemplate.queryForList(
+            """
+            SELECT bid_classification_no
+            FROM bid_notice_base_amounts
+            WHERE bid_notice_id = ? AND scope = 'CLASSIFICATION' AND deleted_at IS NULL
+            ORDER BY bid_classification_no
+            """.trimIndent(),
+            String::class.java,
+            bidNoticeId,
+        )
+
+    private fun findClassificationAmount(
+        bidNoticeId: Long,
+        classificationNo: String,
+    ): Long? =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT base_amount
+            FROM bid_notice_base_amounts
+            WHERE bid_notice_id = ? AND scope = 'CLASSIFICATION' AND bid_classification_no = ?
+            """.trimIndent(),
+            Long::class.java,
+            bidNoticeId,
+            classificationNo,
+        )
+
+    private fun findClassificationDeletedAt(
+        bidNoticeId: Long,
+        classificationNo: String,
+    ): OffsetDateTime? =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT deleted_at
+            FROM bid_notice_base_amounts
+            WHERE bid_notice_id = ? AND scope = 'CLASSIFICATION' AND bid_classification_no = ?
+            """.trimIndent(),
+            OffsetDateTime::class.java,
+            bidNoticeId,
+            classificationNo,
+        )
+
+    private fun findClassificationSourceInputAt(
+        bidNoticeId: Long,
+        classificationNo: String,
+    ): OffsetDateTime? =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT source_input_at
+            FROM bid_notice_base_amounts
+            WHERE bid_notice_id = ? AND scope = 'CLASSIFICATION' AND bid_classification_no = ?
+            """.trimIndent(),
+            OffsetDateTime::class.java,
+            bidNoticeId,
+            classificationNo,
+        )
+
+    private fun findBaseSourcePayloadId(bidNoticeId: Long): Long? =
+        jdbcTemplate.queryForObject(
+            "SELECT source_payload_id FROM bid_notice_base_amounts WHERE bid_notice_id = ?",
             Long::class.java,
             bidNoticeId,
         )

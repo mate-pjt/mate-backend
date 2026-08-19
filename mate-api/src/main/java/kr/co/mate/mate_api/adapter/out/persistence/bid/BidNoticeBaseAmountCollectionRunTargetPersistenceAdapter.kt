@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmou
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetRecord
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountCollectionRunTargetsInsertCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
@@ -69,6 +70,7 @@ class BidNoticeBaseAmountCollectionRunTargetPersistenceAdapter(
                             .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.COLLECTION_RUN_ID, command.collectionRunId)
                             .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.BID_NOTICE_ID, target.bidNoticeId)
                             .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.TARGET_TYPE, target.targetType.name)
+                            .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.BUSINESS_TYPE, target.businessType.name)
                             .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.SELECTED_NEXT_CHECK_AT, target.selectedNextCheckAt)
                             .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.REQUEST_KEY, target.requestKey)
                             .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.CREATED_AT, command.createdAt)
@@ -175,6 +177,7 @@ class BidNoticeBaseAmountCollectionRunTargetPersistenceAdapter(
         bidNtceNo = bidNtceNo,
         bidNtceOrd = bidNtceOrd,
         targetType = parseEnum(targetType, "자동 재확인 대상 유형", BidNoticeBaseAmountCollectionTargetType::valueOf),
+        businessType = parseEnum(businessType, "자동 재확인 업무 유형", BidType::valueOf),
         selectedNextCheckAt = required(selectedNextCheckAt, "자동 재확인 선택 시각이 없습니다."),
         requestKey = required(requestKey, "자동 재확인 requestKey가 없습니다."),
     )
@@ -185,6 +188,7 @@ class BidNoticeBaseAmountCollectionRunTargetPersistenceAdapter(
             collectionRunId = required(collectionRunId, "자동 재확인 snapshot Run ID가 없습니다."),
             bidNoticeId = required(bidNoticeId, "자동 재확인 snapshot 공고 ID가 없습니다."),
             targetType = parseEnum(targetType, "자동 재확인 대상 유형", BidNoticeBaseAmountCollectionTargetType::valueOf),
+            businessType = parseEnum(businessType, "자동 재확인 업무 유형", BidType::valueOf),
             selectedNextCheckAt = required(selectedNextCheckAt, "자동 재확인 선택 시각이 없습니다."),
             requestKey = required(requestKey, "자동 재확인 requestKey가 없습니다."),
             sourcePayloadId = sourcePayloadId,

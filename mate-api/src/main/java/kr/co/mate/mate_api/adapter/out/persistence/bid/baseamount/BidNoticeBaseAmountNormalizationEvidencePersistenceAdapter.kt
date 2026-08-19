@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNotice
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountNormalizeFailure
 import kr.co.mate.mate_api.domain.bid.entity.baseamount.BidNoticeBaseAmountNotice
 import kr.co.mate.mate_api.domain.bid.entity.baseamount.BidNoticeBaseAmountNoticeKey
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUE_COMPONENT_DEFINITIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOAD_FAILURES
@@ -13,6 +14,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.logging.AppLog
 import org.jooq.DSLContext
 import org.jooq.JSONB
+import org.jooq.Record
 import org.jooq.impl.DSL.row
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Repository
@@ -28,7 +30,7 @@ class BidNoticeBaseAmountNormalizationEvidencePersistenceAdapter(
 ) : BidNoticeBaseAmountNormalizationEvidencePort {
     private val jsonMapper = JsonMapper.builder().build()
 
-    /** 공고번호·차수 집합을 활성 공고 ID와 종료 시각에 대응시킨다. */
+    /** 공고번호·차수 집합을 활성 공고 ID, 실제 업무 유형과 종료 시각에 대응시킨다. */
     override fun findNotices(
         keys: Collection<BidNoticeBaseAmountNoticeKey>,
     ): Map<BidNoticeBaseAmountNoticeKey, BidNoticeBaseAmountNotice> {
@@ -36,44 +38,53 @@ class BidNoticeBaseAmountNormalizationEvidencePersistenceAdapter(
         if (distinctKeys.isEmpty()) return emptyMap()
         val rows = distinctKeys.map { row(it.bidNtceNo, it.bidNtceOrd) }
         return dsl
-            .select(BID_NOTICES.ID, BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD, BID_NOTICES.BID_END_DATE)
-            .from(BID_NOTICES)
+            .select(
+                BID_NOTICES.ID,
+                BID_NOTICES.BID_NTCE_NO,
+                BID_NOTICES.BID_NTCE_ORD,
+                BID_NOTICES.BID_TYPE,
+                BID_NOTICES.BID_END_DATE,
+            ).from(BID_NOTICES)
             .where(row(BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD).`in`(rows))
             .and(BID_NOTICES.DELETED_AT.isNull)
-            .fetch { record ->
-                val key =
-                    BidNoticeBaseAmountNoticeKey(
-                        bidNtceNo = required(record[BID_NOTICES.BID_NTCE_NO], "저장된 공고번호가 없습니다."),
-                        bidNtceOrd = required(record[BID_NOTICES.BID_NTCE_ORD], "저장된 공고차수가 없습니다."),
-                    )
-                key to
-                    BidNoticeBaseAmountNotice(
-                        id = required(record[BID_NOTICES.ID], "저장된 공고 ID가 없습니다."),
-                        key = key,
-                        bidEndDate = record[BID_NOTICES.BID_END_DATE],
-                    )
-            }.toMap()
+            .fetch { record -> record.toNotice("저장된 공고") }
+            .associateBy(BidNoticeBaseAmountNotice::key)
     }
 
-    /** 단건 target ID에 대응하는 활성 공고를 조회한다. */
+    /** 단건 target ID에 대응하는 활성 공고의 실제 업무 유형까지 조회한다. */
     override fun findNotice(bidNoticeId: Long): BidNoticeBaseAmountNotice? =
         dsl
-            .select(BID_NOTICES.ID, BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD, BID_NOTICES.BID_END_DATE)
-            .from(BID_NOTICES)
+            .select(
+                BID_NOTICES.ID,
+                BID_NOTICES.BID_NTCE_NO,
+                BID_NOTICES.BID_NTCE_ORD,
+                BID_NOTICES.BID_TYPE,
+                BID_NOTICES.BID_END_DATE,
+            ).from(BID_NOTICES)
             .where(BID_NOTICES.ID.eq(bidNoticeId))
             .and(BID_NOTICES.DELETED_AT.isNull)
-            .fetchOne { record ->
-                val key =
-                    BidNoticeBaseAmountNoticeKey(
-                        bidNtceNo = required(record[BID_NOTICES.BID_NTCE_NO], "단건 재확인 대상 공고번호가 없습니다."),
-                        bidNtceOrd = required(record[BID_NOTICES.BID_NTCE_ORD], "단건 재확인 대상 공고차수가 없습니다."),
-                    )
-                BidNoticeBaseAmountNotice(
-                    id = required(record[BID_NOTICES.ID], "단건 재확인 대상 공고 ID가 없습니다."),
-                    key = key,
-                    bidEndDate = record[BID_NOTICES.BID_END_DATE],
-                )
-            }
+            .fetchOne { record -> record.toNotice("단건 재확인 대상 공고") }
+
+    /** 두 evidence 조회가 같은 필수 필드와 enum 변환 계약을 사용하도록 record를 공통 mapping한다. */
+    private fun Record.toNotice(context: String): BidNoticeBaseAmountNotice =
+        BidNoticeBaseAmountNotice(
+            id = required(get(BID_NOTICES.ID), "$context ID가 없습니다."),
+            key =
+                BidNoticeBaseAmountNoticeKey(
+                    bidNtceNo = required(get(BID_NOTICES.BID_NTCE_NO), "$context 번호가 없습니다."),
+                    bidNtceOrd = required(get(BID_NOTICES.BID_NTCE_ORD), "$context 차수가 없습니다."),
+                ),
+            businessType = parseBusinessType(get(BID_NOTICES.BID_TYPE), context),
+            bidEndDate = get(BID_NOTICES.BID_END_DATE),
+        )
+
+    /** DB 공고 업무 유형을 domain enum으로 복원하고 손상된 값은 C006 경계로 거부한다. */
+    private fun parseBusinessType(
+        value: String?,
+        context: String,
+    ): BidType =
+        runCatching { BidType.valueOf(value ?: persistenceError("$context 업무 유형이 없습니다.")) }
+            .getOrElse { persistenceError("$context 업무 유형이 올바르지 않습니다. businessType=$value") }
 
     /** 미정의 A 금액 필드를 검토 후보로 멱등 저장하고 최초 발견만 기록한다. */
     override fun saveCandidates(command: BidNoticeBaseAmountNormalizeCommand) {

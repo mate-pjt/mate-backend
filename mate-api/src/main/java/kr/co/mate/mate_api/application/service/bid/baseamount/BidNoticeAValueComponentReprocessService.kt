@@ -89,6 +89,7 @@ class BidNoticeAValueComponentReprocessService(
             parser.parse(
                 payloadJson = payload.payloadJson,
                 sourceOperation = payload.sourceOperation,
+                businessType = payload.businessType,
                 requestScope = kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope.WINDOW,
                 requestedBidNtceNo = null,
                 requestedBidNtceOrd = null,

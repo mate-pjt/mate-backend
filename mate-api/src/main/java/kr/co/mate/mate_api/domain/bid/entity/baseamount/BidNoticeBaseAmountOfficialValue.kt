@@ -26,4 +26,11 @@ data class BidNoticeBaseAmountOfficialValue(
     val remark1: String?,
     val remark2: String?,
     val sourcePayloadId: Long,
+    val deletedAt: OffsetDateTime?,
+)
+
+/** 공고 ID와 NOTICE/CLASSIFICATION identity로 공식 값 row를 식별한다. */
+data class BidNoticeBaseAmountOfficialValueKey(
+    val bidNoticeId: Long,
+    val identity: BidNoticeBaseAmountIdentity,
 )

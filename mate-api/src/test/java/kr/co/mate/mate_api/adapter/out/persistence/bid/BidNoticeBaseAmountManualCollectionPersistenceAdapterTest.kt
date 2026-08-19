@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeB
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionStaleRecord
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
@@ -202,6 +203,7 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapterTest {
                     idempotencyKey = idempotencyKey,
                     bidNoticeId = bidNoticeId,
                     targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                    businessType = BidType.CONSTRUCTION,
                     collectionRunId = collectionRunId,
                     requestKey = requestKey,
                     requestedByPrincipal = "operator",
@@ -336,9 +338,9 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapterTest {
             jdbcTemplate.update(
                 """
                 INSERT INTO bid_notice_base_amount_manual_collection_requests (
-                    manual_execution_id, idempotency_key, bid_notice_id, target_type, status,
+                    manual_execution_id, idempotency_key, bid_notice_id, target_type, business_type, status,
                     collection_run_id, request_key, requested_by_principal
-                ) VALUES (?, ?, ?, 'BASE_AMOUNT', 'PROCESSING', ?, ?, 'internal-api')
+                ) VALUES (?, ?, ?, 'BASE_AMOUNT', 'CONSTRUCTION', 'PROCESSING', ?, ?, 'internal-api')
                 """.trimIndent(),
                 UUID.randomUUID(),
                 "manual-persistence-test-${UUID.randomUUID()}",
@@ -371,13 +373,14 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapterTest {
                 idempotency_key,
                 bid_notice_id,
                 target_type,
+                business_type,
                 status,
                 collection_run_id,
                 request_key,
                 requested_by_principal,
                 created_at,
                 updated_at
-            ) VALUES (?, ?, ?, 'BASE_AMOUNT', 'PENDING', ?, ?, 'internal-api', ?, ?)
+            ) VALUES (?, ?, ?, 'BASE_AMOUNT', 'CONSTRUCTION', 'PENDING', ?, ?, 'internal-api', ?, ?)
             RETURNING id
             """.trimIndent(),
             Long::class.java,
@@ -436,8 +439,8 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapterTest {
     private fun insertProcessingJob(): Long =
         jdbcTemplate.queryForObject(
             """
-            INSERT INTO nara_source_payload_processing_jobs (payload_type, request_key, status)
-            VALUES ('BASE_AMOUNT', ?, 'RECEIVED')
+            INSERT INTO nara_source_payload_processing_jobs (payload_type, request_key, business_type, status)
+            VALUES ('BASE_AMOUNT', ?, 'CONSTRUCTION', 'RECEIVED')
             RETURNING id
             """.trimIndent(),
             Long::class.java,

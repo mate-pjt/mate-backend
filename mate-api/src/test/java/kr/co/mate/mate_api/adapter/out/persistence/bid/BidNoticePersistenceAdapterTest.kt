@@ -96,15 +96,15 @@ class BidNoticePersistenceAdapterTest {
 
     @ParameterizedTest
     @EnumSource(value = BidType::class, names = ["GOODS", "SERVICE"])
-    @DisplayName("물품·용역 신규 공고는 기초금액 일정을 활성화하지 않고 A 기본 상태는 생성한다")
-    fun upsertAll_nonConstructionNotice_createsInactiveBaseAmountAndAStates(bidType: BidType) {
+    @DisplayName("물품·용역 신규 공고는 저장 시각부터 기초금액 재확인을 활성화하고 A는 비적용으로 생성한다")
+    fun upsertAll_nonConstructionNotice_activatesBaseAmountAndCreatesNotApplicableAState(bidType: BidType) {
         bidNoticePersistencePort.upsertAll(listOf(command(bidType = bidType)))
 
         val baseAmountState = findStateRow("bid_notice_base_amount_collection_states", "2024001", "00")
         val aValueState = findStateRow("bid_notice_a_values", "2024001", "00")
 
         assertThat(baseAmountState["publication_status"]).isEqualTo("UNCHECKED")
-        assertThat(baseAmountState["next_check_at"]).isNull()
+        assertThat(baseAmountState["next_check_at"].toInstant()).isEqualTo(FIXED_INSTANT)
         assertThat(aValueState["acquisition_status"]).isEqualTo("NOT_APPLICABLE")
         assertThat(aValueState["is_applicable"]).isEqualTo(false)
         assertThat(aValueState["calculation_status"]).isEqualTo("NOT_REQUESTED")

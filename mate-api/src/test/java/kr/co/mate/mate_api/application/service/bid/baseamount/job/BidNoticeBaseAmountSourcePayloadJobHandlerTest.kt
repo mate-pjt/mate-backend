@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourceP
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPreparedResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
@@ -124,7 +125,11 @@ class BidNoticeBaseAmountSourcePayloadJobHandlerTest {
     @DisplayName("Normalize와 BatchFailure 준비 결과는 모두 BASE_AMOUNT 유형을 반환한다")
     @Test
     fun preparedResults_exposeBaseAmountPayloadType() {
-        val normalize = BidNoticeBaseAmountSourcePayloadPreparedResult.Normalize(mock())
+        val normalize =
+            BidNoticeBaseAmountSourcePayloadPreparedResult.Normalize(
+                businessType = BidType.CONSTRUCTION,
+                command = mock(),
+            )
         val results: List<BidNoticeBaseAmountSourcePayloadPreparedResult> = listOf(normalize, batchFailure())
 
         assertThat(results.map { it.payloadType })
@@ -143,6 +148,7 @@ class BidNoticeBaseAmountSourcePayloadJobHandlerTest {
             itemCount = 0,
             collectionRunId = COLLECTION_RUN_ID,
             collectionOperation = NaraCollectionRunOperation.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             pageNo = 1,
         )
 
@@ -153,6 +159,7 @@ class BidNoticeBaseAmountSourcePayloadJobHandlerTest {
             collectionRunId = COLLECTION_RUN_ID,
             collectionOperation = NaraCollectionRunOperation.BASE_AMOUNT,
             sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             requestScope = BidNoticeBaseAmountRequestScope.WINDOW,
             requestKey = REQUEST_KEY,
             requestParams = JsonMapper.builder().build().readTree("""{"pageNo":1}"""),
@@ -166,6 +173,7 @@ class BidNoticeBaseAmountSourcePayloadJobHandlerTest {
 
     private fun batchFailure(): BidNoticeBaseAmountSourcePayloadPreparedResult.BatchFailure =
         BidNoticeBaseAmountSourcePayloadPreparedResult.BatchFailure(
+            businessType = BidType.CONSTRUCTION,
             itemCount = 0,
             errorMessage = "invalid envelope",
             processedAt = PREPARED_AT,

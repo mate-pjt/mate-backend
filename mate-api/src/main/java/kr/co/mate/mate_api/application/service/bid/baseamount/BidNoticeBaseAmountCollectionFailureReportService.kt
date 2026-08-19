@@ -35,16 +35,19 @@ class BidNoticeBaseAmountCollectionFailureReportService(
     private val operationAcceptancePort: NaraCollectionRunOperationAcceptancePort,
     private val collectionRunPort: NaraCollectionRunPort,
     private val technicalFailureService: BidNoticeBaseAmountTechnicalFailureService,
+    private val businessTypePolicy: BidNoticeBaseAmountBusinessTypePolicy,
     private val auditRecorder: AdminAuditEventRecorder,
     private val clock: Clock,
 ) : BidNoticeBaseAmountCollectionFailureReportUseCase {
     @Transactional
-    override fun report(command: BidNoticeBaseAmountCollectionFailureReportCommand): BidNoticeBaseAmountCollectionFailureReportResult =
-        if (command.manualCollectionRequestId == null && command.manualProcessingToken == null) {
+    override fun report(command: BidNoticeBaseAmountCollectionFailureReportCommand): BidNoticeBaseAmountCollectionFailureReportResult {
+        businessTypePolicy.validateAllowed(command.targetType, command.businessType)
+        return if (command.manualCollectionRequestId == null && command.manualProcessingToken == null) {
             reportAutomatic(command)
         } else {
             reportManual(command)
         }
+    }
 
     private fun reportAutomatic(
         command: BidNoticeBaseAmountCollectionFailureReportCommand,
@@ -82,10 +85,12 @@ class BidNoticeBaseAmountCollectionFailureReportService(
         return result.toReportResult()
     }
 
+    /** 잠근 자동 target과 실패 보고의 업무 유형 및 immutable 식별자를 대조한다. */
     private fun validateAutomaticTarget(
         target: BidNoticeBaseAmountCollectionRunOutcomeTargetRecord,
         command: BidNoticeBaseAmountCollectionFailureReportCommand,
     ) {
+        businessTypePolicy.requireSame(target.businessType, command.businessType, "자동 재확인 target과 외부 실패 보고")
         val nextCheckAt = command.nextCheckAt ?: consistencyError("자동 재확인 nextCheckAt이 없습니다.")
         if (
             target.collectionRunId != command.collectionRunId ||
@@ -114,6 +119,7 @@ class BidNoticeBaseAmountCollectionFailureReportService(
         val manual =
             manualCollectionPort.findByIdForUpdate(requestId)
                 ?: invalidInput("수동 수집 요청을 찾을 수 없습니다. requestId=$requestId")
+        businessTypePolicy.requireSame(manual.businessType, command.businessType, "수동 수집 요청과 외부 실패 보고")
         if (
             manual.collectionRunId != command.collectionRunId ||
             manual.bidNoticeId != command.bidNoticeId ||

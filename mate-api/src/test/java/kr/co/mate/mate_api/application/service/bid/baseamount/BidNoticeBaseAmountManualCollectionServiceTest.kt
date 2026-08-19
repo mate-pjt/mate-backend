@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCol
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
@@ -25,6 +26,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.Mockito.mock
 import org.springframework.context.ApplicationEventPublisher
 import java.lang.reflect.Proxy
@@ -50,6 +53,7 @@ class BidNoticeBaseAmountManualCollectionServiceTest {
             BidNoticeBaseAmountManualCollectionService(
                 manualStub.port,
                 collectionRunStub.port,
+                BidNoticeBaseAmountBusinessTypePolicy(),
                 mock(AdminAuditEventRecorder::class.java),
                 eventPublisher,
                 clock,
@@ -59,7 +63,8 @@ class BidNoticeBaseAmountManualCollectionServiceTest {
     @DisplayName("신규 수동 요청은 Backend UUID Run key와 canonical 원문 key를 사용하고 commit event를 발행한다")
     @Test
     fun create_newRequest_savesRunAndRequestAndPublishesEvent() {
-        manualStub.lockedNotice = BidNoticeBaseAmountManualCollectionNotice(BID_NOTICE_ID, "R26BK000001", "000")
+        manualStub.lockedNotice =
+            BidNoticeBaseAmountManualCollectionNotice(BID_NOTICE_ID, "R26BK000001", "000", BidType.CONSTRUCTION)
 
         val result = service.create(command())
 
@@ -100,7 +105,8 @@ class BidNoticeBaseAmountManualCollectionServiceTest {
     @DisplayName("같은 공고와 대상의 활성 요청은 새 Run이나 event 없이 기존 요청을 반환한다")
     @Test
     fun create_existingActiveTarget_returnsDuplicateWithoutNewRun() {
-        manualStub.lockedNotice = BidNoticeBaseAmountManualCollectionNotice(BID_NOTICE_ID, "R26BK000001", "000")
+        manualStub.lockedNotice =
+            BidNoticeBaseAmountManualCollectionNotice(BID_NOTICE_ID, "R26BK000001", "000", BidType.CONSTRUCTION)
         manualStub.active = record(status = BidNoticeBaseAmountManualCollectionStatus.PROCESSING)
 
         val result = service.create(command())
@@ -167,6 +173,35 @@ class BidNoticeBaseAmountManualCollectionServiceTest {
         assertThat(collectionRunStub.savedCommand).isNull()
         assertThat(manualStub.insertedCommand).isNull()
         assertThat(eventPublisher.events).isEmpty()
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BidType::class, names = ["GOODS", "SERVICE"])
+    @DisplayName("물품과 용역 BASE_AMOUNT 수동 요청은 공고 업무 유형을 저장한다")
+    fun create_nonConstructionBaseAmount_savesNoticeBusinessType(businessType: BidType) {
+        manualStub.lockedNotice =
+            BidNoticeBaseAmountManualCollectionNotice(BID_NOTICE_ID, "R26BK000001", "000", businessType)
+
+        service.create(command())
+
+        assertThat(manualStub.insertedCommand?.businessType).isEqualTo(businessType)
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BidType::class, names = ["GOODS", "SERVICE"])
+    @DisplayName("물품과 용역 A_VALUE 수동 요청은 Run 생성 전에 거부한다")
+    fun create_nonConstructionAValue_rejectsBeforeRunCreation(businessType: BidType) {
+        manualStub.lockedNotice =
+            BidNoticeBaseAmountManualCollectionNotice(BID_NOTICE_ID, "R26BK000001", "000", businessType)
+
+        val exception =
+            assertThrows<MateException> {
+                service.create(command().copy(targetType = BidNoticeBaseAmountCollectionTargetType.A_VALUE))
+            }
+
+        assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
+        assertThat(collectionRunStub.savedCommand).isNull()
+        assertThat(manualStub.insertedCommand).isNull()
     }
 
     @DisplayName("claim 성공은 새 token과 Run, 공고, requestKey를 모두 반환한다")
@@ -246,6 +281,7 @@ class BidNoticeBaseAmountManualCollectionServiceTest {
         bidNtceNo = "R26BK000001",
         bidNtceOrd = "000",
         targetType = TARGET_TYPE,
+        businessType = BidType.CONSTRUCTION,
         status = status,
         collectionRunId = COLLECTION_RUN_ID,
         requestKey = requestKey,

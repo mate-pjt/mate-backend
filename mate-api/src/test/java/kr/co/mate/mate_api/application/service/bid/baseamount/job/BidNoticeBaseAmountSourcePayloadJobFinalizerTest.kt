@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSource
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
+import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountBusinessTypePolicy
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureService
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureHandlerRegistry
@@ -20,6 +21,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualColl
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTargetObservation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
@@ -50,6 +52,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
             processingJobPort = processingJobStub.port,
             terminalFailureHandlerRegistry = terminalRegistry,
             technicalFailureService = technicalFailureService,
+            businessTypePolicy = BidNoticeBaseAmountBusinessTypePolicy(),
             auditRecorder = mock(AdminAuditEventRecorder::class.java),
         )
 
@@ -72,6 +75,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
         val claim = claim(itemCount = 3)
         val prepared =
             BidNoticeBaseAmountSourcePayloadPreparedResult.BatchFailure(
+                businessType = BidType.CONSTRUCTION,
                 itemCount = 3,
                 errorMessage = "batch failure",
                 processedAt = COMPLETED_AT,
@@ -110,12 +114,14 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
         val prepared =
             normalizePrepared(itemCount = 1).let {
                 BidNoticeBaseAmountSourcePayloadPreparedResult.Normalize(
-                    it.command.copy(
-                        requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
-                        targetBidNoticeId = 21L,
-                        requestedBidNtceNo = "R26BK000001",
-                        requestedBidNtceOrd = "000",
-                    ),
+                    businessType = BidType.CONSTRUCTION,
+                    command =
+                        it.command.copy(
+                            requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                            targetBidNoticeId = 21L,
+                            requestedBidNtceNo = "R26BK000001",
+                            requestedBidNtceOrd = "000",
+                        ),
                 )
             }
         processingJobStub.claimForUpdate = claim
@@ -171,6 +177,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
                     processingJobPort = localJobStub.port,
                     terminalFailureHandlerRegistry = terminalRegistry,
                     technicalFailureService = technicalFailureService,
+                    businessTypePolicy = BidNoticeBaseAmountBusinessTypePolicy(),
                     auditRecorder = mock(AdminAuditEventRecorder::class.java),
                 )
             val claim = claim(itemCount = normalized.itemCount)
@@ -192,12 +199,14 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
         val prepared =
             normalizePrepared(itemCount = 1).let {
                 BidNoticeBaseAmountSourcePayloadPreparedResult.Normalize(
-                    it.command.copy(
-                        requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
-                        targetBidNoticeId = 21L,
-                        requestedBidNtceNo = "R26BK000001",
-                        requestedBidNtceOrd = "000",
-                    ),
+                    businessType = BidType.CONSTRUCTION,
+                    command =
+                        it.command.copy(
+                            requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                            targetBidNoticeId = 21L,
+                            requestedBidNtceNo = "R26BK000001",
+                            requestedBidNtceOrd = "000",
+                        ),
                 )
             }
         val manual =
@@ -209,6 +218,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
                 bidNtceNo = "R26BK000001",
                 bidNtceOrd = "000",
                 targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                businessType = BidType.CONSTRUCTION,
                 status = BidNoticeBaseAmountManualCollectionStatus.PROCESSING,
                 collectionRunId = 700L,
                 requestKey = "base-amount:window:202607251020:1",
@@ -274,22 +284,27 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
 
     private fun normalizePrepared(itemCount: Int = 0): BidNoticeBaseAmountSourcePayloadPreparedResult.Normalize =
         BidNoticeBaseAmountSourcePayloadPreparedResult.Normalize(
-            BidNoticeBaseAmountNormalizeCommand(
-                sourcePayloadId = 12L,
-                sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
-                requestScope = BidNoticeBaseAmountRequestScope.WINDOW,
-                targetBidNoticeId = null,
-                requestedBidNtceNo = null,
-                requestedBidNtceOrd = null,
-                itemCount = itemCount,
-                excludedItemCount = 0,
-                items = emptyList(),
-                failures = emptyList(),
-                candidates = emptyList(),
-                sourcePayloadFetchedAt = COMPLETED_AT.minusMinutes(1),
-                checkedAt = COMPLETED_AT.minusMinutes(1),
-                normalizedAt = COMPLETED_AT,
-            ),
+            businessType = BidType.CONSTRUCTION,
+            command =
+                BidNoticeBaseAmountNormalizeCommand(
+                    sourcePayloadId = 12L,
+                    sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+                    businessType = BidType.CONSTRUCTION,
+                    requestScope = BidNoticeBaseAmountRequestScope.WINDOW,
+                    targetBidNoticeId = null,
+                    requestedBidNtceNo = null,
+                    requestedBidNtceOrd = null,
+                    itemCount = itemCount,
+                    excludedItemCount = 0,
+                    items = emptyList(),
+                    valueCandidates = emptyList(),
+                    completeSnapshot = null,
+                    failures = emptyList(),
+                    candidates = emptyList(),
+                    sourcePayloadFetchedAt = COMPLETED_AT.minusMinutes(1),
+                    checkedAt = COMPLETED_AT.minusMinutes(1),
+                    normalizedAt = COMPLETED_AT,
+                ),
         )
 
     private fun claim(itemCount: Int = 0): NaraSourcePayloadJobClaimResult =
@@ -304,6 +319,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
             itemCount = itemCount,
             collectionRunId = 700L,
             collectionOperation = NaraCollectionRunOperation.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             pageNo = 1,
         )
 

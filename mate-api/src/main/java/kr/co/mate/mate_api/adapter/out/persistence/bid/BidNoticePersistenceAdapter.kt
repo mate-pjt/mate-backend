@@ -187,7 +187,6 @@ class BidNoticePersistenceAdapter(
         val baseAmountQueries =
             notices.map { notice ->
                 val noticeId = required(notice[BID_NOTICES.ID], "기본 상태를 생성할 공고 ID가 없습니다.")
-                val businessType = required(notice[BID_NOTICES.BID_TYPE], "기본 상태를 생성할 공고 업무 유형이 없습니다.").toBidType()
                 val noticeSavedAt = required(notice[BID_NOTICES.CREATED_AT], "기본 상태를 생성할 공고 저장 시각이 없습니다.")
 
                 dsl
@@ -199,7 +198,7 @@ class BidNoticePersistenceAdapter(
                     ).set(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.LAST_CHECKED_AT, null as OffsetDateTime?)
                     .set(
                         BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT,
-                        noticeSavedAt.takeIf { businessType == BidType.CONSTRUCTION },
+                        noticeSavedAt,
                     ).set(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.CREATED_AT, noticeSavedAt)
                     .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.UPDATED_AT, noticeSavedAt)
                     .onConflict(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID)

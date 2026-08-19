@@ -25,6 +25,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualColl
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTechnicalStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import org.assertj.core.api.Assertions.assertThat
@@ -227,6 +228,7 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
         collectionRunId = COLLECTION_RUN_ID,
         collectionOperation = NaraCollectionRunOperation.BASE_AMOUNT,
         sourceOperation = sourceOperation,
+        businessType = BidType.CONSTRUCTION,
         requestScope = requestScope,
         requestKey = REQUEST_KEY,
         requestParams = JSON_MAPPER.readTree("{}"),
@@ -248,6 +250,7 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
             bidNtceNo = "R26BK000001",
             bidNtceOrd = "000",
             targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             status = BidNoticeBaseAmountManualCollectionStatus.PROCESSING,
             collectionRunId = COLLECTION_RUN_ID,
             requestKey = REQUEST_KEY,

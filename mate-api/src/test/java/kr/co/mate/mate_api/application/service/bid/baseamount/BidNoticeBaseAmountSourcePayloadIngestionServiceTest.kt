@@ -25,6 +25,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollection
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
@@ -81,6 +82,7 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
                 runTargetPort = runTargetPort,
                 processingJobPort = processingJobPort,
                 operationAcceptancePort = NaraCollectionRunOperationAcceptancePort { _, _ -> operationStatus },
+                businessTypePolicy = BidNoticeBaseAmountBusinessTypePolicy(),
                 eventPublisher = eventPublisher,
                 clock = clock,
             )
@@ -169,6 +171,35 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
             .thenReturn(outcomeTarget().copy(bidNoticeId = BID_NOTICE_ID + 1))
 
         assertError(GlobalErrorCode.RESOURCE_CONFLICT) { service.ingest(automaticCommand()) }
+
+        assertThat(processingJobPort.insertedCommandOrNull).isNull()
+        assertThat(sourcePayloadPort.insertedCommandOrNull).isNull()
+    }
+
+    @DisplayName("자동 snapshot과 원문 접수의 업무 유형이 다르면 C006으로 거부한다")
+    @Test
+    fun ingest_automaticSnapshotWithDifferentBusinessType_rejectsConsistencyError() {
+        `when`(runTargetPort.findTargetForUpdate(AUTOMATIC_REQUEST_KEY)).thenReturn(outcomeTarget())
+
+        assertError(GlobalErrorCode.INTERNAL_SERVER_ERROR) {
+            service.ingest(automaticCommand().copy(businessType = BidType.GOODS))
+        }
+
+        assertThat(processingJobPort.insertedCommandOrNull).isNull()
+        assertThat(sourcePayloadPort.insertedCommandOrNull).isNull()
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BidType::class, names = ["GOODS", "SERVICE"])
+    @DisplayName("물품과 용역 A_VALUE 원문 접수는 저장 전에 거부한다")
+    fun ingest_nonConstructionAValue_rejectsBeforeWrite(businessType: BidType) {
+        val command =
+            automaticCommand().copy(
+                sourceOperation = BidNoticeBaseAmountSourceOperation.A_VALUE,
+                businessType = businessType,
+            )
+
+        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) { service.ingest(command) }
 
         assertThat(processingJobPort.insertedCommandOrNull).isNull()
         assertThat(sourcePayloadPort.insertedCommandOrNull).isNull()
@@ -581,6 +612,7 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
             collectionRunId = COLLECTION_RUN_ID,
             collectionOperation = NaraCollectionRunOperation.BASE_AMOUNT,
             sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             requestScope = BidNoticeBaseAmountRequestScope.WINDOW,
             pageNo = 1,
             targetBidNoticeId = null,
@@ -616,6 +648,7 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
         collectionRunId = COLLECTION_RUN_ID,
         bidNoticeId = BID_NOTICE_ID,
         targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+        businessType = BidType.CONSTRUCTION,
         selectedNextCheckAt = NEXT_CHECK_AT,
         requestKey = AUTOMATIC_REQUEST_KEY,
         sourcePayloadId = sourcePayloadId,
@@ -645,6 +678,7 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
             bidNtceNo = "2026070001",
             bidNtceOrd = "00",
             targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             status = BidNoticeBaseAmountManualCollectionStatus.PROCESSING,
             collectionRunId = COLLECTION_RUN_ID,
             requestKey = manualCommand().requestKey,
@@ -675,6 +709,7 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
             deletedAt = deletedAt,
             collectionRunId = COLLECTION_RUN_ID,
             collectionOperation = NaraCollectionRunOperation.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             pageNo = 1,
         )
 
@@ -688,6 +723,7 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
             collectionRunId = COLLECTION_RUN_ID,
             collectionOperation = NaraCollectionRunOperation.BASE_AMOUNT,
             sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
             requestScope = BidNoticeBaseAmountRequestScope.WINDOW,
             requestKey = REQUEST_KEY,
             requestParams = requestParams(),
@@ -728,6 +764,7 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
                 collectionRunId = command.collectionRunId,
                 collectionOperation = command.collectionOperation,
                 sourceOperation = command.sourceOperation,
+                businessType = command.businessType,
                 requestScope = command.requestScope,
                 requestKey = command.requestKey,
                 requestParams = command.requestParams,

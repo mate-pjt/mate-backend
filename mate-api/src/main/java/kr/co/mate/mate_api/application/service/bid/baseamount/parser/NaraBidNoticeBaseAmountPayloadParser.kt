@@ -7,8 +7,10 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNotice
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountNormalizeItem
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountSnapshot
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeAValueComponentDefinitionResult
+import kr.co.mate.mate_api.domain.bid.entity.baseamount.BidNoticeBaseAmountIdentity
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
 import java.math.BigDecimal
@@ -25,9 +27,11 @@ import java.time.format.DateTimeParseException
 class NaraBidNoticeBaseAmountPayloadParser(
     private val clock: Clock,
 ) {
+    /** 원문 envelope와 item을 업무 유형별 identity 및 공식 값 snapshot으로 변환한다. */
     fun parse(
         payloadJson: JsonNode,
         sourceOperation: BidNoticeBaseAmountSourceOperation,
+        businessType: BidType,
         requestScope: BidNoticeBaseAmountRequestScope,
         requestedBidNtceNo: String?,
         requestedBidNtceOrd: String?,
@@ -36,7 +40,7 @@ class NaraBidNoticeBaseAmountPayloadParser(
     ): NaraBidNoticeBaseAmountParseResult {
         val extracted = extractItems(payloadJson)
         extracted.failure?.let {
-            return NaraBidNoticeBaseAmountParseResult(emptyList(), emptyList(), emptyList(), 0, it)
+            return NaraBidNoticeBaseAmountParseResult(emptyList(), emptyList(), emptyList(), 0, it, null)
         }
 
         val items = mutableListOf<BidNoticeBaseAmountNormalizeItem>()
@@ -93,6 +97,7 @@ class NaraBidNoticeBaseAmountPayloadParser(
                         bidNtceNo = requireNotNull(bidNtceNo),
                         bidNtceOrd = requireNotNull(bidNtceOrd),
                         sourceOperation = sourceOperation,
+                        businessType = businessType,
                         fetchedAt = fetchedAt,
                         definitions = definitions,
                     )
@@ -118,30 +123,23 @@ class NaraBidNoticeBaseAmountPayloadParser(
             candidates = candidates.distinctBy { it.sourceAmountField },
             excludedItemCount = excluded,
             batchFailure = null,
+            envelope = extracted.envelope,
         )
     }
 
+    /** 공사는 기초금액과 A 계약을 함께 해석하고 물품·용역은 분류별 공식 값만 준비한다. */
     private fun parseItem(
         index: Int,
         item: JsonNode,
         bidNtceNo: String,
         bidNtceOrd: String,
         sourceOperation: BidNoticeBaseAmountSourceOperation,
+        businessType: BidType,
         fetchedAt: OffsetDateTime,
         definitions: List<BidNoticeAValueComponentDefinitionResult>,
     ): ParsedItemWithCandidates {
         if (!item.isObject) invalid("ITEM_NOT_OBJECT", null, "기초금액 item이 JSON 객체가 아닙니다.")
-        val classificationNo = item.fieldText(BID_CLASSIFICATION_NO)
-        if (
-            sourceOperation == BidNoticeBaseAmountSourceOperation.BASE_AMOUNT &&
-            (classificationNo.isNullOrBlank() || classificationNo != "0")
-        ) {
-            invalid(
-                "UNSUPPORTED_BID_CLASSIFICATION_NO",
-                BID_CLASSIFICATION_NO,
-                "입찰분류번호 bidClsfcNo는 0만 지원합니다. value=${classificationNo ?: "null"}",
-            )
-        }
+        val identity = resolveIdentity(sourceOperation, businessType, item.fieldText(BID_CLASSIFICATION_NO))
 
         val sourceAt =
             when (sourceOperation) {
@@ -151,11 +149,20 @@ class NaraBidNoticeBaseAmountPayloadParser(
                 BidNoticeBaseAmountSourceOperation.A_VALUE -> fetchedAt
             }
         val activeDefinitions =
-            definitions.filter { definition ->
-                (definition.effectiveFrom == null || !sourceAt.isBefore(definition.effectiveFrom)) &&
-                    (definition.effectiveTo == null || sourceAt.isBefore(definition.effectiveTo))
+            if (businessType == BidType.CONSTRUCTION) {
+                definitions.filter { definition ->
+                    (definition.effectiveFrom == null || !sourceAt.isBefore(definition.effectiveFrom)) &&
+                        (definition.effectiveTo == null || sourceAt.isBefore(definition.effectiveTo))
+                }
+            } else {
+                emptyList()
             }
-        val aSnapshot = parseAValueSnapshot(item, sourceOperation, sourceAt, activeDefinitions)
+        val aSnapshot =
+            if (businessType == BidType.CONSTRUCTION) {
+                parseAValueSnapshot(item, sourceOperation, sourceAt, activeDefinitions)
+            } else {
+                null
+            }
         val baseSnapshot =
             if (sourceOperation == BidNoticeBaseAmountSourceOperation.BASE_AMOUNT) {
                 parseBaseAmountSnapshot(item, sourceAt)
@@ -163,21 +170,25 @@ class NaraBidNoticeBaseAmountPayloadParser(
                 null
             }
 
-        val knownFields =
-            KNOWN_ITEM_FIELDS +
-                definitions.flatMap { listOfNotNull(it.sourceAmountField, it.sourceFlagField) }.toSet()
         val candidates =
-            item
-                .properties()
-                .map { it.key }
-                .filterNot { it in knownFields }
-                .map {
-                    BidNoticeAValueComponentCandidate(
-                        sourceAmountField = it,
-                        itemIndex = index,
-                        firstSeenAt = fetchedAt,
-                    )
-                }.toList()
+            if (businessType == BidType.CONSTRUCTION) {
+                val knownFields =
+                    KNOWN_ITEM_FIELDS +
+                        definitions.flatMap { listOfNotNull(it.sourceAmountField, it.sourceFlagField) }.toSet()
+                item
+                    .properties()
+                    .map { it.key }
+                    .filterNot { it in knownFields }
+                    .map {
+                        BidNoticeAValueComponentCandidate(
+                            sourceAmountField = it,
+                            itemIndex = index,
+                            firstSeenAt = fetchedAt,
+                        )
+                    }.toList()
+            } else {
+                emptyList()
+            }
 
         return ParsedItemWithCandidates(
             item =
@@ -185,7 +196,7 @@ class NaraBidNoticeBaseAmountPayloadParser(
                     itemIndex = index,
                     bidNtceNo = bidNtceNo,
                     bidNtceOrd = bidNtceOrd,
-                    bidClassificationNo = classificationNo,
+                    identity = identity,
                     baseAmountSnapshot = baseSnapshot,
                     aValueSnapshot = aSnapshot,
                     rawItemJson = item,
@@ -217,6 +228,49 @@ class NaraBidNoticeBaseAmountPayloadParser(
             remark1 = item.fieldText(REMARK1).normalizeBlank(),
             remark2 = item.fieldText(REMARK2).normalizeBlank(),
         )
+
+    /** 업무 유형과 원천 분류번호를 NOTICE 또는 canonical CLASSIFICATION identity로 확정한다. */
+    private fun resolveIdentity(
+        sourceOperation: BidNoticeBaseAmountSourceOperation,
+        businessType: BidType,
+        rawClassificationNo: String?,
+    ): BidNoticeBaseAmountIdentity {
+        if (sourceOperation == BidNoticeBaseAmountSourceOperation.A_VALUE) {
+            if (businessType != BidType.CONSTRUCTION) {
+                invalid("UNSUPPORTED_A_VALUE_BUSINESS_TYPE", null, "A_VALUE는 공사 공고만 처리할 수 있습니다.")
+            }
+            return BidNoticeBaseAmountIdentity.notice()
+        }
+        return when (businessType) {
+            BidType.CONSTRUCTION -> {
+                if (rawClassificationNo?.trim() != "0") {
+                    invalid(
+                        "UNSUPPORTED_BID_CLASSIFICATION_NO",
+                        BID_CLASSIFICATION_NO,
+                        "공사 입찰분류번호 bidClsfcNo는 0이어야 합니다. value=${rawClassificationNo ?: "null"}",
+                    )
+                }
+                BidNoticeBaseAmountIdentity.notice()
+            }
+
+            BidType.GOODS,
+            BidType.SERVICE,
+            -> BidNoticeBaseAmountIdentity.classification(canonicalClassificationNo(rawClassificationNo))
+        }
+    }
+
+    /** 물품·용역 분류번호를 선행 0 없는 양의 ASCII 10진 문자열로 정규화한다. */
+    private fun canonicalClassificationNo(rawValue: String?): String {
+        val value = rawValue?.trim()
+        if (value.isNullOrEmpty() || !value.all { it in '0'..'9' }) {
+            invalid("INVALID_BID_CLASSIFICATION_NO", BID_CLASSIFICATION_NO, "입찰분류번호는 양의 10진 정수여야 합니다.")
+        }
+        val canonical = value.trimStart('0')
+        if (canonical.isEmpty() || canonical.length > MAX_CLASSIFICATION_LENGTH) {
+            invalid("INVALID_BID_CLASSIFICATION_NO", BID_CLASSIFICATION_NO, "입찰분류번호는 허용 범위의 양의 정수여야 합니다.")
+        }
+        return canonical
+    }
 
     private fun parseAValueSnapshot(
         item: JsonNode,
@@ -326,6 +380,7 @@ class NaraBidNoticeBaseAmountPayloadParser(
         )
     }
 
+    /** envelope와 item 배열을 함께 읽어 complete 판정에 필요한 원문 pagination을 보존한다. */
     private fun extractItems(payloadJson: JsonNode): ExtractedItems {
         val response = payloadJson.path(RESPONSE)
         val header = response.path(HEADER)
@@ -347,8 +402,9 @@ class NaraBidNoticeBaseAmountPayloadParser(
         if (!body.isObject) {
             return ExtractedItems(failure = batchFailure("INVALID_ENVELOPE", "$RESPONSE.$BODY", "나라장터 응답 body가 없습니다."))
         }
+        val envelope = body.toEnvelope(resultCode)
         val items = body.path(ITEMS)
-        if (items.isMissingNode || items.isNull) return ExtractedItems(emptyList())
+        if (items.isMissingNode || items.isNull) return ExtractedItems(emptyList(), envelope = envelope)
         val item = items.path(ITEM)
         val extracted =
             when {
@@ -362,8 +418,34 @@ class NaraBidNoticeBaseAmountPayloadParser(
         return if (extracted == null) {
             ExtractedItems(failure = batchFailure("INVALID_ENVELOPE", "$RESPONSE.$BODY.$ITEMS", "나라장터 응답 items 구조가 올바르지 않습니다."))
         } else {
-            ExtractedItems(extracted)
+            ExtractedItems(extracted, envelope = envelope)
         }
+    }
+
+    /** pagination 필드는 정수 원문만 허용하고 누락·타입 오류를 fallback 없이 표시한다. */
+    private fun JsonNode.toEnvelope(resultCode: String?): NaraBidNoticeBaseAmountEnvelope {
+        val pageNo = strictInt(PAGE_NO)
+        val numOfRows = strictInt(NUM_OF_ROWS)
+        val totalCount = strictInt(TOTAL_COUNT)
+        return NaraBidNoticeBaseAmountEnvelope(
+            pageNo = pageNo,
+            numOfRows = numOfRows,
+            totalCount = totalCount,
+            paginationValid = pageNo != null && numOfRows != null && totalCount != null,
+            explicitNoData = resultCode == NO_DATA_RESULT_CODE,
+        )
+    }
+
+    /** 원천 pagination 값을 fallback 없이 0 이상의 정수로 읽는다. */
+    private fun JsonNode.strictInt(field: String): Int? {
+        val node = path(field)
+        val text =
+            when {
+                node.isIntegralNumber -> node.numberValue().toString()
+                node.isString -> node.stringValue().trim()
+                else -> return null
+            }
+        return text.toIntOrNull()?.takeIf { it >= 0 }
     }
 
     private fun scopeDecision(
@@ -392,7 +474,7 @@ class NaraBidNoticeBaseAmountPayloadParser(
 
     private fun JsonNode.optionalDecimal(field: String): BigDecimal? {
         val value = fieldText(field).normalizeBlank() ?: return null
-        return value.replace(",", "").toBigDecimalOrNull()
+        return value.replace(",", "").toBigDecimalOrNull()?.stripTrailingZeros()
             ?: invalid("INVALID_DECIMAL", field, "$field 값은 숫자여야 합니다.")
     }
 
@@ -482,6 +564,7 @@ class NaraBidNoticeBaseAmountPayloadParser(
     private data class ExtractedItems(
         val items: List<JsonNode> = emptyList(),
         val failure: NaraBidNoticeBaseAmountBatchFailure? = null,
+        val envelope: NaraBidNoticeBaseAmountEnvelope? = null,
     )
 
     private enum class ScopeDecision {
@@ -504,6 +587,9 @@ class NaraBidNoticeBaseAmountPayloadParser(
         private const val ITEMS = "items"
         private const val ITEM = "item"
         private const val RESULT_CODE = "resultCode"
+        private const val PAGE_NO = "pageNo"
+        private const val NUM_OF_ROWS = "numOfRows"
+        private const val TOTAL_COUNT = "totalCount"
         private const val BID_NTCE_NO = "bidNtceNo"
         private const val BID_NTCE_ORD = "bidNtceOrd"
         private const val BID_CLASSIFICATION_NO = "bidClsfcNo"
@@ -528,6 +614,8 @@ class NaraBidNoticeBaseAmountPayloadParser(
         private const val A_VALUE_OPENED_AT = "bidPrceCalclAOpenDt"
         private const val INCLUSION_ALWAYS = "ALWAYS_WHEN_A_APPLIES"
         private const val INCLUSION_FLAG = "SOURCE_FLAG"
+        private const val NO_DATA_RESULT_CODE = "03"
+        private const val MAX_CLASSIFICATION_LENGTH = 20
 
         private val SUCCESS_RESULT_CODES = setOf("00", "03")
         private val LOCAL_DATE_FORMATTERS =

@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.query.BidNoticeBa
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountCollectionTargetReadModel
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountCollectionTargetReadResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
@@ -57,6 +58,7 @@ class BidNoticeBaseAmountRecheckRunTransactionTest {
                                 bidEndDate = NOW.plusDays(1),
                                 nextCheckAt = NOW.minusMinutes(10),
                                 targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT,
+                                businessType = BidType.CONSTRUCTION,
                             ),
                         ),
                     missingBidEndDateCount = 0,

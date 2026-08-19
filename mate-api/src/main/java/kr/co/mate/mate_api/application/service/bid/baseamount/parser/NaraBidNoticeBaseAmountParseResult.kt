@@ -11,12 +11,23 @@ data class NaraBidNoticeBaseAmountParseResult(
     val candidates: List<BidNoticeAValueComponentCandidate>,
     val excludedItemCount: Int,
     val batchFailure: NaraBidNoticeBaseAmountBatchFailure?,
+    val envelope: NaraBidNoticeBaseAmountEnvelope?,
 ) {
     val itemCount: Int = items.size + failures.size + excludedItemCount
 }
 
+/** item 처리 전에 확정된 원문 envelope 단위 영구 실패다. */
 data class NaraBidNoticeBaseAmountBatchFailure(
     val errorCode: String,
     val errorField: String?,
     val errorMessage: String,
+)
+
+/** 원문 응답에 실제로 존재하는 pagination 필드와 정상 0건 코드를 보존한다. */
+data class NaraBidNoticeBaseAmountEnvelope(
+    val pageNo: Int?,
+    val numOfRows: Int?,
+    val totalCount: Int?,
+    val paginationValid: Boolean,
+    val explicitNoData: Boolean,
 )

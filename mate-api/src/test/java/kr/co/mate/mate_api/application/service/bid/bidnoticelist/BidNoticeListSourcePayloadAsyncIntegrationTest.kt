@@ -130,11 +130,7 @@ class BidNoticeListSourcePayloadAsyncIntegrationTest {
         val collectionState = findCollectionState(bidNtceNo)
         assertThat(collectionState["base_amount_count"]).isEqualTo(1L)
         assertThat(collectionState["a_value_count"]).isEqualTo(1L)
-        if (operation.bidType == BidType.CONSTRUCTION) {
-            assertThat(collectionState["base_amount_next_check_at"]).isNotNull()
-        } else {
-            assertThat(collectionState["base_amount_next_check_at"]).isNull()
-        }
+        assertThat(collectionState["base_amount_next_check_at"]).isNotNull()
         assertThat(collectionState["a_value_next_check_at"]).isNull()
     }
 

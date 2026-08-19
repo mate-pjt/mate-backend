@@ -31,6 +31,7 @@ class BidNoticeBaseAmountSourcePayloadPersistenceAdapter(
             .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.COLLECTION_RUN_ID, command.collectionRunId)
             .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.COLLECTION_OPERATION, command.collectionOperation.name)
             .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.SOURCE_OPERATION, command.sourceOperation.name)
+            .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.BUSINESS_TYPE, command.businessType.name)
             .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.REQUEST_SCOPE, command.requestScope.name)
             .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.REQUEST_KEY, command.requestKey)
             .set(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.REQUEST_PARAMS, JSONB.valueOf(command.requestParams.toJson()))
@@ -81,6 +82,7 @@ class BidNoticeBaseAmountSourcePayloadPersistenceAdapter(
             collectionRunId = required(collectionRunId, "저장된 기초금액 수집 실행 ID가 없습니다."),
             collectionOperation = collectionOperation.toEnum("저장된 기초금액 수집 작업이 올바르지 않습니다."),
             sourceOperation = sourceOperation.toEnum("저장된 기초금액 원문 API가 올바르지 않습니다."),
+            businessType = businessType.toEnum("저장된 기초금액 업무 유형이 올바르지 않습니다."),
             requestScope = requestScope.toEnum("저장된 기초금액 요청 범위가 올바르지 않습니다."),
             requestKey = required(requestKey, "저장된 기초금액 requestKey가 없습니다."),
             requestParams = requestParams.toJsonNode("저장된 기초금액 요청 파라미터가 올바르지 않습니다."),

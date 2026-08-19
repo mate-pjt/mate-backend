@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionSta
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueComponentInclusionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueComponentReprocessStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueComponentReviewStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.service.BidNoticeAValueComponentFreshnessDecision
 import kr.co.mate.mate_api.domain.bid.service.BidNoticeAValueComponentFreshnessPolicy
 import kr.co.mate.mate_api.domain.bid.service.BidNoticeAValueComponentVersion
@@ -211,6 +212,7 @@ class BidNoticeAValueComponentReviewPersistenceAdapter(
         return request.toClaim(definition)
     }
 
+    /** BASE_AMOUNT와 A_VALUE를 모두 유지하되 공사 원문만 A 구성항목 재처리 대상으로 조회한다. */
     override fun findPayloadBatch(
         claim: BidNoticeAValueComponentReprocessClaim,
         limit: Int,
@@ -219,6 +221,7 @@ class BidNoticeAValueComponentReviewPersistenceAdapter(
             .selectFrom(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS)
             .where(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.ID.gt(claim.lastSourcePayloadId ?: 0L))
             .and(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.FETCHED_AT.ge(claim.reprocessFromAt))
+            .and(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.BUSINESS_TYPE.eq(BidType.CONSTRUCTION.name))
             .and(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.DELETED_AT.isNull)
             .orderBy(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.ID)
             .limit(limit)
@@ -226,6 +229,7 @@ class BidNoticeAValueComponentReviewPersistenceAdapter(
                 BidNoticeAValueComponentReprocessPayload(
                     sourcePayloadId = it.id!!,
                     sourceOperation = enumValueOf(it.sourceOperation!!),
+                    businessType = enumValueOf(it.businessType!!),
                     fetchedAt = it.fetchedAt!!,
                     payloadJson = jsonMapper.readTree(it.payloadJson!!.data()),
                 )

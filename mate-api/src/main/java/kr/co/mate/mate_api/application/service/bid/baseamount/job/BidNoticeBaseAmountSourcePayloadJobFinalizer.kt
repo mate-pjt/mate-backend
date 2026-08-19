@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
+import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountBusinessTypePolicy
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureService
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureContext
@@ -34,8 +35,10 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val terminalFailureHandlerRegistry: NaraSourcePayloadJobTerminalFailureHandlerRegistry,
     private val technicalFailureService: BidNoticeBaseAmountTechnicalFailureService,
+    private val businessTypePolicy: BidNoticeBaseAmountBusinessTypePolicy,
     private val auditRecorder: AdminAuditEventRecorder,
 ) {
+    /** 잠근 Job, 준비 결과와 수동 요청의 업무 유형을 재검증한 뒤 결과를 원자적으로 확정한다. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun finalize(
         claim: NaraSourcePayloadJobClaimResult,
@@ -43,6 +46,9 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
     ): Boolean {
         val lockedClaim = processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
         val manual = manualCollectionPort.findByProcessingJobIdForUpdate(claim.jobId)
+        val lockedBusinessType = lockedClaim.businessType ?: permanentError("기초금액 Job 업무 유형이 없습니다.")
+        businessTypePolicy.requireSame(lockedBusinessType, preparedResult.businessType, "잠근 Job과 준비 결과")
+        manual?.let { businessTypePolicy.requireSame(it.businessType, lockedBusinessType, "수동 수집 요청과 잠근 Job") }
         if (manual != null && manual.collectionRunId != lockedClaim.collectionRunId) {
             permanentError("수동 수집 요청과 Job의 Collection Run이 일치하지 않습니다. jobId=${claim.jobId}")
         }

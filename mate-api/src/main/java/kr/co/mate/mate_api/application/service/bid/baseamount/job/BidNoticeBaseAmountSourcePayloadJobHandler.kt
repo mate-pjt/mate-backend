@@ -20,6 +20,7 @@ class BidNoticeBaseAmountSourcePayloadJobHandler(
 ) : NaraSourcePayloadJobHandler {
     override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.BASE_AMOUNT
 
+    /** 선점한 Job과 원문의 업무 유형까지 대조한 뒤 transaction 밖 준비를 시작한다. */
     override fun prepare(claim: NaraSourcePayloadJobClaimResult): BidNoticeBaseAmountSourcePayloadPreparedResult {
         if (claim.payloadType != NaraSourcePayloadType.BASE_AMOUNT) {
             permanentError("기초금액 handler가 다른 유형의 Job을 받았습니다. payloadType=${claim.payloadType}")
@@ -31,7 +32,8 @@ class BidNoticeBaseAmountSourcePayloadJobHandler(
             saved.processingJobId != claim.jobId ||
             saved.requestKey != claim.requestKey ||
             saved.collectionRunId != claim.collectionRunId ||
-            saved.collectionOperation != claim.collectionOperation
+            saved.collectionOperation != claim.collectionOperation ||
+            saved.businessType != claim.businessType
         ) {
             permanentError("기초금액 Job과 원문 연결 정보가 일치하지 않습니다. jobId=${claim.jobId}, sourcePayloadId=${saved.id}")
         }

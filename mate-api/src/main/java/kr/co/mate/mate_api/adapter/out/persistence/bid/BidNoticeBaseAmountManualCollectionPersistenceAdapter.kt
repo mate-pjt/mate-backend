@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeB
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionStaleRecord
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -39,7 +40,7 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapter(
 
     override fun lockActiveNotice(bidNoticeId: Long): BidNoticeBaseAmountManualCollectionNotice? =
         dsl
-            .select(BID_NOTICES.ID, BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD)
+            .select(BID_NOTICES.ID, BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD, BID_NOTICES.BID_TYPE)
             .from(BID_NOTICES)
             .where(BID_NOTICES.ID.eq(bidNoticeId))
             .and(BID_NOTICES.DELETED_AT.isNull)
@@ -49,6 +50,7 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapter(
                     bidNoticeId = record[BID_NOTICES.ID] ?: persistenceError("공고 ID가 없습니다."),
                     bidNtceNo = record[BID_NOTICES.BID_NTCE_NO] ?: persistenceError("공고번호가 없습니다."),
                     bidNtceOrd = record[BID_NOTICES.BID_NTCE_ORD] ?: persistenceError("공고차수가 없습니다."),
+                    businessType = parseBusinessType(record[BID_NOTICES.BID_TYPE]),
                 )
             }
 
@@ -76,6 +78,7 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapter(
                 .set(BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.IDEMPOTENCY_KEY, command.idempotencyKey)
                 .set(BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.BID_NOTICE_ID, command.bidNoticeId)
                 .set(BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.TARGET_TYPE, command.targetType.name)
+                .set(BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.BUSINESS_TYPE, command.businessType.name)
                 .set(
                     BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.STATUS,
                     BidNoticeBaseAmountManualCollectionStatus.PENDING.name,
@@ -294,6 +297,7 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapter(
                 BID_NOTICES.BID_NTCE_NO,
                 BID_NOTICES.BID_NTCE_ORD,
                 BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.TARGET_TYPE,
+                BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.BUSINESS_TYPE,
                 BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.STATUS,
                 BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.COLLECTION_RUN_ID,
                 BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.REQUEST_KEY,
@@ -331,6 +335,8 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapter(
                     record[BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.TARGET_TYPE]
                         ?: persistenceError("수동 요청 대상 유형이 없습니다."),
                 ),
+            businessType =
+                parseBusinessType(record[BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.BUSINESS_TYPE]),
             status =
                 parseStatus(
                     record[BID_NOTICE_BASE_AMOUNT_MANUAL_COLLECTION_REQUESTS.STATUS]
@@ -362,6 +368,11 @@ class BidNoticeBaseAmountManualCollectionPersistenceAdapter(
     private fun parseStatus(value: String): BidNoticeBaseAmountManualCollectionStatus =
         runCatching { BidNoticeBaseAmountManualCollectionStatus.valueOf(value) }
             .getOrElse { persistenceError("지원하지 않는 수동 수집 상태입니다. status=$value") }
+
+    /** 저장된 업무 유형을 수동 수집 계약의 enum으로 복원한다. */
+    private fun parseBusinessType(value: String?): BidType =
+        runCatching { BidType.valueOf(value ?: persistenceError("수동 수집 업무 유형이 없습니다.")) }
+            .getOrElse { persistenceError("지원하지 않는 수동 수집 업무 유형입니다. businessType=$value") }
 
     private fun persistenceError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
 }

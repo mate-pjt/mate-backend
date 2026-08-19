@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountRecheckRunCreateResult
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountRecheckRunTarget
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
 import java.time.OffsetDateTime
@@ -26,6 +27,7 @@ data class BidNoticeBaseAmountRecheckRunTargetResponse(
     val bidNtceNo: String,
     val bidNtceOrd: String,
     val targetType: BidNoticeBaseAmountCollectionTargetType,
+    val businessType: BidType,
     val nextCheckAt: OffsetDateTime,
     val requestKey: String,
 )
@@ -48,6 +50,7 @@ private fun BidNoticeBaseAmountRecheckRunTarget.toResponse() =
         bidNtceNo = bidNtceNo,
         bidNtceOrd = bidNtceOrd,
         targetType = targetType,
+        businessType = businessType,
         nextCheckAt = nextCheckAt,
         requestKey = requestKey,
     )

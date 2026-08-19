@@ -301,9 +301,9 @@ class AccountCompanyMembershipMigrationTest {
         return jdbcTemplate.queryForObject(
             """
             INSERT INTO bid_notice_base_amount_manual_collection_requests (
-                manual_execution_id, idempotency_key, bid_notice_id, target_type, status,
+                manual_execution_id, idempotency_key, bid_notice_id, target_type, business_type, status,
                 collection_run_id, request_key, requested_by_principal, requested_by_operator_id
-            ) VALUES (gen_random_uuid(), ?, ?, 'BASE_AMOUNT', 'PENDING', ?, ?, ?, ?)
+            ) VALUES (gen_random_uuid(), ?, ?, 'BASE_AMOUNT', 'CONSTRUCTION', 'PENDING', ?, ?, ?, ?)
             RETURNING id
             """.trimIndent(),
             Long::class.java,

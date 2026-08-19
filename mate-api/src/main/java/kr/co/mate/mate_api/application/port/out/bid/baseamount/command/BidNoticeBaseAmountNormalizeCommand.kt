@@ -1,7 +1,9 @@
 package kr.co.mate.mate_api.application.port.out.bid.baseamount.command
 
+import kr.co.mate.mate_api.domain.bid.entity.baseamount.BidNoticeBaseAmountIdentity
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import tools.jackson.databind.JsonNode
 import java.math.BigDecimal
 import java.time.OffsetDateTime
@@ -10,6 +12,7 @@ import java.time.OffsetDateTime
 data class BidNoticeBaseAmountNormalizeCommand(
     val sourcePayloadId: Long,
     val sourceOperation: BidNoticeBaseAmountSourceOperation,
+    val businessType: BidType,
     val requestScope: BidNoticeBaseAmountRequestScope,
     val targetBidNoticeId: Long?,
     val requestedBidNtceNo: String?,
@@ -17,6 +20,8 @@ data class BidNoticeBaseAmountNormalizeCommand(
     val itemCount: Int,
     val excludedItemCount: Int,
     val items: List<BidNoticeBaseAmountNormalizeItem>,
+    val valueCandidates: List<BidNoticeBaseAmountNormalizeItem>,
+    val completeSnapshot: BidNoticeBaseAmountCompleteSnapshotCandidate?,
     val failures: List<BidNoticeBaseAmountNormalizeFailure>,
     val candidates: List<BidNoticeAValueComponentCandidate>,
     val sourcePayloadFetchedAt: OffsetDateTime,
@@ -29,13 +34,21 @@ data class BidNoticeBaseAmountNormalizeItem(
     val itemIndex: Int,
     val bidNtceNo: String,
     val bidNtceOrd: String,
-    val bidClassificationNo: String?,
+    val identity: BidNoticeBaseAmountIdentity,
     val baseAmountSnapshot: BidNoticeBaseAmountSnapshot?,
     val aValueSnapshot: BidNoticeAValueSnapshot?,
     val rawItemJson: JsonNode,
 )
 
-/** 나라장터 기초금액 응답에서 파싱한 NOTICE 공식 값 snapshot이다. */
+/** 완전 단건 응답에서 정상 관찰한 identity와 원문 증거를 전달하는 준비 결과다. */
+data class BidNoticeBaseAmountCompleteSnapshotCandidate(
+    val observedIdentities: Set<BidNoticeBaseAmountIdentity>,
+    val fetchedAt: OffsetDateTime,
+    val sourcePayloadId: Long,
+    val normalItemCount: Int,
+)
+
+/** 나라장터 기초금액 응답에서 파싱한 NOTICE 또는 CLASSIFICATION 공식 값 snapshot이다. */
 data class BidNoticeBaseAmountSnapshot(
     val sourceInputAt: OffsetDateTime,
     val baseAmount: Long,
