@@ -53,7 +53,7 @@ Ready
 
 - 현재 상태와 범위는 Linear child issue의 `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 기준으로 판단한다.
 - Mate workspace의 다른 repository는 API·DTO·데이터 흐름 확인에 필요한 파일만 cross-repo read-only로 참조할 수 있다.
-- 파일 수정·생성·삭제·포맷은 현재 repository/worktree의 승인된 범위에서만 수행한다. `mate-frontend`는 항상 read-only이며 절대 수정하지 않고, 다른 repository 변경도 해당 repository의 별도 Linear slice로 분리한다.
+- 파일 수정·생성·삭제·포맷은 현재 repository/worktree의 승인된 범위에서만 수행하고, cross-repo 변경은 해당 repository의 별도 Linear slice로 분리한다.
 - 연동 검증에 필요한 로컬 의존 서비스는 해당 repository의 공식 launcher로 실행할 수 있다. Backend는 `.agents/bin/dev-server`를 사용하며, launcher가 만드는 build artifact와 local 개발 DB 변경만 실행 부수효과로 허용한다.
 - 참조 repository에서 임의 build·test·dependency 설치·format 명령은 실행하지 않는다. 기존 로컬 서비스를 우선 사용하고, 현재 작업이 직접 시작한 process만 종료하며 사용자가 시작한 process는 종료하지 않는다.
 - 공유 장기 맥락은 `../mate-docs/llms.md`에서 필요한 문서 하나를 골라 읽는다.
