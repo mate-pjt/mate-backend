@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.companyregistration
 
+import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
@@ -29,11 +30,33 @@ class CompanyOnboardingRequestDigesterTest {
         assertThat(digest(PROFILE, industryCode = "1440")).isNotEqualTo(baseline)
     }
 
+    @Test
+    fun `선호가 없는 등록 digest는 기존 v1 canonical 결과를 그대로 유지한다`() {
+        assertThat(digest(PROFILE))
+            .isEqualTo("504fcb5b34b722f25a2ebb46fcef2950af5600c4fd637fdd54ed00e6560eb544")
+    }
+
+    @Test
+    fun `선호가 있는 등록 digest만 v2에서 enum 변경을 구분한다`() {
+        val withoutPreference = digest(PROFILE)
+        val any = digest(PROFILE, preference = PreferredBidNoticeAmountRange.ANY)
+        val specific =
+            digest(
+                PROFILE,
+                preference = PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION,
+            )
+
+        assertThat(any).isNotEqualTo(withoutPreference)
+        assertThat(specific).isNotEqualTo(withoutPreference)
+        assertThat(specific).isNotEqualTo(any)
+    }
+
     private fun digest(
         profile: CompanyRegistrationConfirmedProfile,
         proposalId: UUID = PROPOSAL_ID,
         revision: Int = 1,
         industryCode: String = "4991",
+        preference: PreferredBidNoticeAmountRange? = null,
     ): String =
         digester
             .digestRegistration(
@@ -43,6 +66,7 @@ class CompanyOnboardingRequestDigesterTest {
                 VERSION_ID,
                 profile,
                 CompanyRegistrationPrimaryIndustryCode.of(industryCode),
+                preference,
             ).value
 
     private companion object {

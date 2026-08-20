@@ -395,6 +395,7 @@ class CompanyRegistrationPersistenceAdapter(
             .toSet()
     }
 
+    /** 희망 공고 금액대를 공식 identity와 같은 company insert에 포함해 등록 transaction에 묶는다. */
     private fun DSLContext.insertVerifiedCompany(
         command: RegisterVerifiedCompanyPersistenceCommand,
         identity: OfficialIdentity,
@@ -408,6 +409,7 @@ class CompanyRegistrationPersistenceAdapter(
             .set(COMPANIES.BASE_ADDRESS, command.confirmedProfile.baseAddress)
             .set(COMPANIES.DETAIL_ADDRESS, command.confirmedProfile.detailAddress)
             .set(COMPANIES.PHONE, command.confirmedProfile.telephoneNumber)
+            .set(COMPANIES.PREFERRED_BID_NOTICE_AMOUNT_RANGE, command.preferredBidNoticeAmountRange?.name)
             .set(COMPANIES.OPENING_DATE, identity.openingDate)
             .set(COMPANIES.VERIFICATION_STATUS, VERIFIED_COMPANY_STATUS)
             .set(COMPANIES.VERIFIED_AT, registeredAt)

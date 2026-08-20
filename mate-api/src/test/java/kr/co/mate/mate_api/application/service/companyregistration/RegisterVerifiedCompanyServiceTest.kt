@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterVe
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
+import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
@@ -31,7 +32,10 @@ class RegisterVerifiedCompanyServiceTest {
         `when`(persistence.register(anyPersistenceCommand()))
             .thenReturn(CompanyRegistrationPersistenceOutcome.Registered(11L, 22L, false))
 
-        val result = service.register(command())
+        val result =
+            service.register(
+                command(preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION),
+            )
 
         val captor = ArgumentCaptor.forClass(RegisterVerifiedCompanyPersistenceCommand::class.java)
         verify(persistence).register(captor.capture() ?: placeholder())
@@ -41,6 +45,8 @@ class RegisterVerifiedCompanyServiceTest {
         assertThat(saved.confirmedProfile.detailAddress).isNull()
         assertThat(saved.confirmedProfile.telephoneNumber).isEqualTo("02-0000-0000")
         assertThat(saved.requestedPrimaryIndustryCode.value).isEqualTo("4991")
+        assertThat(saved.preferredBidNoticeAmountRange)
+            .isEqualTo(PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION)
         assertThat(saved.toString()).doesNotContain("테스트건설", "대전광역시", "4991")
         assertThat(result.companyId).isEqualTo(11L)
         assertThat(result.membershipId).isEqualTo(22L)
@@ -131,6 +137,7 @@ class RegisterVerifiedCompanyServiceTest {
         proposalRevision: Int = 1,
         companyName: String = "  (주)테스트건설  ",
         primaryIndustryCode: String = " 4991 ",
+        preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange? = null,
     ): RegisterVerifiedCompanyCommand =
         RegisterVerifiedCompanyCommand(
             accountId = ACCOUNT_ID,
@@ -144,6 +151,7 @@ class RegisterVerifiedCompanyServiceTest {
             detailAddress = "   ",
             telephoneNumber = " 02-0000-0000 ",
             primaryIndustryCode = primaryIndustryCode,
+            preferredBidNoticeAmountRange = preferredBidNoticeAmountRange,
         )
 
     private fun anyPersistenceCommand(): RegisterVerifiedCompanyPersistenceCommand =
@@ -177,6 +185,7 @@ class RegisterVerifiedCompanyServiceTest {
                 VERSION_ID,
                 profile,
                 code,
+                input.preferredBidNoticeAmountRange,
             ),
             proposalId,
             revision,
@@ -184,6 +193,7 @@ class RegisterVerifiedCompanyServiceTest {
             VERSION_ID,
             profile,
             code,
+            input.preferredBidNoticeAmountRange,
         )
     }
 
