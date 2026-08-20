@@ -34,7 +34,7 @@ Launcher가 출력한 workflow file, state, approval gate, validation 책임을 
 ## Workflow map
 
 - `design`: parent 설계를 merge-safe child PR slice로 나누고 issue-specific plan 승인을 받는다.
-- `implement`: 승인된 PR slice를 coding step으로 구현하고 focused validation과 근거 기반 implementation self-audit을 완료한다.
+- `implement`: 전체 구현 전략을 먼저 승인받고, 각 coding step의 상세 전략을 다시 승인받은 뒤 해당 step만 구현한다. Step마다 focused validation과 완료 보고를 끝내고 다음 step 전략에서 다시 대기하며, 마지막에 근거 기반 implementation self-audit을 완료한다.
 - `test`: 실제 diff와 위험을 독립적으로 분석해 PR-slice test matrix를 작성·실행한다.
 - `review`: 코드 정확성, 책임 응집도·분리, Mate 계층 규칙, 보안, 테스트 검증 무결성을 필수 Skill로 독립 검토한다.
 - `inspect`: 변경 경로와 위험에 맞는 pre-PR final QC, PR decision document, commit·push·PR 승인 gate를 담당한다.

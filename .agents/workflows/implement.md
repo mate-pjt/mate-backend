@@ -8,9 +8,11 @@ description: Approved backend PR slice implementation
 2. 공통 preflight로 Linear child, issue-specific plan, branch, user changes, diff를 맞춘다.
 3. `status: approved`, `readiness: ready` plan과 child issue 필수 필드를 확인하고 Linear를 `In Progress`로 맞춘다.
 4. `agile-task-slicer`로 승인된 PR slice를 작은 coding step으로 나눈다. 각 step은 동작 또는 책임 하나와 focused validation command를 가진다.
-5. 전체 구현 전략, 예상 파일, 대안, 위험, validation을 사용자에게 보여주고 코드 적용 주체를 확인한다.
-6. 에이전트 적용 승인을 받으면 PR slice label로 `.agents/bin/workflow approve slice <label>`과 `guard edit <label>`을 실행한다.
+5. 전체 coding step 목록과 전체 구현 전략, 예상 파일, 대안, 위험, validation을 사용자에게 보여주고 코드 적용 주체를 확인한다.
+6. 전체 구현 전략 승인을 받으면 `.agents/bin/workflow approve strategy <label>`을 실행한다. 이 승인은 coding step별 편집 승인을 대신하지 않는다.
 7. Coding step마다 다음 루프를 수행한다.
+   - 편집 전에 이번 step의 결과, 예상 파일, 핵심 구현 방식과 계약 불변식, 위험, focused validation을 4~6개 항목으로 보여주고 사용자 피드백을 기다린다.
+   - 명시적 승인을 받은 현재 step에만 `.agents/bin/workflow approve step <step-label>`과 `guard edit <step-label>`을 실행한다.
    - existing pattern과 실제 외부·DB 계약을 확인한다.
    - 현재 step의 allowed file을 편집한다.
    - `mate-conventions-check`로 책임, 의존 방향, transaction, 자원 해제, 보안, 유지보수성을 점검한다.
@@ -20,6 +22,8 @@ description: Approved backend PR slice implementation
    - `git diff --stat`, `git diff --name-only`, path-scoped diff를 승인 전략과 대조한다.
    - 현재 step의 focused test 또는 compile check를 `.agents/bin/gradle-safe`로 실행한다.
    - 실패는 `diagnose`로 재현·가설·계측하고 `error-recovery`의 회차·환경 분류 규칙에 따라 최소 수정·재검증한다.
+   - 통과하면 `.agents/bin/workflow complete step <step-label>`로 편집 승인을 만료시키고, 구현 결과, 실제 diff 범위, validation 결과, 계획과의 차이를 간단히 보고한다.
+   - 다음 step이 있으면 그 step의 상세 전략을 새로 보여주고 다시 사용자 피드백을 기다린다. 이전 step 승인으로 계속 편집하지 않는다.
 8. PR slice 완료 시 `implementation-self-audit`를 실행한다.
    - Linear child와 승인 계획을 실제 최종 diff에 다시 대조한다.
    - 필수 audit 각 항목을 `PASS`, `FAIL`, `N/A + 이유`와 구체적인 파일·검증 근거로 작성한다.
