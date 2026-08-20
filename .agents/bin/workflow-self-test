@@ -63,6 +63,10 @@ expect_file_contains "$ROOT_DIR/AGENTS.md" "모든 Backend Gradle 명령"
 expect_file_contains "$ROOT_DIR/AGENTS.md" "./gradlew"
 expect_file_contains "$ROOT_DIR/AGENTS.md" ".agents/bin/gradle-safe"
 expect_file_contains "$ROOT_DIR/AGENTS.md" ".agents/bin/dev-server"
+expect_file_contains "$ROOT_DIR/AGENTS.md" "cross-repo read-only"
+expect_file_contains "$ROOT_DIR/AGENTS.md" "mate-frontend"
+expect_file_contains "$ROOT_DIR/AGENTS.md" "공식 launcher"
+expect_file_contains "$ROOT_DIR/AGENTS.md" "사용자가 시작한 process는 종료하지 않는다"
 expect_file_contains "$DEV_SERVER" '"$GRADLE_SAFE" clean bootJar'
 expect_file_contains "$DEV_SERVER" 'exec "$JAVA_BIN" -jar'
 for skill in design-first-gate grill-me backend-architect api-design-principles security-auditor to-issues; do
