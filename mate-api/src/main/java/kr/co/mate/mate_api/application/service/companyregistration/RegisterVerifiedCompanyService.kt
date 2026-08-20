@@ -39,6 +39,7 @@ class RegisterVerifiedCompanyService(
                 command.versionId,
                 profile,
                 industryCode,
+                command.preferredBidNoticeAmountRange,
             )
         return when (
             val outcome =
@@ -53,6 +54,7 @@ class RegisterVerifiedCompanyService(
                         versionId = command.versionId,
                         confirmedProfile = profile,
                         requestedPrimaryIndustryCode = industryCode,
+                        preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
                     ),
                 )
         ) {

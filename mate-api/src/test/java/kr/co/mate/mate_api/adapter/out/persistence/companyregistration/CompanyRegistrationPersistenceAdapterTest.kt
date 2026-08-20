@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegis
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboardingRequestDigester
+import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
@@ -72,6 +73,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                        AND c.representative_name = '테스트대표'
                        AND c.opening_date = DATE '2020-01-01'
                        AND c.verification_status = 'VERIFIED'
+                       AND c.preferred_bid_notice_amount_range IS NULL
                        AND m.role = 'ADMIN'
                        AND m.status = 'ACTIVE'
                        AND d.company_id = c.id
@@ -109,6 +111,34 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `등록 선호는 회사와 최초 ADMIN을 만드는 transaction에서 함께 저장한다`() {
+        val fixture = insertAcceptedProposal("preference@example.com")
+
+        val registered =
+            port.register(
+                command(
+                    fixture,
+                    preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION,
+                ),
+            ) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT preferred_bid_notice_amount_range FROM companies WHERE id = ?",
+                String::class.java,
+                registered.companyId,
+            ),
+        ).isEqualTo("FROM_100_MILLION_TO_500_MILLION")
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_memberships WHERE company_id = ? AND role = 'ADMIN' AND status = 'ACTIVE'",
+                Long::class.java,
+                registered.companyId,
+            ),
+        ).isOne()
+    }
+
+    @Test
     fun `같은 key와 canonical payload는 membership과 proposal stale 검사 전에 원 결과를 replay한다`() {
         val fixture = insertAcceptedProposal("replay@example.com")
         val key = UUID.randomUUID()
@@ -123,12 +153,49 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `같은 key와 같은 선호의 v2 요청은 원 결과를 replay한다`() {
+        val fixture = insertAcceptedProposal("preference-replay@example.com")
+        val key = UUID.randomUUID()
+        val command =
+            command(
+                fixture,
+                idempotencyKey = key,
+                preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.ANY,
+            )
+
+        val first = port.register(command) as CompanyRegistrationPersistenceOutcome.Registered
+        val replay = port.register(command)
+
+        assertThat(replay).isEqualTo(first.copy(replayed = true))
+        assertThat(count("companies")).isEqualTo(1)
+        assertThat(count("company_memberships")).isEqualTo(1)
+        assertThat(count("company_registration_requests")).isEqualTo(1)
+    }
+
+    @Test
     fun `같은 key의 다른 정규화 payload는 기존 membership보다 idempotency 충돌을 우선한다`() {
         val fixture = insertAcceptedProposal("idempotency@example.com")
         val key = UUID.randomUUID()
         port.register(command(fixture, idempotencyKey = key))
 
         val different = command(fixture, idempotencyKey = key, companyName = "다른 회사")
+
+        assertThat(port.register(different)).isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
+        assertThat(count("companies")).isEqualTo(1)
+    }
+
+    @Test
+    fun `같은 key에서 선호값이 달라지면 기존 등록 결과를 replay하지 않는다`() {
+        val fixture = insertAcceptedProposal("preference-idempotency@example.com")
+        val key = UUID.randomUUID()
+        port.register(command(fixture, idempotencyKey = key, preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.ANY))
+
+        val different =
+            command(
+                fixture,
+                idempotencyKey = key,
+                preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.AT_LEAST_5_BILLION,
+            )
 
         assertThat(port.register(different)).isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
         assertThat(count("companies")).isEqualTo(1)
@@ -331,8 +398,11 @@ class CompanyRegistrationPersistenceAdapterTest {
         val fixture = insertAcceptedProposal("missing-run@example.com", withConnection = false)
         val connection = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId, withProfileRun = false)
 
-        assertThat(port.register(command(fixture)))
-            .isEqualTo(CompanyRegistrationPersistenceOutcome.SignupEnrichmentNotReady)
+        assertThat(
+            port.register(
+                command(fixture, preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.FROM_1_BILLION_TO_5_BILLION),
+            ),
+        ).isEqualTo(CompanyRegistrationPersistenceOutcome.SignupEnrichmentNotReady)
 
         assertThat(count("companies")).isZero()
         assertThat(count("company_memberships")).isZero()
@@ -398,6 +468,7 @@ class CompanyRegistrationPersistenceAdapterTest {
         companyName: String = "(주)테스트건설",
         primaryIndustryCode: String = "4991",
         revision: Int = 1,
+        preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange? = null,
     ): RegisterVerifiedCompanyPersistenceCommand {
         val proposalId = CompanyRegistrationProposalId(fixture.proposalId)
         val proposalRevision = CompanyRegistrationProposalRevision(revision)
@@ -413,6 +484,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                 fixture.versionId,
                 profile,
                 industryCode,
+                preferredBidNoticeAmountRange,
             ),
             proposalId,
             proposalRevision,
@@ -420,6 +492,7 @@ class CompanyRegistrationPersistenceAdapterTest {
             fixture.versionId,
             profile,
             industryCode,
+            preferredBidNoticeAmountRange,
         )
     }
 
@@ -1007,9 +1080,22 @@ class CompanyRegistrationPersistenceAdapterTest {
             observationId,
         )
 
-        assertThatThrownBy { port.register(command(fixture)) }.isInstanceOf(MateException::class.java)
+        assertThatThrownBy {
+            port.register(
+                command(
+                    fixture,
+                    preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.FROM_1_BILLION_TO_5_BILLION,
+                ),
+            )
+        }.isInstanceOf(MateException::class.java)
 
         assertThat(count("companies")).isEqualTo(1)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM companies WHERE preferred_bid_notice_amount_range IS NOT NULL",
+                Long::class.java,
+            ),
+        ).isZero()
         assertThat(count("company_memberships")).isZero()
         assertThat(count("company_registration_requests")).isZero()
         assertThat(count("company_industries")).isZero()

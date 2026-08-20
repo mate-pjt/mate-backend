@@ -6,11 +6,13 @@ import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterVerifiedCompanyCommand
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterVerifiedCompanyUseCase
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisteredCompanyResult
+import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -83,8 +85,9 @@ class CompanyRegistrationControllerTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
                         .header("Idempotency-Key", IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(REQUEST),
+                        .content(REQUEST_WITH_PREFERENCE),
                 ).andExpect(status().isCreated)
+                .andExpect(jsonPath("$.isSuccess").value(true))
                 .andExpect(jsonPath("$.data.companyId").value(11))
                 .andExpect(jsonPath("$.data.membershipId").value(22))
                 .andExpect(jsonPath("$.data.role").value("ADMIN"))
@@ -96,8 +99,94 @@ class CompanyRegistrationControllerTest {
         assertThat(received?.documentId).isEqualTo(DOCUMENT_ID)
         assertThat(received?.versionId).isEqualTo(VERSION_ID)
         assertThat(received?.primaryIndustryCode).isEqualTo("4991")
+        assertThat(received?.preferredBidNoticeAmountRange)
+            .isEqualTo(PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION)
         assertThat(response.response.contentAsString)
             .doesNotContain("businessNumber", "representativeName", "openingDate", "requestDigest", "replayed")
+    }
+
+    @Test
+    fun `구형 등록 요청이 선호 필드를 생략하면 null command로 전달한다`() {
+        givenAuthentication()
+        var received: RegisterVerifiedCompanyCommand? = null
+        doAnswer { invocation ->
+            received = invocation.getArgument(0)
+            RegisteredCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyDocumentVersionStatus.VERIFIED)
+        }.`when`(registerUseCase).register(anyRegisterCommand())
+
+        mockMvc
+            .perform(
+                post(PATH)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
+                    .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(REQUEST),
+            ).andExpect(status().isCreated)
+
+        assertThat(received?.preferredBidNoticeAmountRange).isNull()
+    }
+
+    @Test
+    fun `등록 선호를 명시적 null로 보내도 null command로 전달한다`() {
+        givenAuthentication()
+        var received: RegisterVerifiedCompanyCommand? = null
+        doAnswer { invocation ->
+            received = invocation.getArgument(0)
+            RegisteredCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyDocumentVersionStatus.VERIFIED)
+        }.`when`(registerUseCase).register(anyRegisterCommand())
+
+        mockMvc
+            .perform(
+                post(PATH)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
+                    .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(REQUEST_WITH_PREFERENCE.replace("\"FROM_100_MILLION_TO_500_MILLION\"", "null")),
+            ).andExpect(status().isCreated)
+
+        assertThat(received?.preferredBidNoticeAmountRange).isNull()
+    }
+
+    @Test
+    fun `알 수 없는 선호 enum은 use case 전에 400을 반환한다`() {
+        givenAuthentication()
+
+        mockMvc
+            .perform(
+                post(PATH)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
+                    .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(REQUEST_WITH_PREFERENCE.replace("FROM_100_MILLION_TO_500_MILLION", "CUSTOM")),
+            ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value(GlobalErrorCode.INVALID_INPUT_VALUE.code))
+
+        verifyNoInteractions(registerUseCase)
+    }
+
+    @Test
+    fun `등록 선호는 문자열 외 JSON 값을 enum ordinal로 coercion하지 않고 400으로 거부한다`() {
+        givenAuthentication()
+        val invalidValues = listOf("0", "true", "{}", "[]")
+
+        invalidValues.forEach { invalidValue ->
+            mockMvc
+                .perform(
+                    post(PATH)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
+                        .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                            REQUEST_WITH_PREFERENCE.replace(
+                                "\"FROM_100_MILLION_TO_500_MILLION\"",
+                                invalidValue,
+                            ),
+                        ),
+                ).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value(GlobalErrorCode.INVALID_INPUT_VALUE.code))
+        }
+
+        verifyNoInteractions(registerUseCase)
     }
 
     @Test
@@ -139,6 +228,7 @@ class CompanyRegistrationControllerTest {
             null,
             null,
             "4991",
+            null,
         )
     }
 
@@ -164,5 +254,11 @@ class CompanyRegistrationControllerTest {
               "primaryIndustryCode":"4991"
             }
             """.trimIndent()
+        val REQUEST_WITH_PREFERENCE =
+            REQUEST.replace(
+                "\"primaryIndustryCode\":\"4991\"",
+                "\"primaryIndustryCode\":\"4991\",\n" +
+                    "  \"preferredBidNoticeAmountRange\":\"FROM_100_MILLION_TO_500_MILLION\"",
+            )
     }
 }

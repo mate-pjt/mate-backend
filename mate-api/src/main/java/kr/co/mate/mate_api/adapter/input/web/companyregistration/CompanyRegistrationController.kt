@@ -46,6 +46,7 @@ class CompanyRegistrationController(
                     detailAddress = request.detailAddress,
                     telephoneNumber = request.telephoneNumber,
                     primaryIndustryCode = request.primaryIndustryCode,
+                    preferredBidNoticeAmountRange = request.preferredBidNoticeAmountRange,
                 ),
             )
         return ResponseEntity.status(HttpStatus.CREATED).body(CommonResponse.success(result.toResponse()))

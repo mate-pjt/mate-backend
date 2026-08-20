@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.companyregistration
 
+import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
@@ -22,7 +23,7 @@ interface CompanyRegistrationPersistencePort {
     fun register(command: RegisterVerifiedCompanyPersistenceCommand): CompanyRegistrationPersistenceOutcome
 }
 
-/** 사용자 수정 가능 profile과 수정 불가능 proposal 식별자를 분리한 회사 등록 입력이다. */
+/** 사용자 확인 profile·희망 공고 금액대와 수정 불가능 proposal 식별자를 분리한 회사 등록 입력이다. */
 data class RegisterVerifiedCompanyPersistenceCommand(
     val accountId: Long,
     val idempotencyKey: UUID,
@@ -33,6 +34,7 @@ data class RegisterVerifiedCompanyPersistenceCommand(
     val versionId: UUID,
     val confirmedProfile: CompanyRegistrationConfirmedProfile,
     val requestedPrimaryIndustryCode: CompanyRegistrationPrimaryIndustryCode,
+    val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
 ) {
     init {
         require(accountId > 0L) { "Company registration account ID must be positive" }

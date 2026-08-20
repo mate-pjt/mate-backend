@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.companyregistration
 
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
@@ -20,7 +21,7 @@ class CompanyOnboardingRequestDigester {
         return CompanyOnboardingRequestDigest(HexFormat.of().formatHex(digest))
     }
 
-    /** 사용자 확인 payload만 null-safe length-prefix canonical 값으로 만들어 등록 멱등성을 판정한다. */
+    /** 사용자 확인값을 `null -> N;`, 값 -> `V{UTF-8 바이트 길이}:{값};` 형식으로 연결해 등록 요청의 동일성을 판정한다. */
     fun digestRegistration(
         proposalId: CompanyRegistrationProposalId,
         proposalRevision: CompanyRegistrationProposalRevision,
@@ -28,20 +29,28 @@ class CompanyOnboardingRequestDigester {
         versionId: java.util.UUID,
         confirmedProfile: CompanyRegistrationConfirmedProfile,
         primaryIndustryCode: CompanyRegistrationPrimaryIndustryCode,
+        preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
     ): CompanyOnboardingRequestDigest {
+        val version =
+            if (preferredBidNoticeAmountRange == null) {
+                REGISTRATION_VERSION_V1
+            } else {
+                REGISTRATION_VERSION_V2
+            }
         val canonical =
-            listOf(
-                REGISTRATION_VERSION,
-                proposalId.value.toString(),
-                documentId.toString(),
-                versionId.toString(),
-                proposalRevision.value.toString(),
-                confirmedProfile.companyName,
-                confirmedProfile.baseAddress,
-                confirmedProfile.detailAddress,
-                confirmedProfile.telephoneNumber,
-                primaryIndustryCode.value,
-            ).joinToString(separator = "", transform = ::canonicalField)
+            buildList {
+                add(version)
+                add(proposalId.value.toString())
+                add(documentId.toString())
+                add(versionId.toString())
+                add(proposalRevision.value.toString())
+                add(confirmedProfile.companyName)
+                add(confirmedProfile.baseAddress)
+                add(confirmedProfile.detailAddress)
+                add(confirmedProfile.telephoneNumber)
+                add(primaryIndustryCode.value)
+                preferredBidNoticeAmountRange?.let { add(it.name) }
+            }.joinToString(separator = "", transform = ::canonicalField)
         val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(StandardCharsets.UTF_8))
         return CompanyOnboardingRequestDigest(HexFormat.of().formatHex(digest))
     }
@@ -55,6 +64,7 @@ class CompanyOnboardingRequestDigester {
 
     private companion object {
         const val NUMBER_ONLY_VERSION = "account-business-connection:v1"
-        const val REGISTRATION_VERSION = "company-registration:v1"
+        const val REGISTRATION_VERSION_V1 = "company-registration:v1"
+        const val REGISTRATION_VERSION_V2 = "company-registration:v2"
     }
 }
