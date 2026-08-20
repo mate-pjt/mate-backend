@@ -32,6 +32,8 @@ PR CI      mate-api 변경은 full Gradle QC, harness 변경은 workflow self-te
 
 Backend Gradle command는 repository root에서 `.agents/bin/gradle-safe <tasks...>`로 실행한다. `maxParallelForks=1`은 한 Gradle JVM 내부만 직렬화하므로, 다른 대화창이나 worktree의 Testcontainers 실행과 겹치는 문제는 공통 wrapper lock으로 막는다.
 
+장기 실행 개발 서버는 `.agents/bin/dev-server`로 시작한다. 이 실행기는 `clean bootJar`까지만 공통 Gradle lock 안에서 수행하고, 서버는 lock이 반환된 뒤 `java -jar`로 실행하므로 서버가 떠 있는 동안에도 다른 Backend 검증이 lock을 획득할 수 있다. `gradle-safe bootRun`은 서버 수명 전체에 lock을 보유하므로 개발 서버 용도로 사용하지 않는다.
+
 Kotlin compile OOM을 진단할 때는 Gradle JVM과 Kotlin compiler daemon을 구분한다. Kotlin heap override는 `-Pkotlin.daemon.jvmargs=-Xmx<size>`로 검증하며, Gradle JVM 옵션만 올린 결과를 Kotlin heap 검증으로 보고하지 않는다.
 
 ## Testcontainers PostgreSQL 수명

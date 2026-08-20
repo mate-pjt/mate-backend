@@ -30,4 +30,4 @@ jobs:
         run: bash .agents/bin/workflow-self-test
 
       - name: Shell syntax
-        run: bash -n .agents/bin/workflow .agents/bin/workflow-self-test
+        run: bash -n .agents/bin/workflow .agents/bin/workflow-self-test .agents/bin/dev-server

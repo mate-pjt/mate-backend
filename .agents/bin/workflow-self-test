@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORKFLOW="$ROOT_DIR/.agents/bin/workflow"
+DEV_SERVER="$ROOT_DIR/.agents/bin/dev-server"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mate-workflow-self-test.XXXXXX")"
 PLAN_FILE="$TMP_DIR/implementation_plan.md"
 STATE_DIR="$TMP_DIR/state"
@@ -61,6 +62,9 @@ write_ready_plan MAT-105-self-test MAT-105
 expect_file_contains "$ROOT_DIR/AGENTS.md" "모든 Backend Gradle 명령"
 expect_file_contains "$ROOT_DIR/AGENTS.md" "./gradlew"
 expect_file_contains "$ROOT_DIR/AGENTS.md" ".agents/bin/gradle-safe"
+expect_file_contains "$ROOT_DIR/AGENTS.md" ".agents/bin/dev-server"
+expect_file_contains "$DEV_SERVER" '"$GRADLE_SAFE" clean bootJar'
+expect_file_contains "$DEV_SERVER" 'exec "$JAVA_BIN" -jar'
 for skill in design-first-gate grill-me backend-architect api-design-principles security-auditor to-issues; do
   expect_file_contains "$ROOT_DIR/.agents/workflows/design.md" "$skill"
 done
@@ -161,5 +165,42 @@ run_workflow inspect >/dev/null
 run_workflow approve commit pr-1 >/dev/null
 run_workflow guard commit pr-1 >/dev/null
 expect_failure guard commit pr-2
+
+DEV_SERVER_TEST_DIR="$TMP_DIR/dev-server"
+DEV_SERVER_TEST_BIN="$DEV_SERVER_TEST_DIR/bin"
+DEV_SERVER_TEST_JARS="$DEV_SERVER_TEST_DIR/jars"
+DEV_SERVER_TEST_LOG="$DEV_SERVER_TEST_DIR/execution.log"
+DEV_SERVER_TEST_LOCK="$DEV_SERVER_TEST_DIR/gradle.lock"
+mkdir -p "$DEV_SERVER_TEST_BIN" "$DEV_SERVER_TEST_JARS"
+
+cat > "$DEV_SERVER_TEST_BIN/gradle-safe" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+touch "$MATE_BACKEND_DEV_TEST_LOCK"
+printf 'gradle:%s\n' "$*" >> "$MATE_BACKEND_DEV_TEST_LOG"
+touch "$MATE_BACKEND_DEV_JAR_DIR/mate-api-test.jar"
+rm -f "$MATE_BACKEND_DEV_TEST_LOCK"
+EOF
+
+cat > "$DEV_SERVER_TEST_BIN/java" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ ! -e "$MATE_BACKEND_DEV_TEST_LOCK" ]] || {
+  echo "FAIL: Java server started before the Gradle lock was released." >&2
+  exit 1
+}
+printf 'java:%s\n' "$*" >> "$MATE_BACKEND_DEV_TEST_LOG"
+EOF
+
+chmod +x "$DEV_SERVER_TEST_BIN/gradle-safe" "$DEV_SERVER_TEST_BIN/java"
+MATE_BACKEND_DEV_GRADLE_SAFE_BIN="$DEV_SERVER_TEST_BIN/gradle-safe" \
+MATE_BACKEND_DEV_JAVA_BIN="$DEV_SERVER_TEST_BIN/java" \
+MATE_BACKEND_DEV_JAR_DIR="$DEV_SERVER_TEST_JARS" \
+MATE_BACKEND_DEV_TEST_LOG="$DEV_SERVER_TEST_LOG" \
+MATE_BACKEND_DEV_TEST_LOCK="$DEV_SERVER_TEST_LOCK" \
+  "$DEV_SERVER" --server.port=18080 >/dev/null
+
+expect_file_contains "$DEV_SERVER_TEST_LOG" "gradle:clean bootJar"
+expect_file_contains "$DEV_SERVER_TEST_LOG" "java:-jar $DEV_SERVER_TEST_JARS/mate-api-test.jar --spring.profiles.active=local --server.port=18080"
 
 echo "Workflow self-test passed."

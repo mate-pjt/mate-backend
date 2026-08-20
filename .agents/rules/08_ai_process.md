@@ -23,6 +23,7 @@
 - 실패는 재현, 가설, 최소 계측, 수정, 재검증 순서로 처리한다.
 - 반복 실패는 lesson, workflow rule, eval, automated check 후보로 승격한다.
 - Backend Gradle/Testcontainers 검증은 `.agents/bin/gradle-safe`의 machine-wide lock을 사용해 worktree와 대화창 간 중복 실행을 막는다.
+- Admin·Frontend 연동용 Backend 개발 서버는 `.agents/bin/dev-server`로 실행해 빌드가 끝난 뒤 machine-wide Gradle lock을 반환한다.
 - 보안·권한·데이터 손상 위험은 첫 발견부터 승격 후보로 평가한다.
 - `test_pass`, `scope_violation`, `human_intervention_count`, `time_to_pass`를 workflow 관측 신호로 사용한다.
 

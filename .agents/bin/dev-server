@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+GRADLE_SAFE="${MATE_BACKEND_DEV_GRADLE_SAFE_BIN:-$ROOT_DIR/.agents/bin/gradle-safe}"
+JAR_DIR="${MATE_BACKEND_DEV_JAR_DIR:-$ROOT_DIR/mate-api/build/libs}"
+JAVA_BIN="${MATE_BACKEND_DEV_JAVA_BIN:-java}"
+
+command -v "$JAVA_BIN" >/dev/null 2>&1 || {
+  echo "Java executable not found: $JAVA_BIN" >&2
+  exit 1
+}
+
+echo "Building the Backend executable JAR under the shared Gradle lock..."
+"$GRADLE_SAFE" clean bootJar
+
+jars=()
+while IFS= read -r jar; do
+  jars+=("$jar")
+done < <(find "$JAR_DIR" -maxdepth 1 -type f -name '*.jar' ! -name '*-plain.jar' -print | sort)
+
+jar_count="${#jars[@]}"
+if [[ "$jar_count" -ne 1 ]]; then
+  echo "Expected exactly one executable JAR in $JAR_DIR, found $jar_count." >&2
+  if [[ "$jar_count" -gt 0 ]]; then
+    printf '  %s\n' "${jars[@]}" >&2
+  fi
+  exit 1
+fi
+
+echo "Gradle lock released. Starting the Backend server outside Gradle..."
+exec "$JAVA_BIN" -jar "${jars[0]}" --spring.profiles.active=local "$@"
