@@ -4,12 +4,22 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidN
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListResult
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.management.AdminBidNoticeManagementResult
 
+/** Application의 펼쳐진 행 page를 재계산 없이 관리자 목록 HTTP 계약으로 변환한다. */
 fun AdminBidNoticeListResult.toResponse(): AdminBidNoticeListResponse =
     AdminBidNoticeListResponse(
         items =
             items.map {
                 AdminBidNoticeListItemResponse(
                     notice = it.notice.toResponse(),
+                    row =
+                        AdminBidNoticeListRowResponse(
+                            kind = it.row.kind,
+                            bidClsfcNo = it.row.bidClsfcNo,
+                            knownClassificationCount = it.row.knownClassificationCount,
+                            observedAt = it.row.observedAt,
+                            baseAmount = it.row.baseAmount,
+                            baseAmountAvailability = it.row.baseAmountAvailability,
+                        ),
                     management = it.admin.toResponse(),
                 )
             },

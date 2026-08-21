@@ -5,6 +5,8 @@ import io.swagger.v3.oas.models.responses.ApiResponses
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import org.assertj.core.api.Assertions.assertThat
+import org.hamcrest.Matchers.containsInAnyOrder
+import org.hamcrest.Matchers.hasItems
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springdoc.core.customizers.OperationCustomizer
@@ -61,8 +63,53 @@ class OpenApiConfigTest {
             .andExpect(jsonPath("$.paths['/api/v1/bid-notices'].get.security").doesNotExist())
             .andExpect(jsonPath("$.paths['/api/v1/industries'].get.security").doesNotExist())
             .andExpect(jsonPath("$.components.schemas.AdminBidNoticeListItemResponse.properties.notice").exists())
+            .andExpect(jsonPath("$.components.schemas.AdminBidNoticeListItemResponse.properties.row").exists())
             .andExpect(jsonPath("$.components.schemas.AdminBidNoticeListItemResponse.properties.management").exists())
-            .andExpect(jsonPath("$.components.schemas.AdminBidNoticeAuditEventItemResponse.properties.manualExecutionId").exists())
+            .andExpect(
+                jsonPath("$.components.schemas.AdminBidNoticeListItemResponse.required")
+                    .value(hasItems("notice", "row", "management")),
+            ).andExpect(
+                jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.required")
+                    .value(
+                        hasItems(
+                            "kind",
+                            "bidClsfcNo",
+                            "knownClassificationCount",
+                            "observedAt",
+                            "baseAmount",
+                            "baseAmountAvailability",
+                        ),
+                    ),
+            ).andExpect(
+                jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.kind.enum")
+                    .value(containsInAnyOrder("NOTICE", "CLASSIFICATION")),
+            ).andExpect(
+                jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.bidClsfcNo.type")
+                    .value(containsInAnyOrder("string", "null")),
+            ).andExpect(
+                jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.knownClassificationCount.type")
+                    .value("integer"),
+            ).andExpect(
+                jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.observedAt.type")
+                    .value(containsInAnyOrder("string", "null")),
+            ).andExpect(jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.observedAt.format").value("date-time"))
+            .andExpect(
+                jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.baseAmount.type")
+                    .value(containsInAnyOrder("integer", "null")),
+            ).andExpect(jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.baseAmount.format").value("int64"))
+            .andExpect(
+                jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.baseAmountAvailability.enum")
+                    .value(
+                        containsInAnyOrder(
+                            "PROVIDED",
+                            "NOT_EVALUATED",
+                            "SOURCE_NOT_PROVIDED",
+                            "NOT_APPLICABLE",
+                            "INCOMPLETE_INPUT",
+                            "INVALID_SOURCE",
+                        ),
+                    ),
+            ).andExpect(jsonPath("$.components.schemas.AdminBidNoticeAuditEventItemResponse.properties.manualExecutionId").exists())
             .andExpect(jsonPath("$.components.schemas.AdminBidNoticeAuditEventItemResponse.properties.commandId").doesNotExist())
             .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.tags[0]").value("이메일 인증 API"))
             .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.summary").value("이메일 인증번호 발송"))

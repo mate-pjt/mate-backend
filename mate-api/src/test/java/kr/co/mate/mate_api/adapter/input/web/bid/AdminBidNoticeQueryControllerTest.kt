@@ -13,6 +13,8 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidN
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListResult
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListRowKind
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListRowResult
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListSort
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeQuickFilter
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeScheduleStatus
@@ -54,6 +56,7 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -144,20 +147,91 @@ class AdminBidNoticeQueryControllerTest {
     }
 
     @Test
-    @DisplayName("관리자 목록은 공개 공고와 관리 정보를 서로 다른 객체로 응답한다")
-    fun getBidNotices_responseSeparatesNoticeAndManagement() {
+    @DisplayName("관리자 목록은 canonical 0 1 2+ 행과 nullable key를 펼쳐진 page로 응답한다")
+    fun getBidNotices_responseMatchesFrozenRowContract() {
         doAnswer { adminListResult() }.`when`(listUseCase).getBidNotices(anyAdminListQuery())
+
+        val response =
+            mockMvc
+                .perform(get("/api/v1/admin/bid-notices"))
+                .andExpect(status().isOk)
+                .andExpect(jsonPath("$.data.items[0].notice.id").value(20))
+                .andExpect(jsonPath("$.data.items[0].notice.noticeName").value("업무용 노트북 구매"))
+                .andExpect(jsonPath("$.data.items[0].row.kind").value("NOTICE"))
+                .andExpect(jsonPath("$.data.items[0].row.knownClassificationCount").value(0))
+                .andExpect(jsonPath("$.data.items[0].row.baseAmountAvailability").value("NOT_APPLICABLE"))
+                .andExpect(jsonPath("$.data.items[1].row.bidClsfcNo").value("7"))
+                .andExpect(jsonPath("$.data.items[1].row.kind").value("CLASSIFICATION"))
+                .andExpect(jsonPath("$.data.items[1].row.knownClassificationCount").value(1))
+                .andExpect(jsonPath("$.data.items[1].row.observedAt").value("2026-08-13T09:00:00+09:00"))
+                .andExpect(jsonPath("$.data.items[1].row.baseAmount").value(8_700_000))
+                .andExpect(jsonPath("$.data.items[1].row.baseAmountAvailability").value("PROVIDED"))
+                .andExpect(jsonPath("$.data.items[2].row.bidClsfcNo").value("1"))
+                .andExpect(jsonPath("$.data.items[3].row.bidClsfcNo").value("2"))
+                .andExpect(jsonPath("$.data.items[4].row.bidClsfcNo").value("10"))
+                .andExpect(jsonPath("$.data.items[4].row.knownClassificationCount").value(3))
+                .andExpect(jsonPath("$.data.items[4].notice.noticeName").value("업무용 노트북 구매"))
+                .andExpect(jsonPath("$.data.items[4].management.knownClassificationCount").value(3))
+                .andExpect(jsonPath("$.data.items[0].management.licenseLimitStatus").value("NO_ROWS"))
+                .andExpect(jsonPath("$.data.items[0].management.dataQualityStatus").value("HEALTHY"))
+                .andExpect(jsonPath("$.data.items[0].management.qualityIssueCount").value(0))
+                .andExpect(jsonPath("$.data.page").value(0))
+                .andExpect(jsonPath("$.data.size").value(20))
+                .andExpect(jsonPath("$.data.totalElements").value(5))
+                .andExpect(jsonPath("$.data.totalPages").value(1))
+                .andExpect(jsonPath("$.data.hasNext").value(false))
+                .andExpect(jsonPath("$.data.items[0].id").doesNotExist())
+                .andExpect(jsonPath("$.data.items[0].admin").doesNotExist())
+                .andReturn()
+        val noticeRow =
+            JsonMapper
+                .builder()
+                .build()
+                .readTree(response.response.contentAsString)
+                .path("data")
+                .path("items")[0]
+                .path("row")
+
+        assertThat(noticeRow.has("bidClsfcNo")).isTrue()
+        assertThat(noticeRow.path("bidClsfcNo").isNull).isTrue()
+        assertThat(noticeRow.has("observedAt")).isTrue()
+        assertThat(noticeRow.path("observedAt").isNull).isTrue()
+        assertThat(noticeRow.has("baseAmount")).isTrue()
+        assertThat(noticeRow.path("baseAmount").isNull).isTrue()
+    }
+
+    @Test
+    @DisplayName("관리자 목록 pagination metadata는 펼쳐진 행 total로 hasNext를 계산한다")
+    fun getBidNotices_expandedRowTotal_calculatesPaginationMetadata() {
+        doAnswer {
+            AdminBidNoticeListResult(
+                items =
+                    listOf(
+                        frozenItem(
+                            20L,
+                            AdminBidNoticeListRowResult(
+                                AdminBidNoticeListRowKind.NOTICE,
+                                null,
+                                0,
+                                null,
+                                null,
+                                BidNoticeValueAvailability.NOT_APPLICABLE,
+                            ),
+                        ),
+                    ),
+                page = 0,
+                size = 20,
+                totalElements = 21,
+            )
+        }.`when`(listUseCase).getBidNotices(anyAdminListQuery())
 
         mockMvc
             .perform(get("/api/v1/admin/bid-notices"))
             .andExpect(status().isOk)
-            .andExpect(jsonPath("$.data.items[0].notice.id").value(17))
-            .andExpect(jsonPath("$.data.items[0].notice.noticeName").value("업무용 노트북 구매"))
-            .andExpect(jsonPath("$.data.items[0].management.licenseLimitStatus").value("NO_ROWS"))
-            .andExpect(jsonPath("$.data.items[0].management.dataQualityStatus").value("HEALTHY"))
-            .andExpect(jsonPath("$.data.items[0].management.qualityIssueCount").value(0))
-            .andExpect(jsonPath("$.data.items[0].id").doesNotExist())
-            .andExpect(jsonPath("$.data.items[0].admin").doesNotExist())
+            .andExpect(jsonPath("$.data.items.length()").value(1))
+            .andExpect(jsonPath("$.data.totalElements").value(21))
+            .andExpect(jsonPath("$.data.totalPages").value(2))
+            .andExpect(jsonPath("$.data.hasNext").value(true))
     }
 
     @Test
@@ -253,56 +327,108 @@ class AdminBidNoticeQueryControllerTest {
         AdminBidNoticeListResult(
             items =
                 listOf(
-                    AdminBidNoticeListItemResult(
-                        notice =
-                            BidNoticeSummaryResult(
-                                id = 17L,
-                                bidNtceNo = "R26BK0017",
-                                bidNtceOrd = "00",
-                                noticeName = "업무용 노트북 구매",
-                                bidType = BidType.GOODS,
-                                status = BidNoticeStatus.NORMAL,
-                                noticeAgencyName = "서울시",
-                                demandAgencyName = "서울시",
-                                bidBeginAt = null,
-                                bidCloseAt = null,
-                                openAt = null,
-                                budgetAmount = Money.wons(10_000_000L),
-                                estimatedPrice = Money.wons(9_000_000L),
-                                basePrice = null,
-                                baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
-                                aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
-                                lowerBoundRate = null,
-                            ),
-                        admin =
-                            AdminBidNoticeListMetadataResult(
-                                scope = BidNoticeBaseAmountScope.CLASSIFICATION,
-                                knownClassificationCount = 0,
-                                providedValueCount = 0,
-                                minBaseAmount = null,
-                                maxBaseAmount = null,
-                                singleBaseAmount = null,
-                                lastCompleteSnapshotAt = null,
-                                classificationCatalogAvailability = BidNoticeValueAvailability.NOT_EVALUATED,
-                                licenseLimitStatus = BidNoticeEnrichmentStatus.NO_ROWS,
-                                displayState = compactDisplayState(),
-                                dataQualityStatus = AdminBidNoticeDataQualityStatus.HEALTHY,
-                                qualityIssueCount = 0,
-                                qualityIssueCodes = emptyList(),
-                                latestCollectionRunId = 21L,
-                                lastCollectedAt = OffsetDateTime.parse("2026-08-13T09:01:00+09:00"),
-                                lastEnrichedAt = null,
-                                updatedAt = OffsetDateTime.parse("2026-08-13T09:01:00+09:00"),
-                                revision = "17:1",
-                                exclusionStatus = AdminBidNoticeExclusionStatus.INCLUDED,
-                                availableActions = listOf(AdminBidNoticeAction.RECOLLECT_PURCHASE_ITEMS),
-                            ),
+                    frozenItem(
+                        20L,
+                        AdminBidNoticeListRowResult(
+                            AdminBidNoticeListRowKind.NOTICE,
+                            null,
+                            0,
+                            null,
+                            null,
+                            BidNoticeValueAvailability.NOT_APPLICABLE,
+                        ),
                     ),
+                    frozenItem(
+                        21L,
+                        AdminBidNoticeListRowResult(
+                            AdminBidNoticeListRowKind.CLASSIFICATION,
+                            "7",
+                            1,
+                            FROZEN_OBSERVED_AT,
+                            8_700_000L,
+                            BidNoticeValueAvailability.PROVIDED,
+                        ),
+                    ),
+                    frozenClassificationItem(22L, "1", 8_800_000L),
+                    frozenClassificationItem(22L, "2", 8_900_000L),
+                    frozenClassificationItem(22L, "10", 9_000_000L),
                 ),
             page = 0,
             size = 20,
-            totalElements = 1,
+            totalElements = 5,
         )
+
+    private fun frozenClassificationItem(
+        id: Long,
+        bidClsfcNo: String,
+        baseAmount: Long,
+    ): AdminBidNoticeListItemResult =
+        frozenItem(
+            id,
+            AdminBidNoticeListRowResult(
+                AdminBidNoticeListRowKind.CLASSIFICATION,
+                bidClsfcNo,
+                3,
+                FROZEN_OBSERVED_AT,
+                baseAmount,
+                BidNoticeValueAvailability.PROVIDED,
+            ),
+        )
+
+    private fun frozenItem(
+        id: Long,
+        row: AdminBidNoticeListRowResult,
+    ) = AdminBidNoticeListItemResult(
+        notice =
+            BidNoticeSummaryResult(
+                id = id,
+                bidNtceNo = "R26BK$id",
+                bidNtceOrd = "00",
+                noticeName = "업무용 노트북 구매",
+                bidType = BidType.GOODS,
+                status = BidNoticeStatus.NORMAL,
+                noticeAgencyName = "서울시",
+                demandAgencyName = "서울시",
+                bidBeginAt = null,
+                bidCloseAt = null,
+                openAt = null,
+                budgetAmount = Money.wons(10_000_000L),
+                estimatedPrice = Money.wons(9_000_000L),
+                basePrice = null,
+                baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
+                aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
+                lowerBoundRate = null,
+            ),
+        row = row,
+        admin =
+            AdminBidNoticeListMetadataResult(
+                scope = BidNoticeBaseAmountScope.CLASSIFICATION,
+                knownClassificationCount = row.knownClassificationCount,
+                providedValueCount = if (row.knownClassificationCount == 0) 0 else row.knownClassificationCount,
+                minBaseAmount = if (row.knownClassificationCount == 3) 8_800_000L else row.baseAmount,
+                maxBaseAmount = if (row.knownClassificationCount == 3) 9_000_000L else row.baseAmount,
+                singleBaseAmount = row.baseAmount.takeIf { row.knownClassificationCount == 1 },
+                lastCompleteSnapshotAt = FROZEN_OBSERVED_AT,
+                classificationCatalogAvailability =
+                    if (row.knownClassificationCount == 0) {
+                        BidNoticeValueAvailability.SOURCE_NOT_PROVIDED
+                    } else {
+                        BidNoticeValueAvailability.PROVIDED
+                    },
+                licenseLimitStatus = BidNoticeEnrichmentStatus.NO_ROWS,
+                displayState = compactDisplayState(),
+                dataQualityStatus = AdminBidNoticeDataQualityStatus.HEALTHY,
+                qualityIssueCount = 0,
+                qualityIssueCodes = emptyList(),
+                latestCollectionRunId = 21L,
+                lastCollectedAt = OffsetDateTime.parse("2026-08-13T09:01:00+09:00"),
+                lastEnrichedAt = null,
+                updatedAt = OffsetDateTime.parse("2026-08-13T09:01:00+09:00"),
+                revision = "$id:1",
+                exclusionStatus = AdminBidNoticeExclusionStatus.INCLUDED,
+                availableActions = listOf(AdminBidNoticeAction.RECOLLECT_PURCHASE_ITEMS),
+            ),
+    )
 
     private fun compactDisplayState(): AdminBidNoticeCompactDisplayStateResult {
         val state =
@@ -326,5 +452,9 @@ class AdminBidNoticeQueryControllerTest {
             pureConstructionCostAvailability = BidNoticeValueAvailability.NOT_APPLICABLE,
             bidResultCompleteness = BidNoticeResultSectionCompleteness.NOT_EVALUATED,
         )
+    }
+
+    private companion object {
+        val FROZEN_OBSERVED_AT: OffsetDateTime = OffsetDateTime.parse("2026-08-13T09:00:00+09:00")
     }
 }

@@ -71,7 +71,7 @@ internal fun BidNoticePageResult.toListResult(): BidNoticeListResult =
  *
  * DB 조회용 read model을 application input port 결과 타입으로 접어 넣는 내부 helper다.
  */
-private fun BidNoticeSummaryReadModel.toSummaryResult(): BidNoticeSummaryResult =
+internal fun BidNoticeSummaryReadModel.toSummaryResult(): BidNoticeSummaryResult =
     BidNoticeSummaryResult(
         id = id,
         bidNtceNo = bidNtceNo,

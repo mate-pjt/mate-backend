@@ -80,11 +80,23 @@ class BidNoticeClassificationCanonicalPersistenceTest {
 
         val summaries = summaryPort.findByBidNoticeIds(noticeIds)
         val observedNoticeIds = observedNoticeIds(noticeIds)
+        val allActiveObservedNoticeIds = observedNoticeIds()
 
         assertThat(summaries.getValue(constructionId).knownClassificationCount).isZero()
         assertThat(summaries.getValue(goodsId).knownClassificationCount).isEqualTo(2)
         assertThat(summaries.getValue(serviceId).knownClassificationCount).isEqualTo(1)
         assertThat(observedNoticeIds).containsExactlyInAnyOrder(goodsId, serviceId)
+        assertThat(allActiveObservedNoticeIds).containsExactlyInAnyOrder(goodsId, serviceId)
+    }
+
+    private fun observedNoticeIds(): Set<Long> {
+        val observations = observationRelation.table()
+        val bidNoticeId = requireNotNull(observations.field(BID_NOTICE_ID, Long::class.java))
+        return dsl
+            .select(bidNoticeId)
+            .from(observations)
+            .fetch(bidNoticeId)
+            .toSet()
     }
 
     private fun observedNoticeIds(noticeIds: Set<Long>): Set<Long> {

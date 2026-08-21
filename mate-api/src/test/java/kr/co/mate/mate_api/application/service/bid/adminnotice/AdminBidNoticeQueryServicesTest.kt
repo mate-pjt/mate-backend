@@ -18,14 +18,16 @@ import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditTargetType
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.baseamount.AdminBidNoticeBaseAmountSummaryFacts
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.baseamount.AdminBidNoticeBaseAmountSummaryPort
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowPageQuery
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowPageReadModel
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowQueryPort
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowReadModel
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeCurrentFeatureState
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeCurrentOperationJobs
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeFactsReadModel
-import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
-import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
-import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
+import kr.co.mate.mate_api.application.service.bid.toPageQuery
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
@@ -43,6 +45,7 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.spy
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
@@ -53,23 +56,14 @@ import java.util.UUID
 
 class AdminBidNoticeQueryServicesTest {
     @Test
-    @DisplayName("관리자 목록은 빈 공개 page에서 facts 조회를 생략한다")
-    fun listQuery_emptyPublicPage_skipsFactsLookup() {
-        val publicQuery = mock(BidNoticeQueryPort::class.java)
+    @DisplayName("관리자 목록은 빈 row page에서 batch 조회를 생략하고 page metadata를 보존한다")
+    fun listQuery_emptyRowPage_skipsBatchLookup() {
+        val rowQuery = mock(AdminBidNoticeListRowQueryPort::class.java)
         val facts = mock(AdminBidNoticeFactsPort::class.java)
-        `when`(publicQuery.findPage(anyPageQuery()))
-            .thenReturn(BidNoticePageResult(emptyList(), 2, 20, 40))
-        val service =
-            AdminBidNoticeListQueryService(
-                publicQuery,
-                facts,
-                baseAmountSummaryPort(),
-                AdminBidNoticeBaseAmountSummaryProjector(),
-                AdminBidNoticeQualityProjector(),
-                AdminBidNoticeActionPolicy(),
-                AdminBidNoticeRevisionPolicy(),
-                CLOCK,
-            )
+        val summaries = mock(AdminBidNoticeBaseAmountSummaryPort::class.java)
+        `when`(rowQuery.findPage(anyRowPageQuery()))
+            .thenReturn(AdminBidNoticeListRowPageReadModel(emptyList(), 2, 20, 40))
+        val service = listService(rowQuery, facts, summaries)
 
         val result = service.getBidNotices(AdminBidNoticeListQuery(BidNoticeListQuery()))
 
@@ -77,21 +71,41 @@ class AdminBidNoticeQueryServicesTest {
         assertThat(result.page).isEqualTo(2)
         assertThat(result.totalElements).isEqualTo(40)
         verifyNoInteractions(facts)
+        verifyNoInteractions(summaries)
     }
 
     @Test
-    @DisplayName("관리자 목록은 공개 공고와 현재 facts를 결합해 revision과 가능한 명령을 반환한다")
-    fun listQuery_activeNotice_combinesPublicResultAndFacts() {
-        val publicQuery = mock(BidNoticeQueryPort::class.java)
+    @DisplayName("관리자 목록은 distinct 공고 facts와 summary를 한 번 조회해 sibling에서 management를 재사용한다")
+    fun listQuery_siblingRows_reuseNoticeManagementAndPreserveRowPage() {
+        val rowQuery = mock(AdminBidNoticeListRowQueryPort::class.java)
         val factsPort = mock(AdminBidNoticeFactsPort::class.java)
-        `when`(publicQuery.findPage(anyPageQuery()))
-            .thenReturn(BidNoticePageResult(listOf(notice(17L)), 0, 20, 1))
-        `when`(factsPort.findByBidNoticeIds(setOf(17L))).thenReturn(mapOf(17L to healthyFacts(17L)))
-        val service = listService(publicQuery, factsPort)
+        val summaryPort = mock(AdminBidNoticeBaseAmountSummaryPort::class.java)
+        val summaryProjector = spy(AdminBidNoticeBaseAmountSummaryProjector())
+        val notice17Summary = summaryFacts(17L, 2, 2, 100L, 200L)
+        val notice18Summary = summaryFacts(18L, 0, 0, null, null)
+        `when`(rowQuery.findPage(anyRowPageQuery()))
+            .thenReturn(
+                AdminBidNoticeListRowPageReadModel(
+                    listOf(row(17L, "1", 2, 100L), row(17L, "2", 2, 200L), row(18L, null, 0, null)),
+                    page = 1,
+                    size = 3,
+                    totalElements = 5,
+                ),
+            )
+        `when`(factsPort.findByBidNoticeIds(setOf(17L, 18L)))
+            .thenReturn(mapOf(17L to healthyFacts(17L), 18L to healthyFacts(18L)))
+        `when`(summaryPort.findByBidNoticeIds(setOf(17L, 18L)))
+            .thenReturn(mapOf(17L to notice17Summary, 18L to notice18Summary))
+        val service = listService(rowQuery, factsPort, summaryPort, summaryProjector)
 
         val result = service.getBidNotices(AdminBidNoticeListQuery(BidNoticeListQuery()))
 
-        val item = result.items.single()
+        val item = result.items.first()
+        assertThat(result.items.map { it.row.bidClsfcNo }).containsExactly("1", "2", null)
+        assertThat(result.page).isEqualTo(1)
+        assertThat(result.size).isEqualTo(3)
+        assertThat(result.totalElements).isEqualTo(5)
+        assertThat(result.items[0].admin).isSameAs(result.items[1].admin)
         assertThat(item.notice.id).isEqualTo(17L)
         assertThat(item.admin.dataQualityStatus.name).isEqualTo("HEALTHY")
         assertThat(item.admin.qualityIssueCount).isZero()
@@ -111,21 +125,74 @@ class AdminBidNoticeQueryServicesTest {
             "RECOLLECT_BASE_AMOUNT",
             "RECOLLECT_A_VALUE",
         )
+        verify(factsPort).findByBidNoticeIds(setOf(17L, 18L))
+        verify(summaryPort).findByBidNoticeIds(setOf(17L, 18L))
+        verify(summaryProjector).project(notice17Summary)
+        verify(summaryProjector).project(notice18Summary)
     }
 
     @Test
-    @DisplayName("공개 목록의 active 공고 facts가 누락되면 부분 응답 대신 C006으로 중단한다")
+    @DisplayName("관리자 row page의 active 공고 facts가 누락되면 부분 응답 대신 C006으로 중단한다")
     fun listQuery_missingFacts_rejectsInconsistentPage() {
-        val publicQuery = mock(BidNoticeQueryPort::class.java)
+        val rowQuery = mock(AdminBidNoticeListRowQueryPort::class.java)
         val factsPort = mock(AdminBidNoticeFactsPort::class.java)
-        `when`(publicQuery.findPage(anyPageQuery()))
-            .thenReturn(BidNoticePageResult(listOf(notice(18L)), 0, 20, 1))
+        `when`(rowQuery.findPage(anyRowPageQuery()))
+            .thenReturn(AdminBidNoticeListRowPageReadModel(listOf(row(18L, null, 0, null)), 0, 20, 1))
         `when`(factsPort.findByBidNoticeIds(setOf(18L))).thenReturn(emptyMap())
 
-        assertThatThrownBy { listService(publicQuery, factsPort).getBidNotices(AdminBidNoticeListQuery(BidNoticeListQuery())) }
+        assertThatThrownBy { listService(rowQuery, factsPort).getBidNotices(AdminBidNoticeListQuery(BidNoticeListQuery())) }
             .isInstanceOfSatisfying(MateException::class.java) {
                 assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
             }
+    }
+
+    @Test
+    @DisplayName("관리자 row page의 기초금액 summary가 누락되면 부분 응답 대신 C006으로 중단한다")
+    fun listQuery_missingBaseAmountSummary_rejectsInconsistentPage() {
+        val rowQuery = mock(AdminBidNoticeListRowQueryPort::class.java)
+        val factsPort = mock(AdminBidNoticeFactsPort::class.java)
+        val summaryPort = mock(AdminBidNoticeBaseAmountSummaryPort::class.java)
+        `when`(rowQuery.findPage(anyRowPageQuery()))
+            .thenReturn(AdminBidNoticeListRowPageReadModel(listOf(row(18L, null, 0, null)), 0, 20, 1))
+        `when`(factsPort.findByBidNoticeIds(setOf(18L))).thenReturn(mapOf(18L to healthyFacts(18L)))
+        `when`(summaryPort.findByBidNoticeIds(setOf(18L))).thenReturn(emptyMap())
+
+        assertThatThrownBy {
+            listService(rowQuery, factsPort, summaryPort).getBidNotices(AdminBidNoticeListQuery(BidNoticeListQuery()))
+        }.isInstanceOfSatisfying(MateException::class.java) {
+            assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+        }
+    }
+
+    @Test
+    @DisplayName("관리자 facts와 기초금액 summary의 공고 유형이 다르면 C006으로 중단한다")
+    fun listQuery_summaryBidTypeMismatch_rejectsInconsistentPage() {
+        val rowQuery = mock(AdminBidNoticeListRowQueryPort::class.java)
+        val factsPort = mock(AdminBidNoticeFactsPort::class.java)
+        val summaryPort = mock(AdminBidNoticeBaseAmountSummaryPort::class.java)
+        `when`(rowQuery.findPage(anyRowPageQuery()))
+            .thenReturn(AdminBidNoticeListRowPageReadModel(listOf(row(18L, null, 0, null)), 0, 20, 1))
+        `when`(factsPort.findByBidNoticeIds(setOf(18L))).thenReturn(mapOf(18L to healthyFacts(18L)))
+        `when`(summaryPort.findByBidNoticeIds(setOf(18L)))
+            .thenReturn(mapOf(18L to summaryFacts(18L, 0, 0, null, null).copy(bidType = BidType.SERVICE)))
+
+        assertThatThrownBy {
+            listService(rowQuery, factsPort, summaryPort).getBidNotices(AdminBidNoticeListQuery(BidNoticeListQuery()))
+        }.isInstanceOfSatisfying(MateException::class.java) {
+            assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+        }
+    }
+
+    @Test
+    @DisplayName("관리자 목록 조회는 repeatable read transaction 계약을 유지한다")
+    fun listQuery_transaction_preservesRepeatableRead() {
+        val annotation =
+            AdminBidNoticeListQueryService::class.java.getAnnotation(
+                org.springframework.transaction.annotation.Transactional::class.java,
+            )
+
+        assertThat(annotation.readOnly).isTrue()
+        assertThat(annotation.isolation).isEqualTo(org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     }
 
     @Test
@@ -284,16 +351,21 @@ class AdminBidNoticeQueryServicesTest {
     }
 
     private fun listService(
-        publicQuery: BidNoticeQueryPort,
+        rowQuery: AdminBidNoticeListRowQueryPort,
         facts: AdminBidNoticeFactsPort,
+        summaries: AdminBidNoticeBaseAmountSummaryPort = baseAmountSummaryPort(),
+        summaryProjector: AdminBidNoticeBaseAmountSummaryProjector = AdminBidNoticeBaseAmountSummaryProjector(),
     ) = AdminBidNoticeListQueryService(
-        publicQuery,
+        rowQuery,
         facts,
-        baseAmountSummaryPort(),
-        AdminBidNoticeBaseAmountSummaryProjector(),
-        AdminBidNoticeQualityProjector(),
-        AdminBidNoticeActionPolicy(),
-        AdminBidNoticeRevisionPolicy(),
+        summaries,
+        summaryProjector,
+        AdminBidNoticeListManagementProjector(
+            AdminBidNoticeQualityProjector(),
+            AdminBidNoticeActionPolicy(),
+            AdminBidNoticeRevisionPolicy(),
+        ),
+        AdminBidNoticeListRowProjector(),
         CLOCK,
     )
 
@@ -333,6 +405,36 @@ class AdminBidNoticeQueryServicesTest {
             aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.PUBLISHED,
             lowerBoundRate = null,
         )
+
+    private fun row(
+        id: Long,
+        bidClsfcNo: String?,
+        count: Int,
+        baseAmount: Long?,
+    ) = AdminBidNoticeListRowReadModel(
+        notice = notice(id),
+        bidClsfcNo = bidClsfcNo,
+        observedAt = bidClsfcNo?.let { UPDATED_AT.minusDays(1) },
+        knownClassificationCount = count,
+        baseAmount = baseAmount,
+    )
+
+    private fun summaryFacts(
+        id: Long,
+        count: Int,
+        providedCount: Int,
+        min: Long?,
+        max: Long?,
+    ) = AdminBidNoticeBaseAmountSummaryFacts(
+        bidNoticeId = id,
+        bidType = BidType.GOODS,
+        knownClassificationCount = count,
+        providedValueCount = providedCount,
+        minBaseAmount = min,
+        maxBaseAmount = max,
+        lastCompleteSnapshotAt = UPDATED_AT,
+        lastCompleteSourcePayloadId = 1L,
+    )
 
     private fun healthyFacts(id: Long): AdminBidNoticeFactsReadModel {
         val completeJobs = AdminBidNoticeCurrentOperationJobs(1, 0, 0, 0)
@@ -387,25 +489,11 @@ class AdminBidNoticeQueryServicesTest {
         val CLOCK: Clock = Clock.fixed(OffsetDateTime.parse("2026-08-14T09:00:00Z").toInstant(), ZoneOffset.UTC)
         val UPDATED_AT: OffsetDateTime = OffsetDateTime.parse("2026-08-14T00:00:00Z")
 
-        fun anyPageQuery(): BidNoticePageQuery =
-            org.mockito.ArgumentMatchers.any(BidNoticePageQuery::class.java) ?: BidNoticePageQuery(
-                keyword = null,
-                bidTypes = emptySet(),
-                statuses = emptySet(),
-                progressStates = emptySet(),
-                regionCodes = emptySet(),
-                industryCodes = emptySet(),
-                contractMethods = emptySet(),
-                noticePublishedFrom = null,
-                noticePublishedTo = null,
-                bidCloseFrom = null,
-                bidCloseTo = null,
-                estimatedPriceMin = null,
-                estimatedPriceMax = null,
-                page = 0,
-                size = 20,
-                sort = kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort.BID_CLOSE_ASC,
-                requestedAt = OffsetDateTime.parse("2026-08-14T09:00:00Z"),
-            )
+        fun anyRowPageQuery(): AdminBidNoticeListRowPageQuery =
+            org.mockito.ArgumentMatchers.any(AdminBidNoticeListRowPageQuery::class.java)
+                ?: AdminBidNoticeListRowPageQuery(
+                    noticeQuery = BidNoticeListQuery().toPageQuery(OffsetDateTime.parse("2026-08-14T09:00:00Z")),
+                    adminQuery = AdminBidNoticeListQuery(BidNoticeListQuery()),
+                )
     }
 }
