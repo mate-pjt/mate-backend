@@ -1,254 +1,376 @@
-# MAT-120 회사 희망 입찰공고 금액대 저장·조회·수정
+# MAT-129 관리자 공고 목록 분류 행 조회
 
 status: approved
 readiness: ready
-active_track: MAT-120-company-bid-notice-amount-preference
-linear_issue: MAT-120
+active_track: MAT-129-admin-notice-classification-rows
+linear_issue: MAT-129
 repository: mate-backend
-parent_issue: none
-workflow: implement
+parent_issue: MAT-112
+workflow: design
 phase: approved
-baseline: origin/main@f132118
-dependency: none
-blocks: MAT-13
-database_migration: additive nullable company column
+baseline: origin/main@e7a0764
+dependency: MAT-115
+deployment_pair: MAT-128
+parallel_implementation_pair: MAT-128
+contract_id: MAT-128-MAT-129/admin-bid-notice-flat-row/v1
+product_contract_status: approved
+database_migration: none
 
 ## 1. 목적
 
-회사가 탐색하고 싶은 입찰공고 금액대를 회사 단위 선언적 선호로 저장한다. 최초 회사 등록 요청에 값이 있으면 회사와 최초 ADMIN membership을 만드는 기존 transaction에서 함께 확정하고, 이후 회사 ADMIN이 마이페이지용 API로 조회·수정한다.
+관리자 공고 목록을 공고 단위가 아니라 실제 화면 행 단위로 조회한다. 물품·용역의 입찰분류번호(`bidClsfcNo`)가 여러 개면 분류마다 독립 행을 반환하고, 분류가 없거나 하나면 화면에는 일반 공고 한 건으로 보이게 한다.
 
-이 값은 시공능력평가액이나 법적 입찰 가능 금액이 아니다. 후속 MAT-13은 별도의 구간 해석을 만들지 않고 같은 enum과 내부 경계를 사용한다.
+Backend는 Admin이 추가 API 호출, 분류번호 추론, client-side regrouping 없이 현재 page를 그대로 렌더링할 수 있는 사실을 제공한다. 공개 공고 목록과 상세 API의 동작은 변경하지 않는다.
 
-## 2. 제외 범위
+## 2. 승인된 제품 규칙
 
-- MAT-13 추천 후보 query와 추천 응답 구현
-- 추정가격을 기초금액·배정예산으로 대체하는 fallback
-- mate-frontend와 mate-admin 변경
-- 시공능력평가액, 업종, 소재지 수집·판정 변경
-- 회사별 임의 최소·최대 금액 입력
-- 금액대 label·최소값·최대값·선택지 목록을 공개 API 응답으로 제공
+| 알려진 canonical 분류 수 | Backend 행 | Admin 표시 |
+|---|---|---|
+| 0 | 공고당 NOTICE singleton 1개, `bidClsfcNo=null` | 원본 공고명, suffix 없음 |
+| 1 | 실제 `bidClsfcNo`를 가진 CLASSIFICATION 행 1개 | 원본 공고명, suffix 없음 |
+| 2 이상 | 실제 canonical `bidClsfcNo`마다 CLASSIFICATION 행 1개 | `원본 공고명 [bidClsfcNo분류]` |
 
-## 3. 도메인 계약
+- 부모 행, 하위 행, 접기·펼치기를 제공하지 않는다.
+- 공고 공통 정보는 같은 공고의 각 분류 행에 반복한다.
+- 구매품목명·업종명을 분류별 공고명으로 사용하지 않고 존재하지 않는 공식 분류명을 추론하지 않는다.
+- 확인된 분류 행은 수집 중·부분 실패·실패 상태에서도 숨기지 않는다.
+- `totalElements`, `totalPages`, `hasNext`, offset/limit은 펼쳐진 실제 행 기준이다.
+- MAT-128 Admin과 같은 release에서 배포하고 함께 rollback한다.
 
-`PreferredBidNoticeAmountRange`는 회사 선호를 나타내는 고정 enum이다.
+## 3. 병렬 구현용 동결 API 계약
 
-| enum | 최소 포함 | 최대 미포함 | UX 의미 |
-|---|---:|---:|---|
-| `BELOW_100_MILLION` | 없음 | 100,000,000 | 1억 원 미만 |
-| `FROM_100_MILLION_TO_500_MILLION` | 100,000,000 | 500,000,000 | 1억~5억 원 |
-| `FROM_500_MILLION_TO_1_BILLION` | 500,000,000 | 1,000,000,000 | 5억~10억 원 |
-| `FROM_1_BILLION_TO_5_BILLION` | 1,000,000,000 | 5,000,000,000 | 10억~50억 원 |
-| `AT_LEAST_5_BILLION` | 5,000,000,000 | 없음 | 50억 원 이상 |
-| `ANY` | 없음 | 없음 | 명시적 상관없음 |
+<!-- shared-contract:MAT-128-MAT-129/admin-bid-notice-flat-row/v1:start -->
 
-불변식:
+`contract_id`는 `MAT-128-MAT-129/admin-bid-notice-flat-row/v1`, 상태는 `FROZEN`이다. MAT-128과 MAT-129의 fixture와 production code는 이 계약을 공통 기준으로 구현한다. 계약을 바꾸려면 두 계획서를 같은 내용으로 수정하고 사용자 승인 gate를 다시 통과해야 한다.
 
-- 구간은 서로 겹치지 않고 경계 전체를 연속적으로 덮는다.
-- 최소값은 포함하고 최대값은 포함하지 않는다.
-- DB `NULL`은 기존 회사 또는 구형 등록 요청의 `UNCONFIGURED` 상태다.
-- `ANY`는 사용자가 명시적으로 선택한 값이며 `NULL`과 같게 취급하지 않는다.
-- 공개 API는 enum만 반환한다. `configured`, label, min/max는 반환하지 않는다.
-
-## 4. MAT-13 소비 계약
-
-- 비교 원천은 `bid_notices.estimated_price`, 나라장터 원문은 `presmptPrce`다.
-- 특정 구간의 비교 가능 조건은 `estimated_price IS NOT NULL AND estimated_price > 0`이다.
-- 특정 구간은 enum의 최소 포함·최대 미포함 경계로만 비교한다.
-- `estimated_price IS NULL OR estimated_price <= 0`은 `UNKNOWN`이며 특정 구간에 일치시키지 않는다.
-- `ANY`는 금액 비교를 비활성화하므로 `UNKNOWN` 공고도 금액 조건을 통과한다.
-- 회사 선호 `NULL`은 `ANY`로 치환하지 않는다. 후속 MAT-13이 `UNCONFIGURED`를 구분할 수 있게 그대로 전달한다.
-- 기초금액 fallback은 사용하지 않는다. 2026-07-15~2026-08-13 등록 공고 35,145건 실측에서 추정가격 사용 불가는 417건(1.187%)이고, 그중 기초금액으로 보완 가능한 공고는 24건으로 전체의 0.068%였다.
-
-## 5. DB 계약
-
-Flyway `V74`에서 `companies`에 다음 컬럼을 추가한다.
-
-```sql
-preferred_bid_notice_amount_range VARCHAR(50) NULL
-```
-
-- 허용값 여섯 개를 CHECK constraint로 제한한다.
-- 기존 row는 backfill하지 않고 `NULL`을 유지한다.
-- default를 두지 않아 미설정과 `ANY`를 보존한다.
-- 회사 ID로 단건 조회하므로 별도 index를 추가하지 않는다.
-- 애플리케이션 rollback 시 nullable 컬럼은 남겨 데이터를 보존하고 구버전 코드가 무시하게 한다.
-
-## 6. 최초 회사 등록 계약
-
-기존 `POST /api/v1/company-registrations` 요청에 다음 필드를 추가한다.
-
-```json
-{
-  "preferredBidNoticeAmountRange": "FROM_100_MILLION_TO_500_MILLION"
-}
-```
-
-- 필드는 rollout 호환성을 위해 nullable/optional이다. 구형 client가 생략하면 신규 회사도 `NULL`로 등록된다.
-- 값이 있으면 JSON 문자열인 허용 enum만 받고, 문자열 외 값이나 알 수 없는 문자열은 400으로 거부한다.
-- 값은 `RegisterVerifiedCompanyCommand`와 persistence command를 거쳐 기존 company insert에 포함한다.
-- 회사 row, 선호값, 최초 ADMIN membership, 문서 확정, identity 확정은 기존 하나의 persistence transaction에서 함께 commit/rollback된다.
-- 등록 응답의 company/membership 공개 식별자 계약은 변경하지 않는다.
-- 멱등 digest는 선호가 없는 요청에 기존 v1 canonical을 유지하고, 선호가 있는 요청만 enum을 포함한 v2 canonical을 사용한다.
-- 같은 `Idempotency-Key`에서 선호값이 달라지면 기존 `IDEMPOTENCY_CONFLICT`를 반환한다.
-
-## 7. 마이페이지 API 계약
-
-### 조회
+#### Endpoint와 envelope
 
 ```http
-GET /api/v1/companies/{companyId}/bid-notice-preferences
+GET /api/v1/admin/bid-notices?page=0&size=20
 ```
 
-```json
-{
-  "isSuccess": true,
-  "data": {
-    "preferredBidNoticeAmountRange": null
-  }
+- 새 query parameter를 추가하지 않는다. `granularity` opt-in 없이 기존 endpoint가 바로 펼쳐진 행을 반환한다.
+- 기존 filter, repeatable filter, `amountType`, `sort`, `page`, `size`의 이름과 validation을 유지한다.
+- 성공 응답은 HTTP 200과 `CommonResponse<AdminBidNoticeListResponse>`를 유지한다. Admin HTTP client는 `data`를 unwrap한다.
+- `data.items[]`의 기존 `notice`와 `management` 계약은 유지하고, 각 item에 필수 non-null `row`를 추가한다.
+- `row`의 nullable field도 JSON key를 생략하지 않고 `null`로 직렬화한다.
+
+```ts
+type AdminBidNoticeListRowKind = 'NOTICE' | 'CLASSIFICATION';
+
+type BidNoticeValueAvailability =
+	| 'PROVIDED'
+	| 'NOT_EVALUATED'
+	| 'SOURCE_NOT_PROVIDED'
+	| 'NOT_APPLICABLE'
+	| 'INCOMPLETE_INPUT'
+	| 'INVALID_SOURCE';
+
+interface AdminBidNoticeListResponse {
+	items: Array<{
+		notice: BidNoticeSummaryResponse;
+		row: AdminBidNoticeListRowResponse;
+		management: AdminBidNoticeManagementSummaryResponse;
+	}>;
+	page: number;
+	size: number;
+	totalElements: number;
+	totalPages: number;
+	hasNext: boolean;
+}
+
+interface AdminBidNoticeListRowResponse {
+	kind: AdminBidNoticeListRowKind;
+	bidClsfcNo: string | null;
+	knownClassificationCount: number;
+	observedAt: string | null;
+	baseAmount: number | null;
+	baseAmountAvailability: BidNoticeValueAvailability;
 }
 ```
 
-- `200 OK`, `CommonResponse<T>`, `Cache-Control: no-store`
-- 값은 enum 문자열 또는 `null`이다.
+JSON number인 `baseAmount`는 Backend `Long`, Admin `number`로 매핑하는 0 이상의 정수다. `observedAt`은 ISO-8601 offset datetime 문자열 또는 null이며 행 이름이나 identity를 만드는 데 사용하지 않는다.
 
-### 수정
+#### 필드 불변식
 
-```http
-PATCH /api/v1/companies/{companyId}/bid-notice-preferences
-Content-Type: application/json
+- 모든 item에 `notice`, `row`, `management`가 존재한다.
+- `row.kind=NOTICE`와 `row.bidClsfcNo=null`은 항상 함께 나타난다.
+- `row.kind=CLASSIFICATION`과 trim 후 빈 문자열이 아닌 실제 canonical `row.bidClsfcNo`는 항상 함께 나타난다.
+- `row.knownClassificationCount`는 0 이상의 정수이며 같은 공고의 모든 행과 `management.knownClassificationCount`에서 동일하다.
+- `row.kind=CLASSIFICATION`이면 `knownClassificationCount >= 1`이다.
+- `row.baseAmountAvailability=PROVIDED`일 때만 `row.baseAmount`가 0 이상의 정수이고, 나머지 availability에서는 `row.baseAmount=null`이다.
+- `notice.noticeName`은 저장된 원본 공고명이다. Backend는 suffix나 별도 분류 공고명을 합성하지 않는다.
+- 표시 행 identity인 `row.kind`와 기초금액 도메인 범위인 `management.scope`는 독립된 필드다. 물품·용역 0분류 singleton의 `row.kind=NOTICE + management.scope=CLASSIFICATION`은 유효하다.
+- `management.classificationCatalogAvailability`와 `management.displayState.baseAmount`는 기존 enum/nullability를 그대로 유지하며, 확정 0건과 미평가·수집 중·실패를 구분하는 근거다.
 
-{
-  "preferredBidNoticeAmountRange": "ANY"
-}
-```
+#### 0/1/2+ 행 생성과 Admin 표시
 
-```json
-{
-  "isSuccess": true,
-  "data": {
-    "preferredBidNoticeAmountRange": "ANY"
-  }
-}
-```
+| 알려진 canonical 분류 수 | Backend `items[].row`                                                                              | Admin 제목                 | 상세 query                       |
+| ------------------------ | -------------------------------------------------------------------------------------------------- | -------------------------- | -------------------------------- |
+| 0                        | 공고당 `{ kind: 'NOTICE', bidClsfcNo: null, knownClassificationCount: 0 }` 1개                     | 원본 공고명                | `bidClsfcNo` 생략                |
+| 1                        | 실제 번호를 가진 `{ kind: 'CLASSIFICATION', bidClsfcNo: actual, knownClassificationCount: 1 }` 1개 | 원본 공고명                | `bidClsfcNo=actual` 보존         |
+| 2 이상                   | 실제 canonical 번호마다 `CLASSIFICATION` 1개, 모든 행에 같은 count                                 | `원본 공고명 [actual분류]` | 각 행의 `bidClsfcNo=actual` 보존 |
 
-- `200 OK`, 조회와 같은 응답을 반환한다.
-- PATCH 값은 필수이며 `null`로 미설정 상태를 새로 만들 수 없다.
-- 같은 값 재요청은 성공하는 멱등적 last-write-wins 갱신이다.
-- enum 외 문자열, 누락, 명시적 `null`, 유효하지 않은 company ID는 400이다.
+- `knownClassificationCount=0`만으로 정상 complete 0건이라고 추론하지 않는다. catalog availability와 collection state가 미평가·진행·실패인지 확정 0건인지 결정한다.
+- canonical 번호를 숫자로 변환하거나 1부터 다시 매기지 않는다. 화면 suffix와 상세 query에는 Backend 문자열을 그대로 사용한다.
+- Admin composite key는 `${notice.id}:${row.bidClsfcNo ?? 'NOTICE'}`이며 Svelte key, DOM identity와 interaction state가 같은 값을 사용한다.
+- 동일 공고의 행들이 page 경계로 나뉠 수 있으므로 Admin은 현재 page에서 형제 행 전체가 존재한다고 가정하지 않는다.
 
-## 8. 책임과 의존 방향
+#### Pagination, filter와 sort
 
-예상 production 경계:
+- `items`, `totalElements`, `totalPages`, `hasNext`, offset/limit은 공고가 아니라 filter 적용 후 펼쳐진 행 기준이다. `size=20`은 최대 행 20개다.
+- Admin은 regrouping, client-side 재filter, 재sort, 재pagination 또는 total 재계산을 하지 않는다.
+- `amountType=BASE_PRICE`의 min/max/presence와 `sort=AMOUNT_DESC`는 각 `row.baseAmount`에 적용해 조건을 만족한 분류 행만 반환한다.
+- `BUDGET`, `ESTIMATED_PRICE`와 공고 공통 filter는 같은 공고의 각 분류 행에 동일하게 적용한다.
+- Backend는 기존 주 정렬 뒤 notice ID와 canonical `bidClsfcNo` 숫자 의미 순서를 tie-break로 사용해 page 경계를 안정화한다.
 
-- `domain/company/enums/PreferredBidNoticeAmountRange.kt`
-  - enum과 내부 최소 포함·최대 미포함 경계 소유
-- `adapter/input/web/companyregistration/**`
-  - 기존 등록 DTO에 nullable enum 전달
-- `application/port/input/companyregistration/**`, `application/service/companyregistration/**`
-  - 등록 command 전달, v1/v2 digest, persistence 위임
-- `adapter/out/persistence/companyregistration/CompanyRegistrationPersistenceAdapter.kt`
-  - 기존 transaction의 company insert에 선호 저장
-- `adapter/input/web/companypreference/**`
-  - GET/PATCH transport DTO와 `CommonResponse`
-- `application/port/input/companypreference/**`
-  - 조회·수정 command/result/use case
-- `application/service/companypreference/CompanyBidNoticePreferenceService.kt`
-  - 활성 ADMIN 권한과 path company 일치 검증
-- `application/port/out/companypreference/**`
-  - company 선호 read/update persistence port
-- `adapter/out/persistence/companypreference/**`
-  - jOOQ 단건 조회와 atomic update-returning
+#### 양쪽 fixture와 통합 gate
 
-Controller는 DTO만 처리하고, Service는 `CompanyMembershipQueryUseCase.requireRole(accountId, ADMIN)` 결과의 company ID를 path와 대조한다. jOOQ 타입은 persistence adapter 밖으로 노출하지 않는다.
+- MAT-129 Backend controller test는 0개, 실제 번호 1개, 실제 번호 `1/2/10` 다중 분류의 JSON field·enum·nullability와 펼쳐진 pagination을 고정한다.
+- MAT-128 Admin mapper fixture는 Backend controller fixture와 같은 `items[].row` payload를 사용하며, 0/1/2+ 제목, composite key, 상세 `bidClsfcNo`, `returnTo`를 고정한다.
+- 병렬 구현 중 한쪽에서 field 이름, enum, nullability 또는 pagination 의미를 임의 변경하지 않는다.
+- 두 구현의 Test/Review가 끝난 뒤 Backend 실제 JSON과 Admin fixture를 대조한다. 불일치가 있으면 한쪽에 compatibility 추론을 추가하지 않고 이 동결 계약 기준으로 수정한다.
+- MAT-128과 MAT-129는 같은 release에서 동시에 배포하고 동시에 rollback한다. 구 계약과 신 계약을 장기간 혼합 운영하는 fallback은 제공하지 않는다.
 
-## 9. 인증·권한·오류 계약
+<!-- shared-contract:MAT-128-MAT-129/admin-bid-notice-flat-row/v1:end -->
 
-- 사용자 JWT 인증이 없거나 유효하지 않으면 기존 공통 401을 사용한다.
-- 조회와 수정 모두 현재 회사 프로필 API와 동일하게 활성 회사 `ADMIN`만 허용한다.
-- 활성 ADMIN이 아니거나 다른 `companyId`를 요청하면 `CM005 COMPANY_ROLE_FORBIDDEN` 403으로 회사 존재 여부를 노출하지 않는다.
-- 권한 검증 뒤 회사가 없거나 soft-delete 상태면 `CO001 COMPANY_NOT_FOUND` 404를 사용한다.
-- enum 역직렬화 실패와 필수 PATCH 값 누락/null은 공통 `INVALID_INPUT_VALUE` 400 계약을 사용한다.
-- request/result/log/toString에 사업자번호나 회사 상세 정보는 새로 노출하지 않는다.
-- 외부 API 호출, retry, secret 변경은 없다.
+## 4. 최신 baseline에서 확인한 현재 구조
 
-## 10. 동시성·실패·rollback
+아래는 구현 선택이 아니라 현재 코드에서 검증한 출발점이다.
 
-- 회사 등록은 기존 account/proposal/identity lock 순서와 transaction을 유지한다.
-- 등록 과정의 후속 write가 하나라도 실패하면 선호값을 포함한 company 생성 전체가 rollback된다.
-- PATCH는 단일 scalar의 atomic update-returning이며 같은 값 재요청도 성공한다.
-- 동시 PATCH는 DB에 마지막으로 commit된 값이 최종값인 last-write-wins다. 별도 version/ETag은 이번 범위에 추가하지 않는다.
-- 앱 rollback은 새 nullable 컬럼을 무시하며 저장값은 보존한다.
+- `AdminBidNoticeListQueryService`는 현재 `BidNoticeQueryPort`로 공고 단위 page를 읽고, page의 distinct 공고 ID로 facts와 기초금액 summary를 결합한다.
+- `BidNoticeQueryPort`에는 이미 `findPage(BidNoticePageQuery): BidNoticePageResult`가 있다.
+- `BidNoticeQueryPersistenceAdapter`는 위 공개 조회 port를 구현하며 관리자 filter가 있을 때도 현재 page cardinality는 공고 단위다.
+- 관리자 query는 `BidNoticePageQuery.adminQuery`를 통해 기존 공통 조건과 관리자 확장 조건을 persistence에 전달한다.
+- `AdminBidNoticeQueryServicesTest.kt`가 `AdminBidNoticeListQueryService` constructor를 직접 생성한다.
+- 현재 `AdminBidNoticeListItemResponse`에는 `notice`, `management`만 있고 필수 `row`는 없다.
 
-## 11. 단일 PR slice 판단
+따라서 구현은 다음 제약을 만족해야 한다.
 
-MAT-120을 추가 child로 나누지 않는다.
+- 공개 목록의 공고 단위 `findPage` 결과와 관리자 펼쳐진 행 결과를 같은 의미로 취급하지 않는다.
+- 동일한 구현체에 메서드명과 parameter type이 같고 반환 타입만 다른 Kotlin 메서드를 만들지 않는다.
+- service constructor 또는 port 의존성이 바뀌면 실제 constructor 호출부와 Spring wiring을 함께 검증한다.
+- 계획서에 없는 새 내부 이름을 먼저 고정하지 않고 coding step 전략에서 현재 코드와 대안을 제시한다.
 
-- DB enum 저장만 merge하면 사용자 결과가 완성되지 않는다.
-- 등록 연결만 merge하면 기존 회사가 값을 관리할 수 없다.
-- 조회·수정만 merge하면 최초 onboarding 선택이 유실된다.
-- 한 scalar preference의 DB·등록·관리 API를 한 PR로 묶어야 acceptance criteria 하나가 완성되며 독립 rollback도 가능하다.
+## 5. 고정된 아키텍처·데이터 제약
 
-## 12. Allowed files
+- 관리자 목록의 count/page는 DB에서 펼쳐진 행 relation에 filter를 적용한 뒤 계산한다. 공고 page를 먼저 자르고 application 또는 Admin에서 펼치지 않는다.
+- count query와 page query는 같은 derived row 집합과 condition을 사용한다.
+- canonical identity는 active 기초금액·구매품목·최신 분류별 개찰결과에서 관찰된 실제 `bidClsfcNo`의 중복 제거 합집합이다.
+- canonical 분류가 없으면 active 공고를 보존하는 NOTICE singleton을 만든다.
+- 공사는 NOTICE scope 기초금액, 물품·용역 분류 행은 해당 CLASSIFICATION scope 기초금액을 사용한다.
+- page 이후 facts·지역·업종·결과·management 조회는 distinct 공고 ID를 이용한 set-based batch여야 하며 행별 query를 만들지 않는다.
+- jOOQ `Record`, generated table, derived field는 persistence adapter 밖으로 노출하지 않는다.
+- `row.kind`와 기존 `management.scope`는 서로 다른 의미로 유지한다.
+- 새 table, column, index, migration, backfill은 없다.
+
+## 6. 기초금액 availability 계약
+
+- 값이 있고 정상적인 row identity에 연결되면 `PROVIDED`와 실제 `baseAmount`를 반환한다.
+- complete snapshot 전이거나 해당 identity가 마지막 complete snapshot보다 새로 관찰됐으면 `NOT_EVALUATED`, `baseAmount=null`이다.
+- 정상 complete 결과가 해당 값을 제공하지 않았으면 `SOURCE_NOT_PROVIDED`, `baseAmount=null`이다.
+- 물품·용역 0분류 singleton은 catalog availability와 같은 complete snapshot 증거를 사용한다.
+- `knownClassificationCount=0`만으로 확정 0건이라고 판단하지 않는다.
+- 수집 미요청·대기·처리 중·부분 실패·실패는 기존 `management.displayState.baseAmount`의 status/reason/freshness로 구분한다.
+- 이전 정상 데이터가 stale 상태로 남는 기존 정책은 유지하며 실패를 이유로 확인된 행을 숨기거나 0원으로 만들지 않는다.
+- row identity, count, scope, availability와 값이 모순되면 조용히 보정하지 않고 내부 일관성 오류로 처리한다.
+
+## 7. Filter·sort·pagination 계약
+
+- 공고 공통 조건은 펼쳐진 각 행에 동일하게 적용한다.
+- `amountType=BASE_PRICE`의 min/max/presence와 `AMOUNT_DESC`는 행별 `baseAmount`에 적용한다. 한 분류만 조건을 만족하면 그 행만 반환한다.
+- `BUDGET`, `ESTIMATED_PRICE` 조건은 공고 공통 값에 적용한다.
+- 관리자 quick filter 중 BASE_PRICE 존재 여부를 사용하는 조건도 행 field를 기준으로 한다.
+- 기본 정렬과 기존 sort 의미는 유지하되 같은 정렬값에서는 공고 ID와 canonical `bidClsfcNo`의 숫자 의미 순서로 page 경계를 안정화한다.
+- `2`, `10`의 순서는 숫자 의미로 `2`, `10`이다. overflow 정수 변환에 의존하지 않는다.
+- 정상 empty page는 HTTP 200과 빈 `items`, 펼쳐진 행 기준 pagination metadata를 반환한다.
+
+## 8. Application·transaction·실패 경계
+
+- application은 이미 pagination된 행과 distinct 공고 facts를 조합하고 같은 공고의 management metadata를 재사용한다.
+- HTTP adapter가 raw row facts를 추론하거나 persistence 세부사항을 알지 않게 한다.
+- 기존 관리자 인증·인가, request binding과 `CommonResponse` envelope를 유지한다.
+- 기존 `@Transactional(readOnly = true, isolation = REPEATABLE_READ)` 안에서 count, page와 후속 facts를 같은 DB snapshot으로 읽는다.
+- 외부 API 호출, write, lock, retry, idempotency command를 추가하지 않는다.
+- 미수집·진행·부분 실패·실패는 정상 업무 상태이며 목록 전체 HTTP 500으로 승격하지 않는다.
+- malformed canonical identity, row/count/scope 불일치, page 공고 facts 누락은 내부 일관성 오류다.
+- 원천 exception, payload ID, 내부 SQL, secret을 응답이나 새 로그에 노출하지 않는다.
+
+## 9. 구현 에이전트가 결정할 사항
+
+다음은 승인된 제품 계약이 아니라 최신 코드를 확인한 구현 선택이다. 구현 에이전트는 각 coding step 전에 선택안과 이유를 제시하고 사용자 승인을 받는다.
+
+- 관리자 펼쳐진 행 조회 책임을 표현할 port·query·read model의 구성과 이름
+- 기존 persistence adapter에 책임을 추가할지 관리자 전용 adapter로 분리할지
+- derived row relation과 filter condition을 재사용·분리하는 구체적 방법
+- application service constructor와 mapper를 변경하는 정확한 방식
+- production 함수·helper·파일 분리와 이름
+- 기존 테스트를 확장할지 새 focused test class를 만들지
+- 각 coding step의 정확한 수정 파일과 focused validation command
+
+선택안은 공개 목록 계약 비변경, 컴파일 가능한 interface 구성, 책임 응집도, N+1 방지와 testability를 근거로 비교한다.
+
+## 10. PR slice 내부 coding step 결과
+
+coding step은 기술 계층이나 사전 scaffolding이 아니라 하나의 명확한 동작과 focused validation을 기준으로 나눈다. 구조 변경은 해당 동작을 완성하는 내부 작업으로 포함한다. 정확한 함수·타입·파일은 각 step 상세 전략에서 확정하며, 모든 checkpoint는 컴파일 가능하고 focused validation으로 증명할 수 있어야 한다.
+
+1. **`mat129-step1-classification-row-page` — 분류 행 page 조회**
+   - 공개 공고 page와 관리자 펼쳐진 행 page를 컴파일 가능한 별도 application↔persistence 경계로 분리한다.
+   - DB에서 canonical 분류 observation을 중복 제거하고 0분류 NOTICE singleton, 1/2+ 실제 CLASSIFICATION 행을 만든다.
+   - 같은 derived row 집합에 count와 page를 적용해 펼쳐진 행 기준 pagination을 제공한다.
+   - focused persistence 검증으로 0/1/2+, duplicate observation, empty page와 page boundary를 고정한다.
+2. **`mat129-step2-row-filter-sort` — 행별 filter와 안정 정렬**
+   - BASE_PRICE min/max/presence와 `AMOUNT_DESC`를 현재 분류 행 값에 적용해 조건을 만족하지 않는 형제 행을 제외한다.
+   - BUDGET, ESTIMATED_PRICE와 기존 공통 공고 조건은 같은 공고의 각 행에 동일하게 적용한다.
+   - 기존 주 정렬 뒤 공고 ID와 canonical `bidClsfcNo`의 `1/2/10` 숫자 의미 순서로 page 경계를 안정화한다.
+   - focused filter·persistence 검증으로 형제 행 누출, null ordering과 기존 filter 의미의 회귀를 막는다.
+3. **`mat129-step3-admin-list-contract` — 관리자 목록 API 계약 완성**
+   - pagination된 행과 현재 page의 distinct 공고 facts·management를 set-based로 결합하고 공고별 결과를 행마다 재사용한다.
+   - 각 행의 baseAmount availability와 collection state를 일관되게 해석해 필수 `notice + row + management` 응답으로 매핑한다.
+   - 실제 service constructor 호출부, Spring wiring, controller JSON과 OpenAPI 계약을 함께 갱신한다.
+   - focused service·controller·OpenAPI 검증으로 availability, JSON field·enum·nullability, 공개 목록 비회귀와 MAT-128 fixture 정합성을 확인한다.
+
+세 coding step이 끝나면 별도 coding step을 만들지 않고 implementation self-audit으로 승인 계약과 실제 diff를 검산한다. 전체 Backend test와 `ktlintCheck`는 inspect final QC에서 한 번 실행한다.
+
+## 11. 완료 조건 (`done_when`)
+
+- 0/1/2+ 분류가 승인된 행 생성 규칙대로 반환된다.
+- 같은 공고의 여러 분류 행에 원본 공고 공통 정보와 각각의 실제 `bidClsfcNo`, 기초금액 사실이 제공된다.
+- 펼쳐진 행 기준 `items`, `totalElements`, `totalPages`, `hasNext`, offset/limit이 일치한다.
+- BASE_PRICE filter/sort가 형제 분류를 잘못 포함하지 않는다.
+- 공통 filter와 BUDGET/ESTIMATED_PRICE 의미가 회귀하지 않는다.
+- 확정 0건과 미평가·진행·부분 실패·실패 상태가 구분된다.
+- 확인된 분류와 stale 정상 값을 숨기거나 0원으로 만들지 않는다.
+- 공고별 N+1 query가 없다.
+- 관리자 목록 응답에 필수 `row`가 OpenAPI와 JSON test에 노출된다.
+- 공개 공고 목록과 상세 API가 회귀하지 않는다.
+- MAT-128의 동결 fixture와 field·enum·nullability·pagination 의미가 일치한다.
+- 각 coding step의 focused validation과 최종 implementation self-audit이 통과한다.
+- inspect에서 전체 Backend test, `ktlintCheck`와 final diff QC가 통과한다.
+
+## 12. 제외 범위 (`non_goals`)
+
+- mate-admin, mate-frontend, mate-pipelines 수정
+- Admin table, mobile UI, 상세 화면 구현
+- 분류별 공식 공고명 수집 또는 이름 추론
+- 추천 API와 공개 공고 목록 의미 변경
+- 상세 section API 재설계
+- 새 DB schema, migration, backfill, 수집 payload·상태 전이 변경
+- cursor pagination 또는 endpoint version 추가
+- 운영 혼합 버전을 위한 구 응답 fallback
+
+## 13. 허용 경로 (`allowed_files`)
+
+정확한 파일 선택은 coding step 전략에서 승인받되 아래 경계를 넘지 않는다.
+
+### Production
 
 - `implementation_plan.md`
-- `docs/domain/bid-notice-filter-glossary.md`
-- `mate-api/src/main/resources/db/migration/V74__*.sql`
-- `mate-api/src/main/java/kr/co/mate/mate_api/domain/company/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/company/request/StrictPreferredBidNoticeAmountRangeDeserializer.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/companyregistration/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/companyregistration/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/companyregistration/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/companyregistration/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/companyregistration/**`
-- 신규 `companypreference` input/output/application/persistence package
-- 위 production 경계와 직접 대응하는 `mate-api/src/test/**` 테스트
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/adminnotice/list/**`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/adminnotice/**`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/notice/**` 중 기존 공개 조회와의 연결 경계
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/adminnotice/**`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/BidNoticeQueryResultMapper.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/AdminBidNoticeQueryController.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/response/AdminBidNoticeList*.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapter.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQuerySpecFactory.kt`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/adminfilter/**`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/adminlist/**`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/classification/**`
 
-## 13. PR slice 내부 coding steps
+### Test
 
-1. V74 nullable 컬럼과 허용값 CHECK constraint를 추가하고 migration 계약을 검증한다.
-2. enum과 연속·비중첩 내부 경계를 추가한다.
-3. 회사 등록 DTO→command→digest→persistence transaction에 nullable 선호값을 전달한다.
-4. 회사 ADMIN용 선호 조회 use case와 GET API를 추가한다.
-5. 회사 ADMIN용 선호 atomic 수정 use case와 PATCH API를 추가한다.
-6. MAT-13의 `estimated_price > 0`, min-inclusive/max-exclusive, no-fallback 계약을 도메인 문서에 기록한다.
-7. 등록 멱등성·transaction rollback·기존 NULL·ANY 구분·권한·잘못된 enum 회귀 테스트를 완성한다.
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/input/web/bid/AdminBidNoticeQueryControllerTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/adminnotice/**`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapterTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/adminfilter/**`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/adminlist/**`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/classification/**`
+- `mate-api/src/test/java/kr/co/mate/mate_api/global/config/OpenApiConfigTest.kt`
 
-## 14. Risk checks
+경계 밖 production 또는 test 변경이 필요하면 이유와 대안을 먼저 제시하고 계획 승인을 갱신한다.
 
-- `NULL`과 `ANY`가 mapper, DB, JSON에서 합쳐지지 않는다.
-- 최저 구간이 `estimated_price = 0` 공고를 포함하지 않는다는 후속 계약이 문서와 enum 경계에 남는다.
-- 구형 등록 요청의 필드 생략과 기존 v1 idempotency replay가 깨지지 않는다.
-- 같은 idempotency key의 다른 선호값이 replay 성공으로 처리되지 않는다.
-- 다른 회사 ID, AGENT, VIEWER, 종료 membership이 조회·수정할 수 없다.
-- company soft-delete row를 읽거나 갱신하지 않는다.
-- 새 nullable 컬럼 때문에 기존 회사 조회·등록이 실패하지 않는다.
-- 등록 transaction 중간 실패 시 선호값만 남지 않는다.
+## 14. 위험 검산 (`risk_checks`)
+
+- 동일 구현체에 반환 타입만 다른 동일 Kotlin 시그니처를 만들지 않는가
+- 실제 service constructor 호출부와 Spring wiring을 빠뜨리지 않는가
+- 존재하지 않는 테스트 파일이나 실행되지 않는 test pattern을 계획·증거에 사용하지 않는가
+- 분류 observation의 다중 projection join이 Cartesian duplicate를 만들지 않는가
+- 0분류 공고가 inner join으로 사라지지 않는가
+- count와 page가 다른 row 집합을 사용하지 않는가
+- 공고를 먼저 page 처리한 뒤 application에서 펼치지 않는가
+- 한 분류의 BASE_PRICE 일치로 형제 분류가 노출되지 않는가
+- `2`, `10` 정렬이 문자열 사전식 또는 overflow 변환으로 뒤집히지 않는가
+- `knownClassificationCount=0`을 complete snapshot 없이 확정 0건으로 판단하지 않는가
+- 부분 실패·실패에서 확인된 행과 stale 값을 숨기지 않는가
+- 같은 공고 facts·management를 행마다 다시 조회하지 않는가
+- `row.kind`와 `management.scope`를 합치지 않는가
+- 공개 목록·상세 API, 인증·인가, 안전한 query binding이 회귀하지 않는가
+- MAT-128과 MAT-129 한쪽만 운영에 배포되는 혼합 버전을 만들지 않는가
 
 ## 15. Validation
 
-Focused implementation validation:
+모든 Backend Gradle 명령은 repository root의 공통 wrapper로 순차 실행한다.
+
+현재 존재하는 focused command:
 
 ```bash
-.agents/bin/gradle-safe migrationTest --tests '*CompanyBidNoticePreferenceMigrationTest'
-.agents/bin/gradle-safe test --tests '*PreferredBidNoticeAmountRange*' --tests '*CompanyOnboardingRequestDigesterTest'
-.agents/bin/gradle-safe test --tests '*CompanyRegistrationControllerTest' --tests '*RegisterVerifiedCompanyServiceTest' --tests '*CompanyRegistrationPersistenceAdapterTest' --tests '*CompanyRegistrationPersistenceAdapterSecurityTest'
-.agents/bin/gradle-safe test --tests '*CompanyBidNoticePreference*'
+.agents/bin/gradle-safe test --tests '*AdminBidNoticeQueryControllerTest'
+.agents/bin/gradle-safe test --tests '*AdminBidNoticeQueryServicesTest'
+.agents/bin/gradle-safe test --tests '*AdminBidNoticeFilterConditionFactoryTest'
+.agents/bin/gradle-safe test --tests '*BidNoticeQueryPersistenceAdapterTest'
+.agents/bin/gradle-safe test --tests '*OpenApiConfigTest'
 ```
 
-Inspect full QC:
+구현 중 새 focused test class를 선택하면 해당 coding step 전략에서 정확한 class pattern을 추가한다. 각 step에서는 해당 동작의 focused command만 실행하고, implementation 종료 시 self-audit과 다음 diff 검산을 수행한다.
 
 ```bash
-.agents/bin/gradle-safe clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g
 git diff --check
 git diff --name-only
 ```
 
-## 16. 완료 조건
+inspect final QC에서는 Linear validation, 실제 변경 경로와 위험에 맞춰 다음 전체 검증을 한 번 실행한다.
 
-- 회사별 nullable 선호값과 명시적 `ANY`가 DB·도메인·JSON에서 구분된다.
-- 등록 요청의 값이 기존 회사 생성 transaction에서 유실 없이 저장된다.
-- 활성 회사 ADMIN만 자신의 회사 값을 조회·수정한다.
-- 기존 회사와 구형 등록 client가 nullable rollout 뒤에도 동작한다.
-- MAT-13 비교 기준과 UNKNOWN 처리 계약이 문서화된다.
-- focused validation과 inspect full QC가 통과한다.
-- mate-frontend, mate-admin, MAT-13 query는 변경되지 않는다.
+```bash
+.agents/bin/gradle-safe test
+.agents/bin/gradle-safe ktlintCheck
+git diff --check
+```
+
+PR CI는 clean environment에서 Backend full Gradle QC를 다시 수행한다.
+
+필수 test matrix:
+
+- 0/1/2+/중복 observation 행 identity와 count
+- `1/2/10` canonical 순서와 page boundary
+- BASE_PRICE min/max/presence/desc와 형제 행 제외
+- BUDGET/ESTIMATED/common filter의 형제 행 동일 적용
+- no snapshot, complete zero, observed-after-snapshot, provided, stale, partial/failed availability
+- malformed identity, count/scope/facts 불일치의 내부 일관성 실패
+- 공개 목록·상세와 unknown query 400 계약 비회귀
+- Backend controller JSON과 MAT-128 mapper fixture 정합성
+
+## 16. 배포·rollback
+
+- MAT-129 branch와 PR은 독립적으로 test, review, revert할 수 있다.
+- 운영 배포는 MAT-128 Admin과 같은 release에서 함께 수행한다.
+- 새 Admin 또는 새 Backend 한쪽만 사용하는 장기 혼합 버전을 허용하지 않는다.
+- rollback도 두 저장소를 같은 배포 창에서 이전 계약으로 되돌린다.
+- schema와 저장 데이터 변경이 없으므로 MAT-129 rollback에는 데이터 복구가 없다.
+
+## 17. Wiki Update Check
+
+Backend와 Admin 연동이 merge된 뒤 `mate-docs` 별도 slice에서 다음 장기 계약을 갱신한다.
+
+- canonical classification identity와 active projection 합집합
+- 관리자 목록의 분류 기준 표시 행과 pagination
+- 0/1/다중 분류와 complete snapshot availability 의미
+
+MAT-129 구현 PR에는 다른 repository 문서 수정을 섞지 않는다.
+
+## 18. 승인 gate
+
+0/1/2+ 행 규칙과 `MAT-128-MAT-129/admin-bid-notice-flat-row/v1` 제품·API 계약은 기존 사용자 승인을 유지한다. 이번 승인본은 내부 구현 추측을 제거하고 최신 코드 제약, coding-step 판단 경계, 실제 테스트 경로를 바로잡았다.
+
+사용자가 재작성된 계획을 승인했다. `status: approved`, `readiness: ready`, `phase: approved`로 기록하며, implement workflow에서는 첫 coding step의 구체적인 파일·타입·메서드·검증 전략을 먼저 제시하고 해당 step 승인을 받은 뒤 편집을 시작한다.

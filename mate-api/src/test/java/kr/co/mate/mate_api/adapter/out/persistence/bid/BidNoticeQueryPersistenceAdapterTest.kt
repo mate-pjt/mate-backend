@@ -1,7 +1,9 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountPresence
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountType
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeDataQualityFlag
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeEligibilityFlag
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListSort
@@ -11,6 +13,8 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.BidNoticeQueryUseCa
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.baseamount.AdminBidNoticeBaseAmountSummaryPort
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowPageQuery
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitIndustryIndexPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitIndustryIndexSyncCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
@@ -65,6 +69,9 @@ class BidNoticeQueryPersistenceAdapterTest {
     private lateinit var baseAmountSummaryPort: AdminBidNoticeBaseAmountSummaryPort
 
     @Autowired
+    private lateinit var adminBidNoticeListRowQueryPort: AdminBidNoticeListRowQueryPort
+
+    @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
 
     @BeforeEach
@@ -95,6 +102,345 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(result.items)
             .extracting<Long> { it.id }
             .containsExactly(4L, 2L, 1L, 3L)
+    }
+
+    @Test
+    @DisplayName("관리자 표시 행은 0분류 singleton과 canonical 분류를 펼친 뒤 안정적으로 page를 나눈다")
+    fun findAdminRowPage_expandsClassificationsBeforePagination() {
+        insertNotice(
+            id = 1L,
+            bidNtceNo = "CONSTRUCTION",
+            bidType = BidType.CONSTRUCTION,
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 321L,
+        )
+        insertNotice(id = 2L, bidNtceNo = "GOODS-ZERO", bidType = BidType.GOODS)
+        insertNotice(id = 3L, bidNtceNo = "SERVICE-ONE", bidType = BidType.SERVICE)
+        insertNotice(id = 4L, bidNtceNo = "GOODS-MULTI", bidType = BidType.GOODS)
+        insertResult(
+            bidNoticeId = 3L,
+            id = 301L,
+            bidClassificationNo = "7",
+            status = BidNoticeResultStatus.OPENED,
+            actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"),
+        )
+        insertClassificationBaseAmounts(4L, "GOODS-MULTI", "00", 100L, 200L)
+        insertPurchaseItemObservation(
+            bidNoticeId = 4L,
+            bidClassificationNo = "2",
+            createdAt = closeAt("2026-06-18T10:00:00+09:00"),
+        )
+        insertResult(
+            bidNoticeId = 4L,
+            id = 401L,
+            bidClassificationNo = "2",
+            status = BidNoticeResultStatus.OPENED,
+            actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"),
+            createdAt = closeAt("2026-06-19T10:00:00+09:00"),
+        )
+        insertResult(
+            bidNoticeId = 4L,
+            id = 402L,
+            bidClassificationNo = "10",
+            status = BidNoticeResultStatus.OPENED,
+            actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"),
+        )
+
+        val firstPage = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(page = 0, size = 4))
+        val secondPage = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(page = 1, size = 4))
+        val emptyPage = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(page = 2, size = 4))
+
+        assertThat(firstPage.totalElements).isEqualTo(6)
+        assertThat(secondPage.totalElements).isEqualTo(6)
+        assertThat(emptyPage.totalElements).isEqualTo(6)
+        assertThat(emptyPage.items).isEmpty()
+        assertThat(firstPage.items.map { it.notice.id to it.bidClsfcNo })
+            .containsExactly(1L to null, 2L to null, 3L to "7", 4L to "1")
+        assertThat(secondPage.items.map { it.notice.id to it.bidClsfcNo })
+            .containsExactly(4L to "2", 4L to "10")
+        assertThat(firstPage.items.map { it.knownClassificationCount })
+            .containsExactly(0, 0, 1, 3)
+        assertThat(secondPage.items)
+            .extracting<Int> { it.knownClassificationCount }
+            .containsOnly(3)
+        assertThat(firstPage.items.map { it.baseAmount })
+            .containsExactly(321L, null, null, 100L)
+        assertThat(secondPage.items.map { it.baseAmount })
+            .containsExactly(200L, null)
+        assertThat(secondPage.items.first().observedAt)
+            .isEqualTo(closeAt("2026-06-18T10:00:00+09:00"))
+        assertThat(firstPage.items).allSatisfy { row ->
+            if (row.bidClsfcNo == null) {
+                assertThat(row.observedAt).isNull()
+            } else {
+                assertThat(row.observedAt).isNotNull()
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("관리자 행 BASE_PRICE 범위는 현재 분류 값만 포함한다")
+    fun findAdminRowPage_basePriceRange_excludesNonMatchingSiblings() {
+        insertNotice(id = 1L, bidNtceNo = "RANGE", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(1L, "RANGE", "00", "1" to 100L, "2" to 200L, "10" to 300L)
+        insertResult(1L, 101L, "20", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"))
+
+        val minOnly = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(amountMin = 200L))
+        val maxOnly = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(amountMax = 200L))
+        val both = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(amountMin = 150L, amountMax = 250L))
+
+        assertThat(minOnly.items.map { it.bidClsfcNo }).containsExactly("2", "10")
+        assertThat(maxOnly.items.map { it.bidClsfcNo }).containsExactly("1", "2")
+        assertThat(both.items.map { it.bidClsfcNo }).containsExactly("2")
+        assertThat(minOnly.totalElements).isEqualTo(2)
+        assertThat(maxOnly.totalElements).isEqualTo(2)
+        assertThat(both.totalElements).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("관리자 행 BASE_PRICE 0원 경계는 null sibling과 구분해 값으로 필터한다")
+    fun findAdminRowPage_zeroBasePrice_isProvidedRangeValue() {
+        insertNotice(id = 1L, bidNtceNo = "ZERO-AMOUNT", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(1L, "ZERO-AMOUNT", "00", "1" to 0L)
+        insertResult(
+            bidNoticeId = 1L,
+            id = 101L,
+            bidClassificationNo = "2",
+            status = BidNoticeResultStatus.OPENED,
+            actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"),
+        )
+
+        val result =
+            adminBidNoticeListRowQueryPort.findPage(
+                adminRowPageQuery(amountMin = 0L, amountMax = 0L),
+            )
+
+        assertThat(result.items.map { it.bidClsfcNo to it.baseAmount }).containsExactly("1" to 0L)
+        assertThat(result.totalElements).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("관리자 공고 금액 조건은 일치하는 공고의 모든 분류 행에 적용한다")
+    fun findAdminRowPage_noticeAmountRange_appliesToAllSiblings() {
+        insertNotice(
+            id = 1L,
+            bidNtceNo = "NOTICE-AMOUNT-1",
+            bidType = BidType.GOODS,
+            budgetAmount = 1_000L,
+            estimatedPrice = 9_000L,
+        )
+        insertNotice(
+            id = 2L,
+            bidNtceNo = "NOTICE-AMOUNT-2",
+            bidType = BidType.GOODS,
+            budgetAmount = 3_000L,
+            estimatedPrice = 5_000L,
+        )
+        insertClassificationBaseAmountsByIdentity(1L, "NOTICE-AMOUNT-1", "00", "1" to 100L, "2" to 200L, "10" to 300L)
+        insertClassificationBaseAmountsByIdentity(2L, "NOTICE-AMOUNT-2", "00", "1" to 400L, "2" to 500L, "10" to 600L)
+
+        val budget =
+            adminBidNoticeListRowQueryPort.findPage(
+                adminRowPageQuery(
+                    amountType = AdminBidNoticeAmountType.BUDGET,
+                    amountMin = 2_500L,
+                    amountMax = 3_500L,
+                ),
+            )
+        val estimatedPrice =
+            adminBidNoticeListRowQueryPort.findPage(
+                adminRowPageQuery(
+                    amountType = AdminBidNoticeAmountType.ESTIMATED_PRICE,
+                    amountMin = 8_500L,
+                    amountMax = 9_500L,
+                ),
+            )
+
+        assertThat(budget.items.map { it.notice.id to it.bidClsfcNo })
+            .containsExactly(2L to "1", 2L to "2", 2L to "10")
+        assertThat(budget.totalElements).isEqualTo(3)
+        assertThat(estimatedPrice.items.map { it.notice.id to it.bidClsfcNo })
+            .containsExactly(1L to "1", 1L to "2", 1L to "10")
+        assertThat(estimatedPrice.totalElements).isEqualTo(3)
+    }
+
+    @Test
+    @DisplayName("관리자 행 BASE_PRICE presence는 singleton과 현재 분류 null을 구분한다")
+    fun findAdminRowPage_basePricePresence_usesCurrentRowValue() {
+        insertNotice(
+            id = 1L,
+            bidNtceNo = "CONSTRUCTION-HAS",
+            bidType = BidType.CONSTRUCTION,
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 321L,
+        )
+        insertNotice(id = 2L, bidNtceNo = "GOODS-ZERO", bidType = BidType.GOODS)
+        insertNotice(id = 3L, bidNtceNo = "GOODS-MIXED", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(3L, "GOODS-MIXED", "00", "1" to 100L)
+        insertResult(3L, 301L, "2", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"))
+
+        val hasValue =
+            adminBidNoticeListRowQueryPort.findPage(
+                adminRowPageQuery(amountPresence = AdminBidNoticeAmountPresence.HAS_VALUE),
+            )
+        val missing =
+            adminBidNoticeListRowQueryPort.findPage(
+                adminRowPageQuery(amountPresence = AdminBidNoticeAmountPresence.MISSING),
+            )
+
+        assertThat(hasValue.items.map { it.notice.id to it.bidClsfcNo }).containsExactly(1L to null, 3L to "1")
+        assertThat(missing.items.map { it.notice.id to it.bidClsfcNo }).containsExactly(2L to null, 3L to "2")
+    }
+
+    @Test
+    @DisplayName("관리자 금액 품질 조건은 값 없는 현재 분류 행만 반환한다")
+    fun findAdminRowPage_baseAmountQualityFilters_excludeValuedSibling() {
+        insertNotice(
+            id = 1L,
+            bidNtceNo = "MISSING-AMOUNT",
+            noticeName = "missing amount",
+            bidType = BidType.GOODS,
+            budgetAmount = null,
+            estimatedPrice = null,
+        )
+        insertClassificationBaseAmountsByIdentity(1L, "MISSING-AMOUNT", "00", "1" to 100L)
+        insertResult(1L, 101L, "2", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"))
+        insertNotice(id = 2L, bidNtceNo = "PUBLISHED-MISSING", noticeName = "published missing", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(2L, "PUBLISHED-MISSING", "00", "1" to 100L)
+        insertResult(2L, 201L, "2", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"))
+        insertNotice(id = 3L, bidNtceNo = "QUICK-MISSING", noticeName = "quick missing", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(3L, "QUICK-MISSING", "00", "1" to 100L)
+        insertResult(3L, 301L, "2", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"))
+        jdbcTemplate.update("UPDATE bid_notice_base_amount_collection_states SET publication_status='UNCHECKED' WHERE bid_notice_id=3")
+
+        val missingAmount =
+            adminBidNoticeListRowQueryPort.findPage(
+                adminRowPageQuery(
+                    keyword = "missing amount",
+                    amountType = AdminBidNoticeAmountType.ESTIMATED_PRICE,
+                    dataQualityFlags = setOf(AdminBidNoticeDataQualityFlag.MISSING_AMOUNT),
+                ),
+            )
+        val publishedMissing =
+            adminBidNoticeListRowQueryPort.findPage(
+                adminRowPageQuery(
+                    keyword = "published missing",
+                    dataQualityFlags = setOf(AdminBidNoticeDataQualityFlag.PUBLISHED_BASE_PRICE_MISSING),
+                ),
+            )
+        val quickMissing =
+            adminBidNoticeListRowQueryPort.findPage(
+                adminRowPageQuery(keyword = "quick missing", quickFilters = setOf(AdminBidNoticeQuickFilter.BASE_AMOUNT_MISSING)),
+            )
+
+        assertThat(missingAmount.items.map { it.bidClsfcNo }).containsExactly("2")
+        assertThat(publishedMissing.items.map { it.bidClsfcNo }).containsExactly("2")
+        assertThat(quickMissing.items.map { it.bidClsfcNo }).containsExactly("2")
+        assertThat(listOf(missingAmount.totalElements, publishedMissing.totalElements, quickMissing.totalElements)).containsOnly(1L)
+    }
+
+    @Test
+    @DisplayName("모든 관리자 행 sort는 동일 주값에서 ID와 canonical 분류 순서를 유지한다")
+    fun findAdminRowPage_allSorts_preserveIdAndCanonicalTieBreaks() {
+        insertNotice(id = 1L, bidNtceNo = "SORT-1", bidType = BidType.GOODS)
+        insertNotice(id = 2L, bidNtceNo = "SORT-2", bidType = BidType.GOODS)
+        insertNotice(id = 3L, bidNtceNo = "SORT-NULL", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(1L, "SORT-1", "00", "1" to 100L, "2" to 100L, "10" to 100L)
+        insertClassificationBaseAmountsByIdentity(2L, "SORT-2", "00", "1" to 100L, "2" to 100L, "10" to 100L)
+        insertResult(3L, 301L, "1", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"))
+        jdbcTemplate.update("UPDATE bid_notices SET updated_at=?", closeAt("2026-06-20T10:00:00+09:00"))
+        val expectedValued = listOf(1L to "1", 1L to "2", 1L to "10", 2L to "1", 2L to "2", 2L to "10")
+
+        AdminBidNoticeListSort.entries.forEach { sort ->
+            val result = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(sort = sort, size = 20))
+            val identities = result.items.map { it.notice.id to it.bidClsfcNo }
+
+            if (sort == AdminBidNoticeListSort.AMOUNT_DESC) {
+                assertThat(identities.take(6)).containsExactlyElementsOf(expectedValued)
+                assertThat(identities.last()).isEqualTo(3L to "1")
+            } else {
+                assertThat(identities).containsExactlyElementsOf(expectedValued + (3L to "1"))
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("canonical 분류 정렬은 Long 범위를 넘는 번호도 숫자 의미와 최대 길이로 정렬한다")
+    fun findAdminRowPage_canonicalSort_doesNotDependOnIntegerConversion() {
+        insertNotice(id = 1L, bidNtceNo = "SORT-OVERFLOW", bidType = BidType.GOODS)
+        val identities =
+            listOf(
+                "9",
+                "10",
+                "9223372036854775808",
+                "18446744073709551616",
+                "99999999999999999999999999999999999999999999999999",
+            )
+        identities.reversed().forEachIndexed { index, identity ->
+            insertResult(
+                bidNoticeId = 1L,
+                id = 500L + index,
+                bidClassificationNo = identity,
+                status = BidNoticeResultStatus.OPENED,
+                actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"),
+            )
+        }
+
+        val result = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(size = 20))
+
+        assertThat(result.items.map { it.bidClsfcNo }).containsExactlyElementsOf(identities)
+        assertThat(result.totalElements).isEqualTo(identities.size.toLong())
+    }
+
+    @Test
+    @DisplayName("soft delete된 분류 관찰은 canonical 행과 known count에서 모두 제외한다")
+    fun findAdminRowPage_softDeletedObservations_doNotCreateRows() {
+        insertNotice(id = 1L, bidNtceNo = "SOFT-DELETED", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(1L, "SOFT-DELETED", "00", "1" to 100L, "2" to 200L)
+        insertPurchaseItemObservation(1L, "3", closeAt("2026-06-18T10:00:00+09:00"))
+        insertResult(
+            bidNoticeId = 1L,
+            id = 401L,
+            bidClassificationNo = "4",
+            status = BidNoticeResultStatus.OPENED,
+            actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"),
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notice_base_amounts SET deleted_at=? WHERE bid_notice_id=1 AND bid_classification_no='2'",
+            closeAt("2026-07-02T10:00:00+09:00"),
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notice_purchase_items SET deleted_at=? WHERE bid_notice_id=1 AND bid_clsfc_no='3'",
+            closeAt("2026-07-02T10:00:00+09:00"),
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notice_results SET deleted_at=? WHERE bid_notice_id=1 AND bid_clsfc_no='4'",
+            closeAt("2026-07-02T10:00:00+09:00"),
+        )
+
+        val result = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery())
+
+        assertThat(result.items.map { it.bidClsfcNo }).containsExactly("1")
+        assertThat(result.items.single().knownClassificationCount).isEqualTo(1)
+        assertThat(result.totalElements).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("관리자 행 filter 뒤 count와 page는 같은 행 집합을 사용한다")
+    fun findAdminRowPage_filteredPagination_usesSameRowSet() {
+        insertNotice(id = 1L, bidNtceNo = "PAGE-1", bidType = BidType.GOODS)
+        insertNotice(id = 2L, bidNtceNo = "PAGE-2", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(1L, "PAGE-1", "00", "1" to 100L, "2" to 200L)
+        insertClassificationBaseAmountsByIdentity(2L, "PAGE-2", "00", "1" to 175L, "2" to 300L)
+
+        val first = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(page = 0, size = 1, amountMin = 150L, amountMax = 200L))
+        val second = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(page = 1, size = 1, amountMin = 150L, amountMax = 200L))
+        val empty = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(page = 2, size = 1, amountMin = 150L, amountMax = 200L))
+
+        assertThat(first.items.map { it.notice.id to it.bidClsfcNo }).containsExactly(1L to "2")
+        assertThat(second.items.map { it.notice.id to it.bidClsfcNo }).containsExactly(2L to "1")
+        assertThat(empty.items).isEmpty()
+        assertThat(listOf(first.totalElements, second.totalElements, empty.totalElements)).containsOnly(2L)
     }
 
     @Test
@@ -1199,6 +1545,33 @@ class BidNoticeQueryPersistenceAdapterTest {
             adminQuery = adminQuery,
         )
 
+    private fun adminRowPageQuery(
+        page: Int = 0,
+        size: Int = 20,
+        keyword: String? = null,
+        amountType: AdminBidNoticeAmountType = AdminBidNoticeAmountType.BASE_PRICE,
+        amountMin: Long? = null,
+        amountMax: Long? = null,
+        amountPresence: AdminBidNoticeAmountPresence? = null,
+        dataQualityFlags: Set<AdminBidNoticeDataQualityFlag> = emptySet(),
+        quickFilters: Set<AdminBidNoticeQuickFilter> = emptySet(),
+        sort: AdminBidNoticeListSort = AdminBidNoticeListSort.BID_CLOSE_ASC,
+    ): AdminBidNoticeListRowPageQuery =
+        AdminBidNoticeListRowPageQuery(
+            noticeQuery = pageQuery(keyword = keyword, page = page, size = size),
+            adminQuery =
+                AdminBidNoticeListQuery(
+                    publicQuery = BidNoticeListQuery(keyword = keyword, page = page, size = size),
+                    amountType = amountType,
+                    amountMin = amountMin,
+                    amountMax = amountMax,
+                    amountPresence = amountPresence,
+                    dataQualityFlags = dataQualityFlags,
+                    quickFilters = quickFilters,
+                    sort = sort,
+                ),
+        )
+
     private fun insertNotice(
         id: Long,
         bidNtceNo: String,
@@ -1464,6 +1837,72 @@ class BidNoticeQueryPersistenceAdapterTest {
             closeAt("2026-06-30T10:00:00+09:00"),
             payloadId,
             bidNoticeId,
+        )
+    }
+
+    private fun insertClassificationBaseAmountsByIdentity(
+        bidNoticeId: Long,
+        bidNtceNo: String,
+        bidNtceOrd: String,
+        vararg amounts: Pair<String, Long>,
+    ) {
+        val payloadId = insertBaseAmountSourcePayload(bidNoticeId, bidNtceNo, bidNtceOrd)
+        amounts.forEachIndexed { index, (identity, amount) ->
+            jdbcTemplate.update(
+                """
+                INSERT INTO bid_notice_base_amounts (
+                    bid_notice_id, scope, bid_classification_no, base_amount,
+                    source_input_at, source_payload_id, created_at
+                ) VALUES (?, 'CLASSIFICATION', ?, ?, ?, ?, ?)
+                """.trimIndent(),
+                bidNoticeId,
+                identity,
+                amount,
+                closeAt("2026-06-20T10:00:00+09:00"),
+                payloadId,
+                closeAt("2026-06-${20 + index}T10:00:00+09:00"),
+            )
+        }
+        jdbcTemplate.update(
+            """
+            UPDATE bid_notice_base_amount_collection_states
+               SET publication_status='PUBLISHED',
+                   last_complete_snapshot_at=?,
+                   last_complete_source_payload_id=?
+             WHERE bid_notice_id=?
+            """.trimIndent(),
+            closeAt("2026-06-30T10:00:00+09:00"),
+            payloadId,
+            bidNoticeId,
+        )
+    }
+
+    private fun insertPurchaseItemObservation(
+        bidNoticeId: Long,
+        bidClassificationNo: String,
+        createdAt: OffsetDateTime,
+    ) {
+        val target = attachPurchaseItemSourceJob(bidNoticeId, "PROCESSED")
+        val payloadId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    "SELECT source_payload_id FROM bid_notice_purchase_item_target_payloads WHERE target_id = ?",
+                    Long::class.java,
+                    target.targetId,
+                ),
+            )
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_purchase_items (
+                bid_notice_id, bid_clsfc_no, product_sequence_no,
+                last_source_payload_id, last_target_id, created_at
+            ) VALUES (?, ?, 1, ?, ?, ?)
+            """.trimIndent(),
+            bidNoticeId,
+            bidClassificationNo,
+            payloadId,
+            target.targetId,
+            createdAt,
         )
     }
 
@@ -2273,6 +2712,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         successfulBidAmount: BigDecimal? = null,
         successfulBidRate: BigDecimal? = null,
         participantCount: Int? = null,
+        createdAt: OffsetDateTime = closeAt("2026-06-22T09:00:00+09:00"),
     ) {
         jdbcTemplate.update(
             """
@@ -2287,8 +2727,9 @@ class BidNoticeQueryPersistenceAdapterTest {
                 winner_name,
                 successful_bid_amount,
                 successful_bid_rate,
-                participant_count
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                participant_count,
+                created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             id,
             bidNoticeId,
@@ -2301,6 +2742,7 @@ class BidNoticeQueryPersistenceAdapterTest {
             successfulBidAmount,
             successfulBidRate,
             participantCount,
+            createdAt,
         )
     }
 

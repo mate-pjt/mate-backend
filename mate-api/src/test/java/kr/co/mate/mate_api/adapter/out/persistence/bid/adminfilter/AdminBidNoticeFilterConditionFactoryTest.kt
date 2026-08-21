@@ -36,6 +36,7 @@ class AdminBidNoticeFilterConditionFactoryTest {
             matchesRequestedRange = DSL.field(DSL.name("bid_notice_base_amounts", "matches_requested_range"), Boolean::class.java),
         )
     private val evaluatedAt = OffsetDateTime.parse("2026-08-14T09:30:00+09:00")
+    private val rowBaseAmount = DSL.field(DSL.name("admin_rows", "base_amount"), Long::class.java)
 
     @Test
     @DisplayName("일정과 날짜 필터는 선택한 업무 시각 필드를 경계 포함 조건으로 변환한다")
@@ -188,6 +189,70 @@ class AdminBidNoticeFilterConditionFactoryTest {
                 ).toString()
 
         assertThat(sql).contains("UNKNOWN", "HAS_ROWS", "not exists")
+    }
+
+    @Test
+    @DisplayName("행 BASE_PRICE 조건은 존재하는 범위 경계와 현재 행 값만 사용한다")
+    fun conditionForRow_basePrice_usesSafeRangeAndCurrentRow() {
+        val minOnly =
+            factory
+                .conditionForRow(
+                    query(amountMin = 10_000, amountPresence = AdminBidNoticeAmountPresence.HAS_VALUE),
+                    evaluatedAt,
+                    rowBaseAmount,
+                ).toString()
+        val maxOnly = factory.conditionForRow(query(amountMax = 20_000), evaluatedAt, rowBaseAmount).toString()
+
+        assertThat(minOnly).contains("admin_rows", "base_amount", ">=", "is not null").doesNotContain("matches_requested_range")
+        assertThat(minOnly).doesNotContain("<=")
+        assertThat(maxOnly).contains("admin_rows", "base_amount", "<=").doesNotContain(">=")
+    }
+
+    @Test
+    @DisplayName("행 금액 품질 조건은 공고 금액과 현재 행 값의 기존 논리를 유지한다")
+    fun conditionForRow_baseAmountQuality_preservesContracts() {
+        AdminBidNoticeAmountType.entries.forEach { amountType ->
+            val missingAmount =
+                factory
+                    .conditionForRow(
+                        query(amountType = amountType, dataQualityFlags = setOf(AdminBidNoticeDataQualityFlag.MISSING_AMOUNT)),
+                        evaluatedAt,
+                        rowBaseAmount,
+                    ).toString()
+            assertThat(missingAmount).contains("budget_amount", "estimated_price", "admin_rows", "base_amount", "is null")
+        }
+
+        val publishedMissing =
+            factory
+                .conditionForRow(
+                    query(dataQualityFlags = setOf(AdminBidNoticeDataQualityFlag.PUBLISHED_BASE_PRICE_MISSING)),
+                    evaluatedAt,
+                    rowBaseAmount,
+                ).toString()
+        val quickMissing =
+            factory
+                .conditionForRow(
+                    query(quickFilters = setOf(AdminBidNoticeQuickFilter.BASE_AMOUNT_MISSING)),
+                    evaluatedAt,
+                    rowBaseAmount,
+                ).toString()
+
+        assertThat(publishedMissing).contains("PUBLISHED", "admin_rows", "base_amount", "not", "is not null")
+        assertThat(quickMissing).contains("PUBLISHED", "admin_rows", "base_amount", "not", "is not null", "not exists")
+    }
+
+    @Test
+    @DisplayName("행 정렬 factory는 모든 관리자 sort에 주 정렬과 ID ASC만 반환한다")
+    fun sortFieldsForRow_allSorts_returnPrimaryAndIdOnly() {
+        AdminBidNoticeListSort.entries.forEach { sort ->
+            val fields = factory.sortFieldsForRow(query(sort = sort), rowBaseAmount)
+
+            assertThat(fields).hasSize(2)
+            assertThat(fields.last().toString()).contains("id", "asc")
+        }
+        assertThat(
+            factory.sortFieldsForRow(query(sort = AdminBidNoticeListSort.AMOUNT_DESC), rowBaseAmount).first().toString(),
+        ).contains("admin_rows", "base_amount", "desc", "nulls last")
     }
 
     private fun query(

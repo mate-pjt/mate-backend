@@ -28,7 +28,7 @@ class AdminBidNoticeQueryController(
     private val managementUseCase: AdminBidNoticeManagementQueryUseCase,
     private val queryParameterValidator: AdminBidNoticeListQueryParameterValidator,
 ) {
-    /** 공고 수 pagination을 유지하며 관리자 공고 목록과 공고 단위 기초금액 summary metadata를 조회한다. */
+    /** 표시 행 pagination을 유지하며 관리자 공고 목록과 공고 단위 관리 metadata를 조회한다. */
     @GetMapping(produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getBidNotices(
         @Valid @ModelAttribute request: AdminBidNoticeListRequest,

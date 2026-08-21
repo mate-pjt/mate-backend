@@ -58,6 +58,20 @@ class AdminBidNoticeFilterConditionFactory(
         query: AdminBidNoticeListQuery,
         evaluatedAt: OffsetDateTime,
         baseAmountAggregate: AdminBidNoticeBaseAmountAggregate? = null,
+    ): Condition = condition(query, evaluatedAt, baseAmountAggregate?.toQuerySource())
+
+    /** 관리자 표시 행 조건에서 BASE_PRICE 의미를 현재 행의 raw 값으로 전환한다. */
+    internal fun conditionForRow(
+        query: AdminBidNoticeListQuery,
+        evaluatedAt: OffsetDateTime,
+        rowBaseAmount: Field<Long?>,
+    ): Condition = condition(query, evaluatedAt, rowQuerySource(query, rowBaseAmount))
+
+    /** 관리자 조건 의미는 공유하고 기초금액 해석만 공고 aggregate 또는 현재 행 source로 전환한다. */
+    private fun condition(
+        query: AdminBidNoticeListQuery,
+        evaluatedAt: OffsetDateTime,
+        baseAmountSource: BaseAmountQuerySource?,
     ): Condition {
         var condition: Condition = DSL.noCondition()
 
@@ -70,7 +84,7 @@ class AdminBidNoticeFilterConditionFactory(
         if (query.eligibilityFlags.isNotEmpty()) {
             condition = condition.and(query.eligibilityFlags.map(::eligibilityCondition).reduce(Condition::or))
         }
-        condition = condition.and(amountCondition(query, baseAmountAggregate))
+        condition = condition.and(amountCondition(query, baseAmountSource))
         query.lowerBoundRateMin?.let { condition = condition.and(BID_NOTICES.LOWER_BOUND_RATE.ge(it)) }
         query.lowerBoundRateMax?.let { condition = condition.and(BID_NOTICES.LOWER_BOUND_RATE.le(it)) }
         condition = condition.and(baseAmountStatusCondition(query.baseAmountStatuses))
@@ -78,12 +92,12 @@ class AdminBidNoticeFilterConditionFactory(
         condition = condition.and(participationStatusCondition(query.participationRegionStatuses))
         condition = condition.and(regionMappingStatusCondition(query.regionMappingStatuses))
         if (query.dataQualityFlags.isNotEmpty()) {
-            condition = condition.and(query.dataQualityFlags.map { dataQualityCondition(it, baseAmountAggregate) }.reduce(Condition::or))
+            condition = condition.and(query.dataQualityFlags.map { dataQualityCondition(it, baseAmountSource) }.reduce(Condition::or))
         }
         if (query.quickFilters.isNotEmpty()) {
             condition =
                 condition.and(
-                    query.quickFilters.map { quickFilterCondition(it, evaluatedAt, baseAmountAggregate) }.reduce(Condition::or),
+                    query.quickFilters.map { quickFilterCondition(it, evaluatedAt, baseAmountSource) }.reduce(Condition::or),
                 )
         }
         return condition
@@ -93,6 +107,18 @@ class AdminBidNoticeFilterConditionFactory(
     fun sortFields(
         query: AdminBidNoticeListQuery,
         baseAmountAggregate: AdminBidNoticeBaseAmountAggregate? = null,
+    ): List<SortField<*>> = sortFields(query, baseAmountAggregate?.toQuerySource())
+
+    /** 관리자 표시 행 정렬에서 BASE_PRICE 주 정렬을 현재 행 값으로 전환한다. */
+    internal fun sortFieldsForRow(
+        query: AdminBidNoticeListQuery,
+        rowBaseAmount: Field<Long?>,
+    ): List<SortField<*>> = sortFields(query, rowQuerySource(query, rowBaseAmount))
+
+    /** 선택 금액 source로 주 정렬을 만들고 모든 관리자 정렬에 공고 ID tie-break를 보존한다. */
+    private fun sortFields(
+        query: AdminBidNoticeListQuery,
+        baseAmountSource: BaseAmountQuerySource?,
     ): List<SortField<*>> =
         when (query.sort) {
             AdminBidNoticeListSort.BID_CLOSE_ASC ->
@@ -102,7 +128,7 @@ class AdminBidNoticeFilterConditionFactory(
             AdminBidNoticeListSort.UPDATED_DESC ->
                 listOf(BID_NOTICES.UPDATED_AT.desc().nullsLast(), BID_NOTICES.ID.asc())
             AdminBidNoticeListSort.AMOUNT_DESC ->
-                listOf(amountField(query.amountType, baseAmountAggregate).desc().nullsLast(), BID_NOTICES.ID.asc())
+                listOf(amountField(query.amountType, baseAmountSource).desc().nullsLast(), BID_NOTICES.ID.asc())
         }
 
     private fun scheduleCondition(
@@ -176,30 +202,31 @@ class AdminBidNoticeFilterConditionFactory(
             AdminBidNoticeEligibilityFlag.DETAILED_BID -> BID_NOTICES.IS_DETAILED_BID.isTrue
         }
 
+    /** BASE_PRICE는 source가 조립한 안전한 범위를, 다른 금액은 공고 field 범위를 적용한다. */
     private fun amountCondition(
         query: AdminBidNoticeListQuery,
-        baseAmountAggregate: AdminBidNoticeBaseAmountAggregate?,
+        baseAmountSource: BaseAmountQuerySource?,
     ): Condition {
         if (query.amountMin == null && query.amountMax == null && query.amountPresence == null) return DSL.noCondition()
         if (query.amountType == AdminBidNoticeAmountType.BASE_PRICE) {
-            val aggregate = requireBaseAmountAggregate(baseAmountAggregate)
+            val source = requireBaseAmountSource(baseAmountSource)
             var condition: Condition = DSL.noCondition()
             if (query.amountMin != null || query.amountMax != null) {
-                condition = condition.and(aggregate.matchesRequestedRange.isTrue)
+                condition = condition.and(source.matchesRequestedRange)
             }
             query.amountPresence?.let {
                 condition =
                     condition.and(
                         if (it == AdminBidNoticeAmountPresence.HAS_VALUE) {
-                            aggregate.maxBaseAmount.isNotNull
+                            source.value.isNotNull
                         } else {
-                            aggregate.maxBaseAmount.isNull
+                            source.value.isNull
                         },
                     )
             }
             return condition
         }
-        val field = amountField(query.amountType, baseAmountAggregate)
+        val field = amountField(query.amountType, baseAmountSource)
         var condition: Condition = DSL.noCondition()
         query.amountMin?.let { condition = condition.and(field.ge(it)) }
         query.amountMax?.let { condition = condition.and(field.le(it)) }
@@ -211,12 +238,12 @@ class AdminBidNoticeFilterConditionFactory(
 
     private fun amountField(
         type: AdminBidNoticeAmountType,
-        baseAmountAggregate: AdminBidNoticeBaseAmountAggregate?,
+        baseAmountSource: BaseAmountQuerySource?,
     ): Field<Long?> =
         when (type) {
             AdminBidNoticeAmountType.BUDGET -> BID_NOTICES.BUDGET_AMOUNT
             AdminBidNoticeAmountType.ESTIMATED_PRICE -> BID_NOTICES.ESTIMATED_PRICE
-            AdminBidNoticeAmountType.BASE_PRICE -> requireBaseAmountAggregate(baseAmountAggregate).maxBaseAmount
+            AdminBidNoticeAmountType.BASE_PRICE -> requireBaseAmountSource(baseAmountSource).value
         }
 
     private fun baseAmountStatusCondition(statuses: Set<BidNoticeBaseAmountPublicationStatus>): Condition {
@@ -271,7 +298,7 @@ class AdminBidNoticeFilterConditionFactory(
 
     private fun dataQualityCondition(
         flag: AdminBidNoticeDataQualityFlag,
-        baseAmountAggregate: AdminBidNoticeBaseAmountAggregate?,
+        baseAmountSource: BaseAmountQuerySource?,
     ): Condition =
         when (flag) {
             AdminBidNoticeDataQualityFlag.MISSING_SCHEDULE ->
@@ -283,10 +310,10 @@ class AdminBidNoticeFilterConditionFactory(
             AdminBidNoticeDataQualityFlag.MISSING_AMOUNT ->
                 BID_NOTICES.BUDGET_AMOUNT.isNull
                     .and(BID_NOTICES.ESTIMATED_PRICE.isNull)
-                    .and(baseAmountExists(baseAmountAggregate).not())
+                    .and(baseAmountExists(baseAmountSource).not())
             AdminBidNoticeDataQualityFlag.PUBLISHED_BASE_PRICE_MISSING ->
                 baseAmountStatusExists(setOf(BidNoticeBaseAmountPublicationStatus.PUBLISHED.name))
-                    .and(baseAmountExists(baseAmountAggregate).not())
+                    .and(baseAmountExists(baseAmountSource).not())
             AdminBidNoticeDataQualityFlag.LOCAL_RESTRICTED_WITHOUT_REGION ->
                 BID_NOTICES.IS_LOCAL_RESTRICTED.isTrue.and(activeParticipationRegionExists().not())
             AdminBidNoticeDataQualityFlag.INDUSTRY_RESTRICTED_WITHOUT_INDUSTRY ->
@@ -297,7 +324,7 @@ class AdminBidNoticeFilterConditionFactory(
     private fun quickFilterCondition(
         filter: AdminBidNoticeQuickFilter,
         now: OffsetDateTime,
-        baseAmountAggregate: AdminBidNoticeBaseAmountAggregate?,
+        baseAmountSource: BaseAmountQuerySource?,
     ): Condition =
         when (filter) {
             AdminBidNoticeQuickFilter.ACTION_REQUIRED -> warningIssueExists().and(collectionFailureExists().not())
@@ -306,7 +333,7 @@ class AdminBidNoticeFilterConditionFactory(
             AdminBidNoticeQuickFilter.A_VALUE_REVIEW ->
                 aValueStatusExists(setOf(BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED.name))
             AdminBidNoticeQuickFilter.BASE_AMOUNT_MISSING ->
-                baseAmountExists(baseAmountAggregate)
+                baseAmountExists(baseAmountSource)
                     .not()
                     .and(baseAmountStatusExists(setOf(BidNoticeBaseAmountPublicationStatus.PUBLISHED.name)).not())
             AdminBidNoticeQuickFilter.REGION_REVIEW -> regionReviewExists()
@@ -329,11 +356,35 @@ class AdminBidNoticeFilterConditionFactory(
                 BID_NOTICES.STATUS.`in`(BidNoticeStatus.MODIFIED.name, BidNoticeStatus.CANCELLED.name, BidNoticeStatus.REBID.name)
         }
 
-    private fun baseAmountExists(baseAmountAggregate: AdminBidNoticeBaseAmountAggregate?): Condition =
-        requireBaseAmountAggregate(baseAmountAggregate).maxBaseAmount.isNotNull
+    private fun baseAmountExists(baseAmountSource: BaseAmountQuerySource?): Condition =
+        requireBaseAmountSource(baseAmountSource).value.isNotNull
 
-    private fun requireBaseAmountAggregate(baseAmountAggregate: AdminBidNoticeBaseAmountAggregate?): AdminBidNoticeBaseAmountAggregate =
-        requireNotNull(baseAmountAggregate) { "BASE_PRICE 조건에는 공고별 기초금액 aggregate가 필요합니다." }
+    private fun requireBaseAmountSource(baseAmountSource: BaseAmountQuerySource?): BaseAmountQuerySource =
+        requireNotNull(baseAmountSource) { "BASE_PRICE 조건에는 기초금액 query source가 필요합니다." }
+
+    /** 기존 공고별 aggregate의 대표 값과 range 판정을 공통 금액 context로 감싼다. */
+    private fun AdminBidNoticeBaseAmountAggregate.toQuerySource(): BaseAmountQuerySource =
+        BaseAmountQuerySource(
+            value = maxBaseAmount,
+            matchesRequestedRange = matchesRequestedRange.isTrue,
+        )
+
+    /** 현재 행 값에 존재하는 min/max만 결합해 nullable 경계를 안전하게 만든다. */
+    private fun rowQuerySource(
+        query: AdminBidNoticeListQuery,
+        rowBaseAmount: Field<Long?>,
+    ): BaseAmountQuerySource {
+        var requestedRange: Condition = DSL.noCondition()
+        query.amountMin?.let { requestedRange = requestedRange.and(rowBaseAmount.ge(it)) }
+        query.amountMax?.let { requestedRange = requestedRange.and(rowBaseAmount.le(it)) }
+        return BaseAmountQuerySource(rowBaseAmount, requestedRange)
+    }
+
+    /** 관리자 조건이 조회 경로와 무관하게 사용하는 기초금액 값과 요청 범위 context다. */
+    private data class BaseAmountQuerySource(
+        val value: Field<Long?>,
+        val matchesRequestedRange: Condition,
+    )
 
     private fun enrichmentIncompleteCondition(): Condition =
         baseAmountStatusExists(setOf("UNCHECKED", "RECHECK_EXHAUSTED"))
