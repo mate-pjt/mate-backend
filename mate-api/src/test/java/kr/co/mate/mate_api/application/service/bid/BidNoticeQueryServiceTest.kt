@@ -6,6 +6,8 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDeta
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
+import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogQueryPort
+import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeDisplayFactsPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
@@ -17,6 +19,7 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeResul
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
+import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeAmountMetadata
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeEligibilityMetadata
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
@@ -56,7 +59,7 @@ class BidNoticeQueryServiceTest {
                         totalElements = 21,
                     ),
             )
-        val service = BidNoticeQueryService(port, FakeAdminBidNoticeFactsPort(), FIXED_CLOCK)
+        val service = service(port)
         val query =
             BidNoticeListQuery(
                 keyword = "대전",
@@ -126,7 +129,7 @@ class BidNoticeQueryServiceTest {
             FakeBidNoticeQueryPort(
                 pageResult = BidNoticePageResult(items = emptyList(), page = 0, size = 20, totalElements = 0),
             )
-        val service = BidNoticeQueryService(port, FakeAdminBidNoticeFactsPort(), FIXED_CLOCK)
+        val service = service(port)
 
         val result = service.getBidNotices(BidNoticeListQuery())
 
@@ -139,12 +142,16 @@ class BidNoticeQueryServiceTest {
     @DisplayName("상세 조회 id를 persistence port에 전달하고 섹션 결과로 변환한다")
     fun getBidNotice_existingDetail_returnsSectionResult() {
         val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L))
-        val service = BidNoticeQueryService(port, FakeAdminBidNoticeFactsPort(factsReadModel(100L)), FIXED_CLOCK)
+        val service = service(port, factsReadModel(100L))
 
         val result = service.getBidNotice(BidNoticeDetailQuery(id = 100L))
 
         assertThat(port.detailQuery).isEqualTo(BidNoticeDetailPortQuery(id = 100L))
         assertThat(result.id).isEqualTo(100L)
+        assertThat(result.classificationContext.scope.name).isEqualTo("NOTICE")
+        assertThat(result.classificationContext.selectedBidClsfcNo).isNull()
+        assertThat(result.classificationContext.knownClassificationCount).isZero()
+        assertThat(result.classificationContext.classifications).isEmpty()
         assertThat(result.sourceKey.bidNtceNo).isEqualTo("R25BK01252718")
         assertThat(result.header.noticeName).isEqualTo("대전보건대학교 혁신지원사업 학과 환경개선공사")
         assertThat(result.header.status).isEqualTo(BidNoticeStatus.MODIFIED)
@@ -170,10 +177,54 @@ class BidNoticeQueryServiceTest {
     }
 
     @Test
+    @DisplayName("물품 상세의 선택 분류와 숫자 의미로 정렬된 전체 분류 catalog를 함께 반환한다")
+    fun getBidNotice_selectedGoodsClassification_returnsSelectionAndWholeCatalog() {
+        val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L, bidType = BidType.GOODS))
+        val service =
+            service(
+                port = port,
+                facts = factsReadModel(100L, BidType.GOODS),
+                bidType = BidType.GOODS,
+                classificationNos = arrayOf("10", "2", "1"),
+            )
+
+        val result = service.getBidNotice(BidNoticeDetailQuery(id = 100L, bidClsfcNo = "10"))
+
+        assertThat(result.header.noticeName).isEqualTo("대전보건대학교 혁신지원사업 학과 환경개선공사")
+        assertThat(result.classificationContext.scope.name).isEqualTo("CLASSIFICATION")
+        assertThat(result.classificationContext.selectedBidClsfcNo).isEqualTo("10")
+        assertThat(result.classificationContext.knownClassificationCount).isEqualTo(3)
+        assertThat(result.classificationContext.classifications.map { it.bidClsfcNo }).containsExactly("1", "2", "10")
+    }
+
+    @Test
+    @DisplayName("물품 상세은 분류가 0개 또는 1개여도 query 생략 시 임의 선택하지 않는다")
+    fun getBidNotice_goodsWithoutClassificationQuery_neverSelectsFirstClassification() {
+        listOf(emptyArray(), arrayOf("1")).forEach { classificationNos ->
+            val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L, bidType = BidType.GOODS))
+            val service =
+                service(
+                    port = port,
+                    facts = factsReadModel(100L, BidType.GOODS),
+                    bidType = BidType.GOODS,
+                    classificationNos = classificationNos,
+                )
+
+            val result = service.getBidNotice(BidNoticeDetailQuery(id = 100L))
+
+            assertThat(result.classificationContext.scope.name).isEqualTo("CLASSIFICATION")
+            assertThat(result.classificationContext.selectedBidClsfcNo).isNull()
+            assertThat(result.classificationContext.knownClassificationCount).isEqualTo(classificationNos.size)
+            assertThat(result.classificationContext.classifications.map { it.bidClsfcNo })
+                .containsExactly(*classificationNos)
+        }
+    }
+
+    @Test
     @DisplayName("상세 조회 대상이 없으면 404 MateException으로 변환한다")
     fun getBidNotice_missingDetail_throwsNotFound() {
         val port = FakeBidNoticeQueryPort(detailResult = null)
-        val service = BidNoticeQueryService(port, FakeAdminBidNoticeFactsPort(), FIXED_CLOCK)
+        val service = service(port)
 
         assertThatThrownBy { service.getBidNotice(BidNoticeDetailQuery(id = 404L)) }
             .isInstanceOf(MateException::class.java)
@@ -186,11 +237,43 @@ class BidNoticeQueryServiceTest {
     @DisplayName("상세 공고는 존재하지만 표시 facts가 누락되면 부분 응답 대신 C006으로 중단한다")
     fun getBidNotice_missingDisplayFacts_throwsConsistencyError() {
         val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 101L))
-        val service = BidNoticeQueryService(port, FakeAdminBidNoticeFactsPort(), FIXED_CLOCK)
+        val service = service(port)
 
         assertThatThrownBy { service.getBidNotice(BidNoticeDetailQuery(id = 101L)) }
             .isInstanceOfSatisfying(MateException::class.java) {
                 assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+            }
+    }
+
+    @Test
+    @DisplayName("상세와 분류 catalog의 공고 ID가 다르면 identity guard에서 C006으로 중단한다")
+    fun getBidNotice_detailAndCatalogIdMismatch_throwsConsistencyError() {
+        val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 101L))
+        val service = service(port, factsReadModel(100L))
+
+        assertThatThrownBy { service.getBidNotice(BidNoticeDetailQuery(id = 100L)) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+                assertThat(it.message).contains("공고 상세와 분류 목록의 identity가 일치하지 않습니다. id=100")
+            }
+    }
+
+    @Test
+    @DisplayName("상세와 분류 catalog의 업무유형이 다르면 identity guard에서 C006으로 중단한다")
+    fun getBidNotice_detailAndCatalogBusinessTypeMismatch_throwsConsistencyError() {
+        val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L, bidType = BidType.SERVICE))
+        val service =
+            service(
+                port = port,
+                facts = factsReadModel(100L, BidType.GOODS),
+                bidType = BidType.GOODS,
+                classificationNos = arrayOf("1"),
+            )
+
+        assertThatThrownBy { service.getBidNotice(BidNoticeDetailQuery(id = 100L)) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+                assertThat(it.message).contains("공고 상세와 분류 목록의 identity가 일치하지 않습니다. id=100")
             }
     }
 
@@ -229,18 +312,48 @@ class BidNoticeQueryServiceTest {
             facts?.takeIf { it.bidNoticeId in bidNoticeIds }?.let { mapOf(it.bidNoticeId to it) }.orEmpty()
     }
 
-    private fun factsReadModel(id: Long) =
-        BidNoticeDisplayFactsReadModel(
-            bidNoticeId = id,
-            bidType = BidType.CONSTRUCTION,
-            estimatedPrice = 80_900_909L,
-            vatAmount = null,
-            pureConstructionCost = null,
-            participationRegionCollectionFacts = BidNoticeSectionCollectionFacts(false),
-            licenseLimitCollectionFacts = BidNoticeSectionCollectionFacts(false),
-            baseAmountCollectionFacts = BidNoticeSectionCollectionFacts(false),
-            aValueCollectionFacts = BidNoticeSectionCollectionFacts(false),
+    private fun service(
+        port: BidNoticeQueryPort,
+        facts: BidNoticeDisplayFactsReadModel? = null,
+        bidType: BidType = BidType.CONSTRUCTION,
+        classificationNos: Array<String> = emptyArray(),
+    ): BidNoticeQueryService {
+        val catalogPort =
+            BidNoticeClassificationCatalogQueryPort { bidNoticeId ->
+                BidNoticeClassificationCatalogReadModel(
+                    bidNoticeId = bidNoticeId,
+                    businessType = bidType,
+                    items =
+                        classificationNos.mapIndexed { index, value ->
+                            BidNoticeClassificationCatalogReadModel.Item(
+                                bidClsfcNo = value,
+                                observedAt = OffsetDateTime.parse("2026-08-18T10:00:00+09:00").plusMinutes(index.toLong()),
+                            )
+                        },
+                )
+            }
+        return BidNoticeQueryService(
+            port,
+            FakeAdminBidNoticeFactsPort(facts),
+            BidNoticeClassificationSelectionResolver(catalogPort),
+            FIXED_CLOCK,
         )
+    }
+
+    private fun factsReadModel(
+        id: Long,
+        bidType: BidType = BidType.CONSTRUCTION,
+    ) = BidNoticeDisplayFactsReadModel(
+        bidNoticeId = id,
+        bidType = bidType,
+        estimatedPrice = 80_900_909L,
+        vatAmount = null,
+        pureConstructionCost = null,
+        participationRegionCollectionFacts = BidNoticeSectionCollectionFacts(false),
+        licenseLimitCollectionFacts = BidNoticeSectionCollectionFacts(false),
+        baseAmountCollectionFacts = BidNoticeSectionCollectionFacts(false),
+        aValueCollectionFacts = BidNoticeSectionCollectionFacts(false),
+    )
 
     private fun summaryReadModel(id: Long): BidNoticeSummaryReadModel =
         BidNoticeSummaryReadModel(
@@ -277,13 +390,16 @@ class BidNoticeQueryServiceTest {
                 ),
         )
 
-    private fun detailReadModel(id: Long): BidNoticeDetailReadModel =
+    private fun detailReadModel(
+        id: Long,
+        bidType: BidType = BidType.CONSTRUCTION,
+    ): BidNoticeDetailReadModel =
         BidNoticeDetailReadModel(
             id = id,
             bidNtceNo = "R25BK01252718",
             bidNtceOrd = "00",
             noticeName = "대전보건대학교 혁신지원사업 학과 환경개선공사",
-            bidType = BidType.CONSTRUCTION,
+            bidType = bidType,
             status = BidNoticeStatus.MODIFIED,
             noticeChangedAt = LocalDateTime.of(2026, 8, 11, 14, 30),
             changeReason = "공동수급협정서 접수 여부 변경",

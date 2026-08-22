@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResul
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultItemParseException
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultNormalizedItem
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultParseErrorCode
+import kr.co.mate.mate_api.domain.bid.service.BidNoticeResultClassificationIdentityPolicy
 import org.springframework.stereotype.Service
 import tools.jackson.databind.JsonNode
 
@@ -63,7 +64,7 @@ class BidNoticeResultPagePreparationService(
             )
         envelope.items.forEachIndexed { index, item ->
             if (!item.isObject) {
-                failures += itemFailure(index, item, NaraBidResultParseErrorCode.ITEM_NOT_OBJECT, null, "나라장터 item이 객체가 아닙니다.")
+                failures += itemFailure(context, index, item, NaraBidResultParseErrorCode.ITEM_NOT_OBJECT, null, "나라장터 item이 객체가 아닙니다.")
                 return@forEachIndexed
             }
             try {
@@ -72,6 +73,7 @@ class BidNoticeResultPagePreparationService(
             } catch (exception: NaraBidResultItemParseException) {
                 failures +=
                     itemFailure(
+                        context = context,
                         index = index,
                         item = item,
                         errorCode = exception.errorCode,
@@ -170,6 +172,8 @@ class BidNoticeResultPagePreparationService(
             bidNoticeNo = item.key.bidNoticeNo,
             bidNoticeOrder = item.key.bidNoticeOrder,
             sourceItemKey = item.key.sourceItemKey,
+            bidClassificationNo = null,
+            rebidNo = null,
             errorCode =
                 if (rebidSequenceFailure) {
                     NaraBidResultParseErrorCode.INVALID_REBID_SEQUENCE
@@ -207,7 +211,9 @@ class BidNoticeResultPagePreparationService(
             null
         }
 
+    /** 실패 item의 원문 exact key가 유효할 때만 분류·회차 후보를 보존하고 alias나 기본값은 만들지 않는다. */
     private fun itemFailure(
+        context: BidNoticeResultPagePreparationContext,
         index: Int,
         item: JsonNode,
         errorCode: NaraBidResultParseErrorCode,
@@ -218,11 +224,18 @@ class BidNoticeResultPagePreparationService(
         val bidNoticeOrder = item.path(BID_NOTICE_ORDER).evidenceText()
         val classificationNo = item.path(BID_CLASSIFICATION_NO).evidenceText()
         val rebidNo = item.path(REBID_NO).evidenceText()
+        val validClassificationNo =
+            classificationNo?.takeIf {
+                BidNoticeResultClassificationIdentityPolicy.isValid(context.businessType, it)
+            }
+        val validRebidNo = rebidNo?.takeIf { validClassificationNo != null && it.matches(REBID_NO_PATTERN) }
         return NaraBidResultItemFailure(
             itemIndex = index,
             bidNoticeNo = bidNoticeNo,
             bidNoticeOrder = bidNoticeOrder,
             sourceItemKey = listOf(bidNoticeNo, bidNoticeOrder, classificationNo, rebidNo).takeIf { null !in it }?.joinToString(":"),
+            bidClassificationNo = validClassificationNo,
+            rebidNo = validRebidNo,
             errorCode = errorCode,
             errorField = errorField,
             errorMessage = errorMessage,

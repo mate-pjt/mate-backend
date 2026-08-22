@@ -28,6 +28,8 @@ import java.time.OffsetDateTime
 data class BidNoticeDetailResponse(
     @field:Schema(description = "backend 공고 ID", example = "123")
     val id: Long,
+    @field:Schema(description = "공고 상세의 입찰분류 범위와 현재 선택")
+    val classificationContext: ClassificationContextResponse,
     @field:Schema(description = "나라장터 원본키")
     val sourceKey: SourceKeyResponse,
     @field:Schema(description = "상세 화면 헤더")
@@ -47,6 +49,19 @@ data class BidNoticeDetailResponse(
     @field:Schema(description = "나라장터 원문 정보")
     val originalNotice: OriginalNoticeResponse,
 ) {
+    /** 상세 화면이 공고 전체인지 분류별인지와 현재 알려진 전체 분류를 표현한다. */
+    data class ClassificationContextResponse(
+        val scope: BidNoticeClassificationScopeResponse,
+        val selectedBidClsfcNo: String?,
+        val knownClassificationCount: Int,
+        val classifications: List<ClassificationResponse>,
+    )
+
+    /** HTTP 응답에 포함되는 실제 입찰분류번호 하나다. */
+    data class ClassificationResponse(
+        val bidClsfcNo: String,
+    )
+
     data class SourceKeyResponse(
         @field:Schema(description = "나라장터 공고번호", example = "R25BK01252718")
         val bidNtceNo: String,
@@ -221,4 +236,10 @@ data class BidNoticeDetailResponse(
         @field:Schema(description = "나라장터 공고 URL", example = "https://www.g2b.go.kr")
         val noticeUrl: String?,
     )
+}
+
+/** HTTP 상세 응답이 표현하는 공고 전체 또는 입찰분류별 범위다. */
+enum class BidNoticeClassificationScopeResponse {
+    NOTICE,
+    CLASSIFICATION,
 }

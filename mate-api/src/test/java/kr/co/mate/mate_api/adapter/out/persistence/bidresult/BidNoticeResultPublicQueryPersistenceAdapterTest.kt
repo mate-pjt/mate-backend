@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultParticipantPageCondition
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPublicQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionCondition
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionScope
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogQueryPort
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -37,6 +38,16 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
+
+    @Test
+    fun `result 관계 key 중복은 조용히 덮어쓰지 않고 C006이다`() {
+        val exception =
+            assertThrows<MateException> {
+                uniqueResultRelationMap(listOf(1L to "first", 1L to "second"), "test relation")
+            }
+
+        assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+    }
 
     @Test
     fun `결과가 없으면 공고 개찰시각과 notice recheck를 반환한다`() {
@@ -131,7 +142,7 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
     }
 
     @Test
-    fun `분류별 최신 재입찰 결과와 직전 재입찰 및 낙찰자를 조립한다`() {
+    fun `분류별 전체 재입찰 결과와 직전 재입찰 및 낙찰자를 조립한다`() {
         val noticeId = insertNotice("LATEST")
         val previous = insertResult(noticeId, "1", "001", "REBID", rebid = true)
         val latest = insertResult(noticeId, "1", "002", "AWARDED", winner = true)
@@ -141,7 +152,7 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
         val section = requireNotNull(port.findSection(sectionCondition(noticeId)))
 
         assertThat(section.noticeRecheck).isNull()
-        assertThat(section.results.map { it.bidClassificationNo }).containsExactly("1", "2")
+        assertThat(section.results.map { it.bidClassificationNo }).containsExactly("1", "1", "2")
         val awarded = section.results.first()
         assertThat(awarded.bidResultId).isEqualTo(latest)
         assertThat(awarded.resultStatus).isEqualTo(BidNoticeResultStatus.AWARDED)
@@ -152,7 +163,7 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
     }
 
     @Test
-    fun `전체 section은 분류를 숫자 의미로 정렬하고 분류별 latest rbid identity를 선택한다`() {
+    fun `전체 section은 분류와 전체 회차를 숫자 의미로 안정 정렬한다`() {
         val noticeId = insertNotice("NUMERIC-LATEST")
         insertResult(noticeId, "10", "001", "OPENED")
         val latest10 = insertResult(noticeId, "10", "003", "OPENED")
@@ -161,32 +172,120 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
 
         val results = requireNotNull(port.findSection(sectionCondition(noticeId))).results
 
-        assertThat(results.map { it.bidClassificationNo }).containsExactly("2", "10")
-        assertThat(results.map { it.rebidNo }).containsExactly("002", "003")
-        assertThat(results.map { it.bidResultId }).containsExactly(latest2, latest10)
+        assertThat(results.map { it.bidClassificationNo }).containsExactly("2", "2", "10", "10")
+        assertThat(results.map { it.rebidNo }).containsExactly("002", "001", "003", "001")
+        assertThat(results.map { it.bidResultId }.first()).isEqualTo(latest2)
+        assertThat(results.map { it.bidResultId }[2]).isEqualTo(latest10)
     }
 
     @Test
-    fun `선택 분류와 participant는 같은 latest identity만 허용한다`() {
+    fun `선택 분류의 최신과 과거 participant는 exact active identity로 조회한다`() {
         val noticeId = insertNotice("SELECTED-LATEST")
         insertResult(noticeId, "1", "001", "OPENED")
         val previous = insertResult(noticeId, "2", "001", "REBID", rebid = true)
         val latest = insertResult(noticeId, "2", "002", "OPENED")
-        val evidence = insertParticipantEvidence(noticeId, latest)
-        insertParticipant(latest, evidence, "1", 1, "최신 참여업체")
+        val latestEvidence = insertParticipantEvidence(noticeId, latest)
+        val previousEvidence = insertParticipantEvidence(noticeId, previous)
+        insertParticipant(latest, latestEvidence, "1", 1, "최신 참여업체")
+        insertParticipant(previous, previousEvidence, "1", 1, "과거 참여업체")
 
-        val selected = requireNotNull(port.findSection(BidNoticeResultSectionCondition(noticeId, BidType.GOODS, "2")))
-        val participantPage =
+        val selected =
+            requireNotNull(
+                port.findSection(
+                    BidNoticeResultSectionCondition(
+                        noticeId,
+                        BidType.GOODS,
+                        listOf("1", "2"),
+                        BidNoticeResultSectionScope.SELECTED_CLASSIFICATION,
+                        "2",
+                    ),
+                ),
+            )
+        val latestPage =
             requireNotNull(port.findParticipants(participantCondition(noticeId, latest, 0, 10)))
+        val previousPage =
+            requireNotNull(port.findParticipants(participantCondition(noticeId, previous, 0, 10)))
 
-        assertThat(selected.results.single().bidResultId).isEqualTo(latest)
-        assertThat(selected.results.single().bidClassificationNo).isEqualTo("2")
+        assertThat(selected.results.map { it.bidResultId }).containsExactly(latest, previous)
+        assertThat(selected.results).allSatisfy { assertThat(it.bidClassificationNo).isEqualTo("2") }
+        assertThat(selected.allActiveResultIdentities.map { it.bidClassificationNo }).containsExactly("1", "2", "2")
+        assertThat(selected.classificationFacts.map { it.bidClassificationNo }).containsExactly("2")
         assertThat(selected.hasAnyNoticeResults).isTrue()
-        assertThat(participantPage.bidResultId).isEqualTo(latest)
-        assertThat(participantPage.bidClassificationNo).isEqualTo("2")
-        assertThat(participantPage.rebidNo).isEqualTo("002")
-        assertThat(participantPage.participants.single().companyName).isEqualTo("최신 참여업체")
-        assertThat(port.findParticipants(participantCondition(noticeId, previous, 0, 10))).isNull()
+        assertThat(latestPage.bidResultId).isEqualTo(latest)
+        assertThat(latestPage.bidClassificationNo).isEqualTo("2")
+        assertThat(latestPage.rebidNo).isEqualTo("002")
+        assertThat(latestPage.participants.single().companyName).isEqualTo("최신 참여업체")
+        assertThat(previousPage.bidResultId).isEqualTo(previous)
+        assertThat(previousPage.bidClassificationNo).isEqualTo("2")
+        assertThat(previousPage.rebidNo).isEqualTo("001")
+        assertThat(previousPage.participants.single().companyName).isEqualTo("과거 참여업체")
+    }
+
+    @Test
+    fun `exact result가 다른 공고 missing deleted이거나 공고가 deleted면 participant ownership이 없다`() {
+        val noticeId = insertNotice("OWNER")
+        val otherNoticeId = insertNotice("OTHER-OWNER")
+        val otherResultId = insertResult(otherNoticeId, "1", "001", "OPENED")
+        val deletedResultId = insertResult(noticeId, "1", "001", "OPENED")
+        jdbcTemplate.update("UPDATE bid_notice_results SET deleted_at=? WHERE id=?", NOW, deletedResultId)
+        val deletedNoticeId = insertNotice("DELETED-OWNER")
+        val deletedNoticeResultId = insertResult(deletedNoticeId, "1", "001", "OPENED")
+        jdbcTemplate.update("UPDATE bid_notices SET deleted_at=? WHERE id=?", NOW, deletedNoticeId)
+
+        listOf(
+            participantCondition(noticeId, otherResultId, 0, 10),
+            participantCondition(noticeId, Long.MAX_VALUE, 0, 10),
+            participantCondition(noticeId, deletedResultId, 0, 10),
+            participantCondition(deletedNoticeId, deletedNoticeResultId, 0, 10),
+        ).forEach { condition -> assertThat(port.findParticipants(condition)).isNull() }
+    }
+
+    @Test
+    fun `participant가 없는 exact active result도 빈 page로 반환한다`() {
+        val noticeId = insertNotice("EMPTY-PARTICIPANT")
+        val resultId = insertResult(noticeId, "1", "001", "OPENED")
+
+        val page = requireNotNull(port.findParticipants(participantCondition(noticeId, resultId, 0, 10)))
+
+        assertThat(page.bidNoticeId).isEqualTo(noticeId)
+        assertThat(page.bidResultId).isEqualTo(resultId)
+        assertThat(page.bidClassificationNo).isEqualTo("1")
+        assertThat(page.rebidNo).isEqualTo("001")
+        assertThat(page.totalElements).isZero()
+        assertThat(page.participants).isEmpty()
+    }
+
+    @Test
+    fun `selected scope도 full canonical 밖 active result를 C006으로 거부한다`() {
+        val noticeId = insertNotice("OUT-OF-CATALOG")
+        insertResult(noticeId, "2", "001", "OPENED")
+        val condition =
+            BidNoticeResultSectionCondition(
+                noticeId,
+                BidType.GOODS,
+                listOf("1"),
+                BidNoticeResultSectionScope.SELECTED_CLASSIFICATION,
+                "1",
+            )
+
+        val exception = assertThrows<MateException> { port.findSection(condition) }
+
+        assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+    }
+
+    @Test
+    fun `공사 raw class key와 전체 회차를 length lex와 round 내림차순으로 정렬한다`() {
+        val noticeId = insertNotice("CONSTRUCTION-HISTORY", BidType.CONSTRUCTION)
+        insertResult(noticeId, "ABCDE", "001", "OPENED")
+        insertResult(noticeId, "1", "001", "OPENED")
+        insertResult(noticeId, "0", "001", "OPENED")
+        insertResult(noticeId, "1", "010", "OPENED")
+
+        val section = requireNotNull(port.findSection(sectionCondition(noticeId, BidType.CONSTRUCTION)))
+
+        assertThat(section.results.map { it.bidClassificationNo }).containsExactly("0", "1", "1", "ABCDE")
+        assertThat(section.results.map { it.rebidNo }).containsExactly("001", "010", "001", "001")
+        assertThat(section.classificationFacts).isEmpty()
     }
 
     @Test
@@ -209,7 +308,7 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
         insertResult(noticeId, "1", "001", "REBID", rebid = true)
         val current = insertResult(noticeId, "1", "002", "REBID")
 
-        val result = requireNotNull(port.findSection(sectionCondition(noticeId))).results.single()
+        val result = requireNotNull(port.findSection(sectionCondition(noticeId))).results.single { it.bidResultId == current }
 
         assertThat(result.bidResultId).isEqualTo(current)
         assertThat(result.resultStatus).isEqualTo(BidNoticeResultStatus.REBID)
@@ -221,7 +320,7 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
         val noticeId = insertNotice("REBID-COMPLETE")
         val current = insertResult(noticeId, "1", "001", "REBID", rebid = true)
 
-        val result = requireNotNull(port.findSection(sectionCondition(noticeId))).results.single()
+        val result = requireNotNull(port.findSection(sectionCondition(noticeId))).results.single { it.bidResultId == current }
 
         assertThat(result.rebid?.previousBidResultId).isEqualTo(current)
         assertThat(result.rebid?.bidDeadlineAt).isEqualTo(NOW.plusDays(1))
@@ -234,7 +333,7 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
         insertResult(noticeId, "1", "001", "REBID")
         val current = insertResult(noticeId, "1", "002", "OPENED")
 
-        val result = requireNotNull(port.findSection(sectionCondition(noticeId))).results.single()
+        val result = requireNotNull(port.findSection(sectionCondition(noticeId))).results.single { it.bidResultId == current }
 
         assertThat(result.bidResultId).isEqualTo(current)
         assertThat(result.resultStatus).isEqualTo(BidNoticeResultStatus.OPENED)
@@ -245,6 +344,7 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
     fun `참여업체는 숫자 순위 우선과 source order로 page 조회한다`() {
         val noticeId = insertNotice("PARTICIPANT")
         val resultId = insertResult(noticeId, "1", "001", "OPENED")
+        insertResult(noticeId, "1", "002", "OPENED")
         val evidence = insertParticipantEvidence(noticeId, resultId)
         insertParticipant(resultId, evidence, "10", 1, "열 번째")
         insertParticipant(resultId, evidence, "2", 2, "두 번째")
@@ -275,7 +375,16 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
     private fun sectionCondition(
         bidNoticeId: Long,
         bidType: BidType = BidType.GOODS,
-    ) = BidNoticeResultSectionCondition(bidNoticeId, bidType, null)
+    ) = if (bidType == BidType.CONSTRUCTION) {
+        BidNoticeResultSectionCondition(bidNoticeId, bidType, emptyList(), BidNoticeResultSectionScope.NOTICE)
+    } else {
+        BidNoticeResultSectionCondition(
+            bidNoticeId,
+            bidType,
+            listOf("1", "2", "10"),
+            BidNoticeResultSectionScope.ALL_CLASSIFICATIONS,
+        )
+    }
 
     private fun participantCondition(
         bidNoticeId: Long,
@@ -365,7 +474,7 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
         val runId =
             id(
                 "INSERT INTO nara_collection_runs (collection_run_key, collection_mode, window_start, window_end, status) VALUES (?, 'BACKFILL', ?, ?, 'RUNNING') RETURNING id",
-                "PUBLIC-$noticeId",
+                "PUBLIC-$noticeId-$resultId",
                 NOW,
                 NOW,
             )
@@ -386,13 +495,13 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
                 noticeId,
                 resultId,
                 bidType.name,
-                "PUBLIC-TARGET-$noticeId",
+                "PUBLIC-TARGET-$noticeId-$resultId",
                 NOW,
             )
         val jobId =
             id(
                 "INSERT INTO nara_source_payload_processing_jobs (payload_type, request_key, collection_run_id, collection_operation, page_no, status) VALUES ('BID_RESULT', ?, ?, 'BID_RESULT', 1, 'PROCESSED') RETURNING id",
-                "PUBLIC-JOB-$noticeId",
+                "PUBLIC-JOB-$noticeId-$resultId",
                 runId,
             )
         val payloadId =
@@ -406,7 +515,7 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
                         ?, ?, 'BID_RESULT', 1, ?, 1, 3) RETURNING id
                 """.trimIndent(),
                 jobId,
-                "PUBLIC-PAYLOAD-$noticeId",
+                "PUBLIC-PAYLOAD-$noticeId-$resultId",
                 PARTICIPANT_OPERATION,
                 bidType.name,
                 NOW,

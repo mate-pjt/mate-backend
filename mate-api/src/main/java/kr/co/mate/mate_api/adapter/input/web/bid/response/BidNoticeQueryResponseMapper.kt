@@ -36,6 +36,16 @@ fun BidNoticeListResult.toResponse(): BidNoticeListResponse =
 fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
     BidNoticeDetailResponse(
         id = id,
+        classificationContext =
+            BidNoticeDetailResponse.ClassificationContextResponse(
+                scope = BidNoticeClassificationScopeResponse.valueOf(classificationContext.scope.name),
+                selectedBidClsfcNo = classificationContext.selectedBidClsfcNo,
+                knownClassificationCount = classificationContext.knownClassificationCount,
+                classifications =
+                    classificationContext.classifications.map {
+                        BidNoticeDetailResponse.ClassificationResponse(it.bidClsfcNo)
+                    },
+            ),
         sourceKey =
             BidNoticeDetailResponse.SourceKeyResponse(
                 bidNtceNo = sourceKey.bidNtceNo,

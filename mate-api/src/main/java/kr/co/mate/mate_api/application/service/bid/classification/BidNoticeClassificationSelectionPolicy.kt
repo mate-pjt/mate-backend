@@ -55,6 +55,7 @@ internal object BidNoticeClassificationSelectionPolicy {
             catalog.bidNoticeId,
             catalog.businessType,
             selected,
+            classifications,
         )
     }
 

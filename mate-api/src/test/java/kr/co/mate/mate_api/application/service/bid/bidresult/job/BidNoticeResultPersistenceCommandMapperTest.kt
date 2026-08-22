@@ -10,9 +10,11 @@ import kr.co.mate.mate_api.application.service.bid.bidresult.parser.BidNoticeRes
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultEnvelopeStatus
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultFailingItem
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultFinalAwardItem
+import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultItemFailure
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultNormalizedItem
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultOpeningProgress
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultOpeningSummaryItem
+import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultParseErrorCode
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultParticipantItem
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultRebidItem
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultReservePriceCandidate
@@ -88,7 +90,149 @@ class BidNoticeResultPersistenceCommandMapperTest {
                 .single()
                 .errorCode,
         ).isEqualTo("BID_NOTICE_BUSINESS_TYPE_MISMATCH")
+        assertThat(
+            missing.evidence.failures
+                .single()
+                .bidClassificationNo,
+        ).isEqualTo("1")
+        assertThat(
+            missing.evidence.failures
+                .single()
+                .rebidNo,
+        ).isEqualTo("001")
     }
+
+    @Test
+    fun `WINDOW target 없는 실패는 parent lookup으로 exact 공고와 분류 회차에 귀속한다`() {
+        val operation = BidNoticeResultSourceOperation.GET_OPENG_RESULT_LIST_INFO_CNSTWK
+        val failure = failure("1", "001")
+        val prepared = failurePage(operation, failure)
+
+        assertThat(mapper.noticeKeys(prepared)).containsExactly(noticeKey())
+
+        val mapped = mapper.map(source(operation), prepared, null, parents(), NOW)
+        val command = mapped.evidence.failures.single()
+
+        assertThat(command.targetId).isNull()
+        assertThat(command.bidNoticeId).isEqualTo(20)
+        assertThat(command.bidResultId).isNull()
+        assertThat(command.bidClassificationNo).isEqualTo("1")
+        assertThat(command.rebidNo).isEqualTo("001")
+    }
+
+    @Test
+    fun `BID_NOTICE result target과 모순된 실패 identity는 분류와 회차를 귀속하지 않는다`() {
+        val operation = BidNoticeResultSourceOperation.GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT
+        val failure =
+            failure("2", "002")
+        val prepared = failurePage(operation, failure)
+
+        val mapped = mapper.map(source(operation), prepared, target(operation), parents(), NOW)
+
+        assertThat(
+            mapped.evidence.failures
+                .single()
+                .targetId,
+        ).isEqualTo(10)
+        assertThat(
+            mapped.evidence.failures
+                .single()
+                .bidNoticeId,
+        ).isEqualTo(20)
+        assertThat(
+            mapped.evidence.failures
+                .single()
+                .bidResultId,
+        ).isEqualTo(30)
+        assertThat(
+            mapped.evidence.failures
+                .single()
+                .bidClassificationNo,
+        ).isNull()
+        assertThat(
+            mapped.evidence.failures
+                .single()
+                .rebidNo,
+        ).isNull()
+    }
+
+    @Test
+    fun `실패 공고 key가 target 공고와 다르면 target과 owner identity를 모두 비운다`() {
+        val operation = BidNoticeResultSourceOperation.GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT
+        val prepared =
+            failurePage(
+                operation,
+                failure("1", "001").copy(bidNoticeNo = "R26BK99999999"),
+            )
+
+        val command =
+            mapper
+                .map(source(operation), prepared, target(operation), emptyMap(), NOW)
+                .evidence.failures
+                .single()
+
+        assertThat(command.targetId).isNull()
+        assertThat(command.bidNoticeId).isNull()
+        assertThat(command.bidResultId).isNull()
+        assertThat(command.bidClassificationNo).isNull()
+        assertThat(command.rebidNo).isNull()
+    }
+
+    @Test
+    fun `target 없는 실패의 parent 업무 유형이 source와 다르면 owner identity를 비운다`() {
+        val operation = BidNoticeResultSourceOperation.GET_OPENG_RESULT_LIST_INFO_CNSTWK
+        val prepared = failurePage(operation, failure("1", "001"))
+        val mismatchedParents = mapOf(noticeKey() to parent().copy(businessType = BidType.GOODS))
+
+        val command =
+            mapper
+                .map(source(operation), prepared, null, mismatchedParents, NOW)
+                .evidence.failures
+                .single()
+
+        assertThat(command.targetId).isNull()
+        assertThat(command.bidNoticeId).isNull()
+        assertThat(command.bidResultId).isNull()
+        assertThat(command.bidClassificationNo).isNull()
+        assertThat(command.rebidNo).isNull()
+    }
+
+    private fun failure(
+        bidClassificationNo: String,
+        rebidNo: String,
+    ) = NaraBidResultItemFailure(
+        itemIndex = 0,
+        bidNoticeNo = NOTICE_NO,
+        bidNoticeOrder = NOTICE_ORDER,
+        sourceItemKey = "$NOTICE_NO:$NOTICE_ORDER:$bidClassificationNo:$rebidNo",
+        bidClassificationNo = bidClassificationNo,
+        rebidNo = rebidNo,
+        errorCode = NaraBidResultParseErrorCode.INVALID_NUMBER,
+        errorField = "bidprcAmt",
+        errorMessage = "invalid",
+        rawItemJson = json,
+    )
+
+    private fun failurePage(
+        operation: BidNoticeResultSourceOperation,
+        failure: NaraBidResultItemFailure,
+    ) = BidNoticeResultPagePreparationResult.Page(
+        sourcePayloadId = 1,
+        sourceOperation = operation,
+        requestedTargetKey = null,
+        observation =
+            BidNoticeResultPreparedPageObservation(
+                NaraBidResultEnvelopeStatus.HAS_ROWS,
+                1,
+                100,
+                1,
+                0,
+                1,
+                0,
+            ),
+        items = BidNoticeResultPreparedItems.OpeningSummaries(emptyList()),
+        itemFailures = listOf(failure),
+    )
 
     private fun opening() = NaraBidResultOpeningSummaryItem(0, key(), NOW, NOW, 2, "1위 업체", NaraBidResultOpeningProgress.OPENED, "완료", json)
 

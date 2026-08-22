@@ -25,6 +25,8 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.math.BigDecimal
+import java.time.OffsetDateTime
 
 @WebMvcTest(BidNoticeResultQueryController::class)
 @AutoConfigureMockMvc
@@ -66,6 +68,7 @@ class BidNoticeResultQueryControllerTest {
             .andExpect(jsonPath("$.data.bidNoticeId").value(7))
             .andExpect(jsonPath("$.data.noticeLevelState.resultStatus").value("NOT_PUBLISHED"))
             .andExpect(jsonPath("$.data.results").isEmpty)
+            .andExpect(jsonPath("$.data.classificationStates").isEmpty)
 
         assertThat(query).isEqualTo(BidNoticeResultPublicQuery(7))
     }
@@ -101,22 +104,104 @@ class BidNoticeResultQueryControllerTest {
     }
 
     @Test
-    fun `참여업체 endpoint는 생략 시 page 0 size 50을 사용한다`() {
-        var query: BidNoticeResultParticipantQuery? = null
-        doAnswer { invocation ->
-            query = invocation.getArgument(0)
-            BidNoticeResultParticipantPageResult(7, 9, "1", "001", emptyList(), 0, 50, 0, 0, false)
-        }.`when`(participantUseCase).get(BidNoticeResultParticipantQuery(7, 9, 0, 50))
+    fun `선택 분류 응답은 classificationStates wire field를 additive로 제공한다`() {
+        val state =
+            BidNoticeSectionCollectionState(
+                BidNoticeSectionCollectionStatus.SUCCEEDED,
+                BidNoticeSectionCollectionReasonCode.CURRENT_RESULT_NOT_CONFIRMED,
+                BidNoticeSectionFreshness.CURRENT,
+                null,
+                null,
+                null,
+            )
+        doAnswer {
+            BidNoticeResultSectionResult(
+                bidNoticeId = 7,
+                noticeLevelState = null,
+                results = emptyList(),
+                sectionCollectionState = state,
+                completeness = BidNoticeResultSectionCompleteness.NOT_PUBLISHED,
+                classificationStates =
+                    listOf(
+                        BidNoticeResultSectionResult.ClassificationResultState(
+                            "2",
+                            BidNoticeResultSectionCompleteness.NOT_PUBLISHED,
+                            state,
+                        ),
+                    ),
+            )
+        }.`when`(resultUseCase).get(BidNoticeResultPublicQuery(7, "2"))
 
         mockMvc
-            .perform(get("/api/v1/bid-notices/7/bid-results/9/participants"))
+            .perform(get("/api/v1/bid-notices/7/bid-results?bidClsfcNo=2"))
             .andExpect(status().isOk)
-            .andExpect(jsonPath("$.data.bidClsfcNo").value("1"))
-            .andExpect(jsonPath("$.data.rbidNo").value("001"))
-            .andExpect(jsonPath("$.data.page").value(0))
-            .andExpect(jsonPath("$.data.size").value(50))
+            .andExpect(jsonPath("$.data.classificationStates[0].bidClsfcNo").value("2"))
+            .andExpect(jsonPath("$.data.classificationStates[0].completeness").value("NOT_PUBLISHED"))
+            .andExpect(
+                jsonPath("$.data.classificationStates[0].sectionCollectionState.reasonCode")
+                    .value("CURRENT_RESULT_NOT_CONFIRMED"),
+            )
+    }
 
-        assertThat(query).isEqualTo(BidNoticeResultParticipantQuery(7, 9, 0, 50))
+    @Test
+    fun `과거 회차 참여업체 endpoint는 exact identity와 nullable row 및 page 계약을 보존한다`() {
+        var query: BidNoticeResultParticipantQuery? = null
+        val bidAt = OffsetDateTime.parse("2026-08-12T00:00:00Z")
+        doAnswer { invocation ->
+            query = invocation.getArgument(0)
+            BidNoticeResultParticipantPageResult(
+                7,
+                8,
+                "2",
+                "001",
+                listOf(
+                    BidNoticeResultParticipantPageResult.Participant(
+                        "1",
+                        "과거 참여업체",
+                        "대표",
+                        bidAt,
+                        BigDecimal("99.100"),
+                        BigDecimal("1200"),
+                        "정상",
+                    ),
+                    BidNoticeResultParticipantPageResult.Participant(null, null, null, null, null, null, null),
+                ),
+                1,
+                2,
+                4,
+                2,
+                false,
+            )
+        }.`when`(participantUseCase).get(BidNoticeResultParticipantQuery(7, 8, 1, 2))
+
+        mockMvc
+            .perform(get("/api/v1/bid-notices/7/bid-results/8/participants?page=1&size=2"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.bidNoticeId").value(7))
+            .andExpect(jsonPath("$.data.bidResultId").value(8))
+            .andExpect(jsonPath("$.data.bidClsfcNo").value("2"))
+            .andExpect(jsonPath("$.data.rbidNo").value("001"))
+            .andExpect(jsonPath("$.data.participants[0].rank").value("1"))
+            .andExpect(jsonPath("$.data.participants[0].companyName").value("과거 참여업체"))
+            .andExpect(jsonPath("$.data.participants[0].ceoName").value("대표"))
+            .andExpect(jsonPath("$.data.participants[0].bidAt").value("2026-08-12T00:00:00Z"))
+            .andExpect(jsonPath("$.data.participants[0].bidRate").value(99.1))
+            .andExpect(jsonPath("$.data.participants[0].bidAmount").value(1200))
+            .andExpect(jsonPath("$.data.participants[0].resultRemark").value("정상"))
+            .andExpect(jsonPath("$.data.participants[1].rank").doesNotExist())
+            .andExpect(jsonPath("$.data.participants[1].companyName").doesNotExist())
+            .andExpect(jsonPath("$.data.participants[1].ceoName").doesNotExist())
+            .andExpect(jsonPath("$.data.participants[1].bidAt").doesNotExist())
+            .andExpect(jsonPath("$.data.participants[1].bidRate").doesNotExist())
+            .andExpect(jsonPath("$.data.participants[1].bidAmount").doesNotExist())
+            .andExpect(jsonPath("$.data.participants[1].resultRemark").doesNotExist())
+            .andExpect(jsonPath("$.data.page").value(1))
+            .andExpect(jsonPath("$.data.size").value(2))
+            .andExpect(jsonPath("$.data.totalElements").value(4))
+            .andExpect(jsonPath("$.data.totalPages").value(2))
+            .andExpect(jsonPath("$.data.hasNext").value(false))
+
+        assertThat(query).isEqualTo(BidNoticeResultParticipantQuery(7, 8, 1, 2))
     }
 
     @Test

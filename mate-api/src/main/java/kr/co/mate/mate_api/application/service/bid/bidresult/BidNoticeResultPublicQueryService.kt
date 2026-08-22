@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPar
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPublicQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionCondition
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionReadModel
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionScope
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelection
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionQuery
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
@@ -34,6 +35,8 @@ class BidNoticeResultPublicQueryService(
     private val clock: Clock,
 ) : BidNoticeResultPublicQueryUseCase,
     BidNoticeResultParticipantQueryUseCase {
+    private val rebidNoPattern = Regex("^[0-9]{3}$")
+
     /** optional 분류 selection과 업무유형을 같은 read snapshot에서 확정해 공개 결과 section을 조립한다. */
     override fun get(query: BidNoticeResultPublicQuery): BidNoticeResultSectionResult {
         validateId(query.bidNoticeId, "공고 ID")
@@ -41,18 +44,26 @@ class BidNoticeResultPublicQueryService(
             selectionResolver.resolve(
                 BidNoticeClassificationSelectionQuery(query.bidNoticeId, query.bidClsfcNo),
             )
-        val selectedBidClsfcNo = selection.selectedBidClsfcNo()
+        val condition = selection.toSectionCondition()
         val readModel =
-            queryPort.findSection(
-                BidNoticeResultSectionCondition(
-                    bidNoticeId = selection.bidNoticeId,
-                    bidClsfcNo = selectedBidClsfcNo,
-                    businessType = selection.businessType,
-                ),
-            )
+            queryPort.findSection(condition)
                 ?: notFound(query.bidNoticeId, null)
-        validateSection(readModel, selection.businessType, selectedBidClsfcNo)
+        validateSection(readModel, condition)
         val display = BidNoticeResultDisplayPolicy.project(readModel.collectionFacts, readModel.results.isNotEmpty())
+        val resultsByClassification = readModel.results.groupBy { it.bidClassificationNo }
+        val classificationStates =
+            readModel.classificationFacts.map { facts ->
+                val classificationDisplay =
+                    BidNoticeResultDisplayPolicy.projectClassification(
+                        facts,
+                        resultsByClassification[facts.bidClassificationNo].orEmpty().isNotEmpty(),
+                    )
+                BidNoticeResultSectionResult.ClassificationResultState(
+                    bidClassificationNo = facts.bidClassificationNo,
+                    completeness = classificationDisplay.completeness,
+                    sectionCollectionState = classificationDisplay.collectionState,
+                )
+            }
         return BidNoticeResultSectionResult(
             bidNoticeId = readModel.bidNoticeId,
             sectionCollectionState = display.collectionState,
@@ -71,19 +82,33 @@ class BidNoticeResultPublicQueryService(
                     null
                 },
             results = readModel.results.map { it.toResult() },
+            classificationStates = classificationStates,
         )
     }
 
-    /** NOTICE와 전체 분류는 기존 전체 projection을, 특정 분류만 exact condition으로 변환한다. */
-    private fun BidNoticeClassificationSelection.selectedBidClsfcNo(): String? =
+    /** full canonical catalog와 response scope를 분리해 persistence condition으로 변환한다. */
+    private fun BidNoticeClassificationSelection.toSectionCondition(): BidNoticeResultSectionCondition =
         when (this) {
-            is BidNoticeClassificationSelection.Notice,
-            is BidNoticeClassificationSelection.AllClassifications,
-            -> null
-            is BidNoticeClassificationSelection.SelectedClassification -> classification.bidClsfcNo
+            is BidNoticeClassificationSelection.Notice ->
+                BidNoticeResultSectionCondition(bidNoticeId, businessType, emptyList(), BidNoticeResultSectionScope.NOTICE)
+            is BidNoticeClassificationSelection.AllClassifications ->
+                BidNoticeResultSectionCondition(
+                    bidNoticeId,
+                    businessType,
+                    classifications.map { it.bidClsfcNo },
+                    BidNoticeResultSectionScope.ALL_CLASSIFICATIONS,
+                )
+            is BidNoticeClassificationSelection.SelectedClassification ->
+                BidNoticeResultSectionCondition(
+                    bidNoticeId,
+                    businessType,
+                    classifications.map { it.bidClsfcNo },
+                    BidNoticeResultSectionScope.SELECTED_CLASSIFICATION,
+                    classification.bidClsfcNo,
+                )
         }
 
-    /** 기존 endpoint 경계에서 공고의 latest result 소유권을 유지해 참여업체 page를 조회한다. */
+    /** 요청한 공고가 소유한 정확한 개찰 결과 회차의 참여업체 page를 조회한다. */
     override fun get(query: BidNoticeResultParticipantQuery): BidNoticeResultParticipantPageResult {
         validateId(query.bidNoticeId, "공고 ID")
         validateId(query.bidResultId, "개찰 결과 ID")
@@ -99,6 +124,9 @@ class BidNoticeResultPublicQueryService(
                     size = query.size,
                 ),
             ) ?: notFound(query.bidNoticeId, query.bidResultId)
+        if (readModel.bidNoticeId != query.bidNoticeId || readModel.bidResultId != query.bidResultId) {
+            internalError("참여업체 조회 결과의 공고·개찰 결과 ID가 요청과 일치하지 않습니다.")
+        }
         val totalPagesLong = if (readModel.totalElements == 0L) 0L else (readModel.totalElements - 1L) / query.size + 1L
         if (totalPagesLong > Int.MAX_VALUE) internalError("참여업체 전체 페이지 수가 Int 범위를 초과합니다.")
         val totalPages = totalPagesLong.toInt()
@@ -116,41 +144,120 @@ class BidNoticeResultPublicQueryService(
         )
     }
 
-    /** 결과 identity·정렬·selected 분류가 selection 업무유형과 일치하는지 검산한다. */
+    /** 공고 ID와 전체·응답 결과의 ID·분류·회차·정렬이 요청한 공고와 분류 범위에 정확히 일치하는지 검산한다. */
     private fun validateSection(
         readModel: BidNoticeResultSectionReadModel,
-        businessType: BidType,
-        selectedBidClsfcNo: String?,
+        condition: BidNoticeResultSectionCondition,
     ) {
-        if (readModel.results.isEmpty()) return
-        if (readModel.noticeRecheck != null) internalError("결과가 존재하는 section에 notice-level recheck가 섞였습니다.")
-        if (
-            readModel.results
-                .map { it.bidClassificationNo }
-                .distinct()
-                .size != readModel.results.size
+        if (readModel.bidNoticeId != condition.bidNoticeId) {
+            internalError("공개 결과 read model의 공고 ID가 query condition과 일치하지 않습니다.")
+        }
+        val canonical = condition.canonicalBidClassificationNos
+        if (canonical.distinct().size != canonical.size ||
+            canonical != canonical.sortedWith(BidNoticeClassificationIdentityPolicy.comparator)
         ) {
-            internalError("공개 결과 section에 입찰분류별 결과가 두 건 이상 있습니다.")
+            internalError("공개 결과 canonical 분류 목록이 중복되었거나 정렬되지 않았습니다.")
+        }
+        if (canonical.any { !BidNoticeResultClassificationIdentityPolicy.isValid(condition.businessType, it) }) {
+            internalError("공개 결과 canonical 분류 identity가 업무 유형과 일치하지 않습니다.")
+        }
+        val requested =
+            when (condition.scope) {
+                BidNoticeResultSectionScope.NOTICE -> {
+                    if (condition.businessType != BidType.CONSTRUCTION ||
+                        canonical.isNotEmpty() ||
+                        condition.selectedBidClassificationNo != null
+                    ) {
+                        internalError("NOTICE 결과 scope가 공사 canonical 계약과 일치하지 않습니다.")
+                    }
+                    emptyList()
+                }
+                BidNoticeResultSectionScope.ALL_CLASSIFICATIONS -> {
+                    if (condition.businessType == BidType.CONSTRUCTION || condition.selectedBidClassificationNo != null) {
+                        internalError("전체 분류 결과 scope가 업무 유형과 일치하지 않습니다.")
+                    }
+                    canonical
+                }
+                BidNoticeResultSectionScope.SELECTED_CLASSIFICATION -> {
+                    val selected = condition.selectedBidClassificationNo
+                    if (condition.businessType == BidType.CONSTRUCTION || canonical.count { it == selected } != 1) {
+                        internalError("선택 분류 결과 scope가 full canonical catalog와 일치하지 않습니다.")
+                    }
+                    listOf(requireNotNull(selected))
+                }
+            }
+        val allIdentities = readModel.allActiveResultIdentities
+        if (readModel.hasAnyNoticeResults != allIdentities.isNotEmpty()) {
+            internalError("공고 전체 결과 존재 facts와 active result identity가 일치하지 않습니다.")
+        }
+        if (allIdentities.any { it.bidResultId <= 0L } || allIdentities.distinctBy { it.bidResultId }.size != allIdentities.size) {
+            internalError("공개 결과 전체 identity의 result ID가 비양수이거나 중복되었습니다.")
+        }
+        allIdentities.forEach { identity ->
+            if (!BidNoticeResultClassificationIdentityPolicy.isValid(condition.businessType, identity.bidClassificationNo)) {
+                internalError("공개 결과 입찰분류번호가 업무 유형과 일치하지 않습니다. value=${identity.bidClassificationNo}")
+            }
+            if (!rebidNoPattern.matches(identity.rebidNo)) {
+                internalError("공개 결과 재입찰번호 형식이 올바르지 않습니다. value=${identity.rebidNo}")
+            }
+            if (condition.businessType != BidType.CONSTRUCTION && identity.bidClassificationNo !in canonical) {
+                internalError("공개 결과 입찰분류번호가 full canonical catalog 밖에 있습니다.")
+            }
+        }
+        if (allIdentities.groupBy { it.bidClassificationNo to it.rebidNo }.any { it.value.size != 1 }) {
+            internalError("공개 결과 section에 동일 분류·회차 identity가 두 건 이상 있습니다.")
+        }
+        val resultComparator =
+            compareBy<BidNoticeResultSectionReadModel.ResultIdentity>({ it.bidClassificationNo.length }, { it.bidClassificationNo })
+                .thenByDescending { it.rebidNo }
+                .thenByDescending { it.bidResultId }
+        if (allIdentities != allIdentities.sortedWith(resultComparator)) internalError("공개 결과 전체 identity 정렬이 올바르지 않습니다.")
+        val expectedScopedIdentities =
+            allIdentities.filter {
+                condition.scope == BidNoticeResultSectionScope.NOTICE || it.bidClassificationNo in requested
+            }
+        val resultIds = readModel.results.map { it.bidResultId }
+        if (resultIds.any { it <= 0L } || resultIds.distinct().size != resultIds.size) {
+            internalError("공개 결과 response summary의 result ID가 비양수이거나 중복되었습니다.")
+        }
+        if (resultIds != expectedScopedIdentities.map { it.bidResultId }) {
+            internalError("공개 결과 response scope가 전체 active identity와 일치하지 않습니다.")
+        }
+        readModel.results.zip(expectedScopedIdentities).forEach { (result, identity) ->
+            if (
+                result.bidResultId != identity.bidResultId ||
+                result.bidClassificationNo != identity.bidClassificationNo ||
+                result.rebidNo != identity.rebidNo
+            ) {
+                internalError("공개 결과 summary identity가 전체 active identity와 일치하지 않습니다.")
+            }
+        }
+        if (readModel.classificationFacts.map { it.bidClassificationNo } != requested) {
+            internalError("공개 결과 classification facts가 requested canonical scope와 일치하지 않습니다.")
+        }
+        readModel.classificationFacts.forEach { facts ->
+            if (facts.hasResults != readModel.results.any { it.bidClassificationNo == facts.bidClassificationNo }) {
+                internalError("분류 result 존재 facts와 실제 response result가 일치하지 않습니다.")
+            }
+        }
+        if (allIdentities.isNotEmpty() && readModel.noticeRecheck != null) {
+            internalError("결과가 존재하는 section에 notice-level recheck가 섞였습니다.")
         }
         readModel.results.forEach { result ->
-            if (!BidNoticeResultClassificationIdentityPolicy.isValid(businessType, result.bidClassificationNo)) {
+            if (!BidNoticeResultClassificationIdentityPolicy.isValid(condition.businessType, result.bidClassificationNo)) {
                 internalError(
                     "공개 결과 입찰분류번호가 업무 유형과 일치하지 않습니다. " +
-                        "businessType=$businessType, value=${result.bidClassificationNo}",
+                        "businessType=${condition.businessType}, value=${result.bidClassificationNo}",
                 )
             }
         }
         val expectedOrder =
-            readModel.results.sortedWith { left, right ->
-                BidNoticeClassificationIdentityPolicy.comparator.compare(
-                    left.bidClassificationNo,
-                    right.bidClassificationNo,
-                )
-            }
+            readModel.results.sortedWith(
+                compareBy<BidNoticeResultSectionReadModel.ResultSummary>({ it.bidClassificationNo.length }, { it.bidClassificationNo })
+                    .thenByDescending { it.rebidNo }
+                    .thenByDescending { it.bidResultId },
+            )
         if (readModel.results != expectedOrder) internalError("공개 결과 section 정렬이 올바르지 않습니다.")
-        if (selectedBidClsfcNo != null && readModel.results.any { it.bidClassificationNo != selectedBidClsfcNo }) {
-            internalError("선택한 입찰분류와 공개 결과 identity가 일치하지 않습니다.")
-        }
     }
 
     private fun BidNoticeResultSectionReadModel.ResultSummary.toResult(): BidNoticeResultSectionResult.ResultSummary {

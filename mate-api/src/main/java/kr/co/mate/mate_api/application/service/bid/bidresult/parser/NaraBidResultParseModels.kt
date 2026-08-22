@@ -24,11 +24,14 @@ data class NaraBidResultBatchFailure(
     val errorMessage: String,
 )
 
+/** 파싱하지 못한 원천 item과 검증된 nullable 분류·회차 후보를 후속 failure 저장 경계로 전달한다. */
 data class NaraBidResultItemFailure(
     val itemIndex: Int,
     val bidNoticeNo: String?,
     val bidNoticeOrder: String?,
     val sourceItemKey: String?,
+    val bidClassificationNo: String?,
+    val rebidNo: String?,
     val errorCode: NaraBidResultParseErrorCode,
     val errorField: String?,
     val errorMessage: String,

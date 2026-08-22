@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid
 
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeClassificationScope
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeResultSummaryResult
@@ -15,6 +16,7 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageR
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeParticipationRegionReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeResultSummaryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
+import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelection
 import java.time.OffsetDateTime
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailInputQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailPortQuery
@@ -107,13 +109,17 @@ internal fun BidNoticeSummaryReadModel.toSummaryResult(): BidNoticeSummaryResult
  *
  * Q3 상세 API에서 controller response mapper가 이 result를 받아 web DTO로 한 번 더 변환한다.
  */
-internal fun BidNoticeDetailReadModel.toDetailResult(facts: BidNoticeDisplayFactsReadModel): BidNoticeDetailResult {
+internal fun BidNoticeDetailReadModel.toDetailResult(
+    facts: BidNoticeDisplayFactsReadModel,
+    selection: BidNoticeClassificationSelection,
+): BidNoticeDetailResult {
     val baseAmountCollectionState = BidNoticeSectionCollectionPolicy.project(facts.baseAmountCollectionFacts)
     val aValueCollectionState = BidNoticeSectionCollectionPolicy.project(facts.aValueCollectionFacts)
     val licenseLimitCollectionState = BidNoticeSectionCollectionPolicy.projectEnrichment(facts.licenseLimitCollectionFacts)
     val participationRegionCollectionState = BidNoticeSectionCollectionPolicy.projectEnrichment(facts.participationRegionCollectionFacts)
     return BidNoticeDetailResult(
         id = id,
+        classificationContext = selection.toDetailClassificationContext(),
         sourceKey =
             BidNoticeDetailResult.SourceKey(
                 bidNtceNo = bidNtceNo,
@@ -256,6 +262,31 @@ internal fun BidNoticeDetailReadModel.toDetailResult(facts: BidNoticeDisplayFact
             ),
     )
 }
+
+/** 검증된 분류 선택을 상세 화면에서 사용할 application 분류 문맥으로 바꾼다. */
+private fun BidNoticeClassificationSelection.toDetailClassificationContext(): BidNoticeDetailResult.ClassificationContext =
+    when (this) {
+        is BidNoticeClassificationSelection.Notice ->
+            BidNoticeDetailResult.ClassificationContext(
+                scope = BidNoticeClassificationScope.NOTICE,
+                selectedBidClsfcNo = null,
+                classifications = emptyList(),
+            )
+
+        is BidNoticeClassificationSelection.AllClassifications ->
+            BidNoticeDetailResult.ClassificationContext(
+                scope = BidNoticeClassificationScope.CLASSIFICATION,
+                selectedBidClsfcNo = null,
+                classifications = classifications.map { BidNoticeDetailResult.Classification(it.bidClsfcNo) },
+            )
+
+        is BidNoticeClassificationSelection.SelectedClassification ->
+            BidNoticeDetailResult.ClassificationContext(
+                scope = BidNoticeClassificationScope.CLASSIFICATION,
+                selectedBidClsfcNo = classification.bidClsfcNo,
+                classifications = classifications.map { BidNoticeDetailResult.Classification(it.bidClsfcNo) },
+            )
+    }
 
 private fun BidNoticeParticipationRegionReadModel.toSummaryResult(): ParticipationRegionSummaryResult =
     ParticipationRegionSummaryResult(
