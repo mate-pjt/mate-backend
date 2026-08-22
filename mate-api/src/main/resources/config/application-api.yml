@@ -217,7 +217,7 @@ mate:
       internal-token: ${MATE_COMPANY_DOCUMENT_OCR_INTERNAL_TOKEN:mate-local-ocr-internal-token-0001}
     storage:
       endpoint: ${MATE_COMPANY_DOCUMENT_STORAGE_ENDPOINT:http://localhost:9000}
-      ocr-endpoint: ${MATE_COMPANY_DOCUMENT_OCR_STORAGE_ENDPOINT:http://minio:9000}
+      ocr-endpoint: ${MATE_COMPANY_DOCUMENT_OCR_STORAGE_ENDPOINT:http://localhost:9000}
       bucket: ${MATE_COMPANY_DOCUMENT_BUCKET:mate-local-company-documents}
       path-style-access: true
       sse-required: false
