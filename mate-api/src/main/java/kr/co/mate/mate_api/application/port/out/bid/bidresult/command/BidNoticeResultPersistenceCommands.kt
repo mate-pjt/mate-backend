@@ -30,11 +30,14 @@ data class BidNoticeResultObservationCommand(
     val excludedItemCount: Int,
 )
 
+/** item 실패를 저장하며 exact 귀속을 증명할 수 없을 때 분류·회차 identity는 nullable로 유지한다. */
 data class BidNoticeResultFailureCommand(
     val itemIndex: Int,
     val targetId: Long?,
     val bidNoticeId: Long?,
     val bidResultId: Long?,
+    val bidClassificationNo: String?,
+    val rebidNo: String?,
     val errorCode: String,
     val errorField: String?,
     val errorMessage: String,

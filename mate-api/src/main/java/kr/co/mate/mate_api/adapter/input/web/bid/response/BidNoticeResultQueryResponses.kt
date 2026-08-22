@@ -8,13 +8,22 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.OffsetDateTime
 
+/** 공개 결과 API가 기존 section 상태와 분류별 상태·전체 active 회차를 직렬화하는 payload다. */
 data class BidNoticeResultSectionResponse(
     val bidNoticeId: Long,
     val sectionCollectionState: BidNoticeSectionCollectionState,
     val completeness: BidNoticeResultSectionCompleteness,
     val noticeLevelState: NoticeLevelState?,
     val results: List<ResultSummary>,
+    val classificationStates: List<ClassificationResultState>,
 ) {
+    /** API가 요청한 한 입찰분류의 결과 완전성과 현재 수집 상태를 직렬화한다. */
+    data class ClassificationResultState(
+        val bidClsfcNo: String,
+        val completeness: BidNoticeResultSectionCompleteness,
+        val sectionCollectionState: BidNoticeSectionCollectionState,
+    )
+
     data class NoticeLevelState(
         val resultStatus: String,
         val plannedOpenAt: OffsetDateTime?,
@@ -78,6 +87,7 @@ data class BidNoticeResultSectionResponse(
     )
 }
 
+/** 요청한 exact 결과 회차 identity와 같은 snapshot의 참여업체 page를 직렬화하는 payload다. */
 data class BidNoticeResultParticipantPageResponse(
     val bidNoticeId: Long,
     val bidResultId: Long,
@@ -101,6 +111,7 @@ data class BidNoticeResultParticipantPageResponse(
     )
 }
 
+/** application 결과의 분류번호 필드와 enum을 공개 결과 HTTP 계약으로 변환한다. */
 fun BidNoticeResultSectionResult.toResponse() =
     BidNoticeResultSectionResponse(
         bidNoticeId = bidNoticeId,
@@ -132,8 +143,17 @@ fun BidNoticeResultSectionResult.toResponse() =
                     recheck = it.recheck?.toResponse(),
                 )
             },
+        classificationStates =
+            classificationStates.map {
+                BidNoticeResultSectionResponse.ClassificationResultState(
+                    bidClsfcNo = it.bidClassificationNo,
+                    completeness = it.completeness,
+                    sectionCollectionState = it.sectionCollectionState,
+                )
+            },
     )
 
+/** 검증된 exact 결과 identity와 pagination metadata를 참여업체 HTTP payload로 변환한다. */
 fun BidNoticeResultParticipantPageResult.toResponse() =
     BidNoticeResultParticipantPageResponse(
         bidNoticeId = bidNoticeId,

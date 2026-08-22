@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeRe
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultSourcePayloadRecord
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultFailingItem
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultFinalAwardItem
+import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultItemFailure
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultNormalizedItem
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultOpeningSummaryItem
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultParticipantItem
@@ -26,9 +27,13 @@ import java.time.OffsetDateTime
 class BidNoticeResultPersistenceCommandMapper(
     private val fingerprint: BidNoticeResultContentFingerprint,
 ) {
+    /** 성공 item과 exact 공고 key가 남은 실패 item을 함께 모아 parent 공고를 한 번에 조회하게 한다. */
     fun noticeKeys(prepared: BidNoticeResultPagePreparationResult.Page): Set<BidNoticeResultNoticeKey> =
-        prepared.items.values().mapTo(linkedSetOf()) { item -> item.noticeKey() }
+        prepared.items.values().mapTo(linkedSetOf()) { item -> item.noticeKey() }.also { keys ->
+            prepared.itemFailures.mapNotNullTo(keys) { it.noticeKeyOrNull() }
+        }
 
+    /** source·target·parent 소유권을 검증해 성공 projection과 안전하게 귀속된 실패 evidence를 조립한다. */
     fun map(
         source: BidNoticeResultSourcePayloadRecord,
         prepared: BidNoticeResultPagePreparationResult.Page,
@@ -39,7 +44,7 @@ class BidNoticeResultPersistenceCommandMapper(
         val scalar = mutableListOf<BidNoticeResultScalarProjectionCommand>()
         val participants = mutableListOf<BidNoticeResultParticipantStageCommand>()
         val reserves = mutableListOf<BidNoticeResultReserveStageCommand>()
-        val failures = prepared.itemFailures.map { failure -> mapFailure(failure, target) }.toMutableList()
+        val failures = prepared.itemFailures.map { failure -> mapFailure(failure, source, target, parents) }.toMutableList()
         prepared.items.values().forEach { item ->
             val parent = parents[item.noticeKey()]
             if (parent == null) {
@@ -279,49 +284,113 @@ class BidNoticeResultPersistenceCommandMapper(
         item.plannedPricePureConstructionCost,
     )
 
+    /** target 또는 parent가 증명한 공고 소유권 안에서만 parser 실패의 nullable exact identity를 귀속한다. */
     private fun mapFailure(
-        failure: kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultItemFailure,
+        failure: NaraBidResultItemFailure,
+        source: BidNoticeResultSourcePayloadRecord,
         target: BidNoticeResultLockedTarget?,
-    ) = BidNoticeResultFailureCommand(
-        failure.itemIndex,
-        target?.id,
-        target?.bidNoticeId,
-        target?.bidResultId,
-        failure.errorCode.name,
-        failure.errorField,
-        failure.errorMessage,
-        failure.rawItemJson,
-    )
+        parents: Map<BidNoticeResultNoticeKey, BidNoticeResultParentNotice>,
+    ): BidNoticeResultFailureCommand {
+        val failureNoticeKey = failure.noticeKeyOrNull()
+        val targetOwnsFailure =
+            target != null &&
+                (
+                    failureNoticeKey == null ||
+                        (target.bidNoticeNo == failureNoticeKey.bidNoticeNo && target.bidNoticeOrder == failureNoticeKey.bidNoticeOrder)
+                )
+        val parent = failureNoticeKey?.let(parents::get)
+        val parentOwnsFailure = target == null && parent != null && parent.businessType == source.businessType
+        val ownerNoticeId =
+            when {
+                targetOwnsFailure -> requireNotNull(target).bidNoticeId
+                parentOwnsFailure -> requireNotNull(parent).id
+                else -> null
+            }
+        val ownerResultId = target?.bidResultId.takeIf { targetOwnsFailure }
+        val identity =
+            if (ownerNoticeId == null) {
+                null
+            } else {
+                failureIdentity(failure.bidClassificationNo, failure.rebidNo, target.takeIf { targetOwnsFailure })
+            }
+        return BidNoticeResultFailureCommand(
+            failure.itemIndex,
+            target?.id.takeIf { targetOwnsFailure },
+            ownerNoticeId,
+            ownerResultId,
+            identity?.first,
+            identity?.second,
+            failure.errorCode.name,
+            failure.errorField,
+            failure.errorMessage,
+            failure.rawItemJson,
+        )
+    }
 
+    /** 부모 공고가 없어도 원천 exact key와 target이 모순되지 않으면 향후 attribution 근거로 보존한다. */
     private fun missingParentFailure(
         item: NaraBidResultNormalizedItem,
         target: BidNoticeResultLockedTarget?,
-    ) = BidNoticeResultFailureCommand(
-        item.itemIndex,
-        target?.id,
-        target?.bidNoticeId,
-        target?.bidResultId,
-        BID_NOTICE_NOT_FOUND,
-        null,
-        "BID_RESULT item의 부모 공고를 찾을 수 없습니다. " +
-            "bidNtceNo=${item.key.bidNoticeNo}, bidNtceOrd=${item.key.bidNoticeOrder}",
-        item.rawItemJson,
-    )
+    ): BidNoticeResultFailureCommand {
+        val identity = failureIdentity(item.key.bidClassificationNo, item.key.rebidNo, target)
+        return BidNoticeResultFailureCommand(
+            item.itemIndex,
+            target?.id,
+            target?.bidNoticeId,
+            target?.bidResultId,
+            identity?.first,
+            identity?.second,
+            BID_NOTICE_NOT_FOUND,
+            null,
+            "BID_RESULT item의 부모 공고를 찾을 수 없습니다. " +
+                "bidNtceNo=${item.key.bidNoticeNo}, bidNtceOrd=${item.key.bidNoticeOrder}",
+            item.rawItemJson,
+        )
+    }
 
+    /** 업무유형 불일치 실패를 부모 공고에 귀속하되 target과 일치하는 exact key만 보존한다. */
     private fun businessTypeFailure(
         item: NaraBidResultNormalizedItem,
         target: BidNoticeResultLockedTarget?,
         parent: BidNoticeResultParentNotice,
-    ) = BidNoticeResultFailureCommand(
-        item.itemIndex,
-        target?.id,
-        parent.id,
-        target?.bidResultId,
-        BID_NOTICE_BUSINESS_TYPE_MISMATCH,
-        null,
-        "BID_RESULT source와 부모 공고의 업무 유형이 다릅니다.",
-        item.rawItemJson,
-    )
+    ): BidNoticeResultFailureCommand {
+        val identity = failureIdentity(item.key.bidClassificationNo, item.key.rebidNo, target)
+        return BidNoticeResultFailureCommand(
+            item.itemIndex,
+            target?.id,
+            parent.id,
+            target?.bidResultId,
+            identity?.first,
+            identity?.second,
+            BID_NOTICE_BUSINESS_TYPE_MISMATCH,
+            null,
+            "BID_RESULT source와 부모 공고의 업무 유형이 다릅니다.",
+            item.rawItemJson,
+        )
+    }
+
+    /** result target과 모순되지 않는 안전한 failure identity 후보만 persistence에 전달한다. */
+    private fun failureIdentity(
+        bidClassificationNo: String?,
+        rebidNo: String?,
+        target: BidNoticeResultLockedTarget?,
+    ): Pair<String, String?>? {
+        if (bidClassificationNo == null) return null
+        if (
+            target?.bidResultId != null &&
+            (target.bidClassificationNo != bidClassificationNo || (rebidNo != null && target.rebidNo != rebidNo))
+        ) {
+            return null
+        }
+        return bidClassificationNo to rebidNo
+    }
+
+    /** 공고번호와 차수가 모두 남은 실패만 parent lookup에 사용할 exact 공고 key로 만든다. */
+    private fun NaraBidResultItemFailure.noticeKeyOrNull(): BidNoticeResultNoticeKey? {
+        val bidNoticeNo = bidNoticeNo ?: return null
+        val bidNoticeOrder = bidNoticeOrder ?: return null
+        return BidNoticeResultNoticeKey(bidNoticeNo, bidNoticeOrder)
+    }
 
     private fun NaraBidResultNormalizedItem.noticeKey() = BidNoticeResultNoticeKey(key.bidNoticeNo, key.bidNoticeOrder)
 

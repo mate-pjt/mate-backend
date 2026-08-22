@@ -7,9 +7,12 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDet
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeDisplayFactsPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
+import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionQuery
+import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
@@ -25,6 +28,7 @@ import java.time.OffsetDateTime
 class BidNoticeQueryService(
     private val bidNoticeQueryPort: BidNoticeQueryPort,
     private val bidNoticeDisplayFactsPort: BidNoticeDisplayFactsPort,
+    private val classificationSelectionResolver: BidNoticeClassificationSelectionResolver,
     private val clock: Clock,
 ) : BidNoticeQueryUseCase {
     override fun getBidNotices(query: BidNoticeListQuery): BidNoticeListResult =
@@ -32,7 +36,13 @@ class BidNoticeQueryService(
             .findPage(query.toPageQuery(OffsetDateTime.now(clock)))
             .toListResult()
 
+    /** 상세, 표시 상태와 전체 분류 목록을 하나의 반복 가능한 읽기 snapshot에서 조합한다. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     override fun getBidNotice(query: BidNoticeDetailQuery): BidNoticeDetailResult {
+        val selection =
+            classificationSelectionResolver.resolve(
+                BidNoticeClassificationSelectionQuery(query.id, query.bidClsfcNo),
+            )
         val readModel =
             bidNoticeQueryPort.findDetail(query.toDetailPortQuery())
                 ?: throw MateException(
@@ -42,6 +52,9 @@ class BidNoticeQueryService(
         val facts =
             bidNoticeDisplayFactsPort.findDisplayFactsByBidNoticeId(query.id)
                 ?: throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "공고 수집 상태 facts가 없습니다. id=${query.id}")
-        return readModel.toDetailResult(facts)
+        if (readModel.id != selection.bidNoticeId || readModel.bidType != selection.businessType) {
+            throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "공고 상세와 분류 목록의 identity가 일치하지 않습니다. id=${query.id}")
+        }
+        return readModel.toDetailResult(facts, selection)
     }
 }

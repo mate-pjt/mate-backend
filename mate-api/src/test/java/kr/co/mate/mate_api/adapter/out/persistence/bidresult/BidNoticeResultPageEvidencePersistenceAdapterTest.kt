@@ -54,6 +54,47 @@ class BidNoticeResultPageEvidencePersistenceAdapterTest {
                 fixture.payloadId,
             ),
         ).hasSize(1000)
+        val identity =
+            jdbc.queryForMap(
+                "SELECT bid_clsfc_no, rbid_no FROM bid_notice_result_source_failures WHERE source_payload_id = ?",
+                fixture.payloadId,
+            )
+        assertThat(identity["bid_clsfc_no"]).isEqualTo("1")
+        assertThat(identity["rbid_no"]).isEqualTo("001")
+    }
+
+    @Test
+    fun `page가 direct target을 가져도 미귀속 failure의 target과 owner identity는 null로 저장한다`() {
+        val fixture = fixture("UNATTRIBUTED")
+        val command =
+            evidence(fixture).copy(
+                failures =
+                    listOf(
+                        BidNoticeResultFailureCommand(
+                            1,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            "CROSS_NOTICE_ITEM",
+                            null,
+                            "cross notice",
+                            json.readTree("""{"item":1}"""),
+                        ),
+                    ),
+                participantRows = emptyList(),
+            )
+
+        port.save(command)
+
+        assertThat(count("bid_notice_result_target_payloads", "source_payload_id", fixture.payloadId)).isEqualTo(1)
+        val failure =
+            jdbc.queryForMap(
+                "SELECT collection_target_id, bid_notice_id, bid_result_id, bid_clsfc_no, rbid_no FROM bid_notice_result_source_failures WHERE source_payload_id = ?",
+                fixture.payloadId,
+            )
+        assertThat(failure.values).containsOnlyNulls()
     }
 
     @Test
@@ -89,6 +130,8 @@ class BidNoticeResultPageEvidencePersistenceAdapterTest {
                     fixture.targetId,
                     fixture.noticeId,
                     fixture.resultId,
+                    "1",
+                    "001",
                     "INVALID_ITEM",
                     "bidAmount",
                     "x".repeat(1100),

@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.ModelAttribute
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 
 /**
@@ -49,7 +50,7 @@ class BidNoticeQueryController(
         return ResponseEntity.ok(CommonResponse.success(result.toResponse()))
     }
 
-    /** 공고 공통 상세를 조회하며 물품·용역의 분류별 기초금액은 별도 section에 남긴다. */
+    /** 공고 공통 상세와 물품·용역의 전체 분류 목록 및 선택 분류를 함께 조회한다. */
     @Operation(
         summary = "입찰공고 상세 조회",
         description = "backend 공고 ID로 적재된 입찰공고 상세 정보를 조회한다.",
@@ -57,8 +58,9 @@ class BidNoticeQueryController(
     @GetMapping("/{id}", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getBidNotice(
         @PathVariable id: Long,
+        @RequestParam(required = false) bidClsfcNo: String?,
     ): ResponseEntity<CommonResponse<BidNoticeDetailResponse>> {
-        val result = useCase.getBidNotice(BidNoticeDetailQuery(id = id))
+        val result = useCase.getBidNotice(BidNoticeDetailQuery(id = id, bidClsfcNo = bidClsfcNo))
 
         return ResponseEntity.ok(CommonResponse.success(result.toResponse()))
     }

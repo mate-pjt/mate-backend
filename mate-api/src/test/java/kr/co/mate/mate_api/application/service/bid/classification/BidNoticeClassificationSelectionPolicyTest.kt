@@ -61,6 +61,53 @@ class BidNoticeClassificationSelectionPolicyTest {
             .containsExactly("1", "2", "10", MAX_LENGTH_VALUE)
     }
 
+    @Test
+    @DisplayName("선택 분류는 immutable 전체 catalog에 정확히 한 번 포함된다")
+    fun select_selectedClassification_preservesImmutableWholeCatalog() {
+        val resolver = resolver(catalog(BidType.SERVICE, "10", "2", "1"))
+
+        val selection =
+            resolver.resolve(BidNoticeClassificationSelectionQuery(1L, "2"))
+                as BidNoticeClassificationSelection.SelectedClassification
+
+        assertThat(selection.classification.bidClsfcNo).isEqualTo("2")
+        assertThat(selection.classifications.map { it.bidClsfcNo }).containsExactly("1", "2", "10")
+        assertThat(selection.classifications.count { it.bidClsfcNo == selection.classification.bidClsfcNo }).isEqualTo(1)
+        assertThatThrownBy {
+            (selection.classifications as MutableList).add(selection.classification)
+        }.isInstanceOf(UnsupportedOperationException::class.java)
+    }
+
+    @Test
+    @DisplayName("직접 생성한 선택 분류가 전체 catalog에 없으면 C006으로 거부한다")
+    fun selectedClassification_missingSelectedIdentity_throwsConsistencyError() {
+        val selected = BidNoticeClassification("2", OBSERVED_AT)
+
+        assertError(GlobalErrorCode.INTERNAL_SERVER_ERROR) {
+            BidNoticeClassificationSelection.SelectedClassification(
+                bidNoticeId = 1L,
+                businessType = BidType.GOODS,
+                classification = selected,
+                classifications = listOf(BidNoticeClassification("1", OBSERVED_AT)),
+            )
+        }
+    }
+
+    @Test
+    @DisplayName("직접 생성한 선택 분류가 전체 catalog에 중복되면 C006으로 거부한다")
+    fun selectedClassification_duplicateSelectedIdentity_throwsConsistencyError() {
+        val selected = BidNoticeClassification("2", OBSERVED_AT)
+
+        assertError(GlobalErrorCode.INTERNAL_SERVER_ERROR) {
+            BidNoticeClassificationSelection.SelectedClassification(
+                bidNoticeId = 1L,
+                businessType = BidType.SERVICE,
+                classification = selected,
+                classifications = listOf(selected, selected),
+            )
+        }
+    }
+
     @ParameterizedTest
     @CsvSource(
         "1, true",

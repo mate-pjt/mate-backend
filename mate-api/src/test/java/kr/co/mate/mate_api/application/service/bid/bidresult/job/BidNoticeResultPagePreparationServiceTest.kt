@@ -109,6 +109,30 @@ class BidNoticeResultPagePreparationServiceTest {
 
         assertThat(result.itemFailures.single().errorCode).isEqualTo(NaraBidResultParseErrorCode.INVALID_NUMBER)
         assertThat(result.itemFailures.single().errorField).isEqualTo("bidprcAmt")
+        assertThat(result.itemFailures.single().bidClassificationNo).isEqualTo("1")
+        assertThat(result.itemFailures.single().rebidNo).isEqualTo("001")
+    }
+
+    @Test
+    @DisplayName("실패 identity는 exact key만 읽고 유효한 분류와 3자리 회차만 보존한다")
+    fun prepare_failureIdentity_usesExactValidatedKeysOnly() {
+        val invalidRound = participantItem().replace("\"rbidNo\":\"001\"", "\"rbidNo\":\"01\"").replace("1,234,567.89", "-1")
+        val aliasOnly =
+            participantItem()
+                .replace("\"bidClsfcNo\":\"1\"", "\"bidClassificationNo\":\"1\"")
+                .replace("1,234,567.89", "-1")
+
+        val classOnly =
+            prepare(resultContext(BidNoticeResultSourceOperation.GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT), invalidRound)
+                as BidNoticeResultPagePreparationResult.Page
+        val unidentified =
+            prepare(resultContext(BidNoticeResultSourceOperation.GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT), aliasOnly)
+                as BidNoticeResultPagePreparationResult.Page
+
+        assertThat(classOnly.itemFailures.single().bidClassificationNo).isEqualTo("1")
+        assertThat(classOnly.itemFailures.single().rebidNo).isNull()
+        assertThat(unidentified.itemFailures.single().bidClassificationNo).isNull()
+        assertThat(unidentified.itemFailures.single().rebidNo).isNull()
     }
 
     @Test

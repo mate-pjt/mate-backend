@@ -140,6 +140,53 @@ class BidNoticeResultMigrationTest {
         }.isInstanceOf(DataAccessException::class.java)
     }
 
+    @Test
+    @DisplayName("V75는 기존 failure를 보존하고 안전한 nullable 분류·회차 identity만 허용한다")
+    fun migrate_v75_addsNullableFailureIdentityWithConstraints() {
+        migrateTo(74)
+        val payloadId = insertWindowSourcePayload(insertRun())
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_result_source_failures (source_payload_id,item_index,error_code,error_message,raw_item_json) VALUES (?,0,'LEGACY','legacy','{}'::jsonb)",
+            payloadId,
+        )
+
+        migrateTo(75)
+
+        val legacy =
+            jdbcTemplate.queryForMap(
+                "SELECT bid_clsfc_no, rbid_no FROM bid_notice_result_source_failures WHERE source_payload_id=?",
+                payloadId,
+            )
+        assertThat(legacy["bid_clsfc_no"]).isNull()
+        assertThat(legacy["rbid_no"]).isNull()
+        assertThat(
+            jdbcTemplate.update(
+                "INSERT INTO bid_notice_result_source_failures (source_payload_id,item_index,bid_clsfc_no,rbid_no,error_code,error_message,raw_item_json) VALUES (?,1,'1','001','VALID','valid','{}'::jsonb)",
+                payloadId,
+            ),
+        ).isEqualTo(1)
+        listOf(
+            "' ',NULL",
+            "' 1',NULL",
+            "'1','01'",
+            "NULL,'001'",
+        ).forEachIndexed { index, identity ->
+            assertThatThrownBy {
+                jdbcTemplate.update(
+                    "INSERT INTO bid_notice_result_source_failures (source_payload_id,item_index,bid_clsfc_no,rbid_no,error_code,error_message,raw_item_json) VALUES (?,?,$identity,'INVALID','invalid','{}'::jsonb)",
+                    payloadId,
+                    index + 2,
+                )
+            }.isInstanceOf(DataAccessException::class.java)
+        }
+        val indexes =
+            jdbcTemplate.queryForList(
+                "SELECT indexname FROM pg_indexes WHERE schemaname='public' AND tablename='bid_notice_result_source_failures'",
+                String::class.java,
+            )
+        assertThat(indexes).contains("idx_bn_result_failure_notice_clsfc_open")
+    }
+
     private fun insertNotice(): Long =
         requireNotNull(
             jdbcTemplate.queryForObject(
@@ -182,6 +229,28 @@ class BidNoticeResultMigrationTest {
                 Long::class.java,
             ),
         )
+
+    private fun insertWindowSourcePayload(runId: Long): Long {
+        val requestKey = "MAT132-MIGRATION-${System.nanoTime()}"
+        val jobId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    "INSERT INTO nara_source_payload_processing_jobs (payload_type,request_key,status,item_count,collection_run_id,collection_operation,page_no) VALUES ('BID_RESULT',?,'PROCESSED',0,?,'BID_RESULT',1) RETURNING id",
+                    Long::class.java,
+                    requestKey,
+                    runId,
+                ),
+            )
+        return requireNotNull(
+            jdbcTemplate.queryForObject(
+                "INSERT INTO bid_notice_result_source_payloads (processing_job_id,request_key,source,source_operation,request_scope,business_type,request_params,payload_json,fetched_at,collection_run_id,collection_operation,page_no,item_count) VALUES (?,?,'NARA','GET_OPENG_RESULT_LIST_INFO_CNSTWK','WINDOW','CONSTRUCTION','{}'::jsonb,'{}'::jsonb,CURRENT_TIMESTAMP,?,'BID_RESULT',1,0) RETURNING id",
+                Long::class.java,
+                jobId,
+                requestKey,
+                runId,
+            ),
+        )
+    }
 
     private fun migrateTo(version: Int) {
         Flyway

@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.BidNoticeQueryUseCa
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeClassificationScope
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeJointSupplyAgreementReceiptType
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
@@ -315,6 +316,37 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.originalNotice.noticeUrl").value("https://example.com/notice"))
 
         assertThat(requireNotNull(capturedQuery).id).isEqualTo(101L)
+        assertThat(requireNotNull(capturedQuery).bidClsfcNo).isNull()
+    }
+
+    @Test
+    @DisplayName("상세 조회 분류 query와 전체 분류 context를 그대로 전달한다")
+    fun getBidNotice_selectedClassification_returnsWholeClassificationContext() {
+        var capturedQuery: BidNoticeDetailQuery? = null
+        doAnswer { invocation ->
+            capturedQuery = invocation.getArgument(0)
+            detailResult().copy(
+                classificationContext =
+                    BidNoticeDetailResult.ClassificationContext(
+                        scope = BidNoticeClassificationScope.CLASSIFICATION,
+                        selectedBidClsfcNo = "10",
+                        classifications =
+                            listOf("1", "2", "10").map { BidNoticeDetailResult.Classification(it) },
+                    ),
+            )
+        }.`when`(useCase).getBidNotice(anyDetailQuery())
+
+        mockMvc
+            .perform(get("/api/v1/bid-notices/101").param("bidClsfcNo", "10"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.classificationContext.scope").value("CLASSIFICATION"))
+            .andExpect(jsonPath("$.data.classificationContext.selectedBidClsfcNo").value("10"))
+            .andExpect(jsonPath("$.data.classificationContext.knownClassificationCount").value(3))
+            .andExpect(jsonPath("$.data.classificationContext.classifications[0].bidClsfcNo").value("1"))
+            .andExpect(jsonPath("$.data.classificationContext.classifications[1].bidClsfcNo").value("2"))
+            .andExpect(jsonPath("$.data.classificationContext.classifications[2].bidClsfcNo").value("10"))
+
+        assertThat(requireNotNull(capturedQuery).bidClsfcNo).isEqualTo("10")
     }
 
     @Test
@@ -535,6 +567,12 @@ class BidNoticeQueryControllerTest {
     private fun detailResult(): BidNoticeDetailResult =
         BidNoticeDetailResult(
             id = 101L,
+            classificationContext =
+                BidNoticeDetailResult.ClassificationContext(
+                    scope = BidNoticeClassificationScope.NOTICE,
+                    selectedBidClsfcNo = null,
+                    classifications = emptyList(),
+                ),
             sourceKey =
                 BidNoticeDetailResult.SourceKey(
                     bidNtceNo = "R25BK01252718",

@@ -6,7 +6,7 @@ import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPar
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPublicQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionCondition
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionReadModel
-import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionScope
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultRecheckPhase
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultRecheckStatus
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
@@ -26,66 +26,93 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.OffsetDateTime
 
-/** 활성 공고의 공개 개찰·낙찰 section과 최신 결과의 참여업체 page를 조회한다. */
+/** 삭제되지 않은 모든 개찰·낙찰 이력과 요청한 정확한 결과 회차의 참여업체 page를 조회한다. */
 @Repository
 internal class BidNoticeResultPublicQueryPersistenceAdapter(
     private val dsl: DSLContext,
     private val factsReader: BidNoticeResultCollectionFactsReader,
 ) : BidNoticeResultPublicQueryPort {
-    /** active 공고 업무유형을 검산하고 selection에 해당하는 latest 결과 section을 조회한다. */
+    /** 삭제되지 않은 결과 전체의 ID·분류·회차를 검산한 뒤 요청한 분류 범위의 모든 회차를 조회한다. */
     override fun findSection(condition: BidNoticeResultSectionCondition): BidNoticeResultSectionReadModel? {
         val notice = findActiveNotice(condition.bidNoticeId) ?: return null
         validateBusinessType(notice, condition.businessType)
-        val collectionFacts =
-            factsReader.read(setOf(condition.bidNoticeId))[condition.bidNoticeId]?.collectionFacts
-                ?: BidNoticeSectionCollectionFacts(false)
-        val latestResults = findLatestResults(condition.bidNoticeId, condition.bidClsfcNo, condition.businessType)
-        val hasAnyNoticeResults =
-            latestResults.isNotEmpty() ||
-                (condition.bidClsfcNo != null && hasAnyActiveResult(condition.bidNoticeId))
-        if (latestResults.isEmpty()) {
+        val requestedClassifications =
+            when (condition.scope) {
+                BidNoticeResultSectionScope.NOTICE -> emptyList()
+                BidNoticeResultSectionScope.ALL_CLASSIFICATIONS -> condition.canonicalBidClassificationNos
+                BidNoticeResultSectionScope.SELECTED_CLASSIFICATION -> listOfNotNull(condition.selectedBidClassificationNo)
+            }
+        val snapshot =
+            factsReader
+                .readByClassification(mapOf(condition.bidNoticeId to requestedClassifications.toSet()))
+                .getValue(condition.bidNoticeId)
+        val allResults = findActiveResults(condition.bidNoticeId, condition.businessType)
+        validateAllResults(allResults, condition)
+        val scopedResults =
+            if (condition.scope == BidNoticeResultSectionScope.SELECTED_CLASSIFICATION) {
+                allResults.filter { it.bidClassificationNo == condition.selectedBidClassificationNo }
+            } else {
+                allResults
+            }
+        val classificationFacts =
+            requestedClassifications.map { classificationNo ->
+                val facts =
+                    snapshot.classifications[classificationNo]
+                        ?: persistenceError("요청 분류 facts가 없습니다. bidClsfcNo=$classificationNo")
+                BidNoticeResultSectionReadModel.ClassificationFacts(
+                    classificationNo,
+                    facts.hasSuccessfulEvidence,
+                    facts.hasNoDataEvidence,
+                    facts.hasFailureEvidence,
+                    facts.hasResults,
+                    facts.collectionFacts,
+                )
+            }
+        val allIdentities = allResults.map { BidNoticeResultSectionReadModel.ResultIdentity(it.id, it.bidClassificationNo, it.rebidNo) }
+        if (scopedResults.isEmpty()) {
             return BidNoticeResultSectionReadModel(
                 bidNoticeId = condition.bidNoticeId,
-                collectionFacts = collectionFacts,
+                collectionFacts = snapshot.notice.collectionFacts,
                 noticePlannedOpenAt = notice.plannedOpenAt,
-                noticeRecheck = if (hasAnyNoticeResults) null else findNoticeRecheck(condition.bidNoticeId),
+                noticeRecheck = if (allResults.isNotEmpty()) null else findNoticeRecheck(condition.bidNoticeId),
                 results = emptyList(),
-                hasAnyNoticeResults = hasAnyNoticeResults,
+                allActiveResultIdentities = allIdentities,
+                classificationFacts = classificationFacts,
+                hasAnyNoticeResults = allResults.isNotEmpty(),
             )
         }
 
-        val resultIds = latestResults.map(ResultRow::id)
+        val resultIds = scopedResults.map(ResultRow::id)
         val firstPlaces = findOpeningFirstPlaces(resultIds)
         val rechecks = findResultRechecks(resultIds)
         val previousRebids = findPreviousRebids(resultIds)
         return BidNoticeResultSectionReadModel(
             bidNoticeId = condition.bidNoticeId,
-            collectionFacts = collectionFacts,
+            collectionFacts = snapshot.notice.collectionFacts,
             noticePlannedOpenAt = notice.plannedOpenAt,
             noticeRecheck = null,
             results =
-                latestResults.map { result ->
+                scopedResults.map { result ->
                     result.toReadModel(
                         firstPlace = firstPlaces[result.id],
                         recheck = rechecks[result.id to result.status.recheckPhase()],
                         previousRebid = previousRebids[result.id],
                     )
                 },
-            hasAnyNoticeResults = true,
+            allActiveResultIdentities = allIdentities,
+            classificationFacts = classificationFacts,
+            hasAnyNoticeResults = allResults.isNotEmpty(),
         )
     }
 
-    /** active 공고에서 업무유형을 읽고 latest result 소유권을 검산해 참여업체 page를 조회한다. */
+    /** 삭제되지 않은 공고가 요청한 정확한 결과 회차를 소유하는지 검산해 참여업체 page를 조회한다. */
     override fun findParticipants(condition: BidNoticeResultParticipantPageCondition): BidNoticeResultParticipantPageReadModel? {
-        val notice = findActiveNotice(condition.bidNoticeId) ?: return null
-        val latestResult =
-            findLatestResults(condition.bidNoticeId, null, notice.businessType)
-                .singleOrNull { it.id == condition.bidResultId } ?: return null
+        val owner = findActiveParticipantResultOwner(condition.bidNoticeId, condition.bidResultId) ?: return null
         val totalElements =
             dsl
                 .selectCount()
                 .from(BID_NOTICE_RESULT_PARTICIPANTS)
-                .where(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID.eq(condition.bidResultId))
+                .where(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID.eq(owner.id))
                 .and(BID_NOTICE_RESULT_PARTICIPANTS.DELETED_AT.isNull)
                 .fetchOne(0, Long::class.java)
                 ?: persistenceError("활성 참여업체 수를 조회할 수 없습니다.")
@@ -100,7 +127,7 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
                     BID_NOTICE_RESULT_PARTICIPANTS.BID_AMOUNT,
                     BID_NOTICE_RESULT_PARTICIPANTS.RESULT_REMARK,
                 ).from(BID_NOTICE_RESULT_PARTICIPANTS)
-                .where(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID.eq(condition.bidResultId))
+                .where(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID.eq(owner.id))
                 .and(BID_NOTICE_RESULT_PARTICIPANTS.DELETED_AT.isNull)
                 .orderBy(
                     numericOpeningRank().asc().nullsLast(),
@@ -120,23 +147,55 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
                     )
                 }
         return BidNoticeResultParticipantPageReadModel(
-            bidNoticeId = condition.bidNoticeId,
-            bidResultId = latestResult.id,
-            bidClassificationNo = latestResult.bidClassificationNo,
-            rebidNo = latestResult.rebidNo,
+            bidNoticeId = owner.bidNoticeId,
+            bidResultId = owner.id,
+            bidClassificationNo = owner.bidClassificationNo,
+            rebidNo = owner.rebidNo,
             participants = participants,
             totalElements = totalElements,
         )
     }
 
-    /** 결과 요약과 participant가 같은 latest 선택을 사용하고 최종 결과는 canonical 분류 순서로 반환한다. */
-    private fun findLatestResults(
+    /** 삭제되지 않은 공고가 소유한 삭제되지 않은 결과 한 건의 실제 분류·회차를 조회한다. */
+    private fun findActiveParticipantResultOwner(
         bidNoticeId: Long,
-        bidClsfcNo: String?,
+        bidResultId: Long,
+    ): ParticipantResultOwnerRow? =
+        dsl
+            .select(
+                BID_NOTICES.ID,
+                BID_NOTICES.BID_TYPE,
+                BID_NOTICE_RESULTS.ID,
+                BID_NOTICE_RESULTS.BID_CLSFC_NO,
+                BID_NOTICE_RESULTS.RBID_NO,
+            ).from(BID_NOTICE_RESULTS)
+            .join(BID_NOTICES)
+            .on(BID_NOTICES.ID.eq(BID_NOTICE_RESULTS.BID_NOTICE_ID))
+            .where(BID_NOTICES.ID.eq(bidNoticeId))
+            .and(BID_NOTICES.DELETED_AT.isNull)
+            .and(BID_NOTICE_RESULTS.ID.eq(bidResultId))
+            .and(BID_NOTICE_RESULTS.BID_NOTICE_ID.eq(bidNoticeId))
+            .and(BID_NOTICE_RESULTS.DELETED_AT.isNull)
+            .fetchOne { row ->
+                val businessType = enumValue<BidType>(row[BID_NOTICES.BID_TYPE], "공고 업무 유형")
+                ParticipantResultOwnerRow(
+                    id = required(row[BID_NOTICE_RESULTS.ID], "참여업체 조회 결과 ID가 없습니다."),
+                    bidNoticeId = required(row[BID_NOTICES.ID], "참여업체 조회 공고 ID가 없습니다."),
+                    bidClassificationNo =
+                        resultClassificationNo(
+                            row[BID_NOTICE_RESULTS.BID_CLSFC_NO],
+                            businessType,
+                        ),
+                    rebidNo = required(row[BID_NOTICE_RESULTS.RBID_NO], "참여업체 조회 재입찰번호가 없습니다."),
+                )
+            }
+
+    /** 삭제되지 않은 모든 결과를 분류 오름차순·회차 역순으로 읽어 공고 결과 이력을 검산한다. */
+    private fun findActiveResults(
+        bidNoticeId: Long,
         businessType: BidType,
-    ): List<ResultRow> {
-        val newerResult = BID_NOTICE_RESULTS.`as`("newer_result")
-        return dsl
+    ): List<ResultRow> =
+        dsl
             .select(
                 BID_NOTICE_RESULTS.ID,
                 BID_NOTICE_RESULTS.BID_CLSFC_NO,
@@ -160,24 +219,12 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
                 BID_NOTICE_RESULTS.REBID_OPEN_AT,
             ).from(BID_NOTICE_RESULTS)
             .where(BID_NOTICE_RESULTS.BID_NOTICE_ID.eq(bidNoticeId))
-            .and(bidClsfcNo?.let(BID_NOTICE_RESULTS.BID_CLSFC_NO::eq) ?: DSL.noCondition())
             .and(BID_NOTICE_RESULTS.DELETED_AT.isNull)
-            .andNotExists(
-                dsl
-                    .selectOne()
-                    .from(newerResult)
-                    .where(newerResult.BID_NOTICE_ID.eq(BID_NOTICE_RESULTS.BID_NOTICE_ID))
-                    .and(newerResult.BID_CLSFC_NO.eq(BID_NOTICE_RESULTS.BID_CLSFC_NO))
-                    .and(newerResult.DELETED_AT.isNull)
-                    .and(
-                        newerResult.RBID_NO.gt(BID_NOTICE_RESULTS.RBID_NO).or(
-                            newerResult.RBID_NO
-                                .eq(BID_NOTICE_RESULTS.RBID_NO)
-                                .and(newerResult.ID.gt(BID_NOTICE_RESULTS.ID)),
-                        ),
-                    ),
-            ).orderBy(BidNoticeClassificationSqlOrder.ascending(BID_NOTICE_RESULTS.BID_CLSFC_NO))
-            .fetch { row ->
+            .orderBy(
+                *BidNoticeClassificationSqlOrder.ascending(BID_NOTICE_RESULTS.BID_CLSFC_NO).toTypedArray(),
+                BID_NOTICE_RESULTS.RBID_NO.desc(),
+                BID_NOTICE_RESULTS.ID.desc(),
+            ).fetch { row ->
                 ResultRow(
                     id = required(row[BID_NOTICE_RESULTS.ID], "공개 결과 ID가 없습니다."),
                     bidClassificationNo =
@@ -205,17 +252,22 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
                     rebidOpenAt = row[BID_NOTICE_RESULTS.REBID_OPEN_AT],
                 )
             }
-    }
 
-    /** selected 결과 유무와 분리해 공고 전체 active 결과 존재 여부만 확인한다. */
-    private fun hasAnyActiveResult(bidNoticeId: Long): Boolean =
-        dsl.fetchExists(
-            dsl
-                .selectOne()
-                .from(BID_NOTICE_RESULTS)
-                .where(BID_NOTICE_RESULTS.BID_NOTICE_ID.eq(bidNoticeId))
-                .and(BID_NOTICE_RESULTS.DELETED_AT.isNull),
-        )
+    /** 전체 active 결과에서 분류·회차 중복을 먼저 막고 물품·용역 결과가 full catalog에 속하는지 검산한다. */
+    private fun validateAllResults(
+        results: List<ResultRow>,
+        condition: BidNoticeResultSectionCondition,
+    ) {
+        if (results.groupBy { it.bidClassificationNo to it.rebidNo }.any { it.value.size != 1 }) {
+            persistenceError("동일 분류·회차의 active 결과가 두 건 이상입니다.")
+        }
+        if (
+            condition.businessType != BidType.CONSTRUCTION &&
+            results.any { it.bidClassificationNo !in condition.canonicalBidClassificationNos }
+        ) {
+            persistenceError("active 결과가 full canonical catalog 밖에 있습니다.")
+        }
+    }
 
     /** soft-delete되지 않은 공고의 업무유형과 예정 개찰시각을 조회한다. */
     private fun findActiveNotice(bidNoticeId: Long): NoticeRow? =
@@ -258,24 +310,28 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
             .and(BID_NOTICE_RESULT_RECHECK_STATES.DELETED_AT.isNull)
             .fetchOne { row -> row.toRecheck() }
 
+    /** 응답 범위의 정확한 결과 ID들에 귀속된 재확인 상태를 읽고 같은 결과·phase 중복을 오류로 처리한다. */
     private fun findResultRechecks(
         resultIds: List<Long>,
-    ): Map<Pair<Long, BidNoticeResultRecheckPhase>, BidNoticeResultSectionReadModel.Recheck> =
-        dsl
-            .select(
-                BID_NOTICE_RESULT_RECHECK_STATES.BID_RESULT_ID,
-                BID_NOTICE_RESULT_RECHECK_STATES.PHASE,
-                BID_NOTICE_RESULT_RECHECK_STATES.RECHECK_STATUS,
-                BID_NOTICE_RESULT_RECHECK_STATES.NEXT_CHECK_AT,
-            ).from(BID_NOTICE_RESULT_RECHECK_STATES)
-            .where(BID_NOTICE_RESULT_RECHECK_STATES.BID_RESULT_ID.`in`(resultIds))
-            .and(BID_NOTICE_RESULT_RECHECK_STATES.DELETED_AT.isNull)
-            .fetch()
-            .associate { row ->
-                val resultId = required(row[BID_NOTICE_RESULT_RECHECK_STATES.BID_RESULT_ID], "result recheck의 result ID가 없습니다.")
-                val recheck = row.toRecheck()
-                (resultId to recheck.phase) to recheck
-            }
+    ): Map<Pair<Long, BidNoticeResultRecheckPhase>, BidNoticeResultSectionReadModel.Recheck> {
+        val entries =
+            dsl
+                .select(
+                    BID_NOTICE_RESULT_RECHECK_STATES.BID_RESULT_ID,
+                    BID_NOTICE_RESULT_RECHECK_STATES.PHASE,
+                    BID_NOTICE_RESULT_RECHECK_STATES.RECHECK_STATUS,
+                    BID_NOTICE_RESULT_RECHECK_STATES.NEXT_CHECK_AT,
+                ).from(BID_NOTICE_RESULT_RECHECK_STATES)
+                .where(BID_NOTICE_RESULT_RECHECK_STATES.BID_RESULT_ID.`in`(resultIds))
+                .and(BID_NOTICE_RESULT_RECHECK_STATES.DELETED_AT.isNull)
+                .fetch()
+                .map { row ->
+                    val resultId = required(row[BID_NOTICE_RESULT_RECHECK_STATES.BID_RESULT_ID], "result recheck의 result ID가 없습니다.")
+                    val recheck = row.toRecheck()
+                    (resultId to recheck.phase) to recheck
+                }
+        return uniqueResultRelationMap(entries, "result recheck")
+    }
 
     private fun findOpeningFirstPlaces(resultIds: List<Long>): Map<Long, BidNoticeResultSectionReadModel.Participant> =
         dsl
@@ -311,6 +367,7 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
                     )
             }
 
+    /** 각 응답 결과와 같은 공고·분류의 가장 가까운 이전 재입찰 회차를 연결하고 결과별 중복을 차단한다. */
     private fun findPreviousRebids(resultIds: List<Long>): Map<Long, BidNoticeResultSectionReadModel.Rebid> {
         val current = BID_NOTICE_RESULTS.`as`("current_result")
         val previous = BID_NOTICE_RESULTS.`as`("previous_result")
@@ -347,7 +404,7 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
                         deadlineAt = deadlineAt,
                         openAt = openAt,
                     )
-            }.toMap()
+            }.let { uniqueResultRelationMap(it, "previous rebid") }
     }
 
     private fun ResultRow.toReadModel(
@@ -481,6 +538,14 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
         val plannedOpenAt: OffsetDateTime?,
     )
 
+    /** participant count/page가 사용할 정확한 active 공고·결과·분류·회차 소유권이다. */
+    private data class ParticipantResultOwnerRow(
+        val id: Long,
+        val bidNoticeId: Long,
+        val bidClassificationNo: String,
+        val rebidNo: String,
+    )
+
     private data class ResultRow(
         val id: Long,
         val bidClassificationNo: String,
@@ -503,4 +568,15 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
         val rebidDeadlineAt: OffsetDateTime?,
         val rebidOpenAt: OffsetDateTime?,
     )
+}
+
+/** result relation의 동일 key가 조용히 덮어써지지 않도록 map 변환 전에 중복을 C006으로 차단한다. */
+internal fun <K, V> uniqueResultRelationMap(
+    entries: List<Pair<K, V>>,
+    label: String,
+): Map<K, V> {
+    if (entries.groupingBy { it.first }.eachCount().any { it.value != 1 }) {
+        throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "$label 관계 key가 중복되었습니다.")
+    }
+    return entries.toMap()
 }

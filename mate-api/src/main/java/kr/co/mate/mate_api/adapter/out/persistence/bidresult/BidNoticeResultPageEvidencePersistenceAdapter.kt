@@ -128,6 +128,7 @@ class BidNoticeResultPageEvidencePersistenceAdapter(
         if (affected !in 0..1) persistenceError("BID_RESULT target-payload 연결 건수가 올바르지 않습니다.")
     }
 
+    /** item 실패와 nullable exact 분류·회차 후보를 payload·item index 멱등 key로 함께 저장한다. */
     private fun saveFailures(command: BidNoticeResultPageEvidenceCommand) {
         val queries =
             command.failures.sortedBy { it.itemIndex }.map { failure ->
@@ -138,6 +139,8 @@ class BidNoticeResultPageEvidencePersistenceAdapter(
                     .set(BID_NOTICE_RESULT_SOURCE_FAILURES.COLLECTION_TARGET_ID, failure.targetId)
                     .set(BID_NOTICE_RESULT_SOURCE_FAILURES.BID_NOTICE_ID, failure.bidNoticeId)
                     .set(BID_NOTICE_RESULT_SOURCE_FAILURES.BID_RESULT_ID, failure.bidResultId)
+                    .set(BID_NOTICE_RESULT_SOURCE_FAILURES.BID_CLSFC_NO, failure.bidClassificationNo)
+                    .set(BID_NOTICE_RESULT_SOURCE_FAILURES.RBID_NO, failure.rebidNo)
                     .set(BID_NOTICE_RESULT_SOURCE_FAILURES.ERROR_CODE, failure.errorCode)
                     .set(BID_NOTICE_RESULT_SOURCE_FAILURES.ERROR_FIELD, failure.errorField)
                     .set(BID_NOTICE_RESULT_SOURCE_FAILURES.ERROR_MESSAGE, failure.errorMessage.take(1000))

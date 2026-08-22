@@ -24,6 +24,7 @@ import java.time.LocalDateTime
  */
 data class BidNoticeDetailResult(
     val id: Long,
+    val classificationContext: ClassificationContext,
     val sourceKey: SourceKey,
     val header: Header,
     val amount: Amount,
@@ -34,6 +35,34 @@ data class BidNoticeDetailResult(
     val schedule: Schedule,
     val originalNotice: OriginalNotice,
 ) {
+    /** 공고 상세가 사용하는 분류 범위와 선택값, 현재 알려진 전체 분류를 함께 전달한다. */
+    class ClassificationContext(
+        val scope: BidNoticeClassificationScope,
+        val selectedBidClsfcNo: String?,
+        classifications: List<Classification>,
+    ) {
+        val classifications: List<Classification> = java.util.Collections.unmodifiableList(ArrayList(classifications))
+        val knownClassificationCount: Int = classifications.size
+
+        init {
+            val validNoticeScope =
+                scope != BidNoticeClassificationScope.NOTICE ||
+                    (selectedBidClsfcNo == null && this.classifications.isEmpty())
+            val validClassificationScope =
+                scope != BidNoticeClassificationScope.CLASSIFICATION ||
+                    selectedBidClsfcNo == null ||
+                    this.classifications.count { it.bidClsfcNo == selectedBidClsfcNo } == 1
+            if (!validNoticeScope || !validClassificationScope) {
+                throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "공고 상세 분류 문맥의 scope와 identity가 일치하지 않습니다.")
+            }
+        }
+    }
+
+    /** 물품·용역 공고의 실제 입찰분류번호 하나다. */
+    data class Classification(
+        val bidClsfcNo: String,
+    )
+
     data class SourceKey(
         val bidNtceNo: String,
         val bidNtceOrd: String,
@@ -149,6 +178,12 @@ data class BidNoticeDetailResult(
         val available: Boolean,
         val noticeUrl: String?,
     )
+}
+
+/** 공고 전체 또는 입찰분류별로 상세 화면을 구성하는 application 범위다. */
+enum class BidNoticeClassificationScope {
+    NOTICE,
+    CLASSIFICATION,
 }
 
 data class BooleanMetadata(

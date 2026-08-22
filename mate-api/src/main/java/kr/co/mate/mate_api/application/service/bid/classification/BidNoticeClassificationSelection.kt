@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.application.service.bid.classification
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import java.time.OffsetDateTime
 import java.util.Collections
 
@@ -38,9 +40,22 @@ sealed interface BidNoticeClassificationSelection {
     }
 
     /** 물품·용역 공고가 소유한 특정 분류 하나의 선택이다. */
-    data class SelectedClassification(
+    class SelectedClassification(
         override val bidNoticeId: Long,
         override val businessType: BidType,
         val classification: BidNoticeClassification,
-    ) : BidNoticeClassificationSelection
+        classifications: List<BidNoticeClassification>,
+    ) : BidNoticeClassificationSelection {
+        val classifications: List<BidNoticeClassification> =
+            Collections.unmodifiableList(ArrayList(classifications))
+
+        init {
+            if (this.classifications.count { it.bidClsfcNo == classification.bidClsfcNo } != 1) {
+                throw MateException(
+                    GlobalErrorCode.INTERNAL_SERVER_ERROR,
+                    "선택 분류는 전체 분류 목록에 정확히 한 번 포함되어야 합니다.",
+                )
+            }
+        }
+    }
 }

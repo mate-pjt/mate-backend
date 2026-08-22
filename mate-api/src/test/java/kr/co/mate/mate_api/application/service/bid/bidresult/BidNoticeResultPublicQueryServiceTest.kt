@@ -3,11 +3,13 @@ package kr.co.mate.mate_api.application.service.bid.bidresult
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultParticipantQuery
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultPublicQuery
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionCompleteness
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultParticipantPageCondition
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultParticipantPageReadModel
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPublicQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionCondition
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionReadModel
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSectionScope
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
@@ -27,6 +29,33 @@ import java.time.ZoneId
 
 class BidNoticeResultPublicQueryServiceTest {
     private val clock = Clock.fixed(Instant.parse("2026-08-12T00:00:00Z"), ZoneId.of("Asia/Seoul"))
+
+    @Test
+    fun `section condition은 full canonical catalog를 immutable snapshot으로 보존한다`() {
+        val source = mutableListOf("1", "2")
+        val condition =
+            BidNoticeResultSectionCondition(
+                1L,
+                BidType.GOODS,
+                source,
+                BidNoticeResultSectionScope.ALL_CLASSIFICATIONS,
+            )
+
+        source += "3"
+
+        assertThat(condition.canonicalBidClassificationNos).containsExactly("1", "2")
+        assertThat(condition.hashCode()).isEqualTo(
+            BidNoticeResultSectionCondition(
+                1L,
+                BidType.GOODS,
+                listOf("1", "2"),
+                BidNoticeResultSectionScope.ALL_CLASSIFICATIONS,
+            ).hashCode(),
+        )
+        assertThrows<UnsupportedOperationException> {
+            (condition.canonicalBidClassificationNos as MutableList).add("4")
+        }
+    }
 
     @Test
     fun `결과가 없으면 공고 단위 미공개 상태와 재조회 정보를 반환한다`() {
@@ -233,6 +262,37 @@ class BidNoticeResultPublicQueryServiceTest {
     }
 
     @Test
+    fun `참여업체 read model의 공고와 exact result ID 모순은 C006이다`() {
+        listOf(
+            BidNoticeResultParticipantPageReadModel(2, 10, "1", "001", emptyList(), 0),
+            BidNoticeResultParticipantPageReadModel(1, 11, "1", "001", emptyList(), 0),
+        ).forEach { page ->
+            val exception =
+                assertThrows<MateException> {
+                    service(participants = page).get(BidNoticeResultParticipantQuery(1, 10, 0, 50))
+                }
+            assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+        }
+    }
+
+    @Test
+    fun `과거 회차 참여업체 응답도 exact identity와 page 계약을 보존한다`() {
+        val page = BidNoticeResultParticipantPageReadModel(1, 20, "2", "001", emptyList(), 51)
+
+        val result = service(participants = page).get(BidNoticeResultParticipantQuery(1, 20, 1, 50))
+
+        assertThat(result.bidNoticeId).isEqualTo(1)
+        assertThat(result.bidResultId).isEqualTo(20)
+        assertThat(result.bidClassificationNo).isEqualTo("2")
+        assertThat(result.rebidNo).isEqualTo("001")
+        assertThat(result.page).isEqualTo(1)
+        assertThat(result.size).isEqualTo(50)
+        assertThat(result.totalElements).isEqualTo(51)
+        assertThat(result.totalPages).isEqualTo(2)
+        assertThat(result.hasNext).isFalse()
+    }
+
+    @Test
     fun `잘못된 ID와 section 정렬 및 상태별 유찰 사유 불변식을 거부한다`() {
         val service = service(section = BidNoticeResultSectionReadModel(1, time(), null, listOf(summary()), successfulFacts()))
         listOf(
@@ -277,14 +337,30 @@ class BidNoticeResultPublicQueryServiceTest {
                 noticeRecheck = null,
                 results = emptyList(),
                 collectionFacts = successfulFacts(),
+                allActiveResultIdentities =
+                    listOf(BidNoticeResultSectionReadModel.ResultIdentity(20L, "3", "000")),
                 hasAnyNoticeResults = true,
+                classificationFacts =
+                    listOf(
+                        BidNoticeResultSectionReadModel.ClassificationFacts(
+                            "2",
+                            false,
+                            false,
+                            false,
+                            false,
+                            BidNoticeSectionCollectionFacts(requestExists = false),
+                        ),
+                    ),
             )
         val port = FakePort(section)
         val catalog =
             BidNoticeClassificationCatalogReadModel(
                 1L,
                 BidType.GOODS,
-                listOf(BidNoticeClassificationCatalogReadModel.Item("2", time())),
+                listOf(
+                    BidNoticeClassificationCatalogReadModel.Item("2", time()),
+                    BidNoticeClassificationCatalogReadModel.Item("3", time()),
+                ),
             )
         val service =
             BidNoticeResultPublicQueryService(
@@ -295,9 +371,213 @@ class BidNoticeResultPublicQueryServiceTest {
 
         val result = service.get(BidNoticeResultPublicQuery(1L, "2"))
 
-        assertThat(port.sectionCondition).isEqualTo(BidNoticeResultSectionCondition(1L, BidType.GOODS, "2"))
+        assertThat(port.sectionCondition).isEqualTo(
+            BidNoticeResultSectionCondition(
+                1L,
+                BidType.GOODS,
+                listOf("2", "3"),
+                BidNoticeResultSectionScope.SELECTED_CLASSIFICATION,
+                "2",
+            ),
+        )
         assertThat(result.results).isEmpty()
         assertThat(result.noticeLevelState).isNull()
+    }
+
+    @Test
+    fun `전체 canonical 분류는 결과 유무에 관계없이 정확히 한 state를 반환한다`() {
+        val resultOne = summary(10, "1")
+        val section =
+            BidNoticeResultSectionReadModel(
+                1,
+                time(),
+                null,
+                listOf(resultOne),
+                successfulFacts(),
+                allActiveResultIdentities = listOf(BidNoticeResultSectionReadModel.ResultIdentity(10, "1", "001")),
+                classificationFacts =
+                    listOf(
+                        classFacts("1", hasResults = true, success = true, facts = successfulFacts()),
+                        classFacts("2", success = true, facts = successfulFacts()),
+                    ),
+            )
+        val catalog =
+            BidNoticeClassificationCatalogReadModel(
+                1,
+                BidType.GOODS,
+                listOf(
+                    BidNoticeClassificationCatalogReadModel.Item("1", time()),
+                    BidNoticeClassificationCatalogReadModel.Item("2", time()),
+                ),
+            )
+
+        val result =
+            BidNoticeResultPublicQueryService(BidNoticeClassificationSelectionResolver { catalog }, FakePort(section), clock)
+                .get(BidNoticeResultPublicQuery(1))
+
+        assertThat(result.classificationStates.map { it.bidClassificationNo }).containsExactly("1", "2")
+        assertThat(result.classificationStates.map { it.completeness })
+            .containsExactly(BidNoticeResultSectionCompleteness.RESULTS_AVAILABLE, BidNoticeResultSectionCompleteness.NOT_PUBLISHED)
+    }
+
+    @Test
+    fun `selected 응답은 다른 정상 canonical 결과를 제외하지만 전체 identity는 검산한다`() {
+        val selected = summary(10, "1")
+        val section =
+            BidNoticeResultSectionReadModel(
+                1,
+                time(),
+                null,
+                listOf(selected),
+                successfulFacts(),
+                allActiveResultIdentities =
+                    listOf(
+                        BidNoticeResultSectionReadModel.ResultIdentity(10, "1", "001"),
+                        BidNoticeResultSectionReadModel.ResultIdentity(20, "2", "001"),
+                    ),
+                classificationFacts = listOf(classFacts("1", true, true, successfulFacts())),
+                hasAnyNoticeResults = true,
+            )
+        val catalog =
+            BidNoticeClassificationCatalogReadModel(
+                1,
+                BidType.GOODS,
+                listOf(
+                    BidNoticeClassificationCatalogReadModel.Item("1", time()),
+                    BidNoticeClassificationCatalogReadModel.Item("2", time()),
+                ),
+            )
+
+        val result =
+            BidNoticeResultPublicQueryService(BidNoticeClassificationSelectionResolver { catalog }, FakePort(section), clock)
+                .get(BidNoticeResultPublicQuery(1, "1"))
+
+        assertThat(result.results.map { it.bidClassificationNo }).containsExactly("1")
+        assertThat(result.classificationStates.map { it.bidClassificationNo }).containsExactly("1")
+    }
+
+    @Test
+    fun `selected라도 out-of-catalog active result와 duplicate identity는 C006이다`() {
+        val catalog =
+            BidNoticeClassificationCatalogReadModel(
+                1,
+                BidType.GOODS,
+                listOf(BidNoticeClassificationCatalogReadModel.Item("1", time())),
+            )
+        val base = summary(10, "1")
+        val outOfCatalog =
+            BidNoticeResultSectionReadModel(
+                1,
+                time(),
+                null,
+                listOf(base),
+                successfulFacts(),
+                allActiveResultIdentities =
+                    listOf(
+                        BidNoticeResultSectionReadModel.ResultIdentity(10, "1", "001"),
+                        BidNoticeResultSectionReadModel.ResultIdentity(20, "2", "001"),
+                    ),
+                classificationFacts = listOf(classFacts("1", true, true, successfulFacts())),
+            )
+        val duplicate =
+            outOfCatalog.copy(
+                allActiveResultIdentities =
+                    listOf(
+                        BidNoticeResultSectionReadModel.ResultIdentity(10, "1", "001"),
+                        BidNoticeResultSectionReadModel.ResultIdentity(11, "1", "001"),
+                    ),
+            )
+
+        listOf(outOfCatalog, duplicate).forEach { section ->
+            val exception =
+                assertThrows<MateException> {
+                    BidNoticeResultPublicQueryService(BidNoticeClassificationSelectionResolver { catalog }, FakePort(section), clock)
+                        .get(BidNoticeResultPublicQuery(1, "1"))
+                }
+            assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+        }
+    }
+
+    @Test
+    fun `section notice ID와 full result ID 기본 불변식 위반은 C006이다`() {
+        val base = validHistorySection()
+        val invalidSections =
+            listOf(
+                base.copy(bidNoticeId = 2L),
+                base.copy(
+                    allActiveResultIdentities =
+                        listOf(
+                            BidNoticeResultSectionReadModel.ResultIdentity(10L, "1", "002"),
+                            BidNoticeResultSectionReadModel.ResultIdentity(10L, "1", "001"),
+                        ),
+                    results = listOf(summary(10L, "1"), summary(10L, "1")),
+                ),
+                base.copy(
+                    allActiveResultIdentities = listOf(BidNoticeResultSectionReadModel.ResultIdentity(0L, "1", "001")),
+                    results = listOf(summary(0L, "1")),
+                ),
+            )
+
+        invalidSections.forEach { section -> assertSectionC006(section) }
+    }
+
+    @Test
+    fun `scoped summary는 full identity의 exact ID 분류 회차와 일치해야 한다`() {
+        val base = validHistorySection()
+        val invalidSections =
+            listOf(
+                base.copy(results = listOf(summary(10L, "2"))),
+                base.copy(results = listOf(summary(10L, "1").copy(rebidNo = "002"))),
+                base.copy(results = emptyList()),
+                base.copy(results = listOf(summary(10L, "1"), summary(11L, "1"))),
+                base.copy(results = listOf(summary(10L, "1"), summary(10L, "1"))),
+            )
+
+        invalidSections.forEach { section -> assertSectionC006(section) }
+    }
+
+    @Test
+    fun `classification state는 top-level 실패와 성공을 복사하지 않는다`() {
+        val catalog =
+            BidNoticeClassificationCatalogReadModel(
+                1L,
+                BidType.GOODS,
+                listOf(BidNoticeClassificationCatalogReadModel.Item("1", time())),
+            )
+        val topLevelFailed = BidNoticeSectionCollectionFacts(true, sourceJobStatus = NaraSourcePayloadJobStatus.FAILED)
+        val classFailed = BidNoticeSectionCollectionFacts(true, sourceJobStatus = NaraSourcePayloadJobStatus.FAILED)
+        val sections =
+            listOf(
+                BidNoticeResultSectionReadModel(
+                    1L,
+                    time(),
+                    null,
+                    emptyList(),
+                    topLevelFailed,
+                    classificationFacts = listOf(classFacts("1", success = true, facts = successfulFacts())),
+                ),
+                BidNoticeResultSectionReadModel(
+                    1L,
+                    time(),
+                    null,
+                    emptyList(),
+                    successfulFacts(),
+                    classificationFacts = listOf(classFacts("1", failure = true, facts = classFailed)),
+                ),
+            )
+
+        val states =
+            sections.map { section ->
+                BidNoticeResultPublicQueryService(BidNoticeClassificationSelectionResolver { catalog }, FakePort(section), clock)
+                    .get(BidNoticeResultPublicQuery(1L))
+                    .classificationStates
+                    .single()
+            }
+
+        assertThat(states[0].completeness).isEqualTo(BidNoticeResultSectionCompleteness.NOT_PUBLISHED)
+        assertThat(states[0].sectionCollectionState.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
+        assertThat(states[1].completeness).isEqualTo(BidNoticeResultSectionCompleteness.NOT_EVALUATED)
+        assertThat(states[1].sectionCollectionState.status).isEqualTo(BidNoticeSectionCollectionStatus.FAILED)
     }
 
     private fun service(
@@ -318,6 +598,40 @@ class BidNoticeResultPublicQueryServiceTest {
             currentAttemptMatchesContent = true,
             lastSuccessfulAt = time(),
         )
+
+    private fun classFacts(
+        classificationNo: String,
+        hasResults: Boolean = false,
+        success: Boolean = false,
+        facts: BidNoticeSectionCollectionFacts,
+        failure: Boolean = false,
+    ) = BidNoticeResultSectionReadModel.ClassificationFacts(
+        classificationNo,
+        success,
+        success,
+        failure,
+        hasResults,
+        facts,
+    )
+
+    private fun validHistorySection() =
+        BidNoticeResultSectionReadModel(
+            bidNoticeId = 1L,
+            noticePlannedOpenAt = time(),
+            noticeRecheck = null,
+            results = listOf(summary(10L, "1")),
+            collectionFacts = successfulFacts(),
+            allActiveResultIdentities = listOf(BidNoticeResultSectionReadModel.ResultIdentity(10L, "1", "001")),
+            hasAnyNoticeResults = true,
+        )
+
+    private fun assertSectionC006(section: BidNoticeResultSectionReadModel) {
+        val exception =
+            assertThrows<MateException> {
+                service(section).get(BidNoticeResultPublicQuery(1L))
+            }
+        assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+    }
 
     private fun summary(
         id: Long = 10,

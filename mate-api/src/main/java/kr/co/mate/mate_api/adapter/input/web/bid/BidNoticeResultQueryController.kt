@@ -27,7 +27,7 @@ class BidNoticeResultQueryController(
     private val participantQueryUseCase: BidNoticeResultParticipantQueryUseCase,
 ) {
     /**
-     * [bidClsfcNo]를 생략하면 분류별 최신 결과 전체를, 지정하면 공고 소유권이 확인된 해당 분류의 최신 결과를 조회한다.
+     * [bidClsfcNo]를 생략하면 canonical 분류별 전체 active 회차를, 지정하면 해당 분류의 전체 active 회차를 조회한다.
      */
     @Operation(summary = "입찰공고 개찰·낙찰 결과 조회")
     @GetMapping("/{bidNoticeId}/bid-results", produces = [MediaType.APPLICATION_JSON_VALUE])
@@ -41,7 +41,8 @@ class BidNoticeResultQueryController(
             ),
         )
 
-    @Operation(summary = "입찰공고 최신 개찰 결과 참여업체 조회")
+    /** 요청한 공고가 소유한 정확한 개찰 결과 회차의 참여업체를 page로 반환한다. */
+    @Operation(summary = "입찰공고의 지정 개찰 결과 회차 참여업체 조회")
     @GetMapping("/{bidNoticeId}/bid-results/{bidResultId}/participants", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getParticipants(
         @PathVariable bidNoticeId: Long,
