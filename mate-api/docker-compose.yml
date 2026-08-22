@@ -45,38 +45,6 @@ services:
         mc version enable local/mate-local-company-documents;
         mc ilm rule add --expire-days 1 --noncurrent-expire-days 1 --prefix quarantine/ local/mate-local-company-documents
 
-  mate-ocr:
-    platform: linux/amd64
-    build:
-      context: ../mate-ocr
-      dockerfile: Dockerfile
-    ports:
-      - "127.0.0.1:8100:8000"
-    environment:
-      MATE_OCR_ENVIRONMENT: local
-      MATE_OCR_INTERNAL_TOKEN: mate-local-ocr-internal-token-0001
-      MATE_OCR_DOWNLOAD_ALLOWED_HOSTS: '["minio"]'
-      MATE_OCR_ALLOW_HTTP_DOWNLOAD: "true"
-      MATE_OCR_MINIMUM_CONFIDENCE: "0.80"
-      PADDLE_PDX_CACHE_HOME: /models
-      PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "True"
-    depends_on:
-      - minio
-    read_only: true
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=256m
-    volumes:
-      - mate-ocr-models:/models
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    pids_limit: 256
-    cpus: 4.0
-    mem_limit: 6g
-    networks:
-      - mate-storage-internal
-
   mailpit:
     image: axllent/mailpit:v1.30.6
     container_name: mate-mailpit
@@ -87,7 +55,6 @@ services:
 volumes:
   mate-postgres-data:
   mate-minio-data:
-  mate-ocr-models:
 
 networks:
   mate-data-internal:

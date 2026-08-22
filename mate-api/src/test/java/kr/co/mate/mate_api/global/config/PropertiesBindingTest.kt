@@ -83,7 +83,7 @@ class PropertiesBindingTest {
             val properties = context.getBean(CompanyDocumentStorageProperties::class.java)
 
             assertThat(properties.endpoint.toString()).isEqualTo("http://localhost:9000")
-            assertThat(properties.ocrEndpoint.toString()).isEqualTo("http://minio:9000")
+            assertThat(properties.ocrEndpoint.toString()).isEqualTo("http://localhost:9000")
             assertThat(properties.bucket).isEqualTo("mate-local-company-documents")
             assertThat(properties.pathStyleAccess).isTrue()
             assertThat(properties.sseRequired).isFalse()

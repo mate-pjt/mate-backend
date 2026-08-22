@@ -20,7 +20,7 @@ class CompanyDocumentStorageConfiguration {
     @Bean(destroyMethod = "close")
     fun companyDocumentS3Presigner(properties: CompanyDocumentStorageProperties): S3Presigner = presigner(properties, properties.endpoint)
 
-    /** OCR 컨테이너가 해석할 수 있는 내부 storage endpoint로 별도 GET 서명기를 만든다. */
+    /** Backend와 분리된 OCR runtime이 해석할 수 있는 endpoint로 별도 GET 서명기를 만든다. */
     @Bean(destroyMethod = "close")
     fun companyDocumentOcrS3Presigner(properties: CompanyDocumentStorageProperties): S3Presigner =
         presigner(properties, properties.ocrEndpoint)

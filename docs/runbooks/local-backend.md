@@ -2,21 +2,36 @@
 
 ## 실행
 
-로컬 PostgreSQL과 Mailpit을 실행한 뒤 `local` profile로 Backend를 시작한다.
+로컬 PostgreSQL, MinIO, Mailpit을 실행한 뒤 `local` profile로 Backend를 시작한다.
+회사 문서 OCR 흐름까지 확인할 때는 형제 저장소 `mate-ai`의 독립 FastAPI 서버도 먼저 실행한다.
 
 ```bash
-cd mate-api
-docker compose up -d postgres mailpit
-SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
+docker compose -f mate-api/docker-compose.yml up -d postgres minio minio-bucket-bootstrap mailpit
+
+cd ../mate-ai
+.agents/bin/dev-server
+curl --fail http://127.0.0.1:8100/internal/health/ready
+
+cd ../mate-backend
+.agents/bin/dev-server
 ```
+
+Backend worktree에서 실행한다면 마지막 `cd`는 해당 worktree 경로로 바꾼다. `mate-ai`는 한 번만 실행하며 Backend worktree마다 복제하지 않는다.
 
 기본 접속 정보는 다음과 같다.
 
 | 대상 | 주소 |
 |---|---|
 | PostgreSQL | `localhost:5432/mate_app` |
+| MinIO API | `http://localhost:9000` |
+| MinIO Console | `http://localhost:9001` |
 | Mailpit SMTP | `127.0.0.1:1025` |
 | Mailpit UI | `http://127.0.0.1:8025` |
+| Mate AI readiness | `http://127.0.0.1:8100/internal/health/ready` |
+
+브라우저, Backend와 host에서 실행되는 Mate AI는 모두 MinIO의 `localhost:9000`을 사용한다. Mate AI는 로그인된 OpenAI Codex CLI를 local provider로 사용하고 Paddle package나 model을 설치하지 않는다. 배포에서는 AI base URL, storage endpoint와 Paddle provider를 환경별 설정으로 주입한다.
+
+Mate AI가 내려가 있어도 Backend 자체의 readiness는 유지된다. 다만 그동안 claim된 OCR job은 기존 timeout·retry 정책에 따라 재시도되거나 실패 상태로 전환되므로, 회사 문서 흐름을 확인하기 전에는 Mate AI readiness를 먼저 확인한다.
 
 Mailpit의 SMTP와 UI host port는 `127.0.0.1`에만 bind되어 같은 개발 머신 밖에서는 접근할 수 없다. local mail의 SMTP auth와 STARTTLS 기본값은 꺼져 있다. 회원가입 인증 메일은 기존 발송 흐름을 통해 Mailpit으로 전달되며 Mailpit UI에서 수신 결과와 내용을 확인한다.
 

@@ -265,7 +265,7 @@ class S3CompanyDocumentStorageAdapterTest {
     }
 
     @Test
-    fun `OCR GET URL은 내부 endpoint와 정확한 object version을 2분 동안만 서명한다`() {
+    fun `OCR GET URL은 OCR runtime endpoint와 정확한 object version을 2분 동안만 서명한다`() {
         val properties = properties(sseRequired = false)
         val location = CompanyDocumentStorageLocation("private-company-documents", "private-key")
         val versionId = requireNotNull(CompanyDocumentStorageVersionId.from("sensitive-version-id"))
