@@ -9,10 +9,11 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 
 @Service
-@Transactional(readOnly = true)
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 class AdminBidNoticeManagementQueryService(
     private val factsPort: AdminBidNoticeFactsPort,
     private val qualityProjector: AdminBidNoticeQualityProjector,

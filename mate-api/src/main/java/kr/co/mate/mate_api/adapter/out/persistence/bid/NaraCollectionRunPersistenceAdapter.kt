@@ -1,5 +1,9 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeLicenseLimitCompletionEvidenceReader
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeLicenseLimitPublicationStore
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCompletionEvidenceReader
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionPublicationStore
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeSummary
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultCompletionRecord
@@ -15,10 +19,15 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCol
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationReadinessContext
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
+import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitIndustryIndexPort
+import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitIndustryIndexSyncCommand
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemCollectionPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobReadinessQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobReadinessResult
+import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeLicenseLimitPublicationPlanner
+import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeParticipationRegionPublicationPlanner
+import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionPublication
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
@@ -26,16 +35,9 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
 import kr.co.mate.mate_api.domain.bid.service.NaraCollectionRunOperationSequence
-import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.generated.jooq.tables.records.NaraCollectionRunOperationsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.records.NaraCollectionRunsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ENRICHMENT_STATUSES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_FAILURES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_GROUPS
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGIONS
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGION_FAILURES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_OPERATIONS
@@ -58,6 +60,13 @@ class NaraCollectionRunPersistenceAdapter(
     private val purchaseItemCollectionPort: BidNoticePurchaseItemCollectionPort,
     private val sourcePayloadJobReadinessPort: NaraSourcePayloadJobReadinessPort,
     private val bidNoticeResultOperationCompletionPort: BidNoticeResultOperationCompletionPort,
+    private val participationRegionEvidenceReader: BidNoticeParticipationRegionCompletionEvidenceReader,
+    private val participationRegionPublicationPlanner: BidNoticeParticipationRegionPublicationPlanner,
+    private val participationRegionPublicationStore: BidNoticeParticipationRegionPublicationStore,
+    private val licenseLimitEvidenceReader: BidNoticeLicenseLimitCompletionEvidenceReader,
+    private val licenseLimitPublicationPlanner: BidNoticeLicenseLimitPublicationPlanner,
+    private val licenseLimitPublicationStore: BidNoticeLicenseLimitPublicationStore,
+    private val licenseLimitIndustryIndexPort: BidNoticeLicenseLimitIndustryIndexPort,
 ) : NaraCollectionRunPort,
     NaraCollectionRunOperationAcceptancePort,
     NaraCollectionRunOperationReadinessContextPort {
@@ -319,6 +328,7 @@ class NaraCollectionRunPersistenceAdapter(
         )
     }
 
+    /** 이번 업종 수집의 정상·실패 근거를 계산해 공식 목록과 작업 상태를 한 트랜잭션에서 확정한다. */
     private fun completeLicenseLimit(
         operation: NaraCollectionRunOperationsRecord,
         completedAt: OffsetDateTime,
@@ -339,49 +349,54 @@ class NaraCollectionRunPersistenceAdapter(
         }
         validateLicenseLimitReadiness(readiness)
 
-        val hasRowsNoticeIds = findLicenseLimitHasRowsNoticeIds(collectionRunId)
-        val fetchFailedNoticeIds = findLicenseLimitFetchFailedNoticeIds(collectionRunId) - hasRowsNoticeIds
-        val noRowsNoticeIds = noticeIds - hasRowsNoticeIds - fetchFailedNoticeIds
-        val failedCount = Math.toIntExact(readiness.failedItemCount)
-
-        upsertEnrichmentStatuses(
-            enrichmentType = BidNoticeEnrichmentType.LICENSE_LIMIT,
-            collectionRunId = collectionRunId,
-            status = BidNoticeEnrichmentStatus.HAS_ROWS,
-            bidNoticeIds = hasRowsNoticeIds.toList(),
-            processedAt = completedAt,
-        )
-        upsertEnrichmentStatuses(
-            enrichmentType = BidNoticeEnrichmentType.LICENSE_LIMIT,
-            collectionRunId = collectionRunId,
-            status = BidNoticeEnrichmentStatus.FETCH_FAILED,
-            bidNoticeIds = fetchFailedNoticeIds.toList(),
-            processedAt = completedAt,
-        )
-        upsertEnrichmentStatuses(
-            enrichmentType = BidNoticeEnrichmentType.LICENSE_LIMIT,
-            collectionRunId = collectionRunId,
-            status = BidNoticeEnrichmentStatus.NO_ROWS,
-            bidNoticeIds = noRowsNoticeIds.toList(),
-            processedAt = completedAt,
-        )
+        val evidence = licenseLimitEvidenceReader.lockAndRead(collectionRunId)
+        val plan = licenseLimitPublicationPlanner.plan(evidence)
+        licenseLimitPublicationStore.store(plan, completedAt)
+        val publishedNoticeIds =
+            plan.transitions
+                .filter { it.publication is BidNoticeRestrictionPublication.Publish }
+                .map { it.bidNoticeId }
+                .toSet()
+        if (publishedNoticeIds.isNotEmpty()) {
+            licenseLimitIndustryIndexPort.synchronize(
+                BidNoticeLicenseLimitIndustryIndexSyncCommand(
+                    bidNoticeIds = publishedNoticeIds,
+                    synchronizedAt = completedAt,
+                ),
+            )
+        }
+        val hasRowsCount = plan.transitions.count { it.currentAttemptStatus == BidNoticeEnrichmentStatus.HAS_ROWS }
+        val preserveCount =
+            plan.transitions.count {
+                it.currentAttemptStatus == BidNoticeEnrichmentStatus.FETCH_FAILED ||
+                    it.currentAttemptStatus == BidNoticeEnrichmentStatus.UNKNOWN
+            }
+        val allEffectiveNoticesFailed = plan.transitions.isNotEmpty() && preserveCount == plan.transitions.size
+        val allSourceJobsFailed = readiness.totalCount > 0 && readiness.failedCount == readiness.totalCount
+        val hasRawPartialFailure =
+            readiness.partiallyProcessedCount > 0 || readiness.failedCount > 0 || readiness.failedItemCount > 0
+        val operationStatus =
+            when {
+                allEffectiveNoticesFailed || (plan.transitions.isEmpty() && allSourceJobsFailed) ->
+                    NaraCollectionRunOperationStatus.FAILED
+                preserveCount > 0 || hasRawPartialFailure -> NaraCollectionRunOperationStatus.PARTIALLY_FAILED
+                else -> NaraCollectionRunOperationStatus.COMPLETED
+            }
 
         updateOperation(
             operation = operation,
-            status =
-                if (readiness.partiallyProcessedCount > 0) {
-                    NaraCollectionRunOperationStatus.PARTIALLY_FAILED
-                } else {
-                    NaraCollectionRunOperationStatus.COMPLETED
-                },
+            status = operationStatus,
             totalCount = noticeIds.size,
-            fetchedCount = hasRowsNoticeIds.size,
+            fetchedCount = hasRowsCount,
             sourcePayloadCount = Math.toIntExact(readiness.totalCount),
             completedAt = completedAt,
+            errorCode = if (operationStatus == NaraCollectionRunOperationStatus.FAILED) LICENSE_LIMIT_ALL_FAILED else null,
             errorMessage =
-                if (readiness.partiallyProcessedCount > 0) {
-                    "면허제한 원문 JSON 부분 처리 실패가 있습니다. " +
-                        "partiallyProcessedCount=${readiness.partiallyProcessedCount}, failedItemCount=$failedCount"
+                if (preserveCount > 0 || hasRawPartialFailure) {
+                    "업종 제한 일부 처리에 실패했으며 정상 hierarchy는 우선 게시하고 실패 결과는 마지막 정상 값을 보존했습니다. " +
+                        "preservedNoticeCount=$preserveCount, staleNoticeCount=${plan.staleNoticeIds.size}, " +
+                        "partiallyProcessedCount=${readiness.partiallyProcessedCount}, " +
+                        "failedJobCount=${readiness.failedCount}, failedItemCount=${readiness.failedItemCount}"
                 } else {
                     null
                 },
@@ -407,58 +422,44 @@ class NaraCollectionRunPersistenceAdapter(
         }
         validateParticipationRegionReadiness(readiness)
 
-        softDeleteStaleParticipationRegions(collectionRunId, completedAt)
-
-        val hasRowsNoticeIds = findParticipationRegionHasRowsNoticeIds(collectionRunId)
-        val identifiedFetchFailedNoticeIds = findParticipationRegionFetchFailedNoticeIds(collectionRunId) - hasRowsNoticeIds
-        val hasUnidentifiedFailure = hasUnidentifiedParticipationRegionFailure(collectionRunId)
-        val fetchFailedNoticeIds =
-            if (hasUnidentifiedFailure) {
-                noticeIds - hasRowsNoticeIds
-            } else {
-                identifiedFetchFailedNoticeIds
+        val evidence = participationRegionEvidenceReader.lockAndRead(collectionRunId)
+        val plan = participationRegionPublicationPlanner.plan(evidence)
+        participationRegionPublicationStore.store(plan, completedAt)
+        val hasRowsCount = plan.transitions.count { it.currentAttemptStatus == BidNoticeEnrichmentStatus.HAS_ROWS }
+        val preserveCount =
+            plan.transitions.count {
+                it.currentAttemptStatus == BidNoticeEnrichmentStatus.FETCH_FAILED ||
+                    it.currentAttemptStatus == BidNoticeEnrichmentStatus.UNKNOWN
             }
-        val noRowsNoticeIds = noticeIds - hasRowsNoticeIds - fetchFailedNoticeIds
-        val failedCount = Math.toIntExact(readiness.failedItemCount)
-
-        upsertEnrichmentStatuses(
-            enrichmentType = BidNoticeEnrichmentType.PARTICIPATION_REGION,
-            collectionRunId = collectionRunId,
-            status = BidNoticeEnrichmentStatus.HAS_ROWS,
-            bidNoticeIds = hasRowsNoticeIds.toList(),
-            processedAt = completedAt,
-        )
-        upsertEnrichmentStatuses(
-            enrichmentType = BidNoticeEnrichmentType.PARTICIPATION_REGION,
-            collectionRunId = collectionRunId,
-            status = BidNoticeEnrichmentStatus.FETCH_FAILED,
-            bidNoticeIds = fetchFailedNoticeIds.toList(),
-            processedAt = completedAt,
-        )
-        upsertEnrichmentStatuses(
-            enrichmentType = BidNoticeEnrichmentType.PARTICIPATION_REGION,
-            collectionRunId = collectionRunId,
-            status = BidNoticeEnrichmentStatus.NO_ROWS,
-            bidNoticeIds = noRowsNoticeIds.toList(),
-            processedAt = completedAt,
-        )
+        val allEffectiveNoticesFailed = plan.transitions.isNotEmpty() && preserveCount == plan.transitions.size
+        val allSourceJobsFailed =
+            readiness.totalCount > 0 && readiness.failedCount == readiness.totalCount
+        val hasRawPartialFailure =
+            readiness.partiallyProcessedCount > 0 ||
+                readiness.failedCount > 0 ||
+                readiness.failedItemCount > 0
+        val operationStatus =
+            when {
+                allEffectiveNoticesFailed || (plan.transitions.isEmpty() && allSourceJobsFailed) ->
+                    NaraCollectionRunOperationStatus.FAILED
+                preserveCount > 0 || hasRawPartialFailure -> NaraCollectionRunOperationStatus.PARTIALLY_FAILED
+                else -> NaraCollectionRunOperationStatus.COMPLETED
+            }
 
         updateOperation(
             operation = operation,
-            status =
-                if (failedCount > 0) {
-                    NaraCollectionRunOperationStatus.PARTIALLY_FAILED
-                } else {
-                    NaraCollectionRunOperationStatus.COMPLETED
-                },
+            status = operationStatus,
             totalCount = noticeIds.size,
-            fetchedCount = hasRowsNoticeIds.size,
+            fetchedCount = hasRowsCount,
             sourcePayloadCount = Math.toIntExact(readiness.totalCount),
             completedAt = completedAt,
+            errorCode = if (operationStatus == NaraCollectionRunOperationStatus.FAILED) PARTICIPATION_REGION_ALL_FAILED else null,
             errorMessage =
-                if (readiness.partiallyProcessedCount > 0) {
-                    "참가가능지역 원문 JSON 부분 처리 실패가 있습니다. " +
-                        "partiallyProcessedCount=${readiness.partiallyProcessedCount}, failedItemCount=$failedCount"
+                if (preserveCount > 0 || hasRawPartialFailure) {
+                    "참가가능지역 일부 처리에 실패했으며 공고별 정상 행은 우선 게시하고 실패 결과는 마지막 정상 값을 보존했습니다. " +
+                        "preservedNoticeCount=$preserveCount, staleNoticeCount=${plan.staleNoticeIds.size}, " +
+                        "partiallyProcessedCount=${readiness.partiallyProcessedCount}, " +
+                        "failedJobCount=${readiness.failedCount}, failedItemCount=${readiness.failedItemCount}"
                 } else {
                     null
                 },
@@ -727,7 +728,7 @@ class NaraCollectionRunPersistenceAdapter(
             ),
         )
 
-    /** 원문 요청이 없거나 아직 처리 중이거나 최종 실패한 Job이 있으면 완료 요청을 거부한다. */
+    /** 원문 요청이 없거나 아직 처리 중인 Job이 있으면 완료 요청을 거부한다. */
     private fun validateParticipationRegionReadiness(readiness: NaraSourcePayloadJobReadinessResult) {
         if (readiness.totalCount == 0L) {
             invalidInput("참가가능지역 완료 처리를 하려면 이번 수집 실행의 원문 JSON이 하나 이상 필요합니다.")
@@ -738,10 +739,10 @@ class NaraCollectionRunPersistenceAdapter(
                     "pendingCount=${readiness.pendingCount}, totalCount=${readiness.totalCount}",
             )
         }
-        if (readiness.failedCount > 0) {
-            invalidInput(
-                "참가가능지역 원문 JSON 처리에 최종 실패가 있습니다. " +
-                    "failedCount=${readiness.failedCount}, totalCount=${readiness.totalCount}",
+        if (readiness.terminalCount != readiness.totalCount) {
+            persistenceError(
+                "참가가능지역 원문 처리 Job의 완료 상태 집계가 일치하지 않습니다. " +
+                    "terminalCount=${readiness.terminalCount}, totalCount=${readiness.totalCount}",
             )
         }
     }
@@ -762,12 +763,6 @@ class NaraCollectionRunPersistenceAdapter(
             invalidInput(
                 "면허제한 원문 JSON 처리가 아직 끝나지 않았습니다. " +
                     "pendingCount=${readiness.pendingCount}, totalCount=${readiness.totalCount}",
-            )
-        }
-        if (readiness.failedCount > 0) {
-            invalidInput(
-                "면허제한 원문 JSON 처리에 최종 실패가 있습니다. " +
-                    "failedCount=${readiness.failedCount}, totalCount=${readiness.totalCount}",
             )
         }
         if (readiness.terminalCount != readiness.totalCount) {
@@ -1172,353 +1167,6 @@ class NaraCollectionRunPersistenceAdapter(
             .fetch(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
             .filterNotNull()
 
-    private fun findLicenseLimitHasRowsNoticeIds(collectionRunId: Long): Set<Long> =
-        dsl
-            .selectDistinct(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
-            .from(NARA_COLLECTION_RUN_NOTICES)
-            .join(BID_NOTICE_LICENSE_LIMIT_GROUPS)
-            .on(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID.eq(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID))
-            .join(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS)
-            .on(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.ID.eq(BID_NOTICE_LICENSE_LIMIT_GROUPS.SOURCE_PAYLOAD_ID))
-            .where(NARA_COLLECTION_RUN_NOTICES.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(NARA_COLLECTION_RUN_NOTICES.DELETED_AT.isNull)
-            .and(BID_NOTICE_LICENSE_LIMIT_GROUPS.DELETED_AT.isNull)
-            .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(NaraCollectionRunOperation.LICENSE_LIMIT.name))
-            .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.DELETED_AT.isNull)
-            .fetch(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
-            .filterNotNull()
-            .toSet()
-
-    private fun findLicenseLimitFetchFailedNoticeIds(collectionRunId: Long): Set<Long> =
-        dsl
-            .selectDistinct(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
-            .from(NARA_COLLECTION_RUN_NOTICES)
-            .join(BID_NOTICE_LICENSE_LIMIT_FAILURES)
-            .on(
-                BID_NOTICE_LICENSE_LIMIT_FAILURES.RAW_BID_NTCE_NO
-                    .eq(NARA_COLLECTION_RUN_NOTICES.BID_NTCE_NO)
-                    .and(
-                        BID_NOTICE_LICENSE_LIMIT_FAILURES.RAW_BID_NTCE_ORD
-                            .eq(NARA_COLLECTION_RUN_NOTICES.BID_NTCE_ORD),
-                    ),
-            ).join(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS)
-            .on(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.ID.eq(BID_NOTICE_LICENSE_LIMIT_FAILURES.SOURCE_PAYLOAD_ID))
-            .where(NARA_COLLECTION_RUN_NOTICES.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(NARA_COLLECTION_RUN_NOTICES.DELETED_AT.isNull)
-            .and(BID_NOTICE_LICENSE_LIMIT_FAILURES.RESOLUTION_STATUS.eq(RESOLUTION_OPEN))
-            .and(BID_NOTICE_LICENSE_LIMIT_FAILURES.RAW_BID_NTCE_NO.isNotNull)
-            .and(BID_NOTICE_LICENSE_LIMIT_FAILURES.RAW_BID_NTCE_ORD.isNotNull)
-            .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(NaraCollectionRunOperation.LICENSE_LIMIT.name))
-            .and(BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS.DELETED_AT.isNull)
-            .fetch(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
-            .filterNotNull()
-            .toSet()
-
-    private fun findParticipationRegionHasRowsNoticeIds(collectionRunId: Long): Set<Long> =
-        dsl
-            .selectDistinct(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
-            .from(NARA_COLLECTION_RUN_NOTICES)
-            .join(BID_NOTICE_PARTICIPATION_REGIONS)
-            .on(BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID.eq(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID))
-            .join(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
-            .on(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ID.eq(BID_NOTICE_PARTICIPATION_REGIONS.SOURCE_PAYLOAD_ID))
-            .join(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
-            .on(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.PROCESSING_JOB_ID))
-            .where(NARA_COLLECTION_RUN_NOTICES.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(NARA_COLLECTION_RUN_NOTICES.DELETED_AT.isNull)
-            .and(BID_NOTICE_PARTICIPATION_REGIONS.DELETED_AT.isNull)
-            .and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(
-                BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(
-                    NaraCollectionRunOperation.PARTICIPATION_REGION.name,
-                ),
-            ).and(
-                NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS.`in`(
-                    NaraSourcePayloadJobStatus.PROCESSED.name,
-                    NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED.name,
-                ),
-            ).and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.DELETED_AT.isNull)
-            .fetch(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
-            .filterNotNull()
-            .toSet()
-
-    private fun findParticipationRegionFetchFailedNoticeIds(collectionRunId: Long): Set<Long> {
-        val failedByPayload =
-            dsl
-                .selectDistinct(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
-                .from(NARA_COLLECTION_RUN_NOTICES)
-                .join(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
-                .on(
-                    BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.RAW_BID_NTCE_NO
-                        .eq(NARA_COLLECTION_RUN_NOTICES.BID_NTCE_NO)
-                        .and(
-                            BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.RAW_BID_NTCE_ORD
-                                .eq(NARA_COLLECTION_RUN_NOTICES.BID_NTCE_ORD),
-                        ),
-                ).join(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
-                .on(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.PROCESSING_JOB_ID))
-                .where(NARA_COLLECTION_RUN_NOTICES.COLLECTION_RUN_ID.eq(collectionRunId))
-                .and(NARA_COLLECTION_RUN_NOTICES.DELETED_AT.isNull)
-                .and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-                .and(
-                    BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(
-                        NaraCollectionRunOperation.PARTICIPATION_REGION.name,
-                    ),
-                ).and(
-                    NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS.eq(NaraSourcePayloadJobStatus.FAILED.name),
-                ).and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.DELETED_AT.isNull)
-                .fetch(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
-                .filterNotNull()
-                .toSet()
-        val failedByItem =
-            dsl
-                .selectDistinct(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
-                .from(NARA_COLLECTION_RUN_NOTICES)
-                .join(BID_NOTICE_PARTICIPATION_REGION_FAILURES)
-                .on(
-                    BID_NOTICE_PARTICIPATION_REGION_FAILURES.RAW_BID_NTCE_NO
-                        .eq(NARA_COLLECTION_RUN_NOTICES.BID_NTCE_NO)
-                        .and(
-                            BID_NOTICE_PARTICIPATION_REGION_FAILURES.RAW_BID_NTCE_ORD
-                                .eq(NARA_COLLECTION_RUN_NOTICES.BID_NTCE_ORD),
-                        ),
-                ).join(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
-                .on(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ID.eq(BID_NOTICE_PARTICIPATION_REGION_FAILURES.SOURCE_PAYLOAD_ID))
-                .where(NARA_COLLECTION_RUN_NOTICES.COLLECTION_RUN_ID.eq(collectionRunId))
-                .and(NARA_COLLECTION_RUN_NOTICES.DELETED_AT.isNull)
-                .and(BID_NOTICE_PARTICIPATION_REGION_FAILURES.RESOLUTION_STATUS.eq(RESOLUTION_OPEN))
-                .and(BID_NOTICE_PARTICIPATION_REGION_FAILURES.RAW_BID_NTCE_NO.isNotNull)
-                .and(BID_NOTICE_PARTICIPATION_REGION_FAILURES.RAW_BID_NTCE_ORD.isNotNull)
-                .and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-                .and(
-                    BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(
-                        NaraCollectionRunOperation.PARTICIPATION_REGION.name,
-                    ),
-                ).and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.DELETED_AT.isNull)
-                .fetch(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
-                .filterNotNull()
-                .toSet()
-
-        return failedByPayload + failedByItem
-    }
-
-    private fun hasUnidentifiedParticipationRegionFailure(collectionRunId: Long): Boolean =
-        dsl.fetchExists(
-            dsl
-                .selectOne()
-                .from(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
-                .join(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
-                .on(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.PROCESSING_JOB_ID))
-                .where(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-                .and(
-                    BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(
-                        NaraCollectionRunOperation.PARTICIPATION_REGION.name,
-                    ),
-                ).and(
-                    NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS.eq(
-                        NaraSourcePayloadJobStatus.FAILED.name,
-                    ),
-                ).and(
-                    BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.RAW_BID_NTCE_NO
-                        .isNull
-                        .or(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.RAW_BID_NTCE_ORD.isNull),
-                ).and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.DELETED_AT.isNull),
-        ) ||
-            dsl.fetchExists(
-                dsl
-                    .selectOne()
-                    .from(BID_NOTICE_PARTICIPATION_REGION_FAILURES)
-                    .join(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
-                    .on(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ID.eq(BID_NOTICE_PARTICIPATION_REGION_FAILURES.SOURCE_PAYLOAD_ID))
-                    .where(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-                    .and(
-                        BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(
-                            NaraCollectionRunOperation.PARTICIPATION_REGION.name,
-                        ),
-                    ).and(BID_NOTICE_PARTICIPATION_REGION_FAILURES.RESOLUTION_STATUS.eq(RESOLUTION_OPEN))
-                    .and(
-                        BID_NOTICE_PARTICIPATION_REGION_FAILURES.RAW_BID_NTCE_NO
-                            .isNull
-                            .or(BID_NOTICE_PARTICIPATION_REGION_FAILURES.RAW_BID_NTCE_ORD.isNull),
-                    ).and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.DELETED_AT.isNull),
-            )
-
-    /**
-     * 이번 실행에서 한 행 이상 다시 확인된 공고만 대상으로 이전 실행의 누락된 연결을 비활성화한다.
-     */
-    private fun softDeleteStaleParticipationRegions(
-        collectionRunId: Long,
-        deletedAt: OffsetDateTime,
-    ) {
-        if (hasUnidentifiedParticipationRegionFailure(collectionRunId)) return
-
-        val currentPayloadIds =
-            dsl
-                .select(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ID)
-                .from(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
-                .join(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
-                .on(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.PROCESSING_JOB_ID))
-                .where(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-                .and(
-                    BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(
-                        NaraCollectionRunOperation.PARTICIPATION_REGION.name,
-                    ),
-                ).and(
-                    NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS.`in`(
-                        NaraSourcePayloadJobStatus.PROCESSED.name,
-                        NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED.name,
-                    ),
-                ).and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.DELETED_AT.isNull)
-                .fetch(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ID)
-                .filterNotNull()
-        if (currentPayloadIds.isEmpty()) return
-
-        val runNoticeIds = findRunNoticeIds(collectionRunId).toSet()
-        val failedPayloadNoticeIds = findParticipationRegionBatchFailedNoticeIds(collectionRunId)
-        val failureReferences = findParticipationRegionFailureReferences(collectionRunId)
-        val unsafeNoticeIds = failedPayloadNoticeIds + failureReferences.filter { it.rawRegionName == null }.map { it.bidNoticeId }
-        val protectedRegionNamesByNoticeId =
-            failureReferences
-                .mapNotNull { reference -> reference.rawRegionName?.let { reference.bidNoticeId to it } }
-                .groupBy({ it.first }, { it.second })
-        val refreshedNoticeIds =
-            dsl
-                .selectDistinct(BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID)
-                .from(BID_NOTICE_PARTICIPATION_REGIONS)
-                .where(BID_NOTICE_PARTICIPATION_REGIONS.SOURCE_PAYLOAD_ID.`in`(currentPayloadIds))
-                .and(BID_NOTICE_PARTICIPATION_REGIONS.DELETED_AT.isNull)
-                .fetch(BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID)
-                .filterNotNull()
-                .filterTo(mutableSetOf()) { it in runNoticeIds && it !in unsafeNoticeIds }
-        if (refreshedNoticeIds.isEmpty()) return
-
-        val queries =
-            refreshedNoticeIds.map { bidNoticeId ->
-                var condition =
-                    BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID
-                        .eq(bidNoticeId)
-                        .and(BID_NOTICE_PARTICIPATION_REGIONS.DELETED_AT.isNull)
-                        .and(
-                            BID_NOTICE_PARTICIPATION_REGIONS.SOURCE_PAYLOAD_ID
-                                .isNull
-                                .or(BID_NOTICE_PARTICIPATION_REGIONS.SOURCE_PAYLOAD_ID.notIn(currentPayloadIds)),
-                        )
-                protectedRegionNamesByNoticeId[bidNoticeId]
-                    ?.takeIf { it.isNotEmpty() }
-                    ?.let { protectedNames ->
-                        condition = condition.and(BID_NOTICE_PARTICIPATION_REGIONS.RAW_REGION_NAME.notIn(protectedNames))
-                    }
-
-                dsl
-                    .update(BID_NOTICE_PARTICIPATION_REGIONS)
-                    .set(BID_NOTICE_PARTICIPATION_REGIONS.DELETED_AT, deletedAt)
-                    .set(BID_NOTICE_PARTICIPATION_REGIONS.UPDATED_AT, deletedAt)
-                    .where(condition)
-            }
-
-        dsl.batch(queries).execute()
-    }
-
-    private fun findParticipationRegionBatchFailedNoticeIds(collectionRunId: Long): Set<Long> =
-        dsl
-            .selectDistinct(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
-            .from(NARA_COLLECTION_RUN_NOTICES)
-            .join(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
-            .on(
-                BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.RAW_BID_NTCE_NO
-                    .eq(NARA_COLLECTION_RUN_NOTICES.BID_NTCE_NO)
-                    .and(
-                        BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.RAW_BID_NTCE_ORD
-                            .eq(NARA_COLLECTION_RUN_NOTICES.BID_NTCE_ORD),
-                    ),
-            ).join(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
-            .on(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.PROCESSING_JOB_ID))
-            .where(NARA_COLLECTION_RUN_NOTICES.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(NARA_COLLECTION_RUN_NOTICES.DELETED_AT.isNull)
-            .and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(
-                BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(
-                    NaraCollectionRunOperation.PARTICIPATION_REGION.name,
-                ),
-            ).and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS.eq(NaraSourcePayloadJobStatus.FAILED.name))
-            .and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.DELETED_AT.isNull)
-            .fetch(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID)
-            .filterNotNull()
-            .toSet()
-
-    private fun findParticipationRegionFailureReferences(collectionRunId: Long): List<ParticipationRegionFailureReference> =
-        dsl
-            .select(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID, BID_NOTICE_PARTICIPATION_REGION_FAILURES.RAW_REGION_NAME)
-            .from(NARA_COLLECTION_RUN_NOTICES)
-            .join(BID_NOTICE_PARTICIPATION_REGION_FAILURES)
-            .on(
-                BID_NOTICE_PARTICIPATION_REGION_FAILURES.RAW_BID_NTCE_NO
-                    .eq(NARA_COLLECTION_RUN_NOTICES.BID_NTCE_NO)
-                    .and(
-                        BID_NOTICE_PARTICIPATION_REGION_FAILURES.RAW_BID_NTCE_ORD
-                            .eq(NARA_COLLECTION_RUN_NOTICES.BID_NTCE_ORD),
-                    ),
-            ).join(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS)
-            .on(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.ID.eq(BID_NOTICE_PARTICIPATION_REGION_FAILURES.SOURCE_PAYLOAD_ID))
-            .where(NARA_COLLECTION_RUN_NOTICES.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(NARA_COLLECTION_RUN_NOTICES.DELETED_AT.isNull)
-            .and(BID_NOTICE_PARTICIPATION_REGION_FAILURES.RESOLUTION_STATUS.eq(RESOLUTION_OPEN))
-            .and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_RUN_ID.eq(collectionRunId))
-            .and(
-                BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.COLLECTION_OPERATION.eq(
-                    NaraCollectionRunOperation.PARTICIPATION_REGION.name,
-                ),
-            ).and(BID_NOTICE_PARTICIPATION_REGION_SOURCE_PAYLOADS.DELETED_AT.isNull)
-            .fetch { record ->
-                ParticipationRegionFailureReference(
-                    bidNoticeId = record[NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID] ?: persistenceError("참가가능지역 실패 공고 ID가 없습니다."),
-                    rawRegionName = record[BID_NOTICE_PARTICIPATION_REGION_FAILURES.RAW_REGION_NAME],
-                )
-            }
-
-    private fun upsertEnrichmentStatuses(
-        enrichmentType: BidNoticeEnrichmentType,
-        collectionRunId: Long,
-        status: BidNoticeEnrichmentStatus,
-        bidNoticeIds: List<Long>,
-        processedAt: OffsetDateTime,
-    ) {
-        if (bidNoticeIds.isEmpty()) return
-
-        val queries =
-            bidNoticeIds.map { bidNoticeId ->
-                dsl
-                    .insertInto(BID_NOTICE_ENRICHMENT_STATUSES)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID, bidNoticeId)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.ENRICHMENT_TYPE, enrichmentType.name)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, status.name)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, collectionRunId)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.PROCESSED_AT, processedAt)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.ERROR_MESSAGE, null as String?)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.CREATED_AT, processedAt)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.UPDATED_AT, processedAt)
-                    .onConflict(
-                        BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID,
-                        BID_NOTICE_ENRICHMENT_STATUSES.ENRICHMENT_TYPE,
-                    ).where(BID_NOTICE_ENRICHMENT_STATUSES.DELETED_AT.isNull)
-                    .doUpdate()
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, status.name)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, collectionRunId)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.PROCESSED_AT, processedAt)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.ERROR_MESSAGE, null as String?)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.UPDATED_AT, processedAt)
-                    .where(
-                        DSL
-                            .condition(status == BidNoticeEnrichmentStatus.HAS_ROWS)
-                            .or(BID_NOTICE_ENRICHMENT_STATUSES.STATUS.ne(BidNoticeEnrichmentStatus.HAS_ROWS.name)),
-                    )
-            }
-
-        dsl.batch(queries).execute()
-    }
-
     private fun countEnrichmentStatuses(
         collectionRunId: Long,
         enrichmentType: BidNoticeEnrichmentType,
@@ -1622,17 +1270,13 @@ class NaraCollectionRunPersistenceAdapter(
             message,
         )
 
-    private data class ParticipationRegionFailureReference(
-        val bidNoticeId: Long,
-        val rawRegionName: String?,
-    )
-
     private companion object {
-        private const val RESOLUTION_OPEN = "OPEN"
         private const val COLLECTION_RUN_KEY_LOCK_SEED = 0x4D4154454E415241L
         private const val BASE_AMOUNT_EXTERNAL_CALL_ALL_FAILED = "BASE_AMOUNT_EXTERNAL_CALL_ALL_FAILED"
         private const val BASE_AMOUNT_EXTERNAL_CALL_ALL_FAILED_MESSAGE =
             "기초금액 자동 재확인 대상의 나라장터 호출이 모두 실패했습니다."
         private const val BID_RESULT_FAILURE_CODE = "BID_RESULT_ALL_WORKLOAD_FAILED"
+        private const val PARTICIPATION_REGION_ALL_FAILED = "PARTICIPATION_REGION_ALL_NOTICES_FAILED"
+        private const val LICENSE_LIMIT_ALL_FAILED = "LICENSE_LIMIT_ALL_NOTICES_FAILED"
     }
 }

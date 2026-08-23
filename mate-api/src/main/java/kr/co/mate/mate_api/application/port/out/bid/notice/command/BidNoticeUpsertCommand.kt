@@ -46,8 +46,6 @@ data class BidNoticeUpsertCommand(
     val contractMethod: ContractMethod? = null,
     val successfulBidMethod: String? = null,
     val lowerBoundRate: BigDecimal? = null,
-    val isLocalRestricted: Boolean = false,
-    val isIndustryRestricted: Boolean = false,
     val isSiteExplanationRequired: Boolean = false,
     val isPqRequired: Boolean = false,
     val isDetailedBid: Boolean = false,

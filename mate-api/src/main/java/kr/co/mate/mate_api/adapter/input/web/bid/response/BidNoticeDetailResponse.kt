@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.response
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
@@ -152,10 +153,27 @@ data class BidNoticeDetailResponse(
         val officerEmail: String?,
     )
 
+    @Schema(requiredProperties = ["isLocalRestricted", "isIndustryRestricted"])
     data class EligibilityResponse(
-        @field:Schema(description = "지역 제한 여부", example = "true")
+        @get:JsonProperty("isLocalRestricted")
+        @get:Schema(
+            name = "isLocalRestricted",
+            description =
+                "마지막 정상 참가가능지역 수집으로 확정한 지역 제한 여부. " +
+                    "정상 수집 이력이 없을 때 false는 기존 계약 유지를 위한 기본값이며 participationRegionCollectionState와 함께 해석한다.",
+            example = "true",
+            requiredMode = Schema.RequiredMode.REQUIRED,
+        )
         val isLocalRestricted: Boolean,
-        @field:Schema(description = "업종 제한 여부", example = "false")
+        @get:JsonProperty("isIndustryRestricted")
+        @get:Schema(
+            name = "isIndustryRestricted",
+            description =
+                "마지막 정상 면허제한 수집으로 확정한 업종 제한 여부. " +
+                    "정상 수집 이력이 없을 때 false는 기존 계약 유지를 위한 기본값이며 licenseLimitCollectionState와 함께 해석한다.",
+            example = "false",
+            requiredMode = Schema.RequiredMode.REQUIRED,
+        )
         val isIndustryRestricted: Boolean,
         @field:Schema(description = "현장설명 필요 여부", example = "false")
         val isSiteExplanationRequired: Boolean,

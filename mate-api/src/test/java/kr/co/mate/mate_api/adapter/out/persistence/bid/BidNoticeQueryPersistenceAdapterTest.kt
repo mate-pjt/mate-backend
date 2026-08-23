@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeLicenseLimitSourceFinalIndustryReader
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountPresence
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountType
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeDataQualityFlag
@@ -63,6 +64,9 @@ class BidNoticeQueryPersistenceAdapterTest {
     private lateinit var industryIndexPort: BidNoticeLicenseLimitIndustryIndexPort
 
     @Autowired
+    private lateinit var licenseSourceFinalIndustryReader: BidNoticeLicenseLimitSourceFinalIndustryReader
+
+    @Autowired
     private lateinit var bidNoticeQueryUseCase: BidNoticeQueryUseCase
 
     @Autowired
@@ -76,6 +80,7 @@ class BidNoticeQueryPersistenceAdapterTest {
 
     @BeforeEach
     fun setUp() {
+        jdbcTemplate.execute("TRUNCATE TABLE bid_notice_participation_region_publications RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_participation_regions RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_enrichment_statuses RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notices RESTART IDENTITY CASCADE")
@@ -567,6 +572,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         insertNotice(id = 2L, bidNtceNo = "NO-REGION", bidEndDate = closeAt("2026-07-02T10:00:00+09:00"))
         insertEnrichmentStatus(1L, BidNoticeEnrichmentStatus.HAS_ROWS)
         insertEnrichmentStatus(2L, BidNoticeEnrichmentStatus.NO_ROWS)
+        publishParticipationRegionNoRows(2L)
         insertParticipationRegion(1L, "광주광역시", "MATCHED_EXACT")
         insertParticipationRegion(1L, "전라남도 광양군", "MATCHED_BY_NORMALIZATION")
 
@@ -580,6 +586,148 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(result.items[1].participationRegionStatus).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS)
         assertThat(result.items[1].participationRegionDisplayName).isEqualTo("지역 제한 없음")
         assertThat(result.items[1].participationRegions).isEmpty()
+    }
+
+    @Test
+    @DisplayName("마지막 지역 HAS publication은 최신 attempt가 실패해도 표시 콘텐츠를 보존한다")
+    fun findPage_regionAttemptFailedAfterHas_preservesPublishedContent() {
+        insertNotice(id = 1L, bidNtceNo = "REGION-HAS-THEN-FAIL")
+        insertEnrichmentStatus(1L, BidNoticeEnrichmentStatus.HAS_ROWS)
+        insertParticipationRegion(1L, "충청남도", "MATCHED_EXACT")
+        updateParticipationRegionAttempt(1L, BidNoticeEnrichmentStatus.FETCH_FAILED)
+
+        val item = bidNoticeQueryPort.findPage(pageQuery(size = 10)).items.single()
+
+        assertThat(item.participationRegionStatus).isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED)
+        assertThat(item.participationRegionDisplayName).isEqualTo("충청남도")
+        assertThat(item.participationRegions.map { it.name }).containsExactly("충청남도")
+    }
+
+    @Test
+    @DisplayName("마지막 지역 NO publication은 최신 attempt가 실패해도 제한 없음 콘텐츠를 보존한다")
+    fun findPage_regionAttemptFailedAfterNo_preservesPublishedNoRows() {
+        insertNotice(id = 1L, bidNtceNo = "REGION-NO-THEN-FAIL")
+        insertEnrichmentStatus(1L, BidNoticeEnrichmentStatus.NO_ROWS)
+        publishParticipationRegionNoRows(1L)
+        updateParticipationRegionAttempt(1L, BidNoticeEnrichmentStatus.FETCH_FAILED)
+
+        val item = bidNoticeQueryPort.findPage(pageQuery(size = 10)).items.single()
+
+        assertThat(item.participationRegionStatus).isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED)
+        assertThat(item.participationRegionDisplayName).isEqualTo("지역 제한 없음")
+        assertThat(item.participationRegions).isEmpty()
+    }
+
+    @Test
+    @DisplayName("publication 없는 raw 지역은 실패 attempt 뒤에도 공개 콘텐츠와 공개 지역 필터에 노출되지 않는다")
+    fun findPage_rawRegionWithoutPublicationAfterFailure_isNotExposed() {
+        insertNotice(id = 1L, bidNtceNo = "REGION-RAW-PENDING")
+        val regionId = ensureRegion("44", "충청남도")
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_participation_regions (
+                bid_notice_id, region_id, raw_region_name, normalized_region_name, mapping_status, limit_sequence_no
+            ) VALUES (1, ?, '충청남도', '충청남도', 'MATCHED_EXACT', 1)
+            """.trimIndent(),
+            regionId,
+        )
+        insertEnrichmentStatus(1L, BidNoticeEnrichmentStatus.FETCH_FAILED)
+
+        val unfiltered = bidNoticeQueryPort.findPage(pageQuery(size = 10)).items.single()
+        val filtered = bidNoticeQueryPort.findPage(pageQuery(regionCodes = setOf("44"), size = 10))
+
+        assertThat(unfiltered.participationRegionStatus).isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED)
+        assertThat(unfiltered.participationRegionDisplayName).isNull()
+        assertThat(unfiltered.participationRegions).isEmpty()
+        assertThat(filtered.items).isEmpty()
+    }
+
+    @Test
+    @DisplayName("공개·Admin 지역 콘텐츠 필터는 publication을 공유하고 Admin 상태 필터만 최신 attempt를 사용한다")
+    fun findPage_publicAndAdminRegionFilters_sharePublicationButAttemptFilterUsesStatus() {
+        insertNotice(id = 1L, bidNtceNo = "REGION-PUBLISHED")
+        insertNotice(id = 2L, bidNtceNo = "REGION-RAW-ONLY")
+        insertEnrichmentStatus(1L, BidNoticeEnrichmentStatus.HAS_ROWS)
+        insertParticipationRegion(
+            bidNoticeId = 1L,
+            rawRegionName = "충청남도",
+            mappingStatus = "NEEDS_REVIEW",
+            regionCode = "44",
+        )
+        updateParticipationRegionAttempt(1L, BidNoticeEnrichmentStatus.FETCH_FAILED)
+        val regionId = ensureRegion("44", "충청남도")
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_participation_regions (
+                bid_notice_id, region_id, raw_region_name, normalized_region_name, mapping_status, limit_sequence_no
+            ) VALUES (2, ?, '충청남도', '충청남도', 'NEEDS_REVIEW', 1)
+            """.trimIndent(),
+            regionId,
+        )
+        insertEnrichmentStatus(2L, BidNoticeEnrichmentStatus.FETCH_FAILED)
+
+        val publicRegion = bidNoticeQueryPort.findPage(pageQuery(regionCodes = setOf("44"), size = 10))
+        val adminContent =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            participationRegionKeyword = "충청남도",
+                            regionMappingStatuses = setOf(BidNoticeParticipationRegionMappingStatus.NEEDS_REVIEW),
+                        ),
+                    size = 10,
+                ),
+            )
+        val adminAttempt =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            participationRegionStatuses = setOf(BidNoticeEnrichmentStatus.FETCH_FAILED),
+                        ),
+                    size = 10,
+                ),
+            )
+
+        assertThat(publicRegion.items.map { it.id }).containsExactly(1L)
+        assertThat(adminContent.items.map { it.id }).containsExactly(1L)
+        assertThat(adminAttempt.items.map { it.id }).containsExactly(1L, 2L)
+    }
+
+    @Test
+    @DisplayName("삭제된 지역 master는 code 근거에서 제외하지만 current 원문·정규화 표시는 보존한다")
+    fun findPage_deletedRegionMaster_preservesCurrentRawFallback() {
+        insertNotice(id = 1L, bidNtceNo = "REG-DELETED-MASTER")
+        insertEnrichmentStatus(1L, BidNoticeEnrichmentStatus.HAS_ROWS)
+        insertParticipationRegion(
+            bidNoticeId = 1L,
+            rawRegionName = "구 충청남도",
+            normalizedRegionName = "충청남도",
+            mappingStatus = "MATCHED_BY_NORMALIZATION",
+            regionCode = "44",
+        )
+        jdbcTemplate.update("UPDATE regions SET deleted_at = ? WHERE code = '44'", closeAt("2026-07-02T12:00:00+09:00"))
+
+        val item = bidNoticeQueryPort.findPage(pageQuery(size = 10)).items.single()
+        val rawKeyword =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            participationRegionKeyword = "구 충청남도",
+                        ),
+                    size = 10,
+                ),
+            )
+        val deletedMasterCode = bidNoticeQueryPort.findPage(pageQuery(regionCodes = setOf("44"), size = 10))
+
+        assertThat(item.participationRegionDisplayName).isEqualTo("충청남도")
+        assertThat(item.participationRegions.single().rawRegionName).isEqualTo("구 충청남도")
+        assertThat(rawKeyword.items.map { it.id }).containsExactly(1L)
+        assertThat(deletedMasterCode.items).isEmpty()
     }
 
     @Test
@@ -772,6 +920,70 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("업종 성공 뒤 실패 attempt는 실패 상태를 보이되 마지막 정상 업종 publication을 유지한다")
+    fun findDetail_licenseFailureAfterSuccess_preservesPublishedIndustries() {
+        insertNotice(id = 1L, bidNtceNo = "LICENSE-PRESERVED")
+        insertLicenseLimitNormalization(
+            bidNoticeId = 1L,
+            requiredIndustry = "5246" to "마지막 정상 업종",
+            allowedIndustries = emptyList(),
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notice_enrichment_statuses " +
+                "SET status = 'FETCH_FAILED', source_payload_id = NULL, error_message = '후속 수집 실패' " +
+                "WHERE bid_notice_id = ? AND enrichment_type = 'LICENSE_LIMIT' AND deleted_at IS NULL",
+            1L,
+        )
+
+        val detail = requireNotNull(bidNoticeQueryPort.findDetail(BidNoticeDetailQuery(1L)))
+
+        assertThat(detail.licenseLimitStatus).isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED)
+        assertThat(detail.industries).extracting<String?> { it.code }.containsExactly("5246")
+        assertThat(detail.industries.single().name).isEqualTo("마지막 정상 업종")
+    }
+
+    @Test
+    @DisplayName("publication 밖의 raw 정규화·legacy index 업종은 공개·Admin 내용과 필터에 노출하지 않는다")
+    fun findPage_licenseRawOutsidePublication_isInvisibleToContentAndFilters() {
+        insertNotice(id = 1L, bidNtceNo = "LIC-PUBLISHED-ONLY")
+        insertLicenseLimitNormalization(
+            bidNoticeId = 1L,
+            requiredIndustry = "5246" to "게시된 업종",
+            allowedIndustries = emptyList(),
+        )
+        insertLicenseLimitNormalization(
+            bidNoticeId = 1L,
+            requiredIndustry = "9998" to "아직 게시되지 않은 원문 업종",
+            allowedIndustries = emptyList(),
+            publish = false,
+        )
+        industryIndexPort.synchronize(
+            BidNoticeLicenseLimitIndustryIndexSyncCommand(
+                bidNoticeIds = setOf(1L),
+                synchronizedAt = closeAt("2026-07-01T12:30:00+09:00"),
+            ),
+        )
+
+        val publicRawMatch = bidNoticeQueryPort.findPage(pageQuery(industryCodes = setOf("9998"), size = 10))
+        val adminRawMatch =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    adminQuery =
+                        AdminBidNoticeListQuery(
+                            publicQuery = BidNoticeListQuery(),
+                            industryKeyword = "게시되지 않은 원문",
+                        ),
+                    size = 10,
+                ),
+            )
+        val detail = requireNotNull(bidNoticeQueryPort.findDetail(BidNoticeDetailQuery(1L)))
+
+        assertThat(publicRawMatch.items).isEmpty()
+        assertThat(adminRawMatch.items).isEmpty()
+        assertThat(detail.industries).extracting<String?> { it.code }.containsExactly("5246")
+    }
+
+    @Test
     @DisplayName("업종 코드와 이름이 모두 없는 면허 요구조건은 목록과 상세의 최종 업종에서 제외한다")
     fun findPage_licenseRequirementWithoutIndustryMeaning_ignoresEmptyCandidate() {
         insertNotice(id = 1L, bidNtceNo = "LICENSE-INDUSTRIES")
@@ -810,6 +1022,7 @@ class BidNoticeQueryPersistenceAdapterTest {
             """.trimIndent(),
             requirementId,
         )
+        republishLicenseCurrentForRequirement(requirementId)
 
         val pageIndustry =
             bidNoticeQueryPort
@@ -893,6 +1106,16 @@ class BidNoticeQueryPersistenceAdapterTest {
             assertThat(legacy.sources).containsExactly(BidNoticeIndustrySource.INDUSTRY_MASTER)
         }
         assertThat(activeLicenseLimitIndexCodes(1L)).containsExactly("1399")
+
+        jdbcTemplate.update("UPDATE industries SET is_active = FALSE, deleted_at = CURRENT_TIMESTAMP WHERE code = '1399'")
+        val afterMasterDeletion = requireNotNull(bidNoticeQueryPort.findDetail(BidNoticeDetailQuery(1L)))
+        val filteredAfterMasterDeletion = bidNoticeQueryPort.findPage(pageQuery(industryCodes = setOf("1399"), size = 10))
+
+        assertThat(afterMasterDeletion.industries.single { it.code == "1399" }.name)
+            .isEqualTo("식품제조·가공업 마스터")
+        assertThat(filteredAfterMasterDeletion.items)
+            .extracting<String> { it.bidNtceNo }
+            .containsExactly("LICENSE-INDUSTRIES")
     }
 
     @Test
@@ -2423,6 +2646,26 @@ class BidNoticeQueryPersistenceAdapterTest {
         )
     }
 
+    private fun publishParticipationRegionNoRows(bidNoticeId: Long) {
+        val publicationRunId = ensureParticipationRegionRun(bidNoticeId)
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_participation_region_publications (
+                bid_notice_id, outcome, collection_run_id, published_at
+            ) VALUES (?, 'NO_ROWS', ?, ?)
+            ON CONFLICT (bid_notice_id) DO UPDATE
+            SET outcome = 'NO_ROWS',
+                collection_run_id = EXCLUDED.collection_run_id,
+                published_at = EXCLUDED.published_at,
+                updated_at = EXCLUDED.published_at
+            """.trimIndent(),
+            bidNoticeId,
+            publicationRunId,
+            closeAt("2026-07-01T12:00:00+09:00"),
+        )
+        jdbcTemplate.update("UPDATE bid_notices SET is_local_restricted = FALSE WHERE id = ?", bidNoticeId)
+    }
+
     private fun insertParticipationRegion(
         bidNoticeId: Long,
         rawRegionName: String,
@@ -2431,6 +2674,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         regionCode: String? = null,
     ) {
         val regionId = regionCode?.let { ensureRegion(it, normalizedRegionName) }
+        val sourcePayloadId = ensureParticipationRegionSourcePayload(bidNoticeId)
         jdbcTemplate.update(
             """
             INSERT INTO bid_notice_participation_regions (
@@ -2439,15 +2683,172 @@ class BidNoticeQueryPersistenceAdapterTest {
                 raw_region_name,
                 normalized_region_name,
                 mapping_status,
-                limit_sequence_no
-            ) VALUES (?, ?, ?, ?, ?, 1)
+                limit_sequence_no,
+                source_payload_id
+            ) VALUES (?, ?, ?, ?, ?, 1, ?)
+            ON CONFLICT (bid_notice_id, COALESCE(limit_sequence_no, -1), raw_region_name)
+                WHERE deleted_at IS NULL
+            DO UPDATE SET
+                region_id = EXCLUDED.region_id,
+                normalized_region_name = EXCLUDED.normalized_region_name,
+                mapping_status = EXCLUDED.mapping_status,
+                source_payload_id = EXCLUDED.source_payload_id
             """.trimIndent(),
             bidNoticeId,
             regionId,
             rawRegionName,
             normalizedRegionName,
             mappingStatus,
+            sourcePayloadId,
         )
+        val displayOrder =
+            (
+                jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM bid_notice_participation_region_current_items WHERE bid_notice_id = ?",
+                    Int::class.java,
+                    bidNoticeId,
+                ) ?: 0
+            ) + 1
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_participation_region_current_items (
+                bid_notice_id,
+                region_id,
+                source_payload_id,
+                raw_region_name,
+                normalized_region_name,
+                mapping_status,
+                limit_sequence_no,
+                display_order
+            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+            ON CONFLICT (bid_notice_id, COALESCE(limit_sequence_no, -1), raw_region_name)
+            DO UPDATE SET
+                region_id = EXCLUDED.region_id,
+                source_payload_id = EXCLUDED.source_payload_id,
+                normalized_region_name = EXCLUDED.normalized_region_name,
+                mapping_status = EXCLUDED.mapping_status,
+                display_order = EXCLUDED.display_order,
+                updated_at = CURRENT_TIMESTAMP
+            """.trimIndent(),
+            bidNoticeId,
+            regionId,
+            sourcePayloadId,
+            rawRegionName,
+            normalizedRegionName,
+            mappingStatus,
+            displayOrder,
+        )
+    }
+
+    private fun updateParticipationRegionAttempt(
+        bidNoticeId: Long,
+        status: BidNoticeEnrichmentStatus,
+    ) {
+        jdbcTemplate.update(
+            """
+            UPDATE bid_notice_enrichment_statuses
+            SET status = ?, error_message = '현재 시도 실패', processed_at = ?, updated_at = ?
+            WHERE bid_notice_id = ?
+              AND enrichment_type = 'PARTICIPATION_REGION'
+              AND deleted_at IS NULL
+            """.trimIndent(),
+            status.name,
+            closeAt("2026-07-02T12:00:00+09:00"),
+            closeAt("2026-07-02T12:00:00+09:00"),
+            bidNoticeId,
+        )
+    }
+
+    private fun ensureParticipationRegionRun(bidNoticeId: Long): Long {
+        val key = "query-region-publication-$bidNoticeId"
+        jdbcTemplate.update(
+            """
+            INSERT INTO nara_collection_runs (
+                collection_run_key, collection_mode, window_start, window_end, status, started_at
+            ) VALUES (?, 'BACKFILL', ?, ?, 'COMPLETED', ?)
+            ON CONFLICT (collection_run_key) DO NOTHING
+            """.trimIndent(),
+            key,
+            closeAt("2026-07-01T10:00:00+09:00"),
+            closeAt("2026-07-01T10:29:59+09:00"),
+            closeAt("2026-07-01T10:00:00+09:00"),
+        )
+        return requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT id FROM nara_collection_runs WHERE collection_run_key = ?",
+                Long::class.java,
+                key,
+            ),
+        )
+    }
+
+    private fun ensureParticipationRegionSourcePayload(bidNoticeId: Long): Long {
+        val runId = ensureParticipationRegionRun(bidNoticeId)
+        val requestKey = "query-region-source-$bidNoticeId"
+        var jobId =
+            jdbcTemplate
+                .queryForList(
+                    "SELECT id FROM nara_source_payload_processing_jobs WHERE request_key = ?",
+                    Long::class.java,
+                    requestKey,
+                ).singleOrNull()
+        if (jobId == null) {
+            jobId =
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO nara_source_payload_processing_jobs (
+                        payload_type, request_key, collection_run_id, collection_operation, status,
+                        page_no, item_count, succeeded_item_count, failed_item_count, processed_at
+                    ) VALUES ('PARTICIPATION_REGION', ?, ?, 'PARTICIPATION_REGION', 'PROCESSED', 1, 1, 1, 0, ?)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    requestKey,
+                    runId,
+                    closeAt("2026-07-01T11:00:00+09:00"),
+                )
+        }
+        var payloadId =
+            jdbcTemplate
+                .queryForList(
+                    "SELECT id FROM bid_notice_participation_region_source_payloads WHERE processing_job_id = ?",
+                    Long::class.java,
+                    jobId,
+                ).singleOrNull()
+        if (payloadId == null) {
+            payloadId =
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO bid_notice_participation_region_source_payloads (
+                        processing_job_id, source, operation, request_key, request_params, payload_json,
+                        fetched_at, item_count, collection_run_id, collection_operation, request_scope
+                    ) VALUES (?, 'NARA', 'test', ?, CAST('{"pageNo":1}' AS jsonb), CAST('{}' AS jsonb), ?, 1, ?, 'PARTICIPATION_REGION', 'WINDOW')
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    jobId,
+                    requestKey,
+                    closeAt("2026-07-01T10:50:00+09:00"),
+                    runId,
+                )
+        }
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_participation_region_publications (
+                bid_notice_id, outcome, collection_run_id, published_at
+            ) VALUES (?, 'HAS_ROWS', ?, ?)
+            ON CONFLICT (bid_notice_id) DO UPDATE
+            SET outcome = 'HAS_ROWS',
+                collection_run_id = EXCLUDED.collection_run_id,
+                published_at = EXCLUDED.published_at,
+                updated_at = EXCLUDED.published_at
+            """.trimIndent(),
+            bidNoticeId,
+            runId,
+            closeAt("2026-07-01T12:00:00+09:00"),
+        )
+        jdbcTemplate.update("UPDATE bid_notices SET is_local_restricted = TRUE WHERE id = ?", bidNoticeId)
+        return requireNotNull(payloadId)
     }
 
     private fun ensureRegion(
@@ -2473,24 +2874,10 @@ class BidNoticeQueryPersistenceAdapterTest {
         code: String,
         name: String,
     ) {
-        jdbcTemplate.update(
-            """
-            INSERT INTO industries (name, code)
-            VALUES (?, ?)
-            ON CONFLICT (code) DO UPDATE
-            SET name = EXCLUDED.name, deleted_at = NULL
-            """.trimIndent(),
-            name,
-            code,
-        )
-        val industryId = requireNotNull(jdbcTemplate.queryForObject("SELECT id FROM industries WHERE code = ?", Long::class.java, code))
-        jdbcTemplate.update(
-            """
-            INSERT INTO bid_notice_industries (bid_notice_id, industry_id, source_type)
-            VALUES (?, ?, 'LICENSE_LIMIT')
-            """.trimIndent(),
-            bidNoticeId,
-            industryId,
+        insertLicenseLimitNormalization(
+            bidNoticeId = bidNoticeId,
+            requiredIndustry = code to name,
+            allowedIndustries = emptyList(),
         )
     }
 
@@ -2498,7 +2885,16 @@ class BidNoticeQueryPersistenceAdapterTest {
         bidNoticeId: Long,
         requiredIndustry: Pair<String, String>?,
         allowedIndustries: List<Pair<String, String>>,
+        publish: Boolean = true,
     ): Long {
+        val runId = ensureLicenseLimitRun(bidNoticeId)
+        val noticeKey =
+            jdbcTemplate.queryForMap(
+                "SELECT bid_ntce_no, bid_ntce_ord FROM bid_notices WHERE id = ?",
+                bidNoticeId,
+            )
+        val bidNtceNo = requireNotNull(noticeKey["bid_ntce_no"] as String?)
+        val bidNtceOrd = requireNotNull(noticeKey["bid_ntce_ord"] as String?)
         val requestKey = "query-license-${UUID.randomUUID()}"
         val processingJobId =
             requireNotNull(
@@ -2509,15 +2905,18 @@ class BidNoticeQueryPersistenceAdapterTest {
                         request_key,
                         status,
                         processing_attempt_count,
+                        collection_run_id,
+                        collection_operation,
                         item_count,
                         succeeded_item_count,
                         failed_item_count,
                         excluded_item_count
-                    ) VALUES ('LICENSE_LIMIT', ?, 'PROCESSED', 1, 1, 1, 0, 0)
+                    ) VALUES ('LICENSE_LIMIT', ?, 'PROCESSED', 1, ?, 'LICENSE_LIMIT', 1, 1, 0, 0)
                     RETURNING id
                     """.trimIndent(),
                     Long::class.java,
                     requestKey,
+                    runId,
                 ),
             )
         val sourcePayloadId =
@@ -2535,15 +2934,19 @@ class BidNoticeQueryPersistenceAdapterTest {
                         item_count,
                         raw_bid_ntce_no,
                         raw_bid_ntce_ord,
-                        request_scope
-                    ) VALUES (?, 'NARA', 'getBidPblancListInfoLicenseLimit', ?, '{}'::jsonb, '{}'::jsonb, ?, 1, ?, '00', 'BID_NOTICE')
+                        request_scope,
+                        collection_run_id,
+                        collection_operation
+                    ) VALUES (?, 'NARA', 'getBidPblancListInfoLicenseLimit', ?, '{}'::jsonb, '{}'::jsonb, ?, 1, ?, ?, 'BID_NOTICE', ?, 'LICENSE_LIMIT')
                     RETURNING id
                     """.trimIndent(),
                     Long::class.java,
                     processingJobId,
                     requestKey,
                     closeAt("2026-07-01T12:00:00+09:00"),
-                    "LICENSE-INDUSTRIES",
+                    bidNtceNo,
+                    bidNtceOrd,
+                    runId,
                 ),
             )
         val groupId =
@@ -2556,12 +2959,14 @@ class BidNoticeQueryPersistenceAdapterTest {
                         group_no,
                         raw_bid_ntce_no,
                         raw_bid_ntce_ord
-                    ) VALUES (?, ?, 1, 'LICENSE-INDUSTRIES', '00')
+                    ) VALUES (?, ?, 1, ?, ?)
                     RETURNING id
                     """.trimIndent(),
                     Long::class.java,
                     bidNoticeId,
                     sourcePayloadId,
+                    bidNtceNo,
+                    bidNtceOrd,
                 ),
             )
         val requirementId =
@@ -2601,6 +3006,7 @@ class BidNoticeQueryPersistenceAdapterTest {
                 code,
             )
         }
+        if (publish) publishLicenseCurrentFromSource(bidNoticeId, sourcePayloadId, runId)
         return requirementId
     }
 
@@ -2660,6 +3066,144 @@ class BidNoticeQueryPersistenceAdapterTest {
                 if (snapshot.active) "ACTIVE" else "LEGACY_COMPATIBLE",
             )
         }
+        val source =
+            jdbcTemplate.queryForMap(
+                """
+                SELECT g.bid_notice_id, g.source_payload_id, p.collection_run_id
+                FROM bid_notice_license_limit_requirements r
+                JOIN bid_notice_license_limit_groups g ON g.id = r.group_id
+                JOIN bid_notice_license_limit_source_payloads p ON p.id = g.source_payload_id
+                WHERE r.id = ?
+                """.trimIndent(),
+                requirementId,
+            )
+        publishLicenseCurrentFromSource(
+            bidNoticeId = requireNotNull((source["bid_notice_id"] as Number?)?.toLong()),
+            sourcePayloadId = requireNotNull((source["source_payload_id"] as Number?)?.toLong()),
+            runId = requireNotNull((source["collection_run_id"] as Number?)?.toLong()),
+        )
+    }
+
+    private fun republishLicenseCurrentForRequirement(requirementId: Long) {
+        val source =
+            jdbcTemplate.queryForMap(
+                """
+                SELECT g.bid_notice_id, g.source_payload_id, p.collection_run_id
+                FROM bid_notice_license_limit_requirements r
+                JOIN bid_notice_license_limit_groups g ON g.id = r.group_id
+                JOIN bid_notice_license_limit_source_payloads p ON p.id = g.source_payload_id
+                WHERE r.id = ?
+                """.trimIndent(),
+                requirementId,
+            )
+        publishLicenseCurrentFromSource(
+            bidNoticeId = requireNotNull((source["bid_notice_id"] as Number?)?.toLong()),
+            sourcePayloadId = requireNotNull((source["source_payload_id"] as Number?)?.toLong()),
+            runId = requireNotNull((source["collection_run_id"] as Number?)?.toLong()),
+        )
+    }
+
+    private fun ensureLicenseLimitRun(bidNoticeId: Long): Long {
+        val key = "query-license-publication-$bidNoticeId"
+        jdbcTemplate.update(
+            """
+            INSERT INTO nara_collection_runs (
+                collection_run_key, collection_mode, window_start, window_end, status, started_at
+            ) VALUES (?, 'BACKFILL', ?, ?, 'COMPLETED', ?)
+            ON CONFLICT (collection_run_key) DO NOTHING
+            """.trimIndent(),
+            key,
+            closeAt("2026-07-01T10:00:00+09:00"),
+            closeAt("2026-07-01T10:29:59+09:00"),
+            closeAt("2026-07-01T10:00:00+09:00"),
+        )
+        return requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT id FROM nara_collection_runs WHERE collection_run_key = ?",
+                Long::class.java,
+                key,
+            ),
+        )
+    }
+
+    private fun publishLicenseCurrentFromSource(
+        bidNoticeId: Long,
+        sourcePayloadId: Long,
+        runId: Long,
+    ) {
+        val industries = licenseSourceFinalIndustryReader.read(mapOf(bidNoticeId to sourcePayloadId)).getValue(bidNoticeId)
+        if (industries.isEmpty()) {
+            jdbcTemplate.update(
+                """
+                INSERT INTO bid_notice_enrichment_statuses (
+                    bid_notice_id, enrichment_type, status, collection_run_id, processed_at, error_message
+                ) VALUES (?, 'LICENSE_LIMIT', 'UNKNOWN', ?, ?, '공개 가능한 최종 업종 없음')
+                ON CONFLICT (bid_notice_id, enrichment_type) WHERE deleted_at IS NULL DO UPDATE
+                SET status = 'UNKNOWN', collection_run_id = EXCLUDED.collection_run_id,
+                    source_payload_id = NULL, processed_at = EXCLUDED.processed_at,
+                    error_message = EXCLUDED.error_message, updated_at = EXCLUDED.processed_at
+                """.trimIndent(),
+                bidNoticeId,
+                runId,
+                closeAt("2026-07-01T12:00:00+09:00"),
+            )
+            return
+        }
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_license_limit_publications (
+                bid_notice_id, outcome, collection_run_id, source_payload_id, published_at
+            ) VALUES (?, 'HAS_ROWS', ?, ?, ?)
+            ON CONFLICT (bid_notice_id) DO UPDATE
+            SET outcome = 'HAS_ROWS',
+                collection_run_id = EXCLUDED.collection_run_id,
+                source_payload_id = EXCLUDED.source_payload_id,
+                final_industry_fingerprint = NULL,
+                published_at = EXCLUDED.published_at,
+                updated_at = EXCLUDED.published_at
+            """.trimIndent(),
+            bidNoticeId,
+            runId,
+            sourcePayloadId,
+            closeAt("2026-07-01T12:00:00+09:00"),
+        )
+        jdbcTemplate.update("DELETE FROM bid_notice_license_limit_current_industries WHERE bid_notice_id = ?", bidNoticeId)
+        industries.forEach { industry ->
+            jdbcTemplate.update(
+                """
+                INSERT INTO bid_notice_license_limit_current_industries (
+                    bid_notice_id, industry_key, industry_id, industry_code, industry_name,
+                    mapped_to_master, reference_status, from_notice_api, from_industry_master, display_order
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent(),
+                bidNoticeId,
+                industry.industryKey,
+                industry.industryId,
+                industry.industryCode,
+                industry.industryName,
+                industry.mappedToMaster,
+                industry.referenceStatus.name,
+                BidNoticeIndustrySource.NOTICE_API in industry.sources,
+                BidNoticeIndustrySource.INDUSTRY_MASTER in industry.sources,
+                industry.displayOrder,
+            )
+        }
+        jdbcTemplate.update("UPDATE bid_notices SET is_industry_restricted = TRUE WHERE id = ?", bidNoticeId)
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_enrichment_statuses (
+                bid_notice_id, enrichment_type, status, collection_run_id, source_payload_id, processed_at
+            ) VALUES (?, 'LICENSE_LIMIT', 'HAS_ROWS', ?, ?, ?)
+            ON CONFLICT (bid_notice_id, enrichment_type) WHERE deleted_at IS NULL DO UPDATE
+            SET status = 'HAS_ROWS', collection_run_id = EXCLUDED.collection_run_id,
+                source_payload_id = EXCLUDED.source_payload_id, processed_at = EXCLUDED.processed_at,
+                error_message = NULL, updated_at = EXCLUDED.processed_at
+            """.trimIndent(),
+            bidNoticeId,
+            runId,
+            sourcePayloadId,
+            closeAt("2026-07-01T12:00:00+09:00"),
+        )
     }
 
     private fun ensureIndustry(

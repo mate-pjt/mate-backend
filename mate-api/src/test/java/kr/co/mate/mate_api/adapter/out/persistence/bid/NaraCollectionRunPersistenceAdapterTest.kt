@@ -30,7 +30,10 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
+import java.util.UUID
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -50,8 +53,12 @@ class NaraCollectionRunPersistenceAdapterTest {
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
 
+    @Autowired
+    private lateinit var transactionManager: PlatformTransactionManager
+
     @BeforeEach
     fun setUp() {
+        jdbcTemplate.execute("TRUNCATE TABLE bid_notice_participation_region_publications RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_enrichment_statuses RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_participation_region_failures RESTART IDENTITY CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE bid_notice_participation_regions RESTART IDENTITY CASCADE")
@@ -556,6 +563,7 @@ class NaraCollectionRunPersistenceAdapterTest {
         insertRunNotice(run.collectionRunId, noRowsNoticeId, "NO-ROWS", "00")
         val licensePayloadId = insertLicenseLimitPayload(run.collectionRunId)
         insertLicenseLimitGroup(licensePayloadId, withRowsNoticeId, "HAS-ROWS", "00")
+        val indexedCode = mapLicenseRequirementToActiveIndustry(licensePayloadId, "업종-HAS-ROWS")
         port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
 
         val result =
@@ -573,6 +581,13 @@ class NaraCollectionRunPersistenceAdapterTest {
         assertThat(result.noRowsCount).isEqualTo(1)
         assertThat(enrichmentStatus(withRowsNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS.name)
         assertThat(enrichmentStatus(noRowsNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
+        assertThat(licensePublicationOutcome(withRowsNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS.name)
+        assertThat(currentLicenseIndustryNames(withRowsNoticeId)).containsExactly("업종-HAS-ROWS")
+        assertThat(activeLicenseIndexCodes(withRowsNoticeId)).containsExactly(indexedCode)
+        assertThat(isIndustryRestricted(withRowsNoticeId)).isTrue()
+        assertThat(licensePublicationOutcome(noRowsNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
+        assertThat(currentLicenseIndustryNames(noRowsNoticeId)).isEmpty()
+        assertThat(isIndustryRestricted(noRowsNoticeId)).isFalse()
     }
 
     @Test
@@ -645,8 +660,8 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @ParameterizedTest(name = "면허제한 Job 상태={0}")
-    @ValueSource(strings = ["RECEIVED", "FAILED"])
-    @DisplayName("공고가 있는 면허제한 작업은 처리 중이거나 최종 실패한 Job이 있으면 완료를 거부한다")
+    @ValueSource(strings = ["RECEIVED"])
+    @DisplayName("공고가 있는 면허제한 작업은 처리 중인 Job이 있으면 완료를 거부한다")
     fun completeOperation_licenseLimitWithInvalidJobStatus_throwsMateException(status: String) {
         val run = port.saveIfAbsent(saveCommand(collectionRunKey = "license-invalid-status-$status"))
         val noticeId = insertBidNotice("INVALID-LIC-$status", "00")
@@ -702,12 +717,279 @@ class NaraCollectionRunPersistenceAdapterTest {
         val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
 
         assertThat(result.runStatus).isEqualTo(NaraCollectionRunStatus.PARTIALLY_FAILED)
-        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.PARTIALLY_FAILED)
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.FAILED)
         assertThat(result.failedCount).isEqualTo(1)
         assertThat(result.noRowsCount).isZero()
         assertThat(operationErrorMessage(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
             .contains("partiallyProcessedCount=1", "failedItemCount=1")
         assertThat(enrichmentStatus(bidNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
+    }
+
+    @Test
+    @DisplayName("업종 제한 성공 후 후속 실패는 attempt만 실패로 바꾸고 이전 publication을 보존한다")
+    fun completeOperation_licenseSuccessThenFailure_preservesPublication() {
+        val noticeId = insertBidNotice("LICENSE-PRESERVE", "00")
+        val successRun = port.saveIfAbsent(saveCommand(collectionRunKey = "license-preserve-success"))
+        insertRunNotice(successRun.collectionRunId, noticeId, "LICENSE-PRESERVE", "00")
+        val successPayload = insertLicenseLimitPayload(successRun.collectionRunId)
+        insertLicenseLimitGroup(successPayload, noticeId, "LICENSE-PRESERVE", "00", "보존 업종")
+        val indexedCode = mapLicenseRequirementToActiveIndustry(successPayload, "보존 업종")
+        port.completeOperation(completeCommand(successRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(successRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+        assertThat(activeLicenseIndexCodes(noticeId)).containsExactly(indexedCode)
+
+        val failedRun = port.saveIfAbsent(saveCommand(collectionRunKey = "license-preserve-failure"))
+        insertRunNotice(failedRun.collectionRunId, noticeId, "LICENSE-PRESERVE", "00")
+        insertLicenseLimitPayload(
+            collectionRunId = failedRun.collectionRunId,
+            status = "FAILED",
+            failedItemCount = 1,
+            requestScope = "BID_NOTICE",
+            bidNtceNo = "LICENSE-PRESERVE",
+            bidNtceOrd = "00",
+        )
+        port.completeOperation(completeCommand(failedRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        val result = port.completeOperation(completeCommand(failedRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.FAILED)
+        assertThat(enrichmentStatus(noticeId)).isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
+        assertThat(enrichmentRunId(noticeId, "LICENSE_LIMIT")).isEqualTo(failedRun.collectionRunId)
+        assertThat(licensePublicationRunId(noticeId)).isEqualTo(successRun.collectionRunId)
+        assertThat(currentLicenseIndustryNames(noticeId)).containsExactly("보존 업종")
+        assertThat(activeLicenseIndexCodes(noticeId)).containsExactly(indexedCode)
+        assertThat(isIndustryRestricted(noticeId)).isTrue()
+    }
+
+    @Test
+    @DisplayName("새 정상 NO_ROWS는 이전 HAS whole set을 비우고 제한 boolean을 false로 교체한다")
+    fun completeOperation_licenseSuccessfulNoRows_replacesPreviousHas() {
+        val noticeId = insertBidNotice("LICENSE-NO-REPLACE", "00")
+        val firstRun = port.saveIfAbsent(saveCommand(collectionRunKey = "license-no-first"))
+        insertRunNotice(firstRun.collectionRunId, noticeId, "LICENSE-NO-REPLACE", "00")
+        val firstPayload = insertLicenseLimitPayload(firstRun.collectionRunId)
+        insertLicenseLimitGroup(firstPayload, noticeId, "LICENSE-NO-REPLACE", "00", "삭제될 업종")
+        val indexedCode = mapLicenseRequirementToActiveIndustry(firstPayload, "삭제될 업종")
+        port.completeOperation(completeCommand(firstRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(firstRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+        assertThat(activeLicenseIndexCodes(noticeId)).containsExactly(indexedCode)
+
+        val noRowsRun = port.saveIfAbsent(saveCommand(collectionRunKey = "license-no-second"))
+        insertRunNotice(noRowsRun.collectionRunId, noticeId, "LICENSE-NO-REPLACE", "00")
+        insertLicenseLimitPayload(noRowsRun.collectionRunId)
+        port.completeOperation(completeCommand(noRowsRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(noRowsRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        assertThat(licensePublicationOutcome(noticeId)).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
+        assertThat(licensePublicationRunId(noticeId)).isEqualTo(noRowsRun.collectionRunId)
+        assertThat(currentLicenseIndustryNames(noticeId)).isEmpty()
+        assertThat(activeLicenseIndexCodes(noticeId)).isEmpty()
+        assertThat(isIndustryRestricted(noticeId)).isFalse()
+    }
+
+    @Test
+    @DisplayName("같은 run의 여러 source payload 중 최신 complete payload 한 벌만 canonical publication으로 게시한다")
+    fun completeOperation_licenseMultiplePayloads_publishesLatestCompleteHierarchyOnly() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "license-canonical-latest"))
+        val noticeId = insertBidNotice("LICENSE-CANONICAL", "00")
+        insertRunNotice(run.collectionRunId, noticeId, "LICENSE-CANONICAL", "00")
+        val oldPayload =
+            insertLicenseLimitPayload(
+                run.collectionRunId,
+                fetchedAt = OffsetDateTime.parse("2026-07-07T10:01:00+09:00"),
+            )
+        insertLicenseLimitGroup(oldPayload, noticeId, "LICENSE-CANONICAL", "00", "과거 업종")
+        val latestPayload =
+            insertLicenseLimitPayload(
+                run.collectionRunId,
+                fetchedAt = OffsetDateTime.parse("2026-07-07T10:02:00+09:00"),
+            )
+        insertLicenseLimitGroup(latestPayload, noticeId, "LICENSE-CANONICAL", "00", "최신 업종")
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        assertThat(currentLicenseIndustryNames(noticeId)).containsExactly("최신 업종")
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT source_payload_id FROM bid_notice_license_limit_publications WHERE bid_notice_id = ?",
+                Long::class.java,
+                noticeId,
+            ),
+        ).isEqualTo(latestPayload)
+    }
+
+    @Test
+    @DisplayName("불완전한 과거 payload와 완전한 최신 payload가 함께 있으면 최신 complete hierarchy를 게시한다")
+    fun completeOperation_licenseIncompleteOldAndCompleteLatest_publishesLatestComplete() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "license-incomplete-old"))
+        val noticeId = insertBidNotice("LICENSE-COMPLETE", "00")
+        insertRunNotice(run.collectionRunId, noticeId, "LICENSE-COMPLETE", "00")
+        val oldPayload =
+            insertLicenseLimitPayload(
+                run.collectionRunId,
+                fetchedAt = OffsetDateTime.parse("2026-07-07T10:01:00+09:00"),
+            )
+        insertIncompleteLicenseLimitGroup(oldPayload, noticeId, "LICENSE-COMPLETE", "00")
+        val latestPayload =
+            insertLicenseLimitPayload(
+                run.collectionRunId,
+                fetchedAt = OffsetDateTime.parse("2026-07-07T10:02:00+09:00"),
+            )
+        insertLicenseLimitGroup(latestPayload, noticeId, "LICENSE-COMPLETE", "00", "완전한 업종")
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        assertThat(currentLicenseIndustryNames(noticeId)).containsExactly("완전한 업종")
+    }
+
+    @Test
+    @DisplayName("requirement source root가 parent group과 다르면 어떤 current 상태도 쓰지 않고 완료를 거부한다")
+    fun completeOperation_licenseHierarchyRootMismatch_rollsBackBeforeWrite() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "license-root-mismatch"))
+        val noticeId = insertBidNotice("LICENSE-ROOT-BAD", "00")
+        insertRunNotice(run.collectionRunId, noticeId, "LICENSE-ROOT-BAD", "00")
+        val parentPayload = insertLicenseLimitPayload(run.collectionRunId)
+        insertLicenseLimitGroup(parentPayload, noticeId, "LICENSE-ROOT-BAD", "00")
+        val foreignPayload = insertLicenseLimitPayload(run.collectionRunId)
+        jdbcTemplate.update(
+            """
+            UPDATE bid_notice_license_limit_requirements
+            SET source_payload_id = ?
+            WHERE group_id IN (
+                SELECT id FROM bid_notice_license_limit_groups WHERE source_payload_id = ?
+            )
+            """.trimIndent(),
+            foreignPayload,
+            parentPayload,
+        )
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+        }.isInstanceOf(IllegalArgumentException::class.java)
+
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+        assertThat(licensePublicationOutcome(noticeId)).isNull()
+        assertThat(enrichmentStatusOrNull(noticeId, "LICENSE_LIMIT")).isNull()
+    }
+
+    @Test
+    @DisplayName("업종 제한 성공 후 불완전 hierarchy는 UNKNOWN attempt만 기록하고 이전 publication을 보존한다")
+    fun completeOperation_licenseSuccessThenIncompleteHierarchy_preservesPublicationAsUnknown() {
+        val noticeId = insertBidNotice("LIC-KEEP-UNKNOWN", "00")
+        val successRun = port.saveIfAbsent(saveCommand(collectionRunKey = "license-unknown-success"))
+        insertRunNotice(successRun.collectionRunId, noticeId, "LIC-KEEP-UNKNOWN", "00")
+        val successPayload = insertLicenseLimitPayload(successRun.collectionRunId)
+        insertLicenseLimitGroup(successPayload, noticeId, "LIC-KEEP-UNKNOWN", "00", "보존할 업종")
+        val indexedCode = mapLicenseRequirementToActiveIndustry(successPayload, "보존할 업종")
+        port.completeOperation(completeCommand(successRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(successRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        val unknownRun = port.saveIfAbsent(saveCommand(collectionRunKey = "license-unknown-attempt"))
+        insertRunNotice(unknownRun.collectionRunId, noticeId, "LIC-KEEP-UNKNOWN", "00")
+        val incompletePayload = insertLicenseLimitPayload(unknownRun.collectionRunId)
+        insertIncompleteLicenseLimitGroup(incompletePayload, noticeId, "LIC-KEEP-UNKNOWN", "00")
+        port.completeOperation(completeCommand(unknownRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        port.completeOperation(completeCommand(unknownRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        assertThat(enrichmentStatus(noticeId)).isEqualTo(BidNoticeEnrichmentStatus.UNKNOWN.name)
+        assertThat(enrichmentRunId(noticeId, "LICENSE_LIMIT")).isEqualTo(unknownRun.collectionRunId)
+        assertThat(licensePublicationRunId(noticeId)).isEqualTo(successRun.collectionRunId)
+        assertThat(currentLicenseIndustryNames(noticeId)).containsExactly("보존할 업종")
+        assertThat(activeLicenseIndexCodes(noticeId)).containsExactly(indexedCode)
+        assertThat(isIndustryRestricted(noticeId)).isTrue()
+    }
+
+    @Test
+    @DisplayName("공고 key 없는 전역 업종 실패는 모든 비-HAS 공고를 NO_ROWS로 오판하지 않는다")
+    fun completeOperation_licenseGlobalFailure_preservesEveryNonHasNotice() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "license-global-failure"))
+        val firstNoticeId = insertBidNotice("LICENSE-GLOBAL-1", "00")
+        val secondNoticeId = insertBidNotice("LICENSE-GLOBAL-2", "00")
+        insertRunNotice(run.collectionRunId, firstNoticeId, "LICENSE-GLOBAL-1", "00")
+        insertRunNotice(run.collectionRunId, secondNoticeId, "LICENSE-GLOBAL-2", "00")
+        insertLicenseLimitPayload(
+            collectionRunId = run.collectionRunId,
+            status = "FAILED",
+            failedItemCount = 1,
+            requestScope = "WINDOW",
+        )
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        listOf(firstNoticeId, secondNoticeId).forEach { noticeId ->
+            assertThat(enrichmentStatus(noticeId)).isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
+            assertThat(licensePublicationOutcome(noticeId)).isNull()
+        }
+    }
+
+    @Test
+    @DisplayName("더 오래된 업종 completion은 최신 publication과 attempt를 덮어쓰지 않는다")
+    fun completeOperation_licenseStaleRun_doesNotOverwriteNewerState() {
+        val oldRun =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "license-stale-old",
+                    windowStart = OffsetDateTime.parse("2026-07-07T08:00:00+09:00"),
+                    windowEnd = OffsetDateTime.parse("2026-07-07T08:29:59+09:00"),
+                ),
+            )
+        val newRun =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "license-stale-new",
+                    windowStart = OffsetDateTime.parse("2026-07-07T12:00:00+09:00"),
+                    windowEnd = OffsetDateTime.parse("2026-07-07T12:29:59+09:00"),
+                ),
+            )
+        val noticeId = insertBidNotice("LICENSE-STALE", "00")
+        insertRunNotice(oldRun.collectionRunId, noticeId, "LICENSE-STALE", "00")
+        insertRunNotice(newRun.collectionRunId, noticeId, "LICENSE-STALE", "00")
+        val oldPayload = insertLicenseLimitPayload(oldRun.collectionRunId)
+        val newPayload = insertLicenseLimitPayload(newRun.collectionRunId)
+        insertLicenseLimitGroup(oldPayload, noticeId, "LICENSE-STALE", "00", "과거 업종")
+        insertLicenseLimitGroup(newPayload, noticeId, "LICENSE-STALE", "00", "최신 업종")
+        port.completeOperation(completeCommand(oldRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(newRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(newRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        val staleResult = port.completeOperation(completeCommand(oldRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        assertThat(staleResult.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(licensePublicationRunId(noticeId)).isEqualTo(newRun.collectionRunId)
+        assertThat(enrichmentRunId(noticeId, "LICENSE_LIMIT")).isEqualTo(newRun.collectionRunId)
+        assertThat(currentLicenseIndustryNames(noticeId)).containsExactly("최신 업종")
+        assertThat(operationErrorMessage(oldRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT)).isNull()
+    }
+
+    @Test
+    @DisplayName("업종 payload와 Job run이 다르면 첫 write 전에 완료 전체를 거부한다")
+    fun completeOperation_licensePayloadJobRunMismatch_writesNothing() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "license-mismatch-main"))
+        val otherRun = port.saveIfAbsent(saveCommand(collectionRunKey = "license-mismatch-other"))
+        val noticeId = insertBidNotice("LICENSE-MISMATCH", "00")
+        insertRunNotice(run.collectionRunId, noticeId, "LICENSE-MISMATCH", "00")
+        val payloadId = insertLicenseLimitPayload(run.collectionRunId)
+        jdbcTemplate.update(
+            "UPDATE bid_notice_license_limit_source_payloads SET collection_run_id = ? WHERE id = ?",
+            otherRun.collectionRunId,
+            payloadId,
+        )
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+        }.isInstanceOf(IllegalArgumentException::class.java)
+
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+        assertThat(licensePublicationOutcome(noticeId)).isNull()
+        assertThat(enrichmentStatusOrNull(noticeId, "LICENSE_LIMIT")).isNull()
     }
 
     @Test
@@ -790,6 +1072,14 @@ class NaraCollectionRunPersistenceAdapterTest {
             .isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
         assertThat(enrichmentStatus(failedNoticeId, "PARTICIPATION_REGION"))
             .isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
+        assertThat(publicationOutcome(hasRowsNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS.name)
+        assertThat(currentParticipationRegionNames(hasRowsNoticeId)).containsExactly("대전광역시")
+        assertThat(isLocalRestricted(hasRowsNoticeId)).isTrue()
+        assertThat(publicationOutcome(noRowsNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
+        assertThat(currentParticipationRegionNames(noRowsNoticeId)).isEmpty()
+        assertThat(isLocalRestricted(noRowsNoticeId)).isFalse()
+        assertThat(publicationOutcome(failedNoticeId)).isNull()
+        assertThat(isLocalRestricted(failedNoticeId)).isFalse()
     }
 
     @Test
@@ -886,8 +1176,8 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("참가가능지역 작업 완료는 이번 실행에서 사라진 기존 공고-지역 연결만 비활성화한다")
-    fun completeOperation_participationRegion_softDeletesStaleRegionLinks() {
+    @DisplayName("참가가능지역 작업 완료는 raw 이력을 보존하고 current item만 이번 정상 집합으로 교체한다")
+    fun completeOperation_participationRegion_preservesRawAndPublishesCurrentItems() {
         val run = port.saveIfAbsent(saveCommand(operations = participationRegionOperations()))
         val bidNoticeId = insertBidNotice("REGION-REFRESH", "00")
         insertRunNotice(run.collectionRunId, bidNoticeId, "REGION-REFRESH", "00")
@@ -908,13 +1198,14 @@ class NaraCollectionRunPersistenceAdapterTest {
 
         port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
 
-        assertThat(participationRegionNames(bidNoticeId, deleted = false)).containsExactly("서울특별시")
-        assertThat(participationRegionNames(bidNoticeId, deleted = true)).containsExactly("경기도")
+        assertThat(participationRegionNames(bidNoticeId, deleted = false)).containsExactly("경기도", "서울특별시")
+        assertThat(participationRegionNames(bidNoticeId, deleted = true)).isEmpty()
+        assertThat(currentParticipationRegionNames(bidNoticeId)).containsExactly("서울특별시")
     }
 
     @Test
-    @DisplayName("참가가능지역 작업 완료는 실패한 원문 지역은 보존하고 원문에서 사라진 지역만 비활성화한다")
-    fun completeOperation_participationRegion_preservesFailedRawRegionAndDeletesAbsentRegion() {
+    @DisplayName("부분 실패와 정상 row가 같은 공고에 있으면 raw는 보존하고 정상 row를 게시한다")
+    fun completeOperation_participationRegion_rowsWinFailureAndMarksPartial() {
         val run = port.saveIfAbsent(saveCommand(operations = participationRegionOperations()))
         val bidNoticeId = insertBidNotice("REGION-PARTIAL", "00")
         insertRunNotice(run.collectionRunId, bidNoticeId, "REGION-PARTIAL", "00")
@@ -941,10 +1232,14 @@ class NaraCollectionRunPersistenceAdapterTest {
         )
         port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
 
-        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
 
-        assertThat(participationRegionNames(bidNoticeId, deleted = false)).containsExactly("경기도", "서울특별시")
-        assertThat(participationRegionNames(bidNoticeId, deleted = true)).containsExactly("인천광역시")
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.PARTIALLY_FAILED)
+        assertThat(enrichmentStatus(bidNoticeId, "PARTICIPATION_REGION")).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS.name)
+        assertThat(publicationOutcome(bidNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS.name)
+        assertThat(currentParticipationRegionNames(bidNoticeId)).containsExactly("서울특별시")
+        assertThat(participationRegionNames(bidNoticeId, deleted = false)).containsExactly("경기도", "서울특별시", "인천광역시")
+        assertThat(participationRegionNames(bidNoticeId, deleted = true)).isEmpty()
     }
 
     @Test
@@ -961,8 +1256,8 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("공고를 식별할 수 없는 WINDOW 전체 실패 Job이 있으면 완료를 거부한다")
-    fun completeOperation_participationRegionWithUnidentifiedWindowFailure_throwsMateException() {
+    @DisplayName("공고를 식별할 수 없는 WINDOW 전체 실패는 모든 공고의 publication을 보존한다")
+    fun completeOperation_participationRegionWithUnidentifiedWindowFailure_preservesAll() {
         val run = port.saveIfAbsent(saveCommand(operations = participationRegionOperations()))
         val firstNoticeId = insertBidNotice("REG-WIN-FAIL-1", "00")
         val secondNoticeId = insertBidNotice("REG-WIN-FAIL-2", "00")
@@ -979,15 +1274,20 @@ class NaraCollectionRunPersistenceAdapterTest {
         )
         port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
 
-        assertThatThrownBy {
-            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
-        }.isInstanceOf(MateException::class.java)
-        assertThat(rowCount("bid_notice_enrichment_statuses")).isZero()
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.FAILED)
+        assertThat(enrichmentStatus(firstNoticeId, "PARTICIPATION_REGION")).isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
+        assertThat(enrichmentStatus(secondNoticeId, "PARTICIPATION_REGION")).isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
+        assertThat(publicationOutcome(firstNoticeId)).isNull()
+        assertThat(publicationOutcome(secondNoticeId)).isNull()
+        assertThat(isLocalRestricted(firstNoticeId)).isFalse()
+        assertThat(isLocalRestricted(secondNoticeId)).isFalse()
     }
 
     @Test
-    @DisplayName("참가가능지역 작업 완료는 기존 HAS_ROWS를 NO_ROWS로 낮추지 않는다")
-    fun completeOperation_participationRegion_doesNotDowngradeExistingHasRows() {
+    @DisplayName("정상 빈 결과는 이전 attempt 상태와 관계없이 공식 NO_ROWS를 게시한다")
+    fun completeOperation_participationRegion_publishesSuccessfulNoRows() {
         val run =
             port.saveIfAbsent(
                 saveCommand(
@@ -1015,7 +1315,499 @@ class NaraCollectionRunPersistenceAdapterTest {
 
         assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
         assertThat(enrichmentStatus(bidNoticeId, "PARTICIPATION_REGION"))
-            .isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS.name)
+            .isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
+        assertThat(publicationOutcome(bidNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
+        assertThat(currentParticipationRegionNames(bidNoticeId)).isEmpty()
+        assertThat(isLocalRestricted(bidNoticeId)).isFalse()
+    }
+
+    @Test
+    @DisplayName("새 정상 NO_ROWS는 이전 HAS publication과 current item을 빈 공식 집합으로 교체한다")
+    fun completeOperation_participationRegion_successfulNoRowsReplacesPreviousHas() {
+        val hasRun =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "region-has-before-no",
+                    windowStart = OffsetDateTime.parse("2026-07-07T08:00:00+09:00"),
+                    windowEnd = OffsetDateTime.parse("2026-07-07T08:29:59+09:00"),
+                    operations = participationRegionOperations(),
+                ),
+            )
+        val bidNoticeId = insertBidNotice("REGION-HAS-TO-NO", "00")
+        insertRunNotice(hasRun.collectionRunId, bidNoticeId, "REGION-HAS-TO-NO", "00")
+        val hasPayloadId =
+            insertParticipationRegionPayload(
+                hasRun.collectionRunId,
+                null,
+                null,
+                "PROCESSED",
+                succeededItemCount = 1,
+                requestScope = "WINDOW",
+            )
+        insertParticipationRegion(hasPayloadId, bidNoticeId, "강원특별자치도")
+        port.completeOperation(completeCommand(hasRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(hasRun.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        val noRowsRun =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "region-no-after-has",
+                    windowStart = OffsetDateTime.parse("2026-07-07T13:00:00+09:00"),
+                    windowEnd = OffsetDateTime.parse("2026-07-07T13:29:59+09:00"),
+                    operations = participationRegionOperations(),
+                ),
+            )
+        insertRunNotice(noRowsRun.collectionRunId, bidNoticeId, "REGION-HAS-TO-NO", "00")
+        insertParticipationRegionPayload(
+            noRowsRun.collectionRunId,
+            "REGION-HAS-TO-NO",
+            "00",
+            "PROCESSED",
+            itemCount = 0,
+            succeededItemCount = 0,
+        )
+        port.completeOperation(completeCommand(noRowsRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        port.completeOperation(completeCommand(noRowsRun.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(publicationRunId(bidNoticeId)).isEqualTo(noRowsRun.collectionRunId)
+        assertThat(publicationOutcome(bidNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
+        assertThat(currentParticipationRegionNames(bidNoticeId)).isEmpty()
+        assertThat(isLocalRestricted(bidNoticeId)).isFalse()
+    }
+
+    @Test
+    @DisplayName("최신 실패 attempt는 이전 HAS와 NO publication을 모두 보존한다")
+    fun completeOperation_participationRegion_failedAttemptPreservesPreviousPublications() {
+        val previousRun =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "region-previous-success",
+                    windowStart = OffsetDateTime.parse("2026-07-07T09:00:00+09:00"),
+                    windowEnd = OffsetDateTime.parse("2026-07-07T09:29:59+09:00"),
+                    operations = participationRegionOperations(),
+                ),
+            )
+        val hasRowsNoticeId = insertBidNotice("REGION-PREVIOUS-HAS", "00")
+        val noRowsNoticeId = insertBidNotice("REGION-PREVIOUS-NO", "00")
+        insertRunNotice(previousRun.collectionRunId, hasRowsNoticeId, "REGION-PREVIOUS-HAS", "00")
+        insertRunNotice(previousRun.collectionRunId, noRowsNoticeId, "REGION-PREVIOUS-NO", "00")
+        val previousPayloadId =
+            insertParticipationRegionPayload(
+                collectionRunId = previousRun.collectionRunId,
+                bidNtceNo = null,
+                bidNtceOrd = null,
+                status = "PROCESSED",
+                itemCount = 1,
+                succeededItemCount = 1,
+                requestScope = "WINDOW",
+            )
+        insertParticipationRegion(previousPayloadId, hasRowsNoticeId, "충청남도")
+        port.completeOperation(completeCommand(previousRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(previousRun.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        val failedRun =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "region-current-failure",
+                    windowStart = OffsetDateTime.parse("2026-07-07T11:00:00+09:00"),
+                    windowEnd = OffsetDateTime.parse("2026-07-07T11:29:59+09:00"),
+                    operations = participationRegionOperations(),
+                ),
+            )
+        insertRunNotice(failedRun.collectionRunId, hasRowsNoticeId, "REGION-PREVIOUS-HAS", "00")
+        insertRunNotice(failedRun.collectionRunId, noRowsNoticeId, "REGION-PREVIOUS-NO", "00")
+        insertParticipationRegionPayload(
+            failedRun.collectionRunId,
+            "REGION-PREVIOUS-HAS",
+            "00",
+            status = "FAILED",
+            failedItemCount = 1,
+        )
+        insertParticipationRegionPayload(
+            failedRun.collectionRunId,
+            "REGION-PREVIOUS-NO",
+            "00",
+            status = "FAILED",
+            failedItemCount = 1,
+        )
+        port.completeOperation(completeCommand(failedRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        val result =
+            port.completeOperation(completeCommand(failedRun.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.FAILED)
+        assertThat(enrichmentRunId(hasRowsNoticeId)).isEqualTo(failedRun.collectionRunId)
+        assertThat(enrichmentStatus(hasRowsNoticeId, "PARTICIPATION_REGION"))
+            .isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
+        assertThat(publicationRunId(hasRowsNoticeId)).isEqualTo(previousRun.collectionRunId)
+        assertThat(publicationOutcome(hasRowsNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS.name)
+        assertThat(currentParticipationRegionNames(hasRowsNoticeId)).containsExactly("충청남도")
+        assertThat(isLocalRestricted(hasRowsNoticeId)).isTrue()
+        assertThat(enrichmentRunId(noRowsNoticeId)).isEqualTo(failedRun.collectionRunId)
+        assertThat(publicationRunId(noRowsNoticeId)).isEqualTo(previousRun.collectionRunId)
+        assertThat(publicationOutcome(noRowsNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
+        assertThat(currentParticipationRegionNames(noRowsNoticeId)).isEmpty()
+        assertThat(isLocalRestricted(noRowsNoticeId)).isFalse()
+        assertThat(enrichmentErrorMessage(hasRowsNoticeId)).isNotBlank()
+        assertThat(enrichmentErrorMessage(noRowsNoticeId)).isNotBlank()
+    }
+
+    @Test
+    @DisplayName("공고 키가 있는 FAILED payload는 해당 공고만 보존하고 나머지는 NO_ROWS를 게시한다")
+    fun completeOperation_participationRegion_keyedFailedPayloadPreservesOnlyIdentifiedNotice() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "region-keyed-failure", operations = participationRegionOperations()))
+        val failedNoticeId = insertBidNotice("REGION-KEYED-FAILED", "00")
+        val noRowsNoticeId = insertBidNotice("REGION-KEYED-NO", "00")
+        insertRunNotice(run.collectionRunId, failedNoticeId, "REGION-KEYED-FAILED", "00")
+        insertRunNotice(run.collectionRunId, noRowsNoticeId, "REGION-KEYED-NO", "00")
+        insertParticipationRegionPayload(
+            run.collectionRunId,
+            "REGION-KEYED-FAILED",
+            "00",
+            status = "FAILED",
+            failedItemCount = 1,
+        )
+        insertParticipationRegionPayload(
+            run.collectionRunId,
+            "REGION-KEYED-NO",
+            "00",
+            status = "PROCESSED",
+            itemCount = 0,
+            succeededItemCount = 0,
+        )
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.PARTIALLY_FAILED)
+        assertThat(enrichmentStatus(failedNoticeId, "PARTICIPATION_REGION"))
+            .isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
+        assertThat(publicationOutcome(failedNoticeId)).isNull()
+        assertThat(enrichmentStatus(noRowsNoticeId, "PARTICIPATION_REGION"))
+            .isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
+        assertThat(publicationOutcome(noRowsNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS.name)
+    }
+
+    @Test
+    @DisplayName("설명되지 않은 부분 실패는 정상 row를 우선 게시하고 나머지 공고를 NO_ROWS로 오판하지 않는다")
+    fun completeOperation_participationRegion_unexplainedPartialFailurePreservesNonHasNotices() {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(collectionRunKey = "region-unexplained-partial", operations = participationRegionOperations()),
+            )
+        val hasRowsNoticeId = insertBidNotice("REGION-PARTIAL-HAS", "00")
+        val uncertainNoticeId = insertBidNotice("REG-PARTIAL-UNKNOWN", "00")
+        insertRunNotice(run.collectionRunId, hasRowsNoticeId, "REGION-PARTIAL-HAS", "00")
+        insertRunNotice(run.collectionRunId, uncertainNoticeId, "REG-PARTIAL-UNKNOWN", "00")
+        val payloadId =
+            insertParticipationRegionPayload(
+                collectionRunId = run.collectionRunId,
+                bidNtceNo = null,
+                bidNtceOrd = null,
+                requestScope = "WINDOW",
+                status = "PARTIALLY_PROCESSED",
+                itemCount = 2,
+                succeededItemCount = 1,
+                failedItemCount = 1,
+            )
+        insertParticipationRegion(payloadId, hasRowsNoticeId, "경기도")
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.PARTIALLY_FAILED)
+        assertThat(publicationOutcome(hasRowsNoticeId)).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS.name)
+        assertThat(currentParticipationRegionNames(hasRowsNoticeId)).containsExactly("경기도")
+        assertThat(enrichmentStatus(uncertainNoticeId, "PARTICIPATION_REGION"))
+            .isEqualTo(BidNoticeEnrichmentStatus.FETCH_FAILED.name)
+        assertThat(publicationOutcome(uncertainNoticeId)).isNull()
+    }
+
+    @Test
+    @DisplayName("더 오래된 completion은 최신 publication과 attempt를 덮어쓰지 않는다")
+    fun completeOperation_participationRegion_staleRunDoesNotOverwriteNewerState() {
+        val oldRun =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "region-stale-old",
+                    windowStart = OffsetDateTime.parse("2026-07-07T08:00:00+09:00"),
+                    windowEnd = OffsetDateTime.parse("2026-07-07T08:29:59+09:00"),
+                    operations = participationRegionOperations(),
+                ),
+            )
+        val newRun =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "region-stale-new",
+                    windowStart = OffsetDateTime.parse("2026-07-07T12:00:00+09:00"),
+                    windowEnd = OffsetDateTime.parse("2026-07-07T12:29:59+09:00"),
+                    operations = participationRegionOperations(),
+                ),
+            )
+        val bidNoticeId = insertBidNotice("REGION-STALE", "00")
+        insertRunNotice(oldRun.collectionRunId, bidNoticeId, "REGION-STALE", "00")
+        insertRunNotice(newRun.collectionRunId, bidNoticeId, "REGION-STALE", "00")
+        val oldPayloadId =
+            insertParticipationRegionPayload(
+                oldRun.collectionRunId,
+                null,
+                null,
+                "PROCESSED",
+                succeededItemCount = 1,
+                requestScope = "WINDOW",
+            )
+        val newPayloadId =
+            insertParticipationRegionPayload(
+                newRun.collectionRunId,
+                null,
+                null,
+                "PROCESSED",
+                succeededItemCount = 1,
+                requestScope = "WINDOW",
+            )
+        insertParticipationRegion(oldPayloadId, bidNoticeId, "서울특별시")
+        insertParticipationRegion(newPayloadId, bidNoticeId, "부산광역시")
+        port.completeOperation(completeCommand(oldRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(newRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(newRun.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        val staleResult = port.completeOperation(completeCommand(oldRun.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(staleResult.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(publicationRunId(bidNoticeId)).isEqualTo(newRun.collectionRunId)
+        assertThat(enrichmentRunId(bidNoticeId)).isEqualTo(newRun.collectionRunId)
+        assertThat(currentParticipationRegionNames(bidNoticeId)).containsExactly("부산광역시")
+        assertThat(operationErrorMessage(oldRun.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION)).isNull()
+    }
+
+    @Test
+    @DisplayName("더 최신 미완료 run이 일부 지역 identity를 덮으면 이전 run의 축소 집합을 게시하지 않는다")
+    fun completeOperation_participationRegion_newerRawSourceMakesOlderCompletionStale() {
+        val oldRun =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "region-overlap-old",
+                    windowStart = OffsetDateTime.parse("2026-07-07T08:00:00+09:00"),
+                    windowEnd = OffsetDateTime.parse("2026-07-07T08:29:59+09:00"),
+                    operations = participationRegionOperations(),
+                ),
+            )
+        val newRun =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "region-overlap-new",
+                    windowStart = OffsetDateTime.parse("2026-07-07T12:00:00+09:00"),
+                    windowEnd = OffsetDateTime.parse("2026-07-07T12:29:59+09:00"),
+                    operations = participationRegionOperations(),
+                ),
+            )
+        val bidNoticeId = insertBidNotice("REGION-OVERLAP", "00")
+        insertRunNotice(oldRun.collectionRunId, bidNoticeId, "REGION-OVERLAP", "00")
+        insertRunNotice(newRun.collectionRunId, bidNoticeId, "REGION-OVERLAP", "00")
+        val oldPayloadId =
+            insertParticipationRegionPayload(
+                oldRun.collectionRunId,
+                null,
+                null,
+                "PROCESSED",
+                itemCount = 2,
+                succeededItemCount = 2,
+                requestScope = "WINDOW",
+            )
+        insertParticipationRegion(oldPayloadId, bidNoticeId, "서울특별시")
+        insertParticipationRegion(oldPayloadId, bidNoticeId, "부산광역시")
+        val newPayloadId =
+            insertParticipationRegionPayload(
+                newRun.collectionRunId,
+                null,
+                null,
+                "PROCESSED",
+                itemCount = 1,
+                succeededItemCount = 1,
+                requestScope = "WINDOW",
+            )
+        linkParticipationRegionToPayload(bidNoticeId, "서울특별시", newPayloadId)
+        port.completeOperation(completeCommand(oldRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(newRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        val result = port.completeOperation(completeCommand(oldRun.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(publicationOutcome(bidNoticeId)).isNull()
+        assertThat(enrichmentStatusOrNull(bidNoticeId, "PARTICIPATION_REGION")).isNull()
+        assertThat(currentParticipationRegionNames(bidNoticeId)).isEmpty()
+        assertThat(isLocalRestricted(bidNoticeId)).isFalse()
+    }
+
+    @Test
+    @DisplayName("payload와 Job run이 다르면 첫 write 전에 완료 전체를 거부한다")
+    fun completeOperation_participationRegion_payloadJobRunMismatchWritesNothing() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "region-mismatch-main", operations = participationRegionOperations()))
+        val otherRun =
+            port.saveIfAbsent(
+                saveCommand(collectionRunKey = "region-mismatch-other", operations = participationRegionOperations()),
+            )
+        val bidNoticeId = insertBidNotice("REGION-MISMATCH", "00")
+        insertRunNotice(run.collectionRunId, bidNoticeId, "REGION-MISMATCH", "00")
+        insertParticipationRegionPayload(run.collectionRunId, null, null, "PROCESSED", itemCount = 0, requestScope = "WINDOW")
+        val mismatchedPayloadId =
+            insertParticipationRegionPayload(run.collectionRunId, "REGION-MISMATCH", "00", "PROCESSED", itemCount = 0)
+        jdbcTemplate.update(
+            """
+            UPDATE nara_source_payload_processing_jobs
+            SET collection_run_id = ?
+            WHERE id = (
+                SELECT processing_job_id
+                FROM bid_notice_participation_region_source_payloads
+                WHERE id = ?
+            )
+            """.trimIndent(),
+            otherRun.collectionRunId,
+            mismatchedPayloadId,
+        )
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        }.isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(publicationOutcome(bidNoticeId)).isNull()
+        assertThat(enrichmentStatus(bidNoticeId, "PARTICIPATION_REGION")).isNull()
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+    }
+
+    @Test
+    @DisplayName("참가가능지역 payload와 Job operation이 다르면 첫 write 전에 완료 전체를 거부한다")
+    fun completeOperation_participationRegion_payloadJobOperationMismatchWritesNothing() {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "region-operation-mismatch",
+                    operations = participationRegionOperations(),
+                ),
+            )
+        val bidNoticeId = insertBidNotice("REGION-OP-MISMATCH", "00")
+        insertRunNotice(run.collectionRunId, bidNoticeId, "REGION-OP-MISMATCH", "00")
+        insertParticipationRegionPayload(run.collectionRunId, null, null, "PROCESSED", itemCount = 0, requestScope = "WINDOW")
+        val mismatchedPayloadId =
+            insertParticipationRegionPayload(run.collectionRunId, "REGION-OP-MISMATCH", "00", "PROCESSED", itemCount = 0)
+        jdbcTemplate.update(
+            """
+            UPDATE nara_source_payload_processing_jobs
+            SET collection_operation = 'LICENSE_LIMIT'
+            WHERE id = (
+                SELECT processing_job_id
+                FROM bid_notice_participation_region_source_payloads
+                WHERE id = ?
+            )
+            """.trimIndent(),
+            mismatchedPayloadId,
+        )
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        }.isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("operation")
+        assertThat(publicationOutcome(bidNoticeId)).isNull()
+        assertThat(enrichmentStatus(bidNoticeId, "PARTICIPATION_REGION")).isNull()
+        assertThat(currentParticipationRegionNames(bidNoticeId)).isEmpty()
+        assertThat(isLocalRestricted(bidNoticeId)).isFalse()
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+    }
+
+    @Test
+    @DisplayName("참가가능지역 payload와 Job payload type이 다르면 첫 write 전에 완료 전체를 거부한다")
+    fun completeOperation_participationRegion_payloadJobTypeMismatchWritesNothing() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "region-type-mismatch", operations = participationRegionOperations()))
+        val bidNoticeId = insertBidNotice("REGION-TYPE-MISMATCH", "00")
+        insertRunNotice(run.collectionRunId, bidNoticeId, "REGION-TYPE-MISMATCH", "00")
+        val mismatchedPayloadId =
+            insertParticipationRegionPayload(run.collectionRunId, "REGION-TYPE-MISMATCH", "00", "PROCESSED", itemCount = 0)
+        jdbcTemplate.update(
+            """
+            UPDATE nara_source_payload_processing_jobs
+            SET payload_type = 'LICENSE_LIMIT'
+            WHERE id = (
+                SELECT processing_job_id
+                FROM bid_notice_participation_region_source_payloads
+                WHERE id = ?
+            )
+            """.trimIndent(),
+            mismatchedPayloadId,
+        )
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThatThrownBy {
+            port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        }.isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("payload type")
+        assertThat(publicationOutcome(bidNoticeId)).isNull()
+        assertThat(enrichmentStatus(bidNoticeId, "PARTICIPATION_REGION")).isNull()
+        assertThat(currentParticipationRegionNames(bidNoticeId)).isEmpty()
+        assertThat(isLocalRestricted(bidNoticeId)).isFalse()
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+    }
+
+    @Test
+    @DisplayName("외부 transaction rollback은 publication·boolean·attempt·operation을 함께 되돌린다")
+    fun completeOperation_participationRegion_outerTransactionRollbackIsAtomic() {
+        val run = port.saveIfAbsent(saveCommand(collectionRunKey = "region-outer-rollback", operations = participationRegionOperations()))
+        val bidNoticeId = insertBidNotice("REGION-ROLLBACK", "00")
+        insertRunNotice(run.collectionRunId, bidNoticeId, "REGION-ROLLBACK", "00")
+        val payloadId =
+            insertParticipationRegionPayload(run.collectionRunId, null, null, "PROCESSED", succeededItemCount = 1, requestScope = "WINDOW")
+        insertParticipationRegion(payloadId, bidNoticeId, "대구광역시")
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThatThrownBy {
+            TransactionTemplate(transactionManager).executeWithoutResult {
+                port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+                error("force outer rollback")
+            }
+        }.isInstanceOf(IllegalStateException::class.java)
+
+        assertThat(publicationOutcome(bidNoticeId)).isNull()
+        assertThat(currentParticipationRegionNames(bidNoticeId)).isEmpty()
+        assertThat(isLocalRestricted(bidNoticeId)).isFalse()
+        assertThat(enrichmentStatus(bidNoticeId, "PARTICIPATION_REGION")).isNull()
+        assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
+    }
+
+    @Test
+    @DisplayName("업종 새 publication 뒤 외부 rollback은 이전 publication·boolean·attempt·operation을 함께 복원한다")
+    fun completeOperation_license_outerTransactionRollbackRestoresPreviousSuccess() {
+        val noticeId = insertBidNotice("LICENSE-ROLLBACK", "00")
+        val successRun = port.saveIfAbsent(saveCommand(collectionRunKey = "license-rollback-success"))
+        insertRunNotice(successRun.collectionRunId, noticeId, "LICENSE-ROLLBACK", "00")
+        val successPayload = insertLicenseLimitPayload(successRun.collectionRunId)
+        insertLicenseLimitGroup(successPayload, noticeId, "LICENSE-ROLLBACK", "00", "기존 업종")
+        port.completeOperation(completeCommand(successRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(successRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+
+        val rollbackRun = port.saveIfAbsent(saveCommand(collectionRunKey = "license-rollback-new"))
+        insertRunNotice(rollbackRun.collectionRunId, noticeId, "LICENSE-ROLLBACK", "00")
+        val rollbackPayload = insertLicenseLimitPayload(rollbackRun.collectionRunId)
+        insertLicenseLimitGroup(rollbackPayload, noticeId, "LICENSE-ROLLBACK", "00", "롤백될 업종")
+        port.completeOperation(completeCommand(rollbackRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+
+        assertThatThrownBy {
+            TransactionTemplate(transactionManager).executeWithoutResult {
+                port.completeOperation(completeCommand(rollbackRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+                error("force outer rollback")
+            }
+        }.isInstanceOf(IllegalStateException::class.java)
+
+        assertThat(licensePublicationRunId(noticeId)).isEqualTo(successRun.collectionRunId)
+        assertThat(currentLicenseIndustryNames(noticeId)).containsExactly("기존 업종")
+        assertThat(isIndustryRestricted(noticeId)).isTrue()
+        assertThat(enrichmentRunId(noticeId, "LICENSE_LIMIT")).isEqualTo(successRun.collectionRunId)
+        assertThat(operationStatus(rollbackRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
+            .isEqualTo(NaraCollectionRunOperationStatus.PENDING.name)
     }
 
     @Test
@@ -1684,6 +2476,10 @@ class NaraCollectionRunPersistenceAdapterTest {
         collectionRunId: Long,
         status: String = "PROCESSED",
         failedItemCount: Int = 0,
+        requestScope: String = "WINDOW",
+        bidNtceNo: String? = null,
+        bidNtceOrd: String? = null,
+        fetchedAt: OffsetDateTime = OffsetDateTime.parse("2026-07-07T10:10:00+09:00"),
     ): Long {
         val succeededItemCount =
             when (status) {
@@ -1732,7 +2528,9 @@ class NaraCollectionRunPersistenceAdapterTest {
                 item_count,
                 collection_run_id,
                 collection_operation,
-                request_scope
+                request_scope,
+                raw_bid_ntce_no,
+                raw_bid_ntce_ord
             ) VALUES (
                 ?,
                 'NARA',
@@ -1744,16 +2542,21 @@ class NaraCollectionRunPersistenceAdapterTest {
                 ?,
                 ?,
                 'LICENSE_LIMIT',
-                'WINDOW'
+                ?,
+                ?,
+                ?
             )
             RETURNING id
             """.trimIndent(),
             Long::class.java,
             processingJobId,
             requestKey,
-            OffsetDateTime.parse("2026-07-07T10:10:00+09:00"),
+            fetchedAt,
             itemCount,
             collectionRunId,
+            requestScope,
+            bidNtceNo,
+            bidNtceOrd,
         ) ?: error("면허제한 원문 JSON 저장 테스트 데이터 id를 만들 수 없습니다.")
     }
 
@@ -1762,15 +2565,88 @@ class NaraCollectionRunPersistenceAdapterTest {
         bidNoticeId: Long,
         bidNtceNo: String,
         bidNtceOrd: String,
+        industryName: String = "업종-$bidNtceNo",
+    ) {
+        val groupId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO bid_notice_license_limit_groups (
+                        bid_notice_id,
+                        source_payload_id,
+                        group_no,
+                        raw_bid_ntce_no,
+                        raw_bid_ntce_ord
+                    ) VALUES (?, ?, 1, ?, ?)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    bidNoticeId,
+                    sourcePayloadId,
+                    bidNtceNo,
+                    bidNtceOrd,
+                ),
+            )
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_license_limit_requirements (
+                group_id,
+                source_payload_id,
+                sequence_no,
+                raw_license_name,
+                parsed_license_name,
+                mapping_status
+            ) VALUES (?, ?, 1, ?, ?, 'UNMAPPED')
+            """.trimIndent(),
+            groupId,
+            sourcePayloadId,
+            industryName,
+            industryName,
+        )
+    }
+
+    private fun mapLicenseRequirementToActiveIndustry(
+        sourcePayloadId: Long,
+        industryName: String,
+    ): String {
+        val code =
+            UUID
+                .randomUUID()
+                .toString()
+                .replace("-", "")
+                .take(12)
+        val industryId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    "INSERT INTO industries (code, name, is_active) VALUES (?, ?, TRUE) RETURNING id",
+                    Long::class.java,
+                    code,
+                    industryName,
+                ),
+            )
+        jdbcTemplate.update(
+            """
+            UPDATE bid_notice_license_limit_requirements
+            SET required_industry_id = ?, parsed_license_code = ?, mapping_status = 'MATCHED_BY_CODE'
+            WHERE source_payload_id = ? AND deleted_at IS NULL
+            """.trimIndent(),
+            industryId,
+            code,
+            sourcePayloadId,
+        )
+        return code
+    }
+
+    private fun insertIncompleteLicenseLimitGroup(
+        sourcePayloadId: Long,
+        bidNoticeId: Long,
+        bidNtceNo: String,
+        bidNtceOrd: String,
     ) {
         jdbcTemplate.update(
             """
             INSERT INTO bid_notice_license_limit_groups (
-                bid_notice_id,
-                source_payload_id,
-                group_no,
-                raw_bid_ntce_no,
-                raw_bid_ntce_ord
+                bid_notice_id, source_payload_id, group_no, raw_bid_ntce_no, raw_bid_ntce_ord
             ) VALUES (?, ?, 1, ?, ?)
             """.trimIndent(),
             bidNoticeId,
@@ -2041,6 +2917,148 @@ class NaraCollectionRunPersistenceAdapterTest {
             bidNoticeId,
         )
 
+    private fun currentParticipationRegionNames(bidNoticeId: Long): List<String> =
+        jdbcTemplate.queryForList(
+            """
+            SELECT raw_region_name
+            FROM bid_notice_participation_region_current_items
+            WHERE bid_notice_id = ?
+            ORDER BY display_order
+            """.trimIndent(),
+            String::class.java,
+            bidNoticeId,
+        )
+
+    private fun currentLicenseIndustryNames(bidNoticeId: Long): List<String> =
+        jdbcTemplate.queryForList(
+            """
+            SELECT industry_name
+            FROM bid_notice_license_limit_current_industries
+            WHERE bid_notice_id = ?
+            ORDER BY display_order
+            """.trimIndent(),
+            String::class.java,
+            bidNoticeId,
+        )
+
+    private fun activeLicenseIndexCodes(bidNoticeId: Long): List<String> =
+        jdbcTemplate.queryForList(
+            """
+            SELECT industry.code
+            FROM bid_notice_industries notice_industry
+            JOIN industries industry ON industry.id = notice_industry.industry_id
+            WHERE notice_industry.bid_notice_id = ?
+              AND notice_industry.source_type = 'LICENSE_LIMIT'
+              AND notice_industry.deleted_at IS NULL
+            ORDER BY industry.code
+            """.trimIndent(),
+            String::class.java,
+            bidNoticeId,
+        )
+
+    private fun licensePublicationOutcome(bidNoticeId: Long): String? =
+        jdbcTemplate
+            .queryForList(
+                "SELECT outcome FROM bid_notice_license_limit_publications WHERE bid_notice_id = ?",
+                String::class.java,
+                bidNoticeId,
+            ).singleOrNull()
+
+    private fun licensePublicationRunId(bidNoticeId: Long): Long? =
+        jdbcTemplate
+            .queryForList(
+                "SELECT collection_run_id FROM bid_notice_license_limit_publications WHERE bid_notice_id = ?",
+                Long::class.java,
+                bidNoticeId,
+            ).singleOrNull()
+
+    private fun isIndustryRestricted(bidNoticeId: Long): Boolean =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT is_industry_restricted FROM bid_notices WHERE id = ?",
+                Boolean::class.java,
+                bidNoticeId,
+            ),
+        )
+
+    private fun publicationOutcome(bidNoticeId: Long): String? =
+        jdbcTemplate
+            .queryForList(
+                "SELECT outcome FROM bid_notice_participation_region_publications WHERE bid_notice_id = ?",
+                String::class.java,
+                bidNoticeId,
+            ).singleOrNull()
+
+    private fun publicationRunId(bidNoticeId: Long): Long? =
+        jdbcTemplate
+            .queryForList(
+                "SELECT collection_run_id FROM bid_notice_participation_region_publications WHERE bid_notice_id = ?",
+                Long::class.java,
+                bidNoticeId,
+            ).singleOrNull()
+
+    private fun isLocalRestricted(bidNoticeId: Long): Boolean =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT is_local_restricted FROM bid_notices WHERE id = ?",
+                Boolean::class.java,
+                bidNoticeId,
+            ),
+        )
+
+    private fun enrichmentRunId(
+        bidNoticeId: Long,
+        enrichmentType: String = "PARTICIPATION_REGION",
+    ): Long? =
+        jdbcTemplate
+            .queryForList(
+                """
+                SELECT collection_run_id
+                FROM bid_notice_enrichment_statuses
+                WHERE bid_notice_id = ?
+                  AND enrichment_type = ?
+                  AND deleted_at IS NULL
+                """.trimIndent(),
+                Long::class.java,
+                bidNoticeId,
+                enrichmentType,
+            ).singleOrNull()
+
+    private fun enrichmentStatusOrNull(
+        bidNoticeId: Long,
+        enrichmentType: String,
+    ): String? =
+        jdbcTemplate
+            .queryForList(
+                """
+                SELECT status
+                FROM bid_notice_enrichment_statuses
+                WHERE bid_notice_id = ?
+                  AND enrichment_type = ?
+                  AND deleted_at IS NULL
+                """.trimIndent(),
+                String::class.java,
+                bidNoticeId,
+                enrichmentType,
+            ).singleOrNull()
+
+    private fun enrichmentErrorMessage(
+        bidNoticeId: Long,
+        enrichmentType: String = "PARTICIPATION_REGION",
+    ): String? =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT error_message
+            FROM bid_notice_enrichment_statuses
+            WHERE bid_notice_id = ?
+              AND enrichment_type = ?
+              AND deleted_at IS NULL
+            """.trimIndent(),
+            String::class.java,
+            bidNoticeId,
+            enrichmentType,
+        )
+
     private fun insertEnrichmentStatus(
         bidNoticeId: Long,
         enrichmentType: String,
@@ -2174,18 +3192,19 @@ class NaraCollectionRunPersistenceAdapterTest {
         bidNoticeId: Long,
         enrichmentType: String = "LICENSE_LIMIT",
     ): String? =
-        jdbcTemplate.queryForObject(
-            """
-            SELECT status
-            FROM bid_notice_enrichment_statuses
-            WHERE bid_notice_id = ?
-              AND enrichment_type = ?
-              AND deleted_at IS NULL
-            """.trimIndent(),
-            String::class.java,
-            bidNoticeId,
-            enrichmentType,
-        )
+        jdbcTemplate
+            .queryForList(
+                """
+                SELECT status
+                FROM bid_notice_enrichment_statuses
+                WHERE bid_notice_id = ?
+                  AND enrichment_type = ?
+                  AND deleted_at IS NULL
+                """.trimIndent(),
+                String::class.java,
+                bidNoticeId,
+                enrichmentType,
+            ).singleOrNull()
 
     private companion object {
         private const val COLLECTION_RUN_KEY = "nara-20260707-1000-1029-incremental"

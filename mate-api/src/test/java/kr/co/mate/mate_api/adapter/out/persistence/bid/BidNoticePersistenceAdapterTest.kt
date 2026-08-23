@@ -257,9 +257,14 @@ class BidNoticePersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("같은 공고번호와 차수는 기존 row를 update한다")
-    fun upsertAll_sameNoticeKey_updatesRow() {
+    @DisplayName("같은 공고번호와 차수는 목록 필드를 update하되 공식 제한 boolean은 보존한다")
+    fun upsertAll_sameNoticeKey_updatesRowWithoutRestrictionBooleans() {
         bidNoticePersistencePort.upsertAll(listOf(command(noticeName = "기존 공고", budgetAmount = Money.wons(1000L))))
+        jdbcTemplate.update(
+            "UPDATE bid_notices SET is_local_restricted = true, is_industry_restricted = true WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
+            "2024001",
+            "00",
+        )
 
         val result =
             bidNoticePersistencePort.upsertAll(
@@ -267,7 +272,6 @@ class BidNoticePersistenceAdapterTest {
                     command(
                         noticeName = "수정 공고",
                         budgetAmount = Money.wons(2000L),
-                        isLocalRestricted = true,
                         sourceVersionAt = OffsetDateTime.parse("2026-07-29T10:00:00+09:00"),
                     ),
                 ),
@@ -281,6 +285,18 @@ class BidNoticePersistenceAdapterTest {
         assertThat(row["notice_name"]).isEqualTo("수정 공고")
         assertThat(row["budget_amount"]).isEqualTo(2000L)
         assertThat(row["is_local_restricted"]).isEqualTo(true)
+        assertThat(row["is_industry_restricted"]).isEqualTo(true)
+    }
+
+    @Test
+    @DisplayName("신규 공고의 제한 boolean은 공식 보강 수집 전 DB 기본값 false를 사용한다")
+    fun upsertAll_newNotice_usesRestrictionPlaceholderDefaults() {
+        bidNoticePersistencePort.upsertAll(listOf(command()))
+
+        val row = findRow("2024001", "00")
+
+        assertThat(row["is_local_restricted"]).isEqualTo(false)
+        assertThat(row["is_industry_restricted"]).isEqualTo(false)
     }
 
     @Test
@@ -864,8 +880,8 @@ class BidNoticePersistenceAdapterTest {
         assertThat(found.contractMethod).isEqualTo(completeCommand.contractMethod)
         assertThat(found.successfulBidMethod).isEqualTo(completeCommand.successfulBidMethod)
         assertThat(found.lowerBoundRate).isEqualByComparingTo(completeCommand.lowerBoundRate)
-        assertThat(found.isLocalRestricted).isTrue()
-        assertThat(found.isIndustryRestricted).isTrue()
+        assertThat(found.isLocalRestricted).isFalse()
+        assertThat(found.isIndustryRestricted).isFalse()
         assertThat(found.isSiteExplanationRequired).isTrue()
         assertThat(found.isPqRequired).isTrue()
         assertThat(found.eligibilityMetadata).isEqualTo(completeCommand.eligibilityMetadata)
@@ -978,7 +994,6 @@ class BidNoticePersistenceAdapterTest {
         bidNtceOrd: String = "00",
         noticeName: String = "테스트 공고",
         budgetAmount: Money? = Money.wons(1000L),
-        isLocalRestricted: Boolean = false,
         sourceVersionAt: OffsetDateTime = OffsetDateTime.parse("2026-07-29T09:00:00+09:00"),
         bidType: BidType = BidType.CONSTRUCTION,
         status: BidNoticeStatus = BidNoticeStatus.NORMAL,
@@ -998,7 +1013,6 @@ class BidNoticePersistenceAdapterTest {
             changeReason = changeReason,
             amountMetadata = amountMetadata,
             procedureMetadata = procedureMetadata,
-            isLocalRestricted = isLocalRestricted,
         )
 
     private fun completeCommand(): BidNoticeUpsertCommand =
@@ -1028,8 +1042,6 @@ class BidNoticePersistenceAdapterTest {
             contractMethod = ContractMethod.LIMITED,
             successfulBidMethod = "적격심사",
             lowerBoundRate = BigDecimal("87.745"),
-            isLocalRestricted = true,
-            isIndustryRestricted = true,
             isSiteExplanationRequired = true,
             isPqRequired = true,
             eligibilityMetadata =

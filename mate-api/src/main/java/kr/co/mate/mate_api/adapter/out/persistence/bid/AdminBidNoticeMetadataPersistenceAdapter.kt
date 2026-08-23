@@ -12,7 +12,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.springframework.stereotype.Repository
 
-/** 독립 reader의 현재 공고 facts를 page 단위 read model로 결합한다. */
+/** 관리자 화면의 공고 기본값, 수집 상태, 마지막 정상 게시 정보를 공고별 조회 결과로 결합한다. */
 @Repository
 internal class AdminBidNoticeMetadataPersistenceAdapter(
     private val coreReader: AdminBidNoticeCoreCollectionFactsReader,
@@ -65,8 +65,8 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
                         core,
                         NaraCollectionRunOperation.PARTICIPATION_REGION,
                         enrichment?.participationRegionStatus,
-                        enrichment?.participationRegionCollectionRunId,
-                        enrichment?.participationRegionProcessedAt,
+                        enrichment?.participationRegionPublicationRunId,
+                        enrichment?.participationRegionLastSuccessfulAt,
                     ),
                 licenseLimitCollectionFacts =
                     enrichmentCollectionFacts(
@@ -74,8 +74,8 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
                         core,
                         NaraCollectionRunOperation.LICENSE_LIMIT,
                         enrichment?.licenseLimitStatus,
-                        enrichment?.licenseLimitCollectionRunId,
-                        enrichment?.licenseLimitProcessedAt,
+                        enrichment?.licenseLimitPublicationRunId,
+                        enrichment?.licenseLimitLastSuccessfulAt,
                     ),
                 regionMappingReviewCount = enrichment?.regionMappingReviewCount ?: 0,
                 purchaseItemState =
@@ -111,9 +111,9 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
         latestRunId: Long?,
         core: kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeCoreCollectionFacts,
         operation: NaraCollectionRunOperation,
-        contentStatus: kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus?,
-        contentRunId: Long?,
-        processedAt: java.time.OffsetDateTime?,
+        attemptStatus: kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus?,
+        publicationRunId: Long?,
+        publishedAt: java.time.OffsetDateTime?,
     ): BidNoticeSectionCollectionFacts {
         val operationFacts = latestRunId?.let { core.currentRunOperations[it]?.get(operation) }
         val jobs = latestRunId?.let { core.currentRunJobs[it]?.get(operation) }
@@ -130,10 +130,10 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
             requestExists = operationFacts != null,
             operationStatus = operationFacts?.status,
             sourceJobStatus = jobStatus,
-            contentStatus = contentStatus,
-            currentAttemptMatchesContent = latestRunId != null && latestRunId == contentRunId,
+            contentStatus = attemptStatus,
+            currentAttemptMatchesContent = latestRunId != null && latestRunId == publicationRunId,
             lastAttemptedAt = operationFacts?.updatedAt,
-            lastSuccessfulAt = processedAt,
+            lastSuccessfulAt = publishedAt,
             sourceVersionAt = null,
         )
     }

@@ -5,20 +5,17 @@ import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoti
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitIndustryIndexSyncCommand
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitIndustryIndexResult
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_INDUSTRIES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_GROUPS
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_INCLUSION_SNAPSHOTS
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS
-import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.Query
-import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
 
-/** 최신 면허제한 원문의 직접·포함 관계 결과에서 ACTIVE 업종 검색 색인만 materialize한다. */
+/** 공식 current 최종 업종 중 ACTIVE master만 legacy 업종 검색 색인으로 동기화한다. */
 @Repository
 class BidNoticeLicenseLimitIndustryIndexPersistenceAdapter(
     private val dsl: DSLContext,
@@ -40,7 +37,7 @@ class BidNoticeLicenseLimitIndustryIndexPersistenceAdapter(
         val affectedBidNoticeIds = command.bidNoticeIds
         if (affectedBidNoticeIds.isEmpty()) return BidNoticeLicenseLimitIndustryIndexResult(0, 0)
 
-        val indexKeys = findLatestActiveIndustryKeys(affectedBidNoticeIds)
+        val indexKeys = findCurrentActiveIndustryKeys(affectedBidNoticeIds)
         val existing =
             dsl
                 .select(BID_NOTICE_INDUSTRIES.ID, BID_NOTICE_INDUSTRIES.BID_NOTICE_ID, BID_NOTICE_INDUSTRIES.INDUSTRY_ID)
@@ -69,85 +66,24 @@ class BidNoticeLicenseLimitIndustryIndexPersistenceAdapter(
         return BidNoticeLicenseLimitIndustryIndexResult(affectedBidNoticeIds.size, indexKeys.size)
     }
 
-    private fun findLatestActiveIndustryKeys(bidNoticeIds: Set<Long>): Set<IndexKey> {
-        val latest = BID_NOTICE_LICENSE_LIMIT_GROUPS.`as`("index_latest_license_groups")
-        val latestCondition =
-            BID_NOTICE_LICENSE_LIMIT_GROUPS.SOURCE_PAYLOAD_ID.eq(
-                DSL
-                    .select(DSL.max(latest.SOURCE_PAYLOAD_ID))
-                    .from(latest)
-                    .where(latest.BID_NOTICE_ID.eq(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID))
-                    .and(latest.DELETED_AT.isNull),
-            )
-        val requirementKeys =
-            dsl
-                .select(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID, BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.REQUIRED_INDUSTRY_ID)
-                .from(BID_NOTICE_LICENSE_LIMIT_GROUPS)
-                .join(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS)
-                .on(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.GROUP_ID.eq(BID_NOTICE_LICENSE_LIMIT_GROUPS.ID))
-                .join(INDUSTRIES)
-                .on(INDUSTRIES.ID.eq(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.REQUIRED_INDUSTRY_ID))
-                .where(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID.`in`(bidNoticeIds))
-                .and(BID_NOTICE_LICENSE_LIMIT_GROUPS.DELETED_AT.isNull)
-                .and(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.DELETED_AT.isNull)
-                .and(INDUSTRIES.DELETED_AT.isNull)
-                .and(INDUSTRIES.IS_ACTIVE.isTrue)
-                .and(latestCondition)
-                .fetch {
-                    IndexKey(
-                        it[BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID]!!,
-                        it[BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.REQUIRED_INDUSTRY_ID]!!,
-                    )
-                }
-        val allowedKeys =
-            dsl
-                .select(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID, BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.INDUSTRY_ID)
-                .from(BID_NOTICE_LICENSE_LIMIT_GROUPS)
-                .join(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS)
-                .on(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.GROUP_ID.eq(BID_NOTICE_LICENSE_LIMIT_GROUPS.ID))
-                .join(BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES)
-                .on(BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.REQUIREMENT_ID.eq(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.ID))
-                .join(INDUSTRIES)
-                .on(INDUSTRIES.ID.eq(BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.INDUSTRY_ID))
-                .where(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID.`in`(bidNoticeIds))
-                .and(BID_NOTICE_LICENSE_LIMIT_GROUPS.DELETED_AT.isNull)
-                .and(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.DELETED_AT.isNull)
-                .and(BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.DELETED_AT.isNull)
-                .and(INDUSTRIES.DELETED_AT.isNull)
-                .and(INDUSTRIES.IS_ACTIVE.isTrue)
-                .and(latestCondition)
-                .fetch {
-                    IndexKey(
-                        it[BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID]!!,
-                        it[BID_NOTICE_LICENSE_LIMIT_ALLOWED_INDUSTRIES.INDUSTRY_ID]!!,
-                    )
-                }
-        val snapshotKeys =
-            dsl
-                .select(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID, BID_NOTICE_LICENSE_LIMIT_INCLUSION_SNAPSHOTS.INDUSTRY_ID)
-                .from(BID_NOTICE_LICENSE_LIMIT_GROUPS)
-                .join(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS)
-                .on(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.GROUP_ID.eq(BID_NOTICE_LICENSE_LIMIT_GROUPS.ID))
-                .join(BID_NOTICE_LICENSE_LIMIT_INCLUSION_SNAPSHOTS)
-                .on(BID_NOTICE_LICENSE_LIMIT_INCLUSION_SNAPSHOTS.REQUIREMENT_ID.eq(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.ID))
-                .join(INDUSTRIES)
-                .on(INDUSTRIES.ID.eq(BID_NOTICE_LICENSE_LIMIT_INCLUSION_SNAPSHOTS.INDUSTRY_ID))
-                .where(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID.`in`(bidNoticeIds))
-                .and(BID_NOTICE_LICENSE_LIMIT_GROUPS.DELETED_AT.isNull)
-                .and(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.DELETED_AT.isNull)
-                .and(BID_NOTICE_LICENSE_LIMIT_INCLUSION_SNAPSHOTS.DELETED_AT.isNull)
-                .and(BID_NOTICE_LICENSE_LIMIT_INCLUSION_SNAPSHOTS.REFERENCE_STATUS.eq(ACTIVE))
-                .and(INDUSTRIES.DELETED_AT.isNull)
-                .and(INDUSTRIES.IS_ACTIVE.isTrue)
-                .and(latestCondition)
-                .fetch {
-                    IndexKey(
-                        it[BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID]!!,
-                        it[BID_NOTICE_LICENSE_LIMIT_INCLUSION_SNAPSHOTS.INDUSTRY_ID]!!,
-                    )
-                }
-        return (requirementKeys + allowedKeys + snapshotKeys).toSet()
-    }
+    private fun findCurrentActiveIndustryKeys(bidNoticeIds: Set<Long>): Set<IndexKey> =
+        dsl
+            .select(
+                BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.BID_NOTICE_ID,
+                BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.INDUSTRY_ID,
+            ).from(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES)
+            .join(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS)
+            .on(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.BID_NOTICE_ID.eq(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.BID_NOTICE_ID))
+            .where(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.BID_NOTICE_ID.`in`(bidNoticeIds))
+            .and(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OUTCOME.eq("HAS_ROWS"))
+            .and(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.REFERENCE_STATUS.eq(ACTIVE))
+            .and(BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.INDUSTRY_ID.isNotNull)
+            .fetch { row ->
+                IndexKey(
+                    bidNoticeId = row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.BID_NOTICE_ID]!!,
+                    industryId = row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.INDUSTRY_ID]!!,
+                )
+            }.toSet()
 
     private fun ExistingIndex.deactivate(at: OffsetDateTime): Query =
         dsl

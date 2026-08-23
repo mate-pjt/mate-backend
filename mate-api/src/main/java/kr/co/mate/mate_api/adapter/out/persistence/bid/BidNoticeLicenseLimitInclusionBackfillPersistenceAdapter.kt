@@ -5,7 +5,7 @@ import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoti
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitInclusionSnapshotResult
 import org.springframework.stereotype.Repository
 
-/** 최신성 재검사를 통과한 요구조건만 공통 snapshot writer에 전달한다. */
+/** current publication 원문 전체로 재검증한 요구조건만 공통 snapshot writer에 전달한다. */
 @Repository
 class BidNoticeLicenseLimitInclusionBackfillPersistenceAdapter(
     private val writer: BidNoticeLicenseLimitInclusionSnapshotWriter,

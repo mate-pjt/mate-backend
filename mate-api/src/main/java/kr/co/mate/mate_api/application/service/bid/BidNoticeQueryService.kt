@@ -31,6 +31,7 @@ class BidNoticeQueryService(
     private val classificationSelectionResolver: BidNoticeClassificationSelectionResolver,
     private val clock: Clock,
 ) : BidNoticeQueryUseCase {
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     override fun getBidNotices(query: BidNoticeListQuery): BidNoticeListResult =
         bidNoticeQueryPort
             .findPage(query.toPageQuery(OffsetDateTime.now(clock)))

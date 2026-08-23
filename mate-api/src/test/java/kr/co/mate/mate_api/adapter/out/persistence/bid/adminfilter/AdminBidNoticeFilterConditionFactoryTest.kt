@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeFinalIndustryConditionBuilder
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentConditionBuilder
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountPresence
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountType
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeDataQualityFlag
@@ -24,7 +25,11 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 
 class AdminBidNoticeFilterConditionFactoryTest {
-    private val factory = AdminBidNoticeFilterConditionFactory(BidNoticeFinalIndustryConditionBuilder())
+    private val factory =
+        AdminBidNoticeFilterConditionFactory(
+            BidNoticeFinalIndustryConditionBuilder(),
+            BidNoticeParticipationRegionCurrentConditionBuilder(),
+        )
     private val baseAmountAggregate =
         AdminBidNoticeBaseAmountAggregate(
             table = DSL.table(DSL.name("bid_notice_base_amounts")),
@@ -107,9 +112,12 @@ class AdminBidNoticeFilterConditionFactoryTest {
             "bid_notice_base_amounts",
             "bid_notice_a_values",
             "bid_notice_enrichment_statuses",
-            "bid_notice_participation_regions",
+            "bid_notice_participation_region_publications",
+            "bid_notice_participation_region_current_items",
+            "HAS_ROWS",
             "lower_bound_rate",
         )
+        assertThat(sql).doesNotContain("bid_notice_participation_regions")
     }
 
     @Test
@@ -129,15 +137,22 @@ class AdminBidNoticeFilterConditionFactoryTest {
                 ).toString()
 
         assertThat(sql).contains(
-            "bid_notice_industries",
-            "bid_notice_license_limit_groups",
-            "bid_notice_participation_regions",
+            "bid_notice_license_limit_publications",
+            "bid_notice_license_limit_current_industries",
+            "bid_notice_participation_region_publications",
+            "bid_notice_participation_region_current_items",
+            "HAS_ROWS",
             "nara_collection_run_notices",
             "nara_source_payload_processing_jobs",
             "bid_notice_purchase_item_section_states",
             "bid_notice_result_collection_targets",
             "deleted_at",
             "is null",
+        )
+        assertThat(sql).doesNotContain(
+            "bid_notice_industries",
+            "bid_notice_license_limit_groups",
+            "bid_notice_participation_regions",
         )
     }
 

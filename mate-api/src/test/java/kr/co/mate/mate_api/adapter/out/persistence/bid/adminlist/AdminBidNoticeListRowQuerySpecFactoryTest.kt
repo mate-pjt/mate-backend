@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid.adminlist
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeFinalIndustryConditionBuilder
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeQuerySpecFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNoticeFilterConditionFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentConditionBuilder
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountPresence
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListSort
@@ -19,10 +20,20 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
 class AdminBidNoticeListRowQuerySpecFactoryTest {
-    private val adminFilterFactory = AdminBidNoticeFilterConditionFactory(BidNoticeFinalIndustryConditionBuilder())
+    private val regionConditionBuilder = BidNoticeParticipationRegionCurrentConditionBuilder()
+    private val adminFilterFactory =
+        AdminBidNoticeFilterConditionFactory(
+            BidNoticeFinalIndustryConditionBuilder(),
+            regionConditionBuilder,
+        )
     private val factory =
         AdminBidNoticeListRowQuerySpecFactory(
-            BidNoticeQuerySpecFactory(Clock.systemUTC(), adminFilterFactory, BidNoticeFinalIndustryConditionBuilder()),
+            BidNoticeQuerySpecFactory(
+                Clock.systemUTC(),
+                adminFilterFactory,
+                BidNoticeFinalIndustryConditionBuilder(),
+                regionConditionBuilder,
+            ),
             adminFilterFactory,
         )
     private val table = DSL.table(DSL.name("admin_rows"))

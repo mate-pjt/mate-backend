@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.adminlist.AdminBidNoticeC
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminlist.AdminBidNoticeListRowQuerySpecFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toDetailReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toSummaryReadModel
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentPublicationReader
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowPageQuery
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowPageReadModel
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowQueryPort
@@ -21,7 +22,6 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSumma
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentType
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.service.BidNoticeClassificationIdentityPolicy
@@ -30,9 +30,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ENRICHMENT_STATUSES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
-import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
@@ -56,6 +54,7 @@ class BidNoticeQueryPersistenceAdapter(
     private val querySpecFactory: BidNoticeQuerySpecFactory,
     private val adminRowQuerySpecFactory: AdminBidNoticeListRowQuerySpecFactory,
     private val finalIndustryReader: BidNoticeFinalIndustryReader,
+    private val participationRegionPublicationReader: BidNoticeParticipationRegionCurrentPublicationReader,
 ) : BidNoticeQueryPort,
     AdminBidNoticeListRowQueryPort {
     /**
@@ -208,25 +207,22 @@ class BidNoticeQueryPersistenceAdapter(
             }
         val bidNoticeIds = noticeRowById.keys.toList()
         val statusByNoticeId = findEnrichmentStatuses(bidNoticeIds, BidNoticeEnrichmentType.PARTICIPATION_REGION)
-        val industryStatusByNoticeId = findEnrichmentStatuses(bidNoticeIds, BidNoticeEnrichmentType.LICENSE_LIMIT)
-        val regionsByNoticeId = findParticipationRegions(bidNoticeIds)
+        val regionPublicationByNoticeId = participationRegionPublicationReader.findByBidNoticeIds(bidNoticeIds)
         val industriesByNoticeId = findIndustries(bidNoticeIds)
         val resultByNoticeId = findLatestResultSummaries(bidNoticeIds)
         val resultAvailableNoticeIds = findResultAvailableNoticeIds(bidNoticeIds)
         return noticeRowById.mapValues { (bidNoticeId, row) ->
-            val regions = regionsByNoticeId[bidNoticeId].orEmpty()
+            val regionPublication = regionPublicationByNoticeId[bidNoticeId]
+            val regions = regionPublication?.items.orEmpty()
             val status = statusByNoticeId[bidNoticeId] ?: BidNoticeEnrichmentStatus.UNKNOWN
             val resultSummary = resultByNoticeId[bidNoticeId]
 
             row.toSummaryReadModel(clock.zone).copy(
                 progressState = row.toProgressState(query.requestedAt, bidNoticeId in resultAvailableNoticeIds),
                 participationRegionStatus = status,
-                participationRegionDisplayName = status.toDisplayName(regions),
+                participationRegionDisplayName = regionPublication?.outcome.orUnknown().toDisplayName(regions),
                 participationRegions = regions,
-                industries =
-                    industryStatusByNoticeId[bidNoticeId]
-                        .orUnknown()
-                        .visibleIndustries(industriesByNoticeId[bidNoticeId].orEmpty()),
+                industries = industriesByNoticeId[bidNoticeId].orEmpty(),
                 resultSummary = resultSummary,
             )
         }
@@ -254,7 +250,8 @@ class BidNoticeQueryPersistenceAdapter(
             .where(BID_NOTICES.ID.eq(query.id))
             .and(BID_NOTICES.DELETED_AT.isNull)
             .fetchOne { row ->
-                val regions = findParticipationRegions(listOf(query.id))[query.id].orEmpty()
+                val regionPublication = participationRegionPublicationReader.findByBidNoticeIds(listOf(query.id))[query.id]
+                val regions = regionPublication?.items.orEmpty()
                 val status =
                     findEnrichmentStatuses(listOf(query.id), BidNoticeEnrichmentType.PARTICIPATION_REGION)[query.id]
                         ?: BidNoticeEnrichmentStatus.UNKNOWN
@@ -266,9 +263,9 @@ class BidNoticeQueryPersistenceAdapter(
                 row.toDetailReadModel(clock.zone).copy(
                     licenseLimitStatus = industryStatus,
                     participationRegionStatus = status,
-                    participationRegionDisplayName = status.toDisplayName(regions),
+                    participationRegionDisplayName = regionPublication?.outcome.orUnknown().toDisplayName(regions),
                     participationRegions = regions,
-                    industries = industryStatus.visibleIndustries(industries),
+                    industries = industries,
                 )
             }
 
@@ -354,47 +351,6 @@ class BidNoticeQueryPersistenceAdapter(
             }.toMap()
     }
 
-    private fun findParticipationRegions(bidNoticeIds: List<Long>): Map<Long, List<BidNoticeParticipationRegionReadModel>> {
-        if (bidNoticeIds.isEmpty()) return emptyMap()
-
-        return dsl
-            .select(
-                BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID,
-                BID_NOTICE_PARTICIPATION_REGIONS.RAW_REGION_NAME,
-                BID_NOTICE_PARTICIPATION_REGIONS.NORMALIZED_REGION_NAME,
-                BID_NOTICE_PARTICIPATION_REGIONS.MAPPING_STATUS,
-                REGIONS.FULL_NAME,
-            ).from(BID_NOTICE_PARTICIPATION_REGIONS)
-            .leftJoin(REGIONS)
-            .on(REGIONS.ID.eq(BID_NOTICE_PARTICIPATION_REGIONS.REGION_ID))
-            .where(BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID.`in`(bidNoticeIds))
-            .and(BID_NOTICE_PARTICIPATION_REGIONS.DELETED_AT.isNull)
-            .orderBy(
-                BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID.asc(),
-                BID_NOTICE_PARTICIPATION_REGIONS.LIMIT_SEQUENCE_NO.asc().nullsLast(),
-                BID_NOTICE_PARTICIPATION_REGIONS.ID.asc(),
-            ).fetchGroups(
-                { record ->
-                    record[BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID] ?: persistenceError("참가가능지역 공고 ID가 없습니다.")
-                },
-                { record ->
-                    val rawRegionName =
-                        record[BID_NOTICE_PARTICIPATION_REGIONS.RAW_REGION_NAME]
-                            ?: persistenceError("참가가능지역 원문 지역명이 없습니다.")
-                    val displayName =
-                        record[REGIONS.FULL_NAME]
-                            ?: record[BID_NOTICE_PARTICIPATION_REGIONS.NORMALIZED_REGION_NAME]
-                            ?: rawRegionName
-
-                    BidNoticeParticipationRegionReadModel(
-                        name = displayName,
-                        rawRegionName = rawRegionName,
-                        mappingStatus = record[BID_NOTICE_PARTICIPATION_REGIONS.MAPPING_STATUS].toMappingStatus(),
-                    )
-                },
-            )
-    }
-
     private fun Record.toProgressState(
         requestedAt: OffsetDateTime,
         hasAvailableResult: Boolean,
@@ -427,13 +383,6 @@ class BidNoticeQueryPersistenceAdapter(
             persistenceError("참가가능지역 보강 상태가 올바르지 않습니다. status=$this")
         }
 
-    private fun String?.toMappingStatus(): BidNoticeParticipationRegionMappingStatus =
-        try {
-            BidNoticeParticipationRegionMappingStatus.valueOf(this ?: persistenceError("참가가능지역 매핑 상태가 없습니다."))
-        } catch (_: IllegalArgumentException) {
-            persistenceError("참가가능지역 매핑 상태가 올바르지 않습니다. mappingStatus=$this")
-        }
-
     private fun String?.toBidNoticeStatus(): BidNoticeStatus =
         try {
             BidNoticeStatus.valueOf(this ?: persistenceError("공고 상태가 없습니다."))
@@ -447,10 +396,6 @@ class BidNoticeQueryPersistenceAdapter(
         } catch (_: IllegalArgumentException) {
             persistenceError("개찰결과 상태가 올바르지 않습니다. status=$this")
         }
-
-    private fun BidNoticeEnrichmentStatus.visibleIndustries(
-        industries: List<BidNoticeIndustryReadModel>,
-    ): List<BidNoticeIndustryReadModel> = if (this == BidNoticeEnrichmentStatus.HAS_ROWS) industries else emptyList()
 
     private fun BidNoticeEnrichmentStatus?.orUnknown(): BidNoticeEnrichmentStatus = this ?: BidNoticeEnrichmentStatus.UNKNOWN
 
