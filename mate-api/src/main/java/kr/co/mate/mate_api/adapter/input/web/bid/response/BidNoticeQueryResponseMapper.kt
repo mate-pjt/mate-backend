@@ -222,7 +222,7 @@ private fun ParticipationRegionSummaryResult.toResponse(): ParticipationRegionSu
         mappingStatus = mappingStatus,
     )
 
-private fun LocalDateTime?.toResponseOffsetDateTime(): OffsetDateTime? = this?.atZone(RESPONSE_ZONE)?.toOffsetDateTime()
+internal fun LocalDateTime?.toResponseOffsetDateTime(): OffsetDateTime? = this?.atZone(RESPONSE_ZONE)?.toOffsetDateTime()
 
 private fun Set<BidNoticeIndustrySource>.toResponseOrder(): List<BidNoticeIndustrySource> =
     listOf(BidNoticeIndustrySource.NOTICE_API, BidNoticeIndustrySource.INDUSTRY_MASTER).filter(::contains)

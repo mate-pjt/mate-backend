@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import org.assertj.core.api.Assertions.assertThat
 import org.hamcrest.Matchers.containsInAnyOrder
+import org.hamcrest.Matchers.hasItem
 import org.hamcrest.Matchers.hasItems
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -41,6 +42,56 @@ class OpenApiConfigTest {
 
     @Autowired
     private lateinit var operationCustomizer: OperationCustomizer
+
+    @DisplayName("관련 최근공고 OpenAPI는 공개 Slice의 nullable과 paging 계약만 노출한다")
+    @Test
+    fun apiDocs_relatedBidNotices_containsFocusedPublicContract() {
+        val operationPath = "$.paths['/api/v1/bid-notices/{bidNoticeId}/related-notices'].get"
+
+        mockMvc
+            .perform(get("/v3/api-docs"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$operationPath.security").doesNotExist())
+            .andExpect(
+                jsonPath("$operationPath.parameters[?(@.name == 'bidClsfcNo')].schema.pattern")
+                    .value(hasItem("^[1-9][0-9]{0,49}$")),
+            ).andExpect(
+                jsonPath("$operationPath.parameters[?(@.name == 'page')].schema.minimum").value(hasItem(0)),
+            ).andExpect(
+                jsonPath("$operationPath.parameters[?(@.name == 'page')].schema.default").value(hasItem(0)),
+            ).andExpect(
+                jsonPath("$operationPath.parameters[?(@.name == 'size')].schema.minimum").value(hasItem(1)),
+            ).andExpect(
+                jsonPath("$operationPath.parameters[?(@.name == 'size')].schema.maximum").value(hasItem(100)),
+            ).andExpect(
+                jsonPath("$operationPath.parameters[?(@.name == 'size')].schema.default").value(hasItem(20)),
+            ).andExpect(
+                jsonPath("$.components.schemas.RelatedBidNoticeResponse.required")
+                    .value(hasItems("relationType", "items", "page", "size", "hasNext")),
+            ).andExpect(
+                jsonPath("$.components.schemas.RelatedBidNoticeResponse.properties.relationType.type")
+                    .value(containsInAnyOrder("string", "null")),
+            ).andExpect(
+                jsonPath("$.components.schemas.RelatedBidNoticeResponse.properties.relationType.enum").doesNotExist(),
+            ).andExpect(
+                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.bidClsfcNo.type")
+                    .value(containsInAnyOrder("string", "null")),
+            ).andExpect(
+                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.noticePublishedAt.type")
+                    .value(containsInAnyOrder("string", "null")),
+            ).andExpect(
+                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.noticePublishedAt.format")
+                    .value("date-time"),
+            ).andExpect(
+                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.estimatedPrice.type")
+                    .value(containsInAnyOrder("integer", "null")),
+            ).andExpect(
+                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.estimatedPrice.format")
+                    .value("int64"),
+            ).andExpect(jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.score").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.percentage").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.weight").doesNotExist())
+    }
 
     @DisplayName("OpenAPI 문서는 공통 에러 응답과 internal API Bearer 보안 스키마를 포함한다")
     @Test
