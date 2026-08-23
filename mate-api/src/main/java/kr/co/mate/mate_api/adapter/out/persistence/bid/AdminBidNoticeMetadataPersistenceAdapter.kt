@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeBaseAValueFactsReader
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeCoreCollectionFactsReader
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeEnrichmentFactsReader
+import kr.co.mate.mate_api.adapter.out.persistence.bid.purchaseitem.BidNoticePurchaseItemCollectionFacts
 import kr.co.mate.mate_api.adapter.out.persistence.bid.purchaseitem.BidNoticePurchaseItemCollectionFactsReader
 import kr.co.mate.mate_api.adapter.out.persistence.bidresult.BidNoticeResultCollectionFactsReader
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
@@ -85,7 +86,7 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
                             it.lastSourceJobStatus,
                         )
                     },
-                purchaseItemCollectionFacts = purchase?.collectionFacts ?: BidNoticeSectionCollectionFacts(false),
+                purchaseItemCollectionFacts = purchaseCollectionFacts(runId, core, purchase),
                 baseAmountPublicationStatus = baseAValue?.baseAmountPublicationStatus,
                 baseAmountSourceJobStatus = baseAValue?.baseAmountSourceJobStatus,
                 baseAmountCollectionFacts = baseAValue?.baseAmountCollectionFacts ?: BidNoticeSectionCollectionFacts(false),
@@ -106,6 +107,20 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
     }
 
     override fun findByBidNoticeId(bidNoticeId: Long): AdminBidNoticeFactsReadModel? = findByBidNoticeIds(setOf(bidNoticeId))[bidNoticeId]
+
+    /** 최신 구매품목 target과 같은 run의 operation만 결합하고, target이 없으면 미요청 상태를 유지한다. */
+    private fun purchaseCollectionFacts(
+        latestRunId: Long?,
+        core: kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeCoreCollectionFacts,
+        purchase: BidNoticePurchaseItemCollectionFacts?,
+    ): BidNoticeSectionCollectionFacts {
+        if (purchase == null) return BidNoticeSectionCollectionFacts(false)
+        val operationStatus =
+            latestRunId
+                ?.takeIf { it == purchase.latestTargetCollectionRunId }
+                ?.let { core.currentRunOperations[it]?.get(NaraCollectionRunOperation.PURCHASE_ITEM)?.status }
+        return purchase.collectionFacts.copy(operationStatus = operationStatus)
+    }
 
     private fun enrichmentCollectionFacts(
         latestRunId: Long?,

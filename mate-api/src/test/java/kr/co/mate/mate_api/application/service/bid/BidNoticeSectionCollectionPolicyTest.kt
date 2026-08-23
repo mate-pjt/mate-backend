@@ -67,6 +67,37 @@ class BidNoticeSectionCollectionPolicyTest {
     }
 
     @Test
+    fun `전체 operation이 대기 또는 처리 중이면 source job의 선행 완료를 중간 상태로 본다`() {
+        val cases =
+            listOf(
+                Triple(
+                    NaraCollectionRunOperationStatus.PENDING,
+                    BidNoticeSectionCollectionStatus.PENDING,
+                    BidNoticeSectionCollectionReasonCode.WAITING_FOR_SOURCE,
+                ),
+                Triple(
+                    NaraCollectionRunOperationStatus.RUNNING,
+                    BidNoticeSectionCollectionStatus.PROCESSING,
+                    BidNoticeSectionCollectionReasonCode.SOURCE_PROCESSING,
+                ),
+            )
+
+        cases.forEach { (operationStatus, expectedStatus, expectedReason) ->
+            val state =
+                BidNoticeSectionCollectionPolicy.projectEnrichment(
+                    BidNoticeSectionCollectionFacts(
+                        requestExists = true,
+                        operationStatus = operationStatus,
+                        sourceJobStatus = NaraSourcePayloadJobStatus.PROCESSED,
+                    ),
+                )
+
+            assertThat(state.status).isEqualTo(expectedStatus)
+            assertThat(state.reasonCode).isEqualTo(expectedReason)
+        }
+    }
+
+    @Test
     fun `source Job 상태는 대기 재시도 처리 부분실패 실패를 서로 다른 공개 상태로 보존한다`() {
         val cases =
             listOf(
@@ -147,12 +178,24 @@ class BidNoticeSectionCollectionPolicyTest {
     }
 
     @Test
-    fun `완료된 enrichment의 content 누락과 현재 UNKNOWN 연결은 C006이다`() {
+    fun `완료로 판단된 enrichment의 content 누락과 현재 UNKNOWN 연결은 C006이다`() {
         assertThatThrownBy {
             BidNoticeSectionCollectionPolicy.projectEnrichment(
                 BidNoticeSectionCollectionFacts(
                     requestExists = true,
                     operationStatus = NaraCollectionRunOperationStatus.COMPLETED,
+                    contentStatus = null,
+                ),
+            )
+        }.isInstanceOfSatisfying(MateException::class.java) {
+            assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+        }
+
+        assertThatThrownBy {
+            BidNoticeSectionCollectionPolicy.projectEnrichment(
+                BidNoticeSectionCollectionFacts(
+                    requestExists = true,
+                    sourceJobStatus = NaraSourcePayloadJobStatus.PROCESSED,
                     contentStatus = null,
                 ),
             )

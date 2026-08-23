@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.assertj.core.api.Assertions.assertThat
@@ -44,6 +45,26 @@ class AdminBidNoticeListManagementProjectorTest {
         assertThat(result.displayState.baseAmount.freshness).isEqualTo(BidNoticeSectionFreshness.CURRENT)
         assertThat(result.dataQualityStatus.name).isEqualTo("HEALTHY")
         assertThat(result.revision).isEqualTo("17:${AT.toInstant().toEpochMilli()}")
+    }
+
+    @Test
+    fun `구매품목 operation 중 source Job이 먼저 완료돼도 management는 처리 중으로 투영한다`() {
+        val runningPurchaseFacts =
+            BidNoticeSectionCollectionFacts(
+                requestExists = true,
+                operationStatus = NaraCollectionRunOperationStatus.RUNNING,
+                sourceJobStatus = NaraSourcePayloadJobStatus.PROCESSED,
+            )
+
+        val result =
+            projector.project(
+                facts().copy(purchaseItemCollectionFacts = runningPurchaseFacts),
+                summary(),
+            )
+
+        assertThat(result.displayState.purchaseItem.status).isEqualTo(BidNoticeSectionCollectionStatus.PROCESSING)
+        assertThat(result.displayState.purchaseItem.reasonCode)
+            .isEqualTo(BidNoticeSectionCollectionReasonCode.SOURCE_PROCESSING)
     }
 
     @Test

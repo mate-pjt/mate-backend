@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 
 /** 목록과 상세이 공유하는 독립 section 수집 상태 판정 policy다. */
 object BidNoticeSectionCollectionPolicy {
+    /** 전체 보강 작업이 끝난 뒤에만 최종 content 상태를 확정하고, 진행 중에는 개별 source job의 선행 완료를 중간 상태로 본다. */
     fun projectEnrichment(facts: BidNoticeSectionCollectionFacts): BidNoticeSectionCollectionState {
         if (facts.operationStatus == null && !facts.requestExists) {
             return when (facts.contentStatus) {
@@ -23,17 +24,17 @@ object BidNoticeSectionCollectionPolicy {
                 null, BidNoticeEnrichmentStatus.UNKNOWN -> project(facts)
             }
         }
-        val processingCompleted =
+        val terminalContentRequired =
             facts.operationStatus == NaraCollectionRunOperationStatus.COMPLETED ||
-                facts.sourceJobStatus == NaraSourcePayloadJobStatus.PROCESSED
-        if (processingCompleted && facts.contentStatus == null) {
+                (facts.operationStatus == null && facts.sourceJobStatus == NaraSourcePayloadJobStatus.PROCESSED)
+        if (terminalContentRequired && facts.contentStatus == null) {
             invariantViolation("완료된 보강 section에 content 상태가 없습니다.")
         }
         if (facts.currentAttemptMatchesContent && facts.contentStatus == BidNoticeEnrichmentStatus.UNKNOWN) {
             invariantViolation("현재 보강 시도에 UNKNOWN content 상태가 연결되었습니다.")
         }
         if (
-            processingCompleted &&
+            terminalContentRequired &&
             !facts.currentAttemptMatchesContent
         ) {
             val freshness =
