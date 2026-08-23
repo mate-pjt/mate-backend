@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeFinalIndustryConditionBuilder
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentConditionBuilder
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountPresence
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountType
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeDataQualityFlag
@@ -24,10 +25,6 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOU
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ENRICHMENT_STATUSES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_INDUSTRIES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_GROUPS
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PURCHASE_ITEM_SECTION_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PURCHASE_ITEM_SOURCE_PAYLOADS
@@ -39,7 +36,6 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_OPERATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
-import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
 import org.jooq.Condition
 import org.jooq.Field
 import org.jooq.SortField
@@ -52,6 +48,7 @@ import java.time.OffsetDateTime
 @Component
 class AdminBidNoticeFilterConditionFactory(
     private val finalIndustryConditionBuilder: BidNoticeFinalIndustryConditionBuilder,
+    private val participationRegionConditionBuilder: BidNoticeParticipationRegionCurrentConditionBuilder,
 ) {
     /** 관리자 조건을 조합하고 BASE_PRICE 조건은 이미 join된 공고별 aggregate field만 참조한다. */
     fun condition(
@@ -80,7 +77,9 @@ class AdminBidNoticeFilterConditionFactory(
             condition = condition.and(dateCondition(query.dateType, query.from, query.to, evaluatedAt))
         }
         query.industryKeyword?.let { condition = condition.and(finalIndustryConditionBuilder.keywordExists(it)) }
-        query.participationRegionKeyword?.let { condition = condition.and(regionKeywordCondition(it)) }
+        query.participationRegionKeyword?.let {
+            condition = condition.and(participationRegionConditionBuilder.keywordExists(it))
+        }
         if (query.eligibilityFlags.isNotEmpty()) {
             condition = condition.and(query.eligibilityFlags.map(::eligibilityCondition).reduce(Condition::or))
         }
@@ -168,26 +167,6 @@ class AdminBidNoticeFilterConditionFactory(
         from?.let { condition = condition.and(field.ge(it.atStartOfDay(evaluatedAt.offset).toOffsetDateTime())) }
         to?.let { condition = condition.and(field.lt(it.plusDays(1).atStartOfDay(evaluatedAt.offset).toOffsetDateTime())) }
         return condition
-    }
-
-    private fun regionKeywordCondition(keyword: String): Condition {
-        val normalized = "%${escapeLike(keyword)}%"
-        return DSL.exists(
-            DSL
-                .selectOne()
-                .from(BID_NOTICE_PARTICIPATION_REGIONS)
-                .leftJoin(REGIONS)
-                .on(REGIONS.ID.eq(BID_NOTICE_PARTICIPATION_REGIONS.REGION_ID).and(REGIONS.DELETED_AT.isNull))
-                .where(BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_PARTICIPATION_REGIONS.DELETED_AT.isNull)
-                .and(
-                    BID_NOTICE_PARTICIPATION_REGIONS.RAW_REGION_NAME
-                        .likeIgnoreCase(normalized, LIKE_ESCAPE)
-                        .or(BID_NOTICE_PARTICIPATION_REGIONS.NORMALIZED_REGION_NAME.likeIgnoreCase(normalized, LIKE_ESCAPE))
-                        .or(REGIONS.NAME.likeIgnoreCase(normalized, LIKE_ESCAPE))
-                        .or(REGIONS.FULL_NAME.likeIgnoreCase(normalized, LIKE_ESCAPE)),
-                ),
-        )
     }
 
     private fun eligibilityCondition(flag: AdminBidNoticeEligibilityFlag): Condition =
@@ -286,14 +265,7 @@ class AdminBidNoticeFilterConditionFactory(
 
     private fun regionMappingStatusCondition(statuses: Set<BidNoticeParticipationRegionMappingStatus>): Condition {
         if (statuses.isEmpty()) return DSL.noCondition()
-        return DSL.exists(
-            DSL
-                .selectOne()
-                .from(BID_NOTICE_PARTICIPATION_REGIONS)
-                .where(BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_PARTICIPATION_REGIONS.DELETED_AT.isNull)
-                .and(BID_NOTICE_PARTICIPATION_REGIONS.MAPPING_STATUS.`in`(statuses.map { it.name })),
-        )
+        return participationRegionConditionBuilder.mappingStatusExists(statuses)
     }
 
     private fun dataQualityCondition(
@@ -315,7 +287,7 @@ class AdminBidNoticeFilterConditionFactory(
                 baseAmountStatusExists(setOf(BidNoticeBaseAmountPublicationStatus.PUBLISHED.name))
                     .and(baseAmountExists(baseAmountSource).not())
             AdminBidNoticeDataQualityFlag.LOCAL_RESTRICTED_WITHOUT_REGION ->
-                BID_NOTICES.IS_LOCAL_RESTRICTED.isTrue.and(activeParticipationRegionExists().not())
+                BID_NOTICES.IS_LOCAL_RESTRICTED.isTrue.and(participationRegionConditionBuilder.itemExists().not())
             AdminBidNoticeDataQualityFlag.INDUSTRY_RESTRICTED_WITHOUT_INDUSTRY ->
                 BID_NOTICES.IS_INDUSTRY_RESTRICTED.isTrue.and(activeIndustryExists().not())
             AdminBidNoticeDataQualityFlag.ORIGINAL_NOTICE_MISSING -> originalNoticeExists().not()
@@ -336,7 +308,7 @@ class AdminBidNoticeFilterConditionFactory(
                 baseAmountExists(baseAmountSource)
                     .not()
                     .and(baseAmountStatusExists(setOf(BidNoticeBaseAmountPublicationStatus.PUBLISHED.name)).not())
-            AdminBidNoticeQuickFilter.REGION_REVIEW -> regionReviewExists()
+            AdminBidNoticeQuickFilter.REGION_REVIEW -> participationRegionConditionBuilder.reviewExists()
             AdminBidNoticeQuickFilter.INDUSTRY_MISSING ->
                 BID_NOTICES.IS_INDUSTRY_RESTRICTED.isTrue.and(activeIndustryExists().not())
             AdminBidNoticeQuickFilter.DATA_ANOMALY -> anyQualityIssueExists()
@@ -398,7 +370,7 @@ class AdminBidNoticeFilterConditionFactory(
     private fun warningIssueExists(): Condition =
         currentRunJobStatusExists(setOf(NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED.name))
             .or(currentFeatureSourceJobStatusExists(setOf(NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED.name)))
-            .or(regionReviewExists())
+            .or(participationRegionConditionBuilder.reviewExists())
             .or(aValueStatusExists(setOf(BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED.name)))
 
     private fun collectionFailureExists(): Condition =
@@ -796,50 +768,9 @@ class AdminBidNoticeFilterConditionFactory(
                 ).limit(1),
         )
 
-    private fun regionReviewExists(): Condition =
-        DSL.exists(
-            DSL
-                .selectOne()
-                .from(BID_NOTICE_PARTICIPATION_REGIONS)
-                .where(BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_PARTICIPATION_REGIONS.MAPPING_STATUS.`in`("NEEDS_REVIEW", "UNMATCHED"))
-                .and(BID_NOTICE_PARTICIPATION_REGIONS.DELETED_AT.isNull),
-        )
-
-    private fun activeParticipationRegionExists(): Condition =
-        DSL.exists(
-            DSL
-                .selectOne()
-                .from(BID_NOTICE_PARTICIPATION_REGIONS)
-                .where(BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_PARTICIPATION_REGIONS.DELETED_AT.isNull),
-        )
-
-    private fun activeIndustryExists(): Condition =
-        DSL
-            .exists(
-                DSL
-                    .selectOne()
-                    .from(BID_NOTICE_INDUSTRIES)
-                    .where(BID_NOTICE_INDUSTRIES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                    .and(BID_NOTICE_INDUSTRIES.DELETED_AT.isNull),
-            ).or(
-                DSL.exists(
-                    DSL
-                        .selectOne()
-                        .from(BID_NOTICE_LICENSE_LIMIT_GROUPS)
-                        .join(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS)
-                        .on(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.GROUP_ID.eq(BID_NOTICE_LICENSE_LIMIT_GROUPS.ID))
-                        .where(BID_NOTICE_LICENSE_LIMIT_GROUPS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                        .and(BID_NOTICE_LICENSE_LIMIT_GROUPS.DELETED_AT.isNull)
-                        .and(BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS.DELETED_AT.isNull),
-                ),
-            )
-
-    private fun escapeLike(value: String): String = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    private fun activeIndustryExists(): Condition = finalIndustryConditionBuilder.itemExists()
 
     private companion object {
-        const val LIKE_ESCAPE = '\\'
         val CURRENT_RUN_OPERATIONS =
             setOf(
                 NaraCollectionRunOperation.BID_NOTICE_LIST,

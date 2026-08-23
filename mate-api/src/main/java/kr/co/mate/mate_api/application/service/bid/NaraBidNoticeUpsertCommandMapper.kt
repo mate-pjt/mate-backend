@@ -40,7 +40,6 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
         contractMethod = contractMethod,
         successfulBidMethod = successfulBidMethod,
         lowerBoundRate = lowerBoundRate,
-        isLocalRestricted = rawItem.fieldText(BID_PRTCPT_LMT_YN).isYes(),
         isPqRequired = rawItem.fieldText(PQ_EVAL_YN).isYes(),
         isDetailedBid = rawItem.fieldText(DTLS_BID_YN).isYes(),
         bidMethod = rawItem.fieldText(BID_METHD_NM) ?: "",
@@ -81,7 +80,6 @@ private const val BID_CLSE_DT = "bidClseDt"
 private const val OPENG_DT = "opengDt"
 private const val NTCE_INSTT_NM = "ntceInsttNm"
 private const val DMINSTT_NM = "dminsttNm"
-private const val BID_PRTCPT_LMT_YN = "bidPrtcptLmtYn"
 private const val CNSTR_SITE_RGN_NM = "cnstrtsiteRgnNm"
 private const val PQ_EVAL_YN = "pqEvalYn"
 private const val DTLS_BID_YN = "dtlsBidYn"

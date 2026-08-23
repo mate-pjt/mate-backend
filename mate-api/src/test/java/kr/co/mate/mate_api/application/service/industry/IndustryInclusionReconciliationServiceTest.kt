@@ -1,15 +1,22 @@
 package kr.co.mate.mate_api.application.service.industry
 
 import kr.co.mate.mate_api.application.port.input.industry.command.IndustryInclusionReconciliationCommand
+import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitFinalIndustryAssemblyPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitInclusionBackfillPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitIndustryIndexPort
+import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitReconciliationStorePort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitDerivedDataSyncCommand
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitInclusionBackfillCommand
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitIndustryIndexSyncCommand
+import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitReconciliationStoreCommand
+import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitFinalIndustry
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitInclusionSnapshotResult
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitIndustryIndexResult
 import kr.co.mate.mate_api.application.port.out.industry.IndustryInclusionReconciliationCandidate
 import kr.co.mate.mate_api.application.port.out.industry.IndustryInclusionReconciliationSelectionPort
+import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeLicenseLimitFinalIndustryFingerprint
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustryReferenceStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustrySource
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -23,8 +30,19 @@ import java.time.ZoneOffset
 class IndustryInclusionReconciliationServiceTest {
     private val selection = FakeSelectionPort()
     private val backfill = FakeBackfillPort()
+    private val assembly = FakeAssemblyPort()
+    private val store = FakeStorePort()
     private val index = FakeIndexPort()
-    private val service = IndustryInclusionReconciliationService(selection, backfill, index, FIXED_CLOCK)
+    private val service =
+        IndustryInclusionReconciliationService(
+            selection,
+            backfill,
+            assembly,
+            IndustryInclusionReconciliationPlanner(BidNoticeLicenseLimitFinalIndustryFingerprint()),
+            store,
+            index,
+            FIXED_CLOCK,
+        )
 
     @Test
     @DisplayName("limit+1 후보 중 page cursor는 유지하고 잠금 뒤 stale 요구조건은 파생 데이터 갱신에서 제외한다")
@@ -34,6 +52,8 @@ class IndustryInclusionReconciliationServiceTest {
         val lookahead = candidate(requirementId = 13L, sourcePayloadId = 103L, bidNoticeId = 3L)
         selection.candidates = listOf(first, stale, lookahead)
         selection.latest = listOf(first, stale.copy(sourcePayloadId = 999L))
+        selection.currentSourceRequirements = listOf(first, first.copy(requirementId = 14L))
+        assembly.result = mapOf(1L to listOf(industry()))
         backfill.result = BidNoticeLicenseLimitInclusionSnapshotResult(1, 1, 0, updatedSnapshotCount = 2)
 
         val result = service.reconcile(IndustryInclusionReconciliationCommand(afterRequirementId = 10L, limit = 2))
@@ -41,7 +61,16 @@ class IndustryInclusionReconciliationServiceTest {
         assertThat(selection.findArguments).containsExactly(10L to 3)
         assertThat(selection.lockedBidNoticeIds).containsExactly(1L, 2L)
         assertThat(selection.latestRequirementIds).containsExactly(11L, 12L)
-        assertThat(backfill.commands.single().requirementIds).containsExactly(11L)
+        assertThat(selection.currentSourceNoticeIds).containsExactly(1L)
+        assertThat(backfill.commands.single().requirementIds).containsExactly(11L, 14L)
+        assertThat(assembly.arguments.single()).containsExactlyEntriesOf(mapOf(1L to 101L))
+        assertThat(
+            store.commands
+                .single()
+                .entries
+                .single()
+                .bidNoticeId,
+        ).isEqualTo(1L)
         assertThat(index.commands.single().bidNoticeIds).containsExactly(1L)
         assertThat(result.processedRequirementCount).isEqualTo(1)
         assertThat(result.updatedSnapshotCount).isEqualTo(2)
@@ -60,6 +89,24 @@ class IndustryInclusionReconciliationServiceTest {
         assertThat(result.hasMore).isFalse()
         assertThat(selection.lockedBidNoticeIds).isEmpty()
         assertThat(backfill.commands).isEmpty()
+        assertThat(store.commands).isEmpty()
+        assertThat(index.commands).isEmpty()
+    }
+
+    @Test
+    @DisplayName("잠금 뒤 publication checkpoint가 바뀌면 page cursor만 진행하고 어떤 파생 값도 쓰지 않는다")
+    fun reconcile_publicationChangedAfterSelection_skipsWithoutWrites() {
+        val selected = candidate(11L, 101L, 1L)
+        selection.candidates = listOf(selected)
+        selection.latest = listOf(selected.copy(finalIndustryFingerprint = "b".repeat(64)))
+
+        val result = service.reconcile(IndustryInclusionReconciliationCommand(null, 1))
+
+        assertThat(result.processedRequirementCount).isZero()
+        assertThat(result.nextRequirementId).isEqualTo(11L)
+        assertThat(backfill.commands).isEmpty()
+        assertThat(assembly.arguments).isEmpty()
+        assertThat(store.commands).isEmpty()
         assertThat(index.commands).isEmpty()
     }
 
@@ -90,18 +137,76 @@ class IndustryInclusionReconciliationServiceTest {
         assertThat(selection.findArguments).isEmpty()
     }
 
+    @Test
+    @DisplayName("재계산 source는 양수 게시 identity, 정렬된 유일 요구조건, 64자 fingerprint만 허용한다")
+    fun reconciliationSource_invalidPublicationIdentity_rejects() {
+        val invalidSources =
+            listOf(
+                "bidNoticeId 0" to { reconciliationSource(bidNoticeId = 0L) },
+                "sourcePayloadId 0" to { reconciliationSource(sourcePayloadId = 0L) },
+                "collectionRunId 0" to { reconciliationSource(collectionRunId = 0L) },
+                "empty requirements" to { reconciliationSource(requirementIds = emptyList()) },
+                "unsorted requirements" to { reconciliationSource(requirementIds = listOf(12L, 11L)) },
+                "duplicate requirements" to { reconciliationSource(requirementIds = listOf(11L, 11L)) },
+                "non-positive requirement" to { reconciliationSource(requirementIds = listOf(0L)) },
+                "empty fingerprint" to { reconciliationSource(finalIndustryFingerprint = "") },
+                "63-char fingerprint" to { reconciliationSource(finalIndustryFingerprint = "a".repeat(63)) },
+                "65-char fingerprint" to { reconciliationSource(finalIndustryFingerprint = "a".repeat(65)) },
+            )
+
+        invalidSources.forEach { (case, create) ->
+            assertThatThrownBy { create() }
+                .describedAs(case)
+                .isInstanceOf(IllegalArgumentException::class.java)
+        }
+    }
+
     private fun candidate(
         requirementId: Long,
         sourcePayloadId: Long,
         bidNoticeId: Long,
-    ) = IndustryInclusionReconciliationCandidate(requirementId, sourcePayloadId, bidNoticeId)
+    ) = IndustryInclusionReconciliationCandidate(
+        requirementId = requirementId,
+        sourcePayloadId = sourcePayloadId,
+        bidNoticeId = bidNoticeId,
+        collectionRunId = 201L,
+        finalIndustryFingerprint = "a".repeat(64),
+    )
+
+    private fun reconciliationSource(
+        bidNoticeId: Long = 1L,
+        sourcePayloadId: Long = 101L,
+        collectionRunId: Long = 201L,
+        finalIndustryFingerprint: String? = "a".repeat(64),
+        requirementIds: List<Long> = listOf(11L),
+    ) = IndustryInclusionReconciliationSource(
+        bidNoticeId = bidNoticeId,
+        sourcePayloadId = sourcePayloadId,
+        collectionRunId = collectionRunId,
+        finalIndustryFingerprint = finalIndustryFingerprint,
+        requirementIds = requirementIds,
+    )
+
+    private fun industry() =
+        BidNoticeLicenseLimitFinalIndustry(
+            industryKey = "code:5246",
+            industryId = 1L,
+            industryCode = "5246",
+            industryName = "식품판매업",
+            mappedToMaster = true,
+            referenceStatus = BidNoticeIndustryReferenceStatus.ACTIVE,
+            sources = setOf(BidNoticeIndustrySource.NOTICE_API),
+            displayOrder = 1,
+        )
 
     private class FakeSelectionPort : IndustryInclusionReconciliationSelectionPort {
         var candidates: List<IndustryInclusionReconciliationCandidate> = emptyList()
         var latest: List<IndustryInclusionReconciliationCandidate> = emptyList()
+        var currentSourceRequirements: List<IndustryInclusionReconciliationCandidate> = emptyList()
         val findArguments = mutableListOf<Pair<Long?, Int>>()
         val lockedBidNoticeIds = mutableListOf<Long>()
         val latestRequirementIds = mutableListOf<Long>()
+        val currentSourceNoticeIds = mutableListOf<Long>()
 
         override fun findCandidates(
             afterRequirementId: Long?,
@@ -115,9 +220,35 @@ class IndustryInclusionReconciliationServiceTest {
             lockedBidNoticeIds += bidNoticeIds
         }
 
-        override fun findLatestCandidates(requirementIds: Collection<Long>): List<IndustryInclusionReconciliationCandidate> {
+        override fun findCurrentCandidates(requirementIds: Collection<Long>): List<IndustryInclusionReconciliationCandidate> {
             latestRequirementIds += requirementIds
             return latest
+        }
+
+        override fun findCurrentSourceRequirements(bidNoticeIds: Collection<Long>): List<IndustryInclusionReconciliationCandidate> {
+            currentSourceNoticeIds += bidNoticeIds
+            return currentSourceRequirements
+        }
+    }
+
+    private class FakeAssemblyPort : BidNoticeLicenseLimitFinalIndustryAssemblyPort {
+        var result: Map<Long, List<BidNoticeLicenseLimitFinalIndustry>> = emptyMap()
+        val arguments = mutableListOf<Map<Long, Long>>()
+
+        override fun read(sourcePayloadIdByNoticeId: Map<Long, Long>): Map<Long, List<BidNoticeLicenseLimitFinalIndustry>> {
+            arguments += sourcePayloadIdByNoticeId
+            return result
+        }
+    }
+
+    private class FakeStorePort : BidNoticeLicenseLimitReconciliationStorePort {
+        val commands = mutableListOf<BidNoticeLicenseLimitReconciliationStoreCommand>()
+
+        override fun store(
+            command: BidNoticeLicenseLimitReconciliationStoreCommand,
+            reconciledAt: java.time.OffsetDateTime,
+        ) {
+            commands += command
         }
     }
 

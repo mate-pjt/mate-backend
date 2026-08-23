@@ -109,6 +109,27 @@ class OpenApiConfigTest {
                             "INVALID_SOURCE",
                         ),
                     ),
+            ).andExpect(
+                jsonPath("$.components.schemas.EligibilityResponse.required")
+                    .value(hasItems("isLocalRestricted", "isIndustryRestricted")),
+            ).andExpect(
+                jsonPath("$.components.schemas.EligibilityResponse.properties.isLocalRestricted.type").value("boolean"),
+            ).andExpect(
+                jsonPath("$.components.schemas.EligibilityResponse.properties.isLocalRestricted.description")
+                    .value(
+                        "마지막 정상 참가가능지역 수집으로 확정한 지역 제한 여부. " +
+                            "정상 수집 이력이 없을 때 false는 기존 계약 유지를 위한 기본값이며 " +
+                            "participationRegionCollectionState와 함께 해석한다.",
+                    ),
+            ).andExpect(
+                jsonPath("$.components.schemas.EligibilityResponse.properties.isIndustryRestricted.type").value("boolean"),
+            ).andExpect(
+                jsonPath("$.components.schemas.EligibilityResponse.properties.isIndustryRestricted.description")
+                    .value(
+                        "마지막 정상 면허제한 수집으로 확정한 업종 제한 여부. " +
+                            "정상 수집 이력이 없을 때 false는 기존 계약 유지를 위한 기본값이며 " +
+                            "licenseLimitCollectionState와 함께 해석한다.",
+                    ),
             ).andExpect(jsonPath("$.components.schemas.AdminBidNoticeAuditEventItemResponse.properties.manualExecutionId").exists())
             .andExpect(jsonPath("$.components.schemas.AdminBidNoticeAuditEventItemResponse.properties.commandId").doesNotExist())
             .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.tags[0]").value("이메일 인증 API"))

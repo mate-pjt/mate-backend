@@ -155,16 +155,16 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
         assertThat(result.normalizedGroupCount).isEqualTo(1)
         assertThat(result.normalizedRequirementCount).isEqualTo(2)
         assertThat(result.normalizedAllowedIndustryCount).isEqualTo(1)
-        assertThat(result.indexedIndustryCount).isEqualTo(3)
+        assertThat(result.indexedIndustryCount).isZero()
         assertThat(queryForInt("SELECT COUNT(*) FROM bid_notice_license_limit_groups")).isEqualTo(1)
         assertThat(queryForInt("SELECT COUNT(*) FROM bid_notice_license_limit_requirements")).isEqualTo(2)
         assertThat(queryForInt("SELECT COUNT(*) FROM bid_notice_license_limit_allowed_industries")).isEqualTo(1)
-        assertThat(queryForInt("SELECT COUNT(*) FROM bid_notice_industries WHERE source_type = 'LICENSE_LIMIT'")).isEqualTo(3)
+        assertThat(queryForInt("SELECT COUNT(*) FROM bid_notice_industries WHERE source_type = 'LICENSE_LIMIT'")).isZero()
     }
 
     @Test
-    @DisplayName("정규화는 active·legacy 포함 관계 snapshot을 저장하고 반복 실행해도 중복 없이 active 업종만 색인한다")
-    fun normalize_inclusionRelations_persistsIdempotentSnapshotsAndIndexesOnlyActiveIndustries() {
+    @DisplayName("정규화는 active·legacy 포함 관계 snapshot을 저장하되 completion 전 raw 업종을 색인하지 않는다")
+    fun normalize_inclusionRelations_persistsIdempotentSnapshotsWithoutPublishingIndex() {
         val sourcePayload = insertPayload(insertCommand(requestKey = "$REQUEST_KEY:inclusion", itemCount = 1))
         insertBidNotice("R25BK00937461", "000")
         insertIndustry(code = "5246", name = "식품판매업")
@@ -211,7 +211,7 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
             .containsEntry("5211", "LEGACY_COMPATIBLE")
         assertThat(snapshots.single { it["industry_code"] == "1399" }["industry_id"]).isNotNull()
         assertThat(snapshots.filter { it["industry_code"] != "1399" }).allSatisfy { assertThat(it["industry_id"]).isNull() }
-        assertThat(activeIndustryIndexCodes()).containsExactly("1399", "5246")
+        assertThat(activeIndustryIndexCodes()).isEmpty()
     }
 
     @Test
@@ -249,8 +249,8 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
                 ),
             )
 
-        assertThat(result.indexedIndustryCount).isEqualTo(1)
-        assertThat(activeIndustryIndexCodes()).containsExactly(REQUIRED_INDUSTRY_CODE)
+        assertThat(result.indexedIndustryCount).isZero()
+        assertThat(activeIndustryIndexCodes()).isEmpty()
 
         val requirements =
             jdbcTemplate.queryForList(
@@ -280,8 +280,8 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("재정규화는 이번 결과에서 빠진 공고-업종 검색 인덱스를 soft-delete한다")
-    fun normalize_reprocessedBidNotice_deactivatesStaleIndustryIndexes() {
+    @DisplayName("재정규화만으로는 publication 전 공고-업종 검색 인덱스를 만들지 않는다")
+    fun normalize_reprocessedBidNotice_doesNotPublishIndustryIndexes() {
         val firstPayload = insertPayload(insertCommand(requestKey = "$REQUEST_KEY:first", itemCount = 1))
         val secondPayload = insertPayload(insertCommand(requestKey = "$REQUEST_KEY:second", itemCount = 1))
         insertBidNotice("R25BK00937461", "000")
@@ -334,8 +334,8 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
             ),
         )
 
-        assertThat(activeIndustryIndexCodes()).containsExactly(REQUIRED_INDUSTRY_CODE)
-        assertThat(deletedIndustryIndexCodes()).containsExactly(ALLOWED_INDUSTRY_CODE)
+        assertThat(activeIndustryIndexCodes()).isEmpty()
+        assertThat(deletedIndustryIndexCodes()).isEmpty()
     }
 
     @Test

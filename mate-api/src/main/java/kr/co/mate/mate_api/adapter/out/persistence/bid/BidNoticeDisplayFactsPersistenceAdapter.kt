@@ -41,8 +41,8 @@ internal class BidNoticeDisplayFactsPersistenceAdapter(
                         core,
                         NaraCollectionRunOperation.PARTICIPATION_REGION,
                         enrichment?.participationRegionStatus,
-                        enrichment?.participationRegionCollectionRunId,
-                        enrichment?.participationRegionProcessedAt,
+                        enrichment?.participationRegionPublicationRunId,
+                        enrichment?.participationRegionLastSuccessfulAt,
                     ),
                 licenseLimitCollectionFacts =
                     enrichmentCollectionFacts(
@@ -50,8 +50,8 @@ internal class BidNoticeDisplayFactsPersistenceAdapter(
                         core,
                         NaraCollectionRunOperation.LICENSE_LIMIT,
                         enrichment?.licenseLimitStatus,
-                        enrichment?.licenseLimitCollectionRunId,
-                        enrichment?.licenseLimitProcessedAt,
+                        enrichment?.licenseLimitPublicationRunId,
+                        enrichment?.licenseLimitLastSuccessfulAt,
                     ),
                 baseAmountCollectionFacts = baseAValue?.baseAmountCollectionFacts ?: BidNoticeSectionCollectionFacts(false),
                 aValueCollectionFacts = baseAValue?.aValueCollectionFacts ?: BidNoticeSectionCollectionFacts(false),
@@ -63,9 +63,9 @@ internal class BidNoticeDisplayFactsPersistenceAdapter(
         latestRunId: Long?,
         core: AdminBidNoticeCoreCollectionFacts,
         operation: NaraCollectionRunOperation,
-        contentStatus: BidNoticeEnrichmentStatus?,
-        contentRunId: Long?,
-        processedAt: OffsetDateTime?,
+        attemptStatus: BidNoticeEnrichmentStatus?,
+        publicationRunId: Long?,
+        publishedAt: OffsetDateTime?,
     ): BidNoticeSectionCollectionFacts {
         val operationFacts = latestRunId?.let { core.currentRunOperations[it]?.get(operation) }
         val jobs = latestRunId?.let { core.currentRunJobs[it]?.get(operation) }
@@ -82,10 +82,10 @@ internal class BidNoticeDisplayFactsPersistenceAdapter(
             requestExists = operationFacts != null,
             operationStatus = operationFacts?.status,
             sourceJobStatus = jobStatus,
-            contentStatus = contentStatus,
-            currentAttemptMatchesContent = latestRunId != null && latestRunId == contentRunId,
+            contentStatus = attemptStatus,
+            currentAttemptMatchesContent = latestRunId != null && latestRunId == publicationRunId,
             lastAttemptedAt = operationFacts?.updatedAt,
-            lastSuccessfulAt = processedAt,
+            lastSuccessfulAt = publishedAt,
             sourceVersionAt = null,
         )
     }

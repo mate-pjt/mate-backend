@@ -2,15 +2,14 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNoticeBaseAmountAggregate
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNoticeFilterConditionFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentConditionBuilder
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPATION_REGIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
-import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
 import org.jooq.Condition
 import org.jooq.SortField
 import org.jooq.impl.DSL
@@ -25,6 +24,7 @@ class BidNoticeQuerySpecFactory(
     private val clock: Clock,
     private val adminFilterFactory: AdminBidNoticeFilterConditionFactory,
     private val finalIndustryConditionBuilder: BidNoticeFinalIndustryConditionBuilder,
+    private val participationRegionConditionBuilder: BidNoticeParticipationRegionCurrentConditionBuilder,
 ) {
     /** 공고 공통 조건에 query가 보유한 기존 관리자 확장 조건을 선택적으로 결합한다. */
     fun condition(
@@ -53,7 +53,7 @@ class BidNoticeQuerySpecFactory(
             condition = condition.and(query.progressStates.map { progressCondition(query, it) }.reduce(Condition::or))
         }
         if (query.regionCodes.isNotEmpty()) {
-            condition = condition.and(regionExistsCondition(query.regionCodes))
+            condition = condition.and(participationRegionConditionBuilder.codeExists(query.regionCodes))
         }
         if (query.industryCodes.isNotEmpty()) {
             condition = condition.and(finalIndustryConditionBuilder.codeExists(query.industryCodes))
@@ -122,19 +122,6 @@ class BidNoticeQuerySpecFactory(
                 .where(BID_NOTICE_RESULTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
                 .and(BID_NOTICE_RESULTS.RESULT_STATUS.`in`(RESULT_AVAILABLE_BID_NOTICE_STATUSES.map { it.name }))
                 .and(BID_NOTICE_RESULTS.DELETED_AT.isNull),
-        )
-
-    private fun regionExistsCondition(regionCodes: Set<String>): Condition =
-        DSL.exists(
-            DSL
-                .selectOne()
-                .from(BID_NOTICE_PARTICIPATION_REGIONS)
-                .join(REGIONS)
-                .on(REGIONS.ID.eq(BID_NOTICE_PARTICIPATION_REGIONS.REGION_ID))
-                .where(BID_NOTICE_PARTICIPATION_REGIONS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_PARTICIPATION_REGIONS.DELETED_AT.isNull)
-                .and(REGIONS.DELETED_AT.isNull)
-                .and(REGIONS.CODE.`in`(regionCodes)),
         )
 
     private fun BidNoticePageQuery.normalizedKeyword(): String? = keyword?.trim()?.takeIf { it.isNotEmpty() }

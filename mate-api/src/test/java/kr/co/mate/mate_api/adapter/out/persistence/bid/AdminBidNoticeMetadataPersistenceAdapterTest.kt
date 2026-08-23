@@ -87,16 +87,17 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         }
 
         insertJob("META-TEST-CURRENT-LICENSE-JOB", currentRunId, "LICENSE_LIMIT", "LICENSE_LIMIT", "FAILED", 0, 0, 0)
-        insertJob(
-            "META-TEST-CURRENT-PARTIAL-JOB",
-            currentRunId,
-            "PARTICIPATION_REGION",
-            "PARTICIPATION_REGION",
-            "PARTIALLY_PROCESSED",
-            2,
-            1,
-            1,
-        )
+        val regionJobId =
+            insertJob(
+                "META-TEST-CURRENT-PARTIAL-JOB",
+                currentRunId,
+                "PARTICIPATION_REGION",
+                "PARTICIPATION_REGION",
+                "PARTIALLY_PROCESSED",
+                2,
+                1,
+                1,
+            )
         insertJob(
             "META-TEST-IGNORED-OPERATION-JOB",
             currentRunId,
@@ -111,10 +112,22 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         insertEnrichment(noticeId, "LICENSE_LIMIT", "FETCH_FAILED", NOW.plusMinutes(1), currentRunId)
         insertEnrichment(noticeId, "PARTICIPATION_REGION", "HAS_ROWS", NOW.plusMinutes(2), currentRunId)
         val regionId = jdbcTemplate.queryForObject("SELECT id FROM regions LIMIT 1", Long::class.java)!!
+        val regionPayloadId = insertParticipationRegionPayload(regionJobId, currentRunId, "META-TEST-CURRENT-REGION-PAYLOAD")
         jdbcTemplate.update(
-            "INSERT INTO bid_notice_participation_regions (bid_notice_id, region_id, raw_region_name, mapping_status) VALUES (?, ?, '테스트 지역', 'NEEDS_REVIEW')",
+            "INSERT INTO bid_notice_participation_region_publications " +
+                "(bid_notice_id, outcome, collection_run_id, published_at) VALUES (?, 'HAS_ROWS', ?, ?)",
+            noticeId,
+            currentRunId,
+            NOW.plusMinutes(2),
+        )
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_participation_region_current_items " +
+                "(bid_notice_id, region_id, source_payload_id, raw_region_name, normalized_region_name, " +
+                "mapping_status, limit_sequence_no, display_order) " +
+                "VALUES (?, ?, ?, '테스트 지역', '테스트 지역', 'NEEDS_REVIEW', 1, 1)",
             noticeId,
             regionId,
+            regionPayloadId,
         )
 
         val baseJobId =
@@ -247,6 +260,157 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         assertThat(displayFacts.licenseLimitCollectionFacts.sourceJobStatus?.name).isEqualTo("FAILED")
         assertThat(displayFacts.participationRegionCollectionFacts.currentAttemptMatchesContent).isTrue()
         assertThat(displayFacts.baseAmountCollectionFacts.currentAttemptMatchesContent).isTrue()
+    }
+
+    @Test
+    @DisplayName("지역 성공 A 뒤 실패 B는 현재 실패 상태와 A publication 성공 identity를 분리한다")
+    fun findByBidNoticeIds_regionSuccessThenFailure_separatesAttemptFromPublication() {
+        val noticeId = insertNotice("META-REG-SUCC-FAIL", deleted = false)
+        val successRunId = insertCollectionRun("META-REGION-SUCCESS-RUN")
+        val failureRunId = insertCollectionRun("META-REGION-FAILURE-RUN", status = "PARTIALLY_FAILED")
+        jdbcTemplate.update(
+            "UPDATE nara_collection_runs SET window_start = ?, window_end = ?, started_at = ? WHERE id = ?",
+            NOW.plusHours(2),
+            NOW.plusHours(3),
+            NOW.plusHours(2),
+            failureRunId,
+        )
+        val successCorePayloadId = insertCorePayload("META-REGION-SUCCESS-CORE", successRunId, "2026-08-14T09:10:00+09:00")
+        val failureCorePayloadId = insertCorePayload("META-REGION-FAILURE-CORE", failureRunId, "2026-08-14T11:10:00+09:00")
+        insertRunNotice(successRunId, noticeId, successCorePayloadId)
+        insertRunNotice(failureRunId, noticeId, failureCorePayloadId)
+        jdbcTemplate.update(
+            "INSERT INTO nara_collection_run_operations " +
+                "(collection_run_id, operation, status, error_message, updated_at) " +
+                "VALUES (?, 'PARTICIPATION_REGION', 'PARTIALLY_FAILED', '현재 시도 실패', ?)",
+            failureRunId,
+            NOW.plusHours(3),
+        )
+        insertJob(
+            "META-REGION-FAILURE-JOB",
+            failureRunId,
+            "PARTICIPATION_REGION",
+            "PARTICIPATION_REGION",
+            "FAILED",
+            1,
+            0,
+            1,
+        )
+        insertEnrichment(noticeId, "PARTICIPATION_REGION", "FETCH_FAILED", NOW.plusHours(3), failureRunId)
+        val successRegionJobId =
+            insertJob(
+                "META-REGION-SUCCESS-JOB",
+                successRunId,
+                "PARTICIPATION_REGION",
+                "PARTICIPATION_REGION",
+                "PROCESSED",
+                1,
+                1,
+                0,
+            )
+        val successRegionPayloadId =
+            insertParticipationRegionPayload(successRegionJobId, successRunId, "META-REGION-SUCCESS-PAYLOAD")
+        val regionId = jdbcTemplate.queryForObject("SELECT id FROM regions LIMIT 1", Long::class.java)!!
+        val publishedAt = NOW.plusMinutes(30)
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_participation_region_publications " +
+                "(bid_notice_id, outcome, collection_run_id, published_at) VALUES (?, 'HAS_ROWS', ?, ?)",
+            noticeId,
+            successRunId,
+            publishedAt,
+        )
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_participation_region_current_items " +
+                "(bid_notice_id, region_id, source_payload_id, raw_region_name, normalized_region_name, " +
+                "mapping_status, limit_sequence_no, display_order) " +
+                "VALUES (?, ?, ?, '충청남도', '충청남도', 'NEEDS_REVIEW', 1, 1)",
+            noticeId,
+            regionId,
+            successRegionPayloadId,
+        )
+
+        val facts = factsPort.findByBidNoticeIds(setOf(noticeId)).getValue(noticeId)
+        val displayFacts = displayFactsPort.findDisplayFactsByBidNoticeId(noticeId)!!
+
+        assertThat(facts.participationRegionStatus?.name).isEqualTo("FETCH_FAILED")
+        assertThat(facts.regionMappingReviewCount).isEqualTo(1)
+        assertThat(facts.participationRegionCollectionFacts.contentStatus?.name).isEqualTo("FETCH_FAILED")
+        assertThat(facts.participationRegionCollectionFacts.currentAttemptMatchesContent).isFalse()
+        assertThat(facts.participationRegionCollectionFacts.lastSuccessfulAt).isEqualTo(publishedAt)
+        assertThat(displayFacts.participationRegionCollectionFacts.contentStatus?.name).isEqualTo("FETCH_FAILED")
+        assertThat(displayFacts.participationRegionCollectionFacts.currentAttemptMatchesContent).isFalse()
+        assertThat(displayFacts.participationRegionCollectionFacts.lastSuccessfulAt).isEqualTo(publishedAt)
+    }
+
+    @Test
+    @DisplayName("업종 성공 A 뒤 실패 B는 현재 실패 상태와 A publication 성공 identity를 분리한다")
+    fun findByBidNoticeIds_licenseSuccessThenFailure_separatesAttemptFromPublication() {
+        val noticeId = insertNotice("META-LIC-SUCC-FAIL", deleted = false)
+        val successRunId = insertCollectionRun("META-LICENSE-SUCCESS-RUN")
+        val failureRunId = insertCollectionRun("META-LICENSE-FAILURE-RUN", status = "PARTIALLY_FAILED")
+        jdbcTemplate.update(
+            "UPDATE nara_collection_runs SET window_start = ?, window_end = ?, started_at = ? WHERE id = ?",
+            NOW.plusHours(2),
+            NOW.plusHours(3),
+            NOW.plusHours(2),
+            failureRunId,
+        )
+        val successCorePayloadId = insertCorePayload("META-LICENSE-SUCCESS-CORE", successRunId, "2026-08-14T09:10:00+09:00")
+        val failureCorePayloadId = insertCorePayload("META-LICENSE-FAILURE-CORE", failureRunId, "2026-08-14T11:10:00+09:00")
+        insertRunNotice(successRunId, noticeId, successCorePayloadId)
+        insertRunNotice(failureRunId, noticeId, failureCorePayloadId)
+        jdbcTemplate.update(
+            "INSERT INTO nara_collection_run_operations " +
+                "(collection_run_id, operation, status, error_code, error_message, updated_at) " +
+                "VALUES (?, 'LICENSE_LIMIT', 'FAILED', 'TEST_FAILURE', '현재 시도 실패', ?)",
+            failureRunId,
+            NOW.plusHours(3),
+        )
+        insertJob(
+            "META-LICENSE-FAILURE-JOB",
+            failureRunId,
+            "LICENSE_LIMIT",
+            "LICENSE_LIMIT",
+            "FAILED",
+            1,
+            0,
+            1,
+        )
+        insertEnrichment(noticeId, "LICENSE_LIMIT", "FETCH_FAILED", NOW.plusHours(3), failureRunId)
+        val successLicenseJobId =
+            insertJob(
+                "META-LICENSE-SUCCESS-JOB",
+                successRunId,
+                "LICENSE_LIMIT",
+                "LICENSE_LIMIT",
+                "PROCESSED",
+                1,
+                1,
+                0,
+            )
+        val successLicensePayloadId =
+            insertLicensePayload(successLicenseJobId, successRunId, "META-LICENSE-SUCCESS-PAYLOAD", noticeId)
+        val publishedAt = NOW.plusMinutes(30)
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_license_limit_publications " +
+                "(bid_notice_id, outcome, collection_run_id, source_payload_id, published_at) " +
+                "VALUES (?, 'HAS_ROWS', ?, ?, ?)",
+            noticeId,
+            successRunId,
+            successLicensePayloadId,
+            publishedAt,
+        )
+
+        val facts = factsPort.findByBidNoticeIds(setOf(noticeId)).getValue(noticeId)
+        val displayFacts = displayFactsPort.findDisplayFactsByBidNoticeId(noticeId)!!
+
+        assertThat(facts.licenseLimitStatus?.name).isEqualTo("FETCH_FAILED")
+        assertThat(facts.licenseLimitCollectionFacts.contentStatus?.name).isEqualTo("FETCH_FAILED")
+        assertThat(facts.licenseLimitCollectionFacts.currentAttemptMatchesContent).isFalse()
+        assertThat(facts.licenseLimitCollectionFacts.lastSuccessfulAt).isEqualTo(publishedAt)
+        assertThat(displayFacts.licenseLimitCollectionFacts.contentStatus?.name).isEqualTo("FETCH_FAILED")
+        assertThat(displayFacts.licenseLimitCollectionFacts.currentAttemptMatchesContent).isFalse()
+        assertThat(displayFacts.licenseLimitCollectionFacts.lastSuccessfulAt).isEqualTo(publishedAt)
     }
 
     @Test
@@ -684,6 +848,60 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         updatedAt,
         collectionRunId,
     )
+
+    private fun insertParticipationRegionPayload(
+        jobId: Long,
+        runId: Long,
+        requestKey: String,
+    ): Long {
+        jdbcTemplate.update(
+            "UPDATE nara_source_payload_processing_jobs SET page_no = 1 WHERE id = ?",
+            jobId,
+        )
+        return jdbcTemplate.queryForObject(
+            """
+            INSERT INTO bid_notice_participation_region_source_payloads (
+                processing_job_id,
+                source,
+                operation,
+                request_key,
+                request_params,
+                payload_json,
+                fetched_at,
+                item_count,
+                collection_run_id,
+                collection_operation,
+                request_scope
+            ) VALUES (?, 'NARA', 'test', ?, '{"pageNo":1}'::jsonb, '{}'::jsonb, ?, 1, ?, 'PARTICIPATION_REGION', 'WINDOW')
+            RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+            jobId,
+            requestKey,
+            NOW,
+            runId,
+        )!!
+    }
+
+    private fun insertLicensePayload(
+        jobId: Long,
+        runId: Long,
+        requestKey: String,
+        noticeId: Long,
+    ): Long =
+        jdbcTemplate.queryForObject(
+            "INSERT INTO bid_notice_license_limit_source_payloads " +
+                "(processing_job_id, source, operation, request_key, request_params, payload_json, fetched_at, " +
+                "item_count, raw_bid_ntce_no, raw_bid_ntce_ord, request_scope, collection_run_id, collection_operation) " +
+                "SELECT ?, 'NARA', 'test', ?, '{}'::jsonb, '{}'::jsonb, ?, 1, bid_ntce_no, bid_ntce_ord, " +
+                "'BID_NOTICE', ?, 'LICENSE_LIMIT' FROM bid_notices WHERE id = ? RETURNING id",
+            Long::class.java,
+            jobId,
+            requestKey,
+            NOW,
+            runId,
+            noticeId,
+        )!!
 
     private fun insertBaseAmountTarget(
         runId: Long,

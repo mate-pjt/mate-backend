@@ -5,10 +5,11 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminB
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.quality.AdminBidNoticeQualityResult
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 
 @Service
-@Transactional(readOnly = true)
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 class AdminBidNoticeQualityQueryService(
     private val factsPort: AdminBidNoticeFactsPort,
     private val qualityProjector: AdminBidNoticeQualityProjector,
