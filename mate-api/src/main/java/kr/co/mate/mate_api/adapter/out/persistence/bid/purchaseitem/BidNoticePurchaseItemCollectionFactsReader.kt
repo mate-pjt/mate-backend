@@ -67,6 +67,7 @@ internal class BidNoticePurchaseItemCollectionFactsReader(
                 hasCurrentFailure =
                     target?.outcome == BidNoticePurchaseItemTargetOutcome.EXTERNAL_FAILED ||
                         section?.status == BidNoticeEnrichmentStatus.FETCH_FAILED,
+                latestTargetCollectionRunId = target?.collectionRunId,
                 lastSourceJobStatus = jobStatus,
                 collectionFacts =
                     BidNoticeSectionCollectionFacts(
@@ -89,6 +90,7 @@ internal class BidNoticePurchaseItemCollectionFactsReader(
             .select(
                 BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.BID_NOTICE_ID,
                 BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.ID,
+                BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.COLLECTION_RUN_ID,
                 BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.OUTCOME,
                 BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.RESOLVED_AT,
                 BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.CREATED_AT,
@@ -104,6 +106,11 @@ internal class BidNoticePurchaseItemCollectionFactsReader(
                 {
                     LatestPurchaseTargetFacts(
                         id = requiredAdminFact(it[BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.ID], "구매품목 target ID가 없습니다."),
+                        collectionRunId =
+                            requiredAdminFact(
+                                it[BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.COLLECTION_RUN_ID],
+                                "구매품목 target Run ID가 없습니다.",
+                            ),
                         outcome =
                             adminFactEnum(
                                 requiredAdminFact(it[BID_NOTICE_PURCHASE_ITEM_COLLECTION_TARGETS.OUTCOME], "구매품목 target outcome이 없습니다."),
@@ -148,8 +155,10 @@ internal class BidNoticePurchaseItemCollectionFactsReader(
     }
 }
 
+/** 최신 구매품목 target 식별자와 source Job, 공식 section 상태를 묶은 persistence 조회 결과다. */
 internal data class BidNoticePurchaseItemCollectionFacts(
     val hasCurrentFailure: Boolean,
+    val latestTargetCollectionRunId: Long?,
     val lastSourceJobStatus: NaraSourcePayloadJobStatus?,
     val collectionFacts: BidNoticeSectionCollectionFacts,
     val updatedAt: OffsetDateTime?,
@@ -166,6 +175,7 @@ private data class PurchaseSectionFacts(
 
 private data class LatestPurchaseTargetFacts(
     val id: Long,
+    val collectionRunId: Long,
     val outcome: BidNoticePurchaseItemTargetOutcome,
     val attemptedAt: OffsetDateTime,
 )

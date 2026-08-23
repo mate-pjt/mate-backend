@@ -435,6 +435,144 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("구매품목 operation 진행 중 source Job이 먼저 완료되면 Admin facts는 처리 중으로 표시한다")
+    fun findByBidNoticeIds_runningPurchaseOperationAndProcessedJob_projectsProcessing() {
+        val noticeId = insertNotice("META-RUN-PURCHASE", deleted = false)
+        val runId = insertCollectionRun("META-RUNNING-PURCHASE-RUN", status = "RUNNING")
+        val corePayloadId = insertCorePayload("META-RUNNING-PURCHASE-CORE", runId, "2026-08-14T09:10:00+09:00")
+        insertRunNotice(runId, noticeId, corePayloadId)
+        jdbcTemplate.update(
+            "INSERT INTO nara_collection_run_operations " +
+                "(collection_run_id, operation, status, updated_at) VALUES (?, 'PURCHASE_ITEM', 'RUNNING', ?)",
+            runId,
+            NOW.plusMinutes(10),
+        )
+        val jobId =
+            insertJob(
+                "META-RUNNING-PURCHASE-JOB",
+                runId,
+                "PURCHASE_ITEM",
+                "PURCHASE_ITEM",
+                "PROCESSED",
+                1,
+                1,
+                0,
+                queryType = "BID_NOTICE_NO",
+                businessType = "GOODS",
+            )
+        val targetId =
+            jdbcTemplate.queryForObject(
+                "INSERT INTO bid_notice_purchase_item_collection_targets " +
+                    "(collection_run_id, bid_notice_id, business_type, direct_request_key, outcome, resolved_at) " +
+                    "VALUES (?, ?, 'GOODS', 'META-RUNNING-PURCHASE-REQUEST', 'SOURCE_RECEIVED', ?) RETURNING id",
+                Long::class.java,
+                runId,
+                noticeId,
+                NOW.plusMinutes(11),
+            )!!
+        val payloadId =
+            jdbcTemplate.queryForObject(
+                "INSERT INTO bid_notice_purchase_item_source_payloads " +
+                    "(processing_job_id, request_key, source, source_operation, collection_mode, request_params, " +
+                    "payload_json, fetched_at, collection_run_id, collection_operation, business_type, query_type, " +
+                    "page_no, collection_target_id, target_page_count, item_count) " +
+                    "VALUES (?, 'META-RUNNING-PURCHASE-PAYLOAD', 'NARA', 'GET_PRCHS_PROD_INFO', 'INCREMENTAL', " +
+                    "'{}'::jsonb, '{}'::jsonb, ?, ?, 'PURCHASE_ITEM', 'GOODS', 'BID_NOTICE_NO', 1, ?, 1, 1) RETURNING id",
+                Long::class.java,
+                jobId,
+                NOW.plusMinutes(11),
+                runId,
+                targetId,
+            )!!
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_purchase_item_target_payloads (target_id, source_payload_id) VALUES (?, ?)",
+            targetId,
+            payloadId,
+        )
+
+        val facts = factsPort.findByBidNoticeIds(setOf(noticeId)).getValue(noticeId).purchaseItemCollectionFacts
+        val projected = BidNoticeSectionCollectionPolicy.projectEnrichment(facts)
+
+        assertThat(facts.requestExists).isTrue()
+        assertThat(facts.operationStatus?.name).isEqualTo("RUNNING")
+        assertThat(facts.sourceJobStatus?.name).isEqualTo("PROCESSED")
+        assertThat(facts.contentStatus).isNull()
+        assertThat(facts.currentAttemptMatchesContent).isFalse()
+        assertThat(projected.status.name).isEqualTo("PROCESSING")
+        assertThat(projected.reasonCode.name).isEqualTo("SOURCE_PROCESSING")
+    }
+
+    @Test
+    @DisplayName("최신 Run과 구매품목 target Run이 다르면 새 operation을 이전 content에 결합하지 않는다")
+    fun findByBidNoticeIds_purchaseTargetFromOlderRun_preservesLegacyContent() {
+        val noticeId = insertNotice("META-PURCH-MISMATCH", deleted = false)
+        val targetRunId = insertCollectionRun("META-PURCHASE-TARGET-OLD-RUN")
+        val latestRunId = insertCollectionRun("META-PURCHASE-LATEST-RUN", status = "RUNNING")
+        val oldPayloadId = insertCorePayload("META-PURCHASE-OLD-CORE", targetRunId, "2026-08-14T09:10:00+09:00")
+        val latestPayloadId = insertCorePayload("META-PURCHASE-LATEST-CORE", latestRunId, "2026-08-14T09:20:00+09:00")
+        insertRunNotice(targetRunId, noticeId, oldPayloadId)
+        insertRunNotice(latestRunId, noticeId, latestPayloadId)
+        jdbcTemplate.update(
+            "INSERT INTO nara_collection_run_operations " +
+                "(collection_run_id, operation, status, updated_at) VALUES (?, 'PURCHASE_ITEM', 'RUNNING', ?)",
+            latestRunId,
+            NOW.plusMinutes(20),
+        )
+        val targetId =
+            jdbcTemplate.queryForObject(
+                "INSERT INTO bid_notice_purchase_item_collection_targets " +
+                    "(collection_run_id, bid_notice_id, business_type, direct_request_key, outcome, resolved_at, apply_result) " +
+                    "VALUES (?, ?, 'GOODS', 'META-PURCHASE-OLD-TARGET', 'SOURCE_RECEIVED', ?, 'APPLIED') RETURNING id",
+                Long::class.java,
+                targetRunId,
+                noticeId,
+                NOW.plusMinutes(10),
+            )!!
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_purchase_item_section_states " +
+                "(bid_notice_id, status, applied_target_id, last_attempted_at, collection_run_id, updated_at) " +
+                "VALUES (?, 'HAS_ROWS', ?, ?, ?, ?)",
+            noticeId,
+            targetId,
+            NOW.plusMinutes(10),
+            targetRunId,
+            NOW.plusMinutes(10),
+        )
+
+        val facts = factsPort.findByBidNoticeIds(setOf(noticeId)).getValue(noticeId).purchaseItemCollectionFacts
+        val projected = BidNoticeSectionCollectionPolicy.projectEnrichment(facts)
+
+        assertThat(facts.requestExists).isTrue()
+        assertThat(facts.operationStatus).isNull()
+        assertThat(facts.contentStatus?.name).isEqualTo("HAS_ROWS")
+        assertThat(facts.currentAttemptMatchesContent).isTrue()
+        assertThat(projected.status.name).isEqualTo("SUCCEEDED")
+    }
+
+    @Test
+    @DisplayName("현재 Run에 구매품목 operation만 있고 target이 없으면 미요청 상태를 유지한다")
+    fun findByBidNoticeIds_purchaseOperationWithoutTarget_projectsNotRequested() {
+        val noticeId = insertNotice("META-PURCH-NO-TGT", deleted = false)
+        val runId = insertCollectionRun("META-PURCHASE-NO-TARGET-RUN", status = "RUNNING")
+        val corePayloadId = insertCorePayload("META-PURCHASE-NO-TARGET-CORE", runId, "2026-08-14T09:30:00+09:00")
+        insertRunNotice(runId, noticeId, corePayloadId)
+        jdbcTemplate.update(
+            "INSERT INTO nara_collection_run_operations " +
+                "(collection_run_id, operation, status, updated_at) VALUES (?, 'PURCHASE_ITEM', 'RUNNING', ?)",
+            runId,
+            NOW.plusMinutes(30),
+        )
+
+        val facts = factsPort.findByBidNoticeIds(setOf(noticeId)).getValue(noticeId).purchaseItemCollectionFacts
+        val projected = BidNoticeSectionCollectionPolicy.projectEnrichment(facts)
+
+        assertThat(facts.requestExists).isFalse()
+        assertThat(facts.operationStatus).isNull()
+        assertThat(projected.status.name).isEqualTo("NOT_REQUESTED")
+        assertThat(projected.reasonCode.name).isEqualTo("NO_COLLECTION_REQUEST")
+    }
+
+    @Test
     @DisplayName("기초금액과 A값 facts는 상태 행을 유지하고 soft-delete된 원문과 Job 상태만 제외한다")
     fun findByBidNoticeIds_softDeletedBaseAValueSources_keepsStateAndExcludesJobStatus() {
         val noticeId = insertNotice("META-DEL-SOURCE", deleted = false, bidType = "CONSTRUCTION")
