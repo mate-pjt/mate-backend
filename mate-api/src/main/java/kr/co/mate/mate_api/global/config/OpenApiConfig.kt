@@ -8,6 +8,7 @@ import io.swagger.v3.oas.models.responses.ApiResponse
 import io.swagger.v3.oas.models.security.SecurityRequirement
 import io.swagger.v3.oas.models.security.SecurityScheme
 import kr.co.mate.mate_api.adapter.input.web.auth.BrowserSessionController
+import kr.co.mate.mate_api.adapter.input.web.auth.oauth.GoogleOAuthSessionCompletionController
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import org.springdoc.core.customizers.OperationCustomizer
 import org.springframework.context.annotation.Bean
@@ -46,6 +47,12 @@ class OpenApiConfig {
                             .type(SecurityScheme.Type.APIKEY)
                             .`in`(SecurityScheme.In.COOKIE)
                             .name("mate_refresh_token"),
+                    ).addSecuritySchemes(
+                        OAUTH_COMPLETION_COOKIE_AUTH,
+                        SecurityScheme()
+                            .type(SecurityScheme.Type.APIKEY)
+                            .`in`(SecurityScheme.In.COOKIE)
+                            .name("mate_oauth_session_completion"),
                     ),
             )
 
@@ -90,6 +97,11 @@ class OpenApiConfig {
             return this
         }
 
+        if (handlerMethod.beanType == GoogleOAuthSessionCompletionController::class.java) {
+            addSecurityItem(SecurityRequirement().addList(OAUTH_COMPLETION_COOKIE_AUTH))
+            return this
+        }
+
         return this
     }
 
@@ -116,5 +128,6 @@ class OpenApiConfig {
         private const val BEARER_AUTH = "bearerAuth"
         private const val USER_ACCESS_JWT = "userAccessJwt"
         private const val REFRESH_COOKIE_AUTH = "refreshCookieAuth"
+        private const val OAUTH_COMPLETION_COOKIE_AUTH = "oauthCompletionCookieAuth"
     }
 }

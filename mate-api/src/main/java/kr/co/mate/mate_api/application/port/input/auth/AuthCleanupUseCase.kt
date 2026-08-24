@@ -13,11 +13,11 @@ interface AuthCleanupUseCase {
 data class AuthCleanupResult(
     val executedBatches: Int,
     val maxBatchesReached: Boolean,
-    val stalePendingFailed: Int,
-    val expiredChallenges: Int,
+    val expiredPendingOAuthDeleted: Int,
+    val expiredClaimedOAuthFailed: Int,
+    val retainedOAuthDeleted: Int,
+    val expiredSocialSignupsFailed: Int,
+    val retainedSocialSignupsDeleted: Int,
     val expiredSessionsRevoked: Int,
-    val grantsDeleted: Int,
-    val challengesDeleted: Int,
-    val countersDeleted: Int,
     val sessionsDeleted: Int,
 )

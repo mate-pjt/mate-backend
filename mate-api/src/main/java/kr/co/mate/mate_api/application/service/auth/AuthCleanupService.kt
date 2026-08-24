@@ -25,9 +25,8 @@ class AuthCleanupService(
         val command =
             AuthCleanupBatchCommand(
                 now = now,
-                pendingSendCutoff = now.minus(properties.pendingSendTimeout),
-                challengeRetentionCutoff = now.minus(properties.challengeRetention),
-                counterRetentionCutoff = now.minus(properties.counterRetention),
+                oauthRetentionCutoff = now.minus(properties.oauthRetention),
+                socialSignupRetentionCutoff = now.minus(properties.socialSignupRetention),
                 sessionRetentionCutoff = now.minus(properties.sessionRetention),
                 batchSize = properties.batchSize,
             )
@@ -58,12 +57,12 @@ class AuthCleanupService(
     /** commit된 두 batch의 작업별 처리 건수를 합산한다. */
     private operator fun AuthCleanupBatchResult.plus(other: AuthCleanupBatchResult): AuthCleanupBatchResult =
         AuthCleanupBatchResult(
-            stalePendingFailed + other.stalePendingFailed,
-            expiredChallenges + other.expiredChallenges,
+            expiredPendingOAuthDeleted + other.expiredPendingOAuthDeleted,
+            expiredClaimedOAuthFailed + other.expiredClaimedOAuthFailed,
+            retainedOAuthDeleted + other.retainedOAuthDeleted,
+            expiredSocialSignupsFailed + other.expiredSocialSignupsFailed,
+            retainedSocialSignupsDeleted + other.retainedSocialSignupsDeleted,
             expiredSessionsRevoked + other.expiredSessionsRevoked,
-            grantsDeleted + other.grantsDeleted,
-            challengesDeleted + other.challengesDeleted,
-            countersDeleted + other.countersDeleted,
             sessionsDeleted + other.sessionsDeleted,
         )
 
@@ -75,12 +74,12 @@ class AuthCleanupService(
         AuthCleanupResult(
             executedBatches,
             maxBatchesReached,
-            stalePendingFailed,
-            expiredChallenges,
+            expiredPendingOAuthDeleted,
+            expiredClaimedOAuthFailed,
+            retainedOAuthDeleted,
+            expiredSocialSignupsFailed,
+            retainedSocialSignupsDeleted,
             expiredSessionsRevoked,
-            grantsDeleted,
-            challengesDeleted,
-            countersDeleted,
             sessionsDeleted,
         )
 }

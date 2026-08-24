@@ -3,68 +3,153 @@ package kr.co.mate.mate_api.adapter.out.persistence.auth
 import kr.co.mate.mate_api.application.port.out.auth.AuthCleanupPort
 import kr.co.mate.mate_api.application.port.out.auth.command.AuthCleanupBatchCommand
 import kr.co.mate.mate_api.domain.auth.enums.AccountLoginSessionRevokeReason
-import kr.co.mate.mate_api.domain.auth.enums.EmailVerificationChallengeStatus
+import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationStatus
+import kr.co.mate.mate_api.domain.auth.enums.SocialSignupFailureReason
+import kr.co.mate.mate_api.domain.auth.enums.SocialSignupStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_LOGIN_SESSIONS
-import kr.co.mate.mate_api.generated.jooq.tables.references.AUTH_RATE_LIMIT_COUNTERS
-import kr.co.mate.mate_api.generated.jooq.tables.references.EMAIL_VERIFICATION_CHALLENGES
-import kr.co.mate.mate_api.generated.jooq.tables.references.SIGNUP_GRANTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.OAUTH_AUTHORIZATION_TRANSACTIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.SOCIAL_SIGNUP_TRANSACTIONS
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.util.UUID
 
-/** 인증 테이블의 만료 전이와 retention 삭제를 잠금 대기 없는 bounded query로 수행한다. */
+/** OAuth·소셜 가입·WEB session의 만료 전이와 retention 삭제를 bounded query로 수행한다. */
 @Repository
 class AuthCleanupPersistenceAdapter(
     private val dsl: DSLContext,
 ) : AuthCleanupPort {
-    /** SMTP 결과가 끝내 확정되지 않은 오래된 발송 요청을 재사용 불가능한 SEND_FAILED로 끝낸다. */
-    override fun failStalePending(command: AuthCleanupBatchCommand): Int {
+    /** callback이 시작되지 않은 만료 OAuth 요청을 PKCE 암호문과 함께 삭제한다. */
+    override fun deleteExpiredPendingOAuth(command: AuthCleanupBatchCommand): Int {
         val ids =
             dsl
-                .select(EMAIL_VERIFICATION_CHALLENGES.ID)
-                .from(EMAIL_VERIFICATION_CHALLENGES)
-                .where(EMAIL_VERIFICATION_CHALLENGES.STATUS.eq(EmailVerificationChallengeStatus.PENDING_SEND.name))
-                .and(EMAIL_VERIFICATION_CHALLENGES.REQUESTED_AT.le(command.pendingSendCutoff))
-                .orderBy(EMAIL_VERIFICATION_CHALLENGES.REQUESTED_AT, EMAIL_VERIFICATION_CHALLENGES.ID)
+                .select(OAUTH_AUTHORIZATION_TRANSACTIONS.ID)
+                .from(OAUTH_AUTHORIZATION_TRANSACTIONS)
+                .where(OAUTH_AUTHORIZATION_TRANSACTIONS.STATUS.eq(OAuthAuthorizationStatus.PENDING.name))
+                .and(OAUTH_AUTHORIZATION_TRANSACTIONS.EXPIRES_AT.le(command.now))
+                .orderBy(OAUTH_AUTHORIZATION_TRANSACTIONS.EXPIRES_AT, OAUTH_AUTHORIZATION_TRANSACTIONS.ID)
                 .limit(command.batchSize)
                 .forUpdate()
                 .skipLocked()
-                .fetch(EMAIL_VERIFICATION_CHALLENGES.ID)
+                .fetch(OAUTH_AUTHORIZATION_TRANSACTIONS.ID)
         if (ids.isEmpty()) return 0
 
         return dsl
-            .update(EMAIL_VERIFICATION_CHALLENGES)
-            .set(EMAIL_VERIFICATION_CHALLENGES.CODE_DIGEST, null as String?)
-            .set(EMAIL_VERIFICATION_CHALLENGES.STATUS, EmailVerificationChallengeStatus.SEND_FAILED.name)
-            .set(EMAIL_VERIFICATION_CHALLENGES.COMPLETED_AT, command.now)
-            .set(EMAIL_VERIFICATION_CHALLENGES.UPDATED_AT, command.now)
-            .where(EMAIL_VERIFICATION_CHALLENGES.ID.`in`(ids))
+            .deleteFrom(OAUTH_AUTHORIZATION_TRANSACTIONS)
+            .where(OAUTH_AUTHORIZATION_TRANSACTIONS.ID.`in`(ids))
             .execute()
     }
 
-    /** 유효시간이 지난 SENT challenge를 EXPIRED로 전환하고 code digest를 즉시 제거한다. */
-    override fun expireSentChallenges(command: AuthCleanupBatchCommand): Int {
+    /** 외부 callback 처리 중 유효시간을 넘긴 CLAIMED 요청을 재사용 불가능한 FAILED로 끝낸다. */
+    override fun failExpiredClaimedOAuth(command: AuthCleanupBatchCommand): Int {
         val ids =
             dsl
-                .select(EMAIL_VERIFICATION_CHALLENGES.ID)
-                .from(EMAIL_VERIFICATION_CHALLENGES)
-                .where(EMAIL_VERIFICATION_CHALLENGES.STATUS.eq(EmailVerificationChallengeStatus.SENT.name))
-                .and(EMAIL_VERIFICATION_CHALLENGES.EXPIRES_AT.le(command.now))
-                .orderBy(EMAIL_VERIFICATION_CHALLENGES.EXPIRES_AT, EMAIL_VERIFICATION_CHALLENGES.ID)
+                .select(OAUTH_AUTHORIZATION_TRANSACTIONS.ID)
+                .from(OAUTH_AUTHORIZATION_TRANSACTIONS)
+                .where(OAUTH_AUTHORIZATION_TRANSACTIONS.STATUS.eq(OAuthAuthorizationStatus.CLAIMED.name))
+                .and(OAUTH_AUTHORIZATION_TRANSACTIONS.EXPIRES_AT.le(command.now))
+                .orderBy(OAUTH_AUTHORIZATION_TRANSACTIONS.EXPIRES_AT, OAUTH_AUTHORIZATION_TRANSACTIONS.ID)
                 .limit(command.batchSize)
                 .forUpdate()
                 .skipLocked()
-                .fetch(EMAIL_VERIFICATION_CHALLENGES.ID)
+                .fetch(OAUTH_AUTHORIZATION_TRANSACTIONS.ID)
         if (ids.isEmpty()) return 0
 
         return dsl
-            .update(EMAIL_VERIFICATION_CHALLENGES)
-            .set(EMAIL_VERIFICATION_CHALLENGES.CODE_DIGEST, null as String?)
-            .set(EMAIL_VERIFICATION_CHALLENGES.STATUS, EmailVerificationChallengeStatus.EXPIRED.name)
-            .set(EMAIL_VERIFICATION_CHALLENGES.COMPLETED_AT, command.now)
-            .set(EMAIL_VERIFICATION_CHALLENGES.UPDATED_AT, command.now)
-            .where(EMAIL_VERIFICATION_CHALLENGES.ID.`in`(ids))
+            .update(OAUTH_AUTHORIZATION_TRANSACTIONS)
+            .set(OAUTH_AUTHORIZATION_TRANSACTIONS.STATUS, OAuthAuthorizationStatus.FAILED.name)
+            .set(OAUTH_AUTHORIZATION_TRANSACTIONS.FAILED_AT, command.now)
+            .set(OAUTH_AUTHORIZATION_TRANSACTIONS.UPDATED_AT, command.now)
+            .where(OAUTH_AUTHORIZATION_TRANSACTIONS.ID.`in`(ids))
+            .and(OAUTH_AUTHORIZATION_TRANSACTIONS.STATUS.eq(OAuthAuthorizationStatus.CLAIMED.name))
+            .execute()
+    }
+
+    /** 완료·실패 시각이 OAuth retention cutoff를 지난 terminal 요청을 삭제한다. */
+    override fun deleteRetainedOAuth(command: AuthCleanupBatchCommand): Int {
+        val terminalAt =
+            DSL.coalesce(
+                OAUTH_AUTHORIZATION_TRANSACTIONS.COMPLETED_AT,
+                OAUTH_AUTHORIZATION_TRANSACTIONS.FAILED_AT,
+            )
+        val ids =
+            dsl
+                .select(OAUTH_AUTHORIZATION_TRANSACTIONS.ID)
+                .from(OAUTH_AUTHORIZATION_TRANSACTIONS)
+                .where(
+                    OAUTH_AUTHORIZATION_TRANSACTIONS.STATUS.`in`(
+                        OAuthAuthorizationStatus.COMPLETED.name,
+                        OAuthAuthorizationStatus.FAILED.name,
+                    ),
+                ).and(terminalAt.le(command.oauthRetentionCutoff))
+                .orderBy(terminalAt, OAUTH_AUTHORIZATION_TRANSACTIONS.ID)
+                .limit(command.batchSize)
+                .forUpdate()
+                .skipLocked()
+                .fetch(OAUTH_AUTHORIZATION_TRANSACTIONS.ID)
+        if (ids.isEmpty()) return 0
+
+        return dsl
+            .deleteFrom(OAUTH_AUTHORIZATION_TRANSACTIONS)
+            .where(OAUTH_AUTHORIZATION_TRANSACTIONS.ID.`in`(ids))
+            .execute()
+    }
+
+    /** 만료된 PENDING 가입 거래를 FAILED로 바꾸며 ticket digest를 같은 SQL에서 제거한다. */
+    override fun failExpiredSocialSignups(command: AuthCleanupBatchCommand): Int {
+        val ids =
+            dsl
+                .select(SOCIAL_SIGNUP_TRANSACTIONS.ID)
+                .from(SOCIAL_SIGNUP_TRANSACTIONS)
+                .where(SOCIAL_SIGNUP_TRANSACTIONS.STATUS.eq(SocialSignupStatus.PENDING.name))
+                .and(SOCIAL_SIGNUP_TRANSACTIONS.EXPIRES_AT.le(command.now))
+                .orderBy(SOCIAL_SIGNUP_TRANSACTIONS.EXPIRES_AT, SOCIAL_SIGNUP_TRANSACTIONS.ID)
+                .limit(command.batchSize)
+                .forUpdate()
+                .skipLocked()
+                .fetch(SOCIAL_SIGNUP_TRANSACTIONS.ID)
+        if (ids.isEmpty()) return 0
+
+        return dsl
+            .update(SOCIAL_SIGNUP_TRANSACTIONS)
+            .set(SOCIAL_SIGNUP_TRANSACTIONS.STATUS, SocialSignupStatus.FAILED.name)
+            .set(SOCIAL_SIGNUP_TRANSACTIONS.TOKEN_DIGEST, null as String?)
+            .set(SOCIAL_SIGNUP_TRANSACTIONS.FAILURE_REASON, SocialSignupFailureReason.TICKET_EXPIRED.name)
+            .set(SOCIAL_SIGNUP_TRANSACTIONS.FAILED_AT, command.now)
+            .set(SOCIAL_SIGNUP_TRANSACTIONS.UPDATED_AT, command.now)
+            .where(SOCIAL_SIGNUP_TRANSACTIONS.ID.`in`(ids))
+            .and(SOCIAL_SIGNUP_TRANSACTIONS.STATUS.eq(SocialSignupStatus.PENDING.name))
+            .execute()
+    }
+
+    /** 소비·실패·교체 시각이 retention cutoff를 지난 terminal 가입 거래를 삭제한다. */
+    override fun deleteRetainedSocialSignups(command: AuthCleanupBatchCommand): Int {
+        val terminalAt =
+            DSL.coalesce(
+                SOCIAL_SIGNUP_TRANSACTIONS.CONSUMED_AT,
+                SOCIAL_SIGNUP_TRANSACTIONS.FAILED_AT,
+            )
+        val ids =
+            dsl
+                .select(SOCIAL_SIGNUP_TRANSACTIONS.ID)
+                .from(SOCIAL_SIGNUP_TRANSACTIONS)
+                .where(
+                    SOCIAL_SIGNUP_TRANSACTIONS.STATUS.`in`(
+                        SocialSignupStatus.CONSUMED.name,
+                        SocialSignupStatus.FAILED.name,
+                        SocialSignupStatus.REPLACED.name,
+                    ),
+                ).and(terminalAt.le(command.socialSignupRetentionCutoff))
+                .orderBy(terminalAt, SOCIAL_SIGNUP_TRANSACTIONS.ID)
+                .limit(command.batchSize)
+                .forUpdate()
+                .skipLocked()
+                .fetch(SOCIAL_SIGNUP_TRANSACTIONS.ID)
+        if (ids.isEmpty()) return 0
+
+        return dsl
+            .deleteFrom(SOCIAL_SIGNUP_TRANSACTIONS)
+            .where(SOCIAL_SIGNUP_TRANSACTIONS.ID.`in`(ids))
             .execute()
     }
 
@@ -95,88 +180,7 @@ class AuthCleanupPersistenceAdapter(
             .execute()
     }
 
-    /** 소비·무효화·만료 중 실제 종료 기준이 retention cutoff를 지난 grant를 먼저 삭제한다. */
-    override fun deleteRetainedGrants(command: AuthCleanupBatchCommand): Int {
-        val terminalAt = DSL.coalesce(SIGNUP_GRANTS.CONSUMED_AT, SIGNUP_GRANTS.INVALIDATED_AT, SIGNUP_GRANTS.EXPIRES_AT)
-        val ids =
-            dsl
-                .select(SIGNUP_GRANTS.ID)
-                .from(SIGNUP_GRANTS)
-                .where(terminalAt.le(command.challengeRetentionCutoff))
-                .orderBy(terminalAt, SIGNUP_GRANTS.ID)
-                .limit(command.batchSize)
-                .forUpdate()
-                .skipLocked()
-                .fetch(SIGNUP_GRANTS.ID)
-        if (ids.isEmpty()) return 0
-
-        return dsl.deleteFrom(SIGNUP_GRANTS).where(SIGNUP_GRANTS.ID.`in`(ids)).execute()
-    }
-
-    /** retention을 지난 terminal challenge 중 어떤 grant도 참조하지 않는 행만 삭제한다. */
-    override fun deleteRetainedChallenges(command: AuthCleanupBatchCommand): Int {
-        val terminalStatuses =
-            listOf(
-                EmailVerificationChallengeStatus.VERIFIED,
-                EmailVerificationChallengeStatus.SEND_FAILED,
-                EmailVerificationChallengeStatus.SUPERSEDED,
-                EmailVerificationChallengeStatus.EXPIRED,
-                EmailVerificationChallengeStatus.LOCKED,
-            ).map { it.name }
-        val ids =
-            dsl
-                .select(EMAIL_VERIFICATION_CHALLENGES.ID)
-                .from(EMAIL_VERIFICATION_CHALLENGES)
-                .where(EMAIL_VERIFICATION_CHALLENGES.STATUS.`in`(terminalStatuses))
-                .and(EMAIL_VERIFICATION_CHALLENGES.COMPLETED_AT.le(command.challengeRetentionCutoff))
-                .andNotExists(
-                    DSL
-                        .selectOne()
-                        .from(SIGNUP_GRANTS)
-                        .where(
-                            SIGNUP_GRANTS.VERIFICATION_CHALLENGE_ID.eq(EMAIL_VERIFICATION_CHALLENGES.ID),
-                        ),
-                ).orderBy(EMAIL_VERIFICATION_CHALLENGES.COMPLETED_AT, EMAIL_VERIFICATION_CHALLENGES.ID)
-                .limit(command.batchSize)
-                .forUpdate()
-                .skipLocked()
-                .fetch(EMAIL_VERIFICATION_CHALLENGES.ID)
-        if (ids.isEmpty()) return 0
-
-        return dsl
-            .deleteFrom(EMAIL_VERIFICATION_CHALLENGES)
-            .where(EMAIL_VERIFICATION_CHALLENGES.ID.`in`(ids))
-            .execute()
-    }
-
-    /** window 종료 후 counter retention을 지난 복합 PK를 만료 시각·scope·digest 순으로 삭제한다. */
-    override fun deleteRetainedCounters(command: AuthCleanupBatchCommand): Int {
-        val keys =
-            dsl
-                .select(AUTH_RATE_LIMIT_COUNTERS.SCOPE, AUTH_RATE_LIMIT_COUNTERS.SUBJECT_DIGEST)
-                .from(AUTH_RATE_LIMIT_COUNTERS)
-                .where(AUTH_RATE_LIMIT_COUNTERS.EXPIRES_AT.le(command.counterRetentionCutoff))
-                .orderBy(
-                    AUTH_RATE_LIMIT_COUNTERS.EXPIRES_AT,
-                    AUTH_RATE_LIMIT_COUNTERS.SCOPE,
-                    AUTH_RATE_LIMIT_COUNTERS.SUBJECT_DIGEST,
-                ).limit(command.batchSize)
-                .forUpdate()
-                .skipLocked()
-                .fetch()
-        if (keys.isEmpty()) return 0
-
-        val keyRows = keys.map { DSL.row(it.value1(), it.value2()) }
-        return dsl
-            .deleteFrom(AUTH_RATE_LIMIT_COUNTERS)
-            .where(
-                DSL
-                    .row(AUTH_RATE_LIMIT_COUNTERS.SCOPE, AUTH_RATE_LIMIT_COUNTERS.SUBJECT_DIGEST)
-                    .`in`(keyRows),
-            ).execute()
-    }
-
-    /** retention을 지난 폐기 session 중 다른 session의 replacement 이력으로 참조되지 않는 행만 삭제한다. */
+    /** retention을 지난 폐기 session 중 replacement 이력으로 참조되지 않는 행만 삭제한다. */
     override fun deleteRetainedSessions(command: AuthCleanupBatchCommand): Int {
         val replacement = ACCOUNT_LOGIN_SESSIONS.`as`("replacement")
         val ids =

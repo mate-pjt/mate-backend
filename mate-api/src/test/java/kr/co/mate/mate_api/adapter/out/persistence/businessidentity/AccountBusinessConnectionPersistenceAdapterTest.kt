@@ -695,7 +695,7 @@ class AccountBusinessConnectionPersistenceAdapterTest {
     private fun insertAccount(email: String): Long =
         requireNotNull(
             jdbcTemplate.queryForObject(
-                "INSERT INTO accounts (email, password_hash, status) VALUES (?, 'encoded', 'ACTIVE') RETURNING id",
+                "INSERT INTO accounts (email, status) VALUES (?, 'ACTIVE') RETURNING id",
                 Long::class.java,
                 email,
             ),

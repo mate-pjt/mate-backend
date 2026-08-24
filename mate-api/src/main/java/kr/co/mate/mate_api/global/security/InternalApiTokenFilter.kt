@@ -35,7 +35,7 @@ class InternalApiTokenFilter(
         val configuredToken = properties.ingestionToken.trim()
         val requiresConfiguredToken = request.requestURI == INTERNAL_MAIL_HEALTH_PATH
 
-        // mail health를 제외한 local/dev 내부 API는 optional blank token일 때 기존처럼 자동 인증한다.
+        // 외부 노출될 수 있는 mail health는 optional local 내부 API와 달리 항상 실제 설정 token을 요구한다.
         if (!requiresConfiguredToken && configuredToken.isBlank() && !properties.tokenRequired) {
             authenticateInternalApi()
             filterChain.doFilter(request, response)

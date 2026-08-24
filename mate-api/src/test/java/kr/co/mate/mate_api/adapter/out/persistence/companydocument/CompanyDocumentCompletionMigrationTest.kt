@@ -137,7 +137,7 @@ class CompanyDocumentCompletionMigrationTest {
         val accountId =
             requireNotNull(
                 jdbcTemplate.queryForObject(
-                    "INSERT INTO accounts (email, password_hash, status) VALUES (?, 'encoded', 'ACTIVE') RETURNING id",
+                    "INSERT INTO accounts (email, status) VALUES (?, 'ACTIVE') RETURNING id",
                     Long::class.java,
                     "migration-${UUID.randomUUID()}@example.com",
                 ),

@@ -247,7 +247,7 @@ class CompanyDocumentDeletionPersistenceAdapterTest {
     private fun insertAccount(prefix: String): Long =
         requireNotNull(
             jdbc.queryForObject(
-                "INSERT INTO accounts (email, password_hash, name, status) VALUES (?, 'encoded', ?, 'ACTIVE') RETURNING id",
+                "INSERT INTO accounts (email, name, status) VALUES (?, ?, 'ACTIVE') RETURNING id",
                 Long::class.java,
                 "$prefix-${UUID.randomUUID()}@example.com",
                 prefix.take(20),

@@ -22,18 +22,18 @@ class Slf4jAuthenticationAuditAdapter : AuthenticationAuditPort {
     /** event별 허용된 ID·reason·집계만 메시지로 만들고 원본 command나 credential은 받지 않는다. */
     private fun write(event: AuthenticationAuditEvent) {
         when (event) {
-            is AuthenticationAuditEvent.EmailSendFailed ->
-                AppLog.warn(log, "EMAIL_VERIFICATION_SEND_FAILED", "verificationId=${event.verificationId}")
-            is AuthenticationAuditEvent.EmailRateLimited ->
-                AppLog.warn(log, "EMAIL_VERIFICATION_RATE_LIMITED", "reason=${event.reasonCode}")
-            is AuthenticationAuditEvent.EmailLocked ->
-                AppLog.warn(log, "EMAIL_VERIFICATION_LOCKED", "verificationId=${event.verificationId}")
+            is AuthenticationAuditEvent.OAuthAuthorizationStarted ->
+                AppLog.info(log, "OAUTH_AUTHORIZATION_STARTED", "transactionId=${event.transactionId}")
+            is AuthenticationAuditEvent.OAuthCallbackFailed ->
+                AppLog.warn(
+                    log,
+                    "OAUTH_CALLBACK_FAILED",
+                    "transactionId=${event.transactionId}, type=${event.errorType}",
+                )
             is AuthenticationAuditEvent.SignupCompleted ->
                 AppLog.info(log, "ACCOUNT_SIGNUP_COMPLETED", "accountId=${event.accountId}, sessionId=${event.sessionId}")
             is AuthenticationAuditEvent.LoginSucceeded ->
                 AppLog.info(log, "ACCOUNT_LOGIN_SUCCEEDED", "accountId=${event.accountId}, sessionId=${event.sessionId}")
-            is AuthenticationAuditEvent.LoginFailed ->
-                AppLog.warn(log, "ACCOUNT_LOGIN_FAILED", "reason=${event.reasonCode}")
             is AuthenticationAuditEvent.WebSessionReplaced ->
                 AppLog.info(
                     log,
@@ -55,9 +55,12 @@ class Slf4jAuthenticationAuditAdapter : AuthenticationAuditPort {
                     log,
                     "AUTH_CLEANUP_COMPLETED",
                     "executedBatches=${result.executedBatches}, maxBatchesReached=${result.maxBatchesReached}, " +
-                        "stalePendingFailed=${result.stalePendingFailed}, expiredChallenges=${result.expiredChallenges}, " +
-                        "expiredSessionsRevoked=${result.expiredSessionsRevoked}, grantsDeleted=${result.grantsDeleted}, " +
-                        "challengesDeleted=${result.challengesDeleted}, countersDeleted=${result.countersDeleted}, " +
+                        "expiredPendingOAuthDeleted=${result.expiredPendingOAuthDeleted}, " +
+                        "expiredClaimedOAuthFailed=${result.expiredClaimedOAuthFailed}, " +
+                        "retainedOAuthDeleted=${result.retainedOAuthDeleted}, " +
+                        "expiredSocialSignupsFailed=${result.expiredSocialSignupsFailed}, " +
+                        "retainedSocialSignupsDeleted=${result.retainedSocialSignupsDeleted}, " +
+                        "expiredSessionsRevoked=${result.expiredSessionsRevoked}, " +
                         "sessionsDeleted=${result.sessionsDeleted}",
                 )
             }

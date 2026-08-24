@@ -10,41 +10,48 @@ import org.mockito.Mockito.`when`
 import java.time.OffsetDateTime
 
 class AuthCleanupTransactionServiceTest {
-    private val cleanupPort = mock(AuthCleanupPort::class.java)
-    private val service = AuthCleanupTransactionService(cleanupPort)
+    private val port = mock(AuthCleanupPort::class.java)
+    private val service = AuthCleanupTransactionService(port)
 
     @Test
-    fun `application transaction owns the approved cleanup order and assembles every count`() {
-        `when`(cleanupPort.failStalePending(COMMAND)).thenReturn(1)
-        `when`(cleanupPort.expireSentChallenges(COMMAND)).thenReturn(2)
-        `when`(cleanupPort.revokeExpiredSessions(COMMAND)).thenReturn(3)
-        `when`(cleanupPort.deleteRetainedGrants(COMMAND)).thenReturn(4)
-        `when`(cleanupPort.deleteRetainedChallenges(COMMAND)).thenReturn(5)
-        `when`(cleanupPort.deleteRetainedCounters(COMMAND)).thenReturn(6)
-        `when`(cleanupPort.deleteRetainedSessions(COMMAND)).thenReturn(7)
+    fun `one transaction delegates every bounded lifecycle operation and preserves counts`() {
+        `when`(port.deleteExpiredPendingOAuth(COMMAND)).thenReturn(1)
+        `when`(port.failExpiredClaimedOAuth(COMMAND)).thenReturn(2)
+        `when`(port.deleteRetainedOAuth(COMMAND)).thenReturn(3)
+        `when`(port.failExpiredSocialSignups(COMMAND)).thenReturn(4)
+        `when`(port.deleteRetainedSocialSignups(COMMAND)).thenReturn(5)
+        `when`(port.revokeExpiredSessions(COMMAND)).thenReturn(6)
+        `when`(port.deleteRetainedSessions(COMMAND)).thenReturn(7)
 
         val result = service.cleanupBatch(COMMAND)
 
-        assertThat(result.stalePendingFailed).isEqualTo(1)
-        assertThat(result.expiredChallenges).isEqualTo(2)
-        assertThat(result.expiredSessionsRevoked).isEqualTo(3)
-        assertThat(result.grantsDeleted).isEqualTo(4)
-        assertThat(result.challengesDeleted).isEqualTo(5)
-        assertThat(result.countersDeleted).isEqualTo(6)
+        assertThat(result.expiredPendingOAuthDeleted).isEqualTo(1)
+        assertThat(result.expiredClaimedOAuthFailed).isEqualTo(2)
+        assertThat(result.retainedOAuthDeleted).isEqualTo(3)
+        assertThat(result.expiredSocialSignupsFailed).isEqualTo(4)
+        assertThat(result.retainedSocialSignupsDeleted).isEqualTo(5)
+        assertThat(result.expiredSessionsRevoked).isEqualTo(6)
         assertThat(result.sessionsDeleted).isEqualTo(7)
-        inOrder(cleanupPort).apply {
-            verify(cleanupPort).failStalePending(COMMAND)
-            verify(cleanupPort).expireSentChallenges(COMMAND)
-            verify(cleanupPort).revokeExpiredSessions(COMMAND)
-            verify(cleanupPort).deleteRetainedGrants(COMMAND)
-            verify(cleanupPort).deleteRetainedChallenges(COMMAND)
-            verify(cleanupPort).deleteRetainedCounters(COMMAND)
-            verify(cleanupPort).deleteRetainedSessions(COMMAND)
+        inOrder(port).apply {
+            verify(port).deleteExpiredPendingOAuth(COMMAND)
+            verify(port).failExpiredClaimedOAuth(COMMAND)
+            verify(port).deleteRetainedOAuth(COMMAND)
+            verify(port).failExpiredSocialSignups(COMMAND)
+            verify(port).deleteRetainedSocialSignups(COMMAND)
+            verify(port).revokeExpiredSessions(COMMAND)
+            verify(port).deleteRetainedSessions(COMMAND)
         }
     }
 
     private companion object {
-        private val NOW = OffsetDateTime.parse("2026-08-10T12:00:00Z")
-        private val COMMAND = AuthCleanupBatchCommand(NOW, NOW, NOW, NOW, NOW, 100)
+        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-24T03:00:00Z")
+        val COMMAND =
+            AuthCleanupBatchCommand(
+                now = NOW,
+                oauthRetentionCutoff = NOW.minusDays(7),
+                socialSignupRetentionCutoff = NOW.minusDays(7),
+                sessionRetentionCutoff = NOW.minusDays(365),
+                batchSize = 500,
+            )
     }
 }

@@ -58,7 +58,7 @@ class CompanyProfileWorkerLifecycleMigrationTest {
     fun `V64 backfill은 최신 authoritative snapshot 한 건과 활성 등록 회사 upper bound만 사용한다`() {
         migrateTo63()
         val companyId = insertCompany("7112345678")
-        val accountId = insertAccount()
+        val accountId = insertLegacyAccount()
         insertMembership(accountId, companyId)
         val older = insertProcessedSnapshot(LocalDate.of(2026, 8, 12), "b".repeat(64))
         val latest = insertProcessedSnapshot(LocalDate.of(2026, 8, 13), "c".repeat(64))
@@ -139,6 +139,15 @@ class CompanyProfileWorkerLifecycleMigrationTest {
             .migrate()
 
     private fun insertAccount(): Long =
+        requireNotNull(
+            jdbc.queryForObject(
+                "INSERT INTO accounts(email, status) VALUES (?, 'ACTIVE') RETURNING id",
+                Long::class.java,
+                "worker-${UUID.randomUUID()}@example.com",
+            ),
+        )
+
+    private fun insertLegacyAccount(): Long =
         requireNotNull(
             jdbc.queryForObject(
                 "INSERT INTO accounts(email, password_hash, status) VALUES (?, 'encoded', 'ACTIVE') RETURNING id",

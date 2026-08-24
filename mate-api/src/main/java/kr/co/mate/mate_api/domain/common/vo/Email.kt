@@ -17,7 +17,7 @@ class Email(
             }
 
             val normalized = rawValue.trim().lowercase(Locale.ROOT)
-            if (!EMAIL_PATTERN.matcher(normalized).matches()) {
+            if (normalized.length > MAX_EMAIL_LENGTH || !EMAIL_PATTERN.matcher(normalized).matches()) {
                 throw invalidInput("유효하지 않은 이메일 형식입니다.")
             }
 
@@ -25,6 +25,8 @@ class Email(
         }
 
         private fun invalidInput(message: String): MateException = MateException(GlobalErrorCode.INVALID_INPUT_VALUE, message)
+
+        private const val MAX_EMAIL_LENGTH = 254
     }
 
     fun localPart(): String = value.substringBefore('@')

@@ -61,7 +61,7 @@ class AccountCompanyMembershipMigrationTest {
         ).isZero()
     }
 
-    @DisplayName("V36은 고객 account와 PlatformOperator 스키마를 분리하고 수동 요청 참조를 전환한다")
+    @DisplayName("최신 스키마는 소셜 account와 PlatformOperator credential을 분리하고 수동 요청 참조를 전환한다")
     @Test
     fun migrate_emptyMembers_createsAccountSchemaAndRenamesManualReference() {
         migrateLatest()
@@ -74,13 +74,14 @@ class AccountCompanyMembershipMigrationTest {
         assertThat(sequenceExists("accounts_id_seq")).isTrue()
         assertThat(sequenceExists("members_id_seq")).isFalse()
         assertThat(constraintNames("accounts"))
-            .contains("accounts_pkey", "accounts_email_key", "chk_accounts_status")
+            .contains("accounts_pkey", "chk_accounts_status")
+            .doesNotContain("accounts_email_key")
             .doesNotContain("members_pkey", "members_email_key", "fk_members_company")
         assertThat(columnNames("accounts"))
             .contains(
                 "email",
-                "password_hash",
                 "name",
+                "birth_date",
                 "mobile_phone",
                 "profile_image_url",
                 "email_verified_at",
@@ -92,6 +93,7 @@ class AccountCompanyMembershipMigrationTest {
             ).doesNotContain(
                 "company_id",
                 "password",
+                "password_hash",
                 "phone",
                 "email_verified",
                 "job_title",
@@ -136,9 +138,8 @@ class AccountCompanyMembershipMigrationTest {
             .isInstanceOf(DataAccessException::class.java)
         assertThatThrownBy {
             jdbcTemplate.update(
-                "INSERT INTO accounts (email, password_hash) VALUES (?, ?)",
+                "INSERT INTO accounts (email) VALUES (?)",
                 "missing-status@example.com",
-                "encoded-password",
             )
         }.isInstanceOf(DataAccessException::class.java)
     }
@@ -266,8 +267,8 @@ class AccountCompanyMembershipMigrationTest {
     ): Long =
         jdbcTemplate.queryForObject(
             """
-            INSERT INTO accounts (email, password_hash, status)
-            VALUES (?, 'encoded-password', ?)
+            INSERT INTO accounts (email, status)
+            VALUES (?, ?)
             RETURNING id
             """.trimIndent(),
             Long::class.java,

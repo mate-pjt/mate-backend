@@ -8,6 +8,7 @@ import org.springframework.beans.factory.ObjectProvider
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Import
+import org.springframework.http.HttpMethod
 import org.springframework.security.config.Customizer
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity
@@ -42,8 +43,19 @@ class SecurityConfig {
                 domainAuthorizationConfigurers.forEach { it.configureAuthorization(auth) }
 
                 auth
-                    .requestMatchers("/api/v1/auth/**")
-                    .permitAll()
+                    .requestMatchers(
+                        HttpMethod.GET,
+                        "/api/v1/auth/oauth/google/authorizations",
+                        "/api/v1/auth/oauth/google/callback",
+                        "/api/v1/auth/social-signups/current",
+                    ).permitAll()
+                    .requestMatchers(
+                        HttpMethod.POST,
+                        "/api/v1/auth/social-signups",
+                        "/api/v1/auth/oauth/google/session-completions",
+                        "/api/v1/auth/token/refresh",
+                        "/api/v1/auth/logout",
+                    ).permitAll()
                     .requestMatchers(
                         "/actuator/health",
                         "/actuator/health/liveness",

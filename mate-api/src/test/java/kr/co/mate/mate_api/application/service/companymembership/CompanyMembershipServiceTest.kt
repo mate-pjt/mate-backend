@@ -459,7 +459,6 @@ class CompanyMembershipServiceTest {
         AccountRecord(
             id = id,
             email = Email.of("account-$id@example.com"),
-            passwordHash = "encoded-hash",
             name = null,
             mobilePhone = null,
             profileImageUrl = null,

@@ -37,7 +37,7 @@ class Slf4jAuthenticationAuditAdapterTest {
         assertThat(messages).hasSize(EXPECTED_CODES.size)
         EXPECTED_CODES.forEach { code -> assertThat(messages).anyMatch { it.contains("[$code]") } }
         assertThat(messages.joinToString("\n"))
-            .contains("accountId=7", "sessionId=$SESSION_ID", "executedBatches=2", "reason=SAFE_REASON")
+            .contains("accountId=7", "sessionId=$SESSION_ID", "executedBatches=2", "type=SAFE_REASON")
             .doesNotContain(SECRET, "password=", "digest=", "signupToken=", "refreshToken=", "127.0.0.1")
     }
 
@@ -45,16 +45,14 @@ class Slf4jAuthenticationAuditAdapterTest {
         private const val SECRET = "audit-secret-must-not-appear"
         private val SESSION_ID = UUID.fromString("00000000-0000-0000-0000-000000000071")
         private val PREVIOUS_SESSION_ID = UUID.fromString("00000000-0000-0000-0000-000000000070")
-        private val VERIFICATION_ID = UUID.fromString("00000000-0000-0000-0000-000000000073")
+        private val OAUTH_TRANSACTION_ID = UUID.fromString("00000000-0000-0000-0000-000000000073")
         private val CLEANUP_RESULT = AuthCleanupResult(2, true, 1, 2, 3, 4, 5, 6, 7)
         private val EVENTS =
             listOf(
-                AuthenticationAuditEvent.EmailSendFailed(VERIFICATION_ID),
-                AuthenticationAuditEvent.EmailRateLimited("SAFE_REASON"),
-                AuthenticationAuditEvent.EmailLocked(VERIFICATION_ID),
+                AuthenticationAuditEvent.OAuthAuthorizationStarted(OAUTH_TRANSACTION_ID),
+                AuthenticationAuditEvent.OAuthCallbackFailed(OAUTH_TRANSACTION_ID, "SAFE_REASON"),
                 AuthenticationAuditEvent.SignupCompleted(7, SESSION_ID),
                 AuthenticationAuditEvent.LoginSucceeded(7, SESSION_ID),
-                AuthenticationAuditEvent.LoginFailed("SAFE_REASON"),
                 AuthenticationAuditEvent.WebSessionReplaced(7, PREVIOUS_SESSION_ID, SESSION_ID),
                 AuthenticationAuditEvent.RefreshTokenMismatch(7, SESSION_ID),
                 AuthenticationAuditEvent.LogoutCompleted(7, SESSION_ID),
@@ -63,12 +61,10 @@ class Slf4jAuthenticationAuditAdapterTest {
             )
         private val EXPECTED_CODES =
             listOf(
-                "EMAIL_VERIFICATION_SEND_FAILED",
-                "EMAIL_VERIFICATION_RATE_LIMITED",
-                "EMAIL_VERIFICATION_LOCKED",
+                "OAUTH_AUTHORIZATION_STARTED",
+                "OAUTH_CALLBACK_FAILED",
                 "ACCOUNT_SIGNUP_COMPLETED",
                 "ACCOUNT_LOGIN_SUCCEEDED",
-                "ACCOUNT_LOGIN_FAILED",
                 "ACCOUNT_WEB_SESSION_REPLACED",
                 "AUTH_REFRESH_TOKEN_MISMATCH",
                 "ACCOUNT_LOGOUT_COMPLETED",

@@ -169,7 +169,7 @@ class AccountLoginSessionPersistenceAdapterTest {
 
     private fun insertAccount(email: String): Long =
         jdbcTemplate.queryForObject(
-            "INSERT INTO accounts (email, password_hash, status) VALUES (?, 'hash', 'ACTIVE') RETURNING id",
+            "INSERT INTO accounts (email, status) VALUES (?, 'ACTIVE') RETURNING id",
             Long::class.java,
             email,
         ) ?: error("Account를 저장할 수 없습니다.")
