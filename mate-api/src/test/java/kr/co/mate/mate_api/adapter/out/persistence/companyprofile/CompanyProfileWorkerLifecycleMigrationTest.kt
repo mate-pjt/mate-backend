@@ -23,7 +23,7 @@ class CompanyProfileWorkerLifecycleMigrationTest {
 
     @BeforeEach
     fun setUp() {
-        SharedPostgresTestServers.migration.resetMigrationDatabase()
+        SharedPostgresTestServers.migration.resetMigrationDatabase(64)
         dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         jdbc = JdbcTemplate(dataSource)
     }
@@ -141,7 +141,7 @@ class CompanyProfileWorkerLifecycleMigrationTest {
     private fun insertAccount(): Long =
         requireNotNull(
             jdbc.queryForObject(
-                "INSERT INTO accounts(email, status) VALUES (?, 'ACTIVE') RETURNING id",
+                "INSERT INTO accounts(email, password_hash, status) VALUES (?, 'encoded', 'ACTIVE') RETURNING id",
                 Long::class.java,
                 "worker-${UUID.randomUUID()}@example.com",
             ),

@@ -1,11 +1,11 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companydocument
 
+import kr.co.mate.mate_api.adapter.out.persistence.companymembership.CompanyMembershipPermissionSql
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentDeletionOutcome
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentDeletionPersistencePort
 import kr.co.mate.mate_api.application.port.out.companydocument.DeleteCompanyDocumentPersistenceCommand
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
-import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
-import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
@@ -27,14 +27,12 @@ class CompanyDocumentDeletionPersistenceAdapter(
                 val document =
                     tx
                         .select(
-                            COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID,
-                            COMPANY_DOCUMENTS.COMPANY_ID,
-                            COMPANY_DOCUMENTS.CURRENT_VERSION_ID,
                             COMPANY_DOCUMENTS.STATUS,
                             COMPANY_DOCUMENTS.DELETED_AT,
                             COMPANY_DOCUMENTS.PURGE_AFTER,
                         ).from(COMPANY_DOCUMENTS)
                         .where(COMPANY_DOCUMENTS.ID.eq(command.documentId))
+                        .and(deletionAuthorization(command.accountId))
                         .forUpdate()
                         .fetchOne()
                         ?: return@transactionResult CompanyDocumentDeletionOutcome.NotFound
@@ -43,20 +41,6 @@ class CompanyDocumentDeletionPersistenceAdapter(
                 if (status !in setOf(ACTIVE_STATUS, DELETED_STATUS)) {
                     return@transactionResult CompanyDocumentDeletionOutcome.NotFound
                 }
-                val currentVersionId =
-                    required(document[COMPANY_DOCUMENTS.CURRENT_VERSION_ID], "회사 문서 current version이 없습니다.")
-                if (
-                    !tx.canDelete(
-                        command.accountId,
-                        document[COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID],
-                        document[COMPANY_DOCUMENTS.COMPANY_ID],
-                        command.documentId,
-                        currentVersionId,
-                    )
-                ) {
-                    return@transactionResult CompanyDocumentDeletionOutcome.NotFound
-                }
-
                 when (status) {
                     DELETED_STATUS ->
                         CompanyDocumentDeletionOutcome.Deleted(
@@ -71,36 +55,20 @@ class CompanyDocumentDeletionPersistenceAdapter(
             throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR)
         }
 
-    /** 미귀속 owner 또는 귀속 회사의 ACTIVE ADMIN·current uploader만 삭제할 수 있다. */
-    private fun DSLContext.canDelete(
-        accountId: Long,
-        ownerAccountId: Long?,
-        companyId: Long?,
-        documentId: UUID,
-        currentVersionId: UUID,
-    ): Boolean {
-        if (companyId == null) return ownerAccountId == accountId
-
-        return fetchExists(
-            selectOne()
-                .from(COMPANY_MEMBERSHIPS)
-                .where(COMPANY_MEMBERSHIPS.COMPANY_ID.eq(companyId))
-                .and(COMPANY_MEMBERSHIPS.ACCOUNT_ID.eq(accountId))
-                .and(COMPANY_MEMBERSHIPS.STATUS.eq(ACTIVE_MEMBERSHIP_STATUS))
-                .and(
-                    COMPANY_MEMBERSHIPS.ROLE.eq(ADMIN_ROLE).or(
-                        DSL.exists(
-                            DSL
-                                .selectOne()
-                                .from(COMPANY_DOCUMENT_VERSIONS)
-                                .where(COMPANY_DOCUMENT_VERSIONS.ID.eq(currentVersionId))
-                                .and(COMPANY_DOCUMENT_VERSIONS.DOCUMENT_ID.eq(documentId))
-                                .and(COMPANY_DOCUMENT_VERSIONS.UPLOADER_ACCOUNT_ID.eq(accountId)),
-                        ),
+    /** 미귀속 owner 또는 귀속 회사의 문서관리 leaf를 document lock과 함께 검증한다. */
+    private fun deletionAuthorization(accountId: Long) =
+        COMPANY_DOCUMENTS.COMPANY_ID
+            .isNull
+            .and(COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID.eq(accountId))
+            .or(
+                COMPANY_DOCUMENTS.COMPANY_ID.isNotNull.and(
+                    CompanyMembershipPermissionSql.exists(
+                        COMPANY_DOCUMENTS.COMPANY_ID,
+                        accountId,
+                        CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE,
                     ),
                 ),
-        )
-    }
+            )
 
     /** 한 SQL statement의 DB 현재시각으로 lifecycle 제약과 같은 30일 보존 시각을 저장한다. */
     private fun DSLContext.softDelete(documentId: UUID): CompanyDocumentDeletionOutcome {
@@ -143,7 +111,5 @@ class CompanyDocumentDeletionPersistenceAdapter(
         const val ACTIVE_STATUS = "ACTIVE"
         const val DELETED_STATUS = "DELETED"
         const val PURGE_PENDING_STATE = "PENDING"
-        const val ACTIVE_MEMBERSHIP_STATUS = "ACTIVE"
-        const val ADMIN_ROLE = "ADMIN"
     }
 }

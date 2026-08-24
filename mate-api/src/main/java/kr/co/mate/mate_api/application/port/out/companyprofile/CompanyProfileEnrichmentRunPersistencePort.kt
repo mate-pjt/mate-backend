@@ -7,9 +7,6 @@ import java.util.UUID
 
 /** run과 account-scoped request ledger의 생성·집계 상태를 소유하는 persistence 경계다. */
 interface CompanyProfileEnrichmentRunPersistencePort {
-    /** active company row를 잠그고 존재 여부를 반환한다. */
-    fun lockActiveCompany(companyId: Long): Boolean
-
     /** account-scoped idempotency 요청을 조회한다. */
     fun findRequest(
         accountId: Long,

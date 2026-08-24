@@ -10,10 +10,11 @@ import kr.co.mate.mate_api.application.port.out.auth.AccountLoginSessionPort
 import kr.co.mate.mate_api.application.port.out.auth.AuthenticationSecretPort
 import kr.co.mate.mate_api.application.port.out.auth.command.AccessTokenIssueCommand
 import kr.co.mate.mate_api.application.port.out.auth.result.ParsedRefreshToken
-import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.AuthClientType
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
+import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
 import kr.co.mate.mate_api.global.config.properties.AuthenticationProperties
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -30,10 +31,12 @@ class InitialBrowserSessionCompletionTransactionService(
     private val sessions: AccountLoginSessionPort,
     private val secrets: AuthenticationSecretPort,
     private val accessTokens: AccessTokenIssuerPort,
-    private val memberships: CompanyMembershipPort,
+    private val memberships: CompanyMembershipQueryPort,
     private val properties: AuthenticationProperties,
     private val clock: Clock,
 ) {
+    private val roleResolver = CompanyRoleResolver()
+
     /** account→session 잠금 순서를 지키며 동일 credential의 멱등 완료를 보장한다. */
     @Transactional
     fun complete(prepared: PreparedInitialBrowserSessionCompletion): LoginResult {
@@ -68,7 +71,7 @@ class InitialBrowserSessionCompletionTransactionService(
             AuthenticationAccessToken(issued.value, issued.expiresAt),
             prepared.credential,
             session.refreshExpiresAt,
-            membership?.let { AuthenticationCompanyMembership(it.companyId, it.role) },
+            membership?.let { AuthenticationCompanyMembership(it.companyId, roleResolver.resolve(it.permissions)) },
         )
     }
 }

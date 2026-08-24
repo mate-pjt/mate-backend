@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.service.companyprofile.report.SyntheticPr
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileProposalDecision
 import kr.co.mate.mate_api.global.exception.CompanyProfileProjectionErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.support.companymembership.PermissiveCompanyAuthorizationTestConfiguration
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -29,7 +30,7 @@ import java.util.concurrent.Executors
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Import(TestcontainersConfiguration::class)
+@Import(TestcontainersConfiguration::class, PermissiveCompanyAuthorizationTestConfiguration::class)
 class CompanyProfileReportProjectionPersistenceTest {
     @Autowired
     private lateinit var ingestUseCase: IngestProcurementCompanyReportUseCase

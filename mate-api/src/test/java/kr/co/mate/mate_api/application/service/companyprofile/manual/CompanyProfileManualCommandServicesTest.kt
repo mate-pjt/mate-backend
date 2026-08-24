@@ -1,10 +1,9 @@
 package kr.co.mate.mate_api.application.service.companyprofile.manual
 
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipQueryUseCase
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyCapabilityAssessmentCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyCapabilityAssessmentCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyPublicCertificationCommand
+import kr.co.mate.mate_api.application.port.out.company.CompanyMutationLockPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyCapabilityManualPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyCapabilityManualStoredValue
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyCertificationManualPersistencePort
@@ -13,14 +12,15 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CreateCompanyCapa
 import kr.co.mate.mate_api.application.port.out.companyprofile.DeleteCompanyCapabilityManualPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.UpdateCompanyCapabilityManualPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.UpdateCompanyCertificationManualPersistenceCommand
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileCertificationStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
+import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.support.companymembership.RecordingCompanyAuthorization
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -33,9 +33,28 @@ import java.util.UUID
 
 class CompanyProfileManualCommandServicesTest {
     @Test
+    fun `company lock 실패는 authorization과 manual persistence 전에 404다`() {
+        val port = CapabilityPort()
+        val authorization = membership()
+        val service = CompanyCapabilityManualCommandService(CompanyMutationLockPort { false }, authorization, port, CLOCK)
+
+        val error =
+            assertThrows<MateException> {
+                service.create(
+                    CreateCompanyCapabilityAssessmentCommand(ACCOUNT_ID, COMPANY_ID, 9L, "토공사", BigDecimal.ONE, null, null),
+                )
+            }
+
+        assertThat(error.errorCode).isEqualTo(CompanyErrorCode.COMPANY_NOT_FOUND)
+        assertThat(authorization.calls).isEmpty()
+        assertThat(port.created).isNull()
+    }
+
+    @Test
     fun `capability service는 서울 현재연도와 normalizer를 적용해 persistence command를 전달한다`() {
         val port = CapabilityPort()
-        val service = CompanyCapabilityManualCommandService(membership(), port, CLOCK)
+        val authorization = membership()
+        val service = CompanyCapabilityManualCommandService(LOCKS, authorization, port, CLOCK)
 
         val result =
             service.create(
@@ -60,12 +79,13 @@ class CompanyProfileManualCommandServicesTest {
         assertThat(port.created?.now).isEqualTo(NOW)
         assertThat(result.provenanceType).isEqualTo(CompanyProfileValueSource.ADMIN_MANUAL)
         assertThat(result.snapshotDate).isNull()
+        assertThat(authorization.calls.single().permission).isEqualTo(CompanyPermission.COMPANY_INFORMATION_EDIT)
     }
 
     @Test
     fun `capability invalid value는 port 호출 전 400 domain error다`() {
         val port = CapabilityPort()
-        val service = CompanyCapabilityManualCommandService(membership(), port, CLOCK)
+        val service = CompanyCapabilityManualCommandService(LOCKS, membership(), port, CLOCK)
 
         val error =
             assertThrows<MateException> {
@@ -81,7 +101,7 @@ class CompanyProfileManualCommandServicesTest {
     @Test
     fun `capability expectedVersion zero는 service validation을 통과해 persistence로 전달된다`() {
         val port = CapabilityPort()
-        val service = CompanyCapabilityManualCommandService(membership(), port, CLOCK)
+        val service = CompanyCapabilityManualCommandService(LOCKS, membership(), port, CLOCK)
 
         service.update(
             UpdateCompanyCapabilityAssessmentCommand(
@@ -102,7 +122,7 @@ class CompanyProfileManualCommandServicesTest {
     @Test
     fun `cross company ADMIN은 capability persistence 전에 기존 membership 403이다`() {
         val port = CapabilityPort()
-        val service = CompanyCapabilityManualCommandService(membership(OTHER_COMPANY_ID), port, CLOCK)
+        val service = CompanyCapabilityManualCommandService(LOCKS, membership(OTHER_COMPANY_ID), port, CLOCK)
 
         val error =
             assertThrows<MateException> {
@@ -118,7 +138,8 @@ class CompanyProfileManualCommandServicesTest {
     @Test
     fun `certification service는 explicit null을 UNKNOWN으로 저장한다`() {
         val port = CertificationPort()
-        val service = CompanyCertificationManualCommandService(membership(), port, CLOCK)
+        val authorization = membership()
+        val service = CompanyCertificationManualCommandService(LOCKS, authorization, port, CLOCK)
 
         val result =
             service.update(
@@ -134,12 +155,13 @@ class CompanyProfileManualCommandServicesTest {
         assertThat(port.updated?.status).isEqualTo(CompanyProfileCertificationStatus.UNKNOWN)
         assertThat(result.source).isEqualTo(CompanyProfileValueSource.ADMIN_MANUAL)
         assertThat(result.confirmedAt).isEqualTo(NOW)
+        assertThat(authorization.calls.single().permission).isEqualTo(CompanyPermission.COMPANY_INFORMATION_EDIT)
     }
 
     @Test
     fun `cross company ADMIN은 certification persistence 전에 기존 membership 403이다`() {
         val port = CertificationPort()
-        val service = CompanyCertificationManualCommandService(membership(OTHER_COMPANY_ID), port, CLOCK)
+        val service = CompanyCertificationManualCommandService(LOCKS, membership(OTHER_COMPANY_ID), port, CLOCK)
 
         val error =
             assertThrows<MateException> {
@@ -184,31 +206,7 @@ class CompanyProfileManualCommandServicesTest {
         }
     }
 
-    private fun membership(companyId: Long = COMPANY_ID): CompanyMembershipQueryUseCase =
-        object : CompanyMembershipQueryUseCase {
-            override fun findActive(accountId: Long): CompanyMembershipResult = result(companyId)
-
-            override fun requireRole(
-                accountId: Long,
-                requiredRole: CompanyRole,
-            ): CompanyMembershipResult = result(companyId)
-        }
-
-    private fun result(companyId: Long) =
-        CompanyMembershipResult(
-            1L,
-            ACCOUNT_ID,
-            companyId,
-            CompanyRole.ADMIN,
-            null,
-            null,
-            CompanyMembershipStatus.ACTIVE,
-            NOW,
-            null,
-            null,
-            NOW,
-            NOW,
-        )
+    private fun membership(companyId: Long = COMPANY_ID): RecordingCompanyAuthorization = RecordingCompanyAuthorization(companyId)
 
     private companion object {
         const val ACCOUNT_ID = 41L
@@ -217,6 +215,7 @@ class CompanyProfileManualCommandServicesTest {
         val ASSESSMENT_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000010")
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-15T10:00:00+09:00")
         val CLOCK: Clock = Clock.fixed(Instant.parse("2026-08-15T01:00:00Z"), ZoneOffset.UTC)
+        val LOCKS = CompanyMutationLockPort { true }
         val STORED_CAPABILITY =
             CompanyCapabilityManualStoredValue(ASSESSMENT_ID, 1L, "토공사", BigDecimal("100"), 2026, null, NOW)
     }

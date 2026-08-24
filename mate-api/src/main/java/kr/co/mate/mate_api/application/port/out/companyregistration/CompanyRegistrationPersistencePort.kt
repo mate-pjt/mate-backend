@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.port.out.companyregistration
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
@@ -35,6 +36,7 @@ data class RegisterVerifiedCompanyPersistenceCommand(
     val confirmedProfile: CompanyRegistrationConfirmedProfile,
     val requestedPrimaryIndustryCode: CompanyRegistrationPrimaryIndustryCode,
     val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
+    val positionSelection: CompanyRegistrationPositionSelection,
 ) {
     init {
         require(accountId > 0L) { "Company registration account ID must be positive" }
@@ -51,6 +53,9 @@ sealed interface CompanyRegistrationPersistenceOutcome {
         val companyId: Long,
         val membershipId: Long,
         val replayed: Boolean,
+        val positionId: Long,
+        val positionName: String,
+        val representative: Boolean,
     ) : CompanyRegistrationPersistenceOutcome
 
     data object NotFound : CompanyRegistrationPersistenceOutcome

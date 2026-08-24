@@ -2,29 +2,30 @@ package kr.co.mate.mate_api.application.service.companymembership
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipCommandUseCase
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipCreateCommand
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipRemoveCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipLeaveCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipPositionChangeCommand
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipResult
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipRoleChangeCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipSelfDemotionCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.DeleteCompanyPositionCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.DeleteCompanyPositionUseCase
+import kr.co.mate.mate_api.application.port.input.companymembership.DeletedCompanyPositionResult
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipInsertCommand
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyPositionErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
-import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.assertThrows
-import org.mockito.ArgumentMatchers
-import org.mockito.Mockito.doAnswer
-import org.mockito.Mockito.reset
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import java.time.OffsetDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -38,248 +39,227 @@ class CompanyMembershipServiceConcurrencyTest {
     private lateinit var useCase: CompanyMembershipCommandUseCase
 
     @Autowired
-    private lateinit var jdbcTemplate: JdbcTemplate
+    private lateinit var deletePosition: DeleteCompanyPositionUseCase
 
-    @MockitoSpyBean
-    private lateinit var membershipPort: CompanyMembershipPort
+    @Autowired
+    private lateinit var memberships: CompanyMembershipPort
+
+    @Autowired
+    private lateinit var jdbc: JdbcTemplate
 
     @BeforeEach
     fun setUp() {
-        reset(membershipPort)
-        jdbcTemplate.execute("TRUNCATE TABLE company_memberships, accounts, companies RESTART IDENTITY CASCADE")
-    }
-
-    @AfterEach
-    fun tearDown() {
-        reset(membershipPort)
+        jdbc.execute(
+            "TRUNCATE TABLE company_membership_permissions, company_memberships, company_positions, accounts, companies " +
+                "RESTART IDENTITY CASCADE",
+        )
     }
 
     @Test
-    @DisplayName("같은 Account의 동시 create는 정확히 하나만 성공하고 ACTIVE 소속 하나를 남긴다")
-    fun create_sameAccountConcurrently_onlyOneSucceeds() {
-        val accountId = insertAccount("concurrent-create@example.com")
-        val companyIds = listOf(insertCompany("2000000001"), insertCompany("2000000002"))
-
-        val results =
-            runConcurrently(
-                companyIds.map { companyId ->
-                    {
-                        useCase.create(
-                            CompanyMembershipCreateCommand(
-                                accountId = accountId,
-                                companyId = companyId,
-                                role = CompanyRole.ADMIN,
-                                jobTitle = null,
-                                department = null,
-                            ),
-                        )
-                    }
-                },
-            )
-
-        assertThat(results.count { it.isSuccess }).isOne()
-        assertSingleError(results, CompanyMembershipErrorCode.ACTIVE_COMPANY_MEMBERSHIP_EXISTS)
-        assertThat(activeMembershipCount(accountId)).isOne()
-    }
-
-    @Test
-    @DisplayName("ADMIN 두 명의 동시 자기 강등은 하나만 성공하고 다른 하나는 CM006으로 실패한다")
-    fun changeRole_twoAdminsDemoteThemselvesConcurrently_preservesLastAdmin() {
-        val companyId = insertCompany("2000000003")
-        val firstAccountId = insertAccount("first-admin@example.com")
-        val secondAccountId = insertAccount("second-admin@example.com")
-        val firstMembershipId = insertMembership(firstAccountId, companyId, CompanyRole.ADMIN)
-        val secondMembershipId = insertMembership(secondAccountId, companyId, CompanyRole.ADMIN)
-
-        val results =
-            runConcurrently(
-                listOf(
-                    {
-                        useCase.changeRole(
-                            CompanyMembershipRoleChangeCommand(
-                                actorAccountId = firstAccountId,
-                                membershipId = firstMembershipId,
-                                nextRole = CompanyRole.VIEWER,
-                            ),
-                        )
-                    },
-                    {
-                        useCase.changeRole(
-                            CompanyMembershipRoleChangeCommand(
-                                actorAccountId = secondAccountId,
-                                membershipId = secondMembershipId,
-                                nextRole = CompanyRole.VIEWER,
-                            ),
-                        )
-                    },
-                ),
-            )
-
-        assertThat(results.count { it.isSuccess }).isOne()
-        assertSingleError(results, CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED)
-        assertThat(activeAdminCount(companyId)).isOne()
-    }
-
-    @Test
-    @DisplayName("ADMIN 두 명의 동시 상호 remove는 하나만 성공하고 ADMIN 한 명을 남긴다")
-    fun remove_twoAdminsRemoveEachOtherConcurrently_preservesLastAdmin() {
-        val companyId = insertCompany("2000000004")
-        val firstAccountId = insertAccount("remove-first@example.com")
-        val secondAccountId = insertAccount("remove-second@example.com")
-        val firstMembershipId = insertMembership(firstAccountId, companyId, CompanyRole.ADMIN)
-        val secondMembershipId = insertMembership(secondAccountId, companyId, CompanyRole.ADMIN)
-
-        val results =
-            runConcurrently(
-                listOf(
-                    { useCase.remove(CompanyMembershipRemoveCommand(firstAccountId, secondMembershipId)) },
-                    { useCase.remove(CompanyMembershipRemoveCommand(secondAccountId, firstMembershipId)) },
-                ),
-            )
-
-        assertThat(results.count { it.isSuccess }).isOne()
-        assertThat(results.count { it.isFailure }).isOne()
-        assertThat((results.single { it.isFailure }.exceptionOrNull() as MateException).errorCode)
-            .isEqualTo(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
-        assertThat(activeAdminCount(companyId)).isOne()
-    }
-
-    @Test
-    @DisplayName("조건부 역할 update가 false면 CM002 예외와 함께 같은 transaction의 선행 변경도 롤백한다")
-    fun changeRole_conditionalFalse_rollsBackTransaction() {
-        val companyId = insertCompany("2000000005")
-        val actorAccountId = insertAccount("rollback-admin@example.com")
-        val targetAccountId = insertAccount("rollback-target@example.com")
-        insertMembership(actorAccountId, companyId, CompanyRole.ADMIN)
-        val targetMembershipId = insertMembership(targetAccountId, companyId, CompanyRole.VIEWER)
-        doAnswer {
-            jdbcTemplate.update("UPDATE companies SET company_name = '롤백 대상' WHERE id = ?", companyId)
-            false
-        }.`when`(membershipPort).changeRole(anyPersistenceRoleChangeCommand())
-
-        val exception =
-            assertThrows<MateException> {
-                useCase.changeRole(
-                    CompanyMembershipRoleChangeCommand(
-                        actorAccountId = actorAccountId,
-                        membershipId = targetMembershipId,
-                        nextRole = CompanyRole.AGENT,
-                    ),
-                )
-            }
-
-        assertThat(exception.errorCode).isEqualTo(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_STATE_CONFLICT)
-        assertThat(companyName(companyId)).isEqualTo("테스트 회사")
-        assertThat(membershipRole(targetMembershipId)).isEqualTo(CompanyRole.VIEWER.name)
-    }
-
-    private fun runConcurrently(tasks: List<() -> CompanyMembershipResult>): List<Result<CompanyMembershipResult>> {
-        val ready = CountDownLatch(tasks.size)
+    fun `company lock allows only one of two concurrent admin self-demotions`() {
+        val companyId = insertCompany()
+        insertPosition(companyId, CompanyPositionType.REPRESENTATIVE, "대표자")
+        val positionId = insertPosition(companyId, CompanyPositionType.CUSTOM, "사원")
+        val firstAccount = insertAccount("first-admin@example.com")
+        val secondAccount = insertAccount("second-admin@example.com")
+        val first = memberships.insert(command(firstAccount, companyId, positionId))
+        val second = memberships.insert(command(secondAccount, companyId, positionId))
         val start = CountDownLatch(1)
-        val executor = Executors.newFixedThreadPool(tasks.size)
+        val executor = Executors.newFixedThreadPool(2)
         try {
             val futures =
-                tasks.map { task ->
-                    executor.submit<Result<CompanyMembershipResult>> {
-                        ready.countDown()
-                        check(start.await(10, TimeUnit.SECONDS))
-                        runCatching(task)
+                listOf(first, second).map { membership ->
+                    executor.submit<Any> {
+                        start.await()
+                        try {
+                            useCase.selfDemote(
+                                CompanyMembershipSelfDemotionCommand(
+                                    membership.accountId,
+                                    membership.id,
+                                    membership.version,
+                                    CompanyPermissionPresetRegistry.viewerPermissions.map { it.name },
+                                ),
+                            )
+                        } catch (exception: MateException) {
+                            exception.errorCode
+                        }
                     }
                 }
-            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue()
             start.countDown()
-            return futures.map { it.get(30, TimeUnit.SECONDS) }
+            val outcomes = futures.map { it.get(20, TimeUnit.SECONDS) }
+
+            assertThat(outcomes.count { it == CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED }).isEqualTo(1)
+            val success = outcomes.single { it is CompanyMembershipResult } as CompanyMembershipResult
+            assertThat(success.permissions).containsExactlyInAnyOrderElementsOf(
+                CompanyPermissionPresetRegistry.viewerPermissions,
+            )
+            assertThat(memberships.countActiveAdmins(companyId)).isEqualTo(1)
         } finally {
             start.countDown()
             executor.shutdownNow()
-            assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue()
         }
     }
 
-    private fun assertSingleError(
-        results: List<Result<CompanyMembershipResult>>,
-        expectedErrorCode: CompanyMembershipErrorCode,
-    ) {
-        val failure = results.single { it.isFailure }.exceptionOrNull()
-        assertThat(failure).isInstanceOf(MateException::class.java)
-        assertThat((failure as MateException).errorCode).isEqualTo(expectedErrorCode)
+    @Test
+    fun `company lock allows only one of two concurrent admins to leave`() {
+        val companyId = insertCompany("1000000021")
+        insertPosition(companyId, CompanyPositionType.REPRESENTATIVE, "대표자")
+        val positionId = insertPosition(companyId, CompanyPositionType.CUSTOM, "사원")
+        val first = memberships.insert(command(insertAccount("leave-first@example.com"), companyId, positionId))
+        val second = memberships.insert(command(insertAccount("leave-second@example.com"), companyId, positionId))
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val futures =
+                listOf(first, second).map { membership ->
+                    executor.submit<Any> {
+                        start.await()
+                        try {
+                            useCase.leave(
+                                CompanyMembershipLeaveCommand(
+                                    membership.accountId,
+                                    membership.id,
+                                    membership.version,
+                                ),
+                            )
+                        } catch (exception: MateException) {
+                            exception.errorCode
+                        }
+                    }
+                }
+            start.countDown()
+            val outcomes = futures.map { it.get(20, TimeUnit.SECONDS) }
+
+            assertThat(outcomes.count { it == CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED }).isEqualTo(1)
+            val success = outcomes.single { it is CompanyMembershipResult } as CompanyMembershipResult
+            assertThat(success.status).isEqualTo(CompanyMembershipStatus.LEFT)
+            assertThat(memberships.countActiveAdmins(companyId)).isEqualTo(1)
+        } finally {
+            start.countDown()
+            executor.shutdownNow()
+        }
     }
 
+    @Test
+    fun `position assignment and deletion serialize without leaving an active membership on a deleted position`() {
+        val companyId = insertCompany("1000000022")
+        insertPosition(companyId, CompanyPositionType.REPRESENTATIVE, "대표자")
+        val originalPositionId = insertPosition(companyId, CompanyPositionType.CUSTOM, "사원")
+        val nextPositionId = insertPosition(companyId, CompanyPositionType.CUSTOM, "대리")
+        val actorAccountId = insertAccount("position-admin@example.com")
+        memberships.insert(command(actorAccountId, companyId, originalPositionId))
+        val target =
+            memberships.insert(
+                CompanyMembershipInsertCommand(
+                    insertAccount("position-target@example.com"),
+                    companyId,
+                    originalPositionId,
+                    CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.VIEWER),
+                    NOW,
+                    NOW,
+                ),
+            )
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val assign =
+                executor.submit<Any> {
+                    start.await()
+                    try {
+                        useCase.changePosition(
+                            CompanyMembershipPositionChangeCommand(
+                                actorAccountId,
+                                target.id,
+                                target.version,
+                                nextPositionId,
+                            ),
+                        )
+                    } catch (exception: MateException) {
+                        exception.errorCode
+                    }
+                }
+            val delete =
+                executor.submit<Any> {
+                    start.await()
+                    try {
+                        deletePosition.delete(
+                            DeleteCompanyPositionCommand(actorAccountId, companyId, nextPositionId, 1L),
+                        )
+                    } catch (exception: MateException) {
+                        exception.errorCode
+                    }
+                }
+            start.countDown()
+            val outcomes = listOf(assign.get(20, TimeUnit.SECONDS), delete.get(20, TimeUnit.SECONDS))
+
+            val assignmentWon =
+                outcomes.any { it is CompanyMembershipResult } &&
+                    outcomes.contains(CompanyPositionErrorCode.POSITION_IN_USE)
+            val deletionWon =
+                outcomes.any { it is DeletedCompanyPositionResult } &&
+                    outcomes.contains(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_FOUND)
+            assertThat(assignmentWon || deletionWon).isTrue()
+            assertThat(
+                jdbc.queryForObject(
+                    """
+                    SELECT COUNT(*)
+                    FROM company_memberships membership
+                    JOIN company_positions position ON position.id = membership.position_id
+                    WHERE membership.status = 'ACTIVE' AND position.deleted_at IS NOT NULL
+                    """.trimIndent(),
+                    Int::class.java,
+                ),
+            ).isZero()
+        } finally {
+            start.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    private fun command(
+        accountId: Long,
+        companyId: Long,
+        positionId: Long,
+    ) = CompanyMembershipInsertCommand(
+        accountId,
+        companyId,
+        positionId,
+        CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.ADMIN),
+        NOW,
+        NOW,
+    )
+
     private fun insertAccount(email: String): Long =
-        jdbcTemplate.queryForObject(
+        jdbc.queryForObject(
             "INSERT INTO accounts (email, status) VALUES (?, 'ACTIVE') RETURNING id",
             Long::class.java,
             email,
-        ) ?: error("테스트 Account를 저장할 수 없습니다.")
+        ) ?: error("account")
 
-    private fun insertCompany(businessNumber: String): Long =
-        jdbcTemplate.queryForObject(
+    private fun insertCompany(businessNumber: String = "1000000020"): Long =
+        jdbc.queryForObject(
             """
-            INSERT INTO companies
-                (type, company_name, business_number, representative_name, verification_status)
-            VALUES ('CONSTRUCTION', '테스트 회사', ?, '대표자', 'LEGACY')
-            RETURNING id
+            INSERT INTO companies (type, company_name, business_number, representative_name, verification_status)
+            VALUES ('CONSTRUCTION', '동시성 회사', ?, '대표자', 'LEGACY') RETURNING id
             """.trimIndent(),
             Long::class.java,
             businessNumber,
-        ) ?: error("테스트 Company를 저장할 수 없습니다.")
+        ) ?: error("company")
 
-    private fun insertMembership(
-        accountId: Long,
+    private fun insertPosition(
         companyId: Long,
-        role: CompanyRole,
+        type: CompanyPositionType,
+        name: String,
     ): Long =
-        jdbcTemplate.queryForObject(
-            """
-            INSERT INTO company_memberships (account_id, company_id, role, status, joined_at)
-            VALUES (?, ?, ?, 'ACTIVE', ?)
-            RETURNING id
-            """.trimIndent(),
+        jdbc.queryForObject(
+            "INSERT INTO company_positions (company_id, type, name) VALUES (?, ?, ?) RETURNING id",
             Long::class.java,
-            accountId,
             companyId,
-            role.name,
-            OffsetDateTime.parse("2020-01-01T00:00:00Z"),
-        ) ?: error("테스트 CompanyMembership을 저장할 수 없습니다.")
+            type.name,
+            name,
+        ) ?: error("position")
 
-    private fun activeMembershipCount(accountId: Long): Int =
-        requireNotNull(
-            jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM company_memberships WHERE account_id = ? AND status = 'ACTIVE'",
-                Int::class.java,
-                accountId,
-            ),
-        )
-
-    private fun activeAdminCount(companyId: Long): Int =
-        requireNotNull(
-            jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM company_memberships WHERE company_id = ? AND status = 'ACTIVE' AND role = 'ADMIN'",
-                Int::class.java,
-                companyId,
-            ),
-        )
-
-    private fun companyName(companyId: Long): String =
-        requireNotNull(
-            jdbcTemplate.queryForObject("SELECT company_name FROM companies WHERE id = ?", String::class.java, companyId),
-        )
-
-    private fun membershipRole(membershipId: Long): String =
-        requireNotNull(
-            jdbcTemplate.queryForObject("SELECT role FROM company_memberships WHERE id = ?", String::class.java, membershipId),
-        )
-
-    private fun anyPersistenceRoleChangeCommand():
-        kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipRoleChangeCommand {
-        ArgumentMatchers.any<
-            kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipRoleChangeCommand,
-        >()
-        return kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipRoleChangeCommand(
-            membershipId = 1,
-            expectedRole = CompanyRole.VIEWER,
-            nextRole = CompanyRole.AGENT,
-            updatedAt = OffsetDateTime.parse("2026-08-08T10:00:00Z"),
-        )
+    private companion object {
+        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-24T00:00:00Z")
     }
 }

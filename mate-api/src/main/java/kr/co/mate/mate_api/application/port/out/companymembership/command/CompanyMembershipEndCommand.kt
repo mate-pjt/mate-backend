@@ -5,7 +5,7 @@ import java.time.OffsetDateTime
 
 data class CompanyMembershipEndCommand(
     val membershipId: Long,
-    val joinedAt: OffsetDateTime,
+    val expectedVersion: Long,
     val targetStatus: CompanyMembershipStatus,
     val endedAt: OffsetDateTime,
     val endedByAccountId: Long,

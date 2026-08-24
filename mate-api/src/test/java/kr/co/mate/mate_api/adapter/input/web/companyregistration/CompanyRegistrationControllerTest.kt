@@ -75,7 +75,7 @@ class CompanyRegistrationControllerTest {
         var received: RegisterVerifiedCompanyCommand? = null
         doAnswer { invocation ->
             received = invocation.getArgument(0)
-            RegisteredCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyDocumentVersionStatus.VERIFIED)
+            RegisteredCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyDocumentVersionStatus.VERIFIED, 33L, "대표자", true)
         }.`when`(registerUseCase).register(anyRegisterCommand())
 
         val response =
@@ -101,6 +101,8 @@ class CompanyRegistrationControllerTest {
         assertThat(received?.primaryIndustryCode).isEqualTo("4991")
         assertThat(received?.preferredBidNoticeAmountRange)
             .isEqualTo(PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION)
+        assertThat(received?.representative).isTrue()
+        assertThat(received?.positionName).isNull()
         assertThat(response.response.contentAsString)
             .doesNotContain("businessNumber", "representativeName", "openingDate", "requestDigest", "replayed")
     }
@@ -111,7 +113,7 @@ class CompanyRegistrationControllerTest {
         var received: RegisterVerifiedCompanyCommand? = null
         doAnswer { invocation ->
             received = invocation.getArgument(0)
-            RegisteredCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyDocumentVersionStatus.VERIFIED)
+            RegisteredCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyDocumentVersionStatus.VERIFIED, 33L, "대표자", true)
         }.`when`(registerUseCase).register(anyRegisterCommand())
 
         mockMvc
@@ -132,7 +134,7 @@ class CompanyRegistrationControllerTest {
         var received: RegisterVerifiedCompanyCommand? = null
         doAnswer { invocation ->
             received = invocation.getArgument(0)
-            RegisteredCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyDocumentVersionStatus.VERIFIED)
+            RegisteredCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyDocumentVersionStatus.VERIFIED, 33L, "대표자", true)
         }.`when`(registerUseCase).register(anyRegisterCommand())
 
         mockMvc
@@ -229,6 +231,8 @@ class CompanyRegistrationControllerTest {
             null,
             "4991",
             null,
+            true,
+            null,
         )
     }
 
@@ -251,7 +255,9 @@ class CompanyRegistrationControllerTest {
               "baseAddress":"서울특별시 테스트구",
               "detailAddress":null,
               "telephoneNumber":"02-0000-0000",
-              "primaryIndustryCode":"4991"
+              "primaryIndustryCode":"4991",
+              "representative":true,
+              "positionName":null
             }
             """.trimIndent()
         val REQUEST_WITH_PREFERENCE =

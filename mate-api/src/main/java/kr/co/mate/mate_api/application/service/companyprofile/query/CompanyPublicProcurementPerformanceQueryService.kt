@@ -1,15 +1,14 @@
 package kr.co.mate.mate_api.application.service.companyprofile.query
 
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipQueryUseCase
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyPublicProcurementPerformanceResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyPublicProcurementPerformancesResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicProcurementPerformancesCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicProcurementPerformancesUseCase
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyPublicProcurementPerformanceReadPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyPublicProcurementPerformanceReadQuery
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companyprofile.query.PublicProcurementPerformanceQueryPolicy
-import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyProfileQueryErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -18,17 +17,17 @@ import java.time.Clock
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** 공사실적 ADMIN 권한·서울 현재연도·bounded range를 조정하는 조회 service다. */
+/** 공사실적 조회 leaf·서울 현재연도·bounded range를 조정하는 조회 service다. */
 @Service
 class CompanyPublicProcurementPerformanceQueryService(
-    private val membershipQuery: CompanyMembershipQueryUseCase,
+    private val authorization: CompanyAuthorizationUseCase,
     private val readPort: CompanyPublicProcurementPerformanceReadPort,
     private val clock: Clock,
 ) : GetCompanyPublicProcurementPerformancesUseCase {
     /** 저장 SUCCESS 관측만 읽고 외부 수집은 시작하지 않는다. */
     @Transactional(readOnly = true)
     override fun get(command: GetCompanyPublicProcurementPerformancesCommand): CompanyPublicProcurementPerformancesResult {
-        requireCompanyAdmin(command.accountId, command.companyId)
+        authorization.requirePermission(command.accountId, command.companyId, CompanyPermission.COMPANY_INFORMATION_VIEW)
         val currentYear = LocalDate.ofInstant(clock.instant(), SEOUL).year
         val range =
             PublicProcurementPerformanceQueryPolicy.resolve(command.fromYear, command.toYear, currentYear)
@@ -63,14 +62,6 @@ class CompanyPublicProcurementPerformanceQueryService(
                     )
                 },
         )
-    }
-
-    private fun requireCompanyAdmin(
-        accountId: Long,
-        companyId: Long,
-    ) {
-        val membership = membershipQuery.requireRole(accountId, CompanyRole.ADMIN)
-        if (membership.companyId != companyId) throw MateException(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
     }
 
     private companion object {

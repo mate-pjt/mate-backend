@@ -18,6 +18,7 @@ import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepTyp
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
 import kr.co.mate.mate_api.global.exception.CompanyProfileEnrichmentErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.support.companymembership.insertCompanyMembershipFixture
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
@@ -131,15 +132,11 @@ class CompanyProfileEnrichmentLifecyclePersistenceTest {
             changedAt,
             accountId,
         )
-        jdbc.update(
-            """
-            INSERT INTO company_memberships(account_id, company_id, role, status, joined_at, created_at, updated_at)
-            VALUES (?, ?, 'ADMIN', 'ACTIVE', ?, ?, ?)
-            """.trimIndent(),
+        jdbc.insertCompanyMembershipFixture(
             accountId,
             secondCompanyId,
-            changedAt,
-            changedAt,
+            "ADMIN",
+            "ACTIVE",
             changedAt,
         )
 
@@ -431,15 +428,11 @@ class CompanyProfileEnrichmentLifecyclePersistenceTest {
     private fun insertAdmin(companyId: Long): Long {
         val accountId = insertAccount()
         val now = OffsetDateTime.now()
-        jdbc.update(
-            """
-            INSERT INTO company_memberships(account_id, company_id, role, status, joined_at, created_at, updated_at)
-            VALUES (?, ?, 'ADMIN', 'ACTIVE', ?, ?, ?)
-            """.trimIndent(),
+        jdbc.insertCompanyMembershipFixture(
             accountId,
             companyId,
-            now,
-            now,
+            "ADMIN",
+            "ACTIVE",
             now,
         )
         return accountId

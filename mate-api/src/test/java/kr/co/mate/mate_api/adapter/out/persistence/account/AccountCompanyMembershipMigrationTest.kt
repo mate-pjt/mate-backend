@@ -182,7 +182,7 @@ class AccountCompanyMembershipMigrationTest {
     @DisplayName("V36 company membership 제약은 상태 수명주기와 계정당 활성 소속 하나를 보장한다")
     @Test
     fun migrate_emptyMembers_enforcesMembershipLifecycleAndIndexes() {
-        migrateLatest()
+        migrateTo(36)
         val accountId = insertAccount("membership@example.com", "ACTIVE")
         val endingAccountId = insertAccount("ending-account@example.com", "ACTIVE")
         val firstCompanyId = insertCompany("1000000002")
@@ -229,6 +229,61 @@ class AccountCompanyMembershipMigrationTest {
             .isInstanceOf(DataAccessException::class.java)
     }
 
+    @DisplayName("최신 company membership은 position과 leaf permission만 저장한다")
+    @Test
+    fun migrate_latestMembership_usesPositionAndPermissionContract() {
+        migrateLatest()
+        val accountId = insertAccount("latest-membership@example.com", "ACTIVE")
+        val companyId = insertCompany("1000000004")
+        val positionId =
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO company_positions (company_id, type, name)
+                VALUES (?, 'CUSTOM', '사원')
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                companyId,
+            ) ?: error("최신 소속 직급을 저장할 수 없습니다.")
+        val membershipId =
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO company_memberships
+                    (account_id, company_id, position_id, version, status, joined_at)
+                VALUES (?, ?, ?, 1, 'ACTIVE', '2026-08-07T10:00:00+09:00')
+                RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                accountId,
+                companyId,
+                positionId,
+            ) ?: error("최신 소속을 저장할 수 없습니다.")
+        listOf("COMPANY_INFORMATION_VIEW", "COMPANY_MEMBER_LIST_VIEW").forEach { permissionCode ->
+            jdbcTemplate.update(
+                """
+                INSERT INTO company_membership_permissions (membership_id, permission_code, created_at)
+                VALUES (?, ?, CURRENT_TIMESTAMP)
+                """.trimIndent(),
+                membershipId,
+                permissionCode,
+            )
+        }
+
+        assertThat(columnNames("company_memberships"))
+            .contains("position_id", "version")
+            .doesNotContain("role", "job_title", "department")
+        assertThat(indexNames("company_memberships"))
+            .contains("uq_company_memberships_active_account", "idx_company_memberships_account_status")
+            .doesNotContain("idx_company_memberships_company_status_role")
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_membership_permissions WHERE membership_id = ?",
+                Int::class.java,
+                membershipId,
+            ),
+        ).isEqualTo(2)
+    }
+
     private fun insertCompany(businessNumber: String): Long {
         val hasVerificationStatus = "verification_status" in columnNames("companies")
         val sql =
@@ -264,17 +319,25 @@ class AccountCompanyMembershipMigrationTest {
     private fun insertAccount(
         email: String,
         status: String,
-    ): Long =
-        jdbcTemplate.queryForObject(
-            """
-            INSERT INTO accounts (email, status)
-            VALUES (?, ?)
-            RETURNING id
-            """.trimIndent(),
-            Long::class.java,
-            email,
-            status,
-        ) ?: error("마이그레이션 테스트 account를 저장할 수 없습니다.")
+    ): Long {
+        val accountId =
+            if ("password_hash" in columnNames("accounts")) {
+                jdbcTemplate.queryForObject(
+                    "INSERT INTO accounts (email, password_hash, status) VALUES (?, 'encoded', ?) RETURNING id",
+                    Long::class.java,
+                    email,
+                    status,
+                )
+            } else {
+                jdbcTemplate.queryForObject(
+                    "INSERT INTO accounts (email, status) VALUES (?, ?) RETURNING id",
+                    Long::class.java,
+                    email,
+                    status,
+                )
+            }
+        return accountId ?: error("마이그레이션 테스트 account를 저장할 수 없습니다.")
+    }
 
     private fun insertPlatformOperator(
         loginId: String,

@@ -74,8 +74,10 @@ class CompanyRegistrationPersistenceAdapterTest {
                        AND c.opening_date = DATE '2020-01-01'
                        AND c.verification_status = 'VERIFIED'
                        AND c.preferred_bid_notice_amount_range IS NULL
-                       AND m.role = 'ADMIN'
                        AND m.status = 'ACTIVE'
+                       AND p.type = 'REPRESENTATIVE'
+                       AND p.name = '대표자'
+                       AND (SELECT COUNT(*) FROM company_membership_permissions mp WHERE mp.membership_id = m.id) = 15
                        AND d.company_id = c.id
                        AND v.status = 'VERIFIED'
                        AND bi.status = 'VERIFIED'
@@ -94,6 +96,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                        AND rr.created_at = rr.completed_at
                 FROM companies c
                 JOIN company_memberships m ON m.company_id = c.id
+                JOIN company_positions p ON p.id = m.position_id AND p.company_id = c.id
                 JOIN company_documents d ON d.id = ?
                 JOIN company_document_versions v ON v.id = ?
                 JOIN business_identities bi ON bi.business_number = c.business_number
@@ -107,7 +110,31 @@ class CompanyRegistrationPersistenceAdapterTest {
         ).isTrue()
         assertThat(count("companies")).isEqualTo(1)
         assertThat(count("company_memberships")).isEqualTo(1)
+        assertThat(count("company_positions")).isEqualTo(1)
+        assertThat(count("company_membership_permissions")).isEqualTo(15)
         assertThat(count("company_registration_requests")).isEqualTo(1)
+    }
+
+    @Test
+    fun `대표자가 아니면 system 대표자와 선택한 custom 직급을 만들고 최초 full permission ADMIN을 배정한다`() {
+        val fixture = insertAcceptedProposal("custom-position@example.com")
+
+        val registered =
+            port.register(
+                command(fixture, representative = false, positionName = "팀장"),
+            ) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(registered.representative).isFalse()
+        assertThat(registered.positionName).isEqualTo("팀장")
+        assertThat(count("company_positions")).isEqualTo(2)
+        assertThat(count("company_membership_permissions")).isEqualTo(15)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT type = 'CUSTOM' FROM company_positions WHERE id = ?",
+                Boolean::class.java,
+                registered.positionId,
+            ),
+        ).isTrue()
     }
 
     @Test
@@ -131,7 +158,17 @@ class CompanyRegistrationPersistenceAdapterTest {
         ).isEqualTo("FROM_100_MILLION_TO_500_MILLION")
         assertThat(
             jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM company_memberships WHERE company_id = ? AND role = 'ADMIN' AND status = 'ACTIVE'",
+                """
+                SELECT COUNT(*)
+                FROM company_memberships membership
+                WHERE membership.company_id = ?
+                  AND membership.status = 'ACTIVE'
+                  AND (
+                      SELECT COUNT(*)
+                      FROM company_membership_permissions permission
+                      WHERE permission.membership_id = membership.id
+                  ) = 15
+                """.trimIndent(),
                 Long::class.java,
                 registered.companyId,
             ),
@@ -195,6 +232,24 @@ class CompanyRegistrationPersistenceAdapterTest {
                 fixture,
                 idempotencyKey = key,
                 preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.AT_LEAST_5_BILLION,
+            )
+
+        assertThat(port.register(different)).isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
+        assertThat(count("companies")).isEqualTo(1)
+    }
+
+    @Test
+    fun `같은 key에서 대표자 선택이 달라지면 기존 등록 결과를 replay하지 않는다`() {
+        val fixture = insertAcceptedProposal("position-idempotency@example.com")
+        val key = UUID.randomUUID()
+        port.register(command(fixture, idempotencyKey = key))
+
+        val different =
+            command(
+                fixture,
+                idempotencyKey = key,
+                representative = false,
+                positionName = "사원",
             )
 
         assertThat(port.register(different)).isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
@@ -469,11 +524,24 @@ class CompanyRegistrationPersistenceAdapterTest {
         primaryIndustryCode: String = "4991",
         revision: Int = 1,
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange? = null,
+        representative: Boolean = true,
+        positionName: String? = null,
     ): RegisterVerifiedCompanyPersistenceCommand {
         val proposalId = CompanyRegistrationProposalId(fixture.proposalId)
         val proposalRevision = CompanyRegistrationProposalRevision(revision)
         val profile = CompanyRegistrationConfirmedProfile(companyName, "서울특별시 테스트구", null, "02-0000-0000")
         val industryCode = CompanyRegistrationPrimaryIndustryCode.of(primaryIndustryCode)
+        val positionSelection =
+            kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection(
+                representative,
+                if (representative) {
+                    kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
+                        .representative()
+                } else {
+                    kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
+                        .custom(requireNotNull(positionName))
+                },
+            )
         return RegisterVerifiedCompanyPersistenceCommand(
             fixture.accountId,
             idempotencyKey,
@@ -485,6 +553,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                 profile,
                 industryCode,
                 preferredBidNoticeAmountRange,
+                positionSelection,
             ),
             proposalId,
             proposalRevision,
@@ -493,6 +562,7 @@ class CompanyRegistrationPersistenceAdapterTest {
             profile,
             industryCode,
             preferredBidNoticeAmountRange,
+            positionSelection,
         )
     }
 

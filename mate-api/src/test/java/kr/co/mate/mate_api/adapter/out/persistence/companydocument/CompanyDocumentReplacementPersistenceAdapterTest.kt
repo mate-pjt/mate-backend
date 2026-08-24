@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentU
 import kr.co.mate.mate_api.application.port.out.companydocument.CompleteCompanyDocumentQuarantinePurgeCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.InitialCompanyDocumentSaveCommand
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentUpload
+import kr.co.mate.mate_api.support.companymembership.insertCompanyMembershipFixture
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.jooq.DSLContext
@@ -388,7 +389,7 @@ class CompanyDocumentReplacementPersistenceAdapterTest {
     }
 
     @Test
-    fun `회사 귀속 후 ACTIVE ADMIN과 current uploader만 생성하고 viewer와 LEFT는 not found다`() {
+    fun `회사 귀속 후 문서관리 leaf만 생성하고 current uploader viewer LEFT는 not found다`() {
         val admin = insertAccount("admin")
         val viewer = insertAccount("viewer")
         val left = insertAccount("left")
@@ -400,6 +401,11 @@ class CompanyDocumentReplacementPersistenceAdapterTest {
         insertMembership(viewer, companyId, "VIEWER", "ACTIVE")
         insertMembership(left, companyId, "ADMIN", "LEFT")
 
+        assertThat(
+            replacementPort.createOrFindCandidate(
+                replacement(current.documentId, current.versionId, UUID.randomUUID(), ownerId),
+            ),
+        ).isEqualTo(CompanyDocumentReplacementOutcome.NotFound)
         assertThat(
             replacementPort.createOrFindCandidate(
                 replacement(current.documentId, current.versionId, UUID.randomUUID(), viewer),
@@ -604,23 +610,13 @@ class CompanyDocumentReplacementPersistenceAdapterTest {
         role: String,
         status: String,
     ) {
-        val endedAt = if (status == "ACTIVE") null else NOW
-        val endedBy = if (status == "ACTIVE") null else ownerId
-        jdbc.update(
-            """
-            INSERT INTO company_memberships
-                (account_id, company_id, role, status, joined_at, ended_at, ended_by_account_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """.trimIndent(),
+        jdbc.insertCompanyMembershipFixture(
             accountId,
             companyId,
             role,
             status,
-            NOW.minusDays(1),
-            endedAt,
-            endedBy,
-            NOW.minusDays(1),
             NOW,
+            ownerId,
         )
     }
 

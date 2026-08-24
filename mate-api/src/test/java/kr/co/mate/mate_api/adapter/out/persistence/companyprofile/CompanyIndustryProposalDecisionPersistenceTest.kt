@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalConflictReason
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalItemDecisionCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyCapabilityProposalDecisionPort
@@ -26,6 +27,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.mockito.Mockito.mock
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -460,6 +462,7 @@ class CompanyIndustryProposalDecisionPersistenceTest {
 
     private fun fixedPastDecisionTransaction(): CompanyProfileProposalDecisionTransactionService =
         CompanyProfileProposalDecisionTransactionService(
+            mock(CompanyAuthorizationUseCase::class.java),
             decisionStatePort,
             aggregatePort,
             capabilityDecisionPort,

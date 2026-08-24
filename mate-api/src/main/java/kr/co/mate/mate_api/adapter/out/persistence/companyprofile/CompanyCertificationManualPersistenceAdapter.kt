@@ -8,10 +8,8 @@ import kr.co.mate.mate_api.domain.companyprofile.CompanyCertificationManualPlan
 import kr.co.mate.mate_api.domain.companyprofile.CompanyCertificationManualPolicy
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileCertificationStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
-import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PUBLIC_CERTIFICATION_VALUES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PUBLIC_CERTIFICATION_VALUE_HISTORY
-import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -31,7 +29,6 @@ class CompanyCertificationManualPersistenceAdapter(
 ) : CompanyCertificationManualPersistencePort {
     override fun update(command: UpdateCompanyCertificationManualPersistenceCommand): CompanyCertificationManualStoredValue =
         mapKnownConstraints {
-            lockCompany(command.companyId)
             val current = lockCurrent(command)
             when (val plan = CompanyCertificationManualPolicy.plan(current, command.expectedVersion, command.status)) {
                 is CompanyCertificationManualPlan.Insert -> insert(command, plan.status)
@@ -152,18 +149,6 @@ class CompanyCertificationManualPersistenceAdapter(
             .set(COMPANY_PUBLIC_CERTIFICATION_VALUE_HISTORY.VALID_FROM, command.now)
             .set(COMPANY_PUBLIC_CERTIFICATION_VALUE_HISTORY.CREATED_AT, command.now)
             .execute()
-    }
-
-    private fun lockCompany(companyId: Long) {
-        val found =
-            dsl
-                .select(COMPANIES.ID)
-                .from(COMPANIES)
-                .where(COMPANIES.ID.eq(companyId))
-                .and(COMPANIES.DELETED_AT.isNull)
-                .forUpdate()
-                .fetchOne()
-        if (found == null) fail(CompanyErrorCode.COMPANY_NOT_FOUND)
     }
 
     private fun lockCurrent(command: UpdateCompanyCertificationManualPersistenceCommand): CompanyCertificationManualCurrent? =

@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import org.assertj.core.api.Assertions.assertThat
 import org.hamcrest.Matchers.containsInAnyOrder
+import org.hamcrest.Matchers.containsString
 import org.hamcrest.Matchers.hasItem
 import org.hamcrest.Matchers.hasItems
 import org.junit.jupiter.api.DisplayName
@@ -289,6 +290,67 @@ class OpenApiConfigTest {
             "/api/v1/auth/email-verifications",
             "/api/v1/auth/email-verifications/{verificationId}/resend",
             "/api/v1/auth/email-verifications/{verificationId}/confirm",
+        )
+    }
+
+    @Test
+    fun `permission definition과 position OpenAPI는 user JWT와 승인된 DTO만 노출한다`() {
+        val positionCollection = "$.paths['/api/v1/companies/{companyId}/positions']"
+        val positionItem = "$.paths['/api/v1/companies/{companyId}/positions/{positionId}']"
+
+        mockMvc
+            .perform(get("/v3/api-docs"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.paths['/api/v1/company-permission-definitions'].get.security[0].userAccessJwt").exists())
+            .andExpect(jsonPath("$positionCollection.get.security[0].userAccessJwt").exists())
+            .andExpect(jsonPath("$positionCollection.post.security[0].userAccessJwt").exists())
+            .andExpect(jsonPath("$positionItem.patch.security[0].userAccessJwt").exists())
+            .andExpect(jsonPath("$positionItem.delete.security[0].userAccessJwt").exists())
+            .andExpect(
+                jsonPath("$.components.schemas.CompanyPermissionDefinitionResponse.required")
+                    .value(hasItems("catalogVersion", "categories", "presets")),
+            ).andExpect(
+                jsonPath("$.components.schemas.CompanyPositionResponse.required")
+                    .value(hasItems("id", "name", "type", "system", "version", "createdAt", "updatedAt")),
+            ).andExpect(jsonPath("$.components.schemas.CompanyPositionResponse.properties.companyId").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.CompanyPositionResponse.properties.permissions").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.CreateCompanyPositionRequest.properties.name.minLength").value(1))
+            .andExpect(jsonPath("$.components.schemas.CreateCompanyPositionRequest.properties.name.maxLength").value(30))
+            .andExpect(
+                jsonPath("$.components.schemas.CreateCompanyPositionRequest.properties.name.description")
+                    .value("trim 후 1~30자, 제어문자 금지, 대표자 예약"),
+            ).andExpect(jsonPath("$.components.schemas.RenameCompanyPositionRequest.properties.name.minLength").value(1))
+            .andExpect(jsonPath("$.components.schemas.RenameCompanyPositionRequest.properties.name.maxLength").value(30))
+            .andExpect(jsonPath("$positionCollection.post.responses['400'].description").value(containsString("입력값 오류")))
+            .andExpect(jsonPath("$positionCollection.post.responses['404'].description").value(containsString("회사")))
+            .andExpect(jsonPath("$positionCollection.post.responses['409'].description").value(containsString("CP002")))
+            .andExpect(jsonPath("$positionItem.patch.responses['400'].description").value(containsString("입력값 오류")))
+            .andExpect(jsonPath("$positionItem.patch.responses['404'].description").value(containsString("CP001")))
+            .andExpect(jsonPath("$positionItem.patch.responses['409'].description").value(containsString("CP002")))
+            .andExpect(jsonPath("$positionItem.patch.responses['409'].description").value(containsString("CP003")))
+            .andExpect(jsonPath("$positionItem.patch.responses['409'].description").value(containsString("CP005")))
+            .andExpect(jsonPath("$positionItem.delete.responses['400'].description").value(containsString("입력값 오류")))
+            .andExpect(jsonPath("$positionItem.delete.responses['404'].description").value(containsString("CP001")))
+            .andExpect(jsonPath("$positionItem.delete.responses['409'].description").value(containsString("CP003")))
+            .andExpect(jsonPath("$positionItem.delete.responses['409'].description").value(containsString("CP004")))
+            .andExpect(jsonPath("$positionItem.delete.responses['409'].description").value(containsString("CP005")))
+            .andExpect(
+                jsonPath("$positionItem.delete.parameters[?(@.name == 'expectedVersion')].required")
+                    .value(hasItem(true)),
+            )
+    }
+
+    @Test
+    fun `MAT-144는 membership과 approval mutation MVC endpoint를 노출하지 않는다`() {
+        val mappedPaths =
+            requestMappingHandlerMapping.handlerMethods.keys
+                .flatMap { it.pathPatternsCondition?.patternValues.orEmpty() }
+
+        assertThat(mappedPaths).doesNotContain(
+            "/api/v1/companies/{companyId}/memberships",
+            "/api/v1/companies/{companyId}/memberships/{membershipId}",
+            "/api/v1/companies/{companyId}/membership-approvals",
+            "/api/v1/companies/{companyId}/membership-approvals/{approvalId}",
         )
     }
 

@@ -20,6 +20,9 @@ import kr.co.mate.mate_api.application.port.out.companydocument.FindCompanyDocum
 import kr.co.mate.mate_api.application.port.out.companydocument.InitialCompanyDocumentSaveCommand
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentStorageEncryption
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentUpload
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
+import kr.co.mate.mate_api.support.companymembership.insertCompanyMembershipFixture
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -91,12 +94,28 @@ class CompanyDocumentDeletionPersistenceAdapterTest {
     }
 
     @Test
-    fun `회사 귀속 ACTIVE ADMIN과 current uploader만 삭제할 수 있다`() {
+    fun `회사 귀속 뒤 uploader는 우회하지 못하고 legacy VIEWER도 문서관리 leaf가 있으면 삭제한다`() {
         val currentUploader = attachedFixture("current-uploader")
         assertThat(
             deletionPort.delete(
                 DeleteCompanyDocumentPersistenceCommand(currentUploader.ownerId, currentUploader.document.documentId),
             ),
+        ).isEqualTo(CompanyDocumentDeletionOutcome.NotFound)
+
+        val delegatedFixture = attachedFixture("delegated")
+        val delegatedId = insertAccount("delegated")
+        jdbc.insertCompanyMembershipFixture(
+            delegatedId,
+            delegatedFixture.companyId,
+            "VIEWER",
+            "ACTIVE",
+            NOW,
+            delegatedFixture.ownerId,
+            CompanyPermissionPresetRegistry.viewerPermissions +
+                CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE,
+        )
+        assertThat(
+            deletionPort.delete(DeleteCompanyDocumentPersistenceCommand(delegatedId, delegatedFixture.document.documentId)),
         ).isInstanceOf(CompanyDocumentDeletionOutcome.Deleted::class.java)
 
         val adminFixture = attachedFixture("admin")
@@ -117,10 +136,15 @@ class CompanyDocumentDeletionPersistenceAdapterTest {
         insertMembership(candidateUploader, fixture.companyId, "ADMIN", "ACTIVE", fixture.ownerId)
         val candidate = createCandidate(fixture.document, candidateUploader)
         jdbc.update(
-            "UPDATE company_memberships SET role='VIEWER', updated_at=? WHERE account_id=? AND company_id=?",
-            NOW.plusMinutes(2),
+            """
+            DELETE FROM company_membership_permissions
+            WHERE membership_id = (
+                SELECT id FROM company_memberships WHERE account_id=? AND company_id=?
+            ) AND permission_code=?
+            """.trimIndent(),
             candidateUploader,
             fixture.companyId,
+            CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE.name,
         )
         insertMembership(viewer, fixture.companyId, "VIEWER", "ACTIVE", fixture.ownerId)
         insertMembership(left, fixture.companyId, "ADMIN", "LEFT", fixture.ownerId)
@@ -281,23 +305,13 @@ class CompanyDocumentDeletionPersistenceAdapterTest {
         status: String,
         actorId: Long,
     ) {
-        val endedAt = NOW.takeUnless { status == "ACTIVE" }
-        val endedBy = actorId.takeUnless { status == "ACTIVE" }
-        jdbc.update(
-            """
-            INSERT INTO company_memberships
-                (account_id, company_id, role, status, joined_at, ended_at, ended_by_account_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """.trimIndent(),
+        jdbc.insertCompanyMembershipFixture(
             accountId,
             companyId,
             role,
             status,
             NOW,
-            endedAt,
-            endedBy,
-            NOW,
-            NOW,
+            actorId,
         )
     }
 

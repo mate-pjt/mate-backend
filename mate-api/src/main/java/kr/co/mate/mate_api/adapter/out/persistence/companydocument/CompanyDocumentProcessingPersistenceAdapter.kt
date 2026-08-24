@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companydocument
 
+import kr.co.mate.mate_api.adapter.out.persistence.companymembership.CompanyMembershipPermissionSql
 import kr.co.mate.mate_api.application.port.out.companydocument.BusinessRegistrationExtractedFields
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrRetryOutcome
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentProcessingPersistencePort
@@ -9,10 +10,10 @@ import kr.co.mate.mate_api.application.port.out.companydocument.RequestCompanyDo
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentOcrJobStatus
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentType
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_OCR_JOBS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
-import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
@@ -154,6 +155,7 @@ class CompanyDocumentProcessingPersistenceAdapter(
                 CURRENT_PROCESSING_SQL,
                 accountId,
                 accountId,
+                CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE.name,
                 documentId,
                 accountId,
                 accountId,
@@ -239,7 +241,7 @@ class CompanyDocumentProcessingPersistenceAdapter(
             ),
         )
 
-    /** 미귀속 owner 또는 귀속 회사의 ACTIVE ADMIN·선택 후보 uploader만 mutation을 허용한다. */
+    /** 미귀속 owner 또는 귀속 회사의 문서관리 leaf만 mutation을 허용한다. */
     private fun retryAuthorization(accountId: Long) =
         COMPANY_DOCUMENTS.COMPANY_ID
             .isNull
@@ -249,18 +251,10 @@ class CompanyDocumentProcessingPersistenceAdapter(
                     .isNotNull
                     .and(COMPANY_DOCUMENTS.REPLACEMENT_CANDIDATE_VERSION_ID.eq(COMPANY_DOCUMENT_VERSIONS.ID))
                     .and(
-                        DSL.exists(
-                            DSL
-                                .selectOne()
-                                .from(COMPANY_MEMBERSHIPS)
-                                .where(COMPANY_MEMBERSHIPS.COMPANY_ID.eq(COMPANY_DOCUMENTS.COMPANY_ID))
-                                .and(COMPANY_MEMBERSHIPS.ACCOUNT_ID.eq(accountId))
-                                .and(COMPANY_MEMBERSHIPS.STATUS.eq(ACTIVE_MEMBERSHIP_STATUS))
-                                .and(
-                                    COMPANY_MEMBERSHIPS.ROLE.eq(ADMIN_ROLE).or(
-                                        COMPANY_DOCUMENT_VERSIONS.UPLOADER_ACCOUNT_ID.eq(accountId),
-                                    ),
-                                ),
+                        CompanyMembershipPermissionSql.exists(
+                            COMPANY_DOCUMENTS.COMPANY_ID,
+                            accountId,
+                            CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE,
                         ),
                     ),
             )
@@ -310,8 +304,6 @@ class CompanyDocumentProcessingPersistenceAdapter(
 
     private companion object {
         const val ACTIVE_DOCUMENT_STATUS = "ACTIVE"
-        const val ACTIVE_MEMBERSHIP_STATUS = "ACTIVE"
-        const val ADMIN_ROLE = "ADMIN"
         val CURRENT_PROCESSING_SQL =
             """
             SELECT d.id AS document_id, d.document_type, v.id AS version_id, v.version_number, v.status,
@@ -326,12 +318,8 @@ class CompanyDocumentProcessingPersistenceAdapter(
                    o.representative_name_normalized AS representative_name,
                    o.opening_date_normalized AS opening_date, r.id AS proposal_id,
                    (v.id = d.current_version_id) AS is_current_version,
-                   (d.company_id IS NULL AND d.owner_account_id = ? OR EXISTS (
-                     SELECT 1 FROM company_memberships access_membership
-                     WHERE access_membership.company_id = d.company_id
-                       AND access_membership.account_id = ? AND access_membership.status = 'ACTIVE'
-                       AND (access_membership.role = 'ADMIN' OR v.uploader_account_id = access_membership.account_id)
-                   )) AS can_view_original
+                   (d.company_id IS NULL AND d.owner_account_id = ?
+                     OR ${CompanyMembershipPermissionSql.RAW_DOCUMENT_EXISTS}) AS can_view_original
             FROM company_documents d
             JOIN company_document_versions v
               ON v.id = COALESCE(d.replacement_candidate_version_id, d.current_version_id)

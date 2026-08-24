@@ -1,15 +1,11 @@
 package kr.co.mate.mate_api.application.service.companyprofile.proposal
 
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipQueryUseCase
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalConflictReason
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalDecisionOutcome
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalItemDecisionCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.DecideCompanyProfileChangeProposalCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalQueryPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalReadModel
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalStatus
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileProposalDecision
 import kr.co.mate.mate_api.global.exception.CompanyProfileProposalErrorCode
@@ -72,7 +68,7 @@ class CompanyProfileChangeProposalDecisionOutcomeServiceTest {
     }
 
     @Test
-    fun `빈 batch와 duplicate item과 nonpositive version은 transaction 전에 400이다`() {
+    fun `transaction의 batch validation 오류는 최신 proposal 조회 없이 전파된다`() {
         val invalidCommands =
             listOf(
                 command(emptyList()),
@@ -81,15 +77,16 @@ class CompanyProfileChangeProposalDecisionOutcomeServiceTest {
             )
 
         invalidCommands.forEach { invalid ->
+            `when`(transactionService.decide(ACCOUNT_ID, COMPANY_ID, proposalId, invalid.items))
+                .thenThrow(MateException(CompanyProfileProposalErrorCode.INVALID_DECISION))
             val error = assertThrows<MateException> { service().decide(invalid) }
             assertThat(error.errorCode).isEqualTo(CompanyProfileProposalErrorCode.INVALID_DECISION)
         }
-        verifyNoInteractions(transactionService, queryPort)
+        verifyNoInteractions(queryPort)
     }
 
     private fun service() =
         CompanyProfileChangeProposalDecisionService(
-            membership(),
             transactionService,
             queryPort,
             CompanyProfileProposalResultMapper(),
@@ -112,32 +109,6 @@ class CompanyProfileChangeProposalDecisionOutcomeServiceTest {
             null,
             NOW,
             emptyList(),
-        )
-
-    private fun membership(): CompanyMembershipQueryUseCase =
-        object : CompanyMembershipQueryUseCase {
-            override fun findActive(accountId: Long): CompanyMembershipResult = result()
-
-            override fun requireRole(
-                accountId: Long,
-                requiredRole: CompanyRole,
-            ): CompanyMembershipResult = result()
-        }
-
-    private fun result() =
-        CompanyMembershipResult(
-            1L,
-            ACCOUNT_ID,
-            COMPANY_ID,
-            CompanyRole.ADMIN,
-            null,
-            null,
-            CompanyMembershipStatus.ACTIVE,
-            NOW,
-            null,
-            null,
-            NOW,
-            NOW,
         )
 
     private companion object {

@@ -2,6 +2,8 @@ package kr.co.mate.mate_api.adapter.out.persistence.companydocument
 
 import kr.co.mate.mate_api.IsolatedPostgresTestDatabase
 import kr.co.mate.mate_api.SharedPostgresTestServers
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
+import kr.co.mate.mate_api.support.companymembership.insertCompanyMembershipFixture
 import org.assertj.core.api.Assertions.assertThat
 import org.jooq.SQLDialect
 import org.jooq.impl.DSL
@@ -49,7 +51,7 @@ class CompanyDocumentReadPersistenceAdapterTest {
     }
 
     @Test
-    fun `company ACTIVE viewer는 metadata만 보고 ADMIN과 ACTIVE uploader만 원본을 받는다`() {
+    fun `company metadata와 원본 leaf를 분리하고 uploader는 원본을 우회하지 못한다`() {
         attachCompany()
         insertMembership(fixture.viewerId, "VIEWER", "ACTIVE")
         insertMembership(fixture.adminId, "ADMIN", "ACTIVE")
@@ -58,7 +60,30 @@ class CompanyDocumentReadPersistenceAdapterTest {
         assertThat(adapter.findAuthorizedVersions(fixture.viewerId, fixture.documentId)).hasSize(2)
         assertThat(adapter.findAuthorizedAccessVersion(fixture.viewerId, fixture.documentId, fixture.currentVersionId)).isNull()
         assertThat(adapter.findAuthorizedAccessVersion(fixture.adminId, fixture.documentId, fixture.currentVersionId)).isNotNull()
-        assertThat(adapter.findAuthorizedAccessVersion(fixture.uploaderId, fixture.documentId, fixture.currentVersionId)).isNotNull()
+        assertThat(adapter.findAuthorizedAccessVersion(fixture.uploaderId, fixture.documentId, fixture.currentVersionId)).isNull()
+        jdbc.update(
+            """
+            INSERT INTO company_membership_permissions (membership_id, permission_code, created_at)
+            SELECT id, ?, ? FROM company_memberships WHERE account_id=? AND company_id=?
+            """.trimIndent(),
+            CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE.name,
+            NOW,
+            fixture.viewerId,
+            fixture.companyId,
+        )
+        assertThat(adapter.findAuthorizedAccessVersion(fixture.viewerId, fixture.documentId, fixture.currentVersionId)).isNotNull()
+        jdbc.update(
+            """
+            DELETE FROM company_membership_permissions
+            WHERE membership_id = (
+                SELECT id FROM company_memberships WHERE account_id=? AND company_id=?
+            ) AND permission_code=?
+            """.trimIndent(),
+            fixture.viewerId,
+            fixture.companyId,
+            CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE.name,
+        )
+        assertThat(adapter.findAuthorizedAccessVersion(fixture.viewerId, fixture.documentId, fixture.currentVersionId)).isNull()
         assertThat(adapter.findAuthorizedVersions(fixture.outsiderId, fixture.documentId)).isNull()
     }
 
@@ -107,23 +132,13 @@ class CompanyDocumentReadPersistenceAdapterTest {
         role: String,
         status: String,
     ) {
-        val endedAt = if (status == "ACTIVE") null else NOW
-        val endedBy = if (status == "ACTIVE") null else fixture.adminId
-        jdbc.update(
-            """
-            INSERT INTO company_memberships
-                (account_id, company_id, role, status, joined_at, ended_at, ended_by_account_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """.trimIndent(),
+        jdbc.insertCompanyMembershipFixture(
             accountId,
             fixture.companyId,
             role,
             status,
-            NOW.minusDays(1),
-            endedAt,
-            endedBy,
-            NOW.minusDays(1),
             NOW,
+            fixture.adminId,
         )
     }
 

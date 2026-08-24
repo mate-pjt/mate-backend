@@ -13,7 +13,9 @@ import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.company.enums.CompanyType
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryRequirement
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustrySource
 import kr.co.mate.mate_api.generated.jooq.tables.records.AccountBusinessConnectionsRecord
@@ -30,6 +32,8 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_PERMISSIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_POSITIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_REGISTRATION_REQUESTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -75,13 +79,18 @@ class CompanyRegistrationPersistenceAdapter(
 
         tx.findRegistrationRequest(command.accountId, command.idempotencyKey)?.let { request ->
             if (!request.matches(command)) abort(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
+            val membershipId =
+                required(
+                    request[COMPANY_REGISTRATION_REQUESTS.MEMBERSHIP_ID],
+                    "등록 결과 membership ID가 없습니다.",
+                )
+            val position = tx.loadRegistrationPosition(membershipId)
             return CompanyRegistrationPersistenceOutcome.Registered(
                 companyId = required(request[COMPANY_REGISTRATION_REQUESTS.COMPANY_ID], "등록 결과 회사 ID가 없습니다."),
-                membershipId =
-                    required(
-                        request[COMPANY_REGISTRATION_REQUESTS.MEMBERSHIP_ID],
-                        "등록 결과 membership ID가 없습니다.",
-                    ),
+                membershipId = membershipId,
+                positionId = position.id,
+                positionName = position.name,
+                representative = position.representative,
                 replayed = true,
             )
         }
@@ -113,7 +122,8 @@ class CompanyRegistrationPersistenceAdapter(
         val lockedJobIds = tx.lockLegacyEnrichmentJobs(terminalConnections.allConnectionIds)
 
         val companyId = tx.insertVerifiedCompany(command, current.identity, registeredAt)
-        val membershipId = tx.insertAdminMembership(command.accountId, companyId, registeredAt)
+        val position = tx.insertRegistrationPositions(companyId, command, registeredAt)
+        val membershipId = tx.insertAdminMembership(command.accountId, companyId, position, registeredAt)
         profilePromotionCoordinator.promote(
             tx = tx,
             locked = lockedPromotion,
@@ -135,7 +145,14 @@ class CompanyRegistrationPersistenceAdapter(
         )
         tx.insertRegistrationRequest(command, current.identity.businessNumber, selectedIndustry, companyId, membershipId, registeredAt)
 
-        return CompanyRegistrationPersistenceOutcome.Registered(companyId, membershipId, replayed = false)
+        return CompanyRegistrationPersistenceOutcome.Registered(
+            companyId = companyId,
+            membershipId = membershipId,
+            replayed = false,
+            positionId = position.id,
+            positionName = position.name,
+            representative = position.representative,
+        )
     }
 
     private fun DSLContext.lockAccountStatus(accountId: Long): String? =
@@ -423,19 +440,83 @@ class CompanyRegistrationPersistenceAdapter(
     private fun DSLContext.insertAdminMembership(
         accountId: Long,
         companyId: Long,
+        position: RegistrationPosition,
+        registeredAt: OffsetDateTime,
+    ): Long {
+        val membershipId =
+            insertInto(COMPANY_MEMBERSHIPS)
+                .set(COMPANY_MEMBERSHIPS.ACCOUNT_ID, accountId)
+                .set(COMPANY_MEMBERSHIPS.COMPANY_ID, companyId)
+                .set(COMPANY_MEMBERSHIPS.POSITION_ID, position.id)
+                .set(COMPANY_MEMBERSHIPS.VERSION, 1L)
+                .set(COMPANY_MEMBERSHIPS.STATUS, CompanyMembershipStatus.ACTIVE.name)
+                .set(COMPANY_MEMBERSHIPS.JOINED_AT, registeredAt)
+                .set(COMPANY_MEMBERSHIPS.CREATED_AT, registeredAt)
+                .set(COMPANY_MEMBERSHIPS.UPDATED_AT, registeredAt)
+                .returning(COMPANY_MEMBERSHIPS.ID)
+                .fetchOne(COMPANY_MEMBERSHIPS.ID)
+                ?: persistenceError("생성한 ADMIN membership ID를 반환받지 못했습니다.")
+        val permissionQueries =
+            CompanyPermissionPresetRegistry
+                .permissionsFor(CompanyPermissionPreset.ADMIN)
+                .toSet()
+                .sortedBy { it.name }
+                .map { permission ->
+                    insertInto(COMPANY_MEMBERSHIP_PERMISSIONS)
+                        .set(COMPANY_MEMBERSHIP_PERMISSIONS.MEMBERSHIP_ID, membershipId)
+                        .set(COMPANY_MEMBERSHIP_PERMISSIONS.PERMISSION_CODE, permission.name)
+                        .set(COMPANY_MEMBERSHIP_PERMISSIONS.CREATED_AT, registeredAt)
+                }
+        batch(permissionQueries).execute()
+        return membershipId
+    }
+
+    private fun DSLContext.insertRegistrationPositions(
+        companyId: Long,
+        command: RegisterVerifiedCompanyPersistenceCommand,
+        registeredAt: OffsetDateTime,
+    ): RegistrationPosition {
+        val representativeId = insertPosition(companyId, CompanyPositionType.REPRESENTATIVE, "대표자", registeredAt)
+        if (command.positionSelection.representative) {
+            return RegistrationPosition(representativeId, "대표자", representative = true)
+        }
+        val name = command.positionSelection.positionName.value
+        val customId = insertPosition(companyId, CompanyPositionType.CUSTOM, name, registeredAt)
+        return RegistrationPosition(customId, name, representative = false)
+    }
+
+    private fun DSLContext.insertPosition(
+        companyId: Long,
+        type: CompanyPositionType,
+        name: String,
         registeredAt: OffsetDateTime,
     ): Long =
-        insertInto(COMPANY_MEMBERSHIPS)
-            .set(COMPANY_MEMBERSHIPS.ACCOUNT_ID, accountId)
-            .set(COMPANY_MEMBERSHIPS.COMPANY_ID, companyId)
-            .set(COMPANY_MEMBERSHIPS.ROLE, CompanyRole.ADMIN.name)
-            .set(COMPANY_MEMBERSHIPS.STATUS, CompanyMembershipStatus.ACTIVE.name)
-            .set(COMPANY_MEMBERSHIPS.JOINED_AT, registeredAt)
-            .set(COMPANY_MEMBERSHIPS.CREATED_AT, registeredAt)
-            .set(COMPANY_MEMBERSHIPS.UPDATED_AT, registeredAt)
-            .returning(COMPANY_MEMBERSHIPS.ID)
-            .fetchOne(COMPANY_MEMBERSHIPS.ID)
-            ?: persistenceError("생성한 ADMIN membership ID를 반환받지 못했습니다.")
+        insertInto(COMPANY_POSITIONS)
+            .set(COMPANY_POSITIONS.COMPANY_ID, companyId)
+            .set(COMPANY_POSITIONS.TYPE, type.name)
+            .set(COMPANY_POSITIONS.NAME, name)
+            .set(COMPANY_POSITIONS.VERSION, 1L)
+            .set(COMPANY_POSITIONS.CREATED_AT, registeredAt)
+            .set(COMPANY_POSITIONS.UPDATED_AT, registeredAt)
+            .returning(COMPANY_POSITIONS.ID)
+            .fetchOne(COMPANY_POSITIONS.ID)
+            ?: persistenceError("생성한 회사 직급 ID를 반환받지 못했습니다.")
+
+    private fun DSLContext.loadRegistrationPosition(membershipId: Long): RegistrationPosition {
+        val record =
+            select(COMPANY_POSITIONS.ID, COMPANY_POSITIONS.NAME, COMPANY_POSITIONS.TYPE)
+                .from(COMPANY_MEMBERSHIPS)
+                .join(COMPANY_POSITIONS)
+                .on(COMPANY_POSITIONS.ID.eq(COMPANY_MEMBERSHIPS.POSITION_ID))
+                .and(COMPANY_POSITIONS.COMPANY_ID.eq(COMPANY_MEMBERSHIPS.COMPANY_ID))
+                .where(COMPANY_MEMBERSHIPS.ID.eq(membershipId))
+                .fetchOne() ?: persistenceError("등록 replay의 직급을 찾을 수 없습니다.")
+        return RegistrationPosition(
+            required(record[COMPANY_POSITIONS.ID], "등록 직급 ID가 없습니다."),
+            required(record[COMPANY_POSITIONS.NAME], "등록 직급 이름이 없습니다."),
+            record[COMPANY_POSITIONS.TYPE] == CompanyPositionType.REPRESENTATIVE.name,
+        )
+    }
 
     private fun DSLContext.attachDocument(
         command: RegisterVerifiedCompanyPersistenceCommand,
@@ -681,6 +762,12 @@ class CompanyRegistrationPersistenceAdapter(
     private data class ResolvedPrimaryIndustry(
         val industryId: Long,
         val source: CompanyRegistrationPrimaryIndustrySource,
+    )
+
+    private data class RegistrationPosition(
+        val id: Long,
+        val name: String,
+        val representative: Boolean,
     )
 
     private data class TerminalConnections(

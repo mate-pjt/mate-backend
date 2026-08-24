@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentR
 import kr.co.mate.mate_api.application.port.out.companydocument.CompleteCompanyDocumentPurgeCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.DeleteCompanyDocumentPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.FailCompanyDocumentPurgeCommand
+import kr.co.mate.mate_api.support.companymembership.insertCompanyMembershipFixture
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -398,20 +399,12 @@ class CompanyDocumentPurgePersistenceAdapterTest {
             verificationCompletedAt,
         )
         val membershipId =
-            requireNotNull(
-                jdbc.queryForObject(
-                    """
-                    INSERT INTO company_memberships
-                        (account_id, company_id, role, status, joined_at, created_at, updated_at)
-                    VALUES (?, ?, 'ADMIN', 'ACTIVE', ?, ?, ?) RETURNING id
-                    """.trimIndent(),
-                    Long::class.java,
-                    accountId,
-                    companyId,
-                    verificationCompletedAt,
-                    verificationCompletedAt,
-                    verificationCompletedAt,
-                ),
+            jdbc.insertCompanyMembershipFixture(
+                accountId,
+                companyId,
+                "ADMIN",
+                "ACTIVE",
+                verificationCompletedAt,
             )
         jdbc.update(
             """

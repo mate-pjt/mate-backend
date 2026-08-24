@@ -1,11 +1,13 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companydocument
 
+import kr.co.mate.mate_api.adapter.out.persistence.companymembership.CompanyMembershipPermissionSql
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentAccessSnapshot
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentReadPersistencePort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageLocation
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageVersionId
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentVersionReadSnapshot
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
@@ -38,16 +40,24 @@ class CompanyDocumentReadPersistenceAdapter(
         versionId: UUID,
     ): CompanyDocumentAccessSnapshot? =
         try {
-            dsl.fetchOne(ACCESS_SQL, documentId, versionId, accountId, accountId)?.let { row ->
-                val storageVersion = CompanyDocumentStorageVersionId.from(row.string("storage_version_id")) ?: persistenceError()
-                CompanyDocumentAccessSnapshot(
-                    status(row.string("status")),
-                    row.string("original_filename"),
-                    parseConfirmedContentType(row.string("content_type")),
-                    CompanyDocumentStorageLocation(row.string("storage_bucket"), row.string("storage_key")),
-                    storageVersion,
-                )
-            }
+            dsl
+                .fetchOne(
+                    ACCESS_SQL,
+                    documentId,
+                    versionId,
+                    accountId,
+                    accountId,
+                    CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE.name,
+                )?.let { row ->
+                    val storageVersion = CompanyDocumentStorageVersionId.from(row.string("storage_version_id")) ?: persistenceError()
+                    CompanyDocumentAccessSnapshot(
+                        status(row.string("status")),
+                        row.string("original_filename"),
+                        parseConfirmedContentType(row.string("content_type")),
+                        CompanyDocumentStorageLocation(row.string("storage_bucket"), row.string("storage_key")),
+                        storageVersion,
+                    )
+                }
         } catch (_: DataAccessException) {
             persistenceError()
         }
@@ -125,10 +135,7 @@ class CompanyDocumentReadPersistenceAdapter(
               AND v.storage_key LIKE 'managed/company-documents/%' AND v.storage_version_id IS NOT NULL
               AND v.confirmed_content_type IN ('application/pdf', 'image/jpeg', 'image/png')
               AND ((d.company_id IS NULL AND d.owner_account_id = ?)
-                OR (d.company_id IS NOT NULL AND EXISTS (
-                  SELECT 1 FROM company_memberships m
-                  WHERE m.company_id=d.company_id AND m.account_id=? AND m.status='ACTIVE'
-                    AND (m.role='ADMIN' OR v.uploader_account_id=m.account_id))))
+                OR (d.company_id IS NOT NULL AND ${CompanyMembershipPermissionSql.RAW_DOCUMENT_EXISTS}))
             """.trimIndent()
         val ALLOWED_CONTENT_TYPES = setOf("application/pdf", "image/jpeg", "image/png")
     }

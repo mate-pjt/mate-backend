@@ -8,7 +8,18 @@ data class CompanyRegistrationResponse(
     val membershipId: Long,
     val role: String,
     val documentStatus: String,
+    val positionId: Long,
+    val positionName: String,
+    val representative: Boolean,
 )
 
 fun RegisteredCompanyResult.toResponse(): CompanyRegistrationResponse =
-    CompanyRegistrationResponse(companyId, membershipId, role.name, documentStatus.name)
+    CompanyRegistrationResponse(
+        companyId,
+        membershipId,
+        role.name,
+        documentStatus.name,
+        positionId,
+        positionName,
+        representative,
+    )

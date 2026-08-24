@@ -30,7 +30,6 @@ class CompanyCapabilityManualPersistenceAdapter(
 ) : CompanyCapabilityManualPersistencePort {
     override fun create(command: CreateCompanyCapabilityManualPersistenceCommand): CompanyCapabilityManualStoredValue =
         mapKnownConstraints {
-            stateStore.lockCompany(command.companyId)
             stateStore.lockIndustry(command.industryId)
             val current = stateStore.lockByIdentity(command.companyId, command.industryId, command.input.normalizedSubjectName)
             when (val plan = CompanyCapabilityManualPolicy.planCreate(current, command.input)) {
@@ -42,7 +41,6 @@ class CompanyCapabilityManualPersistenceAdapter(
 
     override fun update(command: UpdateCompanyCapabilityManualPersistenceCommand): CompanyCapabilityManualStoredValue =
         mapKnownConstraints {
-            stateStore.lockCompany(command.companyId)
             val current =
                 stateStore.lockById(command.companyId, command.assessmentId) ?: fail(CompanyProfileManualErrorCode.CAPABILITY_NOT_FOUND)
             when (val plan = CompanyCapabilityManualPolicy.planUpdate(current, command.expectedVersion, command.values)) {
@@ -55,7 +53,6 @@ class CompanyCapabilityManualPersistenceAdapter(
 
     override fun delete(command: DeleteCompanyCapabilityManualPersistenceCommand) {
         mapKnownConstraints {
-            stateStore.lockCompany(command.companyId)
             val current = stateStore.lockById(command.companyId, command.assessmentId)
             when (val plan = CompanyCapabilityManualPolicy.planDelete(current)) {
                 CompanyCapabilityDeletePlan.NotFound -> fail(CompanyProfileManualErrorCode.CAPABILITY_NOT_FOUND)

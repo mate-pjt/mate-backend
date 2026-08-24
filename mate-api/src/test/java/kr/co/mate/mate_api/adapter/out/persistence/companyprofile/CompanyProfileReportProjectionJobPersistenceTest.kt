@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.service.companyprofile.projection.job.Com
 import kr.co.mate.mate_api.domain.companyprofile.projection.AuthoritativeReportSnapshotProcessedFact
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileReportProjectionCompanyFailure
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileReportProjectionPageResult
+import kr.co.mate.mate_api.support.companymembership.insertCompanyMembershipFixture
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -216,15 +217,11 @@ class CompanyProfileReportProjectionJobPersistenceTest {
                         "projection-${UUID.randomUUID()}@example.com",
                     ),
                 )
-            jdbc.update(
-                """
-                INSERT INTO company_memberships(account_id, company_id, role, status, joined_at, created_at, updated_at)
-                VALUES (?, ?, 'ADMIN', 'ACTIVE', ?, ?, ?)
-                """.trimIndent(),
+            jdbc.insertCompanyMembershipFixture(
                 accountId,
                 companyId,
-                NOW,
-                NOW,
+                "ADMIN",
+                "ACTIVE",
                 NOW,
             )
         }

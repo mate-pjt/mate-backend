@@ -28,6 +28,7 @@ import kr.co.mate.mate_api.domain.businessverification.NaraIndustryCandidate
 import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatusEvidence
 import kr.co.mate.mate_api.domain.businessverification.NtsValidationEvidence
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
+import kr.co.mate.mate_api.support.companymembership.insertCompanyMembershipFixture
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -746,7 +747,7 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
     }
 
     @Test
-    fun `회사 candidate 검증 재시도는 ADMIN과 active uploader만 허용하고 stale replay를 숨긴다`() {
+    fun `회사 candidate 검증 재시도는 문서관리 leaf만 허용하고 uploader와 stale replay를 숨긴다`() {
         val candidate = insertCandidate(fixture, "VERIFIED", attached = true)
         makeCandidateVerificationFailed(candidate)
         val companyId = requireNotNull(candidate.companyId)
@@ -761,7 +762,7 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
         assertThat(manualRetry(candidate, outsiderId, UUID.randomUUID())).isEqualTo(BusinessVerificationManualRetryOutcome.NotFound)
         assertThat(manualRetry(candidate, fixture.accountId, UUID.randomUUID())).isEqualTo(BusinessVerificationManualRetryOutcome.NotFound)
         assertThat(manualRetry(candidate, candidate.candidateUploaderAccountId, MANUAL_IDEMPOTENCY_KEY))
-            .isInstanceOf(BusinessVerificationManualRetryOutcome.Created::class.java)
+            .isEqualTo(BusinessVerificationManualRetryOutcome.NotFound)
         jdbcTemplate.update("UPDATE company_documents SET replacement_candidate_version_id = NULL WHERE id = ?", candidate.documentId)
         assertThat(manualRetry(candidate, candidate.candidateUploaderAccountId, MANUAL_IDEMPOTENCY_KEY))
             .isEqualTo(BusinessVerificationManualRetryOutcome.NotFound)
@@ -1075,37 +1076,14 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
         role: String,
         status: String,
     ) {
-        if (status == "ACTIVE") {
-            jdbcTemplate.update(
-                """
-                INSERT INTO company_memberships
-                    (account_id, company_id, role, status, joined_at, created_at, updated_at)
-                VALUES (?, ?, ?, 'ACTIVE', ?, ?, ?)
-                """.trimIndent(),
-                accountId,
-                companyId,
-                role,
-                BASE_TIME,
-                BASE_TIME,
-                BASE_TIME,
-            )
-        } else {
-            jdbcTemplate.update(
-                """
-                INSERT INTO company_memberships
-                    (account_id, company_id, role, status, joined_at, ended_at, ended_by_account_id, created_at, updated_at)
-                VALUES (?, ?, ?, 'LEFT', ?, ?, ?, ?, ?)
-                """.trimIndent(),
-                accountId,
-                companyId,
-                role,
-                BASE_TIME,
-                OCR_COMPLETED_AT,
-                accountId,
-                BASE_TIME,
-                OCR_COMPLETED_AT,
-            )
-        }
+        jdbcTemplate.insertCompanyMembershipFixture(
+            accountId,
+            companyId,
+            role,
+            status,
+            BASE_TIME,
+            accountId,
+        )
     }
 
     private fun enqueueInitial(jobId: UUID = VERIFICATION_JOB_ID): BusinessVerificationEnqueueOutcome =

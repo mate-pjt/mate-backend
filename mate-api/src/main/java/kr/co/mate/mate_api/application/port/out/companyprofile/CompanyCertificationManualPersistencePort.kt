@@ -4,9 +4,9 @@ import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileCertif
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import java.time.OffsetDateTime
 
-/** certification stable aggregate와 typed history를 한 transaction에서 수기 변경하는 저장 경계다. */
+/** caller가 company mutation lock을 보유한 transaction에서 certification aggregate와 history를 변경하는 저장 경계다. */
 fun interface CompanyCertificationManualPersistencePort {
-    /** company와 certification stable row를 잠그고 tri-state version을 저장한다. */
+    /** caller-held company lock 아래 certification stable row를 잠그고 tri-state version을 저장한다. */
     fun update(command: UpdateCompanyCertificationManualPersistenceCommand): CompanyCertificationManualStoredValue
 }
 

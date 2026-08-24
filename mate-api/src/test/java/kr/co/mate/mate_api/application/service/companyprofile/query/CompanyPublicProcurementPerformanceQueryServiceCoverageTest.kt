@@ -1,16 +1,13 @@
 package kr.co.mate.mate_api.application.service.companyprofile.query
 
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipQueryUseCase
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicProcurementPerformancesCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyPublicProcurementPerformanceReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyPublicProcurementPerformanceReadPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyPublicProcurementPerformanceReadQuery
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPerformancePeriodType
 import kr.co.mate.mate_api.global.exception.CompanyProfileQueryErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.support.companymembership.RecordingCompanyAuthorization
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -76,31 +73,7 @@ class CompanyPublicProcurementPerformanceQueryServiceCoverageTest {
         toYear: Int?,
     ) = GetCompanyPublicProcurementPerformancesCommand(ACCOUNT_ID, COMPANY_ID, fromYear, toYear)
 
-    private fun membershipQuery() =
-        object : CompanyMembershipQueryUseCase {
-            override fun findActive(accountId: Long): CompanyMembershipResult = membership()
-
-            override fun requireRole(
-                accountId: Long,
-                requiredRole: CompanyRole,
-            ): CompanyMembershipResult = membership()
-        }
-
-    private fun membership() =
-        CompanyMembershipResult(
-            id = 1,
-            accountId = ACCOUNT_ID,
-            companyId = COMPANY_ID,
-            role = CompanyRole.ADMIN,
-            jobTitle = null,
-            department = null,
-            status = CompanyMembershipStatus.ACTIVE,
-            joinedAt = NOW,
-            endedAt = null,
-            endedByAccountId = null,
-            createdAt = NOW,
-            updatedAt = NOW,
-        )
+    private fun membershipQuery() = RecordingCompanyAuthorization(COMPANY_ID)
 
     private companion object {
         const val ACCOUNT_ID = 7L

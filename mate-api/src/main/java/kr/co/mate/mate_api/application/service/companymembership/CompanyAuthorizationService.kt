@@ -1,0 +1,66 @@
+package kr.co.mate.mate_api.application.service.companymembership
+
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationContext
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyFullPermissionCompatibilityUseCase
+import kr.co.mate.mate_api.application.port.out.account.AccountPort
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
+import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
+import kr.co.mate.mate_api.domain.account.enums.AccountStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
+import kr.co.mate.mate_api.global.exception.AccountErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+
+/** 현재 Account와 membership permission snapshot을 한 경계에서 검증한다. */
+@Service
+@Transactional(readOnly = true)
+class CompanyAuthorizationService(
+    private val accounts: AccountPort,
+    private val memberships: CompanyMembershipQueryPort,
+) : CompanyAuthorizationUseCase,
+    CompanyFullPermissionCompatibilityUseCase {
+    override fun requirePermission(
+        accountId: Long,
+        companyId: Long,
+        permission: CompanyPermission,
+    ): CompanyAuthorizationContext {
+        val membership = requireActiveMembership(accountId, companyId)
+        if (permission !in membership.permissions) forbidden()
+        return membership.toContext()
+    }
+
+    /** 이 호환 검사는 희망 공고 설정 외 capability authorization에 재사용하지 않는다. */
+    override fun requireFullPermissionSet(
+        accountId: Long,
+        companyId: Long,
+    ): CompanyAuthorizationContext {
+        val membership = requireActiveMembership(accountId, companyId)
+        if (!membership.permissions.containsAll(CompanyPermission.entries)) forbidden()
+        return membership.toContext()
+    }
+
+    private fun requireActiveMembership(
+        accountId: Long,
+        companyId: Long,
+    ): CompanyMembershipRecord {
+        requirePositive(accountId)
+        requirePositive(companyId)
+        val account = accounts.findById(accountId) ?: throw MateException(AccountErrorCode.ACCOUNT_NOT_FOUND)
+        if (account.status != AccountStatus.ACTIVE) throw MateException(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
+        val membership = memberships.findActiveByAccountId(accountId) ?: forbidden()
+        if (membership.companyId != companyId) forbidden()
+        return membership
+    }
+
+    private fun CompanyMembershipRecord.toContext(): CompanyAuthorizationContext = CompanyAuthorizationContext(id, accountId, companyId)
+
+    private fun requirePositive(id: Long) {
+        if (id <= 0L) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
+    }
+
+    private fun forbidden(): Nothing = throw MateException(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
+}

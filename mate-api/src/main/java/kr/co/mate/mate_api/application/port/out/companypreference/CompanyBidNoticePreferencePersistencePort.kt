@@ -8,7 +8,7 @@ interface CompanyBidNoticePreferencePersistencePort {
     /** active company가 있으면 nullable 설정을 감싼 read model을 반환한다. */
     fun findActive(companyId: Long): CompanyBidNoticePreferenceReadModel?
 
-    /** active company만 atomic update-returning하고 없으면 null을 반환한다. */
+    /** caller-held company mutation lock 아래 active company를 update-returning하고 없으면 null을 반환한다. */
     fun updateActive(command: UpdateCompanyBidNoticePreferencePersistenceCommand): CompanyBidNoticePreferenceReadModel?
 }
 

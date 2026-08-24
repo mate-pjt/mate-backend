@@ -25,6 +25,8 @@ class RegisterVerifiedCompanyCommand(
     val telephoneNumber: String?,
     val primaryIndustryCode: String,
     val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
+    val representative: Boolean,
+    val positionName: String?,
 ) {
     init {
         require(accountId > 0L) { "Company registration account ID must be positive" }
@@ -41,4 +43,7 @@ data class RegisteredCompanyResult(
     val membershipId: Long,
     val role: CompanyRole,
     val documentStatus: CompanyDocumentVersionStatus,
+    val positionId: Long,
+    val positionName: String,
+    val representative: Boolean,
 )

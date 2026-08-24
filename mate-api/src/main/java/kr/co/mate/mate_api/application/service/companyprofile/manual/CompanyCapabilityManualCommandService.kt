@@ -1,6 +1,6 @@
 package kr.co.mate.mate_api.application.service.companyprofile.manual
 
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipQueryUseCase
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyConstructionCapabilityAssessmentResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyCapabilityAssessmentCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyCapabilityAssessmentUseCase
@@ -8,15 +8,16 @@ import kr.co.mate.mate_api.application.port.input.companyprofile.DeleteCompanyCa
 import kr.co.mate.mate_api.application.port.input.companyprofile.DeleteCompanyCapabilityAssessmentUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyCapabilityAssessmentCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyCapabilityAssessmentUseCase
+import kr.co.mate.mate_api.application.port.out.company.CompanyMutationLockPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyCapabilityManualPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyCapabilityManualStoredValue
 import kr.co.mate.mate_api.application.port.out.companyprofile.CreateCompanyCapabilityManualPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.DeleteCompanyCapabilityManualPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.UpdateCompanyCapabilityManualPersistenceCommand
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companyprofile.CompanyCapabilityManualPolicy
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
-import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -26,10 +27,11 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
 
-/** capability 수기 command의 ADMIN 권한·입력 검증·짧은 transaction을 조정한다. */
+/** capability 수기 command의 편집 leaf·입력 검증·짧은 transaction을 조정한다. */
 @Service
 class CompanyCapabilityManualCommandService(
-    private val membershipQuery: CompanyMembershipQueryUseCase,
+    private val companyLocks: CompanyMutationLockPort,
+    private val authorization: CompanyAuthorizationUseCase,
     private val persistencePort: CompanyCapabilityManualPersistencePort,
     private val clock: Clock,
 ) : CreateCompanyCapabilityAssessmentUseCase,
@@ -37,7 +39,8 @@ class CompanyCapabilityManualCommandService(
     DeleteCompanyCapabilityAssessmentUseCase {
     @Transactional
     override fun create(command: CreateCompanyCapabilityAssessmentCommand): CompanyConstructionCapabilityAssessmentResult {
-        requireAdmin(command.accountId, command.companyId)
+        requireCompanyLock(command.companyId)
+        requireEditPermission(command.accountId, command.companyId)
         val input =
             validate {
                 CompanyCapabilityManualPolicy.validateCreate(
@@ -62,7 +65,8 @@ class CompanyCapabilityManualCommandService(
 
     @Transactional
     override fun update(command: UpdateCompanyCapabilityAssessmentCommand): CompanyConstructionCapabilityAssessmentResult {
-        requireAdmin(command.accountId, command.companyId)
+        requireCompanyLock(command.companyId)
+        requireEditPermission(command.accountId, command.companyId)
         val values =
             validate {
                 require(command.expectedVersion >= 0L)
@@ -88,18 +92,22 @@ class CompanyCapabilityManualCommandService(
 
     @Transactional
     override fun delete(command: DeleteCompanyCapabilityAssessmentCommand) {
-        requireAdmin(command.accountId, command.companyId)
+        requireCompanyLock(command.companyId)
+        requireEditPermission(command.accountId, command.companyId)
         persistencePort.delete(
             DeleteCompanyCapabilityManualPersistenceCommand(command.companyId, command.accountId, command.assessmentId, now()),
         )
     }
 
-    private fun requireAdmin(
+    private fun requireEditPermission(
         accountId: Long,
         companyId: Long,
     ) {
-        val membership = membershipQuery.requireRole(accountId, CompanyRole.ADMIN)
-        if (membership.companyId != companyId) throw MateException(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
+        authorization.requirePermission(accountId, companyId, CompanyPermission.COMPANY_INFORMATION_EDIT)
+    }
+
+    private fun requireCompanyLock(companyId: Long) {
+        if (!companyLocks.lockCompany(companyId)) throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
     }
 
     private fun currentYear(): Int = LocalDate.ofInstant(clock.instant(), SEOUL).year

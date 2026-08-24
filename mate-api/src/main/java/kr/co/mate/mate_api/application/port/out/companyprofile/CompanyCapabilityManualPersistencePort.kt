@@ -6,15 +6,15 @@ import java.math.BigDecimal
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** capability stable aggregate와 typed history를 한 transaction에서 수기 변경하는 저장 경계다. */
+/** caller가 company mutation lock을 보유한 transaction에서 capability aggregate와 history를 변경하는 저장 경계다. */
 interface CompanyCapabilityManualPersistencePort {
-    /** company·industry·identity를 잠그고 신규 또는 재활성화 ADD를 저장한다. */
+    /** caller-held company lock 아래 industry·identity를 잠그고 신규 또는 재활성화 ADD를 저장한다. */
     fun create(command: CreateCompanyCapabilityManualPersistenceCommand): CompanyCapabilityManualStoredValue
 
-    /** stable row와 열린 history를 잠그고 exact version UPDATE를 저장한다. */
+    /** caller-held company lock 아래 stable row와 열린 history를 잠그고 exact version UPDATE를 저장한다. */
     fun update(command: UpdateCompanyCapabilityManualPersistenceCommand): CompanyCapabilityManualStoredValue
 
-    /** stable 값은 보존하고 active current를 REMOVE로 비활성화한다. */
+    /** caller-held company lock 아래 stable 값을 보존하고 active current를 REMOVE로 비활성화한다. */
     fun delete(command: DeleteCompanyCapabilityManualPersistenceCommand)
 }
 

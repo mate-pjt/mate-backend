@@ -12,10 +12,16 @@ import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedRefreshToke
 import kr.co.mate.mate_api.application.port.out.auth.result.IssuedAccessToken
 import kr.co.mate.mate_api.application.port.out.auth.result.ParsedRefreshToken
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
+import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.AccountLoginSessionRevokeReason
 import kr.co.mate.mate_api.domain.auth.enums.AuthClientType
 import kr.co.mate.mate_api.domain.common.vo.Email
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -69,6 +75,17 @@ class BrowserSessionTransactionServiceTest {
         assertThat(update.lastRefreshedAt).isEqualTo(NOW)
         assertThat(update.revokedAt).isNull()
         verify(issuer).issue(AccessTokenIssueCommand(ACCOUNT_ID, SESSION_ID, NOW))
+    }
+
+    @Test
+    fun `refresh calculates company role from stored permissions`() {
+        `when`(secrets.matchesRefreshTokenDigest(SUBMITTED_DIGEST, STORED_DIGEST)).thenReturn(true)
+        `when`(issuer.issue(anyAccessIssue())).thenReturn(IssuedAccessToken(ACCESS_TOKEN, NOW.plusMinutes(30)))
+        `when`(memberships.findActiveByAccountId(ACCOUNT_ID)).thenReturn(membership(CompanyPermissionPreset.AGENT))
+
+        val result = (service.refresh(preparedRefresh()) as BrowserRefreshOutcome.Succeeded).result
+
+        assertThat(result.companyMembership?.role).isEqualTo(CompanyRole.AGENT)
     }
 
     @Test
@@ -218,6 +235,24 @@ class BrowserSessionTransactionServiceTest {
             createdAt = NOW.minusDays(1),
             updatedAt = NOW.minusDays(1),
             deletedAt = null,
+        )
+
+    private fun membership(preset: CompanyPermissionPreset) =
+        CompanyMembershipRecord(
+            1L,
+            ACCOUNT_ID,
+            7L,
+            2L,
+            "사원",
+            CompanyPositionType.CUSTOM,
+            CompanyPermissionPresetRegistry.permissionsFor(preset),
+            1L,
+            CompanyMembershipStatus.ACTIVE,
+            NOW,
+            null,
+            null,
+            NOW,
+            NOW,
         )
 
     private fun session(
