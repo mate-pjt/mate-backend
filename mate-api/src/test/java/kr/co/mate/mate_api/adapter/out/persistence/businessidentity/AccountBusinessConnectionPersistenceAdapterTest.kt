@@ -20,6 +20,7 @@ import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnri
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.support.companymembership.insertCompanyMembershipFixture
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
@@ -143,13 +144,11 @@ class AccountBusinessConnectionPersistenceAdapterTest {
 
         val membershipAccount = insertAccount("membership@example.com")
         val membershipCompany = insertCompany("1111111119")
-        jdbcTemplate.update(
-            """
-            INSERT INTO company_memberships (account_id, company_id, role, status, joined_at)
-            VALUES (?, ?, 'VIEWER', 'ACTIVE', ?)
-            """.trimIndent(),
+        jdbcTemplate.insertCompanyMembershipFixture(
             membershipAccount,
             membershipCompany,
+            "VIEWER",
+            "ACTIVE",
             NOW,
         )
         assertThat(create(membershipAccount, UUID.randomUUID()))

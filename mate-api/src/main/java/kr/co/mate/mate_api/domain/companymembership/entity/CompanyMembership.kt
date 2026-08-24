@@ -1,7 +1,9 @@
 package kr.co.mate.mate_api.domain.companymembership.entity
 
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -10,20 +12,21 @@ import java.time.OffsetDateTime
 class CompanyMembership(
     accountId: Long,
     companyId: Long,
-    role: CompanyRole,
+    positionId: Long,
+    val positionType: CompanyPositionType,
+    val permissions: CompanyPermissionSet,
+    version: Long,
     val joinedAt: OffsetDateTime,
-    jobTitle: String? = null,
-    department: String? = null,
     status: CompanyMembershipStatus = CompanyMembershipStatus.ACTIVE,
     endedAt: OffsetDateTime? = null,
     endedByAccountId: Long? = null,
 ) {
     val accountId: Long = requirePositiveId(accountId, "계정 ID")
     val companyId: Long = requirePositiveId(companyId, "회사 ID")
-    val jobTitle: String? = normalizeOptional(jobTitle, "직책")
-    val department: String? = normalizeOptional(department, "부서")
+    var positionId: Long = requirePositiveId(positionId, "직급 ID")
+        private set
 
-    var role: CompanyRole = role
+    var version: Long = requirePositiveId(version, "회사 소속 version")
         private set
 
     var status: CompanyMembershipStatus = status
@@ -39,18 +42,12 @@ class CompanyMembership(
         endedByAccountId?.let { requirePositiveId(it, "종료 처리 계정 ID") }
         endedAt?.let { requireValidEndTime(it) }
         requireValidLifecycle(status, endedAt, endedByAccountId)
-    }
-
-    fun changeRole(nextRole: CompanyRole): Boolean {
-        if (status != CompanyMembershipStatus.ACTIVE) {
-            throw MateException(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_ACTIVE)
+        if (
+            positionType == CompanyPositionType.REPRESENTATIVE &&
+            !permissions.containsAll(CompanyPermissionPresetRegistry.adminPermissions)
+        ) {
+            throw MateException(CompanyMembershipErrorCode.REPRESENTATIVE_PERMISSION_CONFLICT)
         }
-        if (role == nextRole) {
-            return false
-        }
-
-        role = nextRole
-        return true
     }
 
     fun end(
@@ -84,8 +81,6 @@ class CompanyMembership(
     }
 
     companion object {
-        private const val MAX_OPTIONAL_TEXT_LENGTH = 30
-
         private fun requirePositiveId(
             value: Long,
             fieldName: String,
@@ -94,21 +89,6 @@ class CompanyMembership(
                 throw invalidInput("$fieldName 값은 양수여야 합니다.")
             }
             return value
-        }
-
-        private fun normalizeOptional(
-            value: String?,
-            fieldName: String,
-        ): String? {
-            if (value == null) {
-                return null
-            }
-
-            val normalized = value.trim()
-            if (normalized.isEmpty() || normalized.length > MAX_OPTIONAL_TEXT_LENGTH) {
-                throw invalidInput("$fieldName 값은 1자 이상 30자 이하여야 합니다.")
-            }
-            return normalized
         }
 
         private fun requireValidLifecycle(

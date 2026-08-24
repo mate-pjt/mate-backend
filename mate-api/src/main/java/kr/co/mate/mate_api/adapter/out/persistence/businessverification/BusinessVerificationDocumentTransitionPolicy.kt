@@ -1,13 +1,14 @@
 package kr.co.mate.mate_api.adapter.out.persistence.businessverification
 
+import kr.co.mate.mate_api.adapter.out.persistence.companymembership.CompanyMembershipPermissionSql
 import kr.co.mate.mate_api.application.port.out.businessverification.CreateManualBusinessVerificationRetryCommand
 import kr.co.mate.mate_api.domain.businessverification.BusinessVerificationJobIdentity
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_IDENTITIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_REGISTRATION_OCR_RESULTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
-import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import java.time.OffsetDateTime
@@ -90,7 +91,7 @@ internal class BusinessVerificationDocumentTransitionPolicy {
                 )
             }
 
-    /** 수동 재시도 대상 문서와 요청 Account의 owner/admin/uploader 권한을 같은 row lock 안에서 확인한다. */
+    /** 수동 재시도 대상 문서와 요청 Account의 owner/문서관리 leaf를 같은 row lock 안에서 확인한다. */
     fun lockManualRetryTarget(
         tx: DSLContext,
         command: CreateManualBusinessVerificationRetryCommand,
@@ -98,11 +99,6 @@ internal class BusinessVerificationDocumentTransitionPolicy {
         val record =
             tx
                 .select(
-                    COMPANY_DOCUMENTS.COMPANY_ID,
-                    COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID,
-                    COMPANY_DOCUMENTS.CURRENT_VERSION_ID,
-                    COMPANY_DOCUMENTS.REPLACEMENT_CANDIDATE_VERSION_ID,
-                    COMPANY_DOCUMENT_VERSIONS.UPLOADER_ACCOUNT_ID,
                     COMPANY_DOCUMENT_VERSIONS.STATUS,
                     COMPANY_DOCUMENT_VERSIONS.VERIFICATION_RETRY_EXPIRES_AT,
                     BUSINESS_REGISTRATION_OCR_RESULTS.ID,
@@ -115,36 +111,34 @@ internal class BusinessVerificationDocumentTransitionPolicy {
                 .and(COMPANY_DOCUMENTS.STATUS.eq(DOCUMENT_ACTIVE))
                 .and(COMPANY_DOCUMENT_VERSIONS.ID.eq(command.versionId))
                 .and(documentReferencesVersion(command.versionId))
+                .and(manualRetryAuthorization(command.ownerAccountId))
                 .forUpdate()
                 .fetchOne()
                 ?: return null
-        val companyId = record[COMPANY_DOCUMENTS.COMPANY_ID]
-        val uploaderAccountId =
-            requiredPersistenceValue(record[COMPANY_DOCUMENT_VERSIONS.UPLOADER_ACCOUNT_ID], "업로드 Account ID가 없습니다.")
-        if (companyId == null) {
-            if (record[COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID] != command.ownerAccountId) return null
-        } else {
-            if (record[COMPANY_DOCUMENTS.REPLACEMENT_CANDIDATE_VERSION_ID] != command.versionId) return null
-            val membership =
-                tx
-                    .select(COMPANY_MEMBERSHIPS.ROLE)
-                    .from(COMPANY_MEMBERSHIPS)
-                    .where(COMPANY_MEMBERSHIPS.COMPANY_ID.eq(companyId))
-                    .and(COMPANY_MEMBERSHIPS.ACCOUNT_ID.eq(command.ownerAccountId))
-                    .and(COMPANY_MEMBERSHIPS.STATUS.eq(ACTIVE_MEMBERSHIP_STATUS))
-                    .forUpdate()
-                    .fetchOne()
-                    ?: return null
-            if (membership[COMPANY_MEMBERSHIPS.ROLE] != ADMIN_ROLE && uploaderAccountId != command.ownerAccountId) {
-                return null
-            }
-        }
         return ManualRetryTarget(
             status = requiredPersistenceValue(record[COMPANY_DOCUMENT_VERSIONS.STATUS], "공식 검증 상태가 없습니다."),
             retryExpiresAt = record[COMPANY_DOCUMENT_VERSIONS.VERIFICATION_RETRY_EXPIRES_AT],
             ocrResultId = requiredPersistenceValue(record[BUSINESS_REGISTRATION_OCR_RESULTS.ID], "공식 검증 OCR 결과 ID가 없습니다."),
         )
     }
+
+    /** 미귀속 owner 또는 귀속 회사의 문서관리 leaf를 version lock statement에서 함께 검증한다. */
+    private fun manualRetryAuthorization(accountId: Long) =
+        COMPANY_DOCUMENTS.COMPANY_ID
+            .isNull
+            .and(COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID.eq(accountId))
+            .or(
+                COMPANY_DOCUMENTS.COMPANY_ID
+                    .isNotNull
+                    .and(COMPANY_DOCUMENTS.REPLACEMENT_CANDIDATE_VERSION_ID.eq(COMPANY_DOCUMENT_VERSIONS.ID))
+                    .and(
+                        CompanyMembershipPermissionSql.exists(
+                            COMPANY_DOCUMENTS.COMPANY_ID,
+                            accountId,
+                            CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE,
+                        ),
+                    ),
+            )
 
     fun matchesVerifiedCompanyIdentity(
         tx: DSLContext,

@@ -1,15 +1,14 @@
 package kr.co.mate.mate_api.application.service.companypreference
 
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipQueryUseCase
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipResult
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationContext
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyFullPermissionCompatibilityUseCase
 import kr.co.mate.mate_api.application.port.input.companypreference.GetCompanyBidNoticePreferenceCommand
 import kr.co.mate.mate_api.application.port.input.companypreference.UpdateCompanyBidNoticePreferenceCommand
+import kr.co.mate.mate_api.application.port.out.company.CompanyMutationLockPort
 import kr.co.mate.mate_api.application.port.out.companypreference.CompanyBidNoticePreferencePersistencePort
 import kr.co.mate.mate_api.application.port.out.companypreference.CompanyBidNoticePreferenceReadModel
 import kr.co.mate.mate_api.application.port.out.companypreference.UpdateCompanyBidNoticePreferencePersistenceCommand
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -22,9 +21,26 @@ import java.time.OffsetDateTime
 
 class CompanyBidNoticePreferenceServiceTest {
     @Test
+    fun `PATCH company lock 실패는 full-set authorization과 persistence 전에 404다`() {
+        val authorization = EnforcingFullPermissionAuthorization(COMPANY_ID)
+        val persistence = InMemoryPreferencePort()
+        val service = CompanyBidNoticePreferenceService(CompanyMutationLockPort { false }, authorization, persistence, CLOCK)
+
+        val error =
+            assertThrows<MateException> {
+                service.update(UpdateCompanyBidNoticePreferenceCommand(ACCOUNT_ID, COMPANY_ID, PreferredBidNoticeAmountRange.ANY))
+            }
+
+        assertThat(error.errorCode).isEqualTo(CompanyErrorCode.COMPANY_NOT_FOUND)
+        assertThat(authorization.calls).isZero()
+        assertThat(persistence.calls).isZero()
+    }
+
+    @Test
     fun `active ADMIN은 미설정 조회와 같은 값 재요청 및 순차 수정을 할 수 있다`() {
         val persistence = InMemoryPreferencePort()
-        val service = CompanyBidNoticePreferenceService(EnforcingMembershipQuery(membership()), persistence, CLOCK)
+        val authorization = EnforcingFullPermissionAuthorization(COMPANY_ID)
+        val service = CompanyBidNoticePreferenceService(LOCKS, authorization, persistence, CLOCK)
 
         assertThat(service.get(GetCompanyBidNoticePreferenceCommand(ACCOUNT_ID, COMPANY_ID)).preferredBidNoticeAmountRange)
             .isNull()
@@ -50,12 +66,19 @@ class CompanyBidNoticePreferenceServiceTest {
         ).isEqualTo(PreferredBidNoticeAmountRange.AT_LEAST_5_BILLION)
         assertThat(persistence.value).isEqualTo(PreferredBidNoticeAmountRange.AT_LEAST_5_BILLION)
         assertThat(persistence.lastUpdatedAt).isEqualTo(NOW)
+        assertThat(authorization.calls).isEqualTo(4)
     }
 
     @Test
     fun `타회사 ADMIN은 회사 존재 조회 전에 GET과 PATCH가 CM005다`() {
         val persistence = InMemoryPreferencePort()
-        val service = CompanyBidNoticePreferenceService(EnforcingMembershipQuery(membership(COMPANY_ID + 1)), persistence, CLOCK)
+        val service =
+            CompanyBidNoticePreferenceService(
+                LOCKS,
+                EnforcingFullPermissionAuthorization(COMPANY_ID + 1),
+                persistence,
+                CLOCK,
+            )
 
         listOf<() -> Unit>(
             { service.get(GetCompanyBidNoticePreferenceCommand(ACCOUNT_ID, COMPANY_ID)) },
@@ -72,18 +95,16 @@ class CompanyBidNoticePreferenceServiceTest {
     }
 
     @Test
-    fun `AGENT VIEWER와 종료 membership은 GET과 PATCH가 CM005다`() {
-        val deniedMemberships =
-            listOf(
-                membership(role = CompanyRole.AGENT),
-                membership(role = CompanyRole.VIEWER),
-                membership(status = CompanyMembershipStatus.LEFT),
-                membership(status = CompanyMembershipStatus.REMOVED),
-            )
-
-        deniedMemberships.forEach { denied ->
+    fun `partial permission과 종료 membership을 나타내는 호환 gate 거부는 GET과 PATCH가 CM005다`() {
+        repeat(2) {
             val persistence = InMemoryPreferencePort()
-            val service = CompanyBidNoticePreferenceService(EnforcingMembershipQuery(denied), persistence, CLOCK)
+            val service =
+                CompanyBidNoticePreferenceService(
+                    LOCKS,
+                    EnforcingFullPermissionAuthorization(COMPANY_ID, denied = true),
+                    persistence,
+                    CLOCK,
+                )
             val getError =
                 assertThrows<MateException> {
                     service.get(GetCompanyBidNoticePreferenceCommand(ACCOUNT_ID, COMPANY_ID))
@@ -102,9 +123,15 @@ class CompanyBidNoticePreferenceServiceTest {
     }
 
     @Test
-    fun `권한 확인 뒤 active 회사가 없으면 GET과 PATCH가 CO001이다`() {
+    fun `active 회사 없음은 GET 조회와 PATCH lock에서 CO001이다`() {
         val persistence = InMemoryPreferencePort(companyExists = false)
-        val service = CompanyBidNoticePreferenceService(EnforcingMembershipQuery(membership()), persistence, CLOCK)
+        val service =
+            CompanyBidNoticePreferenceService(
+                CompanyMutationLockPort { false },
+                EnforcingFullPermissionAuthorization(COMPANY_ID),
+                persistence,
+                CLOCK,
+            )
 
         listOf<() -> Unit>(
             { service.get(GetCompanyBidNoticePreferenceCommand(ACCOUNT_ID, COMPANY_ID)) },
@@ -122,9 +149,9 @@ class CompanyBidNoticePreferenceServiceTest {
     @Test
     fun `0 이하 회사 ID는 권한과 persistence 확인 전에 INVALID_INPUT이다`() {
         listOf(0L, -1L).forEach { companyId ->
-            val membershipQuery = EnforcingMembershipQuery(membership())
+            val authorization = EnforcingFullPermissionAuthorization(COMPANY_ID)
             val persistence = InMemoryPreferencePort()
-            val service = CompanyBidNoticePreferenceService(membershipQuery, persistence, CLOCK)
+            val service = CompanyBidNoticePreferenceService(LOCKS, authorization, persistence, CLOCK)
 
             val getError =
                 assertThrows<MateException> {
@@ -139,27 +166,26 @@ class CompanyBidNoticePreferenceServiceTest {
 
             assertThat(getError.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
             assertThat(updateError.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
-            assertThat(membershipQuery.calls).isZero()
+            assertThat(authorization.calls).isZero()
             assertThat(persistence.calls).isZero()
         }
     }
 
-    private class EnforcingMembershipQuery(
-        private val result: CompanyMembershipResult,
-    ) : CompanyMembershipQueryUseCase {
+    private class EnforcingFullPermissionAuthorization(
+        private val authorizedCompanyId: Long,
+        private val denied: Boolean = false,
+    ) : CompanyFullPermissionCompatibilityUseCase {
         var calls: Int = 0
 
-        override fun findActive(accountId: Long): CompanyMembershipResult? = result.takeIf { it.status == CompanyMembershipStatus.ACTIVE }
-
-        override fun requireRole(
+        override fun requireFullPermissionSet(
             accountId: Long,
-            requiredRole: CompanyRole,
-        ): CompanyMembershipResult {
+            companyId: Long,
+        ): CompanyAuthorizationContext {
             calls += 1
-            if (result.status != CompanyMembershipStatus.ACTIVE || !result.role.includes(requiredRole)) {
+            if (denied || companyId != authorizedCompanyId) {
                 throw MateException(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
             }
-            return result
+            return CompanyAuthorizationContext(1L, accountId, companyId)
         }
     }
 
@@ -184,30 +210,11 @@ class CompanyBidNoticePreferenceServiceTest {
         }
     }
 
-    private fun membership(
-        companyId: Long = COMPANY_ID,
-        role: CompanyRole = CompanyRole.ADMIN,
-        status: CompanyMembershipStatus = CompanyMembershipStatus.ACTIVE,
-    ): CompanyMembershipResult =
-        CompanyMembershipResult(
-            id = 1L,
-            accountId = ACCOUNT_ID,
-            companyId = companyId,
-            role = role,
-            jobTitle = null,
-            department = null,
-            status = status,
-            joinedAt = NOW,
-            endedAt = if (status == CompanyMembershipStatus.ACTIVE) null else NOW,
-            endedByAccountId = if (status == CompanyMembershipStatus.ACTIVE) null else ACCOUNT_ID + 1,
-            createdAt = NOW,
-            updatedAt = NOW,
-        )
-
     private companion object {
         const val ACCOUNT_ID = 42L
         const val COMPANY_ID = 77L
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-21T12:00:00+09:00")
         val CLOCK: Clock = Clock.fixed(NOW.toInstant(), NOW.offset)
+        val LOCKS = CompanyMutationLockPort { true }
     }
 }

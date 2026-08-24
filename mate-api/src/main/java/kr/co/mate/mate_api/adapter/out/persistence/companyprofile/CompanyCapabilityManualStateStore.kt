@@ -3,10 +3,8 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 import kr.co.mate.mate_api.domain.companyprofile.CompanyCapabilityManualCurrent
 import kr.co.mate.mate_api.domain.companyprofile.CompanyCapabilityManualValues
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
-import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
-import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -16,24 +14,11 @@ import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** capability 수기 transaction의 company·industry·stable row lock과 current row 갱신을 캡슐화한다. */
+/** caller-held company lock 아래 industry·stable row lock과 current row 갱신을 캡슐화한다. */
 @Component
 class CompanyCapabilityManualStateStore(
     private val dsl: DSLContext,
 ) {
-    /** soft-delete되지 않은 company row를 가장 먼저 잠근다. */
-    fun lockCompany(companyId: Long) {
-        val found =
-            dsl
-                .select(COMPANIES.ID)
-                .from(COMPANIES)
-                .where(COMPANIES.ID.eq(companyId))
-                .and(COMPANIES.DELETED_AT.isNull)
-                .forUpdate()
-                .fetchOne()
-        if (found == null) fail(CompanyErrorCode.COMPANY_NOT_FOUND)
-    }
-
     /** 수기 생성 대상 current industry가 active인지 key-share lock으로 확인한다. */
     fun lockIndustry(industryId: Long) {
         val found =

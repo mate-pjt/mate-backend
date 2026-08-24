@@ -11,12 +11,13 @@ import kr.co.mate.mate_api.application.port.out.auth.AuthenticationSecretPort
 import kr.co.mate.mate_api.application.port.out.auth.command.AccessTokenIssueCommand
 import kr.co.mate.mate_api.application.port.out.auth.command.AccountLoginSessionUpdateCommand
 import kr.co.mate.mate_api.application.port.out.auth.result.AccountLoginSessionRecord
-import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.entity.AccountLoginSession
 import kr.co.mate.mate_api.domain.auth.enums.AccountLoginSessionRevokeReason
 import kr.co.mate.mate_api.domain.auth.enums.AuthClientType
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
+import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -31,9 +32,11 @@ class BrowserSessionTransactionService(
     private val loginSessionPort: AccountLoginSessionPort,
     private val secrets: AuthenticationSecretPort,
     private val accessTokenIssuerPort: AccessTokenIssuerPort,
-    private val companyMembershipPort: CompanyMembershipPort,
+    private val companyMembershipPort: CompanyMembershipQueryPort,
     private val clock: Clock,
 ) {
+    private val roleResolver = CompanyRoleResolver()
+
     /** Account·session 현재 상태를 재검증하고 digest 회전, JWT 발급, membership 조회를 한 transaction에 반영한다. */
     @Transactional
     fun refresh(prepared: PreparedRefresh): BrowserRefreshOutcome {
@@ -83,7 +86,7 @@ class BrowserSessionTransactionService(
                 accessToken = AuthenticationAccessToken(issued.value, issued.expiresAt),
                 refreshToken = BrowserRefreshToken(prepared.replacement.sessionId, prepared.replacement.value),
                 refreshExpiresAt = stored.refreshExpiresAt,
-                companyMembership = membership?.let { AuthenticationCompanyMembership(it.companyId, it.role) },
+                companyMembership = membership?.let { AuthenticationCompanyMembership(it.companyId, roleResolver.resolve(it.permissions)) },
             ),
         )
     }

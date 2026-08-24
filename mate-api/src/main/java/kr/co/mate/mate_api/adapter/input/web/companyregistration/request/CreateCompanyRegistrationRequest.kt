@@ -29,6 +29,9 @@ data class CreateCompanyRegistrationRequest(
     val primaryIndustryCode: String,
     @param:JsonDeserialize(using = StrictPreferredBidNoticeAmountRangeDeserializer::class)
     val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange? = null,
+    val representative: Boolean,
+    @field:Size(max = 30)
+    val positionName: String?,
 ) {
     override fun toString(): String =
         "CreateCompanyRegistrationRequest(proposalId=$proposalId, documentId=$documentId, " +

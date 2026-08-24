@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVeri
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
@@ -30,7 +31,7 @@ class RegisterVerifiedCompanyServiceTest {
     @Test
     fun `확인 payload를 정규화하고 공식 identity 없이 persistence command를 만든다`() {
         `when`(persistence.register(anyPersistenceCommand()))
-            .thenReturn(CompanyRegistrationPersistenceOutcome.Registered(11L, 22L, false))
+            .thenReturn(CompanyRegistrationPersistenceOutcome.Registered(11L, 22L, false, 33L, "대표자", true))
 
         val result =
             service.register(
@@ -52,6 +53,8 @@ class RegisterVerifiedCompanyServiceTest {
         assertThat(result.membershipId).isEqualTo(22L)
         assertThat(result.role).isEqualTo(CompanyRole.ADMIN)
         assertThat(result.documentStatus).isEqualTo(CompanyDocumentVersionStatus.VERIFIED)
+        assertThat(saved.positionSelection.representative).isTrue()
+        assertThat(saved.positionSelection.positionName.value).isEqualTo("대표자")
     }
 
     @Test
@@ -111,6 +114,9 @@ class RegisterVerifiedCompanyServiceTest {
                 command(proposalRevision = 0),
                 command(companyName = "   "),
                 command(primaryIndustryCode = "   "),
+                command(representative = true, positionName = "사원"),
+                command(representative = false, positionName = null),
+                command(representative = false, positionName = "대표자"),
             )
 
         invalidCommands.forEach { invalidCommand ->
@@ -138,6 +144,8 @@ class RegisterVerifiedCompanyServiceTest {
         companyName: String = "  (주)테스트건설  ",
         primaryIndustryCode: String = " 4991 ",
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange? = null,
+        representative: Boolean = true,
+        positionName: String? = null,
     ): RegisterVerifiedCompanyCommand =
         RegisterVerifiedCompanyCommand(
             accountId = ACCOUNT_ID,
@@ -152,6 +160,8 @@ class RegisterVerifiedCompanyServiceTest {
             telephoneNumber = " 02-0000-0000 ",
             primaryIndustryCode = primaryIndustryCode,
             preferredBidNoticeAmountRange = preferredBidNoticeAmountRange,
+            representative = representative,
+            positionName = positionName,
         )
 
     private fun anyPersistenceCommand(): RegisterVerifiedCompanyPersistenceCommand =
@@ -175,6 +185,11 @@ class RegisterVerifiedCompanyServiceTest {
         val code =
             kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
                 .of("4991")
+        val positionSelection =
+            kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection(
+                representative = true,
+                positionName = CompanyPositionName.representative(),
+            )
         return RegisterVerifiedCompanyPersistenceCommand(
             ACCOUNT_ID,
             IDEMPOTENCY_KEY,
@@ -186,6 +201,7 @@ class RegisterVerifiedCompanyServiceTest {
                 profile,
                 code,
                 input.preferredBidNoticeAmountRange,
+                positionSelection,
             ),
             proposalId,
             revision,
@@ -194,6 +210,7 @@ class RegisterVerifiedCompanyServiceTest {
             profile,
             code,
             input.preferredBidNoticeAmountRange,
+            positionSelection,
         )
     }
 

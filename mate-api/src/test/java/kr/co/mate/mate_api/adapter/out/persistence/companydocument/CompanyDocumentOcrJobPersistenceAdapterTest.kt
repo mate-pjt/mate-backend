@@ -25,6 +25,8 @@ import kr.co.mate.mate_api.application.port.out.companydocument.RequestCompanyDo
 import kr.co.mate.mate_api.application.port.out.companydocument.ScheduleCompanyDocumentOcrRetryCommand
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentOcrFailureCategory
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentStorageEncryption
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
+import kr.co.mate.mate_api.support.companymembership.insertCompanyMembershipFixture
 import org.assertj.core.api.Assertions.assertThat
 import org.jooq.SQLDialect
 import org.jooq.impl.DSL
@@ -564,7 +566,7 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
     }
 
     @Test
-    fun `귀속 회사 일반 member는 metadata만 보고 ADMIN과 ACTIVE uploader는 OCR fields를 본다`() {
+    fun `귀속 회사 일반 member와 uploader는 metadata만 보고 문서관리 leaf만 OCR fields를 본다`() {
         val claim = requireNotNull(claim(NOW, LEASE_ONE))
         assertThat(adapter.completeSuccess(successCommand(claim, LEASE_ONE, NOW.plusSeconds(2))))
             .isEqualTo(CompanyDocumentOcrCompletionOutcome.APPLIED)
@@ -586,7 +588,7 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
         assertThat(viewer?.extractedFields).isNull()
         assertThat(viewer?.proposalId).isNull()
         assertThat(admin?.extractedFields?.businessNumber).isEqualTo("1000000009")
-        assertThat(uploader?.extractedFields?.businessNumber).isEqualTo("1000000009")
+        assertThat(uploader?.extractedFields).isNull()
     }
 
     @Test
@@ -628,7 +630,8 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
         assertThat(admin?.versionId).isEqualTo(ids.versionId)
         assertThat(admin?.current).isFalse()
         assertThat(admin?.extractedFields?.businessNumber).isEqualTo("1000000009")
-        assertThat(candidateUploader?.extractedFields?.businessNumber).isEqualTo("1000000009")
+        assertThat(candidateUploader?.extractedFields).isNull()
+        assertThat(candidateUploader?.canViewOriginal).isFalse()
         assertThat(oldCurrentUploader?.versionId).isEqualTo(ids.versionId)
         assertThat(oldCurrentUploader?.extractedFields).isNull()
         assertThat(oldCurrentUploader?.canViewOriginal).isFalse()
@@ -692,7 +695,7 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
     }
 
     @Test
-    fun `회사 귀속 candidate uploader는 자기 후보 OCR_FAILED를 수동 재시도한다`() {
+    fun `회사 귀속 candidate uploader도 문서관리 leaf 없이는 자기 후보를 재시도하지 못한다`() {
         makePendingVersionCandidate("1000000009")
         exhaustRetryableJob()
 
@@ -708,15 +711,22 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
                 ),
             )
 
-        assertThat(accepted).isInstanceOf(CompanyDocumentOcrRetryOutcome.Accepted::class.java)
-        val acceptedSnapshot = (accepted as CompanyDocumentOcrRetryOutcome.Accepted).snapshot
-        assertThat(acceptedSnapshot.versionId).isEqualTo(ids.versionId)
-        assertThat(acceptedSnapshot.current).isFalse()
+        assertThat(accepted).isEqualTo(CompanyDocumentOcrRetryOutcome.NotFound)
     }
 
     @Test
     fun `candidate pointer 해제 뒤 과거 수동 재시도 key는 거부하고 polling은 current로 복귀한다`() {
         val currentVersionId = makePendingVersionCandidate("1000000009")
+        jdbcTemplate.update(
+            """
+            INSERT INTO company_membership_permissions (membership_id, permission_code, created_at)
+            SELECT id, ?, ? FROM company_memberships WHERE account_id=? AND company_id=?
+            """.trimIndent(),
+            CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE.name,
+            NOW,
+            ids.accountId,
+            documentCompanyId(),
+        )
         exhaustRetryableJob()
         val key = UUID.randomUUID()
         val command =
@@ -1211,23 +1221,13 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
         role: String,
         status: String = "ACTIVE",
     ) {
-        val endedAt = NOW.takeUnless { status == "ACTIVE" }
-        val endedByAccountId = ids.accountId.takeUnless { status == "ACTIVE" }
-        jdbcTemplate.update(
-            """
-            INSERT INTO company_memberships
-                (account_id, company_id, role, status, joined_at, ended_at, ended_by_account_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """.trimIndent(),
+        jdbcTemplate.insertCompanyMembershipFixture(
             accountId,
             companyId,
             role,
             status,
             NOW,
-            endedAt,
-            endedByAccountId,
-            NOW,
-            NOW,
+            ids.accountId,
         )
     }
 

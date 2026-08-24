@@ -1,7 +1,5 @@
 package kr.co.mate.mate_api.application.service.companyprofile.query
 
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipQueryUseCase
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyConstructionCapabilityAssessmentsCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicCertificationsCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicProcurementPerformancesCommand
@@ -12,8 +10,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyPublicCert
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyPublicCertificationReadPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyPublicProcurementPerformanceReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyPublicProcurementPerformanceReadPort
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileCertificationStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileRepresentativeDisplayStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
@@ -22,6 +19,7 @@ import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPer
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyProfileQueryErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.support.companymembership.RecordingCompanyAuthorization
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -38,7 +36,8 @@ class CompanyProfileQueryServicesTest {
     fun `capability는 서울 날짜로 미래를 거부하고 기존 정책으로 representative를 파생한다`() {
         val selectedId = UUID.randomUUID()
         val port = CapabilityPort(listOf(capability(selectedId, true), capability(UUID.randomUUID(), false)))
-        val service = CompanyConstructionCapabilityQueryService(adminMembership(), port, CLOCK)
+        val authorization = adminMembership()
+        val service = CompanyConstructionCapabilityQueryService(authorization, port, CLOCK)
 
         val result = service.get(GetCompanyConstructionCapabilityAssessmentsCommand(ACCOUNT_ID, COMPANY_ID, LocalDate.of(2026, 8, 16)))
 
@@ -53,6 +52,7 @@ class CompanyProfileQueryServicesTest {
                 service.get(GetCompanyConstructionCapabilityAssessmentsCommand(ACCOUNT_ID, COMPANY_ID, LocalDate.of(2026, 8, 17)))
             }
         assertThat(error.errorCode).isEqualTo(CompanyProfileQueryErrorCode.FUTURE_AS_OF)
+        assertThat(authorization.calls).allMatch { it.permission == CompanyPermission.COMPANY_INFORMATION_VIEW }
     }
 
     @Test
@@ -71,8 +71,9 @@ class CompanyProfileQueryServicesTest {
                     ),
                 )
             }
+        val authorization = adminMembership()
         val result =
-            CompanyPublicCertificationQueryService(adminMembership(), readPort)
+            CompanyPublicCertificationQueryService(authorization, readPort)
                 .get(GetCompanyPublicCertificationsCommand(ACCOUNT_ID, COMPANY_ID))
 
         assertThat(result.items.map { it.type }).containsExactlyElementsOf(ProcurementCompanyCertificationType.entries)
@@ -82,6 +83,7 @@ class CompanyProfileQueryServicesTest {
         assertThat(result.items[1].version).isEqualTo(7L)
         assertThat(result.items[1].source).isEqualTo(CompanyProfileValueSource.AUTO_INITIAL)
         assertThat(result.items[1].snapshotDate).isEqualTo(LocalDate.of(2026, 2, 20))
+        assertThat(authorization.calls.single().permission).isEqualTo(CompanyPermission.COMPANY_INFORMATION_VIEW)
     }
 
     @Test
@@ -94,14 +96,16 @@ class CompanyProfileQueryServicesTest {
                 capturedTo = it.toYear
                 emptyList()
             }
+        val authorization = adminMembership()
         val result =
-            CompanyPublicProcurementPerformanceQueryService(adminMembership(), readPort, CLOCK)
+            CompanyPublicProcurementPerformanceQueryService(authorization, readPort, CLOCK)
                 .get(GetCompanyPublicProcurementPerformancesCommand(ACCOUNT_ID, COMPANY_ID, null, null))
 
         assertThat(result.fromYear).isEqualTo(2021)
         assertThat(result.toYear).isEqualTo(2026)
         assertThat(capturedFrom).isEqualTo(2021)
         assertThat(capturedTo).isEqualTo(2026)
+        assertThat(authorization.calls.single().permission).isEqualTo(CompanyPermission.COMPANY_INFORMATION_VIEW)
     }
 
     @Test
@@ -194,31 +198,7 @@ class CompanyProfileQueryServicesTest {
         }
     }
 
-    private fun adminMembership(companyId: Long = COMPANY_ID): CompanyMembershipQueryUseCase =
-        object : CompanyMembershipQueryUseCase {
-            override fun findActive(accountId: Long): CompanyMembershipResult = membership(companyId)
-
-            override fun requireRole(
-                accountId: Long,
-                requiredRole: CompanyRole,
-            ): CompanyMembershipResult = membership(companyId)
-        }
-
-    private fun membership(companyId: Long): CompanyMembershipResult =
-        CompanyMembershipResult(
-            id = 1,
-            accountId = ACCOUNT_ID,
-            companyId = companyId,
-            role = CompanyRole.ADMIN,
-            jobTitle = null,
-            department = null,
-            status = CompanyMembershipStatus.ACTIVE,
-            joinedAt = NOW,
-            endedAt = null,
-            endedByAccountId = null,
-            createdAt = NOW,
-            updatedAt = NOW,
-        )
+    private fun adminMembership(companyId: Long = COMPANY_ID): RecordingCompanyAuthorization = RecordingCompanyAuthorization(companyId)
 
     private fun capability(
         id: UUID,

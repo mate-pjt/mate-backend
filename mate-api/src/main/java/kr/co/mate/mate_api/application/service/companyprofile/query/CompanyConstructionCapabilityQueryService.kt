@@ -1,6 +1,6 @@
 package kr.co.mate.mate_api.application.service.companyprofile.query
 
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipQueryUseCase
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyConstructionCapabilityAssessmentResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyConstructionCapabilityAssessmentsResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyConstructionCapabilityIndustryResult
@@ -9,10 +9,9 @@ import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyConst
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyConstructionCapabilityReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyConstructionCapabilityReadPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyConstructionCapabilityReadQuery
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileRepresentativeDisplayPolicy
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileRepresentativeValue
-import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyProfileQueryErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -25,14 +24,14 @@ import java.time.ZoneId
 /** capability 권한·as-of cutoff·대표 표시·current industry 그룹화를 조정하는 조회 service다. */
 @Service
 class CompanyConstructionCapabilityQueryService(
-    private val membershipQuery: CompanyMembershipQueryUseCase,
+    private val authorization: CompanyAuthorizationUseCase,
     private val readPort: CompanyConstructionCapabilityReadPort,
     private val clock: Clock,
 ) : GetCompanyConstructionCapabilityAssessmentsUseCase {
     /** 같은 repeatable-read snapshot에서 확정 entry와 unresolved count를 읽는다. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     override fun get(command: GetCompanyConstructionCapabilityAssessmentsCommand): CompanyConstructionCapabilityAssessmentsResult {
-        requireCompanyAdmin(command.accountId, command.companyId)
+        authorization.requirePermission(command.accountId, command.companyId, CompanyPermission.COMPANY_INFORMATION_VIEW)
         val query = readQuery(command)
         val entries = readPort.findEntries(query)
         if (entries.size > MAX_ENTRIES) limitExceeded()
@@ -94,14 +93,6 @@ class CompanyConstructionCapabilityQueryService(
             snapshotDate = value.snapshotDate,
             provenanceType = value.provenanceType,
         )
-
-    private fun requireCompanyAdmin(
-        accountId: Long,
-        companyId: Long,
-    ) {
-        val membership = membershipQuery.requireRole(accountId, CompanyRole.ADMIN)
-        if (membership.companyId != companyId) throw MateException(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
-    }
 
     private fun limitExceeded(): Nothing = throw MateException(CompanyProfileQueryErrorCode.RESULT_LIMIT_EXCEEDED)
 

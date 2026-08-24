@@ -1,602 +1,566 @@
 package kr.co.mate.mate_api.application.service.companymembership
 
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipCreateCommand
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipLeaveCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipPermissionChangeCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipPositionChangeCommand
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipRemoveCommand
-import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipRoleChangeCommand
-import kr.co.mate.mate_api.application.port.out.account.AccountPort
-import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
-import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipSelfDemotionCommand
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyPositionPort
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipEndCommand
-import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipInsertCommand
-import kr.co.mate.mate_api.application.port.out.companymembership.exception.ActiveCompanyMembershipConflictException
+import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipPermissionReplaceCommand
+import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipStateReplaceCommand
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
-import kr.co.mate.mate_api.domain.account.enums.AccountStatus
-import kr.co.mate.mate_api.domain.common.vo.Email
+import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyPositionRecord
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.global.exception.AccountErrorCode
-import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
-import kr.co.mate.mate_api.global.exception.ErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import org.mockito.ArgumentCaptor
-import org.mockito.ArgumentMatchers
-import org.mockito.Mockito.inOrder
+import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
-import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import java.time.Clock
-import java.time.Instant
 import java.time.OffsetDateTime
-import java.time.ZoneId
 import java.time.ZoneOffset
-
-private typealias PersistenceRoleChangeCommand =
-    kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipRoleChangeCommand
+import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipPositionChangeCommand as PersistencePositionChangeCommand
 
 class CompanyMembershipServiceTest {
-    private lateinit var accountPort: AccountPort
-    private lateinit var membershipPort: CompanyMembershipPort
-    private lateinit var clock: CountingClock
-    private lateinit var service: CompanyMembershipService
+    private lateinit var queries: CompanyMembershipQueryPort
+    private lateinit var transactions: CompanyMembershipTransactionPort
+    private lateinit var positions: CompanyPositionPort
+    private lateinit var actors: CompanyMembershipActorLoader
+    private lateinit var service: CompanyMembershipMutationService
 
     @BeforeEach
     fun setUp() {
-        accountPort = mock(AccountPort::class.java)
-        membershipPort = mock(CompanyMembershipPort::class.java)
-        clock = CountingClock(NOW.toInstant(), ZoneOffset.UTC)
-        service = CompanyMembershipService(accountPort, membershipPort, clock)
+        queries = mock(CompanyMembershipQueryPort::class.java)
+        transactions = mock(CompanyMembershipTransactionPort::class.java)
+        positions = mock(CompanyPositionPort::class.java)
+        actors = mock(CompanyMembershipActorLoader::class.java)
+        service = CompanyMembershipMutationService(queries, transactions, positions, actors, CLOCK)
     }
 
     @Test
-    @DisplayName("create는 잠금과 활성 소속 확인 후 Clock을 한 번 호출해 같은 시각으로 저장한다")
-    fun create_validCommand_locksThenUsesOneTimestamp() {
-        val command = createCommand()
-        `when`(accountPort.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
-        `when`(membershipPort.lockCompany(COMPANY_ID)).thenReturn(true)
-        `when`(membershipPort.findActiveByAccountId(ACCOUNT_ID)).thenReturn(null)
-        `when`(membershipPort.insert(anyInsertCommand())).thenAnswer { invocation ->
-            val saved = invocation.getArgument<CompanyMembershipInsertCommand>(0)
-            membership(role = saved.role, jobTitle = saved.jobTitle, department = saved.department, createdAt = saved.createdAt)
-                .copy(joinedAt = saved.joinedAt, updatedAt = saved.createdAt)
+    fun `lower-rank permission change writes the validated final set`() {
+        val target = membership(2L, 20L, viewer())
+        val actor = membership(1L, 10L, admin())
+        val updated = target.copy(permissions = agent(), version = 2L)
+        stubLock(target)
+        `when`(actors.loadActive(10L)).thenReturn(actor)
+        `when`(transactions.replacePermissions(anyPermissionReplace())).thenReturn(true)
+        `when`(transactions.countActiveAdmins(COMPANY_ID)).thenReturn(1)
+        `when`(queries.findById(target.id)).thenReturn(target, updated)
+
+        val result = service.changePermissions(permissionCommand(actor.accountId, target, agent()))
+
+        assertThat(result.version).isEqualTo(2L)
+        assertThat(result.permissions).isEqualTo(agent().toSet())
+        verify(transactions).replacePermissions(anyPermissionReplace())
+    }
+
+    @Test
+    fun `cross-company actor and inactive actor are rejected before persistence`() {
+        val target = membership(2L, 20L, viewer())
+        stubLock(target)
+        `when`(actors.loadActive(10L)).thenReturn(membership(1L, 10L, admin(), OTHER_COMPANY_ID))
+
+        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
+            service.changePermissions(permissionCommand(10L, target, agent()))
         }
-        clock.beforeInstant = {
-            verify(accountPort).findByIdForUpdate(ACCOUNT_ID)
-            verify(membershipPort).lockCompany(COMPANY_ID)
-            verify(membershipPort).findActiveByAccountId(ACCOUNT_ID)
-            verify(membershipPort, never()).insert(anyInsertCommand())
+        verify(transactions, never()).replacePermissions(anyPermissionReplace())
+
+        val inactiveTarget = target.copy(id = 3L)
+        stubLock(inactiveTarget)
+        `when`(actors.loadActive(11L)).thenThrow(MateException(AccountErrorCode.ACCOUNT_NOT_ACTIVE))
+
+        assertError(AccountErrorCode.ACCOUNT_NOT_ACTIVE) {
+            service.changePermissions(permissionCommand(11L, inactiveTarget, agent()))
         }
-
-        val result = service.create(command)
-
-        val captor = ArgumentCaptor.forClass(CompanyMembershipInsertCommand::class.java)
-        verify(membershipPort).insert(captureInsert(captor))
-        assertThat(captor.value.joinedAt).isEqualTo(NOW)
-        assertThat(captor.value.createdAt).isEqualTo(NOW)
-        assertThat(captor.value.jobTitle).isEqualTo("팀장")
-        assertThat(captor.value.department).isEqualTo("영업팀")
-        assertThat(result.joinedAt).isEqualTo(NOW)
-        assertThat(clock.instantCalls).isOne()
+        verify(transactions, never()).replacePermissions(anyPermissionReplace())
     }
 
     @Test
-    @DisplayName("create는 Account, Company, 기존 활성 소속 실패를 각각 계약 오류로 반환한다")
-    fun create_invalidState_returnsContractErrorsWithoutClock() {
-        `when`(accountPort.findByIdForUpdate(ACCOUNT_ID)).thenReturn(null)
-        assertError(AccountErrorCode.ACCOUNT_NOT_FOUND) { service.create(createCommand()) }
+    fun `ended target cannot be changed even when actor has permission`() {
+        val target = membership(2L, 20L, viewer(), status = CompanyMembershipStatus.LEFT)
+        stubLock(target)
 
-        `when`(accountPort.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account(AccountStatus.SUSPENDED))
-        assertError(AccountErrorCode.ACCOUNT_NOT_ACTIVE) { service.create(createCommand()) }
-
-        `when`(accountPort.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
-        `when`(membershipPort.lockCompany(COMPANY_ID)).thenReturn(false)
-        assertError(CompanyErrorCode.COMPANY_NOT_FOUND) { service.create(createCommand()) }
-
-        `when`(membershipPort.lockCompany(COMPANY_ID)).thenReturn(true)
-        `when`(membershipPort.findActiveByAccountId(ACCOUNT_ID)).thenReturn(membership())
-        assertError(CompanyMembershipErrorCode.ACTIVE_COMPANY_MEMBERSHIP_EXISTS) { service.create(createCommand()) }
-
-        assertThat(clock.instantCalls).isZero()
-        verify(membershipPort, never()).insert(anyInsertCommand())
+        assertError(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_ACTIVE) {
+            service.changePermissions(permissionCommand(10L, target, agent()))
+        }
+        verify(actors, never()).loadActive(10L)
+        verify(transactions, never()).replacePermissions(anyPermissionReplace())
     }
 
     @Test
-    @DisplayName("create의 DB 활성 소속 충돌은 CM004로 변환하고 cause를 보존한다")
-    fun create_uniqueConflict_preservesCause() {
-        stubCreateReady()
-        val technical = ActiveCompanyMembershipConflictException(ACCOUNT_ID, IllegalStateException("unique"))
-        `when`(membershipPort.insert(anyInsertCommand())).thenThrow(technical)
+    fun `unknown and duplicate permission codes are rejected without write`() {
+        val target = membership(2L, 20L, viewer())
+        stubLock(target)
+        `when`(actors.loadActive(10L)).thenReturn(membership(1L, 10L, admin()))
 
-        val exception =
-            assertError(CompanyMembershipErrorCode.ACTIVE_COMPANY_MEMBERSHIP_EXISTS) {
-                service.create(createCommand())
-            }
-
-        assertThat(exception.cause).isSameAs(technical)
-        assertThat(clock.instantCalls).isOne()
-    }
-
-    @Test
-    @DisplayName("변경 대상 잠금은 hint, 회사, membership 순서이며 재검증 실패를 구분한다")
-    fun changeRole_targetLockFailures_returnContractErrorsInOrder() {
-        `when`(membershipPort.findById(MEMBERSHIP_ID)).thenReturn(null)
-        assertError(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_FOUND) { service.changeRole(roleCommand()) }
-
-        val target = membership(role = CompanyRole.AGENT)
-        `when`(membershipPort.findById(MEMBERSHIP_ID)).thenReturn(target)
-        `when`(membershipPort.lockCompany(COMPANY_ID)).thenReturn(false)
-        assertError(CompanyErrorCode.COMPANY_NOT_FOUND) { service.changeRole(roleCommand()) }
-
-        `when`(membershipPort.lockCompany(COMPANY_ID)).thenReturn(true)
-        `when`(membershipPort.findByIdForUpdate(MEMBERSHIP_ID)).thenReturn(null)
-        assertError(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_STATE_CONFLICT) { service.changeRole(roleCommand()) }
-
-        `when`(membershipPort.findByIdForUpdate(MEMBERSHIP_ID)).thenReturn(target.copy(companyId = COMPANY_ID + 1))
-        assertError(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_STATE_CONFLICT) { service.changeRole(roleCommand()) }
-
-        val ordered = inOrder(membershipPort)
-        ordered.verify(membershipPort, org.mockito.Mockito.atLeastOnce()).findById(MEMBERSHIP_ID)
-        ordered.verify(membershipPort, org.mockito.Mockito.atLeastOnce()).lockCompany(COMPANY_ID)
-        ordered.verify(membershipPort, org.mockito.Mockito.atLeastOnce()).findByIdForUpdate(MEMBERSHIP_ID)
-        assertThat(clock.instantCalls).isZero()
-    }
-
-    @Test
-    @DisplayName("changeRole은 ACTIVE ADMIN 권한을 확인한 뒤 실제 변경에만 Clock과 update를 사용한다")
-    fun changeRole_authorizedChange_updatesWithOneTimestamp() {
-        val target = membership(accountId = TARGET_ACCOUNT_ID, role = CompanyRole.AGENT)
-        stubLockedTarget(target)
-        stubAdminActor()
-        `when`(membershipPort.changeRole(anyRoleChangeCommand())).thenReturn(true)
-
-        val result = service.changeRole(roleCommand(nextRole = CompanyRole.VIEWER))
-
-        val captor =
-            ArgumentCaptor.forClass(
-                PersistenceRoleChangeCommand::class.java,
+        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) {
+            service.changePermissions(
+                CompanyMembershipPermissionChangeCommand(10L, target.id, target.version, codes(viewer()) + "UNKNOWN"),
             )
-        verify(membershipPort).changeRole(captureRoleChange(captor))
-        assertThat(captor.value.expectedRole).isEqualTo(CompanyRole.AGENT)
-        assertThat(captor.value.nextRole).isEqualTo(CompanyRole.VIEWER)
-        assertThat(captor.value.updatedAt).isEqualTo(NOW)
-        assertThat(result.role).isEqualTo(CompanyRole.VIEWER)
-        assertThat(result.updatedAt).isEqualTo(NOW)
-        assertThat(clock.instantCalls).isOne()
-    }
-
-    @Test
-    @DisplayName("같은 역할은 권한 확인 후 Clock과 update 없이 기존 결과를 반환한다")
-    fun changeRole_sameRole_isAuthorizedNoOp() {
-        val target = membership(accountId = ACTOR_ACCOUNT_ID, role = CompanyRole.ADMIN)
-        stubLockedTarget(target)
-        stubAdminActor(target)
-
-        val result = service.changeRole(roleCommand(nextRole = CompanyRole.ADMIN))
-
-        assertThat(result.updatedAt).isEqualTo(UPDATED_AT)
-        assertThat(clock.instantCalls).isZero()
-        verify(accountPort).findById(ACTOR_ACCOUNT_ID)
-        verify(membershipPort).findActiveByAccountId(ACTOR_ACCOUNT_ID)
-        verify(membershipPort, never()).countActiveAdmins(COMPANY_ID)
-        verify(membershipPort, never()).changeRole(anyRoleChangeCommand())
-    }
-
-    @Test
-    @DisplayName("changeRole은 actor Account와 같은 회사 ADMIN 권한을 요구한다")
-    fun changeRole_invalidActor_rejectsBeforeClock() {
-        val target = membership(accountId = TARGET_ACCOUNT_ID, role = CompanyRole.AGENT)
-        stubLockedTarget(target)
-
-        `when`(accountPort.findById(ACTOR_ACCOUNT_ID)).thenReturn(null)
-        assertError(AccountErrorCode.ACCOUNT_NOT_FOUND) { service.changeRole(roleCommand()) }
-
-        `when`(accountPort.findById(ACTOR_ACCOUNT_ID)).thenReturn(account(AccountStatus.WITHDRAWN, ACTOR_ACCOUNT_ID))
-        assertError(AccountErrorCode.ACCOUNT_NOT_ACTIVE) { service.changeRole(roleCommand()) }
-
-        `when`(accountPort.findById(ACTOR_ACCOUNT_ID)).thenReturn(account(id = ACTOR_ACCOUNT_ID))
-        `when`(membershipPort.findActiveByAccountId(ACTOR_ACCOUNT_ID)).thenReturn(null)
-        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) { service.changeRole(roleCommand()) }
-
-        `when`(membershipPort.findActiveByAccountId(ACTOR_ACCOUNT_ID)).thenReturn(
-            membership(accountId = ACTOR_ACCOUNT_ID, companyId = COMPANY_ID + 1, role = CompanyRole.ADMIN),
-        )
-        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) { service.changeRole(roleCommand()) }
-
-        `when`(membershipPort.findActiveByAccountId(ACTOR_ACCOUNT_ID)).thenReturn(
-            membership(accountId = ACTOR_ACCOUNT_ID, role = CompanyRole.AGENT),
-        )
-        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) { service.changeRole(roleCommand()) }
-        assertThat(clock.instantCalls).isZero()
-    }
-
-    @Test
-    @DisplayName("마지막 ADMIN 강등은 차단하고 두 명이면 허용한다")
-    fun changeRole_adminDemotion_protectsLastAdmin() {
-        val target = membership(accountId = ACTOR_ACCOUNT_ID, role = CompanyRole.ADMIN)
-        stubLockedTarget(target)
-        stubAdminActor(target)
-        `when`(membershipPort.countActiveAdmins(COMPANY_ID)).thenReturn(1)
-
-        assertError(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED) {
-            service.changeRole(roleCommand(nextRole = CompanyRole.VIEWER))
         }
-        assertThat(clock.instantCalls).isZero()
-
-        `when`(membershipPort.countActiveAdmins(COMPANY_ID)).thenReturn(2)
-        `when`(membershipPort.changeRole(anyRoleChangeCommand())).thenReturn(true)
-        assertThat(service.changeRole(roleCommand(nextRole = CompanyRole.VIEWER)).role).isEqualTo(CompanyRole.VIEWER)
-        assertThat(clock.instantCalls).isOne()
+        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) {
+            service.changePermissions(
+                CompanyMembershipPermissionChangeCommand(
+                    10L,
+                    target.id,
+                    target.version,
+                    codes(viewer()) + CompanyPermission.COMPANY_INFORMATION_VIEW.name,
+                ),
+            )
+        }
+        verify(transactions, never()).replacePermissions(anyPermissionReplace())
     }
 
     @Test
-    @DisplayName("종료 소속 역할 변경과 조건부 update 실패는 상태 충돌로 처리한다")
-    fun changeRole_endedOrConditionalFailure_rejects() {
-        val ended = membership(accountId = TARGET_ACCOUNT_ID, role = CompanyRole.AGENT, status = CompanyMembershipStatus.LEFT)
-        stubLockedTarget(ended)
-        stubAdminActor()
-        assertError(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_ACTIVE) { service.changeRole(roleCommand()) }
-        assertThat(clock.instantCalls).isZero()
-
-        val active = membership(accountId = TARGET_ACCOUNT_ID, role = CompanyRole.AGENT)
-        stubLockedTarget(active)
-        `when`(membershipPort.changeRole(anyRoleChangeCommand())).thenReturn(false)
-        assertError(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_STATE_CONFLICT) { service.changeRole(roleCommand()) }
-        assertThat(clock.instantCalls).isOne()
-    }
-
-    @Test
-    @DisplayName("leave는 자기 ACTIVE 소속만 실제 종료하고 한 시각을 종료·수정 시각에 사용한다")
-    fun leave_activeSelf_endsWithOneTimestamp() {
-        val target = membership(accountId = ACTOR_ACCOUNT_ID, role = CompanyRole.VIEWER)
-        stubLockedTarget(target)
-        `when`(accountPort.findById(ACTOR_ACCOUNT_ID)).thenReturn(account(id = ACTOR_ACCOUNT_ID))
-        `when`(membershipPort.end(anyEndCommand())).thenReturn(true)
-
-        val result = service.leave(CompanyMembershipLeaveCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID))
-
-        val captor = ArgumentCaptor.forClass(CompanyMembershipEndCommand::class.java)
-        verify(membershipPort).end(captureEnd(captor))
-        assertThat(captor.value.targetStatus).isEqualTo(CompanyMembershipStatus.LEFT)
-        assertThat(captor.value.endedAt).isEqualTo(NOW)
-        assertThat(captor.value.updatedAt).isEqualTo(NOW)
-        assertThat(result.status).isEqualTo(CompanyMembershipStatus.LEFT)
-        assertThat(result.updatedAt).isEqualTo(NOW)
-        assertThat(clock.instantCalls).isOne()
-    }
-
-    @Test
-    @DisplayName("leave의 LEFT 반복은 시각을 보존하고 REMOVED와 타인 대상은 거부한다")
-    fun leave_terminalStates_preservesIdempotency() {
-        val left = membership(accountId = ACTOR_ACCOUNT_ID, status = CompanyMembershipStatus.LEFT)
-        stubLockedTarget(left)
-        val result = service.leave(CompanyMembershipLeaveCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID))
-        assertThat(result.updatedAt).isEqualTo(UPDATED_AT)
-        assertThat(result.endedAt).isEqualTo(ENDED_AT)
-        assertThat(clock.instantCalls).isZero()
-        verifyNoInteractions(accountPort)
-        verify(membershipPort, never()).end(anyEndCommand())
-
-        val removed = membership(accountId = ACTOR_ACCOUNT_ID, status = CompanyMembershipStatus.REMOVED)
-        stubLockedTarget(removed)
-        assertError(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_STATE_CONFLICT) {
-            service.leave(CompanyMembershipLeaveCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID))
+    fun `same-rank higher-rank representative and admin promotion all stop before write`() {
+        val sameRankActor =
+            membership(
+                1L,
+                10L,
+                CompanyPermissionSet.of(
+                    agent().toSet() +
+                        setOf(
+                            CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE,
+                            CompanyPermission.COMPANY_MERGE_REQUEST,
+                        ),
+                ),
+            )
+        val sameRank = membership(2L, 20L, agent())
+        stubLock(sameRank)
+        `when`(actors.loadActive(sameRankActor.accountId)).thenReturn(sameRankActor)
+        val anotherAgent = plus(agent(), CompanyPermission.COMPANY_MERGE_REQUEST)
+        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
+            service.changePermissions(permissionCommand(sameRankActor.accountId, sameRank, anotherAgent))
         }
 
-        val other = membership(accountId = TARGET_ACCOUNT_ID)
-        stubLockedTarget(other)
+        val higherRank = membership(3L, 30L, admin())
+        val delegatedAgent = membership(4L, 40L, plus(agent(), CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE))
+        stubLock(higherRank)
+        `when`(actors.loadActive(delegatedAgent.accountId)).thenReturn(delegatedAgent)
         assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
-            service.leave(CompanyMembershipLeaveCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID))
+            service.changePermissions(permissionCommand(delegatedAgent.accountId, higherRank, viewer()))
         }
-        assertThat(clock.instantCalls).isZero()
-    }
 
-    @Test
-    @DisplayName("leave는 마지막 ADMIN과 조건부 종료 실패를 각각 거부한다")
-    fun leave_adminAndConditionalFailure_rejects() {
-        val target = membership(accountId = ACTOR_ACCOUNT_ID, role = CompanyRole.ADMIN)
-        stubLockedTarget(target)
-        `when`(accountPort.findById(ACTOR_ACCOUNT_ID)).thenReturn(account(id = ACTOR_ACCOUNT_ID))
-        `when`(membershipPort.countActiveAdmins(COMPANY_ID)).thenReturn(1)
-        assertError(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED) {
-            service.leave(CompanyMembershipLeaveCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID))
-        }
-        assertThat(clock.instantCalls).isZero()
-
-        `when`(membershipPort.countActiveAdmins(COMPANY_ID)).thenReturn(2)
-        `when`(membershipPort.end(anyEndCommand())).thenReturn(false)
-        assertError(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_STATE_CONFLICT) {
-            service.leave(CompanyMembershipLeaveCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID))
-        }
-        assertThat(clock.instantCalls).isOne()
-    }
-
-    @Test
-    @DisplayName("remove는 self remove를 금지하고 ADMIN만 다른 ACTIVE 소속을 종료한다")
-    fun remove_authorizedAdmin_enforcesSelfRuleAndEndsTarget() {
-        val self = membership(accountId = ACTOR_ACCOUNT_ID, role = CompanyRole.ADMIN)
-        stubLockedTarget(self)
-        assertError(CompanyMembershipErrorCode.SELF_REMOVE_FORBIDDEN) {
-            service.remove(CompanyMembershipRemoveCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID))
-        }
-        assertThat(clock.instantCalls).isZero()
-
-        val target = membership(accountId = TARGET_ACCOUNT_ID, role = CompanyRole.VIEWER)
-        stubLockedTarget(target)
-        stubAdminActor()
-        `when`(membershipPort.end(anyEndCommand())).thenReturn(true)
-        val result = service.remove(CompanyMembershipRemoveCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID))
-
-        assertThat(result.status).isEqualTo(CompanyMembershipStatus.REMOVED)
-        assertThat(result.endedByAccountId).isEqualTo(ACTOR_ACCOUNT_ID)
-        assertThat(result.updatedAt).isEqualTo(NOW)
-        assertThat(clock.instantCalls).isOne()
-    }
-
-    @Test
-    @DisplayName("remove의 REMOVED 반복은 권한 확인 후 시각을 보존하고 LEFT는 충돌한다")
-    fun remove_terminalStates_authorizesBeforeIdempotency() {
-        val removed = membership(accountId = TARGET_ACCOUNT_ID, status = CompanyMembershipStatus.REMOVED)
-        stubLockedTarget(removed)
-        stubAdminActor()
-        val result = service.remove(CompanyMembershipRemoveCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID))
-        assertThat(result.updatedAt).isEqualTo(UPDATED_AT)
-        assertThat(clock.instantCalls).isZero()
-        verify(accountPort).findById(ACTOR_ACCOUNT_ID)
-        verify(membershipPort, never()).end(anyEndCommand())
-
-        val left = membership(accountId = TARGET_ACCOUNT_ID, status = CompanyMembershipStatus.LEFT)
-        stubLockedTarget(left)
-        assertError(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_STATE_CONFLICT) {
-            service.remove(CompanyMembershipRemoveCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID))
-        }
-        assertThat(clock.instantCalls).isZero()
-    }
-
-    @Test
-    @DisplayName("remove는 마지막 ADMIN과 조건부 종료 실패를 각각 거부한다")
-    fun remove_adminAndConditionalFailure_rejects() {
-        val target = membership(accountId = TARGET_ACCOUNT_ID, role = CompanyRole.ADMIN)
-        stubLockedTarget(target)
-        stubAdminActor()
-        `when`(membershipPort.countActiveAdmins(COMPANY_ID)).thenReturn(1)
-        assertError(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED) {
-            service.remove(CompanyMembershipRemoveCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID))
-        }
-        assertThat(clock.instantCalls).isZero()
-
-        `when`(membershipPort.countActiveAdmins(COMPANY_ID)).thenReturn(2)
-        `when`(membershipPort.end(anyEndCommand())).thenReturn(false)
-        assertError(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_STATE_CONFLICT) {
-            service.remove(CompanyMembershipRemoveCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID))
-        }
-        assertThat(clock.instantCalls).isOne()
-    }
-
-    @Test
-    @DisplayName("findActive는 단순 조회하고 requireRole만 Account 상태와 역할 포함 관계를 검증한다")
-    fun queries_separateStoredMembershipFromEffectiveAuthorization() {
-        val active = membership(role = CompanyRole.AGENT)
-        `when`(membershipPort.findActiveByAccountId(ACCOUNT_ID)).thenReturn(active)
-        assertThat(service.findActive(ACCOUNT_ID)?.id).isEqualTo(MEMBERSHIP_ID)
-        verifyNoInteractions(accountPort)
-
-        `when`(accountPort.findById(ACCOUNT_ID)).thenReturn(account(AccountStatus.SUSPENDED))
-        assertError(AccountErrorCode.ACCOUNT_NOT_ACTIVE) { service.requireRole(ACCOUNT_ID, CompanyRole.VIEWER) }
-
-        `when`(accountPort.findById(ACCOUNT_ID)).thenReturn(account())
-        `when`(membershipPort.findActiveByAccountId(ACCOUNT_ID)).thenReturn(null)
+        val adminActor = membership(7L, 70L, admin())
+        val representative = representative(5L, 50L)
+        stubLock(representative)
         assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
-            service.requireRole(ACCOUNT_ID, CompanyRole.VIEWER)
+            service.changePermissions(permissionCommand(delegatedAgent.accountId, representative, viewer()))
+        }
+        `when`(actors.loadActive(adminActor.accountId)).thenReturn(adminActor)
+        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
+            service.changePermissions(permissionCommand(adminActor.accountId, representative, viewer()))
         }
 
-        `when`(membershipPort.findActiveByAccountId(ACCOUNT_ID)).thenReturn(active)
-        assertThat(service.requireRole(ACCOUNT_ID, CompanyRole.VIEWER).role).isEqualTo(CompanyRole.AGENT)
+        val promote = membership(6L, 60L, viewer())
+        stubLock(promote)
+        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
+            service.changePermissions(permissionCommand(adminActor.accountId, promote, admin()))
+        }
+        verify(transactions, never()).replacePermissions(anyPermissionReplace())
+    }
+
+    @Test
+    fun `same final permission is a no-op and does not increment version`() {
+        val target = membership(2L, 20L, viewer())
+        stubLock(target)
+        `when`(actors.loadActive(10L)).thenReturn(membership(1L, 10L, admin()))
+
+        val result = service.changePermissions(permissionCommand(10L, target, viewer()))
+
+        assertThat(result.version).isEqualTo(target.version)
+        verify(transactions, never()).replacePermissions(anyPermissionReplace())
+    }
+
+    @Test
+    fun `structural policy is enforced before same-value permission and position no-op`() {
+        val delegated =
+            membership(
+                1L,
+                10L,
+                CompanyPermissionSet.of(
+                    agent().toSet() +
+                        setOf(
+                            CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE,
+                            CompanyPermission.COMPANY_MEMBER_PROFILE_EDIT,
+                        ),
+                ),
+            )
+        val peer = membership(2L, 20L, agent())
+        stubLock(peer)
+        `when`(actors.loadActive(delegated.accountId)).thenReturn(delegated)
+        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
+            service.changePermissions(permissionCommand(delegated.accountId, peer, peer.permissions))
+        }
+        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
+            service.changePosition(positionCommand(delegated.accountId, peer, peer.positionId))
+        }
+
+        val representative = representative(3L, 30L)
+        stubLock(representative)
         assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
-            service.requireRole(ACCOUNT_ID, CompanyRole.ADMIN)
+            service.changePermissions(permissionCommand(delegated.accountId, representative, representative.permissions))
+        }
+        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
+            service.changePosition(positionCommand(delegated.accountId, representative, representative.positionId))
+        }
+
+        val adminActor = membership(4L, 40L, admin())
+        `when`(actors.loadActive(adminActor.accountId)).thenReturn(adminActor)
+        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
+            service.changePermissions(permissionCommand(adminActor.accountId, representative, representative.permissions))
+        }
+        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
+            service.changePosition(positionCommand(adminActor.accountId, representative, representative.positionId))
+        }
+
+        verify(transactions, never()).replacePermissions(anyPermissionReplace())
+        verify(transactions, never()).changePosition(anyPositionChange())
+    }
+
+    @Test
+    fun `position change validates leaf company scope and representative policy`() {
+        val target = membership(2L, 20L, viewer())
+        val noLeafActor = membership(1L, 10L, viewer())
+        stubLock(target)
+        `when`(actors.loadActive(noLeafActor.accountId)).thenReturn(noLeafActor)
+        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
+            service.changePosition(positionCommand(noLeafActor.accountId, target, 9L))
+        }
+
+        val adminActor = membership(3L, 30L, admin())
+        `when`(actors.loadActive(adminActor.accountId)).thenReturn(adminActor)
+        `when`(positions.findActiveById(COMPANY_ID, 9L)).thenReturn(null)
+        assertError(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_FOUND) {
+            service.changePosition(positionCommand(adminActor.accountId, target, 9L))
+        }
+
+        `when`(positions.findActiveById(COMPANY_ID, 10L)).thenReturn(position(10L, "대표자", CompanyPositionType.REPRESENTATIVE))
+        val delegatedAgent = membership(5L, 50L, plus(agent(), CompanyPermission.COMPANY_MEMBER_PROFILE_EDIT))
+        `when`(actors.loadActive(delegatedAgent.accountId)).thenReturn(delegatedAgent)
+        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
+            service.changePosition(positionCommand(delegatedAgent.accountId, target, 10L))
+        }
+        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
+            service.changePosition(positionCommand(adminActor.accountId, target, 10L))
+        }
+
+        val representative = representative(4L, 40L)
+        stubLock(representative)
+        `when`(positions.findActiveById(COMPANY_ID, 11L)).thenReturn(position(11L, "사원"))
+        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
+            service.changePosition(positionCommand(delegatedAgent.accountId, representative, 11L))
+        }
+        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
+            service.changePosition(positionCommand(adminActor.accountId, representative, 11L))
+        }
+        verify(transactions, never()).changePosition(anyPositionChange())
+    }
+
+    @Test
+    fun `lower-rank position change writes once while same position is no-op`() {
+        val actor = membership(1L, 10L, admin())
+        val target = membership(2L, 20L, viewer())
+        val next = position(9L, "대리")
+        val updated = target.copy(positionId = next.id, positionName = next.name, version = 2L)
+        stubLock(target)
+        `when`(actors.loadActive(actor.accountId)).thenReturn(actor)
+        `when`(positions.findActiveById(COMPANY_ID, next.id)).thenReturn(next)
+        `when`(transactions.changePosition(anyPositionChange())).thenReturn(true)
+        `when`(queries.findById(target.id)).thenReturn(target, updated)
+
+        assertThat(service.changePosition(positionCommand(actor.accountId, target, next.id)).positionId).isEqualTo(next.id)
+        verify(transactions).changePosition(anyPositionChange())
+
+        val noOp = target.copy(id = 3L)
+        stubLock(noOp)
+        val result = service.changePosition(positionCommand(actor.accountId, noOp, noOp.positionId))
+        assertThat(result.version).isEqualTo(noOp.version)
+        verify(transactions, times(1)).changePosition(anyPositionChange())
+    }
+
+    @Test
+    fun `self-demotion can only remove current permissions`() {
+        val target = membership(2L, 20L, agent())
+        stubLock(target)
+        `when`(actors.loadActive(target.accountId)).thenReturn(target)
+        val escalated = plus(agent(), CompanyPermission.COMPANY_POSITION_MANAGE)
+
+        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
+            service.selfDemote(selfCommand(target, escalated))
+        }
+        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) {
+            service.selfDemote(selfCommand(target, viewer(), positionId = 9L))
+        }
+        verify(transactions, never()).replaceState(anyStateReplace())
+    }
+
+    @Test
+    fun `self-demotion writes reduced state and last admin cannot self-demote`() {
+        val target = membership(2L, 20L, admin())
+        val updated = target.copy(permissions = agent(), version = 2L)
+        stubLock(target)
+        `when`(actors.loadActive(target.accountId)).thenReturn(target)
+        `when`(transactions.countActiveAdmins(COMPANY_ID)).thenReturn(2, 1)
+        `when`(transactions.replaceState(anyStateReplace())).thenReturn(true)
+        `when`(queries.findById(target.id)).thenReturn(target, updated)
+
+        assertThat(service.selfDemote(selfCommand(target, agent())).role.name).isEqualTo("AGENT")
+        verify(transactions).replaceState(anyStateReplace())
+
+        val lastAdmin = target.copy(id = 3L)
+        stubLock(lastAdmin)
+        `when`(actors.loadActive(lastAdmin.accountId)).thenReturn(lastAdmin)
+        `when`(transactions.countActiveAdmins(COMPANY_ID)).thenReturn(1)
+        assertError(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED) {
+            service.selfDemote(selfCommand(lastAdmin, viewer()))
         }
     }
 
     @Test
-    @DisplayName("모든 공개 ID 입력은 포트 호출 전에 양수인지 검사한다")
-    fun operations_nonPositiveIds_rejectBeforePorts() {
-        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) { service.create(createCommand().copy(accountId = 0)) }
-        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) { service.create(createCommand().copy(companyId = 0)) }
-        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) { service.changeRole(roleCommand().copy(actorAccountId = 0)) }
-        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) { service.changeRole(roleCommand().copy(membershipId = 0)) }
-        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) { service.leave(CompanyMembershipLeaveCommand(0, MEMBERSHIP_ID)) }
-        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) { service.remove(CompanyMembershipRemoveCommand(0, MEMBERSHIP_ID)) }
-        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) { service.findActive(0) }
-        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) { service.requireRole(0, CompanyRole.VIEWER) }
-        verifyNoInteractions(accountPort, membershipPort)
-        assertThat(clock.instantCalls).isZero()
+    fun `representative self-demotion requires custom position and another admin`() {
+        val target = representative(2L, 20L)
+        stubLock(target)
+        `when`(actors.loadActive(target.accountId)).thenReturn(target)
+
+        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) {
+            service.selfDemote(selfCommand(target, viewer()))
+        }
+
+        `when`(positions.findActiveById(COMPANY_ID, 9L)).thenReturn(position(9L, "사원"))
+        `when`(transactions.countActiveAdmins(COMPANY_ID)).thenReturn(1)
+        assertError(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED) {
+            service.selfDemote(selfCommand(target, viewer(), positionId = 9L))
+        }
+        verify(transactions, never()).replaceState(anyStateReplace())
     }
 
-    private fun stubCreateReady() {
-        `when`(accountPort.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
-        `when`(membershipPort.lockCompany(COMPANY_ID)).thenReturn(true)
-        `when`(membershipPort.findActiveByAccountId(ACCOUNT_ID)).thenReturn(null)
+    @Test
+    fun `last admin cannot leave and LEFT replay ignores a later unrelated membership`() {
+        val active = membership(2L, 20L, admin())
+        stubLock(active)
+        `when`(actors.loadActive(active.accountId)).thenReturn(active)
+        `when`(transactions.countActiveAdmins(COMPANY_ID)).thenReturn(1)
+        assertError(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED) {
+            service.leave(CompanyMembershipLeaveCommand(active.accountId, active.id, active.version))
+        }
+        verify(transactions, never()).end(anyEnd())
+
+        val left = active.copy(id = 3L, status = CompanyMembershipStatus.LEFT, version = 2L, endedAt = NOW)
+        stubLock(left)
+        `when`(actors.loadActive(left.accountId)).thenThrow(MateException(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN))
+
+        assertThat(service.leave(CompanyMembershipLeaveCommand(left.accountId, left.id, left.version)).status)
+            .isEqualTo(CompanyMembershipStatus.LEFT)
+        verify(transactions, never()).end(anyEnd())
     }
 
-    private fun stubLockedTarget(target: CompanyMembershipRecord) {
-        `when`(membershipPort.findById(MEMBERSHIP_ID)).thenReturn(target)
-        `when`(membershipPort.lockCompany(target.companyId)).thenReturn(true)
-        `when`(membershipPort.findByIdForUpdate(MEMBERSHIP_ID)).thenReturn(target)
+    @Test
+    fun `active non-admin can leave and authorized higher-rank actor can remove lower target`() {
+        val leaver = membership(2L, 20L, viewer())
+        val left = leaver.copy(status = CompanyMembershipStatus.LEFT, version = 2L, endedAt = NOW)
+        stubLock(leaver)
+        `when`(actors.loadActive(leaver.accountId)).thenReturn(leaver)
+        `when`(transactions.end(anyEnd())).thenReturn(true)
+        `when`(transactions.countActiveAdmins(COMPANY_ID)).thenReturn(1)
+        `when`(queries.findById(leaver.id)).thenReturn(leaver, left)
+
+        assertThat(service.leave(CompanyMembershipLeaveCommand(leaver.accountId, leaver.id, leaver.version)).status)
+            .isEqualTo(CompanyMembershipStatus.LEFT)
+
+        val target = membership(3L, 30L, viewer())
+        val removed = target.copy(status = CompanyMembershipStatus.REMOVED, version = 2L, endedAt = NOW)
+        val actor = membership(4L, 40L, admin())
+        stubLock(target)
+        `when`(actors.loadActive(actor.accountId)).thenReturn(actor)
+        `when`(queries.findById(target.id)).thenReturn(target, removed)
+
+        assertThat(service.remove(CompanyMembershipRemoveCommand(actor.accountId, target.id, target.version)).status)
+            .isEqualTo(CompanyMembershipStatus.REMOVED)
+        verify(transactions, times(2)).end(anyEnd())
     }
 
-    private fun stubAdminActor(
-        actorMembership: CompanyMembershipRecord =
-            membership(accountId = ACTOR_ACCOUNT_ID, role = CompanyRole.ADMIN),
-    ) {
-        `when`(accountPort.findById(ACTOR_ACCOUNT_ID)).thenReturn(account(id = ACTOR_ACCOUNT_ID))
-        `when`(membershipPort.findActiveByAccountId(ACTOR_ACCOUNT_ID)).thenReturn(actorMembership)
+    @Test
+    fun `remove replay keeps authorization and lifecycle conflicts are stable`() {
+        val removed = membership(2L, 20L, viewer(), status = CompanyMembershipStatus.REMOVED).copy(version = 2L, endedAt = NOW)
+        val actor = membership(1L, 10L, admin())
+        stubLock(removed)
+        `when`(actors.loadActive(actor.accountId)).thenReturn(actor)
+
+        assertThat(service.remove(CompanyMembershipRemoveCommand(actor.accountId, removed.id, removed.version)).status)
+            .isEqualTo(CompanyMembershipStatus.REMOVED)
+        verify(transactions, never()).end(anyEnd())
+
+        val revokedReplay = removed.copy(id = 3L)
+        stubLock(revokedReplay)
+        `when`(actors.loadActive(11L)).thenReturn(membership(4L, 11L, viewer()))
+        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
+            service.remove(CompanyMembershipRemoveCommand(11L, revokedReplay.id, revokedReplay.version))
+        }
+
+        val left = removed.copy(id = 5L, status = CompanyMembershipStatus.LEFT)
+        stubLock(left)
+        assertError(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_STATE_CONFLICT) {
+            service.remove(CompanyMembershipRemoveCommand(actor.accountId, left.id, left.version))
+        }
+        verify(transactions, never()).end(anyEnd())
     }
 
-    private fun createCommand(): CompanyMembershipCreateCommand =
-        CompanyMembershipCreateCommand(
-            accountId = ACCOUNT_ID,
-            companyId = COMPANY_ID,
-            role = CompanyRole.ADMIN,
-            jobTitle = "  팀장  ",
-            department = "  영업팀  ",
-        )
+    @Test
+    fun `delegated remover cannot remove a higher-rank sole admin`() {
+        val target = membership(2L, 20L, admin())
+        val actor = membership(1L, 10L, plus(agent(), CompanyPermission.COMPANY_MEMBER_REMOVE))
+        stubLock(target)
+        `when`(actors.loadActive(actor.accountId)).thenReturn(actor)
+        `when`(transactions.countActiveAdmins(COMPANY_ID)).thenReturn(1)
 
-    private fun roleCommand(nextRole: CompanyRole = CompanyRole.VIEWER): CompanyMembershipRoleChangeCommand =
-        CompanyMembershipRoleChangeCommand(ACTOR_ACCOUNT_ID, MEMBERSHIP_ID, nextRole)
+        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
+            service.remove(CompanyMembershipRemoveCommand(actor.accountId, target.id, target.version))
+        }
+        verify(transactions, never()).end(anyEnd())
+    }
 
-    private fun account(
-        status: AccountStatus = AccountStatus.ACTIVE,
-        id: Long = ACCOUNT_ID,
-    ): AccountRecord =
-        AccountRecord(
-            id = id,
-            email = Email.of("account-$id@example.com"),
-            name = null,
-            mobilePhone = null,
-            profileImageUrl = null,
-            emailVerifiedAt = null,
-            twoFactorEnabled = false,
-            status = status,
-            createdAt = CREATED_AT,
-            updatedAt = UPDATED_AT,
-            deletedAt = null,
-        )
+    @Test
+    fun `stale version is rejected before policy and no-op handling`() {
+        val target = membership(2L, 20L, viewer())
+        `when`(queries.findById(target.id)).thenReturn(target)
+        `when`(transactions.lockCompany(COMPANY_ID)).thenReturn(true)
+        `when`(transactions.findByIdForUpdate(target.id)).thenReturn(target)
+
+        assertError(CompanyMembershipErrorCode.STALE_MEMBERSHIP_VERSION) {
+            service.changePermissions(permissionCommand(10L, target, viewer()).copy(expectedVersion = 99L))
+        }
+        verify(actors, never()).loadActive(10L)
+    }
+
+    private fun stubLock(target: CompanyMembershipRecord) {
+        `when`(queries.findById(target.id)).thenReturn(target)
+        `when`(transactions.lockCompany(target.companyId)).thenReturn(true)
+        `when`(transactions.findByIdForUpdate(target.id)).thenReturn(target)
+    }
+
+    private fun permissionCommand(
+        actorId: Long,
+        target: CompanyMembershipRecord,
+        requested: CompanyPermissionSet,
+    ) = CompanyMembershipPermissionChangeCommand(actorId, target.id, target.version, codes(requested))
+
+    private fun positionCommand(
+        actorId: Long,
+        target: CompanyMembershipRecord,
+        positionId: Long,
+    ) = CompanyMembershipPositionChangeCommand(actorId, target.id, target.version, positionId)
+
+    private fun selfCommand(
+        target: CompanyMembershipRecord,
+        requested: CompanyPermissionSet,
+        positionId: Long? = null,
+    ) = CompanyMembershipSelfDemotionCommand(target.accountId, target.id, target.version, codes(requested), positionId)
 
     private fun membership(
-        id: Long = MEMBERSHIP_ID,
-        accountId: Long = ACCOUNT_ID,
+        id: Long,
+        accountId: Long,
+        permissions: CompanyPermissionSet,
         companyId: Long = COMPANY_ID,
-        role: CompanyRole = CompanyRole.VIEWER,
-        jobTitle: String? = null,
-        department: String? = null,
         status: CompanyMembershipStatus = CompanyMembershipStatus.ACTIVE,
-        createdAt: OffsetDateTime = CREATED_AT,
-    ): CompanyMembershipRecord =
-        CompanyMembershipRecord(
-            id = id,
-            accountId = accountId,
-            companyId = companyId,
-            role = role,
-            jobTitle = jobTitle,
-            department = department,
-            status = status,
-            joinedAt = JOINED_AT,
-            endedAt = if (status == CompanyMembershipStatus.ACTIVE) null else ENDED_AT,
-            endedByAccountId = if (status == CompanyMembershipStatus.ACTIVE) null else ACTOR_ACCOUNT_ID,
-            createdAt = createdAt,
-            updatedAt = UPDATED_AT,
-        )
+    ) = CompanyMembershipRecord(
+        id = id,
+        accountId = accountId,
+        companyId = companyId,
+        positionId = 4L,
+        positionName = "사원",
+        positionType = CompanyPositionType.CUSTOM,
+        permissions = permissions,
+        version = 1L,
+        status = status,
+        joinedAt = NOW,
+        endedAt = null,
+        endedByAccountId = null,
+        createdAt = NOW,
+        updatedAt = NOW,
+    )
+
+    private fun representative(
+        id: Long,
+        accountId: Long,
+    ) = membership(id, accountId, admin()).copy(
+        positionId = 3L,
+        positionName = "대표자",
+        positionType = CompanyPositionType.REPRESENTATIVE,
+    )
+
+    private fun position(
+        id: Long,
+        name: String,
+        type: CompanyPositionType = CompanyPositionType.CUSTOM,
+    ) = CompanyPositionRecord(id, COMPANY_ID, type, name, 1L, NOW, NOW, null)
+
+    private fun viewer() = CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.VIEWER)
+
+    private fun agent() = CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.AGENT)
+
+    private fun admin() = CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.ADMIN)
+
+    private fun plus(
+        base: CompanyPermissionSet,
+        permission: CompanyPermission,
+    ) = CompanyPermissionSet.of(base.toSet() + permission)
+
+    private fun codes(permissions: CompanyPermissionSet): List<String> = permissions.toSet().map { it.name }
 
     private fun assertError(
-        expected: ErrorCode,
+        expected: kr.co.mate.mate_api.global.exception.ErrorCode,
         block: () -> Unit,
-    ): MateException {
-        val exception = assertThrows<MateException>(block)
+    ) {
+        val exception = assertThrows<MateException> { block() }
         assertThat(exception.errorCode).isEqualTo(expected)
-        return exception
-    }
-
-    private fun anyInsertCommand(): CompanyMembershipInsertCommand {
-        ArgumentMatchers.any<CompanyMembershipInsertCommand>()
-        return CompanyMembershipInsertCommand(
-            accountId = 1,
-            companyId = 1,
-            role = CompanyRole.VIEWER,
-            jobTitle = null,
-            department = null,
-            joinedAt = NOW,
-            createdAt = NOW,
-        )
-    }
-
-    private fun anyRoleChangeCommand(): PersistenceRoleChangeCommand {
-        ArgumentMatchers.any<PersistenceRoleChangeCommand>()
-        return PersistenceRoleChangeCommand(
-            membershipId = 1,
-            expectedRole = CompanyRole.VIEWER,
-            nextRole = CompanyRole.AGENT,
-            updatedAt = NOW,
-        )
-    }
-
-    private fun anyEndCommand(): CompanyMembershipEndCommand {
-        ArgumentMatchers.any<CompanyMembershipEndCommand>()
-        return CompanyMembershipEndCommand(
-            membershipId = 1,
-            joinedAt = JOINED_AT,
-            targetStatus = CompanyMembershipStatus.LEFT,
-            endedAt = NOW,
-            endedByAccountId = 1,
-            updatedAt = NOW,
-        )
-    }
-
-    private fun captureInsert(captor: ArgumentCaptor<CompanyMembershipInsertCommand>): CompanyMembershipInsertCommand {
-        captor.capture()
-        return anyInsertCommandFallback()
-    }
-
-    private fun captureRoleChange(captor: ArgumentCaptor<PersistenceRoleChangeCommand>): PersistenceRoleChangeCommand {
-        captor.capture()
-        return anyRoleChangeCommandFallback()
-    }
-
-    private fun captureEnd(captor: ArgumentCaptor<CompanyMembershipEndCommand>): CompanyMembershipEndCommand {
-        captor.capture()
-        return anyEndCommandFallback()
-    }
-
-    private fun anyInsertCommandFallback(): CompanyMembershipInsertCommand =
-        CompanyMembershipInsertCommand(1, 1, CompanyRole.VIEWER, null, null, NOW, NOW)
-
-    private fun anyRoleChangeCommandFallback() =
-        PersistenceRoleChangeCommand(
-            membershipId = 1,
-            expectedRole = CompanyRole.VIEWER,
-            nextRole = CompanyRole.AGENT,
-            updatedAt = NOW,
-        )
-
-    private fun anyEndCommandFallback(): CompanyMembershipEndCommand =
-        CompanyMembershipEndCommand(1, JOINED_AT, CompanyMembershipStatus.LEFT, NOW, 1, NOW)
-
-    private class CountingClock(
-        private val fixedInstant: Instant,
-        private val fixedZone: ZoneId,
-    ) : Clock() {
-        var instantCalls: Int = 0
-            private set
-        var beforeInstant: (() -> Unit)? = null
-
-        override fun getZone(): ZoneId = fixedZone
-
-        override fun withZone(zone: ZoneId): Clock = CountingClock(fixedInstant, zone)
-
-        override fun instant(): Instant {
-            beforeInstant?.invoke()
-            instantCalls += 1
-            return fixedInstant
+        if (expected == CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
+            assertThat(exception.errorCode.message).isEqualTo("요청한 회사 권한이 없습니다.")
         }
     }
 
-    companion object {
-        private const val ACCOUNT_ID = 11L
-        private const val ACTOR_ACCOUNT_ID = 12L
-        private const val TARGET_ACCOUNT_ID = 13L
-        private const val COMPANY_ID = 21L
-        private const val MEMBERSHIP_ID = 31L
-        private val JOINED_AT = OffsetDateTime.parse("2026-08-08T08:00:00Z")
-        private val CREATED_AT = OffsetDateTime.parse("2026-08-08T08:30:00Z")
-        private val UPDATED_AT = OffsetDateTime.parse("2026-08-08T09:00:00Z")
-        private val ENDED_AT = OffsetDateTime.parse("2026-08-08T09:30:00Z")
-        private val NOW = OffsetDateTime.parse("2026-08-08T10:00:00Z")
+    private fun anyPermissionReplace(): CompanyMembershipPermissionReplaceCommand {
+        any(CompanyMembershipPermissionReplaceCommand::class.java)
+        return CompanyMembershipPermissionReplaceCommand(1L, 1L, viewer(), NOW)
+    }
+
+    private fun anyPositionChange(): PersistencePositionChangeCommand {
+        any(PersistencePositionChangeCommand::class.java)
+        return PersistencePositionChangeCommand(1L, 1L, 1L, NOW)
+    }
+
+    private fun anyStateReplace(): CompanyMembershipStateReplaceCommand {
+        any(CompanyMembershipStateReplaceCommand::class.java)
+        return CompanyMembershipStateReplaceCommand(1L, 1L, 1L, viewer(), NOW)
+    }
+
+    private fun anyEnd(): CompanyMembershipEndCommand {
+        any(CompanyMembershipEndCommand::class.java)
+        return CompanyMembershipEndCommand(1L, 1L, CompanyMembershipStatus.LEFT, NOW, 1L, NOW)
+    }
+
+    private companion object {
+        const val COMPANY_ID = 30L
+        const val OTHER_COMPANY_ID = 31L
+        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-24T00:00:00Z")
+        val CLOCK: Clock = Clock.fixed(NOW.toInstant(), ZoneOffset.UTC)
     }
 }

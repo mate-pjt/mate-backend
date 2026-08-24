@@ -6,7 +6,6 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnr
 import kr.co.mate.mate_api.application.port.out.companyprofile.UpdateCompanyProfileEnrichmentRunProgressCommand
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRun
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
-import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_RUN_REQUESTS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -23,15 +22,6 @@ import java.util.UUID
 class CompanyProfileEnrichmentRunPersistenceAdapter(
     private val dsl: DSLContext,
 ) : CompanyProfileEnrichmentRunPersistencePort {
-    override fun lockActiveCompany(companyId: Long): Boolean =
-        dsl
-            .select(COMPANIES.ID)
-            .from(COMPANIES)
-            .where(COMPANIES.ID.eq(companyId))
-            .and(COMPANIES.DELETED_AT.isNull)
-            .forUpdate()
-            .fetchOne() != null
-
     override fun findRequest(
         accountId: Long,
         idempotencyKey: UUID,

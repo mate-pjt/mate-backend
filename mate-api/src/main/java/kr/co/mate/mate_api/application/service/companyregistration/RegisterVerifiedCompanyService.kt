@@ -7,8 +7,11 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegis
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
@@ -26,11 +29,14 @@ class RegisterVerifiedCompanyService(
     private val persistencePort: CompanyRegistrationPersistencePort,
     private val digester: CompanyOnboardingRequestDigester,
 ) : RegisterVerifiedCompanyUseCase {
+    private val roleResolver = CompanyRoleResolver()
+
     override fun register(command: RegisterVerifiedCompanyCommand): RegisteredCompanyResult {
         val proposalId = CompanyRegistrationProposalId(command.proposalId)
         val revision = normalizedRevision(command.proposalRevision)
         val profile = normalizedProfile(command)
         val industryCode = normalizedIndustryCode(command.primaryIndustryCode)
+        val positionSelection = normalizedPositionSelection(command)
         val digest =
             digester.digestRegistration(
                 proposalId,
@@ -40,6 +46,7 @@ class RegisterVerifiedCompanyService(
                 profile,
                 industryCode,
                 command.preferredBidNoticeAmountRange,
+                positionSelection,
             )
         return when (
             val outcome =
@@ -55,6 +62,7 @@ class RegisterVerifiedCompanyService(
                         confirmedProfile = profile,
                         requestedPrimaryIndustryCode = industryCode,
                         preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
+                        positionSelection = positionSelection,
                     ),
                 )
         ) {
@@ -62,8 +70,16 @@ class RegisterVerifiedCompanyService(
                 RegisteredCompanyResult(
                     companyId = outcome.companyId,
                     membershipId = outcome.membershipId,
-                    role = CompanyRole.ADMIN,
+                    role =
+                        roleResolver.resolve(
+                            CompanyPermissionPresetRegistry.permissionsFor(
+                                kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset.ADMIN,
+                            ),
+                        ),
                     documentStatus = CompanyDocumentVersionStatus.VERIFIED,
+                    positionId = outcome.positionId,
+                    positionName = outcome.positionName,
+                    representative = outcome.representative,
                 )
             CompanyRegistrationPersistenceOutcome.NotFound -> fail(CompanyRegistrationProposalErrorCode.NOT_FOUND)
             CompanyRegistrationPersistenceOutcome.AccountNotActive ->
@@ -110,6 +126,18 @@ class RegisterVerifiedCompanyService(
     private fun normalizedIndustryCode(value: String): CompanyRegistrationPrimaryIndustryCode =
         try {
             CompanyRegistrationPrimaryIndustryCode.of(value)
+        } catch (_: IllegalArgumentException) {
+            invalidInput()
+        }
+
+    private fun normalizedPositionSelection(command: RegisterVerifiedCompanyCommand): CompanyRegistrationPositionSelection =
+        try {
+            if (command.representative) {
+                if (command.positionName != null) invalidInput()
+                CompanyRegistrationPositionSelection(true, CompanyPositionName.representative())
+            } else {
+                CompanyRegistrationPositionSelection(false, CompanyPositionName.custom(command.positionName ?: invalidInput()))
+            }
         } catch (_: IllegalArgumentException) {
             invalidInput()
         }

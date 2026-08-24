@@ -12,9 +12,15 @@ import kr.co.mate.mate_api.application.port.out.auth.result.AccountLoginSessionR
 import kr.co.mate.mate_api.application.port.out.auth.result.IssuedAccessToken
 import kr.co.mate.mate_api.application.port.out.auth.result.ParsedRefreshToken
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
+import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.AuthClientType
 import kr.co.mate.mate_api.domain.common.vo.Email
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.global.config.properties.AuthenticationProperties
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -79,6 +85,15 @@ class InitialBrowserSessionCompletionTransactionServiceTest {
     }
 
     @Test
+    fun `initial completion calculates company role from stored permissions`() {
+        `when`(memberships.findActiveByAccountId(ACCOUNT_ID)).thenReturn(membership(CompanyPermissionPreset.VIEWER))
+
+        val result = service.complete(prepared())
+
+        assertThat(result.companyMembership?.role).isEqualTo(CompanyRole.VIEWER)
+    }
+
+    @Test
     fun `mismatched completion credential fails without revoking active session`() {
         `when`(secrets.matchesRefreshTokenDigest(SUBMITTED_DIGEST, STORED_DIGEST)).thenReturn(false)
 
@@ -128,6 +143,24 @@ class InitialBrowserSessionCompletionTransactionServiceTest {
             NOW.minusDays(1),
             NOW.minusDays(1),
             null,
+        )
+
+    private fun membership(preset: CompanyPermissionPreset) =
+        CompanyMembershipRecord(
+            1L,
+            ACCOUNT_ID,
+            7L,
+            2L,
+            "사원",
+            CompanyPositionType.CUSTOM,
+            CompanyPermissionPresetRegistry.permissionsFor(preset),
+            1L,
+            CompanyMembershipStatus.ACTIVE,
+            NOW,
+            null,
+            null,
+            NOW,
+            NOW,
         )
 
     private fun session(

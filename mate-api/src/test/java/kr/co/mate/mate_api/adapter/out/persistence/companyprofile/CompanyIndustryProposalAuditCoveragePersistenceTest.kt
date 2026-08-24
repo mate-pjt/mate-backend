@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileP
 import kr.co.mate.mate_api.application.service.companyprofile.proposal.CompanyProfileProposalDecisionTransactionOutcome
 import kr.co.mate.mate_api.application.service.companyprofile.proposal.CompanyProfileProposalDecisionTransactionService
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileProposalDecision
+import kr.co.mate.mate_api.support.companymembership.PermissiveCompanyAuthorizationTestConfiguration
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -19,7 +20,7 @@ import java.util.UUID
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Import(TestcontainersConfiguration::class)
+@Import(TestcontainersConfiguration::class, PermissiveCompanyAuthorizationTestConfiguration::class)
 @Transactional
 class CompanyIndustryProposalAuditCoveragePersistenceTest {
     @Autowired

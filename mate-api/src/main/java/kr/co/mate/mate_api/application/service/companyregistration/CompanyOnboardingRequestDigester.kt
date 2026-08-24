@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
@@ -30,13 +31,9 @@ class CompanyOnboardingRequestDigester {
         confirmedProfile: CompanyRegistrationConfirmedProfile,
         primaryIndustryCode: CompanyRegistrationPrimaryIndustryCode,
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
+        positionSelection: CompanyRegistrationPositionSelection,
     ): CompanyOnboardingRequestDigest {
-        val version =
-            if (preferredBidNoticeAmountRange == null) {
-                REGISTRATION_VERSION_V1
-            } else {
-                REGISTRATION_VERSION_V2
-            }
+        val version = REGISTRATION_VERSION_V3
         val canonical =
             buildList {
                 add(version)
@@ -50,6 +47,8 @@ class CompanyOnboardingRequestDigester {
                 add(confirmedProfile.telephoneNumber)
                 add(primaryIndustryCode.value)
                 preferredBidNoticeAmountRange?.let { add(it.name) }
+                add(positionSelection.representative.toString())
+                add(positionSelection.positionName.value)
             }.joinToString(separator = "", transform = ::canonicalField)
         val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(StandardCharsets.UTF_8))
         return CompanyOnboardingRequestDigest(HexFormat.of().formatHex(digest))
@@ -66,5 +65,6 @@ class CompanyOnboardingRequestDigester {
         const val NUMBER_ONLY_VERSION = "account-business-connection:v1"
         const val REGISTRATION_VERSION_V1 = "company-registration:v1"
         const val REGISTRATION_VERSION_V2 = "company-registration:v2"
+        const val REGISTRATION_VERSION_V3 = "company-registration:v3"
     }
 }

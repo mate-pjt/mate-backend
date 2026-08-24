@@ -65,8 +65,8 @@ class OpenApiConfig {
         }
 
     private fun Operation.addCommonErrorResponses(): Operation {
-        responses.addApiResponse("400", ApiResponse().description("요청 형식 또는 필드 검증 실패"))
-        responses.addApiResponse("500", ApiResponse().description("서버 내부 오류"))
+        responses.putIfAbsent("400", ApiResponse().description("요청 형식 또는 필드 검증 실패"))
+        responses.putIfAbsent("500", ApiResponse().description("서버 내부 오류"))
 
         return this
     }

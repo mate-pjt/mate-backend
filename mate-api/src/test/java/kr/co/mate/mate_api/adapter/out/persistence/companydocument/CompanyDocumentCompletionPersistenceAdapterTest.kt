@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentUpload
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentUploadFailureCode
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.support.companymembership.insertCompanyMembershipFixture
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
@@ -155,11 +156,18 @@ class CompanyDocumentCompletionPersistenceAdapterTest {
     }
 
     @Test
-    fun `replacement candidate는 uploader가 완료하고 회사 귀속 후 current 완료는 닫힌다`() {
+    fun `replacement candidate는 미귀속 owner만 완료하고 회사 귀속 후 leaf 없는 uploader와 current는 닫힌다`() {
         val upload = createUpload(accountId)
         val candidate = createCandidate(accountId, upload.documentId, upload.versionId)
+        val otherUploaderId = insertAccount("completion-other-uploader@example.com")
+        jdbcTemplate.update(
+            "UPDATE company_document_versions SET uploader_account_id=? WHERE id=?",
+            otherUploaderId,
+            candidate.versionId,
+        )
 
         assertThat(completionPort.findCompletionCandidate(query(accountId, upload.documentId, candidate.versionId))).isNotNull()
+        assertThat(completionPort.findCompletionCandidate(query(otherUploaderId, upload.documentId, candidate.versionId))).isNull()
 
         val adminId = insertAccount("completion-admin@example.com")
         val companyId = insertCompany()
@@ -169,7 +177,7 @@ class CompanyDocumentCompletionPersistenceAdapterTest {
 
         assertThat(completionPort.findCompletionCandidate(query(adminId, upload.documentId, candidate.versionId))).isNotNull()
         assertThat(completionPort.findCompletionCandidate(query(adminId, upload.documentId, upload.versionId))).isNull()
-        assertThat(completionPort.findCompletionCandidate(query(accountId, upload.documentId, candidate.versionId))).isNotNull()
+        assertThat(completionPort.findCompletionCandidate(query(accountId, upload.documentId, candidate.versionId))).isNull()
         val completed =
             completionPort.confirmAndEnqueue(
                 confirmCommand(query(adminId, upload.documentId, candidate.versionId), UUID.randomUUID(), NOW.plusSeconds(2)),
@@ -247,17 +255,11 @@ class CompanyDocumentCompletionPersistenceAdapterTest {
         companyId: Long,
         role: String,
     ) {
-        jdbcTemplate.update(
-            """
-            INSERT INTO company_memberships
-                (account_id, company_id, role, status, joined_at, created_at, updated_at)
-            VALUES (?, ?, ?, 'ACTIVE', ?, ?, ?)
-            """.trimIndent(),
+        jdbcTemplate.insertCompanyMembershipFixture(
             memberAccountId,
             companyId,
             role,
-            NOW,
-            NOW,
+            "ACTIVE",
             NOW,
         )
     }

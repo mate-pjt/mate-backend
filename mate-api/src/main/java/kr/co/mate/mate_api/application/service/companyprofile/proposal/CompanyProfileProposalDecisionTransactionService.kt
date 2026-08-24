@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.companyprofile.proposal
 
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalConflictReason
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalItemDecisionCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyCapabilityProposalAcceptPreparation
@@ -15,6 +16,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePro
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalStoredDecision
 import kr.co.mate.mate_api.application.port.out.companyprofile.LockedCompanyProfileProposal
 import kr.co.mate.mate_api.application.port.out.companyprofile.LockedCompanyProfileProposalItem
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalPolicy
@@ -35,6 +37,7 @@ import java.util.UUID
 /** 모든 lock·prepare·교차 검증을 끝낸 뒤 family apply와 item/header 결정을 원자 적용한다. */
 @Service
 class CompanyProfileProposalDecisionTransactionService(
+    private val authorization: CompanyAuthorizationUseCase,
     private val statePort: CompanyProfileProposalDecisionPersistencePort,
     private val aggregatePort: CompanyProfileProposalAggregatePersistencePort,
     private val capabilityPort: CompanyCapabilityProposalDecisionPort,
@@ -51,6 +54,8 @@ class CompanyProfileProposalDecisionTransactionService(
         requests: List<CompanyProfileProposalItemDecisionCommand>,
     ): CompanyProfileProposalDecisionTransactionOutcome {
         if (!statePort.lockCompany(companyId)) notFound()
+        authorization.requirePermission(accountId, companyId, CompanyPermission.COMPANY_INFORMATION_CHANGE_REVIEW)
+        validateRequests(requests)
         val proposal = statePort.lockProposal(companyId, proposalId) ?: notFound()
         val orderedRequests = requests.sortedBy(CompanyProfileProposalItemDecisionCommand::itemId)
         val items = statePort.lockItems(companyId, proposalId, orderedRequests.map { it.itemId })
@@ -100,6 +105,14 @@ class CompanyProfileProposalDecisionTransactionService(
         statePort.updateAggregate(proposalId, CompanyProfileProposalPolicy.aggregateStatus(counts), decisionTime)
         return CompanyProfileProposalDecisionTransactionOutcome.Completed
     }
+
+    private fun validateRequests(requests: List<CompanyProfileProposalItemDecisionCommand>) {
+        if (requests.isEmpty() || requests.size > MAX_BATCH_ITEMS) invalidDecision()
+        if (requests.distinctBy { it.itemId }.size != requests.size) invalidDecision()
+        if (requests.any { it.expectedVersion <= 0L }) invalidDecision()
+    }
+
+    private fun invalidDecision(): Nothing = throw MateException(CompanyProfileProposalErrorCode.INVALID_DECISION)
 
     private fun validateItemTokens(
         items: List<LockedCompanyProfileProposalItem>,
@@ -188,6 +201,10 @@ class CompanyProfileProposalDecisionTransactionService(
     private fun notFound(): Nothing = throw MateException(CompanyProfileProposalErrorCode.NOT_FOUND)
 
     private fun persistenceError(): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "proposal 결정 상태가 올바르지 않습니다.")
+
+    private companion object {
+        const val MAX_BATCH_ITEMS = 100
+    }
 }
 
 private data class PreparedCompanyProfileProposalBatch(

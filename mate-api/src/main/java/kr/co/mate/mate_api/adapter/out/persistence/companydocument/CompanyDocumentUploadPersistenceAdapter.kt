@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companydocument
 
+import kr.co.mate.mate_api.adapter.out.persistence.companymembership.CompanyMembershipPermissionSql
 import kr.co.mate.mate_api.application.port.out.companydocument.ActiveCompanyDocumentSeriesConflictException
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentCompletionCandidate
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentCompletionPersistencePort
@@ -17,12 +18,12 @@ import kr.co.mate.mate_api.application.port.out.companydocument.RejectCompanyDoc
 import kr.co.mate.mate_api.application.port.out.companydocument.RenewCompanyDocumentUploadUrlCommand
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentUpload
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.generated.jooq.tables.records.CompanyDocumentVersionsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_OCR_JOBS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
-import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import kr.co.mate.mate_api.global.exception.CompanyDocumentErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -113,32 +114,19 @@ class CompanyDocumentUploadPersistenceAdapter(
                     tx
                         .select(
                             COMPANY_DOCUMENTS.ID,
-                            COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID,
-                            COMPANY_DOCUMENTS.COMPANY_ID,
                             COMPANY_DOCUMENTS.CURRENT_VERSION_ID,
                             COMPANY_DOCUMENTS.REPLACEMENT_CANDIDATE_VERSION_ID,
                         ).from(COMPANY_DOCUMENTS)
                         .where(COMPANY_DOCUMENTS.ID.eq(command.documentId))
                         .and(COMPANY_DOCUMENTS.STATUS.eq(ACTIVE_DOCUMENT_STATUS))
                         .and(COMPANY_DOCUMENTS.DELETED_AT.isNull)
+                        .and(replacementAuthorization(command.uploaderAccountId))
                         .forUpdate()
                         .fetchOne()
                         ?: return@transactionResult CompanyDocumentReplacementOutcome.NotFound
 
                 val currentVersionId =
                     required(document[COMPANY_DOCUMENTS.CURRENT_VERSION_ID], "회사 문서 current version이 없습니다.")
-                val companyId = document[COMPANY_DOCUMENTS.COMPANY_ID]
-                if (
-                    !tx.canCreateReplacement(
-                        command.uploaderAccountId,
-                        document[COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID],
-                        companyId,
-                        currentVersionId,
-                    )
-                ) {
-                    return@transactionResult CompanyDocumentReplacementOutcome.NotFound
-                }
-
                 val candidateVersionId = document[COMPANY_DOCUMENTS.REPLACEMENT_CANDIDATE_VERSION_ID]
                 tx.findByIdempotency(command.uploaderAccountId, command.idempotencyKey)?.let { existing ->
                     return@transactionResult if (
@@ -315,33 +303,20 @@ class CompanyDocumentUploadPersistenceAdapter(
             .fetchOne()
             ?.toRecord()
 
-    /** 회사 귀속 전 owner 또는 귀속 후 ACTIVE ADMIN/current 업로더만 교체를 시작할 수 있다. */
-    private fun DSLContext.canCreateReplacement(
-        accountId: Long,
-        ownerAccountId: Long?,
-        companyId: Long?,
-        currentVersionId: UUID,
-    ): Boolean {
-        if (companyId == null) return ownerAccountId == accountId
-        return fetchExists(
-            selectOne()
-                .from(COMPANY_MEMBERSHIPS)
-                .where(COMPANY_MEMBERSHIPS.COMPANY_ID.eq(companyId))
-                .and(COMPANY_MEMBERSHIPS.ACCOUNT_ID.eq(accountId))
-                .and(COMPANY_MEMBERSHIPS.STATUS.eq(ACTIVE_MEMBERSHIP_STATUS))
-                .and(
-                    COMPANY_MEMBERSHIPS.ROLE.eq(ADMIN_ROLE).or(
-                        DSL.exists(
-                            DSL
-                                .selectOne()
-                                .from(COMPANY_DOCUMENT_VERSIONS)
-                                .where(COMPANY_DOCUMENT_VERSIONS.ID.eq(currentVersionId))
-                                .and(COMPANY_DOCUMENT_VERSIONS.UPLOADER_ACCOUNT_ID.eq(accountId)),
-                        ),
+    /** 미귀속 owner 또는 귀속 회사의 현재 문서관리 leaf를 document lock과 함께 검증한다. */
+    private fun replacementAuthorization(accountId: Long) =
+        COMPANY_DOCUMENTS.COMPANY_ID
+            .isNull
+            .and(COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID.eq(accountId))
+            .or(
+                COMPANY_DOCUMENTS.COMPANY_ID.isNotNull.and(
+                    CompanyMembershipPermissionSql.exists(
+                        COMPANY_DOCUMENTS.COMPANY_ID,
+                        accountId,
+                        CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE,
                     ),
                 ),
-        )
-    }
+            )
 
     private fun DSLContext.isTerminalFailedCandidate(versionId: UUID): Boolean =
         fetchExists(
@@ -443,28 +418,15 @@ class CompanyDocumentUploadPersistenceAdapter(
             val document =
                 dsl
                     .select(
-                        COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID,
-                        COMPANY_DOCUMENTS.COMPANY_ID,
                         COMPANY_DOCUMENTS.CURRENT_VERSION_ID,
                         COMPANY_DOCUMENTS.REPLACEMENT_CANDIDATE_VERSION_ID,
                     ).from(COMPANY_DOCUMENTS)
                     .where(COMPANY_DOCUMENTS.ID.eq(command.documentId))
                     .and(COMPANY_DOCUMENTS.STATUS.eq(ACTIVE_DOCUMENT_STATUS))
                     .and(COMPANY_DOCUMENTS.DELETED_AT.isNull)
+                    .and(replacementAuthorization(command.uploaderAccountId))
                     .fetchOne()
                     ?: return CompanyDocumentReplacementOutcome.NotFound
-            val currentVersionId =
-                required(document[COMPANY_DOCUMENTS.CURRENT_VERSION_ID], "회사 문서 current version이 없습니다.")
-            if (
-                !dsl.canCreateReplacement(
-                    command.uploaderAccountId,
-                    document[COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID],
-                    document[COMPANY_DOCUMENTS.COMPANY_ID],
-                    currentVersionId,
-                )
-            ) {
-                return CompanyDocumentReplacementOutcome.NotFound
-            }
             val candidateId = document[COMPANY_DOCUMENTS.REPLACEMENT_CANDIDATE_VERSION_ID]
             if (
                 existing.documentId != command.documentId ||
@@ -534,7 +496,7 @@ class CompanyDocumentUploadPersistenceAdapter(
             uploadSessionExpiresAt = required(uploadSessionExpiresAt, "회사 문서 session 만료 시각이 없습니다."),
         )
 
-    /** 미귀속 current owner/candidate uploader 또는 귀속 회사 ACTIVE ADMIN/candidate uploader만 완료한다. */
+    /** 미귀속 owner 또는 귀속 회사의 문서관리 leaf만 완료한다. */
     private fun authorizedProcessableVersion(query: CompanyDocumentCompletionQuery) =
         COMPANY_DOCUMENT_VERSIONS.ID
             .eq(query.versionId)
@@ -550,35 +512,22 @@ class CompanyDocumentUploadPersistenceAdapter(
                         .and(
                             COMPANY_DOCUMENTS.COMPANY_ID
                                 .isNull
+                                .and(COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID.eq(query.accountId))
                                 .and(
                                     COMPANY_DOCUMENTS.CURRENT_VERSION_ID
                                         .eq(query.versionId)
-                                        .and(COMPANY_DOCUMENTS.OWNER_ACCOUNT_ID.eq(query.accountId))
                                         .or(
                                             COMPANY_DOCUMENTS.REPLACEMENT_CANDIDATE_VERSION_ID
-                                                .eq(query.versionId)
-                                                .and(COMPANY_DOCUMENT_VERSIONS.UPLOADER_ACCOUNT_ID.eq(query.accountId)),
+                                                .eq(query.versionId),
                                         ),
                                 ).or(
                                     COMPANY_DOCUMENTS.COMPANY_ID.isNotNull
                                         .and(COMPANY_DOCUMENTS.REPLACEMENT_CANDIDATE_VERSION_ID.eq(query.versionId))
                                         .and(
-                                            DSL.exists(
-                                                DSL
-                                                    .selectOne()
-                                                    .from(COMPANY_MEMBERSHIPS)
-                                                    .where(
-                                                        COMPANY_MEMBERSHIPS.COMPANY_ID.eq(COMPANY_DOCUMENTS.COMPANY_ID),
-                                                    ).and(COMPANY_MEMBERSHIPS.ACCOUNT_ID.eq(query.accountId))
-                                                    .and(COMPANY_MEMBERSHIPS.STATUS.eq(ACTIVE_MEMBERSHIP_STATUS))
-                                                    .and(
-                                                        COMPANY_MEMBERSHIPS.ROLE
-                                                            .eq(ADMIN_ROLE)
-                                                            .or(
-                                                                COMPANY_DOCUMENT_VERSIONS.UPLOADER_ACCOUNT_ID
-                                                                    .eq(query.accountId),
-                                                            ),
-                                                    ),
+                                            CompanyMembershipPermissionSql.exists(
+                                                COMPANY_DOCUMENTS.COMPANY_ID,
+                                                query.accountId,
+                                                CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE,
                                             ),
                                         ),
                                 ),
@@ -662,7 +611,5 @@ class CompanyDocumentUploadPersistenceAdapter(
         const val ACTIVE_SERIES_CONSTRAINT = "uq_company_documents_active_owner_type"
         const val IDEMPOTENCY_CONSTRAINT = "uq_company_document_versions_uploader_idempotency"
         const val ACTIVE_DOCUMENT_STATUS = "ACTIVE"
-        const val ACTIVE_MEMBERSHIP_STATUS = "ACTIVE"
-        const val ADMIN_ROLE = "ADMIN"
     }
 }

@@ -1,7 +1,9 @@
 package kr.co.mate.mate_api.application.service.companyregistration
 
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
@@ -31,9 +33,9 @@ class CompanyOnboardingRequestDigesterTest {
     }
 
     @Test
-    fun `선호가 없는 등록 digest는 기존 v1 canonical 결과를 그대로 유지한다`() {
-        assertThat(digest(PROFILE))
-            .isEqualTo("504fcb5b34b722f25a2ebb46fcef2950af5600c4fd637fdd54ed00e6560eb544")
+    fun `대표자 선택과 custom 직급은 서로 다른 등록 요청으로 구분한다`() {
+        assertThat(digest(PROFILE, representative = true))
+            .isNotEqualTo(digest(PROFILE, representative = false, positionName = "사원"))
     }
 
     @Test
@@ -57,6 +59,8 @@ class CompanyOnboardingRequestDigesterTest {
         revision: Int = 1,
         industryCode: String = "4991",
         preference: PreferredBidNoticeAmountRange? = null,
+        representative: Boolean = true,
+        positionName: String? = null,
     ): String =
         digester
             .digestRegistration(
@@ -67,6 +71,10 @@ class CompanyOnboardingRequestDigesterTest {
                 profile,
                 CompanyRegistrationPrimaryIndustryCode.of(industryCode),
                 preference,
+                CompanyRegistrationPositionSelection(
+                    representative,
+                    if (representative) CompanyPositionName.representative() else CompanyPositionName.custom(requireNotNull(positionName)),
+                ),
             ).value
 
     private companion object {

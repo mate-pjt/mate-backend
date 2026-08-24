@@ -1,0 +1,270 @@
+package kr.co.mate.mate_api.application.service.companymembership
+
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipCommandUseCase
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipLeaveCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipPermissionChangeCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipPositionChangeCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipRemoveCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipResult
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembershipSelfDemotionCommand
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyPositionPort
+import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipEndCommand
+import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipPermissionReplaceCommand
+import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipStateReplaceCommand
+import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipChangeDecision
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
+import kr.co.mate.mate_api.domain.companymembership.service.CompanyMembershipChangePolicy
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
+import kr.co.mate.mate_api.global.exception.CompanyErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
+import java.time.OffsetDateTime
+import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipPositionChangeCommand as PersistencePositionChangeCommand
+
+/** Company lock 안에서 검증된 DIRECT/self/lifecycle 변경만 원자 persistence primitive로 연결한다. */
+@Service
+@Transactional(readOnly = true)
+class CompanyMembershipMutationService(
+    private val queries: CompanyMembershipQueryPort,
+    private val transactions: CompanyMembershipTransactionPort,
+    private val positions: CompanyPositionPort,
+    private val actorLoader: CompanyMembershipActorLoader,
+    private val clock: Clock,
+) : CompanyMembershipCommandUseCase {
+    private val policy = CompanyMembershipChangePolicy()
+
+    @Transactional
+    override fun changePermissions(command: CompanyMembershipPermissionChangeCommand): CompanyMembershipResult {
+        val target = lockTarget(command.membershipId, command.expectedVersion)
+        requireActiveForMutation(target)
+        if (target.accountId == command.actorAccountId) {
+            throw MateException(CompanyMembershipErrorCode.SELF_PERMISSION_CHANGE_FORBIDDEN)
+        }
+        val actor = requireActor(command.actorAccountId, target.companyId, CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE)
+        val requested = CompanyPermissionSet.fromCodes(command.permissionCodes)
+        requireDirect(
+            policy.classifyPermissionChange(actor.permissions, target.permissions, target.positionType, requested),
+        )
+        if (requested == target.permissions) return target.toResult()
+        requireAdminRemains(target, requested)
+        val now = OffsetDateTime.now(clock)
+        if (!transactions.replacePermissions(CompanyMembershipPermissionReplaceCommand(target.id, target.version, requested, now))) {
+            stale()
+        }
+        requireCompanyHasAdmin(target.companyId)
+        return requireNotNull(queries.findById(target.id)).toResult()
+    }
+
+    @Transactional
+    override fun changePosition(command: CompanyMembershipPositionChangeCommand): CompanyMembershipResult {
+        val target = lockTarget(command.membershipId, command.expectedVersion)
+        requireActiveForMutation(target)
+        if (target.accountId == command.actorAccountId) {
+            throw MateException(CompanyMembershipErrorCode.SELF_PERMISSION_CHANGE_FORBIDDEN)
+        }
+        val actor = requireActor(command.actorAccountId, target.companyId, CompanyPermission.COMPANY_MEMBER_PROFILE_EDIT)
+        if (command.positionId == target.positionId) {
+            requireDirect(policy.classifyPositionChange(actor.permissions, target.permissions, target.positionType))
+            return target.toResult()
+        }
+        val nextPosition = requirePosition(target.companyId, command.positionId)
+        if (nextPosition.type == CompanyPositionType.REPRESENTATIVE) {
+            if (!policy.isAdmin(actor.permissions)) forbidden()
+            approvalRequired()
+        }
+        requireDirect(policy.classifyPositionChange(actor.permissions, target.permissions, target.positionType))
+        val now = OffsetDateTime.now(clock)
+        if (
+            !transactions.changePosition(
+                PersistencePositionChangeCommand(target.id, target.version, nextPosition.id, now),
+            )
+        ) {
+            stale()
+        }
+        return requireNotNull(queries.findById(target.id)).toResult()
+    }
+
+    @Transactional
+    override fun selfDemote(command: CompanyMembershipSelfDemotionCommand): CompanyMembershipResult {
+        val target = lockTarget(command.membershipId, command.expectedVersion)
+        requireActiveForMutation(target)
+        if (target.accountId != command.actorAccountId) forbidden()
+        actorLoader.loadActive(command.actorAccountId)
+        val requested = CompanyPermissionSet.fromCodes(command.permissionCodes)
+        requireDirect(policy.classifySelfDemotion(target.permissions, requested))
+        if (policy.isAdmin(requested)) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
+        if (target.positionType != CompanyPositionType.REPRESENTATIVE && command.positionId != null) {
+            throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
+        }
+        if (requested == target.permissions && command.positionId == null) return target.toResult()
+        val nextPosition = resolveSelfDemotionPosition(target, command.positionId)
+        requireAdminRemains(target, requested)
+        val now = OffsetDateTime.now(clock)
+        if (
+            !transactions.replaceState(
+                CompanyMembershipStateReplaceCommand(
+                    target.id,
+                    target.version,
+                    nextPosition.id,
+                    requested,
+                    now,
+                ),
+            )
+        ) {
+            stale()
+        }
+        requireCompanyHasAdmin(target.companyId)
+        return requireNotNull(queries.findById(target.id)).toResult()
+    }
+
+    @Transactional
+    override fun leave(command: CompanyMembershipLeaveCommand): CompanyMembershipResult {
+        val target = lockTarget(command.membershipId, command.expectedVersion)
+        if (target.accountId != command.actorAccountId) forbidden()
+        when (target.status) {
+            CompanyMembershipStatus.LEFT -> return target.toResult()
+            CompanyMembershipStatus.REMOVED -> stateConflict()
+            CompanyMembershipStatus.ACTIVE -> Unit
+        }
+        actorLoader.loadActive(command.actorAccountId)
+        requireAdminCanEnd(target)
+        return end(target, CompanyMembershipStatus.LEFT, command.actorAccountId)
+    }
+
+    @Transactional
+    override fun remove(command: CompanyMembershipRemoveCommand): CompanyMembershipResult {
+        val target = lockTarget(command.membershipId, command.expectedVersion)
+        if (target.accountId == command.actorAccountId) throw MateException(CompanyMembershipErrorCode.SELF_REMOVE_FORBIDDEN)
+        val actor = requireActor(command.actorAccountId, target.companyId, CompanyPermission.COMPANY_MEMBER_REMOVE)
+        when (target.status) {
+            CompanyMembershipStatus.REMOVED -> return target.toResult()
+            CompanyMembershipStatus.LEFT -> stateConflict()
+            CompanyMembershipStatus.ACTIVE -> Unit
+        }
+        requireDirect(policy.classifyPositionChange(actor.permissions, target.permissions, target.positionType))
+        requireAdminCanEnd(target)
+        return end(target, CompanyMembershipStatus.REMOVED, command.actorAccountId)
+    }
+
+    private fun lockTarget(
+        membershipId: Long,
+        expectedVersion: Long,
+    ): CompanyMembershipRecord {
+        requirePositive(membershipId)
+        requirePositive(expectedVersion)
+        val hint = queries.findById(membershipId) ?: throw MateException(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_FOUND)
+        if (!transactions.lockCompany(hint.companyId)) throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
+        val target = transactions.findByIdForUpdate(membershipId) ?: stateConflict()
+        if (target.companyId != hint.companyId) stateConflict()
+        if (target.version != expectedVersion) stale()
+        return target
+    }
+
+    private fun requireActor(
+        accountId: Long,
+        companyId: Long,
+        permission: CompanyPermission,
+    ): CompanyMembershipRecord {
+        val actor = actorLoader.loadActive(accountId)
+        if (actor.companyId != companyId || permission !in actor.permissions) forbidden()
+        return actor
+    }
+
+    private fun requireActiveForMutation(target: CompanyMembershipRecord) {
+        if (target.status != CompanyMembershipStatus.ACTIVE) {
+            throw MateException(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_ACTIVE)
+        }
+    }
+
+    private fun requirePosition(
+        companyId: Long,
+        positionId: Long,
+    ): ResolvedPosition {
+        requirePositive(positionId)
+        val position =
+            positions.findActiveById(companyId, positionId)
+                ?: throw MateException(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_FOUND)
+        return ResolvedPosition(position.id, position.name, position.type)
+    }
+
+    private fun resolveSelfDemotionPosition(
+        target: CompanyMembershipRecord,
+        requestedPositionId: Long?,
+    ): ResolvedPosition {
+        if (target.positionType == CompanyPositionType.REPRESENTATIVE && requestedPositionId == null) {
+            throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
+        }
+        val position =
+            requestedPositionId?.let { requirePosition(target.companyId, it) }
+                ?: return ResolvedPosition(target.positionId, target.positionName, target.positionType)
+        if (position.type == CompanyPositionType.REPRESENTATIVE) {
+            throw MateException(CompanyMembershipErrorCode.REPRESENTATIVE_PERMISSION_CONFLICT)
+        }
+        return position
+    }
+
+    private fun requireAdminRemains(
+        target: CompanyMembershipRecord,
+        requested: CompanyPermissionSet,
+    ) {
+        if (policy.isAdmin(target.permissions) && !policy.isAdmin(requested) && transactions.countActiveAdmins(target.companyId) <= 1) {
+            throw MateException(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED)
+        }
+    }
+
+    private fun requireAdminCanEnd(target: CompanyMembershipRecord) {
+        if (policy.isAdmin(target.permissions) && transactions.countActiveAdmins(target.companyId) <= 1) {
+            throw MateException(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED)
+        }
+    }
+
+    private fun requireCompanyHasAdmin(companyId: Long) {
+        if (transactions.countActiveAdmins(companyId) < 1) throw MateException(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED)
+    }
+
+    private fun end(
+        target: CompanyMembershipRecord,
+        status: CompanyMembershipStatus,
+        actorId: Long,
+    ): CompanyMembershipResult {
+        val now = OffsetDateTime.now(clock)
+        if (!transactions.end(CompanyMembershipEndCommand(target.id, target.version, status, now, actorId, now))) stale()
+        requireCompanyHasAdmin(target.companyId)
+        return requireNotNull(queries.findById(target.id)).toResult()
+    }
+
+    private fun requireDirect(decision: CompanyMembershipChangeDecision) {
+        when (decision) {
+            CompanyMembershipChangeDecision.DIRECT -> Unit
+            CompanyMembershipChangeDecision.TARGET_APPROVAL_REQUIRED -> approvalRequired()
+            CompanyMembershipChangeDecision.FORBIDDEN -> forbidden()
+        }
+    }
+
+    private fun requirePositive(value: Long) {
+        if (value <= 0) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
+    }
+
+    private fun approvalRequired(): Nothing = throw MateException(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED)
+
+    private fun forbidden(): Nothing = throw MateException(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
+
+    private fun stale(): Nothing = throw MateException(CompanyMembershipErrorCode.STALE_MEMBERSHIP_VERSION)
+
+    private fun stateConflict(): Nothing = throw MateException(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_STATE_CONFLICT)
+
+    private data class ResolvedPosition(
+        val id: Long,
+        val name: String,
+        val type: CompanyPositionType,
+    )
+}
