@@ -30,7 +30,7 @@ baseline: origin/main@e107c98
 - 현재 공고가 입찰 마감·취소·삭제됐으면 빈 Slice를 반환한다.
 - 여러 분류가 같은 target 공고를 가리켜도 카드 한 건만 반환한다. 세부품명 일치를 물품분류 일치보다 우선하고 같은 근거에서는 canonical 분류 순서로 target bidClsfcNo를 고른다.
 - 노출 순서는 일치 근거 우선순위, 공고 게시일 최신순, 공고 ID 내림차순으로 안정화한다.
-- 추정가격은 카드 표시용으로만 반환하며 후보 필터와 정렬에는 사용하지 않는다. 값이 없을 때 예산금액·기초금액으로 대체하지 않는다.
+- 상세와 같은 사업금액(`estimatedPrice + vatAmount`)과 availability를 카드 표시용으로만 반환하며 후보 필터와 정렬에는 사용하지 않는다. 입력이 불완전할 때 다른 금액으로 대체하지 않는다.
 
 ## API 계약
 
@@ -41,7 +41,7 @@ GET /api/v1/bid-notices/{bidNoticeId}/related-notices?bidClsfcNo={optional}&page
 - 기존 상세와 동일한 공고·분류 선택 규칙을 재사용한다.
 - 응답은 `CommonResponse`의 data에 `relationType`, `items`, `page`, `size`, `hasNext`를 담는다.
 - `relationType`은 `INDUSTRY`, `DETAILED_ITEM`, `ITEM_CLASSIFICATION` 중 선택된 한 기준이며 기준을 만들 수 없으면 null이다.
-- 각 item은 `bidNoticeId`, nullable `bidClsfcNo`, `knownClassificationCount`, `noticeName`, `bidType`, nullable `orderingRegionName`, nullable `noticePublishedAt`, nullable `estimatedPrice`만 제공한다.
+- 각 item은 `bidNoticeId`, nullable `bidClsfcNo`, `knownClassificationCount`, `noticeName`, `bidType`, nullable `participationRegionDisplayName`, nullable `noticePublishedAt`, nullable `projectAmount`, required `projectAmountAvailability`만 제공한다.
 - 점수·퍼센트·가중치와 내부 SQL 근거는 응답하지 않는다.
 - 정상적인 무결과와 종료된 현재 공고는 200과 빈 items다. 없는 공고, 잘못된 분류와 paging 입력은 기존 오류 계약을 따른다.
 - 저장소의 기존 page 응답 명명과 맞추기 위해 설계 대화의 `content`는 HTTP DTO에서 `items`로 표현한다. 의미와 Slice 동작은 동일하다.
@@ -92,6 +92,8 @@ git diff --name-only
 
 - public use case와 controller에 관련 최근공고 Slice endpoint를 연결한다.
 - application result를 점수 없는 relationType + card items 계약으로 변환한다.
+- 카드 지역은 발주/현장 지역이 아니라 최종 정상 수집된 참가 지역 표시명을 사용한다.
+- 카드 금액은 상세와 같은 `estimatedPrice + vatAmount` 사업금액과 availability를 사용하고 다른 금액으로 대체하지 않는다.
 - 공고 없음, 잘못된 bidClsfcNo/page/size, 빈 결과와 nullable card field 계약을 controller/OpenAPI test로 검증한다.
 - 기존 공고 목록·상세 응답을 변경하지 않는다.
 
@@ -108,8 +110,8 @@ git diff --name-only
 - 공사·물품·용역과 전체/선택 분류가 승인된 정확 일치 규칙으로 서로 다른 target 공고 Slice를 반환한다.
 - 종료된 source와 후보가 노출되지 않고 부족한 결과를 종료 공고로 채우지 않는다.
 - 전체 공고 적재나 전체 count 없이 DB exact lookup과 size + 1 조회로 page/hasNext가 동작한다.
-- 응답에 relationType과 카드 필드만 있고 점수·퍼센트·가중치가 없다.
-- 대체 참여 허용 업종을 포함한 최종 유효 참가 업종 교집합이 업종 관련 공고 선별에 반영되고, 추정가격은 결과 선별·정렬에 관여하지 않는다.
+- 응답에 relationType과 참가 지역·사업금액 카드 필드만 있고 점수·퍼센트·가중치가 없다.
+- 대체 참여 허용 업종을 포함한 최종 유효 참가 업종 교집합이 업종 관련 공고 선별에 반영되고, 사업금액은 결과 선별·정렬에 관여하지 않는다.
 - 없는 공고·잘못된 분류·paging과 정상 무결과가 기존 오류/200 계약대로 구분된다.
 - 기존 공고 목록·상세가 회귀하지 않는다.
 
@@ -118,6 +120,7 @@ git diff --name-only
 - `implementation_plan.md`
 - `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/bid/**`
 - `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/bid/relatednotice/**`
+- 참가 지역 표시 정책을 공유하기 위한 restriction reader와 기존 목록 query adapter의 최소 추출
 - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/bid/relatednotice/**`
 - `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/bid/relatednotice/**`
 - `mate-api/src/main/java/kr/co/mate/mate_api/application/service/bid/relatednotice/**`
@@ -135,7 +138,8 @@ git diff --name-only
 - 수집 중 staging/source payload를 공식 추천 근거로 읽지 않는가
 - 직접 요구 업종만 비교해 대체 참여 허용 업종이나 수집 당시 포함 관계를 누락하지 않는가
 - 현재 master 관계를 다시 계산해 공고 수집 당시 확정된 업종 의미를 바꾸지 않는가
-- estimatedPrice가 후보 필터·정렬에 섞이거나 다른 금액으로 대체되지 않는가
+- 사업금액이 상세와 다른 정책으로 계산되거나 후보 필터·정렬에 섞이지 않는가
+- 발주/현장 지역과 참가 가능 지역을 같은 의미로 섞지 않는가
 - score·percentage·weight가 application/HTTP 계약에 새어 나오지 않는가
 - page/size overflow나 과도한 조회가 가능한가
 

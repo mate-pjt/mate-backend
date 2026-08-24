@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import com.fasterxml.jackson.annotation.JsonInclude
 import io.swagger.v3.oas.annotations.media.Schema
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.application.port.input.bid.relatednotice.RelatedBidNoticeRelationType
 import kr.co.mate.mate_api.application.port.input.bid.relatednotice.RelatedBidNoticeResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -66,12 +67,12 @@ data class RelatedBidNoticeItemResponse(
     @field:Schema(description = "공고 업무 구분", example = "CONSTRUCTION", requiredMode = Schema.RequiredMode.REQUIRED)
     val bidType: BidType,
     @field:Schema(
-        description = "발주 지역명",
+        description = "최종 정상 수집 기준 참가 가능 지역 표시명",
         nullable = true,
         requiredMode = Schema.RequiredMode.REQUIRED,
         type = "string",
     )
-    val orderingRegionName: String?,
+    val participationRegionDisplayName: String?,
     @field:Schema(
         description = "나라장터 공고 게시일시",
         example = "2026-07-01T09:00:00+09:00",
@@ -82,14 +83,16 @@ data class RelatedBidNoticeItemResponse(
     )
     val noticePublishedAt: OffsetDateTime?,
     @field:Schema(
-        description = "표시용 추정가격. 대체 금액을 사용하지 않음",
+        description = "상세와 같은 표시용 사업금액(추정가격 + 부가가치세). 대체 금액을 사용하지 않음",
         example = "80900909",
         nullable = true,
         requiredMode = Schema.RequiredMode.REQUIRED,
         format = "int64",
         minimum = "0",
     )
-    val estimatedPrice: Long?,
+    val projectAmount: Long?,
+    @field:Schema(description = "사업금액 제공 상태", requiredMode = Schema.RequiredMode.REQUIRED)
+    val projectAmountAvailability: BidNoticeValueAvailability,
 )
 
 /** application 결과를 점수나 persistence 근거가 없는 HTTP DTO로 변환한다. */
@@ -104,9 +107,10 @@ fun RelatedBidNoticeResult.toResponse(): RelatedBidNoticeResponse =
                     knownClassificationCount = item.knownClassificationCount,
                     noticeName = item.noticeName,
                     bidType = item.bidType,
-                    orderingRegionName = item.orderingRegionName,
+                    participationRegionDisplayName = item.participationRegionDisplayName,
                     noticePublishedAt = item.noticePublishedAt.toResponseOffsetDateTime(),
-                    estimatedPrice = item.estimatedPrice?.longValue(),
+                    projectAmount = item.projectAmount?.longValue(),
+                    projectAmountAvailability = item.projectAmountAvailability,
                 )
             },
         page = page,

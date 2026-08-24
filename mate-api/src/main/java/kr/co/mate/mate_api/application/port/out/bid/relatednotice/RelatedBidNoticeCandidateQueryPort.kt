@@ -50,8 +50,9 @@ data class RelatedBidNoticeCandidateSliceReadModel(
         val knownClassificationCount: Int,
         val noticeName: String,
         val bidType: BidType,
-        val orderingRegionName: String?,
+        val participationRegionDisplayName: String?,
         val noticePublishedAt: OffsetDateTime?,
         val estimatedPrice: Long?,
+        val vatAmount: Long?,
     )
 }

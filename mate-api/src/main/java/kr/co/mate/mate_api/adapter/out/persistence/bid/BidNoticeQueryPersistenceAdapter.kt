@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.adminlist.AdminBidNoticeL
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toDetailReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toSummaryReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentPublicationReader
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.toParticipationRegionDisplayName
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowPageQuery
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowPageReadModel
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowQueryPort
@@ -16,7 +17,6 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQu
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeIndustryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
-import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeParticipationRegionReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeResultSummaryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
@@ -220,7 +220,7 @@ class BidNoticeQueryPersistenceAdapter(
             row.toSummaryReadModel(clock.zone).copy(
                 progressState = row.toProgressState(query.requestedAt, bidNoticeId in resultAvailableNoticeIds),
                 participationRegionStatus = status,
-                participationRegionDisplayName = regionPublication?.outcome.orUnknown().toDisplayName(regions),
+                participationRegionDisplayName = regionPublication.toParticipationRegionDisplayName(),
                 participationRegions = regions,
                 industries = industriesByNoticeId[bidNoticeId].orEmpty(),
                 resultSummary = resultSummary,
@@ -263,7 +263,7 @@ class BidNoticeQueryPersistenceAdapter(
                 row.toDetailReadModel(clock.zone).copy(
                     licenseLimitStatus = industryStatus,
                     participationRegionStatus = status,
-                    participationRegionDisplayName = regionPublication?.outcome.orUnknown().toDisplayName(regions),
+                    participationRegionDisplayName = regionPublication.toParticipationRegionDisplayName(),
                     participationRegions = regions,
                     industries = industries,
                 )
@@ -367,14 +367,6 @@ class BidNoticeQueryPersistenceAdapter(
             else -> BidNoticeProgressState.CLOSED
         }
     }
-
-    private fun BidNoticeEnrichmentStatus.toDisplayName(regions: List<BidNoticeParticipationRegionReadModel>): String? =
-        when {
-            this == BidNoticeEnrichmentStatus.NO_ROWS -> "지역 제한 없음"
-            this == BidNoticeEnrichmentStatus.HAS_ROWS && regions.size == 1 -> regions.first().name
-            this == BidNoticeEnrichmentStatus.HAS_ROWS && regions.size > 1 -> "${regions.first().name} 외 ${regions.size - 1}개"
-            else -> null
-        }
 
     private fun String?.toEnrichmentStatus(): BidNoticeEnrichmentStatus =
         try {

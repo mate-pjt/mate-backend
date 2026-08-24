@@ -63,7 +63,14 @@ class RelatedBidNoticePersistenceAdapterTest {
     @DisplayName("업종 후보는 notice-wide null 분류로 중복 제거되고 같은 업무 유형의 active target만 반환한다")
     fun industryCandidates_useNoticeWideIdentityAndActiveTargetPolicy() {
         val sourceId = insertNotice("MAT127-IND-SOURCE", BidType.SERVICE)
-        val activeId = insertNotice("MAT127-IND-ACTIVE", BidType.SERVICE, publishedAt = NOW.minusHours(1), estimatedPrice = 100L)
+        val activeId =
+            insertNotice(
+                "MAT127-IND-ACTIVE",
+                BidType.SERVICE,
+                publishedAt = NOW.minusHours(1),
+                estimatedPrice = 100L,
+                vatAmount = 10L,
+            )
         val cancelledId =
             insertNotice(
                 "MAT127-IND-CANCEL",
@@ -82,6 +89,7 @@ class RelatedBidNoticePersistenceAdapterTest {
             )
         }
         insertResult(activeId, "10")
+        publishParticipationRegion(activeId, "HAS_ROWS", "경기도")
 
         val result =
             candidateQueryPort.findSlice(
@@ -97,7 +105,9 @@ class RelatedBidNoticePersistenceAdapterTest {
         assertThat(item.bidNoticeId).isEqualTo(activeId)
         assertThat(item.bidClsfcNo).isNull()
         assertThat(item.knownClassificationCount).isEqualTo(1)
+        assertThat(item.participationRegionDisplayName).isEqualTo("경기도")
         assertThat(item.estimatedPrice).isEqualTo(100L)
+        assertThat(item.vatAmount).isEqualTo(10L)
     }
 
     @Test
@@ -134,6 +144,7 @@ class RelatedBidNoticePersistenceAdapterTest {
         insertPurchaseItem(endedId, BidType.GOODS, "1", 1, detailed = "EXACT")
         insertPurchaseItem(deletedId, BidType.GOODS, "1", 1, detailed = "EXACT")
         insertResult(unrelatedId, "01")
+        publishParticipationRegion(olderId, "NO_ROWS")
 
         val first =
             candidateQueryPort.findSlice(
@@ -162,6 +173,7 @@ class RelatedBidNoticePersistenceAdapterTest {
         assertThat(second.items.map { it.bidNoticeId }).containsExactly(olderId)
         assertThat(second.items.single().bidClsfcNo).isEqualTo("2")
         assertThat(second.items.single().knownClassificationCount).isEqualTo(2)
+        assertThat(second.items.single().participationRegionDisplayName).isEqualTo("지역 제한 없음")
         assertThat(second.hasNext).isFalse()
     }
 
@@ -218,14 +230,15 @@ class RelatedBidNoticePersistenceAdapterTest {
         bidEndAt: OffsetDateTime? = NOW.plusDays(1),
         publishedAt: OffsetDateTime? = NOW.minusDays(1),
         estimatedPrice: Long? = null,
+        vatAmount: Long? = null,
         deletedAt: OffsetDateTime? = null,
     ): Long =
         id(
             """
             INSERT INTO bid_notices (
                 bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status,
-                bid_end_date, notice_published_at, estimated_price, deleted_at
-            ) VALUES (?, '000', ?, ?, ?, ?, ?, ?, ?)
+                bid_end_date, notice_published_at, estimated_price, vat_amount, deleted_at
+            ) VALUES (?, '000', ?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING id
             """.trimIndent(),
             key,
@@ -235,8 +248,70 @@ class RelatedBidNoticePersistenceAdapterTest {
             bidEndAt,
             publishedAt,
             estimatedPrice,
+            vatAmount,
             deletedAt,
         )
+
+    private fun publishParticipationRegion(
+        bidNoticeId: Long,
+        outcome: String,
+        regionName: String? = null,
+    ) {
+        val runId = insertRun("region-$bidNoticeId")
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_participation_region_publications (
+                bid_notice_id, outcome, collection_run_id, published_at
+            ) VALUES (?, ?, ?, ?)
+            """.trimIndent(),
+            bidNoticeId,
+            outcome,
+            runId,
+            NOW,
+        )
+        if (regionName == null) return
+        val jobId =
+            id(
+                """
+                INSERT INTO nara_source_payload_processing_jobs (
+                    payload_type, request_key, collection_run_id, collection_operation,
+                    status, page_no, item_count, succeeded_item_count, failed_item_count, processed_at
+                ) VALUES ('PARTICIPATION_REGION', ?, ?, 'PARTICIPATION_REGION',
+                    'PROCESSED', 1, 1, 1, 0, ?)
+                RETURNING id
+                """.trimIndent(),
+                "region-$bidNoticeId",
+                runId,
+                NOW,
+            )
+        val payloadId =
+            id(
+                """
+                INSERT INTO bid_notice_participation_region_source_payloads (
+                    processing_job_id, source, operation, request_key, request_params, payload_json,
+                    fetched_at, item_count, collection_run_id, collection_operation, request_scope
+                ) VALUES (?, 'NARA', 'region-test', ?, '{}'::jsonb, '{}'::jsonb,
+                    ?, 1, ?, 'PARTICIPATION_REGION', 'BID_NOTICE')
+                RETURNING id
+                """.trimIndent(),
+                jobId,
+                "region-$bidNoticeId",
+                NOW,
+                runId,
+            )
+        jdbc.update(
+            """
+            INSERT INTO bid_notice_participation_region_current_items (
+                bid_notice_id, source_payload_id, raw_region_name, normalized_region_name,
+                mapping_status, limit_sequence_no, display_order
+            ) VALUES (?, ?, ?, ?, 'MATCHED_EXACT', 1, 1)
+            """.trimIndent(),
+            bidNoticeId,
+            payloadId,
+            regionName,
+            regionName,
+        )
+    }
 
     private fun insertResult(
         bidNoticeId: Long,

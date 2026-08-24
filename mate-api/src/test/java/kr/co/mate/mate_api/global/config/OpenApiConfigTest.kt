@@ -77,18 +77,53 @@ class OpenApiConfigTest {
                 jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.bidClsfcNo.type")
                     .value(containsInAnyOrder("string", "null")),
             ).andExpect(
+                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.required")
+                    .value(
+                        containsInAnyOrder(
+                            "bidNoticeId",
+                            "bidClsfcNo",
+                            "knownClassificationCount",
+                            "noticeName",
+                            "bidType",
+                            "participationRegionDisplayName",
+                            "noticePublishedAt",
+                            "projectAmount",
+                            "projectAmountAvailability",
+                        ),
+                    ),
+            ).andExpect(
+                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.participationRegionDisplayName.type")
+                    .value(containsInAnyOrder("string", "null")),
+            ).andExpect(
                 jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.noticePublishedAt.type")
                     .value(containsInAnyOrder("string", "null")),
             ).andExpect(
                 jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.noticePublishedAt.format")
                     .value("date-time"),
             ).andExpect(
-                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.estimatedPrice.type")
+                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.projectAmount.type")
                     .value(containsInAnyOrder("integer", "null")),
             ).andExpect(
-                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.estimatedPrice.format")
+                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.projectAmount.format")
                     .value("int64"),
-            ).andExpect(jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.score").doesNotExist())
+            ).andExpect(
+                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.projectAmountAvailability.type")
+                    .value("string"),
+            ).andExpect(
+                jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.projectAmountAvailability.enum")
+                    .value(
+                        containsInAnyOrder(
+                            "PROVIDED",
+                            "NOT_EVALUATED",
+                            "SOURCE_NOT_PROVIDED",
+                            "NOT_APPLICABLE",
+                            "INCOMPLETE_INPUT",
+                            "INVALID_SOURCE",
+                        ),
+                    ),
+            ).andExpect(jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.orderingRegionName").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.estimatedPrice").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.score").doesNotExist())
             .andExpect(jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.percentage").doesNotExist())
             .andExpect(jsonPath("$.components.schemas.RelatedBidNoticeItemResponse.properties.weight").doesNotExist())
     }

@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.bid.relatednotice
 
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.common.vo.Money
 import java.time.LocalDateTime
@@ -26,8 +27,9 @@ data class RelatedBidNoticeResult(
         val knownClassificationCount: Int,
         val noticeName: String,
         val bidType: BidType,
-        val orderingRegionName: String?,
+        val participationRegionDisplayName: String?,
         val noticePublishedAt: LocalDateTime?,
-        val estimatedPrice: Money?,
+        val projectAmount: Money?,
+        val projectAmountAvailability: BidNoticeValueAvailability,
     )
 }

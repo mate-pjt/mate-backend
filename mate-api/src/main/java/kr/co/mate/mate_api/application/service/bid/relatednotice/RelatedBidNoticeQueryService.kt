@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoti
 import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoticeSourceFactsPort
 import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoticeSourceFactsQuery
 import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoticeSourceStateReadModel
+import kr.co.mate.mate_api.application.service.bid.BidNoticeDisplayMetadataPolicy
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelection
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionQuery
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
@@ -128,15 +129,19 @@ class RelatedBidNoticeQueryService(
         )
 
     /** persistence 카드 사실을 application의 시간대와 금액 값 객체로 변환한다. */
-    private fun toResultItem(item: RelatedBidNoticeCandidateSliceReadModel.Item) =
-        RelatedBidNoticeResult.Item(
+    private fun toResultItem(item: RelatedBidNoticeCandidateSliceReadModel.Item): RelatedBidNoticeResult.Item {
+        val estimatedPrice = item.estimatedPrice?.let(Money::wons)
+        val vatAmount = item.vatAmount?.let(Money::wons)
+        return RelatedBidNoticeResult.Item(
             bidNoticeId = item.bidNoticeId,
             bidClsfcNo = item.bidClsfcNo,
             knownClassificationCount = item.knownClassificationCount,
             noticeName = item.noticeName,
             bidType = item.bidType,
-            orderingRegionName = item.orderingRegionName,
+            participationRegionDisplayName = item.participationRegionDisplayName,
             noticePublishedAt = item.noticePublishedAt?.atZoneSameInstant(clock.zone)?.toLocalDateTime(),
-            estimatedPrice = item.estimatedPrice?.let { Money.wons(it) },
+            projectAmount = BidNoticeDisplayMetadataPolicy.projectAmount(estimatedPrice, vatAmount),
+            projectAmountAvailability = BidNoticeDisplayMetadataPolicy.projectAmountAvailability(estimatedPrice, vatAmount),
         )
+    }
 }

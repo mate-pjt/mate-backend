@@ -2,6 +2,8 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid.relatednotice
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationObservationRelation
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentPublicationReader
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.toParticipationRegionDisplayName
 import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoticeCandidateQuery
 import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoticeCandidateQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoticeCandidateSliceReadModel
@@ -29,6 +31,7 @@ import java.time.OffsetDateTime
 internal class RelatedBidNoticeCandidatePersistenceAdapter(
     private val dsl: DSLContext,
     private val classificationObservationRelation: BidNoticeClassificationObservationRelation,
+    private val participationRegionPublicationReader: BidNoticeParticipationRegionCurrentPublicationReader,
 ) : RelatedBidNoticeCandidateQueryPort {
     /** identifier로 후보를 먼저 제한하고 target dedupe·정렬·size+1을 한 DB query에서 적용한다. */
     override fun findSlice(query: RelatedBidNoticeCandidateQuery): RelatedBidNoticeCandidateSliceReadModel {
@@ -41,9 +44,9 @@ internal class RelatedBidNoticeCandidatePersistenceAdapter(
                     matches.bidClsfcNo,
                     BID_NOTICES.NOTICE_NAME,
                     BID_NOTICES.BID_TYPE,
-                    BID_NOTICES.ORDERING_REGION_NAME,
                     BID_NOTICES.NOTICE_PUBLISHED_AT,
                     BID_NOTICES.ESTIMATED_PRICE,
+                    BID_NOTICES.VAT_AMOUNT,
                 ).from(matches.table)
                 .join(BID_NOTICES)
                 .on(matches.bidNoticeId.eq(BID_NOTICES.ID))
@@ -68,12 +71,14 @@ internal class RelatedBidNoticeCandidatePersistenceAdapter(
                         bidClsfcNo = bidClsfcNo,
                         noticeName = required(row[BID_NOTICES.NOTICE_NAME], "관련 target 공고명이 없습니다."),
                         bidType = enumValue(required(row[BID_NOTICES.BID_TYPE], "관련 target 업무 유형이 없습니다.")),
-                        orderingRegionName = row[BID_NOTICES.ORDERING_REGION_NAME],
                         noticePublishedAt = row[BID_NOTICES.NOTICE_PUBLISHED_AT],
                         estimatedPrice = row[BID_NOTICES.ESTIMATED_PRICE],
+                        vatAmount = row[BID_NOTICES.VAT_AMOUNT],
                     )
                 }
-        val classificationCounts = findClassificationCounts(rows.map(CandidateRow::bidNoticeId).toSet())
+        val bidNoticeIds = rows.map(CandidateRow::bidNoticeId).toSet()
+        val classificationCounts = findClassificationCounts(bidNoticeIds)
+        val participationRegions = participationRegionPublicationReader.findByBidNoticeIds(bidNoticeIds)
         val items =
             rows.map { row ->
                 val knownClassificationCount = classificationCounts[row.bidNoticeId] ?: 0
@@ -86,9 +91,11 @@ internal class RelatedBidNoticeCandidatePersistenceAdapter(
                     knownClassificationCount = knownClassificationCount,
                     noticeName = row.noticeName,
                     bidType = row.bidType,
-                    orderingRegionName = row.orderingRegionName,
+                    participationRegionDisplayName =
+                        participationRegions[row.bidNoticeId].toParticipationRegionDisplayName(),
                     noticePublishedAt = row.noticePublishedAt,
                     estimatedPrice = row.estimatedPrice,
+                    vatAmount = row.vatAmount,
                 )
             }
         val hasNext = rows.size > query.size
@@ -235,9 +242,9 @@ internal class RelatedBidNoticeCandidatePersistenceAdapter(
         val bidClsfcNo: String?,
         val noticeName: String,
         val bidType: BidType,
-        val orderingRegionName: String?,
         val noticePublishedAt: OffsetDateTime?,
         val estimatedPrice: Long?,
+        val vatAmount: Long?,
     )
 
     private companion object {

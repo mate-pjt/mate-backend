@@ -41,14 +41,34 @@ class RelatedBidNoticeQueryServiceTest {
         assertThat(
             result.items
                 .single()
-                .estimatedPrice
+                .projectAmount
                 ?.longValue(),
-        ).isEqualTo(77_000L)
+        ).isEqualTo(84_700L)
+        assertThat(
+            result.items
+                .single()
+                .projectAmountAvailability.name,
+        ).isEqualTo("PROVIDED")
         assertThat(candidates.query?.criterion)
             .isEqualTo(RelatedBidNoticeMatchCriterion.Industry(setOf("DIRECT", "ALLOWED", "SNAPSHOT")))
         assertThat(candidates.query?.requestedAt).isEqualTo(NOW)
         assertThat(candidates.query?.page).isEqualTo(2)
         assertThat(candidates.query?.size).isEqualTo(5)
+    }
+
+    @Test
+    @DisplayName("사업금액은 상세와 같은 추정가격+부가세 정책을 쓰고 입력이 불완전하면 다른 금액으로 대체하지 않는다")
+    fun cardAmount_usesDetailProjectAmountPolicyWithoutFallback() {
+        val candidates = FakeCandidatePort(candidateSlice(vatAmount = null))
+
+        val item =
+            service(BidType.CONSTRUCTION, source = fakeSource(BidType.CONSTRUCTION, industries = setOf("IND")), candidates = candidates)
+                .get(RelatedBidNoticeQuery(1L))
+                .items
+                .single()
+
+        assertThat(item.projectAmount).isNull()
+        assertThat(item.projectAmountAvailability.name).isEqualTo("INCOMPLETE_INPUT")
     }
 
     @Test
@@ -257,22 +277,25 @@ class RelatedBidNoticeQueryServiceTest {
         private val FIXED_CLOCK = Clock.fixed(Instant.parse("2026-08-24T01:00:00Z"), ZoneId.of("Asia/Seoul"))
         private val NOW = OffsetDateTime.now(FIXED_CLOCK)
 
-        private fun candidateSlice(bidClsfcNo: String? = null) =
-            RelatedBidNoticeCandidateSliceReadModel(
-                items =
-                    listOf(
-                        RelatedBidNoticeCandidateSliceReadModel.Item(
-                            bidNoticeId = 2L,
-                            bidClsfcNo = bidClsfcNo,
-                            knownClassificationCount = if (bidClsfcNo == null) 0 else 2,
-                            noticeName = "관련 공고",
-                            bidType = BidType.CONSTRUCTION,
-                            orderingRegionName = null,
-                            noticePublishedAt = NOW.minusDays(1),
-                            estimatedPrice = 77_000L,
-                        ),
+        private fun candidateSlice(
+            bidClsfcNo: String? = null,
+            vatAmount: Long? = 7_700L,
+        ) = RelatedBidNoticeCandidateSliceReadModel(
+            items =
+                listOf(
+                    RelatedBidNoticeCandidateSliceReadModel.Item(
+                        bidNoticeId = 2L,
+                        bidClsfcNo = bidClsfcNo,
+                        knownClassificationCount = if (bidClsfcNo == null) 0 else 2,
+                        noticeName = "관련 공고",
+                        bidType = BidType.CONSTRUCTION,
+                        participationRegionDisplayName = "경기도",
+                        noticePublishedAt = NOW.minusDays(1),
+                        estimatedPrice = 77_000L,
+                        vatAmount = vatAmount,
                     ),
-                hasNext = true,
-            )
+                ),
+            hasNext = true,
+        )
     }
 }

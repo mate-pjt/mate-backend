@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.bid
 
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.application.port.input.bid.relatednotice.RelatedBidNoticeQuery
 import kr.co.mate.mate_api.application.port.input.bid.relatednotice.RelatedBidNoticeQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.relatednotice.RelatedBidNoticeRelationType
@@ -59,20 +60,24 @@ class RelatedBidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.page").value(1))
             .andExpect(jsonPath("$.data.size").value(2))
             .andExpect(jsonPath("$.data.hasNext").value(true))
-            .andExpect(jsonPath("$.data.items[0]", aMapWithSize<String, Any>(8)))
+            .andExpect(jsonPath("$.data.items[0]", aMapWithSize<String, Any>(9)))
             .andExpect(jsonPath("$.data.items[0].bidNoticeId").value(100))
             .andExpect(jsonPath("$.data.items[0].bidClsfcNo").value("3"))
             .andExpect(jsonPath("$.data.items[0].knownClassificationCount").value(2))
             .andExpect(jsonPath("$.data.items[0].noticeName").value("관련 물품 공고"))
             .andExpect(jsonPath("$.data.items[0].bidType").value("GOODS"))
-            .andExpect(jsonPath("$.data.items[0].orderingRegionName").value("서울특별시"))
+            .andExpect(jsonPath("$.data.items[0].participationRegionDisplayName").value("서울특별시"))
             .andExpect(jsonPath("$.data.items[0].noticePublishedAt").value("2026-08-24T09:30:00+09:00"))
-            .andExpect(jsonPath("$.data.items[0].estimatedPrice").value(80_900_909L))
-            .andExpect(jsonPath("$.data.items[1]", aMapWithSize<String, Any>(8)))
+            .andExpect(jsonPath("$.data.items[0].projectAmount").value(89_000_000L))
+            .andExpect(jsonPath("$.data.items[0].projectAmountAvailability").value("PROVIDED"))
+            .andExpect(jsonPath("$.data.items[1]", aMapWithSize<String, Any>(9)))
             .andExpect(jsonPath("$.data.items[1].bidClsfcNo").value("10"))
-            .andExpect(jsonPath("$.data.items[1].orderingRegionName").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[1].participationRegionDisplayName").value(nullValue()))
             .andExpect(jsonPath("$.data.items[1].noticePublishedAt").value(nullValue()))
-            .andExpect(jsonPath("$.data.items[1].estimatedPrice").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[1].projectAmount").value(nullValue()))
+            .andExpect(jsonPath("$.data.items[1].projectAmountAvailability").value("INCOMPLETE_INPUT"))
+            .andExpect(jsonPath("$.data.items[0].orderingRegionName").doesNotExist())
+            .andExpect(jsonPath("$.data.items[0].estimatedPrice").doesNotExist())
             .andExpect(jsonPath("$.data.items[0].score").doesNotExist())
             .andExpect(jsonPath("$.data.items[0].percentage").doesNotExist())
             .andExpect(jsonPath("$.data.items[0].weight").doesNotExist())
@@ -177,9 +182,10 @@ class RelatedBidNoticeQueryControllerTest {
                         knownClassificationCount = 2,
                         noticeName = "관련 물품 공고",
                         bidType = BidType.GOODS,
-                        orderingRegionName = "서울특별시",
+                        participationRegionDisplayName = "서울특별시",
                         noticePublishedAt = LocalDateTime.of(2026, 8, 24, 9, 30),
-                        estimatedPrice = Money.wons(80_900_909L),
+                        projectAmount = Money.wons(89_000_000L),
+                        projectAmountAvailability = BidNoticeValueAvailability.PROVIDED,
                     ),
                     RelatedBidNoticeResult.Item(
                         bidNoticeId = 99L,
@@ -187,9 +193,10 @@ class RelatedBidNoticeQueryControllerTest {
                         knownClassificationCount = 1,
                         noticeName = "nullable 카드",
                         bidType = BidType.GOODS,
-                        orderingRegionName = null,
+                        participationRegionDisplayName = null,
                         noticePublishedAt = null,
-                        estimatedPrice = null,
+                        projectAmount = null,
+                        projectAmountAvailability = BidNoticeValueAvailability.INCOMPLETE_INPUT,
                     ),
                 ),
             page = 1,

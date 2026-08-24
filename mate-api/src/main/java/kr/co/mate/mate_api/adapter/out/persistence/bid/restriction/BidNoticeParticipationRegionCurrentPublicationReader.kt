@@ -129,3 +129,13 @@ data class BidNoticeParticipationRegionPublicationReadModel(
     val publishedAt: OffsetDateTime,
     val items: List<BidNoticeParticipationRegionReadModel>,
 )
+
+/** 목록·상세·추천 카드가 같은 최종 정상 publication을 같은 문구로 표시하게 한다. */
+internal fun BidNoticeParticipationRegionPublicationReadModel?.toParticipationRegionDisplayName(): String? =
+    when {
+        this == null -> null
+        outcome == BidNoticeEnrichmentStatus.NO_ROWS -> "지역 제한 없음"
+        items.size == 1 -> items.first().name
+        items.size > 1 -> "${items.first().name} 외 ${items.size - 1}개"
+        else -> null
+    }
