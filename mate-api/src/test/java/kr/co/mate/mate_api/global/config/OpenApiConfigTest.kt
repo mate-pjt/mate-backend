@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.method.HandlerMethod
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping
 
 @SpringBootTest
 @ActiveProfiles("local")
@@ -34,6 +35,9 @@ import org.springframework.web.method.HandlerMethod
     properties = [
         "mate.internal-api.ingestion-token=test-ingestion-token",
         "mate.internal-api.token-required=true",
+        "mate.auth.google.client-id=test-google-client",
+        "mate.auth.google.client-secret=test-google-secret",
+        "mate.auth.oauth-security.encryption-key=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=",
     ],
 )
 class OpenApiConfigTest {
@@ -42,6 +46,9 @@ class OpenApiConfigTest {
 
     @Autowired
     private lateinit var operationCustomizer: OperationCustomizer
+
+    @Autowired
+    private lateinit var requestMappingHandlerMapping: RequestMappingHandlerMapping
 
     @DisplayName("관련 최근공고 OpenAPI는 공개 Slice의 nullable과 paging 계약만 노출한다")
     @Test
@@ -141,11 +148,23 @@ class OpenApiConfigTest {
             .andExpect(jsonPath("$.components.securitySchemes.refreshCookieAuth.type").value("apiKey"))
             .andExpect(jsonPath("$.components.securitySchemes.refreshCookieAuth.in").value("cookie"))
             .andExpect(jsonPath("$.components.securitySchemes.refreshCookieAuth.name").value("mate_refresh_token"))
-            .andExpect(jsonPath("$.paths['/api/v1/auth/token/refresh'].post.security[0].refreshCookieAuth").exists())
+            .andExpect(jsonPath("$.components.securitySchemes.oauthCompletionCookieAuth.type").value("apiKey"))
+            .andExpect(jsonPath("$.components.securitySchemes.oauthCompletionCookieAuth.in").value("cookie"))
+            .andExpect(
+                jsonPath("$.components.securitySchemes.oauthCompletionCookieAuth.name")
+                    .value("mate_oauth_session_completion"),
+            ).andExpect(
+                jsonPath(
+                    "$.paths['/api/v1/auth/oauth/google/session-completions'].post.security[0].oauthCompletionCookieAuth",
+                ).exists(),
+            ).andExpect(jsonPath("$.paths['/api/v1/auth/token/refresh'].post.security[0].refreshCookieAuth").exists())
             .andExpect(jsonPath("$.paths['/api/v1/auth/logout'].post.security[0]").isEmpty())
             .andExpect(jsonPath("$.paths['/api/v1/auth/logout'].post.security[1].refreshCookieAuth").exists())
-            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.security").doesNotExist())
-            .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.security").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/login']").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/signup']").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications']").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/resend']").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/confirm']").doesNotExist())
             .andExpect(jsonPath("$.paths['/api/v1/bid-notices'].get.security").doesNotExist())
             .andExpect(jsonPath("$.paths['/api/v1/industries'].get.security").doesNotExist())
             .andExpect(jsonPath("$.components.schemas.AdminBidNoticeListItemResponse.properties.notice").exists())
@@ -218,48 +237,11 @@ class OpenApiConfigTest {
                     ),
             ).andExpect(jsonPath("$.components.schemas.AdminBidNoticeAuditEventItemResponse.properties.manualExecutionId").exists())
             .andExpect(jsonPath("$.components.schemas.AdminBidNoticeAuditEventItemResponse.properties.commandId").doesNotExist())
-            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.tags[0]").value("이메일 인증 API"))
-            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.summary").value("이메일 인증번호 발송"))
-            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.description").isNotEmpty)
-            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.responses['409']").exists())
-            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.responses['429']").exists())
-            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.responses['503']").exists())
-            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications'].post.responses['502']").doesNotExist())
-            .andExpect(
-                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/resend'].post.summary")
-                    .value("이메일 인증번호 재발송"),
-            ).andExpect(
-                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/resend'].post.responses['400']")
-                    .exists(),
-            ).andExpect(
-                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/resend'].post.responses['410']")
-                    .exists(),
-            ).andExpect(
-                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/resend'].post.responses['503']")
-                    .exists(),
-            ).andExpect(
-                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/confirm'].post.summary")
-                    .value("이메일 인증번호 확인"),
-            ).andExpect(
-                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/confirm'].post.responses['400']").exists(),
-            ).andExpect(
-                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/confirm'].post.responses['409']").exists(),
-            ).andExpect(
-                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/confirm'].post.responses['410']").exists(),
-            ).andExpect(
-                jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/confirm'].post.responses['429']").exists(),
-            ).andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.tags[0]").value("회원가입 API"))
-            .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.summary").value("회원가입"))
-            .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.description").isNotEmpty)
-            .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.responses['400']").exists())
-            .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.responses['409']").exists())
-            .andExpect(jsonPath("$.paths['/api/v1/auth/signup'].post.responses['410']").exists())
-            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.tags[0]").value("로그인 API"))
-            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.summary").value("비밀번호 로그인"))
-            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.description").isNotEmpty)
-            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.responses['401']").exists())
-            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.responses['403']").exists())
-            .andExpect(jsonPath("$.paths['/api/v1/auth/login'].post.responses['429']").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications']").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/resend']").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/email-verifications/{verificationId}/confirm']").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/signup']").doesNotExist())
+            .andExpect(jsonPath("$.paths['/api/v1/auth/login']").doesNotExist())
             .andExpect(jsonPath("$.paths['/api/v1/auth/token/refresh'].post.tags[0]").value("브라우저 세션 API"))
             .andExpect(jsonPath("$.paths['/api/v1/auth/token/refresh'].post.summary").value("브라우저 세션 갱신"))
             .andExpect(jsonPath("$.paths['/api/v1/auth/token/refresh'].post.description").isNotEmpty)
@@ -293,6 +275,21 @@ class OpenApiConfigTest {
                     "$.paths['/internal/v1/nara/bid-notice-participation-regions/source-payloads'].post.security[0].bearerAuth",
                 ).exists(),
             )
+    }
+
+    @Test
+    fun `removed customer password and email verification routes have no MVC mapping`() {
+        val mappedPaths =
+            requestMappingHandlerMapping.handlerMethods.keys
+                .flatMap { it.pathPatternsCondition?.patternValues.orEmpty() }
+
+        assertThat(mappedPaths).doesNotContain(
+            "/api/v1/auth/login",
+            "/api/v1/auth/signup",
+            "/api/v1/auth/email-verifications",
+            "/api/v1/auth/email-verifications/{verificationId}/resend",
+            "/api/v1/auth/email-verifications/{verificationId}/confirm",
+        )
     }
 
     @DisplayName("OpenAPI customizer는 non-internal API에 Bearer 보안과 internal 오류 응답을 추가하지 않는다")

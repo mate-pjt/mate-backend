@@ -276,7 +276,7 @@ class CompanyDocumentUploadFlowIntegrationTest {
     private fun insertAccount(): Long =
         requireNotNull(
             jdbcTemplate.queryForObject(
-                "INSERT INTO accounts (email, password_hash, status) VALUES (?, 'encoded', 'ACTIVE') RETURNING id",
+                "INSERT INTO accounts (email, status) VALUES (?, 'ACTIVE') RETURNING id",
                 Long::class.java,
                 "upload-flow-${UUID.randomUUID()}@example.com",
             ),

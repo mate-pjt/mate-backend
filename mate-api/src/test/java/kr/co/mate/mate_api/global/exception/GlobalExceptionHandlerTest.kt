@@ -38,7 +38,7 @@ class GlobalExceptionHandlerTest {
     fun `429 with retry seconds exposes header and optional response field only`() {
         val response =
             exceptionHandler.handleMateException(
-                MateException(AuthenticationErrorCode.EMAIL_VERIFICATION_RATE_LIMITED, 42),
+                MateException(NaraApiErrorCode.API_RATE_LIMIT_EXCEEDED, 42),
             )
 
         assertThat(response.headers.getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("42")

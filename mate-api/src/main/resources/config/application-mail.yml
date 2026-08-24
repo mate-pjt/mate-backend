@@ -2,8 +2,6 @@ spring:
   config:
     activate:
       on-profile: local
-
-  # Local mail is captured by Mailpit unless an external SMTP server is explicitly configured.
   mail:
     host: ${MAIL_HOST:localhost}
     port: ${MAIL_PORT:1025}
@@ -28,7 +26,6 @@ spring:
   config:
     activate:
       on-profile: dev
-
   mail:
     host: ${MAIL_HOST}
     port: ${MAIL_PORT:587}
@@ -60,7 +57,6 @@ spring:
   config:
     activate:
       on-profile: prod
-
   mail:
     host: ${MAIL_HOST}
     port: ${MAIL_PORT:587}

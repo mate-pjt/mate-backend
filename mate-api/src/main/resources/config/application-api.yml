@@ -107,35 +107,34 @@ mate:
       versioning-required: true
       sse-required: true
   auth:
-    verification-code-validity: 3m
-    signup-grant-validity: 10m
     refresh-session-validity: 7d
-    resend-after: 60s
-    mail-from: ${MATE_AUTH_MAIL_FROM:no-reply@mate.local}
+    oauth-session-completion-validity: 5m
     cleanup:
       cron: ${MATE_AUTH_CLEANUP_CRON:0 0 4 * * *}
       zone: ${MATE_AUTH_CLEANUP_ZONE:UTC}
       batch-size: ${MATE_AUTH_CLEANUP_BATCH_SIZE:500}
       max-batches-per-run: ${MATE_AUTH_CLEANUP_MAX_BATCHES_PER_RUN:20}
-      pending-send-timeout: ${MATE_AUTH_CLEANUP_PENDING_SEND_TIMEOUT:15m}
-      challenge-retention: ${MATE_AUTH_CLEANUP_CHALLENGE_RETENTION:7d}
-      counter-retention: ${MATE_AUTH_CLEANUP_COUNTER_RETENTION:48h}
+      oauth-retention: ${MATE_AUTH_CLEANUP_OAUTH_RETENTION:7d}
+      social-signup-retention: ${MATE_AUTH_CLEANUP_SOCIAL_SIGNUP_RETENTION:7d}
       session-retention: ${MATE_AUTH_CLEANUP_SESSION_RETENTION:365d}
       lock-at-least-for: ${MATE_AUTH_CLEANUP_LOCK_AT_LEAST_FOR:5s}
       lock-at-most-for: ${MATE_AUTH_CLEANUP_LOCK_AT_MOST_FOR:30m}
     http:
       refresh-cookie-secure: true
       refresh-origin-required: true
-    rate-limits:
-      email-send-hourly-limit: 5
-      email-send-daily-limit: 10
-      ip-send-hourly-limit: 30
-      ip-send-daily-limit: 100
-      ip-verification-failure-limit: 50
-      ip-verification-failure-window: 10m
-      email-ip-login-failure-limit: 5
-      ip-login-failure-limit: 50
-      login-failure-window: 15m
+    google:
+      client-id: ${MATE_AUTH_GOOGLE_CLIENT_ID:}
+      client-secret: ${MATE_AUTH_GOOGLE_CLIENT_SECRET:}
+      redirect-uri: ${MATE_AUTH_GOOGLE_REDIRECT_URI:http://localhost:8080/api/v1/auth/oauth/google/callback}
+      authorization-uri: https://accounts.google.com/o/oauth2/v2/auth
+      token-uri: https://oauth2.googleapis.com/token
+      jwk-set-uri: https://www.googleapis.com/oauth2/v3/certs
+      authorization-validity: 5m
+      connect-timeout: 3s
+      read-timeout: 10s
+    oauth-security:
+      encryption-key: ${MATE_AUTH_OAUTH_ENCRYPTION_KEY:}
+    social-signup-validity: 15m
   api:
     nara-market:
       base-url: https://apis.data.go.kr/1230000
@@ -224,14 +223,18 @@ mate:
       access-key: ${MATE_COMPANY_DOCUMENT_ACCESS_KEY:mate-local-access}
       secret-key: ${MATE_COMPANY_DOCUMENT_SECRET_KEY:mate-local-secret}
   auth:
-    verification-hmac-key: bG9jYWwtdmVyaWZpY2F0aW9uLWhtYWMta2V5LTMyLWJ5dGVzISE=
-    rate-limit-hmac-key: bG9jYWwtcmF0ZS1saW1pdC1obWFjLWtleS0zMi1ieXRlcyEhISE=
     http:
       frontend-origin: http://localhost:3000
       refresh-cookie-secure: false
       refresh-origin-required: false
       forwarded-headers-enabled: false
       trusted-proxy-cidrs: ""
+    google:
+      client-id: ${MATE_AUTH_GOOGLE_CLIENT_ID:mate-local-google-client-not-configured}
+      client-secret: ${MATE_AUTH_GOOGLE_CLIENT_SECRET:mate-local-google-secret-not-configured}
+      redirect-uri: ${MATE_AUTH_GOOGLE_REDIRECT_URI:http://localhost:8080/api/v1/auth/oauth/google/callback}
+    oauth-security:
+      encryption-key: ${MATE_AUTH_OAUTH_ENCRYPTION_KEY:QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=}
   jwt:
     current-key:
       id: local-access-v1
@@ -272,14 +275,18 @@ mate:
       bucket: mate-test-company-documents
       sse-required: true
   auth:
-    verification-hmac-key: bG9jYWwtdmVyaWZpY2F0aW9uLWhtYWMta2V5LTMyLWJ5dGVzISE=
-    rate-limit-hmac-key: bG9jYWwtcmF0ZS1saW1pdC1obWFjLWtleS0zMi1ieXRlcyEhISE=
     http:
       frontend-origin: http://localhost:3000
       refresh-cookie-secure: false
       refresh-origin-required: false
       forwarded-headers-enabled: false
       trusted-proxy-cidrs: ""
+    google:
+      client-id: test-google-client
+      client-secret: test-google-secret
+      redirect-uri: http://localhost:8080/api/v1/auth/oauth/google/callback
+    oauth-security:
+      encryption-key: QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=
   jwt:
     current-key:
       id: test-access-v1
@@ -311,13 +318,16 @@ mate:
       bucket: ${MATE_COMPANY_DOCUMENT_BUCKET}
       sse-required: true
   auth:
-    mail-from: ${MATE_AUTH_MAIL_FROM}
-    verification-hmac-key: ${MATE_AUTH_VERIFICATION_HMAC_KEY}
-    rate-limit-hmac-key: ${MATE_AUTH_RATE_LIMIT_HMAC_KEY}
     http:
       frontend-origin: ${MATE_FRONTEND_ORIGIN}
       forwarded-headers-enabled: true
       trusted-proxy-cidrs: ${MATE_TRUSTED_PROXY_CIDRS:}
+    google:
+      client-id: ${MATE_AUTH_GOOGLE_CLIENT_ID}
+      client-secret: ${MATE_AUTH_GOOGLE_CLIENT_SECRET}
+      redirect-uri: ${MATE_AUTH_GOOGLE_REDIRECT_URI}
+    oauth-security:
+      encryption-key: ${MATE_AUTH_OAUTH_ENCRYPTION_KEY}
   jwt:
     current-key:
       id: ${MATE_AUTH_JWT_CURRENT_KEY_ID}

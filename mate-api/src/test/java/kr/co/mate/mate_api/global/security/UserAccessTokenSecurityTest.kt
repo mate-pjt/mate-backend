@@ -33,6 +33,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
@@ -123,6 +124,29 @@ class UserAccessTokenSecurityTest {
     }
 
     @Test
+    fun `OAuth social signup refresh and logout public boundary is exact by HTTP method`() {
+        listOf(
+            get("/api/v1/auth/oauth/google/authorizations"),
+            get("/api/v1/auth/oauth/google/callback"),
+            get("/api/v1/auth/social-signups/current"),
+            post("/api/v1/auth/social-signups"),
+            post("/api/v1/auth/token/refresh"),
+            post("/api/v1/auth/logout"),
+        ).forEach { request -> mockMvc.perform(request).andExpect(status().isNotFound) }
+
+        listOf(
+            post("/api/v1/auth/oauth/google/authorizations"),
+            post("/api/v1/auth/oauth/google/callback"),
+            post("/api/v1/auth/social-signups/current"),
+            get("/api/v1/auth/social-signups"),
+            get("/api/v1/auth/token/refresh"),
+            get("/api/v1/auth/logout"),
+        ).forEach { request -> mockMvc.perform(request).andExpect(status().isUnauthorized) }
+
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
     fun `case insensitive Bearer token authenticates only the minimal principal`() {
         doAnswer { invocation ->
             val command = invocation.getArgument<AccessAuthenticationCommand>(0)
@@ -192,10 +216,10 @@ class UserAccessTokenSecurityTest {
     }
 
     @Test
-    fun `auth internal and admin paths never ask the user JWT use case to interpret their Bearer token`() {
+    fun `unknown auth path is protected while internal and admin paths bypass the user JWT use case`() {
         mockMvc
             .perform(get("/api/v1/auth/test").header(HttpHeaders.AUTHORIZATION, "not-a-user-bearer"))
-            .andExpect(status().isOk)
+            .andExpect(status().isUnauthorized)
         mockMvc
             .perform(get("/internal/test").header(HttpHeaders.AUTHORIZATION, "Bearer operations-token"))
             .andExpect(status().isOk)

@@ -1,419 +1,234 @@
 package kr.co.mate.mate_api.adapter.out.persistence.auth
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.out.auth.AuthCleanupPort
 import kr.co.mate.mate_api.application.port.out.auth.command.AuthCleanupBatchCommand
-import kr.co.mate.mate_api.application.port.out.auth.result.AuthCleanupBatchResult
-import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedVerificationCode
-import kr.co.mate.mate_api.application.service.auth.AuthCleanupTransactionService
-import kr.co.mate.mate_api.application.service.auth.EmailVerificationTransactionService
-import kr.co.mate.mate_api.application.service.auth.PreparedEmailVerification
-import kr.co.mate.mate_api.application.service.auth.SendFinalizationOutcome
+import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationInsertCommand
+import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationTransactionPort
+import kr.co.mate.mate_api.application.port.out.auth.socialsignup.SocialSignupTransactionInsertCommand
+import kr.co.mate.mate_api.application.port.out.auth.socialsignup.SocialSignupTransactionPort
+import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
+import kr.co.mate.mate_api.domain.auth.enums.SocialSignupFailureReason
+import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
 import kr.co.mate.mate_api.domain.common.vo.Email
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
-import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
 import java.util.UUID
 
 @SpringBootTest
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
-@Transactional
 class AuthCleanupPersistenceAdapterTest {
     @Autowired
-    private lateinit var cleanupTransactions: AuthCleanupTransactionService
+    private lateinit var cleanupPort: AuthCleanupPort
 
     @Autowired
-    private lateinit var verificationTransactions: EmailVerificationTransactionService
+    private lateinit var oauthPort: OAuthAuthorizationTransactionPort
+
+    @Autowired
+    private lateinit var signupPort: SocialSignupTransactionPort
 
     @Autowired
     private lateinit var jdbc: JdbcTemplate
 
-    @Test
-    fun `one batch performs all retention transitions while preserving FK referenced rows`() {
-        val stalePending = insertPending(NOW.minusMinutes(15))
-        val expiredSent = insertSent(NOW.minusHours(1), NOW)
-        val deletableChallenge = insertVerified(NOW.minusDays(9))
-        insertConsumedGrant(deletableChallenge, NOW.minusDays(8))
-        val referencedChallenge = insertVerified(NOW.minusDays(9))
-        insertActiveGrant(referencedChallenge, NOW.minusDays(6), NOW.plusDays(1))
-        insertExpiredCounter(NOW.minusHours(48))
+    @Autowired
+    private lateinit var transactionManager: PlatformTransactionManager
 
-        val accountId = insertAccount()
-        val expiredSession = insertActiveSession(accountId, NOW.minusDays(8), NOW)
-        val deletableSession = insertRevokedSession(accountId, NOW.minusDays(400), NOW.minusDays(365), null)
-        val referencedSession = insertRevokedSession(accountId, NOW.minusDays(400), NOW.minusDays(365), null)
-        insertRevokedSession(accountId, NOW.minusDays(2), NOW.minusDays(1), referencedSession)
-
-        val result = cleanupTransactions.cleanupBatch(command(batchSize = 10))
-
-        assertThat(result.stalePendingFailed).isEqualTo(1)
-        assertThat(result.expiredChallenges).isEqualTo(1)
-        assertThat(result.expiredSessionsRevoked).isEqualTo(1)
-        assertThat(result.grantsDeleted).isEqualTo(1)
-        assertThat(result.challengesDeleted).isEqualTo(1)
-        assertThat(result.countersDeleted).isEqualTo(1)
-        assertThat(result.sessionsDeleted).isEqualTo(1)
-        assertThat(challengeStatus(stalePending)).isEqualTo("SEND_FAILED")
-        assertThat(challengeStatus(expiredSent)).isEqualTo("EXPIRED")
-        assertThat(challengeStatus(referencedChallenge)).isEqualTo("VERIFIED")
-        assertThat(sessionReason(expiredSession)).isEqualTo("REFRESH_TOKEN_EXPIRED")
-        assertThat(exists("account_login_sessions", deletableSession)).isFalse()
-        assertThat(exists("account_login_sessions", referencedSession)).isTrue()
+    @BeforeEach
+    fun setUp() {
+        jdbc.execute("TRUNCATE TABLE account_login_sessions, oauth_authorization_transactions, social_signup_transactions")
     }
 
     @Test
-    fun `each of the seven tasks stops at batch size and reports possible backlog`() {
-        val pendingIds = List(3) { insertPending(NOW.minusHours(2).plusSeconds(it.toLong())) }
-        val expiredSentIds =
-            List(3) {
-                insertSent(NOW.minusHours(2).plusSeconds(it.toLong()), NOW.minusHours(1).plusSeconds(it.toLong()))
-            }
-        val expiredSessionIds =
-            List(3) {
-                insertActiveSession(
-                    insertAccount(),
-                    NOW.minusDays(8).plusSeconds(it.toLong()),
-                    NOW.minusHours(1).plusSeconds(it.toLong()),
-                )
-            }
-        val retainedChallengeIds = mutableListOf<UUID>()
-        val grantIds =
-            List(3) {
-                val challengeId = insertVerified(NOW.minusDays(9).plusSeconds(it.toLong()))
-                retainedChallengeIds += challengeId
-                insertConsumedGrant(challengeId, NOW.minusDays(8).plusSeconds(it.toLong()))
-            }
-        val counterDigests = List(3) { insertExpiredCounter(NOW.minusDays(3).plusSeconds(it.toLong())) }
-        val revokedSessionIds =
-            List(3) {
-                insertRevokedSession(
-                    insertAccount(),
-                    NOW.minusDays(400).plusSeconds(it.toLong()),
-                    NOW.minusDays(366).plusSeconds(it.toLong()),
-                    null,
-                )
-            }
-
-        val result = cleanupTransactions.cleanupBatch(command(batchSize = 2))
-
-        assertThat(result.stalePendingFailed).isEqualTo(2)
-        assertThat(result.expiredChallenges).isEqualTo(2)
-        assertThat(result.expiredSessionsRevoked).isEqualTo(2)
-        assertThat(result.grantsDeleted).isEqualTo(2)
-        assertThat(result.challengesDeleted).isEqualTo(2)
-        assertThat(result.countersDeleted).isEqualTo(2)
-        assertThat(result.sessionsDeleted).isEqualTo(2)
-        assertThat(result.mayHaveBacklog(2)).isTrue()
-        assertThat(challengeStatus(pendingIds.last())).isEqualTo("PENDING_SEND")
-        assertThat(challengeStatus(expiredSentIds.last())).isEqualTo("SENT")
-        assertThat(sessionReasonOrNull(expiredSessionIds.last())).isNull()
-        assertThat(exists("signup_grants", grantIds.last())).isTrue()
-        assertThat(exists("email_verification_challenges", retainedChallengeIds.last())).isTrue()
-        assertThat(counterExists(counterDigests.last())).isTrue()
-        assertThat(exists("account_login_sessions", revokedSessionIds.last())).isTrue()
-    }
-
-    @Test
-    fun `challenge remains during the ten minute interval in which its grant has not reached retention`() {
-        val challengeId = insertVerified(NOW.minusDays(7).minusMinutes(7))
-        val grantId = insertActiveGrant(challengeId, NOW.minusDays(7).minusMinutes(5), NOW.minusDays(7).plusMinutes(5))
-
-        val result = cleanupTransactions.cleanupBatch(command(batchSize = 10))
-
-        assertThat(result.grantsDeleted).isZero()
-        assertThat(result.challengesDeleted).isZero()
-        assertThat(exists("signup_grants", grantId)).isTrue()
-        assertThat(exists("email_verification_challenges", challengeId)).isTrue()
-    }
-
-    @Test
-    fun `cleanup terminal SEND_FAILED rejects late SMTP success and failure without rewriting timestamps`() {
-        val verificationId = insertPending(NOW.minusHours(1))
-        cleanupTransactions.cleanupBatch(command(batchSize = 10))
-        val completedAt = completedAt(verificationId)
-        val prepared =
-            PreparedEmailVerification(
-                verificationId,
-                Email.of(emailOf(verificationId)),
-                GeneratedVerificationCode("0123", "digest"),
-                null,
+    fun `bounded cleanup makes expired records terminal before retention deletes them`() {
+        transaction { oauthPort.insert(oauthCommand(OAUTH_PENDING_ONE, "state-one", NOW.minusMinutes(20), NOW.minusMinutes(10))) }
+        transaction { oauthPort.insert(oauthCommand(OAUTH_PENDING_TWO, "state-two", NOW.minusMinutes(20), NOW.minusMinutes(10))) }
+        transaction {
+            oauthPort.insert(oauthCommand(OAUTH_CLAIMED, "state-claimed", NOW.minusMinutes(20), NOW.minusMinutes(10)))
+            oauthPort.markClaimed(OAUTH_CLAIMED, NOW.minusMinutes(15))
+        }
+        transaction {
+            oauthPort.insert(oauthCommand(OAUTH_RETAINED, "state-retained", NOW.minusDays(10), NOW.minusDays(9)))
+            oauthPort.markClaimed(OAUTH_RETAINED, NOW.minusDays(10).plusMinutes(1))
+            oauthPort.markCompleted(OAUTH_RETAINED, NOW.minusDays(9))
+        }
+        transaction {
+            signupPort.insertIfAbsent(
+                signupCommand(SIGNUP_EXPIRED, "signup-expired", NOW.minusMinutes(20), NOW.minusMinutes(5)),
             )
+        }
+        transaction {
+            signupPort.insertIfAbsent(signupCommand(SIGNUP_RETAINED, "signup-retained", NOW.minusDays(10), NOW.minusDays(9)))
+            signupPort.markConsumed(SIGNUP_RETAINED, NOW.minusDays(9))
+        }
 
-        assertThat(verificationTransactions.finalizeSent(prepared)).isEqualTo(SendFinalizationOutcome.SendFailed)
-        assertThat(verificationTransactions.finalizeFailed(prepared)).isEqualTo(SendFinalizationOutcome.SendFailed)
-        assertThat(challengeStatus(verificationId)).isEqualTo("SEND_FAILED")
-        assertThat(completedAt(verificationId)).isEqualTo(completedAt)
+        assertThat(transaction { cleanupPort.deleteExpiredPendingOAuth(COMMAND) }).isEqualTo(1)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM oauth_authorization_transactions WHERE status = 'PENDING'", Int::class.java))
+            .isEqualTo(1)
+        assertThat(transaction { cleanupPort.deleteExpiredPendingOAuth(COMMAND) }).isEqualTo(1)
+        assertThat(transaction { cleanupPort.failExpiredClaimedOAuth(COMMAND) }).isEqualTo(1)
+        assertThat(transaction { cleanupPort.deleteRetainedOAuth(COMMAND) }).isEqualTo(1)
+        assertThat(transaction { cleanupPort.failExpiredSocialSignups(COMMAND) }).isEqualTo(1)
+
+        val expiredSignup = signupPort.findByTokenDigest("signup-expired")
+        assertThat(expiredSignup).isNull()
+        val failedRow =
+            jdbc.queryForMap(
+                "SELECT status, failure_reason, token_digest FROM social_signup_transactions WHERE id = ?",
+                SIGNUP_EXPIRED,
+            )
+        assertThat(failedRow["status"]).isEqualTo("FAILED")
+        assertThat(failedRow["failure_reason"]).isEqualTo(SocialSignupFailureReason.TICKET_EXPIRED.name)
+        assertThat(failedRow["token_digest"]).isNull()
+
+        assertThat(transaction { cleanupPort.deleteRetainedSocialSignups(COMMAND) }).isEqualTo(1)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM oauth_authorization_transactions", Int::class.java)).isEqualTo(1)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM social_signup_transactions", Int::class.java)).isEqualTo(1)
     }
 
     @Test
-    fun `rows immediately after every cleanup cutoff remain unchanged`() {
-        val afterCutoff = 1_000L
-        val pending = insertPending(NOW.minusMinutes(15).plusNanos(afterCutoff))
-        val sent = insertSent(NOW.minusHours(1), NOW.plusNanos(afterCutoff))
-        val terminalChallenge = insertVerified(NOW.minusDays(7).minusMinutes(2).plusNanos(afterCutoff))
-        val grantChallenge = insertVerified(NOW.minusDays(8))
-        val grant = insertConsumedGrant(grantChallenge, NOW.minusDays(7).minusMinutes(1).plusNanos(afterCutoff))
-        val counter = insertExpiredCounter(NOW.minusHours(48).plusNanos(afterCutoff))
+    fun `session cleanup revokes absolute expiry and retains replacement referenced history`() {
         val accountId = insertAccount()
-        val activeSession = insertActiveSession(accountId, NOW.minusDays(6), NOW.plusNanos(afterCutoff))
-        val revokedSession =
-            insertRevokedSession(
-                accountId,
-                NOW.minusDays(400),
-                NOW.minusDays(365).plusNanos(afterCutoff),
-                null,
-            )
+        insertActiveSession(EXPIRED_SESSION, accountId, NOW.minusDays(8), NOW.minusMinutes(1))
+        insertRevokedSession(REFERENCED_SESSION, accountId, NOW.minusDays(500), "USER_LOGOUT", null)
+        insertRevokedSession(REFERENCE_HOLDER_SESSION, accountId, NOW.minusDays(1), "REPLACED_BY_NEW_LOGIN", REFERENCED_SESSION)
+        insertRevokedSession(DELETABLE_SESSION, accountId, NOW.minusDays(498), "USER_LOGOUT", null)
 
-        val result = cleanupTransactions.cleanupBatch(command(batchSize = 10))
+        assertThat(transaction { cleanupPort.revokeExpiredSessions(SESSION_COMMAND) }).isEqualTo(1)
+        assertThat(
+            jdbc.queryForMap(
+                "SELECT refresh_token_digest, revoke_reason, replaced_by_session_id FROM account_login_sessions WHERE id = ?",
+                EXPIRED_SESSION,
+            ),
+        ).containsEntry("refresh_token_digest", null)
+            .containsEntry("revoke_reason", "REFRESH_TOKEN_EXPIRED")
+            .containsEntry("replaced_by_session_id", null)
+        assertThat(transaction { cleanupPort.revokeExpiredSessions(SESSION_COMMAND) }).isZero()
 
-        assertThat(result).isEqualTo(AuthCleanupBatchResult.ZERO)
-        assertThat(challengeStatus(pending)).isEqualTo("PENDING_SEND")
-        assertThat(challengeStatus(sent)).isEqualTo("SENT")
-        assertThat(exists("email_verification_challenges", terminalChallenge)).isTrue()
-        assertThat(exists("signup_grants", grant)).isTrue()
-        assertThat(counterExists(counter)).isTrue()
-        assertThat(sessionReasonOrNull(activeSession)).isNull()
-        assertThat(exists("account_login_sessions", revokedSession)).isTrue()
-    }
-
-    private fun command(batchSize: Int) =
-        AuthCleanupBatchCommand(
-            now = NOW,
-            pendingSendCutoff = NOW.minusMinutes(15),
-            challengeRetentionCutoff = NOW.minusDays(7),
-            counterRetentionCutoff = NOW.minusHours(48),
-            sessionRetentionCutoff = NOW.minusDays(365),
-            batchSize = batchSize,
-        )
-
-    private fun insertPending(requestedAt: OffsetDateTime): UUID {
-        val id = UUID.randomUUID()
-        jdbc.update(
-            """
-            INSERT INTO email_verification_challenges (
-                id, email, code_digest, status, failed_attempt_count, requested_at,
-                sent_at, expires_at, completed_at, created_at, updated_at
-            ) VALUES (?, ?, 'digest', 'PENDING_SEND', 0, ?, NULL, NULL, NULL, ?, ?)
-            """.trimIndent(),
-            id,
-            "cleanup-$id@example.com",
-            requestedAt,
-            requestedAt,
-            requestedAt,
-        )
-        return id
-    }
-
-    private fun insertSent(
-        requestedAt: OffsetDateTime,
-        expiresAt: OffsetDateTime,
-    ): UUID {
-        val id = UUID.randomUUID()
-        val sentAt = requestedAt.plusMinutes(1)
-        jdbc.update(
-            """
-            INSERT INTO email_verification_challenges (
-                id, email, code_digest, status, failed_attempt_count, requested_at,
-                sent_at, expires_at, completed_at, created_at, updated_at
-            ) VALUES (?, ?, 'digest', 'SENT', 0, ?, ?, ?, NULL, ?, ?)
-            """.trimIndent(),
-            id,
-            "cleanup-$id@example.com",
-            requestedAt,
-            sentAt,
-            expiresAt,
-            requestedAt,
-            sentAt,
-        )
-        return id
-    }
-
-    private fun insertVerified(requestedAt: OffsetDateTime): UUID {
-        val id = UUID.randomUUID()
-        val sentAt = requestedAt.plusMinutes(1)
-        jdbc.update(
-            """
-            INSERT INTO email_verification_challenges (
-                id, email, code_digest, status, failed_attempt_count, requested_at,
-                sent_at, expires_at, completed_at, created_at, updated_at
-            ) VALUES (?, ?, NULL, 'VERIFIED', 0, ?, ?, ?, ?, ?, ?)
-            """.trimIndent(),
-            id,
-            "cleanup-$id@example.com",
-            requestedAt,
-            sentAt,
-            sentAt.plusMinutes(10),
-            sentAt.plusMinutes(1),
-            requestedAt,
-            sentAt.plusMinutes(1),
-        )
-        return id
-    }
-
-    private fun insertConsumedGrant(
-        challengeId: UUID,
-        issuedAt: OffsetDateTime,
-    ): UUID {
-        val id = UUID.randomUUID()
-        jdbc.update(
-            """
-            INSERT INTO signup_grants (
-                id, verification_challenge_id, email, token_digest, issued_at, expires_at,
-                consumed_at, invalidated_at, created_at, updated_at
-            ) VALUES (?, ?, ?, NULL, ?, ?, ?, NULL, ?, ?)
-            """.trimIndent(),
-            id,
-            challengeId,
-            emailOf(challengeId),
-            issuedAt,
-            issuedAt.plusMinutes(10),
-            issuedAt.plusMinutes(1),
-            issuedAt,
-            issuedAt.plusMinutes(1),
-        )
-        return id
-    }
-
-    private fun insertActiveGrant(
-        challengeId: UUID,
-        issuedAt: OffsetDateTime,
-        expiresAt: OffsetDateTime,
-    ): UUID {
-        val id = UUID.randomUUID()
-        jdbc.update(
-            """
-            INSERT INTO signup_grants (
-                id, verification_challenge_id, email, token_digest, issued_at, expires_at,
-                consumed_at, invalidated_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
-            """.trimIndent(),
-            id,
-            challengeId,
-            emailOf(challengeId),
-            "grant-$challengeId",
-            issuedAt,
-            expiresAt,
-            issuedAt,
-            issuedAt,
-        )
-        return id
-    }
-
-    private fun insertExpiredCounter(expiresAt: OffsetDateTime): String {
-        val digest = "counter-${UUID.randomUUID()}"
-        jdbc.update(
-            """
-            INSERT INTO auth_rate_limit_counters (
-                scope, subject_digest, window_started_at, expires_at, attempt_count, next_allowed_at, updated_at
-            ) VALUES ('IP_SEND_HOURLY', ?, ?, ?, 1, NULL, ?)
-            """.trimIndent(),
-            digest,
-            expiresAt.minusHours(1),
-            expiresAt,
-            expiresAt,
-        )
-        return digest
+        assertThat(transaction { cleanupPort.deleteRetainedSessions(SESSION_COMMAND) }).isEqualTo(1)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM account_login_sessions WHERE id = ?", Int::class.java, REFERENCED_SESSION))
+            .isEqualTo(1)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM account_login_sessions WHERE id = ?", Int::class.java, DELETABLE_SESSION))
+            .isZero()
     }
 
     private fun insertAccount(): Long =
         requireNotNull(
             jdbc.queryForObject(
-                "INSERT INTO accounts (email, password_hash, status) VALUES (?, 'hash', 'ACTIVE') RETURNING id",
+                "INSERT INTO accounts(email, status) VALUES (?, 'ACTIVE') RETURNING id",
                 Long::class.java,
-                "cleanup-account-${UUID.randomUUID()}@example.com",
+                "cleanup-${UUID.randomUUID()}@example.com",
             ),
         )
 
     private fun insertActiveSession(
+        id: UUID,
         accountId: Long,
         createdAt: OffsetDateTime,
         expiresAt: OffsetDateTime,
-    ): UUID {
-        val id = UUID.randomUUID()
+    ) {
         jdbc.update(
             """
-            INSERT INTO account_login_sessions (
-                id, account_id, client_type, refresh_token_digest, refresh_expires_at,
-                last_refreshed_at, revoked_at, revoke_reason, replaced_by_session_id, created_at, updated_at
-            ) VALUES (?, ?, 'WEB', ?, ?, ?, NULL, NULL, NULL, ?, ?)
+            INSERT INTO account_login_sessions
+                (id, account_id, client_type, refresh_token_digest, refresh_expires_at,
+                 last_refreshed_at, created_at, updated_at)
+            VALUES (?, ?, 'WEB', ?, ?, ?, ?, ?)
             """.trimIndent(),
             id,
             accountId,
-            "session-$id",
+            "digest-$id",
             expiresAt,
-            createdAt,
+            createdAt.plusMinutes(1),
             createdAt,
             createdAt,
         )
-        return id
     }
 
     private fun insertRevokedSession(
+        id: UUID,
         accountId: Long,
-        createdAt: OffsetDateTime,
         revokedAt: OffsetDateTime,
-        replacementId: UUID?,
-    ): UUID {
-        val id = UUID.randomUUID()
+        reason: String,
+        replacedBy: UUID?,
+    ) {
         jdbc.update(
             """
-            INSERT INTO account_login_sessions (
-                id, account_id, client_type, refresh_token_digest, refresh_expires_at,
-                last_refreshed_at, revoked_at, revoke_reason, replaced_by_session_id, created_at, updated_at
-            ) VALUES (?, ?, 'WEB', NULL, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO account_login_sessions
+                (id, account_id, client_type, refresh_token_digest, refresh_expires_at,
+                 last_refreshed_at, revoked_at, revoke_reason, replaced_by_session_id, created_at, updated_at)
+            VALUES (?, ?, 'WEB', NULL, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             id,
             accountId,
-            createdAt.plusDays(7),
-            createdAt,
+            revokedAt.plusDays(1),
+            revokedAt.minusMinutes(1),
             revokedAt,
-            if (replacementId == null) "USER_LOGOUT" else "REPLACED_BY_NEW_LOGIN",
-            replacementId,
-            createdAt,
+            reason,
+            replacedBy,
+            revokedAt.minusDays(1),
             revokedAt,
         )
-        return id
     }
 
-    private fun challengeStatus(id: UUID): String =
-        requireNotNull(jdbc.queryForObject("SELECT status FROM email_verification_challenges WHERE id = ?", String::class.java, id))
-
-    private fun sessionReason(id: UUID): String =
-        requireNotNull(jdbc.queryForObject("SELECT revoke_reason FROM account_login_sessions WHERE id = ?", String::class.java, id))
-
-    private fun sessionReasonOrNull(id: UUID): String? =
-        jdbc.queryForObject("SELECT revoke_reason FROM account_login_sessions WHERE id = ?", String::class.java, id)
-
-    private fun counterExists(subjectDigest: String): Boolean =
-        jdbc.queryForObject(
-            "SELECT EXISTS (SELECT 1 FROM auth_rate_limit_counters WHERE subject_digest = ?)",
-            Boolean::class.java,
-            subjectDigest,
-        ) == true
-
-    private fun completedAt(id: UUID): OffsetDateTime =
-        requireNotNull(
-            jdbc.queryForObject(
-                "SELECT completed_at FROM email_verification_challenges WHERE id = ?",
-                OffsetDateTime::class.java,
-                id,
-            ),
-        )
-
-    private fun emailOf(id: UUID): String = "cleanup-$id@example.com"
-
-    private fun exists(
-        table: String,
+    private fun oauthCommand(
         id: UUID,
-    ): Boolean = jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM $table WHERE id = ?)", Boolean::class.java, id) == true
+        state: String,
+        issuedAt: OffsetDateTime,
+        expiresAt: OffsetDateTime,
+    ) = OAuthAuthorizationInsertCommand(
+        id,
+        SocialAuthProvider.GOOGLE,
+        state,
+        "browser-$state",
+        "nonce-$state",
+        "encrypted-$state",
+        "/bids",
+        issuedAt,
+        expiresAt,
+    )
+
+    private fun signupCommand(
+        id: UUID,
+        digest: String,
+        issuedAt: OffsetDateTime,
+        expiresAt: OffsetDateTime,
+    ) = SocialSignupTransactionInsertCommand(
+        id,
+        SocialAuthProvider.GOOGLE,
+        SocialSubject.of("subject-$id"),
+        digest,
+        Email.of("verified-$id@example.com"),
+        "가입자",
+        null,
+        "/bids",
+        issuedAt,
+        expiresAt,
+    )
+
+    private fun <T> transaction(block: () -> T): T? = TransactionTemplate(transactionManager).execute { block() }
 
     private companion object {
-        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-10T12:00:00Z")
+        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-24T03:00:00Z")
+        val COMMAND = AuthCleanupBatchCommand(NOW, NOW.minusDays(7), NOW.minusDays(7), NOW.minusDays(365), 1)
+        val OAUTH_PENDING_ONE: UUID = UUID.fromString("00000000-0000-0000-0000-000000000181")
+        val OAUTH_PENDING_TWO: UUID = UUID.fromString("00000000-0000-0000-0000-000000000182")
+        val OAUTH_CLAIMED: UUID = UUID.fromString("00000000-0000-0000-0000-000000000183")
+        val OAUTH_RETAINED: UUID = UUID.fromString("00000000-0000-0000-0000-000000000184")
+        val SIGNUP_EXPIRED: UUID = UUID.fromString("00000000-0000-0000-0000-000000000185")
+        val SIGNUP_RETAINED: UUID = UUID.fromString("00000000-0000-0000-0000-000000000186")
+        val EXPIRED_SESSION: UUID = UUID.fromString("00000000-0000-0000-0000-000000000187")
+        val REFERENCED_SESSION: UUID = UUID.fromString("00000000-0000-0000-0000-000000000188")
+        val REFERENCE_HOLDER_SESSION: UUID = UUID.fromString("00000000-0000-0000-0000-000000000189")
+        val DELETABLE_SESSION: UUID = UUID.fromString("00000000-0000-0000-0000-000000000190")
+        val SESSION_COMMAND = AuthCleanupBatchCommand(NOW, NOW.minusDays(7), NOW.minusDays(7), NOW.minusDays(365), 10)
     }
 }

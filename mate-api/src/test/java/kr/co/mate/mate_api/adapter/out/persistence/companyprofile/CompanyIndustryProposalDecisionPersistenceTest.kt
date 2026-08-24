@@ -551,7 +551,7 @@ class CompanyIndustryProposalDecisionPersistenceTest {
     private fun insertAccount(): Long =
         required(
             jdbc.queryForObject(
-                "INSERT INTO accounts(email,password_hash,status) VALUES (?,'encoded','ACTIVE') RETURNING id",
+                "INSERT INTO accounts(email,status) VALUES (?,'ACTIVE') RETURNING id",
                 Long::class.java,
                 "industry-decision-${UUID.randomUUID()}@example.com",
             ),

@@ -24,21 +24,19 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import java.time.Duration
 
 class PropertiesBindingTest {
-    private val unprofiledContextRunner =
+    private val baseContextRunner =
         ApplicationContextRunner()
             .withInitializer(ConfigDataApplicationContextInitializer())
             .withConfiguration(AutoConfigurations.of(ConfigurationPropertiesAutoConfiguration::class.java))
             .withUserConfiguration(AppConfig::class.java)
 
-    private val contextRunner = unprofiledContextRunner.withPropertyValues("spring.profiles.active=local")
-
-    @Test
-    @DisplayName("프로필을 명시하지 않으면 개발용 인증 key 없이 시작에 실패한다")
-    fun authenticationPropertiesRequireExplicitProfile() {
-        unprofiledContextRunner.run { context ->
-            assertThat(context).hasFailed()
-        }
-    }
+    private val contextRunner =
+        baseContextRunner.withPropertyValues(
+            "spring.profiles.active=local",
+            "mate.auth.google.client-id=test-google-client",
+            "mate.auth.google.client-secret=test-google-secret",
+            "mate.auth.oauth-security.encryption-key=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=",
+        )
 
     @Test
     @DisplayName("구매품목 수동 Airflow 기본 DAG ID는 pipeline dag_id와 일치한다")
@@ -132,9 +130,13 @@ class PropertiesBindingTest {
     @Test
     @DisplayName("회사 문서 cleanup scheduler는 test profile에서만 비활성화된다")
     fun companyDocumentCleanupSchedulerDisabledForTestProfile() {
-        unprofiledContextRunner
-            .withPropertyValues("spring.profiles.active=test")
-            .run { context ->
+        baseContextRunner
+            .withPropertyValues(
+                "spring.profiles.active=test",
+                "mate.auth.google.client-id=test-google-client",
+                "mate.auth.google.client-secret=test-google-secret",
+                "mate.auth.oauth-security.encryption-key=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=",
+            ).run { context ->
                 assertThat(context.getBean(CompanyDocumentCleanupProperties::class.java).schedulerEnabled).isFalse()
             }
     }
@@ -212,9 +214,8 @@ class PropertiesBindingTest {
             assertThat(properties.zone).isEqualTo("UTC")
             assertThat(properties.batchSize).isEqualTo(500)
             assertThat(properties.maxBatchesPerRun).isEqualTo(20)
-            assertThat(properties.pendingSendTimeout).isEqualTo(Duration.ofMinutes(15))
-            assertThat(properties.challengeRetention).isEqualTo(Duration.ofDays(7))
-            assertThat(properties.counterRetention).isEqualTo(Duration.ofHours(48))
+            assertThat(properties.oauthRetention).isEqualTo(Duration.ofDays(7))
+            assertThat(properties.socialSignupRetention).isEqualTo(Duration.ofDays(7))
             assertThat(properties.sessionRetention).isEqualTo(Duration.ofDays(365))
         }
     }
@@ -255,7 +256,7 @@ class PropertiesBindingTest {
     fun authenticationCleanupPropertiesRejectsZeroDuration() {
         contextRunner
             .withPropertyValues(
-                "mate.auth.cleanup.pending-send-timeout=0s",
+                "mate.auth.cleanup.oauth-retention=0s",
             ).run { context -> assertThat(context).hasFailed() }
     }
 

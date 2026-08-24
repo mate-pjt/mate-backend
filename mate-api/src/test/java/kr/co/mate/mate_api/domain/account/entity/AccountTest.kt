@@ -20,7 +20,6 @@ class AccountTest {
         val account =
             Account(
                 email = Email.of("user@example.com"),
-                passwordHash = "encoded-hash",
             )
 
         assertThat(account.email).isEqualTo(Email.of("user@example.com"))
@@ -55,33 +54,14 @@ class AccountTest {
     }
 
     @Test
-    @DisplayName("passwordHash는 앞뒤 공백을 변경하지 않는다")
-    fun create_passwordHashWithOuterSpaces_preservesOriginalValue() {
-        val account = account(passwordHash = "  encoded-hash  ")
-
-        assertThat(account.passwordHash).isEqualTo("  encoded-hash  ")
-    }
-
-    @Test
-    @DisplayName("passwordHash는 blank이거나 255자를 초과하면 거부한다")
-    fun create_invalidPasswordHash_throwsInvalidInput() {
-        listOf("   ", "a".repeat(256)).forEach { invalidPasswordHash ->
-            assertThatThrownBy { account(passwordHash = invalidPasswordHash) }
-                .isInstanceOfSatisfying(MateException::class.java) { exception ->
-                    assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
-                }
-        }
-    }
-
-    @Test
     @DisplayName("name과 profileImageUrl은 trim 결과가 1자 이상이고 최대 길이 이하여야 한다")
     fun create_invalidOptionalStrings_throwsInvalidInput() {
         val invalidActions =
             listOf<() -> Unit>(
                 { account(name = "   ") },
-                { account(name = "a".repeat(21)) },
+                { account(name = "a".repeat(51)) },
                 { account(profileImageUrl = "   ") },
-                { account(profileImageUrl = "a".repeat(256)) },
+                { account(profileImageUrl = "a".repeat(2049)) },
             )
 
         invalidActions.forEach { action ->
@@ -164,7 +144,6 @@ class AccountTest {
     }
 
     private fun account(
-        passwordHash: String = "encoded-hash",
         name: String? = null,
         mobilePhone: PhoneNumber? = null,
         profileImageUrl: String? = null,
@@ -174,7 +153,6 @@ class AccountTest {
     ): Account =
         Account(
             email = Email.of("user@example.com"),
-            passwordHash = passwordHash,
             name = name,
             mobilePhone = mobilePhone,
             profileImageUrl = profileImageUrl,

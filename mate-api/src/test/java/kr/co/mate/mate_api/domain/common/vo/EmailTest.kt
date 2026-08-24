@@ -34,6 +34,13 @@ class EmailTest {
             val email = Email.of("  user@example.com  ")
             assertThat(email.value).isEqualTo("user@example.com")
         }
+
+        @Test
+        fun `254 character email is accepted`() {
+            val raw = "a".repeat(242) + "@example.com"
+
+            assertThat(Email.of(raw).value).hasSize(254)
+        }
     }
 
     @Nested
@@ -71,6 +78,15 @@ class EmailTest {
         @ValueSource(strings = ["plaintext", "@nodomain", "user@", "user@.com", "user@domain", "user@@double.com"])
         fun of_invalidFormat_throwsException(input: String) {
             assertThatThrownBy { Email.of(input) }
+                .isInstanceOf(MateException::class.java)
+                .hasMessageContaining("유효하지 않은")
+        }
+
+        @Test
+        fun `255 character email is rejected`() {
+            val raw = "a".repeat(243) + "@example.com"
+
+            assertThatThrownBy { Email.of(raw) }
                 .isInstanceOf(MateException::class.java)
                 .hasMessageContaining("유효하지 않은")
         }

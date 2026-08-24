@@ -12,9 +12,8 @@ class AuthenticationCleanupProperties(
     val zone: String,
     val batchSize: Int,
     val maxBatchesPerRun: Int,
-    val pendingSendTimeout: Duration,
-    val challengeRetention: Duration,
-    val counterRetention: Duration,
+    val oauthRetention: Duration,
+    val socialSignupRetention: Duration,
     val sessionRetention: Duration,
     val lockAtLeastFor: Duration,
     val lockAtMostFor: Duration,
@@ -27,9 +26,8 @@ class AuthenticationCleanupProperties(
         require(batchSize in 1..1000) { "인증 cleanup batch-size는 1..1000이어야 합니다." }
         require(maxBatchesPerRun in 1..100) { "인증 cleanup max-batches-per-run은 1..100이어야 합니다." }
         listOf(
-            "pending-send-timeout" to pendingSendTimeout,
-            "challenge-retention" to challengeRetention,
-            "counter-retention" to counterRetention,
+            "oauth-retention" to oauthRetention,
+            "social-signup-retention" to socialSignupRetention,
             "session-retention" to sessionRetention,
             "lock-at-least-for" to lockAtLeastFor,
             "lock-at-most-for" to lockAtMostFor,

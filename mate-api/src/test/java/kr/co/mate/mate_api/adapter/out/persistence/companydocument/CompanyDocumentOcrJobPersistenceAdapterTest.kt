@@ -1026,7 +1026,7 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
         val accountId =
             requireNotNull(
                 jdbcTemplate.queryForObject(
-                    "INSERT INTO accounts (email, password_hash, status) VALUES (?, 'encoded', 'ACTIVE') RETURNING id",
+                    "INSERT INTO accounts (email, status) VALUES (?, 'ACTIVE') RETURNING id",
                     Long::class.java,
                     "ocr-${UUID.randomUUID()}@example.com",
                 ),
@@ -1184,7 +1184,7 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
     private fun insertAccount(prefix: String): Long =
         requireNotNull(
             jdbcTemplate.queryForObject(
-                "INSERT INTO accounts (email, password_hash, status) VALUES (?, 'encoded', 'ACTIVE') RETURNING id",
+                "INSERT INTO accounts (email, status) VALUES (?, 'ACTIVE') RETURNING id",
                 Long::class.java,
                 "$prefix-${UUID.randomUUID()}@example.com",
             ),

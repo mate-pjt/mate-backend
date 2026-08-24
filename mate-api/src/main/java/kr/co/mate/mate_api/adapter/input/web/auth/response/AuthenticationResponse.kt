@@ -43,8 +43,9 @@ enum class CompanyOnboardingStatus {
 }
 
 enum class CompanyOnboardingAction {
+    START_NOW,
+    FIND_COMPANY,
     REGISTER_COMPANY,
-    EXPLORE,
 }
 
 /** 신규 가입 결과를 회사 미등록 상태의 공통 인증 응답으로 변환한다. */
@@ -58,7 +59,12 @@ fun SignupResult.toAuthenticationResponse(accessTokenExpiresInSeconds: Long): Au
         companyOnboarding =
             CompanyOnboardingResponse(
                 status = CompanyOnboardingStatus.NOT_STARTED,
-                availableActions = listOf(CompanyOnboardingAction.REGISTER_COMPANY, CompanyOnboardingAction.EXPLORE),
+                availableActions =
+                    listOf(
+                        CompanyOnboardingAction.START_NOW,
+                        CompanyOnboardingAction.FIND_COMPANY,
+                        CompanyOnboardingAction.REGISTER_COMPANY,
+                    ),
             ),
     )
 
@@ -93,11 +99,16 @@ private fun AuthenticationCompanyMembership?.toOnboardingResponse(): CompanyOnbo
     if (this == null) {
         CompanyOnboardingResponse(
             status = CompanyOnboardingStatus.NOT_STARTED,
-            availableActions = listOf(CompanyOnboardingAction.REGISTER_COMPANY, CompanyOnboardingAction.EXPLORE),
+            availableActions =
+                listOf(
+                    CompanyOnboardingAction.START_NOW,
+                    CompanyOnboardingAction.FIND_COMPANY,
+                    CompanyOnboardingAction.REGISTER_COMPANY,
+                ),
         )
     } else {
         CompanyOnboardingResponse(
             status = CompanyOnboardingStatus.COMPLETED,
-            availableActions = listOf(CompanyOnboardingAction.EXPLORE),
+            availableActions = listOf(CompanyOnboardingAction.START_NOW),
         )
     }

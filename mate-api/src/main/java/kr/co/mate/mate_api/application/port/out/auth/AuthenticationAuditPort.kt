@@ -16,16 +16,13 @@ fun interface AuthenticationAuditPort {
 
 /** logger에 command·request·entity 대신 전달할 수 있는 안전한 인증 운영 event다. */
 sealed interface AuthenticationAuditEvent {
-    data class EmailSendFailed(
-        val verificationId: UUID,
+    data class OAuthAuthorizationStarted(
+        val transactionId: UUID,
     ) : AuthenticationAuditEvent
 
-    data class EmailRateLimited(
-        val reasonCode: String,
-    ) : AuthenticationAuditEvent
-
-    data class EmailLocked(
-        val verificationId: UUID,
+    data class OAuthCallbackFailed(
+        val transactionId: UUID,
+        val errorType: String,
     ) : AuthenticationAuditEvent
 
     data class SignupCompleted(
@@ -36,10 +33,6 @@ sealed interface AuthenticationAuditEvent {
     data class LoginSucceeded(
         val accountId: Long,
         val sessionId: UUID,
-    ) : AuthenticationAuditEvent
-
-    data class LoginFailed(
-        val reasonCode: String,
     ) : AuthenticationAuditEvent
 
     data class WebSessionReplaced(

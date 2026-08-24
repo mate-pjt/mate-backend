@@ -3,7 +3,6 @@ package kr.co.mate.mate_api.adapter.out.persistence.account
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.command.AccountInsertCommand
-import kr.co.mate.mate_api.application.port.out.account.exception.AccountEmailConflictException
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.common.vo.PhoneNumber
@@ -74,7 +73,6 @@ class AccountPersistenceAdapterTest {
             accountPort.insert(
                 command(
                     email = Email.of("  USER@EXAMPLE.COM  "),
-                    passwordHash = "  encoded-hash  ",
                     name = "홍길동",
                     mobilePhone = PhoneNumber.of("010-1234-5678"),
                     profileImageUrl = "https://example.com/profile.png",
@@ -86,22 +84,16 @@ class AccountPersistenceAdapterTest {
             )
 
         val found = accountPort.findById(inserted.id)
-        val credential = accountPort.findAuthenticationCredentialByEmail(Email.of("USER@EXAMPLE.COM"))
         val state = accountPort.findAuthenticationStateById(inserted.id)
 
         assertThat(found).isEqualTo(inserted)
         assertThat(found?.email).isEqualTo(Email.of("user@example.com"))
-        assertThat(found?.passwordHash).isEqualTo("  encoded-hash  ")
         assertThat(found?.mobilePhone).isEqualTo(PhoneNumber.of("01012345678"))
         assertThat(found?.emailVerifiedAt).isEqualTo(verifiedAt)
         assertThat(found?.twoFactorEnabled).isTrue()
         assertThat(found?.status).isEqualTo(AccountStatus.SUSPENDED)
-        assertThat(credential?.accountId).isEqualTo(inserted.id)
-        assertThat(credential?.passwordHash).isEqualTo("  encoded-hash  ")
-        assertThat(credential?.status).isEqualTo(AccountStatus.SUSPENDED)
         assertThat(state?.accountId).isEqualTo(inserted.id)
         assertThat(state?.status).isEqualTo(AccountStatus.SUSPENDED)
-        assertThat(accountPort.existsByEmail(Email.of("USER@EXAMPLE.COM"))).isTrue()
     }
 
     @Test
@@ -113,8 +105,6 @@ class AccountPersistenceAdapterTest {
         val locked = TransactionTemplate(transactionManager).execute { accountPort.findByIdForUpdate(inserted.id) }
 
         assertThat(accountPort.findById(inserted.id)).isNull()
-        assertThat(accountPort.existsByEmail(inserted.email)).isFalse()
-        assertThat(accountPort.findAuthenticationCredentialByEmail(inserted.email)).isNull()
         assertThat(accountPort.findAuthenticationStateById(inserted.id)).isNull()
         assertThat(locked).isNull()
         assertThat(accountPort.findById(Long.MAX_VALUE)).isNull()
@@ -131,53 +121,85 @@ class AccountPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("정규화된 같은 이메일의 accounts_email_key 위반만 전용 기술 예외로 변환한다")
-    fun insert_duplicateNormalizedEmail_translatesExactConstraint() {
-        accountPort.insert(command(email = Email.of("USER@example.com")))
+    @DisplayName("같은 이메일 snapshot은 서로 다른 소셜 subject Account에 중복 저장할 수 있다")
+    fun insert_duplicateNormalizedEmail_allowsIndependentAccounts() {
+        val first = accountPort.insert(command(email = Email.of("USER@example.com")))
+        val second = accountPort.insert(command(email = Email.of(" user@EXAMPLE.com ")))
 
-        assertThatThrownBy { accountPort.insert(command(email = Email.of(" user@EXAMPLE.com "))) }
-            .isInstanceOfSatisfying(AccountEmailConflictException::class.java) { exception ->
-                assertThat(exception.email).isEqualTo(Email.of("user@example.com"))
-                assertThat(exception.cause).isInstanceOf(DataIntegrityViolationException::class.java)
-                assertThat(exception.message).doesNotContain("user@example.com")
-            }
+        assertThat(first.id).isNotEqualTo(second.id)
+        assertThat(first.email).isEqualTo(second.email)
     }
 
     @Test
-    @DisplayName("accounts_email_key가 아닌 DB 제약 위반은 이메일 충돌로 오인하지 않는다")
+    fun `254 character signup email snapshot round trips through current schema`() {
+        val email = Email.of("a".repeat(242) + "@example.com")
+
+        val saved = accountPort.insert(command(email = email))
+
+        assertThat(accountPort.findById(saved.id)?.email).isEqualTo(email)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT character_maximum_length FROM information_schema.columns " +
+                    "WHERE table_schema = 'public' AND table_name = 'social_signup_transactions' AND column_name = 'verified_email'",
+                Int::class.java,
+            ),
+        ).isEqualTo(254)
+    }
+
+    @Test
+    @DisplayName("소셜 Account도 일반 조회와 잠금 조회로 profile을 복원한다")
+    fun insert_socialAccount_roundTripsProfile() {
+        val inserted =
+            accountPort.insert(
+                command(
+                    name = "소셜 사용자",
+                    mobilePhone = PhoneNumber.of("02-123-4567"),
+                ),
+            )
+
+        val locked = TransactionTemplate(transactionManager).execute { accountPort.findByIdForUpdate(inserted.id) }
+
+        assertThat(locked).isEqualTo(inserted)
+        assertThat(locked?.name).isEqualTo("소셜 사용자")
+    }
+
+    @Test
+    fun `final schema removes customer password flow while preserving operator credential`() {
+        fun columnExists(
+            table: String,
+            column: String,
+        ): Boolean =
+            jdbcTemplate.queryForObject(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = ? AND column_name = ?
+                )
+                """.trimIndent(),
+                Boolean::class.java,
+                table,
+                column,
+            ) ?: false
+
+        fun tableExists(table: String): Boolean =
+            jdbcTemplate.queryForObject(
+                "SELECT to_regclass('public.' || ?) IS NOT NULL",
+                Boolean::class.java,
+                table,
+            ) ?: false
+
+        assertThat(columnExists("accounts", "password_hash")).isFalse()
+        assertThat(columnExists("platform_operators", "password_hash")).isTrue()
+        assertThat(tableExists("email_verification_challenges")).isFalse()
+        assertThat(tableExists("signup_grants")).isFalse()
+        assertThat(tableExists("auth_rate_limit_counters")).isFalse()
+    }
+
+    @Test
+    @DisplayName("Account DB 제약 위반은 DataIntegrityViolation로 유지한다")
     fun insert_nonEmailConstraintViolation_remainsDataIntegrityViolation() {
-        assertThatThrownBy { accountPort.insert(command(name = "가".repeat(21))) }
+        assertThatThrownBy { accountPort.insert(command(name = "가".repeat(51))) }
             .isInstanceOf(DataIntegrityViolationException::class.java)
-            .isNotInstanceOf(AccountEmailConflictException::class.java)
-    }
-
-    @Test
-    @DisplayName("정규화된 같은 이메일의 동시 가입 저장은 하나만 성공하고 하나만 이메일 충돌이 된다")
-    fun insert_concurrentNormalizedEmail_onlyOneSucceeds() {
-        val ready = CountDownLatch(2)
-        val start = CountDownLatch(1)
-        val executor = Executors.newFixedThreadPool(2)
-        try {
-            val emails = listOf("USER@EXAMPLE.COM", " user@example.com ")
-            val futures =
-                emails.map { rawEmail ->
-                    executor.submit<Any> {
-                        ready.countDown()
-                        check(start.await(10, TimeUnit.SECONDS))
-                        runCatching { accountPort.insert(command(email = Email.of(rawEmail))) }.fold({ it }, { it })
-                    }
-                }
-            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue()
-            start.countDown()
-            val results = futures.map { it.get(20, TimeUnit.SECONDS) }
-
-            assertThat(results.count { it is kr.co.mate.mate_api.application.port.out.account.result.AccountRecord }).isOne()
-            assertThat(results.count { it is AccountEmailConflictException }).isOne()
-        } finally {
-            start.countDown()
-            executor.shutdownNow()
-            assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue()
-        }
     }
 
     @Test
@@ -185,9 +207,8 @@ class AccountPersistenceAdapterTest {
     fun insert_invalidRawStatus_throwsDataIntegrityViolation() {
         assertThatThrownBy {
             jdbcTemplate.update(
-                "INSERT INTO accounts (email, password_hash, status) VALUES (?, ?, ?)",
+                "INSERT INTO accounts (email, status) VALUES (?, ?)",
                 "invalid-status@example.com",
-                "encoded-hash",
                 "PENDING",
             )
         }.isInstanceOf(DataIntegrityViolationException::class.java)
@@ -294,7 +315,6 @@ class AccountPersistenceAdapterTest {
 
     private fun command(
         email: Email = Email.of("user@example.com"),
-        passwordHash: String = "encoded-hash",
         name: String? = null,
         mobilePhone: PhoneNumber? = null,
         profileImageUrl: String? = null,
@@ -305,7 +325,6 @@ class AccountPersistenceAdapterTest {
     ): AccountInsertCommand =
         AccountInsertCommand(
             email = email,
-            passwordHash = passwordHash,
             name = name,
             mobilePhone = mobilePhone,
             profileImageUrl = profileImageUrl,

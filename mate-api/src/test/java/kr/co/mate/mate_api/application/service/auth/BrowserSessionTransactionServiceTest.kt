@@ -209,7 +209,6 @@ class BrowserSessionTransactionServiceTest {
         AccountRecord(
             id = ACCOUNT_ID,
             email = Email.of("user@example.com"),
-            passwordHash = "password-hash",
             name = null,
             mobilePhone = null,
             profileImageUrl = null,

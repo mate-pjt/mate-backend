@@ -529,7 +529,7 @@ class CompanyDocumentPurgePersistenceAdapterTest {
     private fun insertAccount(): Long =
         requireNotNull(
             jdbc.queryForObject(
-                "INSERT INTO accounts (email, password_hash, name, status) VALUES (?, 'encoded', '테스터', 'ACTIVE') RETURNING id",
+                "INSERT INTO accounts (email, name, status) VALUES (?, '테스터', 'ACTIVE') RETURNING id",
                 Long::class.java,
                 "purge-${UUID.randomUUID()}@example.com",
             ),
