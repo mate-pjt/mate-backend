@@ -5,6 +5,8 @@ import kr.co.mate.mate_api.application.port.out.businessverification.NaraCompany
 import kr.co.mate.mate_api.application.port.out.businessverification.NaraCompanyLookupResult
 import kr.co.mate.mate_api.application.port.out.businessverification.NaraRegisteredIndustry
 import kr.co.mate.mate_api.application.port.out.businessverification.OfficialBusinessVerificationException
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraCompanyBasicInformationLookupPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraCompanyBasicInformationLookupResult
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupResult
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryProviderFailureCategory
@@ -22,7 +24,7 @@ import java.time.Clock
 import java.time.OffsetDateTime
 import kotlin.math.ceil
 
-/** 나라장터 기본정보와 업종을 사업자번호 exact 조회로 조합하는 bounded HTTP adapter다. */
+/** 나라장터에서 요청한 사업자번호와 일치하는 회사 기본정보와 업종을 제한된 건수 안에서 조회한다. */
 @Component
 class NaraCompanyInformationHttpAdapter(
     @param:Qualifier("businessVerificationNaraRestClient")
@@ -31,26 +33,57 @@ class NaraCompanyInformationHttpAdapter(
     objectMapper: ObjectMapper,
     private val clock: Clock,
 ) : NaraCompanyInformationPort,
+    NaraCompanyBasicInformationLookupPort,
     NaraRegisteredIndustryLookupPort {
     private val boundedReader = BoundedOfficialApiJsonReader(objectMapper)
 
     override fun findByBusinessNumber(businessNumber: String): NaraCompanyLookupResult {
         if (!BUSINESS_NUMBER.matches(businessNumber)) throw IllegalArgumentException("Invalid business number")
+        return when (val basic = fetchBasic(businessNumber)) {
+            is NaraCompanyBasicInformationLookupResult.NotRegistered -> NaraCompanyLookupResult.NotRegistered(basic.checkedAt)
+            is NaraCompanyBasicInformationLookupResult.ProviderFailure ->
+                throw OfficialBusinessVerificationException(basic.category.toBusinessVerificationCategory())
+            is NaraCompanyBasicInformationLookupResult.Found ->
+                NaraCompanyLookupResult.Registered(
+                    checkedAt = basic.checkedAt,
+                    companyName = basic.companyName,
+                    representativeName = basic.representativeName,
+                    baseAddress = basic.baseAddress,
+                    detailAddress = basic.detailAddress,
+                    telephoneNumber = basic.telephoneNumber,
+                    industries = fetchAllIndustries(businessNumber),
+                )
+        }
+    }
+
+    /** 기본정보 API 실패가 업종 결과를 지우지 않도록 가입 보강용 결과로 안전하게 분류한다. */
+    override fun findBasicByBusinessNumber(businessNumber: String): NaraCompanyBasicInformationLookupResult {
+        require(BUSINESS_NUMBER.matches(businessNumber)) { "Invalid business number" }
+        return try {
+            fetchBasic(businessNumber)
+        } catch (exception: OfficialBusinessVerificationException) {
+            NaraCompanyBasicInformationLookupResult.ProviderFailure(
+                checkedAt = OffsetDateTime.now(clock),
+                category = exception.failureCategory.toIndustryFailureCategory(),
+            )
+        }
+    }
+
+    /** 기본정보가 정확히 한 회사와 일치할 때만 가입 화면에 사용할 값으로 변환한다. */
+    private fun fetchBasic(businessNumber: String): NaraCompanyBasicInformationLookupResult {
         val basicPage = fetchPage(BASIC_PATH, BASIC_INQUIRY_DIV, businessNumber, 1)
-        if (basicPage.totalCount == 0) return NaraCompanyLookupResult.NotRegistered(OffsetDateTime.now(clock))
+        val checkedAt = OffsetDateTime.now(clock)
+        if (basicPage.totalCount == 0) return NaraCompanyBasicInformationLookupResult.NotRegistered(checkedAt)
         val matchingBasics = basicPage.items.filter { it.requiredText("bizno") == businessNumber }
         if (basicPage.totalCount != 1 || matchingBasics.size != 1) invalidResponse()
-
-        val industries = fetchAllIndustries(businessNumber)
         val basic = matchingBasics.single()
-        return NaraCompanyLookupResult.Registered(
-            checkedAt = OffsetDateTime.now(clock),
+        return NaraCompanyBasicInformationLookupResult.Found(
+            checkedAt = checkedAt,
             companyName = basic.optionalText("corpNm", 200),
             representativeName = basic.optionalText("ceoNm", 100),
             baseAddress = basic.optionalText("adrs", 500),
             detailAddress = basic.optionalText("dtlAdrs", 500),
             telephoneNumber = basic.optionalText("telNo", 30),
-            industries = industries,
         )
     }
 
@@ -155,6 +188,17 @@ class NaraCompanyInformationHttpAdapter(
                 NaraRegisteredIndustryProviderFailureCategory.TRANSIENT_RATE_LIMITED
 
             else -> NaraRegisteredIndustryProviderFailureCategory.PERMANENT_RESPONSE
+        }
+
+    private fun NaraRegisteredIndustryProviderFailureCategory.toBusinessVerificationCategory(): BusinessVerificationFailureCategory =
+        when (this) {
+            NaraRegisteredIndustryProviderFailureCategory.TRANSIENT_UNAVAILABLE ->
+                BusinessVerificationFailureCategory.NARA_UNAVAILABLE
+            NaraRegisteredIndustryProviderFailureCategory.TRANSIENT_RATE_LIMITED ->
+                BusinessVerificationFailureCategory.NARA_RATE_LIMITED
+            NaraRegisteredIndustryProviderFailureCategory.PERMANENT_RESPONSE,
+            NaraRegisteredIndustryProviderFailureCategory.BOUNDS_EXCEEDED,
+            -> BusinessVerificationFailureCategory.NARA_INVALID_RESPONSE
         }
 
     private fun fetchPage(

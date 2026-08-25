@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.application.port.input.companyregistration
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
+import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import java.util.UUID
 
 /** 사용자가 확인한 profile과 공식 검증 proposal을 하나의 회사 등록으로 확정하는 입력 경계다. */
@@ -37,7 +39,7 @@ class RegisterVerifiedCompanyCommand(
             "proposalId=$proposalId, documentId=$documentId, versionId=$versionId, request=[REDACTED])"
 }
 
-/** 최초 회사와 ADMIN membership을 함께 만든 등록 결과다. */
+/** 새 인증 회사를 만들거나 기존 미인증 회사를 인증한 결과다. */
 data class RegisteredCompanyResult(
     val companyId: Long,
     val membershipId: Long,
@@ -46,4 +48,6 @@ data class RegisteredCompanyResult(
     val positionId: Long,
     val positionName: String,
     val representative: Boolean,
+    val verificationStatus: CompanyVerificationStatus,
+    val registrationMode: CompanyRegistrationMode,
 )

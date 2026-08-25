@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.port.out.companyregistration
 
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentRunResult
+import kr.co.mate.mate_api.application.port.out.companyprofile.SignupCompanyBasicProfileLookupStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnection
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionSource
@@ -99,7 +100,9 @@ data class AccountBusinessConnectionCurrentRecord(
     val connection: AccountBusinessConnection,
     val identityStatus: BusinessIdentityStatus,
     val enrichmentStatus: AccountBusinessConnectionEnrichmentStatus,
+    val companyProfile: AccountBusinessConnectionCompanyProfileRecord?,
     val primaryIndustry: AccountBusinessConnectionPrimaryIndustryRecord?,
+    val reportSnapshotId: UUID?,
     val enrichmentRun: CompanyProfileEnrichmentRunResult,
 ) {
     init {
@@ -111,6 +114,20 @@ data class AccountBusinessConnectionCurrentRecord(
     override fun toString(): String =
         "AccountBusinessConnectionCurrentRecord(connectionId=${connection.id}, " +
             "identityStatus=$identityStatus, enrichmentStatus=$enrichmentStatus, runId=${enrichmentRun.id}, values=[REDACTED])"
+}
+
+/** 나라장터 기본정보 step이 실제로 확인한 nullable 회사 profile이다. */
+class AccountBusinessConnectionCompanyProfileRecord(
+    val lookupStatus: SignupCompanyBasicProfileLookupStatus,
+    val companyName: String?,
+    val representativeName: String?,
+    val baseAddress: String?,
+    val detailAddress: String?,
+    val telephoneNumber: String?,
+    val observedAt: OffsetDateTime,
+) {
+    override fun toString(): String =
+        "AccountBusinessConnectionCompanyProfileRecord(lookupStatus=$lookupStatus, observedAt=$observedAt, values=[REDACTED])"
 }
 
 /** 파생 filter에서 사용자에게 보여줄 active 업종 마스터 최소 정보다. */

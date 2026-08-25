@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.http.nara.company
 
 import kr.co.mate.mate_api.application.port.out.businessverification.NaraCompanyLookupResult
 import kr.co.mate.mate_api.application.port.out.businessverification.OfficialBusinessVerificationException
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraCompanyBasicInformationLookupResult
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupResult
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryProviderFailureCategory
 import kr.co.mate.mate_api.domain.businessverification.BusinessVerificationFailureCategory
@@ -34,6 +35,20 @@ class NaraCompanyInformationHttpAdapterTest {
     @AfterEach
     fun tearDown() {
         server.shutdown()
+    }
+
+    @Test
+    fun `가입 기본정보 조회는 업종 API 없이 회사 확인값만 반환한다`() {
+        server.enqueue(jsonResponse(basicResponse()))
+
+        val result = adapter.findBasicByBusinessNumber(BUSINESS_NUMBER) as NaraCompanyBasicInformationLookupResult.Found
+
+        assertThat(result.companyName).isEqualTo("(주)테스트건설")
+        assertThat(result.representativeName).isEqualTo("테스트대표")
+        assertThat(result.baseAddress).isEqualTo("서울특별시 테스트구 샘플로")
+        assertThat(result.checkedAt.toInstant()).isEqualTo(NOW)
+        assertThat(server.takeRequest().path).startsWith("/getPrcrmntCorpBasicInfo02?")
+        assertThat(server.requestCount).isEqualTo(1)
     }
 
     @Test

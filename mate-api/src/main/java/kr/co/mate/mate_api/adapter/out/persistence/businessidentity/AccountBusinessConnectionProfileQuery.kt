@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.businessidentity
 
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentRunResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentStepResult
+import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCompanyProfileRecord
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCurrentRecord
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionPrimaryIndustryRecord
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnection
@@ -18,6 +19,7 @@ import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryObserva
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryObservationCandidate
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativePolicy
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_IDENTITIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_OBSERVATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_RUNS
@@ -50,6 +52,7 @@ class AccountBusinessConnectionProfileQuery {
             tx
                 .select(
                     ACCOUNT_BUSINESS_CONNECTIONS.asterisk(),
+                    ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.asterisk(),
                     BUSINESS_IDENTITIES.STATUS,
                     COMPANY_PROFILE_ENRICHMENT_RUNS.asterisk(),
                     COMPANY_PROFILE_ENRICHMENT_STEPS.asterisk(),
@@ -58,6 +61,8 @@ class AccountBusinessConnectionProfileQuery {
                     activeIndustry.CODE,
                     activeIndustry.NAME,
                 ).from(ACCOUNT_BUSINESS_CONNECTIONS)
+                .leftJoin(ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES)
+                .on(ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.CONNECTION_ID.eq(ACCOUNT_BUSINESS_CONNECTIONS.ID))
                 .join(BUSINESS_IDENTITIES)
                 .on(BUSINESS_IDENTITIES.BUSINESS_NUMBER.eq(ACCOUNT_BUSINESS_CONNECTIONS.BUSINESS_NUMBER))
                 .join(COMPANY_PROFILE_ENRICHMENT_RUNS)
@@ -123,8 +128,35 @@ class AccountBusinessConnectionProfileQuery {
             connection = connection,
             identityStatus = enumValue(first[BUSINESS_IDENTITIES.STATUS], "사업자 identity 상태가 올바르지 않습니다."),
             enrichmentStatus = legacyStatus(naraStatus),
+            companyProfile = first.toCompanyProfile(),
             primaryIndustry = primary,
+            reportSnapshotId =
+                records
+                    .firstOrNull {
+                        it[COMPANY_PROFILE_ENRICHMENT_STEPS.STEP_TYPE] == CompanyProfileEnrichmentStepType.G2B_CAPABILITY_REPORT.name
+                    }?.get(COMPANY_PROFILE_ENRICHMENT_STEPS.REPORT_SNAPSHOT_ID),
             enrichmentRun = enrichmentRun,
+        )
+    }
+
+    private fun Record.toCompanyProfile(): AccountBusinessConnectionCompanyProfileRecord? {
+        this[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.CONNECTION_ID] ?: return null
+        return AccountBusinessConnectionCompanyProfileRecord(
+            lookupStatus =
+                enumValue(
+                    this[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.LOOKUP_STATUS],
+                    "가입 회사 기본정보 조회 상태가 올바르지 않습니다.",
+                ),
+            companyName = this[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.COMPANY_NAME],
+            representativeName = this[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.REPRESENTATIVE_NAME],
+            baseAddress = this[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.BASE_ADDRESS],
+            detailAddress = this[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.DETAIL_ADDRESS],
+            telephoneNumber = this[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.TELEPHONE_NUMBER],
+            observedAt =
+                required(
+                    this[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.OBSERVED_AT],
+                    "가입 회사 기본정보 확인 시각이 없습니다.",
+                ),
         )
     }
 

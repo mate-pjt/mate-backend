@@ -411,8 +411,8 @@ class CompanyDocumentPurgePersistenceAdapterTest {
             INSERT INTO company_registration_requests
                 (account_id, idempotency_key, request_digest, proposal_id, proposal_revision,
                  document_id, version_id, business_number, selected_primary_industry_id,
-                 primary_industry_source, company_id, membership_id, created_at, completed_at)
-            VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'NARA_ECHO', ?, ?, ?, ?)
+                 primary_industry_source, company_id, membership_id, registration_mode, created_at, completed_at)
+            VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'NARA_ECHO', ?, ?, 'CREATED', ?, ?)
             """.trimIndent(),
             accountId,
             UUID.randomUUID(),

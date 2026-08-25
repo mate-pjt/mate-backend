@@ -8,15 +8,16 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegis
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
-import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
+import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -71,15 +72,13 @@ class RegisterVerifiedCompanyService(
                     companyId = outcome.companyId,
                     membershipId = outcome.membershipId,
                     role =
-                        roleResolver.resolve(
-                            CompanyPermissionPresetRegistry.permissionsFor(
-                                kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset.ADMIN,
-                            ),
-                        ),
+                        roleResolver.resolve(outcome.permissions),
                     documentStatus = CompanyDocumentVersionStatus.VERIFIED,
                     positionId = outcome.positionId,
                     positionName = outcome.positionName,
                     representative = outcome.representative,
+                    verificationStatus = CompanyVerificationStatus.VERIFIED,
+                    registrationMode = outcome.registrationMode,
                 )
             CompanyRegistrationPersistenceOutcome.NotFound -> fail(CompanyRegistrationProposalErrorCode.NOT_FOUND)
             CompanyRegistrationPersistenceOutcome.AccountNotActive ->
@@ -91,6 +90,8 @@ class RegisterVerifiedCompanyService(
             -> fail(CompanyRegistrationProposalErrorCode.NOT_READY)
             CompanyRegistrationPersistenceOutcome.AccountAlreadyHasCompany ->
                 fail(AccountBusinessConnectionErrorCode.ACCOUNT_ALREADY_HAS_COMPANY)
+            CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied ->
+                fail(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
             CompanyRegistrationPersistenceOutcome.BusinessAlreadyVerified ->
                 fail(AccountBusinessConnectionErrorCode.COMPANY_ALREADY_VERIFIED)
             CompanyRegistrationPersistenceOutcome.ActiveConnectionBusinessNumberConflict ->

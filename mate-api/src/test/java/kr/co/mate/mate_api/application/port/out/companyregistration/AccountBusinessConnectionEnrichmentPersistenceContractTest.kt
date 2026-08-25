@@ -89,6 +89,8 @@ class AccountBusinessConnectionEnrichmentPersistenceContractTest {
                 BusinessIdentityStatus.VERIFIED,
                 AccountBusinessConnectionEnrichmentStatus.PENDING,
                 null,
+                null,
+                null,
                 mock(CompanyProfileEnrichmentRunResult::class.java),
             )
         }.isInstanceOf(IllegalArgumentException::class.java)

@@ -6,8 +6,11 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegis
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
@@ -31,7 +34,18 @@ class RegisterVerifiedCompanyServiceTest {
     @Test
     fun `확인 payload를 정규화하고 공식 identity 없이 persistence command를 만든다`() {
         `when`(persistence.register(anyPersistenceCommand()))
-            .thenReturn(CompanyRegistrationPersistenceOutcome.Registered(11L, 22L, false, 33L, "대표자", true))
+            .thenReturn(
+                CompanyRegistrationPersistenceOutcome.Registered(
+                    11L,
+                    22L,
+                    false,
+                    33L,
+                    "대표자",
+                    true,
+                    CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.ADMIN),
+                    CompanyRegistrationMode.CREATED,
+                ),
+            )
 
         val result =
             service.register(

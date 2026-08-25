@@ -13,6 +13,8 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePro
 import kr.co.mate.mate_api.application.port.out.companyprofile.InsertCompanyIndustryObservationsCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.InsertCompanyIndustryProposalCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.SaveCompanyIndustryProjectionStateCommand
+import kr.co.mate.mate_api.application.port.out.companyprofile.SaveSignupCompanyBasicProfileCommand
+import kr.co.mate.mate_api.application.port.out.companyprofile.SignupCompanyBasicProfileWritePort
 import kr.co.mate.mate_api.application.service.companyprofile.projection.CompanyIndustryProposalPlanFactory
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepType
@@ -34,6 +36,7 @@ class ApplyNaraRegisteredIndustriesStepService(
     private val industryProposalPort: CompanyIndustryProposalPersistencePort,
     private val proposalAggregatePort: CompanyProfileProposalAggregatePersistencePort,
     private val proposalPlanFactory: CompanyIndustryProposalPlanFactory,
+    private val signupProfileWritePort: SignupCompanyBasicProfileWritePort,
     private val clock: Clock,
 ) {
     /** SIGNUP은 관측만 동결하고 ADMIN은 company lock 아래 proposal/provenance/cursor까지 적용한다. */
@@ -54,8 +57,26 @@ class ApplyNaraRegisteredIndustriesStepService(
         claim: CompanyProfileEnrichmentStepClaim,
         preparation: NaraRegisteredIndustriesPreparation,
     ): CompanyProfileEnrichmentStepExecution {
-        insertObservations(claim, preparation, OffsetDateTime.now(clock))
-        return SUCCESS
+        val now = OffsetDateTime.now(clock)
+        val profile = requireNotNull(preparation.signupProfile) { "SIGNUP NARA result requires company basic information" }
+
+        // 업종 보강 결과와 무관하게 이미 확인된 회사 기본정보를 가입 connection에 남긴다.
+        signupProfileWritePort.save(
+            SaveSignupCompanyBasicProfileCommand(
+                connectionId = requireNotNull(claim.accountBusinessConnectionId),
+                lookupStatus = profile.lookupStatus,
+                companyName = profile.companyName,
+                representativeName = profile.representativeName,
+                baseAddress = profile.baseAddress,
+                detailAddress = profile.detailAddress,
+                telephoneNumber = profile.telephoneNumber,
+                observedAt = profile.observedAt,
+                savedAt = now,
+            ),
+        )
+        // 업종 조회까지 성공했다면 회사 기본정보와 같은 작업 안에서 원본 업종 관측도 저장한다.
+        if (preparation.observations.isNotEmpty()) insertObservations(claim, preparation, now)
+        return preparation.execution
     }
 
     private fun applyAdmin(

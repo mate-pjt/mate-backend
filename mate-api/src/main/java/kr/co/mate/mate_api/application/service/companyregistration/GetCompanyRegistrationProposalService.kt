@@ -4,8 +4,11 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyReg
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalUseCase
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyPrimaryIndustryResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileSource
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationProposalQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindOwnedCompanyRegistrationProposalQuery
+import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -15,9 +18,12 @@ import org.springframework.stereotype.Service
 @Service
 class GetCompanyRegistrationProposalService(
     private val queryPort: CompanyRegistrationProposalQueryPort,
+    private val reportQueryPort: SignupCompanyProfileReportQueryPort,
+    private val profileResultFactory: SignupCompanyProfileResultFactory,
 ) : GetCompanyRegistrationProposalUseCase {
     /** 미존재는 404로 masking하고 current 관계가 깨진 snapshot은 NOT_READY 409로 거부한다. */
     override fun get(query: GetCompanyRegistrationProposalQuery): CompanyRegistrationProposalResult {
+        // 로그인 사용자 소유이며 현재 문서 검증 결과와 연결된 제안만 확인 화면에 사용한다.
         val snapshot =
             queryPort.findOwned(
                 FindOwnedCompanyRegistrationProposalQuery(query.accountId, query.proposalId),
@@ -31,6 +37,9 @@ class GetCompanyRegistrationProposalService(
             snapshot.primaryIndustry?.let {
                 CompanyRegistrationProposalPrimaryIndustryResult(it.code, it.name)
             }
+        // 문서 검증과 별개인 공개 회사 보고서는 조회 시점의 최신 정상 자료를 선택한다.
+        val report = reportQueryPort.findLatest(snapshot.identity.businessNumber)
+        // 문서에서 검증한 필수값과 나라장터·G2B 공개값을 각 출처를 유지한 채 합친다.
         return CompanyRegistrationProposalResult(
             proposalId = snapshot.proposalId.value,
             revision = revision.value,
@@ -45,6 +54,28 @@ class GetCompanyRegistrationProposalService(
             telephoneNumber = snapshot.profile.telephoneNumber,
             primaryIndustry = primaryIndustry,
             primaryIndustrySelectionRequired = primaryIndustry == null,
+            companyProfile =
+                profileResultFactory.create(
+                    SignupCompanyProfileResultInput(
+                        businessNumber = snapshot.identity.businessNumber.value,
+                        businessNumberSource = SignupCompanyProfileSource.BUSINESS_REGISTRATION_CERTIFICATE,
+                        companyName = snapshot.profile.companyName,
+                        representativeName = snapshot.identity.representativeName,
+                        representativeNameSource = SignupCompanyProfileSource.BUSINESS_REGISTRATION_CERTIFICATE,
+                        openingDate = snapshot.identity.openingDate,
+                        openingDateSource = SignupCompanyProfileSource.BUSINESS_REGISTRATION_CERTIFICATE,
+                        baseAddress = snapshot.profile.baseAddress,
+                        detailAddress = snapshot.profile.detailAddress,
+                        telephoneNumber = snapshot.profile.telephoneNumber,
+                        companyInformationSource = SignupCompanyProfileSource.NARA_COMPANY,
+                        companyInformationCheckedAt = null,
+                        primaryIndustry =
+                            primaryIndustry?.let { SignupCompanyPrimaryIndustryResult(it.code, it.name) },
+                        primaryIndustrySource =
+                            primaryIndustry?.let { SignupCompanyProfileSource.NARA_COMPANY },
+                        report = report,
+                    ),
+                ),
         )
     }
 }

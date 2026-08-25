@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 
 import kr.co.mate.mate_api.application.port.out.companyprofile.AddCompanyIndustryRepresentativeProvenanceCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryRepresentativePersistencePort
+import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeCandidate
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeCurrent
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
@@ -20,6 +21,199 @@ import java.time.OffsetDateTime
 class CompanyIndustryRepresentativePersistenceAdapter(
     private val dsl: DSLContext,
 ) : CompanyIndustryRepresentativePersistencePort {
+    /** 문서 등록에서 사용자가 확인한 주력업종을 현재 대표 상태와 이력에 함께 반영한다. */
+    fun confirmUserSelection(
+        tx: DSLContext,
+        companyId: Long,
+        selectedMembershipId: Long,
+        accountId: Long,
+        now: OffsetDateTime,
+    ) {
+        requireSelectedMembership(tx, companyId, selectedMembershipId)
+        val before = lockRepresentativeState(tx, companyId)
+        if (before == null) {
+            insertInitialUserSelection(tx, companyId, selectedMembershipId, accountId, now)
+            return
+        }
+        if (
+            before.status == CompanyIndustryRepresentativeStatus.SELECTED &&
+            before.selectedCompanyIndustryId == selectedMembershipId &&
+            before.valueSource == USER_CONFIRMED
+        ) {
+            return
+        }
+        val closed =
+            tx
+                .update(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.VALID_TO, now)
+                .where(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.COMPANY_ID.eq(companyId))
+                .and(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.VALID_TO.isNull)
+                .execute()
+        if (closed !in 0..1) persistenceError("열린 회사 대표 업종 이력이 둘 이상입니다.")
+        val resultingVersion = before.version + 1L
+        val updated =
+            tx
+                .update(COMPANY_INDUSTRY_REPRESENTATIVE_STATES)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.REPRESENTATIVE_STATUS, CompanyIndustryRepresentativeStatus.SELECTED.name)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SELECTED_COMPANY_INDUSTRY_ID, selectedMembershipId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VERSION, resultingVersion)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VALUE_SOURCE, USER_CONFIRMED)
+                .setNull(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SOURCE_RUN_ID)
+                .setNull(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SOURCE_STEP_ID)
+                .setNull(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SOURCE_OBSERVATION_ID)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.CONFIRMED_BY_ACCOUNT_ID, accountId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.CONFIRMED_AT, now)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.UPDATED_AT, now)
+                .where(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.COMPANY_ID.eq(companyId))
+                .and(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VERSION.eq(before.version))
+                .execute()
+        if (updated != 1) persistenceError("회사 대표 업종 상태가 다른 요청과 충돌했습니다.")
+        val inserted =
+            tx
+                .insertInto(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.COMPANY_ID, companyId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.ACTION, "UPDATE")
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.BEFORE_STATUS, before.status.name)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.AFTER_STATUS, CompanyIndustryRepresentativeStatus.SELECTED.name)
+                .set(
+                    COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.BEFORE_SELECTED_COMPANY_INDUSTRY_ID,
+                    before.selectedCompanyIndustryId,
+                ).set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.AFTER_SELECTED_COMPANY_INDUSTRY_ID, selectedMembershipId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.RESULTING_VERSION, resultingVersion)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.VALUE_SOURCE, USER_CONFIRMED)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.CONFIRMED_BY_ACCOUNT_ID, accountId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.VALID_FROM, now)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.CREATED_AT, now)
+                .execute()
+        if (inserted != 1) persistenceError("회사 대표 업종 이력을 저장할 수 없습니다.")
+    }
+
+    private fun requireSelectedMembership(
+        tx: DSLContext,
+        companyId: Long,
+        selectedMembershipId: Long,
+    ) {
+        val exists =
+            tx.fetchExists(
+                tx
+                    .selectOne()
+                    .from(COMPANY_INDUSTRIES)
+                    .where(COMPANY_INDUSTRIES.ID.eq(selectedMembershipId))
+                    .and(COMPANY_INDUSTRIES.COMPANY_ID.eq(companyId))
+                    .and(COMPANY_INDUSTRIES.DELETED_AT.isNull),
+            )
+        if (!exists) persistenceError("선택한 회사 업종을 찾을 수 없습니다.")
+    }
+
+    private fun lockRepresentativeState(
+        tx: DSLContext,
+        companyId: Long,
+    ): LockedRepresentativeState? =
+        tx
+            .select(
+                COMPANY_INDUSTRY_REPRESENTATIVE_STATES.REPRESENTATIVE_STATUS,
+                COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SELECTED_COMPANY_INDUSTRY_ID,
+                COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VERSION,
+                COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VALUE_SOURCE,
+            ).from(COMPANY_INDUSTRY_REPRESENTATIVE_STATES)
+            .where(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.COMPANY_ID.eq(companyId))
+            .forUpdate()
+            .fetchOne { record ->
+                LockedRepresentativeState(
+                    status = enumValue(record[COMPANY_INDUSTRY_REPRESENTATIVE_STATES.REPRESENTATIVE_STATUS], "회사 대표 상태가 올바르지 않습니다."),
+                    selectedCompanyIndustryId = record[COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SELECTED_COMPANY_INDUSTRY_ID],
+                    version = required(record[COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VERSION], "회사 대표 상태 version이 없습니다."),
+                    valueSource = required(record[COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VALUE_SOURCE], "회사 대표 상태 출처가 없습니다."),
+                )
+            }
+
+    private fun insertInitialUserSelection(
+        tx: DSLContext,
+        companyId: Long,
+        selectedMembershipId: Long,
+        accountId: Long,
+        now: OffsetDateTime,
+    ) {
+        val insertedState =
+            tx
+                .insertInto(COMPANY_INDUSTRY_REPRESENTATIVE_STATES)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.COMPANY_ID, companyId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.REPRESENTATIVE_STATUS, CompanyIndustryRepresentativeStatus.SELECTED.name)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SELECTED_COMPANY_INDUSTRY_ID, selectedMembershipId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VERSION, 1L)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VALUE_SOURCE, USER_CONFIRMED)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.CONFIRMED_BY_ACCOUNT_ID, accountId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.CONFIRMED_AT, now)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.CREATED_AT, now)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.UPDATED_AT, now)
+                .execute()
+        if (insertedState != 1) persistenceError("회사 대표 업종 상태를 저장할 수 없습니다.")
+
+        val insertedHistory =
+            tx
+                .insertInto(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.COMPANY_ID, companyId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.ACTION, LEGACY_BASELINE)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.AFTER_STATUS, CompanyIndustryRepresentativeStatus.SELECTED.name)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.AFTER_SELECTED_COMPANY_INDUSTRY_ID, selectedMembershipId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.RESULTING_VERSION, 1L)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.VALUE_SOURCE, USER_CONFIRMED)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.VALID_FROM, now)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.CREATED_AT, now)
+                .execute()
+        if (insertedHistory != 1) persistenceError("회사 대표 업종 이력을 저장할 수 없습니다.")
+    }
+
+    /** 신규 미인증 회사가 공개 source로 확정할 수 있는 SELECTED·NONE 상태만 최초값으로 저장한다. */
+    fun initializeFromSignupSource(
+        tx: DSLContext,
+        companyId: Long,
+        runId: java.util.UUID,
+        stepId: java.util.UUID,
+        candidate: CompanyIndustryRepresentativeCandidate,
+        selectedMembershipId: Long?,
+        now: OffsetDateTime,
+    ) {
+        if (candidate.status == CompanyIndustryRepresentativeStatus.UNDETERMINED) return
+        require((candidate.status == CompanyIndustryRepresentativeStatus.SELECTED) == (selectedMembershipId != null)) {
+            "Signup representative membership shape is invalid"
+        }
+        val inserted =
+            tx
+                .insertInto(COMPANY_INDUSTRY_REPRESENTATIVE_STATES)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.COMPANY_ID, companyId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.REPRESENTATIVE_STATUS, candidate.status.name)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SELECTED_COMPANY_INDUSTRY_ID, selectedMembershipId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VERSION, 1L)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VALUE_SOURCE, AUTO_INITIAL)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SOURCE_RUN_ID, runId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SOURCE_STEP_ID, stepId)
+                .set(
+                    COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SOURCE_OBSERVATION_ID,
+                    candidate.sourceObservation?.id,
+                ).set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.CONFIRMED_AT, now)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.CREATED_AT, now)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.UPDATED_AT, now)
+                .execute()
+        if (inserted != 1) persistenceError("가입 회사의 대표 업종 상태를 저장할 수 없습니다.")
+        val insertedHistory =
+            tx
+                .insertInto(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.COMPANY_ID, companyId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.ACTION, INITIAL)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.AFTER_STATUS, candidate.status.name)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.AFTER_SELECTED_COMPANY_INDUSTRY_ID, selectedMembershipId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.RESULTING_VERSION, 1L)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.VALUE_SOURCE, AUTO_INITIAL)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.SOURCE_RUN_ID, runId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.SOURCE_STEP_ID, stepId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.SOURCE_OBSERVATION_ID, candidate.sourceObservation?.id)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.VALID_FROM, now)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.CREATED_AT, now)
+                .execute()
+        if (insertedHistory != 1) persistenceError("가입 회사의 대표 업종 이력을 저장할 수 없습니다.")
+    }
+
     override fun lockOrCreate(
         companyId: Long,
         now: OffsetDateTime,
@@ -156,8 +350,17 @@ class CompanyIndustryRepresentativePersistenceAdapter(
 
     private fun persistenceError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
 
+    private data class LockedRepresentativeState(
+        val status: CompanyIndustryRepresentativeStatus,
+        val selectedCompanyIndustryId: Long?,
+        val version: Long,
+        val valueSource: String,
+    )
+
     private companion object {
         const val USER_CONFIRMED = "USER_CONFIRMED"
+        const val AUTO_INITIAL = "AUTO_INITIAL"
+        const val INITIAL = "INITIAL"
         const val LEGACY_BASELINE = "LEGACY_BASELINE"
     }
 }

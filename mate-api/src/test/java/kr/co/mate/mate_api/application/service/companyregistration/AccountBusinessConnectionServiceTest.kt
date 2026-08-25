@@ -3,12 +3,15 @@ package kr.co.mate.mate_api.application.service.companyregistration
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentRunResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileEnrichmentStepResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CreateAccountBusinessConnectionCommand
+import kr.co.mate.mate_api.application.port.out.companyprofile.SignupCompanyBasicProfileLookupStatus
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionClearOutcome
+import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCompanyProfileRecord
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCreationOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCurrentRecord
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.ClearAccountBusinessConnectionPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.CreateAccountBusinessConnectionPersistenceCommand
+import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnection
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionSource
@@ -38,9 +41,12 @@ import java.util.UUID
 
 class AccountBusinessConnectionServiceTest {
     private val persistence = mock(AccountBusinessConnectionPersistencePort::class.java)
+    private val reportQuery = mock(SignupCompanyProfileReportQueryPort::class.java)
     private val service =
         AccountBusinessConnectionService(
             persistence,
+            reportQuery,
+            SignupCompanyProfileResultFactory(),
             CompanyOnboardingRequestDigester(),
             Clock.fixed(Instant.parse("2026-08-13T01:00:00Z"), ZoneOffset.UTC),
         )
@@ -111,6 +117,43 @@ class AccountBusinessConnectionServiceTest {
     }
 
     @Test
+    fun `현재 연결의 나라장터 기본정보는 가입 profile 값과 확인 시각으로 전달된다`() {
+        val profile =
+            AccountBusinessConnectionCompanyProfileRecord(
+                SignupCompanyBasicProfileLookupStatus.REGISTERED,
+                "메이트건설",
+                "대표자",
+                "서울시",
+                "상세주소",
+                "02-0000-0000",
+                NOW,
+            )
+        `when`(persistence.findCurrent(ACCOUNT_ID)).thenReturn(current(companyProfile = profile))
+
+        val result = service.get(ACCOUNT_ID)
+
+        assertThat(result.companyProfile.companyName).isEqualTo("메이트건설")
+        assertThat(result.companyProfile.representativeName).isEqualTo("대표자")
+        assertThat(result.companyProfile.baseAddress).isEqualTo("서울시")
+        assertThat(result.companyProfile.detailAddress).isEqualTo("상세주소")
+        assertThat(result.companyProfile.telephoneNumber).isEqualTo("02-0000-0000")
+        assertThat(result.companyProfile.companyInformationCheckedAt).isEqualTo(NOW)
+        assertThat(profile.lookupStatus).isEqualTo(SignupCompanyBasicProfileLookupStatus.REGISTERED)
+        assertThat(profile.toString()).doesNotContain("메이트건설", "대표자", "서울시", "상세주소", "02-0000-0000")
+    }
+
+    @Test
+    fun `현재 연결은 G2B step에 고정된 snapshot만 가입 profile 조회에 사용한다`() {
+        val snapshotId = UUID.randomUUID()
+        `when`(persistence.findCurrent(ACCOUNT_ID)).thenReturn(current(reportSnapshotId = snapshotId))
+
+        val result = service.get(ACCOUNT_ID)
+
+        verify(reportQuery).findPinned(BusinessNumber("1234567891"), snapshotId)
+        assertThat(result.companyProfile.capability.assessmentYear).isNull()
+    }
+
+    @Test
     fun `연결 해제는 미연결 replay를 허용하고 비활성 Account만 거부한다`() {
         `when`(persistence.clearCurrent(anyClearCommand()))
             .thenReturn(AccountBusinessConnectionClearOutcome.Cleared(current().connection))
@@ -147,6 +190,8 @@ class AccountBusinessConnectionServiceTest {
     private fun current(
         primaryIndustry: kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionPrimaryIndustryRecord? =
             null,
+        reportSnapshotId: UUID? = null,
+        companyProfile: AccountBusinessConnectionCompanyProfileRecord? = null,
     ): AccountBusinessConnectionCurrentRecord =
         AccountBusinessConnectionCurrentRecord(
             AccountBusinessConnection(
@@ -164,7 +209,9 @@ class AccountBusinessConnectionServiceTest {
             ),
             BusinessIdentityStatus.UNVERIFIED,
             AccountBusinessConnectionEnrichmentStatus.PENDING,
+            companyProfile,
             primaryIndustry,
+            reportSnapshotId,
             runResult(),
         )
 

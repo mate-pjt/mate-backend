@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.companyregistration
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationProposalQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindOwnedCompanyRegistrationProposalQuery
+import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalIdentity
@@ -17,12 +18,19 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import java.util.UUID
 
 class GetCompanyRegistrationProposalServiceTest {
     private val queryPort = mock(CompanyRegistrationProposalQueryPort::class.java)
-    private val service = GetCompanyRegistrationProposalService(queryPort)
+    private val reportQueryPort = mock(SignupCompanyProfileReportQueryPort::class.java)
+    private val service =
+        GetCompanyRegistrationProposalService(
+            queryPort,
+            reportQueryPort,
+            SignupCompanyProfileResultFactory(),
+        )
 
     @Test
     fun `현재 제안은 yyyyMMdd identity와 유효한 주력 업종 한 건만 반환한다`() {
@@ -40,6 +48,7 @@ class GetCompanyRegistrationProposalServiceTest {
         assertThat(result.primaryIndustry?.code).isEqualTo("4991")
         assertThat(result.primaryIndustry.toString()).doesNotContain("4991", "금속창호공사업")
         assertThat(result.primaryIndustrySelectionRequired).isFalse()
+        verify(reportQueryPort).findLatest(BusinessNumber("1234567891"))
         assertThat(result.toString()).doesNotContain("1234567891", "테스트대표", "대전광역시", "02-0000-0000")
     }
 

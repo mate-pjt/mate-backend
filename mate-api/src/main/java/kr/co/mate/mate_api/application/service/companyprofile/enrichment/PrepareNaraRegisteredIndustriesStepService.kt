@@ -3,9 +3,13 @@ package kr.co.mate.mate_api.application.service.companyprofile.enrichment
 import kr.co.mate.mate_api.application.port.input.companyprofile.IndustryReferenceResolver
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepClaim
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentTargetBusinessNumberPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraCompanyBasicInformationLookupPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraCompanyBasicInformationLookupResult
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupResult
+import kr.co.mate.mate_api.application.port.out.companyprofile.SignupCompanyBasicProfileLookupStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
 import kr.co.mate.mate_api.domain.companyprofile.IndustryNameNormalizer
 import kr.co.mate.mate_api.domain.companyprofile.IndustryReferenceMatchMethod
 import kr.co.mate.mate_api.domain.companyprofile.IndustryReferenceResolution
@@ -19,40 +23,117 @@ import kr.co.mate.mate_api.domain.companyprofile.industry.NaraRegisteredIndustry
 import org.springframework.stereotype.Service
 import java.time.OffsetDateTime
 
-/** target lookup·HTTP 조회·중복 검증·exact current resolution을 transaction 밖에서 조정한다. */
+/** 보강 대상 사업자번호를 확인하고 나라장터 회사 기본정보와 업종을 저장 가능한 결과로 준비한다. */
 @Service
 class PrepareNaraRegisteredIndustriesStepService(
     private val targetPort: CompanyProfileEnrichmentTargetBusinessNumberPort,
+    private val basicLookupPort: NaraCompanyBasicInformationLookupPort,
     private val lookupPort: NaraRegisteredIndustryLookupPort,
     private val resolver: IndustryReferenceResolver,
 ) {
-    /** exact target 조회 뒤 외부 호출과 전체 row resolution을 transaction 밖에서 완료한다. */
+    /** 짧은 저장 작업 전에 외부 조회와 업종 해석을 모두 끝낸다. */
     fun prepare(claim: CompanyProfileEnrichmentStepClaim): CompanyProfileEnrichmentStepPreparation {
+        // 현재 작업이 가리키는 사업자번호가 없으면 외부 API를 호출하지 않고 자료 없음으로 끝낸다.
         val target = targetPort.findFor(claim) ?: return CompanyProfileEnrichmentStepExecution(NO_DATA)
-        return when (val result = lookupPort.findAllByBusinessNumber(target.value)) {
-            is NaraRegisteredIndustryLookupResult.NoData -> CompanyProfileEnrichmentStepExecution(NO_DATA)
-            is NaraRegisteredIndustryLookupResult.IdentityMismatch ->
-                CompanyProfileEnrichmentStepExecution(
-                    status = CompanyProfileEnrichmentStepStatus.IDENTITY_MISMATCH,
-                    failureCategory = IDENTITY_MISMATCH_CATEGORY,
-                )
+        // 가입은 화면에 보여 줄 회사 기본정보도 모으고, 관리자 갱신은 업종만 새로 확인한다.
+        return when (claim.triggerType) {
+            CompanyProfileEnrichmentTriggerType.SIGNUP -> prepareSignup(target.value)
+            CompanyProfileEnrichmentTriggerType.ADMIN_REFRESH -> prepareIndustries(target.value, signupProfile = null)
+        }
+    }
 
-            is NaraRegisteredIndustryLookupResult.ProviderFailure ->
+    /** 회사 기본정보를 먼저 확보해 뒤따르는 업종 조회가 실패해도 가입 확인값은 보존한다. */
+    private fun prepareSignup(businessNumber: String): CompanyProfileEnrichmentStepPreparation =
+        when (val basic = basicLookupPort.findBasicByBusinessNumber(businessNumber)) {
+            is NaraCompanyBasicInformationLookupResult.ProviderFailure ->
                 CompanyProfileEnrichmentStepExecution(
                     status =
-                        if (result.category.retryable) {
+                        if (basic.category.retryable) {
                             CompanyProfileEnrichmentStepStatus.TRANSIENT_FAILURE
                         } else {
                             CompanyProfileEnrichmentStepStatus.PERMANENT_FAILURE
                         },
-                    failureCategory = result.category.name,
+                    failureCategory = basic.category.name,
                 )
 
-            is NaraRegisteredIndustryLookupResult.Found -> prepareFound(result)
-        }
-    }
+            is NaraCompanyBasicInformationLookupResult.NotRegistered ->
+                NaraRegisteredIndustriesPreparation(
+                    observedAt = basic.checkedAt,
+                    observations = emptyList(),
+                    signupProfile =
+                        SignupNaraCompanyBasicProfile(
+                            lookupStatus = SignupCompanyBasicProfileLookupStatus.NOT_REGISTERED,
+                            companyName = null,
+                            representativeName = null,
+                            baseAddress = null,
+                            detailAddress = null,
+                            telephoneNumber = null,
+                            observedAt = basic.checkedAt,
+                        ),
+                    execution = CompanyProfileEnrichmentStepExecution(NO_DATA),
+                )
 
-    private fun prepareFound(result: NaraRegisteredIndustryLookupResult.Found): CompanyProfileEnrichmentStepPreparation {
+            is NaraCompanyBasicInformationLookupResult.Found ->
+                prepareIndustries(
+                    businessNumber = businessNumber,
+                    signupProfile =
+                        SignupNaraCompanyBasicProfile(
+                            lookupStatus = SignupCompanyBasicProfileLookupStatus.REGISTERED,
+                            companyName = basic.companyName,
+                            representativeName = basic.representativeName,
+                            baseAddress = basic.baseAddress,
+                            detailAddress = basic.detailAddress,
+                            telephoneNumber = basic.telephoneNumber,
+                            observedAt = basic.checkedAt,
+                        ),
+                )
+        }
+
+    /** 업종 조회 결과를 재시도 가능 실패, 영구 실패, 정상 관측으로 구분한다. */
+    private fun prepareIndustries(
+        businessNumber: String,
+        signupProfile: SignupNaraCompanyBasicProfile?,
+    ): CompanyProfileEnrichmentStepPreparation =
+        when (val result = lookupPort.findAllByBusinessNumber(businessNumber)) {
+            is NaraRegisteredIndustryLookupResult.NoData ->
+                withSignupProfile(
+                    result.checkedAt,
+                    signupProfile,
+                    CompanyProfileEnrichmentStepExecution(NO_DATA),
+                )
+            is NaraRegisteredIndustryLookupResult.IdentityMismatch ->
+                withSignupProfile(
+                    result.checkedAt,
+                    signupProfile,
+                    CompanyProfileEnrichmentStepExecution(
+                        status = CompanyProfileEnrichmentStepStatus.IDENTITY_MISMATCH,
+                        failureCategory = IDENTITY_MISMATCH_CATEGORY,
+                    ),
+                )
+
+            is NaraRegisteredIndustryLookupResult.ProviderFailure ->
+                withSignupProfile(
+                    result.checkedAt,
+                    signupProfile,
+                    CompanyProfileEnrichmentStepExecution(
+                        status =
+                            if (result.category.retryable) {
+                                CompanyProfileEnrichmentStepStatus.TRANSIENT_FAILURE
+                            } else {
+                                CompanyProfileEnrichmentStepStatus.PERMANENT_FAILURE
+                            },
+                        failureCategory = result.category.name,
+                    ),
+                )
+
+            is NaraRegisteredIndustryLookupResult.Found -> prepareFound(result, signupProfile)
+        }
+
+    /** 같은 업종의 모순된 대표 여부를 거부하고 각 원본 행을 현재 업종 기준으로 해석한다. */
+    private fun prepareFound(
+        result: NaraRegisteredIndustryLookupResult.Found,
+        signupProfile: SignupNaraCompanyBasicProfile?,
+    ): CompanyProfileEnrichmentStepPreparation {
         val rows =
             result.rows.map { row ->
                 NaraRegisteredIndustryRawValue(
@@ -66,16 +147,36 @@ class PrepareNaraRegisteredIndustriesStepService(
         if (NaraRegisteredIndustryPreparationPolicy.validate(rows) ==
             NaraRegisteredIndustryPreparationValidation.PermanentConflict
         ) {
-            return CompanyProfileEnrichmentStepExecution(
-                status = CompanyProfileEnrichmentStepStatus.PERMANENT_FAILURE,
-                failureCategory = CONTRADICTORY_DUPLICATE_CATEGORY,
+            return withSignupProfile(
+                result.checkedAt,
+                signupProfile,
+                CompanyProfileEnrichmentStepExecution(
+                    status = CompanyProfileEnrichmentStepStatus.PERMANENT_FAILURE,
+                    failureCategory = CONTRADICTORY_DUPLICATE_CATEGORY,
+                ),
             )
         }
         return NaraRegisteredIndustriesPreparation(
             observedAt = result.checkedAt,
             observations = rows.map(::resolve),
+            signupProfile = signupProfile,
+            execution = CompanyProfileEnrichmentStepExecution(CompanyProfileEnrichmentStepStatus.SUCCESS),
         )
     }
+
+    private fun withSignupProfile(
+        industryObservedAt: OffsetDateTime,
+        signupProfile: SignupNaraCompanyBasicProfile?,
+        execution: CompanyProfileEnrichmentStepExecution,
+    ): CompanyProfileEnrichmentStepPreparation =
+        signupProfile?.let {
+            NaraRegisteredIndustriesPreparation(
+                observedAt = industryObservedAt,
+                observations = emptyList(),
+                signupProfile = it,
+                execution = execution,
+            )
+        } ?: execution
 
     private fun resolve(row: NaraRegisteredIndustryRawValue): CompanyIndustryObservationCandidate {
         val resolution =
@@ -132,15 +233,35 @@ class PrepareNaraRegisteredIndustriesStepService(
     }
 }
 
-/** raw 값 전체를 redacted 문자열 표현으로 fenced transaction까지 전달하는 준비 결과다. */
+/** 외부에서 확인한 업종과 선택적 가입 회사정보를 민감값 노출 없이 짧은 저장 작업에 전달한다. */
 class NaraRegisteredIndustriesPreparation(
     val observedAt: OffsetDateTime,
     val observations: List<CompanyIndustryObservationCandidate>,
+    val signupProfile: SignupNaraCompanyBasicProfile? = null,
+    val execution: CompanyProfileEnrichmentStepExecution =
+        CompanyProfileEnrichmentStepExecution(CompanyProfileEnrichmentStepStatus.SUCCESS),
 ) : CompanyProfileEnrichmentStepPreparation {
     init {
-        require(observations.isNotEmpty() && observations.size <= 2000) { "Prepared NARA industries must be bounded" }
+        require(observations.size <= 2000) { "Prepared NARA industries must be bounded" }
+        require(observations.isNotEmpty() || signupProfile != null) {
+            "Prepared NARA result requires industries or signup company information"
+        }
     }
 
     override fun toString(): String =
-        "NaraRegisteredIndustriesPreparation(observedAt=$observedAt, observationCount=${observations.size}, values=[REDACTED])"
+        "NaraRegisteredIndustriesPreparation(observedAt=$observedAt, observationCount=${observations.size}, " +
+            "hasSignupProfile=${signupProfile != null}, status=${execution.status}, values=[REDACTED])"
+}
+
+/** 나라장터에서 확인된 가입용 기본정보를 업종 원문과 분리해 completion transaction까지 전달한다. */
+class SignupNaraCompanyBasicProfile(
+    val lookupStatus: SignupCompanyBasicProfileLookupStatus,
+    val companyName: String?,
+    val representativeName: String?,
+    val baseAddress: String?,
+    val detailAddress: String?,
+    val telephoneNumber: String?,
+    val observedAt: OffsetDateTime,
+) {
+    override fun toString(): String = "SignupNaraCompanyBasicProfile(lookupStatus=$lookupStatus, values=[REDACTED])"
 }

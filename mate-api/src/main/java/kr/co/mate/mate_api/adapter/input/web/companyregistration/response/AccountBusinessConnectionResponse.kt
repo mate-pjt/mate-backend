@@ -14,6 +14,7 @@ class AccountBusinessConnectionResponse(
     val verificationStatus: String,
     val enrichmentStatus: String,
     val primaryIndustry: AccountBusinessConnectionPrimaryIndustryResponse?,
+    val companyProfile: SignupCompanyProfileResponse,
     @field:Schema(description = "가입 화면 polling용 3-step 프로필 보강 진행률")
     val enrichmentRun: AccountBusinessConnectionEnrichmentRunResponse,
     val connectedAt: OffsetDateTime,
@@ -69,6 +70,7 @@ fun AccountBusinessConnectionResult.toResponse(): AccountBusinessConnectionRespo
             primaryIndustry?.let {
                 AccountBusinessConnectionPrimaryIndustryResponse(it.industryId, it.code, it.name, it.enrichedAt)
             },
+        companyProfile = companyProfile.toResponse(),
         enrichmentRun =
             AccountBusinessConnectionEnrichmentRunResponse(
                 runId = enrichmentRun.id,
