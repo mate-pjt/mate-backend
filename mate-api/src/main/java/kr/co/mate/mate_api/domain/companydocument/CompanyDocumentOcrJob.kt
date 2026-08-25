@@ -19,7 +19,13 @@ enum class CompanyDocumentOcrFailureCategory(
     val requiresReupload: Boolean,
 ) {
     UNREADABLE(false, true),
+    DOCUMENT_TYPE_UNDETERMINED(false, true),
+    DOCUMENT_TYPE_MISMATCH(false, true),
     REQUIRED_FIELD_MISSING(false, true),
+    INVALID_FIELD_FORMAT(false, true),
+    ISSUE_DATE_UNAVAILABLE(false, true),
+    ISSUE_DATE_IN_FUTURE(false, true),
+    ISSUE_DATE_EXPIRED(false, true),
     LOW_CONFIDENCE(false, true),
     DAMAGED_FILE(false, true),
     UNSUPPORTED_ACTUAL_TYPE(false, true),

@@ -7,6 +7,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
@@ -35,7 +36,7 @@ class CompanyDocumentOcrJobPersistenceContractTest {
             )
 
         listOf(result.toString(), command.toString()).forEach { rendered ->
-            assertThat(rendered).doesNotContain(BUSINESS_NUMBER, REPRESENTATIVE_NAME, OPENING_DATE, RESULT_DIGEST)
+            assertThat(rendered).doesNotContain(BUSINESS_NUMBER, REPRESENTATIVE_NAME, OPENING_DATE, ISSUE_DATE.toString(), RESULT_DIGEST)
         }
     }
 
@@ -85,9 +86,12 @@ class CompanyDocumentOcrJobPersistenceContractTest {
 
     private fun result(): BusinessRegistrationOcrResult =
         BusinessRegistrationOcrResult(
+            detectedDocumentKind = CompanyDocumentOcrDetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE,
+            documentKindConfidence = BigDecimal("0.9900"),
             businessNumber = CompanyDocumentOcrExtractedField(BUSINESS_NUMBER, BigDecimal("0.9800")),
             representativeName = CompanyDocumentOcrExtractedField(REPRESENTATIVE_NAME, BigDecimal("0.9700")),
             openingDate = CompanyDocumentOcrExtractedField(OPENING_DATE, BigDecimal("0.9600")),
+            issueDate = CompanyDocumentOcrExtractedDate(ISSUE_DATE, BigDecimal("0.9500")),
             detectedContentType = "application/pdf",
             pageCount = 1,
             engine = "paddleocr",
@@ -102,6 +106,7 @@ class CompanyDocumentOcrJobPersistenceContractTest {
         const val BUSINESS_NUMBER = "1000000009"
         const val REPRESENTATIVE_NAME = "테스트"
         const val OPENING_DATE = "20200101"
+        val ISSUE_DATE: LocalDate = LocalDate.of(2026, 8, 12)
         const val SHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         const val RESULT_DIGEST = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
         val IDENTITY = CompanyDocumentOcrJobIdentity(UUID.randomUUID(), UUID.randomUUID(), SHA256)

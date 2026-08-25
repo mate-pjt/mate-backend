@@ -204,8 +204,8 @@ workflow_contract() {
       TITLE="품질 검사 및 커밋 준비"
       FILE=".agents/workflows/inspect.md"
       PHASE="qc"
-      SKILLS="diagnose, error-recovery, git-commit-formatter"
-      GATES="Pre-PR full QC와 PR decision document를 준비하고 승인 label로 commit/push/PR을 수행한다."
+      SKILLS="diagnose, error-recovery, eli5, git-commit-formatter"
+      GATES="Pre-PR full QC, ELI5 HTML과 PR decision document를 준비하고 승인 label로 commit/push/PR을 수행한다."
       VALIDATION=".agents/bin/gradle-safe clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g"
       ;;
     *)

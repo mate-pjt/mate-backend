@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentOcrJobIdentity
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentOcrRetryPolicy
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentType
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -92,11 +93,26 @@ class CompanyDocumentOcrExtractedField(
     override fun toString(): String = "CompanyDocumentOcrExtractedField(confidence=$confidence, value=[REDACTED])"
 }
 
-/** 사업자등록증의 필수 세 정규화 필드와 모델 실행 metadata이며 민감 원문은 포함하지 않는다. */
+/** 사업자등록증명의 발급일과 판독 신뢰도이며 로그에는 날짜를 숨긴다. */
+class CompanyDocumentOcrExtractedDate(
+    val value: LocalDate,
+    val confidence: BigDecimal,
+) {
+    init {
+        require(confidence >= BigDecimal.ZERO && confidence <= BigDecimal.ONE) { "OCR confidence must be between 0 and 1" }
+    }
+
+    override fun toString(): String = "CompanyDocumentOcrExtractedDate(confidence=$confidence, value=[REDACTED])"
+}
+
+/** 공식 문서 여부와 네 필드, AI 실행 정보를 묶은 결과이며 로그에 민감 원문을 포함하지 않는다. */
 class BusinessRegistrationOcrResult(
+    val detectedDocumentKind: CompanyDocumentOcrDetectedDocumentKind,
+    val documentKindConfidence: BigDecimal,
     val businessNumber: CompanyDocumentOcrExtractedField,
     val representativeName: CompanyDocumentOcrExtractedField,
     val openingDate: CompanyDocumentOcrExtractedField,
+    val issueDate: CompanyDocumentOcrExtractedDate,
     val detectedContentType: String,
     val pageCount: Int,
     val engine: String,
@@ -107,6 +123,12 @@ class BusinessRegistrationOcrResult(
     val extractedAt: OffsetDateTime,
 ) {
     init {
+        require(detectedDocumentKind == CompanyDocumentOcrDetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE) {
+            "Successful OCR result must be a business registration certificate"
+        }
+        require(documentKindConfidence >= BigDecimal.ZERO && documentKindConfidence <= BigDecimal.ONE) {
+            "OCR document kind confidence must be between 0 and 1"
+        }
         require(BUSINESS_NUMBER_PATTERN.matches(businessNumber.normalizedValue)) {
             "Business number must contain ten digits"
         }
@@ -121,9 +143,10 @@ class BusinessRegistrationOcrResult(
         require(SHA256_PATTERN.matches(resultDigest)) { "OCR result digest must be lowercase SHA-256" }
     }
 
-    /** 개인정보와 결과 digest를 로그 문자열에서 숨긴다. */
+    /** 개인정보와 결과 확인값을 로그 문자열에서 숨긴다. */
     override fun toString(): String =
-        "BusinessRegistrationOcrResult(detectedContentType=$detectedContentType, pageCount=$pageCount, " +
+        "BusinessRegistrationOcrResult(detectedDocumentKind=$detectedDocumentKind, " +
+            "documentKindConfidence=$documentKindConfidence, detectedContentType=$detectedContentType, pageCount=$pageCount, " +
             "engine=$engine, engineVersion=$engineVersion, modelVersion=$modelVersion, " +
             "durationMs=$durationMs, extractedAt=$extractedAt, fieldsAndDigest=[REDACTED])"
 
