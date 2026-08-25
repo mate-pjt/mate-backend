@@ -113,11 +113,13 @@ class CompanyDocumentOcrJobPersistenceAdapter(
             true
         }
 
-    /** 성공 job을 먼저 fencing한 뒤 version 상태와 정규화 결과를 같은 transaction에 저장한다. */
+    /** 현재 작업이 아직 유효한지 확인한 뒤 문서 상태, 판독 결과, 사업자 진위 확인 작업을 한 번에 저장한다. */
     override fun completeSuccess(command: CompleteCompanyDocumentOcrCommand): CompanyDocumentOcrCompletionOutcome =
         try {
             dsl.transactionResult { configuration ->
                 val tx = DSL.using(configuration)
+
+                // 같은 작업이 동시에 끝나지 않도록 현재 상태를 잠그고, 이미 끝났다면 저장된 결과가 같은지 확인한다.
                 val locked =
                     tx
                         .selectFrom(COMPANY_DOCUMENT_OCR_JOBS)
@@ -136,9 +138,12 @@ class CompanyDocumentOcrJobPersistenceAdapter(
                 if (locked.status != CompanyDocumentOcrJobStatus.PROCESSING.name) {
                     return@transactionResult CompanyDocumentOcrCompletionOutcome.REJECTED
                 }
+                // 처리 도중 회사의 사업자번호가 바뀌었다면 이전 번호로 읽은 결과를 적용하지 않는다.
                 if (!tx.isProcessableBusinessNumberMatch(command)) {
                     return@transactionResult CompanyDocumentOcrCompletionOutcome.REJECTED
                 }
+
+                // 앞에서 복사한 파일이 이번 작업의 문서와 실제 보관 위치까지 일치하는지 확인한다.
                 val promotion =
                     tx
                         .selectFrom(COMPANY_DOCUMENT_MANAGED_PROMOTIONS)
@@ -158,6 +163,7 @@ class CompanyDocumentOcrJobPersistenceAdapter(
                     return@transactionResult CompanyDocumentOcrCompletionOutcome.REJECTED
                 }
 
+                // 아직 이 작업의 실행 권한을 가진 경우에만 OCR 작업을 성공으로 바꾼다.
                 val updated =
                     tx
                         .update(COMPANY_DOCUMENT_OCR_JOBS)
@@ -181,6 +187,7 @@ class CompanyDocumentOcrJobPersistenceAdapter(
                         .execute()
                 if (updated == 0) return@transactionResult CompanyDocumentOcrCompletionOutcome.REJECTED
 
+                // 문서가 앞으로 읽을 위치를 임시 위치에서 영구 보관 위치로 바꾼다.
                 val managed = command.managedObject
                 val promoted =
                     tx
@@ -202,6 +209,7 @@ class CompanyDocumentOcrJobPersistenceAdapter(
                         .execute()
                 if (promoted != 1) throw OcrCasConflictException()
 
+                // 판독 결과를 저장하고 바로 다음 사업자 진위 확인 작업을 대기 상태로 만든다.
                 insertResult(tx, command)
                 tx
                     .insertInto(BUSINESS_REGISTRATION_VERIFICATION_JOBS)
@@ -215,6 +223,7 @@ class CompanyDocumentOcrJobPersistenceAdapter(
                     .set(BUSINESS_REGISTRATION_VERIFICATION_JOBS.CREATED_AT, command.completedAt)
                     .set(BUSINESS_REGISTRATION_VERIFICATION_JOBS.UPDATED_AT, command.completedAt)
                     .execute()
+                // 화면에서 현재 문서가 진위 확인을 기다리는 중임을 조회할 수 있게 상태를 바꾼다.
                 val verificationPending =
                     tx
                         .update(COMPANY_DOCUMENT_VERSIONS)
@@ -224,6 +233,7 @@ class CompanyDocumentOcrJobPersistenceAdapter(
                         .and(COMPANY_DOCUMENT_VERSIONS.STATUS.eq(CompanyDocumentVersionStatus.OCR_SUCCEEDED.name))
                         .execute()
                 if (verificationPending != 1) throw OcrCasConflictException()
+                // 파일 복사 기록이 OCR 결과와 정상적으로 연결됐음을 마지막으로 확정한다.
                 val committed =
                     tx
                         .update(COMPANY_DOCUMENT_MANAGED_PROMOTIONS)
@@ -390,7 +400,7 @@ class CompanyDocumentOcrJobPersistenceAdapter(
         return loadClaim(tx, identity, nextAttemptCount, command)
     }
 
-    /** job 성공 identity와 같은 결과 행을 저장해 다른 version·checksum 결과 삽입을 FK로도 차단한다. */
+    /** 처리 중인 작업과 동일한 문서 버전·파일에서 나온 결과만 저장한다. */
     private fun insertResult(
         tx: DSLContext,
         command: CompleteCompanyDocumentOcrCommand,
@@ -402,6 +412,8 @@ class CompanyDocumentOcrJobPersistenceAdapter(
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.OCR_JOB_ID, command.identity.jobId)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.VERSION_ID, command.identity.versionId)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.SHA256, command.identity.sha256)
+            .set(BUSINESS_REGISTRATION_OCR_RESULTS.DETECTED_DOCUMENT_KIND, result.detectedDocumentKind.name)
+            .set(BUSINESS_REGISTRATION_OCR_RESULTS.DOCUMENT_KIND_CONFIDENCE, result.documentKindConfidence)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_NUMBER_NORMALIZED, result.businessNumber.normalizedValue)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_NUMBER_CONFIDENCE, result.businessNumber.confidence)
             .set(
@@ -412,6 +424,8 @@ class CompanyDocumentOcrJobPersistenceAdapter(
                 result.representativeName.confidence,
             ).set(BUSINESS_REGISTRATION_OCR_RESULTS.OPENING_DATE_NORMALIZED, result.openingDate.normalizedValue)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.OPENING_DATE_CONFIDENCE, result.openingDate.confidence)
+            .set(BUSINESS_REGISTRATION_OCR_RESULTS.ISSUE_DATE, result.issueDate.value)
+            .set(BUSINESS_REGISTRATION_OCR_RESULTS.ISSUE_DATE_CONFIDENCE, result.issueDate.confidence)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.DETECTED_CONTENT_TYPE, result.detectedContentType)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.PAGE_COUNT, result.pageCount)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.ENGINE, result.engine)

@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.application.port.out.companydocument
 
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentType
+import java.math.BigDecimal
+import java.time.LocalDate
 import java.util.UUID
 
 /** 무상태 OCR 서비스의 동기 실행 계약이다. */
@@ -24,7 +26,9 @@ class CompanyDocumentOcrExecutionCommand(
             "attempt=$attempt, documentType=$documentType, sensitive=[REDACTED])"
 }
 
+/** Mate AI 응답을 검증한 뒤 Backend가 처리할 수 있게 나눈 성공 결과와 실패 이유다. */
 sealed interface CompanyDocumentOcrExecutionOutcome {
+    /** 공식 사업자등록증명에서 사업자번호·대표자명·개업일·발급일을 모두 확인한 결과다. */
     class Succeeded(
         val identity: CompanyDocumentOcrExecutionIdentity,
         val detectedContentType: String,
@@ -32,6 +36,8 @@ sealed interface CompanyDocumentOcrExecutionOutcome {
         val engine: String,
         val engineVersion: String,
         val modelVersion: String,
+        val detectedDocumentKind: CompanyDocumentOcrDetectedDocumentKind,
+        val documentKindConfidence: BigDecimal,
         val durationMs: Long,
         val resultDigest: String,
         val fields: CompanyDocumentOcrFields,
@@ -59,24 +65,48 @@ class CompanyDocumentOcrExecutionIdentity(
         "CompanyDocumentOcrExecutionIdentity(ocrJobId=$ocrJobId, documentId=$documentId, versionId=$versionId, sha256=[REDACTED])"
 }
 
+/** 성공한 사업자등록증명에서 형식 검증을 마친 필수 네 필드다. */
 class CompanyDocumentOcrFields(
     val businessNumber: CompanyDocumentOcrField,
     val representativeName: CompanyDocumentOcrField,
     val openingDate: CompanyDocumentOcrField,
+    val issueDate: CompanyDocumentOcrDateField,
 ) {
     override fun toString(): String = "CompanyDocumentOcrFields([REDACTED])"
 }
 
+/** 외부 응답에서 형식 검증을 마친 문자열 필드와 신뢰도다. */
 class CompanyDocumentOcrField(
     val value: String,
-    val confidence: java.math.BigDecimal,
+    val confidence: BigDecimal,
 ) {
     override fun toString(): String = "CompanyDocumentOcrField(confidence=$confidence, value=[REDACTED])"
 }
 
+/** 외부 응답에서 형식 검증을 마친 발급일과 신뢰도다. */
+class CompanyDocumentOcrDateField(
+    val value: LocalDate,
+    val confidence: BigDecimal,
+) {
+    override fun toString(): String = "CompanyDocumentOcrDateField(confidence=$confidence, value=[REDACTED])"
+}
+
+/** OCR이 판독한 실제 문서 종류다. */
+enum class CompanyDocumentOcrDetectedDocumentKind {
+    BUSINESS_REGISTRATION_CERTIFICATE,
+    BUSINESS_REGISTRATION_CARD,
+    OTHER_DOCUMENT,
+    UNDETERMINED,
+}
+
+/** Mate AI가 보낸 세부 표현을 제거하고 Backend가 처리할 실패 이유만 남긴다. */
 enum class CompanyDocumentOcrFailureCategory {
     UNREADABLE,
+    DOCUMENT_TYPE_UNDETERMINED,
+    DOCUMENT_TYPE_MISMATCH,
     REQUIRED_FIELD_MISSING,
+    INVALID_FIELD_FORMAT,
+    ISSUE_DATE_UNAVAILABLE,
     LOW_CONFIDENCE,
     DAMAGED_FILE,
     UNSUPPORTED_ACTUAL_TYPE,

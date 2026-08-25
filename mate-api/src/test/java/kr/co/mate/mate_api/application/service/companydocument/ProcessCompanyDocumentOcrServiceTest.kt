@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.application.service.companydocument
 import kr.co.mate.mate_api.application.port.out.companydocument.ClaimCompanyDocumentOcrJobCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentManagedPromotionPersistencePort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrCompletionOutcome
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrDateField
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrDetectedDocumentKind
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrDownloadPresignCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrDownloadTicket
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrExecutionIdentity
@@ -35,6 +37,7 @@ import java.math.BigDecimal
 import java.net.URI
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
@@ -62,6 +65,67 @@ class ProcessCompanyDocumentOcrServiceTest {
         assertThat(promotion.reconciliation).isNull()
         assertThat(storage.promotions).isEqualTo(1)
         assertThat(ocrResult.fields.businessNumber.toString()).doesNotContain("1000000009")
+        assertThat(ocrResult.fields.issueDate.toString())
+            .isEqualTo("CompanyDocumentOcrDateField(confidence=0.9500, value=[REDACTED])")
+            .doesNotContain(TODAY.toString())
+    }
+
+    @Test
+    fun `오늘과 30일째 발급한 사업자등록증명은 영구 보관과 성공 저장으로 진행한다`() {
+        listOf(TODAY, TODAY.minusDays(30)).forEach { issueDate ->
+            val persistence = FakePersistence(claim())
+            val promotion = FakePromotionPersistence()
+            val storage = FakeStorage()
+
+            service(persistence, promotion, storage, success(issueDate = issueDate)).processNext()
+
+            assertThat(
+                persistence.success
+                    ?.result
+                    ?.issueDate
+                    ?.value,
+            ).isEqualTo(issueDate)
+            assertThat(promotion.prepared).isNotNull()
+            assertThat(storage.promotions).isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun `31일째와 미래 발급일은 영구 보관과 성공 저장 없이 재업로드 실패로 끝난다`() {
+        listOf(
+            TODAY.minusDays(31) to "ISSUE_DATE_EXPIRED",
+            TODAY.plusDays(1) to "ISSUE_DATE_IN_FUTURE",
+        ).forEach { (issueDate, expectedFailure) ->
+            val persistence = FakePersistence(claim())
+            val promotion = FakePromotionPersistence()
+            val storage = FakeStorage()
+
+            service(persistence, promotion, storage, success(issueDate = issueDate)).processNext()
+
+            assertThat(persistence.failure?.failureCategory?.name).isEqualTo(expectedFailure)
+            assertThat(persistence.failure?.failureCategory?.requiresReupload).isTrue()
+            assertThat(persistence.success).isNull()
+            assertThat(promotion.prepared).isNull()
+            assertThat(storage.promotions).isZero()
+        }
+    }
+
+    @Test
+    fun `공식 사업자등록증명이 아닌 결과는 날짜와 무관하게 영구 보관 전에 거부한다`() {
+        val persistence = FakePersistence(claim())
+        val promotion = FakePromotionPersistence()
+        val storage = FakeStorage()
+
+        service(
+            persistence,
+            promotion,
+            storage,
+            success(documentKind = CompanyDocumentOcrDetectedDocumentKind.BUSINESS_REGISTRATION_CARD),
+        ).processNext()
+
+        assertThat(persistence.failure?.failureCategory?.name).isEqualTo("DOCUMENT_TYPE_MISMATCH")
+        assertThat(promotion.prepared).isNull()
+        assertThat(storage.promotions).isZero()
     }
 
     @Test
@@ -111,6 +175,20 @@ class ProcessCompanyDocumentOcrServiceTest {
         assertThat(promotion.copied).isNotNull()
         assertThat(promotion.reconciliation?.promotionId).isEqualTo(promotion.prepared?.promotionId)
         assertThat(promotion.reconciliation?.requestedAt).isEqualTo(NOW)
+        assertThat(persistence.retry).isNotNull()
+    }
+
+    @Test
+    fun `managed copy 기록이 거절되면 성공을 확정하지 않고 reconciliation을 즉시 요청한다`() {
+        val persistence = FakePersistence(claim())
+        val promotion = FakePromotionPersistence().apply { recordResult = false }
+
+        service(persistence, promotion, FakeStorage(), success()).processNext()
+
+        assertThat(promotion.copied).isNotNull()
+        assertThat(promotion.reconciliation?.promotionId).isEqualTo(promotion.prepared?.promotionId)
+        assertThat(promotion.reconciliation?.requestedAt).isEqualTo(NOW)
+        assertThat(persistence.success).isNull()
         assertThat(persistence.retry).isNotNull()
     }
 
@@ -192,22 +270,28 @@ class ProcessCompanyDocumentOcrServiceTest {
         SOURCE_VERSION,
     )
 
-    private fun success() =
-        CompanyDocumentOcrExecutionOutcome.Succeeded(
-            executionIdentity(),
-            "application/pdf",
-            1,
-            "paddleocr",
-            "3.7.0",
-            "PP-OCRv5:korean",
-            7312,
-            RESULT_DIGEST,
-            CompanyDocumentOcrFields(
-                CompanyDocumentOcrField("1000000009", BigDecimal("0.9800")),
-                CompanyDocumentOcrField("테스트", BigDecimal("0.9700")),
-                CompanyDocumentOcrField("20260813", BigDecimal("0.9600")),
-            ),
-        )
+    private fun success(
+        issueDate: LocalDate = TODAY,
+        documentKind: CompanyDocumentOcrDetectedDocumentKind =
+            CompanyDocumentOcrDetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE,
+    ) = CompanyDocumentOcrExecutionOutcome.Succeeded(
+        executionIdentity(),
+        "application/pdf",
+        1,
+        "paddleocr",
+        "3.7.0",
+        "PP-OCRv5:korean",
+        documentKind,
+        BigDecimal("0.9900"),
+        7312,
+        RESULT_DIGEST,
+        CompanyDocumentOcrFields(
+            CompanyDocumentOcrField("1000000009", BigDecimal("0.9800")),
+            CompanyDocumentOcrField("테스트", BigDecimal("0.9700")),
+            CompanyDocumentOcrField("20260813", BigDecimal("0.9600")),
+            CompanyDocumentOcrDateField(issueDate, BigDecimal("0.9500")),
+        ),
+    )
 
     private fun executionIdentity() = CompanyDocumentOcrExecutionIdentity(JOB_ID, DOCUMENT_ID, VERSION_ID, SHA256)
 
@@ -247,6 +331,7 @@ class ProcessCompanyDocumentOcrServiceTest {
         var copied: RecordCopiedCompanyDocumentManagedPromotionCommand? = null
         var reconciliation: RequestCompanyDocumentPromotionReconciliationCommand? = null
         var recordThrows: Boolean = false
+        var recordResult: Boolean = true
 
         override fun prepare(command: PrepareCompanyDocumentManagedPromotionCommand): Boolean {
             prepared = command
@@ -256,7 +341,7 @@ class ProcessCompanyDocumentOcrServiceTest {
         override fun recordCopied(command: RecordCopiedCompanyDocumentManagedPromotionCommand): Boolean {
             copied = command
             if (recordThrows) throw IllegalStateException("unknown copied record result")
-            return true
+            return recordResult
         }
 
         override fun requestReconciliation(command: RequestCompanyDocumentPromotionReconciliationCommand): Boolean {
@@ -295,6 +380,7 @@ class ProcessCompanyDocumentOcrServiceTest {
 
     private companion object {
         val NOW: OffsetDateTime = OffsetDateTime.ofInstant(Instant.parse("2026-08-13T00:00:00Z"), ZoneOffset.UTC)
+        val TODAY: LocalDate = LocalDate.of(2026, 8, 13)
         val JOB_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000075")
         val DOCUMENT_ID: UUID = UUID.fromString("20000000-0000-0000-0000-000000000075")
         val VERSION_ID: UUID = UUID.fromString("30000000-0000-0000-0000-000000000075")

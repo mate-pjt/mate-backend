@@ -19,6 +19,7 @@ description: Approved backend PR slice implementation
    - `code-refactoring-refactor-clean`으로 변경 줄뿐 아니라 변경된 production 타입 전체를 읽고, 함수들을 독립적인 변경 이유와 소유권별로 묶어 책임 응집도를 확인한다.
    - 오케스트레이션·정책 판단·DB 실행·파싱·직렬화처럼 독립적으로 바뀌는 책임이 섞이면 크기와 관계없이 분리하거나 승인 계획의 경계를 다시 확인한다.
    - 새로 만들거나 의미를 바꾼 모든 production 함수를 검토하고 `.agents/rules/10_code_comments.md`에 따라 역할 중심의 한국어 KDoc·이유 주석을 보완한다.
+   - 여러 함수·외부 경계를 순서대로 조합하는 코드는 핵심 호출 바로 위에 실제 도메인 결과와 다음 단계가 드러나는 흐름 주석을 남긴다. 모든 호출을 번역하듯 주석 처리하지 않고 정상 흐름, 중요한 분기·상태 전이·복구 경로만 위에서 아래로 따라갈 수 있게 한다.
    - `git diff --stat`, `git diff --name-only`, path-scoped diff를 승인 전략과 대조한다.
    - 현재 step의 focused test 또는 compile check를 `.agents/bin/gradle-safe`로 실행한다.
    - 실패는 `diagnose`로 재현·가설·계측하고 `error-recovery`의 회차·환경 분류 규칙에 따라 최소 수정·재검증한다.
@@ -30,7 +31,7 @@ description: Approved backend PR slice implementation
    - `FAIL`이 하나라도 있으면 coding loop로 돌아가 수정·focused validation·전체 self-audit을 다시 수행한다.
    - 미해결 `FAIL` 상태에서는 구현 완료나 test workflow 인계를 보고하지 않는다.
    - 테스트 파일, 테스트 시나리오, 테스트 matrix는 제안하지 않는다.
-   - 변경된 production 함수의 주석 적용 또는 자명함에 따른 생략 근거를 audit에 포함한다.
+   - 변경된 production 함수의 주석 적용 또는 자명함에 따른 생략 근거를 audit에 포함하고, orchestration 함수는 본문만 읽어도 핵심 호출 흐름을 따라갈 수 있는지 확인한다.
 9. `done_when`, `non_goals`, `allowed_files`, `risk_checks`와 self-audit 결과가 모두 닫힌 뒤 변경 파일, 동작, focused validation, 남은 위험을 보고한다.
 10. 장기 결정과 반복 lesson을 Wiki Update Check로 연결하고 Linear는 `In Progress`를 유지한다.
 

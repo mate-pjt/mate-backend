@@ -7,6 +7,8 @@ import kr.co.mate.mate_api.application.port.out.companydocument.ClaimCompanyDocu
 import kr.co.mate.mate_api.application.port.out.companydocument.ClaimCompanyDocumentPromotionReconciliationCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentManagedCleanup
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrCompletionOutcome
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrDetectedDocumentKind
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrExtractedDate
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrExtractedField
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrJobClaim
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrRetryOutcome
@@ -38,6 +40,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.support.TransactionTemplate
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -164,6 +167,29 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
                 ids.versionId,
             ),
         ).isEqualTo("1000000009")
+        assertThat(
+            jdbcTemplate.queryForMap(
+                """
+                SELECT detected_document_kind, document_kind_confidence, issue_date, issue_date_confidence
+                FROM business_registration_ocr_results WHERE version_id = ?
+                """.trimIndent(),
+                ids.versionId,
+            ),
+        ).containsEntry("detected_document_kind", "BUSINESS_REGISTRATION_CERTIFICATE")
+            .containsEntry("document_kind_confidence", BigDecimal("0.9900"))
+            .containsEntry("issue_date", java.sql.Date.valueOf(ISSUE_DATE))
+            .containsEntry("issue_date_confidence", BigDecimal("0.9500"))
+
+        jdbcTemplate.update(
+            """
+            UPDATE business_registration_ocr_results
+            SET detected_document_kind = NULL, document_kind_confidence = NULL,
+                issue_date = NULL, issue_date_confidence = NULL
+            WHERE version_id = ?
+            """.trimIndent(),
+            ids.versionId,
+        )
+        assertThat(rowCount("business_registration_ocr_results", ids.versionId)).isEqualTo(1)
     }
 
     @Test
@@ -757,14 +783,14 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
     }
 
     @Test
-    fun `영구 문서 실패는 REUPLOAD_REQUIRED로 전이하고 잘못된 lease CAS는 거부한다`() {
+    fun `발급일 영구 실패는 REUPLOAD_REQUIRED로 전이하고 잘못된 lease CAS는 거부한다`() {
         val claim = requireNotNull(claim(NOW, LEASE_ONE))
         val wrongLease =
             FailCompanyDocumentOcrCommand(
                 claim.identity,
                 LEASE_TWO,
                 1,
-                CompanyDocumentOcrFailureCategory.DAMAGED_FILE,
+                CompanyDocumentOcrFailureCategory.ISSUE_DATE_EXPIRED,
                 NOW.plusSeconds(2),
             )
         assertThat(adapter.markFailed(wrongLease)).isFalse()
@@ -775,7 +801,7 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
                     claim.identity,
                     LEASE_ONE,
                     1,
-                    CompanyDocumentOcrFailureCategory.DAMAGED_FILE,
+                    CompanyDocumentOcrFailureCategory.ISSUE_DATE_EXPIRED,
                     NOW.plusSeconds(2),
                 ),
             ),
@@ -949,9 +975,12 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
             VERIFICATION_JOB_ID,
             PROMOTION_ID,
             BusinessRegistrationOcrResult(
+                CompanyDocumentOcrDetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE,
+                BigDecimal("0.9900"),
                 CompanyDocumentOcrExtractedField("1000000009", BigDecimal("0.9800")),
                 CompanyDocumentOcrExtractedField("테스트", BigDecimal("0.9700")),
                 CompanyDocumentOcrExtractedField("20260813", BigDecimal("0.9600")),
+                CompanyDocumentOcrExtractedDate(ISSUE_DATE, BigDecimal("0.9500")),
                 "application/pdf",
                 1,
                 "paddleocr",
@@ -1294,6 +1323,7 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
 
     private companion object {
         val NOW: OffsetDateTime = OffsetDateTime.parse("2030-08-13T09:00:00+09:00")
+        val ISSUE_DATE: LocalDate = LocalDate.of(2030, 8, 13)
         val LEASE_ONE: UUID = UUID.fromString("10000000-0000-0000-0000-000000000075")
         val LEASE_TWO: UUID = UUID.fromString("20000000-0000-0000-0000-000000000075")
         val RESULT_ID: UUID = UUID.fromString("30000000-0000-0000-0000-000000000075")

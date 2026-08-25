@@ -39,6 +39,22 @@ class CompanyDocumentProcessingServiceTest {
     }
 
     @Test
+    fun `발급일 재업로드 실패는 사용자용 코드를 유지하고 같은 object 재시도를 열지 않는다`() {
+        persistence.snapshot =
+            snapshot(
+                CompanyDocumentVersionStatus.REUPLOAD_REQUIRED,
+                failureCode = "ISSUE_DATE_EXPIRED",
+            )
+
+        val result = service.get(GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
+
+        assertThat(result.status).isEqualTo(CompanyDocumentVersionStatus.REUPLOAD_REQUIRED)
+        assertThat(result.failureCode).isEqualTo("ISSUE_DATE_EXPIRED")
+        assertThat(result.canRetry).isFalse()
+        assertThat(result.extractedFields).isNull()
+    }
+
+    @Test
     fun `OCR 성공 polling은 소유자에게 세 필드만 반환하고 진단 문자열에서는 값을 숨긴다`() {
         val snapshot =
             snapshot(CompanyDocumentVersionStatus.OCR_SUCCEEDED).copyWithFields(
