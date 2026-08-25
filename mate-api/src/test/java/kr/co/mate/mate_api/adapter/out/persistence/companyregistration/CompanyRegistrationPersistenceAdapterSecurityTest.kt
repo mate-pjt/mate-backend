@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
+import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CompanyIndustryPrimaryConfirmationWriter
 import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CompanyRegistrationProfilePromotionCoordinator
 import kr.co.mate.mate_api.generated.jooq.tables.records.BusinessRegistrationVerificationResultsRecord
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -22,6 +23,9 @@ class CompanyRegistrationPersistenceAdapterSecurityTest {
         CompanyRegistrationPersistenceAdapter(
             mock(DSLContext::class.java),
             mock(CompanyRegistrationProfilePromotionCoordinator::class.java),
+            mock(InitialCompanyAdminMembershipWriter::class.java),
+            mock(UnverifiedCompanyVerificationWriter::class.java),
+            mock(CompanyIndustryPrimaryConfirmationWriter::class.java),
         )
 
     @Test

@@ -11,6 +11,10 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.ClearCurre
 import kr.co.mate.mate_api.application.port.input.companyregistration.CreateAccountBusinessConnectionCommand
 import kr.co.mate.mate_api.application.port.input.companyregistration.CreateAccountBusinessConnectionUseCase
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCurrentAccountBusinessConnectionUseCase
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyCapabilityResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyCertificationResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileSource
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
 import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
@@ -18,6 +22,8 @@ import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
+import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
+import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
@@ -112,6 +118,9 @@ class AccountBusinessConnectionControllerTest {
                 .andExpect(jsonPath("$.data.verificationStatus").value("UNVERIFIED"))
                 .andExpect(jsonPath("$.data.enrichmentStatus").value("SUCCEEDED"))
                 .andExpect(jsonPath("$.data.primaryIndustry.code").value("4991"))
+                .andExpect(jsonPath("$.data.companyProfile.representativeName").isEmpty)
+                .andExpect(jsonPath("$.data.companyProfile.telephoneNumber").isEmpty)
+                .andExpect(jsonPath("$.data.companyProfile.capability.assessmentYear").isEmpty)
                 .andExpect(jsonPath("$.data.enrichmentRun.steps[0].type").value("NARA_REGISTERED_INDUSTRIES"))
                 .andExpect(jsonPath("$.data.enrichmentRun.steps[1].type").value("G2B_CAPABILITY_REPORT"))
                 .andExpect(jsonPath("$.data.enrichmentRun.steps[2].type").value("PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE"))
@@ -120,7 +129,7 @@ class AccountBusinessConnectionControllerTest {
         assertThat(received?.accountId).isEqualTo(42L)
         assertThat(received?.idempotencyKey).isEqualTo(UUID.fromString(IDEMPOTENCY_KEY))
         assertThat(received?.rawBusinessNumber).isEqualTo("123-45-67891")
-        assertThat(response.response.contentAsString).doesNotContain("representativeName", "telephoneNumber", "address")
+        assertThat(response.response.contentAsString).doesNotContain("테스트대표", "02-0000-0000")
     }
 
     @Test
@@ -176,6 +185,7 @@ class AccountBusinessConnectionControllerTest {
                     "금속창호·지붕건축물조립공사업",
                     OffsetDateTime.parse("2026-08-13T01:00:01Z"),
                 ),
+                companyProfile(),
                 CompanyProfileEnrichmentRunResult(
                     UUID.fromString("30000000-0000-0000-0000-000000000062"),
                     CompanyProfileEnrichmentTriggerType.SIGNUP,
@@ -191,6 +201,36 @@ class AccountBusinessConnectionControllerTest {
                     NOW,
                 ),
                 OffsetDateTime.parse("2026-08-13T01:00:00Z"),
+            )
+
+        fun companyProfile() =
+            SignupCompanyProfileResult(
+                businessNumber = "1234567891",
+                businessNumberSource = SignupCompanyProfileSource.USER_INPUT,
+                companyName = null,
+                representativeName = null,
+                representativeNameSource = null,
+                openingDate = null,
+                openingDateSource = null,
+                baseAddress = null,
+                detailAddress = null,
+                telephoneNumber = null,
+                companyInformationSource = null,
+                companyInformationCheckedAt = null,
+                primaryIndustry = null,
+                primaryIndustrySource = null,
+                capability =
+                    SignupCompanyCapabilityResult(
+                        amountKrw = null,
+                        assessmentYear = null,
+                        representativeLicenseStatus = SignupCompanyEvidenceStatus.UNKNOWN,
+                        source = null,
+                        sourceSnapshotDate = null,
+                    ),
+                certifications =
+                    ProcurementCompanyCertificationType.entries.associateWith {
+                        SignupCompanyCertificationResult(SignupCompanyEvidenceStatus.UNKNOWN, null, null)
+                    },
             )
     }
 }

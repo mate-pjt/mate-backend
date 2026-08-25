@@ -12,12 +12,31 @@ import org.springframework.stereotype.Component
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.UUID
 
 /** 정규화된 회사 onboarding 입력만 versioned canonical digest로 변환한다. */
 @Component
 class CompanyOnboardingRequestDigester {
     fun digestNumberOnly(businessNumber: BusinessNumber): CompanyOnboardingRequestDigest {
         val canonical = "$NUMBER_ONLY_VERSION:${businessNumber.value}"
+        val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(StandardCharsets.UTF_8))
+        return CompanyOnboardingRequestDigest(HexFormat.of().formatHex(digest))
+    }
+
+    /** 사용자가 선택한 등록 정보만 포함하고 공개 회사값은 server source에서 다시 읽는다. */
+    fun digestUnverifiedRegistration(
+        connectionId: UUID,
+        preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
+        positionSelection: CompanyRegistrationPositionSelection,
+    ): CompanyOnboardingRequestDigest {
+        val canonical =
+            listOf(
+                UNVERIFIED_REGISTRATION_VERSION,
+                connectionId.toString(),
+                preferredBidNoticeAmountRange?.name,
+                positionSelection.representative.toString(),
+                positionSelection.positionName.value,
+            ).joinToString(separator = "", transform = ::canonicalField)
         val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(StandardCharsets.UTF_8))
         return CompanyOnboardingRequestDigest(HexFormat.of().formatHex(digest))
     }
@@ -63,6 +82,7 @@ class CompanyOnboardingRequestDigester {
 
     private companion object {
         const val NUMBER_ONLY_VERSION = "account-business-connection:v1"
+        const val UNVERIFIED_REGISTRATION_VERSION = "unverified-company-registration:v1"
         const val REGISTRATION_VERSION_V1 = "company-registration:v1"
         const val REGISTRATION_VERSION_V2 = "company-registration:v2"
         const val REGISTRATION_VERSION_V3 = "company-registration:v3"

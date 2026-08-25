@@ -9,6 +9,8 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.Registered
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
+import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
@@ -75,7 +77,17 @@ class CompanyRegistrationControllerTest {
         var received: RegisterVerifiedCompanyCommand? = null
         doAnswer { invocation ->
             received = invocation.getArgument(0)
-            RegisteredCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyDocumentVersionStatus.VERIFIED, 33L, "대표자", true)
+            RegisteredCompanyResult(
+                11L,
+                22L,
+                CompanyRole.ADMIN,
+                CompanyDocumentVersionStatus.VERIFIED,
+                33L,
+                "대표자",
+                true,
+                CompanyVerificationStatus.VERIFIED,
+                CompanyRegistrationMode.CREATED,
+            )
         }.`when`(registerUseCase).register(anyRegisterCommand())
 
         val response =
@@ -92,6 +104,8 @@ class CompanyRegistrationControllerTest {
                 .andExpect(jsonPath("$.data.membershipId").value(22))
                 .andExpect(jsonPath("$.data.role").value("ADMIN"))
                 .andExpect(jsonPath("$.data.documentStatus").value("VERIFIED"))
+                .andExpect(jsonPath("$.data.verificationStatus").value("VERIFIED"))
+                .andExpect(jsonPath("$.data.registrationMode").value("CREATED"))
                 .andReturn()
 
         assertThat(received?.accountId).isEqualTo(42L)
@@ -113,7 +127,17 @@ class CompanyRegistrationControllerTest {
         var received: RegisterVerifiedCompanyCommand? = null
         doAnswer { invocation ->
             received = invocation.getArgument(0)
-            RegisteredCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyDocumentVersionStatus.VERIFIED, 33L, "대표자", true)
+            RegisteredCompanyResult(
+                11L,
+                22L,
+                CompanyRole.ADMIN,
+                CompanyDocumentVersionStatus.VERIFIED,
+                33L,
+                "대표자",
+                true,
+                CompanyVerificationStatus.VERIFIED,
+                CompanyRegistrationMode.CONVERTED,
+            )
         }.`when`(registerUseCase).register(anyRegisterCommand())
 
         mockMvc
@@ -134,7 +158,17 @@ class CompanyRegistrationControllerTest {
         var received: RegisterVerifiedCompanyCommand? = null
         doAnswer { invocation ->
             received = invocation.getArgument(0)
-            RegisteredCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyDocumentVersionStatus.VERIFIED, 33L, "대표자", true)
+            RegisteredCompanyResult(
+                11L,
+                22L,
+                CompanyRole.ADMIN,
+                CompanyDocumentVersionStatus.VERIFIED,
+                33L,
+                "대표자",
+                true,
+                CompanyVerificationStatus.VERIFIED,
+                CompanyRegistrationMode.CREATED,
+            )
         }.`when`(registerUseCase).register(anyRegisterCommand())
 
         mockMvc

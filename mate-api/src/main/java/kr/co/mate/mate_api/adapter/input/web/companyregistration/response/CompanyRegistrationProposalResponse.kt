@@ -18,6 +18,7 @@ class CompanyRegistrationProposalResponse(
     val telephoneNumber: String?,
     val primaryIndustry: CompanyRegistrationProposalPrimaryIndustryResponse?,
     val primaryIndustrySelectionRequired: Boolean,
+    val companyProfile: SignupCompanyProfileResponse,
 ) {
     override fun toString(): String =
         "CompanyRegistrationProposalResponse(proposalId=$proposalId, revision=$revision, " +
@@ -48,4 +49,5 @@ fun CompanyRegistrationProposalResult.toResponse(): CompanyRegistrationProposalR
         telephoneNumber = telephoneNumber,
         primaryIndustry = primaryIndustry?.let { CompanyRegistrationProposalPrimaryIndustryResponse(it.code, it.name) },
         primaryIndustrySelectionRequired = primaryIndustrySelectionRequired,
+        companyProfile = companyProfile.toResponse(),
     )

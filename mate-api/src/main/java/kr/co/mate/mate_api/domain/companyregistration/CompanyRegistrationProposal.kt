@@ -5,6 +5,7 @@ import java.util.UUID
 /** 기존 회사와 문서 검증을 완료한 신규 회사를 구분하는 회사 검증 상태다. */
 enum class CompanyVerificationStatus {
     LEGACY,
+    UNVERIFIED,
     VERIFIED,
 }
 

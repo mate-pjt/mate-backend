@@ -25,6 +25,7 @@ class CompanyRegistrationProposalReadTest {
         assertThat(industry.toString()).doesNotContain("4991", "금속창호공사업")
         assertThat(CompanyVerificationStatus.entries).containsExactly(
             CompanyVerificationStatus.LEGACY,
+            CompanyVerificationStatus.UNVERIFIED,
             CompanyVerificationStatus.VERIFIED,
         )
     }

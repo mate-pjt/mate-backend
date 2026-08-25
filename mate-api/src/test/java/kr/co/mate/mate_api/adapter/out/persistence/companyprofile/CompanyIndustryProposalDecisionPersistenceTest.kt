@@ -18,12 +18,18 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePro
 import kr.co.mate.mate_api.application.port.out.companyprofile.InsertCompanyIndustryProposalCommand
 import kr.co.mate.mate_api.application.service.companyprofile.proposal.CompanyProfileProposalDecisionTransactionOutcome
 import kr.co.mate.mate_api.application.service.companyprofile.proposal.CompanyProfileProposalDecisionTransactionService
+import kr.co.mate.mate_api.domain.companyprofile.IndustryReferenceMatchMethod
+import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryObservation
+import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryObservationCandidate
+import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeCandidate
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeStatus
+import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryResolutionStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChangeAction
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalPolicy
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileProposalDecision
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.jooq.DSLContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -76,6 +82,9 @@ class CompanyIndustryProposalDecisionPersistenceTest {
 
     @Autowired
     private lateinit var jdbc: JdbcTemplate
+
+    @Autowired
+    private lateinit var dsl: DSLContext
 
     private val createdCompanyIds = linkedSetOf<Long>()
     private val createdAccountIds = linkedSetOf<Long>()
@@ -182,6 +191,103 @@ class CompanyIndustryProposalDecisionPersistenceTest {
         assertThat(decisionTimes).allMatch { !it.isBefore(databaseFloor) }
         assertThat(decisionTimes).allMatch { !it.isBefore(lifecycleFloor) }
         assertThat(decisionTimes.distinct()).hasSize(1)
+    }
+
+    @Test
+    fun `가입 source로 생성한 INITIAL 대표 이력은 실제 proposal ACCEPT에서 닫히고 다음 이력으로 연결된다`() {
+        val accountId = insertAccount()
+        val companyId = insertCompany()
+        val industryId = required(jdbc.queryForObject("SELECT id FROM industries WHERE code='4989'", Long::class.java))
+        insertLegacyMembership(companyId, industryId, accountId)
+        val membershipId =
+            required(
+                jdbc.queryForObject(
+                    "SELECT id FROM company_industries WHERE company_id=? AND industry_id=? AND deleted_at IS NULL",
+                    Long::class.java,
+                    companyId,
+                    industryId,
+                ),
+            )
+        val runId = UUID.randomUUID()
+        val stepId = insertCompletedRun(companyId, accountId, runId)
+        val fixture = Fixture(accountId, companyId, industryId, runId, stepId, UUID.randomUUID())
+        val observationId = insertObservation(fixture, representative = true)
+        val observation =
+            CompanyIndustryObservation(
+                id = observationId,
+                runId = runId,
+                stepId = stepId,
+                candidate =
+                    CompanyIndustryObservationCandidate(
+                        registrationOrder = 1,
+                        rawCode = "4989",
+                        rawName = "토공사업",
+                        representative = true,
+                        normalizedSourceName = "토공사업",
+                        resolutionStatus = CompanyIndustryResolutionStatus.RESOLVED,
+                        resolutionKind = IndustryReferenceMatchMethod.CURRENT_CODE,
+                        matchedIndustryId = industryId,
+                        mappingId = null,
+                    ),
+                observedAt = NOW,
+            )
+        transactionTemplate.executeWithoutResult {
+            representativeState.initializeFromSignupSource(
+                dsl,
+                companyId,
+                runId,
+                stepId,
+                CompanyIndustryRepresentativeCandidate(CompanyIndustryRepresentativeStatus.SELECTED, industryId, observation),
+                membershipId,
+                NOW,
+            )
+        }
+        val representativeItemId = UUID.randomUUID()
+        insertProposal(
+            fixture,
+            listOf(
+                CompanyIndustryRepresentativeProposalItemCreateCommand(
+                    representativeItemId,
+                    CompanyProfileProposalPolicy.industryRepresentativeTargetKey(),
+                    1L,
+                    CompanyIndustryRepresentativeStatus.SELECTED,
+                    industryId,
+                    CompanyIndustryRepresentativeStatus.SELECTED,
+                    industryId,
+                    observationId,
+                ),
+            ),
+        )
+
+        assertThat(decide(fixture, representativeItemId)).isEqualTo(CompanyProfileProposalDecisionTransactionOutcome.Completed)
+        assertThat(
+            jdbc.queryForList(
+                """
+                SELECT action, before_status, after_status, resulting_version, value_source, valid_to IS NULL AS open
+                FROM company_industry_representative_history
+                WHERE company_id=?
+                ORDER BY resulting_version
+                """.trimIndent(),
+                companyId,
+            ),
+        ).containsExactly(
+            mapOf(
+                "action" to "INITIAL",
+                "before_status" to null,
+                "after_status" to "SELECTED",
+                "resulting_version" to 1L,
+                "value_source" to "AUTO_INITIAL",
+                "open" to false,
+            ),
+            mapOf(
+                "action" to "UPDATE",
+                "before_status" to "SELECTED",
+                "after_status" to "SELECTED",
+                "resulting_version" to 2L,
+                "value_source" to "ADMIN_ACCEPTED_EXTERNAL",
+                "open" to true,
+            ),
+        )
     }
 
     @Test

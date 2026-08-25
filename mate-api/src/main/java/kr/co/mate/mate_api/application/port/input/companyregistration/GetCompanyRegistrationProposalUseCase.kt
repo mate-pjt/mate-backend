@@ -33,6 +33,7 @@ class CompanyRegistrationProposalResult(
     val telephoneNumber: String?,
     val primaryIndustry: CompanyRegistrationProposalPrimaryIndustryResult?,
     val primaryIndustrySelectionRequired: Boolean,
+    val companyProfile: SignupCompanyProfileResult,
 ) {
     override fun toString(): String =
         "CompanyRegistrationProposalResult(proposalId=$proposalId, revision=$revision, " +

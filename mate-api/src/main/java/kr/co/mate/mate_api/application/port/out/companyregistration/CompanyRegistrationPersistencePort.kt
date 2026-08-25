@@ -1,25 +1,22 @@
 package kr.co.mate.mate_api.application.port.out.companyregistration
 
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
 import java.util.UUID
 
-/** 공식 검증 제안을 company와 최초 ADMIN으로 확정하는 단일 persistence transaction 경계다. */
+/** 공식 검증 제안으로 새 회사를 만들거나 기존 미인증 회사를 인증하는 단일 DB 작업 경계다. */
 interface CompanyRegistrationPersistencePort {
     /**
-     * 모든 구현은 `account → proposal/document → business_identity` 순서로 row를 잠근다.
-     * Account 선잠금으로 membership/number-only connection 경쟁을 직렬화하고, identity가 이미 VERIFIED면
-     * 기존 회사 식별자를 반환하지 않는다. identity 잠금 뒤 request 업종 code를 잠금 조회해 active이고
-     * soft-delete되지 않았는지 확인하며, 현재 유효한 나라장터 primary가 있으면 같은 code인지 대조한다.
-     * uploader의 ACTIVE number-only connection이 공식 검증 사업자번호와 다르면 어떤 connection도 변경하지 않고
-     * `ActiveConnectionBusinessNumberConflict`를 반환한다.
-     * CLAIMED/CLEARED connection 이력은 보존하므로 해당 filter context를 명시적으로 삭제하고 enrichment job을
-     * CANCELLED로 전환한다. 외부 API 호출은 이 transaction 안에서 수행하지 않는다.
+     * 구현은 `account → business identity → company/membership → proposal/document → connection → run/steps`
+     * 순서로 잠근다. 미인증 회사 인증은 같은 사업자번호의 ACTIVE 소속과 문서관리 권한을 잠금 안에서 다시
+     * 확인하며, 기존 회사 식별자와 구성원 정보를 유지한다. 외부 API는 이 DB 작업 안에서 호출하지 않는다.
      */
     fun register(command: RegisterVerifiedCompanyPersistenceCommand): CompanyRegistrationPersistenceOutcome
 }
@@ -56,6 +53,8 @@ sealed interface CompanyRegistrationPersistenceOutcome {
         val positionId: Long,
         val positionName: String,
         val representative: Boolean,
+        val permissions: CompanyPermissionSet,
+        val registrationMode: CompanyRegistrationMode,
     ) : CompanyRegistrationPersistenceOutcome
 
     data object NotFound : CompanyRegistrationPersistenceOutcome
@@ -69,6 +68,8 @@ sealed interface CompanyRegistrationPersistenceOutcome {
     data object SignupEnrichmentNotReady : CompanyRegistrationPersistenceOutcome
 
     data object AccountAlreadyHasCompany : CompanyRegistrationPersistenceOutcome
+
+    data object VerificationPermissionDenied : CompanyRegistrationPersistenceOutcome
 
     data object BusinessAlreadyVerified : CompanyRegistrationPersistenceOutcome
 

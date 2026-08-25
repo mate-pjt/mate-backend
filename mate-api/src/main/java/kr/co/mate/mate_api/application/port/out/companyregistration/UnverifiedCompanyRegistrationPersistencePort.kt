@@ -1,0 +1,49 @@
+package kr.co.mate.mate_api.application.port.out.companyregistration
+
+import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
+import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
+import java.util.UUID
+
+/** 번호 연결을 미인증 회사와 최초 ADMIN으로 확정하는 단일 DB transaction 경계다. */
+fun interface UnverifiedCompanyRegistrationPersistencePort {
+    /**
+     * 구현은 account → business identity → connection → SIGNUP run/steps 순서로 잠근다.
+     * 잠금 안에서 기본정보 REGISTERED와 회사명을 재확인하고 외부 API는 호출하지 않는다.
+     */
+    fun register(command: RegisterUnverifiedCompanyPersistenceCommand): UnverifiedCompanyRegistrationPersistenceOutcome
+}
+
+data class RegisterUnverifiedCompanyPersistenceCommand(
+    val accountId: Long,
+    val idempotencyKey: UUID,
+    val requestDigest: CompanyOnboardingRequestDigest,
+    val connectionId: UUID,
+    val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
+    val positionSelection: CompanyRegistrationPositionSelection,
+)
+
+sealed interface UnverifiedCompanyRegistrationPersistenceOutcome {
+    data class Registered(
+        val companyId: Long,
+        val membershipId: Long,
+        val positionId: Long,
+        val positionName: String,
+        val representative: Boolean,
+        val replayed: Boolean,
+    ) : UnverifiedCompanyRegistrationPersistenceOutcome
+
+    data object NotFound : UnverifiedCompanyRegistrationPersistenceOutcome
+
+    data object AccountNotActive : UnverifiedCompanyRegistrationPersistenceOutcome
+
+    data object AccountAlreadyHasCompany : UnverifiedCompanyRegistrationPersistenceOutcome
+
+    data object CompanyAlreadyExists : UnverifiedCompanyRegistrationPersistenceOutcome
+
+    data object SignupProfileNotReady : UnverifiedCompanyRegistrationPersistenceOutcome
+
+    data object IdempotencyConflict : UnverifiedCompanyRegistrationPersistenceOutcome
+
+    data object StateConflict : UnverifiedCompanyRegistrationPersistenceOutcome
+}

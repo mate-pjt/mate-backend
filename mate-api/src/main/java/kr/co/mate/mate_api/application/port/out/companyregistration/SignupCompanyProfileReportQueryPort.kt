@@ -1,0 +1,40 @@
+package kr.co.mate.mate_api.application.port.out.companyregistration
+
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
+import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.util.UUID
+
+/** 가입 화면이 G2B 보고서에서 시공능력 요약과 세 기업 인증만 읽는 경계다. */
+interface SignupCompanyProfileReportQueryPort {
+    /** SIGNUP step이 고정한 보고서 snapshot만 사용한다. */
+    fun findPinned(
+        businessNumber: BusinessNumber,
+        snapshotId: UUID,
+    ): SignupCompanyProfileReportReadModel?
+
+    /** 문서 제안 조회 시점의 최신 정상 보고서를 사용한다. */
+    fun findLatest(businessNumber: BusinessNumber): SignupCompanyProfileReportReadModel?
+}
+
+/** 보고서 원문 없이 가입 확인 화면에 필요한 단일 금액·대표면허·인증 상태를 반환한다. */
+data class SignupCompanyProfileReportReadModel(
+    val amountKrw: BigDecimal?,
+    val representativeLicenseStatus: SignupCompanyEvidenceStatus,
+    val capabilitySourceSnapshotDate: LocalDate?,
+    val certifications: Map<ProcurementCompanyCertificationType, SignupCompanyCertificationReadModel>,
+) {
+    init {
+        require(certifications.keys == ProcurementCompanyCertificationType.entries.toSet()) {
+            "Signup certification result must contain the exact certification types"
+        }
+    }
+}
+
+/** 인증 종류 한 건의 tri-state와 실제 source row가 확인된 기준일이다. */
+data class SignupCompanyCertificationReadModel(
+    val status: SignupCompanyEvidenceStatus,
+    val sourceSnapshotDate: LocalDate?,
+)

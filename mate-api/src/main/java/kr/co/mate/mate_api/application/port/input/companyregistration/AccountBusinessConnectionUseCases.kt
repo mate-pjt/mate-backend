@@ -40,6 +40,7 @@ data class AccountBusinessConnectionResult(
     val verificationStatus: BusinessIdentityStatus,
     val enrichmentStatus: AccountBusinessConnectionEnrichmentStatus,
     val primaryIndustry: AccountBusinessConnectionPrimaryIndustryResult?,
+    val companyProfile: SignupCompanyProfileResult,
     val enrichmentRun: CompanyProfileEnrichmentRunResult,
     val connectedAt: OffsetDateTime,
 ) {

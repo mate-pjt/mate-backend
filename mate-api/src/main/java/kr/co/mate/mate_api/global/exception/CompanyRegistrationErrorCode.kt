@@ -8,6 +8,16 @@ enum class CompanyRegistrationErrorCode(
     override val code: String,
     override val message: String,
 ) : ErrorCode {
+    COMPANY_ALREADY_EXISTS(
+        HttpStatus.CONFLICT,
+        "COMPANY_ALREADY_EXISTS",
+        "이미 등록된 사업자 정보입니다.",
+    ),
+    SIGNUP_PROFILE_NOT_READY(
+        HttpStatus.CONFLICT,
+        "COMPANY_REGISTRATION_SIGNUP_PROFILE_NOT_READY",
+        "회사 정보 확인이 아직 완료되지 않았습니다.",
+    ),
     IDEMPOTENCY_CONFLICT(
         HttpStatus.CONFLICT,
         "COMPANY_REGISTRATION_IDEMPOTENCY_CONFLICT",

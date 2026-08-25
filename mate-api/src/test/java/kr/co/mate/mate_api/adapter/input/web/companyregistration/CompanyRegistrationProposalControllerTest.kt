@@ -7,6 +7,12 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyReg
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalUseCase
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyCapabilityResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyCertificationResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileSource
+import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
+import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
@@ -153,6 +159,37 @@ class CompanyRegistrationProposalControllerTest {
                 "02-0000-0000",
                 CompanyRegistrationProposalPrimaryIndustryResult("4991", "금속창호공사업"),
                 false,
+                companyProfile(),
+            )
+
+        fun companyProfile() =
+            SignupCompanyProfileResult(
+                businessNumber = "1234567891",
+                businessNumberSource = SignupCompanyProfileSource.BUSINESS_REGISTRATION_CERTIFICATE,
+                companyName = "(주)테스트건설",
+                representativeName = "테스트대표",
+                representativeNameSource = SignupCompanyProfileSource.BUSINESS_REGISTRATION_CERTIFICATE,
+                openingDate = "20200101",
+                openingDateSource = SignupCompanyProfileSource.BUSINESS_REGISTRATION_CERTIFICATE,
+                baseAddress = "서울특별시 테스트구",
+                detailAddress = null,
+                telephoneNumber = "02-0000-0000",
+                companyInformationSource = SignupCompanyProfileSource.NARA_COMPANY,
+                companyInformationCheckedAt = null,
+                primaryIndustry = null,
+                primaryIndustrySource = null,
+                capability =
+                    SignupCompanyCapabilityResult(
+                        amountKrw = null,
+                        assessmentYear = null,
+                        representativeLicenseStatus = SignupCompanyEvidenceStatus.UNKNOWN,
+                        source = null,
+                        sourceSnapshotDate = null,
+                    ),
+                certifications =
+                    ProcurementCompanyCertificationType.entries.associateWith {
+                        SignupCompanyCertificationResult(SignupCompanyEvidenceStatus.UNKNOWN, null, null)
+                    },
             )
     }
 }

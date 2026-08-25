@@ -3,9 +3,11 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryObservationReadPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepClaim
+import kr.co.mate.mate_api.application.port.out.companyprofile.SignupCompanyBasicProfileLookupStatus
 import kr.co.mate.mate_api.application.service.companyprofile.enrichment.CompanyProfileEnrichmentStepExecution
 import kr.co.mate.mate_api.application.service.companyprofile.enrichment.CompleteCompanyProfileEnrichmentStepService
 import kr.co.mate.mate_api.application.service.companyprofile.enrichment.NaraRegisteredIndustriesPreparation
+import kr.co.mate.mate_api.application.service.companyprofile.enrichment.SignupNaraCompanyBasicProfile
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepType
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
@@ -43,11 +45,19 @@ class NaraRegisteredIndustriesCompletionPersistenceTest {
         val connectionId = insertConnection(accountId)
         val claim = insertProcessingSignupClaim(accountId, connectionId)
 
-        assertThat(transactionService.complete(claim, preparation(resolved("4989", representative = true)))).isTrue()
+        assertThat(transactionService.complete(claim, signupPreparation(resolved("4989", representative = true)))).isTrue()
 
         assertThat(observationReadPort.findSuccessfulRun(claim.runId)).hasSize(1)
         assertThat(count("company_industry_projection_states", "last_run_id", claim.runId)).isZero()
         assertThat(count("company_profile_change_proposals", "source_run_id", claim.runId)).isZero()
+        assertThat(
+            jdbc.queryForMap(
+                "SELECT lookup_status, company_name, representative_name FROM account_business_connection_company_profiles WHERE connection_id=?",
+                connectionId,
+            ),
+        ).containsEntry("lookup_status", "REGISTERED")
+            .containsEntry("company_name", "메이트건설")
+            .containsEntry("representative_name", "대표자")
         assertThat(runStatus(claim.runId)).isEqualTo("COMPLETED")
     }
 
@@ -172,6 +182,22 @@ class NaraRegisteredIndustriesCompletionPersistenceTest {
         NaraRegisteredIndustriesPreparation(
             observedAt = OffsetDateTime.now().minusSeconds(1),
             observations = observations.toList(),
+        )
+
+    private fun signupPreparation(vararg observations: CompanyIndustryObservationCandidate) =
+        NaraRegisteredIndustriesPreparation(
+            observedAt = OffsetDateTime.now().minusSeconds(1),
+            observations = observations.toList(),
+            signupProfile =
+                SignupNaraCompanyBasicProfile(
+                    SignupCompanyBasicProfileLookupStatus.REGISTERED,
+                    "메이트건설",
+                    "대표자",
+                    "서울시",
+                    "상세주소",
+                    "02-0000-0000",
+                    OffsetDateTime.now().minusSeconds(2),
+                ),
         )
 
     private fun resolved(
