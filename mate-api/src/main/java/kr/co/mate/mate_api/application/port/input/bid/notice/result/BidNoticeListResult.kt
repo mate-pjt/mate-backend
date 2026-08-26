@@ -64,6 +64,7 @@ data class BidNoticeSummaryResult(
     val estimatedPrice: Money?,
     val basePrice: Money?,
     val baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus,
+    val baseAmountCollectionState: BidNoticeSectionCollectionState? = null,
     val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
     val lowerBoundRate: BigDecimal?,
     val participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,

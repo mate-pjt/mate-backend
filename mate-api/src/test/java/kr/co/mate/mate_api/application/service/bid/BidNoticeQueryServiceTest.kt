@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid
 
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionReasonCode
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionFreshness
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
@@ -104,6 +105,7 @@ class BidNoticeQueryServiceTest {
             )
         assertThat(result.items).hasSize(1)
         assertThat(result.items.single().id).isEqualTo(10L)
+        assertThat(result.items.single().baseAmountCollectionState).isNull()
         assertThat(
             result.items
                 .single()
@@ -159,7 +161,7 @@ class BidNoticeQueryServiceTest {
                                 notice = summaryReadModel(20L),
                                 bidClsfcNo = "2",
                                 knownClassificationCount = 3,
-                                baseAmount = 12_000L,
+                                baseAmount = null,
                             ),
                         ),
                     page = 0,
@@ -167,7 +169,15 @@ class BidNoticeQueryServiceTest {
                     totalElements = 1,
                 ),
             )
-        val service = service(legacyPort, facts = factsReadModel(20L), rowPort = rowPort)
+        val processingFacts =
+            factsReadModel(20L).copy(
+                baseAmountCollectionFacts =
+                    BidNoticeSectionCollectionFacts(
+                        requestExists = true,
+                        sourceJobStatus = NaraSourcePayloadJobStatus.PROCESSING,
+                    ),
+            )
+        val service = service(legacyPort, facts = processingFacts, rowPort = rowPort)
 
         val result = service.getBidNotices(BidNoticeListQuery(view = BidNoticeListView.ALL))
 
@@ -189,16 +199,97 @@ class BidNoticeQueryServiceTest {
             result.items
                 .single()
                 .row
-                ?.baseAmount
-                ?.longValue(),
-        ).isEqualTo(12_000L)
+                ?.baseAmount,
+        ).isNull()
+        assertThat(result.items.single().baseAmountPublicationStatus)
+            .isEqualTo(BidNoticeBaseAmountPublicationStatus.UNCHECKED)
+        assertThat(
+            result.items
+                .single()
+                .baseAmountCollectionState
+                ?.status,
+        ).isEqualTo(BidNoticeSectionCollectionStatus.PROCESSING)
+        assertThat(
+            result.items
+                .single()
+                .baseAmountCollectionState
+                ?.reasonCode,
+        ).isEqualTo(BidNoticeSectionCollectionReasonCode.SOURCE_PROCESSING)
+        assertThat(
+            result.items
+                .single()
+                .baseAmountCollectionState
+                ?.freshness,
+        ).isEqualTo(BidNoticeSectionFreshness.NO_SUCCESS)
     }
 
     @Test
-    @DisplayName("분류 행 목록은 마지막 정상 제한값과 현재 수집 진행 상태를 분리해 반환한다")
+    @DisplayName("금액이 없어도 정상 확인과 수집 실패를 서로 다른 상태로 반환한다")
+    fun getBidNotices_missingAmount_distinguishesUnpublishedFromCollectionFailure() {
+        val notice = summaryReadModel(20L)
+        val rowPort =
+            FakePublicBidNoticeListRowQueryPort(
+                PublicBidNoticeListRowPageReadModel(
+                    items = listOf(PublicBidNoticeListRowReadModel(notice, "1", 1, null)),
+                    page = 0,
+                    size = 20,
+                    totalElements = 1,
+                ),
+            )
+        val successfulFacts =
+            factsReadModel(20L).copy(
+                baseAmountCollectionFacts =
+                    BidNoticeSectionCollectionFacts(
+                        requestExists = true,
+                        sourceJobStatus = NaraSourcePayloadJobStatus.PROCESSED,
+                        currentAttemptMatchesContent = true,
+                        lastSuccessfulAt = OffsetDateTime.parse("2026-08-20T10:00:00+09:00"),
+                    ),
+            )
+        val failedFacts =
+            factsReadModel(20L).copy(
+                baseAmountCollectionFacts =
+                    BidNoticeSectionCollectionFacts(
+                        requestExists = true,
+                        sourceJobStatus = NaraSourcePayloadJobStatus.FAILED,
+                    ),
+            )
+
+        val unpublished =
+            service(FakeBidNoticeQueryPort(), facts = successfulFacts, rowPort = rowPort)
+                .getBidNotices(
+                    BidNoticeListQuery(view = BidNoticeListView.ALL),
+                ).items
+                .single()
+        val failed =
+            service(FakeBidNoticeQueryPort(), facts = failedFacts, rowPort = rowPort)
+                .getBidNotices(
+                    BidNoticeListQuery(view = BidNoticeListView.ALL),
+                ).items
+                .single()
+
+        assertThat(unpublished.row?.baseAmount).isNull()
+        assertThat(unpublished.baseAmountPublicationStatus).isEqualTo(BidNoticeBaseAmountPublicationStatus.UNCHECKED)
+        assertThat(unpublished.baseAmountCollectionState?.status)
+            .isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
+        assertThat(unpublished.baseAmountCollectionState?.reasonCode)
+            .isEqualTo(BidNoticeSectionCollectionReasonCode.COLLECTION_COMPLETED)
+        assertThat(unpublished.baseAmountCollectionState?.freshness).isEqualTo(BidNoticeSectionFreshness.CURRENT)
+
+        assertThat(failed.row?.baseAmount).isNull()
+        assertThat(failed.baseAmountPublicationStatus).isEqualTo(BidNoticeBaseAmountPublicationStatus.UNCHECKED)
+        assertThat(failed.baseAmountCollectionState?.status).isEqualTo(BidNoticeSectionCollectionStatus.FAILED)
+        assertThat(failed.baseAmountCollectionState?.reasonCode)
+            .isEqualTo(BidNoticeSectionCollectionReasonCode.SOURCE_PROCESSING_FAILED)
+        assertThat(failed.baseAmountCollectionState?.freshness).isEqualTo(BidNoticeSectionFreshness.NO_SUCCESS)
+    }
+
+    @Test
+    @DisplayName("분류 행 목록은 마지막 정상 표시값과 현재 수집 진행 상태를 분리해 반환한다")
     fun getBidNotices_rowView_projectsPublishedRestrictionsAndCurrentCollectionState() {
         val notice =
             summaryReadModel(20L).copy(
+                baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
                 participationRegionPublishedStatus = BidNoticeEnrichmentStatus.NO_ROWS,
                 licenseLimitPublishedStatus = BidNoticeEnrichmentStatus.HAS_ROWS,
             )
@@ -225,6 +316,12 @@ class BidNoticeQueryServiceTest {
                         sourceJobStatus = NaraSourcePayloadJobStatus.PROCESSING,
                         lastSuccessfulAt = OffsetDateTime.parse("2026-08-20T10:00:00+09:00"),
                     ),
+                baseAmountCollectionFacts =
+                    BidNoticeSectionCollectionFacts(
+                        requestExists = true,
+                        sourceJobStatus = NaraSourcePayloadJobStatus.PROCESSING,
+                        lastSuccessfulAt = OffsetDateTime.parse("2026-08-20T10:00:00+09:00"),
+                    ),
             )
         val result =
             service(FakeBidNoticeQueryPort(), facts = processingFacts, rowPort = rowPort).getBidNotices(
@@ -233,6 +330,27 @@ class BidNoticeQueryServiceTest {
 
         assertThat(result.items.single().participationRegionStatus).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS)
         assertThat(result.items.single().licenseLimitStatus).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS)
+        assertThat(result.items.single().baseAmountPublicationStatus)
+            .isEqualTo(BidNoticeBaseAmountPublicationStatus.PUBLISHED)
+        assertThat(
+            result.items
+                .single()
+                .row
+                ?.baseAmount
+                ?.longValue(),
+        ).isEqualTo(10_000L)
+        assertThat(
+            result.items
+                .single()
+                .baseAmountCollectionState
+                ?.status,
+        ).isEqualTo(BidNoticeSectionCollectionStatus.PROCESSING)
+        assertThat(
+            result.items
+                .single()
+                .baseAmountCollectionState
+                ?.freshness,
+        ).isEqualTo(BidNoticeSectionFreshness.STALE)
         assertThat(
             result.items
                 .single()
@@ -251,6 +369,102 @@ class BidNoticeQueryServiceTest {
                 .licenseLimitCollectionState
                 ?.status,
         ).isEqualTo(BidNoticeSectionCollectionStatus.PROCESSING)
+    }
+
+    @Test
+    @DisplayName("분류 행 기초금액 수집 완료·부분 실패·실패 시에도 마지막 정상 금액을 보존한다")
+    fun getBidNotices_rowView_preservesBaseAmountAcrossTerminalCollectionStates() {
+        val notice =
+            summaryReadModel(20L).copy(
+                baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            )
+        val rowPort =
+            FakePublicBidNoticeListRowQueryPort(
+                PublicBidNoticeListRowPageReadModel(
+                    items = listOf(PublicBidNoticeListRowReadModel(notice, "1", 1, 10_000L)),
+                    page = 0,
+                    size = 20,
+                    totalElements = 1,
+                ),
+            )
+
+        data class TerminalStateExpectation(
+            val sourceJobStatus: NaraSourcePayloadJobStatus,
+            val currentAttemptMatchesContent: Boolean,
+            val expectedStatus: BidNoticeSectionCollectionStatus,
+            val expectedReasonCode: BidNoticeSectionCollectionReasonCode,
+            val expectedFreshness: BidNoticeSectionFreshness,
+        )
+
+        val terminalStates =
+            listOf(
+                TerminalStateExpectation(
+                    NaraSourcePayloadJobStatus.PROCESSED,
+                    currentAttemptMatchesContent = true,
+                    BidNoticeSectionCollectionStatus.SUCCEEDED,
+                    BidNoticeSectionCollectionReasonCode.COLLECTION_COMPLETED,
+                    BidNoticeSectionFreshness.CURRENT,
+                ),
+                TerminalStateExpectation(
+                    NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED,
+                    currentAttemptMatchesContent = false,
+                    BidNoticeSectionCollectionStatus.PARTIALLY_FAILED,
+                    BidNoticeSectionCollectionReasonCode.ITEM_PROCESSING_PARTIALLY_FAILED,
+                    BidNoticeSectionFreshness.STALE,
+                ),
+                TerminalStateExpectation(
+                    NaraSourcePayloadJobStatus.FAILED,
+                    currentAttemptMatchesContent = false,
+                    BidNoticeSectionCollectionStatus.FAILED,
+                    BidNoticeSectionCollectionReasonCode.SOURCE_PROCESSING_FAILED,
+                    BidNoticeSectionFreshness.STALE,
+                ),
+            )
+
+        terminalStates.forEach { expectation ->
+            val facts =
+                factsReadModel(20L).copy(
+                    baseAmountCollectionFacts =
+                        BidNoticeSectionCollectionFacts(
+                            requestExists = true,
+                            sourceJobStatus = expectation.sourceJobStatus,
+                            currentAttemptMatchesContent = expectation.currentAttemptMatchesContent,
+                            lastSuccessfulAt = OffsetDateTime.parse("2026-08-20T10:00:00+09:00"),
+                        ),
+                )
+            val result =
+                service(FakeBidNoticeQueryPort(), facts = facts, rowPort = rowPort).getBidNotices(
+                    BidNoticeListQuery(view = BidNoticeListView.RESULT),
+                )
+
+            assertThat(result.items.single().baseAmountPublicationStatus)
+                .isEqualTo(BidNoticeBaseAmountPublicationStatus.PUBLISHED)
+            assertThat(
+                result.items
+                    .single()
+                    .row
+                    ?.baseAmount
+                    ?.longValue(),
+            ).isEqualTo(10_000L)
+            assertThat(
+                result.items
+                    .single()
+                    .baseAmountCollectionState
+                    ?.status,
+            ).isEqualTo(expectation.expectedStatus)
+            assertThat(
+                result.items
+                    .single()
+                    .baseAmountCollectionState
+                    ?.reasonCode,
+            ).isEqualTo(expectation.expectedReasonCode)
+            assertThat(
+                result.items
+                    .single()
+                    .baseAmountCollectionState
+                    ?.freshness,
+            ).isEqualTo(expectation.expectedFreshness)
+        }
     }
 
     @Test

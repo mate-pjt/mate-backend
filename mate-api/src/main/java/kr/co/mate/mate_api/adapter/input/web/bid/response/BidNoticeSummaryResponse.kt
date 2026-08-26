@@ -62,6 +62,8 @@ data class BidNoticeSummaryResponse(
     val basePrice: Long?,
     @field:Schema(description = "기초금액 공개 상태", example = "UNCHECKED")
     val baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus,
+    @field:Schema(description = "현재 기초금액 수집 진행 상태. 기존 공고 단위 목록에서는 null")
+    val baseAmountCollectionState: BidNoticeSectionCollectionState? = null,
     @field:Schema(description = "A 획득 상태", example = "WAITING_BASE_AMOUNT")
     val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
     @field:Schema(description = "낙찰하한율", example = "87.745")
