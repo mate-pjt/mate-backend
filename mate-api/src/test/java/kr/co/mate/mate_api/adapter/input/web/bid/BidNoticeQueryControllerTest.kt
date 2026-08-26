@@ -56,6 +56,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 
 @WebMvcTest(BidNoticeQueryController::class)
 @AutoConfigureMockMvc
@@ -100,6 +101,7 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.items[0].lowerBoundRate").value(87.745))
             .andExpect(jsonPath("$.data.items[0].lowerBoundRateStatus").value("PROVIDED"))
             .andExpect(jsonPath("$.data.items[0].baseAmountPublicationStatus").value("UNCHECKED"))
+            .andExpect(jsonPath("$.data.items[0].baseAmountCollectionState").value(nullValue()))
             .andExpect(jsonPath("$.data.items[0].aValueAcquisitionStatus").value("WAITING_BASE_AMOUNT"))
             .andExpect(jsonPath("$.data.page").value(1))
             .andExpect(jsonPath("$.data.size").value(10))
@@ -220,6 +222,15 @@ class BidNoticeQueryControllerTest {
                 lastSuccessfulAt = null,
                 sourceVersionAt = null,
             )
+        val baseAmountProcessing =
+            BidNoticeSectionCollectionState(
+                status = BidNoticeSectionCollectionStatus.PROCESSING,
+                reasonCode = BidNoticeSectionCollectionReasonCode.SOURCE_PROCESSING,
+                freshness = BidNoticeSectionFreshness.STALE,
+                lastAttemptedAt = OffsetDateTime.parse("2026-08-26T10:00:00+09:00"),
+                lastSuccessfulAt = OffsetDateTime.parse("2026-08-25T10:00:00+09:00"),
+                sourceVersionAt = OffsetDateTime.parse("2026-08-26T09:00:00+09:00"),
+            )
         doAnswer { invocation ->
             capturedQuery = invocation.getArgument(0)
             BidNoticeListResult(
@@ -242,6 +253,7 @@ class BidNoticeQueryControllerTest {
                             participationRegionStatus = BidNoticeEnrichmentStatus.NO_ROWS,
                             participationRegionCount = 0,
                             participationRegionCollectionState = succeeded,
+                            baseAmountCollectionState = baseAmountProcessing,
                             licenseLimitStatus = BidNoticeEnrichmentStatus.HAS_ROWS,
                             licenseLimitCollectionState = succeeded,
                         ),
@@ -264,6 +276,9 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.items[0].resultSummary.successfulBidAmount").value(1234.56))
             .andExpect(jsonPath("$.data.items[0].participationRegionStatus").value("NO_ROWS"))
             .andExpect(jsonPath("$.data.items[0].participationRegionCollectionState.status").value("SUCCEEDED"))
+            .andExpect(jsonPath("$.data.items[0].baseAmountCollectionState.status").value("PROCESSING"))
+            .andExpect(jsonPath("$.data.items[0].baseAmountCollectionState.reasonCode").value("SOURCE_PROCESSING"))
+            .andExpect(jsonPath("$.data.items[0].baseAmountCollectionState.freshness").value("STALE"))
             .andExpect(jsonPath("$.data.items[0].licenseLimitStatus").value("HAS_ROWS"))
 
         assertThat(requireNotNull(capturedQuery).view).isEqualTo(BidNoticeListView.RESULT)
@@ -706,6 +721,7 @@ class BidNoticeQueryControllerTest {
         participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
         participationRegionCount: Int = 0,
         participationRegionCollectionState: BidNoticeSectionCollectionState? = null,
+        baseAmountCollectionState: BidNoticeSectionCollectionState? = null,
         licenseLimitStatus: BidNoticeEnrichmentStatus? = null,
         licenseLimitCollectionState: BidNoticeSectionCollectionState? = null,
     ): BidNoticeSummaryResult =
@@ -730,6 +746,7 @@ class BidNoticeQueryControllerTest {
             participationRegionStatus = participationRegionStatus,
             participationRegionCount = participationRegionCount,
             participationRegionCollectionState = participationRegionCollectionState,
+            baseAmountCollectionState = baseAmountCollectionState,
             licenseLimitStatus = licenseLimitStatus,
             licenseLimitCollectionState = licenseLimitCollectionState,
             resultSummary = resultSummary,

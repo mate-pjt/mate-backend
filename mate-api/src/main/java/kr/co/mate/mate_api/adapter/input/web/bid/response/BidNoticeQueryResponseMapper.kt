@@ -175,6 +175,7 @@ internal fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
         estimatedPrice = estimatedPrice?.longValue(),
         basePrice = basePrice?.longValue(),
         baseAmountPublicationStatus = baseAmountPublicationStatus,
+        baseAmountCollectionState = baseAmountCollectionState,
         aValueAcquisitionStatus = aValueAcquisitionStatus,
         lowerBoundRate = lowerBoundRate,
         lowerBoundRateStatus = lowerBoundRate.toAvailabilityStatus(),

@@ -7,7 +7,7 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Component
 
-/** 공개 분류 행에 마지막 정상 제한값과 현재 수집 상태를 함께 붙인다. */
+/** 공개 분류 행에 마지막 정상 표시값과 현재 섹션별 수집 상태를 함께 붙인다. */
 @Component
 class PublicBidNoticeListRowProjector {
     fun project(
@@ -25,6 +25,8 @@ class PublicBidNoticeListRowProjector {
                             "공고 목록 수집 상태가 없습니다. id=${notice.id}",
                         )
                 result.copy(
+                    baseAmountCollectionState =
+                        BidNoticeSectionCollectionPolicy.project(facts.baseAmountCollectionFacts),
                     participationRegionStatus = notice.participationRegionPublishedStatus,
                     participationRegionCount = notice.participationRegions.size,
                     participationRegionCollectionState =
