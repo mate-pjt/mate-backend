@@ -12,8 +12,10 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegis
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindCompanyRegistrationConflictQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindOwnedCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.VerifiedCompanyRegistrationQueryPort
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoicePolicy
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
+import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -25,6 +27,7 @@ class GetCompanyRegistrationProposalService(
     private val reportQueryPort: SignupCompanyProfileReportQueryPort,
     private val profileResultFactory: SignupCompanyProfileResultFactory,
     private val conflictQueryPort: CompanyRegistrationConflictQueryPort,
+    private val verifiedCompanyQueryPort: VerifiedCompanyRegistrationQueryPort,
 ) : GetCompanyRegistrationProposalUseCase {
     private val conflictChoicePolicy = CompanyRegistrationConflictChoicePolicy()
 
@@ -40,6 +43,10 @@ class GetCompanyRegistrationProposalService(
         }
         val revision =
             snapshot.revision ?: throw MateException(CompanyRegistrationProposalErrorCode.NOT_READY)
+        // 이미 인증된 회사가 있으면 추가 등록 입력을 받지 않고 기존 회사 소속 신청으로 보낸다.
+        if (verifiedCompanyQueryPort.exists(snapshot.identity.businessNumber)) {
+            throw MateException(AccountBusinessConnectionErrorCode.COMPANY_ALREADY_VERIFIED)
+        }
         val primaryIndustry =
             snapshot.primaryIndustry?.let {
                 CompanyRegistrationProposalPrimaryIndustryResult(it.code, it.name)

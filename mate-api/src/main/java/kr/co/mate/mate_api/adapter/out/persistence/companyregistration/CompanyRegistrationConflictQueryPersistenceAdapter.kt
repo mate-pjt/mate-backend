@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationConflictQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationConflictReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindCompanyRegistrationConflictQuery
+import kr.co.mate.mate_api.application.port.out.companyregistration.VerifiedCompanyRegistrationQueryPort
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_IDENTITIES
@@ -16,7 +18,21 @@ import org.springframework.stereotype.Repository
 @Repository
 class CompanyRegistrationConflictQueryPersistenceAdapter(
     private val dsl: DSLContext,
-) : CompanyRegistrationConflictQueryPort {
+) : CompanyRegistrationConflictQueryPort,
+    VerifiedCompanyRegistrationQueryPort {
+    override fun exists(businessNumber: BusinessNumber): Boolean =
+        dsl.fetchExists(
+            dsl
+                .selectOne()
+                .from(BUSINESS_IDENTITIES)
+                .join(COMPANIES)
+                .on(COMPANIES.ID.eq(BUSINESS_IDENTITIES.VERIFIED_COMPANY_ID))
+                .where(BUSINESS_IDENTITIES.BUSINESS_NUMBER.eq(businessNumber.value))
+                .and(BUSINESS_IDENTITIES.STATUS.eq("VERIFIED"))
+                .and(COMPANIES.VERIFICATION_STATUS.eq("VERIFIED"))
+                .and(COMPANIES.DELETED_AT.isNull),
+        )
+
     override fun find(query: FindCompanyRegistrationConflictQuery): CompanyRegistrationConflictReadModel? {
         val company =
             dsl

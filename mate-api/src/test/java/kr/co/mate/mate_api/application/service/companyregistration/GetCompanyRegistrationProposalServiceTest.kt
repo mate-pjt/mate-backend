@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegis
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindCompanyRegistrationConflictQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindOwnedCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.VerifiedCompanyRegistrationQueryPort
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
@@ -16,6 +17,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposa
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadSnapshot
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
+import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -30,12 +32,14 @@ class GetCompanyRegistrationProposalServiceTest {
     private val queryPort = mock(CompanyRegistrationProposalQueryPort::class.java)
     private val reportQueryPort = mock(SignupCompanyProfileReportQueryPort::class.java)
     private val conflictQueryPort = mock(CompanyRegistrationConflictQueryPort::class.java)
+    private val verifiedCompanyQueryPort = mock(VerifiedCompanyRegistrationQueryPort::class.java)
     private val service =
         GetCompanyRegistrationProposalService(
             queryPort,
             reportQueryPort,
             SignupCompanyProfileResultFactory(),
             conflictQueryPort,
+            verifiedCompanyQueryPort,
         )
 
     @Test
@@ -97,6 +101,17 @@ class GetCompanyRegistrationProposalServiceTest {
         assertThat(conflict.existingCompanyName).isEqualTo("기존 회사")
         assertThat(conflict.allowedChoices).containsExactlyInAnyOrderElementsOf(CompanyRegistrationConflictChoice.entries)
         assertThat(conflict.toString()).doesNotContain("1234567891", "테스트대표")
+    }
+
+    @Test
+    fun `이미 인증된 회사가 있으면 추가 등록 입력 전에 기존 회사 소속 신청으로 보낸다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(PRIMARY_INDUSTRY))
+        `when`(verifiedCompanyQueryPort.exists(BusinessNumber("1234567891"))).thenReturn(true)
+
+        assertThatThrownBy { service.get(INPUT) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(AccountBusinessConnectionErrorCode.COMPANY_ALREADY_VERIFIED)
+            }
     }
 
     @Test
