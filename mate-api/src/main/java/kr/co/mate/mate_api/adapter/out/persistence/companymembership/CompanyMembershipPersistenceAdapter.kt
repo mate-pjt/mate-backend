@@ -69,6 +69,20 @@ class CompanyMembershipPersistenceAdapter(
         return findOne(COMPANY_MEMBERSHIPS.ID.eq(membershipId))
     }
 
+    override fun countActiveRepresentatives(companyId: Long): Int {
+        requirePositiveId(companyId, "회사 ID")
+        return dsl
+            .selectCount()
+            .from(COMPANY_MEMBERSHIPS)
+            .join(COMPANY_POSITIONS)
+            .on(COMPANY_POSITIONS.ID.eq(COMPANY_MEMBERSHIPS.POSITION_ID))
+            .and(COMPANY_POSITIONS.COMPANY_ID.eq(COMPANY_MEMBERSHIPS.COMPANY_ID))
+            .where(COMPANY_MEMBERSHIPS.COMPANY_ID.eq(companyId))
+            .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name))
+            .and(COMPANY_POSITIONS.TYPE.eq(CompanyPositionType.REPRESENTATIVE.name))
+            .fetchOne(0, Int::class.java) ?: 0
+    }
+
     override fun findByIdForUpdate(membershipId: Long): CompanyMembershipRecord? {
         requirePositiveId(membershipId, "회사 소속 ID")
         val membership =

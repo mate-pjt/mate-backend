@@ -1,0 +1,8 @@
+package kr.co.mate.mate_api.domain.notification
+
+enum class AccountNotificationType {
+    COMPANY_MEMBERSHIP_REQUEST_RECEIVED,
+    COMPANY_MEMBERSHIP_REQUEST_APPROVED,
+    COMPANY_MEMBERSHIP_REQUEST_REJECTED,
+    COMPANY_MEMBERSHIP_INVITATION_RECEIVED,
+}

@@ -65,6 +65,19 @@ class CompanyPositionPersistenceAdapter(
             .fetchOne()
             ?.toRecord()
 
+    override fun findActiveCustomByName(
+        companyId: Long,
+        name: String,
+    ): CompanyPositionRecord? =
+        dsl
+            .selectFrom(COMPANY_POSITIONS)
+            .where(COMPANY_POSITIONS.COMPANY_ID.eq(companyId))
+            .and(COMPANY_POSITIONS.TYPE.eq(CompanyPositionType.CUSTOM.name))
+            .and(COMPANY_POSITIONS.NAME.eq(name))
+            .and(COMPANY_POSITIONS.DELETED_AT.isNull)
+            .fetchOne()
+            ?.toRecord()
+
     override fun insertCustom(
         companyId: Long,
         name: String,

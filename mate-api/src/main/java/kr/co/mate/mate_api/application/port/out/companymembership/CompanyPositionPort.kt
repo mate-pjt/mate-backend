@@ -15,6 +15,11 @@ interface CompanyPositionPort {
 
     fun findRepresentative(companyId: Long): CompanyPositionRecord?
 
+    fun findActiveCustomByName(
+        companyId: Long,
+        name: String,
+    ): CompanyPositionRecord?
+
     fun insertCustom(
         companyId: Long,
         name: String,

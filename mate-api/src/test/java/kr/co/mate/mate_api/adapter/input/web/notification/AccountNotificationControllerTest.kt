@@ -1,0 +1,105 @@
+package kr.co.mate.mate_api.adapter.input.web.notification
+
+import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationCommand
+import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationUseCase
+import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
+import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationPageResult
+import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationResult
+import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationUseCase
+import kr.co.mate.mate_api.application.port.input.notification.MarkAccountNotificationReadCommand
+import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationPageQuery
+import kr.co.mate.mate_api.domain.notification.AccountNotificationType
+import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
+import kr.co.mate.mate_api.global.config.SecurityConfig
+import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
+import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.any
+import org.mockito.Mockito.doAnswer
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.context.annotation.Import
+import org.springframework.http.HttpHeaders
+import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.time.OffsetDateTime
+import java.util.UUID
+
+@WebMvcTest(AccountNotificationController::class)
+@AutoConfigureMockMvc
+@Import(SecurityConfig::class, AuthenticationCorsConfiguration::class, UserApiSecurityConfiguration::class)
+@TestPropertySource(
+    properties = [
+        "mate.internal-api.ingestion-token=operations-token",
+        "mate.internal-api.token-required=true",
+        "mate.auth.http.frontend-origin=https://app.mate.example",
+        "mate.auth.http.refresh-cookie-secure=true",
+        "mate.auth.http.refresh-origin-required=true",
+    ],
+)
+class AccountNotificationControllerTest {
+    @Autowired
+    private lateinit var mockMvc: MockMvc
+
+    @MockitoBean
+    private lateinit var authentication: AccessAuthenticationUseCase
+
+    @MockitoBean
+    private lateinit var useCase: AccountNotificationUseCase
+
+    @Test
+    fun `notification endpoints expose unread count and persisted read time`() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+        doAnswer { AccountNotificationPageResult(listOf(notification()), 0, 20, 1L, 4L) }
+            .`when`(useCase)
+            .findPage(anyPageQuery())
+        doAnswer { notification(NOW) }.`when`(useCase).markRead(anyReadCommand())
+
+        mockMvc
+            .perform(
+                get("/api/v1/me/notifications")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer token")
+                    .queryParam("unreadOnly", "true"),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.unreadCount").value(4))
+            .andExpect(jsonPath("$.data.content[0].type").value("COMPANY_MEMBERSHIP_REQUEST_APPROVED"))
+        mockMvc
+            .perform(patch("/api/v1/me/notifications/10/read").header(HttpHeaders.AUTHORIZATION, "Bearer token"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.readAt").value("2026-08-26T00:00:00Z"))
+    }
+
+    private fun notification(readAt: OffsetDateTime? = null) =
+        AccountNotificationResult(
+            10L,
+            AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_APPROVED,
+            20L,
+            NOW.minusMinutes(1),
+            readAt,
+        )
+
+    private fun anyAccessCommand(): AccessAuthenticationCommand {
+        any<AccessAuthenticationCommand>()
+        return AccessAuthenticationCommand("placeholder")
+    }
+
+    private fun anyPageQuery(): MyAccountNotificationPageQuery {
+        any<MyAccountNotificationPageQuery>()
+        return MyAccountNotificationPageQuery(1L, 0, 20, false)
+    }
+
+    private fun anyReadCommand(): MarkAccountNotificationReadCommand {
+        any<MarkAccountNotificationReadCommand>()
+        return MarkAccountNotificationReadCommand(1L, 10L)
+    }
+
+    private companion object {
+        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-26T00:00:00Z")
+        val PRINCIPAL = AccountPrincipal(1L, UUID.fromString("00000000-0000-0000-0000-000000000150"))
+    }
+}

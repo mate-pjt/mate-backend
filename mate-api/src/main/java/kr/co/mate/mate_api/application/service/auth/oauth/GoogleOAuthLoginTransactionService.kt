@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.auth.oauth
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleOAuthIdentity
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationTransactionPort
+import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityAuthenticationCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityPort
 import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedRefreshToken
 import kr.co.mate.mate_api.application.port.out.auth.socialsignup.SocialSignupTransactionInsertCommand
@@ -92,8 +93,11 @@ class GoogleOAuthLoginTransactionService(
             return GoogleOAuthLoginTransactionOutcome.AccountNotActive
         }
         val session = browserSessionIssuer.issue(account.id, sessionId, refreshToken, transactionNow)
-        if (!identityPort.updateLastAuthenticatedAt(storedIdentity.id, transactionNow)) {
-            throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "소셜 identity 인증 시각을 갱신하지 못했습니다.")
+        if (!identityPort.updateAfterAuthentication(
+                SocialIdentityAuthenticationCommand(storedIdentity.id, transactionNow, identity.verifiedEmail),
+            )
+        ) {
+            throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "소셜 identity 인증 결과를 갱신하지 못했습니다.")
         }
         completeAuthorization(transactionId, transactionNow)
         return GoogleOAuthLoginTransactionOutcome.ExistingAccount(account.id, session)

@@ -10,6 +10,18 @@ import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 class CompanyMembershipChangePolicy(
     private val roleResolver: CompanyRoleResolver = CompanyRoleResolver(),
 ) {
+    /** 새 구성원에게 actor가 실제로 보유한 leaf보다 넓은 권한이나 상위 ADMIN을 부여하지 못하게 한다. */
+    fun classifyNewMembershipGrant(
+        actorPermissions: CompanyPermissionSet,
+        requestedPermissions: CompanyPermissionSet,
+    ): CompanyMembershipChangeDecision {
+        if (!requestedPermissions.isSubsetOf(actorPermissions)) return CompanyMembershipChangeDecision.FORBIDDEN
+        if (roleResolver.resolve(requestedPermissions) == CompanyRole.ADMIN && !isAdmin(actorPermissions)) {
+            return CompanyMembershipChangeDecision.FORBIDDEN
+        }
+        return CompanyMembershipChangeDecision.DIRECT
+    }
+
     fun classifyPermissionChange(
         actorPermissions: CompanyPermissionSet,
         targetPermissions: CompanyPermissionSet,

@@ -30,6 +30,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
@@ -87,6 +88,10 @@ class SocialSignupTransactionServiceTest {
             verify(tokenIssuer).issue(anyAccessIssue())
             verify(signupPort).markConsumed(TICKET_ID, NOW)
         }
+        val identityCommand = ArgumentCaptor.forClass(SocialIdentityInsertCommand::class.java)
+        verify(identityPort).insertIfAbsent(identityCommand.capture() ?: identityInsertPlaceholder())
+        assertThat(identityCommand.value.verifiedEmail).isEqualTo(Email.of("verified@example.com"))
+        assertThat(identityCommand.value.verifiedEmailAt).isEqualTo(NOW.minusMinutes(1))
     }
 
     @Test
@@ -151,8 +156,18 @@ class SocialSignupTransactionServiceTest {
 
     private fun anyIdentityInsert(): SocialIdentityInsertCommand {
         any<SocialIdentityInsertCommand>()
-        return SocialIdentityInsertCommand(1L, SocialAuthProvider.GOOGLE, SUBJECT, NOW)
+        return identityInsertPlaceholder()
     }
+
+    private fun identityInsertPlaceholder() =
+        SocialIdentityInsertCommand(
+            1L,
+            SocialAuthProvider.GOOGLE,
+            SUBJECT,
+            NOW,
+            Email.of("verified@example.com"),
+            NOW,
+        )
 
     private fun anyAccessIssue(): AccessTokenIssueCommand {
         any<AccessTokenIssueCommand>()

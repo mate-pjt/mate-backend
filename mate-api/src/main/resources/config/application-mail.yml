@@ -20,6 +20,10 @@ management:
   health:
     mail:
       enabled: false
+mate:
+  company-membership:
+    invitation-mail:
+      from: ${MATE_INVITATION_MAIL_FROM:mate@localhost}
 
 ---
 spring:
@@ -51,6 +55,10 @@ management:
   health:
     mail:
       enabled: true
+mate:
+  company-membership:
+    invitation-mail:
+      from: ${MATE_INVITATION_MAIL_FROM}
 
 ---
 spring:
@@ -82,6 +90,10 @@ management:
   health:
     mail:
       enabled: true
+mate:
+  company-membership:
+    invitation-mail:
+      from: ${MATE_INVITATION_MAIL_FROM}
 
 ---
 spring:
@@ -104,3 +116,7 @@ management:
   health:
     mail:
       enabled: false
+mate:
+  company-membership:
+    invitation-mail:
+      from: test@mate.local

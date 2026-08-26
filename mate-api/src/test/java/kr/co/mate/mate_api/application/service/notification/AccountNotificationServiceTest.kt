@@ -1,0 +1,88 @@
+package kr.co.mate.mate_api.application.service.notification
+
+import kr.co.mate.mate_api.application.port.input.notification.MarkAccountNotificationReadCommand
+import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationPageQuery
+import kr.co.mate.mate_api.application.port.out.account.AccountPort
+import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationMarkReadCommand
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPageReadModel
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPageReadQuery
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationRecord
+import kr.co.mate.mate_api.domain.account.enums.AccountStatus
+import kr.co.mate.mate_api.domain.common.vo.Email
+import kr.co.mate.mate_api.domain.notification.AccountNotificationType
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
+import java.time.Clock
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+
+class AccountNotificationServiceTest {
+    private val accounts = mock(AccountPort::class.java)
+    private val notifications = mock(AccountNotificationPort::class.java)
+    private val service = AccountNotificationService(accounts, notifications, CLOCK)
+
+    @Test
+    fun `page returns unread count independently from the selected filter page`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        val query = AccountNotificationPageReadQuery(ACCOUNT_ID, 0, 20, true)
+        `when`(notifications.findPage(query)).thenReturn(AccountNotificationPageReadModel(listOf(notification()), 1L, 4L))
+
+        val result = service.findPage(MyAccountNotificationPageQuery(ACCOUNT_ID, 0, 20, true))
+
+        assertThat(result.content).hasSize(1)
+        assertThat(result.totalElements).isEqualTo(1L)
+        assertThat(result.unreadCount).isEqualTo(4L)
+    }
+
+    @Test
+    fun `mark read only changes the authenticated account notification and returns persisted time`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        val unread = notification()
+        val read = unread.copy(readAt = NOW)
+        `when`(notifications.findById(NOTIFICATION_ID)).thenReturn(unread, read)
+        `when`(notifications.markRead(AccountNotificationMarkReadCommand(NOTIFICATION_ID, ACCOUNT_ID, NOW))).thenReturn(true)
+
+        val result = service.markRead(MarkAccountNotificationReadCommand(ACCOUNT_ID, NOTIFICATION_ID))
+
+        assertThat(result.readAt).isEqualTo(NOW)
+        verify(notifications).markRead(AccountNotificationMarkReadCommand(NOTIFICATION_ID, ACCOUNT_ID, NOW))
+    }
+
+    private fun account() =
+        AccountRecord(
+            ACCOUNT_ID,
+            Email.of("contact@example.com"),
+            "사용자",
+            null,
+            null,
+            null,
+            false,
+            AccountStatus.ACTIVE,
+            NOW.minusDays(1),
+            NOW.minusDays(1),
+            null,
+        )
+
+    private fun notification() =
+        AccountNotificationRecord(
+            NOTIFICATION_ID,
+            ACCOUNT_ID,
+            AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_APPROVED,
+            88L,
+            NOW.minusMinutes(1),
+            null,
+        )
+
+    private companion object {
+        const val ACCOUNT_ID = 10L
+        const val NOTIFICATION_ID = 20L
+        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-26T00:00:00Z")
+        val CLOCK: Clock = Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC)
+    }
+}
