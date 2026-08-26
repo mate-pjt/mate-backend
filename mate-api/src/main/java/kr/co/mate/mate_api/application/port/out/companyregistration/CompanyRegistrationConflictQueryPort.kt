@@ -7,6 +7,11 @@ fun interface CompanyRegistrationConflictQueryPort {
     fun find(query: FindCompanyRegistrationConflictQuery): CompanyRegistrationConflictReadModel?
 }
 
+/** 증명서 확인 화면을 열기 전에 같은 사업자번호의 인증 회사 존재 여부를 확인한다. */
+fun interface VerifiedCompanyRegistrationQueryPort {
+    fun exists(businessNumber: BusinessNumber): Boolean
+}
+
 /** 사업자번호와 현재 사용자만으로 충돌 조회 범위를 제한한다. */
 data class FindCompanyRegistrationConflictQuery(
     val accountId: Long,

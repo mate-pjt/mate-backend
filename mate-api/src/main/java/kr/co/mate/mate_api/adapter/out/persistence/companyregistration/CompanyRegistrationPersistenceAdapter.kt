@@ -145,15 +145,18 @@ class CompanyRegistrationPersistenceAdapter(
         val selectedIndustry = tx.lockAndResolvePrimaryIndustry(proposal.result, command)
         val lockedConnections = tx.lockAffectedConnections(command.accountId, current.identity.businessNumber)
         val terminalConnections = classifyConnections(lockedConnections, command.accountId, current.identity.businessNumber)
-        // 새 회사를 만드는 선택만 자신의 완료된 수집 결과를 옮기고, 기존 회사 재사용은 수집 작업만 종료한다.
+        // 사업자번호 조회로 시작한 경우에만 완료된 회사정보 보강 결과를 옮긴다.
+        // 증명서 업로드로 시작한 경우에는 별도 보강 작업이 없으므로 확인된 증명서 정보만으로 회사를 만든다.
         val lockedPromotion =
             if (registrationPlan is RegistrationPlan.CreateVerified) {
-                profilePromotionCoordinator.lockAndValidate(
-                    tx = tx,
-                    uploaderConnectionId = terminalConnections.claimedConnectionId,
-                    uploaderAccountId = command.accountId,
-                    competingConnectionIds = terminalConnections.clearedConnectionIds,
-                ) ?: abort(CompanyRegistrationPersistenceOutcome.SignupEnrichmentNotReady)
+                terminalConnections.claimedConnectionId?.let { connectionId ->
+                    profilePromotionCoordinator.lockAndValidate(
+                        tx = tx,
+                        uploaderConnectionId = connectionId,
+                        uploaderAccountId = command.accountId,
+                        competingConnectionIds = terminalConnections.clearedConnectionIds,
+                    ) ?: abort(CompanyRegistrationPersistenceOutcome.SignupEnrichmentNotReady)
+                }
             } else {
                 null
             }
@@ -173,7 +176,7 @@ class CompanyRegistrationPersistenceAdapter(
                         command = command,
                         identity = current.identity,
                         selectedIndustry = selectedIndustry,
-                        lockedPromotion = requireNotNull(lockedPromotion),
+                        lockedPromotion = lockedPromotion,
                         sourceCompanyId = registrationPlan.sourceCompanyId,
                         registeredAt = registeredAt,
                     )
@@ -305,7 +308,7 @@ class CompanyRegistrationPersistenceAdapter(
         command: RegisterVerifiedCompanyPersistenceCommand,
         identity: OfficialIdentity,
         selectedIndustry: ResolvedPrimaryIndustry,
-        lockedPromotion: LockedCompanyRegistrationProfilePromotion,
+        lockedPromotion: LockedCompanyRegistrationProfilePromotion?,
         sourceCompanyId: Long?,
         registeredAt: OffsetDateTime,
     ): RegistrationWriteResult {
@@ -318,15 +321,19 @@ class CompanyRegistrationPersistenceAdapter(
                 positionSelection = command.positionSelection,
                 now = registeredAt,
             )
-        profilePromotionCoordinator.promote(
-            tx = this,
-            locked = lockedPromotion,
-            accountId = command.accountId,
-            companyId = companyId,
-            businessNumber = identity.businessNumber.value,
-            primaryIndustryId = selectedIndustry.industryId,
-            now = registeredAt,
-        )
+        if (lockedPromotion == null) {
+            primaryConfirmationWriter.confirm(this, companyId, selectedIndustry.industryId, command.accountId, registeredAt)
+        } else {
+            profilePromotionCoordinator.promote(
+                tx = this,
+                locked = lockedPromotion,
+                accountId = command.accountId,
+                companyId = companyId,
+                businessNumber = identity.businessNumber.value,
+                primaryIndustryId = selectedIndustry.industryId,
+                now = registeredAt,
+            )
+        }
         val conflict =
             sourceCompanyId?.let {
                 conflictWriter.createCase(

@@ -129,6 +129,37 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `증명서 업로드 가입은 별도 회사정보 보강 작업 없이 확인된 정보로 회사를 만든다`() {
+        val fixture = insertAcceptedProposal("document-only@example.com", withConnection = false)
+
+        val outcome = port.register(command(fixture))
+
+        assertThat(outcome).isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
+        val registered = outcome as CompanyRegistrationPersistenceOutcome.Registered
+        assertThat(count("companies")).isEqualTo(1)
+        assertThat(count("company_memberships")).isEqualTo(1)
+        assertThat(count("company_registration_requests")).isEqualTo(1)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*) = 1
+                FROM company_industries
+                WHERE company_id = ?
+                  AND industry_id = ?
+                  AND is_primary = TRUE
+                  AND value_source = 'USER_CONFIRMED'
+                  AND deleted_at IS NULL
+                """.trimIndent(),
+                Boolean::class.java,
+                registered.companyId,
+                fixture.primaryIndustryId,
+            ),
+        ).isTrue()
+        assertThat(count("account_business_connections")).isZero()
+        assertThat(versionStatus(fixture.versionId)).isEqualTo("VERIFIED")
+    }
+
+    @Test
     fun `대표자가 아니면 system 대표자와 선택한 custom 직급을 만들고 최초 full permission ADMIN을 배정한다`() {
         val fixture = insertAcceptedProposal("custom-position@example.com")
 

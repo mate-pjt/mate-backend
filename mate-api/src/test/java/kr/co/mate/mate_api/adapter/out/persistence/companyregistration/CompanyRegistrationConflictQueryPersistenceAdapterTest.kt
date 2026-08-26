@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationConflictQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindCompanyRegistrationConflictQuery
+import kr.co.mate.mate_api.application.port.out.companyregistration.VerifiedCompanyRegistrationQueryPort
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import org.assertj.core.api.Assertions.assertThat
@@ -20,6 +21,8 @@ import java.time.OffsetDateTime
 @Import(TestcontainersConfiguration::class)
 class CompanyRegistrationConflictQueryPersistenceAdapterTest {
     @Autowired private lateinit var port: CompanyRegistrationConflictQueryPort
+
+    @Autowired private lateinit var verifiedCompanyPort: VerifiedCompanyRegistrationQueryPort
 
     @Autowired private lateinit var jdbc: JdbcTemplate
 
@@ -63,6 +66,23 @@ class CompanyRegistrationConflictQueryPersistenceAdapterTest {
         assertThat(outsider.canManageVerification).isFalse()
     }
 
+    @Test
+    fun `같은 사업자번호의 활성 인증 회사가 있을 때만 인증 회사 존재로 판단한다`() {
+        val verifiedBusinessNumber = BusinessNumber("4600000002")
+        val verifiedCompanyId = insertVerifiedCompany(verifiedBusinessNumber.value)
+        jdbc.update(
+            "INSERT INTO business_identities(business_number,status,verified_company_id,created_at,updated_at) " +
+                "VALUES (?,'VERIFIED',?,?,?)",
+            verifiedBusinessNumber.value,
+            verifiedCompanyId,
+            NOW,
+            NOW,
+        )
+
+        assertThat(verifiedCompanyPort.exists(verifiedBusinessNumber)).isTrue()
+        assertThat(verifiedCompanyPort.exists(BusinessNumber("4600000003"))).isFalse()
+    }
+
     private fun insertAccount(email: String): Long =
         requireNotNull(
             jdbc.queryForObject(
@@ -79,6 +99,22 @@ class CompanyRegistrationConflictQueryPersistenceAdapterTest {
                     "VALUES ('CLIENT','미인증 회사',?,'UNVERIFIED',?,?) RETURNING id",
                 Long::class.java,
                 businessNumber,
+                NOW,
+                NOW,
+            ),
+        )
+
+    private fun insertVerifiedCompany(businessNumber: String): Long =
+        requireNotNull(
+            jdbc.queryForObject(
+                "INSERT INTO companies(" +
+                    "type,company_name,business_number,representative_name,opening_date,verification_status," +
+                    "verified_at,verification_evidence_purged_at,created_at,updated_at" +
+                    ") VALUES ('CLIENT','인증 회사',?,'대표자','2020-01-01','VERIFIED',?,?,?,?) RETURNING id",
+                Long::class.java,
+                businessNumber,
+                NOW,
+                NOW,
                 NOW,
                 NOW,
             ),
