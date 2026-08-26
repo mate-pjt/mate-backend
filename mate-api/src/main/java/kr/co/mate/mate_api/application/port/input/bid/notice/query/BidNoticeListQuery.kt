@@ -4,14 +4,18 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeAmountType
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeDateType
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeJointContract
 import java.time.LocalDate
 
 /**
  * 공고 목록 조회 use case 입력이다.
  *
- * Web request DTO에서 검증과 정규화를 거친 뒤 service로 전달된다.
+ * Web request DTO에서 검증과 정규화를 거친 뒤 service로 전달되며, `view`가 없으면 기존 공고 단위 조회 계약을 유지한다.
  */
 data class BidNoticeListQuery(
+    val view: BidNoticeListView? = null,
     val keyword: String? = null,
     val bidTypes: Set<BidType> = emptySet(),
     val statuses: Set<BidNoticeStatus> = emptySet(),
@@ -25,6 +29,14 @@ data class BidNoticeListQuery(
     val bidCloseTo: LocalDate? = null,
     val estimatedPriceMin: Long? = null,
     val estimatedPriceMax: Long? = null,
+    val dateType: PersonalBidNoticeDateType? = null,
+    val dateFrom: LocalDate? = null,
+    val dateTo: LocalDate? = null,
+    val amountType: PersonalBidNoticeAmountType? = null,
+    val amountMin: Long? = null,
+    val amountMax: Long? = null,
+    val regionOnly: Boolean = false,
+    val jointContract: PersonalBidNoticeJointContract = PersonalBidNoticeJointContract.ALL,
     val page: Int = DEFAULT_PAGE,
     val size: Int = DEFAULT_SIZE,
     val sort: BidNoticeListSort = BidNoticeListSort.BID_CLOSE_ASC,
@@ -34,6 +46,13 @@ data class BidNoticeListQuery(
         const val DEFAULT_SIZE = 20
         const val MAX_SIZE = 100
     }
+}
+
+/** 분류 행 기준으로 조회할 진행 중 공고 목록 종류다. */
+enum class BidNoticeListView {
+    ALL,
+    CLOSING_SOON,
+    RESULT,
 }
 
 /**
@@ -48,4 +67,5 @@ enum class BidNoticeListSort(
     NOTICE_PUBLISHED_DESC("noticePublishedAt,desc"),
     ESTIMATED_PRICE_ASC("estimatedPrice,asc"),
     ESTIMATED_PRICE_DESC("estimatedPrice,desc"),
+    RESULT_OPEN_DESC("openAt,desc"),
 }

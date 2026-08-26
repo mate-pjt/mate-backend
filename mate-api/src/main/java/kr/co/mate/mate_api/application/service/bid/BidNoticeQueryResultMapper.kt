@@ -4,10 +4,14 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeList
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeClassificationScope
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListRowKind
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListRowResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeResultSummaryResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.IndustrySummaryResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.ParticipationRegionSummaryResult
+import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowPageQuery
+import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowPageReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDisplayFactsReadModel
@@ -17,6 +21,7 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeParti
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeResultSummaryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelection
+import kr.co.mate.mate_api.domain.common.vo.Money
 import java.time.OffsetDateTime
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailInputQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailPortQuery
@@ -47,6 +52,21 @@ internal fun BidNoticeListQuery.toPageQuery(requestedAt: OffsetDateTime): BidNot
         requestedAt = requestedAt,
     )
 
+/** 분류 행 목록 입력을 기존 공고 조건과 행별 조건으로 나눠 persistence port에 전달한다. */
+internal fun BidNoticeListQuery.toPublicRowPageQuery(requestedAt: OffsetDateTime): PublicBidNoticeListRowPageQuery =
+    PublicBidNoticeListRowPageQuery(
+        noticeQuery = toPageQuery(requestedAt),
+        view = requireNotNull(view) { "분류 행 목록에는 view가 필요합니다." },
+        dateType = dateType,
+        dateFrom = dateFrom,
+        dateTo = dateTo,
+        amountType = amountType,
+        amountMin = amountMin,
+        amountMax = amountMax,
+        regionOnly = regionOnly,
+        jointContract = jointContract,
+    )
+
 /**
  * 상세 조회 use case query를 persistence port query로 바꾼다.
  *
@@ -63,6 +83,27 @@ internal fun BidNoticeDetailInputQuery.toDetailPortQuery(): BidNoticeDetailPortQ
 internal fun BidNoticePageResult.toListResult(): BidNoticeListResult =
     BidNoticeListResult(
         items = items.map { it.toSummaryResult() },
+        page = page,
+        size = size,
+        totalElements = totalElements,
+    )
+
+/** 분류 행 page를 기존 공개 요약과 추가된 행 정보로 변환한다. */
+internal fun PublicBidNoticeListRowPageReadModel.toListResult(): BidNoticeListResult =
+    BidNoticeListResult(
+        items =
+            items.map { item ->
+                item.notice.toSummaryResult().copy(
+                    resultSummary = item.resultSummary?.toSummaryResult(),
+                    row =
+                        BidNoticeListRowResult(
+                            kind = if (item.bidClsfcNo == null) BidNoticeListRowKind.NOTICE else BidNoticeListRowKind.CLASSIFICATION,
+                            bidClsfcNo = item.bidClsfcNo,
+                            knownClassificationCount = item.knownClassificationCount,
+                            baseAmount = item.baseAmount?.let { Money.wons(it) },
+                        ),
+                )
+            },
         page = page,
         size = size,
         totalElements = totalElements,
@@ -97,6 +138,7 @@ internal fun BidNoticeSummaryReadModel.toSummaryResult(): BidNoticeSummaryResult
         aValueAcquisitionStatus = aValueAcquisitionStatus,
         lowerBoundRate = lowerBoundRate,
         participationRegionStatus = participationRegionStatus,
+        participationRegionCount = participationRegions.size,
         participationRegionDisplayName = participationRegionDisplayName,
         participationRegions = participationRegions.map { it.toSummaryResult() },
         representativeIndustry = industries.firstOrNull()?.toSummaryResult(),
@@ -314,7 +356,10 @@ private fun BidNoticeIndustryReadModel.toSummaryResult(): IndustrySummaryResult 
 private fun BidNoticeResultSummaryReadModel.toSummaryResult(): BidNoticeResultSummaryResult =
     BidNoticeResultSummaryResult(
         bidResultId = bidResultId,
+        rebidNo = rebidNo,
         status = status,
+        plannedOpenAt = plannedOpenAt,
+        actualOpenAt = actualOpenAt,
         winnerName = winnerName,
         successfulBidAmount = successfulBidAmount,
         successfulBidRate = successfulBidRate,

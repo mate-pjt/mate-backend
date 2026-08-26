@@ -1,7 +1,10 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyCommand
+import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyUseCase
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnverifiedCompanyPersistenceCommand
+import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSourceQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboardingRequestDigester
@@ -33,6 +36,12 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
 
+    @Autowired
+    private lateinit var regionSourceQueryPort: UnverifiedCompanyRegionSourceQueryPort
+
+    @Autowired
+    private lateinit var registerUseCase: RegisterUnverifiedCompanyUseCase
+
     private val digester = CompanyOnboardingRequestDigester()
 
     @BeforeEach
@@ -58,9 +67,16 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
             BASE_TIME,
         )
 
+        val regionSource = requireNotNull(regionSourceQueryPort.find(fixture.accountId, fixture.connectionId))
+        assertThat(regionSource.baseAddress).isEqualTo("서울특별시 강남구 테헤란로 1")
+        assertThat(regionSource.observedAt).isEqualTo(BASE_TIME.plusSeconds(1))
+
         val outcome = port.register(command(fixture)) as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
 
         assertThat(outcome.replayed).isFalse()
+        val claimedRegionSource = requireNotNull(regionSourceQueryPort.find(fixture.accountId, fixture.connectionId))
+        assertThat(claimedRegionSource.baseAddress).isEqualTo(regionSource.baseAddress)
+        assertThat(claimedRegionSource.observedAt).isEqualTo(regionSource.observedAt)
         assertThat(
             jdbcTemplate.queryForObject(
                 """
@@ -69,6 +85,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
                        AND c.representative_name IS NULL
                        AND c.opening_date IS NULL
                        AND c.preferred_bid_notice_amount_range = 'ANY'
+                       AND c.region_id = ?
                        AND i.unverified_company_id = c.id
                        AND connection.status = 'CLAIMED'
                        AND position.type = 'REPRESENTATIVE'
@@ -83,6 +100,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
                 WHERE c.id=?
                 """.trimIndent(),
                 Boolean::class.java,
+                regionId("11680"),
                 fixture.connectionId,
                 outcome.companyId,
             ),
@@ -95,6 +113,26 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
                 legacyJobId,
             ),
         ).isEqualTo("CANCELLED")
+    }
+
+    @Test
+    fun `지역 계산 뒤 회사 기본정보가 바뀌면 주소와 지역을 섞어 저장하지 않는다`() {
+        val fixture = insertFixture("stale-region@example.com", BUSINESS_NUMBER, "테스트 회사")
+        val command = command(fixture)
+        jdbcTemplate.update(
+            """
+            UPDATE account_business_connection_company_profiles
+            SET observed_at = ?, updated_at = ?
+            WHERE connection_id = ?
+            """.trimIndent(),
+            BASE_TIME.plusSeconds(2),
+            BASE_TIME.plusSeconds(2),
+            fixture.connectionId,
+        )
+
+        assertThat(port.register(command)).isEqualTo(UnverifiedCompanyRegistrationPersistenceOutcome.StateConflict)
+        assertThat(count("companies")).isZero()
+        assertThat(connectionStatus(fixture.connectionId)).isEqualTo("ACTIVE")
     }
 
     @Test
@@ -197,6 +235,29 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
         assertThat(replay).isEqualTo(first.copy(replayed = true))
         assertThat(conflict).isEqualTo(UnverifiedCompanyRegistrationPersistenceOutcome.IdempotencyConflict)
         assertThat(count("companies")).isEqualTo(1)
+    }
+
+    @Test
+    fun `application은 성공 뒤 CLAIMED 연결의 같은 요청을 원래 등록 결과로 다시 반환한다`() {
+        val fixture = insertFixture("application-replay@example.com", BUSINESS_NUMBER, "테스트 회사")
+        val command =
+            RegisterUnverifiedCompanyCommand(
+                accountId = fixture.accountId,
+                idempotencyKey = UUID.randomUUID(),
+                connectionId = fixture.connectionId,
+                preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.ANY,
+                representative = true,
+                positionName = null,
+            )
+
+        val first = registerUseCase.register(command)
+        val replay = registerUseCase.register(command)
+
+        assertThat(replay).isEqualTo(first)
+        assertThat(connectionStatus(fixture.connectionId)).isEqualTo("CLAIMED")
+        assertThat(count("companies")).isEqualTo(1)
+        assertThat(count("company_memberships")).isEqualTo(1)
+        assertThat(count("unverified_company_registration_requests")).isEqualTo(1)
     }
 
     @Test
@@ -314,8 +375,8 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
         jdbcTemplate.update(
             """
             INSERT INTO account_business_connection_company_profiles
-                (connection_id,lookup_status,company_name,observed_at,created_at,updated_at)
-            VALUES (?, 'REGISTERED', ?, ?, ?, ?)
+                (connection_id,lookup_status,company_name,base_address,observed_at,created_at,updated_at)
+            VALUES (?, 'REGISTERED', ?, '서울특별시 강남구 테헤란로 1', ?, ?, ?)
             """.trimIndent(),
             connectionId,
             companyName,
@@ -482,6 +543,8 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
             idempotencyKey = key,
             requestDigest = digester.digestUnverifiedRegistration(fixture.connectionId, preferred, selection),
             connectionId = fixture.connectionId,
+            expectedProfileObservedAt = BASE_TIME.plusSeconds(1),
+            regionId = regionId("11680"),
             preferredBidNoticeAmountRange = preferred,
             positionSelection = selection,
         )
@@ -493,6 +556,15 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
                 "SELECT status FROM account_business_connections WHERE id=?",
                 String::class.java,
                 connectionId,
+            ),
+        )
+
+    private fun regionId(code: String): Long =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT id FROM regions WHERE code = ? AND deleted_at IS NULL",
+                Long::class.java,
+                code,
             ),
         )
 

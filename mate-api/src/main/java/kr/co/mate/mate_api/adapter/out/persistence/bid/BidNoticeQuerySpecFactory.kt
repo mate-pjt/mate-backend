@@ -5,14 +5,9 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNotic
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentConditionBuilder
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
-import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
 import org.jooq.Condition
 import org.jooq.SortField
-import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
 import java.time.Clock
 import java.time.LocalDate
@@ -22,6 +17,8 @@ import java.time.OffsetDateTime
 @Component
 class BidNoticeQuerySpecFactory(
     private val clock: Clock,
+    private val commonConditionFactory: BidNoticeCommonConditionFactory,
+    private val progressConditionFactory: BidNoticeProgressConditionFactory,
     private val adminFilterFactory: AdminBidNoticeFilterConditionFactory,
     private val finalIndustryConditionBuilder: BidNoticeFinalIndustryConditionBuilder,
     private val participationRegionConditionBuilder: BidNoticeParticipationRegionCurrentConditionBuilder,
@@ -31,35 +28,23 @@ class BidNoticeQuerySpecFactory(
         query: BidNoticePageQuery,
         baseAmountAggregate: AdminBidNoticeBaseAmountAggregate?,
     ): Condition {
-        var condition = BID_NOTICES.DELETED_AT.isNull
-
-        query.normalizedKeyword()?.let { keyword ->
-            condition =
-                condition.and(
-                    BID_NOTICES.NOTICE_NAME
-                        .containsIgnoreCase(keyword)
-                        .or(BID_NOTICES.ORDER_AGENCY_NAME.containsIgnoreCase(keyword))
-                        .or(BID_NOTICES.DEMAND_AGENCY_NAME.containsIgnoreCase(keyword))
-                        .or(BID_NOTICES.BID_NTCE_NO.containsIgnoreCase(keyword)),
-                )
-        }
-        if (query.bidTypes.isNotEmpty()) {
-            condition = condition.and(BID_NOTICES.BID_TYPE.`in`(query.bidTypes.map { it.name }))
-        }
+        var condition = commonConditionFactory.condition(query.keyword, query.bidTypes, query.contractMethods)
         if (query.statuses.isNotEmpty()) {
             condition = condition.and(BID_NOTICES.STATUS.`in`(query.statuses.map { it.name }))
         }
         if (query.progressStates.isNotEmpty()) {
-            condition = condition.and(query.progressStates.map { progressCondition(query, it) }.reduce(Condition::or))
+            condition =
+                condition.and(
+                    query.progressStates
+                        .map { progressConditionFactory.condition(it, query.requestedAt) }
+                        .reduce(Condition::or),
+                )
         }
         if (query.regionCodes.isNotEmpty()) {
             condition = condition.and(participationRegionConditionBuilder.codeExists(query.regionCodes))
         }
         if (query.industryCodes.isNotEmpty()) {
             condition = condition.and(finalIndustryConditionBuilder.codeExists(query.industryCodes))
-        }
-        if (query.contractMethods.isNotEmpty()) {
-            condition = condition.and(BID_NOTICES.CONTRACT_METHOD.`in`(query.contractMethods.map { it.name }))
         }
         query.noticePublishedFrom?.let { condition = condition.and(BID_NOTICES.NOTICE_PUBLISHED_AT.ge(it.startOfDay())) }
         query.noticePublishedTo?.let { condition = condition.and(BID_NOTICES.NOTICE_PUBLISHED_AT.lt(it.nextDayStart())) }
@@ -88,54 +73,11 @@ class BidNoticeQuerySpecFactory(
                     listOf(BID_NOTICES.ESTIMATED_PRICE.asc().nullsLast(), BID_NOTICES.ID.desc())
                 BidNoticeListSort.ESTIMATED_PRICE_DESC ->
                     listOf(BID_NOTICES.ESTIMATED_PRICE.desc().nullsLast(), BID_NOTICES.ID.desc())
+                BidNoticeListSort.RESULT_OPEN_DESC ->
+                    throw IllegalArgumentException("결과 개찰일 정렬은 분류 행 목록에서만 사용합니다.")
             }
-
-    private fun progressCondition(
-        query: BidNoticePageQuery,
-        state: BidNoticeProgressState,
-    ): Condition {
-        val cancelled = BID_NOTICES.STATUS.eq(BidNoticeStatus.CANCELLED.name)
-        val resultAvailable = activeResultExistsCondition()
-        val notCancelledWithoutResult = cancelled.not().and(resultAvailable.not())
-        val notStarted = BID_NOTICES.BID_BEGIN_DATE.isNotNull.and(BID_NOTICES.BID_BEGIN_DATE.gt(query.requestedAt))
-        val started = BID_NOTICES.BID_BEGIN_DATE.isNull.or(BID_NOTICES.BID_BEGIN_DATE.le(query.requestedAt))
-        val accepting = BID_NOTICES.BID_END_DATE.isNull.or(BID_NOTICES.BID_END_DATE.gt(query.requestedAt))
-
-        return when (state) {
-            BidNoticeProgressState.CANCELLED -> cancelled
-            BidNoticeProgressState.RESULT_AVAILABLE -> cancelled.not().and(resultAvailable)
-            BidNoticeProgressState.UPCOMING -> notCancelledWithoutResult.and(notStarted)
-            BidNoticeProgressState.OPEN -> notCancelledWithoutResult.and(started).and(accepting)
-            BidNoticeProgressState.CLOSED ->
-                notCancelledWithoutResult
-                    .and(started)
-                    .and(BID_NOTICES.BID_END_DATE.isNotNull)
-                    .and(BID_NOTICES.BID_END_DATE.le(query.requestedAt))
-        }
-    }
-
-    private fun activeResultExistsCondition(): Condition =
-        DSL.exists(
-            DSL
-                .selectOne()
-                .from(BID_NOTICE_RESULTS)
-                .where(BID_NOTICE_RESULTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .and(BID_NOTICE_RESULTS.RESULT_STATUS.`in`(RESULT_AVAILABLE_BID_NOTICE_STATUSES.map { it.name }))
-                .and(BID_NOTICE_RESULTS.DELETED_AT.isNull),
-        )
-
-    private fun BidNoticePageQuery.normalizedKeyword(): String? = keyword?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun LocalDate.startOfDay(): OffsetDateTime = atStartOfDay(clock.zone).toOffsetDateTime()
 
     private fun LocalDate.nextDayStart(): OffsetDateTime = plusDays(1).atStartOfDay(clock.zone).toOffsetDateTime()
 }
-
-internal val RESULT_AVAILABLE_BID_NOTICE_STATUSES =
-    setOf(
-        BidNoticeResultStatus.OPENED,
-        BidNoticeResultStatus.AWARD_PENDING,
-        BidNoticeResultStatus.AWARDED,
-        BidNoticeResultStatus.UNSUCCESSFUL,
-        BidNoticeResultStatus.REBID,
-    )

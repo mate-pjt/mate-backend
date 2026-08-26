@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import io.swagger.v3.oas.annotations.media.Schema
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
@@ -67,8 +68,12 @@ data class BidNoticeSummaryResponse(
     val lowerBoundRate: BigDecimal?,
     @field:Schema(description = "나라장터 낙찰하한율 제공 상태", example = "PROVIDED")
     val lowerBoundRateStatus: BidNoticeLowerBoundRateStatus,
-    @field:Schema(description = "참가가능지역 수집 상태", example = "HAS_ROWS")
+    @field:Schema(description = "마지막으로 정상 확인한 참가가능지역 게시 결과", example = "HAS_ROWS")
     val participationRegionStatus: BidNoticeEnrichmentStatus,
+    @field:Schema(description = "마지막 정상 게시에 포함된 참가가능지역 수", example = "2")
+    val participationRegionCount: Int,
+    @field:Schema(description = "현재 참가가능지역 수집 진행 상태. 기존 공고 단위 목록에서는 null")
+    val participationRegionCollectionState: BidNoticeSectionCollectionState?,
     @field:Schema(description = "목록 화면 표시용 참가가능지역 문구. NO_ROWS이면 지역 제한 없음으로 내려간다.", example = "대전광역시 외 1개")
     val participationRegionDisplayName: String?,
     @field:Schema(description = "목록 화면에 표시할 참가가능지역 목록")
@@ -77,13 +82,31 @@ data class BidNoticeSummaryResponse(
     val representativeIndustry: IndustrySummaryResponse?,
     @field:Schema(description = "공고에 연결된 distinct 업종 수", example = "2")
     val industryCount: Int,
+    @field:Schema(description = "마지막 정상 업종 게시 결과", example = "HAS_ROWS")
+    val licenseLimitStatus: BidNoticeEnrichmentStatus?,
+    @field:Schema(description = "현재 업종 수집 진행 상태. 기존 공고 단위 목록에서는 null")
+    val licenseLimitCollectionState: BidNoticeSectionCollectionState?,
     @field:Schema(description = "최신 개찰·낙찰 결과 요약")
     val resultSummary: BidNoticeResultSummaryResponse?,
+    @field:Schema(description = "분류 행 목록에서만 제공하는 현재 행 정보")
+    val row: BidNoticeListRowResponse?,
 )
 
+/** 공개 목록의 한 카드가 공고 전체인지 특정 분류인지와 그 분류의 기초금액을 알려준다. */
+data class BidNoticeListRowResponse(
+    val kind: kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListRowKind,
+    val bidClsfcNo: String?,
+    val knownClassificationCount: Int,
+    val baseAmount: Long?,
+)
+
+/** 결과 목록 카드에 표시할 최신 차수의 개찰·낙찰 정보다. */
 data class BidNoticeResultSummaryResponse(
     val bidResultId: Long,
+    val rebidNo: String,
     val status: BidNoticeResultStatus,
+    val plannedOpenAt: OffsetDateTime?,
+    val actualOpenAt: OffsetDateTime?,
     val winnerName: String?,
     val successfulBidAmount: BigDecimal?,
     val successfulBidRate: BigDecimal?,

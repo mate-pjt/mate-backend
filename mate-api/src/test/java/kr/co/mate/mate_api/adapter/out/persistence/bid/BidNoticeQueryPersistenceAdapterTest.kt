@@ -13,12 +13,15 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidN
 import kr.co.mate.mate_api.application.port.input.bid.notice.BidNoticeQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.baseamount.AdminBidNoticeBaseAmountSummaryPort
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowPageQuery
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitIndustryIndexPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitIndustryIndexSyncCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
+import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowPageQuery
+import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
@@ -33,6 +36,9 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeAmountType
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeDateType
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeJointContract
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -74,6 +80,9 @@ class BidNoticeQueryPersistenceAdapterTest {
 
     @Autowired
     private lateinit var adminBidNoticeListRowQueryPort: AdminBidNoticeListRowQueryPort
+
+    @Autowired
+    private lateinit var publicBidNoticeListRowQueryPort: PublicBidNoticeListRowQueryPort
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
@@ -181,6 +190,333 @@ class BidNoticeQueryPersistenceAdapterTest {
                 assertThat(row.observedAt).isNotNull()
             }
         }
+    }
+
+    @Test
+    @DisplayName("전체 목록은 공사는 한 행, 물품·용역은 0·1·여러 분류를 표시 행으로 펼쳐 page를 나눈다")
+    fun findPublicRowPage_expandsClassificationsBeforePaginationAndKeepsLegacyPage() {
+        insertNotice(
+            id = 1L,
+            bidNtceNo = "PUBLIC-CONSTRUCTION",
+            bidType = BidType.CONSTRUCTION,
+            baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+            baseAmount = 321L,
+        )
+        insertNotice(id = 2L, bidNtceNo = "PUBLIC-GOODS-ZERO", bidType = BidType.GOODS)
+        insertNotice(id = 3L, bidNtceNo = "PUBLIC-SERVICE-ONE", bidType = BidType.SERVICE)
+        insertNotice(id = 4L, bidNtceNo = "PUBLIC-GOODS-MULTI", bidType = BidType.GOODS)
+        insertResult(
+            bidNoticeId = 1L,
+            id = 101L,
+            bidClassificationNo = "99",
+            status = BidNoticeResultStatus.NOT_PUBLISHED,
+            actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"),
+        )
+        insertClassificationBaseAmountsByIdentity(3L, "PUBLIC-SERVICE-ONE", "00", "7" to 700L)
+        insertClassificationBaseAmountsByIdentity(
+            4L,
+            "PUBLIC-GOODS-MULTI",
+            "00",
+            "10" to 1_000L,
+            "2" to 200L,
+            "1" to 100L,
+        )
+
+        val legacy = bidNoticeQueryPort.findPage(pageQuery(size = 20))
+        val first = publicBidNoticeListRowQueryPort.findPage(publicRowPageQuery(page = 0, size = 4))
+        val second = publicBidNoticeListRowQueryPort.findPage(publicRowPageQuery(page = 1, size = 4))
+        val empty = publicBidNoticeListRowQueryPort.findPage(publicRowPageQuery(page = 2, size = 4))
+        val admin = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(size = 20))
+
+        assertThat(legacy.totalElements).isEqualTo(4)
+        assertThat(legacy.items.map { it.id }).containsExactly(4L, 3L, 2L, 1L)
+        assertThat(first.items.map { it.notice.id to it.bidClsfcNo })
+            .containsExactly(1L to null, 2L to null, 3L to "7", 4L to "1")
+        assertThat(second.items.map { it.notice.id to it.bidClsfcNo })
+            .containsExactly(4L to "2", 4L to "10")
+        assertThat(first.items.map { it.knownClassificationCount }).containsExactly(0, 0, 1, 3)
+        assertThat(second.items.map { it.baseAmount }).containsExactly(200L, 1_000L)
+        assertThat(listOf(first.totalElements, second.totalElements, empty.totalElements)).containsOnly(6L)
+        assertThat(empty.items).isEmpty()
+        assertThat(admin.items.map { it.notice.id to it.bidClsfcNo })
+            .containsExactly(1L to null, 2L to null, 3L to "7", 4L to "1", 4L to "2", 4L to "10")
+    }
+
+    @Test
+    @DisplayName("전체 목록은 기간·행 금액·공고 금액·계약 방법을 선택한 DB 값에 적용한다")
+    fun findPublicRowPage_appliesDateAmountAndContractFilters() {
+        insertNotice(
+            id = 1L,
+            bidNtceNo = "PUBLIC-FILTER-MATCH",
+            bidType = BidType.GOODS,
+            bidBeginDate = closeAt("2026-06-23T00:00:00+09:00"),
+            bidQualificationRegistrationDeadlineAt = closeAt("2026-06-23T12:00:00+09:00"),
+            bidEndDate = closeAt("2026-06-23T23:59:59+09:00"),
+            estimatedPrice = 900L,
+            contractMethod = ContractMethod.GENERAL,
+        )
+        insertNotice(
+            id = 2L,
+            bidNtceNo = "PUBLIC-FILTER-OTHER",
+            bidType = BidType.GOODS,
+            bidBeginDate = closeAt("2026-06-24T00:00:00+09:00"),
+            bidQualificationRegistrationDeadlineAt = closeAt("2026-06-24T12:00:00+09:00"),
+            bidEndDate = closeAt("2026-06-24T23:59:59+09:00"),
+            estimatedPrice = 1_500L,
+            contractMethod = ContractMethod.LIMITED,
+        )
+        insertClassificationBaseAmountsByIdentity(1L, "PUBLIC-FILTER-MATCH", "00", "1" to 100L, "2" to 200L)
+        insertClassificationBaseAmountsByIdentity(2L, "PUBLIC-FILTER-OTHER", "00", "1" to 300L)
+
+        PersonalBidNoticeDateType.entries.forEach { dateType ->
+            val result =
+                publicBidNoticeListRowQueryPort.findPage(
+                    publicRowPageQuery(
+                        dateType = dateType,
+                        dateFrom = LocalDate.parse("2026-06-23"),
+                        dateTo = LocalDate.parse("2026-06-23"),
+                    ),
+                )
+            assertThat(result.items.map { it.notice.id }).containsOnly(1L)
+        }
+        val baseAmount =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(
+                    amountType = PersonalBidNoticeAmountType.BASE_PRICE,
+                    amountMin = 150L,
+                    amountMax = 250L,
+                ),
+            )
+        val estimated =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(
+                    amountType = PersonalBidNoticeAmountType.ESTIMATED_PRICE,
+                    amountMin = 800L,
+                    amountMax = 1_000L,
+                    contractMethods = setOf(ContractMethod.GENERAL),
+                ),
+            )
+
+        assertThat(baseAmount.items.map { it.notice.id to it.bidClsfcNo }).containsExactly(1L to "2")
+        assertThat(estimated.items.map { it.notice.id to it.bidClsfcNo }).containsExactly(1L to "1", 1L to "2")
+    }
+
+    @Test
+    @DisplayName("곧 마감은 현재 시각 초과부터 7일 이하만 포함하고 공동도급 가능과 의무를 겹치지 않게 나눈다")
+    fun findPublicRowPage_closingSoonAndJointContractUseExactBoundaries() {
+        val requestedAt = closeAt("2026-06-22T09:00:00+09:00")
+        insertNotice(id = 1L, bidNtceNo = "CLOSE-NOW", bidEndDate = requestedAt, jointSupplyMethodCode = "01")
+        insertNotice(id = 2L, bidNtceNo = "CLOSE-SEVEN-DAYS", bidEndDate = requestedAt.plusDays(7), jointSupplyMethodCode = "01")
+        insertNotice(
+            id = 3L,
+            bidNtceNo = "CLOSE-AFTER-SEVEN",
+            bidEndDate = requestedAt.plusDays(7).plusSeconds(1),
+            jointSupplyMethodCode = "01",
+        )
+        insertNotice(id = 4L, bidNtceNo = "NAME-ONLY", bidEndDate = requestedAt.plusDays(1), jointSupplyMethodName = "공동이행")
+        insertNotice(
+            id = 5L,
+            bidNtceNo = "REQUIRED",
+            bidEndDate = requestedAt.plusDays(2),
+            regionalMandatoryRule = "APPLICABLE",
+            jointSupplyMethodCode = "01",
+        )
+
+        val all =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(
+                    view = BidNoticeListView.CLOSING_SOON,
+                    dateType = PersonalBidNoticeDateType.BID_CLOSE,
+                    dateFrom = LocalDate.parse("2030-01-01"),
+                    dateTo = LocalDate.parse("2030-01-01"),
+                ),
+            )
+        val available =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(view = BidNoticeListView.CLOSING_SOON, jointContract = PersonalBidNoticeJointContract.AVAILABLE),
+            )
+        val required =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(view = BidNoticeListView.CLOSING_SOON, jointContract = PersonalBidNoticeJointContract.REQUIRED),
+            )
+
+        assertThat(all.items.map { it.notice.id }).containsExactly(4L, 5L, 2L)
+        assertThat(available.items.map { it.notice.id }).containsExactly(2L)
+        assertThat(required.items.map { it.notice.id }).containsExactly(5L)
+    }
+
+    @Test
+    @DisplayName("전체 목록은 기존 시작 전과 진행 중 판정만 합치고 취소·마감·결과 공고를 제외한다")
+    fun findPublicRowPage_allUsesLegacyUpcomingOrOpenProgress() {
+        val requestedAt = closeAt("2026-06-22T09:00:00+09:00")
+        insertNotice(id = 1L, bidNtceNo = "UPCOMING", bidBeginDate = requestedAt.plusSeconds(1))
+        insertNotice(id = 2L, bidNtceNo = "OPEN", bidBeginDate = requestedAt.minusSeconds(1), bidEndDate = requestedAt.plusSeconds(1))
+        insertNotice(id = 3L, bidNtceNo = "CLOSED", bidBeginDate = null, bidEndDate = requestedAt)
+        insertNotice(id = 4L, bidNtceNo = "CANCELLED", status = BidNoticeStatus.CANCELLED)
+        insertNotice(id = 5L, bidNtceNo = "RESULT", bidBeginDate = null, bidEndDate = requestedAt.plusDays(1))
+        insertResult(
+            bidNoticeId = 5L,
+            id = 501L,
+            status = BidNoticeResultStatus.AWARDED,
+            actualOpenAt = requestedAt.minusDays(1),
+        )
+
+        val rowPage = publicBidNoticeListRowQueryPort.findPage(publicRowPageQuery(requestedAt = requestedAt))
+        val legacyActive =
+            bidNoticeQueryPort.findPage(
+                pageQuery(
+                    progressStates = setOf(BidNoticeProgressState.UPCOMING, BidNoticeProgressState.OPEN),
+                    requestedAt = requestedAt,
+                ),
+            )
+
+        assertThat(rowPage.items.map { it.notice.id }).containsExactly(2L, 1L)
+        assertThat(legacyActive.items.map { it.id }).containsExactly(2L, 1L)
+    }
+
+    @Test
+    @DisplayName("결과 목록은 분류별 최신 회차를 먼저 고르고 최신 상태가 미발표이면 과거 낙찰 결과도 숨긴다")
+    fun findPublicResultRowPage_usesLatestSequenceBeforePublishedStatus() {
+        insertNotice(id = 1L, bidNtceNo = "RESULT-HIDDEN", bidType = BidType.GOODS)
+        insertNotice(id = 2L, bidNtceNo = "RESULT-MULTI", bidType = BidType.GOODS)
+        insertNotice(id = 3L, bidNtceNo = "RESULT-CONSTRUCTION", bidType = BidType.CONSTRUCTION)
+        insertResult(
+            bidNoticeId = 1L,
+            id = 101L,
+            bidClassificationNo = "1",
+            rebidNo = "000",
+            status = BidNoticeResultStatus.AWARDED,
+            actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"),
+            winnerName = "과거 낙찰자",
+            successfulBidAmount = BigDecimal("1000"),
+            successfulBidRate = BigDecimal("88.1"),
+        )
+        insertResult(
+            bidNoticeId = 1L,
+            id = 102L,
+            bidClassificationNo = "1",
+            rebidNo = "001",
+            status = BidNoticeResultStatus.NOT_PUBLISHED,
+            actualOpenAt = null,
+        )
+        insertResult(
+            bidNoticeId = 2L,
+            id = 201L,
+            bidClassificationNo = "1",
+            status = BidNoticeResultStatus.AWARDED,
+            actualOpenAt = closeAt("2026-07-03T11:00:00+09:00"),
+            winnerName = "분류 1 낙찰자",
+            successfulBidAmount = BigDecimal("1234.56"),
+            successfulBidRate = BigDecimal("87.654321"),
+            participantCount = 9,
+        )
+        insertResult(
+            bidNoticeId = 2L,
+            id = 202L,
+            bidClassificationNo = "2",
+            rebidNo = "000",
+            status = BidNoticeResultStatus.AWARDED,
+            actualOpenAt = closeAt("2026-07-02T11:00:00+09:00"),
+            winnerName = "이전 분류 2 낙찰자",
+        )
+        insertResult(
+            bidNoticeId = 2L,
+            id = 203L,
+            bidClassificationNo = "2",
+            rebidNo = "001",
+            status = BidNoticeResultStatus.AWARD_PENDING,
+            actualOpenAt = closeAt("2026-07-04T11:00:00+09:00"),
+        )
+        insertResult(
+            bidNoticeId = 2L,
+            id = 204L,
+            bidClassificationNo = "10",
+            status = BidNoticeResultStatus.UNSUCCESSFUL,
+            actualOpenAt = null,
+            plannedOpenAt = closeAt("2026-07-03T11:00:00+09:00"),
+        )
+        insertResult(
+            bidNoticeId = 3L,
+            id = 301L,
+            bidClassificationNo = "A",
+            status = BidNoticeResultStatus.OPENED,
+            actualOpenAt = closeAt("2026-07-02T10:00:00+09:00"),
+        )
+        insertResult(
+            bidNoticeId = 3L,
+            id = 302L,
+            bidClassificationNo = "B",
+            status = BidNoticeResultStatus.AWARD_PENDING,
+            actualOpenAt = closeAt("2026-07-02T10:00:00+09:00"),
+        )
+
+        val first =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(view = BidNoticeListView.RESULT, page = 0, size = 3),
+            )
+        val second =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(view = BidNoticeListView.RESULT, page = 1, size = 3),
+            )
+
+        assertThat(first.totalElements).isEqualTo(4)
+        assertThat(first.items.map { it.notice.id to it.bidClsfcNo })
+            .containsExactly(2L to "2", 2L to "1", 2L to "10")
+        assertThat(second.items.map { it.notice.id to it.bidClsfcNo }).containsExactly(3L to null)
+        assertThat((first.items + second.items).map { it.notice.id }).doesNotContain(1L)
+        assertThat(first.items.first().resultSummary)
+            .satisfies({ assertThat(it?.rebidNo).isEqualTo("001") })
+            .satisfies({ assertThat(it?.status).isEqualTo(BidNoticeResultStatus.AWARD_PENDING) })
+            .satisfies({ assertThat(it?.winnerName).isNull() })
+            .satisfies({ assertThat(it?.successfulBidAmount).isNull() })
+            .satisfies({ assertThat(it?.successfulBidRate).isNull() })
+        assertThat(first.items[1].resultSummary)
+            .satisfies({ assertThat(it?.winnerName).isEqualTo("분류 1 낙찰자") })
+            .satisfies({ assertThat(it?.successfulBidAmount).isEqualByComparingTo("1234.56") })
+            .satisfies({ assertThat(it?.successfulBidRate).isEqualByComparingTo("87.654321") })
+        assertThat(
+            second.items
+                .single()
+                .resultSummary
+                ?.bidResultId,
+        ).isEqualTo(302L)
+    }
+
+    @Test
+    @DisplayName("결과 목록은 개찰일 양끝을 포함하고 같은 행 집합으로 count와 page를 계산한다")
+    fun findPublicResultRowPage_appliesOpenDateBoundariesBeforePagination() {
+        insertNotice(id = 1L, bidNtceNo = "RESULT-FROM", bidType = BidType.GOODS)
+        insertNotice(id = 2L, bidNtceNo = "RESULT-TO", bidType = BidType.GOODS)
+        insertNotice(id = 3L, bidNtceNo = "RESULT-OUT", bidType = BidType.GOODS)
+        insertResult(1L, 101L, "1", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-07-01T00:00:00+09:00"))
+        insertResult(2L, 201L, "1", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-07-01T23:59:59+09:00"))
+        insertResult(3L, 301L, "1", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-07-02T00:00:00+09:00"))
+
+        val page =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(
+                    view = BidNoticeListView.RESULT,
+                    dateFrom = LocalDate.parse("2026-07-01"),
+                    dateTo = LocalDate.parse("2026-07-01"),
+                    page = 0,
+                    size = 1,
+                ),
+            )
+        val next =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(
+                    view = BidNoticeListView.RESULT,
+                    dateFrom = LocalDate.parse("2026-07-01"),
+                    dateTo = LocalDate.parse("2026-07-01"),
+                    page = 1,
+                    size = 1,
+                ),
+            )
+
+        assertThat(page.totalElements).isEqualTo(2)
+        assertThat(next.totalElements).isEqualTo(2)
+        assertThat(page.items.map { it.notice.id }).containsExactly(2L)
+        assertThat(next.items.map { it.notice.id }).containsExactly(1L)
     }
 
     @Test
@@ -731,6 +1067,55 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("전체 목록 지역 필터는 선택 지역의 상·하위와 현재 승인된 이력 지역만 포함한다")
+    fun findPublicRowPage_regionFilterUsesHierarchyAndCurrentApprovedMappings() {
+        ensureRegion("TEST_PARENT", "테스트도")
+        ensureRegion("TEST_CHILD", "테스트시", parentCode = "TEST_PARENT")
+        ensureRegion("TEST_OTHER", "다른도")
+        ensureRegion("TEST_OLD_ACTIVE", "구 테스트시")
+        ensureRegion("TEST_OLD_EXPIRED", "만료된 테스트시")
+        ensureRegion("TEST_OLD_MANUAL", "수동 테스트시")
+        (1L..7L).forEach { id -> insertNotice(id, "REGION-$id") }
+        insertParticipationRegion(1L, "테스트도", "MATCHED_EXACT", regionCode = "TEST_PARENT")
+        insertParticipationRegion(2L, "테스트시", "MATCHED_EXACT", regionCode = "TEST_CHILD")
+        insertParticipationRegion(3L, "다른도", "MATCHED_EXACT", regionCode = "TEST_OTHER")
+        publishParticipationRegionNoRows(4L)
+        insertParticipationRegion(5L, "구 테스트시", "MATCHED_EXACT", regionCode = "TEST_OLD_ACTIVE")
+        insertParticipationRegion(6L, "만료된 테스트시", "MATCHED_EXACT", regionCode = "TEST_OLD_EXPIRED")
+        insertParticipationRegion(7L, "수동 테스트시", "MATCHED_EXACT", regionCode = "TEST_OLD_MANUAL")
+        insertRegionSearchMapping("TEST_CHILD", "TEST_OLD_ACTIVE", autoApply = true)
+        insertRegionSearchMapping(
+            "TEST_CHILD",
+            "TEST_OLD_EXPIRED",
+            autoApply = true,
+            validTo = LocalDate.parse("2026-06-21"),
+        )
+        insertRegionSearchMapping("TEST_CHILD", "TEST_OLD_MANUAL", autoApply = false)
+
+        val childWithUnrestricted =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(regionCodes = setOf("TEST_CHILD"), regionOnly = false),
+            )
+        val childRestricted =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(regionCodes = setOf("TEST_CHILD"), regionOnly = true),
+            )
+        val parentRestricted =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(regionCodes = setOf("TEST_PARENT"), regionOnly = true),
+            )
+        val unknownCode =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(regionCodes = setOf("테스트시"), regionOnly = false),
+            )
+
+        assertThat(childWithUnrestricted.items.map { it.notice.id }).containsExactly(1L, 2L, 4L, 5L)
+        assertThat(childRestricted.items.map { it.notice.id }).containsExactly(1L, 2L, 5L)
+        assertThat(parentRestricted.items.map { it.notice.id }).containsExactly(1L, 2L)
+        assertThat(unknownCode.items).isEmpty()
+    }
+
+    @Test
     @DisplayName("목록 조회는 업무·상태·계약·게시일·금액 조건을 모두 적용한다")
     fun findPage_scalarFilters_returnsOnlyMatchingNotice() {
         insertNotice(
@@ -917,6 +1302,27 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(detail.industries)
             .extracting<String?> { it.code }
             .containsExactly("5246", "1399")
+    }
+
+    @Test
+    @DisplayName("전체 목록 업종 필터는 현재 공개된 대체 허용 업종과 업종 제한 없음만 포함한다")
+    fun findPublicRowPage_industryFilterIncludesAllowedAndUnrestrictedNotUnknown() {
+        insertNotice(id = 1L, bidNtceNo = "IND-ALLOWED")
+        insertNotice(id = 2L, bidNtceNo = "IND-UNRESTRICTED")
+        insertNotice(id = 3L, bidNtceNo = "IND-UNKNOWN")
+        insertLicenseLimitNormalization(
+            bidNoticeId = 1L,
+            requiredIndustry = "5246" to "필수 업종",
+            allowedIndustries = listOf("1399" to "대체 허용 업종"),
+        )
+        publishLicenseLimitNoRows(2L)
+
+        val result =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(industryCodes = setOf("1399")),
+            )
+
+        assertThat(result.items.map { it.notice.id }).containsExactly(1L, 2L)
     }
 
     @Test
@@ -1795,6 +2201,46 @@ class BidNoticeQueryPersistenceAdapterTest {
                 ),
         )
 
+    private fun publicRowPageQuery(
+        view: BidNoticeListView = BidNoticeListView.ALL,
+        page: Int = 0,
+        size: Int = 20,
+        bidTypes: Set<BidType> = emptySet(),
+        regionCodes: Set<String> = emptySet(),
+        industryCodes: Set<String> = emptySet(),
+        contractMethods: Set<ContractMethod> = emptySet(),
+        dateType: PersonalBidNoticeDateType? = null,
+        dateFrom: LocalDate? = null,
+        dateTo: LocalDate? = null,
+        amountType: PersonalBidNoticeAmountType? = null,
+        amountMin: Long? = null,
+        amountMax: Long? = null,
+        regionOnly: Boolean = false,
+        jointContract: PersonalBidNoticeJointContract = PersonalBidNoticeJointContract.ALL,
+        requestedAt: OffsetDateTime = closeAt("2026-06-22T09:00:00+09:00"),
+    ): PublicBidNoticeListRowPageQuery =
+        PublicBidNoticeListRowPageQuery(
+            noticeQuery =
+                pageQuery(
+                    bidTypes = bidTypes,
+                    regionCodes = regionCodes,
+                    industryCodes = industryCodes,
+                    contractMethods = contractMethods,
+                    page = page,
+                    size = size,
+                    requestedAt = requestedAt,
+                ),
+            view = view,
+            dateType = dateType,
+            dateFrom = dateFrom,
+            dateTo = dateTo,
+            amountType = amountType,
+            amountMin = amountMin,
+            amountMax = amountMax,
+            regionOnly = regionOnly,
+            jointContract = jointContract,
+        )
+
     private fun insertNotice(
         id: Long,
         bidNtceNo: String,
@@ -1831,6 +2277,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         mutualMarketEntryAllowed: Boolean? = null,
         isDetailedBid: Boolean = false,
         bidMethod: String? = null,
+        jointSupplyMethodCode: String? = null,
         jointSupplyMethodName: String? = null,
         noticeUrl: String? = null,
         deleted: Boolean = false,
@@ -1868,10 +2315,11 @@ class BidNoticeQueryPersistenceAdapterTest {
                 mutual_market_entry_allowed,
                 is_detailed_bid,
                 bid_method,
+                joint_supply_method_code,
                 joint_supply_method_name,
                 notice_url,
                 deleted_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             id,
             bidNtceNo,
@@ -1903,6 +2351,7 @@ class BidNoticeQueryPersistenceAdapterTest {
             mutualMarketEntryAllowed,
             isDetailedBid,
             bidMethod,
+            jointSupplyMethodCode,
             jointSupplyMethodName,
             noticeUrl,
             if (deleted) closeAt("2026-07-01T12:00:00+09:00") else null,
@@ -2673,7 +3122,11 @@ class BidNoticeQueryPersistenceAdapterTest {
         normalizedRegionName: String = rawRegionName,
         regionCode: String? = null,
     ) {
-        val regionId = regionCode?.let { ensureRegion(it, normalizedRegionName) }
+        val regionId =
+            regionCode?.let { code ->
+                jdbcTemplate.queryForList("SELECT id FROM regions WHERE code = ?", Long::class.java, code).singleOrNull()
+                    ?: ensureRegion(code, normalizedRegionName)
+            }
         val sourcePayloadId = ensureParticipationRegionSourcePayload(bidNoticeId)
         jdbcTemplate.update(
             """
@@ -2854,19 +3307,68 @@ class BidNoticeQueryPersistenceAdapterTest {
     private fun ensureRegion(
         code: String,
         name: String,
+        parentCode: String? = null,
     ): Long {
+        val parentId =
+            parentCode?.let {
+                jdbcTemplate.queryForObject("SELECT id FROM regions WHERE code = ?", Long::class.java, it)
+            }
+        val depth = if (parentId == null) 1 else 2
+        val fullName =
+            parentId?.let {
+                val parentName =
+                    requireNotNull(
+                        jdbcTemplate.queryForObject(
+                            "SELECT full_name FROM regions WHERE id = ?",
+                            String::class.java,
+                            it,
+                        ),
+                    )
+                "$parentName $name"
+            } ?: name
         jdbcTemplate.update(
             """
-            INSERT INTO regions (code, name, depth, full_name)
-            VALUES (?, ?, 1, ?)
+            INSERT INTO regions (code, name, depth, full_name, parent_id)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (code) DO UPDATE
-            SET name = EXCLUDED.name, full_name = EXCLUDED.full_name, deleted_at = NULL
+            SET name = EXCLUDED.name,
+                depth = EXCLUDED.depth,
+                full_name = EXCLUDED.full_name,
+                parent_id = EXCLUDED.parent_id,
+                is_active = TRUE,
+                deleted_at = NULL
             """.trimIndent(),
             code,
             name,
-            name,
+            depth,
+            fullName,
+            parentId,
         )
         return requireNotNull(jdbcTemplate.queryForObject("SELECT id FROM regions WHERE code = ?", Long::class.java, code))
+    }
+
+    private fun insertRegionSearchMapping(
+        searchCode: String,
+        targetCode: String,
+        autoApply: Boolean,
+        validTo: LocalDate? = null,
+    ) {
+        val searchId = requireNotNull(jdbcTemplate.queryForObject("SELECT id FROM regions WHERE code = ?", Long::class.java, searchCode))
+        val targetId = requireNotNull(jdbcTemplate.queryForObject("SELECT id FROM regions WHERE code = ?", Long::class.java, targetCode))
+        jdbcTemplate.update(
+            """
+            INSERT INTO region_search_mappings (
+                mapping_key, search_region_id, target_region_id, include_descendants,
+                relation_type, confidence, review_status, auto_apply,
+                valid_from, valid_to, source, evidence_count
+            ) VALUES (?, ?, ?, FALSE, 'RENAMED_OR_RECODED', 'HIGH', 'APPROVED', ?, NULL, ?, 'MANUAL_REVIEW', 1)
+            """.trimIndent(),
+            "test-$searchCode-$targetCode",
+            searchId,
+            targetId,
+            autoApply,
+            validTo,
+        )
     }
 
     private fun insertMappedIndustry(
@@ -3124,6 +3626,27 @@ class BidNoticeQueryPersistenceAdapterTest {
                 key,
             ),
         )
+    }
+
+    private fun publishLicenseLimitNoRows(bidNoticeId: Long) {
+        val runId = ensureLicenseLimitRun(bidNoticeId)
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_license_limit_publications (
+                bid_notice_id, outcome, collection_run_id, source_payload_id, published_at
+            ) VALUES (?, 'NO_ROWS', ?, NULL, ?)
+            ON CONFLICT (bid_notice_id) DO UPDATE
+            SET outcome = 'NO_ROWS',
+                collection_run_id = EXCLUDED.collection_run_id,
+                source_payload_id = NULL,
+                published_at = EXCLUDED.published_at,
+                updated_at = EXCLUDED.published_at
+            """.trimIndent(),
+            bidNoticeId,
+            runId,
+            closeAt("2026-07-01T12:00:00+09:00"),
+        )
+        jdbcTemplate.update("UPDATE bid_notices SET is_industry_restricted = FALSE WHERE id = ?", bidNoticeId)
     }
 
     private fun publishLicenseCurrentFromSource(

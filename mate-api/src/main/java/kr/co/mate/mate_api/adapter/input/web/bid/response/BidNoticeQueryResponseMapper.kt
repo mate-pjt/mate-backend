@@ -179,6 +179,8 @@ internal fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
         lowerBoundRate = lowerBoundRate,
         lowerBoundRateStatus = lowerBoundRate.toAvailabilityStatus(),
         participationRegionStatus = participationRegionStatus,
+        participationRegionCount = participationRegionCount,
+        participationRegionCollectionState = participationRegionCollectionState,
         participationRegionDisplayName = participationRegionDisplayName,
         participationRegions = participationRegions.map { it.toResponse() },
         representativeIndustry =
@@ -186,15 +188,29 @@ internal fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
                 IndustrySummaryResponse(it.code, it.name, it.mappedToMaster, it.referenceStatus, it.sources.toResponseOrder())
             },
         industryCount = industryCount,
+        licenseLimitStatus = licenseLimitStatus,
+        licenseLimitCollectionState = licenseLimitCollectionState,
         resultSummary =
             resultSummary?.let {
                 BidNoticeResultSummaryResponse(
                     bidResultId = it.bidResultId,
+                    rebidNo = it.rebidNo,
                     status = it.status,
+                    plannedOpenAt = it.plannedOpenAt.toResponseOffsetDateTime(),
+                    actualOpenAt = it.actualOpenAt.toResponseOffsetDateTime(),
                     winnerName = it.winnerName,
                     successfulBidAmount = it.successfulBidAmount,
                     successfulBidRate = it.successfulBidRate,
                     participantCount = it.participantCount,
+                )
+            },
+        row =
+            row?.let {
+                BidNoticeListRowResponse(
+                    kind = it.kind,
+                    bidClsfcNo = it.bidClsfcNo,
+                    knownClassificationCount = it.knownClassificationCount,
+                    baseAmount = it.baseAmount?.longValue(),
                 )
             },
     )

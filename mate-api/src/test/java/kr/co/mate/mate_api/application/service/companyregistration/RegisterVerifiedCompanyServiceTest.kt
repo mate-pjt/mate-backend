@@ -1,9 +1,11 @@
 package kr.co.mate.mate_api.application.service.companyregistration
 
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterVerifiedCompanyCommand
+import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegionLookupPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
+import kr.co.mate.mate_api.domain.company.CompanyAddressRegionCandidate
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
@@ -25,11 +27,21 @@ import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 
 class RegisterVerifiedCompanyServiceTest {
     private val persistence = mock(CompanyRegistrationPersistencePort::class.java)
-    private val service = RegisterVerifiedCompanyService(persistence, CompanyOnboardingRequestDigester())
+    private val regionResolver =
+        CompanyAddressRegionResolver(
+            CompanyRegionLookupPort { _, _ ->
+                listOf(CompanyAddressRegionCandidate(REGION_ID, 2, "서울특별시 테스트구"))
+            },
+            Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC),
+        )
+    private val service = RegisterVerifiedCompanyService(persistence, CompanyOnboardingRequestDigester(), regionResolver)
 
     @Test
     fun `확인 payload를 정규화하고 공식 identity 없이 persistence command를 만든다`() {
@@ -59,6 +71,7 @@ class RegisterVerifiedCompanyServiceTest {
         assertThat(saved.confirmedProfile.baseAddress).isEqualTo("서울특별시 테스트구")
         assertThat(saved.confirmedProfile.detailAddress).isNull()
         assertThat(saved.confirmedProfile.telephoneNumber).isEqualTo("02-0000-0000")
+        assertThat(saved.regionId).isEqualTo(REGION_ID)
         assertThat(saved.requestedPrimaryIndustryCode.value).isEqualTo("4991")
         assertThat(saved.preferredBidNoticeAmountRange)
             .isEqualTo(PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION)
@@ -222,6 +235,7 @@ class RegisterVerifiedCompanyServiceTest {
             DOCUMENT_ID,
             VERSION_ID,
             profile,
+            REGION_ID,
             code,
             input.preferredBidNoticeAmountRange,
             positionSelection,
@@ -234,5 +248,6 @@ class RegisterVerifiedCompanyServiceTest {
         val PROPOSAL_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000064")
         val DOCUMENT_ID: UUID = UUID.fromString("20000000-0000-0000-0000-000000000064")
         val VERSION_ID: UUID = UUID.fromString("30000000-0000-0000-0000-000000000064")
+        const val REGION_ID = 11680L
     }
 }

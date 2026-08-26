@@ -203,6 +203,7 @@ class CompanyRegistrationPersistenceAdapter(
                         representativeName = current.identity.representativeName,
                         openingDate = current.identity.openingDate,
                         confirmedProfile = command.confirmedProfile,
+                        regionId = command.regionId,
                         preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
                         versionId = command.versionId,
                         verifiedAt = registeredAt,
@@ -588,6 +589,7 @@ class CompanyRegistrationPersistenceAdapter(
             .set(COMPANIES.REPRESENTATIVE_NAME, identity.representativeName)
             .set(COMPANIES.BASE_ADDRESS, command.confirmedProfile.baseAddress)
             .set(COMPANIES.DETAIL_ADDRESS, command.confirmedProfile.detailAddress)
+            .set(COMPANIES.REGION_ID, command.regionId)
             .set(COMPANIES.PHONE, command.confirmedProfile.telephoneNumber)
             .set(COMPANIES.PREFERRED_BID_NOTICE_AMOUNT_RANGE, command.preferredBidNoticeAmountRange?.name)
             .set(COMPANIES.OPENING_DATE, identity.openingDate)

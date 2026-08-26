@@ -31,12 +31,15 @@ data class RegisterVerifiedCompanyPersistenceCommand(
     val documentId: UUID,
     val versionId: UUID,
     val confirmedProfile: CompanyRegistrationConfirmedProfile,
+    /** 사용자 확인 주소가 현재 지역 마스터에서 하나로 확정된 경우의 지역 ID다. */
+    val regionId: Long?,
     val requestedPrimaryIndustryCode: CompanyRegistrationPrimaryIndustryCode,
     val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
     val positionSelection: CompanyRegistrationPositionSelection,
 ) {
     init {
         require(accountId > 0L) { "Company registration account ID must be positive" }
+        require(regionId == null || regionId > 0L) { "Company registration region ID must be positive" }
     }
 
     override fun toString(): String =

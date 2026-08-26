@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUn
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyUseCase
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisteredUnverifiedCompanyResult
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnverifiedCompanyPersistenceCommand
+import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSourceQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
@@ -25,11 +26,18 @@ import org.springframework.stereotype.Service
 class RegisterUnverifiedCompanyService(
     private val persistencePort: UnverifiedCompanyRegistrationPersistencePort,
     private val digester: CompanyOnboardingRequestDigester,
+    private val regionSourceQueryPort: UnverifiedCompanyRegionSourceQueryPort,
+    private val regionResolver: CompanyAddressRegionResolver,
 ) : RegisterUnverifiedCompanyUseCase {
     private val roleResolver = CompanyRoleResolver()
 
     override fun register(command: RegisterUnverifiedCompanyCommand): RegisteredUnverifiedCompanyResult {
         val positionSelection = normalizedPositionSelection(command)
+        // 현재 연결에서 정상 확인된 주소를 읽어 회사 생성과 함께 저장할 지역을 먼저 확정한다.
+        val regionSource =
+            regionSourceQueryPort.find(command.accountId, command.connectionId)
+                ?: fail(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)
+        val regionId = regionResolver.resolve(regionSource.baseAddress)
         val digest =
             digester.digestUnverifiedRegistration(
                 command.connectionId,
@@ -43,6 +51,8 @@ class RegisterUnverifiedCompanyService(
                     idempotencyKey = command.idempotencyKey,
                     requestDigest = digest,
                     connectionId = command.connectionId,
+                    expectedProfileObservedAt = regionSource.observedAt,
+                    regionId = regionId,
                     preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
                     positionSelection = positionSelection,
                 ),

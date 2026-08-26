@@ -1,0 +1,173 @@
+package kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist
+
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeCommonConditionFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeFinalIndustryConditionBuilder
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeProgressConditionFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRows
+import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeRegionEligibilityConditionBuilder
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
+import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowPageQuery
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeAmountType
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeDateType
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeJointContract
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
+import org.jooq.Condition
+import org.jooq.Field
+import org.jooq.SortField
+import org.jooq.impl.DSL
+import org.springframework.stereotype.Component
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+
+/** 전체·곧 마감 분류 행 목록의 조건과 정렬을 조립한다. */
+@Component
+class PublicBidNoticeListRowQuerySpecFactory internal constructor(
+    private val commonConditionFactory: BidNoticeCommonConditionFactory,
+    private val progressConditionFactory: BidNoticeProgressConditionFactory,
+    private val regionConditionBuilder: BidNoticeRegionEligibilityConditionBuilder,
+    private val industryConditionBuilder: BidNoticeFinalIndustryConditionBuilder,
+) {
+    /** 분류를 펼친 현재 행에 목록 종류와 사용자 필터를 적용한다. */
+    internal fun condition(
+        query: PublicBidNoticeListRowPageQuery,
+        rows: BidNoticeClassificationRows,
+        latestResult: PublicBidNoticeLatestResultRows?,
+    ): Condition {
+        val noticeQuery = query.noticeQuery
+        var condition =
+            commonConditionFactory
+                .condition(noticeQuery.keyword, noticeQuery.bidTypes, noticeQuery.contractMethods)
+
+        condition =
+            when (query.view) {
+                BidNoticeListView.RESULT -> {
+                    val result = requireNotNull(latestResult) { "결과 목록에는 최신 결과 행이 필요합니다." }
+                    condition
+                        .and(result.status.ne(NOT_PUBLISHED))
+                        .and(resultDateCondition(query, result.openAt, noticeQuery.requestedAt))
+                }
+                BidNoticeListView.CLOSING_SOON ->
+                    condition
+                        .and(activeCondition(noticeQuery.requestedAt))
+                        .and(BID_NOTICES.BID_END_DATE.gt(noticeQuery.requestedAt))
+                        .and(BID_NOTICES.BID_END_DATE.le(noticeQuery.requestedAt.plusDays(CLOSING_SOON_DAYS)))
+                BidNoticeListView.ALL ->
+                    condition
+                        .and(activeCondition(noticeQuery.requestedAt))
+                        .and(dateCondition(query, noticeQuery.requestedAt))
+            }
+        if (noticeQuery.regionCodes.isNotEmpty()) {
+            condition =
+                condition.and(
+                    regionConditionBuilder.eligible(
+                        noticeQuery.regionCodes,
+                        query.regionOnly,
+                        noticeQuery.requestedAt,
+                    ),
+                )
+        }
+        if (noticeQuery.industryCodes.isNotEmpty()) {
+            condition = condition.and(industryConditionBuilder.eligibleFor(noticeQuery.industryCodes))
+        }
+        condition = condition.and(amountCondition(query, rows.baseAmount))
+        condition = condition.and(jointContractCondition(query.jointContract))
+        return condition
+    }
+
+    /** 마감일, 공고 ID, 숫자 의미의 분류번호 순으로 page를 안정화한다. */
+    internal fun orderFields(
+        query: PublicBidNoticeListRowPageQuery,
+        rows: BidNoticeClassificationRows,
+        latestResult: PublicBidNoticeLatestResultRows?,
+    ): List<SortField<*>> {
+        val leadingOrder =
+            if (query.view == BidNoticeListView.RESULT) {
+                listOf(requireNotNull(latestResult).openAt.desc().nullsLast(), BID_NOTICES.ID.asc())
+            } else {
+                listOf(BID_NOTICES.BID_END_DATE.asc().nullsLast(), BID_NOTICES.ID.asc())
+            }
+        return leadingOrder + BidNoticeClassificationSqlOrder.ascending(rows.bidClsfcNo)
+    }
+
+    /** 기존 목록의 시작 전·진행 중 판정을 그대로 합쳐 전체 목록을 만든다. */
+    private fun activeCondition(requestedAt: OffsetDateTime): Condition =
+        progressConditionFactory
+            .condition(BidNoticeProgressState.UPCOMING, requestedAt)
+            .or(progressConditionFactory.condition(BidNoticeProgressState.OPEN, requestedAt))
+
+    /** 전체 목록에서만 선택한 날짜 종류의 시작일 포함·종료일 포함 조건을 적용한다. */
+    private fun dateCondition(
+        query: PublicBidNoticeListRowPageQuery,
+        requestedAt: OffsetDateTime,
+    ): Condition {
+        val field =
+            when (query.dateType) {
+                PersonalBidNoticeDateType.BID_BEGIN -> BID_NOTICES.BID_BEGIN_DATE
+                PersonalBidNoticeDateType.PARTICIPATION_DEADLINE -> BID_NOTICES.BID_QUALIFICATION_REGISTRATION_DEADLINE_AT
+                PersonalBidNoticeDateType.BID_CLOSE -> BID_NOTICES.BID_END_DATE
+                null -> return DSL.noCondition()
+            }
+        var condition: Condition = DSL.noCondition()
+        query.dateFrom?.let { condition = condition.and(field.ge(it.startOfDay(requestedAt))) }
+        query.dateTo?.let { condition = condition.and(field.lt(it.plusDays(1).startOfDay(requestedAt))) }
+        return condition
+    }
+
+    /** 결과 목록의 기간은 선택 종류 없이 실제 개찰일, 예정 개찰일 순으로 적용한다. */
+    private fun resultDateCondition(
+        query: PublicBidNoticeListRowPageQuery,
+        openAt: Field<OffsetDateTime?>,
+        requestedAt: OffsetDateTime,
+    ): Condition {
+        var condition: Condition = DSL.noCondition()
+        query.dateFrom?.let { condition = condition.and(openAt.ge(it.startOfDay(requestedAt))) }
+        query.dateTo?.let { condition = condition.and(openAt.lt(it.plusDays(1).startOfDay(requestedAt))) }
+        return condition
+    }
+
+    /** 기초금액은 현재 분류 행, 추정가격은 공고 값을 사용한다. */
+    private fun amountCondition(
+        query: PublicBidNoticeListRowPageQuery,
+        rowBaseAmount: Field<Long?>,
+    ): Condition {
+        val field =
+            when (query.amountType) {
+                PersonalBidNoticeAmountType.BASE_PRICE -> rowBaseAmount
+                PersonalBidNoticeAmountType.ESTIMATED_PRICE -> BID_NOTICES.ESTIMATED_PRICE
+                null -> return DSL.noCondition()
+            }
+        var condition: Condition = DSL.noCondition()
+        query.amountMin?.let { condition = condition.and(field.ge(it)) }
+        query.amountMax?.let { condition = condition.and(field.le(it)) }
+        return condition
+    }
+
+    /** 지역의무 공동도급과 그 밖의 공동수급 가능 공고를 서로 겹치지 않게 구분한다. */
+    private fun jointContractCondition(jointContract: PersonalBidNoticeJointContract): Condition =
+        when (jointContract) {
+            PersonalBidNoticeJointContract.ALL -> DSL.noCondition()
+            PersonalBidNoticeJointContract.REQUIRED ->
+                BID_NOTICES.REGIONAL_MANDATORY_JOINT_CONTRACT_RULE.eq(REGIONAL_MANDATORY_APPLICABLE)
+            PersonalBidNoticeJointContract.AVAILABLE ->
+                BID_NOTICES.JOINT_SUPPLY_METHOD_CODE
+                    .isNotNull
+                    .and(
+                        BID_NOTICES.REGIONAL_MANDATORY_JOINT_CONTRACT_RULE
+                            .isNull
+                            .or(BID_NOTICES.REGIONAL_MANDATORY_JOINT_CONTRACT_RULE.ne(REGIONAL_MANDATORY_APPLICABLE)),
+                    )
+        }
+
+    private fun LocalDate.startOfDay(requestedAt: OffsetDateTime): OffsetDateTime =
+        atStartOfDay(KOREA_ZONE).toOffsetDateTime().withOffsetSameInstant(requestedAt.offset)
+
+    private companion object {
+        const val CLOSING_SOON_DAYS = 7L
+        const val REGIONAL_MANDATORY_APPLICABLE = "APPLICABLE"
+        const val NOT_PUBLISHED = "NOT_PUBLISHED"
+        val KOREA_ZONE: ZoneId = ZoneId.of("Asia/Seoul")
+    }
+}

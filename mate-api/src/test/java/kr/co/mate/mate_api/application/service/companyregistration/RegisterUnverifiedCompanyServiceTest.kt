@@ -1,9 +1,13 @@
 package kr.co.mate.mate_api.application.service.companyregistration
 
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyCommand
+import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegionLookupPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnverifiedCompanyPersistenceCommand
+import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSource
+import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSourceQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistencePort
+import kr.co.mate.mate_api.domain.company.CompanyAddressRegionCandidate
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
@@ -20,11 +24,32 @@ import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import java.time.Clock
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 class RegisterUnverifiedCompanyServiceTest {
     private val persistence = mock(UnverifiedCompanyRegistrationPersistencePort::class.java)
-    private val service = RegisterUnverifiedCompanyService(persistence, CompanyOnboardingRequestDigester())
+    private val regionSourcePort =
+        UnverifiedCompanyRegionSourceQueryPort { _, _ ->
+            UnverifiedCompanyRegionSource("서울특별시 테스트구 샘플로", PROFILE_OBSERVED_AT)
+        }
+    private val regionResolver =
+        CompanyAddressRegionResolver(
+            CompanyRegionLookupPort { _, _ ->
+                listOf(CompanyAddressRegionCandidate(REGION_ID, 2, "서울특별시 테스트구"))
+            },
+            Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC),
+        )
+    private val service =
+        RegisterUnverifiedCompanyService(
+            persistence,
+            CompanyOnboardingRequestDigester(),
+            regionSourcePort,
+            regionResolver,
+        )
 
     @Test
     fun `공개 회사값 없이 대표자 선택과 선호만 정규화해 ADMIN 결과를 반환한다`() {
@@ -37,6 +62,8 @@ class RegisterUnverifiedCompanyServiceTest {
         verify(persistence).register(captor.capture() ?: placeholderCommand())
         assertThat(captor.value.positionSelection.representative).isTrue()
         assertThat(captor.value.preferredBidNoticeAmountRange).isEqualTo(PreferredBidNoticeAmountRange.ANY)
+        assertThat(captor.value.expectedProfileObservedAt).isEqualTo(PROFILE_OBSERVED_AT)
+        assertThat(captor.value.regionId).isEqualTo(REGION_ID)
         assertThat(result.role).isEqualTo(CompanyRole.ADMIN)
         assertThat(result.verificationStatus).isEqualTo(CompanyVerificationStatus.UNVERIFIED)
     }
@@ -101,7 +128,14 @@ class RegisterUnverifiedCompanyServiceTest {
             idempotencyKey = UUID.randomUUID(),
             requestDigest = CompanyOnboardingRequestDigest("a".repeat(64)),
             connectionId = UUID.randomUUID(),
+            expectedProfileObservedAt = PROFILE_OBSERVED_AT,
+            regionId = REGION_ID,
             preferredBidNoticeAmountRange = null,
             positionSelection = CompanyRegistrationPositionSelection(true, CompanyPositionName.representative()),
         )
+
+    private companion object {
+        const val REGION_ID = 11680L
+        val PROFILE_OBSERVED_AT: OffsetDateTime = OffsetDateTime.parse("2026-08-26T00:00:00Z")
+    }
 }

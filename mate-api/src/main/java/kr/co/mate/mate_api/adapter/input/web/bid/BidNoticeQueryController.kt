@@ -34,10 +34,13 @@ class BidNoticeQueryController(
     private val useCase: BidNoticeQueryUseCase,
     private val queryParameterValidator: BidNoticeListQueryParameterValidator,
 ) {
-    /** 공개 공고 page를 조회하며 단일 기초금액은 공사 NOTICE 값만 반환한다. */
+    /** 기존 공고 단위 목록 또는 전체·곧 마감·결과 분류 행 목록을 조회한다. */
     @Operation(
         summary = "입찰공고 목록 조회",
-        description = "적재된 입찰공고를 keyword, 투찰 마감일, pagination 조건으로 조회한다.",
+        description =
+            "view를 생략하면 기존 공고 단위 목록을 반환한다. " +
+                "ALL, CLOSING_SOON 또는 RESULT를 지정하면 물품·용역의 분류를 표시 행으로 펼쳐 필터와 pagination을 적용한다. " +
+                "RESULT는 분류별 최신 재입찰 회차가 발표된 행만 실제 개찰일 내림차순으로 반환한다.",
     )
     @GetMapping(produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getBidNotices(

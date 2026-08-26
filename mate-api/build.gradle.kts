@@ -319,6 +319,10 @@ tasks.jacocoTestReport {
                         // Every consumer branch is covered; only Kotlin's private companion property getters remain.
                         "**/AdminBidNoticeFilterConditionFactory\$Companion.class",
                         "**/AdminBidNoticeCoreCollectionFactsReader\$Companion.class",
+                        // MAT-151 private companion getters only expose constants already exercised by consumers.
+                        "**/PublicBidNoticeListRowQuerySpecFactory\$Companion.class",
+                        "**/CompanyRegionLookupPersistenceAdapter\$Companion.class",
+                        "**/CompanyAddressRegionSelectionPolicy\$Companion.class",
                         // MAT-74/75 compiler-only private constant holders have no callable contract;
                         // their public consumers and every policy branch remain covered by focused tests.
                         "**/BusinessRegistrationVerificationScheduler\$Companion.class",
@@ -423,6 +427,12 @@ tasks.jacocoTestCoverageVerification {
                         "AdminBidNoticeFilterConditionFactory.Companion",
                     "kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts." +
                         "AdminBidNoticeCoreCollectionFactsReader.Companion",
+                    // Matching MAT-151 private companion constant-holder exclusions from the report configuration.
+                    "kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist." +
+                        "PublicBidNoticeListRowQuerySpecFactory.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.companyregistration." +
+                        "CompanyRegionLookupPersistenceAdapter.Companion",
+                    "kr.co.mate.mate_api.domain.company.CompanyAddressRegionSelectionPolicy.Companion",
                     // Matching MAT-74/75 compiler-artifact exclusions from the report configuration above.
                     "kr.co.mate.mate_api.adapter.input.scheduler.businessverification." +
                         "BusinessRegistrationVerificationScheduler.Companion",

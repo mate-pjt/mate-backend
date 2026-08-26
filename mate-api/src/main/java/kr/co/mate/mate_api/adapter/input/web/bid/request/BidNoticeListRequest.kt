@@ -6,10 +6,14 @@ import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.Size
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeAmountType
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeDateType
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeJointContract
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.format.annotation.DateTimeFormat
@@ -18,10 +22,13 @@ import java.time.LocalDate
 /**
  * `GET /api/v1/bid-notices`의 query parameter 묶음이다.
  *
- * 단일 필드 범위는 Bean Validation으로 먼저 걸러지고, 날짜 범위와 sort 같은 목록 조회 정책은 `toQuery()`에서 검증된다.
+ * 기존 공고 단위 목록과 분류별 공개 목록이 같은 주소를 사용하며, `view`에 맞지 않는 조건·정렬 조합은 `toQuery()`에서 거절한다.
+ * 단일 필드 범위는 Bean Validation으로 먼저 확인한다.
  */
 @Schema(description = "입찰공고 목록 조회 조건")
 data class BidNoticeListRequest(
+    @field:Schema(description = "분류 행으로 조회할 목록 종류. 생략하면 기존 공고 단위 목록을 반환한다.")
+    val view: BidNoticeListView? = null,
     @field:Size(max = 100)
     @field:Schema(description = "공고명, 공고기관, 수요기관, 공고번호 부분 검색어", example = "환경개선공사")
     val keyword: String? = null,
@@ -45,6 +52,18 @@ data class BidNoticeListRequest(
     val estimatedPriceMin: Long? = null,
     @field:Min(0)
     val estimatedPriceMax: Long? = null,
+    val dateType: PersonalBidNoticeDateType? = null,
+    @field:DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+    val dateFrom: LocalDate? = null,
+    @field:DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+    val dateTo: LocalDate? = null,
+    val amountType: PersonalBidNoticeAmountType? = null,
+    @field:Min(0)
+    val amountMin: Long? = null,
+    @field:Min(0)
+    val amountMax: Long? = null,
+    val regionOnly: Boolean = false,
+    val jointContract: PersonalBidNoticeJointContract = PersonalBidNoticeJointContract.ALL,
     @field:Min(0)
     @field:Schema(description = "0부터 시작하는 page 번호", example = "0", defaultValue = "0", minimum = "0")
     val page: Int = BidNoticeListQuery.DEFAULT_PAGE,
@@ -55,10 +74,9 @@ data class BidNoticeListRequest(
     @field:Schema(
         description = "정렬 조건.",
         example = "bidCloseAt,asc",
-        defaultValue = "bidCloseAt,asc",
-        allowableValues = ["bidCloseAt,asc", "noticePublishedAt,desc", "estimatedPrice,asc", "estimatedPrice,desc"],
+        allowableValues = ["bidCloseAt,asc", "noticePublishedAt,desc", "estimatedPrice,asc", "estimatedPrice,desc", "openAt,desc"],
     )
-    val sort: String = BidNoticeListSort.BID_CLOSE_ASC.parameterValue,
+    val sort: String? = null,
 )
 
 /**
@@ -70,6 +88,7 @@ fun BidNoticeListRequest.toQuery(): BidNoticeListQuery {
     validate()
 
     return BidNoticeListQuery(
+        view = view,
         keyword = keyword?.trim()?.takeIf { it.isNotEmpty() },
         bidTypes = bidTypes,
         statuses = statuses,
@@ -83,6 +102,14 @@ fun BidNoticeListRequest.toQuery(): BidNoticeListQuery {
         bidCloseTo = bidCloseTo,
         estimatedPriceMin = estimatedPriceMin,
         estimatedPriceMax = estimatedPriceMax,
+        dateType = dateType,
+        dateFrom = dateFrom,
+        dateTo = dateTo,
+        amountType = amountType,
+        amountMin = amountMin,
+        amountMax = amountMax,
+        regionOnly = regionOnly,
+        jointContract = jointContract,
         page = page,
         size = size,
         sort = parseSort(),
@@ -108,10 +135,68 @@ private fun BidNoticeListRequest.validate() {
     if (estimatedPriceMin != null && estimatedPriceMax != null && estimatedPriceMin > estimatedPriceMax) {
         invalidInput("estimatedPriceMin은 estimatedPriceMax보다 클 수 없습니다.")
     }
+    if (view == BidNoticeListView.RESULT) {
+        if (dateType != null) invalidInput("결과 목록의 기간은 개찰일 기준이므로 dateType을 함께 사용할 수 없습니다.")
+    } else if ((dateFrom != null || dateTo != null) && dateType == null) {
+        invalidInput("기간을 지정할 때 dateType이 필요합니다.")
+    }
+    if (dateFrom != null && dateTo != null && dateFrom.isAfter(dateTo)) {
+        invalidInput("dateFrom은 dateTo보다 늦을 수 없습니다.")
+    }
+    if (amountMin != null || amountMax != null) {
+        if (amountType == null) invalidInput("금액을 지정할 때 amountType이 필요합니다.")
+    }
+    if (amountMin != null && amountMax != null && amountMin > amountMax) {
+        invalidInput("amountMin은 amountMax보다 클 수 없습니다.")
+    }
+    if (regionOnly && regionCodes.isEmpty()) {
+        invalidInput("지역 업체만 선택하려면 지역이 필요합니다.")
+    }
+    validateViewContract()
     validateCodes("regionCodes", regionCodes, MAX_REGION_CODES)
     validateCodes("industryCodes", industryCodes, MAX_INDUSTRY_CODES)
     if (page.toLong() * size.toLong() > Int.MAX_VALUE) {
         invalidInput("page와 size 조합이 너무 큽니다.")
+    }
+}
+
+/** 기존 공고 단위와 새 분류 행 단위의 조건을 섞어 의미가 달라지는 요청을 거절한다. */
+private fun BidNoticeListRequest.validateViewContract() {
+    val hasRowOnlyCondition =
+        dateType != null ||
+            dateFrom != null ||
+            dateTo != null ||
+            amountType != null ||
+            amountMin != null ||
+            amountMax != null ||
+            regionOnly ||
+            jointContract != PersonalBidNoticeJointContract.ALL
+    if (view == null) {
+        if (hasRowOnlyCondition) invalidInput("분류 행 조건을 사용하려면 view가 필요합니다.")
+        if (parseSort() == BidNoticeListSort.RESULT_OPEN_DESC) {
+            invalidInput("openAt,desc 정렬은 RESULT 목록에서만 사용할 수 있습니다.")
+        }
+        return
+    }
+
+    val hasLegacyPolicyCondition =
+        statuses.isNotEmpty() ||
+            progressStates.isNotEmpty() ||
+            noticePublishedFrom != null ||
+            noticePublishedTo != null ||
+            bidCloseFrom != null ||
+            bidCloseTo != null ||
+            estimatedPriceMin != null ||
+            estimatedPriceMax != null
+    if (hasLegacyPolicyCondition) {
+        invalidInput("view와 기존 상태·기간·금액 조건을 함께 사용할 수 없습니다.")
+    }
+    val effectiveSort = parseSort()
+    if (view == BidNoticeListView.RESULT && effectiveSort != BidNoticeListSort.RESULT_OPEN_DESC) {
+        invalidInput("RESULT는 openAt,desc 정렬만 지원합니다.")
+    }
+    if (view != BidNoticeListView.RESULT && effectiveSort != BidNoticeListSort.BID_CLOSE_ASC) {
+        invalidInput("ALL과 CLOSING_SOON은 bidCloseAt,asc 정렬만 지원합니다.")
     }
 }
 
@@ -128,8 +213,14 @@ private fun validateCodes(
 }
 
 private fun BidNoticeListRequest.parseSort(): BidNoticeListSort =
-    BidNoticeListSort.entries.firstOrNull { it.parameterValue == sort }
-        ?: invalidInput("지원하지 않는 sort입니다. sort=$sort")
+    sort?.let { requestedSort ->
+        BidNoticeListSort.entries.firstOrNull { it.parameterValue == requestedSort }
+            ?: invalidInput("지원하지 않는 sort입니다. sort=$requestedSort")
+    } ?: if (view == BidNoticeListView.RESULT) {
+        BidNoticeListSort.RESULT_OPEN_DESC
+    } else {
+        BidNoticeListSort.BID_CLOSE_ASC
+    }
 
 private fun invalidInput(message: String): Nothing =
     throw MateException(
