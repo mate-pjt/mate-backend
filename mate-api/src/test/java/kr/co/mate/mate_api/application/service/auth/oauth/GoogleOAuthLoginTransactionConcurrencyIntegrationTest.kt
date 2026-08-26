@@ -92,7 +92,14 @@ class GoogleOAuthLoginTransactionConcurrencyIntegrationTest {
                     val account = insertAccount(now)
                     check(
                         identityPort.insertIfAbsent(
-                            SocialIdentityInsertCommand(account.id, SocialAuthProvider.GOOGLE, SUBJECT, now),
+                            SocialIdentityInsertCommand(
+                                account.id,
+                                SocialAuthProvider.GOOGLE,
+                                SUBJECT,
+                                now,
+                                Email.of("race@example.com"),
+                                now,
+                            ),
                         ),
                     )
                     check(signupPort.markConsumed(SIGNUP_ID, now.plusSeconds(1)))
@@ -128,7 +135,18 @@ class GoogleOAuthLoginTransactionConcurrencyIntegrationTest {
         val now = OffsetDateTime.now().minusSeconds(1)
         val account = transaction { insertAccount(now) } ?: error("Account 저장 결과가 없습니다.")
         transaction {
-            check(identityPort.insertIfAbsent(SocialIdentityInsertCommand(account.id, SocialAuthProvider.GOOGLE, SUBJECT, now)))
+            check(
+                identityPort.insertIfAbsent(
+                    SocialIdentityInsertCommand(
+                        account.id,
+                        SocialAuthProvider.GOOGLE,
+                        SUBJECT,
+                        now,
+                        Email.of("race@example.com"),
+                        now,
+                    ),
+                ),
+            )
         }
         jdbc.update("UPDATE accounts SET deleted_at = ? WHERE id = ?", now, account.id)
         insertPendingSignup(SIGNUP_ID, "rollback-digest", now)

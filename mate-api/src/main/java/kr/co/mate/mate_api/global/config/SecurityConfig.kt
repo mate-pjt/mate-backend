@@ -55,6 +55,7 @@ class SecurityConfig {
                         "/api/v1/auth/oauth/google/session-completions",
                         "/api/v1/auth/token/refresh",
                         "/api/v1/auth/logout",
+                        "/api/v1/company-membership-invitations/preview",
                     ).permitAll()
                     .requestMatchers(
                         "/actuator/health",

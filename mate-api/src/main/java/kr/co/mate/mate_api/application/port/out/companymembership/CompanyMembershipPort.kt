@@ -12,6 +12,8 @@ interface CompanyMembershipQueryPort {
     fun findActiveByAccountId(accountId: Long): CompanyMembershipRecord?
 
     fun findById(membershipId: Long): CompanyMembershipRecord?
+
+    fun countActiveRepresentatives(companyId: Long): Int
 }
 
 interface CompanyMembershipTransactionPort : CompanyMutationLockPort {

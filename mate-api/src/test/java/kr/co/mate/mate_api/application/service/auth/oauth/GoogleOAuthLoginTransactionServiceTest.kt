@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleOAuthIdentity
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationTransactionPort
+import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityAuthenticationCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityPort
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityRecord
 import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedRefreshToken
@@ -76,7 +77,7 @@ class GoogleOAuthLoginTransactionServiceTest {
         `when`(identityPort.findByProviderAndSubject(SocialAuthProvider.GOOGLE, SUBJECT)).thenReturn(identity)
         `when`(accountPort.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
         `when`(sessionIssuer.issue(ACCOUNT_ID, SESSION_ID, REFRESH_TOKEN, NOW)).thenReturn(SESSION_RESULT)
-        `when`(identityPort.updateLastAuthenticatedAt(identity.id, NOW)).thenReturn(true)
+        `when`(identityPort.updateAfterAuthentication(SocialIdentityAuthenticationCommand(identity.id, NOW, null))).thenReturn(true)
         `when`(authorizationPort.markCompleted(TRANSACTION_ID, NOW)).thenReturn(true)
 
         val outcome =
@@ -94,7 +95,7 @@ class GoogleOAuthLoginTransactionServiceTest {
             verify(identityPort).findByProviderAndSubject(SocialAuthProvider.GOOGLE, SUBJECT)
             verify(accountPort).findByIdForUpdate(ACCOUNT_ID)
             verify(sessionIssuer).issue(ACCOUNT_ID, SESSION_ID, REFRESH_TOKEN, NOW)
-            verify(identityPort).updateLastAuthenticatedAt(identity.id, NOW)
+            verify(identityPort).updateAfterAuthentication(SocialIdentityAuthenticationCommand(identity.id, NOW, null))
             verify(authorizationPort).markCompleted(TRANSACTION_ID, NOW)
         }
     }
@@ -110,7 +111,7 @@ class GoogleOAuthLoginTransactionServiceTest {
 
         assertThat(outcome).isEqualTo(GoogleOAuthLoginTransactionOutcome.NewAccount(NOW.plusMinutes(15)))
         verifyNoInteractions(accountPort, sessionIssuer)
-        verify(identityPort, never()).updateLastAuthenticatedAt(anyLong(), anyTime())
+        verify(identityPort, never()).updateAfterAuthentication(anyIdentityAuthentication())
     }
 
     @Test
@@ -124,7 +125,7 @@ class GoogleOAuthLoginTransactionServiceTest {
 
         assertThat(outcome).isEqualTo(GoogleOAuthLoginTransactionOutcome.AccountNotActive)
         verifyNoInteractions(sessionIssuer)
-        verify(identityPort, never()).updateLastAuthenticatedAt(anyLong(), anyTime())
+        verify(identityPort, never()).updateAfterAuthentication(anyIdentityAuthentication())
     }
 
     @Test
@@ -207,7 +208,11 @@ class GoogleOAuthLoginTransactionServiceTest {
         `when`(identityPort.findByProviderAndSubject(SocialAuthProvider.GOOGLE, SUBJECT)).thenReturn(identity())
         `when`(accountPort.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
         `when`(sessionIssuer.issue(ACCOUNT_ID, SESSION_ID, REFRESH_TOKEN, NOW)).thenReturn(SESSION_RESULT)
-        `when`(identityPort.updateLastAuthenticatedAt(1L, NOW)).thenReturn(false)
+        `when`(
+            identityPort.updateAfterAuthentication(
+                SocialIdentityAuthenticationCommand(1L, NOW, Email.of("snapshot@example.com")),
+            ),
+        ).thenReturn(false)
 
         assertInternalError {
             service.complete(TRANSACTION_ID, googleIdentity(), SESSION_ID, REFRESH_TOKEN, SIGNUP_ID, "signup-digest")
@@ -244,7 +249,17 @@ class GoogleOAuthLoginTransactionServiceTest {
             failedAt = null,
         )
 
-    private fun identity() = SocialIdentityRecord(1L, ACCOUNT_ID, SocialAuthProvider.GOOGLE, SUBJECT, NOW.minusDays(1), NOW.minusDays(1))
+    private fun identity() =
+        SocialIdentityRecord(
+            1L,
+            ACCOUNT_ID,
+            SocialAuthProvider.GOOGLE,
+            SUBJECT,
+            NOW.minusDays(1),
+            NOW.minusDays(1),
+            Email.of("old@example.com"),
+            NOW.minusDays(1),
+        )
 
     private fun googleIdentity(verifiedEmail: Email? = Email.of("snapshot@example.com")) =
         GoogleOAuthIdentity(SUBJECT, verifiedEmail, "Mate User", null)
@@ -282,14 +297,9 @@ class GoogleOAuthLoginTransactionServiceTest {
             deletedAt = null,
         )
 
-    private fun anyLong(): Long {
-        any<Long>()
-        return 1L
-    }
-
-    private fun anyTime(): OffsetDateTime {
-        any<OffsetDateTime>()
-        return NOW
+    private fun anyIdentityAuthentication(): SocialIdentityAuthenticationCommand {
+        any<SocialIdentityAuthenticationCommand>()
+        return SocialIdentityAuthenticationCommand(1L, NOW, null)
     }
 
     private fun anySignupInsert(): SocialSignupTransactionInsertCommand {

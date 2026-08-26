@@ -211,6 +211,9 @@ class PersonalBidNoticeFilterServiceTest {
         override fun findActiveByAccountId(accountId: Long): CompanyMembershipRecord? = current
 
         override fun findById(membershipId: Long): CompanyMembershipRecord? = current?.takeIf { it.id == membershipId }
+
+        override fun countActiveRepresentatives(companyId: Long): Int =
+            if (current?.companyId == companyId && current.positionType == CompanyPositionType.REPRESENTATIVE) 1 else 0
     }
 
     private class InMemoryCompanySource(

@@ -1,0 +1,106 @@
+package kr.co.mate.mate_api.application.service.companymembership
+
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberDetailQuery
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberPageQuery
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMemberPageReadModel
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMemberPageReadQuery
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMemberQueryPort
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMemberReadModel
+import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
+import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
+import java.time.OffsetDateTime
+
+class CompanyTeamMemberQueryServiceTest {
+    private val authorization = mock(CompanyAuthorizationUseCase::class.java)
+    private val actors = mock(CompanyMembershipActorLoader::class.java)
+    private val queries = mock(CompanyTeamMemberQueryPort::class.java)
+    private val memberships = mock(CompanyMembershipTransactionPort::class.java)
+    private val service = CompanyTeamMemberQueryService(authorization, actors, queries, memberships)
+
+    @Test
+    fun `page returns contact profile Google login and actor capabilities without exposing identity email`() {
+        `when`(actors.loadActive(ACTOR_ACCOUNT_ID)).thenReturn(actor())
+        `when`(memberships.countActiveAdmins(COMPANY_ID)).thenReturn(2)
+        `when`(queries.findPage(CompanyTeamMemberPageReadQuery(COMPANY_ID, 0, 20)))
+            .thenReturn(CompanyTeamMemberPageReadModel(listOf(member()), 1L))
+
+        val result = service.findPage(CompanyTeamMemberPageQuery(ACTOR_ACCOUNT_ID, COMPANY_ID, 0, 20))
+
+        assertThat(result.capabilities.canInvite).isTrue()
+        assertThat(result.capabilities.canReviewRequests).isTrue()
+        assertThat(result.capabilities.canManagePositions).isTrue()
+        val member = result.content.single()
+        assertThat(member.contactEmail).isEqualTo("contact@example.com")
+        assertThat(member.lastLoginAt).isEqualTo(LAST_GOOGLE_LOGIN)
+        assertThat(member.capabilities.canChangePermissions).isTrue()
+        assertThat(member.capabilities.canChangePosition).isTrue()
+        assertThat(member.capabilities.canRemove).isTrue()
+    }
+
+    @Test
+    fun `detail rejects a membership outside the requested active company`() {
+        `when`(actors.loadActive(ACTOR_ACCOUNT_ID)).thenReturn(actor())
+        `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(null)
+
+        val error =
+            assertThrows<MateException> {
+                service.get(CompanyTeamMemberDetailQuery(ACTOR_ACCOUNT_ID, COMPANY_ID, MEMBERSHIP_ID))
+            }
+
+        assertThat(error.errorCode).isEqualTo(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_FOUND)
+    }
+
+    private fun actor() =
+        CompanyMembershipRecord(
+            id = 1L,
+            accountId = ACTOR_ACCOUNT_ID,
+            companyId = COMPANY_ID,
+            positionId = 10L,
+            positionName = "관리자",
+            positionType = CompanyPositionType.CUSTOM,
+            permissions = CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.ADMIN),
+            version = 1L,
+            status = CompanyMembershipStatus.ACTIVE,
+            joinedAt = NOW.minusYears(1),
+            endedAt = null,
+            endedByAccountId = null,
+            createdAt = NOW.minusYears(1),
+            updatedAt = NOW.minusYears(1),
+        )
+
+    private fun member() =
+        CompanyTeamMemberReadModel(
+            membershipId = MEMBERSHIP_ID,
+            accountId = 200L,
+            displayName = "팀원",
+            contactEmail = "contact@example.com",
+            profileImageUrl = "https://example.com/profile.png",
+            positionId = 11L,
+            positionName = "사원",
+            positionType = CompanyPositionType.CUSTOM,
+            permissions = CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.VIEWER),
+            joinedAt = NOW.minusDays(10),
+            lastLoginAt = LAST_GOOGLE_LOGIN,
+            version = 3L,
+        )
+
+    private companion object {
+        const val ACTOR_ACCOUNT_ID = 100L
+        const val COMPANY_ID = 20L
+        const val MEMBERSHIP_ID = 30L
+        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-26T00:00:00Z")
+        val LAST_GOOGLE_LOGIN: OffsetDateTime = NOW.minusHours(2)
+    }
+}

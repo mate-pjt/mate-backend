@@ -58,6 +58,16 @@ class CompanyMembershipChangePolicyTest {
     }
 
     @Test
+    fun `new membership grant must stay inside actor leaves and admin requires full admin actor`() {
+        assertThat(policy.classifyNewMembershipGrant(agent(), viewer()))
+            .isEqualTo(CompanyMembershipChangeDecision.DIRECT)
+        assertThat(policy.classifyNewMembershipGrant(agent(), admin()))
+            .isEqualTo(CompanyMembershipChangeDecision.FORBIDDEN)
+        assertThat(policy.classifyNewMembershipGrant(admin(), admin()))
+            .isEqualTo(CompanyMembershipChangeDecision.DIRECT)
+    }
+
+    @Test
     fun `self-demotion permits deletion but forbids adding a leaf absent from current permissions`() {
         assertThat(policy.classifySelfDemotion(agent(), viewer()))
             .isEqualTo(CompanyMembershipChangeDecision.DIRECT)

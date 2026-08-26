@@ -81,7 +81,14 @@ class SocialSignupTransactionService(
                 ),
             )
         if (!identityPort.insertIfAbsent(
-                SocialIdentityInsertCommand(saved.id, ticket.provider, ticket.subject, transactionNow),
+                SocialIdentityInsertCommand(
+                    saved.id,
+                    ticket.provider,
+                    ticket.subject,
+                    transactionNow,
+                    ticket.verifiedEmail,
+                    ticket.issuedAt,
+                ),
             )
         ) {
             throw identityConflict()
