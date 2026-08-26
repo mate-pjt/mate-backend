@@ -1,15 +1,21 @@
 package kr.co.mate.mate_api.application.service.bid
 
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionFreshness
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeDisplayFactsPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeQueryPort
+import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowPageQuery
+import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowPageReadModel
+import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowQueryPort
+import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDisplayFactsReadModel
@@ -26,10 +32,12 @@ import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeProcedureMetadata
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.common.vo.Money
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -136,6 +144,113 @@ class BidNoticeQueryServiceTest {
         assertThat(result.items).isEmpty()
         assertThat(result.totalPages).isZero()
         assertThat(result.hasNext).isFalse()
+    }
+
+    @Test
+    @DisplayName("view가 있으면 분류 행 port를 호출하고 현재 행 정보를 반환한다")
+    fun getBidNotices_activeView_usesClassificationRowPort() {
+        val legacyPort = FakeBidNoticeQueryPort()
+        val rowPort =
+            FakePublicBidNoticeListRowQueryPort(
+                PublicBidNoticeListRowPageReadModel(
+                    items =
+                        listOf(
+                            PublicBidNoticeListRowReadModel(
+                                notice = summaryReadModel(20L),
+                                bidClsfcNo = "2",
+                                knownClassificationCount = 3,
+                                baseAmount = 12_000L,
+                            ),
+                        ),
+                    page = 0,
+                    size = 20,
+                    totalElements = 1,
+                ),
+            )
+        val service = service(legacyPort, facts = factsReadModel(20L), rowPort = rowPort)
+
+        val result = service.getBidNotices(BidNoticeListQuery(view = BidNoticeListView.ALL))
+
+        assertThat(legacyPort.pageQuery).isNull()
+        assertThat(rowPort.query?.view).isEqualTo(BidNoticeListView.ALL)
+        assertThat(
+            result.items
+                .single()
+                .row
+                ?.bidClsfcNo,
+        ).isEqualTo("2")
+        assertThat(
+            result.items
+                .single()
+                .row
+                ?.knownClassificationCount,
+        ).isEqualTo(3)
+        assertThat(
+            result.items
+                .single()
+                .row
+                ?.baseAmount
+                ?.longValue(),
+        ).isEqualTo(12_000L)
+    }
+
+    @Test
+    @DisplayName("분류 행 목록은 마지막 정상 제한값과 현재 수집 진행 상태를 분리해 반환한다")
+    fun getBidNotices_rowView_projectsPublishedRestrictionsAndCurrentCollectionState() {
+        val notice =
+            summaryReadModel(20L).copy(
+                participationRegionPublishedStatus = BidNoticeEnrichmentStatus.NO_ROWS,
+                licenseLimitPublishedStatus = BidNoticeEnrichmentStatus.HAS_ROWS,
+            )
+        val rowPort =
+            FakePublicBidNoticeListRowQueryPort(
+                PublicBidNoticeListRowPageReadModel(
+                    items = listOf(PublicBidNoticeListRowReadModel(notice, "1", 1, 10_000L)),
+                    page = 0,
+                    size = 20,
+                    totalElements = 1,
+                ),
+            )
+        val processingFacts =
+            factsReadModel(20L).copy(
+                participationRegionCollectionFacts =
+                    BidNoticeSectionCollectionFacts(
+                        requestExists = true,
+                        sourceJobStatus = NaraSourcePayloadJobStatus.PROCESSING,
+                        lastSuccessfulAt = OffsetDateTime.parse("2026-08-20T10:00:00+09:00"),
+                    ),
+                licenseLimitCollectionFacts =
+                    BidNoticeSectionCollectionFacts(
+                        requestExists = true,
+                        sourceJobStatus = NaraSourcePayloadJobStatus.PROCESSING,
+                        lastSuccessfulAt = OffsetDateTime.parse("2026-08-20T10:00:00+09:00"),
+                    ),
+            )
+        val result =
+            service(FakeBidNoticeQueryPort(), facts = processingFacts, rowPort = rowPort).getBidNotices(
+                BidNoticeListQuery(view = BidNoticeListView.ALL),
+            )
+
+        assertThat(result.items.single().participationRegionStatus).isEqualTo(BidNoticeEnrichmentStatus.NO_ROWS)
+        assertThat(result.items.single().licenseLimitStatus).isEqualTo(BidNoticeEnrichmentStatus.HAS_ROWS)
+        assertThat(
+            result.items
+                .single()
+                .participationRegionCollectionState
+                ?.status,
+        ).isEqualTo(BidNoticeSectionCollectionStatus.PROCESSING)
+        assertThat(
+            result.items
+                .single()
+                .participationRegionCollectionState
+                ?.freshness,
+        ).isEqualTo(BidNoticeSectionFreshness.STALE)
+        assertThat(
+            result.items
+                .single()
+                .licenseLimitCollectionState
+                ?.status,
+        ).isEqualTo(BidNoticeSectionCollectionStatus.PROCESSING)
     }
 
     @Test
@@ -305,6 +420,18 @@ class BidNoticeQueryServiceTest {
         }
     }
 
+    private class FakePublicBidNoticeListRowQueryPort(
+        private val result: PublicBidNoticeListRowPageReadModel =
+            PublicBidNoticeListRowPageReadModel(emptyList(), 0, 20, 0),
+    ) : PublicBidNoticeListRowQueryPort {
+        var query: PublicBidNoticeListRowPageQuery? = null
+
+        override fun findPage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel {
+            this.query = query
+            return result
+        }
+    }
+
     private class FakeAdminBidNoticeFactsPort(
         private val facts: BidNoticeDisplayFactsReadModel? = null,
     ) : BidNoticeDisplayFactsPort {
@@ -317,6 +444,7 @@ class BidNoticeQueryServiceTest {
         facts: BidNoticeDisplayFactsReadModel? = null,
         bidType: BidType = BidType.CONSTRUCTION,
         classificationNos: Array<String> = emptyArray(),
+        rowPort: PublicBidNoticeListRowQueryPort = FakePublicBidNoticeListRowQueryPort(),
     ): BidNoticeQueryService {
         val catalogPort =
             BidNoticeClassificationCatalogQueryPort { bidNoticeId ->
@@ -334,7 +462,9 @@ class BidNoticeQueryServiceTest {
             }
         return BidNoticeQueryService(
             port,
+            rowPort,
             FakeAdminBidNoticeFactsPort(facts),
+            PublicBidNoticeListRowProjector(),
             BidNoticeClassificationSelectionResolver(catalogPort),
             FIXED_CLOCK,
         )
@@ -382,7 +512,10 @@ class BidNoticeQueryServiceTest {
             resultSummary =
                 BidNoticeResultSummaryReadModel(
                     bidResultId = 30L,
+                    rebidNo = "000",
                     status = BidNoticeResultStatus.AWARDED,
+                    plannedOpenAt = LocalDateTime.of(2026, 7, 1, 11, 0),
+                    actualOpenAt = LocalDateTime.of(2026, 7, 1, 11, 5),
                     winnerName = "주식회사 메이트",
                     successfulBidAmount = BigDecimal("78000000"),
                     successfulBidRate = BigDecimal("88.123"),

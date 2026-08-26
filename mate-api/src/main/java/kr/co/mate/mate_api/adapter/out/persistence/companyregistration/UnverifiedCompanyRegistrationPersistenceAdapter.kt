@@ -91,6 +91,9 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
         val profile =
             tx.lockRegisteredCompanyProfile(command.connectionId)
                 ?: abort(UnverifiedCompanyRegistrationPersistenceOutcome.SignupProfileNotReady)
+        if (profile.observedAt?.isEqual(command.expectedProfileObservedAt) != true) {
+            abort(UnverifiedCompanyRegistrationPersistenceOutcome.StateConflict)
+        }
         val companyName = profile.companyName?.trim().orEmpty()
         if (companyName.isEmpty()) abort(UnverifiedCompanyRegistrationPersistenceOutcome.SignupProfileNotReady)
 
@@ -221,6 +224,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
             .set(COMPANIES.REPRESENTATIVE_NAME, profile.representativeName?.trim())
             .set(COMPANIES.BASE_ADDRESS, profile.baseAddress?.trim())
             .set(COMPANIES.DETAIL_ADDRESS, profile.detailAddress?.trim())
+            .set(COMPANIES.REGION_ID, command.regionId)
             .set(COMPANIES.PHONE, profile.telephoneNumber?.trim())
             .set(COMPANIES.PREFERRED_BID_NOTICE_AMOUNT_RANGE, command.preferredBidNoticeAmountRange?.name)
             .set(COMPANIES.VERIFICATION_STATUS, UNVERIFIED_COMPANY_STATUS)

@@ -10,20 +10,28 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.BidNoticeQueryUseCa
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeClassificationScope
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeJointSupplyAgreementReceiptType
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListRowKind
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListRowResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeMetadataAvailability
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeRegionalMandatoryStatus
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeResultSummaryResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BooleanMetadata
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeAmountType
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeDateType
+import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeJointContract
 import kr.co.mate.mate_api.domain.common.vo.Money
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -145,6 +153,156 @@ class BidNoticeQueryControllerTest {
         assertThat(query.estimatedPriceMin).isEqualTo(1_000_000L)
         assertThat(query.estimatedPriceMax).isEqualTo(90_000_000L)
         assertThat(query.sort).isEqualTo(BidNoticeListSort.ESTIMATED_PRICE_DESC)
+    }
+
+    @Test
+    @DisplayName("분류 행 목록 조건과 현재 행 정보를 HTTP 계약으로 전달한다")
+    fun getBidNotices_activeView_passesTypedFiltersAndReturnsRow() {
+        var capturedQuery: BidNoticeListQuery? = null
+        doAnswer { invocation ->
+            capturedQuery = invocation.getArgument(0)
+            BidNoticeListResult(
+                items =
+                    listOf(
+                        summaryResult(
+                            row =
+                                BidNoticeListRowResult(
+                                    kind = BidNoticeListRowKind.CLASSIFICATION,
+                                    bidClsfcNo = "2",
+                                    knownClassificationCount = 3,
+                                    baseAmount = Money.wons(12_000L),
+                                ),
+                        ),
+                    ),
+                page = 0,
+                size = 20,
+                totalElements = 1,
+            )
+        }.`when`(useCase).getBidNotices(anyListQuery())
+
+        mockMvc
+            .perform(
+                get("/api/v1/bid-notices")
+                    .param("view", "ALL")
+                    .param("regionCodes", "30")
+                    .param("regionOnly", "true")
+                    .param("dateType", "BID_CLOSE")
+                    .param("dateFrom", "2026-08-01")
+                    .param("dateTo", "2026-08-31")
+                    .param("amountType", "BASE_PRICE")
+                    .param("amountMin", "10000")
+                    .param("amountMax", "20000")
+                    .param("jointContract", "AVAILABLE"),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.items[0].row.kind").value("CLASSIFICATION"))
+            .andExpect(jsonPath("$.data.items[0].row.bidClsfcNo").value("2"))
+            .andExpect(jsonPath("$.data.items[0].row.knownClassificationCount").value(3))
+            .andExpect(jsonPath("$.data.items[0].row.baseAmount").value(12_000))
+
+        val query = requireNotNull(capturedQuery)
+        assertThat(query.view).isEqualTo(BidNoticeListView.ALL)
+        assertThat(query.dateType).isEqualTo(PersonalBidNoticeDateType.BID_CLOSE)
+        assertThat(query.amountType).isEqualTo(PersonalBidNoticeAmountType.BASE_PRICE)
+        assertThat(query.regionOnly).isTrue()
+        assertThat(query.jointContract).isEqualTo(PersonalBidNoticeJointContract.AVAILABLE)
+    }
+
+    @Test
+    @DisplayName("결과 목록은 개찰일 정렬과 분류별 원본 결과·제한 수집 상태를 반환한다")
+    fun getBidNotices_resultView_returnsResultAndCollectionStates() {
+        var capturedQuery: BidNoticeListQuery? = null
+        val succeeded =
+            BidNoticeSectionCollectionState(
+                status = BidNoticeSectionCollectionStatus.SUCCEEDED,
+                reasonCode = BidNoticeSectionCollectionReasonCode.COLLECTION_COMPLETED,
+                freshness = BidNoticeSectionFreshness.CURRENT,
+                lastAttemptedAt = null,
+                lastSuccessfulAt = null,
+                sourceVersionAt = null,
+            )
+        doAnswer { invocation ->
+            capturedQuery = invocation.getArgument(0)
+            BidNoticeListResult(
+                items =
+                    listOf(
+                        summaryResult(
+                            row = BidNoticeListRowResult(BidNoticeListRowKind.CLASSIFICATION, "2", 2, Money.wons(10_000L)),
+                            resultSummary =
+                                BidNoticeResultSummaryResult(
+                                    bidResultId = 91L,
+                                    rebidNo = "001",
+                                    status = kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus.AWARDED,
+                                    plannedOpenAt = LocalDateTime.of(2026, 8, 10, 11, 0),
+                                    actualOpenAt = LocalDateTime.of(2026, 8, 10, 11, 5),
+                                    winnerName = "메이트",
+                                    successfulBidAmount = BigDecimal("1234.56"),
+                                    successfulBidRate = BigDecimal("87.654321"),
+                                    participantCount = 7,
+                                ),
+                            participationRegionStatus = BidNoticeEnrichmentStatus.NO_ROWS,
+                            participationRegionCount = 0,
+                            participationRegionCollectionState = succeeded,
+                            licenseLimitStatus = BidNoticeEnrichmentStatus.HAS_ROWS,
+                            licenseLimitCollectionState = succeeded,
+                        ),
+                    ),
+                page = 0,
+                size = 20,
+                totalElements = 1,
+            )
+        }.`when`(useCase).getBidNotices(anyListQuery())
+
+        mockMvc
+            .perform(
+                get("/api/v1/bid-notices")
+                    .param("view", "RESULT")
+                    .param("dateFrom", "2026-08-01")
+                    .param("dateTo", "2026-08-31"),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.items[0].resultSummary.rebidNo").value("001"))
+            .andExpect(jsonPath("$.data.items[0].resultSummary.winnerName").value("메이트"))
+            .andExpect(jsonPath("$.data.items[0].resultSummary.successfulBidAmount").value(1234.56))
+            .andExpect(jsonPath("$.data.items[0].participationRegionStatus").value("NO_ROWS"))
+            .andExpect(jsonPath("$.data.items[0].participationRegionCollectionState.status").value("SUCCEEDED"))
+            .andExpect(jsonPath("$.data.items[0].licenseLimitStatus").value("HAS_ROWS"))
+
+        assertThat(requireNotNull(capturedQuery).view).isEqualTo(BidNoticeListView.RESULT)
+        assertThat(requireNotNull(capturedQuery).sort).isEqualTo(BidNoticeListSort.RESULT_OPEN_DESC)
+        assertThat(requireNotNull(capturedQuery).dateType).isNull()
+    }
+
+    @Test
+    @DisplayName("결과 목록에 날짜 종류나 마감일 정렬을 보내면 거절한다")
+    fun getBidNotices_resultViewWithContradictoryDateOrSort_returnsBadRequest() {
+        mockMvc
+            .perform(
+                get("/api/v1/bid-notices")
+                    .param("view", "RESULT")
+                    .param("dateType", "BID_CLOSE")
+                    .param("dateFrom", "2026-08-01"),
+            ).andExpect(status().isBadRequest)
+        mockMvc
+            .perform(
+                get("/api/v1/bid-notices")
+                    .param("view", "RESULT")
+                    .param("sort", "bidCloseAt,asc"),
+            ).andExpect(status().isBadRequest)
+
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
+    @DisplayName("view가 정한 상태와 기존 상태 조건을 함께 보내면 거절한다")
+    fun getBidNotices_activeViewWithLegacyState_returnsBadRequest() {
+        mockMvc
+            .perform(
+                get("/api/v1/bid-notices")
+                    .param("view", "ALL")
+                    .param("progressStates", "OPEN"),
+            ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("C001"))
+
+        verifyNoInteractions(useCase)
     }
 
     @Test
@@ -543,6 +701,13 @@ class BidNoticeQueryControllerTest {
         estimatedPrice: Money? = Money.wons(80_900_909L),
         basePrice: Money? = null,
         lowerBoundRate: BigDecimal? = BigDecimal("87.745"),
+        row: BidNoticeListRowResult? = null,
+        resultSummary: BidNoticeResultSummaryResult? = null,
+        participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
+        participationRegionCount: Int = 0,
+        participationRegionCollectionState: BidNoticeSectionCollectionState? = null,
+        licenseLimitStatus: BidNoticeEnrichmentStatus? = null,
+        licenseLimitCollectionState: BidNoticeSectionCollectionState? = null,
     ): BidNoticeSummaryResult =
         BidNoticeSummaryResult(
             id = 101L,
@@ -562,6 +727,13 @@ class BidNoticeQueryControllerTest {
             baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.UNCHECKED,
             aValueAcquisitionStatus = BidNoticeAValueAcquisitionStatus.WAITING_BASE_AMOUNT,
             lowerBoundRate = lowerBoundRate,
+            participationRegionStatus = participationRegionStatus,
+            participationRegionCount = participationRegionCount,
+            participationRegionCollectionState = participationRegionCollectionState,
+            licenseLimitStatus = licenseLimitStatus,
+            licenseLimitCollectionState = licenseLimitCollectionState,
+            resultSummary = resultSummary,
+            row = row,
         )
 
     private fun detailResult(): BidNoticeDetailResult =

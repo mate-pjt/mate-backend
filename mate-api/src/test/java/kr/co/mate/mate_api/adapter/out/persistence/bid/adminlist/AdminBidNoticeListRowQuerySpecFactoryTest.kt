@@ -1,8 +1,11 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid.adminlist
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeCommonConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeFinalIndustryConditionBuilder
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeProgressConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeQuerySpecFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNoticeFilterConditionFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentConditionBuilder
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountPresence
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListQuery
@@ -30,6 +33,8 @@ class AdminBidNoticeListRowQuerySpecFactoryTest {
         AdminBidNoticeListRowQuerySpecFactory(
             BidNoticeQuerySpecFactory(
                 Clock.systemUTC(),
+                BidNoticeCommonConditionFactory(),
+                BidNoticeProgressConditionFactory(),
                 adminFilterFactory,
                 BidNoticeFinalIndustryConditionBuilder(),
                 regionConditionBuilder,
@@ -38,7 +43,7 @@ class AdminBidNoticeListRowQuerySpecFactoryTest {
         )
     private val table = DSL.table(DSL.name("admin_rows"))
     private val rows =
-        AdminBidNoticeClassificationRows(
+        BidNoticeClassificationRows(
             table = table,
             bidNoticeId = DSL.field(DSL.name("admin_rows", "bid_notice_id"), Long::class.java),
             bidClsfcNo = DSL.field(DSL.name("admin_rows", "bid_clsfc_no"), String::class.java),

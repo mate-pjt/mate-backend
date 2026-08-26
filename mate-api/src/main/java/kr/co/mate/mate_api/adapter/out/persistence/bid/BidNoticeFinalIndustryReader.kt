@@ -18,6 +18,12 @@ class BidNoticeFinalIndustryReader(
 ) {
     /** 요청한 공고들을 한 번에 조회하며 공식 무제한 결과나 게시 이력이 없는 공고에는 빈 목록을 반환한다. */
     fun findByBidNoticeIds(bidNoticeIds: Collection<Long>): Map<Long, List<BidNoticeIndustryReadModel>> {
+        val publications = findPublicationsByBidNoticeIds(bidNoticeIds)
+        return bidNoticeIds.associateWith { publications[it]?.items.orEmpty() }
+    }
+
+    /** 마지막 정상 업종 게시 결과와 표시 item을 함께 읽는다. */
+    fun findPublicationsByBidNoticeIds(bidNoticeIds: Collection<Long>): Map<Long, BidNoticeIndustryPublicationReadModel> {
         if (bidNoticeIds.isEmpty()) return emptyMap()
         val rows =
             dsl
@@ -41,52 +47,57 @@ class BidNoticeFinalIndustryReader(
                 ).fetch()
         val rowsByNoticeId =
             rows.groupBy { required(it[BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.BID_NOTICE_ID], "업종 publication 공고 ID가 없습니다.") }
-        return bidNoticeIds.associateWith { bidNoticeId ->
-            val publicationRows = rowsByNoticeId[bidNoticeId].orEmpty()
-            if (publicationRows.isEmpty()) return@associateWith emptyList()
-            val outcome =
-                parseOutcome(
-                    required(publicationRows.first()[BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OUTCOME], "업종 publication outcome이 없습니다."),
-                )
-            val items =
-                publicationRows.mapNotNull { row ->
-                    row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.INDUSTRY_NAME]?.let { industryName ->
-                        BidNoticeIndustryReadModel(
-                            code = row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.INDUSTRY_CODE],
-                            name = industryName,
-                            mappedToMaster = required(row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.MAPPED_TO_MASTER], "업종 매핑 여부가 없습니다."),
-                            referenceStatus =
-                                parseReferenceStatus(
-                                    required(row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.REFERENCE_STATUS], "업종 참조 상태가 없습니다."),
-                                ),
-                            sources =
-                                buildSet {
-                                    if (row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.FROM_NOTICE_API] ==
-                                        true
-                                    ) {
-                                        add(BidNoticeIndustrySource.NOTICE_API)
-                                    }
-                                    if (row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.FROM_INDUSTRY_MASTER] ==
-                                        true
-                                    ) {
-                                        add(BidNoticeIndustrySource.INDUSTRY_MASTER)
-                                    }
-                                },
-                        )
+        val publications =
+            bidNoticeIds.mapNotNull { bidNoticeId ->
+                val publicationRows = rowsByNoticeId[bidNoticeId].orEmpty()
+                if (publicationRows.isEmpty()) return@mapNotNull null
+                val outcome =
+                    parseOutcome(
+                        required(publicationRows.first()[BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OUTCOME], "업종 publication outcome이 없습니다."),
+                    )
+                val items =
+                    publicationRows.mapNotNull { row ->
+                        row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.INDUSTRY_NAME]?.let { industryName ->
+                            BidNoticeIndustryReadModel(
+                                code = row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.INDUSTRY_CODE],
+                                name = industryName,
+                                mappedToMaster =
+                                    required(
+                                        row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.MAPPED_TO_MASTER],
+                                        "업종 매핑 여부가 없습니다.",
+                                    ),
+                                referenceStatus =
+                                    parseReferenceStatus(
+                                        required(row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.REFERENCE_STATUS], "업종 참조 상태가 없습니다."),
+                                    ),
+                                sources =
+                                    buildSet {
+                                        if (row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.FROM_NOTICE_API] ==
+                                            true
+                                        ) {
+                                            add(BidNoticeIndustrySource.NOTICE_API)
+                                        }
+                                        if (row[BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES.FROM_INDUSTRY_MASTER] ==
+                                            true
+                                        ) {
+                                            add(BidNoticeIndustrySource.INDUSTRY_MASTER)
+                                        }
+                                    },
+                            )
+                        }
                     }
+                when (outcome) {
+                    BidNoticeEnrichmentStatus.HAS_ROWS -> {
+                        require(items.isNotEmpty()) { "HAS_ROWS 업종 publication에 current industry가 없습니다. bidNoticeId=$bidNoticeId" }
+                    }
+                    BidNoticeEnrichmentStatus.NO_ROWS -> {
+                        require(items.isEmpty()) { "NO_ROWS 업종 publication에 current industry가 존재합니다. bidNoticeId=$bidNoticeId" }
+                    }
+                    else -> persistenceError("공식 업종 publication은 성공 outcome만 가질 수 있습니다. outcome=$outcome")
                 }
-            when (outcome) {
-                BidNoticeEnrichmentStatus.HAS_ROWS -> {
-                    require(items.isNotEmpty()) { "HAS_ROWS 업종 publication에 current industry가 없습니다. bidNoticeId=$bidNoticeId" }
-                    items
-                }
-                BidNoticeEnrichmentStatus.NO_ROWS -> {
-                    require(items.isEmpty()) { "NO_ROWS 업종 publication에 current industry가 존재합니다. bidNoticeId=$bidNoticeId" }
-                    emptyList()
-                }
-                else -> persistenceError("공식 업종 publication은 성공 outcome만 가질 수 있습니다. outcome=$outcome")
+                bidNoticeId to BidNoticeIndustryPublicationReadModel(outcome, items)
             }
-        }
+        return publications.toMap()
     }
 
     private fun parseOutcome(value: String): BidNoticeEnrichmentStatus =
@@ -104,3 +115,8 @@ class BidNoticeFinalIndustryReader(
 
     private fun persistenceError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
 }
+
+data class BidNoticeIndustryPublicationReadModel(
+    val outcome: BidNoticeEnrichmentStatus,
+    val items: List<BidNoticeIndustryReadModel>,
+)

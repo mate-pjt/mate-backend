@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.port.out.companyregistration
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
+import java.time.OffsetDateTime
 import java.util.UUID
 
 /** 번호 연결을 미인증 회사와 최초 ADMIN으로 확정하는 단일 DB transaction 경계다. */
@@ -19,9 +20,17 @@ data class RegisterUnverifiedCompanyPersistenceCommand(
     val idempotencyKey: UUID,
     val requestDigest: CompanyOnboardingRequestDigest,
     val connectionId: UUID,
+    /** 지역 계산에 사용한 회사 기본정보가 transaction 안에서도 같은 버전인지 확인하는 시각이다. */
+    val expectedProfileObservedAt: OffsetDateTime,
+    /** 회사 기본정보 주소가 현재 지역 마스터에서 하나로 확정된 경우의 지역 ID다. */
+    val regionId: Long?,
     val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
     val positionSelection: CompanyRegistrationPositionSelection,
-)
+) {
+    init {
+        require(regionId == null || regionId > 0L) { "Unverified company registration region ID must be positive" }
+    }
+}
 
 sealed interface UnverifiedCompanyRegistrationPersistenceOutcome {
     data class Registered(

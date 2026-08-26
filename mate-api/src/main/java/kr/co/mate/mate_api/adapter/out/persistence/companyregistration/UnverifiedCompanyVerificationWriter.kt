@@ -105,6 +105,7 @@ class UnverifiedCompanyVerificationWriter {
         representativeName: String,
         openingDate: LocalDate,
         confirmedProfile: CompanyRegistrationConfirmedProfile,
+        regionId: Long?,
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
         versionId: UUID,
         verifiedAt: OffsetDateTime,
@@ -116,6 +117,7 @@ class UnverifiedCompanyVerificationWriter {
             .set(COMPANIES.COMPANY_NAME, confirmedProfile.companyName)
             .set(COMPANIES.BASE_ADDRESS, confirmedProfile.baseAddress)
             .set(COMPANIES.DETAIL_ADDRESS, confirmedProfile.detailAddress)
+            .set(COMPANIES.REGION_ID, regionId)
             .set(COMPANIES.PHONE, confirmedProfile.telephoneNumber)
             .set(COMPANIES.PREFERRED_BID_NOTICE_AMOUNT_RANGE, preferredBidNoticeAmountRange?.name)
             .set(COMPANIES.VERIFICATION_STATUS, VERIFIED)

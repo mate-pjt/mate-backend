@@ -43,8 +43,10 @@ data class BidNoticeSummaryReadModel(
     val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
     val lowerBoundRate: BigDecimal?,
     val participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
+    val participationRegionPublishedStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
     val participationRegionDisplayName: String? = null,
     val participationRegions: List<BidNoticeParticipationRegionReadModel> = emptyList(),
+    val licenseLimitPublishedStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
     val industries: List<BidNoticeIndustryReadModel> = emptyList(),
     val resultSummary: BidNoticeResultSummaryReadModel? = null,
 )
@@ -52,7 +54,10 @@ data class BidNoticeSummaryReadModel(
 /** 목록에서 상세 결과 API로 이동하기 전에 보여줄 최신 개찰·낙찰 결과 요약이다. */
 data class BidNoticeResultSummaryReadModel(
     val bidResultId: Long,
+    val rebidNo: String,
     val status: BidNoticeResultStatus,
+    val plannedOpenAt: LocalDateTime?,
+    val actualOpenAt: LocalDateTime?,
     val winnerName: String?,
     val successfulBidAmount: BigDecimal?,
     val successfulBidRate: BigDecimal?,

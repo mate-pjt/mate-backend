@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.bid.notice.result
 
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
@@ -66,17 +67,39 @@ data class BidNoticeSummaryResult(
     val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
     val lowerBoundRate: BigDecimal?,
     val participationRegionStatus: BidNoticeEnrichmentStatus = BidNoticeEnrichmentStatus.UNKNOWN,
+    val participationRegionCount: Int = 0,
+    val participationRegionCollectionState: BidNoticeSectionCollectionState? = null,
     val participationRegionDisplayName: String? = null,
     val participationRegions: List<ParticipationRegionSummaryResult> = emptyList(),
     val representativeIndustry: IndustrySummaryResult? = null,
     val industryCount: Int = 0,
+    val licenseLimitStatus: BidNoticeEnrichmentStatus? = null,
+    val licenseLimitCollectionState: BidNoticeSectionCollectionState? = null,
     val resultSummary: BidNoticeResultSummaryResult? = null,
+    val row: BidNoticeListRowResult? = null,
 )
+
+/** 분류 행 목록에서 현재 카드가 나타내는 분류와 금액이다. */
+data class BidNoticeListRowResult(
+    val kind: BidNoticeListRowKind,
+    val bidClsfcNo: String?,
+    val knownClassificationCount: Int,
+    val baseAmount: Money?,
+)
+
+/** 목록 카드가 공고 전체를 나타내는지, 공고 안의 개별 분류를 나타내는지 구분한다. */
+enum class BidNoticeListRowKind {
+    NOTICE,
+    CLASSIFICATION,
+}
 
 /** 목록에 노출하는 최신 개찰·낙찰 결과의 최소 정보다. */
 data class BidNoticeResultSummaryResult(
     val bidResultId: Long,
+    val rebidNo: String,
     val status: BidNoticeResultStatus,
+    val plannedOpenAt: LocalDateTime?,
+    val actualOpenAt: LocalDateTime?,
     val winnerName: String?,
     val successfulBidAmount: BigDecimal?,
     val successfulBidRate: BigDecimal?,

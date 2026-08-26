@@ -83,6 +83,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                        AND c.representative_name = '테스트대표'
                        AND c.opening_date = DATE '2020-01-01'
                        AND c.verification_status = 'VERIFIED'
+                       AND c.region_id = ?
                        AND c.preferred_bid_notice_amount_range IS NULL
                        AND m.status = 'ACTIVE'
                        AND p.type = 'REPRESENTATIVE'
@@ -114,6 +115,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                 JOIN company_registration_requests rr ON rr.company_id = c.id
                 """.trimIndent(),
                 Boolean::class.java,
+                regionId("11680"),
                 fixture.documentId,
                 fixture.versionId,
             ),
@@ -538,7 +540,7 @@ class CompanyRegistrationPersistenceAdapterTest {
             representativeIndustryId = secondaryIndustryId,
         )
         val unverified =
-            unverifiedPort.register(unverifiedCommand(numberFixture))
+            unverifiedPort.register(unverifiedCommand(numberFixture, regionId = regionId("44710")))
                 as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
         val beforeProvenances = count("company_industry_provenances")
         val beforeMemberships = count("company_memberships")
@@ -581,10 +583,12 @@ class CompanyRegistrationPersistenceAdapterTest {
                        AND company_name='확인한 회사명'
                        AND representative_name='테스트대표'
                        AND opening_date=DATE '2020-01-01'
+                       AND region_id=?
                        AND preferred_bid_notice_amount_range='FROM_100_MILLION_TO_500_MILLION'
                 FROM companies WHERE id=?
                 """.trimIndent(),
                 Boolean::class.java,
+                regionId("11680"),
                 converted.companyId,
             ),
         ).isTrue()
@@ -695,6 +699,7 @@ class CompanyRegistrationPersistenceAdapterTest {
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange? = null,
         representative: Boolean = true,
         positionName: String? = null,
+        regionId: Long? = regionId("11680"),
     ): RegisterVerifiedCompanyPersistenceCommand {
         val proposalId = CompanyRegistrationProposalId(fixture.proposalId)
         val proposalRevision = CompanyRegistrationProposalRevision(revision)
@@ -729,6 +734,7 @@ class CompanyRegistrationPersistenceAdapterTest {
             fixture.documentId,
             fixture.versionId,
             profile,
+            regionId,
             industryCode,
             preferredBidNoticeAmountRange,
             positionSelection,
@@ -1268,6 +1274,7 @@ class CompanyRegistrationPersistenceAdapterTest {
     private fun unverifiedCommand(
         fixture: NumberRegistrationFixture,
         idempotencyKey: UUID = UUID.randomUUID(),
+        regionId: Long? = regionId("11680"),
     ): RegisterUnverifiedCompanyPersistenceCommand {
         val positionSelection = CompanyRegistrationPositionSelection(true, CompanyPositionName.representative())
         return RegisterUnverifiedCompanyPersistenceCommand(
@@ -1280,6 +1287,8 @@ class CompanyRegistrationPersistenceAdapterTest {
                     positionSelection,
                 ),
             connectionId = fixture.connection.connectionId,
+            expectedProfileObservedAt = BASE_TIME.plusSeconds(1),
+            regionId = regionId,
             preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.ANY,
             positionSelection = positionSelection,
         )
@@ -1617,6 +1626,15 @@ class CompanyRegistrationPersistenceAdapterTest {
 
     private fun count(tableName: String): Long =
         requireNotNull(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM $tableName", Long::class.java))
+
+    private fun regionId(code: String): Long =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT id FROM regions WHERE code = ? AND deleted_at IS NULL",
+                Long::class.java,
+                code,
+            ),
+        )
 
     private fun cleanFixtures() {
         jdbcTemplate.execute("TRUNCATE TABLE accounts, companies, business_identities CASCADE")

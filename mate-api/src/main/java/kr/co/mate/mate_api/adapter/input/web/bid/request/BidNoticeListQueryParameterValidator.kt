@@ -21,6 +21,7 @@ class BidNoticeListQueryParameterValidator {
 private val ALLOWED_BID_NOTICE_LIST_PARAMETERS =
     setOf(
         "keyword",
+        "view",
         "bidTypes",
         "statuses",
         "progressStates",
@@ -33,6 +34,14 @@ private val ALLOWED_BID_NOTICE_LIST_PARAMETERS =
         "bidCloseTo",
         "estimatedPriceMin",
         "estimatedPriceMax",
+        "dateType",
+        "dateFrom",
+        "dateTo",
+        "amountType",
+        "amountMin",
+        "amountMax",
+        "regionOnly",
+        "jointContract",
         "page",
         "size",
         "sort",

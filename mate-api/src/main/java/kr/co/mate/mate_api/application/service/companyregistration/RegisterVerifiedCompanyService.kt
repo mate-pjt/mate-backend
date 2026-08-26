@@ -29,6 +29,7 @@ import org.springframework.stereotype.Service
 class RegisterVerifiedCompanyService(
     private val persistencePort: CompanyRegistrationPersistencePort,
     private val digester: CompanyOnboardingRequestDigester,
+    private val regionResolver: CompanyAddressRegionResolver,
 ) : RegisterVerifiedCompanyUseCase {
     private val roleResolver = CompanyRoleResolver()
 
@@ -36,6 +37,7 @@ class RegisterVerifiedCompanyService(
         val proposalId = CompanyRegistrationProposalId(command.proposalId)
         val revision = normalizedRevision(command.proposalRevision)
         val profile = normalizedProfile(command)
+        val regionId = regionResolver.resolve(profile.baseAddress)
         val industryCode = normalizedIndustryCode(command.primaryIndustryCode)
         val positionSelection = normalizedPositionSelection(command)
         val digest =
@@ -61,6 +63,7 @@ class RegisterVerifiedCompanyService(
                         documentId = command.documentId,
                         versionId = command.versionId,
                         confirmedProfile = profile,
+                        regionId = regionId,
                         requestedPrimaryIndustryCode = industryCode,
                         preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
                         positionSelection = positionSelection,
