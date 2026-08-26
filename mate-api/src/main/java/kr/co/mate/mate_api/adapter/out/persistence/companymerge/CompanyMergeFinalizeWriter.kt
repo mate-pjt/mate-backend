@@ -1,0 +1,308 @@
+package kr.co.mate.mate_api.adapter.out.persistence.companymerge
+
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
+import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvitation.CompanyMembershipInvitationPort
+import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergePersistenceOutcome
+import kr.co.mate.mate_api.application.port.out.companymerge.FinalizeCompanyMergePersistenceCommand
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeFinalizePolicy
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeManualSettingsDecision
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDecisionStatus
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRepresentativeDecision
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRepresentativeSelection
+import kr.co.mate.mate_api.generated.jooq.tables.records.CompanyMergeCasesRecord
+import kr.co.mate.mate_api.generated.jooq.tables.records.CompanyMergeMemberDecisionsRecord
+import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_IDENTITIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_PERMISSIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_CASES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_MEMBER_DECISIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_MEMBER_DECISION_EXTRA_PERMISSIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_REPRESENTATIVE_APPROVALS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_POSITIONS
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.DSLContext
+import org.springframework.stereotype.Component
+import java.time.OffsetDateTime
+
+/** lock·검토 완료 판정·writer 호출 순서만 조율하고 실제 이전 책임은 작은 writer에 맡긴다. */
+@Component
+class CompanyMergeFinalizeWriter(
+    private val dsl: DSLContext,
+    private val memberships: CompanyMembershipTransactionPort,
+    private val invitations: CompanyMembershipInvitationPort,
+    private val membershipTransfer: CompanyMergeMembershipTransferWriter,
+    private val manualSettingsTransfer: CompanyMergeManualSettingsTransferWriter,
+) {
+    private val finalizePolicy = CompanyMergeFinalizePolicy()
+
+    fun finalize(command: FinalizeCompanyMergePersistenceCommand): CompanyMergePersistenceOutcome {
+        val initial =
+            dsl
+                .selectFrom(COMPANY_MERGE_CASES)
+                .where(COMPANY_MERGE_CASES.ID.eq(command.caseId))
+                .fetchOne() ?: return CompanyMergePersistenceOutcome.NotFound
+        if (initial.verifiedCompanyId != command.verifiedCompanyId) return CompanyMergePersistenceOutcome.NotFound
+        val companyIds = listOf(requireNotNull(initial.verifiedCompanyId), requireNotNull(initial.sourceCompanyId)).distinct().sorted()
+        val lockedCompanies =
+            dsl
+                .selectFrom(COMPANIES)
+                .where(COMPANIES.ID.`in`(companyIds))
+                .orderBy(COMPANIES.ID)
+                .forUpdate()
+                .fetch()
+                .associateBy { requireNotNull(it.id) }
+        if (lockedCompanies.size != companyIds.size) return CompanyMergePersistenceOutcome.NotFound
+        val case =
+            dsl
+                .selectFrom(COMPANY_MERGE_CASES)
+                .where(COMPANY_MERGE_CASES.ID.eq(command.caseId))
+                .forUpdate()
+                .fetchOne() ?: return CompanyMergePersistenceOutcome.NotFound
+        if (case.verifiedCompanyId != command.verifiedCompanyId) return CompanyMergePersistenceOutcome.NotFound
+        if (lockedCompanies[command.verifiedCompanyId]?.deletedAt != null) return CompanyMergePersistenceOutcome.NotFound
+        if (activeReviewer(command.actorAccountId, command.verifiedCompanyId, case) == null) {
+            return CompanyMergePersistenceOutcome.Forbidden
+        }
+        // 대기하던 재시도는 원본 회사가 종료된 뒤에도 저장된 완료 결과를 그대로 받는다.
+        if (case.status == CompanyMergeCaseStatus.FINALIZED.name) return case.success()
+        if (case.status != CompanyMergeCaseStatus.REVIEW_PENDING.name) return CompanyMergePersistenceOutcome.StateConflict
+        if (lockedCompanies[requireNotNull(case.sourceCompanyId)]?.deletedAt != null) {
+            return CompanyMergePersistenceOutcome.NotFound
+        }
+        if (case.revision != command.expectedRevision) return CompanyMergePersistenceOutcome.RevisionConflict
+
+        val decisions =
+            dsl
+                .selectFrom(COMPANY_MERGE_MEMBER_DECISIONS)
+                .where(COMPANY_MERGE_MEMBER_DECISIONS.CASE_ID.eq(command.caseId))
+                .orderBy(COMPANY_MERGE_MEMBER_DECISIONS.SOURCE_MEMBERSHIP_ID)
+                .forUpdate()
+                .fetch()
+        val sourceMemberships =
+            lockAndValidateSourceMemberships(case, decisions)
+                ?: return CompanyMergePersistenceOutcome.StateConflict
+        val selectedRepresentativeIds =
+            CompanyMergeRepresentativeSelection
+                .requiringApproval(
+                    enumValueOf(requireNotNull(case.type)),
+                    decisions.map {
+                        CompanyMergeRepresentativeDecision(
+                            requireNotNull(it.sourceMembershipId),
+                            enumValueOf(requireNotNull(it.sourcePositionType)),
+                            it.decision == CompanyMergeMemberDecisionStatus.APPROVED.name,
+                            it.targetRepresentative == true,
+                        )
+                    },
+                ).membershipIds
+        val existingRepresentativeCount = countActiveRepresentatives(command.verifiedCompanyId)
+        val approvalValid = representativeApprovalValid(case, selectedRepresentativeIds)
+        try {
+            finalizePolicy.requireFinalizable(
+                case.reviewRequestedAt != null,
+                decisions.map { enumValueOf<CompanyMergeMemberDecisionStatus>(requireNotNull(it.decision)) },
+                enumValueOf<CompanyMergeManualSettingsDecision>(requireNotNull(case.manualSettingsDecision)),
+                existingRepresentativeCount,
+                selectedRepresentativeIds,
+                approvalValid,
+            )
+        } catch (_: IllegalArgumentException) {
+            return if (existingRepresentativeCount > 0 && selectedRepresentativeIds.isNotEmpty() && !approvalValid) {
+                CompanyMergePersistenceOutcome.RepresentativeApprovalRequired
+            } else {
+                CompanyMergePersistenceOutcome.StateConflict
+            }
+        }
+        val prepared =
+            membershipTransfer.prepare(
+                requireNotNull(case.verifiedCompanyId),
+                decisions,
+                sourceMemberships,
+                readExtras(command.caseId),
+            ) ?: return CompanyMergePersistenceOutcome.InvalidDecision
+
+        // 이 지점부터는 검증 실패를 반환하지 않는다. 저장 실패는 예외로 transaction 전체를 되돌린다.
+        val applied = membershipTransfer.apply(case, prepared, command.actorAccountId, command.now)
+        if (case.type == CompanyMergeCaseType.CROSS_COMPANY.name) {
+            if (case.manualSettingsDecision == CompanyMergeManualSettingsDecision.TRANSFER.name) {
+                manualSettingsTransfer.transfer(
+                    requireNotNull(case.sourceCompanyId),
+                    requireNotNull(case.verifiedCompanyId),
+                    command.actorAccountId,
+                    command.now,
+                )
+            }
+            cancelCrossCompanyInvitations(case, applied.approvedAccountIds, command.now)
+            deleteSourceCompany(case, command.now)
+        }
+        finalizeCase(case, command, applied.approvedMemberCount)
+        return CompanyMergePersistenceOutcome.Success(command.caseId, command.expectedRevision + 1L)
+    }
+
+    private fun activeReviewer(
+        accountId: Long,
+        companyId: Long,
+        case: CompanyMergeCasesRecord,
+    ): CompanyMembershipRecord? {
+        val membershipId =
+            dsl
+                .select(COMPANY_MEMBERSHIPS.ID)
+                .from(COMPANY_MEMBERSHIPS)
+                .join(COMPANY_MEMBERSHIP_PERMISSIONS)
+                .on(COMPANY_MEMBERSHIP_PERMISSIONS.MEMBERSHIP_ID.eq(COMPANY_MEMBERSHIPS.ID))
+                .where(COMPANY_MEMBERSHIPS.ACCOUNT_ID.eq(accountId))
+                .and(COMPANY_MEMBERSHIPS.COMPANY_ID.eq(companyId))
+                .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name))
+                .and(COMPANY_MEMBERSHIP_PERMISSIONS.PERMISSION_CODE.eq(CompanyPermission.COMPANY_MERGE_REVIEW.name))
+                .fetchOne(COMPANY_MEMBERSHIPS.ID) ?: return null
+        if (case.type == CompanyMergeCaseType.IN_PLACE_MEMBER_REVIEW.name && case.initiatedByAccountId != accountId) return null
+        return memberships.findByIdForUpdate(membershipId)
+    }
+
+    private fun lockAndValidateSourceMemberships(
+        case: CompanyMergeCasesRecord,
+        decisions: List<CompanyMergeMemberDecisionsRecord>,
+    ): Map<Long, CompanyMembershipRecord>? {
+        val result = linkedMapOf<Long, CompanyMembershipRecord>()
+        decisions.forEach { decision ->
+            val id = decision.sourceMembershipId ?: return null
+            val membership = memberships.findByIdForUpdate(id) ?: return null
+            if (membership.companyId != case.sourceCompanyId ||
+                membership.accountId != decision.sourceAccountId ||
+                membership.status != CompanyMembershipStatus.ACTIVE
+            ) {
+                return null
+            }
+            result[id] = membership
+        }
+        return result
+    }
+
+    private fun readExtras(caseId: Long): Map<Long, Set<CompanyPermission>> =
+        dsl
+            .select(
+                COMPANY_MERGE_MEMBER_DECISION_EXTRA_PERMISSIONS.SOURCE_MEMBERSHIP_ID,
+                COMPANY_MERGE_MEMBER_DECISION_EXTRA_PERMISSIONS.PERMISSION_CODE,
+            ).from(COMPANY_MERGE_MEMBER_DECISION_EXTRA_PERMISSIONS)
+            .where(COMPANY_MERGE_MEMBER_DECISION_EXTRA_PERMISSIONS.CASE_ID.eq(caseId))
+            .fetchGroups(
+                COMPANY_MERGE_MEMBER_DECISION_EXTRA_PERMISSIONS.SOURCE_MEMBERSHIP_ID,
+                COMPANY_MERGE_MEMBER_DECISION_EXTRA_PERMISSIONS.PERMISSION_CODE,
+            ).mapNotNull { (membershipId, codes) ->
+                membershipId?.let { id ->
+                    id to codes.filterNotNull().mapTo(linkedSetOf()) { CompanyPermission.valueOf(it) }
+                }
+            }.toMap()
+
+    private fun representativeApprovalValid(
+        case: CompanyMergeCasesRecord,
+        selectedIds: Set<Long>,
+    ): Boolean {
+        if (selectedIds.isEmpty()) return true
+        val approval =
+            dsl
+                .selectFrom(COMPANY_MERGE_REPRESENTATIVE_APPROVALS)
+                .where(COMPANY_MERGE_REPRESENTATIVE_APPROVALS.CASE_ID.eq(case.id))
+                .fetchOne() ?: return false
+        return CompanyMergeRepresentativeSelection.from(selectedIds).approvalMatches(
+            requireNotNull(case.revision),
+            approval.approvedCaseRevision,
+            approval.selectionFingerprint,
+        )
+    }
+
+    private fun countActiveRepresentatives(companyId: Long): Int =
+        dsl
+            .selectCount()
+            .from(COMPANY_MEMBERSHIPS)
+            .join(COMPANY_POSITIONS)
+            .on(COMPANY_POSITIONS.ID.eq(COMPANY_MEMBERSHIPS.POSITION_ID))
+            .where(COMPANY_MEMBERSHIPS.COMPANY_ID.eq(companyId))
+            .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name))
+            .and(COMPANY_POSITIONS.TYPE.eq("REPRESENTATIVE"))
+            .fetchOne(0, Int::class.java) ?: 0
+
+    private fun cancelCrossCompanyInvitations(
+        case: CompanyMergeCasesRecord,
+        approvedAccountIds: Set<Long>,
+        now: OffsetDateTime,
+    ) {
+        invitations.cancelPendingByCompany(requireNotNull(case.sourceCompanyId), now)
+        val approvedEmails =
+            if (approvedAccountIds.isEmpty()) {
+                emptySet()
+            } else {
+                dsl
+                    .select(ACCOUNTS.EMAIL)
+                    .from(ACCOUNTS)
+                    .where(ACCOUNTS.ID.`in`(approvedAccountIds))
+                    .fetchSet(ACCOUNTS.EMAIL)
+                    .filterNotNull()
+                    .toSet()
+            }
+        invitations.cancelPendingByCompanyForRecipients(
+            requireNotNull(case.verifiedCompanyId),
+            approvedAccountIds,
+            approvedEmails,
+            now,
+        )
+    }
+
+    private fun deleteSourceCompany(
+        case: CompanyMergeCasesRecord,
+        now: OffsetDateTime,
+    ) {
+        val sourceUpdated =
+            dsl
+                .update(COMPANIES)
+                .set(COMPANIES.DELETED_AT, now)
+                .set(COMPANIES.UPDATED_AT, now)
+                .where(COMPANIES.ID.eq(case.sourceCompanyId))
+                .and(COMPANIES.DELETED_AT.isNull)
+                .execute()
+        if (sourceUpdated != 1) abort("source 회사를 종료하지 못했습니다.")
+        val identityUpdated =
+            dsl
+                .update(BUSINESS_IDENTITIES)
+                .setNull(BUSINESS_IDENTITIES.UNVERIFIED_COMPANY_ID)
+                .set(BUSINESS_IDENTITIES.UPDATED_AT, now)
+                .where(BUSINESS_IDENTITIES.BUSINESS_NUMBER.eq(case.businessNumber))
+                .and(BUSINESS_IDENTITIES.VERIFIED_COMPANY_ID.eq(case.verifiedCompanyId))
+                .and(BUSINESS_IDENTITIES.UNVERIFIED_COMPANY_ID.eq(case.sourceCompanyId))
+                .execute()
+        if (identityUpdated != 1) abort("사업자번호 보호 회사 연결을 정리하지 못했습니다.")
+    }
+
+    private fun finalizeCase(
+        case: CompanyMergeCasesRecord,
+        command: FinalizeCompanyMergePersistenceCommand,
+        finalizedMemberCount: Int,
+    ) {
+        val updated =
+            dsl
+                .update(COMPANY_MERGE_CASES)
+                .set(COMPANY_MERGE_CASES.STATUS, CompanyMergeCaseStatus.FINALIZED.name)
+                .set(COMPANY_MERGE_CASES.FINALIZED_BY_ACCOUNT_ID, command.actorAccountId)
+                .set(COMPANY_MERGE_CASES.FINALIZED_MEMBER_COUNT, finalizedMemberCount)
+                .set(COMPANY_MERGE_CASES.FINALIZED_AT, command.now)
+                .set(COMPANY_MERGE_CASES.REVISION, command.expectedRevision + 1L)
+                .set(COMPANY_MERGE_CASES.UPDATED_AT, command.now)
+                .where(COMPANY_MERGE_CASES.ID.eq(case.id))
+                .and(COMPANY_MERGE_CASES.REVISION.eq(command.expectedRevision))
+                .and(COMPANY_MERGE_CASES.STATUS.eq(CompanyMergeCaseStatus.REVIEW_PENDING.name))
+                .execute()
+        if (updated != 1) abort("합치기 case 최종 상태를 저장하지 못했습니다.")
+    }
+
+    private fun CompanyMergeCasesRecord.success(): CompanyMergePersistenceOutcome.Success =
+        CompanyMergePersistenceOutcome.Success(requireNotNull(id), requireNotNull(revision))
+
+    private fun abort(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
+}

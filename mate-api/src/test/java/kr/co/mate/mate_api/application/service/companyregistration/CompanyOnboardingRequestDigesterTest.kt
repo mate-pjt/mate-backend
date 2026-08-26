@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.companyregistration
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
@@ -39,6 +40,17 @@ class CompanyOnboardingRequestDigesterTest {
     }
 
     @Test
+    fun `충돌 선택은 기존 무선택 요청과 두 등록 방식을 서로 다른 digest로 구분한다`() {
+        val withoutChoice = digest(PROFILE)
+        val reuse = digest(PROFILE, conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING)
+        val create = digest(PROFILE, conflictChoice = CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED)
+
+        assertThat(reuse).isNotEqualTo(withoutChoice)
+        assertThat(create).isNotEqualTo(withoutChoice)
+        assertThat(create).isNotEqualTo(reuse)
+    }
+
+    @Test
     fun `선호가 있는 등록 digest만 v2에서 enum 변경을 구분한다`() {
         val withoutPreference = digest(PROFILE)
         val any = digest(PROFILE, preference = PreferredBidNoticeAmountRange.ANY)
@@ -61,6 +73,7 @@ class CompanyOnboardingRequestDigesterTest {
         preference: PreferredBidNoticeAmountRange? = null,
         representative: Boolean = true,
         positionName: String? = null,
+        conflictChoice: CompanyRegistrationConflictChoice? = null,
     ): String =
         digester
             .digestRegistration(
@@ -75,6 +88,7 @@ class CompanyOnboardingRequestDigesterTest {
                     representative,
                     if (representative) CompanyPositionName.representative() else CompanyPositionName.custom(requireNotNull(positionName)),
                 ),
+                conflictChoice,
             ).value
 
     private companion object {

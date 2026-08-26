@@ -25,6 +25,9 @@ class CompanyRegistrationPersistenceAdapterSecurityTest {
             mock(CompanyRegistrationProfilePromotionCoordinator::class.java),
             mock(InitialCompanyAdminMembershipWriter::class.java),
             mock(UnverifiedCompanyVerificationWriter::class.java),
+            mock(ExistingCompanyAdminMembershipWriter::class.java),
+            mock(CompanyRegistrationConflictWriter::class.java),
+            mock(CompanyRegistrationConflictFactReader::class.java),
             mock(CompanyIndustryPrimaryConfirmationWriter::class.java),
         )
 

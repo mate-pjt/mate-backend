@@ -2,13 +2,16 @@ package kr.co.mate.mate_api.application.port.out.companyregistration
 
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseSummary
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
+import java.time.OffsetDateTime
 import java.util.UUID
 
 /** 공식 검증 제안으로 새 회사를 만들거나 기존 미인증 회사를 인증하는 단일 DB 작업 경계다. */
@@ -36,6 +39,9 @@ data class RegisterVerifiedCompanyPersistenceCommand(
     val requestedPrimaryIndustryCode: CompanyRegistrationPrimaryIndustryCode,
     val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
     val positionSelection: CompanyRegistrationPositionSelection,
+    val conflictChoice: CompanyRegistrationConflictChoice? = null,
+    /** 서로 다른 회사를 유지하는 선택에만 사용하며 application의 주입 시계로 계산한 7일 기한이다. */
+    val conflictProtectionDueAt: OffsetDateTime? = null,
 ) {
     init {
         require(accountId > 0L) { "Company registration account ID must be positive" }
@@ -58,6 +64,7 @@ sealed interface CompanyRegistrationPersistenceOutcome {
         val representative: Boolean,
         val permissions: CompanyPermissionSet,
         val registrationMode: CompanyRegistrationMode,
+        val conflict: CompanyMergeCaseSummary? = null,
     ) : CompanyRegistrationPersistenceOutcome
 
     data object NotFound : CompanyRegistrationPersistenceOutcome
@@ -73,6 +80,10 @@ sealed interface CompanyRegistrationPersistenceOutcome {
     data object AccountAlreadyHasCompany : CompanyRegistrationPersistenceOutcome
 
     data object VerificationPermissionDenied : CompanyRegistrationPersistenceOutcome
+
+    data object ConflictChoiceRequired : CompanyRegistrationPersistenceOutcome
+
+    data object ConflictChoiceNotAllowed : CompanyRegistrationPersistenceOutcome
 
     data object BusinessAlreadyVerified : CompanyRegistrationPersistenceOutcome
 

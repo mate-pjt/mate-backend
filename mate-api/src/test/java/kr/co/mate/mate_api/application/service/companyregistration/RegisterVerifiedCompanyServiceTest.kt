@@ -12,9 +12,11 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPrese
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
 import kr.co.mate.mate_api.global.exception.ErrorCode
@@ -41,7 +43,8 @@ class RegisterVerifiedCompanyServiceTest {
             },
             Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC),
         )
-    private val service = RegisterVerifiedCompanyService(persistence, CompanyOnboardingRequestDigester(), regionResolver)
+    private val clock = Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC)
+    private val service = RegisterVerifiedCompanyService(persistence, CompanyOnboardingRequestDigester(), regionResolver, clock)
 
     @Test
     fun `확인 payload를 정규화하고 공식 identity 없이 persistence command를 만든다`() {
@@ -82,6 +85,36 @@ class RegisterVerifiedCompanyServiceTest {
         assertThat(result.documentStatus).isEqualTo(CompanyDocumentVersionStatus.VERIFIED)
         assertThat(saved.positionSelection.representative).isTrue()
         assertThat(saved.positionSelection.positionName.value).isEqualTo("대표자")
+        assertThat(saved.conflictProtectionDueAt).isNull()
+    }
+
+    @Test
+    fun `새 인증 회사 선택에만 주입 시계 기준 7일 보호 기한을 전달한다`() {
+        val registered =
+            CompanyRegistrationPersistenceOutcome.Registered(
+                11L,
+                22L,
+                false,
+                33L,
+                "대표자",
+                true,
+                CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.ADMIN),
+                CompanyRegistrationMode.CREATED,
+            )
+        `when`(persistence.register(anyPersistenceCommand())).thenReturn(registered)
+
+        service.register(command(conflictChoice = CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED))
+        service.register(command(conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING))
+
+        val captor = ArgumentCaptor.forClass(RegisterVerifiedCompanyPersistenceCommand::class.java)
+        verify(persistence, org.mockito.Mockito.times(2)).register(captor.capture() ?: placeholder())
+        assertThat(captor.allValues[0].conflictProtectionDueAt)
+            .isEqualTo(
+                java.time.OffsetDateTime
+                    .parse("2026-08-26T00:00:00Z")
+                    .plusDays(7),
+            )
+        assertThat(captor.allValues[1].conflictProtectionDueAt).isNull()
     }
 
     @Test
@@ -127,6 +160,10 @@ class RegisterVerifiedCompanyServiceTest {
                     CompanyRegistrationErrorCode.PRIMARY_INDUSTRY_NOT_AVAILABLE,
                 CompanyRegistrationPersistenceOutcome.IdempotencyConflict to
                     CompanyRegistrationErrorCode.IDEMPOTENCY_CONFLICT,
+                CompanyRegistrationPersistenceOutcome.ConflictChoiceRequired to
+                    CompanyMergeErrorCode.CONFLICT_CHOICE_REQUIRED,
+                CompanyRegistrationPersistenceOutcome.ConflictChoiceNotAllowed to
+                    CompanyMergeErrorCode.CONFLICT_CHOICE_NOT_ALLOWED,
             )
 
         scenarios.forEach { (outcome, expectedError) ->
@@ -173,6 +210,7 @@ class RegisterVerifiedCompanyServiceTest {
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange? = null,
         representative: Boolean = true,
         positionName: String? = null,
+        conflictChoice: CompanyRegistrationConflictChoice? = null,
     ): RegisterVerifiedCompanyCommand =
         RegisterVerifiedCompanyCommand(
             accountId = ACCOUNT_ID,
@@ -189,6 +227,7 @@ class RegisterVerifiedCompanyServiceTest {
             preferredBidNoticeAmountRange = preferredBidNoticeAmountRange,
             representative = representative,
             positionName = positionName,
+            conflictChoice = conflictChoice,
         )
 
     private fun anyPersistenceCommand(): RegisterVerifiedCompanyPersistenceCommand =

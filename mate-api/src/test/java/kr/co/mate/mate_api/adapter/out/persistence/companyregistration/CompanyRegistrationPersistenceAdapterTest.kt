@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
@@ -561,6 +562,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                 idempotencyKey = key,
                 companyName = "확인한 회사명",
                 preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION,
+                conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
             )
 
         val converted = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
@@ -617,6 +619,113 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `외부 인증자가 기존 회사를 재사용하면 새 관리자와 같은 회사 구성원 검토 case를 함께 만든다`() {
+        val numberFixture = prepareNumberRegistration("existing-owner@example.com")
+        val unverified =
+            unverifiedPort.register(unverifiedCommand(numberFixture))
+                as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal = insertAcceptedProposal("external-verifier@example.com")
+
+        val registered =
+            port.register(
+                command(proposal, conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING),
+            ) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(registered.companyId).isEqualTo(unverified.companyId)
+        assertThat(registered.registrationMode).isEqualTo(CompanyRegistrationMode.CONVERTED)
+        assertThat(requireNotNull(registered.conflict).type.name).isEqualTo("IN_PLACE_MEMBER_REVIEW")
+        assertThat(registered.conflict?.decisionDueAt).isNull()
+        assertThat(count("companies")).isEqualTo(1)
+        assertThat(count("company_memberships")).isEqualTo(2)
+        assertThat(count("company_merge_cases")).isEqualTo(1)
+    }
+
+    @Test
+    fun `기존 회사 재사용 인증자는 자유 입력 custom 직급과 ADMIN 최소 권한으로 합류한다`() {
+        val numberFixture = prepareNumberRegistration("existing-custom-owner@example.com")
+        val unverified =
+            unverifiedPort.register(unverifiedCommand(numberFixture))
+                as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal = insertAcceptedProposal("external-custom-verifier@example.com")
+
+        val registered =
+            port.register(
+                command(
+                    proposal,
+                    representative = false,
+                    positionName = "인증 담당자",
+                    conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+                ),
+            ) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(registered.companyId).isEqualTo(unverified.companyId)
+        assertThat(registered.positionName).isEqualTo("인증 담당자")
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT type FROM company_positions WHERE id=?",
+                String::class.java,
+                registered.positionId,
+            ),
+        ).isEqualTo("CUSTOM")
+        assertThat(
+            jdbcTemplate.queryForList(
+                "SELECT permission_code FROM company_membership_permissions WHERE membership_id=? ORDER BY permission_code",
+                String::class.java,
+                registered.membershipId,
+            ),
+        ).containsExactlyInAnyOrderElementsOf(
+            kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry.adminPermissions
+                .map { it.name },
+        )
+    }
+
+    @Test
+    fun `외부 인증자가 새 회사를 선택하면 미인증 회사를 보존하고 보호 기한이 있는 교차 회사 case를 만든다`() {
+        val numberFixture = prepareNumberRegistration("protected-owner@example.com")
+        val unverified =
+            unverifiedPort.register(unverifiedCommand(numberFixture))
+                as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal = insertAcceptedProposal("new-verifier@example.com")
+        val dueAt = OffsetDateTime.now().plusDays(7)
+
+        val registered =
+            port.register(
+                command(
+                    proposal,
+                    conflictChoice = CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED,
+                    conflictProtectionDueAt = dueAt,
+                ),
+            ) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(registered.companyId).isNotEqualTo(unverified.companyId)
+        assertThat(registered.registrationMode).isEqualTo(CompanyRegistrationMode.CREATED)
+        assertThat(requireNotNull(registered.conflict).sourceCompanyId).isEqualTo(unverified.companyId)
+        assertThat(registered.conflict?.decisionDueAt).isEqualTo(dueAt)
+        assertThat(count("companies")).isEqualTo(2)
+        assertThat(count("company_merge_cases")).isEqualTo(1)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT unverified_company_id FROM business_identities WHERE business_number=?",
+                Long::class.java,
+                BUSINESS_NUMBER,
+            ),
+        ).isEqualTo(unverified.companyId)
+    }
+
+    @Test
+    fun `미인증 회사 충돌에서 선택이 없으면 어떤 회사나 소속도 변경하지 않는다`() {
+        val numberFixture = prepareNumberRegistration("choice-owner@example.com")
+        unverifiedPort.register(unverifiedCommand(numberFixture))
+        val proposal = insertAcceptedProposal("missing-choice@example.com")
+
+        assertThat(port.register(command(proposal))).isEqualTo(CompanyRegistrationPersistenceOutcome.ConflictChoiceRequired)
+        assertThat(count("companies")).isEqualTo(1)
+        assertThat(count("company_memberships")).isEqualTo(1)
+        assertThat(count("company_merge_cases")).isZero()
+        assertThat(count("company_registration_requests")).isZero()
+    }
+
+    @Test
     fun `문서 관리 권한이 없으면 미인증 회사와 문서를 변경하지 않는다`() {
         val numberFixture = prepareNumberRegistration("no-permission@example.com")
         val unverified =
@@ -634,7 +743,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                 existingAccountId = numberFixture.accountId,
             )
 
-        assertThat(port.register(command(proposal)))
+        assertThat(port.register(command(proposal, conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING)))
             .isEqualTo(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
         assertThat(
             jdbcTemplate.queryForObject(
@@ -677,7 +786,7 @@ class CompanyRegistrationPersistenceAdapterTest {
             val documentSucceeded = documentOutcome is CompanyRegistrationPersistenceOutcome.Registered
             assertThat(listOf(numberSucceeded, documentSucceeded).count { it }).isEqualTo(1)
             if (numberSucceeded) {
-                assertThat(documentOutcome).isEqualTo(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+                assertThat(documentOutcome).isEqualTo(CompanyRegistrationPersistenceOutcome.ConflictChoiceRequired)
             } else {
                 assertThat(numberOutcome).isEqualTo(UnverifiedCompanyRegistrationPersistenceOutcome.CompanyAlreadyExists)
             }
@@ -700,6 +809,8 @@ class CompanyRegistrationPersistenceAdapterTest {
         representative: Boolean = true,
         positionName: String? = null,
         regionId: Long? = regionId("11680"),
+        conflictChoice: CompanyRegistrationConflictChoice? = null,
+        conflictProtectionDueAt: OffsetDateTime? = null,
     ): RegisterVerifiedCompanyPersistenceCommand {
         val proposalId = CompanyRegistrationProposalId(fixture.proposalId)
         val proposalRevision = CompanyRegistrationProposalRevision(revision)
@@ -728,6 +839,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                 industryCode,
                 preferredBidNoticeAmountRange,
                 positionSelection,
+                conflictChoice,
             ),
             proposalId,
             proposalRevision,
@@ -738,6 +850,8 @@ class CompanyRegistrationPersistenceAdapterTest {
             industryCode,
             preferredBidNoticeAmountRange,
             positionSelection,
+            conflictChoice,
+            conflictProtectionDueAt,
         )
     }
 

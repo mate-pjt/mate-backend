@@ -11,6 +11,11 @@ spring:
       request-timeout: ${MATE_HTTP_ASYNC_REQUEST_TIMEOUT:5m}
 
 mate:
+  company-merge:
+    expiry:
+      scheduler-enabled: ${MATE_COMPANY_MERGE_EXPIRY_SCHEDULER_ENABLED:true}
+    cleanup:
+      scheduler-enabled: ${MATE_COMPANY_MERGE_CLEANUP_SCHEDULER_ENABLED:true}
   company-profile:
     report-ingestion:
       max-file-bytes: ${MATE_PROCUREMENT_REPORT_MAX_FILE_BYTES:67108864}
@@ -246,6 +251,11 @@ spring:
     activate:
       on-profile: "test"
 mate:
+  company-merge:
+    expiry:
+      scheduler-enabled: false
+    cleanup:
+      scheduler-enabled: false
   company-profile:
     enrichment-worker:
       scheduler-enabled: false

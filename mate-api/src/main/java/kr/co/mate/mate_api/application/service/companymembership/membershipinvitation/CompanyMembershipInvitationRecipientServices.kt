@@ -23,6 +23,7 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvi
 import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvitation.CompanyMembershipInvitationRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvitation.CompanyMembershipInvitationTokenPort
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestPort
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeAccessQueryPort
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
@@ -32,6 +33,7 @@ import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipInvitationErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -90,6 +92,7 @@ class CompanyMembershipInvitationAcceptanceService(
     private val tokens: CompanyMembershipInvitationTokenPort,
     private val expiry: CompanyMembershipInvitationExpiryService,
     private val clock: Clock,
+    private val mergeAccess: CompanyMergeAccessQueryPort,
 ) : CompanyMembershipInvitationAcceptanceUseCase {
     @Transactional
     override fun resume(command: ResumeCompanyMembershipInvitationCommand): CompanyMembershipInvitationContextResult {
@@ -97,7 +100,8 @@ class CompanyMembershipInvitationAcceptanceService(
         val hasMembership = membershipQueries.findActiveByAccountId(command.accountId) != null
         val representativeUnavailable =
             locked.invitation.representative && membershipQueries.countActiveRepresentatives(locked.invitation.companyId) > 0
-        return locked.invitation.toContext(true, canAccept = !hasMembership && !representativeUnavailable)
+        val acceptanceBlocked = mergeAccess.isInvitationAcceptanceBlocked(locked.invitation.companyId)
+        return locked.invitation.toContext(true, canAccept = !hasMembership && !representativeUnavailable && !acceptanceBlocked)
     }
 
     @Transactional
@@ -105,6 +109,8 @@ class CompanyMembershipInvitationAcceptanceService(
         if (command.expectedVersion <= 0) invalidInput()
         val locked = lockCurrent(command.accountId, command.rawHandoff, command.expectedVersion)
         val invitation = locked.invitation
+        // 회사 행을 잠근 뒤 충돌 상태를 다시 확인해 검토 시작과 초대 수락이 엇갈리지 않게 한다.
+        if (mergeAccess.isInvitationAcceptanceBlocked(invitation.companyId)) companyChangeLocked()
         if (membershipQueries.findActiveByAccountId(command.accountId) != null) activeMembershipExists()
         val now = OffsetDateTime.now(clock)
         val position = resolvePosition(invitation, now)
@@ -275,6 +281,8 @@ private fun stale(): Nothing = throw MateException(CompanyMembershipInvitationEr
 private fun invalidPosition(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.INVALID_INVITATION_POSITION)
 
 private fun activeMembershipExists(): Nothing = throw MateException(CompanyMembershipErrorCode.ACTIVE_COMPANY_MEMBERSHIP_EXISTS)
+
+private fun companyChangeLocked(): Nothing = throw MateException(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED)
 
 private fun invalidInput(): Nothing = throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
 

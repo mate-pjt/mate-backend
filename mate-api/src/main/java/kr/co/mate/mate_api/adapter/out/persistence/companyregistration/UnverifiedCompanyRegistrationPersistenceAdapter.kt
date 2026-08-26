@@ -326,7 +326,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
 
     private fun mapConstraintViolation(exception: DataAccessException): UnverifiedCompanyRegistrationPersistenceOutcome =
         when (exception.postgresConstraintName()) {
-            COMPANY_BUSINESS_NUMBER_UNIQUE,
+            COMPANY_UNVERIFIED_BUSINESS_NUMBER_UNIQUE,
             IDENTITY_UNVERIFIED_COMPANY_UNIQUE,
             -> UnverifiedCompanyRegistrationPersistenceOutcome.CompanyAlreadyExists
             ACTIVE_MEMBERSHIP_UNIQUE -> UnverifiedCompanyRegistrationPersistenceOutcome.AccountAlreadyHasCompany
@@ -362,7 +362,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
     private companion object {
         const val REGISTERED_LOOKUP_STATUS = "REGISTERED"
         const val UNVERIFIED_COMPANY_STATUS = "UNVERIFIED"
-        const val COMPANY_BUSINESS_NUMBER_UNIQUE = "companies_business_number_key"
+        const val COMPANY_UNVERIFIED_BUSINESS_NUMBER_UNIQUE = "uq_companies_active_unverified_business_number"
         const val IDENTITY_UNVERIFIED_COMPANY_UNIQUE = "business_identities_unverified_company_id_key"
         const val ACTIVE_MEMBERSHIP_UNIQUE = "uq_company_memberships_active_account"
         const val REGISTRATION_REQUEST_PRIMARY_KEY = "pk_unverified_company_registration_requests"

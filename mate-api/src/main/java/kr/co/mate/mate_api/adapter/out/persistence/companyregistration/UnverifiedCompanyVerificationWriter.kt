@@ -100,7 +100,7 @@ class UnverifiedCompanyVerificationWriter {
     /** 회사 식별자는 유지하고 공식 인증값과 이번에 사용자가 확인한 회사 표시값을 함께 갱신한다. */
     fun verify(
         tx: DSLContext,
-        company: ExistingUnverifiedCompany,
+        companyId: Long,
         businessNumber: BusinessNumber,
         representativeName: String,
         openingDate: LocalDate,
@@ -125,7 +125,7 @@ class UnverifiedCompanyVerificationWriter {
             .set(COMPANIES.VERIFIED_BY_DOCUMENT_VERSION_ID, versionId)
             .setNull(COMPANIES.VERIFICATION_EVIDENCE_PURGED_AT)
             .set(COMPANIES.UPDATED_AT, verifiedAt)
-            .where(COMPANIES.ID.eq(company.companyId))
+            .where(COMPANIES.ID.eq(companyId))
             .and(COMPANIES.BUSINESS_NUMBER.eq(businessNumber.value))
             .and(COMPANIES.VERIFICATION_STATUS.eq(UNVERIFIED))
             .and(COMPANIES.DELETED_AT.isNull)
