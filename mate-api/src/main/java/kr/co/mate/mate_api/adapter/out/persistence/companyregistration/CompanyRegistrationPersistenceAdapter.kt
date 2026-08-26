@@ -1,7 +1,9 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.LockedSignupProfileRun
 import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CompanyIndustryPrimaryConfirmationWriter
 import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CompanyRegistrationProfilePromotionCoordinator
+import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.LockedCompanyRegistrationProfilePromotion
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
@@ -13,9 +15,13 @@ import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.company.enums.CompanyType
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseSummary
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolution
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolutionFailure
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolutionPolicy
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryRequirement
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustrySource
@@ -60,8 +66,13 @@ class CompanyRegistrationPersistenceAdapter(
     private val profilePromotionCoordinator: CompanyRegistrationProfilePromotionCoordinator,
     private val initialMembershipWriter: InitialCompanyAdminMembershipWriter,
     private val unverifiedCompanyVerificationWriter: UnverifiedCompanyVerificationWriter,
+    private val existingCompanyMembershipWriter: ExistingCompanyAdminMembershipWriter,
+    private val conflictWriter: CompanyRegistrationConflictWriter,
+    private val conflictFactReader: CompanyRegistrationConflictFactReader,
     private val primaryConfirmationWriter: CompanyIndustryPrimaryConfirmationWriter,
 ) : CompanyRegistrationPersistencePort {
+    private val conflictResolutionPolicy = CompanyRegistrationConflictResolutionPolicy()
+
     /** 예상 가능한 충돌은 DB 작업 전체를 되돌린 뒤 호출자가 처리할 수 있는 결과로 바꾼다. */
     override fun register(command: RegisterVerifiedCompanyPersistenceCommand): CompanyRegistrationPersistenceOutcome =
         try {
@@ -99,6 +110,10 @@ class CompanyRegistrationPersistenceAdapter(
                 replayed = true,
                 permissions = tx.loadMembershipPermissions(membershipId),
                 registrationMode = request.registrationMode(),
+                conflict =
+                    request[COMPANY_REGISTRATION_REQUESTS.CONFLICT_CASE_ID]?.let { caseId ->
+                        conflictWriter.loadCase(tx, caseId)
+                    },
             )
         }
 
@@ -106,27 +121,13 @@ class CompanyRegistrationPersistenceAdapter(
         val previewBusinessNumber = tx.findProposalBusinessNumber(command)
         val registeredAt = tx.databaseNow()
         val identity = tx.lockUnverifiedIdentity(previewBusinessNumber, registeredAt)
-        val existingCompany =
-            identity.unverifiedCompanyId?.let { companyId ->
-                when (
-                    val locked =
-                        unverifiedCompanyVerificationWriter.lock(
-                            tx = tx,
-                            companyId = companyId,
-                            accountId = command.accountId,
-                            businessNumber = previewBusinessNumber,
-                        )
-                ) {
-                    is ExistingUnverifiedCompanyLockResult.Ready -> locked.company
-                    ExistingUnverifiedCompanyLockResult.PermissionDenied ->
-                        abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
-                    ExistingUnverifiedCompanyLockResult.StateConflict ->
-                        abort(CompanyRegistrationPersistenceOutcome.StateConflict)
-                }
-            }
-        if (existingCompany == null && tx.hasActiveMembership(command.accountId)) {
-            abort(CompanyRegistrationPersistenceOutcome.AccountAlreadyHasCompany)
-        }
+        val registrationPlan =
+            resolveRegistrationPlan(
+                tx = tx,
+                command = command,
+                unverifiedCompanyId = identity.unverifiedCompanyId,
+                businessNumber = previewBusinessNumber,
+            )
 
         // identity 다음에 공식 제안과 문서를 잠그고 예비 확인한 사업자번호가 그대로인지 다시 검사한다.
         val proposal = tx.lockOwnedProposal(command) ?: abort(CompanyRegistrationPersistenceOutcome.NotFound)
@@ -144,9 +145,9 @@ class CompanyRegistrationPersistenceAdapter(
         val selectedIndustry = tx.lockAndResolvePrimaryIndustry(proposal.result, command)
         val lockedConnections = tx.lockAffectedConnections(command.accountId, current.identity.businessNumber)
         val terminalConnections = classifyConnections(lockedConnections, command.accountId, current.identity.businessNumber)
-        // 신규 등록은 자신의 완료된 수집 결과를 옮기고, 전환은 이미 옮겨진 값은 건드리지 않은 채 종료할 수집 작업만 잠근다.
+        // 새 회사를 만드는 선택만 자신의 완료된 수집 결과를 옮기고, 기존 회사 재사용은 수집 작업만 종료한다.
         val lockedPromotion =
-            if (existingCompany == null) {
+            if (registrationPlan is RegistrationPlan.CreateVerified) {
                 profilePromotionCoordinator.lockAndValidate(
                     tx = tx,
                     uploaderConnectionId = terminalConnections.claimedConnectionId,
@@ -157,81 +158,59 @@ class CompanyRegistrationPersistenceAdapter(
                 null
             }
         val lockedConversionRuns =
-            if (existingCompany != null) {
+            if (registrationPlan !is RegistrationPlan.CreateVerified) {
                 profilePromotionCoordinator.lockForConversion(tx, terminalConnections.allConnectionIds)
             } else {
                 emptyList()
             }
         val lockedJobIds = tx.lockLegacyEnrichmentJobs(terminalConnections.allConnectionIds)
 
-        // CREATED는 회사와 첫 관리자를 만들고, CONVERTED는 같은 회사와 소속을 유지한 채 확인값과 인증값만 반영한다.
+        // 선택에 따라 새 기준 회사를 만들거나 기존 회사 ID를 인증 상태로 바꾼 뒤 검토 주체를 확정한다.
         val result =
-            if (existingCompany == null) {
-                val companyId = tx.insertVerifiedCompany(command, current.identity, registeredAt)
-                val membership =
-                    initialMembershipWriter.insert(
-                        tx = tx,
-                        accountId = command.accountId,
-                        companyId = companyId,
-                        positionSelection = command.positionSelection,
-                        now = registeredAt,
+            when (registrationPlan) {
+                is RegistrationPlan.CreateVerified ->
+                    tx.createVerifiedCompanyResult(
+                        command = command,
+                        identity = current.identity,
+                        selectedIndustry = selectedIndustry,
+                        lockedPromotion = requireNotNull(lockedPromotion),
+                        sourceCompanyId = registrationPlan.sourceCompanyId,
+                        registeredAt = registeredAt,
                     )
-                profilePromotionCoordinator.promote(
-                    tx = tx,
-                    locked = requireNotNull(lockedPromotion),
-                    accountId = command.accountId,
-                    companyId = companyId,
-                    businessNumber = current.identity.businessNumber.value,
-                    primaryIndustryId = selectedIndustry.industryId,
-                    now = registeredAt,
-                )
-                RegistrationWriteResult(
-                    companyId = companyId,
-                    membershipId = membership.membershipId,
-                    positionId = membership.position.id,
-                    positionName = membership.position.name,
-                    representative = membership.position.representative,
-                    permissions = membership.permissions,
-                    mode = CompanyRegistrationMode.CREATED,
-                )
-            } else {
-                val verified =
-                    unverifiedCompanyVerificationWriter.verify(
-                        tx = tx,
-                        company = existingCompany,
-                        businessNumber = current.identity.businessNumber,
-                        representativeName = current.identity.representativeName,
-                        openingDate = current.identity.openingDate,
-                        confirmedProfile = command.confirmedProfile,
-                        regionId = command.regionId,
-                        preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
-                        versionId = command.versionId,
-                        verifiedAt = registeredAt,
+                is RegistrationPlan.ReuseAsMember ->
+                    tx.convertExistingCompanyResult(
+                        command = command,
+                        identity = current.identity,
+                        selectedIndustry = selectedIndustry,
+                        existingMembership = registrationPlan.company,
+                        addInitiatorMembership = false,
+                        lockedConversionRuns = lockedConversionRuns,
+                        registeredAt = registeredAt,
                     )
-                if (!verified) abort(CompanyRegistrationPersistenceOutcome.StateConflict)
-                primaryConfirmationWriter.confirm(
-                    tx = tx,
-                    companyId = existingCompany.companyId,
-                    industryId = selectedIndustry.industryId,
-                    accountId = command.accountId,
-                    now = registeredAt,
-                )
-                profilePromotionCoordinator.cancelForConversion(tx, lockedConversionRuns, registeredAt)
-                RegistrationWriteResult(
-                    companyId = existingCompany.companyId,
-                    membershipId = existingCompany.membershipId,
-                    positionId = existingCompany.positionId,
-                    positionName = existingCompany.positionName,
-                    representative = existingCompany.representative,
-                    permissions = existingCompany.permissions,
-                    mode = CompanyRegistrationMode.CONVERTED,
-                )
+                is RegistrationPlan.ReuseAsExternal ->
+                    tx.convertExistingCompanyResult(
+                        command = command,
+                        identity = current.identity,
+                        selectedIndustry = selectedIndustry,
+                        existingMembership = null,
+                        addInitiatorMembership = true,
+                        lockedConversionRuns = lockedConversionRuns,
+                        registeredAt = registeredAt,
+                        companyId = registrationPlan.companyId,
+                    )
             }
 
         // 문서와 identity, connection, 멱등 결과는 두 방식 모두 같은 순서와 같은 DB 시각으로 마무리한다.
         tx.attachDocument(command, result.companyId, registeredAt)
         tx.verifyDocumentVersion(command, registeredAt)
-        tx.verifyIdentity(current.identity.businessNumber, result.companyId, command.versionId, result.mode, registeredAt)
+        tx.verifyIdentity(
+            current.identity.businessNumber,
+            result.companyId,
+            command.versionId,
+            result.mode,
+            result.conflict?.takeIf { it.type == CompanyMergeCaseType.CROSS_COMPANY }?.sourceCompanyId,
+            registeredAt,
+        )
         tx.terminateConnections(
             terminal = terminalConnections,
             lockedJobIds = lockedJobIds,
@@ -246,6 +225,7 @@ class CompanyRegistrationPersistenceAdapter(
             result.companyId,
             result.membershipId,
             result.mode,
+            result.conflict?.caseId,
             registeredAt,
         )
 
@@ -258,6 +238,192 @@ class CompanyRegistrationPersistenceAdapter(
             representative = result.representative,
             permissions = result.permissions,
             registrationMode = result.mode,
+            conflict = result.conflict,
+        )
+    }
+
+    /** 순수 정책으로 경로를 고른 뒤 필요한 회사·소속 잠금만 각 persistence writer에 맡긴다. */
+    private fun resolveRegistrationPlan(
+        tx: DSLContext,
+        command: RegisterVerifiedCompanyPersistenceCommand,
+        unverifiedCompanyId: Long?,
+        businessNumber: BusinessNumber,
+    ): RegistrationPlan {
+        val resolution =
+            conflictResolutionPolicy.resolve(
+                unverifiedCompanyId = unverifiedCompanyId,
+                activeMembershipCompanyId = conflictFactReader.findActiveMembershipCompanyId(tx, command.accountId),
+                choice = command.conflictChoice,
+            )
+        return when (resolution) {
+            is CompanyRegistrationConflictResolution.CreateVerified -> {
+                resolution.sourceCompanyId?.let { sourceCompanyId ->
+                    if (!conflictWriter.lockUnverifiedCompany(tx, sourceCompanyId, businessNumber)) {
+                        abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+                    }
+                }
+                RegistrationPlan.CreateVerified(resolution.sourceCompanyId)
+            }
+            is CompanyRegistrationConflictResolution.ReuseAsMember ->
+                when (
+                    val locked =
+                        unverifiedCompanyVerificationWriter.lock(
+                            tx = tx,
+                            companyId = resolution.companyId,
+                            accountId = command.accountId,
+                            businessNumber = businessNumber,
+                        )
+                ) {
+                    is ExistingUnverifiedCompanyLockResult.Ready -> RegistrationPlan.ReuseAsMember(locked.company)
+                    ExistingUnverifiedCompanyLockResult.PermissionDenied ->
+                        abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+                    ExistingUnverifiedCompanyLockResult.StateConflict ->
+                        abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+                }
+            is CompanyRegistrationConflictResolution.ReuseAsExternal -> {
+                if (!conflictWriter.lockUnverifiedCompany(tx, resolution.companyId, businessNumber)) {
+                    abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+                }
+                RegistrationPlan.ReuseAsExternal(resolution.companyId)
+            }
+            is CompanyRegistrationConflictResolution.Failure ->
+                abort(
+                    when (resolution.reason) {
+                        CompanyRegistrationConflictResolutionFailure.CHOICE_REQUIRED ->
+                            CompanyRegistrationPersistenceOutcome.ConflictChoiceRequired
+                        CompanyRegistrationConflictResolutionFailure.CHOICE_NOT_ALLOWED ->
+                            CompanyRegistrationPersistenceOutcome.ConflictChoiceNotAllowed
+                        CompanyRegistrationConflictResolutionFailure.ACCOUNT_ALREADY_HAS_COMPANY ->
+                            CompanyRegistrationPersistenceOutcome.AccountAlreadyHasCompany
+                    },
+                )
+        }
+    }
+
+    /** 새 기준 회사와 최초 관리자를 만든 뒤 필요한 경우 기존 회사를 7일 보호 대상으로 연결한다. */
+    private fun DSLContext.createVerifiedCompanyResult(
+        command: RegisterVerifiedCompanyPersistenceCommand,
+        identity: OfficialIdentity,
+        selectedIndustry: ResolvedPrimaryIndustry,
+        lockedPromotion: LockedCompanyRegistrationProfilePromotion,
+        sourceCompanyId: Long?,
+        registeredAt: OffsetDateTime,
+    ): RegistrationWriteResult {
+        val companyId = insertVerifiedCompany(command, identity, registeredAt)
+        val membership =
+            initialMembershipWriter.insert(
+                tx = this,
+                accountId = command.accountId,
+                companyId = companyId,
+                positionSelection = command.positionSelection,
+                now = registeredAt,
+            )
+        profilePromotionCoordinator.promote(
+            tx = this,
+            locked = lockedPromotion,
+            accountId = command.accountId,
+            companyId = companyId,
+            businessNumber = identity.businessNumber.value,
+            primaryIndustryId = selectedIndustry.industryId,
+            now = registeredAt,
+        )
+        val conflict =
+            sourceCompanyId?.let {
+                conflictWriter.createCase(
+                    tx = this,
+                    businessNumber = identity.businessNumber,
+                    type = CompanyMergeCaseType.CROSS_COMPANY,
+                    verifiedCompanyId = companyId,
+                    sourceCompanyId = it,
+                    initiatedByAccountId = command.accountId,
+                    initiatorMembershipId = membership.membershipId,
+                    decisionDueAt =
+                        command.conflictProtectionDueAt
+                            ?: abort(CompanyRegistrationPersistenceOutcome.StateConflict),
+                    now = registeredAt,
+                )
+            }
+        return RegistrationWriteResult(
+            companyId = companyId,
+            membershipId = membership.membershipId,
+            positionId = membership.position.id,
+            positionName = membership.position.name,
+            representative = membership.position.representative,
+            permissions = membership.permissions,
+            mode = CompanyRegistrationMode.CREATED,
+            conflict = conflict,
+        )
+    }
+
+    /** 기존 회사 ID를 인증 상태로 바꾸고 외부 인증자에게만 별도 검토 관리자 소속과 case를 만든다. */
+    private fun DSLContext.convertExistingCompanyResult(
+        command: RegisterVerifiedCompanyPersistenceCommand,
+        identity: OfficialIdentity,
+        selectedIndustry: ResolvedPrimaryIndustry,
+        existingMembership: ExistingUnverifiedCompany?,
+        addInitiatorMembership: Boolean,
+        lockedConversionRuns: List<LockedSignupProfileRun>,
+        registeredAt: OffsetDateTime,
+        companyId: Long = requireNotNull(existingMembership).companyId,
+    ): RegistrationWriteResult {
+        val verified =
+            unverifiedCompanyVerificationWriter.verify(
+                tx = this,
+                companyId = companyId,
+                businessNumber = identity.businessNumber,
+                representativeName = identity.representativeName,
+                openingDate = identity.openingDate,
+                confirmedProfile = command.confirmedProfile,
+                regionId = command.regionId,
+                preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
+                versionId = command.versionId,
+                verifiedAt = registeredAt,
+            )
+        if (!verified) abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+        primaryConfirmationWriter.confirm(this, companyId, selectedIndustry.industryId, command.accountId, registeredAt)
+        profilePromotionCoordinator.cancelForConversion(this, lockedConversionRuns, registeredAt)
+        val membership =
+            if (addInitiatorMembership) {
+                existingCompanyMembershipWriter.insert(
+                    tx = this,
+                    accountId = command.accountId,
+                    companyId = companyId,
+                    positionSelection = command.positionSelection,
+                    now = registeredAt,
+                )
+            } else {
+                val current = requireNotNull(existingMembership)
+                InitialCompanyAdminMembership(
+                    membershipId = current.membershipId,
+                    position = InitialCompanyPosition(current.positionId, current.positionName, current.representative),
+                    permissions = current.permissions,
+                )
+            }
+        val conflict =
+            if (addInitiatorMembership) {
+                conflictWriter.createCase(
+                    tx = this,
+                    businessNumber = identity.businessNumber,
+                    type = CompanyMergeCaseType.IN_PLACE_MEMBER_REVIEW,
+                    verifiedCompanyId = companyId,
+                    sourceCompanyId = companyId,
+                    initiatedByAccountId = command.accountId,
+                    initiatorMembershipId = membership.membershipId,
+                    decisionDueAt = null,
+                    now = registeredAt,
+                )
+            } else {
+                null
+            }
+        return RegistrationWriteResult(
+            companyId = companyId,
+            membershipId = membership.membershipId,
+            positionId = membership.position.id,
+            positionName = membership.position.name,
+            representative = membership.position.representative,
+            permissions = membership.permissions,
+            mode = CompanyRegistrationMode.CONVERTED,
+            conflict = conflict,
         )
     }
 
@@ -300,14 +466,6 @@ class CompanyRegistrationPersistenceAdapter(
                 .orderBy(COMPANY_MEMBERSHIP_PERMISSIONS.PERMISSION_CODE)
                 .fetch(COMPANY_MEMBERSHIP_PERMISSIONS.PERMISSION_CODE)
                 .filterNotNull(),
-        )
-
-    private fun DSLContext.hasActiveMembership(accountId: Long): Boolean =
-        fetchExists(
-            selectOne()
-                .from(COMPANY_MEMBERSHIPS)
-                .where(COMPANY_MEMBERSHIPS.ACCOUNT_ID.eq(accountId))
-                .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name)),
         )
 
     /** identity 잠금 전에 proposal 소유권과 OCR 사업자번호만 읽고, 잠근 뒤 같은 값인지 다시 확인한다. */
@@ -660,6 +818,7 @@ class CompanyRegistrationPersistenceAdapter(
         companyId: Long,
         versionId: UUID,
         mode: CompanyRegistrationMode,
+        protectedUnverifiedCompanyId: Long?,
         registeredAt: OffsetDateTime,
     ) {
         var condition =
@@ -670,18 +829,24 @@ class CompanyRegistrationPersistenceAdapter(
         condition =
             if (mode == CompanyRegistrationMode.CONVERTED) {
                 condition.and(BUSINESS_IDENTITIES.UNVERIFIED_COMPANY_ID.eq(companyId))
+            } else if (protectedUnverifiedCompanyId != null) {
+                condition.and(BUSINESS_IDENTITIES.UNVERIFIED_COMPANY_ID.eq(protectedUnverifiedCompanyId))
             } else {
                 condition.and(BUSINESS_IDENTITIES.UNVERIFIED_COMPANY_ID.isNull)
             }
-        val updated =
+        val update =
             update(BUSINESS_IDENTITIES)
                 .set(BUSINESS_IDENTITIES.STATUS, BusinessIdentityStatus.VERIFIED.name)
-                .setNull(BUSINESS_IDENTITIES.UNVERIFIED_COMPANY_ID)
                 .set(BUSINESS_IDENTITIES.VERIFIED_COMPANY_ID, companyId)
                 .set(BUSINESS_IDENTITIES.VERIFIED_DOCUMENT_VERSION_ID, versionId)
                 .set(BUSINESS_IDENTITIES.VERIFIED_AT, registeredAt)
                 .set(BUSINESS_IDENTITIES.UPDATED_AT, registeredAt)
-                .where(condition)
+        val updated =
+            if (protectedUnverifiedCompanyId == null) {
+                update.setNull(BUSINESS_IDENTITIES.UNVERIFIED_COMPANY_ID)
+            } else {
+                update
+            }.where(condition)
                 .execute()
         if (updated != 1) abort(CompanyRegistrationPersistenceOutcome.StateConflict)
     }
@@ -766,6 +931,7 @@ class CompanyRegistrationPersistenceAdapter(
         companyId: Long,
         membershipId: Long,
         registrationMode: CompanyRegistrationMode,
+        conflictCaseId: Long?,
         registeredAt: OffsetDateTime,
     ) {
         val inserted =
@@ -783,6 +949,8 @@ class CompanyRegistrationPersistenceAdapter(
                 .set(COMPANY_REGISTRATION_REQUESTS.COMPANY_ID, companyId)
                 .set(COMPANY_REGISTRATION_REQUESTS.MEMBERSHIP_ID, membershipId)
                 .set(COMPANY_REGISTRATION_REQUESTS.REGISTRATION_MODE, registrationMode.name)
+                .set(COMPANY_REGISTRATION_REQUESTS.CONFLICT_CHOICE, command.conflictChoice?.name)
+                .set(COMPANY_REGISTRATION_REQUESTS.CONFLICT_CASE_ID, conflictCaseId)
                 .set(COMPANY_REGISTRATION_REQUESTS.CREATED_AT, registeredAt)
                 .set(COMPANY_REGISTRATION_REQUESTS.COMPLETED_AT, registeredAt)
                 .execute()
@@ -814,7 +982,7 @@ class CompanyRegistrationPersistenceAdapter(
     private fun mapConstraintViolation(exception: DataAccessException): CompanyRegistrationPersistenceOutcome {
         val constraintName = exception.postgresConstraintName()
         return when (constraintName) {
-            COMPANY_BUSINESS_NUMBER_UNIQUE -> CompanyRegistrationPersistenceOutcome.BusinessAlreadyVerified
+            COMPANY_VERIFIED_BUSINESS_NUMBER_UNIQUE -> CompanyRegistrationPersistenceOutcome.BusinessAlreadyVerified
             COMPANY_VERIFIED_VERSION_UNIQUE,
             IDENTITY_VERIFIED_VERSION_UNIQUE,
             REGISTRATION_PROPOSAL_UNIQUE,
@@ -896,7 +1064,23 @@ class CompanyRegistrationPersistenceAdapter(
         val representative: Boolean,
         val permissions: CompanyPermissionSet,
         val mode: CompanyRegistrationMode,
+        val conflict: CompanyMergeCaseSummary?,
     )
+
+    /** 순수 충돌 결정에 필요한 DB 잠금·권한 확인을 마친 등록 실행 계획이다. */
+    private sealed interface RegistrationPlan {
+        data class CreateVerified(
+            val sourceCompanyId: Long?,
+        ) : RegistrationPlan
+
+        data class ReuseAsMember(
+            val company: ExistingUnverifiedCompany,
+        ) : RegistrationPlan
+
+        data class ReuseAsExternal(
+            val companyId: Long,
+        ) : RegistrationPlan
+    }
 
     private data class TerminalConnections(
         val claimedConnectionId: UUID?,
@@ -914,7 +1098,7 @@ class CompanyRegistrationPersistenceAdapter(
         const val VERIFIED_COMPANY_STATUS = "VERIFIED"
         val CURRENT_NARA_STATUSES = setOf("REGISTERED", "NOT_REGISTERED")
 
-        const val COMPANY_BUSINESS_NUMBER_UNIQUE = "companies_business_number_key"
+        const val COMPANY_VERIFIED_BUSINESS_NUMBER_UNIQUE = "uq_companies_active_verified_business_number"
         const val COMPANY_VERIFIED_VERSION_UNIQUE = "uq_companies_verified_document_version"
         const val IDENTITY_VERIFIED_VERSION_UNIQUE = "business_identities_verified_document_version_id_key"
         const val ACTIVE_MEMBERSHIP_UNIQUE = "uq_company_memberships_active_account"

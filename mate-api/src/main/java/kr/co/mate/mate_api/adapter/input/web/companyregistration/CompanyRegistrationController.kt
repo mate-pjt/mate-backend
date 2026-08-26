@@ -49,6 +49,7 @@ class CompanyRegistrationController(
                     preferredBidNoticeAmountRange = request.preferredBidNoticeAmountRange,
                     representative = request.representative,
                     positionName = request.positionName,
+                    conflictChoice = request.conflictChoice,
                 ),
             )
         return ResponseEntity.status(HttpStatus.CREATED).body(CommonResponse.success(result.toResponse()))

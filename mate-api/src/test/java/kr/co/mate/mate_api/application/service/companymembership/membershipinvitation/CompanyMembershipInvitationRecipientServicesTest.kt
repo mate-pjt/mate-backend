@@ -21,6 +21,7 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvi
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestPort
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyPositionRecord
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeAccessQueryPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
@@ -32,6 +33,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPrese
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.global.exception.CompanyMembershipInvitationErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -55,6 +57,7 @@ class CompanyMembershipInvitationRecipientServicesTest {
     private val invitations = mock(CompanyMembershipInvitationPort::class.java)
     private val tokens = mock(CompanyMembershipInvitationTokenPort::class.java)
     private val expiry = mock(CompanyMembershipInvitationExpiryService::class.java)
+    private val mergeAccess = mock(CompanyMergeAccessQueryPort::class.java)
 
     @Test
     fun `preview exchanges raw invitation token for digest-bound handoff without authenticating recipient`() {
@@ -152,6 +155,22 @@ class CompanyMembershipInvitationRecipientServicesTest {
     }
 
     @Test
+    fun `회사 잠금 뒤 충돌 검토가 시작된 초대 수락은 소속 생성 전에 거부한다`() {
+        givenLockedHandoff(invitation())
+        `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity())
+        `when`(mergeAccess.isInvitationAcceptanceBlocked(COMPANY_ID)).thenReturn(true)
+        val service = acceptanceService()
+
+        val error =
+            assertThrows<MateException> {
+                service.accept(AcceptCompanyMembershipInvitationCommand(ACCOUNT_ID, RAW_HANDOFF, 1L))
+            }
+
+        assertThat(error.errorCode).isEqualTo(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED)
+        verify(membershipTransactions, never()).insert(anyValue<CompanyMembershipInsertCommand>())
+    }
+
+    @Test
     fun `decline completes invitation and consumes handoff without creating membership`() {
         givenLockedHandoff(invitation())
         `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity())
@@ -189,6 +208,7 @@ class CompanyMembershipInvitationRecipientServicesTest {
             tokens,
             expiry,
             CLOCK,
+            mergeAccess,
         )
 
     private fun invitation() =

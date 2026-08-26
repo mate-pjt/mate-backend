@@ -1,14 +1,18 @@
 package kr.co.mate.mate_api.application.service.companyregistration
 
+import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationConflictResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalPrimaryIndustryResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalUseCase
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyPrimaryIndustryResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileSource
+import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationConflictQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationProposalQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.FindCompanyRegistrationConflictQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindOwnedCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoicePolicy
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -20,7 +24,10 @@ class GetCompanyRegistrationProposalService(
     private val queryPort: CompanyRegistrationProposalQueryPort,
     private val reportQueryPort: SignupCompanyProfileReportQueryPort,
     private val profileResultFactory: SignupCompanyProfileResultFactory,
+    private val conflictQueryPort: CompanyRegistrationConflictQueryPort,
 ) : GetCompanyRegistrationProposalUseCase {
+    private val conflictChoicePolicy = CompanyRegistrationConflictChoicePolicy()
+
     /** 미존재는 404로 masking하고 current 관계가 깨진 snapshot은 NOT_READY 409로 거부한다. */
     override fun get(query: GetCompanyRegistrationProposalQuery): CompanyRegistrationProposalResult {
         // 로그인 사용자 소유이며 현재 문서 검증 결과와 연결된 제안만 확인 화면에 사용한다.
@@ -37,6 +44,18 @@ class GetCompanyRegistrationProposalService(
             snapshot.primaryIndustry?.let {
                 CompanyRegistrationProposalPrimaryIndustryResult(it.code, it.name)
             }
+        val conflict =
+            conflictQueryPort
+                .find(
+                    FindCompanyRegistrationConflictQuery(query.accountId, snapshot.identity.businessNumber),
+                )?.let {
+                    conflictChoicePolicy.resolve(
+                        existingCompanyId = it.existingCompanyId,
+                        existingCompanyName = it.existingCompanyName,
+                        activeMembershipCompanyId = it.activeMembershipCompanyId,
+                        canManageVerification = it.canManageVerification,
+                    )
+                }
         // 문서 검증과 별개인 공개 회사 보고서는 조회 시점의 최신 정상 자료를 선택한다.
         val report = reportQueryPort.findLatest(snapshot.identity.businessNumber)
         // 문서에서 검증한 필수값과 나라장터·G2B 공개값을 각 출처를 유지한 채 합친다.
@@ -54,6 +73,15 @@ class GetCompanyRegistrationProposalService(
             telephoneNumber = snapshot.profile.telephoneNumber,
             primaryIndustry = primaryIndustry,
             primaryIndustrySelectionRequired = primaryIndustry == null,
+            conflict =
+                conflict?.let {
+                    CompanyRegistrationConflictResult(
+                        existingCompanyId = it.existingCompanyId,
+                        existingCompanyName = it.existingCompanyName,
+                        decisionRequired = true,
+                        allowedChoices = it.allowedChoices,
+                    )
+                },
             companyProfile =
                 profileResultFactory.create(
                     SignupCompanyProfileResultInput(

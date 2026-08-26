@@ -6,10 +6,14 @@ import kr.co.mate.mate_api.application.port.input.companymembership.CompanyFullP
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeAccessQueryPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeAccessPolicy
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeAccessState
 import kr.co.mate.mate_api.global.exception.AccountErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -21,8 +25,11 @@ import org.springframework.transaction.annotation.Transactional
 class CompanyAuthorizationService(
     private val accounts: AccountPort,
     private val memberships: CompanyMembershipQueryPort,
+    private val mergeAccess: CompanyMergeAccessQueryPort,
 ) : CompanyAuthorizationUseCase,
     CompanyFullPermissionCompatibilityUseCase {
+    private val mergeAccessPolicy = CompanyMergeAccessPolicy()
+
     override fun requirePermission(
         accountId: Long,
         companyId: Long,
@@ -30,6 +37,7 @@ class CompanyAuthorizationService(
     ): CompanyAuthorizationContext {
         val membership = requireActiveMembership(accountId, companyId)
         if (permission !in membership.permissions) forbidden()
+        requireMergeAccess(accountId, companyId, permission)
         return membership.toContext()
     }
 
@@ -40,6 +48,9 @@ class CompanyAuthorizationService(
     ): CompanyAuthorizationContext {
         val membership = requireActiveMembership(accountId, companyId)
         if (!membership.permissions.containsAll(CompanyPermission.entries)) forbidden()
+        if (mergeAccess.findAccessState(accountId, companyId) == CompanyMergeAccessState.READ_ONLY_MEMBER) {
+            companyChangeLocked()
+        }
         return membership.toContext()
     }
 
@@ -58,9 +69,21 @@ class CompanyAuthorizationService(
 
     private fun CompanyMembershipRecord.toContext(): CompanyAuthorizationContext = CompanyAuthorizationContext(id, accountId, companyId)
 
+    /** 저장된 권한이 있어도 충돌 검토 대상 회사의 기존 구성원은 조회·신청 기능만 사용하게 한다. */
+    private fun requireMergeAccess(
+        accountId: Long,
+        companyId: Long,
+        permission: CompanyPermission,
+    ) {
+        val state = mergeAccess.findAccessState(accountId, companyId)
+        if (!mergeAccessPolicy.allows(state, permission)) companyChangeLocked()
+    }
+
     private fun requirePositive(id: Long) {
         if (id <= 0L) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
     }
 
     private fun forbidden(): Nothing = throw MateException(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
+
+    private fun companyChangeLocked(): Nothing = throw MateException(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED)
 }

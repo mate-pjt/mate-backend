@@ -1,10 +1,14 @@
 package kr.co.mate.mate_api.application.service.companyregistration
 
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalQuery
+import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationConflictQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationConflictReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationProposalQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.FindCompanyRegistrationConflictQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindOwnedCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalIdentity
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalPrimaryIndustry
@@ -25,11 +29,13 @@ import java.util.UUID
 class GetCompanyRegistrationProposalServiceTest {
     private val queryPort = mock(CompanyRegistrationProposalQueryPort::class.java)
     private val reportQueryPort = mock(SignupCompanyProfileReportQueryPort::class.java)
+    private val conflictQueryPort = mock(CompanyRegistrationConflictQueryPort::class.java)
     private val service =
         GetCompanyRegistrationProposalService(
             queryPort,
             reportQueryPort,
             SignupCompanyProfileResultFactory(),
+            conflictQueryPort,
         )
 
     @Test
@@ -74,6 +80,23 @@ class GetCompanyRegistrationProposalServiceTest {
         assertThat(result.detailAddress).isNull()
         assertThat(result.telephoneNumber).isNull()
         assertThat(result.representativeName).isEqualTo("테스트대표")
+    }
+
+    @Test
+    fun `외부 인증자의 충돌 제안은 기존 회사 최소 정보와 두 선택만 반환한다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(PRIMARY_INDUSTRY))
+        `when`(
+            conflictQueryPort.find(
+                FindCompanyRegistrationConflictQuery(ACCOUNT_ID, BusinessNumber("1234567891")),
+            ),
+        ).thenReturn(CompanyRegistrationConflictReadModel(91L, "기존 회사", null, false))
+
+        val conflict = requireNotNull(service.get(INPUT).conflict)
+
+        assertThat(conflict.existingCompanyId).isEqualTo(91L)
+        assertThat(conflict.existingCompanyName).isEqualTo("기존 회사")
+        assertThat(conflict.allowedChoices).containsExactlyInAnyOrderElementsOf(CompanyRegistrationConflictChoice.entries)
+        assertThat(conflict.toString()).doesNotContain("1234567891", "테스트대표")
     }
 
     @Test

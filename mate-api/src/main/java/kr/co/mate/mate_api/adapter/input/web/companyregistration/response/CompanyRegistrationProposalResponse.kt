@@ -19,11 +19,20 @@ class CompanyRegistrationProposalResponse(
     val primaryIndustry: CompanyRegistrationProposalPrimaryIndustryResponse?,
     val primaryIndustrySelectionRequired: Boolean,
     val companyProfile: SignupCompanyProfileResponse,
+    val conflict: CompanyRegistrationConflictResponse? = null,
 ) {
     override fun toString(): String =
         "CompanyRegistrationProposalResponse(proposalId=$proposalId, revision=$revision, " +
             "documentId=$documentId, versionId=$versionId, values=[REDACTED])"
 }
+
+/** 기존 회사 선택 화면에 회사 식별값과 가능한 동작만 제공한다. */
+data class CompanyRegistrationConflictResponse(
+    val existingCompanyId: Long,
+    val existingCompanyName: String,
+    val decisionRequired: Boolean,
+    val allowedChoices: Set<String>,
+)
 
 /** 내부 업종 ID 없이 code와 이름만 제공하는 주력 업종 응답이다. */
 class CompanyRegistrationProposalPrimaryIndustryResponse(
@@ -50,4 +59,13 @@ fun CompanyRegistrationProposalResult.toResponse(): CompanyRegistrationProposalR
         primaryIndustry = primaryIndustry?.let { CompanyRegistrationProposalPrimaryIndustryResponse(it.code, it.name) },
         primaryIndustrySelectionRequired = primaryIndustrySelectionRequired,
         companyProfile = companyProfile.toResponse(),
+        conflict =
+            conflict?.let {
+                CompanyRegistrationConflictResponse(
+                    existingCompanyId = it.existingCompanyId,
+                    existingCompanyName = it.existingCompanyName,
+                    decisionRequired = it.decisionRequired,
+                    allowedChoices = it.allowedChoices.mapTo(linkedSetOf()) { choice -> choice.name },
+                )
+            },
     )

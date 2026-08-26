@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeAccessQueryPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
@@ -12,8 +13,10 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPrese
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeAccessState
 import kr.co.mate.mate_api.global.exception.AccountErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -29,13 +32,17 @@ import java.time.OffsetDateTime
 class CompanyAuthorizationServiceTest {
     private lateinit var accounts: AccountPort
     private lateinit var memberships: CompanyMembershipQueryPort
+    private lateinit var mergeAccess: CompanyMergeAccessQueryPort
     private lateinit var service: CompanyAuthorizationService
 
     @BeforeEach
     fun setUp() {
         accounts = mock(AccountPort::class.java)
         memberships = mock(CompanyMembershipQueryPort::class.java)
-        service = CompanyAuthorizationService(accounts, memberships)
+        mergeAccess = mock(CompanyMergeAccessQueryPort::class.java)
+        `when`(mergeAccess.findAccessState(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
+            .thenReturn(CompanyMergeAccessState.NORMAL)
+        service = CompanyAuthorizationService(accounts, memberships, mergeAccess)
     }
 
     @Test
@@ -117,6 +124,23 @@ class CompanyAuthorizationServiceTest {
                 COMPANY_ID,
                 CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE,
             )
+        }
+    }
+
+    @Test
+    fun `검토 대상 기존 구성원은 조회 권한은 유지하지만 변경과 full permission 경로는 잠긴다`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        `when`(memberships.findActiveByAccountId(ACCOUNT_ID)).thenReturn(membership(admin()))
+        `when`(mergeAccess.findAccessState(ACCOUNT_ID, COMPANY_ID)).thenReturn(CompanyMergeAccessState.READ_ONLY_MEMBER)
+
+        assertThat(
+            service.requirePermission(ACCOUNT_ID, COMPANY_ID, CompanyPermission.COMPANY_INFORMATION_VIEW).membershipId,
+        ).isEqualTo(MEMBERSHIP_ID)
+        assertError(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED) {
+            service.requirePermission(ACCOUNT_ID, COMPANY_ID, CompanyPermission.COMPANY_INFORMATION_EDIT)
+        }
+        assertError(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED) {
+            service.requireFullPermissionSet(ACCOUNT_ID, COMPANY_ID)
         }
     }
 

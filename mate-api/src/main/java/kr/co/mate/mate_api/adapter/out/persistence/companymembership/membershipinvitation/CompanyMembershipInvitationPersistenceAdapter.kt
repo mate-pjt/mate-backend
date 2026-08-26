@@ -271,6 +271,41 @@ class CompanyMembershipInvitationPersistenceAdapter(
             .execute()
     }
 
+    override fun cancelPendingByCompany(
+        companyId: Long,
+        completedAt: OffsetDateTime,
+    ): Int = cancelPending(COMPANY_MEMBERSHIP_INVITATIONS.COMPANY_ID.eq(companyId), completedAt)
+
+    override fun cancelPendingByCompanyForRecipients(
+        companyId: Long,
+        accountIds: Set<Long>,
+        normalizedEmails: Set<String>,
+        completedAt: OffsetDateTime,
+    ): Int {
+        if (accountIds.isEmpty() && normalizedEmails.isEmpty()) return 0
+        val recipient =
+            COMPANY_MEMBERSHIP_INVITATIONS.INVITED_ACCOUNT_ID
+                .`in`(accountIds)
+                .or(COMPANY_MEMBERSHIP_INVITATIONS.INVITED_EMAIL.`in`(normalizedEmails))
+        return cancelPending(COMPANY_MEMBERSHIP_INVITATIONS.COMPANY_ID.eq(companyId).and(recipient), completedAt)
+    }
+
+    private fun cancelPending(
+        scope: org.jooq.Condition,
+        completedAt: OffsetDateTime,
+    ): Int =
+        dsl
+            .update(COMPANY_MEMBERSHIP_INVITATIONS)
+            .set(COMPANY_MEMBERSHIP_INVITATIONS.STATUS, CompanyMembershipInvitationStatus.CANCELED.name)
+            .setNull(COMPANY_MEMBERSHIP_INVITATIONS.TOKEN_DIGEST)
+            .set(COMPANY_MEMBERSHIP_INVITATIONS.CANCELED_AT, completedAt)
+            .set(COMPANY_MEMBERSHIP_INVITATIONS.COMPLETED_AT, completedAt)
+            .set(COMPANY_MEMBERSHIP_INVITATIONS.VERSION, COMPANY_MEMBERSHIP_INVITATIONS.VERSION.plus(1L))
+            .set(COMPANY_MEMBERSHIP_INVITATIONS.UPDATED_AT, completedAt)
+            .where(COMPANY_MEMBERSHIP_INVITATIONS.STATUS.eq(CompanyMembershipInvitationStatus.PENDING.name))
+            .and(scope)
+            .execute()
+
     override fun replacePermissions(
         invitationId: Long,
         permissions: Set<CompanyPermission>,

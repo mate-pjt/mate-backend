@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Positive
 import jakarta.validation.constraints.Size
 import kr.co.mate.mate_api.adapter.input.web.company.request.StrictPreferredBidNoticeAmountRangeDeserializer
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import tools.jackson.databind.annotation.JsonDeserialize
 import java.util.UUID
 
@@ -32,6 +33,7 @@ data class CreateCompanyRegistrationRequest(
     val representative: Boolean,
     @field:Size(max = 30)
     val positionName: String?,
+    val conflictChoice: CompanyRegistrationConflictChoice? = null,
 ) {
     override fun toString(): String =
         "CreateCompanyRegistrationRequest(proposalId=$proposalId, documentId=$documentId, " +

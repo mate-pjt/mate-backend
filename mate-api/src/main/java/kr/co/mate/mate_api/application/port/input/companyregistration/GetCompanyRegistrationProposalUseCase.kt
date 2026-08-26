@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.companyregistration
 
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import java.util.UUID
 
 /** 인증 Account가 현재 회사 등록 제안 snapshot을 조회하는 사용자 application 경계다. */
@@ -34,11 +35,20 @@ class CompanyRegistrationProposalResult(
     val primaryIndustry: CompanyRegistrationProposalPrimaryIndustryResult?,
     val primaryIndustrySelectionRequired: Boolean,
     val companyProfile: SignupCompanyProfileResult,
+    val conflict: CompanyRegistrationConflictResult? = null,
 ) {
     override fun toString(): String =
         "CompanyRegistrationProposalResult(proposalId=$proposalId, revision=$revision, " +
             "documentId=$documentId, versionId=$versionId, values=[REDACTED])"
 }
+
+/** 같은 사업자번호의 미인증 회사가 있을 때 선택에 필요한 최소 공개 정보다. */
+data class CompanyRegistrationConflictResult(
+    val existingCompanyId: Long,
+    val existingCompanyName: String,
+    val decisionRequired: Boolean,
+    val allowedChoices: Set<CompanyRegistrationConflictChoice>,
+)
 
 /** 가입 화면에 기본 표시할 현재 active 주력 업종 한 건이다. */
 class CompanyRegistrationProposalPrimaryIndustryResult(

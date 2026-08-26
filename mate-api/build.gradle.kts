@@ -247,6 +247,23 @@ val mat77CoverageArtifactReportExclusions = mat77CoverageArtifactInternalNames.m
 val mat77CoverageArtifactVerificationExclusions =
     mat77CoverageArtifactInternalNames.map { it.replace('/', '.').replace('$', '.') }
 
+// MAT-145 private compiler artifacts and control-state tuples have no callable application contract.
+// Keep exact JVM names symmetric between the report and class-level verification.
+val mat145CoverageArtifactInternalNames =
+    listOf(
+        "kr/co/mate/mate_api/adapter/input/scheduler/companymerge/CompanyMergeCleanupScheduler\$Companion",
+        "kr/co/mate/mate_api/adapter/input/scheduler/companymerge/CompanyMergeExpiryScheduler\$Companion",
+        "kr/co/mate/mate_api/adapter/out/persistence/companymerge/CompanyMergeMembershipTransferWriter\$TargetPosition\$NewName",
+        "kr/co/mate/mate_api/adapter/out/persistence/companymerge/CompanyMergeReviewWriter\$MemberPlanResult\$Failure",
+        "kr/co/mate/mate_api/adapter/out/persistence/companymerge/CompanyMergeReviewWriter\$MemberPlanResult\$Success",
+        "kr/co/mate/mate_api/adapter/out/persistence/companymerge/CompanyMergeReviewWriter\$PlannedMemberDecision",
+        "kr/co/mate/mate_api/application/service/companymerge/ProcessCompanyMergeCleanupService\$Companion",
+        "kr/co/mate/mate_api/domain/companymerge/CompanyMergeAccessPolicy\$Companion",
+    )
+val mat145CoverageArtifactReportExclusions = mat145CoverageArtifactInternalNames.map { "$it.class" }
+val mat145CoverageArtifactVerificationExclusions =
+    mat145CoverageArtifactInternalNames.map { it.replace('/', '.').replace('$', '.') }
+
 val verifyMat77CoverageArtifactPolicy by tasks.registering {
     doLast {
         check(mat77CoverageArtifactInternalNames.size == 33) { "Unexpected MAT-77 coverage artifact count" }
@@ -362,6 +379,7 @@ tasks.jacocoTestReport {
                         "**/CompanyDocumentS3Gateway\$PaginationMarker.class",
                         "**/CompanyDocumentS3Gateway\$StoredObjectVersion.class",
                         *mat77CoverageArtifactReportExclusions.toTypedArray(),
+                        *mat145CoverageArtifactReportExclusions.toTypedArray(),
                     )
                 }
             },
@@ -480,7 +498,7 @@ tasks.jacocoTestCoverageVerification {
                     "kr.co.mate.mate_api.adapter.out.ocr.companydocument.FastApiCompanyDocumentOcrClient.OcrField",
                     "kr.co.mate.mate_api.adapter.out.storage.companydocument.CompanyDocumentS3Gateway.PaginationMarker",
                     "kr.co.mate.mate_api.adapter.out.storage.companydocument.CompanyDocumentS3Gateway.StoredObjectVersion",
-                ) + mat77CoverageArtifactVerificationExclusions
+                ) + mat77CoverageArtifactVerificationExclusions + mat145CoverageArtifactVerificationExclusions
         }
     }
 }
