@@ -229,6 +229,7 @@ class CompanyMergeReviewService(
     ): CompanyMergeCaseResult {
         requirePositive(actorAccountId, verifiedCompanyId, caseId, expectedRevision)
         if (decision == CompanyMergeMemberReviewDecision.REJECT && input != null) invalidInput()
+        // HTTP 입력의 권한 코드를 도메인 값으로 검증·변환한 뒤 선택 범위와 함께 persistence에 전달한다.
         val draft = input?.toDomain()
         return mutate(
             actorAccountId,
@@ -272,6 +273,7 @@ class CompanyMergeReviewService(
         outcome: CompanyMergePersistenceOutcome,
     ): CompanyMergeCaseResult {
         requirePositive(actorAccountId, companyId, caseId)
+        // persistence의 세부 실패 결과를 API 오류로 바꾼 뒤 변경된 case를 다시 읽어 최신 revision과 버튼 상태를 반환한다.
         requireSuccess(outcome)
         return queryPort.findCase(actorAccountId, companyId, caseId)?.toResult(now()) ?: notFound()
     }

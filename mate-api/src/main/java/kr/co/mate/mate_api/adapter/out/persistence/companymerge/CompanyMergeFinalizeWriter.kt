@@ -44,6 +44,7 @@ class CompanyMergeFinalizeWriter(
     private val finalizePolicy = CompanyMergeFinalizePolicy()
 
     fun finalize(command: FinalizeCompanyMergePersistenceCommand): CompanyMergePersistenceOutcome {
+        // case를 먼저 읽어 잠가야 할 인증 회사와 원본 회사 ID를 확정한다.
         val initial =
             dsl
                 .selectFrom(COMPANY_MERGE_CASES)
@@ -51,6 +52,7 @@ class CompanyMergeFinalizeWriter(
                 .fetchOne() ?: return CompanyMergePersistenceOutcome.NotFound
         if (initial.verifiedCompanyId != command.verifiedCompanyId) return CompanyMergePersistenceOutcome.NotFound
         val companyIds = listOf(requireNotNull(initial.verifiedCompanyId), requireNotNull(initial.sourceCompanyId)).distinct().sorted()
+        // 두 회사를 항상 ID 순서로 잠가 동시 병합끼리 서로 반대 순서로 기다리지 않게 한다.
         val lockedCompanies =
             dsl
                 .selectFrom(COMPANIES)
@@ -60,6 +62,7 @@ class CompanyMergeFinalizeWriter(
                 .fetch()
                 .associateBy { requireNotNull(it.id) }
         if (lockedCompanies.size != companyIds.size) return CompanyMergePersistenceOutcome.NotFound
+        // 회사 잠금 뒤 case를 다시 잠그고 권한·상태·화면 revision이 아직 유효한지 재확인한다.
         val case =
             dsl
                 .selectFrom(COMPANY_MERGE_CASES)
@@ -79,6 +82,7 @@ class CompanyMergeFinalizeWriter(
         }
         if (case.revision != command.expectedRevision) return CompanyMergePersistenceOutcome.RevisionConflict
 
+        // 구성원 결정과 실제 원본 소속을 함께 잠가 검토 이후 퇴사·권한 변경이 끼어들지 못하게 한다.
         val decisions =
             dsl
                 .selectFrom(COMPANY_MERGE_MEMBER_DECISIONS)
@@ -89,6 +93,7 @@ class CompanyMergeFinalizeWriter(
         val sourceMemberships =
             lockAndValidateSourceMemberships(case, decisions)
                 ?: return CompanyMergePersistenceOutcome.StateConflict
+        // 대표자 후보 목록을 다시 계산하고 현재 대표자의 승인 내용과 같은 후보 목록인지 확인한다.
         val selectedRepresentativeIds =
             CompanyMergeRepresentativeSelection
                 .requiringApproval(
@@ -120,6 +125,7 @@ class CompanyMergeFinalizeWriter(
                 CompanyMergePersistenceOutcome.StateConflict
             }
         }
+        // 승인된 직급·역할·추가 권한을 실제 이전 명령으로 만들되 아직 DB에는 반영하지 않는다.
         val prepared =
             membershipTransfer.prepare(
                 requireNotNull(case.verifiedCompanyId),
@@ -131,6 +137,7 @@ class CompanyMergeFinalizeWriter(
         // 이 지점부터는 검증 실패를 반환하지 않는다. 저장 실패는 예외로 transaction 전체를 되돌린다.
         val applied = membershipTransfer.apply(case, prepared, command.actorAccountId, command.now)
         if (case.type == CompanyMergeCaseType.CROSS_COMPANY.name) {
+            // 다른 회사끼리 합치는 경우에만 선택한 설정을 옮기고 초대와 원본 회사를 종료한다.
             if (case.manualSettingsDecision == CompanyMergeManualSettingsDecision.TRANSFER.name) {
                 manualSettingsTransfer.transfer(
                     requireNotNull(case.sourceCompanyId),
@@ -142,6 +149,7 @@ class CompanyMergeFinalizeWriter(
             cancelCrossCompanyInvitations(case, applied.approvedAccountIds, command.now)
             deleteSourceCompany(case, command.now)
         }
+        // 실제 이전 인원 수와 완료 시각을 case에 기록해 재요청도 같은 완료 결과를 받게 한다.
         finalizeCase(case, command, applied.approvedMemberCount)
         return CompanyMergePersistenceOutcome.Success(command.caseId, command.expectedRevision + 1L)
     }

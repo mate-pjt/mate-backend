@@ -31,13 +31,14 @@ class CompanyMergeExpiryPersistenceAdapter(
 
     @Transactional
     override fun expireNext(now: OffsetDateTime): Boolean {
+        // 마감 시각이 지난 후보 하나를 고른 뒤 원본 회사와 case를 잠가 실제로 아직 만료 대상인지 다시 판단한다.
         val candidate = findCandidate(now) ?: return false
         val sourceCompanyId = requireNotNull(candidate.sourceCompanyId)
         if (!lockActiveSourceCompany(sourceCompanyId)) return false
         val case = lockCase(requireNotNull(candidate.id)) ?: return false
         if (case.sourceCompanyId != sourceCompanyId || !isDue(case, now)) return false
 
-        // 초대 token을 먼저 무효화해 회사가 닫히는 순간 늦은 수락도 함께 막는다.
+        // 초대와 소속을 먼저 닫아 신규 활동을 막고, 그 다음 사업자번호가 이 회사를 가리키지 않게 한다.
         invitations.cancelPendingByCompany(sourceCompanyId, now)
         notificationWriter.notifyActiveCompanyMembers(
             sourceCompanyId,
@@ -47,6 +48,7 @@ class CompanyMergeExpiryPersistenceAdapter(
         )
         endMemberships(case, now)
         clearSourceIdentity(sourceCompanyId, now)
+        // 문서는 기존 purge 절차에 넘기고 회사 개인정보는 즉시 지운 뒤 재시도 가능한 정리 작업을 만든다.
         scheduleDocumentPurge(requireNotNull(case.id), sourceCompanyId, now)
         tombstoneSourceCompany(sourceCompanyId, now)
         moveCaseToCleanup(case, now)

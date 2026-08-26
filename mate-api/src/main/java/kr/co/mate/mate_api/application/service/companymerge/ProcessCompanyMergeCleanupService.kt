@@ -24,6 +24,7 @@ class ProcessCompanyMergeCleanupService(
 
     override fun processNext(): Boolean {
         val claimedAt = now()
+        // worker마다 임의 소유자를 만들고 5분 lease로 작업 하나만 가져와 중복 정리를 막는다.
         val claim =
             persistence.claimNext(
                 ClaimCompanyMergeCleanupCommand(UUID.randomUUID(), claimedAt, claimedAt.plus(LEASE_DURATION)),
@@ -34,6 +35,7 @@ class ProcessCompanyMergeCleanupService(
                 CompanyMergeCleanupCompletion.LOST_LEASE,
                 -> true
                 CompanyMergeCleanupCompletion.DOCUMENTS_PENDING -> {
+                    // 문서 purge가 끝나지 않았으면 현재 시도 횟수에 맞는 다음 실행 시각을 저장한다.
                     retry(claim)
                     true
                 }
@@ -44,6 +46,7 @@ class ProcessCompanyMergeCleanupService(
                 "COMPANY_MERGE_CLEANUP_ATTEMPT_FAILED",
                 "회사 합치기 정리 시도가 실패했습니다. exceptionType=${exception::class.simpleName}",
             )
+            // Backend가 재시작되어도 DB에 남은 다음 시도 시각부터 다시 처리할 수 있게 한다.
             retry(claim)
             true
         }

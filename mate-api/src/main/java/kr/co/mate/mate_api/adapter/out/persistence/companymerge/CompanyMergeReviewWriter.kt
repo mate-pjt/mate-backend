@@ -47,6 +47,7 @@ class CompanyMergeReviewWriter(
     private val availabilityPolicy = CompanyMergeReviewAvailabilityPolicy()
 
     fun request(command: RequestCompanyMergePersistenceCommand): CompanyMergePersistenceOutcome {
+        // 원본 회사와 case를 잠근 뒤 요청자가 아직 이 회사의 활성 구성원인지 확인한다.
         if (!lockCompany(command.sourceCompanyId)) return CompanyMergePersistenceOutcome.NotFound
         val case = lockCase(command.caseId) ?: return CompanyMergePersistenceOutcome.NotFound
         if (case.sourceCompanyId != command.sourceCompanyId || case.type != CompanyMergeCaseType.CROSS_COMPANY.name) {
@@ -56,6 +57,7 @@ class CompanyMergeReviewWriter(
             activeActor(command.actorAccountId, command.sourceCompanyId)
                 ?: return CompanyMergePersistenceOutcome.Forbidden
         if (CompanyPermission.COMPANY_MERGE_REQUEST !in actor.permissions) return CompanyMergePersistenceOutcome.Forbidden
+        // 같은 메시지의 재전송은 기존 성공으로 돌려주고 다른 내용의 두 번째 신청은 막는다.
         if (case.reviewRequestedAt != null) {
             return if (case.reviewRequestMessage == command.message) case.success() else CompanyMergePersistenceOutcome.StateConflict
         }
@@ -71,6 +73,7 @@ class CompanyMergeReviewWriter(
             return CompanyMergePersistenceOutcome.StateConflict
         }
         if (!case.isPending(command.expectedRevision)) return case.conflict(command.expectedRevision)
+        // 신청자·메시지·신청 시각을 저장하면서 revision을 올려 오래 열린 화면을 무효화한다.
         val updated =
             dsl
                 .update(COMPANY_MERGE_CASES)
@@ -85,6 +88,7 @@ class CompanyMergeReviewWriter(
                 .and(COMPANY_MERGE_CASES.STATUS.eq(CompanyMergeCaseStatus.REVIEW_PENDING.name))
                 .execute()
         if (updated != 1) return CompanyMergePersistenceOutcome.RevisionConflict
+        // 신청 저장이 성공한 뒤에만 인증 회사의 검토 권한 보유자에게 알림을 만든다.
         notificationWriter.notifyReviewers(
             command.caseId,
             requireNotNull(case.verifiedCompanyId),
@@ -95,6 +99,7 @@ class CompanyMergeReviewWriter(
     }
 
     fun decideMembers(command: DecideCompanyMergeMembersPersistenceCommand): CompanyMergePersistenceOutcome {
+        // 검토 권한과 case revision을 확인한 뒤 선택된 구성원 행을 잠근다.
         val locked = lockReview(command.actorAccountId, command.verifiedCompanyId, command.caseId, command.expectedRevision)
         val context = locked.context ?: return requireNotNull(locked.failure)
         val members = lockSelectedMembers(command.caseId, command.selection)
@@ -105,6 +110,7 @@ class CompanyMergeReviewWriter(
             return CompanyMergePersistenceOutcome.InvalidDecision
         }
 
+        // 모든 구성원의 직급·역할·대표자 규칙을 먼저 계산해 한 명이라도 잘못되면 아무것도 저장하지 않는다.
         val planned = mutableListOf<PlannedMemberDecision>()
         for (member in members) {
             when (val plan = planMember(context, member, command)) {
@@ -112,6 +118,7 @@ class CompanyMergeReviewWriter(
                 is MemberPlanResult.Failure -> return plan.outcome
             }
         }
+        // 계산이 전부 성공한 경우에만 revision을 한 번 올리고 구성원별 검토 초안을 저장한다.
         val revisionOutcome = bumpRevision(context.case, command.expectedRevision, command.now)
         if (revisionOutcome !is CompanyMergePersistenceOutcome.Success) return revisionOutcome
         planned.forEach { storeDecision(it.member, it.status, it.draft, command.actorAccountId, command.now) }
@@ -138,6 +145,7 @@ class CompanyMergeReviewWriter(
     }
 
     fun approveRepresentatives(command: ApproveCompanyMergeRepresentativesPersistenceCommand): CompanyMergePersistenceOutcome {
+        // 현재 대표자만 승인할 수 있도록 actor와 case를 잠그고, 승인할 대표자 후보 목록을 다시 만든다.
         val locked = lockRepresentativeApproval(command.actorAccountId, command.verifiedCompanyId, command.caseId, command.expectedRevision)
         val context = locked.context ?: return requireNotNull(locked.failure)
         val existingRepresentatives = countActiveRepresentatives(command.verifiedCompanyId)
@@ -147,6 +155,7 @@ class CompanyMergeReviewWriter(
         val resultingRevision = command.expectedRevision + 1L
         val revisionOutcome = bumpRevision(context.case, command.expectedRevision, command.now)
         if (revisionOutcome !is CompanyMergePersistenceOutcome.Success) return revisionOutcome
+        // 후보 목록의 비교값과 승인 revision을 함께 저장해 이후 후보가 바뀌면 이 승인을 재사용하지 못하게 한다.
         dsl
             .insertInto(COMPANY_MERGE_REPRESENTATIVE_APPROVALS)
             .set(COMPANY_MERGE_REPRESENTATIVE_APPROVALS.CASE_ID, command.caseId)
@@ -168,6 +177,7 @@ class CompanyMergeReviewWriter(
     }
 
     fun reject(command: RejectCompanyMergePersistenceCommand): CompanyMergePersistenceOutcome {
+        // 검토자와 case를 잠근 뒤 신청이 실제 접수된 다른 회사 병합인지 확인한다.
         val reviewer = lockReviewerCase(command.actorAccountId, command.verifiedCompanyId, command.caseId)
         val context = reviewer.context ?: return requireNotNull(reviewer.failure)
         if (context.case.type != CompanyMergeCaseType.CROSS_COMPANY.name) {
@@ -191,6 +201,7 @@ class CompanyMergeReviewWriter(
             return CompanyMergePersistenceOutcome.StateConflict
         }
         if (!context.case.isPending(command.expectedRevision)) return context.case.conflict(command.expectedRevision)
+        // 거절 사유와 3일 이의제기 마감 시각을 같은 상태 전이로 저장한다.
         val updated =
             dsl
                 .update(COMPANY_MERGE_CASES)
@@ -206,6 +217,7 @@ class CompanyMergeReviewWriter(
                 .and(COMPANY_MERGE_CASES.STATUS.eq(CompanyMergeCaseStatus.REVIEW_PENDING.name))
                 .execute()
         if (updated != 1) return CompanyMergePersistenceOutcome.RevisionConflict
+        // 거절 저장이 확정된 뒤 원본 회사의 활성 구성원들에게 결과를 알린다.
         notificationWriter.notifySourceMembers(
             command.caseId,
             AccountNotificationType.COMPANY_MERGE_REJECTED,
