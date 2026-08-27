@@ -47,7 +47,8 @@ class CompanyRegistrationDisputeListPersistenceAdapterTest {
 
         assertThat(page.totalElements).isEqualTo(3)
         assertThat(page.items.map { it.caseId }).containsExactly(appeal, firstOverdue)
-        assertThat(page.items.map { it.actionRequiredAt }).containsExactly(NOW.minusDays(3), NOW.minusDays(2))
+        assertThat(page.items.map { it.actionRequiredAt?.toInstant() })
+            .containsExactly(NOW.minusDays(3).toInstant(), NOW.minusDays(2).toInstant())
         assertThat(find(CompanyRegistrationDisputeListScope.ACTION_REQUIRED, page = 1, size = 2).items.map { it.caseId })
             .containsExactly(secondOverdue)
     }
