@@ -146,7 +146,7 @@ class CompanyMergeFinalizeWriter(
                     command.now,
                 )
             }
-            cancelCrossCompanyInvitations(case, applied.approvedAccountIds, command.now)
+            cancelCrossCompanyInvitations(case, applied.approvedAccountIds, command.actorAccountId, command.now)
             deleteSourceCompany(case, command.now)
         }
         // 실제 이전 인원 수와 완료 시각을 case에 기록해 재요청도 같은 완료 결과를 받게 한다.
@@ -240,9 +240,10 @@ class CompanyMergeFinalizeWriter(
     private fun cancelCrossCompanyInvitations(
         case: CompanyMergeCasesRecord,
         approvedAccountIds: Set<Long>,
+        canceledByAccountId: Long,
         now: OffsetDateTime,
     ) {
-        invitations.cancelPendingByCompany(requireNotNull(case.sourceCompanyId), now)
+        invitations.cancelPendingByCompany(requireNotNull(case.sourceCompanyId), canceledByAccountId, now)
         val approvedEmails =
             if (approvedAccountIds.isEmpty()) {
                 emptySet()
@@ -259,6 +260,7 @@ class CompanyMergeFinalizeWriter(
             requireNotNull(case.verifiedCompanyId),
             approvedAccountIds,
             approvedEmails,
+            canceledByAccountId,
             now,
         )
     }

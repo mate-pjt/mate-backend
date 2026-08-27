@@ -372,6 +372,8 @@ class CompanyMergeFinalizePersistenceTest {
     @Test
     fun `CROSS 최종화는 대표자 0명 회사에 복수 대표자를 옮기고 거절 구성원 source identity 초대를 함께 종료한다`() {
         val fixture = insertCase(listOf("APPROVED_REP", "APPROVED_REP", "REJECTED"), "SKIP")
+        val finalizerAccountId = insertAccount("finalize-actor@example.com")
+        insertAdminMembership(finalizerAccountId, fixture.targetCompanyId, fixture.targetCustomPositionId)
         insertPendingInvitation(
             fixture.sourceCompanyId,
             fixture.reviewerAccountId,
@@ -390,7 +392,7 @@ class CompanyMergeFinalizePersistenceTest {
         val outcome =
             commands.finalize(
                 FinalizeCompanyMergePersistenceCommand(
-                    fixture.reviewerAccountId,
+                    finalizerAccountId,
                     fixture.targetCompanyId,
                     fixture.caseId,
                     1L,
@@ -429,9 +431,15 @@ class CompanyMergeFinalizePersistenceTest {
             jdbc.queryForObject("SELECT COUNT(*) FROM company_membership_invitations WHERE status='PENDING'", Int::class.java),
         ).isZero()
         assertThat(
+            jdbc.queryForList(
+                "SELECT DISTINCT canceled_by_account_id FROM company_membership_invitations ORDER BY canceled_by_account_id",
+                Long::class.java,
+            ),
+        ).containsExactly(finalizerAccountId)
+        assertThat(
             commands.finalize(
                 FinalizeCompanyMergePersistenceCommand(
-                    fixture.reviewerAccountId,
+                    finalizerAccountId,
                     fixture.targetCompanyId,
                     fixture.caseId,
                     1L,

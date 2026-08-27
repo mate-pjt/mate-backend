@@ -273,13 +273,15 @@ class CompanyMembershipInvitationPersistenceAdapter(
 
     override fun cancelPendingByCompany(
         companyId: Long,
+        canceledByAccountId: Long,
         completedAt: OffsetDateTime,
-    ): Int = cancelPending(COMPANY_MEMBERSHIP_INVITATIONS.COMPANY_ID.eq(companyId), completedAt)
+    ): Int = cancelPending(COMPANY_MEMBERSHIP_INVITATIONS.COMPANY_ID.eq(companyId), canceledByAccountId, completedAt)
 
     override fun cancelPendingByCompanyForRecipients(
         companyId: Long,
         accountIds: Set<Long>,
         normalizedEmails: Set<String>,
+        canceledByAccountId: Long,
         completedAt: OffsetDateTime,
     ): Int {
         if (accountIds.isEmpty() && normalizedEmails.isEmpty()) return 0
@@ -287,17 +289,23 @@ class CompanyMembershipInvitationPersistenceAdapter(
             COMPANY_MEMBERSHIP_INVITATIONS.INVITED_ACCOUNT_ID
                 .`in`(accountIds)
                 .or(COMPANY_MEMBERSHIP_INVITATIONS.INVITED_EMAIL.`in`(normalizedEmails))
-        return cancelPending(COMPANY_MEMBERSHIP_INVITATIONS.COMPANY_ID.eq(companyId).and(recipient), completedAt)
+        return cancelPending(
+            COMPANY_MEMBERSHIP_INVITATIONS.COMPANY_ID.eq(companyId).and(recipient),
+            canceledByAccountId,
+            completedAt,
+        )
     }
 
     private fun cancelPending(
         scope: org.jooq.Condition,
+        canceledByAccountId: Long,
         completedAt: OffsetDateTime,
     ): Int =
         dsl
             .update(COMPANY_MEMBERSHIP_INVITATIONS)
             .set(COMPANY_MEMBERSHIP_INVITATIONS.STATUS, CompanyMembershipInvitationStatus.CANCELED.name)
             .setNull(COMPANY_MEMBERSHIP_INVITATIONS.TOKEN_DIGEST)
+            .set(COMPANY_MEMBERSHIP_INVITATIONS.CANCELED_BY_ACCOUNT_ID, canceledByAccountId)
             .set(COMPANY_MEMBERSHIP_INVITATIONS.CANCELED_AT, completedAt)
             .set(COMPANY_MEMBERSHIP_INVITATIONS.COMPLETED_AT, completedAt)
             .set(COMPANY_MEMBERSHIP_INVITATIONS.VERSION, COMPANY_MEMBERSHIP_INVITATIONS.VERSION.plus(1L))

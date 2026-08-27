@@ -43,6 +43,11 @@ enum class CompanyMergeErrorCode(
         "COMPANY_MERGE_CONTACT_REQUEST_CONFLICT",
         "같은 요청 키로 다른 이의제기나 문의를 접수할 수 없습니다.",
     ),
+    DISPUTE_DECISION_REQUEST_CONFLICT(
+        HttpStatus.CONFLICT,
+        "COMPANY_MERGE_DISPUTE_DECISION_REQUEST_CONFLICT",
+        "같은 요청 키로 다른 운영 판정을 저장할 수 없습니다.",
+    ),
     REVISION_CONFLICT(
         HttpStatus.CONFLICT,
         "COMPANY_MERGE_REVISION_CONFLICT",

@@ -1,129 +1,150 @@
-# MAT-145 회사 인증 충돌·합치기·삭제·이의제기
+# MAT-156 회사 등록 분쟁 운영자 조회·판정 API
 
 status: approved
 readiness: ready
-active_track: MAT-145-company-merge-dispute
-linear_issue: MAT-145
+active_track: MAT-156-company-registration-dispute
+linear_issue: MAT-156
 repository: mate-backend
 parent_issue: MAT-143
-baseline: origin/main@29e6e9a
+baseline: origin/main@c559e4d
 
 ## 목적
 
-같은 사업자번호의 미인증 회사가 존재할 때 문서 인증자가 기존 회사를 이어 쓰거나 새 인증 회사로 시작할 수 있게 한다. 새 인증 회사를 선택하면 미인증 회사의 구성원과 직접 만든 회사 데이터를 검토 가능한 합치기 절차로 보호하고, 합치기·이의제기 없이 기한이 끝난 회사는 안전하게 제거한다.
+MAT-145가 만든 회사 인증 충돌 사건을 Mate 운영자가 조회하고 판정한다. 운영자는 회사의 기준 상태와 재검토 방향만 결정하며, 구성원별 직급·대표자·권한 또는 실제 합치기는 결정하지 않는다.
 
-## 제외 범위
+## 승인된 제품 계약
 
-- MAT-146 운영자 심사 API와 mate-admin 화면
-- mate-web-reference 및 mate-frontend 변경
-- 운영자가 구성원의 직급·대표자·권한을 대신 결정하는 기능
-- 나라장터 수집 모델 변경이나 과거 외부 수집 행의 직접 복사
-- 추천, 구독, 과금 기능
+### 심사 대상
 
-## 도메인·데이터 계약
+- 이의제기가 접수된 `APPEAL_SUBMITTED` 사건
+- 인증 회사가 합치기 검토 기한을 넘긴 사건
+- 현재 존재하는 접수 유형은 `APPEAL`과 `INQUIRY`이며 Admin에서는 `이의제기·문의`로 표시한다.
+- 별도의 사용자 `REPORT` 접수 기능은 이번 범위에 포함하지 않는다.
 
-- 한 사업자번호에는 활성 인증 회사 최대 한 개와 활성 미인증 회사 최대 한 개만 존재한다. 인증 충돌 처리 중에는 두 회사가 동시에 존재할 수 있다.
-- 기존 미인증 회사의 활성 구성원이 인증하면 같은 회사 ID를 인증 상태로 전환하고 구성원·직급·권한·유효한 초대·회사 소유 데이터를 유지한다.
-- 외부 인증자는 기존 미인증 회사를 이어 쓰거나 새 인증 회사로 시작하는 선택을 명시한다. 이어 쓰면 같은 회사 ID를 사용하되 기존 구성원은 이전 검토 대상이 된다.
-- 새 인증 회사로 시작하면 미인증 회사에 7일의 합치기·이의제기 기한을 부여하고 회사 단위 변경을 잠근다. 공고·기존 회사정보 조회, 개인 기능, 합치기 신청·이의제기·문의는 허용한다.
-- 합치기 신청 또는 이의제기가 접수되면 삭제를 정지한다. 합치기 거절 후 3일 안에 이의제기할 수 있고, 접수되지 않으면 삭제한다.
-- 구성원별 승인·거절과 승인 시 직급·역할 preset·추가 leaf 권한은 검토 초안으로 저장한다. 모든 기존 구성원을 명시적으로 처리하고 대표자 승인 대기가 없어야 최종 병합할 수 있다.
-- 인증 회사에 활성 대표자가 없으면 ADMIN이 복수의 최초 공동대표를 지정할 수 있다. 대표자가 있으면 기존 활성 대표자 한 명의 승인이 있어야 공동대표를 추가한다.
-- 기준 인증 회사의 대기 초대는 유지한다. 병합 대상 회사의 대기 초대는 검토 중 수락을 막고, 회사가 유지되면 복구하며 병합되면 취소한다. 대상 계정이 실제 이전 구성원이면 중복 초대를 종료한다.
-- 공식 회사정보와 인증 문서는 인증 회사가 우선한다. 구성원과 회사가 직접 만든 설정·데이터만 검토 후 승계하고 외부 수집 데이터는 인증 회사를 대상으로 다시 수집한다.
-- 최종 병합은 승인된 구성원·직급·권한·회사 데이터를 한 transaction에서 전환한다. 승인되지 않은 Account는 유지하되 회사 소속이 없는 상태로 만든다.
-- 삭제 확정 시 회사와 소속을 즉시 사용 불가로 만들고 영속적인 정리 작업을 생성한다. 정리 worker는 회사 소유 DB 데이터와 문서를 반복 실행 가능한 순서로 제거하며 실패를 재시도한다.
-- 병합·거절·이의제기·삭제 결정과 사용자 문의는 최소 감사 기록으로 보존한다.
+### 운영자 판정
 
-## API 계약
+1. `KEEP_VERIFIED_COMPANY`
+   - 인증 회사를 유지한다.
+   - 이의제기 사건이면 이의제기를 기각한다.
+   - 미인증 회사의 보호를 종료하고 기존 cleanup 절차를 재개한다.
+2. `REQUIRE_COMPANY_REVIEW`
+   - 미인증 회사의 삭제 보호를 유지한다.
+   - 인증 회사의 합치기 검토 권한 보유자에게 다시 검토를 요청한다.
+   - 요청 시점부터 7일의 새 응답 기한을 부여하고, 다시 초과하면 운영 대기열에 재노출한다.
+3. `CANCEL_VERIFICATION_AND_RESTORE_SOURCE`
+   - 잘못된 인증 취소와 기존 미인증 회사 복구를 한 transaction에서 처리한다.
+   - 이 결정은 `APPEAL_SUBMITTED` 사건에서만 허용한다. 단순 응답 지연만으로 인증을 취소하지 않는다.
+   - 잘못 인증된 회사는 soft delete하고 활성 membership과 미처리 invitation을 종료한다.
+   - 인증 문서와 감사 근거는 즉시 물리 삭제하지 않고 기존 문서 보관·파기 정책을 따른다.
 
-- 기존 회사 등록 proposal/확정 흐름에 미인증 회사 충돌 정보와 `기존 회사 이어쓰기 | 새 인증 회사 생성`의 명시적 선택을 추가한다. 충돌 상황에서 선택이 없으면 어떤 회사도 변경하지 않고 계약 오류를 반환한다.
-- 등록 결과는 같은 회사를 인증한 경우와 새 인증 회사·충돌 절차를 만든 경우를 구분해 반환한다.
-- 인증된 Account는 자신의 미인증 회사에서 합치기 신청, 상태 조회, 거절 후 이의제기와 문의를 수행할 수 있다.
-- 인증 회사의 `COMPANY_MERGE_REVIEW` 권한 보유자는 신청 목록·상세와 직급별 구성원을 조회하고, 구성원별 또는 일괄 검토 초안을 저장하고, 신청 전체를 거절하거나 최종 병합한다.
-- 직급·권한을 수정하려면 기존 `COMPANY_MEMBER_PROFILE_EDIT`, `COMPANY_MEMBER_PERMISSION_MANAGE` 권한도 만족해야 한다. 대표자 지정은 별도 대표자 규칙을 추가 검증한다.
-- 모든 mutation은 요청 재전송과 동시에 발생한 검토를 안전하게 처리하고, 상태·revision 충돌을 명확한 409 계열 도메인 오류로 반환한다.
-- 처리 결과와 마감·정지·지연 상태는 사용자가 화면 문구를 추론하지 않도록 명시적인 상태와 시각으로 제공한다.
+### 공통 판정 규칙
 
-## 책임과 의존 방향
+- `expectedRevision`으로 stale 판정을 거부한다.
+- `idempotencyKey`와 request digest로 동일 요청 replay와 다른 payload 충돌을 구분한다.
+- 결정 사유와 사용자에게 전달할 답변을 필수로 저장한다.
+- actor principal, nullable operator ID, 판정 시각과 전후 revision을 감사 근거로 남긴다.
+- 운영 판정은 기존 구성원용 merge review/finalize use case를 대신 호출하지 않는다.
 
-- Domain은 회사 충돌 상태 전이, 삭제 기한, 대표자 승인, 관리자 최소 한 명, 구성원 검토 완료 조건을 판단한다.
-- Application은 등록 선택, 신청, 검토 초안, 대표자 승인, 최종 병합, 이의제기, 삭제 확정과 재수집 요청 순서를 조합한다.
-- Persistence는 사업자 identity 및 합치기 aggregate 잠금, 검토 초안 저장, 최종 원자 전환, 정리 작업 claim·완료·실패를 담당한다.
-- HTTP adapter는 인증 주체와 DTO 검증·응답 변환만 담당하며 회사 정책을 계산하지 않는다.
-- Scheduler는 처리 시간이 된 삭제·정리 작업을 application use case에 전달하고 재시도 정책을 직접 소유하지 않는다.
-- 기존 회사 구성원 권한·직급·알림·문서 purge 기능을 재사용하고, MAT-145 서비스 하나에 등록·병합·삭제 책임을 몰아넣지 않는다.
+## API
 
-## 실패·재시도·동시성·보안·rollback
+### 목록
 
-- 사업자번호 identity와 합치기 요청을 잠가 동시에 두 인증 회사가 생기거나 같은 구성원이 중복 이전되지 않게 한다.
-- 검토 초안은 revision을 사용하고, 오래된 화면의 저장·최종 병합은 거절한다.
-- 최종 병합은 전부 성공하거나 전부 실패하며 일부 구성원만 먼저 활성화하지 않는다.
-- 정리 worker는 DB에 남은 상태와 다음 시도 시각을 기준으로 claim하고, 중복 실행과 Backend 재시작에도 같은 결과를 낸다. 문서 object 제거는 기존 purge 경계를 재사용한다.
-- 문의와 문서 내용은 필요한 권한에만 노출하고 로그에는 원문·민감 storage 위치를 남기지 않는다.
-- rollback 시 새 상태·API 사용을 중지해도 기존 인증 회사와 미인증 회사가 식별 가능해야 하며, 이미 완료한 병합을 자동으로 되돌리지 않는다.
+- `GET /api/v1/admin/company-registration-disputes`
+- query: `scope=ACTION_REQUIRED|COMPLETED`, `reviewReason?`, `page`, `size`
+- 처리 필요 목록은 이의제기와 응답 지연 사건만 포함한다.
+- 기본 정렬은 처리 필요 우선, 오래된 접수/기한 순, case ID ASC로 안정화한다.
 
-## 허용 변경 경로
+### 상세
 
-- `implementation_plan.md`
-- `mate-api/src/main/resources/db/migration/V91__*.sql` 이후 MAT-145 전용 migration
-- `mate-api/src/main/java/kr/co/mate/mate_api/domain/companyregistration/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/domain/companymerge/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/companyregistration/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/companyregistration/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/companyregistration/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/companymerge/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/companymerge/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/companymerge/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/companyregistration/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/companymerge/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/scheduler/companymerge/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/companyregistration/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/companymerge/**`
-- `mate-api/src/main/java/kr/co/mate/mate_api/domain/notification/AccountNotificationType.kt`
-- `mate-api/src/main/java/kr/co/mate/mate_api/global/exception/CompanyMergeErrorCode.kt`
-- MAT-145 회사 변경 잠금을 공통 적용하는 기존 company authorization production 파일
-- MAT-145 상태 잠금·초대 종료·알림 연결에 직접 필요한 기존 company membership/notification production 파일
-- 위 production 계약을 직접 검증하는 focused test
+- `GET /api/v1/admin/company-registration-disputes/{caseId}`
+- 두 회사의 현재 상태, 사업자번호, 인증 문서 검증 요약, case revision/기한, 이의제기·문의, cleanup 상태, 과거 운영 판정을 제공한다.
+- 문서 원본 위치, 전체 구성원 정보, 구성원 권한 초안은 제공하지 않는다.
+
+### 판정
+
+- `POST /api/v1/admin/company-registration-disputes/{caseId}/decisions`
+- request: `expectedRevision`, `idempotencyKey`, `decision`, `decisionReason`, `userResponse`
+- 동기 DB transaction 완료 결과를 200으로 반환한다.
+
+## 데이터와 transaction
+
+- V94 migration에서 `company_registration_dispute_decisions` append-only 테이블을 추가한다.
+  - case, review reason, decision, expected/result revision, idempotency key, request digest
+  - actor principal/operator ID, 결정 사유, 사용자 답변, 판정 시각
+  - 같은 actor/key unique와 case/result revision unique
+- 기존 `company_merge_cases`에는 인증 취소 terminal 상태와 세 판정에 필요한 최소 제약만 추가한다.
+- KEEP은 MAT-145 cleanup 시작 writer를 재사용한다.
+- REQUIRE는 기존 member decision을 바꾸지 않고 기한과 reviewer notification만 갱신한다.
+- CANCEL은 case, 두 회사, business identity를 정해진 순서로 잠그고 다음을 한 transaction에서 처리한다.
+  - verified company soft delete
+  - verified membership/invitation 종료
+  - identity를 source unverified company로 복구
+  - case 종료와 판정 기록
+- 외부 API나 원격 파일 삭제는 판정 transaction 안에서 실행하지 않는다.
+
+## 책임 분리
+
+- `domain/companyregistrationdispute`: 심사 사유와 decision 허용 정책
+- `application/.../companyregistrationdispute`: 목록·상세·판정 use case와 command/result
+- query persistence: 목록/상세 projection
+- decision persistence: lock, revision, idempotency, 원자적 상태 변경
+- web adapter: Admin 인증 actor 해석, 요청 검증, DTO mapping
+- 기존 `companymerge`: cleanup과 reviewer notification의 작은 재사용 경계만 제공
 
 ## Coding steps
 
-### Step 1 — `mat145-company-conflict-lifecycle`
+### Step 1 — 운영 심사 목록
 
-- 한 사업자번호의 인증·미인증 회사 공존 경계와 등록 선택을 완성한다.
-- 이어쓰기와 새 인증 회사 생성 결과, 7일 기한, 미인증 회사 변경 잠금, 기준·대상 회사 초대 상태를 검증한다.
-- 결과: 인증 완료 직후 어느 회사가 기준이고 어느 회사가 보호·검토 대상인지 API와 DB에서 일관되게 확인할 수 있다.
+- 최소 migration 기반과 review reason policy를 추가한다.
+- 이의제기·응답 지연·완료 사건을 server-side pagination으로 조회한다.
+- 목록 API와 경계 시각·안정 정렬·민감 필드 미노출 테스트를 완료한다.
 
-### Step 2 — `mat145-company-merge-review-finalize`
+### Step 2 — 운영 심사 상세
 
-- 합치기 신청·조회, 구성원별/일괄 검토 초안, 대표자 승인, 전체 거절과 최종 병합을 완성한다.
-- 권한 조합, revision 충돌, 공동대표, 직급 재사용·생성, 관리자 불변식과 한 transaction 이전을 검증한다.
-- 결과: 인증 회사가 모든 구성원을 검토하고 승인한 결과대로 회사와 사람을 한 번에 합칠 수 있다.
+- 회사 현재 상태, 인증 검증 요약, APPEAL/INQUIRY, cleanup, 운영 판정을 bounded history로 조합한다.
+- 상세 API와 case 혼입 방지·없는 case·완료 이력 테스트를 완료한다.
 
-### Step 3 — `mat145-company-appeal-cleanup`
+### Step 3 — 운영자 판정
 
-- 거절 후 이의제기·문의, 삭제 기한 정지·재개, 처리 지연 상태, 삭제 확정과 재시도 가능한 정리 worker를 완성한다.
-- Account 보존, 사용자 알림, 감사 기록, 회사 데이터·문서 purge 재시도와 중복 실행 안전성을 검증한다.
-- 결과: 합치지 않은 미인증 회사가 사용자에게 즉시 제거되고 실제 데이터도 실패에 안전하게 정리된다.
+- 세 decision policy와 transaction을 구현한다.
+- 정상 전이, 허용되지 않은 조합, stale revision, replay, idempotency 충돌, rollback을 검증한다.
+- KEEP cleanup 재사용, REQUIRE 7일 재검토, CANCEL 원자 복구와 membership/invitation 종료를 검증한다.
 
-## Focused implementation validation
+## non_goals
+
+- 사용자 신고 접수 API와 화면
+- 운영자가 구성원별 merge 결과를 결정하는 기능
+- 범용 workflow/state-machine/event-sourcing/audit framework
+- 회사·구성원 전체 snapshot
+- 문서 보관 기간 정책 변경
+- mate-admin 구현
+
+## risk_checks
+
+- 응답 지연 사건에서 인증 취소가 거부되는가
+- REQUIRE가 기존 member decision과 권한 초안을 바꾸지 않는가
+- KEEP과 expiry worker가 동시에 실행되어도 cleanup이 중복되지 않는가
+- CANCEL 후 활성 verified company는 0, 활성 source unverified company는 1이고 identity pointer가 일치하는가
+- soft delete된 회사 membership이 남아 계정의 새 소속을 막지 않는가
+- 문의·답변·문서 정보가 로그와 오류 응답에 노출되지 않는가
+
+## validation
+
+Coding step에서는 관련 focused test와 `git diff --check`만 실행한다.
 
 ```bash
-.agents/bin/gradle-safe test --tests '*CompanyRegistration*Test' --tests '*CompanyMerge*Test' --tests '*CompanyCleanup*Test'
-git diff --check
-git diff --name-only
+.agents/bin/gradle-safe test --tests '*CompanyRegistrationDispute*Test'
 ```
 
-각 coding step은 해당 기능의 더 좁은 focused test만 실행하고, 반복 전체 Gradle 검증은 하지 않는다.
-
-## Inspect full QC
+Step 3에서는 기존 cleanup·merge·membership 회귀를 함께 확인한다.
 
 ```bash
-.agents/bin/gradle-safe clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g
-git diff --check
+.agents/bin/gradle-safe test --tests '*CompanyRegistrationDispute*Test' --tests '*CompanyMergeExpiry*Test' --tests '*CompanyMergeFinalize*Test' --tests '*CompanyMembership*Test'
 ```
+
+전체 build·ktlint·JaCoCo 검증은 inspect workflow에서만 수행한다.
 
 ## 승인
 
-- 사용자가 2026-08-26 대화에서 위 도메인 규칙을 항목별로 승인했다.
-- 사용자가 계획서는 과하지 않게 3개 기능 단위 coding step으로 구성하고, 작성 후 전체 구현·test·review·inspect·E2E를 진행하도록 승인했다.
+- 전체 제품 계약과 네 세부 결정은 2026-08-27 총괄 대화에서 승인됨.
+- 구현 workflow는 전체 strategy와 각 coding step 상세 전략을 별도로 제시하고 승인받은 뒤 해당 step만 편집한다.
