@@ -302,15 +302,15 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("곧 마감은 현재 시각 초과부터 7일 이하만 포함하고 공동도급 가능과 의무를 겹치지 않게 나눈다")
+    @DisplayName("곧 마감은 현재 시각 초과부터 3일 이하만 포함하고 공동도급 가능과 의무를 겹치지 않게 나눈다")
     fun findPublicRowPage_closingSoonAndJointContractUseExactBoundaries() {
         val requestedAt = closeAt("2026-06-22T09:00:00+09:00")
         insertNotice(id = 1L, bidNtceNo = "CLOSE-NOW", bidEndDate = requestedAt, jointSupplyMethodCode = "01")
-        insertNotice(id = 2L, bidNtceNo = "CLOSE-SEVEN-DAYS", bidEndDate = requestedAt.plusDays(7), jointSupplyMethodCode = "01")
+        insertNotice(id = 2L, bidNtceNo = "CLOSE-THREE-DAYS", bidEndDate = requestedAt.plusDays(3), jointSupplyMethodCode = "01")
         insertNotice(
             id = 3L,
-            bidNtceNo = "CLOSE-AFTER-SEVEN",
-            bidEndDate = requestedAt.plusDays(7).plusSeconds(1),
+            bidNtceNo = "CLOSE-AFTER-THREE",
+            bidEndDate = requestedAt.plusDays(3).plusSeconds(1),
             jointSupplyMethodCode = "01",
         )
         insertNotice(id = 4L, bidNtceNo = "NAME-ONLY", bidEndDate = requestedAt.plusDays(1), jointSupplyMethodName = "공동이행")

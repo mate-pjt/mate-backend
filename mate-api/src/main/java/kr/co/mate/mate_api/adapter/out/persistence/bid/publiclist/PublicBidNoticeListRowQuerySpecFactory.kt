@@ -165,7 +165,7 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
         atStartOfDay(KOREA_ZONE).toOffsetDateTime().withOffsetSameInstant(requestedAt.offset)
 
     private companion object {
-        const val CLOSING_SOON_DAYS = 7L
+        const val CLOSING_SOON_DAYS = 3L
         const val REGIONAL_MANDATORY_APPLICABLE = "APPLICABLE"
         const val NOT_PUBLISHED = "NOT_PUBLISHED"
         val KOREA_ZONE: ZoneId = ZoneId.of("Asia/Seoul")
