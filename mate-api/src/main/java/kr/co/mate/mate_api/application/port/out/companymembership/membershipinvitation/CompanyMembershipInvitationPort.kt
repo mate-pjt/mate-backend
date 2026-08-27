@@ -48,6 +48,7 @@ interface CompanyMembershipInvitationPort {
 
     fun cancelPendingByCompany(
         companyId: Long,
+        canceledByAccountId: Long,
         completedAt: OffsetDateTime,
     ): Int
 
@@ -55,6 +56,7 @@ interface CompanyMembershipInvitationPort {
         companyId: Long,
         accountIds: Set<Long>,
         normalizedEmails: Set<String>,
+        canceledByAccountId: Long,
         completedAt: OffsetDateTime,
     ): Int
 

@@ -17,6 +17,7 @@ enum class CompanyMergeCaseStatus {
     FINALIZED,
     CLEANUP_PENDING,
     CLEANUP_COMPLETED,
+    VERIFICATION_CANCELLED,
 }
 
 /** 서로 다른 회사에서 사용자가 직접 관리한 설정을 이전할지 결정한다. */

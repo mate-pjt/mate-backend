@@ -63,6 +63,9 @@ class CompanyMergeExpiryPersistenceAdapterTest {
         assertThat(
             jdbc.queryForObject("SELECT status FROM company_memberships WHERE id=?", String::class.java, fixture.sourceMembershipId),
         ).isEqualTo("REMOVED")
+        assertThat(
+            jdbc.queryForObject("SELECT version FROM company_memberships WHERE id=?", Long::class.java, fixture.sourceMembershipId),
+        ).isEqualTo(2L)
         assertThat(jdbc.queryForObject("SELECT count(*) FROM accounts WHERE id=?", Int::class.java, fixture.sourceAccountId)).isEqualTo(1)
         assertThat(
             jdbc.queryForObject(
@@ -72,12 +75,13 @@ class CompanyMergeExpiryPersistenceAdapterTest {
             ),
         ).isNull()
         assertThat(
-            jdbc.queryForObject(
-                "SELECT status FROM company_membership_invitations WHERE company_id=?",
-                String::class.java,
+            jdbc.queryForMap(
+                "SELECT status,canceled_by_account_id,version FROM company_membership_invitations WHERE company_id=?",
                 fixture.sourceCompanyId,
             ),
-        ).isEqualTo("CANCELED")
+        ).containsEntry("status", "CANCELED")
+            .containsEntry("canceled_by_account_id", fixture.initiatedByAccountId)
+            .containsEntry("version", 2L)
         val case = jdbc.queryForMap("SELECT status,revision,cleanup_started_at FROM company_merge_cases WHERE id=?", fixture.caseId)
         assertThat(case["status"]).isEqualTo("CLEANUP_PENDING")
         assertThat(case["revision"]).isEqualTo(2L)
@@ -187,7 +191,7 @@ class CompanyMergeExpiryPersistenceAdapterTest {
         }
         if (invitation) insertInvitation(sourceCompanyId, sourceAccountId)
         if (document) insertDocument(sourceCompanyId, sourceAccountId)
-        return Fixture(caseId, sourceCompanyId, sourceAccountId, sourceMembership.id)
+        return Fixture(caseId, sourceCompanyId, reviewerAccountId, sourceAccountId, sourceMembership.id)
     }
 
     private fun insertCase(
@@ -406,6 +410,7 @@ class CompanyMergeExpiryPersistenceAdapterTest {
     private data class Fixture(
         val caseId: Long,
         val sourceCompanyId: Long,
+        val initiatedByAccountId: Long,
         val sourceAccountId: Long,
         val sourceMembershipId: Long,
     )
