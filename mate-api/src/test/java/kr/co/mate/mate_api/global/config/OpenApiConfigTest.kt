@@ -51,6 +51,48 @@ class OpenApiConfigTest {
     @Autowired
     private lateinit var requestMappingHandlerMapping: RequestMappingHandlerMapping
 
+    @DisplayName("회사 서류함 OpenAPI는 권한이 필요한 bounded page와 안전한 표시 metadata만 노출한다")
+    @Test
+    fun apiDocs_companyDocumentBox_containsFocusedContract() {
+        val operationPath = "$.paths['/api/v1/companies/{companyId}/documents'].get"
+
+        mockMvc
+            .perform(get("/v3/api-docs"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$operationPath.security[0].userAccessJwt").exists())
+            .andExpect(jsonPath("$operationPath.parameters[?(@.name == 'page')].schema.minimum").value(hasItem(0)))
+            .andExpect(jsonPath("$operationPath.parameters[?(@.name == 'page')].schema.default").value(hasItem(0)))
+            .andExpect(jsonPath("$operationPath.parameters[?(@.name == 'size')].schema.minimum").value(hasItem(1)))
+            .andExpect(jsonPath("$operationPath.parameters[?(@.name == 'size')].schema.maximum").value(hasItem(100)))
+            .andExpect(jsonPath("$operationPath.parameters[?(@.name == 'size')].schema.default").value(hasItem(20)))
+            .andExpect(
+                jsonPath("$.components.schemas.CompanyDocumentBoxPageResponse.required")
+                    .value(hasItems("content", "page", "size", "totalElements", "totalPages")),
+            ).andExpect(
+                jsonPath("$.components.schemas.CompanyDocumentBoxItemResponse.required")
+                    .value(
+                        hasItems(
+                            "documentId",
+                            "documentType",
+                            "versionId",
+                            "versionNumber",
+                            "status",
+                            "filename",
+                            "contentType",
+                            "sizeBytes",
+                            "pageCount",
+                            "uploaderDisplayName",
+                            "uploadedAt",
+                            "modifiedAt",
+                            "current",
+                        ),
+                    ),
+            ).andExpect(jsonPath("$.components.schemas.CompanyDocumentBoxItemResponse.properties.storageBucket").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.CompanyDocumentBoxItemResponse.properties.storageKey").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.CompanyDocumentBoxItemResponse.properties.failureCode").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.CompanyDocumentBoxItemResponse.properties.extractedFields").doesNotExist())
+    }
+
     @DisplayName("관련 최근공고 OpenAPI는 공개 Slice의 nullable과 paging 계약만 노출한다")
     @Test
     fun apiDocs_relatedBidNotices_containsFocusedPublicContract() {
