@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.companymembership
 
+import kr.co.mate.mate_api.application.port.input.companymembership.CurrentCompanyPermissionQuery
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
@@ -141,6 +142,62 @@ class CompanyAuthorizationServiceTest {
         }
         assertError(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED) {
             service.requireFullPermissionSet(ACCOUNT_ID, COMPANY_ID)
+        }
+    }
+
+    @Test
+    fun `현재 권한 조회는 저장 권한을 enum 순서로 반환한다`() {
+        val permissions =
+            CompanyPermissionSet.of(
+                setOf(
+                    CompanyPermission.COMPANY_MEMBER_INVITE,
+                    CompanyPermission.COMPANY_INFORMATION_VIEW,
+                    CompanyPermission.COMPANY_MEMBER_LIST_VIEW,
+                    CompanyPermission.COMPANY_MERGE_REQUEST,
+                ),
+            )
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        `when`(memberships.findActiveByAccountId(ACCOUNT_ID)).thenReturn(membership(permissions))
+
+        val result = service.getCurrentPermissions(CurrentCompanyPermissionQuery(ACCOUNT_ID, COMPANY_ID))
+
+        assertThat(result.membershipId).isEqualTo(MEMBERSHIP_ID)
+        assertThat(result.companyId).isEqualTo(COMPANY_ID)
+        assertThat(result.permissions).containsExactly(
+            CompanyPermission.COMPANY_INFORMATION_VIEW,
+            CompanyPermission.COMPANY_MEMBER_LIST_VIEW,
+            CompanyPermission.COMPANY_MEMBER_INVITE,
+            CompanyPermission.COMPANY_MERGE_REQUEST,
+        )
+    }
+
+    @Test
+    fun `합치기 검토 대상 구성원은 저장 권한 중 현재 허용되는 권한만 조회한다`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        `when`(memberships.findActiveByAccountId(ACCOUNT_ID)).thenReturn(membership(admin()))
+        `when`(mergeAccess.findAccessState(ACCOUNT_ID, COMPANY_ID)).thenReturn(CompanyMergeAccessState.READ_ONLY_MEMBER)
+
+        assertThat(service.getCurrentPermissions(CurrentCompanyPermissionQuery(ACCOUNT_ID, COMPANY_ID)).permissions)
+            .containsExactly(
+                CompanyPermission.COMPANY_INFORMATION_VIEW,
+                CompanyPermission.COMPANY_MEMBER_LIST_VIEW,
+                CompanyPermission.COMPANY_MERGE_REQUEST,
+                CompanyPermission.COMPANY_APPEAL_SUBMIT,
+            )
+    }
+
+    @Test
+    fun `현재 권한 조회도 비활성 계정 membership 부재와 다른 회사를 기존 보안 계약으로 거절한다`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account(AccountStatus.SUSPENDED), account(), account())
+        assertError(AccountErrorCode.ACCOUNT_NOT_ACTIVE) {
+            service.getCurrentPermissions(CurrentCompanyPermissionQuery(ACCOUNT_ID, COMPANY_ID))
+        }
+        `when`(memberships.findActiveByAccountId(ACCOUNT_ID)).thenReturn(null, membership(admin(), COMPANY_ID + 1))
+        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
+            service.getCurrentPermissions(CurrentCompanyPermissionQuery(ACCOUNT_ID, COMPANY_ID))
+        }
+        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
+            service.getCurrentPermissions(CurrentCompanyPermissionQuery(ACCOUNT_ID, COMPANY_ID))
         }
     }
 

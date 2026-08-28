@@ -3,6 +3,9 @@ package kr.co.mate.mate_api.application.service.companymembership
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationContext
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyFullPermissionCompatibilityUseCase
+import kr.co.mate.mate_api.application.port.input.companymembership.CurrentCompanyPermissionQuery
+import kr.co.mate.mate_api.application.port.input.companymembership.CurrentCompanyPermissionQueryUseCase
+import kr.co.mate.mate_api.application.port.input.companymembership.CurrentCompanyPermissionResult
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
@@ -27,7 +30,8 @@ class CompanyAuthorizationService(
     private val memberships: CompanyMembershipQueryPort,
     private val mergeAccess: CompanyMergeAccessQueryPort,
 ) : CompanyAuthorizationUseCase,
-    CompanyFullPermissionCompatibilityUseCase {
+    CompanyFullPermissionCompatibilityUseCase,
+    CurrentCompanyPermissionQueryUseCase {
     private val mergeAccessPolicy = CompanyMergeAccessPolicy()
 
     override fun requirePermission(
@@ -39,6 +43,17 @@ class CompanyAuthorizationService(
         if (permission !in membership.permissions) forbidden()
         requireMergeAccess(accountId, companyId, permission)
         return membership.toContext()
+    }
+
+    /** 저장 권한에 현재 회사 합치기 제한까지 적용한 실제 사용 가능 권한만 돌려준다. */
+    override fun getCurrentPermissions(query: CurrentCompanyPermissionQuery): CurrentCompanyPermissionResult {
+        val membership = requireActiveMembership(query.accountId, query.companyId)
+        val mergeState = mergeAccess.findAccessState(query.accountId, query.companyId)
+        val effectivePermissions =
+            CompanyPermission.entries.filter { permission ->
+                permission in membership.permissions && mergeAccessPolicy.allows(mergeState, permission)
+            }
+        return CurrentCompanyPermissionResult(membership.id, membership.companyId, effectivePermissions)
     }
 
     /** 이 호환 검사는 희망 공고 설정 외 capability authorization에 재사용하지 않는다. */

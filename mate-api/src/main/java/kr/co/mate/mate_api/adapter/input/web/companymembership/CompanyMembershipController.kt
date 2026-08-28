@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.adapter.input.web.companymembership.request.EndMyComp
 import kr.co.mate.mate_api.adapter.input.web.companymembership.response.CompanyMembershipMutationResponse
 import kr.co.mate.mate_api.adapter.input.web.companymembership.response.CompanyTeamMemberPageResponse
 import kr.co.mate.mate_api.adapter.input.web.companymembership.response.CompanyTeamMemberResponse
+import kr.co.mate.mate_api.adapter.input.web.companymembership.response.CurrentCompanyPermissionResponse
 import kr.co.mate.mate_api.adapter.input.web.companymembership.response.toMutationResponse
 import kr.co.mate.mate_api.adapter.input.web.companymembership.response.toResponse
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
@@ -21,6 +22,8 @@ import kr.co.mate.mate_api.application.port.input.companymembership.CompanyMembe
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberDetailQuery
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberPageQuery
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberQueryUseCase
+import kr.co.mate.mate_api.application.port.input.companymembership.CurrentCompanyPermissionQuery
+import kr.co.mate.mate_api.application.port.input.companymembership.CurrentCompanyPermissionQueryUseCase
 import kr.co.mate.mate_api.global.common.CommonResponse
 import org.springframework.http.CacheControl
 import org.springframework.http.MediaType
@@ -36,13 +39,25 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 
-/** 팀원 목록 조회와 기존 membership 변경 정책을 HTTP 계약으로 연결한다. */
+/** 본인 권한·팀원 조회와 membership 변경 정책을 HTTP 계약으로 연결한다. */
 @Validated
 @RestController
 class CompanyMembershipController(
     private val teamQuery: CompanyTeamMemberQueryUseCase,
     private val commands: CompanyMembershipCommandUseCase,
+    private val currentPermissions: CurrentCompanyPermissionQueryUseCase,
 ) {
+    /** 현재 사용자의 실제 leaf permission을 화면 bootstrap 계약으로 반환한다. */
+    @GetMapping(
+        "/api/v1/companies/{companyId}/memberships/me",
+        produces = [MediaType.APPLICATION_JSON_VALUE],
+    )
+    fun getCurrentPermissions(
+        @AuthenticationPrincipal principal: AccountPrincipal,
+        @PathVariable @Positive companyId: Long,
+    ): ResponseEntity<CommonResponse<CurrentCompanyPermissionResponse>> =
+        ok(currentPermissions.getCurrentPermissions(CurrentCompanyPermissionQuery(principal.accountId, companyId)).toResponse())
+
     @GetMapping("/api/v1/companies/{companyId}/members", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun findMembers(
         @AuthenticationPrincipal principal: AccountPrincipal,

@@ -339,11 +339,14 @@ class OpenApiConfigTest {
     fun `permission definition과 position OpenAPI는 user JWT와 승인된 DTO만 노출한다`() {
         val positionCollection = "$.paths['/api/v1/companies/{companyId}/positions']"
         val positionItem = "$.paths['/api/v1/companies/{companyId}/positions/{positionId}']"
+        val currentPermissions = "$.paths['/api/v1/companies/{companyId}/memberships/me'].get"
 
         mockMvc
             .perform(get("/v3/api-docs"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.paths['/api/v1/company-permission-definitions'].get.security[0].userAccessJwt").exists())
+            .andExpect(jsonPath("$currentPermissions.security[0].userAccessJwt").exists())
+            .andExpect(jsonPath("$currentPermissions.responses['200'].content['application/json']").exists())
             .andExpect(jsonPath("$positionCollection.get.security[0].userAccessJwt").exists())
             .andExpect(jsonPath("$positionCollection.post.security[0].userAccessJwt").exists())
             .andExpect(jsonPath("$positionItem.patch.security[0].userAccessJwt").exists())
@@ -351,6 +354,9 @@ class OpenApiConfigTest {
             .andExpect(
                 jsonPath("$.components.schemas.CompanyPermissionDefinitionResponse.required")
                     .value(hasItems("catalogVersion", "categories", "presets")),
+            ).andExpect(
+                jsonPath("$.components.schemas.CurrentCompanyPermissionResponse.required")
+                    .value(hasItems("membershipId", "companyId", "permissionCodes")),
             ).andExpect(
                 jsonPath("$.components.schemas.CompanyPositionResponse.required")
                     .value(hasItems("id", "name", "type", "system", "version", "createdAt", "updatedAt")),

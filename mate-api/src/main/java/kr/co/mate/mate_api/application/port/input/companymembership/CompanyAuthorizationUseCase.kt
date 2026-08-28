@@ -11,6 +11,22 @@ interface CompanyAuthorizationUseCase {
     ): CompanyAuthorizationContext
 }
 
+/** 현재 회사에서 본인이 실제로 행사할 수 있는 leaf permission을 조회한다. */
+interface CurrentCompanyPermissionQueryUseCase {
+    fun getCurrentPermissions(query: CurrentCompanyPermissionQuery): CurrentCompanyPermissionResult
+}
+
+data class CurrentCompanyPermissionQuery(
+    val accountId: Long,
+    val companyId: Long,
+)
+
+data class CurrentCompanyPermissionResult(
+    val membershipId: Long,
+    val companyId: Long,
+    val permissions: List<CompanyPermission>,
+)
+
 /** 희망 공고 설정의 기존 ADMIN-only 동작만 보존하는 격리된 호환 경계다. */
 interface CompanyFullPermissionCompatibilityUseCase {
     fun requireFullPermissionSet(
