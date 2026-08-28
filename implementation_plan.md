@@ -1,86 +1,84 @@
-# MAT-160 마이페이지 회사 서류함 목록 조회
+# MAT-165 현재 회사 세부 권한 조회
 
 status: approved
 readiness: ready
-active_track: MAT-160-company-document-box-list
-linear_issue: MAT-160
+active_track: MAT-165-current-company-effective-permissions
+linear_issue: MAT-165
 repository: mate-backend
-parent_issue: MAT-158
-baseline: origin/main@bde2bd8
+parent_issue: MAT-161
+baseline: origin/main@b82d27b
 
 ## 목적
 
-회사 서류 관리 권한이 있는 구성원이 마이페이지에서 현재 회사에 귀속된 활성 문서를 페이지 단위로 확인하고, 기존 상세·버전 이력·원본 접근·교체·삭제 흐름으로 이동할 수 있게 한다.
+현재 로그인 사용자가 선택한 회사에서 실제로 행사할 수 있는 leaf permission 목록을 조회해, 테스트 프론트가 role 이름을 추측하지 않고 메뉴와 버튼을 정확히 표시하게 한다.
 
 ## 제외 범위
 
-- 문서 업로드·교체·삭제·원본 접근 API의 동작 변경
-- OCR, 국세청·나라장터 검증 또는 회사 정보 변경 제안 흐름 변경
-- 새로운 문서 종류나 DB schema 추가
-- `mate-frontend`, `mate-web-reference` 등 다른 repository 변경
+- 권한 변경, 초대, 승인, 역할 preset 재계산
+- 다른 구성원의 권한 조회
+- DB schema, migration, 저장 권한 변경
+- 알림·설정·구독 기능
+- `mate-frontend` 및 다른 repository 변경
 
 ## API 계약
 
-- `GET /api/v1/companies/{companyId}/documents?page=0&size=20`
-- page는 0 이상, size는 1 이상 100 이하로 제한한다.
-- `COMPANY_VERIFICATION_DOCUMENT_MANAGE` 권한이 필요하다.
-- 응답은 `content`, `page`, `size`, `totalElements`, `totalPages`를 반환한다.
-- 각 행은 문서 ID·종류와 표시 버전의 ID·번호·상태·파일명·형식·크기·페이지 수·업로더 표시명·등록/변경 시각·current 여부를 포함한다.
-- object storage 위치, checksum, OCR 추출 원문, 내부 실패 상세는 반환하지 않는다.
-- 응답은 `Cache-Control: no-store`를 사용한다.
+- `GET /api/v1/companies/{companyId}/memberships/me`
+- 인증된 본인 계정과 path의 companyId를 사용하며 request body는 없다.
+- 응답은 `membershipId`, `companyId`, `permissionCodes`만 반환한다.
+- permissionCodes는 `CompanyPermission`의 안정된 enum 순서로 반환한다.
+- 성공 응답은 기존 `CommonResponse<T>`와 `Cache-Control: no-store` 계약을 따른다.
 
-## 데이터 계약
+## 권한 계약
 
-- 현재 회사에 귀속되고 `ACTIVE`, `deleted_at IS NULL`인 문서만 조회한다.
-- 회사 등록·인증 확정 전 계정 소유 문서와 삭제·purge 대상 문서는 제외한다.
-- 한 문서당 한 행을 반환한다.
-- 교체 후보 버전이 있으면 그 버전을 표시하고, 없으면 현재 적용 버전을 표시한다. 따라서 교체 처리 중 상태가 오래된 current 버전에 가려지지 않는다.
-- 목록과 count는 같은 document 조건을 사용한다.
-- 표시 버전의 마지막 변경 시각 내림차순, 문서 ID 내림차순으로 안정 정렬한다.
+- 활성 계정과 그 계정의 단일 활성 membership을 조회하고, membership의 회사가 path 회사와 같은지 확인한다.
+- 응답의 원천은 membership에 저장된 leaf permission이다.
+- 회사 합치기 상태가 `READ_ONLY_MEMBER`이면 `CompanyMergeAccessPolicy`가 허용하는 권한만 응답한다.
+- 이 endpoint는 본인의 유효 권한을 확인하는 bootstrap 계약이므로 별도 leaf permission을 요구하지 않는다.
+- 다른 회사 ID, 비활성 계정, 활성 membership 부재는 기존 authorization 오류 계약으로 거절한다.
 
 ## 책임과 의존 방향
 
-- web adapter는 principal, companyId, pagination 입력 검증과 HTTP response mapping만 담당한다.
-- application service는 회사 권한을 확인하고 page query port 결과를 application result로 조합한다.
-- persistence adapter는 회사 귀속 문서의 count/page 조회와 표시 버전 선택을 담당한다.
-- 기존 상세·버전·access ticket use case는 변경하지 않고 목록에서 받은 식별자로 그대로 사용한다.
+- web adapter는 principal과 companyId를 받아 application result를 response DTO로 변환한다.
+- application input port는 본인 권한 조회 query/result 계약만 소유한다.
+- `CompanyAuthorizationService`는 기존 활성 계정·소속 검증과 합치기 접근 정책을 재사용해 effective permission을 계산한다.
+- controller나 테스트 프론트는 role/preset으로 권한을 추론하지 않는다.
+- persistence adapter와 domain enum은 변경하지 않는다.
 
 ## 실패·보안·동시성
 
-- 인증되지 않은 요청은 기존 인증 계약을 따른다.
-- active membership 또는 필요한 leaf permission이 없으면 403을 반환한다.
-- 다른 회사 ID를 사용한 요청도 동일한 권한 경계에서 거부한다.
-- 목록은 read-only이며 transaction이나 재시도 job을 추가하지 않는다.
-- offset pagination은 결정적인 tie-break 정렬로 반복 조회 시 순서 흔들림을 막는다.
-- 민감한 원본 위치와 OCR 데이터는 DTO, 예외, 로그에 포함하지 않는다.
+- 본인 회사가 아닌 path로 권한 존재 여부를 탐색할 수 없도록 기존 forbidden 계약을 사용한다.
+- 다른 구성원의 식별자나 권한은 반환하지 않는다.
+- 읽기 전용 조회이므로 transaction, retry, idempotency 처리를 추가하지 않는다.
+- 합치기 상태와 permission snapshot을 같은 application 호출에서 읽으며, 다음 mutation은 각 command에서 권한을 다시 검증하므로 이 응답을 authorization 증명으로 사용하지 않는다.
+- secret, token, 개인정보는 응답과 로그에 추가하지 않는다.
 
 ## Coding step
 
-### Step 1 — `mat160-company-document-page`
+### Step 1 — `mat165-my-effective-permissions`
 
-- 회사 서류함 page query/result와 persistence read model을 추가한다.
-- application에서 `COMPANY_VERIFICATION_DOCUMENT_MANAGE`를 검증한 뒤 count/page 조회를 연결한다.
-- 회사별 목록 endpoint와 안전한 response DTO를 추가한다.
-- 귀속 범위, 권한, replacement candidate 우선 표시, 빈 page, 안정 정렬과 pagination을 focused test로 검증한다.
-- 기존 상세·버전·원본 접근 계약은 회귀 테스트로 유지한다.
+- 본인의 현재 회사 effective permission query/result를 application port에 추가한다.
+- 기존 authorization service에서 활성 계정·소속·합치기 정책을 재사용해 결과를 만든다.
+- 회사 membership의 `me` endpoint와 최소 response DTO를 연결한다.
+- 정상 상태, 합치기 read-only 필터, 다른 회사, 비활성 계정·소속, HTTP·OpenAPI 계약을 focused test로 고정한다.
 
-이 PR slice는 목록 조회라는 하나의 사용자 동작이므로 계층별로 불완전한 중간 step을 만들지 않고 한 coding step으로 구현한다.
+이 PR slice는 하나의 작은 bootstrap 조회 계약이므로 계층별 불완전 step으로 나누지 않는다.
 
 ## Focused validation
 
 ```bash
-.agents/bin/gradle-safe test --tests '*CompanyDocumentBox*Test' --tests '*CompanyDocumentReadServiceTest' --tests '*CompanyDocumentReadPersistenceAdapterTest' --tests '*CompanyDocumentControllerTest' --tests '*OpenApiConfigTest'
+.agents/bin/gradle-safe test --tests '*CompanyAuthorizationServiceTest' --tests '*CompanyMembershipControllerTest'
+.agents/bin/gradle-safe test --tests '*OpenApiConfigTest'
 git diff --check
 git diff --name-only
 ```
 
-전체 clean build, 전체 test, ktlint와 JaCoCo는 coding step에서 반복하지 않고 inspect workflow에서 한 번 수행한다.
+전체 clean build, 전체 test, ktlint와 JaCoCo는 inspect workflow에서 한 번 수행한다.
 
 ## Rollback
 
-- 신규 목록 endpoint와 전용 query/result/read model을 제거하면 기존 문서 API와 DB 상태로 돌아간다.
-- migration과 데이터 변경이 없어 별도 backfill 또는 DB rollback이 없다.
+- 신규 input port/result, endpoint/response와 authorization 조회 메서드를 제거하면 기존 권한 검사와 저장 데이터는 그대로 유지된다.
+- migration과 데이터 변경이 없어 DB rollback이 없다.
 
 ## 승인
 
-- MAT-160 기능 범위와 한 문서당 한 행, replacement candidate 우선 표시, 안전한 metadata, 권한과 pagination 계약은 2026-08-28 사용자 승인을 받았다.
+- MAT-161 진행 승인과 함께, 테스트 프론트가 role을 추측하지 않도록 현재 회사의 실제 leaf permission을 제공하는 최소 Backend child slice는 2026-08-28 사용자 승인을 받았다.

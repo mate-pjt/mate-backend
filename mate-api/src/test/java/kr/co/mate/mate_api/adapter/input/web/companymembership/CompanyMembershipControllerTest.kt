@@ -17,6 +17,9 @@ import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamM
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberPageResult
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberQueryUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberResult
+import kr.co.mate.mate_api.application.port.input.companymembership.CurrentCompanyPermissionQuery
+import kr.co.mate.mate_api.application.port.input.companymembership.CurrentCompanyPermissionQueryUseCase
+import kr.co.mate.mate_api.application.port.input.companymembership.CurrentCompanyPermissionResult
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
@@ -40,6 +43,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delet
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.OffsetDateTime
@@ -69,6 +73,33 @@ class CompanyMembershipControllerTest {
 
     @MockitoBean
     private lateinit var commands: CompanyMembershipCommandUseCase
+
+    @MockitoBean
+    private lateinit var currentPermissions: CurrentCompanyPermissionQueryUseCase
+
+    @Test
+    fun `current membership permission endpoint returns effective leaf codes`() {
+        givenAuthentication()
+        doAnswer {
+            check(it.getArgument<CurrentCompanyPermissionQuery>(0) == CurrentCompanyPermissionQuery(1L, 2L))
+            CurrentCompanyPermissionResult(
+                3L,
+                2L,
+                listOf(CompanyPermission.COMPANY_INFORMATION_VIEW, CompanyPermission.COMPANY_MEMBER_LIST_VIEW),
+            )
+        }.`when`(currentPermissions).getCurrentPermissions(anyCurrentPermissionQuery())
+
+        mockMvc
+            .perform(
+                get("/api/v1/companies/2/memberships/me")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer token"),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.membershipId").value(3))
+            .andExpect(jsonPath("$.data.companyId").value(2))
+            .andExpect(jsonPath("$.data.permissionCodes[0]").value("COMPANY_INFORMATION_VIEW"))
+            .andExpect(jsonPath("$.data.permissionCodes[1]").value("COMPANY_MEMBER_LIST_VIEW"))
+            .andExpect(header().string("Cache-Control", "no-store"))
+    }
 
     @Test
     fun `team page and detail expose common and row capabilities from application results`() {
@@ -254,6 +285,11 @@ class CompanyMembershipControllerTest {
     private fun anyRemoveCommand(): CompanyMembershipRemoveCommand {
         any<CompanyMembershipRemoveCommand>()
         return CompanyMembershipRemoveCommand(1L, 3L, 1L)
+    }
+
+    private fun anyCurrentPermissionQuery(): CurrentCompanyPermissionQuery {
+        any<CurrentCompanyPermissionQuery>()
+        return CurrentCompanyPermissionQuery(1L, 2L)
     }
 
     private fun anyLeaveCommand(): CompanyMembershipLeaveCommand {
