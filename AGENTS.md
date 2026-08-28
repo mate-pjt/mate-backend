@@ -27,6 +27,7 @@ Worktree는 서로 다른 미병합 branch를 실제로 동시에 작업할 때�
 .agents/bin/workflow test
 .agents/bin/workflow review
 .agents/bin/workflow inspect
+.agents/bin/workflow harness-maintenance
 ```
 
 Launcher가 출력한 workflow file, state, approval gate, validation 책임을 현재 실행 계약으로 사용한다. Workflow 시작과 재개 시 `.agents/bin/workflow check`, 편집 직전 `guard edit`, commit·push·PR 직전 `guard commit`을 실행한다.
@@ -38,6 +39,7 @@ Launcher가 출력한 workflow file, state, approval gate, validation 책임을 
 - `test`: 실제 diff와 위험을 독립적으로 분석해 PR-slice test matrix를 작성·실행한다.
 - `review`: 코드 정확성, 책임 응집도·분리, Mate 계층 규칙, 보안, 테스트 검증 무결성을 필수 Skill로 독립 검토한다.
 - `inspect`: 변경 경로와 위험에 맞는 pre-PR final QC를 수행하고, 최종 diff를 비개발자도 확인할 수 있는 ELI5 HTML과 개발자 인수 요약으로 제공한 뒤 PR decision document와 commit·push·PR 승인 gate를 담당한다.
+- `harness-maintenance`: 사용자 승인 아래 `AGENTS.md`, `.agents/**`, `.github/workflows/harness-ci.yml`만 변경하며 제품 경로가 섞이면 실패한다.
 
 ## Delivery state
 
@@ -51,7 +53,7 @@ Ready
 
 ## Project rules
 
-- 현재 상태와 범위는 Linear child issue의 `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 기준으로 판단한다.
+- 현재 상태와 범위는 Linear child issue의 `goal`, `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 기준으로 판단한다.
 - Mate workspace의 다른 repository는 API·DTO·데이터 흐름 확인에 필요한 파일만 cross-repo read-only로 참조할 수 있다.
 - 파일 수정·생성·삭제·포맷은 현재 repository/worktree의 승인된 범위에서만 수행하고, cross-repo 변경은 해당 repository의 별도 Linear slice로 분리한다.
 - 연동 검증에 필요한 로컬 의존 서비스는 해당 repository의 공식 launcher로 실행할 수 있다. Backend는 `.agents/bin/dev-server`를 사용하며, launcher가 만드는 build artifact와 local 개발 DB 변경만 실행 부수효과로 허용한다.
@@ -61,7 +63,7 @@ Ready
 - Backend 코드는 `mate-api` 아래에 있으며 Gradle 검증도 해당 디렉터리에서 수행한다.
 - 현재 child issue 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
 - 비밀값, 실제 환경값, access token, private payload를 읽거나 출력하거나 파일·로그·commit에 기록하지 않는다.
-- 오래 사용할 도메인·아키텍처 결정과 반복 lesson은 Wiki Update Check로 연결한다.
+- 장기 문서 갱신 여부는 inspect의 Wiki Update Check에서 최종 판정한다.
 - 구현 완료 보고 전 승인 계약과 최종 diff를 `PASS`, `FAIL`, `N/A + 근거`로 대조하며, 미해결 `FAIL`이 있으면 test workflow로 인계하지 않는다.
 - 브랜치와 PR 제목은 Linear child key를 포함한다.
 - PR은 child에 `Fixes MAT-child`, parent에 `Refs MAT-parent`를 사용한다.

@@ -60,6 +60,15 @@ write_ready_plan() {
 }
 
 write_ready_plan MAT-105-self-test MAT-105
+expect_file_contains "$ROOT_DIR/AGENTS.md" "harness-maintenance"
+expect_file_contains "$ROOT_DIR/.agents/workflows/design.md" "goal"
+expect_file_contains "$ROOT_DIR/.agents/workflows/design.md" "실제 Linear"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "git diff --name-only"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "scope_violation"
+if grep -REq "human_intervention_count|time_to_pass" "$ROOT_DIR/AGENTS.md" "$ROOT_DIR/.agents/rules" "$ROOT_DIR/.agents/workflows"; then
+  echo "FAIL: unused workflow metrics remain" >&2
+  exit 1
+fi
 expect_file_contains "$ROOT_DIR/AGENTS.md" "모든 Backend Gradle 명령"
 expect_file_contains "$ROOT_DIR/AGENTS.md" "./gradlew"
 expect_file_contains "$ROOT_DIR/AGENTS.md" ".agents/bin/gradle-safe"
@@ -129,7 +138,12 @@ expect_output_contains "$WORKFLOW_OUTPUT" "eli5" "inspect"
 expect_output_contains "$WORKFLOW_OUTPUT" "git-commit-formatter" "inspect"
 TEST_BRANCH_NAME=""
 
-write_ready_plan MAT-100-self-test
+write_ready_plan MAT-107-self-test
+TEST_BRANCH_NAME="codex/MAT-107-missing-linear"
+expect_failure inspect
+
+write_ready_plan MAT-100-self-test MAT-100
+TEST_BRANCH_NAME="codex/mat100-self-test"
 IMPLEMENT_OUTPUT="$(run_workflow implement)"
 expect_output_contains "$IMPLEMENT_OUTPUT" "agile-task-slicer" "implement"
 expect_output_contains "$IMPLEMENT_OUTPUT" "mate-conventions-check" "implement"
@@ -153,7 +167,8 @@ run_workflow guard edit step-2 >/dev/null
 run_workflow approve strategy strategy-2 >/dev/null
 expect_failure guard edit step-2
 
-write_ready_plan MAT-101-self-test
+write_ready_plan MAT-101-self-test MAT-101
+TEST_BRANCH_NAME="codex/MAT-101-self-test"
 expect_failure check
 run_workflow implement >/dev/null
 expect_failure guard edit step-2
@@ -189,7 +204,8 @@ run_workflow approve review-fixes finding-1 >/dev/null
 run_workflow guard edit finding-1 >/dev/null
 expect_failure guard edit finding-2
 
-write_ready_plan MAT-104-self-test
+write_ready_plan MAT-104-self-test MAT-104
+TEST_BRANCH_NAME="codex/MAT-104-self-test"
 run_workflow design >/dev/null
 run_workflow approve plan >/dev/null
 printf 'status: draft\nreadiness: ready\nactive_track: MAT-104-self-test\n' > "$PLAN_FILE"
@@ -198,11 +214,19 @@ expect_failure implement
 printf 'status: approved\nreadiness: blocked\nactive_track: MAT-102-self-test\n' > "$PLAN_FILE"
 expect_failure implement
 
-write_ready_plan MAT-103-self-test
+write_ready_plan MAT-103-self-test MAT-103
+TEST_BRANCH_NAME="codex/MAT-103-self-test"
 run_workflow inspect >/dev/null
 run_workflow approve commit pr-1 >/dev/null
 run_workflow guard commit pr-1 >/dev/null
 expect_failure guard commit pr-2
+
+TEST_BRANCH_NAME=""
+run_workflow harness-maintenance >/dev/null
+run_workflow guard edit AGENTS.md .agents/workflows/inspect.md .github/workflows/harness-ci.yml >/dev/null
+expect_failure guard edit mate-api/src/main/java/Example.kt
+run_workflow check >/dev/null
+run_workflow guard commit >/dev/null
 
 DEV_SERVER_TEST_DIR="$TMP_DIR/dev-server"
 DEV_SERVER_TEST_BIN="$DEV_SERVER_TEST_DIR/bin"

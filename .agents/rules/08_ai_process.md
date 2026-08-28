@@ -6,7 +6,7 @@
 - Worktree는 미병합 child를 실제로 병렬 실행할 때만 생성한다. dependency 순서대로 진행하는 child는 기본 repository에서 branch를 전환한다.
 - PR slice는 단독 merge, test, review, revert 가능한 최소 기능 완성 단위다.
 - Coding step은 PR slice 내부의 구현 순서다.
-- Linear child는 `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 제공한다.
+- Linear child는 `goal`, `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 제공한다.
 
 ## 단계 책임
 
@@ -25,7 +25,7 @@
 - Backend Gradle/Testcontainers 검증은 `.agents/bin/gradle-safe`의 machine-wide lock을 사용해 worktree와 대화창 간 중복 실행을 막는다.
 - Admin·Frontend 연동용 Backend 개발 서버는 `.agents/bin/dev-server`로 실행해 빌드가 끝난 뒤 machine-wide Gradle lock을 반환한다.
 - 보안·권한·데이터 손상 위험은 첫 발견부터 승격 후보로 평가한다.
-- `test_pass`, `scope_violation`, `human_intervention_count`, `time_to_pass`를 workflow 관측 신호로 사용한다.
+- `test_pass`, `scope_violation`을 workflow 품질·범위 신호로 사용한다.
 
 ## 설명과 범위
 
