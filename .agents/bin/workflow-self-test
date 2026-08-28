@@ -65,6 +65,10 @@ expect_file_contains "$ROOT_DIR/.agents/workflows/design.md" "goal"
 expect_file_contains "$ROOT_DIR/.agents/workflows/design.md" "실제 Linear"
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "git diff --name-only"
 expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "scope_violation"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" '기본 판정은 `NOT_REQUIRED`'
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "../mate-docs/docs/engineering/documentation.md"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "세 가지 증명 질문"
+expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "별도 문서 Linear issue를 만들지 않고"
 if grep -REq "human_intervention_count|time_to_pass" "$ROOT_DIR/AGENTS.md" "$ROOT_DIR/.agents/rules" "$ROOT_DIR/.agents/workflows"; then
   echo "FAIL: unused workflow metrics remain" >&2
   exit 1
@@ -136,6 +140,9 @@ expect_output_contains "$WORKFLOW_OUTPUT" "diagnose" "inspect"
 expect_output_contains "$WORKFLOW_OUTPUT" "error-recovery" "inspect"
 expect_output_contains "$WORKFLOW_OUTPUT" "eli5" "inspect"
 expect_output_contains "$WORKFLOW_OUTPUT" "git-commit-formatter" "inspect"
+run_workflow guard edit ../mate-docs/docs/domain/company/example.md >/dev/null
+expect_failure guard edit implementation_plan.md
+expect_failure guard edit mate-api/src/main/java/Example.kt
 TEST_BRANCH_NAME=""
 
 write_ready_plan MAT-107-self-test
