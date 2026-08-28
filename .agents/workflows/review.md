@@ -20,4 +20,4 @@ Finding 검증에 Gradle이 필요하면 repository root의 `.agents/bin/gradle-
 6. 작성자는 각 finding을 반영 또는 거절로 분류하고 근거를 PR decision document에 남긴다.
 7. 수정 승인을 받으면 finding label로 `.agents/bin/workflow approve review-fixes <label>`과 `guard edit <label>`을 실행한다.
 8. 수정 후 영향받은 focused validation과 해당 Skill 관점을 갱신한다.
-9. P0/P1 상태, finding 처리표, residual risk, inspect 인계 정보를 보고하고 Wiki Update Check를 수행한다.
+9. P0/P1 상태, finding 처리표, residual risk, inspect 인계 정보를 보고한다.

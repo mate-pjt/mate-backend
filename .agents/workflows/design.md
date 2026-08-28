@@ -15,7 +15,7 @@ description: Merge-safe backend PR slice design and approval
    - 독립 test, review, rollback이 가능하다.
    - 사용자 또는 운영 결과 하나가 완성된다.
    - 후속 slice와 호환되는 API·DB·configuration 경계를 제공한다.
-6. 각 child issue에 `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`, dependency를 기록한다.
+6. 각 child issue에 `goal`, `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`, dependency를 기록한다. 실제 Linear issue를 읽어 이 계약을 표로 보여주고 사용자 확인을 받으며, 계획서에 같은 필드를 범위 원천처럼 중복 저장하지 않는다.
 7. 선택한 child의 branch에 issue-specific `implementation_plan.md`를 작성한다. Worktree는 다른 미병합 child를 실제로 병렬 실행할 때만 만든다.
    - metadata: `status`, `readiness`, `active_track`, `linear_issue`, `repository`, `parent_issue`
    - 목적과 제외 범위
@@ -26,5 +26,5 @@ description: Merge-safe backend PR slice design and approval
    - focused implementation validation, inspect full QC
 8. 계획을 사용자에게 보여주고 승인받는다.
 9. 승인된 plan은 `status: approved`, `readiness: ready`로 갱신하고 `.agents/bin/workflow approve plan`을 기록한다.
-10. Linear child를 실행 가능 상태로 정렬하고 Wiki Update Check를 수행한다.
+10. 장기 문서 영향 후보가 있으면 inspect 인계에 한 줄로 남기고 Linear child를 실행 가능 상태로 정렬한다.
 11. 설계 결과와 implement workflow 시작 정보를 전달한다.
