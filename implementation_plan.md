@@ -1,150 +1,145 @@
-# MAT-156 회사 등록 분쟁 운영자 조회·판정 API
+# MAT-159 마이페이지 회사 기본 정보 조회와 연락처 수정
 
 status: approved
 readiness: ready
-active_track: MAT-156-company-registration-dispute
-linear_issue: MAT-156
+active_track: MAT-159-company-basic-profile
+linear_issue: MAT-159
 repository: mate-backend
-parent_issue: MAT-143
-baseline: origin/main@c559e4d
+parent_issue: MAT-158
+baseline: origin/main@9d42b8c
 
 ## 목적
 
-MAT-145가 만든 회사 인증 충돌 사건을 Mate 운영자가 조회하고 판정한다. 운영자는 회사의 기준 상태와 재검토 방향만 결정하며, 구성원별 직급·대표자·권한 또는 실제 합치기는 결정하지 않는다.
+현재 회사에 소속된 사용자가 마이페이지에서 회사의 핵심 기본 정보를 안정적으로 조회하고, 권한이 있으면 운영 연락처인 전화번호를 수정할 수 있게 한다. 조회 시 외부 API를 호출하지 않고 이미 확정·저장된 회사와 주 업종 정보만 사용한다.
 
-## 승인된 제품 계약
+## 사용자 결과
 
-### 심사 대상
+- `COMPANY_INFORMATION_VIEW` 권한이 있으면 회사명, 사업자등록번호, 대표자명, 인증 상태, 주소, 전화번호, 설립연도와 주 업종을 볼 수 있다.
+- MAT-159에서는 `COMPANY_INFORMATION_EDIT` 권한이 있으면 회사가 직접 관리하는 정보 중 전화번호를 변경하거나 비울 수 있다. 이 leaf permission 자체가 전화번호 전용인 것은 아니며, 기존 수동 프로필 보정에도 사용된다.
+- 권한이 없거나 다른 회사에 접근하면 Backend가 요청을 거부한다.
+- 시공능력, 공공 인증, 희망 입찰 금액은 기존 독립 API로 조회하며 이 응답에 합치지 않는다.
 
-- 이의제기가 접수된 `APPEAL_SUBMITTED` 사건
-- 인증 회사가 합치기 검토 기한을 넘긴 사건
-- 현재 존재하는 접수 유형은 `APPEAL`과 `INQUIRY`이며 Admin에서는 `이의제기·문의`로 표시한다.
-- 별도의 사용자 `REPORT` 접수 기능은 이번 범위에 포함하지 않는다.
+## API 계약
 
-### 운영자 판정
+### 회사 기본 정보 조회
 
-1. `KEEP_VERIFIED_COMPANY`
-   - 인증 회사를 유지한다.
-   - 이의제기 사건이면 이의제기를 기각한다.
-   - 미인증 회사의 보호를 종료하고 기존 cleanup 절차를 재개한다.
-2. `REQUIRE_COMPANY_REVIEW`
-   - 미인증 회사의 삭제 보호를 유지한다.
-   - 인증 회사의 합치기 검토 권한 보유자에게 다시 검토를 요청한다.
-   - 요청 시점부터 7일의 새 응답 기한을 부여하고, 다시 초과하면 운영 대기열에 재노출한다.
-3. `CANCEL_VERIFICATION_AND_RESTORE_SOURCE`
-   - 잘못된 인증 취소와 기존 미인증 회사 복구를 한 transaction에서 처리한다.
-   - 이 결정은 `APPEAL_SUBMITTED` 사건에서만 허용한다. 단순 응답 지연만으로 인증을 취소하지 않는다.
-   - 잘못 인증된 회사는 soft delete하고 활성 membership과 미처리 invitation을 종료한다.
-   - 인증 문서와 감사 근거는 즉시 물리 삭제하지 않고 기존 문서 보관·파기 정책을 따른다.
+- `GET /api/v1/companies/{companyId}`
+- response:
+  - `companyId`
+  - `companyName`
+  - `businessNumber`
+  - nullable `representativeName`
+  - `verificationStatus`
+  - `address`: `zipCode`, `baseAddress`, `detailAddress`
+  - `telephoneNumber`
+  - nullable `establishedYear`
+  - nullable `primaryIndustry`: `code`, `name`
+  - `updatedAt`
+- 조회 권한은 `COMPANY_INFORMATION_VIEW`다.
+- 응답은 `Cache-Control: no-store`를 사용한다.
 
-### 공통 판정 규칙
+### 회사 연락처 수정
 
-- `expectedRevision`으로 stale 판정을 거부한다.
-- `idempotencyKey`와 request digest로 동일 요청 replay와 다른 payload 충돌을 구분한다.
-- 결정 사유와 사용자에게 전달할 답변을 필수로 저장한다.
-- actor principal, nullable operator ID, 판정 시각과 전후 revision을 감사 근거로 남긴다.
-- 운영 판정은 기존 구성원용 merge review/finalize use case를 대신 호출하지 않는다.
+- `PATCH /api/v1/companies/{companyId}/contact-information`
+- request: nullable `telephoneNumber`
+- 공백만 있는 값은 비움으로 정규화하고, 그 외 값은 앞뒤 공백을 제거한 뒤 기존 전화번호 길이 제한을 적용한다.
+- response: 갱신된 `telephoneNumber`, `updatedAt`
+- 수정 권한은 `COMPANY_INFORMATION_EDIT`다.
+- 전화번호는 낮은 위험도의 운영 정보이므로 별도 version column이나 migration 없이 마지막으로 성공한 요청을 반영한다.
 
-## API
+## 데이터와 책임
 
-### 목록
+- web adapter는 principal, path/request DTO와 `CommonResponse` mapping만 담당한다.
+- application service는 회사 권한 확인, 조회·수정 port 호출과 결과 조합을 담당한다.
+- 회사 프로필 query port는 `companies`와 현재 주 업종을 읽어 하나의 read model로 반환한다.
+- 연락처 command port는 해당 회사의 전화번호만 변경하며 공식 회사 정보는 수정하지 않는다.
+- 전화번호 정규화와 허용 범위는 transport나 SQL에 흩뜨리지 않고 한 경계에서 적용한다.
+- 조회 경로에서 나라장터 등 외부 API를 호출하지 않는다.
 
-- `GET /api/v1/admin/company-registration-disputes`
-- query: `scope=ACTION_REQUIRED|COMPLETED`, `reviewReason?`, `page`, `size`
-- 처리 필요 목록은 이의제기와 응답 지연 사건만 포함한다.
-- 기본 정렬은 처리 필요 우선, 오래된 접수/기한 순, case ID ASC로 안정화한다.
+## 관련 권한 경계
 
-### 상세
+- 회사가 직접 관리하는 전화번호와 기존 수동 프로필 보정은 `COMPANY_INFORMATION_EDIT`다.
+- 사업자등록증명 등 회사 증빙의 업로드·교체·조회·삭제는 `COMPANY_VERIFICATION_DOCUMENT_MANAGE`다.
+- 저장된 정보와 나라장터 등 공개 정보를 다시 수집하는 요청은 `COMPANY_INFORMATION_REFRESH_REQUEST`다.
+- 공개 정보 재수집 결과가 기존 확정값과 달라 변경 제안이 만들어지면, 승인·거절은 `COMPANY_INFORMATION_CHANGE_REVIEW`다.
+- 증빙을 업로드할 수 있다는 이유만으로 사업자등록번호·대표자명·공식 주소를 직접 덮어쓸 수 없다.
+- 현재 사업자등록증명 교체는 같은 사업자 identity의 최신 검증 문서를 바꾸는 흐름이며, 문서의 OCR 값으로 회사 기본 정보를 변경 제안하는 기능은 MAT-159 범위에 포함하지 않는다.
 
-- `GET /api/v1/admin/company-registration-disputes/{caseId}`
-- 두 회사의 현재 상태, 사업자번호, 인증 문서 검증 요약, case revision/기한, 이의제기·문의, cleanup 상태, 과거 운영 판정을 제공한다.
-- 문서 원본 위치, 전체 구성원 정보, 구성원 권한 초안은 제공하지 않는다.
+## 실패·보안·동시성
 
-### 판정
-
-- `POST /api/v1/admin/company-registration-disputes/{caseId}/decisions`
-- request: `expectedRevision`, `idempotencyKey`, `decision`, `decisionReason`, `userResponse`
-- 동기 DB transaction 완료 결과를 200으로 반환한다.
-
-## 데이터와 transaction
-
-- V94 migration에서 `company_registration_dispute_decisions` append-only 테이블을 추가한다.
-  - case, review reason, decision, expected/result revision, idempotency key, request digest
-  - actor principal/operator ID, 결정 사유, 사용자 답변, 판정 시각
-  - 같은 actor/key unique와 case/result revision unique
-- 기존 `company_merge_cases`에는 인증 취소 terminal 상태와 세 판정에 필요한 최소 제약만 추가한다.
-- KEEP은 MAT-145 cleanup 시작 writer를 재사용한다.
-- REQUIRE는 기존 member decision을 바꾸지 않고 기한과 reviewer notification만 갱신한다.
-- CANCEL은 case, 두 회사, business identity를 정해진 순서로 잠그고 다음을 한 transaction에서 처리한다.
-  - verified company soft delete
-  - verified membership/invitation 종료
-  - identity를 source unverified company로 복구
-  - case 종료와 판정 기록
-- 외부 API나 원격 파일 삭제는 판정 transaction 안에서 실행하지 않는다.
-
-## 책임 분리
-
-- `domain/companyregistrationdispute`: 심사 사유와 decision 허용 정책
-- `application/.../companyregistrationdispute`: 목록·상세·판정 use case와 command/result
-- query persistence: 목록/상세 projection
-- decision persistence: lock, revision, idempotency, 원자적 상태 변경
-- web adapter: Admin 인증 actor 해석, 요청 검증, DTO mapping
-- 기존 `companymerge`: cleanup과 reviewer notification의 작은 재사용 경계만 제공
+- 인증되지 않은 요청은 기존 인증 계약을 따른다.
+- active membership과 필요한 leaf permission이 없으면 403을 반환한다.
+- 존재하지 않는 회사는 권한 확인 뒤 기존 회사 조회 오류 계약으로 처리해 다른 회사의 존재 여부를 불필요하게 노출하지 않는다.
+- 잘못된 전화번호 입력은 400으로 반환하고 저장값을 변경하지 않는다.
+- DB 조회·단일 필드 갱신 외 원격 호출이 없으므로 재시도 job이나 장기 transaction을 추가하지 않는다.
+- 로그와 오류에 회사 전체 profile이나 사용자 credential을 남기지 않는다.
 
 ## Coding steps
 
-### Step 1 — 운영 심사 목록
+### Step 1 — 회사 기본 정보 조회
 
-- 최소 migration 기반과 review reason policy를 추가한다.
-- 이의제기·응답 지연·완료 사건을 server-side pagination으로 조회한다.
-- 목록 API와 경계 시각·안정 정렬·민감 필드 미노출 테스트를 완료한다.
+- 회사 기본 정보와 현재 주 업종을 반환하는 전용 query 경계를 추가한다.
+- 권한 검증, nullable 대표자명·주소·설립연도·업종, 인증 상태와 응답 필드 계약을 focused test로 검증한다.
+- 기존 시공능력·공공 인증 조회 API의 책임과 반환 계약은 바꾸지 않는다.
 
-### Step 2 — 운영 심사 상세
+### Step 2 — 운영 연락처 수정
 
-- 회사 현재 상태, 인증 검증 요약, APPEAL/INQUIRY, cleanup, 운영 판정을 bounded history로 조합한다.
-- 상세 API와 case 혼입 방지·없는 case·완료 이력 테스트를 완료한다.
+- 전화번호 정규화·검증과 해당 필드만 갱신하는 command 경계를 추가한다.
+- 수정 권한, 정상 변경, 값 비우기, 잘못된 입력, 다른 회사 접근과 비대상 필드 불변을 focused test로 검증한다.
 
-### Step 3 — 운영자 판정
+각 step은 구현 workflow에서 상세 전략을 제시하고 승인받은 뒤 해당 step만 편집한다. Step별로 focused validation과 `git diff --check`를 통과한 후 다음 step으로 이동한다.
 
-- 세 decision policy와 transaction을 구현한다.
-- 정상 전이, 허용되지 않은 조합, stale revision, replay, idempotency 충돌, rollback을 검증한다.
-- KEEP cleanup 재사용, REQUIRE 7일 재검토, CANCEL 원자 복구와 membership/invitation 종료를 검증한다.
+## allowed_files
+
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/input/companyprofile/**`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/port/out/companyprofile/**`
+- `mate-api/src/main/java/kr/co/mate/mate_api/application/service/companyprofile/**`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/input/web/companyprofile/**`
+- `mate-api/src/main/java/kr/co/mate/mate_api/adapter/out/persistence/companyprofile/**`
+- 대응하는 `mate-api/src/test/**/companyprofile/**`
+- 계약 검증에 필요한 OpenAPI test
+- `implementation_plan.md`
+
+새 책임 때문에 다른 경로가 실제로 필요하면 구현 전에 계획을 갱신하고 승인을 다시 받는다. DB migration과 다른 repository 변경은 허용하지 않는다.
 
 ## non_goals
 
-- 사용자 신고 접수 API와 화면
-- 운영자가 구성원별 merge 결과를 결정하는 기능
-- 범용 workflow/state-machine/event-sourcing/audit framework
-- 회사·구성원 전체 snapshot
-- 문서 보관 기간 정책 변경
-- mate-admin 구현
+- 사업자등록번호, 회사명, 대표자명, 공식 주소 등 인증 기반 정보의 직접 수정
+- 회사 정보 최신화·변경 제안 workflow 변경
+- 시공능력·공공 인증·공사실적·희망 입찰 금액 API 변경
+- 회사 서류함 목록
+- 팀원 관리, 회사 합치기, 알림, 계정 설정
+- 거대한 마이페이지 overview API
+- `mate-frontend`, `mate-web-reference` 변경
 
 ## risk_checks
 
-- 응답 지연 사건에서 인증 취소가 거부되는가
-- REQUIRE가 기존 member decision과 권한 초안을 바꾸지 않는가
-- KEEP과 expiry worker가 동시에 실행되어도 cleanup이 중복되지 않는가
-- CANCEL 후 활성 verified company는 0, 활성 source unverified company는 1이고 identity pointer가 일치하는가
-- soft delete된 회사 membership이 남아 계정의 새 소속을 막지 않는가
-- 문의·답변·문서 정보가 로그와 오류 응답에 노출되지 않는가
+- 주 업종 이력이 여러 건이어도 current 주 업종 하나만 반환하는가
+- 정상 미인증 회사의 대표자명·주소·설립연도·주 업종이 없어도 기본 정보 조회가 실패하지 않는가
+- 조회 권한과 수정 권한이 서로 잘못 대체되지 않는가
+- 전화번호 수정이 공식 인증 정보나 주 업종을 함께 덮어쓰지 않는가
+- 다른 회사 ID로 정보 유무를 추측하거나 수정할 수 없는가
+- 기존 회사 프로필 query와 manual update 책임이 한 service나 adapter에 과도하게 몰리지 않는가
 
 ## validation
 
-Coding step에서는 관련 focused test와 `git diff --check`만 실행한다.
+Coding step에서는 새 계약과 직접 회귀에 해당하는 focused test만 실행한다.
 
 ```bash
-.agents/bin/gradle-safe test --tests '*CompanyRegistrationDispute*Test'
+.agents/bin/gradle-safe test --tests '*CompanyBasicProfile*Test' --tests '*CompanyProfileQueryControllerTest'
 ```
 
-Step 3에서는 기존 cleanup·merge·membership 회귀를 함께 확인한다.
+정확한 test class 이름은 구현 전략에서 기존 naming에 맞춰 확정한다. 모든 Backend Gradle 명령은 `.agents/bin/gradle-safe`로만 실행한다.
 
-```bash
-.agents/bin/gradle-safe test --tests '*CompanyRegistrationDispute*Test' --tests '*CompanyMergeExpiry*Test' --tests '*CompanyMergeFinalize*Test' --tests '*CompanyMembership*Test'
-```
+전체 `clean build`, 전체 test, ktlint와 JaCoCo는 coding step마다 반복하지 않고 inspect workflow에서 한 번 수행한다.
 
-전체 build·ktlint·JaCoCo 검증은 inspect workflow에서만 수행한다.
+## rollback
+
+- 신규 조회·연락처 endpoint와 그 전용 port/service/adapter를 제거하면 기존 API와 DB 상태로 즉시 돌아간다.
+- schema 변경이 없으므로 migration rollback이나 backfill은 없다.
 
 ## 승인
 
-- 전체 제품 계약과 네 세부 결정은 2026-08-27 총괄 대화에서 승인됨.
-- 구현 workflow는 전체 strategy와 각 coding step 상세 전략을 별도로 제시하고 승인받은 뒤 해당 step만 편집한다.
+- MAT-158 마이페이지 범위와 권한 경계는 총괄 대화에서 합의했다.
+- 증빙 교체는 현재 동일 사업자 identity의 검증 문서 교체이며, 문서 OCR 값으로 회사 기본 정보를 바꾸는 기능은 포함하지 않는다는 정정을 반영했다.
+- MAT-159 계획은 2026-08-28 사용자 승인을 받았다.

@@ -1,0 +1,215 @@
+package kr.co.mate.mate_api.adapter.input.web.companyprofile
+
+import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationCommand
+import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationUseCase
+import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyBasicProfileAddressResult
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyBasicProfilePrimaryIndustryResult
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyBasicProfileResult
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyContactInformationUpdateResult
+import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasicProfileCommand
+import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasicProfileUseCase
+import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyContactInformationCommand
+import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyContactInformationUseCase
+import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
+import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
+import kr.co.mate.mate_api.global.config.SecurityConfig
+import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
+import org.assertj.core.api.Assertions.assertThat
+import org.hamcrest.Matchers.nullValue
+import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.any
+import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.verifyNoInteractions
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.context.annotation.Import
+import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
+import org.springframework.test.context.TestPropertySource
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.time.OffsetDateTime
+import java.util.UUID
+
+@WebMvcTest(CompanyBasicProfileController::class)
+@AutoConfigureMockMvc
+@Import(SecurityConfig::class, AuthenticationCorsConfiguration::class, UserApiSecurityConfiguration::class)
+@TestPropertySource(
+    properties = [
+        "mate.internal-api.ingestion-token=operations-token",
+        "mate.internal-api.token-required=true",
+        "mate.auth.http.frontend-origin=https://app.mate.example",
+        "mate.auth.http.refresh-cookie-secure=true",
+        "mate.auth.http.refresh-origin-required=true",
+    ],
+)
+class CompanyBasicProfileControllerTest {
+    @Autowired
+    private lateinit var mockMvc: MockMvc
+
+    @MockitoBean
+    private lateinit var authentication: AccessAuthenticationUseCase
+
+    @MockitoBean
+    private lateinit var useCase: GetCompanyBasicProfileUseCase
+
+    @MockitoBean
+    private lateinit var updateContactInformation: UpdateCompanyContactInformationUseCase
+
+    @Test
+    fun `JWT가 없으면 기본 profile use case 전에 401이다`() {
+        mockMvc.perform(get(PATH)).andExpect(status().isUnauthorized)
+
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
+    fun `저장된 기본 정보와 current 주 업종을 no-store CommonResponse로 반환한다`() {
+        givenAuthentication()
+        doAnswer { RESULT }.`when`(useCase).get(anyCommand())
+
+        mockMvc
+            .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $TOKEN"))
+            .andExpect(status().isOk)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.data.companyId").value(COMPANY_ID))
+            .andExpect(jsonPath("$.data.companyName").value("메이트건설"))
+            .andExpect(jsonPath("$.data.businessNumber").value("1234567890"))
+            .andExpect(jsonPath("$.data.representativeName").value(nullValue()))
+            .andExpect(jsonPath("$.data.verificationStatus").value("UNVERIFIED"))
+            .andExpect(jsonPath("$.data.address.zipCode").value("04524"))
+            .andExpect(jsonPath("$.data.address.detailAddress").value(nullValue()))
+            .andExpect(jsonPath("$.data.telephoneNumber").value("02-1234-5678"))
+            .andExpect(jsonPath("$.data.establishedYear").value(nullValue()))
+            .andExpect(jsonPath("$.data.primaryIndustry.code").value("4989"))
+            .andExpect(jsonPath("$.data.primaryIndustry.name").value("지반조성ㆍ포장공사업"))
+            .andExpect(jsonPath("$.data.updatedAt").value("2026-08-28T10:00:00+09:00"))
+    }
+
+    @Test
+    fun `주소와 주 업종이 없으면 null로 반환한다`() {
+        givenAuthentication()
+        doAnswer { RESULT.copy(address = null, primaryIndustry = null) }.`when`(useCase).get(anyCommand())
+
+        mockMvc
+            .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $TOKEN"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.address").value(nullValue()))
+            .andExpect(jsonPath("$.data.primaryIndustry").value(nullValue()))
+    }
+
+    @Test
+    fun `JWT가 없으면 연락처 수정 use case 전에 401이다`() {
+        mockMvc
+            .perform(
+                patch(CONTACT_PATH)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"telephoneNumber":"02-1234-5678"}"""),
+            ).andExpect(status().isUnauthorized)
+
+        verifyNoInteractions(updateContactInformation)
+    }
+
+    @Test
+    fun `전화번호 raw 값을 command로 전달하고 저장 결과만 no-store로 반환한다`() {
+        givenAuthentication()
+        doAnswer { invocation ->
+            val command = invocation.getArgument<UpdateCompanyContactInformationCommand>(0)
+            assertThat(command.accountId).isEqualTo(PRINCIPAL.accountId)
+            assertThat(command.companyId).isEqualTo(COMPANY_ID)
+            assertThat(command.rawTelephoneNumber).isEqualTo(" 02-1234-5678 ")
+            CONTACT_RESULT
+        }.`when`(updateContactInformation).update(anyUpdateCommand())
+
+        mockMvc
+            .perform(
+                patch(CONTACT_PATH)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $TOKEN")
+                    .content("""{"telephoneNumber":" 02-1234-5678 "}"""),
+            ).andExpect(status().isOk)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.data.telephoneNumber").value("02-1234-5678"))
+            .andExpect(jsonPath("$.data.updatedAt").value("2026-08-28T11:00:00+09:00"))
+            .andExpect(jsonPath("$.data.companyId").doesNotExist())
+    }
+
+    @Test
+    fun `explicit null은 비우기 요청으로 전달하고 key 누락은 binding 400이다`() {
+        givenAuthentication()
+        doAnswer { invocation ->
+            val command = invocation.getArgument<UpdateCompanyContactInformationCommand>(0)
+            assertThat(command.rawTelephoneNumber).isNull()
+            CONTACT_RESULT.copy(telephoneNumber = null)
+        }.`when`(updateContactInformation).update(anyUpdateCommand())
+
+        mockMvc
+            .perform(
+                patch(CONTACT_PATH)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $TOKEN")
+                    .content("""{"telephoneNumber":null}"""),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.telephoneNumber").value(nullValue()))
+
+        mockMvc
+            .perform(
+                patch(CONTACT_PATH)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $TOKEN")
+                    .content("{}"),
+            ).andExpect(status().isBadRequest)
+    }
+
+    private fun givenAuthentication() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+    }
+
+    private fun anyAccessCommand(): AccessAuthenticationCommand {
+        any<AccessAuthenticationCommand>()
+        return AccessAuthenticationCommand("placeholder")
+    }
+
+    private fun anyCommand(): GetCompanyBasicProfileCommand {
+        any<GetCompanyBasicProfileCommand>()
+        return GetCompanyBasicProfileCommand(1, 1)
+    }
+
+    private fun anyUpdateCommand(): UpdateCompanyContactInformationCommand {
+        any<UpdateCompanyContactInformationCommand>()
+        return UpdateCompanyContactInformationCommand(1, 1, null)
+    }
+
+    private companion object {
+        const val TOKEN = "header.payload.signature"
+        const val COMPANY_ID = 77L
+        const val PATH = "/api/v1/companies/$COMPANY_ID"
+        const val CONTACT_PATH = "$PATH/contact-information"
+        val PRINCIPAL = AccountPrincipal(42, UUID.fromString("20000000-0000-0000-0000-000000000159"))
+        val RESULT =
+            CompanyBasicProfileResult(
+                companyId = COMPANY_ID,
+                companyName = "메이트건설",
+                businessNumber = "1234567890",
+                representativeName = null,
+                verificationStatus = CompanyVerificationStatus.UNVERIFIED,
+                address = CompanyBasicProfileAddressResult("04524", "서울시 중구", null),
+                telephoneNumber = "02-1234-5678",
+                establishedYear = null,
+                primaryIndustry = CompanyBasicProfilePrimaryIndustryResult("4989", "지반조성ㆍ포장공사업"),
+                updatedAt = OffsetDateTime.parse("2026-08-28T10:00:00+09:00"),
+            )
+        val CONTACT_RESULT =
+            CompanyContactInformationUpdateResult(
+                telephoneNumber = "02-1234-5678",
+                updatedAt = OffsetDateTime.parse("2026-08-28T11:00:00+09:00"),
+            )
+    }
+}
