@@ -28,7 +28,7 @@ class CompanyDocumentOcrExecutionCommand(
 
 /** Mate AI 응답을 검증한 뒤 Backend가 처리할 수 있게 나눈 성공 결과와 실패 이유다. */
 sealed interface CompanyDocumentOcrExecutionOutcome {
-    /** 공식 사업자등록증명에서 사업자번호·대표자명·개업일·발급일을 모두 확인한 결과다. */
+    /** 공식 사업자등록증명에서 사업자번호·회사명·대표자명·개업일·사업장 주소·발급일을 모두 확인한 결과다. */
     class Succeeded(
         val identity: CompanyDocumentOcrExecutionIdentity,
         val detectedContentType: String,
@@ -65,11 +65,13 @@ class CompanyDocumentOcrExecutionIdentity(
         "CompanyDocumentOcrExecutionIdentity(ocrJobId=$ocrJobId, documentId=$documentId, versionId=$versionId, sha256=[REDACTED])"
 }
 
-/** 성공한 사업자등록증명에서 형식 검증을 마친 필수 네 필드다. */
+/** 성공한 사업자등록증명에서 형식 검증을 마친 필수 여섯 필드다. */
 class CompanyDocumentOcrFields(
     val businessNumber: CompanyDocumentOcrField,
+    val companyName: CompanyDocumentOcrTextField,
     val representativeName: CompanyDocumentOcrField,
     val openingDate: CompanyDocumentOcrField,
+    val businessAddress: CompanyDocumentOcrTextField,
     val issueDate: CompanyDocumentOcrDateField,
 ) {
     override fun toString(): String = "CompanyDocumentOcrFields([REDACTED])"
@@ -81,6 +83,21 @@ class CompanyDocumentOcrField(
     val confidence: BigDecimal,
 ) {
     override fun toString(): String = "CompanyDocumentOcrField(confidence=$confidence, value=[REDACTED])"
+}
+
+/** 외부 응답의 문구와 Backend가 비교·저장에 사용할 정규화값, 신뢰도와 판독 출처다. */
+class CompanyDocumentOcrTextField(
+    val rawValue: String,
+    val normalizedValue: String,
+    val confidence: BigDecimal,
+    val provenance: CompanyDocumentOcrFieldProvenance,
+) {
+    override fun toString(): String = "CompanyDocumentOcrTextField(confidence=$confidence, provenance=$provenance, value=[REDACTED])"
+}
+
+/** 회사명과 사업장 주소가 사업자등록증명 OCR에서 나온 값임을 영속 경계까지 전달한다. */
+enum class CompanyDocumentOcrFieldProvenance {
+    BUSINESS_REGISTRATION_CERTIFICATE_OCR,
 }
 
 /** 외부 응답에서 형식 검증을 마친 발급일과 신뢰도다. */

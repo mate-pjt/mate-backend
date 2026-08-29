@@ -55,19 +55,38 @@ class CompanyDocumentProcessingServiceTest {
     }
 
     @Test
-    fun `OCR 성공 polling은 소유자에게 세 필드만 반환하고 진단 문자열에서는 값을 숨긴다`() {
+    fun `OCR 성공 polling은 소유자에게 증명서 필드를 반환하고 진단 문자열에서는 값을 숨긴다`() {
         val snapshot =
             snapshot(CompanyDocumentVersionStatus.OCR_SUCCEEDED).copyWithFields(
-                BusinessRegistrationExtractedFields("1234567891", "테스트대표", "20200101"),
+                BusinessRegistrationExtractedFields(
+                    "1234567891",
+                    "주식회사 테스트",
+                    "테스트대표",
+                    "20200101",
+                    "서울특별시 중구 세종대로 110",
+                ),
             )
         persistence.snapshot = snapshot
 
         val result = service.get(GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
 
         assertThat(result.extractedFields?.businessNumber).isEqualTo("1234567891")
+        assertThat(result.extractedFields?.companyName).isEqualTo("주식회사 테스트")
         assertThat(result.extractedFields?.representativeName).isEqualTo("테스트대표")
         assertThat(result.extractedFields?.openingDate).isEqualTo("20200101")
-        assertThat(result.toString()).doesNotContain("1234567891", "테스트대표", "20200101")
+        assertThat(result.extractedFields?.businessAddress).isEqualTo("서울특별시 중구 세종대로 110")
+        assertThat(result.toString())
+            .doesNotContain("1234567891", "주식회사 테스트", "테스트대표", "20200101", "서울특별시 중구 세종대로 110")
+    }
+
+    @Test
+    fun `legacy OCR 성공 snapshot에 회사 기본정보가 없으면 VERSION_CONFLICT로 안전하게 거절한다`() {
+        persistence.snapshot = snapshot(CompanyDocumentVersionStatus.OCR_SUCCEEDED)
+
+        assertThatThrownBy { service.get(GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID)) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyDocumentErrorCode.VERSION_CONFLICT)
+            }
     }
 
     @Test
@@ -115,7 +134,7 @@ class CompanyDocumentProcessingServiceTest {
                 CompanyDocumentVersionStatus.VERIFICATION_FAILED,
                 NOW.plusMinutes(10),
                 "NTS_UNAVAILABLE",
-                BusinessRegistrationExtractedFields("1234567891", "테스트대표", "20200101"),
+                extractedFields(),
             )
 
         val result = service.get(GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
@@ -131,7 +150,7 @@ class CompanyDocumentProcessingServiceTest {
         persistence.snapshot =
             snapshot(
                 CompanyDocumentVersionStatus.COMPANY_CONFIRMATION_REQUIRED,
-                fields = BusinessRegistrationExtractedFields("1234567891", "테스트대표", "20200101"),
+                fields = extractedFields(),
                 proposalId = proposalId,
             )
 
@@ -214,6 +233,15 @@ class CompanyDocumentProcessingServiceTest {
             fields,
             current = current,
             canViewOriginal = canViewOriginal,
+        )
+
+    private fun extractedFields() =
+        BusinessRegistrationExtractedFields(
+            "1234567891",
+            "주식회사 테스트",
+            "테스트대표",
+            "20200101",
+            "서울특별시 중구 세종대로 110",
         )
 
     private class FakePersistence : CompanyDocumentProcessingPersistencePort {

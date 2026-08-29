@@ -25,7 +25,7 @@ import java.util.UUID
 class CompanyRegistrationController(
     private val registerUseCase: RegisterVerifiedCompanyUseCase,
 ) {
-    /** 사업자번호·대표자명·개업일은 받지 않고 persistence의 공식 snapshot만 사용한다. */
+    /** 증명서 기본정보는 받지 않고 persistence가 잠근 동일 OCR revision의 공식 snapshot만 사용한다. */
     @PostMapping(consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
     fun register(
         @AuthenticationPrincipal principal: AccountPrincipal,
@@ -41,9 +41,6 @@ class CompanyRegistrationController(
                     proposalRevision = request.revision,
                     documentId = request.documentId,
                     versionId = request.versionId,
-                    companyName = request.companyName,
-                    baseAddress = request.baseAddress,
-                    detailAddress = request.detailAddress,
                     telephoneNumber = request.telephoneNumber,
                     primaryIndustryCode = request.primaryIndustryCode,
                     preferredBidNoticeAmountRange = request.preferredBidNoticeAmountRange,

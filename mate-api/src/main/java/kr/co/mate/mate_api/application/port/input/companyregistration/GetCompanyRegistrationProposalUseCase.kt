@@ -28,19 +28,27 @@ class CompanyRegistrationProposalResult(
     val businessNumber: String,
     val representativeName: String,
     val openingDate: String,
-    val companyName: String?,
-    val baseAddress: String?,
+    val companyName: String,
+    val baseAddress: String,
     val detailAddress: String?,
     val telephoneNumber: String?,
     val primaryIndustry: CompanyRegistrationProposalPrimaryIndustryResult?,
     val primaryIndustrySelectionRequired: Boolean,
     val companyProfile: SignupCompanyProfileResult,
+    val publicInformationComparison: CompanyRegistrationPublicInformationComparisonResult? = null,
     val conflict: CompanyRegistrationConflictResult? = null,
 ) {
     override fun toString(): String =
         "CompanyRegistrationProposalResult(proposalId=$proposalId, revision=$revision, " +
             "documentId=$documentId, versionId=$versionId, values=[REDACTED])"
 }
+
+/** 증명서 기본정보와 나라장터 공개값의 안내용 차이이며 저장값 선택에는 관여하지 않는다. */
+data class CompanyRegistrationPublicInformationComparisonResult(
+    val source: SignupCompanyProfileSource,
+    val companyNameDiffers: Boolean?,
+    val businessAddressDiffers: Boolean?,
+)
 
 /** 같은 사업자번호의 미인증 회사가 있을 때 선택에 필요한 최소 공개 정보다. */
 data class CompanyRegistrationConflictResult(

@@ -4,7 +4,6 @@ import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseSummary
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
-import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
@@ -24,7 +23,7 @@ interface CompanyRegistrationPersistencePort {
     fun register(command: RegisterVerifiedCompanyPersistenceCommand): CompanyRegistrationPersistenceOutcome
 }
 
-/** 사용자 확인 profile·희망 공고 금액대와 수정 불가능 proposal 식별자를 분리한 회사 등록 입력이다. */
+/** 증명서 밖의 보강정보·사용자 선택값과 수정 불가능 proposal 식별자를 분리한 회사 등록 입력이다. */
 data class RegisterVerifiedCompanyPersistenceCommand(
     val accountId: Long,
     val idempotencyKey: UUID,
@@ -33,9 +32,7 @@ data class RegisterVerifiedCompanyPersistenceCommand(
     val proposalRevision: CompanyRegistrationProposalRevision,
     val documentId: UUID,
     val versionId: UUID,
-    val confirmedProfile: CompanyRegistrationConfirmedProfile,
-    /** 사용자 확인 주소가 현재 지역 마스터에서 하나로 확정된 경우의 지역 ID다. */
-    val regionId: Long?,
+    val telephoneNumber: String?,
     val requestedPrimaryIndustryCode: CompanyRegistrationPrimaryIndustryCode,
     val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
     val positionSelection: CompanyRegistrationPositionSelection,
@@ -45,7 +42,9 @@ data class RegisterVerifiedCompanyPersistenceCommand(
 ) {
     init {
         require(accountId > 0L) { "Company registration account ID must be positive" }
-        require(regionId == null || regionId > 0L) { "Company registration region ID must be positive" }
+        require(telephoneNumber == null || telephoneNumber.length <= 30) {
+            "Company registration telephone number exceeds storage limit"
+        }
     }
 
     override fun toString(): String =

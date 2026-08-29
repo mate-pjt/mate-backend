@@ -72,7 +72,7 @@ class CompanyRegistrationControllerTest {
     }
 
     @Test
-    fun `ACTIVE Account는 확인 profile로 회사와 최초 ADMIN을 201 생성한다`() {
+    fun `ACTIVE Account는 증명서 밖 보강정보와 선택값으로 회사와 최초 ADMIN을 201 생성한다`() {
         givenAuthentication()
         var received: RegisterVerifiedCompanyCommand? = null
         doAnswer { invocation ->
@@ -112,6 +112,7 @@ class CompanyRegistrationControllerTest {
         assertThat(received?.proposalId).isEqualTo(PROPOSAL_ID)
         assertThat(received?.documentId).isEqualTo(DOCUMENT_ID)
         assertThat(received?.versionId).isEqualTo(VERSION_ID)
+        assertThat(received?.telephoneNumber).isEqualTo("02-0000-0000")
         assertThat(received?.primaryIndustryCode).isEqualTo("4991")
         assertThat(received?.preferredBidNoticeAmountRange)
             .isEqualTo(PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION)
@@ -226,7 +227,7 @@ class CompanyRegistrationControllerTest {
     }
 
     @Test
-    fun `필수 회사명과 업종 code가 blank이면 use case 전에 400을 반환한다`() {
+    fun `필수 업종 code가 blank이면 use case 전에 400을 반환한다`() {
         givenAuthentication()
 
         mockMvc
@@ -235,7 +236,7 @@ class CompanyRegistrationControllerTest {
                     .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
                     .header("Idempotency-Key", IDEMPOTENCY_KEY)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .content(REQUEST.replace("(주)테스트건설", " ").replace("4991", " ")),
+                    .content(REQUEST.replace("4991", " ")),
             ).andExpect(status().isBadRequest)
 
         verifyNoInteractions(registerUseCase)
@@ -259,9 +260,6 @@ class CompanyRegistrationControllerTest {
             1,
             UUID.randomUUID(),
             UUID.randomUUID(),
-            "회사",
-            null,
-            null,
             null,
             "4991",
             null,
@@ -285,9 +283,6 @@ class CompanyRegistrationControllerTest {
               "documentId":"$DOCUMENT_ID",
               "versionId":"$VERSION_ID",
               "revision":1,
-              "companyName":"(주)테스트건설",
-              "baseAddress":"서울특별시 테스트구",
-              "detailAddress":null,
               "telephoneNumber":"02-0000-0000",
               "primaryIndustryCode":"4991",
               "representative":true,

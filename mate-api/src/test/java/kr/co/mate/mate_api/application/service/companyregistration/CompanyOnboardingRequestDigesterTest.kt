@@ -2,7 +2,6 @@ package kr.co.mate.mate_api.application.service.companyregistration
 
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
-import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
@@ -16,34 +15,34 @@ class CompanyOnboardingRequestDigesterTest {
     private val digester = CompanyOnboardingRequestDigester()
 
     @Test
-    fun `등록 digest는 trim과 blank optional을 같은 canonical payload로 처리한다`() {
-        val first = digest(CompanyRegistrationConfirmedProfile(" 회사 ", " 주소 ", " ", null))
-        val second = digest(CompanyRegistrationConfirmedProfile("회사", "주소", null, "  "))
+    fun `등록 digest는 정규화된 null 전화번호를 같은 canonical payload로 처리한다`() {
+        val first = digest(null)
+        val second = digest(null)
 
         assertThat(first).isEqualTo(second)
     }
 
     @Test
-    fun `등록 digest는 proposal identity와 확인 profile 및 업종 code 변화에 모두 민감하다`() {
-        val baseline = digest(PROFILE)
+    fun `등록 digest는 proposal identity와 전화번호 및 업종 code 변화에 모두 민감하다`() {
+        val baseline = digest(null)
 
-        assertThat(digest(PROFILE, proposalId = UUID.randomUUID())).isNotEqualTo(baseline)
-        assertThat(digest(PROFILE, revision = 2)).isNotEqualTo(baseline)
-        assertThat(digest(CompanyRegistrationConfirmedProfile("다른 회사", "주소", null, null))).isNotEqualTo(baseline)
-        assertThat(digest(PROFILE, industryCode = "1440")).isNotEqualTo(baseline)
+        assertThat(digest(null, proposalId = UUID.randomUUID())).isNotEqualTo(baseline)
+        assertThat(digest(null, revision = 2)).isNotEqualTo(baseline)
+        assertThat(digest("02-0000-0000")).isNotEqualTo(baseline)
+        assertThat(digest(null, industryCode = "1440")).isNotEqualTo(baseline)
     }
 
     @Test
     fun `대표자 선택과 custom 직급은 서로 다른 등록 요청으로 구분한다`() {
-        assertThat(digest(PROFILE, representative = true))
-            .isNotEqualTo(digest(PROFILE, representative = false, positionName = "사원"))
+        assertThat(digest(null, representative = true))
+            .isNotEqualTo(digest(null, representative = false, positionName = "사원"))
     }
 
     @Test
     fun `충돌 선택은 기존 무선택 요청과 두 등록 방식을 서로 다른 digest로 구분한다`() {
-        val withoutChoice = digest(PROFILE)
-        val reuse = digest(PROFILE, conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING)
-        val create = digest(PROFILE, conflictChoice = CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED)
+        val withoutChoice = digest(null)
+        val reuse = digest(null, conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING)
+        val create = digest(null, conflictChoice = CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED)
 
         assertThat(reuse).isNotEqualTo(withoutChoice)
         assertThat(create).isNotEqualTo(withoutChoice)
@@ -52,11 +51,11 @@ class CompanyOnboardingRequestDigesterTest {
 
     @Test
     fun `선호가 있는 등록 digest만 v2에서 enum 변경을 구분한다`() {
-        val withoutPreference = digest(PROFILE)
-        val any = digest(PROFILE, preference = PreferredBidNoticeAmountRange.ANY)
+        val withoutPreference = digest(null)
+        val any = digest(null, preference = PreferredBidNoticeAmountRange.ANY)
         val specific =
             digest(
-                PROFILE,
+                null,
                 preference = PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION,
             )
 
@@ -66,7 +65,7 @@ class CompanyOnboardingRequestDigesterTest {
     }
 
     private fun digest(
-        profile: CompanyRegistrationConfirmedProfile,
+        telephoneNumber: String?,
         proposalId: UUID = PROPOSAL_ID,
         revision: Int = 1,
         industryCode: String = "4991",
@@ -81,7 +80,7 @@ class CompanyOnboardingRequestDigesterTest {
                 CompanyRegistrationProposalRevision(revision),
                 DOCUMENT_ID,
                 VERSION_ID,
-                profile,
+                telephoneNumber,
                 CompanyRegistrationPrimaryIndustryCode.of(industryCode),
                 preference,
                 CompanyRegistrationPositionSelection(
@@ -95,6 +94,5 @@ class CompanyOnboardingRequestDigesterTest {
         val PROPOSAL_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000064")
         val DOCUMENT_ID: UUID = UUID.fromString("20000000-0000-0000-0000-000000000064")
         val VERSION_ID: UUID = UUID.fromString("30000000-0000-0000-0000-000000000064")
-        val PROFILE = CompanyRegistrationConfirmedProfile("회사", "주소", null, null)
     }
 }

@@ -13,18 +13,21 @@ import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnri
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
 import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.domain.company.CompanyAddressRegionSelectionPolicy
 import kr.co.mate.mate_api.domain.company.enums.CompanyType
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseSummary
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolution
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolutionFailure
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolutionPolicy
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryRequirement
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustrySource
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationRequestDigestPolicy
 import kr.co.mate.mate_api.generated.jooq.tables.records.AccountBusinessConnectionsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.records.BusinessRegistrationVerificationResultsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
@@ -70,8 +73,11 @@ class CompanyRegistrationPersistenceAdapter(
     private val conflictWriter: CompanyRegistrationConflictWriter,
     private val conflictFactReader: CompanyRegistrationConflictFactReader,
     private val primaryConfirmationWriter: CompanyIndustryPrimaryConfirmationWriter,
+    private val regionCandidateReader: CompanyRegionAddressCandidateReader,
 ) : CompanyRegistrationPersistencePort {
     private val conflictResolutionPolicy = CompanyRegistrationConflictResolutionPolicy()
+    private val addressRegionSelectionPolicy = CompanyAddressRegionSelectionPolicy()
+    private val requestDigestPolicy = CompanyRegistrationRequestDigestPolicy()
 
     /** 예상 가능한 충돌은 DB 작업 전체를 되돌린 뒤 호출자가 처리할 수 있는 결과로 바꾼다. */
     override fun register(command: RegisterVerifiedCompanyPersistenceCommand): CompanyRegistrationPersistenceOutcome =
@@ -94,7 +100,7 @@ class CompanyRegistrationPersistenceAdapter(
         if (accountStatus != AccountStatus.ACTIVE.name) abort(CompanyRegistrationPersistenceOutcome.AccountNotActive)
 
         tx.findRegistrationRequest(command.accountId, command.idempotencyKey)?.let { request ->
-            if (!request.matches(command)) abort(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
+            if (!tx.matches(request, command)) abort(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
             val membershipId =
                 required(
                     request[COMPANY_REGISTRATION_REQUESTS.MEMBERSHIP_ID],
@@ -135,6 +141,7 @@ class CompanyRegistrationPersistenceAdapter(
         if (current.identity.businessNumber != previewBusinessNumber) {
             abort(CompanyRegistrationPersistenceOutcome.StateConflict)
         }
+        val regionId = tx.resolveRegion(current.confirmedProfile.baseAddress, registeredAt.toLocalDate())
 
         tx.findUploaderActiveBusinessNumber(command.accountId)?.let { activeBusinessNumber ->
             if (activeBusinessNumber != current.identity.businessNumber.value) {
@@ -175,6 +182,8 @@ class CompanyRegistrationPersistenceAdapter(
                     tx.createVerifiedCompanyResult(
                         command = command,
                         identity = current.identity,
+                        confirmedProfile = current.confirmedProfile,
+                        regionId = regionId,
                         selectedIndustry = selectedIndustry,
                         lockedPromotion = lockedPromotion,
                         sourceCompanyId = registrationPlan.sourceCompanyId,
@@ -184,6 +193,8 @@ class CompanyRegistrationPersistenceAdapter(
                     tx.convertExistingCompanyResult(
                         command = command,
                         identity = current.identity,
+                        confirmedProfile = current.confirmedProfile,
+                        regionId = regionId,
                         selectedIndustry = selectedIndustry,
                         existingMembership = registrationPlan.company,
                         addInitiatorMembership = false,
@@ -194,6 +205,8 @@ class CompanyRegistrationPersistenceAdapter(
                     tx.convertExistingCompanyResult(
                         command = command,
                         identity = current.identity,
+                        confirmedProfile = current.confirmedProfile,
+                        regionId = regionId,
                         selectedIndustry = selectedIndustry,
                         existingMembership = null,
                         addInitiatorMembership = true,
@@ -307,12 +320,14 @@ class CompanyRegistrationPersistenceAdapter(
     private fun DSLContext.createVerifiedCompanyResult(
         command: RegisterVerifiedCompanyPersistenceCommand,
         identity: OfficialIdentity,
+        confirmedProfile: CompanyRegistrationConfirmedProfile,
+        regionId: Long?,
         selectedIndustry: ResolvedPrimaryIndustry,
         lockedPromotion: LockedCompanyRegistrationProfilePromotion?,
         sourceCompanyId: Long?,
         registeredAt: OffsetDateTime,
     ): RegistrationWriteResult {
-        val companyId = insertVerifiedCompany(command, identity, registeredAt)
+        val companyId = insertVerifiedCompany(command, identity, confirmedProfile, regionId, registeredAt)
         val membership =
             initialMembershipWriter.insert(
                 tx = this,
@@ -366,6 +381,8 @@ class CompanyRegistrationPersistenceAdapter(
     private fun DSLContext.convertExistingCompanyResult(
         command: RegisterVerifiedCompanyPersistenceCommand,
         identity: OfficialIdentity,
+        confirmedProfile: CompanyRegistrationConfirmedProfile,
+        regionId: Long?,
         selectedIndustry: ResolvedPrimaryIndustry,
         existingMembership: ExistingUnverifiedCompany?,
         addInitiatorMembership: Boolean,
@@ -380,8 +397,8 @@ class CompanyRegistrationPersistenceAdapter(
                 businessNumber = identity.businessNumber,
                 representativeName = identity.representativeName,
                 openingDate = identity.openingDate,
-                confirmedProfile = command.confirmedProfile,
-                regionId = command.regionId,
+                confirmedProfile = confirmedProfile,
+                regionId = regionId,
                 preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
                 versionId = command.versionId,
                 verifiedAt = registeredAt,
@@ -451,12 +468,51 @@ class CompanyRegistrationPersistenceAdapter(
             .and(COMPANY_REGISTRATION_REQUESTS.IDEMPOTENCY_KEY.eq(idempotencyKey))
             .fetchOne()
 
-    private fun Record.matches(command: RegisterVerifiedCompanyPersistenceCommand): Boolean =
-        this[COMPANY_REGISTRATION_REQUESTS.REQUEST_DIGEST]?.trim() == command.requestDigest.value &&
-            this[COMPANY_REGISTRATION_REQUESTS.PROPOSAL_ID] == command.proposalId.value &&
-            this[COMPANY_REGISTRATION_REQUESTS.PROPOSAL_REVISION] == command.proposalRevision.value &&
-            this[COMPANY_REGISTRATION_REQUESTS.DOCUMENT_ID] == command.documentId &&
-            this[COMPANY_REGISTRATION_REQUESTS.VERSION_ID] == command.versionId
+    /** 구조 식별자가 같으면 현재 digest를 우선 확인하고 rollout 이전 v3/v4 성공 row만 저장 profile로 재구성한다. */
+    private fun DSLContext.matches(
+        request: Record,
+        command: RegisterVerifiedCompanyPersistenceCommand,
+    ): Boolean {
+        if (
+            request[COMPANY_REGISTRATION_REQUESTS.PROPOSAL_ID] != command.proposalId.value ||
+            request[COMPANY_REGISTRATION_REQUESTS.PROPOSAL_REVISION] != command.proposalRevision.value ||
+            request[COMPANY_REGISTRATION_REQUESTS.DOCUMENT_ID] != command.documentId ||
+            request[COMPANY_REGISTRATION_REQUESTS.VERSION_ID] != command.versionId
+        ) {
+            return false
+        }
+        val storedDigest = request[COMPANY_REGISTRATION_REQUESTS.REQUEST_DIGEST]?.trim() ?: return false
+        if (storedDigest == command.requestDigest.value) return true
+
+        val companyId = request[COMPANY_REGISTRATION_REQUESTS.COMPANY_ID] ?: return false
+        val profileRecord =
+            select(COMPANIES.COMPANY_NAME, COMPANIES.BASE_ADDRESS, COMPANIES.DETAIL_ADDRESS)
+                .from(COMPANIES)
+                .where(COMPANIES.ID.eq(companyId))
+                .fetchOne() ?: return false
+        val legacyProfile =
+            runCatching {
+                CompanyRegistrationConfirmedProfile(
+                    companyName = profileRecord[COMPANIES.COMPANY_NAME] ?: return false,
+                    baseAddress = profileRecord[COMPANIES.BASE_ADDRESS],
+                    detailAddress = profileRecord[COMPANIES.DETAIL_ADDRESS],
+                    telephoneNumber = command.telephoneNumber,
+                )
+            }.getOrNull() ?: return false
+        return storedDigest ==
+            requestDigestPolicy
+                .legacyDigest(
+                    proposalId = command.proposalId,
+                    proposalRevision = command.proposalRevision,
+                    documentId = command.documentId,
+                    versionId = command.versionId,
+                    confirmedProfile = legacyProfile,
+                    primaryIndustryCode = command.requestedPrimaryIndustryCode,
+                    preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
+                    positionSelection = command.positionSelection,
+                    conflictChoice = command.conflictChoice,
+                ).value
+    }
 
     private fun Record.registrationMode(): CompanyRegistrationMode =
         runCatching {
@@ -577,6 +633,7 @@ class CompanyRegistrationPersistenceAdapter(
         val job =
             selectFrom(BUSINESS_REGISTRATION_VERIFICATION_JOBS)
                 .where(BUSINESS_REGISTRATION_VERIFICATION_JOBS.ID.eq(verificationJobId))
+                .forUpdate()
                 .fetchOne()
                 ?: abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
         if (
@@ -590,6 +647,7 @@ class CompanyRegistrationPersistenceAdapter(
         val ocr =
             selectFrom(BUSINESS_REGISTRATION_OCR_RESULTS)
                 .where(BUSINESS_REGISTRATION_OCR_RESULTS.ID.eq(ocrResultId))
+                .forUpdate()
                 .fetchOne()
                 ?: abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
         if (ocr.versionId != resultVersionId) abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
@@ -597,10 +655,46 @@ class CompanyRegistrationPersistenceAdapter(
         val businessNumber = verifiedBusinessNumber(ocr.businessNumberNormalized)
         val representativeName = ocr.representativeNameNormalized?.trim().orEmpty()
         val openingDate = verifiedOpeningDate(ocr.openingDateNormalized)
+        val companyName = ocr.companyNameNormalized?.trim().orEmpty()
+        val businessAddress = ocr.businessAddressNormalized?.trim().orEmpty()
         if (representativeName.isEmpty() || representativeName.length > 100) {
             abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
         }
-        return CurrentProposal(OfficialIdentity(businessNumber, representativeName, openingDate))
+        if (
+            companyName.isEmpty() ||
+            companyName.length > 200 ||
+            businessAddress.isEmpty() ||
+            businessAddress.length > 500 ||
+            ocr.companyNameProvenance != CERTIFICATE_OCR_PROVENANCE ||
+            ocr.businessAddressProvenance != CERTIFICATE_OCR_PROVENANCE
+        ) {
+            abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
+        }
+        val confirmedProfile =
+            try {
+                CompanyRegistrationConfirmedProfile(
+                    companyName = companyName,
+                    baseAddress = businessAddress,
+                    detailAddress = null,
+                    telephoneNumber = command.telephoneNumber,
+                )
+            } catch (_: IllegalArgumentException) {
+                abort(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
+            }
+        return CurrentProposal(
+            identity = OfficialIdentity(businessNumber, representativeName, openingDate),
+            confirmedProfile = confirmedProfile,
+        )
+    }
+
+    /** 잠근 OCR 주소를 같은 transaction snapshot의 현재 지역 마스터에 대조해 저장 region을 정한다. */
+    private fun DSLContext.resolveRegion(
+        baseAddress: String?,
+        referenceDate: LocalDate,
+    ): Long? {
+        val normalizedAddress = addressRegionSelectionPolicy.normalizeAddress(baseAddress) ?: return null
+        val candidates = regionCandidateReader.find(this, normalizedAddress, referenceDate)
+        return addressRegionSelectionPolicy.select(candidates)
     }
 
     private fun DSLContext.findUploaderActiveBusinessNumber(accountId: Long): String? =
@@ -745,17 +839,19 @@ class CompanyRegistrationPersistenceAdapter(
     private fun DSLContext.insertVerifiedCompany(
         command: RegisterVerifiedCompanyPersistenceCommand,
         identity: OfficialIdentity,
+        confirmedProfile: CompanyRegistrationConfirmedProfile,
+        regionId: Long?,
         registeredAt: OffsetDateTime,
     ): Long =
         insertInto(COMPANIES)
             .set(COMPANIES.TYPE, CompanyType.CLIENT.name)
-            .set(COMPANIES.COMPANY_NAME, command.confirmedProfile.companyName)
+            .set(COMPANIES.COMPANY_NAME, confirmedProfile.companyName)
             .set(COMPANIES.BUSINESS_NUMBER, identity.businessNumber.value)
             .set(COMPANIES.REPRESENTATIVE_NAME, identity.representativeName)
-            .set(COMPANIES.BASE_ADDRESS, command.confirmedProfile.baseAddress)
-            .set(COMPANIES.DETAIL_ADDRESS, command.confirmedProfile.detailAddress)
-            .set(COMPANIES.REGION_ID, command.regionId)
-            .set(COMPANIES.PHONE, command.confirmedProfile.telephoneNumber)
+            .set(COMPANIES.BASE_ADDRESS, confirmedProfile.baseAddress)
+            .set(COMPANIES.DETAIL_ADDRESS, confirmedProfile.detailAddress)
+            .set(COMPANIES.REGION_ID, regionId)
+            .set(COMPANIES.PHONE, confirmedProfile.telephoneNumber)
             .set(COMPANIES.PREFERRED_BID_NOTICE_AMOUNT_RANGE, command.preferredBidNoticeAmountRange?.name)
             .set(COMPANIES.OPENING_DATE, identity.openingDate)
             .set(COMPANIES.VERIFICATION_STATUS, VERIFIED_COMPANY_STATUS)
@@ -1038,6 +1134,7 @@ class CompanyRegistrationPersistenceAdapter(
 
     private data class CurrentProposal(
         val identity: OfficialIdentity,
+        val confirmedProfile: CompanyRegistrationConfirmedProfile,
     )
 
     private data class LockedBusinessIdentity(
@@ -1103,6 +1200,7 @@ class CompanyRegistrationPersistenceAdapter(
         const val ACTIVE_BUSINESS_STATUS = "ACTIVE"
         const val SUCCEEDED_JOB_STATUS = "SUCCEEDED"
         const val VERIFIED_COMPANY_STATUS = "VERIFIED"
+        const val CERTIFICATE_OCR_PROVENANCE = "BUSINESS_REGISTRATION_CERTIFICATE_OCR"
         val CURRENT_NARA_STATUSES = setOf("REGISTERED", "NOT_REGISTERED")
 
         const val COMPANY_VERIFIED_BUSINESS_NUMBER_UNIQUE = "uq_companies_active_verified_business_number"

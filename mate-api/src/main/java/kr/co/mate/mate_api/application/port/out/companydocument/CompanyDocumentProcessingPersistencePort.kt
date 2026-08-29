@@ -29,7 +29,7 @@ data class RequestCompanyDocumentOcrRetryPersistenceCommand(
     val requestedAt: OffsetDateTime,
 )
 
-/** 외부 저장 식별자와 OCR 원문 없이 선택된 version 상태와 허용된 세 필드만 담는다. */
+/** 외부 저장 식별자와 OCR 원문 없이 선택된 version 상태와 허용된 증명서 필드만 담는다. */
 class CompanyDocumentProcessingSnapshot(
     val documentId: UUID,
     val versionId: UUID,
@@ -64,8 +64,10 @@ class CompanyDocumentProcessingSnapshot(
 /** OCR_SUCCEEDED version에서만 소유자에게 노출하는 사업자등록증 필수값이다. */
 class BusinessRegistrationExtractedFields(
     val businessNumber: String,
+    val companyName: String,
     val representativeName: String,
     val openingDate: String,
+    val businessAddress: String,
 ) {
     override fun toString(): String = "BusinessRegistrationExtractedFields(values=[REDACTED])"
 }

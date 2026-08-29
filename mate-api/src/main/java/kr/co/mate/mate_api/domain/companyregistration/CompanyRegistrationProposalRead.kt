@@ -27,7 +27,7 @@ class CompanyRegistrationProposalIdentity(
     }
 }
 
-/** 나라장터 조회 시점에 저장한 nullable 회사 profile 제안값이다. */
+/** 증명서 OCR 회사명·전체 주소와 나라장터 전화번호를 출처별 정책에 맞춰 조립한 회사 profile이다. */
 class CompanyRegistrationProposalProfile(
     val companyName: String?,
     val baseAddress: String?,
@@ -41,6 +41,20 @@ class CompanyRegistrationProposalProfile(
     }
 
     override fun toString(): String = "CompanyRegistrationProposalProfile(values=[REDACTED])"
+}
+
+/** 증명서 기본정보와 비교할 나라장터 회사명·전체 주소의 선택적 snapshot이다. */
+class CompanyRegistrationProposalPublicInformation(
+    val companyName: String?,
+    val businessAddress: String?,
+) {
+    init {
+        listOf(companyName, businessAddress).forEach {
+            require(it == null || it.isNotBlank()) { "Public company information values must not be blank" }
+        }
+    }
+
+    override fun toString(): String = "CompanyRegistrationProposalPublicInformation(values=[REDACTED])"
 }
 
 /** 저장된 나라장터 주력 업종이 현재 active master와 정확히 일치할 때만 제공하는 한 건의 표시값이다. */
@@ -66,6 +80,7 @@ class CompanyRegistrationProposalReadSnapshot(
     val identity: CompanyRegistrationProposalIdentity,
     val profile: CompanyRegistrationProposalProfile,
     val primaryIndustry: CompanyRegistrationProposalPrimaryIndustry?,
+    val publicInformation: CompanyRegistrationProposalPublicInformation? = null,
 ) {
     init {
         require(state != CompanyRegistrationProposalReadState.CURRENT || revision != null) {

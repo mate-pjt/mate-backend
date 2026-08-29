@@ -70,7 +70,13 @@ class CompanyDocumentProcessingService(
         val fields =
             if (canViewOriginal && status in OCR_COMPLETED_STATUSES) {
                 extractedFields?.let {
-                    BusinessRegistrationFieldsResult(it.businessNumber, it.representativeName, it.openingDate)
+                    BusinessRegistrationFieldsResult(
+                        it.businessNumber,
+                        it.companyName,
+                        it.representativeName,
+                        it.openingDate,
+                        it.businessAddress,
+                    )
                 } ?: throw MateException(CompanyDocumentErrorCode.VERSION_CONFLICT)
             } else {
                 null

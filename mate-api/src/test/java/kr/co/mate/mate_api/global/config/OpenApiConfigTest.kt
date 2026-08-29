@@ -51,6 +51,43 @@ class OpenApiConfigTest {
     @Autowired
     private lateinit var requestMappingHandlerMapping: RequestMappingHandlerMapping
 
+    @DisplayName("회사 등록 OpenAPI는 증명서 법적 입력을 받지 않고 nullable 출처와 비교 결과를 노출한다")
+    @Test
+    fun apiDocs_companyRegistration_containsCertificateSourceContract() {
+        mockMvc
+            .perform(get("/v3/api-docs"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.components.schemas.CreateCompanyRegistrationRequest.properties.proposalId").exists())
+            .andExpect(jsonPath("$.components.schemas.CreateCompanyRegistrationRequest.properties.companyName").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.CreateCompanyRegistrationRequest.properties.baseAddress").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.CreateCompanyRegistrationRequest.properties.detailAddress").doesNotExist())
+            .andExpect(
+                jsonPath("$.components.schemas.CompanyRegistrationProposalResponse.required")
+                    .value(hasItems("companyName", "baseAddress")),
+            ).andExpect(
+                jsonPath("$.components.schemas.BusinessRegistrationFieldsResponse.required")
+                    .value(hasItems("companyName", "businessAddress")),
+            ).andExpect(
+                jsonPath(
+                    "$.components.schemas.CompanyRegistrationPublicInformationComparisonResponse.properties.source.type",
+                ).value("string"),
+            ).andExpect(
+                jsonPath(
+                    "$.components.schemas.CompanyRegistrationPublicInformationComparisonResponse.properties.companyNameDiffers.type",
+                ).value(containsInAnyOrder("boolean", "null")),
+            ).andExpect(
+                jsonPath(
+                    "$.components.schemas.CompanyRegistrationPublicInformationComparisonResponse.properties.businessAddressDiffers.type",
+                ).value(containsInAnyOrder("boolean", "null")),
+            ).andExpect(
+                jsonPath("$.components.schemas.SignupCompanyProfileResponse.properties.companyInformationSource.type")
+                    .value(containsInAnyOrder("string", "null")),
+            ).andExpect(
+                jsonPath("$.components.schemas.SignupCompanyProfileResponse.properties.telephoneNumberSource.type")
+                    .value(containsInAnyOrder("string", "null")),
+            )
+    }
+
     @DisplayName("회사 서류함 OpenAPI는 권한이 필요한 bounded page와 안전한 표시 metadata만 노출한다")
     @Test
     fun apiDocs_companyDocumentBox_containsFocusedContract() {

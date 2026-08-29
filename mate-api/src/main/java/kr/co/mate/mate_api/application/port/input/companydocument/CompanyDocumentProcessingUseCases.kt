@@ -60,8 +60,10 @@ class CompanyDocumentProcessingResult(
 
 class BusinessRegistrationFieldsResult(
     val businessNumber: String,
+    val companyName: String,
     val representativeName: String,
     val openingDate: String,
+    val businessAddress: String,
 ) {
     override fun toString(): String = "BusinessRegistrationFieldsResult(values=[REDACTED])"
 }

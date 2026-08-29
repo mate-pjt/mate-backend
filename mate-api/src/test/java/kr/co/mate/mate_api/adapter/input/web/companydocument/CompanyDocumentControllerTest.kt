@@ -38,6 +38,8 @@ import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyDocumentErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
 import org.assertj.core.api.Assertions.assertThat
 import org.hamcrest.Matchers.containsString
@@ -323,7 +325,7 @@ class CompanyDocumentControllerTest {
     }
 
     @Test
-    fun `ACTIVE JWT Account는 소유 문서의 OCR 성공 상태와 세 필드를 polling한다`() {
+    fun `ACTIVE JWT Account는 소유 문서의 OCR 성공 상태와 증명서 필드를 polling한다`() {
         doAnswer { PRINCIPAL }.`when`(accessAuthenticationUseCase).authenticate(anyAccessCommand())
         var received: GetCompanyDocumentProcessingCommand? = null
         doAnswer { invocation ->
@@ -339,7 +341,13 @@ class CompanyDocumentControllerTest {
                 null,
                 null,
                 OffsetDateTime.parse("2026-08-13T12:00:00+09:00"),
-                BusinessRegistrationFieldsResult("1234567891", "테스트대표", "20200101"),
+                BusinessRegistrationFieldsResult(
+                    "1234567891",
+                    "주식회사 테스트",
+                    "테스트대표",
+                    "20200101",
+                    "서울특별시 중구 세종대로 110",
+                ),
             )
         }.`when`(getProcessingUseCase).get(anyGetProcessingCommand())
 
@@ -351,13 +359,30 @@ class CompanyDocumentControllerTest {
                 ).andExpect(status().isOk)
                 .andExpect(jsonPath("$.data.status").value("OCR_SUCCEEDED"))
                 .andExpect(jsonPath("$.data.extractedFields.businessNumber").value("1234567891"))
+                .andExpect(jsonPath("$.data.extractedFields.companyName").value("주식회사 테스트"))
                 .andExpect(jsonPath("$.data.extractedFields.representativeName").value("테스트대표"))
                 .andExpect(jsonPath("$.data.extractedFields.openingDate").value("20200101"))
+                .andExpect(jsonPath("$.data.extractedFields.businessAddress").value("서울특별시 중구 세종대로 110"))
                 .andReturn()
 
         assertThat(received).isEqualTo(GetCompanyDocumentProcessingCommand(42L, DOCUMENT_ID))
         assertThat(response.response.contentAsString)
             .doesNotContain("storageBucket", "storageKey", "storageVersionId", "checksum", "confidence")
+    }
+
+    @Test
+    fun `legacy OCR 성공 row에 회사 기본정보가 없으면 polling은 409를 반환한다`() {
+        doAnswer { PRINCIPAL }.`when`(accessAuthenticationUseCase).authenticate(anyAccessCommand())
+        doAnswer { throw MateException(CompanyDocumentErrorCode.VERSION_CONFLICT) }
+            .`when`(getProcessingUseCase)
+            .get(anyGetProcessingCommand())
+
+        mockMvc
+            .perform(
+                get("/api/v1/company-documents/$DOCUMENT_ID")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"),
+            ).andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("COMPANY_DOCUMENT_VERSION_CONFLICT"))
     }
 
     @Test

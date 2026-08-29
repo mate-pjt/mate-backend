@@ -24,6 +24,7 @@ class SignupCompanyProfileResult(
     val primaryIndustrySource: SignupCompanyProfileSource?,
     val capability: SignupCompanyCapabilityResult,
     val certifications: Map<ProcurementCompanyCertificationType, SignupCompanyCertificationResult>,
+    val telephoneNumberSource: SignupCompanyProfileSource? = companyInformationSource,
 ) {
     init {
         require(certifications.keys == ProcurementCompanyCertificationType.entries.toSet()) {

@@ -398,6 +398,11 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
         assertThat(snapshot?.identity?.businessNumber?.value).isEqualTo("1234567891")
         assertThat(snapshot?.identity?.representativeName).isEqualTo("테스트대표")
         assertThat(snapshot?.identity?.openingDate).isEqualTo("20200101")
+        assertThat(snapshot?.profile?.companyName).isEqualTo("증명서 테스트건설")
+        assertThat(snapshot?.profile?.baseAddress).isEqualTo("서울특별시 중구 세종대로 110")
+        assertThat(snapshot?.profile?.detailAddress).isNull()
+        assertThat(snapshot?.publicInformation?.companyName).isEqualTo("(주)테스트건설")
+        assertThat(snapshot?.publicInformation?.businessAddress).isEqualTo("서울특별시 테스트구 상세주소")
         assertThat(snapshot?.primaryIndustry?.code).isEqualTo(REPRESENTATIVE_INDUSTRY_CODE)
         assertThat(snapshot?.primaryIndustry?.name).isEqualTo("뒤 순서 대표 업종")
         assertThat(
@@ -443,7 +448,7 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
     }
 
     @Test
-    fun `나라장터 미등록은 DB snapshot대로 profile과 주력 업종을 null로 반환한다`() {
+    fun `나라장터 미등록은 증명서 profile을 유지하고 공개 비교값과 주력 업종만 null로 반환한다`() {
         completeAccepted(
             NaraCompanyProposal(
                 lookupStatus = NaraCompanyLookupStatus.NOT_REGISTERED,
@@ -460,10 +465,11 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
         val snapshot = findOwnedProposal()
 
         assertThat(snapshot?.state).isEqualTo(CompanyRegistrationProposalReadState.CURRENT)
-        assertThat(snapshot?.profile?.companyName).isNull()
-        assertThat(snapshot?.profile?.baseAddress).isNull()
+        assertThat(snapshot?.profile?.companyName).isEqualTo("증명서 테스트건설")
+        assertThat(snapshot?.profile?.baseAddress).isEqualTo("서울특별시 중구 세종대로 110")
         assertThat(snapshot?.profile?.detailAddress).isNull()
         assertThat(snapshot?.profile?.telephoneNumber).isNull()
+        assertThat(snapshot?.publicInformation).isNull()
         assertThat(snapshot?.primaryIndustry).isNull()
         assertThat(snapshot?.identity?.representativeName).isEqualTo("테스트대표")
     }
@@ -863,10 +869,18 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
             """
             INSERT INTO business_registration_ocr_results
                 (id, ocr_job_id, version_id, sha256, business_number_normalized, business_number_confidence,
+                 company_name_raw, company_name_normalized, company_name_confidence, company_name_provenance,
                  representative_name_normalized, representative_name_confidence,
-                 opening_date_normalized, opening_date_confidence, detected_content_type, page_count,
+                 opening_date_normalized, opening_date_confidence,
+                 business_address_raw, business_address_normalized,
+                 business_address_confidence, business_address_provenance,
+                 detected_content_type, page_count,
                  engine, engine_version, model_version, duration_ms, result_digest, extracted_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, 0.9800, '테스트대표', 0.9700, '20200101', 0.9600,
+            VALUES (?, ?, ?, ?, ?, 0.9800,
+                    '증명서 테스트건설', '증명서 테스트건설', 0.9700, 'BUSINESS_REGISTRATION_CERTIFICATE_OCR',
+                    '테스트대표', 0.9700, '20200101', 0.9600,
+                    '서울특별시 중구 세종대로 110', '서울특별시 중구 세종대로 110', 0.9600,
+                    'BUSINESS_REGISTRATION_CERTIFICATE_OCR',
                     'application/pdf', 1, 'paddleocr', '3.2.0', 'PP-OCRv5', 7312, ?, ?, ?, ?)
             """.trimIndent(),
             candidateOcrResultId,
@@ -1250,11 +1264,18 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
             INSERT INTO business_registration_ocr_results
                 (id, ocr_job_id, version_id, sha256,
                  business_number_normalized, business_number_confidence,
+                 company_name_raw, company_name_normalized, company_name_confidence, company_name_provenance,
                  representative_name_normalized, representative_name_confidence,
                  opening_date_normalized, opening_date_confidence,
+                 business_address_raw, business_address_normalized,
+                 business_address_confidence, business_address_provenance,
                  detected_content_type, page_count, engine, engine_version, model_version,
                  duration_ms, result_digest, extracted_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, '1234567891', 0.9800, '테스트대표', 0.9700, '20200101', 0.9600,
+            VALUES (?, ?, ?, ?, '1234567891', 0.9800,
+                    '증명서 테스트건설', '증명서 테스트건설', 0.9700, 'BUSINESS_REGISTRATION_CERTIFICATE_OCR',
+                    '테스트대표', 0.9700, '20200101', 0.9600,
+                    '서울특별시 중구 세종대로 110', '서울특별시 중구 세종대로 110', 0.9600,
+                    'BUSINESS_REGISTRATION_CERTIFICATE_OCR',
                     'application/pdf', 1, 'paddleocr', '3.2.0', 'PP-OCRv5', 7312, ?, ?, ?, ?)
             """.trimIndent(),
             ocrResultId,

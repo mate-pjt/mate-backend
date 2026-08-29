@@ -164,13 +164,21 @@ class CompanyDocumentProcessingPersistenceAdapter(
 
         val status = record.get("status", String::class.java).toVersionStatus()
         val canViewOriginal = record.get("can_view_original", Boolean::class.java) == true
+        val companyName = record.get("company_name", String::class.java)
+        val businessAddress = record.get("business_address", String::class.java)
         val fields =
             if (canViewOriginal && status in OCR_COMPLETED_STATUSES) {
-                BusinessRegistrationExtractedFields(
-                    required(record.get("business_number", String::class.java), "사업자등록번호 OCR 결과가 없습니다."),
-                    required(record.get("representative_name", String::class.java), "대표자명 OCR 결과가 없습니다."),
-                    required(record.get("opening_date", String::class.java), "개업일 OCR 결과가 없습니다."),
-                )
+                if (companyName == null && businessAddress == null) {
+                    null
+                } else {
+                    BusinessRegistrationExtractedFields(
+                        required(record.get("business_number", String::class.java), "사업자등록번호 OCR 결과가 없습니다."),
+                        required(companyName, "회사명 OCR 결과가 없습니다."),
+                        required(record.get("representative_name", String::class.java), "대표자명 OCR 결과가 없습니다."),
+                        required(record.get("opening_date", String::class.java), "개업일 OCR 결과가 없습니다."),
+                        required(businessAddress, "사업장 주소 OCR 결과가 없습니다."),
+                    )
+                }
             } else {
                 null
             }
@@ -315,8 +323,10 @@ class CompanyDocumentProcessingPersistenceAdapter(
                    COALESCE(v.activated_at, v.upload_confirmed_at, v.created_at) AS modified_at,
                    v.valid_from, v.valid_until,
                    o.business_number_normalized AS business_number,
+                   o.company_name_normalized AS company_name,
                    o.representative_name_normalized AS representative_name,
-                   o.opening_date_normalized AS opening_date, r.id AS proposal_id,
+                   o.opening_date_normalized AS opening_date,
+                   o.business_address_normalized AS business_address, r.id AS proposal_id,
                    (v.id = d.current_version_id) AS is_current_version,
                    (d.company_id IS NULL AND d.owner_account_id = ?
                      OR ${CompanyMembershipPermissionSql.RAW_DOCUMENT_EXISTS}) AS can_view_original

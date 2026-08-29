@@ -1,11 +1,9 @@
 package kr.co.mate.mate_api.application.service.companyregistration
 
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterVerifiedCompanyCommand
-import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegionLookupPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
-import kr.co.mate.mate_api.domain.company.CompanyAddressRegionCandidate
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
@@ -36,15 +34,8 @@ import java.util.UUID
 
 class RegisterVerifiedCompanyServiceTest {
     private val persistence = mock(CompanyRegistrationPersistencePort::class.java)
-    private val regionResolver =
-        CompanyAddressRegionResolver(
-            CompanyRegionLookupPort { _, _ ->
-                listOf(CompanyAddressRegionCandidate(REGION_ID, 2, "서울특별시 테스트구"))
-            },
-            Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC),
-        )
     private val clock = Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC)
-    private val service = RegisterVerifiedCompanyService(persistence, CompanyOnboardingRequestDigester(), regionResolver, clock)
+    private val service = RegisterVerifiedCompanyService(persistence, CompanyOnboardingRequestDigester(), clock)
 
     @Test
     fun `확인 payload를 정규화하고 공식 identity 없이 persistence command를 만든다`() {
@@ -70,11 +61,7 @@ class RegisterVerifiedCompanyServiceTest {
         val captor = ArgumentCaptor.forClass(RegisterVerifiedCompanyPersistenceCommand::class.java)
         verify(persistence).register(captor.capture() ?: placeholder())
         val saved = captor.value
-        assertThat(saved.confirmedProfile.companyName).isEqualTo("(주)테스트건설")
-        assertThat(saved.confirmedProfile.baseAddress).isEqualTo("서울특별시 테스트구")
-        assertThat(saved.confirmedProfile.detailAddress).isNull()
-        assertThat(saved.confirmedProfile.telephoneNumber).isEqualTo("02-0000-0000")
-        assertThat(saved.regionId).isEqualTo(REGION_ID)
+        assertThat(saved.telephoneNumber).isEqualTo("02-0000-0000")
         assertThat(saved.requestedPrimaryIndustryCode.value).isEqualTo("4991")
         assertThat(saved.preferredBidNoticeAmountRange)
             .isEqualTo(PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION)
@@ -172,11 +159,11 @@ class RegisterVerifiedCompanyServiceTest {
     }
 
     @Test
-    fun `revision profile 업종 입력의 도메인 위반은 INVALID_INPUT으로 통일한다`() {
+    fun `revision 전화번호 업종 입력의 도메인 위반은 INVALID_INPUT으로 통일한다`() {
         val invalidCommands =
             listOf(
                 command(proposalRevision = 0),
-                command(companyName = "   "),
+                command(telephoneNumber = "1".repeat(31)),
                 command(primaryIndustryCode = "   "),
                 command(representative = true, positionName = "사원"),
                 command(representative = false, positionName = null),
@@ -205,7 +192,7 @@ class RegisterVerifiedCompanyServiceTest {
 
     private fun command(
         proposalRevision: Int = 1,
-        companyName: String = "  (주)테스트건설  ",
+        telephoneNumber: String? = " 02-0000-0000 ",
         primaryIndustryCode: String = " 4991 ",
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange? = null,
         representative: Boolean = true,
@@ -219,10 +206,7 @@ class RegisterVerifiedCompanyServiceTest {
             proposalRevision = proposalRevision,
             documentId = DOCUMENT_ID,
             versionId = VERSION_ID,
-            companyName = companyName,
-            baseAddress = " 서울특별시 테스트구 ",
-            detailAddress = "   ",
-            telephoneNumber = " 02-0000-0000 ",
+            telephoneNumber = telephoneNumber,
             primaryIndustryCode = primaryIndustryCode,
             preferredBidNoticeAmountRange = preferredBidNoticeAmountRange,
             representative = representative,
@@ -235,13 +219,6 @@ class RegisterVerifiedCompanyServiceTest {
 
     private fun placeholder(): RegisterVerifiedCompanyPersistenceCommand {
         val input = command()
-        val profile =
-            kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile(
-                input.companyName,
-                input.baseAddress,
-                input.detailAddress,
-                input.telephoneNumber,
-            )
         val proposalId =
             kr.co.mate.mate_api.domain.companyregistration
                 .CompanyRegistrationProposalId(input.proposalId)
@@ -264,7 +241,7 @@ class RegisterVerifiedCompanyServiceTest {
                 revision,
                 DOCUMENT_ID,
                 VERSION_ID,
-                profile,
+                input.telephoneNumber?.trim(),
                 code,
                 input.preferredBidNoticeAmountRange,
                 positionSelection,
@@ -273,8 +250,7 @@ class RegisterVerifiedCompanyServiceTest {
             revision,
             DOCUMENT_ID,
             VERSION_ID,
-            profile,
-            REGION_ID,
+            input.telephoneNumber?.trim(),
             code,
             input.preferredBidNoticeAmountRange,
             positionSelection,
@@ -287,6 +263,5 @@ class RegisterVerifiedCompanyServiceTest {
         val PROPOSAL_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000064")
         val DOCUMENT_ID: UUID = UUID.fromString("20000000-0000-0000-0000-000000000064")
         val VERSION_ID: UUID = UUID.fromString("30000000-0000-0000-0000-000000000064")
-        const val REGION_ID = 11680L
     }
 }
