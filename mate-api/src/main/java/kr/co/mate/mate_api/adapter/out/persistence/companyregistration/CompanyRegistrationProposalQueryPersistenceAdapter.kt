@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposa
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalIdentity
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalPrimaryIndustry
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalPublicInformation
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadSnapshot
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
@@ -59,8 +60,12 @@ class CompanyRegistrationProposalQueryPersistenceAdapter(
                         BUSINESS_REGISTRATION_OCR_RESULTS.ID,
                         BUSINESS_REGISTRATION_OCR_RESULTS.VERSION_ID,
                         BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_NUMBER_NORMALIZED,
+                        BUSINESS_REGISTRATION_OCR_RESULTS.COMPANY_NAME_NORMALIZED,
+                        BUSINESS_REGISTRATION_OCR_RESULTS.COMPANY_NAME_PROVENANCE,
                         BUSINESS_REGISTRATION_OCR_RESULTS.REPRESENTATIVE_NAME_NORMALIZED,
                         BUSINESS_REGISTRATION_OCR_RESULTS.OPENING_DATE_NORMALIZED,
+                        BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_ADDRESS_NORMALIZED,
+                        BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_ADDRESS_PROVENANCE,
                         COMPANY_DOCUMENT_VERSIONS.ID,
                         COMPANY_DOCUMENT_VERSIONS.DOCUMENT_ID,
                         COMPANY_DOCUMENT_VERSIONS.STATUS,
@@ -130,6 +135,13 @@ class CompanyRegistrationProposalQueryPersistenceAdapter(
             required(this[BUSINESS_REGISTRATION_VERIFICATION_JOBS.OCR_RESULT_ID], "사업자 검증 job OCR ID가 없습니다.")
         val jobDigest = this[BUSINESS_REGISTRATION_VERIFICATION_JOBS.RESULT_DIGEST]
         val revisionValue = this[BUSINESS_REGISTRATION_VERIFICATION_RESULTS.PROPOSAL_REVISION]
+        val certificateCompanyName = this[BUSINESS_REGISTRATION_OCR_RESULTS.COMPANY_NAME_NORMALIZED]
+        val certificateBusinessAddress = this[BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_ADDRESS_NORMALIZED]
+        val certificateProfileReady =
+            !certificateCompanyName.isNullOrBlank() &&
+                !certificateBusinessAddress.isNullOrBlank() &&
+                this[BUSINESS_REGISTRATION_OCR_RESULTS.COMPANY_NAME_PROVENANCE] == CERTIFICATE_OCR_PROVENANCE &&
+                this[BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_ADDRESS_PROVENANCE] == CERTIFICATE_OCR_PROVENANCE
         val isCurrent =
             currentVersionId == resultVersionId &&
                 versionId == resultVersionId &&
@@ -146,7 +158,8 @@ class CompanyRegistrationProposalQueryPersistenceAdapter(
                 this[BUSINESS_REGISTRATION_VERIFICATION_RESULTS.NTS_AUTHENTICITY_STATUS] == MATCHED_AUTHENTICITY &&
                 this[BUSINESS_REGISTRATION_VERIFICATION_RESULTS.NTS_BUSINESS_STATUS] == ACTIVE_BUSINESS_STATUS &&
                 this[BUSINESS_REGISTRATION_VERIFICATION_RESULTS.NARA_LOOKUP_STATUS] in CURRENT_NARA_STATUSES &&
-                revisionValue == CURRENT_PROPOSAL_REVISION
+                revisionValue == CURRENT_PROPOSAL_REVISION &&
+                certificateProfileReady
         val revision = revisionValue?.takeIf { it >= 1 }?.let(::CompanyRegistrationProposalRevision)
         val primaryIndustry =
             this[INDUSTRIES.ID]?.let {
@@ -185,13 +198,35 @@ class CompanyRegistrationProposalQueryPersistenceAdapter(
                 ),
             profile =
                 CompanyRegistrationProposalProfile(
-                    this[BUSINESS_REGISTRATION_VERIFICATION_RESULTS.PROPOSED_COMPANY_NAME],
-                    this[BUSINESS_REGISTRATION_VERIFICATION_RESULTS.PROPOSED_BASE_ADDRESS],
-                    this[BUSINESS_REGISTRATION_VERIFICATION_RESULTS.PROPOSED_DETAIL_ADDRESS],
+                    certificateCompanyName,
+                    certificateBusinessAddress,
+                    null,
                     this[BUSINESS_REGISTRATION_VERIFICATION_RESULTS.PROPOSED_PHONE_NUMBER],
                 ),
             primaryIndustry = primaryIndustry,
+            publicInformation =
+                publicInformation(
+                    companyName = this[BUSINESS_REGISTRATION_VERIFICATION_RESULTS.PROPOSED_COMPANY_NAME],
+                    baseAddress = this[BUSINESS_REGISTRATION_VERIFICATION_RESULTS.PROPOSED_BASE_ADDRESS],
+                    detailAddress = this[BUSINESS_REGISTRATION_VERIFICATION_RESULTS.PROPOSED_DETAIL_ADDRESS],
+                ),
         )
+    }
+
+    /** 나라장터 주소 조각은 비교용으로만 합치며 둘 다 없으면 공개정보 snapshot을 만들지 않는다. */
+    private fun publicInformation(
+        companyName: String?,
+        baseAddress: String?,
+        detailAddress: String?,
+    ): CompanyRegistrationProposalPublicInformation? {
+        val normalizedCompanyName = companyName?.trim()?.takeIf(String::isNotEmpty)
+        val businessAddress =
+            listOfNotNull(
+                baseAddress?.trim()?.takeIf(String::isNotEmpty),
+                detailAddress?.trim()?.takeIf(String::isNotEmpty),
+            ).joinToString(" ").takeIf(String::isNotEmpty)
+        if (normalizedCompanyName == null && businessAddress == null) return null
+        return CompanyRegistrationProposalPublicInformation(normalizedCompanyName, businessAddress)
     }
 
     private fun <T : Any> required(
@@ -208,6 +243,7 @@ class CompanyRegistrationProposalQueryPersistenceAdapter(
         const val MATCHED_AUTHENTICITY = "MATCHED"
         const val ACTIVE_BUSINESS_STATUS = "ACTIVE"
         const val CURRENT_PROPOSAL_REVISION = 1
+        const val CERTIFICATE_OCR_PROVENANCE = "BUSINESS_REGISTRATION_CERTIFICATE_OCR"
         val CURRENT_NARA_STATUSES = setOf("REGISTERED", "NOT_REGISTERED")
     }
 }

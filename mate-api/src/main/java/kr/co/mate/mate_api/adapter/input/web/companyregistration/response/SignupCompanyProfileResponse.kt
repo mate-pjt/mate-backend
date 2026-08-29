@@ -19,6 +19,7 @@ data class SignupCompanyProfileResponse(
     val telephoneNumber: String?,
     val companyInformationSource: String?,
     val companyInformationCheckedAt: OffsetDateTime?,
+    val telephoneNumberSource: String?,
     val primaryIndustry: SignupCompanyPrimaryIndustryResponse?,
     val primaryIndustrySource: String?,
     val capability: SignupCompanyCapabilityResponse,
@@ -62,6 +63,7 @@ fun SignupCompanyProfileResult.toResponse(): SignupCompanyProfileResponse =
         telephoneNumber = telephoneNumber,
         companyInformationSource = companyInformationSource?.name,
         companyInformationCheckedAt = companyInformationCheckedAt,
+        telephoneNumberSource = telephoneNumberSource?.name,
         primaryIndustry = primaryIndustry?.let { SignupCompanyPrimaryIndustryResponse(it.code, it.name) },
         primaryIndustrySource = primaryIndustrySource?.name,
         capability =

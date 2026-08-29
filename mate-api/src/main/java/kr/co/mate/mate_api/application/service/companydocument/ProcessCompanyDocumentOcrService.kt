@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentO
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrExecutionPort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrExtractedDate
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrExtractedField
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrExtractedTextField
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrJobClaim
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrJobPersistencePort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrStoragePort
@@ -165,6 +166,7 @@ class ProcessCompanyDocumentOcrService(
                     normalizedBusinessNumber,
                     outcome.fields.businessNumber.confidence,
                 ),
+            companyName = outcome.fields.companyName.toPersistenceField(),
             representativeName =
                 CompanyDocumentOcrExtractedField(
                     outcome.fields.representativeName.value,
@@ -175,6 +177,7 @@ class ProcessCompanyDocumentOcrService(
                     outcome.fields.openingDate.value,
                     outcome.fields.openingDate.confidence,
                 ),
+            businessAddress = outcome.fields.businessAddress.toPersistenceField(),
             issueDate =
                 CompanyDocumentOcrExtractedDate(
                     outcome.fields.issueDate.value,
@@ -188,6 +191,16 @@ class ProcessCompanyDocumentOcrService(
             durationMs = outcome.durationMs,
             resultDigest = outcome.resultDigest,
             extractedAt = extractedAt,
+        )
+
+    /** wire 원문과 Backend 정규화값의 짝을 바꾸지 않고 OCR 결과 저장 모델로 옮긴다. */
+    private fun kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrTextField.toPersistenceField():
+        CompanyDocumentOcrExtractedTextField =
+        CompanyDocumentOcrExtractedTextField(
+            rawValue = rawValue,
+            normalizedValue = normalizedValue,
+            confidence = confidence,
+            provenance = provenance,
         )
 
     /** 검증된 원본을 영구 위치에 복사하고 복사 완료 기록을 남긴다. */

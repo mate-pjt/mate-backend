@@ -66,7 +66,9 @@ class FastApiCompanyDocumentOcrClientTest {
         assertThat(outcome).isInstanceOf(CompanyDocumentOcrExecutionOutcome.Succeeded::class.java)
         val success = outcome as CompanyDocumentOcrExecutionOutcome.Succeeded
         assertThat(success.fields.businessNumber.value).isEqualTo("1000000009")
+        assertThat(success.fields.companyName.normalizedValue).isEqualTo("주식회사 테스트")
         assertThat(success.fields.representativeName.value).isEqualTo("테스트")
+        assertThat(success.fields.businessAddress.normalizedValue).isEqualTo("서울특별시 중구 세종대로 110")
         assertThat(success.fields.issueDate.value).isEqualTo(LocalDate.of(2026, 8, 20))
         assertThat(success.resultDigest).isEqualTo(RESULT_DIGEST)
         assertThat(success.toString()).doesNotContain("1000000009", "테스트", RESULT_DIGEST, DOWNLOAD_URL, SHA256)
@@ -244,6 +246,42 @@ class FastApiCompanyDocumentOcrClientTest {
     }
 
     @Test
+    fun `회사명 누락과 사업장 주소 저신뢰도는 문서 재업로드 대상 실패로 보존한다`() {
+        server.enqueue(
+            jsonResponse(
+                contentFailureResponse(
+                    category = "REQUIRED_FIELD_MISSING",
+                    documentKind = "BUSINESS_REGISTRATION_CERTIFICATE",
+                    businessNumber = EXTRACTED_BUSINESS_NUMBER,
+                    companyName = MISSING_FIELD,
+                    issueDate = EXTRACTED_ISSUE_DATE,
+                    digest = COMPANY_NAME_MISSING_DIGEST,
+                ),
+            ),
+        )
+        server.enqueue(
+            jsonResponse(
+                contentFailureResponse(
+                    category = "LOW_CONFIDENCE",
+                    documentKind = "BUSINESS_REGISTRATION_CERTIFICATE",
+                    businessNumber = EXTRACTED_BUSINESS_NUMBER,
+                    businessAddress = LOW_CONFIDENCE_BUSINESS_ADDRESS,
+                    issueDate = EXTRACTED_ISSUE_DATE,
+                    digest = BUSINESS_ADDRESS_LOW_CONFIDENCE_DIGEST,
+                ),
+            ),
+        )
+
+        val missing = client.execute(command()) as CompanyDocumentOcrExecutionOutcome.Failed
+        val lowConfidence = client.execute(command()) as CompanyDocumentOcrExecutionOutcome.Failed
+
+        assertThat(missing.category).isEqualTo(CompanyDocumentOcrFailureCategory.REQUIRED_FIELD_MISSING)
+        assertThat(lowConfidence.category).isEqualTo(CompanyDocumentOcrFailureCategory.LOW_CONFIDENCE)
+        assertThat(missing.retryable).isFalse()
+        assertThat(lowConfidence.retryable).isFalse()
+    }
+
+    @Test
     fun `성공과 결정적 실패의 digest가 부분 결과와 다르면 계약 오류로 거부한다`() {
         server.enqueue(jsonResponse(successResponse().replace("20260820", "20260821")))
         server.enqueue(
@@ -317,8 +355,10 @@ class FastApiCompanyDocumentOcrClientTest {
           "resultDigest":"$RESULT_DIGEST",
           "fields":{
             "businessNumber":{"value":"1000000009","confidence":0.98,"status":"EXTRACTED"},
+            "companyName":{"value":"주식회사 테스트","confidence":0.975,"status":"EXTRACTED"},
             "representativeName":{"value":"테스트","confidence":0.97,"status":"EXTRACTED"},
             "openingDate":{"value":"20260812","confidence":0.96,"status":"EXTRACTED"},
+            "businessAddress":{"value":"서울특별시 중구 세종대로 110","confidence":0.955,"status":"EXTRACTED"},
             "issueDate":{"value":"20260820","confidence":0.95,"status":"EXTRACTED"}
           },"failureCategory":null,"retryable":false
         }
@@ -334,8 +374,10 @@ class FastApiCompanyDocumentOcrClientTest {
           "resultDigest":"$SCIENTIFIC_CONFIDENCE_DIGEST",
           "fields":{
             "businessNumber":{"value":"1000000009","confidence":1e-07,"status":"EXTRACTED"},
+            "companyName":{"value":"MATE 주식회사","confidence":1e-07,"status":"EXTRACTED"},
             "representativeName":{"value":"José 王","confidence":1e-07,"status":"EXTRACTED"},
             "openingDate":{"value":"20260812","confidence":1e-07,"status":"EXTRACTED"},
+            "businessAddress":{"value":"서울특별시 중구 세종대로 110","confidence":1e-07,"status":"EXTRACTED"},
             "issueDate":{"value":"20260820","confidence":1e-07,"status":"EXTRACTED"}
           },"failureCategory":null,"retryable":false
         }
@@ -345,6 +387,8 @@ class FastApiCompanyDocumentOcrClientTest {
         category: String,
         documentKind: String,
         businessNumber: String,
+        companyName: String = EXTRACTED_COMPANY_NAME,
+        businessAddress: String = EXTRACTED_BUSINESS_ADDRESS,
         issueDate: String,
         digest: String,
     ): String =
@@ -357,8 +401,10 @@ class FastApiCompanyDocumentOcrClientTest {
           "resultDigest":"$digest",
           "fields":{
             "businessNumber":$businessNumber,
+            "companyName":$companyName,
             "representativeName":{"value":"테스트","confidence":0.97,"status":"EXTRACTED"},
             "openingDate":{"value":"20260812","confidence":0.96,"status":"EXTRACTED"},
+            "businessAddress":$businessAddress,
             "issueDate":$issueDate
           },"failureCategory":"$category","retryable":false
         }
@@ -374,8 +420,10 @@ class FastApiCompanyDocumentOcrClientTest {
           "resultDigest":"$CONTENT_UNREADABLE_DIGEST",
           "fields":{
             "businessNumber":$MISSING_FIELD,
+            "companyName":$MISSING_FIELD,
             "representativeName":$MISSING_FIELD,
             "openingDate":$MISSING_FIELD,
+            "businessAddress":$MISSING_FIELD,
             "issueDate":$MISSING_FIELD
           },"failureCategory":"UNREADABLE","retryable":false
         }
@@ -390,16 +438,25 @@ class FastApiCompanyDocumentOcrClientTest {
         val VERSION_ID: UUID = UUID.fromString("30000000-0000-0000-0000-000000000075")
         const val DOWNLOAD_URL = "http://minio:9000/private?X-Amz-Signature=sensitive"
         const val SHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-        const val RESULT_DIGEST = "f3cc6af74f192581d59e838098547d5db43e29bb75c775ec96f6989e567a822f"
-        const val SCIENTIFIC_CONFIDENCE_DIGEST = "94e4c1b7f86faffdc95c5bd1b6b431e80be03efcd93301713604ff36c27c3db3"
-        const val DOCUMENT_MISMATCH_DIGEST = "668e86ecad3f5b5eaad80696a86aa38470bac32a641909213701efaf7e2dbb54"
-        const val ISSUE_DATE_MISSING_DIGEST = "d8e0a3a0d966a15ebc249ccca7de73c67b5a4f1d0ac2da6d34eb7d218745f8ce"
-        const val BUSINESS_NUMBER_MISSING_DIGEST = "c86662d14dd02d51f5437d4a723bd90039fccb383051e7b5b9aa8bd24890ea56"
-        const val ISSUE_DATE_INVALID_DIGEST = "0d16017e9ec444f911373b42b61b61356416c0e9b1f83857815852bd450903c1"
-        const val LOW_CONFIDENCE_DIGEST = "e13f25d1549b2b56ed2039b2c39c248a8e36b0e8e2358cbf5a1473c71b550bec"
-        const val CONTENT_UNREADABLE_DIGEST = "e45c740cbf9fa2ce125664c7907092810f559b7d7bd72ee9ee3d87d3f323a67b"
+        const val RESULT_DIGEST = "b59bcd5747503739bafd48e1a8d8c62dfeeaf4ad7cb4d7174d57fc17d15aa2bf"
+        const val SCIENTIFIC_CONFIDENCE_DIGEST = "124e99942a657d93fb37d52a812432995d7046e486772b0984a264cbb649561e"
+        const val DOCUMENT_MISMATCH_DIGEST = "b81f6b918edc4a62352385c5d12de57e3a788998389ccbd99448e696945f8fd3"
+        const val ISSUE_DATE_MISSING_DIGEST = "5e4b16f3d0f2dd2e39584e04c66cfe62cb0c40774529d46939cc70ec0373edf2"
+        const val BUSINESS_NUMBER_MISSING_DIGEST = "9e943e988cb8a1322386fc16108a5553ed09870323f4d90c1f2e12fbcc9b123f"
+        const val ISSUE_DATE_INVALID_DIGEST = "1e098c8ca364d5bde0093e9b761a83ae9aa3cc899df2bda3cd3ea4318122bfd1"
+        const val LOW_CONFIDENCE_DIGEST = "9e524b3f1bc315114f3966e5a3ef3104d1e7dc6a74e3fc95f9f7ee76c15e602b"
+        const val CONTENT_UNREADABLE_DIGEST = "35d854a4b9d7ed5a55ae7d374d935f585906e413fb45db80e79162b5873c55da"
+        const val COMPANY_NAME_MISSING_DIGEST = "1b858b77e6e81d1ca391e55cecb7ca14d3e908d8c10fa402eefa4846f3860e19"
+        const val BUSINESS_ADDRESS_LOW_CONFIDENCE_DIGEST =
+            "b3c09f688b108fa10c44dc731ab889d133c27e7e831ed59bce01e8782281de23"
         const val EXTRACTED_BUSINESS_NUMBER =
             "{\"value\":\"1000000009\",\"confidence\":0.98,\"status\":\"EXTRACTED\"}"
+        const val EXTRACTED_COMPANY_NAME =
+            "{\"value\":\"주식회사 테스트\",\"confidence\":0.975,\"status\":\"EXTRACTED\"}"
+        const val EXTRACTED_BUSINESS_ADDRESS =
+            "{\"value\":\"서울특별시 중구 세종대로 110\",\"confidence\":0.955,\"status\":\"EXTRACTED\"}"
+        const val LOW_CONFIDENCE_BUSINESS_ADDRESS =
+            "{\"value\":\"서울특별시 중구 세종대로 110\",\"confidence\":0.79,\"status\":\"LOW_CONFIDENCE\"}"
         const val EXTRACTED_ISSUE_DATE =
             "{\"value\":\"20260820\",\"confidence\":0.95,\"status\":\"EXTRACTED\"}"
         const val LOW_CONFIDENCE_ISSUE_DATE =

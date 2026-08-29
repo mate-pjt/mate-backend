@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistencePort
+import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationProposalQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.FindOwnedCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnverifiedCompanyPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistenceOutcome
@@ -17,7 +19,9 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationRequestDigestPolicy
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -47,6 +51,9 @@ class CompanyRegistrationPersistenceAdapterTest {
 
     @Autowired
     private lateinit var unverifiedPort: UnverifiedCompanyRegistrationPersistencePort
+
+    @Autowired
+    private lateinit var proposalQueryPort: CompanyRegistrationProposalQueryPort
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
@@ -126,6 +133,113 @@ class CompanyRegistrationPersistenceAdapterTest {
         assertThat(count("company_positions")).isEqualTo(1)
         assertThat(count("company_membership_permissions")).isEqualTo(15)
         assertThat(count("company_registration_requests")).isEqualTo(1)
+    }
+
+    @Test
+    fun `proposal 기본정보는 증명서 OCR을 사용하고 나라장터 회사명 주소는 비교 snapshot으로만 분리한다`() {
+        val fixture = insertAcceptedProposal("proposal-source@example.com", withConnection = false)
+        jdbcTemplate.update(
+            """
+            UPDATE business_registration_verification_results
+            SET proposed_company_name='다른 공개 회사',
+                proposed_base_address='대전광역시 공개구',
+                proposed_detail_address='공개동 1'
+            WHERE id=?
+            """.trimIndent(),
+            fixture.proposalId,
+        )
+
+        val snapshot =
+            requireNotNull(
+                proposalQueryPort.findOwned(
+                    FindOwnedCompanyRegistrationProposalQuery(fixture.accountId, fixture.proposalId),
+                ),
+            )
+
+        assertThat(snapshot.state).isEqualTo(CompanyRegistrationProposalReadState.CURRENT)
+        assertThat(snapshot.profile.companyName).isEqualTo("(주)테스트건설")
+        assertThat(snapshot.profile.baseAddress).isEqualTo("서울특별시 강남구")
+        assertThat(snapshot.profile.detailAddress).isNull()
+        assertThat(snapshot.profile.telephoneNumber).isEqualTo("02-0000-0000")
+        assertThat(snapshot.publicInformation?.companyName).isEqualTo("다른 공개 회사")
+        assertThat(snapshot.publicInformation?.businessAddress).isEqualTo("대전광역시 공개구 공개동 1")
+    }
+
+    @Test
+    fun `나라장터 미등록이어도 proposal과 등록은 증명서 회사명 주소를 유지한다`() {
+        val fixture = insertAcceptedProposal("not-registered-source@example.com", withConnection = false)
+        jdbcTemplate.update(
+            """
+            UPDATE business_registration_verification_results
+            SET nara_lookup_status='NOT_REGISTERED',
+                proposed_company_name=NULL,
+                proposed_representative_name=NULL,
+                proposed_phone_number=NULL,
+                proposed_base_address=NULL,
+                proposed_detail_address=NULL,
+                primary_industry_id=NULL,
+                primary_nara_industry_code=NULL,
+                primary_source_industry_name=NULL,
+                primary_resolved_industry_name=NULL,
+                proposal_source='USER_REQUIRED'
+            WHERE id=?
+            """.trimIndent(),
+            fixture.proposalId,
+        )
+
+        val snapshot =
+            requireNotNull(
+                proposalQueryPort.findOwned(
+                    FindOwnedCompanyRegistrationProposalQuery(fixture.accountId, fixture.proposalId),
+                ),
+            )
+        val registered = port.register(command(fixture)) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(snapshot.state).isEqualTo(CompanyRegistrationProposalReadState.CURRENT)
+        assertThat(snapshot.profile.companyName).isEqualTo("(주)테스트건설")
+        assertThat(snapshot.profile.baseAddress).isEqualTo("서울특별시 강남구")
+        assertThat(snapshot.profile.telephoneNumber).isNull()
+        assertThat(snapshot.publicInformation).isNull()
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT company_name, base_address, detail_address FROM companies WHERE id=?",
+                registered.companyId,
+            ),
+        ).containsEntry("company_name", "(주)테스트건설")
+            .containsEntry("base_address", "서울특별시 강남구")
+            .containsEntry("detail_address", null)
+    }
+
+    @Test
+    fun `rollout 이전 OCR에 증명서 회사명 주소가 없으면 proposal은 stale이고 등록은 NOT_READY다`() {
+        val fixture = insertAcceptedProposal("legacy-ocr-profile@example.com", withConnection = false)
+        jdbcTemplate.update(
+            """
+            UPDATE business_registration_ocr_results
+            SET company_name_raw=NULL,
+                company_name_normalized=NULL,
+                company_name_confidence=NULL,
+                company_name_provenance=NULL,
+                business_address_raw=NULL,
+                business_address_normalized=NULL,
+                business_address_confidence=NULL,
+                business_address_provenance=NULL
+            WHERE version_id=?
+            """.trimIndent(),
+            fixture.versionId,
+        )
+
+        val snapshot =
+            requireNotNull(
+                proposalQueryPort.findOwned(
+                    FindOwnedCompanyRegistrationProposalQuery(fixture.accountId, fixture.proposalId),
+                ),
+            )
+
+        assertThat(snapshot.state).isEqualTo(CompanyRegistrationProposalReadState.STALE)
+        assertThat(port.register(command(fixture))).isEqualTo(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
+        assertThat(count("companies")).isZero()
+        assertThat(count("company_registration_requests")).isZero()
     }
 
     @Test
@@ -234,6 +348,45 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `rollout 이전 v3 digest 성공 row도 제거된 회사 profile echo 없이 원 결과를 replay한다`() {
+        val fixture = insertAcceptedProposal("legacy-digest-replay@example.com")
+        val key = UUID.randomUUID()
+        val request = command(fixture, idempotencyKey = key)
+        val first = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
+        val legacyDigest =
+            CompanyRegistrationRequestDigestPolicy()
+                .legacyDigest(
+                    proposalId = request.proposalId,
+                    proposalRevision = request.proposalRevision,
+                    documentId = request.documentId,
+                    versionId = request.versionId,
+                    confirmedProfile =
+                        CompanyRegistrationConfirmedProfile(
+                            "(주)테스트건설",
+                            "서울특별시 강남구",
+                            null,
+                            request.telephoneNumber,
+                        ),
+                    primaryIndustryCode = request.requestedPrimaryIndustryCode,
+                    preferredBidNoticeAmountRange = request.preferredBidNoticeAmountRange,
+                    positionSelection = request.positionSelection,
+                    conflictChoice = request.conflictChoice,
+                )
+        jdbcTemplate.update(
+            "UPDATE company_registration_requests SET request_digest=? WHERE account_id=? AND idempotency_key=?",
+            legacyDigest.value,
+            fixture.accountId,
+            key,
+        )
+
+        val replay = port.register(request)
+
+        assertThat(replay).isEqualTo(first.copy(replayed = true))
+        assertThat(count("companies")).isEqualTo(1)
+        assertThat(count("company_registration_requests")).isEqualTo(1)
+    }
+
+    @Test
     fun `같은 key와 같은 선호의 v2 요청은 원 결과를 replay한다`() {
         val fixture = insertAcceptedProposal("preference-replay@example.com")
         val key = UUID.randomUUID()
@@ -259,7 +412,7 @@ class CompanyRegistrationPersistenceAdapterTest {
         val key = UUID.randomUUID()
         port.register(command(fixture, idempotencyKey = key))
 
-        val different = command(fixture, idempotencyKey = key, companyName = "다른 회사")
+        val different = command(fixture, idempotencyKey = key, telephoneNumber = "02-9999-9999")
 
         assertThat(port.register(different)).isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
         assertThat(count("companies")).isEqualTo(1)
@@ -591,7 +744,6 @@ class CompanyRegistrationPersistenceAdapterTest {
             command(
                 proposal,
                 idempotencyKey = key,
-                companyName = "확인한 회사명",
                 preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION,
                 conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
             )
@@ -610,10 +762,19 @@ class CompanyRegistrationPersistenceAdapterTest {
         assertThat(count("company_membership_permissions")).isEqualTo(beforePermissions)
         assertThat(count("company_industry_provenances")).isEqualTo(beforeProvenances)
         assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT company_name, base_address, detail_address, phone FROM companies WHERE id=?",
+                converted.companyId,
+            ),
+        ).containsEntry("company_name", "(주)테스트건설")
+            .containsEntry("base_address", "서울특별시 강남구")
+            .containsEntry("detail_address", null)
+            .containsEntry("phone", "02-0000-0000")
+        assertThat(
             jdbcTemplate.queryForObject(
                 """
                 SELECT verification_status='VERIFIED'
-                       AND company_name='확인한 회사명'
+                       AND company_name='(주)테스트건설'
                        AND representative_name='테스트대표'
                        AND opening_date=DATE '2020-01-01'
                        AND region_id=?
@@ -833,19 +994,17 @@ class CompanyRegistrationPersistenceAdapterTest {
     private fun command(
         fixture: ProposalFixture,
         idempotencyKey: UUID = UUID.randomUUID(),
-        companyName: String = "(주)테스트건설",
+        telephoneNumber: String? = "02-0000-0000",
         primaryIndustryCode: String = "4991",
         revision: Int = 1,
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange? = null,
         representative: Boolean = true,
         positionName: String? = null,
-        regionId: Long? = regionId("11680"),
         conflictChoice: CompanyRegistrationConflictChoice? = null,
         conflictProtectionDueAt: OffsetDateTime? = null,
     ): RegisterVerifiedCompanyPersistenceCommand {
         val proposalId = CompanyRegistrationProposalId(fixture.proposalId)
         val proposalRevision = CompanyRegistrationProposalRevision(revision)
-        val profile = CompanyRegistrationConfirmedProfile(companyName, "서울특별시 테스트구", null, "02-0000-0000")
         val industryCode = CompanyRegistrationPrimaryIndustryCode.of(primaryIndustryCode)
         val positionSelection =
             kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection(
@@ -866,7 +1025,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                 proposalRevision,
                 fixture.documentId,
                 fixture.versionId,
-                profile,
+                telephoneNumber,
                 industryCode,
                 preferredBidNoticeAmountRange,
                 positionSelection,
@@ -876,8 +1035,7 @@ class CompanyRegistrationPersistenceAdapterTest {
             proposalRevision,
             fixture.documentId,
             fixture.versionId,
-            profile,
-            regionId,
+            telephoneNumber,
             industryCode,
             preferredBidNoticeAmountRange,
             positionSelection,
@@ -977,11 +1135,18 @@ class CompanyRegistrationPersistenceAdapterTest {
             INSERT INTO business_registration_ocr_results
                 (id, ocr_job_id, version_id, sha256,
                  business_number_normalized, business_number_confidence,
+                 company_name_raw, company_name_normalized, company_name_confidence, company_name_provenance,
                  representative_name_normalized, representative_name_confidence,
                  opening_date_normalized, opening_date_confidence,
+                 business_address_raw, business_address_normalized,
+                 business_address_confidence, business_address_provenance,
                  detected_content_type, page_count, engine, engine_version, model_version,
                  duration_ms, result_digest, extracted_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, 0.9800, '테스트대표', 0.9700, '20200101', 0.9600,
+            VALUES (?, ?, ?, ?, ?, 0.9800,
+                    '(주)테스트건설', '(주)테스트건설', 0.9700, 'BUSINESS_REGISTRATION_CERTIFICATE_OCR',
+                    '테스트대표', 0.9700, '20200101', 0.9600,
+                    '서울특별시 강남구', '서울특별시 강남구', 0.9700,
+                    'BUSINESS_REGISTRATION_CERTIFICATE_OCR',
                     'application/pdf', 1, 'paddleocr', '3.2.0', 'PP-OCRv5', 7312, ?, ?, ?, ?)
             """.trimIndent(),
             ocrResultId,
@@ -1462,7 +1627,7 @@ class CompanyRegistrationPersistenceAdapterTest {
             ),
         ).containsEntry("company_name", "(주)테스트건설")
             .containsEntry("representative_name", "테스트대표")
-            .containsEntry("base_address", "서울특별시 테스트구")
+            .containsEntry("base_address", "서울특별시 강남구")
         assertThat(
             jdbcTemplate.queryForList(
                 """

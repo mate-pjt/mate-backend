@@ -9,13 +9,13 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import java.util.UUID
 
-/** 사용자가 확인한 profile과 공식 검증 proposal을 하나의 회사 등록으로 확정하는 입력 경계다. */
+/** 증명서 밖의 사용자 선택값과 공식 검증 proposal을 하나의 회사 등록으로 확정하는 입력 경계다. */
 fun interface RegisterVerifiedCompanyUseCase {
-    /** 공식 identity는 persistence가 proposal에서 읽고 request의 profile과 희망 공고 금액대는 사용자 확인값으로 사용한다. */
+    /** 회사명·주소·identity는 persistence가 OCR에서 읽고 전화번호와 사용자 선택값만 request에서 사용한다. */
     fun register(command: RegisterVerifiedCompanyCommand): RegisteredCompanyResult
 }
 
-/** HTTP 요청의 회사 profile·희망 공고 금액대와 proposal 식별자를 application service로 전달한다. */
+/** HTTP 요청의 보강정보·사용자 선택값과 proposal 식별자를 application service로 전달한다. */
 class RegisterVerifiedCompanyCommand(
     val accountId: Long,
     val idempotencyKey: UUID,
@@ -23,9 +23,6 @@ class RegisterVerifiedCompanyCommand(
     val proposalRevision: Int,
     val documentId: UUID,
     val versionId: UUID,
-    val companyName: String,
-    val baseAddress: String?,
-    val detailAddress: String?,
     val telephoneNumber: String?,
     val primaryIndustryCode: String,
     val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,

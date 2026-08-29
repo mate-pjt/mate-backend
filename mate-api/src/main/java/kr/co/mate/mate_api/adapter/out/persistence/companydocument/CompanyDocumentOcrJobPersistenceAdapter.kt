@@ -416,6 +416,10 @@ class CompanyDocumentOcrJobPersistenceAdapter(
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.DOCUMENT_KIND_CONFIDENCE, result.documentKindConfidence)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_NUMBER_NORMALIZED, result.businessNumber.normalizedValue)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_NUMBER_CONFIDENCE, result.businessNumber.confidence)
+            .set(BUSINESS_REGISTRATION_OCR_RESULTS.COMPANY_NAME_RAW, result.companyName.rawValue)
+            .set(BUSINESS_REGISTRATION_OCR_RESULTS.COMPANY_NAME_NORMALIZED, result.companyName.normalizedValue)
+            .set(BUSINESS_REGISTRATION_OCR_RESULTS.COMPANY_NAME_CONFIDENCE, result.companyName.confidence)
+            .set(BUSINESS_REGISTRATION_OCR_RESULTS.COMPANY_NAME_PROVENANCE, result.companyName.provenance.name)
             .set(
                 BUSINESS_REGISTRATION_OCR_RESULTS.REPRESENTATIVE_NAME_NORMALIZED,
                 result.representativeName.normalizedValue,
@@ -424,6 +428,10 @@ class CompanyDocumentOcrJobPersistenceAdapter(
                 result.representativeName.confidence,
             ).set(BUSINESS_REGISTRATION_OCR_RESULTS.OPENING_DATE_NORMALIZED, result.openingDate.normalizedValue)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.OPENING_DATE_CONFIDENCE, result.openingDate.confidence)
+            .set(BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_ADDRESS_RAW, result.businessAddress.rawValue)
+            .set(BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_ADDRESS_NORMALIZED, result.businessAddress.normalizedValue)
+            .set(BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_ADDRESS_CONFIDENCE, result.businessAddress.confidence)
+            .set(BUSINESS_REGISTRATION_OCR_RESULTS.BUSINESS_ADDRESS_PROVENANCE, result.businessAddress.provenance.name)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.ISSUE_DATE, result.issueDate.value)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.ISSUE_DATE_CONFIDENCE, result.issueDate.confidence)
             .set(BUSINESS_REGISTRATION_OCR_RESULTS.DETECTED_CONTENT_TYPE, result.detectedContentType)

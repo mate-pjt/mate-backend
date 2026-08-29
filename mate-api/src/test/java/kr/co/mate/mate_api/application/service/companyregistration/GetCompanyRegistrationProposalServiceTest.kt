@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposa
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalIdentity
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalPrimaryIndustry
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalPublicInformation
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadSnapshot
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
@@ -74,16 +75,63 @@ class GetCompanyRegistrationProposalServiceTest {
     }
 
     @Test
-    fun `나라장터 미등록 profile null을 다른 값으로 보완하지 않는다`() {
-        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(null, EMPTY_PROFILE))
+    fun `나라장터 미등록이어도 증명서 회사명과 전체 주소를 유지하고 비교 객체는 반환하지 않는다`() {
+        `when`(queryPort.findOwned(QUERY))
+            .thenReturn(
+                currentSnapshot(
+                    null,
+                    profile = CompanyRegistrationProposalProfile("(주)테스트건설", "서울특별시 테스트구", null, null),
+                    publicInformation = null,
+                ),
+            )
 
         val result = service.get(INPUT)
 
-        assertThat(result.companyName).isNull()
-        assertThat(result.baseAddress).isNull()
+        assertThat(result.companyName).isEqualTo("(주)테스트건설")
+        assertThat(result.baseAddress).isEqualTo("서울특별시 테스트구")
         assertThat(result.detailAddress).isNull()
         assertThat(result.telephoneNumber).isNull()
+        assertThat(result.companyProfile.telephoneNumberSource).isNull()
         assertThat(result.representativeName).isEqualTo("테스트대표")
+        assertThat(result.publicInformationComparison).isNull()
+    }
+
+    @Test
+    fun `나라장터 공개값 차이는 제한된 공백 정규화 후 안내용으로만 반환한다`() {
+        `when`(queryPort.findOwned(QUERY))
+            .thenReturn(
+                currentSnapshot(
+                    PRIMARY_INDUSTRY,
+                    publicInformation = CompanyRegistrationProposalPublicInformation("(주)테스트건설", "대전광역시  테스트구"),
+                ),
+            )
+
+        val result = service.get(INPUT)
+
+        assertThat(result.publicInformationComparison?.source?.name).isEqualTo("NARA_COMPANY")
+        assertThat(result.publicInformationComparison?.companyNameDiffers).isFalse()
+        assertThat(result.publicInformationComparison?.businessAddressDiffers).isTrue()
+        assertThat(result.companyName).isEqualTo("(주)테스트건설")
+        assertThat(result.baseAddress).isEqualTo("서울특별시 테스트구")
+        assertThat(result.companyProfile.companyInformationSource?.name)
+            .isEqualTo("BUSINESS_REGISTRATION_CERTIFICATE")
+        assertThat(result.companyProfile.telephoneNumberSource?.name).isEqualTo("NARA_COMPANY")
+    }
+
+    @Test
+    fun `나라장터 회사명만 있으면 주소 비교를 false로 가장하지 않고 null로 둔다`() {
+        `when`(queryPort.findOwned(QUERY))
+            .thenReturn(
+                currentSnapshot(
+                    null,
+                    publicInformation = CompanyRegistrationProposalPublicInformation("다른 회사", null),
+                ),
+            )
+
+        val comparison = requireNotNull(service.get(INPUT).publicInformationComparison)
+
+        assertThat(comparison.companyNameDiffers).isTrue()
+        assertThat(comparison.businessAddressDiffers).isNull()
     }
 
     @Test
@@ -145,6 +193,7 @@ class GetCompanyRegistrationProposalServiceTest {
     private fun currentSnapshot(
         primaryIndustry: CompanyRegistrationProposalPrimaryIndustry?,
         profile: CompanyRegistrationProposalProfile = PROFILE,
+        publicInformation: CompanyRegistrationProposalPublicInformation? = PUBLIC_INFORMATION,
     ): CompanyRegistrationProposalReadSnapshot =
         CompanyRegistrationProposalReadSnapshot(
             CompanyRegistrationProposalId(PROPOSAL_ID),
@@ -155,6 +204,7 @@ class GetCompanyRegistrationProposalServiceTest {
             IDENTITY,
             profile,
             primaryIndustry,
+            publicInformation,
         )
 
     private fun assertError(expected: CompanyRegistrationProposalErrorCode) {
@@ -174,10 +224,10 @@ class GetCompanyRegistrationProposalServiceTest {
             CompanyRegistrationProposalProfile(
                 "(주)테스트건설",
                 "서울특별시 테스트구",
-                "상세주소",
+                null,
                 "02-0000-0000",
             )
-        val EMPTY_PROFILE = CompanyRegistrationProposalProfile(null, null, null, null)
+        val PUBLIC_INFORMATION = CompanyRegistrationProposalPublicInformation("(주)테스트건설", "서울특별시 테스트구")
         val PRIMARY_INDUSTRY = CompanyRegistrationProposalPrimaryIndustry("4991", "금속창호공사업")
     }
 }

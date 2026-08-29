@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationUseCa
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalPrimaryIndustryResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationPublicInformationComparisonResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalUseCase
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyCapabilityResult
@@ -92,6 +93,11 @@ class CompanyRegistrationProposalControllerTest {
                 .andExpect(jsonPath("$.data.openingDate").value("20200101"))
                 .andExpect(jsonPath("$.data.primaryIndustry.code").value("4991"))
                 .andExpect(jsonPath("$.data.primaryIndustrySelectionRequired").value(false))
+                .andExpect(jsonPath("$.data.companyProfile.companyInformationSource").value("BUSINESS_REGISTRATION_CERTIFICATE"))
+                .andExpect(jsonPath("$.data.companyProfile.telephoneNumberSource").value("NARA_COMPANY"))
+                .andExpect(jsonPath("$.data.publicInformationComparison.source").value("NARA_COMPANY"))
+                .andExpect(jsonPath("$.data.publicInformationComparison.companyNameDiffers").value(false))
+                .andExpect(jsonPath("$.data.publicInformationComparison.businessAddressDiffers").value(true))
                 .andExpect(jsonPath("$.data.status").doesNotExist())
                 .andExpect(jsonPath("$.data.source").doesNotExist())
                 .andExpect(jsonPath("$.data.editable").doesNotExist())
@@ -160,6 +166,11 @@ class CompanyRegistrationProposalControllerTest {
                 CompanyRegistrationProposalPrimaryIndustryResult("4991", "금속창호공사업"),
                 false,
                 companyProfile(),
+                CompanyRegistrationPublicInformationComparisonResult(
+                    SignupCompanyProfileSource.NARA_COMPANY,
+                    false,
+                    true,
+                ),
             )
 
         fun companyProfile() =
@@ -174,7 +185,7 @@ class CompanyRegistrationProposalControllerTest {
                 baseAddress = "서울특별시 테스트구",
                 detailAddress = null,
                 telephoneNumber = "02-0000-0000",
-                companyInformationSource = SignupCompanyProfileSource.NARA_COMPANY,
+                companyInformationSource = SignupCompanyProfileSource.BUSINESS_REGISTRATION_CERTIFICATE,
                 companyInformationCheckedAt = null,
                 primaryIndustry = null,
                 primaryIndustrySource = null,
@@ -190,6 +201,7 @@ class CompanyRegistrationProposalControllerTest {
                     ProcurementCompanyCertificationType.entries.associateWith {
                         SignupCompanyCertificationResult(SignupCompanyEvidenceStatus.UNKNOWN, null, null)
                     },
+                telephoneNumberSource = SignupCompanyProfileSource.NARA_COMPANY,
             )
     }
 }

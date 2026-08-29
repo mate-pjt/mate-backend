@@ -50,6 +50,7 @@ class SignupCompanyProfileResultFactory {
                         sourceSnapshotDate = certification?.sourceSnapshotDate,
                     )
                 },
+            telephoneNumberSource = input.telephoneNumberSource,
         )
     }
 }
@@ -71,4 +72,5 @@ data class SignupCompanyProfileResultInput(
     val primaryIndustry: SignupCompanyPrimaryIndustryResult?,
     val primaryIndustrySource: SignupCompanyProfileSource?,
     val report: SignupCompanyProfileReportReadModel?,
+    val telephoneNumberSource: SignupCompanyProfileSource? = companyInformationSource,
 )

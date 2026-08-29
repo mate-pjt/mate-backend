@@ -93,6 +93,23 @@ class CompanyDocumentOcrExtractedField(
     override fun toString(): String = "CompanyDocumentOcrExtractedField(confidence=$confidence, value=[REDACTED])"
 }
 
+/** 증명서에서 읽은 원문과 정규화값을 동일 confidence·출처에 묶어 저장 경계로 전달한다. */
+class CompanyDocumentOcrExtractedTextField(
+    val rawValue: String,
+    val normalizedValue: String,
+    val confidence: BigDecimal,
+    val provenance: CompanyDocumentOcrFieldProvenance,
+) {
+    init {
+        require(rawValue.isNotBlank()) { "OCR raw text field must not be blank" }
+        require(normalizedValue.isNotBlank()) { "OCR normalized text field must not be blank" }
+        require(confidence >= BigDecimal.ZERO && confidence <= BigDecimal.ONE) { "OCR confidence must be between 0 and 1" }
+    }
+
+    override fun toString(): String =
+        "CompanyDocumentOcrExtractedTextField(confidence=$confidence, provenance=$provenance, value=[REDACTED])"
+}
+
 /** 사업자등록증명의 발급일과 판독 신뢰도이며 로그에는 날짜를 숨긴다. */
 class CompanyDocumentOcrExtractedDate(
     val value: LocalDate,
@@ -105,13 +122,15 @@ class CompanyDocumentOcrExtractedDate(
     override fun toString(): String = "CompanyDocumentOcrExtractedDate(confidence=$confidence, value=[REDACTED])"
 }
 
-/** 공식 문서 여부와 네 필드, AI 실행 정보를 묶은 결과이며 로그에 민감 원문을 포함하지 않는다. */
+/** 공식 문서 여부와 여섯 필드, AI 실행 정보를 묶은 결과이며 로그에 민감 원문을 포함하지 않는다. */
 class BusinessRegistrationOcrResult(
     val detectedDocumentKind: CompanyDocumentOcrDetectedDocumentKind,
     val documentKindConfidence: BigDecimal,
     val businessNumber: CompanyDocumentOcrExtractedField,
+    val companyName: CompanyDocumentOcrExtractedTextField,
     val representativeName: CompanyDocumentOcrExtractedField,
     val openingDate: CompanyDocumentOcrExtractedField,
+    val businessAddress: CompanyDocumentOcrExtractedTextField,
     val issueDate: CompanyDocumentOcrExtractedDate,
     val detectedContentType: String,
     val pageCount: Int,
@@ -133,6 +152,12 @@ class BusinessRegistrationOcrResult(
             "Business number must contain ten digits"
         }
         require(representativeName.normalizedValue.length <= 100) { "Representative name is too long" }
+        require(companyName.rawValue.length <= 200 && companyName.normalizedValue.length <= 200) {
+            "Company name is too long"
+        }
+        require(businessAddress.rawValue.length <= 500 && businessAddress.normalizedValue.length <= 500) {
+            "Business address is too long"
+        }
         require(OPENING_DATE_PATTERN.matches(openingDate.normalizedValue)) { "Opening date must use yyyyMMdd" }
         require(detectedContentType in ALLOWED_CONTENT_TYPES) { "Unsupported detected OCR content type" }
         require(pageCount == 1) { "Business registration OCR requires exactly one page" }

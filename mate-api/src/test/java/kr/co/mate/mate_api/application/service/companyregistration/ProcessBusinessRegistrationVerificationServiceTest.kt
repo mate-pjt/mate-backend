@@ -161,6 +161,25 @@ class ProcessBusinessRegistrationVerificationServiceTest {
     }
 
     @Test
+    fun `나라장터 일시 실패는 증명서 OCR을 다시 만들지 않고 같은 검증 job을 재예약한다`() {
+        givenClaim(attemptCount = 2)
+        `when`(nts.validate(anyValidationCommand()))
+            .thenReturn(NtsBusinessValidationResult("01", CHECKED_AT))
+        `when`(nts.findStatus(BUSINESS_NUMBER)).thenReturn(NtsBusinessStatusResult("01", CHECKED_AT))
+        `when`(nara.findByBusinessNumber(BUSINESS_NUMBER))
+            .thenThrow(OfficialBusinessVerificationException(BusinessVerificationFailureCategory.NARA_UNAVAILABLE))
+
+        assertThat(service.processNext()).isTrue()
+
+        val retry = ArgumentCaptor.forClass(ScheduleBusinessVerificationRetryCommand::class.java)
+        verify(persistence).scheduleRetry(retry.capture() ?: scheduleRetryCommandPlaceholder())
+        assertThat(retry.value.identity).isEqualTo(IDENTITY)
+        assertThat(retry.value.attemptCount).isEqualTo(2)
+        assertThat(retry.value.failureCategory).isEqualTo(BusinessVerificationFailureCategory.NARA_UNAVAILABLE)
+        verify(persistence, never()).markFailed(anyFailCommand())
+    }
+
+    @Test
     fun `네 번째 일시 실패는 OCR을 재실행하지 않고 검증 수동 재시도 상태로 종료한다`() {
         givenClaim(attemptCount = 4)
         `when`(nts.validate(anyValidationCommand()))

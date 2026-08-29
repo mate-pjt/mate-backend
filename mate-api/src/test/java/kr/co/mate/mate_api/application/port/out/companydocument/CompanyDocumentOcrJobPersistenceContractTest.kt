@@ -89,8 +89,22 @@ class CompanyDocumentOcrJobPersistenceContractTest {
             detectedDocumentKind = CompanyDocumentOcrDetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE,
             documentKindConfidence = BigDecimal("0.9900"),
             businessNumber = CompanyDocumentOcrExtractedField(BUSINESS_NUMBER, BigDecimal("0.9800")),
+            companyName =
+                CompanyDocumentOcrExtractedTextField(
+                    COMPANY_NAME,
+                    COMPANY_NAME,
+                    BigDecimal("0.9750"),
+                    CompanyDocumentOcrFieldProvenance.BUSINESS_REGISTRATION_CERTIFICATE_OCR,
+                ),
             representativeName = CompanyDocumentOcrExtractedField(REPRESENTATIVE_NAME, BigDecimal("0.9700")),
             openingDate = CompanyDocumentOcrExtractedField(OPENING_DATE, BigDecimal("0.9600")),
+            businessAddress =
+                CompanyDocumentOcrExtractedTextField(
+                    BUSINESS_ADDRESS,
+                    BUSINESS_ADDRESS,
+                    BigDecimal("0.9550"),
+                    CompanyDocumentOcrFieldProvenance.BUSINESS_REGISTRATION_CERTIFICATE_OCR,
+                ),
             issueDate = CompanyDocumentOcrExtractedDate(ISSUE_DATE, BigDecimal("0.9500")),
             detectedContentType = "application/pdf",
             pageCount = 1,
@@ -104,8 +118,10 @@ class CompanyDocumentOcrJobPersistenceContractTest {
 
     private companion object {
         const val BUSINESS_NUMBER = "1000000009"
+        const val COMPANY_NAME = "주식회사 테스트"
         const val REPRESENTATIVE_NAME = "테스트"
         const val OPENING_DATE = "20200101"
+        const val BUSINESS_ADDRESS = "서울특별시 중구 세종대로 110"
         val ISSUE_DATE: LocalDate = LocalDate.of(2026, 8, 12)
         const val SHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         const val RESULT_DIGEST = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"

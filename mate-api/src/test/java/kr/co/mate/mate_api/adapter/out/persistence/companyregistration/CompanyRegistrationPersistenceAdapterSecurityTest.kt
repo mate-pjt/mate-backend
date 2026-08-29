@@ -29,6 +29,7 @@ class CompanyRegistrationPersistenceAdapterSecurityTest {
             mock(CompanyRegistrationConflictWriter::class.java),
             mock(CompanyRegistrationConflictFactReader::class.java),
             mock(CompanyIndustryPrimaryConfirmationWriter::class.java),
+            CompanyRegionAddressCandidateReader(),
         )
 
     @Test

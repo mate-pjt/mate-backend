@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.companyregistration.response
 
+import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalResult
 import java.util.UUID
 
@@ -12,19 +13,29 @@ class CompanyRegistrationProposalResponse(
     val businessNumber: String,
     val representativeName: String,
     val openingDate: String,
-    val companyName: String?,
-    val baseAddress: String?,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val companyName: String,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val baseAddress: String,
     val detailAddress: String?,
     val telephoneNumber: String?,
     val primaryIndustry: CompanyRegistrationProposalPrimaryIndustryResponse?,
     val primaryIndustrySelectionRequired: Boolean,
     val companyProfile: SignupCompanyProfileResponse,
+    val publicInformationComparison: CompanyRegistrationPublicInformationComparisonResponse?,
     val conflict: CompanyRegistrationConflictResponse? = null,
 ) {
     override fun toString(): String =
         "CompanyRegistrationProposalResponse(proposalId=$proposalId, revision=$revision, " +
             "documentId=$documentId, versionId=$versionId, values=[REDACTED])"
 }
+
+/** 나라장터 공개정보가 있을 때만 내려주는 증명서 기본정보 비교 응답이다. */
+data class CompanyRegistrationPublicInformationComparisonResponse(
+    val source: String,
+    val companyNameDiffers: Boolean?,
+    val businessAddressDiffers: Boolean?,
+)
 
 /** 기존 회사 선택 화면에 회사 식별값과 가능한 동작만 제공한다. */
 data class CompanyRegistrationConflictResponse(
@@ -59,6 +70,14 @@ fun CompanyRegistrationProposalResult.toResponse(): CompanyRegistrationProposalR
         primaryIndustry = primaryIndustry?.let { CompanyRegistrationProposalPrimaryIndustryResponse(it.code, it.name) },
         primaryIndustrySelectionRequired = primaryIndustrySelectionRequired,
         companyProfile = companyProfile.toResponse(),
+        publicInformationComparison =
+            publicInformationComparison?.let {
+                CompanyRegistrationPublicInformationComparisonResponse(
+                    source = it.source.name,
+                    companyNameDiffers = it.companyNameDiffers,
+                    businessAddressDiffers = it.businessAddressDiffers,
+                )
+            },
         conflict =
             conflict?.let {
                 CompanyRegistrationConflictResponse(

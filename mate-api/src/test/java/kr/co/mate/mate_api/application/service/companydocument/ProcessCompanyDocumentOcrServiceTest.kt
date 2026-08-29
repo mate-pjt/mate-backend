@@ -12,10 +12,12 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentO
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrExecutionPort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrFailureCategory
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrField
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrFieldProvenance
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrFields
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrJobClaim
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrJobPersistencePort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrStoragePort
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrTextField
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageLocation
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageVersionId
 import kr.co.mate.mate_api.application.port.out.companydocument.CompleteCompanyDocumentOcrCommand
@@ -225,6 +227,23 @@ class ProcessCompanyDocumentOcrServiceTest {
     }
 
     @Test
+    fun `회사명 누락과 사업장 주소 저신뢰도는 같은 파일 재시도 없이 재업로드 실패로 끝난다`() {
+        listOf(
+            CompanyDocumentOcrFailureCategory.REQUIRED_FIELD_MISSING,
+            CompanyDocumentOcrFailureCategory.LOW_CONFIDENCE,
+        ).forEach { category ->
+            val persistence = FakePersistence(claim(attempt = 1))
+            val failure = CompanyDocumentOcrExecutionOutcome.Failed(executionIdentity(), category, false)
+
+            service(persistence, FakePromotionPersistence(), FakeStorage(), failure).processNext()
+
+            assertThat(persistence.failure?.failureCategory?.name).isEqualTo(category.name)
+            assertThat(persistence.failure?.failureCategory?.requiresReupload).isTrue()
+            assertThat(persistence.retry).isNull()
+        }
+    }
+
+    @Test
     fun `귀속 회사와 OCR 사업자번호가 다르면 managed 승격 없이 재업로드 처리한다`() {
         val persistence = FakePersistence(claim(expectedBusinessNumber = "1234567891"))
         val promotion = FakePromotionPersistence()
@@ -287,8 +306,20 @@ class ProcessCompanyDocumentOcrServiceTest {
         RESULT_DIGEST,
         CompanyDocumentOcrFields(
             CompanyDocumentOcrField("1000000009", BigDecimal("0.9800")),
+            CompanyDocumentOcrTextField(
+                "주식회사 테스트",
+                "주식회사 테스트",
+                BigDecimal("0.9750"),
+                CompanyDocumentOcrFieldProvenance.BUSINESS_REGISTRATION_CERTIFICATE_OCR,
+            ),
             CompanyDocumentOcrField("테스트", BigDecimal("0.9700")),
             CompanyDocumentOcrField("20260813", BigDecimal("0.9600")),
+            CompanyDocumentOcrTextField(
+                "서울특별시 중구 세종대로 110",
+                "서울특별시 중구 세종대로 110",
+                BigDecimal("0.9550"),
+                CompanyDocumentOcrFieldProvenance.BUSINESS_REGISTRATION_CERTIFICATE_OCR,
+            ),
             CompanyDocumentOcrDateField(issueDate, BigDecimal("0.9500")),
         ),
     )

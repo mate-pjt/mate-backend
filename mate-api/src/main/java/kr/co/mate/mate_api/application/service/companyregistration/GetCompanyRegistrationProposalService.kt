@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.companyregistration
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationConflictResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalPrimaryIndustryResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationPublicInformationComparisonResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompanyRegistrationProposalUseCase
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyPrimaryIndustryResult
@@ -15,6 +16,7 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompan
 import kr.co.mate.mate_api.application.port.out.companyregistration.VerifiedCompanyRegistrationQueryPort
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoicePolicy
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPublicInformationComparisonPolicy
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -30,6 +32,7 @@ class GetCompanyRegistrationProposalService(
     private val verifiedCompanyQueryPort: VerifiedCompanyRegistrationQueryPort,
 ) : GetCompanyRegistrationProposalUseCase {
     private val conflictChoicePolicy = CompanyRegistrationConflictChoicePolicy()
+    private val publicInformationComparisonPolicy = CompanyRegistrationPublicInformationComparisonPolicy()
 
     /** 미존재는 404로 masking하고 current 관계가 깨진 snapshot은 NOT_READY 409로 거부한다. */
     override fun get(query: GetCompanyRegistrationProposalQuery): CompanyRegistrationProposalResult {
@@ -43,6 +46,10 @@ class GetCompanyRegistrationProposalService(
         }
         val revision =
             snapshot.revision ?: throw MateException(CompanyRegistrationProposalErrorCode.NOT_READY)
+        val certificateCompanyName =
+            snapshot.profile.companyName ?: throw MateException(CompanyRegistrationProposalErrorCode.NOT_READY)
+        val certificateBusinessAddress =
+            snapshot.profile.baseAddress ?: throw MateException(CompanyRegistrationProposalErrorCode.NOT_READY)
         // 이미 인증된 회사가 있으면 추가 등록 입력을 받지 않고 기존 회사 소속 신청으로 보낸다.
         if (verifiedCompanyQueryPort.exists(snapshot.identity.businessNumber)) {
             throw MateException(AccountBusinessConnectionErrorCode.COMPANY_ALREADY_VERIFIED)
@@ -65,6 +72,22 @@ class GetCompanyRegistrationProposalService(
                 }
         // 문서 검증과 별개인 공개 회사 보고서는 조회 시점의 최신 정상 자료를 선택한다.
         val report = reportQueryPort.findLatest(snapshot.identity.businessNumber)
+        val publicInformationComparison =
+            snapshot.publicInformation?.let { publicInformation ->
+                publicInformationComparisonPolicy
+                    .compare(
+                        certificateCompanyName = certificateCompanyName,
+                        certificateBusinessAddress = certificateBusinessAddress,
+                        publicCompanyName = publicInformation.companyName,
+                        publicBusinessAddress = publicInformation.businessAddress,
+                    )?.let {
+                        CompanyRegistrationPublicInformationComparisonResult(
+                            source = SignupCompanyProfileSource.NARA_COMPANY,
+                            companyNameDiffers = it.companyNameDiffers,
+                            businessAddressDiffers = it.businessAddressDiffers,
+                        )
+                    }
+            }
         // 문서에서 검증한 필수값과 나라장터·G2B 공개값을 각 출처를 유지한 채 합친다.
         return CompanyRegistrationProposalResult(
             proposalId = snapshot.proposalId.value,
@@ -74,12 +97,13 @@ class GetCompanyRegistrationProposalService(
             businessNumber = snapshot.identity.businessNumber.value,
             representativeName = snapshot.identity.representativeName,
             openingDate = snapshot.identity.openingDate,
-            companyName = snapshot.profile.companyName,
-            baseAddress = snapshot.profile.baseAddress,
+            companyName = certificateCompanyName,
+            baseAddress = certificateBusinessAddress,
             detailAddress = snapshot.profile.detailAddress,
             telephoneNumber = snapshot.profile.telephoneNumber,
             primaryIndustry = primaryIndustry,
             primaryIndustrySelectionRequired = primaryIndustry == null,
+            publicInformationComparison = publicInformationComparison,
             conflict =
                 conflict?.let {
                     CompanyRegistrationConflictResult(
@@ -94,21 +118,23 @@ class GetCompanyRegistrationProposalService(
                     SignupCompanyProfileResultInput(
                         businessNumber = snapshot.identity.businessNumber.value,
                         businessNumberSource = SignupCompanyProfileSource.BUSINESS_REGISTRATION_CERTIFICATE,
-                        companyName = snapshot.profile.companyName,
+                        companyName = certificateCompanyName,
                         representativeName = snapshot.identity.representativeName,
                         representativeNameSource = SignupCompanyProfileSource.BUSINESS_REGISTRATION_CERTIFICATE,
                         openingDate = snapshot.identity.openingDate,
                         openingDateSource = SignupCompanyProfileSource.BUSINESS_REGISTRATION_CERTIFICATE,
-                        baseAddress = snapshot.profile.baseAddress,
+                        baseAddress = certificateBusinessAddress,
                         detailAddress = snapshot.profile.detailAddress,
                         telephoneNumber = snapshot.profile.telephoneNumber,
-                        companyInformationSource = SignupCompanyProfileSource.NARA_COMPANY,
+                        companyInformationSource = SignupCompanyProfileSource.BUSINESS_REGISTRATION_CERTIFICATE,
                         companyInformationCheckedAt = null,
                         primaryIndustry =
                             primaryIndustry?.let { SignupCompanyPrimaryIndustryResult(it.code, it.name) },
                         primaryIndustrySource =
                             primaryIndustry?.let { SignupCompanyProfileSource.NARA_COMPANY },
                         report = report,
+                        telephoneNumberSource =
+                            snapshot.profile.telephoneNumber?.let { SignupCompanyProfileSource.NARA_COMPANY },
                     ),
                 ),
         )

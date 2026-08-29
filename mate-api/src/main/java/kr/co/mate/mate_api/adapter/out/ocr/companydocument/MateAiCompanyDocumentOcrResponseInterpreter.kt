@@ -8,7 +8,9 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentO
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrExecutionOutcome
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrFailureCategory
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrField
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrFieldProvenance
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrFields
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrTextField
 import org.springframework.stereotype.Component
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.util.RawValue
@@ -58,7 +60,7 @@ class MateAiCompanyDocumentOcrResponseInterpreter(
         return CompanyDocumentOcrExecutionIdentity(ocrJobId, documentId, versionId, sha256)
     }
 
-    /** 성공 응답의 문서 종류와 네 필드가 중간에 바뀌지 않았는지 확인해 처리 가능한 결과로 바꾼다. */
+    /** 성공 응답의 문서 종류와 여섯 필드가 중간에 바뀌지 않았는지 확인해 처리 가능한 결과로 바꾼다. */
     private fun Response.toSuccess(executionIdentity: CompanyDocumentOcrExecutionIdentity): CompanyDocumentOcrExecutionOutcome.Succeeded {
         if (failureCategory != null || retryable || pageCount != 1 || durationMs == null || durationMs < 0) invalidResponse()
         val actualContentType = detectedContentType?.takeIf(ALLOWED_CONTENT_TYPES::contains) ?: invalidResponse()
@@ -87,8 +89,10 @@ class MateAiCompanyDocumentOcrResponseInterpreter(
             fields =
                 CompanyDocumentOcrFields(
                     businessNumber = actualFields.businessNumber.toExtractedField(BUSINESS_NUMBER),
+                    companyName = actualFields.companyName.toCertificateTextField(COMPANY_NAME_MAX_LENGTH),
                     representativeName = actualFields.representativeName.toRepresentativeNameField(),
                     openingDate = actualFields.openingDate.toExtractedField(OPENING_DATE),
+                    businessAddress = actualFields.businessAddress.toCertificateTextField(BUSINESS_ADDRESS_MAX_LENGTH),
                     issueDate = actualFields.issueDate.toIssueDateField(),
                 ),
         )
@@ -256,8 +260,10 @@ class MateAiCompanyDocumentOcrResponseInterpreter(
     private fun OcrFields.validated(): ValidatedOcrFields =
         ValidatedOcrFields(
             businessNumber.validated(),
+            companyName.validated(),
             representativeName.validated(),
             openingDate.validated(),
+            businessAddress.validated(),
             issueDate.validated(),
         )
 
@@ -296,6 +302,29 @@ class MateAiCompanyDocumentOcrResponseInterpreter(
             invalidResponse()
         }
         return CompanyDocumentOcrField(actualValue, confidence ?: invalidResponse())
+    }
+
+    /** 회사명·사업장 주소의 wire 값을 보존하고 NFC·공백 규칙으로 비교 가능한 값을 함께 만든다. */
+    private fun ValidatedOcrField.toCertificateTextField(maxLength: Int): CompanyDocumentOcrTextField {
+        if (status != FieldExtractionStatus.EXTRACTED) invalidResponse()
+        val rawValue = value ?: invalidResponse()
+        val normalizedValue =
+            NORMALIZABLE_WHITESPACE
+                .replace(Normalizer.normalize(rawValue, Normalizer.Form.NFC).trim(), " ")
+        if (
+            rawValue.codePointCount(0, rawValue.length) !in 1..maxLength ||
+            normalizedValue.codePointCount(0, normalizedValue.length) !in 1..maxLength ||
+            normalizedValue.codePoints().noneMatch(Character::isLetterOrDigit) ||
+            normalizedValue.codePoints().anyMatch(Character::isISOControl)
+        ) {
+            invalidResponse()
+        }
+        return CompanyDocumentOcrTextField(
+            rawValue = rawValue,
+            normalizedValue = normalizedValue,
+            confidence = confidence ?: invalidResponse(),
+            provenance = CompanyDocumentOcrFieldProvenance.BUSINESS_REGISTRATION_CERTIFICATE_OCR,
+        )
     }
 
     private fun ValidatedOcrField.toIssueDateField(): CompanyDocumentOcrDateField {
@@ -348,8 +377,10 @@ class MateAiCompanyDocumentOcrResponseInterpreter(
     private fun OcrFields.valuesToCheck(): Map<String, Any> =
         sortedMapOf(
             "businessNumber" to businessNumber.valuesToCheck(),
+            "companyName" to companyName.valuesToCheck(),
             "representativeName" to representativeName.valuesToCheck(),
             "openingDate" to openingDate.valuesToCheck(),
+            "businessAddress" to businessAddress.valuesToCheck(),
             "issueDate" to issueDate.valuesToCheck(),
         )
 
@@ -418,8 +449,10 @@ class MateAiCompanyDocumentOcrResponseInterpreter(
 
     internal class OcrFields(
         val businessNumber: OcrField,
+        val companyName: OcrField,
         val representativeName: OcrField,
         val openingDate: OcrField,
+        val businessAddress: OcrField,
         val issueDate: OcrField,
     ) {
         override fun toString(): String = "OcrFields([REDACTED])"
@@ -435,11 +468,14 @@ class MateAiCompanyDocumentOcrResponseInterpreter(
 
     private class ValidatedOcrFields(
         val businessNumber: ValidatedOcrField,
+        val companyName: ValidatedOcrField,
         val representativeName: ValidatedOcrField,
         val openingDate: ValidatedOcrField,
+        val businessAddress: ValidatedOcrField,
         val issueDate: ValidatedOcrField,
     ) {
-        val all: List<ValidatedOcrField> = listOf(businessNumber, representativeName, openingDate, issueDate)
+        val all: List<ValidatedOcrField> =
+            listOf(businessNumber, companyName, representativeName, openingDate, businessAddress, issueDate)
     }
 
     private class ValidatedOcrField(
@@ -491,5 +527,8 @@ class MateAiCompanyDocumentOcrResponseInterpreter(
         val HEX_SHA256 = Regex("^[0-9a-f]{64}$")
         val BUSINESS_NUMBER = Regex("^[0-9]{10}$")
         val OPENING_DATE = Regex("^[0-9]{8}$")
+        val NORMALIZABLE_WHITESPACE = Regex("[\\p{Z}\\s]+")
+        const val COMPANY_NAME_MAX_LENGTH = 200
+        const val BUSINESS_ADDRESS_MAX_LENGTH = 500
     }
 }

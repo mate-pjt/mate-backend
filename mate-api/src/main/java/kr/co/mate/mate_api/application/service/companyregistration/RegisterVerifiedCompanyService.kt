@@ -10,7 +10,6 @@ import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProtectionDeadlinePolicy
-import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
@@ -29,12 +28,11 @@ import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.OffsetDateTime
 
-/** 사용자 확인 payload를 정규화하고 원자 회사 등록 persistence transaction에 위임한다. */
+/** 증명서 밖의 보강정보·선택 payload를 정규화하고 원자 회사 등록 persistence transaction에 위임한다. */
 @Service
 class RegisterVerifiedCompanyService(
     private val persistencePort: CompanyRegistrationPersistencePort,
     private val digester: CompanyOnboardingRequestDigester,
-    private val regionResolver: CompanyAddressRegionResolver,
     private val clock: Clock,
 ) : RegisterVerifiedCompanyUseCase {
     private val roleResolver = CompanyRoleResolver()
@@ -43,8 +41,7 @@ class RegisterVerifiedCompanyService(
     override fun register(command: RegisterVerifiedCompanyCommand): RegisteredCompanyResult {
         val proposalId = CompanyRegistrationProposalId(command.proposalId)
         val revision = normalizedRevision(command.proposalRevision)
-        val profile = normalizedProfile(command)
-        val regionId = regionResolver.resolve(profile.baseAddress)
+        val telephoneNumber = normalizedTelephoneNumber(command.telephoneNumber)
         val industryCode = normalizedIndustryCode(command.primaryIndustryCode)
         val positionSelection = normalizedPositionSelection(command)
         val digest =
@@ -53,7 +50,7 @@ class RegisterVerifiedCompanyService(
                 revision,
                 command.documentId,
                 command.versionId,
-                profile,
+                telephoneNumber,
                 industryCode,
                 command.preferredBidNoticeAmountRange,
                 positionSelection,
@@ -70,8 +67,7 @@ class RegisterVerifiedCompanyService(
                         proposalRevision = revision,
                         documentId = command.documentId,
                         versionId = command.versionId,
-                        confirmedProfile = profile,
-                        regionId = regionId,
+                        telephoneNumber = telephoneNumber,
                         requestedPrimaryIndustryCode = industryCode,
                         preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
                         positionSelection = positionSelection,
@@ -133,16 +129,9 @@ class RegisterVerifiedCompanyService(
             invalidInput()
         }
 
-    private fun normalizedProfile(command: RegisterVerifiedCompanyCommand): CompanyRegistrationConfirmedProfile =
-        try {
-            CompanyRegistrationConfirmedProfile(
-                command.companyName,
-                command.baseAddress,
-                command.detailAddress,
-                command.telephoneNumber,
-            )
-        } catch (_: IllegalArgumentException) {
-            invalidInput()
+    private fun normalizedTelephoneNumber(value: String?): String? =
+        value?.trim()?.takeIf(String::isNotEmpty)?.also {
+            if (it.length > 30) invalidInput()
         }
 
     private fun normalizedIndustryCode(value: String): CompanyRegistrationPrimaryIndustryCode =

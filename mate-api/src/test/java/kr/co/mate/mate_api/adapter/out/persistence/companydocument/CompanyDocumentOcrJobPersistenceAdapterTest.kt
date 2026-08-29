@@ -10,6 +10,8 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentO
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrDetectedDocumentKind
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrExtractedDate
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrExtractedField
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrExtractedTextField
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrFieldProvenance
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrJobClaim
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrRetryOutcome
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentPromotionReconciliationOutcome
@@ -27,14 +29,17 @@ import kr.co.mate.mate_api.application.port.out.companydocument.RequestCompanyDo
 import kr.co.mate.mate_api.application.port.out.companydocument.ScheduleCompanyDocumentOcrRetryCommand
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentOcrFailureCategory
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentStorageEncryption
+import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.support.companymembership.insertCompanyMembershipFixture
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.jooq.SQLDialect
 import org.jooq.impl.DSL
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
@@ -170,15 +175,47 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
         assertThat(
             jdbcTemplate.queryForMap(
                 """
-                SELECT detected_document_kind, document_kind_confidence, issue_date, issue_date_confidence
+                SELECT detected_document_kind, document_kind_confidence,
+                       company_name_raw, company_name_normalized, company_name_confidence, company_name_provenance,
+                       business_address_raw, business_address_normalized,
+                       business_address_confidence, business_address_provenance,
+                       issue_date, issue_date_confidence
                 FROM business_registration_ocr_results WHERE version_id = ?
                 """.trimIndent(),
                 ids.versionId,
             ),
         ).containsEntry("detected_document_kind", "BUSINESS_REGISTRATION_CERTIFICATE")
             .containsEntry("document_kind_confidence", BigDecimal("0.9900"))
+            .containsEntry("company_name_raw", "주식회사 테스트")
+            .containsEntry("company_name_normalized", "주식회사 테스트")
+            .containsEntry("company_name_confidence", BigDecimal("0.9750"))
+            .containsEntry("company_name_provenance", "BUSINESS_REGISTRATION_CERTIFICATE_OCR")
+            .containsEntry("business_address_raw", "서울특별시 중구 세종대로 110")
+            .containsEntry("business_address_normalized", "서울특별시 중구 세종대로 110")
+            .containsEntry("business_address_confidence", BigDecimal("0.9550"))
+            .containsEntry("business_address_provenance", "BUSINESS_REGISTRATION_CERTIFICATE_OCR")
             .containsEntry("issue_date", java.sql.Date.valueOf(ISSUE_DATE))
             .containsEntry("issue_date_confidence", BigDecimal("0.9500"))
+
+        assertThatThrownBy {
+            jdbcTemplate.update(
+                "UPDATE business_registration_ocr_results SET company_name_confidence = NULL WHERE version_id = ?",
+                ids.versionId,
+            )
+        }.isInstanceOf(DataAccessException::class.java)
+
+        jdbcTemplate.update(
+            """
+            UPDATE business_registration_ocr_results
+            SET company_name_raw = NULL, company_name_normalized = NULL,
+                company_name_confidence = NULL, company_name_provenance = NULL,
+                business_address_raw = NULL, business_address_normalized = NULL,
+                business_address_confidence = NULL, business_address_provenance = NULL
+            WHERE version_id = ?
+            """.trimIndent(),
+            ids.versionId,
+        )
+        assertThat(rowCount("business_registration_ocr_results", ids.versionId)).isEqualTo(1)
 
         jdbcTemplate.update(
             """
@@ -614,7 +651,36 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
         assertThat(viewer?.extractedFields).isNull()
         assertThat(viewer?.proposalId).isNull()
         assertThat(admin?.extractedFields?.businessNumber).isEqualTo("1000000009")
+        assertThat(admin?.extractedFields?.companyName).isEqualTo("주식회사 테스트")
+        assertThat(admin?.extractedFields?.businessAddress).isEqualTo("서울특별시 중구 세종대로 110")
         assertThat(uploader?.extractedFields).isNull()
+    }
+
+    @Test
+    fun `legacy OCR 성공 row의 증명서 회사 기본정보가 없으면 fields 묶음을 노출하지 않는다`() {
+        val claim = requireNotNull(claim(NOW, LEASE_ONE))
+        assertThat(adapter.completeSuccess(successCommand(claim, LEASE_ONE, NOW.plusSeconds(2))))
+            .isEqualTo(CompanyDocumentOcrCompletionOutcome.APPLIED)
+        jdbcTemplate.update(
+            """
+            UPDATE business_registration_ocr_results
+            SET company_name_raw = NULL, company_name_normalized = NULL,
+                company_name_confidence = NULL, company_name_provenance = NULL,
+                business_address_raw = NULL, business_address_normalized = NULL,
+                business_address_confidence = NULL, business_address_provenance = NULL
+            WHERE version_id = ?
+            """.trimIndent(),
+            ids.versionId,
+        )
+
+        val snapshot =
+            processingAdapter.findCurrentProcessing(
+                FindCompanyDocumentProcessingCommand(ids.accountId, ids.documentId),
+            )
+
+        assertThat(snapshot?.status).isEqualTo(CompanyDocumentVersionStatus.VERIFICATION_PENDING)
+        assertThat(snapshot?.canViewOriginal).isTrue()
+        assertThat(snapshot?.extractedFields).isNull()
     }
 
     @Test
@@ -978,8 +1044,20 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
                 CompanyDocumentOcrDetectedDocumentKind.BUSINESS_REGISTRATION_CERTIFICATE,
                 BigDecimal("0.9900"),
                 CompanyDocumentOcrExtractedField("1000000009", BigDecimal("0.9800")),
+                CompanyDocumentOcrExtractedTextField(
+                    "주식회사 테스트",
+                    "주식회사 테스트",
+                    BigDecimal("0.9750"),
+                    CompanyDocumentOcrFieldProvenance.BUSINESS_REGISTRATION_CERTIFICATE_OCR,
+                ),
                 CompanyDocumentOcrExtractedField("테스트", BigDecimal("0.9700")),
                 CompanyDocumentOcrExtractedField("20260813", BigDecimal("0.9600")),
+                CompanyDocumentOcrExtractedTextField(
+                    "서울특별시 중구 세종대로 110",
+                    "서울특별시 중구 세종대로 110",
+                    BigDecimal("0.9550"),
+                    CompanyDocumentOcrFieldProvenance.BUSINESS_REGISTRATION_CERTIFICATE_OCR,
+                ),
                 CompanyDocumentOcrExtractedDate(ISSUE_DATE, BigDecimal("0.9500")),
                 "application/pdf",
                 1,
@@ -1190,11 +1268,19 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
                 INSERT INTO business_registration_ocr_results
                     (id, ocr_job_id, version_id, sha256,
                      business_number_normalized, business_number_confidence,
+                     company_name_raw, company_name_normalized, company_name_confidence, company_name_provenance,
                      representative_name_normalized, representative_name_confidence,
                      opening_date_normalized, opening_date_confidence,
+                     business_address_raw, business_address_normalized,
+                     business_address_confidence, business_address_provenance,
                      detected_content_type, page_count, engine, engine_version, model_version,
                      duration_ms, result_digest, extracted_at, created_at, updated_at)
-                VALUES (?, ?, ?, ?, '1000000009', 0.9800, '테스트', 0.9700, '20260813', 0.9600,
+                VALUES (?, ?, ?, ?, '1000000009', 0.9800,
+                        '주식회사 테스트', '주식회사 테스트', 0.9750,
+                        'BUSINESS_REGISTRATION_CERTIFICATE_OCR',
+                        '테스트', 0.9700, '20260813', 0.9600,
+                        '서울특별시 중구 세종대로 110', '서울특별시 중구 세종대로 110', 0.9550,
+                        'BUSINESS_REGISTRATION_CERTIFICATE_OCR',
                         'application/pdf', 1, 'paddleocr', '3.7.0', 'PP-OCRv5:korean',
                         7312, ?, ?, ?, ?)
                 """.trimIndent(),

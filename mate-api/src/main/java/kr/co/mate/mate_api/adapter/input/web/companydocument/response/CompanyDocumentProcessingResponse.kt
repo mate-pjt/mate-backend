@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.companydocument.response
 
+import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.companydocument.CompanyDocumentProcessingResult
 import kr.co.mate.mate_api.application.port.input.companydocument.RetryCompanyDocumentOcrResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.RetryBusinessRegistrationVerificationResult
@@ -41,8 +42,12 @@ class CompanyDocumentProcessingResponse(
 
 class BusinessRegistrationFieldsResponse(
     val businessNumber: String,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val companyName: String,
     val representativeName: String,
     val openingDate: String,
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val businessAddress: String,
 ) {
     override fun toString(): String = "BusinessRegistrationFieldsResponse(values=[REDACTED])"
 }
@@ -73,7 +78,13 @@ fun CompanyDocumentProcessingResult.toResponse(): CompanyDocumentProcessingRespo
         proposalId,
         updatedAt,
         extractedFields?.let {
-            BusinessRegistrationFieldsResponse(it.businessNumber, it.representativeName, it.openingDate)
+            BusinessRegistrationFieldsResponse(
+                it.businessNumber,
+                it.companyName,
+                it.representativeName,
+                it.openingDate,
+                it.businessAddress,
+            )
         },
         filename,
         contentType,
