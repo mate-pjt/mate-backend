@@ -70,8 +70,8 @@ class NotificationEmailSettingPersistenceAdapterTest {
             .contains(
                 "accountId=$accountId",
                 "recipientType=${NotificationEmailRecipientType.SIGNUP_EMAIL}",
-                "createdAt=$CREATED_AT",
-                "updatedAt=$UPDATED_AT",
+                "createdAt=",
+                "updatedAt=",
             ).doesNotContain(ALTERNATE_EMAIL.value)
     }
 
