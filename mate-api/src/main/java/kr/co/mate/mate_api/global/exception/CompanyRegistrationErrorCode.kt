@@ -33,4 +33,24 @@ enum class CompanyRegistrationErrorCode(
         "COMPANY_REGISTRATION_PRIMARY_INDUSTRY_NOT_AVAILABLE",
         "현재 선택할 수 없는 주력업종입니다.",
     ),
+    REGISTRATION_CHOICES_MUTUALLY_EXCLUSIVE(
+        HttpStatus.CONFLICT,
+        "COMPANY_REGISTRATION_CHOICES_MUTUALLY_EXCLUSIVE",
+        "기존 회사 처리와 사업자번호 정정을 동시에 선택할 수 없습니다.",
+    ),
+    BUSINESS_NUMBER_CORRECTION_CHOICE_REQUIRED(
+        HttpStatus.CONFLICT,
+        "COMPANY_REGISTRATION_BUSINESS_NUMBER_CORRECTION_CHOICE_REQUIRED",
+        "현재 회사의 사업자번호를 바로잡을지 확인해 주세요.",
+    ),
+    BUSINESS_NUMBER_CORRECTION_CHOICE_NOT_ALLOWED(
+        HttpStatus.CONFLICT,
+        "COMPANY_REGISTRATION_BUSINESS_NUMBER_CORRECTION_CHOICE_NOT_ALLOWED",
+        "현재 등록 요청에는 사업자번호 정정 선택을 적용할 수 없습니다.",
+    ),
+    BUSINESS_NUMBER_CORRECTION_CONFLICT(
+        HttpStatus.CONFLICT,
+        "COMPANY_REGISTRATION_BUSINESS_NUMBER_CORRECTION_CONFLICT",
+        "현재 회사의 사업자번호를 바로잡을 수 없습니다.",
+    ),
 }

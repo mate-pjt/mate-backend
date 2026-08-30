@@ -21,7 +21,7 @@ object CompanyProfileProposalPolicy {
     /** 회사별 단일 representative-state proposal target key를 만든다. */
     fun industryRepresentativeTargetKey(): String = sha256("industry-representative-state")
 
-    /** PENDING이 없을 때 PENDING 계열 aggregate 상태가 남지 않게 item 상태를 집계한다. */
+    /** 결정하지 않은 항목이 하나라도 있으면 제안 전체를 계속 미결 상태로 둔다. */
     fun aggregateStatus(statuses: List<CompanyProfileProposalItemStatus>): CompanyProfileProposalStatus {
         require(statuses.isNotEmpty()) { "Proposal status requires at least one item" }
         return aggregateStatus(statuses.groupingBy { it }.eachCount())
@@ -32,10 +32,9 @@ object CompanyProfileProposalPolicy {
         val totalCount = statusCounts.values.sum()
         require(totalCount > 0) { "Proposal status requires at least one item" }
         val pendingCount = statusCounts[CompanyProfileProposalItemStatus.PENDING] ?: 0
-        val terminalCount = totalCount - pendingCount
         return when {
-            pendingCount == totalCount -> CompanyProfileProposalStatus.PENDING
-            pendingCount > 0 && terminalCount > 0 -> CompanyProfileProposalStatus.PARTIALLY_DECIDED
+            pendingCount > 0 -> CompanyProfileProposalStatus.PENDING
+            statusCounts[CompanyProfileProposalItemStatus.INVALIDATED] == totalCount -> CompanyProfileProposalStatus.INVALIDATED
             statusCounts[CompanyProfileProposalItemStatus.SUPERSEDED] == totalCount -> CompanyProfileProposalStatus.SUPERSEDED
             else -> CompanyProfileProposalStatus.DECIDED
         }

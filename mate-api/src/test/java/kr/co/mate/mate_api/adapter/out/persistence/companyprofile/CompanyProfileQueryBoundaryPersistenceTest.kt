@@ -74,11 +74,18 @@ class CompanyProfileQueryBoundaryPersistenceTest {
     }
 
     @Test
-    fun `performance는 큰 NUMERIC을 exact 보존하고 NO_DATA unreferenced cross-company를 제외한다`() {
+    fun `performance는 큰 NUMERIC을 exact 보존하고 현재 조회에서 제외된 이력과 무관한 행을 숨긴다`() {
         val companyId = insertCompany("8644444444")
         val otherCompanyId = insertCompany("8655555555")
         val accountId = insertAccount()
         insertPerformance(companyId, accountId, 2026, "CURRENT_YTD", LocalDate.of(2026, 8, 31), PERFORMANCE_COUNT, PERFORMANCE_AMOUNT)
+        val detachedObservationId =
+            insertPerformance(companyId, accountId, 2025, "COMPLETED_YEAR", LocalDate.of(2025, 12, 31), "8", "80")
+        jdbc.update(
+            "UPDATE company_procurement_performance_observations SET detached_at=? WHERE id=?",
+            NOW.plusMinutes(1),
+            detachedObservationId,
+        )
         insertNoData(companyId, accountId, 2025)
         insertUnreferencedObservation(companyId, accountId, 2024)
         insertPerformance(otherCompanyId, accountId, 2023, "COMPLETED_YEAR", LocalDate.of(2023, 12, 31), "3", "30")
@@ -164,7 +171,7 @@ class CompanyProfileQueryBoundaryPersistenceTest {
         periodEnd: LocalDate,
         count: String,
         amount: String,
-    ) {
+    ): UUID {
         val source = insertStep(companyId, accountId, "SUCCESS")
         val observationId = UUID.randomUUID()
         jdbc.update(
@@ -188,6 +195,7 @@ class CompanyProfileQueryBoundaryPersistenceTest {
             NOW,
         )
         insertPeriodResult(source, basisYear, type, periodEnd, "SUCCESS", observationId)
+        return observationId
     }
 
     private fun insertNoData(
@@ -294,8 +302,15 @@ class CompanyProfileQueryBoundaryPersistenceTest {
         return StepSource(runId, stepId)
     }
 
-    private fun insertCompany(businessNumber: String): Long =
-        requireNotNull(
+    private fun insertCompany(businessNumber: String): Long {
+        jdbc.update(
+            "INSERT INTO business_identities(business_number,status,created_at,updated_at) " +
+                "VALUES (?,'UNVERIFIED',?,?) ON CONFLICT (business_number) DO NOTHING",
+            businessNumber,
+            NOW,
+            NOW,
+        )
+        return requireNotNull(
             jdbc.queryForObject(
                 """
                 INSERT INTO companies(type,company_name,business_number,representative_name,verification_status)
@@ -305,6 +320,7 @@ class CompanyProfileQueryBoundaryPersistenceTest {
                 businessNumber,
             ),
         )
+    }
 
     private fun insertAccount(): Long =
         requireNotNull(

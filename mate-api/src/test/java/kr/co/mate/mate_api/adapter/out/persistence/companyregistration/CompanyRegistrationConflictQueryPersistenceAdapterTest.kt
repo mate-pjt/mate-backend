@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationConflictQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.CurrentCompanyRegistrationContextQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindCompanyRegistrationConflictQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.VerifiedCompanyRegistrationQueryPort
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
@@ -24,6 +25,8 @@ class CompanyRegistrationConflictQueryPersistenceAdapterTest {
 
     @Autowired private lateinit var verifiedCompanyPort: VerifiedCompanyRegistrationQueryPort
 
+    @Autowired private lateinit var currentCompanyPort: CurrentCompanyRegistrationContextQueryPort
+
     @Autowired private lateinit var jdbc: JdbcTemplate
 
     @BeforeEach
@@ -33,7 +36,7 @@ class CompanyRegistrationConflictQueryPersistenceAdapterTest {
 
     @Test
     fun `미인증 회사가 없으면 null이고 있으면 actor의 현재 소속과 문서관리 권한을 함께 반환한다`() {
-        val businessNumber = BusinessNumber("4600000001")
+        val businessNumber = BusinessNumber("1234567891")
         val ownerAccountId = insertAccount("conflict-owner@example.com")
         val outsiderAccountId = insertAccount("conflict-outsider@example.com")
         assertThat(port.find(FindCompanyRegistrationConflictQuery(ownerAccountId, businessNumber))).isNull()
@@ -61,9 +64,24 @@ class CompanyRegistrationConflictQueryPersistenceAdapterTest {
         assertThat(owner.activeMembershipCompanyId).isEqualTo(companyId)
         assertThat(owner.canManageVerification).isTrue()
 
+        val currentCompany = requireNotNull(currentCompanyPort.find(ownerAccountId))
+        assertThat(currentCompany.companyId).isEqualTo(companyId)
+        assertThat(currentCompany.companyName).isEqualTo("미인증 회사")
+        assertThat(currentCompany.businessNumber).isEqualTo(businessNumber)
+        assertThat(currentCompany.verificationStatus.name).isEqualTo("UNVERIFIED")
+        assertThat(currentCompany.canManageVerification).isTrue()
+
         val outsider = requireNotNull(port.find(FindCompanyRegistrationConflictQuery(outsiderAccountId, businessNumber)))
         assertThat(outsider.activeMembershipCompanyId).isNull()
         assertThat(outsider.canManageVerification).isFalse()
+        assertThat(currentCompanyPort.find(outsiderAccountId)).isNull()
+
+        jdbc.update(
+            "DELETE FROM company_membership_permissions WHERE membership_id=? AND permission_code=?",
+            membershipId,
+            CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE.name,
+        )
+        assertThat(requireNotNull(currentCompanyPort.find(ownerAccountId)).canManageVerification).isFalse()
     }
 
     @Test

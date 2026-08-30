@@ -47,6 +47,8 @@ class CompanyProfileProposalResultMapper {
             currentTargetVersion = value.currentTargetVersion,
             currentValue = value.currentValue?.let(::proposalValue),
             decidedAt = value.decidedAt,
+            invalidationReason = value.invalidationReason,
+            invalidatedAt = value.invalidatedAt,
         )
 
     private fun target(value: CompanyProfileProposalTargetReadModel): CompanyProfileProposalTargetResult =

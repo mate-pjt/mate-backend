@@ -278,6 +278,35 @@ class CompanyProfileProposalDecisionPersistenceTest {
     }
 
     @Test
+    fun `번호 정정으로 무효화된 항목은 별도 충돌 사유로 결정을 막는다`() {
+        val fixture = reportProposal(initialRepresentative = "Y", nextRepresentative = "Y", nextAmount = "200")
+        val item = capabilityItem(fixture.proposalId)
+        val invalidatedAt =
+            required(
+                jdbc.queryForObject(
+                    "SELECT GREATEST(created_at,updated_at,clock_timestamp()) " +
+                        "FROM company_profile_change_proposal_items WHERE id=?",
+                    OffsetDateTime::class.java,
+                    item.id,
+                ),
+            )
+        jdbc.update(
+            "UPDATE company_profile_change_proposal_items " +
+                "SET status='INVALIDATED',invalidation_reason='BUSINESS_NUMBER_CORRECTED',invalidated_at=?,updated_at=? WHERE id=?",
+            invalidatedAt,
+            invalidatedAt,
+            item.id,
+        )
+
+        val outcome = decide(fixture, listOf(accept(item)))
+
+        assertThat(outcome).isEqualTo(
+            CompanyProfileProposalDecisionTransactionOutcome.Conflict(CompanyProfileProposalConflictReason.ITEM_INVALIDATED),
+        )
+        assertThat(itemStatus(item.id)).isEqualTo("INVALIDATED")
+    }
+
+    @Test
     fun `source snapshot mismatch 한 건은 mixed batch 전체를 rollback한다`() {
         val fixture = reportProposal(initialRepresentative = "Y", nextRepresentative = "N", nextAmount = "200")
         val items = proposalItems(fixture.proposalId)

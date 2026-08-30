@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.companyprofile.enrichment
 import kr.co.mate.mate_api.application.port.out.companyprofile.ClaimCompanyProfileEnrichmentStepCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentLeaseFenceMode
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentRunPersistencePort
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentRunTargetPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepClaim
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompleteCompanyProfileEnrichmentStepCommand
@@ -11,6 +12,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.UpdateCompanyProf
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
 import kr.co.mate.mate_api.global.config.properties.CompanyProfileEnrichmentWorkerProperties
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -22,6 +24,7 @@ import java.util.UUID
 @Service
 class CompleteCompanyProfileEnrichmentStepService(
     private val runPort: CompanyProfileEnrichmentRunPersistencePort,
+    private val runTargetPort: CompanyProfileEnrichmentRunTargetPort,
     private val stepPort: CompanyProfileEnrichmentStepPersistencePort,
     private val registry: CompanyProfileEnrichmentStepExecutorRegistry,
     private val properties: CompanyProfileEnrichmentWorkerProperties,
@@ -127,6 +130,11 @@ class CompleteCompanyProfileEnrichmentStepService(
         prepared: CompanyProfileEnrichmentStepPreparation,
     ): CompanyProfileEnrichmentStepCommitResult {
         val fenceCheckedAt = OffsetDateTime.now(clock)
+        if (claim.triggerType == CompanyProfileEnrichmentTriggerType.ADMIN_REFRESH) {
+            val companyId = claim.companyId ?: return CompanyProfileEnrichmentStepCommitResult.Discarded
+            // 관리자 조회 결과는 회사 번호를 먼저 고정한 뒤 작업과 단계를 확인해 번호 정정과 같은 순서로 잠근다.
+            runTargetPort.lockBusinessNumber(companyId) ?: return CompanyProfileEnrichmentStepCommitResult.Discarded
+        }
         val run = runPort.findByIdForUpdate(claim.runId) ?: return CompanyProfileEnrichmentStepCommitResult.Discarded
         if (run.status !in ACTIVE_RUN_STATUSES) return CompanyProfileEnrichmentStepCommitResult.Discarded
         stepPort.findClaimedForUpdate(claim, fenceCheckedAt) ?: return CompanyProfileEnrichmentStepCommitResult.Discarded

@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryReprese
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileCertificationStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChangeAction
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalInvalidationReason
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalStatus
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryProposalItemType
@@ -66,6 +67,8 @@ data class CompanyProfileProposalItemResponse(
     val currentTargetVersion: Long,
     val currentValue: CompanyProfileProposalValueResponse?,
     val decidedAt: OffsetDateTime?,
+    val invalidationReason: CompanyProfileProposalInvalidationReason? = null,
+    val invalidatedAt: OffsetDateTime? = null,
 ) {
     override fun toString(): String =
         "CompanyProfileProposalItemResponse(itemId=$itemId, version=$version, fieldType=$fieldType, status=$status, values=[REDACTED])"
@@ -165,6 +168,8 @@ private fun CompanyProfileChangeProposalItemResult.toResponse() =
         currentTargetVersion,
         currentValue?.toResponse(),
         decidedAt,
+        invalidationReason,
+        invalidatedAt,
     )
 
 private fun CompanyProfileProposalTargetResult.toResponse(): CompanyProfileProposalTargetResponse =

@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.companyregistration
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
@@ -44,7 +45,7 @@ class CompanyOnboardingRequestDigester {
         return CompanyOnboardingRequestDigest(HexFormat.of().formatHex(digest))
     }
 
-    /** 사용자 확인값을 `null -> N;`, 값 -> `V{UTF-8 바이트 길이}:{값};` 형식으로 연결해 등록 요청의 동일성을 판정한다. */
+    /** 사용자가 확인한 값과 선택이 이전 요청과 같은지 판정할 수 있는 값을 만든다. */
     fun digestRegistration(
         proposalId: CompanyRegistrationProposalId,
         proposalRevision: CompanyRegistrationProposalRevision,
@@ -55,6 +56,7 @@ class CompanyOnboardingRequestDigester {
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
         positionSelection: CompanyRegistrationPositionSelection,
         conflictChoice: CompanyRegistrationConflictChoice? = null,
+        businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
     ): CompanyOnboardingRequestDigest =
         registrationDigestPolicy.digest(
             proposalId,
@@ -66,6 +68,7 @@ class CompanyOnboardingRequestDigester {
             preferredBidNoticeAmountRange,
             positionSelection,
             conflictChoice,
+            businessNumberCorrectionChoice,
         )
 
     private fun canonicalField(value: String?): String =

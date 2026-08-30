@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.companyregistration
 
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import java.util.UUID
 
@@ -37,11 +38,22 @@ class CompanyRegistrationProposalResult(
     val companyProfile: SignupCompanyProfileResult,
     val publicInformationComparison: CompanyRegistrationPublicInformationComparisonResult? = null,
     val conflict: CompanyRegistrationConflictResult? = null,
+    val businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResult? = null,
 ) {
     override fun toString(): String =
         "CompanyRegistrationProposalResult(proposalId=$proposalId, revision=$revision, " +
             "documentId=$documentId, versionId=$versionId, values=[REDACTED])"
 }
+
+/** 현재 미인증 회사 번호와 증명서 번호가 다를 때 확인 화면에 필요한 최소 정보다. */
+data class CompanyRegistrationBusinessNumberCorrectionResult(
+    val currentCompanyId: Long,
+    val currentCompanyName: String,
+    val currentBusinessNumber: String,
+    val certificateBusinessNumber: String,
+    val decisionRequired: Boolean,
+    val allowedChoices: Set<CompanyRegistrationBusinessNumberCorrectionChoice>,
+)
 
 /** 증명서 기본정보와 나라장터 공개값의 안내용 차이이며 저장값 선택에는 관여하지 않는다. */
 data class CompanyRegistrationPublicInformationComparisonResult(

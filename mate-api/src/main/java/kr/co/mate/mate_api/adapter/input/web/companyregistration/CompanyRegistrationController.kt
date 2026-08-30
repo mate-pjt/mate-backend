@@ -47,6 +47,7 @@ class CompanyRegistrationController(
                     representative = request.representative,
                     positionName = request.positionName,
                     conflictChoice = request.conflictChoice,
+                    businessNumberCorrectionChoice = request.businessNumberCorrectionChoice,
                 ),
             )
         return ResponseEntity.status(HttpStatus.CREATED).body(CommonResponse.success(result.toResponse()))

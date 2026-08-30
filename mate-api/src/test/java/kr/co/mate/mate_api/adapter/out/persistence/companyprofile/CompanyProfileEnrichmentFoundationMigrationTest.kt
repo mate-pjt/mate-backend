@@ -282,19 +282,33 @@ class CompanyProfileEnrichmentFoundationMigrationTest {
         return connectionId
     }
 
-    private fun insertCompany(businessNumber: String = REFRESH_BUSINESS_NUMBER): Long =
-        requireNotNull(
-            jdbc.queryForObject(
-                """
-                INSERT INTO companies
-                    (type, company_name, business_number, representative_name, verification_status)
-                VALUES ('CONSTRUCTION', '프로필 테스트 회사', ?, '대표자', 'LEGACY')
-                RETURNING id
-                """.trimIndent(),
-                Long::class.java,
-                businessNumber,
-            ),
+    private fun insertCompany(businessNumber: String = REFRESH_BUSINESS_NUMBER): Long {
+        val companyId =
+            requireNotNull(
+                jdbc.queryForObject(
+                    """
+                    INSERT INTO companies
+                        (type, company_name, business_number, representative_name, verification_status)
+                    VALUES ('CONSTRUCTION', '프로필 테스트 회사', ?, '대표자', 'LEGACY')
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    businessNumber,
+                ),
+            )
+        jdbc.update(
+            """
+            INSERT INTO business_identities
+                (business_number, status, verified_company_id, created_at, updated_at)
+            VALUES (?, 'VERIFIED', ?, ?, ?)
+            """.trimIndent(),
+            businessNumber,
+            companyId,
+            CREATED_AT,
+            CREATED_AT,
         )
+        return companyId
+    }
 
     private fun indexes(tableName: String): List<String> =
         jdbc.queryForList(

@@ -46,7 +46,7 @@ class CompanyProfileRepresentativeAndProposalPolicyTest {
     }
 
     @Test
-    fun `pending이 0이면 aggregate는 PENDING 계열로 남지 않는다`() {
+    fun `제안 묶음은 미결 우선과 완료 상태 조합 규칙을 따른다`() {
         assertThat(
             CompanyProfileProposalPolicy.aggregateStatus(
                 listOf(CompanyProfileProposalItemStatus.SUPERSEDED, CompanyProfileProposalItemStatus.SUPERSEDED),
@@ -61,7 +61,22 @@ class CompanyProfileRepresentativeAndProposalPolicyTest {
             CompanyProfileProposalPolicy.aggregateStatus(
                 listOf(CompanyProfileProposalItemStatus.ACCEPTED, CompanyProfileProposalItemStatus.PENDING),
             ),
-        ).isEqualTo(CompanyProfileProposalStatus.PARTIALLY_DECIDED)
+        ).isEqualTo(CompanyProfileProposalStatus.PENDING)
+        assertThat(
+            CompanyProfileProposalPolicy.aggregateStatus(
+                listOf(CompanyProfileProposalItemStatus.INVALIDATED, CompanyProfileProposalItemStatus.INVALIDATED),
+            ),
+        ).isEqualTo(CompanyProfileProposalStatus.INVALIDATED)
+        assertThat(
+            CompanyProfileProposalPolicy.aggregateStatus(
+                listOf(CompanyProfileProposalItemStatus.INVALIDATED, CompanyProfileProposalItemStatus.SUPERSEDED),
+            ),
+        ).isEqualTo(CompanyProfileProposalStatus.DECIDED)
+        assertThat(
+            CompanyProfileProposalPolicy.aggregateStatus(
+                listOf(CompanyProfileProposalItemStatus.ACCEPTED, CompanyProfileProposalItemStatus.INVALIDATED),
+            ),
+        ).isEqualTo(CompanyProfileProposalStatus.DECIDED)
     }
 
     private fun current(representative: Boolean?) =

@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.input.web.companyregistration
 import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationCommand
 import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationUseCase
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
+import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationBusinessNumberCorrectionResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalPrimaryIndustryResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationPublicInformationComparisonResult
@@ -13,6 +14,7 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.SignupComp
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileSource
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
@@ -98,7 +100,15 @@ class CompanyRegistrationProposalControllerTest {
                 .andExpect(jsonPath("$.data.publicInformationComparison.source").value("NARA_COMPANY"))
                 .andExpect(jsonPath("$.data.publicInformationComparison.companyNameDiffers").value(false))
                 .andExpect(jsonPath("$.data.publicInformationComparison.businessAddressDiffers").value(true))
-                .andExpect(jsonPath("$.data.status").doesNotExist())
+                .andExpect(jsonPath("$.data.businessNumberCorrection.currentCompanyId").value(77L))
+                .andExpect(jsonPath("$.data.businessNumberCorrection.currentCompanyName").value("현재 미인증 회사"))
+                .andExpect(jsonPath("$.data.businessNumberCorrection.currentBusinessNumber").value("0987654321"))
+                .andExpect(jsonPath("$.data.businessNumberCorrection.certificateBusinessNumber").value("1234567891"))
+                .andExpect(jsonPath("$.data.businessNumberCorrection.decisionRequired").value(true))
+                .andExpect(
+                    jsonPath("$.data.businessNumberCorrection.allowedChoices[0]")
+                        .value("CORRECT_CURRENT_UNVERIFIED"),
+                ).andExpect(jsonPath("$.data.status").doesNotExist())
                 .andExpect(jsonPath("$.data.source").doesNotExist())
                 .andExpect(jsonPath("$.data.editable").doesNotExist())
                 .andExpect(jsonPath("$.data.selectionMode").doesNotExist())
@@ -108,6 +118,18 @@ class CompanyRegistrationProposalControllerTest {
         assertThat(received).isEqualTo(GetCompanyRegistrationProposalQuery(42L, PROPOSAL_ID))
         assertThat(response.response.contentAsString)
             .doesNotContain("resultDigest", "ntsAuthenticity", "naraLookupStatus", "industryId")
+    }
+
+    @Test
+    fun `번호 정정 확인이 필요 없으면 기존 제안 응답에 새 객체를 추가하지 않는다`() {
+        givenAuthentication()
+        doAnswer { RESULT_WITHOUT_CORRECTION }.`when`(getUseCase).get(anyQuery())
+
+        mockMvc
+            .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.businessNumber").value("1234567891"))
+            .andExpect(jsonPath("$.data.businessNumberCorrection").doesNotExist())
     }
 
     @Test
@@ -150,7 +172,20 @@ class CompanyRegistrationProposalControllerTest {
         val VERSION_ID: UUID = UUID.fromString("30000000-0000-0000-0000-000000000063")
         val PATH = "/api/v1/company-registration-proposals/$PROPOSAL_ID"
         val PRINCIPAL = AccountPrincipal(42L, UUID.fromString("40000000-0000-0000-0000-000000000063"))
-        val RESULT =
+        val CORRECTION =
+            CompanyRegistrationBusinessNumberCorrectionResult(
+                currentCompanyId = 77L,
+                currentCompanyName = "현재 미인증 회사",
+                currentBusinessNumber = "0987654321",
+                certificateBusinessNumber = "1234567891",
+                decisionRequired = true,
+                allowedChoices =
+                    setOf(CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED),
+            )
+        val RESULT = proposalResult(CORRECTION)
+        val RESULT_WITHOUT_CORRECTION = proposalResult(null)
+
+        fun proposalResult(businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResult?) =
             CompanyRegistrationProposalResult(
                 PROPOSAL_ID,
                 1,
@@ -171,6 +206,7 @@ class CompanyRegistrationProposalControllerTest {
                     false,
                     true,
                 ),
+                businessNumberCorrection = businessNumberCorrection,
             )
 
         fun companyProfile() =

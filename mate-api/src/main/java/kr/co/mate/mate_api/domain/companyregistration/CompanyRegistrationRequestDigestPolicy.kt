@@ -6,9 +6,9 @@ import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.UUID
 
-/** 인증 회사 등록의 현재·legacy canonical payload를 한 곳에서 SHA-256 digest로 만든다. */
+/** 회사 등록 요청의 선택값을 같은 요청인지 비교할 수 있는 값으로 만든다. */
 class CompanyRegistrationRequestDigestPolicy {
-    /** 증명서 기본정보를 제외한 현재 요청 필드만 묶어 배포 이후 멱등 동일성을 판정한다. */
+    /** 번호 정정 선택이 없으면 기존 요청과 완전히 같은 값을 만들고, 선택한 경우에만 새 의미를 덧붙인다. */
     fun digest(
         proposalId: CompanyRegistrationProposalId,
         proposalRevision: CompanyRegistrationProposalRevision,
@@ -19,10 +19,11 @@ class CompanyRegistrationRequestDigestPolicy {
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
         positionSelection: CompanyRegistrationPositionSelection,
         conflictChoice: CompanyRegistrationConflictChoice?,
-    ): CompanyOnboardingRequestDigest =
-        hash(
+        businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
+    ): CompanyOnboardingRequestDigest {
+        val existingValues =
             listOf(
-                CURRENT_VERSION,
+                if (businessNumberCorrectionChoice == null) EXISTING_VERSION else CORRECTION_VERSION,
                 proposalId.value.toString(),
                 documentId.toString(),
                 versionId.toString(),
@@ -33,8 +34,15 @@ class CompanyRegistrationRequestDigestPolicy {
                 positionSelection.representative.toString(),
                 positionSelection.positionName.value,
                 conflictChoice?.name,
-            ),
+            )
+        return hash(
+            if (businessNumberCorrectionChoice == null) {
+                existingValues
+            } else {
+                existingValues + businessNumberCorrectionChoice.name
+            },
         )
+    }
 
     /** rollout 이전 v3/v4 성공 row를 새 POST 계약에서도 replay할 수 있도록 당시 canonical digest를 재구성한다. */
     fun legacyDigest(
@@ -82,7 +90,8 @@ class CompanyRegistrationRequestDigestPolicy {
         }
 
     private companion object {
-        const val CURRENT_VERSION = "company-registration:v5"
+        const val EXISTING_VERSION = "company-registration:v5"
+        const val CORRECTION_VERSION = "company-registration:v6"
         const val LEGACY_VERSION_V3 = "company-registration:v3"
         const val LEGACY_VERSION_V4 = "company-registration:v4"
     }

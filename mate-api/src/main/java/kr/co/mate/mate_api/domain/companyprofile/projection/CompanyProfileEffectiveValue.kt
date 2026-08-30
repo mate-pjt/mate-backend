@@ -39,14 +39,21 @@ enum class CompanyProfileProposalItemStatus {
     ACCEPTED,
     REJECTED,
     SUPERSEDED,
+    INVALIDATED,
 }
 
-/** 제안 항목 상태에서 파생되는 제안 aggregate 상태다. */
+/** 번호 정정으로 더는 결정할 수 없는 제안 항목의 종료 사유다. */
+enum class CompanyProfileProposalInvalidationReason {
+    BUSINESS_NUMBER_CORRECTED,
+}
+
+/** 제안 항목 상태에서 파생되는 제안 묶음 상태다. */
 enum class CompanyProfileProposalStatus {
     PENDING,
     PARTIALLY_DECIDED,
     DECIDED,
     SUPERSEDED,
+    INVALIDATED,
 }
 
 /** capability entry의 안정적인 회사·현재 업종·원문 업종 key다. */

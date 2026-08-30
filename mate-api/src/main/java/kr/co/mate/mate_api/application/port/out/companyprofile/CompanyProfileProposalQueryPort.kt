@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryReprese
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileCertificationStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChangeAction
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalInvalidationReason
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalStatus
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryProposalItemType
@@ -66,6 +67,8 @@ data class CompanyProfileProposalItemReadModel(
     val currentTargetVersion: Long,
     val currentValue: CompanyProfileProposalValueReadModel?,
     val decidedAt: OffsetDateTime?,
+    val invalidationReason: CompanyProfileProposalInvalidationReason? = null,
+    val invalidatedAt: OffsetDateTime? = null,
 ) {
     override fun toString(): String =
         "CompanyProfileProposalItemReadModel(itemId=$itemId, version=$version, fieldType=$fieldType, status=$status, values=[REDACTED])"

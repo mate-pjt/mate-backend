@@ -334,6 +334,33 @@ class PublicProcurementPerformanceCompletionPersistenceTest {
     }
 
     @Test
+    fun `현재 조회에서 제외된 observation은 완료연도 재사용과 결과 연결을 모두 막는다`() {
+        val companyId = insertCompany()
+        val source = insertCompletedSource(companyId)
+        val current = insertProcessingFixture(CompanyProfileEnrichmentTriggerType.ADMIN_REFRESH, companyId = companyId)
+        val detachedAt = OffsetDateTime.now()
+        jdbc.update(
+            "UPDATE company_procurement_performance_observations SET detached_at=? WHERE id=?",
+            detachedAt,
+            source.observationId,
+        )
+
+        assertThat(
+            reusePort.findReusable(
+                FindReusableProcurementPerformanceCommand(
+                    current.claim,
+                    CompanyProfileEnrichmentTargetBusinessNumber(current.businessNumber),
+                    PublicProcurementPerformancePolicy.periods(current.createdAt).drop(1),
+                ),
+            ),
+        ).isEmpty()
+        initialize(current)
+        assertThrows<MateException> {
+            resultPort.bindReusableObservations(reusableCommand(current.claim.stepId, 1, source.observationId))
+        }
+    }
+
+    @Test
     fun `같은 step의 다음 parent attempt는 기존 exact 완료연도 reuse를 멱등 수용한다`() {
         val companyId = insertCompany()
         val source = insertCompletedSource(companyId)
@@ -839,17 +866,26 @@ class PublicProcurementPerformanceCompletionPersistenceTest {
         return id
     }
 
-    private fun insertCompany(): Long =
-        requireNotNull(
+    private fun insertCompany(): Long {
+        val businessNumber = nextBusinessNumber()
+        val now = OffsetDateTime.now()
+        jdbc.update(
+            "INSERT INTO business_identities(business_number,status,created_at,updated_at) VALUES (?,'UNVERIFIED',?,?)",
+            businessNumber,
+            now,
+            now,
+        )
+        return requireNotNull(
             jdbc.queryForObject(
                 """
                 INSERT INTO companies(type, company_name, business_number, representative_name, verification_status)
                 VALUES ('CONSTRUCTION', 'statistics-company', ?, 'representative', 'LEGACY') RETURNING id
                 """.trimIndent(),
                 Long::class.java,
-                nextBusinessNumber(),
+                businessNumber,
             ),
         )
+    }
 
     private fun insertAccount(): Long =
         requireNotNull(

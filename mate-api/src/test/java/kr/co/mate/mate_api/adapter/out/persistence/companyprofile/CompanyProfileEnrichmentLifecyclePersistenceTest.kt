@@ -286,6 +286,7 @@ class CompanyProfileEnrichmentLifecyclePersistenceTest {
     @Test
     fun `exact report company의 세 UNKNOWN certification은 usable observation이다`() {
         val companyId = insertCompany()
+        val run = createUseCase.create(CreateCompanyProfileAdminRefreshRunCommand(insertAdmin(companyId), companyId, UUID.randomUUID()))
         val businessNumber =
             requireNotNull(
                 jdbc.queryForObject(
@@ -324,7 +325,7 @@ class CompanyProfileEnrichmentLifecyclePersistenceTest {
             reportStepSourcePort.find(
                 CompanyProfileEnrichmentStepClaim(
                     stepId = UUID.randomUUID(),
-                    runId = UUID.randomUUID(),
+                    runId = run.id,
                     type = CompanyProfileEnrichmentStepType.G2B_CAPABILITY_REPORT,
                     attemptCount = 1,
                     leaseOwner = UUID.randomUUID(),
@@ -470,17 +471,26 @@ class CompanyProfileEnrichmentLifecyclePersistenceTest {
         return snapshotId
     }
 
-    private fun insertCompany(): Long =
-        requireNotNull(
+    private fun insertCompany(): Long {
+        val businessNumber = nextBusinessNumber()
+        val now = OffsetDateTime.now()
+        jdbc.update(
+            "INSERT INTO business_identities(business_number,status,created_at,updated_at) VALUES (?,'UNVERIFIED',?,?)",
+            businessNumber,
+            now,
+            now,
+        )
+        return requireNotNull(
             jdbc.queryForObject(
                 """
                 INSERT INTO companies(type, company_name, business_number, representative_name, verification_status)
                 VALUES ('CONSTRUCTION', 'worker-lifecycle', ?, 'representative', 'LEGACY') RETURNING id
                 """.trimIndent(),
                 Long::class.java,
-                nextBusinessNumber(),
+                businessNumber,
             ),
         )
+    }
 
     private fun nextBusinessNumber(): String {
         val base =

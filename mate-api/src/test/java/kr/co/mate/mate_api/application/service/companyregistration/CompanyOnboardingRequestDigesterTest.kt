@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.service.companyregistration
 
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
@@ -50,6 +51,23 @@ class CompanyOnboardingRequestDigesterTest {
     }
 
     @Test
+    fun `번호 정정 선택을 생략하면 기존 등록 요청과 완전히 같은 값을 만든다`() {
+        assertThat(digest(null))
+            .isEqualTo("fb9bbfce42f5beb32414f8667ab2793cfe486543be58c2f1c68decaf808ecda3")
+    }
+
+    @Test
+    fun `번호 정정을 선택한 요청은 기존 요청과 다른 값으로 구분한다`() {
+        assertThat(
+            digest(
+                null,
+                correctionChoice =
+                    CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+            ),
+        ).isNotEqualTo(digest(null))
+    }
+
+    @Test
     fun `선호가 있는 등록 digest만 v2에서 enum 변경을 구분한다`() {
         val withoutPreference = digest(null)
         val any = digest(null, preference = PreferredBidNoticeAmountRange.ANY)
@@ -73,6 +91,7 @@ class CompanyOnboardingRequestDigesterTest {
         representative: Boolean = true,
         positionName: String? = null,
         conflictChoice: CompanyRegistrationConflictChoice? = null,
+        correctionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
     ): String =
         digester
             .digestRegistration(
@@ -88,6 +107,7 @@ class CompanyOnboardingRequestDigesterTest {
                     if (representative) CompanyPositionName.representative() else CompanyPositionName.custom(requireNotNull(positionName)),
                 ),
                 conflictChoice,
+                correctionChoice,
             ).value
 
     private companion object {

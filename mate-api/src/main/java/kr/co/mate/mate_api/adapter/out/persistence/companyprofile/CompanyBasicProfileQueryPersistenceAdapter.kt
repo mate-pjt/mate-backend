@@ -14,7 +14,7 @@ import org.jooq.DSLContext
 import org.jooq.Record
 import org.springframework.stereotype.Repository
 
-/** 회사 저장 row와 canonical 대표 업종 상태를 기본 profile read model로 변환한다. */
+/** 회사 저장값과 현재 주력업종을 기본 profile read model로 변환한다. */
 @Repository
 class CompanyBasicProfileQueryPersistenceAdapter(
     private val dsl: DSLContext,
@@ -60,11 +60,14 @@ class CompanyBasicProfileQueryPersistenceAdapter(
                 .and(COMPANIES.DELETED_AT.isNull)
                 .fetch()
         if (records.size > 1) persistenceError("회사 기본 정보 current 조회가 둘 이상의 행을 반환했습니다.")
-        return records.firstOrNull()?.let(::toReadModel)
+        return records.firstOrNull()?.let { toReadModel(it, findPrimaryIndustries(companyId)) }
     }
 
-    /** 회사와 대표 업종 조회 row를 application이 사용하는 안정적인 값으로 변환한다. */
-    private fun toReadModel(record: Record): CompanyBasicProfileReadModel =
+    /** 회사와 업종 조회값을 application이 사용하는 안정적인 값으로 변환한다. */
+    private fun toReadModel(
+        record: Record,
+        primaryIndustries: List<CompanyBasicProfilePrimaryIndustryReadModel>,
+    ): CompanyBasicProfileReadModel =
         CompanyBasicProfileReadModel(
             companyId = required(record[COMPANIES.ID], "회사 ID가 없습니다."),
             companyName = required(record[COMPANIES.COMPANY_NAME], "회사명이 없습니다."),
@@ -78,8 +81,29 @@ class CompanyBasicProfileQueryPersistenceAdapter(
             telephoneNumber = record[COMPANIES.PHONE],
             establishedYear = record[COMPANIES.ESTABLISHED_YEAR],
             primaryIndustry = primaryIndustry(record),
+            primaryIndustries = primaryIndustries,
             updatedAt = required(record[COMPANIES.UPDATED_AT], "회사 수정 시각이 없습니다."),
         )
+
+    /** 삭제되지 않은 업종을 코드와 이름 순서로 읽어 모든 항목을 같은 수준으로 반환한다. */
+    private fun findPrimaryIndustries(companyId: Long): List<CompanyBasicProfilePrimaryIndustryReadModel> =
+        dsl
+            .selectDistinct(INDUSTRIES.CODE, INDUSTRIES.NAME)
+            .from(COMPANY_INDUSTRIES)
+            .join(INDUSTRIES)
+            .on(INDUSTRIES.ID.eq(COMPANY_INDUSTRIES.INDUSTRY_ID))
+            .where(COMPANY_INDUSTRIES.COMPANY_ID.eq(companyId))
+            .and(COMPANY_INDUSTRIES.DELETED_AT.isNull)
+            .and(INDUSTRIES.CODE.isNotNull)
+            .and(INDUSTRIES.IS_ACTIVE.isTrue)
+            .and(INDUSTRIES.DELETED_AT.isNull)
+            .orderBy(INDUSTRIES.CODE.asc(), INDUSTRIES.NAME.asc())
+            .fetch { row ->
+                CompanyBasicProfilePrimaryIndustryReadModel(
+                    required(row[INDUSTRIES.CODE], "현재 주력업종 코드가 없습니다."),
+                    required(row[INDUSTRIES.NAME], "현재 주력업종 이름이 없습니다."),
+                )
+            }
 
     /** 주 업종의 코드와 이름이 함께 조회됐을 때만 공개 가능한 current 업종으로 만든다. */
     private fun primaryIndustry(record: Record): CompanyBasicProfilePrimaryIndustryReadModel? {

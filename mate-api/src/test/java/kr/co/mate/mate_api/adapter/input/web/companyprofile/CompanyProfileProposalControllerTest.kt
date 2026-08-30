@@ -87,11 +87,11 @@ class CompanyProfileProposalControllerTest {
     }
 
     @Test
-    fun `409는 typed reason과 최신 proposal state를 data로 반환한다`() {
+    fun `무효화된 항목 결정은 별도 사유와 최신 제안을 409로 반환한다`() {
         givenAuthentication()
         doAnswer {
             CompanyProfileProposalDecisionOutcome.Conflict(
-                CompanyProfileProposalConflictReason.TARGET_STALE,
+                CompanyProfileProposalConflictReason.ITEM_INVALIDATED,
                 PROPOSAL.copy(version = 3L),
             )
         }.`when`(decisionUseCase).decide(anyDecision())
@@ -103,7 +103,7 @@ class CompanyProfileProposalControllerTest {
                     .content(decisionBody(1)),
             ).andExpect(status().isConflict)
             .andExpect(jsonPath("$.isSuccess").value(false))
-            .andExpect(jsonPath("$.data.conflictReason").value("TARGET_STALE"))
+            .andExpect(jsonPath("$.data.conflictReason").value("ITEM_INVALIDATED"))
             .andExpect(jsonPath("$.data.proposal.version").value(3))
     }
 

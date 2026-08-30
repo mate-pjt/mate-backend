@@ -21,6 +21,7 @@ data class CompanyBasicProfileResponse(
     val establishedYear: Int?,
     @field:Schema(nullable = true)
     val primaryIndustry: CompanyBasicProfilePrimaryIndustryResponse?,
+    val primaryIndustries: List<CompanyBasicProfilePrimaryIndustryResponse>,
     val updatedAt: OffsetDateTime,
 ) {
     override fun toString(): String = "CompanyBasicProfileResponse(companyId=$companyId, values=[REDACTED])"
@@ -51,5 +52,6 @@ fun CompanyBasicProfileResult.toResponse(): CompanyBasicProfileResponse =
         telephoneNumber = telephoneNumber,
         establishedYear = establishedYear,
         primaryIndustry = primaryIndustry?.let { CompanyBasicProfilePrimaryIndustryResponse(it.code, it.name) },
+        primaryIndustries = primaryIndustries.map { CompanyBasicProfilePrimaryIndustryResponse(it.code, it.name) },
         updatedAt = updatedAt,
     )

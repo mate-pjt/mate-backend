@@ -79,6 +79,14 @@ class AccountBusinessConnectionPersistenceAdapterTest {
         assertThat(count("account_business_connection_requests")).isEqualTo(2)
         assertThat(count("account_business_connection_enrichment_jobs")).isZero()
         assertThat(count("company_profile_enrichment_runs")).isEqualTo(1)
+        assertThat(
+            jdbcTemplate
+                .queryForObject(
+                    "SELECT business_number FROM company_profile_enrichment_runs WHERE id=?",
+                    String::class.java,
+                    first.current.enrichmentRun.id,
+                )?.trim(),
+        ).isEqualTo(BUSINESS_NUMBER.value)
         assertThat(count("company_profile_enrichment_steps")).isEqualTo(3)
     }
 

@@ -28,6 +28,7 @@ class CompanyBasicProfileQueryPersistenceAdapterTest {
         val companyId = insertCompany("9111111111")
         val legacyPrimaryId = insertCompanyIndustry(companyId, "4989", primary = true)
         val currentPrimaryId = insertCompanyIndustry(companyId, "4991", primary = false)
+        insertCompanyIndustry(companyId, "4991", primary = false, deleted = true)
         insertRepresentativeHistory(companyId, legacyPrimaryId, currentPrimaryId)
         insertRepresentativeState(companyId, currentPrimaryId, "SELECTED")
 
@@ -41,6 +42,9 @@ class CompanyBasicProfileQueryPersistenceAdapterTest {
         assertThat(profile.establishedYear).isEqualTo(2020)
         assertThat(profile.primaryIndustry?.code).isEqualTo("4991")
         assertThat(profile.primaryIndustry?.name).isEqualTo("금속창호ㆍ지붕건축물조립공사업")
+        assertThat(profile.primaryIndustries.map { it.code }).containsExactly("4989", "4991")
+        assertThat(profile.primaryIndustries.map { it.name })
+            .containsExactly("지반조성ㆍ포장공사업", "금속창호ㆍ지붕건축물조립공사업")
         assertThat(profile.updatedAt).isEqualTo(NOW)
     }
 
@@ -58,6 +62,7 @@ class CompanyBasicProfileQueryPersistenceAdapterTest {
         assertThat(profile.telephoneNumber).isNull()
         assertThat(profile.establishedYear).isNull()
         assertThat(profile.primaryIndustry).isNull()
+        assertThat(profile.primaryIndustries).isEmpty()
     }
 
     @Test
@@ -109,12 +114,13 @@ class CompanyBasicProfileQueryPersistenceAdapterTest {
         companyId: Long,
         industryCode: String,
         primary: Boolean,
+        deleted: Boolean = false,
     ): Long =
         requireNotNull(
             jdbc.queryForObject(
                 """
-                INSERT INTO company_industries (company_id,industry_id,is_primary,created_at,updated_at)
-                SELECT ?, id, ?, ?, ? FROM industries WHERE code = ?
+                INSERT INTO company_industries (company_id,industry_id,is_primary,created_at,updated_at,deleted_at)
+                SELECT ?, id, ?, ?, ?, ? FROM industries WHERE code = ?
                 RETURNING id
                 """.trimIndent(),
                 Long::class.java,
@@ -122,6 +128,7 @@ class CompanyBasicProfileQueryPersistenceAdapterTest {
                 primary,
                 NOW,
                 NOW,
+                if (deleted) NOW else null,
                 industryCode,
             ),
         )

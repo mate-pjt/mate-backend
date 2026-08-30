@@ -263,17 +263,26 @@ class PublicProcurementPerformanceMigrationTest {
         return RunFixture(companyId, runId, stepId, now)
     }
 
-    private fun insertCompany(): Long =
-        requireNotNull(
-            jdbc.queryForObject(
-                """
-                INSERT INTO companies(type, company_name, business_number, representative_name, verification_status)
-                VALUES ('CONSTRUCTION', 'statistics-company', ?, 'representative', 'LEGACY') RETURNING id
-                """.trimIndent(),
-                Long::class.java,
-                sequence.getAndIncrement().toString().padStart(10, '0'),
-            ),
+    private fun insertCompany(): Long {
+        val businessNumber = sequence.getAndIncrement().toString().padStart(10, '0')
+        val companyId =
+            requireNotNull(
+                jdbc.queryForObject(
+                    """
+                    INSERT INTO companies(type, company_name, business_number, representative_name, verification_status)
+                    VALUES ('CONSTRUCTION', 'statistics-company', ?, 'representative', 'LEGACY') RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    businessNumber,
+                ),
+            )
+        jdbc.update(
+            "INSERT INTO business_identities(business_number,status,verified_company_id,created_at,updated_at) VALUES (?,'VERIFIED',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+            businessNumber,
+            companyId,
         )
+        return companyId
+    }
 
     private fun insertAccount(): Long =
         requireNotNull(

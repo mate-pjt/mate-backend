@@ -1,6 +1,12 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyProfileAdminRefreshRunCommand
+import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyProfileAdminRefreshRunUseCase
+import kr.co.mate.mate_api.application.port.out.bid.personalfilter.CurrentCompanyBidNoticeFilterSourceQueryPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepClaim
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentTargetBusinessNumber
+import kr.co.mate.mate_api.application.port.out.companyprofile.PublicProcurementPerformanceResult
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationProposalQueryPort
@@ -9,10 +15,17 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnve
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistencePort
+import kr.co.mate.mate_api.application.service.companyprofile.enrichment.CompanyProfileEnrichmentStepCommitResult
+import kr.co.mate.mate_api.application.service.companyprofile.enrichment.CompanyProfileEnrichmentStepExecution
+import kr.co.mate.mate_api.application.service.companyprofile.enrichment.CompleteCompanyProfileEnrichmentStepService
+import kr.co.mate.mate_api.application.service.companyprofile.enrichment.PublicProcurementPerformancePeriodTransactionService
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboardingRequestDigester
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
+import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPerformanceValue
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
@@ -35,6 +48,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+import java.math.BigInteger
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -56,10 +70,22 @@ class CompanyRegistrationPersistenceAdapterTest {
     private lateinit var proposalQueryPort: CompanyRegistrationProposalQueryPort
 
     @Autowired
+    private lateinit var bidNoticeFilterSourceQueryPort: CurrentCompanyBidNoticeFilterSourceQueryPort
+
+    @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
 
     @Autowired
     private lateinit var transactionManager: PlatformTransactionManager
+
+    @Autowired
+    private lateinit var createAdminRefreshRun: CreateCompanyProfileAdminRefreshRunUseCase
+
+    @Autowired
+    private lateinit var completeEnrichmentStep: CompleteCompanyProfileEnrichmentStepService
+
+    @Autowired
+    private lateinit var performancePeriodTransactionService: PublicProcurementPerformancePeriodTransactionService
 
     private val digester = CompanyOnboardingRequestDigester()
 
@@ -384,6 +410,51 @@ class CompanyRegistrationPersistenceAdapterTest {
         assertThat(replay).isEqualTo(first.copy(replayed = true))
         assertThat(count("companies")).isEqualTo(1)
         assertThat(count("company_registration_requests")).isEqualTo(1)
+    }
+
+    @Test
+    fun `과거 등록 결과에 번호 정정 선택을 더한 재요청은 같은 요청으로 보지 않는다`() {
+        val fixture = insertAcceptedProposal("correction-digest-conflict@example.com")
+        val key = UUID.randomUUID()
+        val original = command(fixture, idempotencyKey = key)
+        port.register(original)
+        val legacyDigest =
+            CompanyRegistrationRequestDigestPolicy()
+                .legacyDigest(
+                    proposalId = original.proposalId,
+                    proposalRevision = original.proposalRevision,
+                    documentId = original.documentId,
+                    versionId = original.versionId,
+                    confirmedProfile =
+                        CompanyRegistrationConfirmedProfile(
+                            "(주)테스트건설",
+                            "서울특별시 강남구",
+                            null,
+                            original.telephoneNumber,
+                        ),
+                    primaryIndustryCode = original.requestedPrimaryIndustryCode,
+                    preferredBidNoticeAmountRange = original.preferredBidNoticeAmountRange,
+                    positionSelection = original.positionSelection,
+                    conflictChoice = original.conflictChoice,
+                )
+        jdbcTemplate.update(
+            "UPDATE company_registration_requests SET request_digest=? WHERE account_id=? AND idempotency_key=?",
+            legacyDigest.value,
+            fixture.accountId,
+            key,
+        )
+
+        val result =
+            port.register(
+                command(
+                    fixture,
+                    idempotencyKey = key,
+                    correctionChoice =
+                        CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+
+        assertThat(result).isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
     }
 
     @Test
@@ -811,6 +882,969 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `현재 미인증 회사와 증명서 번호가 다르면 번호 정정 선택을 명시해야 한다`() {
+        val fixture = prepareCorrectionRegistration("correction-choice-required@example.com")
+
+        val outcome = port.register(command(fixture.proposal))
+
+        assertThat(outcome).isEqualTo(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceRequired)
+        assertCorrectionNotStarted(fixture)
+    }
+
+    @Test
+    fun `회사 재사용 선택과 번호 정정 선택을 함께 보내면 어느 경로도 시작하지 않는다`() {
+        val fixture = prepareCorrectionRegistration("correction-exclusive@example.com")
+
+        val outcome =
+            port.register(
+                command(
+                    fixture.proposal,
+                    conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+
+        assertThat(outcome).isEqualTo(CompanyRegistrationPersistenceOutcome.RegistrationChoicesMutuallyExclusive)
+        assertCorrectionNotStarted(fixture)
+    }
+
+    @Test
+    fun `같은 번호에는 번호 정정 선택을 사용할 수 없다`() {
+        val numberFixture = prepareNumberRegistration("correction-same-number@example.com")
+        unverifiedPort.register(unverifiedCommand(numberFixture))
+        val proposal =
+            insertAcceptedProposal(
+                "unused@example.com",
+                withConnection = false,
+                existingAccountId = numberFixture.accountId,
+            )
+
+        val outcome =
+            port.register(
+                command(
+                    proposal,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+
+        assertThat(outcome).isEqualTo(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceNotAllowed)
+        assertThat(count("company_registration_requests")).isZero()
+    }
+
+    @Test
+    fun `현재 회사가 인증됐다면 다른 번호 정정 선택보다 현재 회사 오류를 우선한다`() {
+        val firstProposal = insertAcceptedProposal("verified-current@example.com")
+        port.register(command(firstProposal))
+        val secondProposal =
+            insertAcceptedProposal(
+                "unused@example.com",
+                withConnection = false,
+                existingAccountId = firstProposal.accountId,
+                businessNumber = OTHER_BUSINESS_NUMBER,
+            )
+
+        val outcome =
+            port.register(
+                command(
+                    secondProposal,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+
+        assertThat(outcome).isEqualTo(CompanyRegistrationPersistenceOutcome.AccountAlreadyHasCompany)
+        assertThat(count("companies")).isEqualTo(1)
+        assertThat(count("company_registration_requests")).isEqualTo(1)
+    }
+
+    @Test
+    fun `번호 정정 인증은 같은 회사와 소속을 보존하고 완료 결과 재요청에서 정리를 반복하지 않는다`() {
+        val fixture = prepareCorrectionRegistration("correction-success@example.com")
+        val membershipCount = count("company_memberships")
+        val positionCount = count("company_positions")
+        val permissionCount = count("company_membership_permissions")
+        val oldRequestCount = count("unverified_company_registration_requests")
+        val key = UUID.randomUUID()
+        val request =
+            command(
+                fixture.proposal,
+                idempotencyKey = key,
+                preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.FROM_1_BILLION_TO_5_BILLION,
+                correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+            )
+
+        val registered = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
+        val replay = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(registered.companyId).isEqualTo(fixture.companyId)
+        assertThat(registered.membershipId).isEqualTo(fixture.membershipId)
+        assertThat(registered.positionId).isEqualTo(fixture.positionId)
+        assertThat(registered.registrationMode).isEqualTo(CompanyRegistrationMode.CONVERTED)
+        assertThat(replay).isEqualTo(registered.copy(replayed = true))
+        assertThat(count("company_memberships")).isEqualTo(membershipCount)
+        assertThat(count("company_positions")).isEqualTo(positionCount)
+        assertThat(count("company_membership_permissions")).isEqualTo(permissionCount)
+        assertThat(count("unverified_company_registration_requests")).isEqualTo(oldRequestCount)
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT business_number, verification_status, preferred_bid_notice_amount_range FROM companies WHERE id=?",
+                fixture.companyId,
+            ),
+        ).containsEntry("business_number", OTHER_BUSINESS_NUMBER)
+            .containsEntry("verification_status", "VERIFIED")
+            .containsEntry("preferred_bid_notice_amount_range", "ANY")
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT status, unverified_company_id, verified_company_id FROM business_identities WHERE business_number=?",
+                BUSINESS_NUMBER,
+            ),
+        ).containsEntry("status", "UNVERIFIED")
+            .containsEntry("unverified_company_id", null)
+            .containsEntry("verified_company_id", null)
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT status, unverified_company_id, verified_company_id FROM business_identities WHERE business_number=?",
+                OTHER_BUSINESS_NUMBER,
+            ),
+        ).containsEntry("status", "VERIFIED")
+            .containsEntry("unverified_company_id", null)
+            .containsEntry("verified_company_id", fixture.companyId)
+        assertThat(connectionStatus(fixture.oldConnectionId)).isEqualTo("CLAIMED")
+        assertThat(connectionStatus(fixture.targetConnectionId)).isEqualTo("CLAIMED")
+    }
+
+    @Test
+    fun `조회 연결이 없는 번호 정정은 증명서 정보만으로 같은 회사를 인증한다`() {
+        val fixture = prepareDocumentOnlyCorrectionRegistration("correction-document-only@example.com")
+
+        val outcome =
+            port.register(
+                command(
+                    fixture.proposal,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            ) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(outcome.companyId).isEqualTo(fixture.companyId)
+        assertThat(outcome.membershipId).isEqualTo(fixture.membershipId)
+        assertThat(outcome.positionId).isEqualTo(fixture.positionId)
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT business_number,verification_status FROM companies WHERE id=?",
+                fixture.companyId,
+            ),
+        ).containsEntry("business_number", OTHER_BUSINESS_NUMBER)
+            .containsEntry("verification_status", "VERIFIED")
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_industries WHERE company_id=? AND value_source='AUTO_INITIAL' AND deleted_at IS NULL",
+                Long::class.java,
+                fixture.companyId,
+            ),
+        ).isZero()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_construction_capability_entries WHERE company_id=? AND is_active=TRUE",
+                Long::class.java,
+                fixture.companyId,
+            ),
+        ).isZero()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_public_certification_values WHERE company_id=? AND is_active=TRUE",
+                Long::class.java,
+                fixture.companyId,
+            ),
+        ).isZero()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_procurement_performance_observations WHERE company_id=? AND detached_at IS NULL",
+                Long::class.java,
+                fixture.companyId,
+            ),
+        ).isZero()
+        assertThat(connectionStatus(fixture.oldConnectionId)).isEqualTo("CLAIMED")
+    }
+
+    @Test
+    fun `정정 대상 조회가 모두 자료 없음으로 끝났어도 증명서 정보로 인증한다`() {
+        val fixture = prepareCorrectionRegistration("correction-target-no-data@example.com")
+        jdbcTemplate.update(
+            "UPDATE company_profile_enrichment_steps SET status='NO_DATA', report_snapshot_id=NULL WHERE run_id=?",
+            fixture.targetRunId,
+        )
+
+        val outcome =
+            port.register(
+                command(
+                    fixture.proposal,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            ) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(outcome.companyId).isEqualTo(fixture.companyId)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_industries WHERE company_id=? AND value_source='AUTO_INITIAL' AND deleted_at IS NULL",
+                Long::class.java,
+                fixture.companyId,
+            ),
+        ).isZero()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_construction_capability_entries WHERE company_id=? AND is_active=TRUE",
+                Long::class.java,
+                fixture.companyId,
+            ),
+        ).isZero()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_public_certification_values WHERE company_id=? AND is_active=TRUE",
+                Long::class.java,
+                fixture.companyId,
+            ),
+        ).isZero()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_procurement_performance_observations WHERE company_id=? AND detached_at IS NULL",
+                Long::class.java,
+                fixture.companyId,
+            ),
+        ).isZero()
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT is_primary,value_source,confirmed_by_account_id FROM company_industries " +
+                    "WHERE company_id=? AND industry_id=? AND deleted_at IS NULL",
+                fixture.companyId,
+                fixture.proposal.primaryIndustryId,
+            ),
+        ).containsEntry("is_primary", false)
+            .containsEntry("value_source", "USER_CONFIRMED")
+            .containsEntry("confirmed_by_account_id", fixture.proposal.accountId)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_industry_history history " +
+                    "JOIN company_industries industry ON industry.id=history.company_industry_id " +
+                    "WHERE industry.company_id=? AND industry.industry_id=? AND history.action='ADD'",
+                Long::class.java,
+                fixture.companyId,
+                fixture.proposal.primaryIndustryId,
+            ),
+        ).isEqualTo(1L)
+    }
+
+    @Test
+    fun `정정 대상 연결은 있지만 가입 조회가 없으면 기존 준비 중 응답을 유지한다`() {
+        val fixture = prepareDocumentOnlyCorrectionRegistration("correction-target-missing-run@example.com")
+        val targetConnection =
+            insertConnection(
+                fixture.proposal.accountId,
+                OTHER_BUSINESS_NUMBER,
+                fixture.proposal.primaryIndustryId,
+                withProfileRun = false,
+            )
+
+        val outcome =
+            port.register(
+                command(
+                    fixture.proposal,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+
+        assertThat(outcome).isEqualTo(CompanyRegistrationPersistenceOutcome.SignupEnrichmentNotReady)
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT business_number,verification_status FROM companies WHERE id=?",
+                fixture.companyId,
+            ),
+        ).containsEntry("business_number", BUSINESS_NUMBER)
+            .containsEntry("verification_status", "UNVERIFIED")
+        assertThat(connectionStatus(targetConnection.connectionId)).isEqualTo("ACTIVE")
+        assertThat(versionStatus(fixture.proposal.versionId)).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
+        assertThat(count("company_registration_requests")).isZero()
+    }
+
+    @Test
+    fun `번호 정정 인증은 새 번호의 나라장터와 공공조달 자료만 자동 정보로 반영한다`() {
+        val fixture = prepareCorrectionRegistration("correction-target-profile@example.com")
+        val secondaryIndustryId = insertIndustry("1440", "토공사업")
+        seedNaraObservations(fixture.oldRunId, fixture.proposal.primaryIndustryId, secondaryIndustryId)
+        seedNaraObservations(fixture.targetRunId, fixture.proposal.primaryIndustryId, secondaryIndustryId)
+        val targetSnapshotId = seedReportSnapshot(fixture.targetRunId, secondaryIndustryId, OTHER_BUSINESS_NUMBER)
+
+        val registered =
+            port.register(
+                command(
+                    fixture.proposal,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            ) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(
+            jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM company_industries industry
+                JOIN company_industry_provenances provenance
+                  ON provenance.company_industry_id=industry.id
+                WHERE industry.company_id=? AND industry.industry_id=?
+                  AND industry.value_source='AUTO_INITIAL' AND industry.deleted_at IS NULL
+                  AND provenance.source_run_id=?
+                """.trimIndent(),
+                Long::class.java,
+                registered.companyId,
+                secondaryIndustryId,
+                fixture.targetRunId,
+            ),
+        ).isEqualTo(1L)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_industry_observations WHERE run_id=?",
+                Long::class.java,
+                fixture.oldRunId,
+            ),
+        ).isEqualTo(3L)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM company_construction_capability_entries entry
+                JOIN company_construction_capability_provenances provenance
+                  ON provenance.capability_entry_id=entry.id
+                WHERE entry.company_id=? AND entry.value_source='AUTO_INITIAL' AND entry.is_active=TRUE
+                  AND provenance.source_snapshot_id=?
+                """.trimIndent(),
+                Long::class.java,
+                registered.companyId,
+                targetSnapshotId,
+            ),
+        ).isEqualTo(1L)
+    }
+
+    @Test
+    fun `나라장터 업종과 사용자 선택이 다르면 두 업종을 출처 그대로 같은 목록에 둔다`() {
+        val fixture = prepareCorrectionRegistration("correction-primary-source-preservation@example.com")
+        val automaticRepresentativeIndustryId = insertIndustry("1440", "토공사업")
+        seedSingleNaraObservation(
+            fixture.targetRunId,
+            automaticRepresentativeIndustryId,
+            "1440",
+            "토공사업",
+        )
+        val targetStepId = stepId(fixture.targetRunId, "NARA_REGISTERED_INDUSTRIES")
+        val representativeObservationId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    "SELECT id FROM company_industry_observations WHERE run_id=? AND matched_industry_id=?",
+                    Long::class.java,
+                    fixture.targetRunId,
+                    automaticRepresentativeIndustryId,
+                ),
+            )
+
+        val registered =
+            port.register(
+                command(
+                    fixture.proposal,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            ) as CompanyRegistrationPersistenceOutcome.Registered
+
+        val automaticRepresentative =
+            jdbcTemplate.queryForMap(
+                "SELECT id,is_primary,value_source,source_run_id,source_step_id,source_observation_id," +
+                    "confirmed_by_account_id FROM company_industries WHERE company_id=? AND industry_id=? AND deleted_at IS NULL",
+                registered.companyId,
+                automaticRepresentativeIndustryId,
+            )
+        val automaticMembershipId = automaticRepresentative["id"] as Long
+        assertThat(automaticRepresentative)
+            .containsEntry("is_primary", true)
+            .containsEntry("value_source", "AUTO_INITIAL")
+            .containsEntry("source_run_id", fixture.targetRunId)
+            .containsEntry("source_step_id", targetStepId)
+            .containsEntry("source_observation_id", representativeObservationId)
+            .containsEntry("confirmed_by_account_id", null)
+        val selectedMembership =
+            jdbcTemplate.queryForMap(
+                "SELECT id,is_primary,value_source,source_run_id,source_step_id,source_observation_id," +
+                    "confirmed_by_account_id FROM company_industries " +
+                    "WHERE company_id=? AND industry_id=? AND deleted_at IS NULL",
+                registered.companyId,
+                fixture.proposal.primaryIndustryId,
+            )
+        assertThat(selectedMembership)
+            .containsEntry("is_primary", false)
+            .containsEntry("value_source", "USER_CONFIRMED")
+            .containsEntry("source_run_id", null)
+            .containsEntry("source_step_id", null)
+            .containsEntry("source_observation_id", null)
+            .containsEntry("confirmed_by_account_id", fixture.proposal.accountId)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_industry_history WHERE company_industry_id=?",
+                Long::class.java,
+                automaticMembershipId,
+            ),
+        ).isEqualTo(1L)
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT action,before_active,after_active,before_primary,after_primary,value_source," +
+                    "confirmed_by_account_id FROM company_industry_history WHERE company_industry_id=?",
+                selectedMembership["id"] as Long,
+            ),
+        ).containsEntry("action", "ADD")
+            .containsEntry("before_active", false)
+            .containsEntry("after_active", true)
+            .containsEntry("before_primary", false)
+            .containsEntry("after_primary", false)
+            .containsEntry("value_source", "USER_CONFIRMED")
+            .containsEntry("confirmed_by_account_id", fixture.proposal.accountId)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_industry_provenances " +
+                    "WHERE company_industry_id=? AND source_observation_id=?",
+                Long::class.java,
+                automaticMembershipId,
+                representativeObservationId,
+            ),
+        ).isEqualTo(1L)
+        assertThat(requireNotNull(bidNoticeFilterSourceQueryPort.findActive(registered.companyId)).industryCodes)
+            .containsExactlyInAnyOrder("1440", "4991")
+    }
+
+    @Test
+    fun `사용자 선택이 나라장터 업종과 같으면 자동 업종과 이력을 바꾸지 않고 재요청도 중복을 만들지 않는다`() {
+        val fixture = prepareCorrectionRegistration("correction-same-industry-replay@example.com")
+        seedSingleNaraObservation(
+            fixture.targetRunId,
+            fixture.proposal.primaryIndustryId,
+            "4991",
+            "금속창호공사업",
+        )
+        val command =
+            command(
+                fixture.proposal,
+                correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+            )
+
+        val first = port.register(command) as CompanyRegistrationPersistenceOutcome.Registered
+        val membership =
+            jdbcTemplate.queryForMap(
+                "SELECT id,is_primary,value_source,source_run_id,source_observation_id,confirmed_by_account_id,version " +
+                    "FROM company_industries WHERE company_id=? AND industry_id=? AND deleted_at IS NULL",
+                first.companyId,
+                fixture.proposal.primaryIndustryId,
+            )
+        val second = port.register(command) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(second.replayed).isTrue()
+        assertThat(membership)
+            .containsEntry("is_primary", true)
+            .containsEntry("value_source", "AUTO_INITIAL")
+            .containsEntry("source_run_id", fixture.targetRunId)
+            .containsEntry("confirmed_by_account_id", null)
+            .containsEntry("version", 1L)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_industries WHERE company_id=? AND industry_id=?",
+                Long::class.java,
+                first.companyId,
+                fixture.proposal.primaryIndustryId,
+            ),
+        ).isEqualTo(1L)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_industry_history WHERE company_industry_id=?",
+                Long::class.java,
+                membership["id"] as Long,
+            ),
+        ).isEqualTo(1L)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_industry_provenances WHERE company_industry_id=?",
+                Long::class.java,
+                membership["id"] as Long,
+            ),
+        ).isEqualTo(1L)
+    }
+
+    @Test
+    fun `번호 이동 뒤 문서관리 권한 재검사에 실패하면 회사와 두 번호가 모두 원상태로 돌아간다`() {
+        val fixture = prepareCorrectionRegistration("correction-permission@example.com")
+        jdbcTemplate.update(
+            "DELETE FROM company_membership_permissions WHERE membership_id=? AND permission_code=?",
+            fixture.membershipId,
+            CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE.name,
+        )
+
+        val outcome =
+            port.register(
+                command(
+                    fixture.proposal,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+
+        assertThat(outcome).isEqualTo(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+        assertCorrectionNotStarted(fixture)
+    }
+
+    @Test
+    fun `정정 대상 번호가 이미 인증됐으면 현재 회사 번호 이동 없이 기존 인증 오류로 끝난다`() {
+        val fixture = prepareCorrectionRegistration("correction-target-verified@example.com")
+        val verifiedCompanyId = insertLegacyCompany(OTHER_BUSINESS_NUMBER)
+        jdbcTemplate.update(
+            "UPDATE business_identities SET status='VERIFIED', verified_company_id=?, unverified_company_id=NULL WHERE business_number=?",
+            verifiedCompanyId,
+            OTHER_BUSINESS_NUMBER,
+        )
+
+        val outcome =
+            port.register(
+                command(
+                    fixture.proposal,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+
+        assertThat(outcome).isEqualTo(CompanyRegistrationPersistenceOutcome.BusinessAlreadyVerified)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT business_number FROM companies WHERE id=?",
+                String::class.java,
+                fixture.companyId,
+            ),
+        ).isEqualTo(BUSINESS_NUMBER)
+        assertThat(count("company_registration_requests")).isZero()
+    }
+
+    @Test
+    fun `정정 대상 번호를 다른 미인증 회사가 사용 중이면 현재 회사를 변경하지 않는다`() {
+        val fixture = prepareCorrectionRegistration("correction-target-unverified@example.com")
+        val targetOwner = prepareNumberRegistration("target-owner@example.com", OTHER_BUSINESS_NUMBER)
+        unverifiedPort.register(unverifiedCommand(targetOwner))
+
+        val outcome =
+            port.register(
+                command(
+                    fixture.proposal,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+
+        assertThat(outcome).isEqualTo(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT business_number FROM companies WHERE id=?",
+                String::class.java,
+                fixture.companyId,
+            ),
+        ).isEqualTo(BUSINESS_NUMBER)
+        assertThat(count("company_registration_requests")).isZero()
+    }
+
+    @Test
+    fun `병합 검토 이력이 있는 미인증 회사는 번호를 변경하지 않는다`() {
+        val fixture = prepareCorrectionRegistration("correction-merge-history@example.com")
+        insertCorrectionMergeHistory(fixture)
+
+        val outcome =
+            port.register(
+                command(
+                    fixture.proposal,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+
+        assertThat(outcome).isEqualTo(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict)
+        assertCorrectionNotStarted(fixture)
+    }
+
+    @Test
+    fun `번호 이동 뒤 증명서 revision 재검사가 실패하면 모든 번호 변경을 되돌린다`() {
+        val fixture = prepareCorrectionRegistration("correction-revision@example.com")
+
+        val outcome =
+            port.register(
+                command(
+                    fixture.proposal,
+                    revision = 2,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+
+        assertThat(outcome).isEqualTo(CompanyRegistrationPersistenceOutcome.ProposalRevisionConflict)
+        assertCorrectionNotStarted(fixture)
+    }
+
+    @Test
+    fun `예비 확인 뒤 증명서 번호가 바뀌면 잠근 근거 재검사에서 모든 변경을 되돌린다`() {
+        val fixture = prepareCorrectionRegistration("correction-number-race@example.com")
+        val identityLocked = CountDownLatch(1)
+        val releaseIdentity = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val blocker =
+                executor.submit {
+                    TransactionTemplate(transactionManager).executeWithoutResult {
+                        jdbcTemplate.queryForObject(
+                            "SELECT business_number FROM business_identities WHERE business_number=? FOR UPDATE",
+                            String::class.java,
+                            BUSINESS_NUMBER,
+                        )
+                        identityLocked.countDown()
+                        releaseIdentity.await(10, TimeUnit.SECONDS)
+                    }
+                }
+            assertThat(identityLocked.await(5, TimeUnit.SECONDS)).isTrue()
+            val registration =
+                executor.submit<CompanyRegistrationPersistenceOutcome> {
+                    port.register(
+                        command(
+                            fixture.proposal,
+                            correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                        ),
+                    )
+                }
+            assertThat(waitForDatabaseLock()).isTrue()
+            jdbcTemplate.update(
+                """
+                UPDATE business_registration_ocr_results
+                SET business_number_normalized=?
+                WHERE id=(SELECT ocr_result_id FROM business_registration_verification_results WHERE id=?)
+                """.trimIndent(),
+                CHANGED_BUSINESS_NUMBER,
+                fixture.proposal.proposalId,
+            )
+            releaseIdentity.countDown()
+
+            assertThat(registration.get(15, TimeUnit.SECONDS))
+                .isEqualTo(CompanyRegistrationPersistenceOutcome.StateConflict)
+            blocker.get(5, TimeUnit.SECONDS)
+            assertCorrectionNotStarted(fixture)
+        } finally {
+            releaseIdentity.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `대상 자료의 번호가 다르면 정리 이후 실패해도 번호와 실적 연결을 모두 되돌린다`() {
+        val fixture = prepareCorrectionRegistration("correction-rollback@example.com")
+        val rollbackState = seedCorrectionRollbackState(fixture)
+        val observationId = seedReusedPerformanceObservation(fixture.targetRunId)
+
+        assertThatThrownBy {
+            port.register(
+                command(
+                    fixture.proposal,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+        }.isInstanceOf(MateException::class.java)
+
+        assertCorrectionNotStarted(fixture)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT company_id FROM company_procurement_performance_observations WHERE id=?",
+                Long::class.java,
+                observationId,
+            ),
+        ).isNull()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT detached_at IS NULL FROM company_procurement_performance_observations WHERE id=?",
+                Boolean::class.java,
+                observationId,
+            ),
+        ).isTrue()
+        assertCorrectionRollbackState(rollbackState)
+    }
+
+    @Test
+    fun `번호 정정과 관리자 조회 완료는 회사부터 잠가 교착 없이 정정 결과만 남긴다`() {
+        val fixture = prepareDocumentOnlyCorrectionRegistration("correction-admin-completion-lock@example.com")
+        val adminRun =
+            createAdminRefreshRun.create(
+                CreateCompanyProfileAdminRefreshRunCommand(
+                    fixture.proposal.accountId,
+                    fixture.companyId,
+                    UUID.randomUUID(),
+                ),
+            )
+        val claim = requireNotNull(completeEnrichmentStep.claimNext(UUID.randomUUID()))
+        assertThat(claim.runId).isEqualTo(adminRun.id)
+        val oldAutomaticIndustryId = insertIndustry("1440", "기존 자동 업종")
+        val automaticIndustryId =
+            seedAutomaticIndustryForRun(
+                fixture.companyId,
+                adminRun.id,
+                oldAutomaticIndustryId,
+            )
+        val proposalLocked = CountDownLatch(1)
+        val releaseProposal = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(3)
+        try {
+            val blocker =
+                executor.submit {
+                    TransactionTemplate(transactionManager).executeWithoutResult {
+                        jdbcTemplate.queryForObject(
+                            "SELECT id FROM business_registration_verification_results WHERE id=? FOR UPDATE",
+                            UUID::class.java,
+                            fixture.proposal.proposalId,
+                        )
+                        proposalLocked.countDown()
+                        releaseProposal.await(10, TimeUnit.SECONDS)
+                    }
+                }
+            assertThat(proposalLocked.await(5, TimeUnit.SECONDS)).isTrue()
+            val correction =
+                executor.submit<CompanyRegistrationPersistenceOutcome> {
+                    port.register(
+                        command(
+                            fixture.proposal,
+                            correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                        ),
+                    )
+                }
+            assertThat(waitForBlockedDatabaseTransactions(1)).isTrue()
+            val completion =
+                executor.submit<CompanyProfileEnrichmentStepCommitResult> {
+                    completeEnrichmentStep.completeWithResult(
+                        claim,
+                        CompanyProfileEnrichmentStepExecution(CompanyProfileEnrichmentStepStatus.NO_DATA),
+                    )
+                }
+            assertThat(waitForBlockedDatabaseTransactions(2)).isTrue()
+            releaseProposal.countDown()
+
+            assertThat(correction.get(15, TimeUnit.SECONDS))
+                .isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
+            assertThat(completion.get(15, TimeUnit.SECONDS))
+                .isEqualTo(CompanyProfileEnrichmentStepCommitResult.Discarded)
+            blocker.get(5, TimeUnit.SECONDS)
+            assertThat(
+                jdbcTemplate.queryForMap(
+                    "SELECT status,completed_steps FROM company_profile_enrichment_runs WHERE id=?",
+                    adminRun.id,
+                ),
+            ).containsEntry("status", "CANCELLED")
+                .containsEntry("completed_steps", 3)
+            assertThat(
+                jdbcTemplate.queryForList(
+                    "SELECT status FROM company_profile_enrichment_steps WHERE run_id=?",
+                    String::class.java,
+                    adminRun.id,
+                ),
+            ).containsOnly("CANCELLED")
+            assertThat(
+                jdbcTemplate.queryForMap(
+                    "SELECT deleted_at,version FROM company_industries WHERE id=?",
+                    automaticIndustryId,
+                ),
+            ).containsEntry("version", 2L)
+                .doesNotContainEntry("deleted_at", null)
+            assertThat(
+                jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM company_industries WHERE company_id=? AND value_source='AUTO_INITIAL' " +
+                        "AND deleted_at IS NULL",
+                    Long::class.java,
+                    fixture.companyId,
+                ),
+            ).isZero()
+        } finally {
+            releaseProposal.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `실적 재사용 초기화와 번호 정정은 작업을 먼저 끝낸 뒤 기존 번호 실적을 모두 제외한다`() {
+        val fixture = prepareDocumentOnlyCorrectionRegistration("correction-performance-reuse-lock@example.com")
+        val claim = prepareAdminPerformanceClaim(fixture)
+        val observationId = insertReusableCompanyPerformanceObservation(fixture)
+        val observationLocked = CountDownLatch(1)
+        val releaseObservation = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(3)
+        try {
+            val blocker =
+                executor.submit {
+                    TransactionTemplate(transactionManager).executeWithoutResult {
+                        jdbcTemplate.queryForObject(
+                            "SELECT id FROM company_procurement_performance_observations WHERE id=? FOR UPDATE",
+                            UUID::class.java,
+                            observationId,
+                        )
+                        observationLocked.countDown()
+                        releaseObservation.await(10, TimeUnit.SECONDS)
+                    }
+                }
+            assertThat(observationLocked.await(5, TimeUnit.SECONDS)).isTrue()
+            val initialization =
+                executor.submit<Boolean> {
+                    performancePeriodTransactionService.initializeAndReuse(
+                        claim,
+                        CompanyProfileEnrichmentTargetBusinessNumber(BUSINESS_NUMBER),
+                    )
+                }
+            assertThat(waitForBlockedDatabaseTransactions(1)).isTrue()
+            val correction = executor.submit<CompanyRegistrationPersistenceOutcome> { registerCorrection(fixture) }
+            assertThat(waitForBlockedDatabaseTransactions(2)).isTrue()
+            releaseObservation.countDown()
+
+            assertThat(initialization.get(15, TimeUnit.SECONDS)).isTrue()
+            assertThat(correction.get(15, TimeUnit.SECONDS))
+                .isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
+            blocker.get(5, TimeUnit.SECONDS)
+            assertCancelledAdminPerformanceRun(claim.runId)
+            assertNoCurrentPerformance(fixture.companyId)
+            assertThat(
+                jdbcTemplate.queryForObject(
+                    "SELECT detached_at IS NOT NULL FROM company_procurement_performance_observations WHERE id=?",
+                    Boolean::class.java,
+                    observationId,
+                ),
+            ).isTrue()
+        } finally {
+            releaseObservation.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `새 실적 기록과 번호 정정이 겹치면 기록을 마친 행까지 기존 번호 실적에서 제외한다`() {
+        val fixture = prepareDocumentOnlyCorrectionRegistration("correction-performance-record-lock@example.com")
+        val claim = prepareAdminPerformanceClaim(fixture)
+        assertThat(
+            performancePeriodTransactionService.initializeAndReuse(
+                claim,
+                CompanyProfileEnrichmentTargetBusinessNumber(BUSINESS_NUMBER),
+            ),
+        ).isTrue()
+        val candidate = requireNotNull(performancePeriodTransactionService.findNextCandidate(claim))
+        val reservation = requireNotNull(performancePeriodTransactionService.renewAndReserve(claim, candidate))
+        val periodLocked = CountDownLatch(1)
+        val releasePeriod = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(3)
+        try {
+            val blocker =
+                executor.submit {
+                    TransactionTemplate(transactionManager).executeWithoutResult {
+                        jdbcTemplate.queryForObject(
+                            "SELECT id FROM company_procurement_performance_period_results WHERE id=? FOR UPDATE",
+                            UUID::class.java,
+                            reservation.id,
+                        )
+                        periodLocked.countDown()
+                        releasePeriod.await(10, TimeUnit.SECONDS)
+                    }
+                }
+            assertThat(periodLocked.await(5, TimeUnit.SECONDS)).isTrue()
+            val recording =
+                executor.submit<Boolean> {
+                    performancePeriodTransactionService.record(
+                        claim,
+                        reservation,
+                        PublicProcurementPerformanceResult.Found(
+                            RESULT_TIME,
+                            PublicProcurementPerformanceValue("전체", BigInteger.ONE, BigInteger.TEN, RESULT_TIME),
+                        ),
+                    )
+                }
+            assertThat(waitForBlockedDatabaseTransactions(1)).isTrue()
+            val correction = executor.submit<CompanyRegistrationPersistenceOutcome> { registerCorrection(fixture) }
+            assertThat(waitForBlockedDatabaseTransactions(2)).isTrue()
+            releasePeriod.countDown()
+
+            assertThat(recording.get(15, TimeUnit.SECONDS)).isTrue()
+            assertThat(correction.get(15, TimeUnit.SECONDS))
+                .isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
+            blocker.get(5, TimeUnit.SECONDS)
+            assertCancelledAdminPerformanceRun(claim.runId)
+            assertNoCurrentPerformance(fixture.companyId)
+            assertThat(
+                jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM company_procurement_performance_observations WHERE run_id=? AND detached_at IS NOT NULL",
+                    Long::class.java,
+                    claim.runId,
+                ),
+            ).isEqualTo(1L)
+        } finally {
+            releasePeriod.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `서로 반대 번호로 정정하는 두 요청은 교착 없이 모두 안전한 충돌로 끝난다`() {
+        val firstNumber = prepareNumberRegistration("opposite-first@example.com", BUSINESS_NUMBER)
+        val firstCompany =
+            unverifiedPort.register(unverifiedCommand(firstNumber))
+                as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val secondNumber = prepareNumberRegistration("opposite-second@example.com", OTHER_BUSINESS_NUMBER)
+        val secondCompany =
+            unverifiedPort.register(unverifiedCommand(secondNumber))
+                as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val firstProposal =
+            insertAcceptedProposal(
+                "unused-first@example.com",
+                withConnection = false,
+                existingAccountId = firstNumber.accountId,
+                businessNumber = OTHER_BUSINESS_NUMBER,
+            )
+        val secondProposal =
+            insertAcceptedProposal(
+                "unused-second@example.com",
+                withConnection = false,
+                existingAccountId = secondNumber.accountId,
+                businessNumber = BUSINESS_NUMBER,
+            )
+        val ready = CountDownLatch(2)
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val requests = listOf(firstProposal, secondProposal)
+            val futures =
+                requests.map { proposal ->
+                    executor.submit<CompanyRegistrationPersistenceOutcome> {
+                        ready.countDown()
+                        start.await(5, TimeUnit.SECONDS)
+                        port.register(
+                            command(
+                                proposal,
+                                correctionChoice =
+                                    CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                            ),
+                        )
+                    }
+                }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue()
+            start.countDown()
+
+            assertThat(futures.map { it.get(15, TimeUnit.SECONDS) })
+                .containsOnly(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict)
+            assertThat(
+                jdbcTemplate.queryForObject(
+                    "SELECT business_number FROM companies WHERE id=?",
+                    String::class.java,
+                    firstCompany.companyId,
+                ),
+            ).isEqualTo(BUSINESS_NUMBER)
+            assertThat(
+                jdbcTemplate.queryForObject(
+                    "SELECT business_number FROM companies WHERE id=?",
+                    String::class.java,
+                    secondCompany.companyId,
+                ),
+            ).isEqualTo(OTHER_BUSINESS_NUMBER)
+        } finally {
+            start.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun `외부 인증자가 기존 회사를 재사용하면 새 관리자와 같은 회사 구성원 검토 case를 함께 만든다`() {
         val numberFixture = prepareNumberRegistration("existing-owner@example.com")
         val unverified =
@@ -1001,6 +2035,7 @@ class CompanyRegistrationPersistenceAdapterTest {
         representative: Boolean = true,
         positionName: String? = null,
         conflictChoice: CompanyRegistrationConflictChoice? = null,
+        correctionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
         conflictProtectionDueAt: OffsetDateTime? = null,
     ): RegisterVerifiedCompanyPersistenceCommand {
         val proposalId = CompanyRegistrationProposalId(fixture.proposalId)
@@ -1030,6 +2065,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                 preferredBidNoticeAmountRange,
                 positionSelection,
                 conflictChoice,
+                correctionChoice,
             ),
             proposalId,
             proposalRevision,
@@ -1040,7 +2076,8 @@ class CompanyRegistrationPersistenceAdapterTest {
             preferredBidNoticeAmountRange,
             positionSelection,
             conflictChoice,
-            conflictProtectionDueAt,
+            correctionChoice,
+            conflictProtectionDueAt = conflictProtectionDueAt,
         )
     }
 
@@ -1049,10 +2086,11 @@ class CompanyRegistrationPersistenceAdapterTest {
         email: String,
         withConnection: Boolean = true,
         existingAccountId: Long? = null,
+        businessNumber: String = BUSINESS_NUMBER,
     ): ProposalFixture =
         requireNotNull(
             TransactionTemplate(transactionManager).execute {
-                insertAcceptedProposalInTransaction(email, withConnection, existingAccountId)
+                insertAcceptedProposalInTransaction(email, withConnection, existingAccountId, businessNumber)
             },
         )
 
@@ -1060,6 +2098,7 @@ class CompanyRegistrationPersistenceAdapterTest {
         email: String,
         withConnection: Boolean,
         existingAccountId: Long?,
+        businessNumber: String,
     ): ProposalFixture {
         val accountId = existingAccountId ?: insertAccount(email)
         val primaryIndustryId = findOrInsertIndustry("4991", "금속창호공사업")
@@ -1153,7 +2192,7 @@ class CompanyRegistrationPersistenceAdapterTest {
             ocrJobId,
             versionId,
             SHA256,
-            BUSINESS_NUMBER,
+            businessNumber,
             OCR_RESULT_DIGEST,
             RESULT_TIME.minusSeconds(9),
             RESULT_TIME.minusSeconds(9),
@@ -1205,7 +2244,7 @@ class CompanyRegistrationPersistenceAdapterTest {
             RESULT_TIME,
         )
         val fixture = ProposalFixture(accountId, documentId, versionId, proposalId, primaryIndustryId)
-        if (withConnection) insertConnection(accountId, BUSINESS_NUMBER, primaryIndustryId)
+        if (withConnection) insertConnection(accountId, businessNumber, primaryIndustryId)
         return fixture
     }
 
@@ -1282,9 +2321,40 @@ class CompanyRegistrationPersistenceAdapterTest {
         )
     }
 
+    private fun seedSingleNaraObservation(
+        runId: UUID,
+        industryId: Long,
+        industryCode: String,
+        industryName: String,
+    ) {
+        val stepId = stepId(runId, "NARA_REGISTERED_INDUSTRIES")
+        jdbcTemplate.update(
+            """
+            INSERT INTO company_industry_observations
+                (run_id, step_id, registration_order, raw_industry_code, raw_industry_name,
+                 representative, normalized_source_name, resolution_status, resolution_kind,
+                 matched_industry_id, observed_at, created_at)
+            VALUES (?, ?, 1, ?, ?, TRUE, ?, 'RESOLVED', 'CURRENT_CODE', ?, ?, ?)
+            """.trimIndent(),
+            runId,
+            stepId,
+            industryCode,
+            industryName,
+            industryName,
+            industryId,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        jdbcTemplate.update(
+            "UPDATE company_profile_enrichment_steps SET status='SUCCESS' WHERE id=?",
+            stepId,
+        )
+    }
+
     private fun seedReportSnapshot(
         runId: UUID,
         industryId: Long,
+        businessNumber: String = BUSINESS_NUMBER,
     ): UUID {
         val snapshotId = UUID.randomUUID()
         jdbcTemplate.update(
@@ -1315,7 +2385,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                     """.trimIndent(),
                     Long::class.java,
                     snapshotId,
-                    BUSINESS_NUMBER,
+                    businessNumber,
                     RESULT_TIME,
                 ),
             )
@@ -1563,10 +2633,13 @@ class CompanyRegistrationPersistenceAdapterTest {
         return ConnectionFixture(connectionId, jobId, runId)
     }
 
-    private fun prepareNumberRegistration(email: String): NumberRegistrationFixture {
+    private fun prepareNumberRegistration(
+        email: String,
+        businessNumber: String = BUSINESS_NUMBER,
+    ): NumberRegistrationFixture {
         val accountId = insertAccount(email)
         val primaryIndustryId = findOrInsertIndustry("4991", "금속창호공사업")
-        val connection = insertConnection(accountId, BUSINESS_NUMBER, primaryIndustryId)
+        val connection = insertConnection(accountId, businessNumber, primaryIndustryId)
         jdbcTemplate.update(
             """
             INSERT INTO account_business_connection_company_profiles
@@ -1579,6 +2652,717 @@ class CompanyRegistrationPersistenceAdapterTest {
             BASE_TIME.plusSeconds(1),
         )
         return NumberRegistrationFixture(accountId, primaryIndustryId, connection)
+    }
+
+    private fun prepareCorrectionRegistration(email: String): CorrectionRegistrationFixture {
+        val numberFixture = prepareNumberRegistration(email)
+        val unverified =
+            unverifiedPort.register(unverifiedCommand(numberFixture))
+                as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal =
+            insertAcceptedProposal(
+                "unused-${UUID.randomUUID()}@example.com",
+                withConnection = false,
+                existingAccountId = numberFixture.accountId,
+                businessNumber = OTHER_BUSINESS_NUMBER,
+            )
+        val targetConnection =
+            insertConnection(
+                numberFixture.accountId,
+                OTHER_BUSINESS_NUMBER,
+                numberFixture.primaryIndustryId,
+            )
+        return CorrectionRegistrationFixture(
+            proposal = proposal,
+            companyId = unverified.companyId,
+            membershipId = unverified.membershipId,
+            positionId = unverified.positionId,
+            oldConnectionId = numberFixture.connection.connectionId,
+            oldRunId = requireNotNull(numberFixture.connection.runId),
+            targetConnectionId = targetConnection.connectionId,
+            targetRunId = requireNotNull(targetConnection.runId),
+        )
+    }
+
+    private fun prepareDocumentOnlyCorrectionRegistration(email: String): DocumentOnlyCorrectionRegistrationFixture {
+        val numberFixture = prepareNumberRegistration(email)
+        val unverified =
+            unverifiedPort.register(unverifiedCommand(numberFixture))
+                as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal =
+            insertAcceptedProposal(
+                "unused-${UUID.randomUUID()}@example.com",
+                withConnection = false,
+                existingAccountId = numberFixture.accountId,
+                businessNumber = OTHER_BUSINESS_NUMBER,
+            )
+        return DocumentOnlyCorrectionRegistrationFixture(
+            proposal = proposal,
+            companyId = unverified.companyId,
+            membershipId = unverified.membershipId,
+            positionId = unverified.positionId,
+            oldConnectionId = numberFixture.connection.connectionId,
+        )
+    }
+
+    private fun seedCorrectionRollbackState(fixture: CorrectionRegistrationFixture): CorrectionRollbackState {
+        val companyId = fixture.companyId
+        val industryId = fixture.proposal.primaryIndustryId
+        val industryStepId = stepId(fixture.oldRunId, "NARA_REGISTERED_INDUSTRIES")
+        val industryObservationId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO company_industry_observations
+                        (run_id,step_id,registration_order,raw_industry_code,raw_industry_name,representative,
+                         normalized_source_name,resolution_status,resolution_kind,matched_industry_id,observed_at,created_at)
+                    VALUES (?,?,1,'4991','기존자동업종',TRUE,'기존자동업종','RESOLVED','CURRENT_CODE',?,?,?)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    fixture.oldRunId,
+                    industryStepId,
+                    industryId,
+                    RESULT_TIME,
+                    RESULT_TIME,
+                ),
+            )
+        val companyIndustryId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO company_industries
+                        (company_id,industry_id,is_primary,value_source,source_run_id,source_step_id,
+                         source_observation_id,version,confirmed_at,created_at,updated_at)
+                    VALUES (?,?,TRUE,'AUTO_INITIAL',?,?,?,1,?,?,?) RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    companyId,
+                    industryId,
+                    fixture.oldRunId,
+                    industryStepId,
+                    industryObservationId,
+                    RESULT_TIME,
+                    RESULT_TIME,
+                    RESULT_TIME,
+                ),
+            )
+        jdbcTemplate.update(
+            "INSERT INTO company_industry_history(company_industry_id,company_id,industry_id,action,before_active," +
+                "after_active,before_primary,after_primary,resulting_version,value_source,source_run_id,source_step_id," +
+                "source_observation_id,valid_from,created_at) VALUES (?,?,?,'ADD',FALSE,TRUE,FALSE,TRUE,1," +
+                "'AUTO_INITIAL',?,?,?,?,?)",
+            companyIndustryId,
+            companyId,
+            industryId,
+            fixture.oldRunId,
+            industryStepId,
+            industryObservationId,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        jdbcTemplate.update(
+            "INSERT INTO company_industry_provenances(company_industry_id,company_id,source_run_id,source_step_id," +
+                "source_observation_id,observed_at,created_at) VALUES (?,?,?,?,?,?,?)",
+            companyIndustryId,
+            companyId,
+            fixture.oldRunId,
+            industryStepId,
+            industryObservationId,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        jdbcTemplate.update(
+            "INSERT INTO company_industry_representative_states(company_id,representative_status," +
+                "selected_company_industry_id,version,value_source,source_run_id,source_step_id,source_observation_id," +
+                "confirmed_at,created_at,updated_at) VALUES (?,'SELECTED',?,1,'AUTO_INITIAL',?,?,?,?,?,?)",
+            companyId,
+            companyIndustryId,
+            fixture.oldRunId,
+            industryStepId,
+            industryObservationId,
+            RESULT_TIME,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        jdbcTemplate.update(
+            "INSERT INTO company_industry_representative_history(company_id,action,after_status," +
+                "after_selected_company_industry_id,resulting_version,value_source,source_run_id,source_step_id," +
+                "source_observation_id,valid_from,created_at) VALUES (?,'INITIAL','SELECTED',?,1,'AUTO_INITIAL',?,?,?,?,?)",
+            companyId,
+            companyIndustryId,
+            fixture.oldRunId,
+            industryStepId,
+            industryObservationId,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        jdbcTemplate.update(
+            "INSERT INTO company_industry_projection_states(company_id,source,last_run_id,last_step_id,observed_at," +
+                "version,created_at,updated_at) VALUES (?,'NARA_REGISTERED_INDUSTRIES',?,?,?,1,?,?)",
+            companyId,
+            fixture.oldRunId,
+            industryStepId,
+            RESULT_TIME,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+
+        val snapshotId = seedReportSnapshot(fixture.oldRunId, industryId, BUSINESS_NUMBER)
+        val capabilityObservationId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    SELECT observation.id
+                    FROM procurement_company_capability_observations observation
+                    JOIN procurement_company_report_companies report_company ON report_company.id=observation.report_company_id
+                    WHERE report_company.snapshot_id=?
+                    """.trimIndent(),
+                    Long::class.java,
+                    snapshotId,
+                ),
+            )
+        val certificationObservationId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    SELECT observation.id
+                    FROM procurement_company_certification_observations observation
+                    JOIN procurement_company_report_companies report_company ON report_company.id=observation.report_company_id
+                    WHERE report_company.snapshot_id=? AND observation.certification_type='WOMEN_OWNED'
+                    """.trimIndent(),
+                    Long::class.java,
+                    snapshotId,
+                ),
+            )
+        val capabilityId = UUID.randomUUID()
+        jdbcTemplate.update(
+            "INSERT INTO company_construction_capability_entries(id,company_id,display_industry_id," +
+                "normalized_source_name,assessment_subject_name,amount_krw,representative_license,source_snapshot_date," +
+                "value_source,source_snapshot_id,source_observation_id,version,is_active,confirmed_at,created_at,updated_at) " +
+                "VALUES (?,?,?,'기존 자동','기존 자동',100,TRUE,DATE '2026-08-13','AUTO_INITIAL',?,?,1,TRUE,?,?,?)",
+            capabilityId,
+            companyId,
+            industryId,
+            snapshotId,
+            capabilityObservationId,
+            RESULT_TIME,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        val capabilityHistoryId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    "INSERT INTO company_construction_capability_entry_history(capability_entry_id,company_id," +
+                        "display_industry_id,normalized_source_name,action,after_amount_krw,after_representative_license," +
+                        "resulting_version,value_source,source_snapshot_id,source_observation_id,valid_from,created_at) " +
+                        "VALUES (?,?,?,'기존 자동','ADD',100,TRUE,1,'AUTO_INITIAL',?,?,?,?) RETURNING id",
+                    Long::class.java,
+                    capabilityId,
+                    companyId,
+                    industryId,
+                    snapshotId,
+                    capabilityObservationId,
+                    RESULT_TIME,
+                    RESULT_TIME,
+                ),
+            )
+        jdbcTemplate.update(
+            "INSERT INTO company_construction_capability_provenances(capability_entry_id,capability_history_id," +
+                "source_snapshot_id,source_observation_id,observed_at,created_at) VALUES (?,?,?,?,?,?)",
+            capabilityId,
+            capabilityHistoryId,
+            snapshotId,
+            capabilityObservationId,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        val certificationId = UUID.randomUUID()
+        jdbcTemplate.update(
+            "INSERT INTO company_public_certification_values(id,company_id,certification_type,certification_status," +
+                "value_source,source_snapshot_id,source_observation_id,source_snapshot_date,version,is_active," +
+                "confirmed_at,created_at,updated_at) VALUES (?,?,'WOMEN_OWNED','YES','AUTO_INITIAL',?,?," +
+                "DATE '2026-08-13',1,TRUE,?,?,?)",
+            certificationId,
+            companyId,
+            snapshotId,
+            certificationObservationId,
+            RESULT_TIME,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        val certificationHistoryId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    "INSERT INTO company_public_certification_value_history(certification_value_id,company_id," +
+                        "certification_type,action,after_status,resulting_version,value_source,source_snapshot_id," +
+                        "source_observation_id,valid_from,created_at) VALUES (?,?,'WOMEN_OWNED','ADD','YES',1," +
+                        "'AUTO_INITIAL',?,?,?,?) RETURNING id",
+                    Long::class.java,
+                    certificationId,
+                    companyId,
+                    snapshotId,
+                    certificationObservationId,
+                    RESULT_TIME,
+                    RESULT_TIME,
+                ),
+            )
+        jdbcTemplate.update(
+            "INSERT INTO company_public_certification_provenances(certification_value_id,certification_history_id," +
+                "source_snapshot_id,source_observation_id,observed_at,created_at) VALUES (?,?,?,?,?,?)",
+            certificationId,
+            certificationHistoryId,
+            snapshotId,
+            certificationObservationId,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        jdbcTemplate.update(
+            "INSERT INTO company_profile_report_projection_states(company_id,source,last_snapshot_id,last_snapshot_date," +
+                "last_snapshot_processed_at,version,created_at,updated_at) VALUES (?,'G2B_REPORT',?,DATE '2026-08-13',?,1,?,?)",
+            companyId,
+            snapshotId,
+            RESULT_TIME,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+
+        val currentPerformanceId = seedReusedPerformanceObservation(fixture.oldRunId)
+        jdbcTemplate.update(
+            "UPDATE company_procurement_performance_observations SET company_id=? WHERE id=?",
+            companyId,
+            currentPerformanceId,
+        )
+        val proposalId = UUID.randomUUID()
+        val proposalItemId = UUID.randomUUID()
+        jdbcTemplate.update(
+            "INSERT INTO company_profile_change_proposals(id,company_id,source_type,source_snapshot_id,status,version," +
+                "detected_at,created_at,updated_at) VALUES (?,?,'G2B_REPORT',?,'PENDING',1,?,?,?)",
+            proposalId,
+            companyId,
+            snapshotId,
+            RESULT_TIME,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        jdbcTemplate.update(
+            "INSERT INTO company_profile_change_proposal_items(id,proposal_id,company_id,field_type,action,target_key," +
+                "display_industry_id,normalized_source_name,after_amount_krw,expected_target_version,status,version," +
+                "created_at,updated_at) VALUES (?,?,?,'CAPABILITY_AMOUNT','ADD',?,?,'기존 자동',100,0,'PENDING',1,?,?)",
+            proposalItemId,
+            proposalId,
+            companyId,
+            "b".repeat(64),
+            industryId,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        val adminRunId = UUID.randomUUID()
+        jdbcTemplate.update(
+            "INSERT INTO company_profile_enrichment_runs(id,company_id,requested_by_account_id,trigger_type,status," +
+                "total_steps,completed_steps,started_at,created_at,updated_at) VALUES (?,?,?,'ADMIN_REFRESH','RUNNING'," +
+                "3,1,?,?,?)",
+            adminRunId,
+            companyId,
+            fixture.proposal.accountId,
+            RESULT_TIME,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        listOf("SUCCESS", "PENDING", "PROCESSING").forEachIndexed { index, status ->
+            jdbcTemplate.update(
+                if (status == "SUCCESS") {
+                    "INSERT INTO company_profile_enrichment_steps(id,run_id,step_type,status,attempt_count," +
+                        "last_attempt_started_at,completed_at,created_at,updated_at) VALUES (?,?,?,? ,1,?,?,?,?)"
+                } else if (status == "PENDING") {
+                    "INSERT INTO company_profile_enrichment_steps(id,run_id,step_type,status,attempt_count,next_attempt_at," +
+                        "created_at,updated_at) VALUES (?,?,?,? ,0,?,?,?)"
+                } else {
+                    "INSERT INTO company_profile_enrichment_steps(id,run_id,step_type,status,attempt_count," +
+                        "lease_owner,lease_until,last_attempt_started_at,created_at,updated_at) " +
+                        "VALUES (?,?,?,? ,1,?,?,?,?,?)"
+                },
+                *when (status) {
+                    "SUCCESS" ->
+                        arrayOf(
+                            UUID.randomUUID(),
+                            adminRunId,
+                            ENRICHMENT_STEP_TYPES[index],
+                            status,
+                            RESULT_TIME,
+                            RESULT_TIME,
+                            RESULT_TIME,
+                            RESULT_TIME,
+                        )
+                    "PENDING" ->
+                        arrayOf(
+                            UUID.randomUUID(),
+                            adminRunId,
+                            ENRICHMENT_STEP_TYPES[index],
+                            status,
+                            RESULT_TIME,
+                            RESULT_TIME,
+                            RESULT_TIME,
+                        )
+                    else ->
+                        arrayOf(
+                            UUID.randomUUID(),
+                            adminRunId,
+                            ENRICHMENT_STEP_TYPES[index],
+                            status,
+                            UUID.randomUUID(),
+                            RESULT_TIME.plusMinutes(1),
+                            RESULT_TIME,
+                            RESULT_TIME,
+                            RESULT_TIME,
+                        )
+                },
+            )
+        }
+        return CorrectionRollbackState(
+            companyIndustryId,
+            capabilityId,
+            certificationId,
+            currentPerformanceId,
+            proposalId,
+            proposalItemId,
+            adminRunId,
+            snapshotId,
+        )
+    }
+
+    private fun assertCorrectionRollbackState(state: CorrectionRollbackState) {
+        assertThat(jdbcTemplate.queryForMap("SELECT deleted_at,version FROM company_industries WHERE id=?", state.companyIndustryId))
+            .containsEntry("deleted_at", null)
+            .containsEntry("version", 1L)
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT representative_status,selected_company_industry_id,version " +
+                    "FROM company_industry_representative_states WHERE selected_company_industry_id=?",
+                state.companyIndustryId,
+            ),
+        ).containsEntry("representative_status", "SELECTED")
+            .containsEntry("selected_company_industry_id", state.companyIndustryId)
+            .containsEntry("version", 1L)
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT is_active,version FROM company_construction_capability_entries WHERE id=?",
+                state.capabilityId,
+            ),
+        ).containsEntry("is_active", true)
+            .containsEntry("version", 1L)
+        assertThat(
+            jdbcTemplate.queryForMap("SELECT is_active,version FROM company_public_certification_values WHERE id=?", state.certificationId),
+        ).containsEntry("is_active", true)
+            .containsEntry("version", 1L)
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT company_id,detached_at FROM company_procurement_performance_observations WHERE id=?",
+                state.performanceId,
+            ),
+        ).containsEntry(
+            "company_id",
+            jdbcTemplate.queryForObject(
+                "SELECT company_id FROM company_industries WHERE id=?",
+                Long::class.java,
+                state.companyIndustryId,
+            ),
+        ).containsEntry("detached_at", null)
+        assertThat(jdbcTemplate.queryForMap("SELECT status,version FROM company_profile_change_proposals WHERE id=?", state.proposalId))
+            .containsEntry("status", "PENDING")
+            .containsEntry("version", 1L)
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT status,version,invalidation_reason,invalidated_at FROM company_profile_change_proposal_items WHERE id=?",
+                state.proposalItemId,
+            ),
+        ).containsEntry("status", "PENDING")
+            .containsEntry("version", 1L)
+            .containsEntry("invalidation_reason", null)
+            .containsEntry("invalidated_at", null)
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT status,completed_steps,completed_at FROM company_profile_enrichment_runs WHERE id=?",
+                state.adminRunId,
+            ),
+        ).containsEntry("status", "RUNNING")
+            .containsEntry("completed_steps", 1)
+            .containsEntry("completed_at", null)
+        assertThat(
+            jdbcTemplate.queryForList(
+                "SELECT status FROM company_profile_enrichment_steps WHERE run_id=? ORDER BY step_type",
+                String::class.java,
+                state.adminRunId,
+            ),
+        ).containsExactlyInAnyOrder("SUCCESS", "PENDING", "PROCESSING")
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_industry_projection_states WHERE last_run_id=?",
+                Long::class.java,
+                state.adminRunId,
+            ),
+        ).isZero()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_industry_projection_states " +
+                    "WHERE company_id=(SELECT company_id FROM company_industries WHERE id=?)",
+                Long::class.java,
+                state.companyIndustryId,
+            ),
+        ).isEqualTo(1L)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT last_snapshot_id FROM company_profile_report_projection_states " +
+                    "WHERE company_id=(SELECT company_id FROM company_industries WHERE id=?)",
+                UUID::class.java,
+                state.companyIndustryId,
+            ),
+        ).isEqualTo(state.snapshotId)
+    }
+
+    private fun insertCorrectionMergeHistory(fixture: CorrectionRegistrationFixture) {
+        jdbcTemplate.update(
+            """
+            INSERT INTO company_merge_cases
+                (business_number, type, status, verified_company_id, source_company_id,
+                 initiated_by_account_id, initiator_membership_id, revision,
+                 review_requested_by_account_id, review_requested_by_membership_id,
+                 review_requested_at, manual_settings_decision, created_at, updated_at)
+            SELECT ?, 'IN_PLACE_MEMBER_REVIEW', 'REVIEW_PENDING', ?, ?, m.account_id, m.id, 1,
+                   m.account_id, m.id, ?, 'NOT_APPLICABLE', ?, ?
+            FROM company_memberships m
+            WHERE m.id=?
+            """.trimIndent(),
+            BUSINESS_NUMBER,
+            fixture.companyId,
+            fixture.companyId,
+            RESULT_TIME,
+            RESULT_TIME,
+            RESULT_TIME,
+            fixture.membershipId,
+        )
+    }
+
+    private fun assertCorrectionNotStarted(fixture: CorrectionRegistrationFixture) {
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT business_number, verification_status FROM companies WHERE id=?",
+                fixture.companyId,
+            ),
+        ).containsEntry("business_number", BUSINESS_NUMBER)
+            .containsEntry("verification_status", "UNVERIFIED")
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT unverified_company_id FROM business_identities WHERE business_number=?",
+                Long::class.java,
+                BUSINESS_NUMBER,
+            ),
+        ).isEqualTo(fixture.companyId)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT unverified_company_id FROM business_identities WHERE business_number=?",
+                Long::class.java,
+                OTHER_BUSINESS_NUMBER,
+            ),
+        ).isNull()
+        assertThat(versionStatus(fixture.proposal.versionId)).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
+        assertThat(count("company_registration_requests")).isZero()
+    }
+
+    private fun prepareAdminPerformanceClaim(fixture: DocumentOnlyCorrectionRegistrationFixture): CompanyProfileEnrichmentStepClaim {
+        val run =
+            createAdminRefreshRun.create(
+                CreateCompanyProfileAdminRefreshRunCommand(
+                    fixture.proposal.accountId,
+                    fixture.companyId,
+                    UUID.randomUUID(),
+                ),
+            )
+        repeat(2) {
+            val claim = requireNotNull(completeEnrichmentStep.claimNext(UUID.randomUUID()))
+            assertThat(claim.runId).isEqualTo(run.id)
+            assertThat(
+                completeEnrichmentStep.completeWithResult(
+                    claim,
+                    CompanyProfileEnrichmentStepExecution(CompanyProfileEnrichmentStepStatus.NO_DATA),
+                ),
+            ).isInstanceOf(CompanyProfileEnrichmentStepCommitResult.Applied::class.java)
+        }
+        return requireNotNull(completeEnrichmentStep.claimNext(UUID.randomUUID())).also { claim ->
+            assertThat(claim.runId).isEqualTo(run.id)
+        }
+    }
+
+    private fun insertReusableCompanyPerformanceObservation(fixture: DocumentOnlyCorrectionRegistrationFixture): UUID {
+        val sourceAccountId = insertAccount("performance-lock-source-${UUID.randomUUID()}@example.com")
+        val sourceConnection = insertConnection(sourceAccountId, BUSINESS_NUMBER, findOrInsertIndustry("4991", "금속창호공사업"))
+        jdbcTemplate.update(
+            "UPDATE account_business_connections SET status='CLEARED',cleared_at=?,clear_reason='USER_DISCONNECTED'," +
+                "updated_at=? WHERE id=?",
+            RESULT_TIME,
+            RESULT_TIME,
+            sourceConnection.connectionId,
+        )
+        jdbcTemplate.update("DELETE FROM account_business_connection_filter_contexts WHERE connection_id=?", sourceConnection.connectionId)
+        val sourceRunId = requireNotNull(sourceConnection.runId)
+        val sourceStepId = stepId(sourceRunId, "PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE")
+        val observationId = UUID.randomUUID()
+        jdbcTemplate.update(
+            """
+            INSERT INTO company_procurement_performance_observations
+                (id,company_id,run_id,step_id,basis_year,period_type,period_start,period_end,
+                 link_system_name,construction_contract_count,construction_contract_amount,observed_at,created_at)
+            VALUES (?,?,?,?,2025,'COMPLETED_YEAR',DATE '2025-01-01',DATE '2025-12-31',
+                    'synthetic-system',2,1000,?,?)
+            """.trimIndent(),
+            observationId,
+            fixture.companyId,
+            sourceRunId,
+            sourceStepId,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        insertPerformanceResult(sourceRunId, sourceStepId, observationId, "FRESH")
+        jdbcTemplate.update("UPDATE company_profile_enrichment_steps SET status='SUCCESS' WHERE id=?", sourceStepId)
+        return observationId
+    }
+
+    private fun registerCorrection(fixture: DocumentOnlyCorrectionRegistrationFixture): CompanyRegistrationPersistenceOutcome =
+        port.register(
+            command(
+                fixture.proposal,
+                correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+            ),
+        )
+
+    private fun assertCancelledAdminPerformanceRun(runId: UUID) {
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT status,completed_steps FROM company_profile_enrichment_runs WHERE id=?",
+                runId,
+            ),
+        ).containsEntry("status", "CANCELLED")
+            .containsEntry("completed_steps", 3)
+        assertThat(
+            jdbcTemplate.queryForList(
+                "SELECT status FROM company_profile_enrichment_steps WHERE run_id=? ORDER BY step_type",
+                String::class.java,
+                runId,
+            ),
+        ).containsExactlyInAnyOrder("NO_DATA", "NO_DATA", "CANCELLED")
+    }
+
+    private fun assertNoCurrentPerformance(companyId: Long) {
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM company_procurement_performance_observations WHERE company_id=? AND detached_at IS NULL",
+                Long::class.java,
+                companyId,
+            ),
+        ).isZero()
+    }
+
+    private fun waitForDatabaseLock(): Boolean {
+        repeat(250) {
+            val waiting =
+                requireNotNull(
+                    jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM pg_locks WHERE granted=FALSE",
+                        Long::class.java,
+                    ),
+                )
+            if (waiting > 0L) return true
+            Thread.sleep(20)
+        }
+        return false
+    }
+
+    private fun waitForBlockedDatabaseTransactions(expectedCount: Long): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            val waiting =
+                requireNotNull(
+                    jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM pg_locks WHERE granted=FALSE",
+                        Long::class.java,
+                    ),
+                )
+            if (waiting >= expectedCount) return true
+            Thread.yield()
+        }
+        return false
+    }
+
+    private fun seedAutomaticIndustryForRun(
+        companyId: Long,
+        runId: UUID,
+        industryId: Long,
+    ): Long {
+        val stepId = stepId(runId, "NARA_REGISTERED_INDUSTRIES")
+        val observationId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO company_industry_observations
+                        (run_id,step_id,registration_order,raw_industry_code,raw_industry_name,representative,
+                         normalized_source_name,resolution_status,resolution_kind,matched_industry_id,observed_at,created_at)
+                    VALUES (?,?,1,'1440','기존 자동 업종',TRUE,'기존자동업종','RESOLVED','CURRENT_CODE',?,?,?)
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    runId,
+                    stepId,
+                    industryId,
+                    RESULT_TIME,
+                    RESULT_TIME,
+                ),
+            )
+        val membershipId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO company_industries
+                        (company_id,industry_id,is_primary,value_source,source_run_id,source_step_id,
+                         source_observation_id,version,confirmed_at,created_at,updated_at)
+                    VALUES (?,?,TRUE,'AUTO_INITIAL',?,?,?,1,?,?,?) RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    companyId,
+                    industryId,
+                    runId,
+                    stepId,
+                    observationId,
+                    RESULT_TIME,
+                    RESULT_TIME,
+                    RESULT_TIME,
+                ),
+            )
+        jdbcTemplate.update(
+            "INSERT INTO company_industry_history(company_industry_id,company_id,industry_id,action,before_active," +
+                "after_active,before_primary,after_primary,resulting_version,value_source,source_run_id,source_step_id," +
+                "source_observation_id,valid_from,created_at) VALUES (?,?,?,'ADD',FALSE,TRUE,FALSE,TRUE,1," +
+                "'AUTO_INITIAL',?,?,?,?,?)",
+            membershipId,
+            companyId,
+            industryId,
+            runId,
+            stepId,
+            observationId,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        jdbcTemplate.update(
+            "INSERT INTO company_industry_provenances(company_industry_id,company_id,source_run_id,source_step_id," +
+                "source_observation_id,observed_at,created_at) VALUES (?,?,?,?,?,?,?)",
+            membershipId,
+            companyId,
+            runId,
+            stepId,
+            observationId,
+            RESULT_TIME,
+            RESULT_TIME,
+        )
+        return membershipId
     }
 
     private fun unverifiedCommand(
@@ -1677,6 +3461,11 @@ class CompanyRegistrationPersistenceAdapterTest {
             existingOwnerId,
             observationId,
         )
+        jdbcTemplate.update(
+            "UPDATE company_procurement_performance_observations SET detached_at=? WHERE id=?",
+            RESULT_TIME.plusSeconds(1),
+            observationId,
+        )
 
         assertThatThrownBy {
             port.register(
@@ -1699,6 +3488,17 @@ class CompanyRegistrationPersistenceAdapterTest {
         assertThat(count("company_industries")).isZero()
         assertThat(connectionStatus(connection.connectionId)).isEqualTo("ACTIVE")
         assertThat(versionStatus(fixture.versionId)).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
+        val preservedObservation =
+            jdbcTemplate.queryForMap(
+                "SELECT company_id,construction_contract_count,construction_contract_amount,detached_at " +
+                    "FROM company_procurement_performance_observations WHERE id=?",
+                observationId,
+            )
+        assertThat(preservedObservation)
+            .containsEntry("company_id", existingOwnerId)
+            .containsEntry("construction_contract_count", java.math.BigDecimal("2"))
+            .containsEntry("construction_contract_amount", java.math.BigDecimal("1000"))
+        assertThat(preservedObservation["detached_at"]).isNotNull()
     }
 
     @Test
@@ -1976,6 +3776,36 @@ class CompanyRegistrationPersistenceAdapterTest {
         val connection: ConnectionFixture,
     )
 
+    private data class CorrectionRegistrationFixture(
+        val proposal: ProposalFixture,
+        val companyId: Long,
+        val membershipId: Long,
+        val positionId: Long,
+        val oldConnectionId: UUID,
+        val oldRunId: UUID,
+        val targetConnectionId: UUID,
+        val targetRunId: UUID,
+    )
+
+    private data class DocumentOnlyCorrectionRegistrationFixture(
+        val proposal: ProposalFixture,
+        val companyId: Long,
+        val membershipId: Long,
+        val positionId: Long,
+        val oldConnectionId: UUID,
+    )
+
+    private data class CorrectionRollbackState(
+        val companyIndustryId: Long,
+        val capabilityId: UUID,
+        val certificationId: UUID,
+        val performanceId: UUID,
+        val proposalId: UUID,
+        val proposalItemId: UUID,
+        val adminRunId: UUID,
+        val snapshotId: UUID,
+    )
+
     private data class NaraObservationSeed(
         val order: Int,
         val code: String,
@@ -1989,6 +3819,13 @@ class CompanyRegistrationPersistenceAdapterTest {
         val V55_ANCHOR_CODES = listOf("4989", "4991", "4992", "4993", "4995", "4998", "4999", "6201", "6202", "6203")
         const val BUSINESS_NUMBER = "1234567891"
         const val OTHER_BUSINESS_NUMBER = "1111111119"
+        const val CHANGED_BUSINESS_NUMBER = "1248100998"
+        val ENRICHMENT_STEP_TYPES =
+            listOf(
+                "NARA_REGISTERED_INDUSTRIES",
+                "G2B_CAPABILITY_REPORT",
+                "PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE",
+            )
         const val SHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         const val OCR_RESULT_DIGEST = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
         const val VERIFICATION_RESULT_DIGEST = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"

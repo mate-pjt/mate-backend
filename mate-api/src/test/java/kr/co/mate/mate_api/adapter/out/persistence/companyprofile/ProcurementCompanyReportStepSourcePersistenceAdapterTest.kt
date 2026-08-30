@@ -38,7 +38,14 @@ class ProcurementCompanyReportStepSourcePersistenceAdapterTest {
         val reportCompanyId = insertReportCompany(snapshotId, businessNumber)
         insertCertificationFamily(reportCompanyId)
 
-        val result = sourcePort.find(signupClaim(connectionId))
+        val claim = signupClaim(connectionId)
+        jdbc.update(
+            "UPDATE account_business_connections SET status='CLEARED',cleared_at=CURRENT_TIMESTAMP," +
+                "clear_reason='USER_DISCONNECTED',updated_at=CURRENT_TIMESTAMP WHERE id=?",
+            connectionId,
+        )
+
+        val result = sourcePort.find(claim)
 
         assertThat(result).isEqualTo(ProcurementCompanyReportStepSourceResult.Usable(snapshotId))
     }
@@ -72,10 +79,28 @@ class ProcurementCompanyReportStepSourcePersistenceAdapterTest {
             .isEqualTo(ProcurementCompanyReportStepSourceResult.InvalidSchema("REPORT_CERTIFICATION_SHAPE_INVALID"))
     }
 
-    private fun signupClaim(connectionId: UUID) =
-        CompanyProfileEnrichmentStepClaim(
+    private fun signupClaim(connectionId: UUID): CompanyProfileEnrichmentStepClaim {
+        val target =
+            requireNotNull(
+                jdbc.queryForMap(
+                    "SELECT account_id,business_number FROM account_business_connections WHERE id=?",
+                    connectionId,
+                ),
+            )
+        val runId = UUID.randomUUID()
+        jdbc.update(
+            "INSERT INTO company_profile_enrichment_runs(" +
+                "id,account_business_connection_id,business_number,requested_by_account_id,trigger_type,status," +
+                "total_steps,completed_steps,created_at,updated_at) " +
+                "VALUES (?,?,?,?,'SIGNUP','PENDING',3,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+            runId,
+            connectionId,
+            target["business_number"],
+            target["account_id"],
+        )
+        return CompanyProfileEnrichmentStepClaim(
             stepId = UUID.randomUUID(),
-            runId = UUID.randomUUID(),
+            runId = runId,
             type = CompanyProfileEnrichmentStepType.G2B_CAPABILITY_REPORT,
             attemptCount = 1,
             leaseOwner = UUID.randomUUID(),
@@ -83,6 +108,7 @@ class ProcurementCompanyReportStepSourcePersistenceAdapterTest {
             accountBusinessConnectionId = connectionId,
             companyId = null,
         )
+    }
 
     private fun insertActiveConnection(businessNumber: String): UUID {
         val accountId =

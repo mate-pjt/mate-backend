@@ -214,6 +214,89 @@ class CompanyIndustryRepresentativePersistenceAdapter(
         if (insertedHistory != 1) persistenceError("가입 회사의 대표 업종 이력을 저장할 수 없습니다.")
     }
 
+    /** 번호 정정으로 비워 둔 자동 대표 상태만 확인된 정정 대상 관측 근거로 다시 채운다. */
+    fun reconcileAutomaticCorrectionTarget(
+        tx: DSLContext,
+        companyId: Long,
+        runId: java.util.UUID,
+        stepId: java.util.UUID,
+        candidate: CompanyIndustryRepresentativeCandidate,
+        selectedMembershipId: Long?,
+        now: OffsetDateTime,
+    ): Boolean {
+        val current =
+            tx
+                .selectFrom(COMPANY_INDUSTRY_REPRESENTATIVE_STATES)
+                .where(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.COMPANY_ID.eq(companyId))
+                .forUpdate()
+                .fetchOne() ?: return false
+        if (
+            current.valueSource != AUTO_INITIAL ||
+            current.representativeStatus != CompanyIndustryRepresentativeStatus.UNDETERMINED.name ||
+            current.selectedCompanyIndustryId != null
+        ) {
+            return false
+        }
+        if (candidate.status == CompanyIndustryRepresentativeStatus.UNDETERMINED) return false
+        if ((candidate.status == CompanyIndustryRepresentativeStatus.SELECTED) != (selectedMembershipId != null)) {
+            persistenceError("정정 대상 대표 업종 상태와 선택된 회사 업종이 서로 맞지 않습니다.")
+        }
+        val version = required(current.version, "자동 대표 업종 버전이 없습니다.")
+        val closed =
+            tx
+                .update(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.VALID_TO, now)
+                .where(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.COMPANY_ID.eq(companyId))
+                .and(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.VALID_TO.isNull)
+                .execute()
+        if (closed != 1) persistenceError("현재 자동 대표 업종 이력을 닫을 수 없습니다.")
+        val updated =
+            tx
+                .update(COMPANY_INDUSTRY_REPRESENTATIVE_STATES)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.REPRESENTATIVE_STATUS, candidate.status.name)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SELECTED_COMPANY_INDUSTRY_ID, selectedMembershipId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VERSION, version + 1L)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SOURCE_RUN_ID, runId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SOURCE_STEP_ID, stepId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.SOURCE_OBSERVATION_ID, candidate.sourceObservation?.id)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.CONFIRMED_AT, now)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.UPDATED_AT, now)
+                .where(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.COMPANY_ID.eq(companyId))
+                .and(COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VERSION.eq(version))
+                .execute()
+        if (updated != 1) persistenceError("자동 대표 업종 복원이 다른 요청과 충돌했습니다.")
+        val inserted =
+            tx
+                .insertInto(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.COMPANY_ID, companyId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.ACTION, "UPDATE")
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.BEFORE_STATUS, CompanyIndustryRepresentativeStatus.UNDETERMINED.name)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.AFTER_STATUS, candidate.status.name)
+                .setNull(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.BEFORE_SELECTED_COMPANY_INDUSTRY_ID)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.AFTER_SELECTED_COMPANY_INDUSTRY_ID, selectedMembershipId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.RESULTING_VERSION, version + 1L)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.VALUE_SOURCE, AUTO_INITIAL)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.SOURCE_RUN_ID, runId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.SOURCE_STEP_ID, stepId)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.SOURCE_OBSERVATION_ID, candidate.sourceObservation?.id)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.VALID_FROM, now)
+                .set(COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY.CREATED_AT, now)
+                .execute()
+        if (inserted != 1) persistenceError("자동 대표 업종 복원 이력을 저장할 수 없습니다.")
+        addProvenance(
+            tx,
+            AddCompanyIndustryRepresentativeProvenanceCommand(
+                companyId,
+                runId,
+                stepId,
+                candidate,
+                candidate.sourceObservation?.observedAt ?: now,
+                now,
+            ),
+        )
+        return true
+    }
+
     override fun lockOrCreate(
         companyId: Long,
         now: OffsetDateTime,

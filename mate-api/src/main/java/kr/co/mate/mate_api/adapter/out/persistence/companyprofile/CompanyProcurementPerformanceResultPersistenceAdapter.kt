@@ -53,7 +53,17 @@ class CompanyProcurementPerformanceResultPersistenceAdapter(
     }
 
     override fun bindReusableObservations(command: BindReusableProcurementPerformanceObservationsCommand) {
-        command.observations.forEach { reusable ->
+        // 먼저 재사용할 관측을 식별번호 순서로 잠가 번호 정정과 엇갈리지 않게 한 뒤 각 기간 결과에 연결한다.
+        command.observations.sortedBy { it.observationId }.forEach { reusable ->
+            val availableObservation =
+                dsl
+                    .select(COMPANY_PROCUREMENT_PERFORMANCE_OBSERVATIONS.ID)
+                    .from(COMPANY_PROCUREMENT_PERFORMANCE_OBSERVATIONS)
+                    .where(COMPANY_PROCUREMENT_PERFORMANCE_OBSERVATIONS.ID.eq(reusable.observationId))
+                    .and(COMPANY_PROCUREMENT_PERFORMANCE_OBSERVATIONS.DETACHED_AT.isNull)
+                    .forUpdate()
+                    .fetchOne()
+            if (availableObservation == null) persistenceError("완료연도 공공조달통계 observation을 재사용할 수 없습니다.")
             val exactObservation =
                 dsl
                     .selectOne()
@@ -75,7 +85,7 @@ class CompanyProcurementPerformanceResultPersistenceAdapter(
                         COMPANY_PROCUREMENT_PERFORMANCE_OBSERVATIONS.PERIOD_END.eq(
                             COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS.PERIOD_END,
                         ),
-                    )
+                    ).and(COMPANY_PROCUREMENT_PERFORMANCE_OBSERVATIONS.DETACHED_AT.isNull)
             val updated =
                 dsl
                     .update(COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS)
@@ -166,7 +176,8 @@ class CompanyProcurementPerformanceResultPersistenceAdapter(
                     COMPANY_PROCUREMENT_PERFORMANCE_OBSERVATIONS.PERIOD_END.eq(
                         COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS.PERIOD_END,
                     ),
-                ).where(COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS.STEP_ID.eq(stepId))
+                ).and(COMPANY_PROCUREMENT_PERFORMANCE_OBSERVATIONS.DETACHED_AT.isNull)
+                .where(COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS.STEP_ID.eq(stepId))
                 .and(COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS.PERIOD_ORDINAL.eq(periodOrdinal.toShort()))
                 .and(COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS.PERIOD_TYPE.eq("COMPLETED_YEAR"))
                 .and(COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS.STATUS.eq(PublicProcurementPerformancePeriodStatus.SUCCESS.name))

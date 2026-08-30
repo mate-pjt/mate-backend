@@ -26,6 +26,7 @@ data class CompanyBasicProfileResult(
     val telephoneNumber: String?,
     val establishedYear: Int?,
     val primaryIndustry: CompanyBasicProfilePrimaryIndustryResult?,
+    val primaryIndustries: List<CompanyBasicProfilePrimaryIndustryResult>,
     val updatedAt: OffsetDateTime,
 ) {
     override fun toString(): String = "CompanyBasicProfileResult(companyId=$companyId, values=[REDACTED])"
@@ -38,7 +39,7 @@ data class CompanyBasicProfileAddressResult(
     val detailAddress: String?,
 )
 
-/** 현재 대표 상태에서 선택된 주 업종의 공개 식별값이다. */
+/** 현재 사용 중인 주력업종의 공개 식별값이다. */
 data class CompanyBasicProfilePrimaryIndustryResult(
     val code: String,
     val name: String,

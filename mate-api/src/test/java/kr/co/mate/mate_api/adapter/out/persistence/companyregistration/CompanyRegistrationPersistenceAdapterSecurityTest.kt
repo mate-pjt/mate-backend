@@ -1,7 +1,14 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyActiveAdminRefreshCancellationWriter
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyAutomaticG2bProfileInvalidationWriter
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyAutomaticIndustryInvalidationWriter
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyProcurementPerformanceDetachmentWriter
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyProfileProposalInvalidationWriter
 import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CompanyIndustryPrimaryConfirmationWriter
 import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CompanyRegistrationProfilePromotionCoordinator
+import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CorrectionSelectedIndustryMembershipWriter
+import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CorrectionTargetProfileReconciliationCoordinator
 import kr.co.mate.mate_api.generated.jooq.tables.records.BusinessRegistrationVerificationResultsRecord
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -30,6 +37,14 @@ class CompanyRegistrationPersistenceAdapterSecurityTest {
             mock(CompanyRegistrationConflictFactReader::class.java),
             mock(CompanyIndustryPrimaryConfirmationWriter::class.java),
             CompanyRegionAddressCandidateReader(),
+            mock(CompanyBusinessNumberCorrectionWriter::class.java),
+            mock(CompanyAutomaticIndustryInvalidationWriter::class.java),
+            mock(CompanyAutomaticG2bProfileInvalidationWriter::class.java),
+            mock(CompanyProcurementPerformanceDetachmentWriter::class.java),
+            mock(CompanyProfileProposalInvalidationWriter::class.java),
+            mock(CompanyActiveAdminRefreshCancellationWriter::class.java),
+            mock(CorrectionTargetProfileReconciliationCoordinator::class.java),
+            mock(CorrectionSelectedIndustryMembershipWriter::class.java),
         )
 
     @Test

@@ -3,7 +3,7 @@ package kr.co.mate.mate_api.application.port.out.companyprofile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import java.time.OffsetDateTime
 
-/** 저장된 회사 기본 정보와 canonical current 주 업종을 읽는 persistence 경계다. */
+/** 저장된 회사 기본 정보와 현재 주력업종 목록을 읽는 persistence 경계다. */
 fun interface CompanyBasicProfileReadPort {
     /** 삭제되지 않은 회사 한 건을 안정적인 application read model로 반환한다. */
     fun findActive(companyId: Long): CompanyBasicProfileReadModel?
@@ -22,12 +22,13 @@ data class CompanyBasicProfileReadModel(
     val telephoneNumber: String?,
     val establishedYear: Int?,
     val primaryIndustry: CompanyBasicProfilePrimaryIndustryReadModel?,
+    val primaryIndustries: List<CompanyBasicProfilePrimaryIndustryReadModel>,
     val updatedAt: OffsetDateTime,
 ) {
     override fun toString(): String = "CompanyBasicProfileReadModel(companyId=$companyId, values=[REDACTED])"
 }
 
-/** 현재 대표 상태가 선택한 active 업종의 코드와 이름이다. */
+/** 현재 사용 중인 주력업종의 코드와 이름이다. */
 data class CompanyBasicProfilePrimaryIndustryReadModel(
     val code: String,
     val name: String,
