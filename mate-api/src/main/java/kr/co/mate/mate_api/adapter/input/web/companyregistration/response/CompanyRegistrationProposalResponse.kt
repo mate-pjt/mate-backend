@@ -24,11 +24,22 @@ class CompanyRegistrationProposalResponse(
     val companyProfile: SignupCompanyProfileResponse,
     val publicInformationComparison: CompanyRegistrationPublicInformationComparisonResponse?,
     val conflict: CompanyRegistrationConflictResponse? = null,
+    val businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResponse? = null,
 ) {
     override fun toString(): String =
         "CompanyRegistrationProposalResponse(proposalId=$proposalId, revision=$revision, " +
             "documentId=$documentId, versionId=$versionId, values=[REDACTED])"
 }
+
+/** 다른 사업자번호를 현재 미인증 회사에 반영하기 전 사용자에게 보여줄 비교 정보다. */
+data class CompanyRegistrationBusinessNumberCorrectionResponse(
+    val currentCompanyId: Long,
+    val currentCompanyName: String,
+    val currentBusinessNumber: String,
+    val certificateBusinessNumber: String,
+    val decisionRequired: Boolean,
+    val allowedChoices: Set<String>,
+)
 
 /** 나라장터 공개정보가 있을 때만 내려주는 증명서 기본정보 비교 응답이다. */
 data class CompanyRegistrationPublicInformationComparisonResponse(
@@ -83,6 +94,17 @@ fun CompanyRegistrationProposalResult.toResponse(): CompanyRegistrationProposalR
                 CompanyRegistrationConflictResponse(
                     existingCompanyId = it.existingCompanyId,
                     existingCompanyName = it.existingCompanyName,
+                    decisionRequired = it.decisionRequired,
+                    allowedChoices = it.allowedChoices.mapTo(linkedSetOf()) { choice -> choice.name },
+                )
+            },
+        businessNumberCorrection =
+            businessNumberCorrection?.let {
+                CompanyRegistrationBusinessNumberCorrectionResponse(
+                    currentCompanyId = it.currentCompanyId,
+                    currentCompanyName = it.currentCompanyName,
+                    currentBusinessNumber = it.currentBusinessNumber,
+                    certificateBusinessNumber = it.certificateBusinessNumber,
                     decisionRequired = it.decisionRequired,
                     allowedChoices = it.allowedChoices.mapTo(linkedSetOf()) { choice -> choice.name },
                 )

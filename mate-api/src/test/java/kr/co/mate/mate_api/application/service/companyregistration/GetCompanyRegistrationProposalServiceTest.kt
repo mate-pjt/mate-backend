@@ -4,11 +4,14 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompany
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationConflictQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationConflictReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationProposalQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.CurrentCompanyRegistrationContextQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.CurrentCompanyRegistrationContextReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindCompanyRegistrationConflictQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindOwnedCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.VerifiedCompanyRegistrationQueryPort
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalIdentity
@@ -18,13 +21,16 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposa
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadSnapshot
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
+import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import java.util.UUID
@@ -34,6 +40,7 @@ class GetCompanyRegistrationProposalServiceTest {
     private val reportQueryPort = mock(SignupCompanyProfileReportQueryPort::class.java)
     private val conflictQueryPort = mock(CompanyRegistrationConflictQueryPort::class.java)
     private val verifiedCompanyQueryPort = mock(VerifiedCompanyRegistrationQueryPort::class.java)
+    private val currentCompanyContextQueryPort = mock(CurrentCompanyRegistrationContextQueryPort::class.java)
     private val service =
         GetCompanyRegistrationProposalService(
             queryPort,
@@ -41,6 +48,7 @@ class GetCompanyRegistrationProposalServiceTest {
             SignupCompanyProfileResultFactory(),
             conflictQueryPort,
             verifiedCompanyQueryPort,
+            currentCompanyContextQueryPort,
         )
 
     @Test
@@ -163,6 +171,116 @@ class GetCompanyRegistrationProposalServiceTest {
     }
 
     @Test
+    fun `현재 인증 회사와 증명서 번호가 같고 대상도 인증됐으면 현재 소속 오류를 먼저 반환한다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(PRIMARY_INDUSTRY))
+        `when`(currentCompanyContextQueryPort.find(ACCOUNT_ID))
+            .thenReturn(
+                currentCompanyContext(
+                    businessNumber = "1234567891",
+                    verificationStatus = CompanyVerificationStatus.VERIFIED,
+                ),
+            )
+        `when`(verifiedCompanyQueryPort.exists(BusinessNumber("1234567891"))).thenReturn(true)
+
+        assertThatThrownBy { service.get(INPUT) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(AccountBusinessConnectionErrorCode.ACCOUNT_ALREADY_HAS_COMPANY)
+            }
+        verify(verifiedCompanyQueryPort, never()).exists(BusinessNumber("1234567891"))
+    }
+
+    @Test
+    fun `현재 회사가 없으면 번호 정정 확인 없이 기존 등록 제안을 반환한다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(PRIMARY_INDUSTRY))
+
+        val result = service.get(INPUT)
+
+        assertThat(result.businessNumberCorrection).isNull()
+        assertThat(result.conflict).isNull()
+    }
+
+    @Test
+    fun `현재 미인증 회사와 증명서 번호가 같으면 기존 회사 재사용 선택을 유지한다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(PRIMARY_INDUSTRY))
+        `when`(currentCompanyContextQueryPort.find(ACCOUNT_ID))
+            .thenReturn(currentCompanyContext("1234567891"))
+        `when`(
+            conflictQueryPort.find(
+                FindCompanyRegistrationConflictQuery(ACCOUNT_ID, BusinessNumber("1234567891")),
+            ),
+        ).thenReturn(CompanyRegistrationConflictReadModel(77L, "현재 미인증 회사", 77L, true))
+
+        val result = service.get(INPUT)
+
+        assertThat(result.businessNumberCorrection).isNull()
+        assertThat(requireNotNull(result.conflict).allowedChoices)
+            .containsExactly(CompanyRegistrationConflictChoice.REUSE_EXISTING)
+    }
+
+    @Test
+    fun `현재 미인증 회사와 증명서 번호가 다르면 두 번호와 정정 선택만 반환한다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(PRIMARY_INDUSTRY))
+        `when`(currentCompanyContextQueryPort.find(ACCOUNT_ID))
+            .thenReturn(currentCompanyContext("0987654321"))
+
+        val correction = requireNotNull(service.get(INPUT).businessNumberCorrection)
+
+        assertThat(correction.currentCompanyId).isEqualTo(77L)
+        assertThat(correction.currentCompanyName).isEqualTo("현재 미인증 회사")
+        assertThat(correction.currentBusinessNumber).isEqualTo("0987654321")
+        assertThat(correction.certificateBusinessNumber).isEqualTo("1234567891")
+        assertThat(correction.decisionRequired).isTrue()
+        assertThat(correction.allowedChoices)
+            .containsExactly(CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED)
+    }
+
+    @Test
+    fun `증명서 번호를 다른 미인증 회사가 점유하면 빈 충돌 선택 대신 현재 회사 충돌로 차단한다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(PRIMARY_INDUSTRY))
+        `when`(currentCompanyContextQueryPort.find(ACCOUNT_ID))
+            .thenReturn(currentCompanyContext("0987654321"))
+        `when`(
+            conflictQueryPort.find(
+                FindCompanyRegistrationConflictQuery(ACCOUNT_ID, BusinessNumber("1234567891")),
+            ),
+        ).thenReturn(CompanyRegistrationConflictReadModel(91L, "대상 번호 회사", 77L, true))
+
+        assertThatThrownBy { service.get(INPUT) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(AccountBusinessConnectionErrorCode.ACCOUNT_ALREADY_HAS_COMPANY)
+            }
+    }
+
+    @Test
+    fun `현재 회사가 인증 회사이면 다른 번호 정정 정보를 노출하지 않는다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(PRIMARY_INDUSTRY))
+        `when`(currentCompanyContextQueryPort.find(ACCOUNT_ID))
+            .thenReturn(
+                currentCompanyContext(
+                    businessNumber = "0987654321",
+                    verificationStatus = CompanyVerificationStatus.VERIFIED,
+                ),
+            )
+
+        assertThatThrownBy { service.get(INPUT) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(AccountBusinessConnectionErrorCode.ACCOUNT_ALREADY_HAS_COMPANY)
+            }
+    }
+
+    @Test
+    fun `현재 미인증 회사의 문서관리 권한이 없으면 번호 정정을 차단한다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(PRIMARY_INDUSTRY))
+        `when`(currentCompanyContextQueryPort.find(ACCOUNT_ID))
+            .thenReturn(currentCompanyContext("0987654321", canManageVerification = false))
+
+        assertThatThrownBy { service.get(INPUT) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
+            }
+    }
+
+    @Test
     fun `미존재 타 owner soft-deleted masking 결과는 공통 404로 변환한다`() {
         `when`(queryPort.findOwned(QUERY)).thenReturn(null)
 
@@ -211,6 +329,18 @@ class GetCompanyRegistrationProposalServiceTest {
         assertThatThrownBy { service.get(INPUT) }
             .isInstanceOfSatisfying(MateException::class.java) { assertThat(it.errorCode).isEqualTo(expected) }
     }
+
+    private fun currentCompanyContext(
+        businessNumber: String,
+        verificationStatus: CompanyVerificationStatus = CompanyVerificationStatus.UNVERIFIED,
+        canManageVerification: Boolean = true,
+    ) = CurrentCompanyRegistrationContextReadModel(
+        companyId = 77L,
+        companyName = "현재 미인증 회사",
+        businessNumber = BusinessNumber(businessNumber),
+        verificationStatus = verificationStatus,
+        canManageVerification = canManageVerification,
+    )
 
     private companion object {
         const val ACCOUNT_ID = 42L

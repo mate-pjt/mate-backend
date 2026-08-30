@@ -3,9 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepClaim
 import kr.co.mate.mate_api.application.port.out.companyprofile.ProcurementCompanyReportStepSourcePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.ProcurementCompanyReportStepSourceResult
-import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
-import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTIONS
-import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.PROCUREMENT_COMPANY_CERTIFICATION_OBSERVATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.PROCUREMENT_COMPANY_REPORT_COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.PROCUREMENT_COMPANY_REPORT_SNAPSHOTS
@@ -32,23 +30,12 @@ class ProcurementCompanyReportStepSourcePersistenceAdapter(
                 .fetchOne(PROCUREMENT_COMPANY_REPORT_SNAPSHOTS.ID)
                 ?: return ProcurementCompanyReportStepSourceResult.NoAuthoritativeSnapshot
         val businessNumber =
-            when (claim.triggerType) {
-                CompanyProfileEnrichmentTriggerType.ADMIN_REFRESH ->
-                    dsl
-                        .select(COMPANIES.BUSINESS_NUMBER)
-                        .from(COMPANIES)
-                        .where(COMPANIES.ID.eq(claim.companyId))
-                        .and(COMPANIES.DELETED_AT.isNull)
-                        .fetchOne(COMPANIES.BUSINESS_NUMBER)
-
-                CompanyProfileEnrichmentTriggerType.SIGNUP ->
-                    dsl
-                        .select(ACCOUNT_BUSINESS_CONNECTIONS.BUSINESS_NUMBER)
-                        .from(ACCOUNT_BUSINESS_CONNECTIONS)
-                        .where(ACCOUNT_BUSINESS_CONNECTIONS.ID.eq(claim.accountBusinessConnectionId))
-                        .and(ACCOUNT_BUSINESS_CONNECTIONS.STATUS.eq("ACTIVE"))
-                        .fetchOne(ACCOUNT_BUSINESS_CONNECTIONS.BUSINESS_NUMBER)
-            } ?: return ProcurementCompanyReportStepSourceResult.ExactCompanyAbsent
+            dsl
+                .select(COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER)
+                .from(COMPANY_PROFILE_ENRICHMENT_RUNS)
+                .where(COMPANY_PROFILE_ENRICHMENT_RUNS.ID.eq(claim.runId))
+                .fetchOne(COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER)
+                ?: return ProcurementCompanyReportStepSourceResult.ExactCompanyAbsent
         val reportCompanyId =
             dsl
                 .select(PROCUREMENT_COMPANY_REPORT_COMPANIES.ID)

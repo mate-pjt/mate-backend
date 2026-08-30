@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.domain.companyprofile
 
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -22,6 +23,7 @@ class CompanyProfileEnrichmentRun(
     val id: UUID,
     val accountBusinessConnectionId: UUID?,
     val companyId: Long?,
+    val businessNumber: BusinessNumber,
     val requestedByAccountId: Long,
     val triggerType: CompanyProfileEnrichmentTriggerType,
     val status: CompanyProfileEnrichmentRunStatus,

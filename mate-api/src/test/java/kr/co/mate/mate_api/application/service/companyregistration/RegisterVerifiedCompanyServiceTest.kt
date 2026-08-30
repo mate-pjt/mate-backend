@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPrese
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
@@ -73,6 +74,29 @@ class RegisterVerifiedCompanyServiceTest {
         assertThat(saved.positionSelection.representative).isTrue()
         assertThat(saved.positionSelection.positionName.value).isEqualTo("대표자")
         assertThat(saved.conflictProtectionDueAt).isNull()
+        assertThat(saved.businessNumberCorrectionChoice).isNull()
+    }
+
+    @Test
+    fun `두 선택은 저장 단계가 상황을 구분할 수 있도록 그대로 전달한다`() {
+        `when`(persistence.register(anyPersistenceCommand()))
+            .thenReturn(CompanyRegistrationPersistenceOutcome.RegistrationChoicesMutuallyExclusive)
+
+        assertThatThrownBy {
+            service.register(
+                command(
+                    conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+                    correctionChoice =
+                        CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+        }.isInstanceOf(MateException::class.java)
+
+        val captor = ArgumentCaptor.forClass(RegisterVerifiedCompanyPersistenceCommand::class.java)
+        verify(persistence).register(captor.capture() ?: placeholder())
+        assertThat(captor.value.conflictChoice).isEqualTo(CompanyRegistrationConflictChoice.REUSE_EXISTING)
+        assertThat(captor.value.businessNumberCorrectionChoice)
+            .isEqualTo(CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED)
     }
 
     @Test
@@ -151,6 +175,14 @@ class RegisterVerifiedCompanyServiceTest {
                     CompanyMergeErrorCode.CONFLICT_CHOICE_REQUIRED,
                 CompanyRegistrationPersistenceOutcome.ConflictChoiceNotAllowed to
                     CompanyMergeErrorCode.CONFLICT_CHOICE_NOT_ALLOWED,
+                CompanyRegistrationPersistenceOutcome.RegistrationChoicesMutuallyExclusive to
+                    CompanyRegistrationErrorCode.REGISTRATION_CHOICES_MUTUALLY_EXCLUSIVE,
+                CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceRequired to
+                    CompanyRegistrationErrorCode.BUSINESS_NUMBER_CORRECTION_CHOICE_REQUIRED,
+                CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceNotAllowed to
+                    CompanyRegistrationErrorCode.BUSINESS_NUMBER_CORRECTION_CHOICE_NOT_ALLOWED,
+                CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict to
+                    CompanyRegistrationErrorCode.BUSINESS_NUMBER_CORRECTION_CONFLICT,
             )
 
         scenarios.forEach { (outcome, expectedError) ->
@@ -198,6 +230,7 @@ class RegisterVerifiedCompanyServiceTest {
         representative: Boolean = true,
         positionName: String? = null,
         conflictChoice: CompanyRegistrationConflictChoice? = null,
+        correctionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
     ): RegisterVerifiedCompanyCommand =
         RegisterVerifiedCompanyCommand(
             accountId = ACCOUNT_ID,
@@ -212,6 +245,7 @@ class RegisterVerifiedCompanyServiceTest {
             representative = representative,
             positionName = positionName,
             conflictChoice = conflictChoice,
+            businessNumberCorrectionChoice = correctionChoice,
         )
 
     private fun anyPersistenceCommand(): RegisterVerifiedCompanyPersistenceCommand =

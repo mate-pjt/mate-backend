@@ -119,18 +119,26 @@ class CompanyIndustryProjectionStatePersistenceAdapterTest {
             ),
         )
 
-    private fun insertCompany(): Long =
-        required(
+    private fun insertCompany(): Long {
+        val businessNumber = randomBusinessNumber()
+        jdbc.update(
+            "INSERT INTO business_identities(business_number,status,created_at,updated_at) VALUES (?,'UNVERIFIED',?,?)",
+            businessNumber,
+            NOW,
+            NOW,
+        )
+        return required(
             jdbc.queryForObject(
                 "INSERT INTO companies(type,company_name,business_number,representative_name,verification_status," +
                     "created_at,updated_at) VALUES ('CONSTRUCTION','projection-state',?,'representative','LEGACY',?,?) " +
                     "RETURNING id",
                 Long::class.java,
-                randomBusinessNumber(),
+                businessNumber,
                 NOW,
                 NOW,
             ),
         )
+    }
 
     private fun randomBusinessNumber(): String =
         UUID

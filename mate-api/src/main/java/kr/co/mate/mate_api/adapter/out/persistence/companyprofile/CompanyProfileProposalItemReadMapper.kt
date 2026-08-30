@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePro
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChangeAction
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalInvalidationReason
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_REPRESENTATIVE_STATES
@@ -42,6 +43,11 @@ class CompanyProfileProposalItemReadMapper {
             currentTargetVersion = currentVersion(record, fieldType),
             currentValue = currentValue(record, fieldType, aliases),
             decidedAt = record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.DECIDED_AT],
+            invalidationReason =
+                record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.INVALIDATION_REASON]?.let {
+                    enumValue<CompanyProfileProposalInvalidationReason>(it)
+                },
+            invalidatedAt = record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.INVALIDATED_AT],
         )
     }
 

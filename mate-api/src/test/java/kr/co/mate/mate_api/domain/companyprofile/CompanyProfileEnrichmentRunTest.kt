@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.domain.companyprofile
 
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -32,6 +33,7 @@ class CompanyProfileEnrichmentRunTest {
         assertThat(signup.companyId).isNull()
         assertThat(refresh.accountBusinessConnectionId).isNull()
         assertThat(refresh.companyId).isEqualTo(1L)
+        assertThat(refresh.businessNumber).isEqualTo(BUSINESS_NUMBER)
 
         assertThatThrownBy {
             run(trigger = CompanyProfileEnrichmentTriggerType.SIGNUP, connectionId = null)
@@ -104,6 +106,7 @@ class CompanyProfileEnrichmentRunTest {
         id = UUID.randomUUID(),
         accountBusinessConnectionId = connectionId,
         companyId = companyId,
+        businessNumber = BUSINESS_NUMBER,
         requestedByAccountId = 1L,
         triggerType = trigger,
         status = status,
@@ -117,6 +120,7 @@ class CompanyProfileEnrichmentRunTest {
 
     private companion object {
         val CONNECTION_ID: UUID = UUID.randomUUID()
+        val BUSINESS_NUMBER = BusinessNumber("1234500001")
         val CREATED_AT: OffsetDateTime = OffsetDateTime.parse("2026-08-14T00:00:00Z")
         val STARTED_AT: OffsetDateTime = CREATED_AT.plusSeconds(1)
         val COMPLETED_AT: OffsetDateTime = STARTED_AT.plusSeconds(1)

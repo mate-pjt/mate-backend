@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseSummary
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
@@ -37,6 +38,8 @@ data class RegisterVerifiedCompanyPersistenceCommand(
     val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
     val positionSelection: CompanyRegistrationPositionSelection,
     val conflictChoice: CompanyRegistrationConflictChoice? = null,
+    /** 현재 미인증 회사 번호를 증명서에서 확인한 번호로 바로잡겠다는 선택이다. */
+    val businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
     /** 서로 다른 회사를 유지하는 선택에만 사용하며 application의 주입 시계로 계산한 7일 기한이다. */
     val conflictProtectionDueAt: OffsetDateTime? = null,
 ) {
@@ -83,6 +86,14 @@ sealed interface CompanyRegistrationPersistenceOutcome {
     data object ConflictChoiceRequired : CompanyRegistrationPersistenceOutcome
 
     data object ConflictChoiceNotAllowed : CompanyRegistrationPersistenceOutcome
+
+    data object RegistrationChoicesMutuallyExclusive : CompanyRegistrationPersistenceOutcome
+
+    data object BusinessNumberCorrectionChoiceRequired : CompanyRegistrationPersistenceOutcome
+
+    data object BusinessNumberCorrectionChoiceNotAllowed : CompanyRegistrationPersistenceOutcome
+
+    data object BusinessNumberCorrectionConflict : CompanyRegistrationPersistenceOutcome
 
     data object BusinessAlreadyVerified : CompanyRegistrationPersistenceOutcome
 

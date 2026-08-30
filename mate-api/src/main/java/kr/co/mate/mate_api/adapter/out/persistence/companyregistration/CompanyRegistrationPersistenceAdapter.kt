@@ -1,9 +1,17 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyActiveAdminRefreshCancellationWriter
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyAutomaticG2bProfileInvalidationWriter
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyAutomaticIndustryInvalidationWriter
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyProcurementPerformanceDetachmentWriter
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyProfileProposalInvalidationWriter
 import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.LockedSignupProfileRun
 import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CompanyIndustryPrimaryConfirmationWriter
 import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CompanyRegistrationProfilePromotionCoordinator
+import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CorrectionSelectedIndustryMembershipWriter
+import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.CorrectionTargetProfileReconciliationCoordinator
 import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.LockedCompanyRegistrationProfilePromotion
+import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.VerifiedCorrectionTargetBusinessNumber
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
@@ -20,6 +28,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseSummary
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolution
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolutionFailure
@@ -74,6 +83,14 @@ class CompanyRegistrationPersistenceAdapter(
     private val conflictFactReader: CompanyRegistrationConflictFactReader,
     private val primaryConfirmationWriter: CompanyIndustryPrimaryConfirmationWriter,
     private val regionCandidateReader: CompanyRegionAddressCandidateReader,
+    private val businessNumberCorrectionWriter: CompanyBusinessNumberCorrectionWriter,
+    private val automaticIndustryInvalidationWriter: CompanyAutomaticIndustryInvalidationWriter,
+    private val automaticG2bInvalidationWriter: CompanyAutomaticG2bProfileInvalidationWriter,
+    private val performanceDetachmentWriter: CompanyProcurementPerformanceDetachmentWriter,
+    private val proposalInvalidationWriter: CompanyProfileProposalInvalidationWriter,
+    private val activeAdminRefreshCancellationWriter: CompanyActiveAdminRefreshCancellationWriter,
+    private val correctionTargetReconciliationCoordinator: CorrectionTargetProfileReconciliationCoordinator,
+    private val correctionSelectedIndustryMembershipWriter: CorrectionSelectedIndustryMembershipWriter,
 ) : CompanyRegistrationPersistencePort {
     private val conflictResolutionPolicy = CompanyRegistrationConflictResolutionPolicy()
     private val addressRegionSelectionPolicy = CompanyAddressRegionSelectionPolicy()
@@ -123,9 +140,12 @@ class CompanyRegistrationPersistenceAdapter(
             )
         }
 
-        // proposal에서 사업자번호만 예비 확인한 뒤 identity를 잠가 번호 등록과 문서 등록의 회사 생성을 직렬화한다.
+        // 증명서 번호를 예비 확인한 뒤 같은 번호 등록과 현재 미인증 회사 번호 정정 경로를 나눈다.
         val previewBusinessNumber = tx.findProposalBusinessNumber(command)
         val registeredAt = tx.databaseNow()
+        resolveCorrectionPreflight(tx, command, previewBusinessNumber)?.let { correction ->
+            return registerCorrection(tx, command, correction, previewBusinessNumber, registeredAt)
+        }
         val identity = tx.lockUnverifiedIdentity(previewBusinessNumber, registeredAt)
         val registrationPlan =
             resolveRegistrationPlan(
@@ -255,6 +275,216 @@ class CompanyRegistrationPersistenceAdapter(
             permissions = result.permissions,
             registrationMode = result.mode,
             conflict = result.conflict,
+        )
+    }
+
+    /** 현재 회사와 증명서 번호를 비교해 기존 등록 경로와 번호 정정 경로를 분리한다. */
+    private fun resolveCorrectionPreflight(
+        tx: DSLContext,
+        command: RegisterVerifiedCompanyPersistenceCommand,
+        targetBusinessNumber: BusinessNumber,
+    ): CorrectionRegistrationPreflight? {
+        val current = tx.findCurrentRegistrationCompany(command.accountId)
+        if (current?.verificationStatus == VERIFIED_COMPANY_STATUS) {
+            abort(CompanyRegistrationPersistenceOutcome.AccountAlreadyHasCompany)
+        }
+        if (command.conflictChoice != null && command.businessNumberCorrectionChoice != null) {
+            abort(CompanyRegistrationPersistenceOutcome.RegistrationChoicesMutuallyExclusive)
+        }
+        val correctionChoice = command.businessNumberCorrectionChoice
+        if (current == null) {
+            if (correctionChoice != null) abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceNotAllowed)
+            return null
+        }
+        if (current.businessNumber == targetBusinessNumber) {
+            if (correctionChoice != null) abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceNotAllowed)
+            return null
+        }
+        if (correctionChoice == null) {
+            abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceRequired)
+        }
+        if (correctionChoice != CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED) {
+            abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceNotAllowed)
+        }
+        return CorrectionRegistrationPreflight(current.companyId, current.businessNumber, current.preferredBidNoticeAmountRange)
+    }
+
+    /** 번호 이동부터 기존 회사 인증과 등록 결과 저장까지 하나의 거래에서 수행한다. */
+    private fun registerCorrection(
+        tx: DSLContext,
+        command: RegisterVerifiedCompanyPersistenceCommand,
+        correction: CorrectionRegistrationPreflight,
+        targetBusinessNumber: BusinessNumber,
+        registeredAt: OffsetDateTime,
+    ): CompanyRegistrationPersistenceOutcome.Registered {
+        // 먼저 두 번호와 현재 회사를 잠가 번호를 옮기고, 같은 회사의 소속과 문서관리 권한을 다시 확인한다.
+        when (
+            businessNumberCorrectionWriter.correct(
+                tx,
+                correction.companyId,
+                correction.oldBusinessNumber,
+                targetBusinessNumber,
+                registeredAt,
+            )
+        ) {
+            CompanyBusinessNumberCorrectionWriteOutcome.Corrected -> Unit
+            CompanyBusinessNumberCorrectionWriteOutcome.TargetAlreadyVerified ->
+                abort(CompanyRegistrationPersistenceOutcome.BusinessAlreadyVerified)
+            CompanyBusinessNumberCorrectionWriteOutcome.OldIdentityOwnershipChanged,
+            CompanyBusinessNumberCorrectionWriteOutcome.TargetOwnedByAnotherUnverifiedCompany,
+            CompanyBusinessNumberCorrectionWriteOutcome.CompanyStateChanged,
+            CompanyBusinessNumberCorrectionWriteOutcome.MergeHistoryExists,
+            -> abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict)
+        }
+        val existingMembership =
+            when (
+                val locked =
+                    unverifiedCompanyVerificationWriter.lock(
+                        tx,
+                        correction.companyId,
+                        command.accountId,
+                        targetBusinessNumber,
+                    )
+            ) {
+                is ExistingUnverifiedCompanyLockResult.Ready -> locked.company
+                ExistingUnverifiedCompanyLockResult.PermissionDenied ->
+                    abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+                ExistingUnverifiedCompanyLockResult.StateConflict ->
+                    abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict)
+            }
+
+        // 이어서 증명서와 정정 대상 연결, 완료된 가입 수집 작업을 잠가 예비 확인한 번호가 그대로인지 재검사한다.
+        val proposal = tx.lockOwnedProposal(command) ?: abort(CompanyRegistrationPersistenceOutcome.NotFound)
+        val current = tx.requireCurrentProposal(proposal, command)
+        if (current.identity.businessNumber != targetBusinessNumber) {
+            abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+        }
+        val regionId = tx.resolveRegion(current.confirmedProfile.baseAddress, registeredAt.toLocalDate())
+        val selectedIndustry = tx.lockAndResolvePrimaryIndustry(proposal.result, command)
+        val lockedConnections = tx.lockAffectedConnections(command.accountId, targetBusinessNumber)
+        val terminalConnections = classifyConnections(lockedConnections, command.accountId, targetBusinessNumber)
+        // 정정 대상 연결이 전혀 없으면 증명서만으로 인증하고, 연결이 있으면 완료된 가입 조회를 잠가 확인한다.
+        val lockedPromotion =
+            if (terminalConnections.allConnectionIds.isEmpty()) {
+                null
+            } else {
+                profilePromotionCoordinator.lockAndValidate(
+                    tx = tx,
+                    uploaderConnectionId = terminalConnections.claimedConnectionId,
+                    uploaderAccountId = command.accountId,
+                    competingConnectionIds = terminalConnections.clearedConnectionIds,
+                ) ?: abort(CompanyRegistrationPersistenceOutcome.SignupEnrichmentNotReady)
+            }
+        val lockedJobIds = tx.lockLegacyEnrichmentJobs(terminalConnections.allConnectionIds)
+
+        // 먼저 진행 중인 관리자 조회를 끝내 새 결과가 들어오지 못하게 한 뒤 기존 번호의 자동 정보를 정리한다.
+        activeAdminRefreshCancellationWriter.cancel(tx, correction.companyId, registeredAt)
+        automaticIndustryInvalidationWriter.invalidate(tx, correction.companyId, registeredAt)
+        automaticG2bInvalidationWriter.invalidate(tx, correction.companyId, registeredAt)
+        performanceDetachmentWriter.detachCurrent(tx, correction.companyId, registeredAt)
+        proposalInvalidationWriter.invalidatePending(tx, correction.companyId, registeredAt)
+        lockedPromotion?.let { promotion ->
+            val verifiedTarget = VerifiedCorrectionTargetBusinessNumber.fromLockedRegistrationEvidence(targetBusinessNumber)
+            correctionTargetReconciliationCoordinator.reconcile(
+                tx,
+                promotion,
+                verifiedTarget,
+                correction.companyId,
+                registeredAt,
+            )
+        }
+        // 나라장터 업종은 유지하고 사용자가 고른 새 업종만 같은 목록에 더한다.
+        correctionSelectedIndustryMembershipWriter.addIfAbsent(
+            tx,
+            correction.companyId,
+            selectedIndustry.industryId,
+            command.accountId,
+            registeredAt,
+        )
+        lockedPromotion?.let { promotion ->
+            profilePromotionCoordinator.cancelForConversion(tx, promotion.competingRuns, registeredAt)
+        }
+
+        val verified =
+            unverifiedCompanyVerificationWriter.verify(
+                tx = tx,
+                companyId = correction.companyId,
+                businessNumber = targetBusinessNumber,
+                representativeName = current.identity.representativeName,
+                openingDate = current.identity.openingDate,
+                confirmedProfile = current.confirmedProfile,
+                regionId = regionId,
+                preferredBidNoticeAmountRange = correction.preferredBidNoticeAmountRange,
+                versionId = command.versionId,
+                verifiedAt = registeredAt,
+            )
+        if (!verified) abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict)
+
+        // 마지막으로 문서와 새 번호 식별정보, 연결, 등록 결과를 기존 회사 ID와 소속에 묶어 마무리한다.
+        tx.attachDocument(command, correction.companyId, registeredAt)
+        tx.verifyDocumentVersion(command, registeredAt)
+        tx.verifyIdentity(
+            targetBusinessNumber,
+            correction.companyId,
+            command.versionId,
+            CompanyRegistrationMode.CONVERTED,
+            null,
+            registeredAt,
+        )
+        tx.terminateConnections(
+            terminalConnections,
+            lockedJobIds,
+            command.accountId,
+            targetBusinessNumber,
+            registeredAt,
+        )
+        tx.insertRegistrationRequest(
+            command,
+            targetBusinessNumber,
+            selectedIndustry,
+            correction.companyId,
+            existingMembership.membershipId,
+            CompanyRegistrationMode.CONVERTED,
+            null,
+            registeredAt,
+        )
+        return CompanyRegistrationPersistenceOutcome.Registered(
+            companyId = correction.companyId,
+            membershipId = existingMembership.membershipId,
+            replayed = false,
+            positionId = existingMembership.positionId,
+            positionName = existingMembership.positionName,
+            representative = existingMembership.representative,
+            permissions = existingMembership.permissions,
+            registrationMode = CompanyRegistrationMode.CONVERTED,
+        )
+    }
+
+    private fun DSLContext.findCurrentRegistrationCompany(accountId: Long): CurrentRegistrationCompany? {
+        val record =
+            select(
+                COMPANIES.ID,
+                COMPANIES.BUSINESS_NUMBER,
+                COMPANIES.VERIFICATION_STATUS,
+                COMPANIES.PREFERRED_BID_NOTICE_AMOUNT_RANGE,
+            ).from(COMPANY_MEMBERSHIPS)
+                .join(COMPANIES)
+                .on(COMPANIES.ID.eq(COMPANY_MEMBERSHIPS.COMPANY_ID))
+                .where(COMPANY_MEMBERSHIPS.ACCOUNT_ID.eq(accountId))
+                .and(COMPANY_MEMBERSHIPS.STATUS.eq("ACTIVE"))
+                .and(COMPANIES.DELETED_AT.isNull)
+                .fetchOne() ?: return null
+        return CurrentRegistrationCompany(
+            companyId = required(record[COMPANIES.ID], "현재 회사 ID가 없습니다."),
+            businessNumber = verifiedBusinessNumber(record[COMPANIES.BUSINESS_NUMBER]),
+            verificationStatus = required(record[COMPANIES.VERIFICATION_STATUS], "현재 회사 인증 상태가 없습니다."),
+            preferredBidNoticeAmountRange =
+                record[COMPANIES.PREFERRED_BID_NOTICE_AMOUNT_RANGE]?.let { stored ->
+                    runCatching {
+                        kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
+                            .valueOf(stored)
+                    }.getOrElse { persistenceError("현재 회사의 희망 공고 금액대가 올바르지 않습니다.") }
+                },
         )
     }
 
@@ -483,6 +713,7 @@ class CompanyRegistrationPersistenceAdapter(
         }
         val storedDigest = request[COMPANY_REGISTRATION_REQUESTS.REQUEST_DIGEST]?.trim() ?: return false
         if (storedDigest == command.requestDigest.value) return true
+        if (command.businessNumberCorrectionChoice != null) return false
 
         val companyId = request[COMPANY_REGISTRATION_REQUESTS.COMPANY_ID] ?: return false
         val profileRecord =
@@ -1135,6 +1366,19 @@ class CompanyRegistrationPersistenceAdapter(
     private data class CurrentProposal(
         val identity: OfficialIdentity,
         val confirmedProfile: CompanyRegistrationConfirmedProfile,
+    )
+
+    private data class CurrentRegistrationCompany(
+        val companyId: Long,
+        val businessNumber: BusinessNumber,
+        val verificationStatus: String,
+        val preferredBidNoticeAmountRange: kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange?,
+    )
+
+    private data class CorrectionRegistrationPreflight(
+        val companyId: Long,
+        val oldBusinessNumber: BusinessNumber,
+        val preferredBidNoticeAmountRange: kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange?,
     )
 
     private data class LockedBusinessIdentity(

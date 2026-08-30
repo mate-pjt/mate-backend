@@ -55,6 +55,7 @@ class RegisterVerifiedCompanyService(
                 command.preferredBidNoticeAmountRange,
                 positionSelection,
                 command.conflictChoice,
+                command.businessNumberCorrectionChoice,
             )
         return when (
             val outcome =
@@ -72,6 +73,7 @@ class RegisterVerifiedCompanyService(
                         preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
                         positionSelection = positionSelection,
                         conflictChoice = command.conflictChoice,
+                        businessNumberCorrectionChoice = command.businessNumberCorrectionChoice,
                         conflictProtectionDueAt =
                             command.conflictChoice
                                 ?.takeIf { it == CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED }
@@ -109,6 +111,14 @@ class RegisterVerifiedCompanyService(
                 fail(CompanyMergeErrorCode.CONFLICT_CHOICE_REQUIRED)
             CompanyRegistrationPersistenceOutcome.ConflictChoiceNotAllowed ->
                 fail(CompanyMergeErrorCode.CONFLICT_CHOICE_NOT_ALLOWED)
+            CompanyRegistrationPersistenceOutcome.RegistrationChoicesMutuallyExclusive ->
+                fail(CompanyRegistrationErrorCode.REGISTRATION_CHOICES_MUTUALLY_EXCLUSIVE)
+            CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceRequired ->
+                fail(CompanyRegistrationErrorCode.BUSINESS_NUMBER_CORRECTION_CHOICE_REQUIRED)
+            CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceNotAllowed ->
+                fail(CompanyRegistrationErrorCode.BUSINESS_NUMBER_CORRECTION_CHOICE_NOT_ALLOWED)
+            CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict ->
+                fail(CompanyRegistrationErrorCode.BUSINESS_NUMBER_CORRECTION_CONFLICT)
             CompanyRegistrationPersistenceOutcome.BusinessAlreadyVerified ->
                 fail(AccountBusinessConnectionErrorCode.COMPANY_ALREADY_VERIFIED)
             CompanyRegistrationPersistenceOutcome.ActiveConnectionBusinessNumberConflict ->

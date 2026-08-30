@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.BindCompanyProfil
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentRunPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentRunRequestReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.UpdateCompanyProfileEnrichmentRunProgressCommand
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRun
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_RUNS
@@ -70,6 +71,7 @@ class CompanyProfileEnrichmentRunPersistenceAdapter(
                 .set(COMPANY_PROFILE_ENRICHMENT_RUNS.ID, run.id)
                 .set(COMPANY_PROFILE_ENRICHMENT_RUNS.ACCOUNT_BUSINESS_CONNECTION_ID, run.accountBusinessConnectionId)
                 .set(COMPANY_PROFILE_ENRICHMENT_RUNS.COMPANY_ID, run.companyId)
+                .set(COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER, run.businessNumber.value)
                 .set(COMPANY_PROFILE_ENRICHMENT_RUNS.REQUESTED_BY_ACCOUNT_ID, run.requestedByAccountId)
                 .set(COMPANY_PROFILE_ENRICHMENT_RUNS.TRIGGER_TYPE, run.triggerType.name)
                 .set(COMPANY_PROFILE_ENRICHMENT_RUNS.STATUS, run.status.name)
@@ -143,6 +145,7 @@ class CompanyProfileEnrichmentRunPersistenceAdapter(
                 COMPANY_PROFILE_ENRICHMENT_RUNS.ID,
                 COMPANY_PROFILE_ENRICHMENT_RUNS.ACCOUNT_BUSINESS_CONNECTION_ID,
                 COMPANY_PROFILE_ENRICHMENT_RUNS.COMPANY_ID,
+                COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER,
                 COMPANY_PROFILE_ENRICHMENT_RUNS.REQUESTED_BY_ACCOUNT_ID,
                 COMPANY_PROFILE_ENRICHMENT_RUNS.TRIGGER_TYPE,
                 COMPANY_PROFILE_ENRICHMENT_RUNS.STATUS,
@@ -159,6 +162,10 @@ class CompanyProfileEnrichmentRunPersistenceAdapter(
             id = required(record[COMPANY_PROFILE_ENRICHMENT_RUNS.ID], "보강 run ID가 없습니다."),
             accountBusinessConnectionId = record[COMPANY_PROFILE_ENRICHMENT_RUNS.ACCOUNT_BUSINESS_CONNECTION_ID],
             companyId = record[COMPANY_PROFILE_ENRICHMENT_RUNS.COMPANY_ID],
+            businessNumber =
+                BusinessNumber(
+                    required(record[COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER], "보강 run 사업자번호가 없습니다.").trim(),
+                ),
             requestedByAccountId = required(record[COMPANY_PROFILE_ENRICHMENT_RUNS.REQUESTED_BY_ACCOUNT_ID], "보강 요청자가 없습니다."),
             triggerType = enumValue(record[COMPANY_PROFILE_ENRICHMENT_RUNS.TRIGGER_TYPE], "보강 trigger가 올바르지 않습니다."),
             status = enumValue(record[COMPANY_PROFILE_ENRICHMENT_RUNS.STATUS], "보강 run 상태가 올바르지 않습니다."),

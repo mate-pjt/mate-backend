@@ -13,8 +13,10 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
+import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
@@ -123,7 +125,7 @@ class CompanyRegistrationControllerTest {
     }
 
     @Test
-    fun `구형 등록 요청이 선호 필드를 생략하면 null command로 전달한다`() {
+    fun `구형 등록 요청이 새 선택 필드를 생략하면 null command로 전달한다`() {
         givenAuthentication()
         var received: RegisterVerifiedCompanyCommand? = null
         doAnswer { invocation ->
@@ -151,6 +153,25 @@ class CompanyRegistrationControllerTest {
             ).andExpect(status().isCreated)
 
         assertThat(received?.preferredBidNoticeAmountRange).isNull()
+        assertThat(received?.businessNumberCorrectionChoice).isNull()
+    }
+
+    @Test
+    fun `정정 대상 번호가 이미 인증됐으면 기존 회사 가입 흐름이 읽는 409 오류를 반환한다`() {
+        givenAuthentication()
+        doAnswer { throw MateException(AccountBusinessConnectionErrorCode.COMPANY_ALREADY_VERIFIED) }
+            .`when`(registerUseCase)
+            .register(anyRegisterCommand())
+
+        mockMvc
+            .perform(
+                post(PATH)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
+                    .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(REQUEST),
+            ).andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value(AccountBusinessConnectionErrorCode.COMPANY_ALREADY_VERIFIED.code))
     }
 
     @Test

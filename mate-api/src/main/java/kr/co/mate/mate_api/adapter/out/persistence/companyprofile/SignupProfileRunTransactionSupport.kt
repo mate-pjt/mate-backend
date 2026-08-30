@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
@@ -21,6 +22,7 @@ class SignupProfileRunTransactionSupport {
         tx: DSLContext,
         connectionId: UUID,
         accountId: Long,
+        businessNumber: BusinessNumber,
         runId: UUID,
         stepIds: Map<CompanyProfileEnrichmentStepType, UUID>,
         now: OffsetDateTime,
@@ -31,6 +33,7 @@ class SignupProfileRunTransactionSupport {
                 .insertInto(COMPANY_PROFILE_ENRICHMENT_RUNS)
                 .set(COMPANY_PROFILE_ENRICHMENT_RUNS.ID, runId)
                 .set(COMPANY_PROFILE_ENRICHMENT_RUNS.ACCOUNT_BUSINESS_CONNECTION_ID, connectionId)
+                .set(COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER, businessNumber.value)
                 .set(COMPANY_PROFILE_ENRICHMENT_RUNS.REQUESTED_BY_ACCOUNT_ID, accountId)
                 .set(COMPANY_PROFILE_ENRICHMENT_RUNS.TRIGGER_TYPE, "SIGNUP")
                 .set(COMPANY_PROFILE_ENRICHMENT_RUNS.STATUS, CompanyProfileEnrichmentRunStatus.PENDING.name)
@@ -95,6 +98,7 @@ class SignupProfileRunTransactionSupport {
         return LockedSignupProfileRun(
             id = required(run.id, "가입 프로필 보강 run ID가 없습니다."),
             connectionId = required(run.accountBusinessConnectionId, "가입 프로필 보강 connection ID가 없습니다."),
+            businessNumber = BusinessNumber(required(run.businessNumber, "가입 프로필 보강 사업자번호가 없습니다.").trim()),
             requestedByAccountId = required(run.requestedByAccountId, "가입 프로필 보강 요청자가 없습니다."),
             status = enumValue(run.status, "가입 프로필 보강 run 상태가 올바르지 않습니다."),
             totalSteps = required(run.totalSteps, "가입 프로필 보강 전체 step 수가 없습니다."),
@@ -162,6 +166,7 @@ class SignupProfileRunTransactionSupport {
 data class LockedSignupProfileRun(
     val id: UUID,
     val connectionId: UUID,
+    val businessNumber: BusinessNumber,
     val requestedByAccountId: Long,
     val status: CompanyProfileEnrichmentRunStatus,
     val totalSteps: Int,

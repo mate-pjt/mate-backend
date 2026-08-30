@@ -125,6 +125,7 @@ class CompanyProfileProposalDecisionTransactionService(
                 CompanyProfileProposalItemStatus.ACCEPTED, CompanyProfileProposalItemStatus.REJECTED ->
                     return CompanyProfileProposalConflictReason.ITEM_ALREADY_DECIDED
                 CompanyProfileProposalItemStatus.SUPERSEDED -> return CompanyProfileProposalConflictReason.ITEM_SUPERSEDED
+                CompanyProfileProposalItemStatus.INVALIDATED -> return CompanyProfileProposalConflictReason.ITEM_INVALIDATED
                 CompanyProfileProposalItemStatus.PENDING -> Unit
             }
             if (item.version != request.expectedVersion) return CompanyProfileProposalConflictReason.ITEM_VERSION_CONFLICT

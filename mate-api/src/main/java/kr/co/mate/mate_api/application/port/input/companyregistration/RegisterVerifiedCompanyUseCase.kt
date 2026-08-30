@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseSummary
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
@@ -29,6 +30,7 @@ class RegisterVerifiedCompanyCommand(
     val representative: Boolean,
     val positionName: String?,
     val conflictChoice: CompanyRegistrationConflictChoice? = null,
+    val businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
 ) {
     init {
         require(accountId > 0L) { "Company registration account ID must be positive" }

@@ -122,6 +122,7 @@ class CompanyIndustryProposalDecisionPersistenceTest {
                     companyId,
                 )
                 jdbc.update("DELETE FROM company_profile_enrichment_runs WHERE company_id=?", companyId)
+                jdbc.update("DELETE FROM business_identities WHERE verified_company_id=?", companyId)
                 jdbc.update("DELETE FROM companies WHERE id=?", companyId)
             }
             createdAccountIds.forEach { accountId -> jdbc.update("DELETE FROM accounts WHERE id=?", accountId) }
@@ -666,19 +667,31 @@ class CompanyIndustryProposalDecisionPersistenceTest {
             ),
         ).also(createdAccountIds::add)
 
-    private fun insertCompany(): Long =
-        required(
-            jdbc.queryForObject(
-                "INSERT INTO companies(type,company_name,business_number,representative_name,verification_status) VALUES ('CONSTRUCTION','industry-decision',?,'representative','LEGACY') RETURNING id",
-                Long::class.java,
-                UUID
-                    .randomUUID()
-                    .toString()
-                    .filter(Char::isDigit)
-                    .padEnd(10, '1')
-                    .take(10),
-            ),
-        ).also(createdCompanyIds::add)
+    private fun insertCompany(): Long {
+        val businessNumber =
+            UUID
+                .randomUUID()
+                .toString()
+                .filter(Char::isDigit)
+                .padEnd(10, '1')
+                .take(10)
+        val companyId =
+            required(
+                jdbc.queryForObject(
+                    "INSERT INTO companies(type,company_name,business_number,representative_name,verification_status) VALUES ('CONSTRUCTION','industry-decision',?,'representative','LEGACY') RETURNING id",
+                    Long::class.java,
+                    businessNumber,
+                ),
+            )
+        jdbc.update(
+            "INSERT INTO business_identities(business_number,status,verified_company_id,created_at,updated_at) " +
+                "VALUES (?,'VERIFIED',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+            businessNumber,
+            companyId,
+        )
+        createdCompanyIds += companyId
+        return companyId
+    }
 
     private fun <T : Any> required(value: T?): T = requireNotNull(value)
 

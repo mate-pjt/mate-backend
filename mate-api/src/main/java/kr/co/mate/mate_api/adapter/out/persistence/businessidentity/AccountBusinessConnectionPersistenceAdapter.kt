@@ -135,6 +135,7 @@ class AccountBusinessConnectionPersistenceAdapter(
                     tx = tx,
                     connectionId = command.connectionId,
                     accountId = command.accountId,
+                    businessNumber = command.businessNumber,
                     runId = command.enrichmentRunId,
                     stepIds = command.enrichmentStepIds,
                     now = command.connectedAt,

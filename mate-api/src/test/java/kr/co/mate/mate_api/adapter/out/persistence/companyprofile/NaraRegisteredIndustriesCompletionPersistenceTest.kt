@@ -462,18 +462,31 @@ class NaraRegisteredIndustriesCompletionPersistenceTest {
         )
     }
 
-    private fun insertCompany(name: String): Long =
-        requireNotNull(
-            jdbc.queryForObject(
-                """
-                INSERT INTO companies(type, company_name, business_number, representative_name, verification_status)
-                VALUES ('CONSTRUCTION', ?, ?, 'preserved-representative', 'LEGACY') RETURNING id
-                """.trimIndent(),
-                Long::class.java,
-                name,
-                nextBusinessNumber(),
-            ),
+    private fun insertCompany(name: String): Long {
+        val businessNumber = nextBusinessNumber()
+        val companyId =
+            requireNotNull(
+                jdbc.queryForObject(
+                    """
+                    INSERT INTO companies(type, company_name, business_number, representative_name, verification_status)
+                    VALUES ('CONSTRUCTION', ?, ?, 'preserved-representative', 'LEGACY') RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    name,
+                    businessNumber,
+                ),
+            )
+        val now = OffsetDateTime.now()
+        jdbc.update(
+            "INSERT INTO business_identities(business_number,status,verified_company_id,created_at,updated_at) " +
+                "VALUES (?,'VERIFIED',?,?,?)",
+            businessNumber,
+            companyId,
+            now,
+            now,
         )
+        return companyId
+    }
 
     private fun insertMembership(
         companyId: Long,

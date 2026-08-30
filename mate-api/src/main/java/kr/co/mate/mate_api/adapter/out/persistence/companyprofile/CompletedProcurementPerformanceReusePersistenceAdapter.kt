@@ -4,8 +4,6 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompletedProcurem
 import kr.co.mate.mate_api.application.port.out.companyprofile.FindReusableProcurementPerformanceCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.ReusableProcurementPerformanceObservation
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
-import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTIONS
-import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROCUREMENT_PERFORMANCE_OBSERVATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_RUNS
@@ -13,7 +11,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRI
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
 
-/** source run target join으로 업체번호를 검증하고 최신 완료연도 SUCCESS만 읽는다. */
+/** 조회를 시작할 때 저장한 업체번호가 같은 완료연도 성공 결과만 읽는다. */
 @Repository
 class CompletedProcurementPerformanceReusePersistenceAdapter(
     private val dsl: DSLContext,
@@ -24,8 +22,6 @@ class CompletedProcurementPerformanceReusePersistenceAdapter(
         val sourceStep = COMPANY_PROFILE_ENRICHMENT_STEPS.`as`("source_step")
         val sourceResult = COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS.`as`("source_result")
         val observation = COMPANY_PROCUREMENT_PERFORMANCE_OBSERVATIONS.`as`("source_observation")
-        val sourceCompany = COMPANIES.`as`("source_company")
-        val sourceConnection = ACCOUNT_BUSINESS_CONNECTIONS.`as`("source_connection")
         val requestedByRange =
             command.completedPeriods
                 .map { period ->
@@ -41,12 +37,9 @@ class CompletedProcurementPerformanceReusePersistenceAdapter(
                 .and(observation.BASIS_YEAR.eq(sourceResult.BASIS_YEAR))
                 .and(observation.PERIOD_START.eq(sourceResult.PERIOD_START))
                 .and(observation.PERIOD_END.eq(sourceResult.PERIOD_END))
+                .and(observation.DETACHED_AT.isNull)
                 .and(requestedByRange)
-                .and(
-                    sourceCompany.BUSINESS_NUMBER
-                        .eq(command.businessNumber.value)
-                        .or(sourceConnection.BUSINESS_NUMBER.eq(command.businessNumber.value)),
-                )
+                .and(sourceRun.BUSINESS_NUMBER.eq(command.businessNumber.value))
         if (command.claim.triggerType == CompanyProfileEnrichmentTriggerType.ADMIN_REFRESH) {
             condition = condition.and(observation.COMPANY_ID.eq(requireNotNull(command.claim.companyId)))
         } else {
@@ -68,10 +61,6 @@ class CompletedProcurementPerformanceReusePersistenceAdapter(
                 .and(sourceStep.RUN_ID.eq(sourceResult.RUN_ID))
                 .join(sourceRun)
                 .on(sourceRun.ID.eq(sourceResult.RUN_ID))
-                .leftJoin(sourceCompany)
-                .on(sourceCompany.ID.eq(sourceRun.COMPANY_ID))
-                .leftJoin(sourceConnection)
-                .on(sourceConnection.ID.eq(sourceRun.ACCOUNT_BUSINESS_CONNECTION_ID))
                 .where(condition)
                 .orderBy(
                     observation.PERIOD_START,

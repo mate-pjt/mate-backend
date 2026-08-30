@@ -36,6 +36,7 @@ class CompanyPublicProcurementPerformanceQueryPersistenceAdapter(
                            ) AS row_rank
                     FROM company_procurement_performance_observations observation
                     WHERE observation.company_id = ?
+                      AND observation.detached_at IS NULL
                       AND observation.basis_year BETWEEN ? AND ?
                       AND (
                           (observation.basis_year = ? AND observation.period_type = 'CURRENT_YTD')

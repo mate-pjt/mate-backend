@@ -1,11 +1,13 @@
 package kr.co.mate.mate_api.domain.companyregistration
 
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
 class CompanyRegistrationConflictPoliciesTest {
     private val choicePolicy = CompanyRegistrationConflictChoicePolicy()
     private val resolutionPolicy = CompanyRegistrationConflictResolutionPolicy()
+    private val businessNumberCorrectionPolicy = CompanyRegistrationBusinessNumberCorrectionPolicy()
 
     @Test
     fun `외부 인증자는 기존 회사 재사용과 새 인증 회사 생성을 모두 선택할 수 있다`() {
@@ -57,6 +59,30 @@ class CompanyRegistrationConflictPoliciesTest {
                 CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED,
             ),
         ).isEqualTo(CompanyRegistrationConflictResolution.CreateVerified(EXISTING_COMPANY_ID))
+    }
+
+    @Test
+    fun `현재 회사가 인증을 마쳤으면 번호 일치와 대상 번호 점유보다 먼저 추가 등록을 차단한다`() {
+        val sameBusinessNumber = BusinessNumber("1234567891")
+
+        assertThat(
+            businessNumberCorrectionPolicy.resolve(
+                currentBusinessNumber = sameBusinessNumber,
+                certificateBusinessNumber = sameBusinessNumber,
+                currentVerificationStatus = CompanyVerificationStatus.VERIFIED,
+                canManageVerification = true,
+                targetBusinessNumberOccupied = false,
+            ),
+        ).isEqualTo(CompanyRegistrationBusinessNumberCorrectionDecision.CurrentCompanyNotUnverified)
+        assertThat(
+            businessNumberCorrectionPolicy.resolve(
+                currentBusinessNumber = BusinessNumber("0987654321"),
+                certificateBusinessNumber = sameBusinessNumber,
+                currentVerificationStatus = CompanyVerificationStatus.VERIFIED,
+                canManageVerification = true,
+                targetBusinessNumberOccupied = true,
+            ),
+        ).isEqualTo(CompanyRegistrationBusinessNumberCorrectionDecision.CurrentCompanyNotUnverified)
     }
 
     private companion object {

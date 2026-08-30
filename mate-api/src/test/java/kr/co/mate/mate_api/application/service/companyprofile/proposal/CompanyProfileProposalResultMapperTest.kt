@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryReprese
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileCertificationStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChangeAction
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalInvalidationReason
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalStatus
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryProposalItemType
@@ -116,6 +117,28 @@ class CompanyProfileProposalResultMapperTest {
     }
 
     @Test
+    fun `번호 정정으로 적용할 수 없어진 항목은 공개 원문 없이 사유와 시각만 변환한다`() {
+        val invalidatedAt = NOW.plusHours(1)
+        val invalidated =
+            item(
+                fieldType = CompanyProfileProposalFieldType.PUBLIC_CERTIFICATION,
+                target = CompanyProfileProposalTargetReadModel.Certification(ProcurementCompanyCertificationType.WOMEN_OWNED),
+                before = CompanyProfileProposalValueReadModel.Certification(CompanyProfileCertificationStatus.NO),
+                after = CompanyProfileProposalValueReadModel.Certification(CompanyProfileCertificationStatus.YES),
+                current = CompanyProfileProposalValueReadModel.Certification(CompanyProfileCertificationStatus.NO),
+                status = CompanyProfileProposalItemStatus.INVALIDATED,
+                invalidationReason = CompanyProfileProposalInvalidationReason.BUSINESS_NUMBER_CORRECTED,
+                invalidatedAt = invalidatedAt,
+            )
+
+        val result = mapper.toResult(proposal("G2B_REPORT", listOf(invalidated))).items.single()
+
+        assertThat(result.invalidationReason).isEqualTo(CompanyProfileProposalInvalidationReason.BUSINESS_NUMBER_CORRECTED)
+        assertThat(result.invalidatedAt).isEqualTo(invalidatedAt)
+        assertThat(result.toString()).doesNotContain("source", "raw")
+    }
+
+    @Test
     fun `알 수 없는 proposal source는 persistence 내부 오류로 축약한다`() {
         val error = assertThrows<MateException> { mapper.toResult(proposal("RAW_SOURCE", emptyList())) }
 
@@ -146,19 +169,24 @@ class CompanyProfileProposalResultMapperTest {
         after: CompanyProfileProposalValueReadModel,
         current: CompanyProfileProposalValueReadModel,
         industryItemType: CompanyProfileIndustryProposalItemType? = null,
+        status: CompanyProfileProposalItemStatus = CompanyProfileProposalItemStatus.PENDING,
+        invalidationReason: CompanyProfileProposalInvalidationReason? = null,
+        invalidatedAt: OffsetDateTime? = null,
     ) = CompanyProfileProposalItemReadModel(
         itemId = UUID.randomUUID(),
         version = 1L,
         fieldType = fieldType,
         industryItemType = industryItemType,
         action = CompanyProfileChangeAction.UPDATE,
-        status = CompanyProfileProposalItemStatus.PENDING,
+        status = status,
         target = target,
         beforeValue = before,
         afterValue = after,
         currentTargetVersion = 3L,
         currentValue = current,
         decidedAt = null,
+        invalidationReason = invalidationReason,
+        invalidatedAt = invalidatedAt,
     )
 
     private companion object {

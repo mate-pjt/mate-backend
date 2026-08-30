@@ -201,17 +201,30 @@ class CompanyIndustryProposalAuditCoveragePersistenceTest {
             ),
         )
 
-    private fun insertCompany(): Long =
-        required(
-            jdbc.queryForObject(
-                "INSERT INTO companies(type,company_name,business_number,representative_name,verification_status,created_at,updated_at) " +
-                    "VALUES ('CONSTRUCTION','industry-audit',?,'representative','LEGACY',?,?) RETURNING id",
-                Long::class.java,
-                randomBusinessNumber(),
-                NOW,
-                NOW,
-            ),
+    private fun insertCompany(): Long {
+        val businessNumber = randomBusinessNumber()
+        val companyId =
+            required(
+                jdbc.queryForObject(
+                    "INSERT INTO companies(type,company_name,business_number,representative_name," +
+                        "verification_status,created_at,updated_at) " +
+                        "VALUES ('CONSTRUCTION','industry-audit',?,'representative','LEGACY',?,?) RETURNING id",
+                    Long::class.java,
+                    businessNumber,
+                    NOW,
+                    NOW,
+                ),
+            )
+        jdbc.update(
+            "INSERT INTO business_identities(business_number,status,verified_company_id,created_at,updated_at) " +
+                "VALUES (?,'VERIFIED',?,?,?)",
+            businessNumber,
+            companyId,
+            NOW,
+            NOW,
         )
+        return companyId
+    }
 
     private fun digest(): String =
         UUID

@@ -6,11 +6,12 @@ import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyPr
 import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyProfileAdminRefreshRunUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyProfileEnrichmentRunStatusCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyProfileEnrichmentRunStatusUseCase
-import kr.co.mate.mate_api.application.port.out.company.CompanyMutationLockPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.BindCompanyProfileEnrichmentRunRequestCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentQueryPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentRunPersistencePort
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentRunTargetPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepPersistencePort
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRun
@@ -30,7 +31,7 @@ import java.util.UUID
 /** refresh leaf 기반 멱등 생성과 signup connection run lifecycle을 짧은 transaction으로 조정한다. */
 @Service
 class CompanyProfileEnrichmentRunService(
-    private val companyLocks: CompanyMutationLockPort,
+    private val runTargets: CompanyProfileEnrichmentRunTargetPort,
     private val authorization: CompanyAuthorizationUseCase,
     private val runPort: CompanyProfileEnrichmentRunPersistencePort,
     private val stepPort: CompanyProfileEnrichmentStepPersistencePort,
@@ -42,7 +43,7 @@ class CompanyProfileEnrichmentRunService(
     @Transactional
     override fun create(command: CreateCompanyProfileAdminRefreshRunCommand): CompanyProfileEnrichmentRunResult {
         require(command.accountId > 0L && command.companyId > 0L) { "Profile enrichment IDs must be positive" }
-        if (!companyLocks.lockCompany(command.companyId)) notFound()
+        val businessNumber = runTargets.lockBusinessNumber(command.companyId) ?: notFound()
         requireRefreshPermission(command.accountId, command.companyId)
 
         runPort.findRequest(command.accountId, command.idempotencyKey)?.let { request ->
@@ -57,6 +58,7 @@ class CompanyProfileEnrichmentRunService(
                     triggerType = CompanyProfileEnrichmentTriggerType.ADMIN_REFRESH,
                     companyId = command.companyId,
                     accountBusinessConnectionId = null,
+                    businessNumber = businessNumber,
                     now = now,
                 )
         bindRequest(command, run.id, now)
@@ -84,6 +86,7 @@ class CompanyProfileEnrichmentRunService(
         triggerType: CompanyProfileEnrichmentTriggerType,
         companyId: Long?,
         accountBusinessConnectionId: UUID?,
+        businessNumber: BusinessNumber,
         now: OffsetDateTime,
     ): CompanyProfileEnrichmentRun {
         val run =
@@ -91,6 +94,7 @@ class CompanyProfileEnrichmentRunService(
                 id = UUID.randomUUID(),
                 accountBusinessConnectionId = accountBusinessConnectionId,
                 companyId = companyId,
+                businessNumber = businessNumber,
                 requestedByAccountId = accountId,
                 triggerType = triggerType,
                 status = CompanyProfileEnrichmentRunStatus.PENDING,

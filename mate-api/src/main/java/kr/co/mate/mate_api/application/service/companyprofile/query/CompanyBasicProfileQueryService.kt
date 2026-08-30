@@ -45,6 +45,7 @@ class CompanyBasicProfileQueryService(
             telephoneNumber = telephoneNumber,
             establishedYear = establishedYear,
             primaryIndustry = primaryIndustry?.let { CompanyBasicProfilePrimaryIndustryResult(it.code, it.name) },
+            primaryIndustries = primaryIndustries.map { CompanyBasicProfilePrimaryIndustryResult(it.code, it.name) },
             updatedAt = updatedAt,
         )
 

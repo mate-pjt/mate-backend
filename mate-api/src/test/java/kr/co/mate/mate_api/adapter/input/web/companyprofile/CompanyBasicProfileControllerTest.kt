@@ -90,6 +90,8 @@ class CompanyBasicProfileControllerTest {
             .andExpect(jsonPath("$.data.establishedYear").value(nullValue()))
             .andExpect(jsonPath("$.data.primaryIndustry.code").value("4989"))
             .andExpect(jsonPath("$.data.primaryIndustry.name").value("지반조성ㆍ포장공사업"))
+            .andExpect(jsonPath("$.data.primaryIndustries[0].code").value("4989"))
+            .andExpect(jsonPath("$.data.primaryIndustries[1].code").value("4991"))
             .andExpect(jsonPath("$.data.updatedAt").value("2026-08-28T10:00:00+09:00"))
     }
 
@@ -204,6 +206,11 @@ class CompanyBasicProfileControllerTest {
                 telephoneNumber = "02-1234-5678",
                 establishedYear = null,
                 primaryIndustry = CompanyBasicProfilePrimaryIndustryResult("4989", "지반조성ㆍ포장공사업"),
+                primaryIndustries =
+                    listOf(
+                        CompanyBasicProfilePrimaryIndustryResult("4989", "지반조성ㆍ포장공사업"),
+                        CompanyBasicProfilePrimaryIndustryResult("4991", "금속창호ㆍ지붕건축물조립공사업"),
+                    ),
                 updatedAt = OffsetDateTime.parse("2026-08-28T10:00:00+09:00"),
             )
         val CONTACT_RESULT =

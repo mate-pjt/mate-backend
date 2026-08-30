@@ -27,6 +27,7 @@ class CompanyBasicProfileQueryServiceTest {
         assertThat(result.address?.zipCode).isNull()
         assertThat(result.address?.baseAddress).isEqualTo("서울시 중구")
         assertThat(result.primaryIndustry?.code).isEqualTo("4989")
+        assertThat(result.primaryIndustries.map { it.code }).containsExactly("4989", "4991")
         assertThat(result.verificationStatus).isEqualTo(CompanyVerificationStatus.UNVERIFIED)
         assertThat(result.representativeName).isNull()
         assertThat(result.establishedYear).isNull()
@@ -80,6 +81,11 @@ class CompanyBasicProfileQueryServiceTest {
             telephoneNumber = null,
             establishedYear = null,
             primaryIndustry = CompanyBasicProfilePrimaryIndustryReadModel("4989", "지반조성ㆍ포장공사업"),
+            primaryIndustries =
+                listOf(
+                    CompanyBasicProfilePrimaryIndustryReadModel("4989", "지반조성ㆍ포장공사업"),
+                    CompanyBasicProfilePrimaryIndustryReadModel("4991", "금속창호ㆍ지붕건축물조립공사업"),
+                ),
             updatedAt = UPDATED_AT,
         )
 
