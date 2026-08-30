@@ -21,6 +21,9 @@ management:
     mail:
       enabled: false
 mate:
+  notification-email:
+    from: ${MATE_NOTIFICATION_EMAIL_FROM:mate@localhost}
+    verification-key: ${MATE_NOTIFICATION_EMAIL_VERIFICATION_KEY:bWF0ZS1sb2NhbC1ub3RpZmljYXRpb24ta2V5LTAwMDE=}
   company-membership:
     invitation-mail:
       from: ${MATE_INVITATION_MAIL_FROM:mate@localhost}
@@ -44,6 +47,7 @@ spring:
           writetimeout: ${MAIL_WRITE_TIMEOUT:5000}
           starttls:
             enable: true
+            required: true
 management:
   endpoint:
     health:
@@ -56,6 +60,9 @@ management:
     mail:
       enabled: true
 mate:
+  notification-email:
+    from: ${MATE_NOTIFICATION_EMAIL_FROM}
+    verification-key: ${MATE_NOTIFICATION_EMAIL_VERIFICATION_KEY}
   company-membership:
     invitation-mail:
       from: ${MATE_INVITATION_MAIL_FROM}
@@ -79,6 +86,7 @@ spring:
           writetimeout: ${MAIL_WRITE_TIMEOUT:5000}
           starttls:
             enable: true
+            required: true
 management:
   endpoint:
     health:
@@ -91,6 +99,9 @@ management:
     mail:
       enabled: true
 mate:
+  notification-email:
+    from: ${MATE_NOTIFICATION_EMAIL_FROM}
+    verification-key: ${MATE_NOTIFICATION_EMAIL_VERIFICATION_KEY}
   company-membership:
     invitation-mail:
       from: ${MATE_INVITATION_MAIL_FROM}
@@ -117,6 +128,9 @@ management:
     mail:
       enabled: false
 mate:
+  notification-email:
+    from: test@mate.local
+    verification-key: ${MATE_NOTIFICATION_EMAIL_VERIFICATION_KEY:bWF0ZS10ZXN0LW5vdGlmaWNhdGlvbi1rZXktLTAwMDE=}
   company-membership:
     invitation-mail:
       from: test@mate.local
