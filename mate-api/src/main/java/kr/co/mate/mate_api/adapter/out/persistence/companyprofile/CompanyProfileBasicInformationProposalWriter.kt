@@ -24,21 +24,21 @@ import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-/** 검증된 교체 증명서로 이전 기본정보 제안을 종료하고 새 typed proposal을 같은 transaction에 저장한다. */
+/** 검증된 새 증명서로 이전 미결 제안을 종료하고 달라진 회사정보를 새 제안으로 저장한다. */
 internal class CompanyProfileBasicInformationProposalWriter {
-    /** 문서·회사 lock이 확보된 공식 검증 성공 흐름에서 supersession과 새 제안 생성을 원자 적용한다. */
+    /** 문서와 회사가 처리 중에 바뀌지 않는 상태에서 이전 제안 종료와 새 제안 생성을 함께 처리한다. */
     fun replaceForVerifiedCertificate(
         tx: DSLContext,
         source: CompanyProfileBasicInformationProposalSource,
         now: OffsetDateTime,
     ) {
-        // 같은 version의 terminal replay가 새 proposal과 기존 미결 상태를 다시 쓰지 않게 한다.
+        // 이미 처리한 같은 문서가 다시 들어오면 제안을 중복 생성하거나 기존 상태를 다시 바꾸지 않는다.
         if (findExistingForUpdate(tx, source) != null) return
 
         val values = lockVerifiedValues(tx, source)
         val pending = findPendingForUpdate(tx, source.companyId)
 
-        // 새 증명서에 차이가 없어도 더 오래된 미결 항목과 그 aggregate는 반드시 종료한다.
+        // 새 증명서에 달라진 값이 없어도 이전 증명서를 근거로 남아 있는 미결 제안은 종료한다.
         supersedePending(tx, pending, source.documentVersionId, now)
         recomputeAggregates(tx, pending.map(PendingBasicInformationItem::proposalId).toSet(), now)
 
@@ -60,7 +60,7 @@ internal class CompanyProfileBasicInformationProposalWriter {
             .forUpdate()
             .fetchOne(COMPANY_PROFILE_CHANGE_PROPOSALS.ID)
 
-    /** normalized OCR revision과 현재 회사값이 같은 회사·문서에 속하는지 다시 묶어 읽는다. */
+    /** 문서에서 읽은 값과 현재 회사정보가 같은 회사와 문서에 속하는지 확인하며 함께 읽는다. */
     private fun lockVerifiedValues(
         tx: DSLContext,
         source: CompanyProfileBasicInformationProposalSource,
@@ -164,7 +164,7 @@ internal class CompanyProfileBasicInformationProposalWriter {
         if (updated != pending.size) persistenceError("회사 기본정보 미결 proposal supersession 결과가 올바르지 않습니다.")
     }
 
-    /** 일부 결정된 header도 남은 item 전체 상태로 다시 집계해 PENDING 계열 상태를 남기지 않는다. */
+    /** 이전 제안에 속한 모든 항목 상태를 다시 계산해 검토 대기 상태가 잘못 남지 않게 한다. */
     private fun recomputeAggregates(
         tx: DSLContext,
         proposalIds: Set<UUID>,
@@ -282,7 +282,7 @@ internal class CompanyProfileBasicInformationProposalWriter {
     }
 }
 
-/** 회사 귀속 replacement의 검증된 문서·OCR revision provenance다. */
+/** 어느 회사의 어떤 검증 문서에서 변경 제안이 나왔는지 식별하는 값이다. */
 internal data class CompanyProfileBasicInformationProposalSource(
     val companyId: Long,
     val documentId: UUID,

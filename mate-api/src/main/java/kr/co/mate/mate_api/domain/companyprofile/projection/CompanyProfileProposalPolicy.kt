@@ -22,7 +22,7 @@ object CompanyProfileProposalPolicy {
     /** 회사별 단일 representative-state proposal target key를 만든다. */
     fun industryRepresentativeTargetKey(): String = sha256("industry-representative-state")
 
-    /** 회사 법적 기본정보 필드를 다른 proposal family와 충돌하지 않는 target key로 만든다. */
+    /** 회사 기본정보 항목마다 서로 겹치지 않는 식별값을 만든다. */
     fun basicInformationTargetKey(field: CompanyProfileBasicInformationField): String = sha256("basic-information:${field.name}")
 
     /** PENDING이 없을 때 PENDING 계열 aggregate 상태가 남지 않게 item 상태를 집계한다. */

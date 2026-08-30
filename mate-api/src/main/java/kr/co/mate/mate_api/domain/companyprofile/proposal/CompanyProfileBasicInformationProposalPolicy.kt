@@ -11,7 +11,7 @@ data class CompanyProfileBasicInformationCurrent(
     val fullAddress: String?,
 )
 
-/** 공식 검증을 통과한 사업자등록증명의 normalized 기본정보 후보만 담는다. */
+/** 공식 검증을 통과한 사업자등록증명에서 읽은 회사 기본정보를 담는다. */
 data class CompanyProfileBasicInformationCertificate(
     val companyName: String,
     val representativeName: String,
@@ -25,7 +25,7 @@ data class CompanyProfileBasicInformationCertificate(
     }
 }
 
-/** 하나의 회사 기본정보 필드에 저장할 before/after 변경 제안이다. */
+/** 회사 기본정보 한 항목의 현재값과 새 값을 담는 변경 제안이다. */
 data class CompanyProfileBasicInformationProposalChange(
     val field: CompanyProfileBasicInformationField,
     val action: CompanyProfileChangeAction,
@@ -33,9 +33,9 @@ data class CompanyProfileBasicInformationProposalChange(
     val afterValue: String,
 )
 
-/** 현재 공식 회사값과 검증된 증명서 normalized 값을 비교해 변경 필드만 계획한다. */
+/** 현재 공식 회사정보와 검증된 증명서 값을 비교해 달라진 항목만 고른다. */
 object CompanyProfileBasicInformationProposalPolicy {
-    /** API 표시와 승인 저장에 그대로 사용할 결정적 순서의 기본정보 변경 목록을 만든다. */
+    /** 화면 표시와 승인 처리에서 항상 같은 순서로 사용할 변경 목록을 만든다. */
     fun plan(
         current: CompanyProfileBasicInformationCurrent,
         certificate: CompanyProfileBasicInformationCertificate,

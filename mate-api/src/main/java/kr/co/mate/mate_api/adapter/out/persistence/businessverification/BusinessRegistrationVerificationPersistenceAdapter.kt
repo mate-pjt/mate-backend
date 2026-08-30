@@ -234,7 +234,7 @@ class BusinessRegistrationVerificationPersistenceAdapter(
             }
             resultWriter.writeAccepted(tx, command, databaseNow)
             if (target.isAttachedCandidate) {
-                // 최신 증명서 제안과 이전 미결 supersession을 포인터 승격 전에 같은 transaction으로 확정한다.
+                // 새 증명서의 변경 제안을 만들고 이전 증명서의 미결 제안을 종료한 뒤, 이 문서를 최신본으로 바꾼다.
                 basicInformationProposalWriter.replaceForVerifiedCertificate(
                     tx = tx,
                     source =

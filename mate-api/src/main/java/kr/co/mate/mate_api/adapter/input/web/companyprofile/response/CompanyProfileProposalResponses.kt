@@ -135,7 +135,7 @@ sealed interface CompanyProfileProposalValueResponse {
     ) : CompanyProfileProposalValueResponse
 }
 
-/** HTTP 응답에서 회사 기본정보 변경 전후 문자열을 감싸는 값이다. */
+/** 회사 기본정보의 변경 전후 값을 응답에 담기 위한 형식이다. */
 data class CompanyProfileBasicInformationValueResponse(
     val value: String,
 )

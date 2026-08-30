@@ -105,7 +105,7 @@ class CompanyProfileProposalItemReadMapper {
         }
     }
 
-    /** 제안 row의 회사 기본정보 문자열을 family wrapper가 있는 read model로 변환한다. */
+    /** 저장된 회사 기본정보 문자열을 조회 결과에서 사용하는 값으로 바꾼다. */
     private fun basicInformationValue(
         record: Record,
         before: Boolean,
@@ -229,7 +229,7 @@ class CompanyProfileProposalItemReadMapper {
             CompanyProfileProposalFieldType.BASIC_INFORMATION -> currentBasicInformation(record)
         }
 
-    /** 회사 row의 최신 기본정보를 proposal target과 같은 문자열 표현으로 읽는다. */
+    /** 현재 회사정보를 변경 제안과 바로 비교할 수 있는 문자열로 읽는다. */
     private fun currentBasicInformation(record: Record): CompanyProfileProposalValueReadModel.BasicInformation? {
         val field = enumValue<CompanyProfileBasicInformationField>(record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.BASIC_FIELD])
         val value =

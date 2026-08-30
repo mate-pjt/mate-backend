@@ -131,7 +131,7 @@ sealed interface CompanyProfileProposalValueReadModel {
     ) : CompanyProfileProposalValueReadModel
 }
 
-/** 회사 기본정보 proposal의 현재값 또는 증명서 후보 문자열이다. */
+/** 회사 기본정보의 현재값 또는 증명서에서 읽은 새 값이다. */
 data class CompanyProfileBasicInformationValueReadModel(
     val value: String,
 )

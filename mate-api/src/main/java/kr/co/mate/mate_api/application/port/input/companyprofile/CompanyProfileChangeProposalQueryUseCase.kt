@@ -55,7 +55,7 @@ enum class CompanyProfileProposalSourceType {
     BUSINESS_REGISTRATION_CERTIFICATE,
 }
 
-/** 외부 원문 없이 source snapshot/run 또는 검증된 문서 revision 식별자와 관측 정보를 노출한다. */
+/** 원본 자료는 숨기고, 어떤 수집 결과나 검증 문서에서 제안이 나왔는지만 제공한다. */
 data class CompanyProfileProposalSourceResult(
     val type: CompanyProfileProposalSourceType,
     val snapshotId: UUID?,
@@ -142,7 +142,7 @@ sealed interface CompanyProfileProposalValueResult {
     ) : CompanyProfileProposalValueResult
 }
 
-/** API 경계에서 회사 기본정보 변경 전후 값을 감싸는 문자열 값이다. */
+/** 회사 기본정보의 변경 전후 값을 조회 결과에 담기 위한 형식이다. */
 data class CompanyProfileBasicInformationValueResult(
     val value: String,
 )

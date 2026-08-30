@@ -21,7 +21,7 @@ import org.springframework.stereotype.Repository
 import java.time.LocalDate
 import java.time.OffsetDateTime
 
-/** 증명서 BASIC_INFORMATION ACCEPT batch를 현재 회사값과 대조하고 회사 row 한 번으로 적용한다. */
+/** 승인할 증명서 항목을 현재 회사정보와 다시 비교하고, 선택한 값만 회사에 반영한다. */
 @Repository
 class CompanyProfileBasicInformationProposalDecisionAdapter(
     private val dsl: DSLContext,
@@ -83,7 +83,7 @@ class CompanyProfileBasicInformationProposalDecisionAdapter(
         if (updated != 1) persistenceError()
     }
 
-    /** service가 먼저 잠근 회사 row를 같은 transaction에서 읽어 모든 before 비교의 단일 기준으로 사용한다. */
+    /** 앞 단계에서 변경되지 않도록 묶어 둔 회사정보를 읽어 모든 기존값 비교의 기준으로 사용한다. */
     private fun lockCurrent(companyId: Long): Record =
         dsl
             .select(
@@ -141,7 +141,7 @@ class CompanyProfileBasicInformationProposalDecisionAdapter(
             CompanyProfileBasicInformationField.BASE_ADDRESS -> requiredNormalizedAddress(certificate.fullAddress)
         }
 
-    /** 승인 주소를 현재 지역명 snapshot과 대조하고 가장 구체적인 단일 지역만 선택한다. */
+    /** 승인할 주소와 현재 지역 목록을 대조해 가장 구체적으로 일치하는 지역 하나를 선택한다. */
     private fun resolveRegion(
         fullAddress: String,
         decisionTime: OffsetDateTime,

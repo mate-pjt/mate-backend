@@ -14,12 +14,12 @@ import org.springframework.stereotype.Component
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-/** BASIC_INFORMATION ACCEPT가 현재 verified 문서의 normalized OCR 근거인지 검증한다. */
+/** 승인하려는 회사정보가 현재 검증된 증명서에서 읽은 값인지 확인한다. */
 @Component
 class CompanyProfileBasicInformationProposalSourceVerifier(
     private val dsl: DSLContext,
 ) {
-    /** 회사·문서·current version·OCR revision이 모두 일치할 때만 normalized certificate 값을 반환한다. */
+    /** 회사, 최신 문서, 문서에서 읽은 결과가 모두 이어질 때만 증명서 값을 반환한다. */
     fun verify(proposal: LockedCompanyProfileProposal): CompanyProfileBasicInformationCertificate {
         if (proposal.sourceType != CERTIFICATE_SOURCE) persistenceError()
         val documentId = proposal.sourceDocumentId ?: persistenceError()
