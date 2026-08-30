@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.businessverification
 
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyProfileBasicInformationProposalSource
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyProfileBasicInformationProposalWriter
 import kr.co.mate.mate_api.application.port.out.businessverification.BusinessRegistrationVerificationPersistencePort
 import kr.co.mate.mate_api.application.port.out.businessverification.BusinessVerificationCompletionOutcome
 import kr.co.mate.mate_api.application.port.out.businessverification.BusinessVerificationEnqueueOutcome
@@ -37,6 +39,7 @@ class BusinessRegistrationVerificationPersistenceAdapter(
     private val jobStore = BusinessVerificationJobStore()
     private val documentTransitionPolicy = BusinessVerificationDocumentTransitionPolicy()
     private val resultWriter = BusinessVerificationResultWriter(BusinessVerificationIndustryResolver())
+    private val basicInformationProposalWriter = CompanyProfileBasicInformationProposalWriter()
 
     override fun enqueueInitial(command: EnqueueInitialBusinessVerificationCommand): BusinessVerificationEnqueueOutcome =
         try {
@@ -230,6 +233,20 @@ class BusinessRegistrationVerificationPersistenceAdapter(
                 return@completeTerminal BusinessVerificationCompletionOutcome.REJECTED
             }
             resultWriter.writeAccepted(tx, command, databaseNow)
+            if (target.isAttachedCandidate) {
+                // 최신 증명서 제안과 이전 미결 supersession을 포인터 승격 전에 같은 transaction으로 확정한다.
+                basicInformationProposalWriter.replaceForVerifiedCertificate(
+                    tx = tx,
+                    source =
+                        CompanyProfileBasicInformationProposalSource(
+                            companyId = requireNotNull(target.companyId),
+                            documentId = target.documentId,
+                            documentVersionId = command.identity.versionId,
+                            ocrResultId = command.identity.ocrResultId,
+                        ),
+                    now = databaseNow,
+                )
+            }
             documentTransitionPolicy.applyAcceptedVersionTransition(tx, command.identity.versionId, target, databaseNow)
             BusinessVerificationCompletionOutcome.APPLIED
         }

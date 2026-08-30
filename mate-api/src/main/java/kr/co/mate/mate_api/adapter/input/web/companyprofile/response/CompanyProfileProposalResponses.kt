@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.input.web.companyprofile.response
 
 import io.swagger.v3.oas.annotations.media.Schema
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileBasicInformationValueResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileChangeProposalItemResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileChangeProposalPageResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileChangeProposalResult
@@ -15,6 +16,7 @@ import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChange
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalStatus
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileBasicInformationField
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryProposalItemType
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import java.math.BigDecimal
@@ -48,6 +50,10 @@ data class CompanyProfileProposalSourceResponse(
     val snapshotId: UUID?,
     val snapshotDate: LocalDate?,
     val runId: UUID?,
+    val documentId: UUID?,
+    val documentVersionId: UUID?,
+    val versionNumber: Int?,
+    val issueDate: LocalDate?,
 )
 
 /** item version과 target 최신 상태를 함께 노출하는 응답이다. */
@@ -91,6 +97,10 @@ sealed interface CompanyProfileProposalTargetResponse {
     ) : CompanyProfileProposalTargetResponse
 
     data object IndustryRepresentative : CompanyProfileProposalTargetResponse
+
+    data class BasicInformation(
+        val basicField: CompanyProfileBasicInformationField,
+    ) : CompanyProfileProposalTargetResponse
 }
 
 /** before/after/current의 family별 typed 값을 구분한다. */
@@ -119,7 +129,16 @@ sealed interface CompanyProfileProposalValueResponse {
         val industryId: Long?,
         val industryName: String?,
     ) : CompanyProfileProposalValueResponse
+
+    data class BasicInformation(
+        val basicInformation: CompanyProfileBasicInformationValueResponse,
+    ) : CompanyProfileProposalValueResponse
 }
+
+/** HTTP 응답에서 회사 기본정보 변경 전후 문자열을 감싸는 값이다. */
+data class CompanyProfileBasicInformationValueResponse(
+    val value: String,
+)
 
 /** 결정 성공 또는 409 conflict의 최신 proposal 상태를 동일 shape으로 반환한다. */
 data class CompanyProfileProposalDecisionResponse(
@@ -149,7 +168,17 @@ fun CompanyProfileChangeProposalResult.toProposalResponse(): CompanyProfilePropo
         items.map(CompanyProfileChangeProposalItemResult::toResponse),
     )
 
-private fun CompanyProfileProposalSourceResult.toResponse() = CompanyProfileProposalSourceResponse(type, snapshotId, snapshotDate, runId)
+private fun CompanyProfileProposalSourceResult.toResponse() =
+    CompanyProfileProposalSourceResponse(
+        type,
+        snapshotId,
+        snapshotDate,
+        runId,
+        documentId,
+        documentVersionId,
+        versionNumber,
+        issueDate,
+    )
 
 private fun CompanyProfileChangeProposalItemResult.toResponse() =
     CompanyProfileProposalItemResponse(
@@ -175,6 +204,7 @@ private fun CompanyProfileProposalTargetResult.toResponse(): CompanyProfilePropo
         is CompanyProfileProposalTargetResult.IndustryMembership ->
             CompanyProfileProposalTargetResponse.IndustryMembership(industryId, industryCode, industryName)
         CompanyProfileProposalTargetResult.IndustryRepresentative -> CompanyProfileProposalTargetResponse.IndustryRepresentative
+        is CompanyProfileProposalTargetResult.BasicInformation -> CompanyProfileProposalTargetResponse.BasicInformation(basicField)
     }
 
 private fun CompanyProfileProposalValueResult.toResponse(): CompanyProfileProposalValueResponse =
@@ -185,4 +215,8 @@ private fun CompanyProfileProposalValueResult.toResponse(): CompanyProfilePropos
         is CompanyProfileProposalValueResult.IndustryMembership -> CompanyProfileProposalValueResponse.IndustryMembership(present)
         is CompanyProfileProposalValueResult.IndustryRepresentative ->
             CompanyProfileProposalValueResponse.IndustryRepresentative(status, industryId, industryName)
+        is CompanyProfileProposalValueResult.BasicInformation ->
+            CompanyProfileProposalValueResponse.BasicInformation(basicInformation.toResponse())
     }
+
+private fun CompanyProfileBasicInformationValueResult.toResponse() = CompanyProfileBasicInformationValueResponse(value)

@@ -11,6 +11,8 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryMe
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryMembershipProposalDecisionPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryRepresentativeAcceptPreparation
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryRepresentativeProposalDecisionPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileBasicInformationProposalAcceptPreparation
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileBasicInformationProposalDecisionPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalAggregatePersistencePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalDecisionPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalStoredDecision
@@ -44,6 +46,7 @@ class CompanyProfileProposalDecisionTransactionService(
     private val certificationPort: CompanyCertificationProposalDecisionPort,
     private val membershipPort: CompanyIndustryMembershipProposalDecisionPort,
     private val representativePort: CompanyIndustryRepresentativeProposalDecisionPort,
+    private val basicInformationPort: CompanyProfileBasicInformationProposalDecisionPort,
     private val clock: Clock,
 ) {
     @Transactional
@@ -81,7 +84,14 @@ class CompanyProfileProposalDecisionTransactionService(
                 ) to representative
             }
 
-        val prepared = prepareAll(proposal, accepts.map { required(itemById[it.itemId]) }, currentIndustryState?.second)
+        val decisionTime = batchDecisionTime(proposal, items)
+        val prepared =
+            prepareAll(
+                proposal,
+                accepts.map { required(itemById[it.itemId]) },
+                currentIndustryState?.second,
+                decisionTime,
+            )
         prepared.conflict?.let { return CompanyProfileProposalDecisionTransactionOutcome.Conflict(it) }
         if (currentIndustryState != null &&
             !CompanyProfileProposalDecisionPolicy.validateIndustryFinalState(currentIndustryState.first, prepared.industryChanges())
@@ -91,7 +101,7 @@ class CompanyProfileProposalDecisionTransactionService(
             )
         }
 
-        val decisionTime = batchDecisionTime(proposal, items)
+        prepared.basicInformation?.let { basicInformationPort.apply(it, decisionTime) }
         prepared.memberships.forEach { membershipPort.apply(it, accountId, decisionTime) }
         prepared.capabilities.forEach { capabilityPort.apply(it, accountId, decisionTime) }
         prepared.certifications.forEach { certificationPort.apply(it, accountId, decisionTime) }
@@ -136,9 +146,18 @@ class CompanyProfileProposalDecisionTransactionService(
         proposal: LockedCompanyProfileProposal,
         items: List<LockedCompanyProfileProposalItem>,
         representativeCurrent: kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeCurrent?,
+        decisionTime: OffsetDateTime,
     ): PreparedCompanyProfileProposalBatch {
         val batch = PreparedCompanyProfileProposalBatch()
-        items.forEach { item ->
+        val basicItems = items.filter { item -> item.fieldType == CompanyProfileProposalFieldType.BASIC_INFORMATION }
+        if (basicItems.isNotEmpty()) {
+            when (val prepared = basicInformationPort.prepare(proposal, basicItems, decisionTime)) {
+                is CompanyProfileBasicInformationProposalAcceptPreparation.Ready -> batch.basicInformation = prepared
+                CompanyProfileBasicInformationProposalAcceptPreparation.TargetConflict ->
+                    batch.conflict = CompanyProfileProposalConflictReason.TARGET_STALE
+            }
+        }
+        items.filterNot { item -> item.fieldType == CompanyProfileProposalFieldType.BASIC_INFORMATION }.forEach { item ->
             when (item.fieldType) {
                 CompanyProfileProposalFieldType.CAPABILITY_AMOUNT ->
                     when (val prepared = capabilityPort.prepare(proposal, item)) {
@@ -155,6 +174,7 @@ class CompanyProfileProposalDecisionTransactionService(
                                 CompanyProfileProposalConflictReason.TARGET_STALE
                     }
                 CompanyProfileProposalFieldType.INDUSTRY -> prepareIndustry(batch, proposal, item, required(representativeCurrent))
+                CompanyProfileProposalFieldType.BASIC_INFORMATION -> persistenceError()
             }
         }
         return batch
@@ -212,6 +232,7 @@ private data class PreparedCompanyProfileProposalBatch(
     val certifications: MutableList<CompanyCertificationProposalAcceptPreparation.Ready> = mutableListOf(),
     val memberships: MutableList<CompanyIndustryMembershipAcceptPreparation.Ready> = mutableListOf(),
     val representatives: MutableList<CompanyIndustryRepresentativeAcceptPreparation.Ready> = mutableListOf(),
+    var basicInformation: CompanyProfileBasicInformationProposalAcceptPreparation.Ready? = null,
     var conflict: CompanyProfileProposalConflictReason? = null,
 ) {
     fun industryChanges(): List<CompanyProfileIndustryAcceptedChange> =

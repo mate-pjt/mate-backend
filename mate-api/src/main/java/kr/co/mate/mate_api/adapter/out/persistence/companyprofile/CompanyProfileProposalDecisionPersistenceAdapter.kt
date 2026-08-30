@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryReprese
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileCertificationStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalStatus
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileBasicInformationField
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryProposalItemType
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileProposalDecision
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
@@ -58,6 +59,9 @@ class CompanyProfileProposalDecisionPersistenceAdapter(
                     sourceSnapshotId = record.sourceSnapshotId,
                     sourceRunId = record.sourceRunId,
                     sourceStepId = record.sourceStepId,
+                    sourceDocumentId = record.sourceDocumentId,
+                    sourceDocumentVersionId = record.sourceDocumentVersionId,
+                    sourceOcrResultId = record.sourceOcrResultId,
                 )
             }
 
@@ -171,6 +175,12 @@ class CompanyProfileProposalDecisionPersistenceAdapter(
             beforeRepresentativeIndustryId = record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.BEFORE_REPRESENTATIVE_INDUSTRY_ID],
             afterRepresentativeIndustryId = record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.AFTER_REPRESENTATIVE_INDUSTRY_ID],
             sourceIndustryObservationId = record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.SOURCE_INDUSTRY_OBSERVATION_ID],
+            basicField =
+                record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.BASIC_FIELD]?.let {
+                    enumValue<CompanyProfileBasicInformationField>(it)
+                },
+            beforeTextValue = record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.BEFORE_TEXT_VALUE],
+            afterTextValue = record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.AFTER_TEXT_VALUE],
         )
 
     private fun <T : Any> required(value: T?): T = value ?: persistenceError()

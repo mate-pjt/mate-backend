@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChange
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalStatus
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileBasicInformationField
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryProposalItemType
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import java.math.BigDecimal
@@ -51,14 +52,19 @@ data class CompanyProfileChangeProposalResult(
 enum class CompanyProfileProposalSourceType {
     G2B_REPORT,
     NARA_REGISTERED_INDUSTRIES,
+    BUSINESS_REGISTRATION_CERTIFICATE,
 }
 
-/** 외부 원문 없이 source snapshot/run 식별자와 관측 날짜만 노출한다. */
+/** 외부 원문 없이 source snapshot/run 또는 검증된 문서 revision 식별자와 관측 정보를 노출한다. */
 data class CompanyProfileProposalSourceResult(
     val type: CompanyProfileProposalSourceType,
     val snapshotId: UUID?,
     val snapshotDate: LocalDate?,
     val runId: UUID?,
+    val documentId: UUID? = null,
+    val documentVersionId: UUID? = null,
+    val versionNumber: Int? = null,
+    val issueDate: LocalDate? = null,
 )
 
 /** item optimistic version과 target 최신 상태를 함께 제공하는 application 결과다. */
@@ -100,6 +106,10 @@ sealed interface CompanyProfileProposalTargetResult {
     ) : CompanyProfileProposalTargetResult
 
     data object IndustryRepresentative : CompanyProfileProposalTargetResult
+
+    data class BasicInformation(
+        val basicField: CompanyProfileBasicInformationField,
+    ) : CompanyProfileProposalTargetResult
 }
 
 /** before/after/current의 family별 typed 값을 표현한다. */
@@ -126,4 +136,13 @@ sealed interface CompanyProfileProposalValueResult {
         val industryId: Long?,
         val industryName: String?,
     ) : CompanyProfileProposalValueResult
+
+    data class BasicInformation(
+        val basicInformation: CompanyProfileBasicInformationValueResult,
+    ) : CompanyProfileProposalValueResult
 }
+
+/** API 경계에서 회사 기본정보 변경 전후 값을 감싸는 문자열 값이다. */
+data class CompanyProfileBasicInformationValueResult(
+    val value: String,
+)

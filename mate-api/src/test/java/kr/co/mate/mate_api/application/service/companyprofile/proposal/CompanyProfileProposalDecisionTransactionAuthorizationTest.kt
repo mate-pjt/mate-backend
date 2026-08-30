@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyCapability
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyCertificationProposalDecisionPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryMembershipProposalDecisionPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryRepresentativeProposalDecisionPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileBasicInformationProposalDecisionPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalAggregatePersistencePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalDecisionPersistencePort
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
@@ -34,6 +35,7 @@ class CompanyProfileProposalDecisionTransactionAuthorizationTest {
     private val certification = mock(CompanyCertificationProposalDecisionPort::class.java)
     private val membership = mock(CompanyIndustryMembershipProposalDecisionPort::class.java)
     private val representative = mock(CompanyIndustryRepresentativeProposalDecisionPort::class.java)
+    private val basicInformation = mock(CompanyProfileBasicInformationProposalDecisionPort::class.java)
     private val service =
         CompanyProfileProposalDecisionTransactionService(
             authorization,
@@ -43,6 +45,7 @@ class CompanyProfileProposalDecisionTransactionAuthorizationTest {
             certification,
             membership,
             representative,
+            basicInformation,
             Clock.fixed(Instant.EPOCH, ZoneOffset.UTC),
         )
 
@@ -54,7 +57,7 @@ class CompanyProfileProposalDecisionTransactionAuthorizationTest {
 
         assertThat(error.errorCode).isEqualTo(CompanyProfileProposalErrorCode.NOT_FOUND)
         verify(state).lockCompany(COMPANY_ID)
-        verifyNoInteractions(authorization, aggregate, capability, certification, membership, representative)
+        verifyNoInteractions(authorization, aggregate, capability, certification, membership, representative, basicInformation)
         verifyNoMoreInteractions(state)
     }
 
@@ -80,7 +83,7 @@ class CompanyProfileProposalDecisionTransactionAuthorizationTest {
                 CompanyPermission.COMPANY_INFORMATION_CHANGE_REVIEW,
             )
         }
-        verifyNoInteractions(aggregate, capability, certification, membership, representative)
+        verifyNoInteractions(aggregate, capability, certification, membership, representative, basicInformation)
         verifyNoMoreInteractions(state)
     }
 
@@ -107,7 +110,7 @@ class CompanyProfileProposalDecisionTransactionAuthorizationTest {
             )
         }
         verifyNoMoreInteractions(state)
-        verifyNoInteractions(aggregate, capability, certification, membership, representative)
+        verifyNoInteractions(aggregate, capability, certification, membership, representative, basicInformation)
     }
 
     private companion object {

@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryMe
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryProposalPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryRepresentativeProposalDecisionPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryRepresentativeProposalItemCreateCommand
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileBasicInformationProposalDecisionPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalAggregatePersistencePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalDecisionPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalQueryPort
@@ -67,6 +68,9 @@ class CompanyIndustryProposalDecisionPersistenceTest {
 
     @Autowired
     private lateinit var representativeDecisionPort: CompanyIndustryRepresentativeProposalDecisionPort
+
+    @Autowired
+    private lateinit var basicInformationDecisionPort: CompanyProfileBasicInformationProposalDecisionPort
 
     @Autowired
     private lateinit var proposalPort: CompanyIndustryProposalPersistencePort
@@ -575,6 +579,7 @@ class CompanyIndustryProposalDecisionPersistenceTest {
             certificationDecisionPort,
             membershipDecisionPort,
             representativeDecisionPort,
+            basicInformationDecisionPort,
             Clock.fixed(Instant.EPOCH, ZoneOffset.UTC),
         )
 

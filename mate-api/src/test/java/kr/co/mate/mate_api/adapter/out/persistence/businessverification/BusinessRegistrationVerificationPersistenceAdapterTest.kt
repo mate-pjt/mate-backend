@@ -601,6 +601,7 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
             .containsEntry("replacement_candidate_version_id", null)
         assertThat(versionStatus(candidate.versionId)).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
         assertThat(versionStatus(candidate.oldVersionId)).isEqualTo("VERIFICATION_FAILED")
+        assertThat(profileProposalCount()).isZero()
     }
 
     @Test
@@ -657,12 +658,21 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
     }
 
     @Test
-    fun `회사 귀속 candidate 성공은 profile을 보존하고 검증 포인터만 원자적으로 교체한다`() {
+    fun `회사 귀속 candidate 성공은 profile을 보존하고 normalized 기본정보 제안을 멱등 생성한다`() {
         val candidate = insertCandidate(fixture, "VERIFIED", attached = true)
         val companyId = requireNotNull(candidate.companyId)
         val before = companySnapshot(companyId)
+        jdbcTemplate.update(
+            "UPDATE business_registration_ocr_results SET company_name_raw=?, business_address_raw=? WHERE id=?",
+            "RAW 회사명",
+            "RAW 주소",
+            candidate.ocrResultId,
+        )
+        enqueueCandidate(candidate)
+        val claim = claimCandidate(candidate)
 
-        assertThat(completeAccepted(candidate)).isEqualTo(BusinessVerificationCompletionOutcome.APPLIED)
+        assertThat(completeAccepted(candidate, claim)).isEqualTo(BusinessVerificationCompletionOutcome.APPLIED)
+        assertThat(completeAccepted(candidate, claim)).isEqualTo(BusinessVerificationCompletionOutcome.ALREADY_APPLIED)
 
         assertThat(versionStatus(candidate.versionId)).isEqualTo("VERIFIED")
         assertThat(versionStatus(candidate.oldVersionId)).isEqualTo("REPLACED")
@@ -674,6 +684,127 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
             .isEqualTo(before.filterKeys { it !in setOf("verified_by_document_version_id", "verified_at", "updated_at") })
         assertThat(after["verified_by_document_version_id"]).isEqualTo(candidate.versionId)
         assertThat(identityDocumentPointer()).isEqualTo(candidate.versionId)
+        val proposal =
+            jdbcTemplate.queryForMap(
+                "SELECT source_document_id,source_document_version_id,source_ocr_result_id,status " +
+                    "FROM company_profile_change_proposals WHERE company_id=?",
+                companyId,
+            )
+        assertThat(proposal)
+            .containsEntry("source_document_id", candidate.documentId)
+            .containsEntry("source_document_version_id", candidate.versionId)
+            .containsEntry("source_ocr_result_id", candidate.ocrResultId)
+            .containsEntry("status", "PENDING")
+        val items =
+            jdbcTemplate
+                .queryForList(
+                    "SELECT basic_field,before_text_value,after_text_value FROM company_profile_change_proposal_items " +
+                        "WHERE proposal_id=(SELECT id FROM company_profile_change_proposals WHERE company_id=?)",
+                    companyId,
+                ).associateBy { it["basic_field"] as String }
+        assertThat(items.keys).containsExactlyInAnyOrder("COMPANY_NAME", "REPRESENTATIVE_NAME", "BASE_ADDRESS")
+        assertThat(items.getValue("COMPANY_NAME"))
+            .containsEntry("before_text_value", "보존회사명")
+            .containsEntry("after_text_value", "증명서 테스트건설")
+        assertThat(items.getValue("REPRESENTATIVE_NAME"))
+            .containsEntry("before_text_value", "보존대표")
+            .containsEntry("after_text_value", "테스트대표")
+        assertThat(items.getValue("BASE_ADDRESS"))
+            .containsEntry("before_text_value", "보존 기본주소 보존 상세주소")
+            .containsEntry("after_text_value", "서울특별시 중구 세종대로 110")
+        assertThat(items.values.flatMap { item -> item.values }).doesNotContain("RAW 회사명", "RAW 주소")
+        assertThat(profileProposalCount()).isEqualTo(1L)
+    }
+
+    @Test
+    fun `새 증명서가 현재값과 같아도 이전 partially decided 기본정보 proposal을 aggregate policy로 종료한다`() {
+        val candidate = insertCandidate(fixture, "VERIFIED", attached = true)
+        val companyId = requireNotNull(candidate.companyId)
+        jdbcTemplate.update(
+            "UPDATE companies SET company_name=?,representative_name=?,opening_date=DATE '2020-01-01'," +
+                "base_address=?,detail_address=NULL WHERE id=?",
+            "증명서 테스트건설",
+            "테스트대표",
+            "서울특별시 중구 세종대로 110",
+            companyId,
+        )
+        val previousProposalId = insertPartiallyDecidedBasicProposal(candidate)
+
+        assertThat(completeAccepted(candidate)).isEqualTo(BusinessVerificationCompletionOutcome.APPLIED)
+
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT status FROM company_profile_change_proposals WHERE id=?",
+                String::class.java,
+                previousProposalId,
+            ),
+        ).isEqualTo("DECIDED")
+        val previousItems =
+            jdbcTemplate.queryForList(
+                "SELECT status,superseded_by_document_version_id FROM company_profile_change_proposal_items " +
+                    "WHERE proposal_id=? ORDER BY status",
+                previousProposalId,
+            )
+        assertThat(previousItems.map { it["status"] }).containsExactly("ACCEPTED", "SUPERSEDED")
+        assertThat(previousItems.single { it["status"] == "SUPERSEDED" }["superseded_by_document_version_id"])
+            .isEqualTo(candidate.versionId)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM company_profile_change_proposals WHERE source_document_version_id=?",
+                Long::class.java,
+                candidate.versionId,
+            ),
+        ).isZero()
+    }
+
+    @Test
+    fun `새 증명서 기본정보가 다르면 이전 pending을 supersede하고 새 proposal을 함께 생성한다`() {
+        val candidate = insertCandidate(fixture, "VERIFIED", attached = true)
+        val companyId = requireNotNull(candidate.companyId)
+        val before = companySnapshot(companyId)
+        val previousProposalId = insertPartiallyDecidedBasicProposal(candidate)
+
+        assertThat(completeAccepted(candidate)).isEqualTo(BusinessVerificationCompletionOutcome.APPLIED)
+
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT status FROM company_profile_change_proposals WHERE id=?",
+                String::class.java,
+                previousProposalId,
+            ),
+        ).isEqualTo("DECIDED")
+        val previousItems =
+            jdbcTemplate.queryForList(
+                "SELECT status,superseded_by_document_version_id FROM company_profile_change_proposal_items " +
+                    "WHERE proposal_id=? ORDER BY status",
+                previousProposalId,
+            )
+        assertThat(previousItems.map { it["status"] }).containsExactly("ACCEPTED", "SUPERSEDED")
+        assertThat(previousItems.single { it["status"] == "SUPERSEDED" }["superseded_by_document_version_id"])
+            .isEqualTo(candidate.versionId)
+
+        val newProposal =
+            jdbcTemplate.queryForMap(
+                "SELECT id,status,source_document_id,source_ocr_result_id FROM company_profile_change_proposals " +
+                    "WHERE company_id=? AND source_document_version_id=?",
+                companyId,
+                candidate.versionId,
+            )
+        assertThat(newProposal)
+            .containsEntry("status", "PENDING")
+            .containsEntry("source_document_id", candidate.documentId)
+            .containsEntry("source_ocr_result_id", candidate.ocrResultId)
+        assertThat(
+            jdbcTemplate.queryForList(
+                "SELECT basic_field,status FROM company_profile_change_proposal_items WHERE proposal_id=?",
+                newProposal.getValue("id"),
+            ),
+        ).allSatisfy { item -> assertThat(item["status"]).isEqualTo("PENDING") }
+            .extracting("basic_field")
+            .containsExactlyInAnyOrder("COMPANY_NAME", "REPRESENTATIVE_NAME", "BASE_ADDRESS")
+        val after = companySnapshot(companyId)
+        assertThat(after.filterKeys { it !in setOf("verified_by_document_version_id", "verified_at", "updated_at") })
+            .isEqualTo(before.filterKeys { it !in setOf("verified_by_document_version_id", "verified_at", "updated_at") })
     }
 
     @Test
@@ -955,6 +1086,51 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
         return companyId
     }
 
+    private fun insertPartiallyDecidedBasicProposal(candidate: CandidateFixture): UUID =
+        UUID.randomUUID().also { proposalId ->
+            val companyId = requireNotNull(candidate.companyId)
+            jdbcTemplate.update(
+                "INSERT INTO company_profile_change_proposals(id,company_id,source_type,source_document_id," +
+                    "source_document_version_id,source_ocr_result_id,status,version,detected_at,created_at,updated_at) " +
+                    "VALUES (?,?,'BUSINESS_REGISTRATION_CERTIFICATE',?,?,?,'PARTIALLY_DECIDED',2,?,?,?)",
+                proposalId,
+                companyId,
+                candidate.documentId,
+                candidate.oldVersionId,
+                fixture.ocrResultId,
+                BASE_TIME,
+                BASE_TIME,
+                OCR_COMPLETED_AT,
+            )
+            jdbcTemplate.update(
+                "INSERT INTO company_profile_change_proposal_items(id,proposal_id,company_id,field_type,action,target_key," +
+                    "basic_field,before_text_value,after_text_value,expected_target_version,status,version," +
+                    "decided_by_account_id,decided_at,created_at,updated_at) " +
+                    "VALUES (?,?,?,'BASIC_INFORMATION','UPDATE',?,'COMPANY_NAME','이전 회사','승인 회사',0," +
+                    "'ACCEPTED',2,?,?,?,?)",
+                UUID.randomUUID(),
+                proposalId,
+                companyId,
+                "c".repeat(64),
+                fixture.accountId,
+                OCR_COMPLETED_AT,
+                BASE_TIME,
+                OCR_COMPLETED_AT,
+            )
+            jdbcTemplate.update(
+                "INSERT INTO company_profile_change_proposal_items(id,proposal_id,company_id,field_type,action,target_key," +
+                    "basic_field,before_text_value,after_text_value,expected_target_version,status,version,created_at,updated_at) " +
+                    "VALUES (?,?,?,'BASIC_INFORMATION','UPDATE',?,'REPRESENTATIVE_NAME','이전 대표','대기 대표',0," +
+                    "'PENDING',1,?,?)",
+                UUID.randomUUID(),
+                proposalId,
+                companyId,
+                "d".repeat(64),
+                BASE_TIME,
+                BASE_TIME,
+            )
+        }
+
     private fun enqueueCandidate(candidate: CandidateFixture) {
         assertThat(
             port.enqueueInitial(
@@ -1045,6 +1221,14 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
             ),
         ).isEqualTo("PROCESSING")
     }
+
+    private fun profileProposalCount(): Long =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM company_profile_change_proposals",
+                Long::class.java,
+            ),
+        )
 
     private fun documentPointers(documentId: UUID): Map<String, Any?> =
         jdbcTemplate.queryForMap(

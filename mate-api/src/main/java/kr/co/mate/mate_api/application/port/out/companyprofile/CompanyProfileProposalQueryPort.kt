@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChange
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalStatus
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileBasicInformationField
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryProposalItemType
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import java.math.BigDecimal
@@ -50,6 +51,10 @@ data class CompanyProfileProposalReadModel(
     val sourceRunId: UUID?,
     val detectedAt: OffsetDateTime,
     val items: List<CompanyProfileProposalItemReadModel>,
+    val sourceDocumentId: UUID? = null,
+    val sourceDocumentVersionId: UUID? = null,
+    val sourceDocumentVersionNumber: Int? = null,
+    val sourceIssueDate: LocalDate? = null,
 )
 
 /** target 최신 상태까지 포함하는 proposal item read model이다. */
@@ -91,6 +96,10 @@ sealed interface CompanyProfileProposalTargetReadModel {
     ) : CompanyProfileProposalTargetReadModel
 
     data object IndustryRepresentative : CompanyProfileProposalTargetReadModel
+
+    data class BasicInformation(
+        val basicField: CompanyProfileBasicInformationField,
+    ) : CompanyProfileProposalTargetReadModel
 }
 
 /** before/after/current 값을 family별 typed 형태로 표현한다. */
@@ -116,4 +125,13 @@ sealed interface CompanyProfileProposalValueReadModel {
         val industryId: Long?,
         val industryName: String?,
     ) : CompanyProfileProposalValueReadModel
+
+    data class BasicInformation(
+        val basicInformation: CompanyProfileBasicInformationValueReadModel,
+    ) : CompanyProfileProposalValueReadModel
 }
+
+/** 회사 기본정보 proposal의 현재값 또는 증명서 후보 문자열이다. */
+data class CompanyProfileBasicInformationValueReadModel(
+    val value: String,
+)

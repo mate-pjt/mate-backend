@@ -1,8 +1,10 @@
 package kr.co.mate.mate_api.application.service.companyprofile.proposal
 
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileBasicInformationValueResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalSourceType
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalTargetResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalValueResult
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileBasicInformationValueReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalItemReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalTargetReadModel
@@ -13,6 +15,7 @@ import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChange
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalStatus
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileBasicInformationField
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryProposalItemType
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -116,6 +119,53 @@ class CompanyProfileProposalResultMapperTest {
     }
 
     @Test
+    fun `증명서 기본정보는 문서 revision과 중첩 문자열 값으로 변환한다`() {
+        val documentId = UUID.randomUUID()
+        val versionId = UUID.randomUUID()
+        val issueDate = LocalDate.of(2026, 8, 19)
+        val basic =
+            item(
+                fieldType = CompanyProfileProposalFieldType.BASIC_INFORMATION,
+                target = CompanyProfileProposalTargetReadModel.BasicInformation(CompanyProfileBasicInformationField.COMPANY_NAME),
+                before = basicValue("기존 회사"),
+                after = basicValue("새 회사"),
+                current = basicValue("기존 회사"),
+            )
+        val proposal =
+            CompanyProfileProposalReadModel(
+                proposalId = UUID.randomUUID(),
+                status = CompanyProfileProposalStatus.PENDING,
+                version = 1L,
+                sourceType = "BUSINESS_REGISTRATION_CERTIFICATE",
+                sourceSnapshotId = null,
+                sourceSnapshotDate = null,
+                sourceRunId = null,
+                detectedAt = NOW,
+                items = listOf(basic),
+                sourceDocumentId = documentId,
+                sourceDocumentVersionId = versionId,
+                sourceDocumentVersionNumber = 2,
+                sourceIssueDate = issueDate,
+            )
+
+        val result = mapper.toResult(proposal)
+
+        assertThat(result.source.type).isEqualTo(CompanyProfileProposalSourceType.BUSINESS_REGISTRATION_CERTIFICATE)
+        assertThat(result.source.documentId).isEqualTo(documentId)
+        assertThat(result.source.documentVersionId).isEqualTo(versionId)
+        assertThat(result.source.versionNumber).isEqualTo(2)
+        assertThat(result.source.issueDate).isEqualTo(issueDate)
+        assertThat(result.items.single().target)
+            .isEqualTo(CompanyProfileProposalTargetResult.BasicInformation(CompanyProfileBasicInformationField.COMPANY_NAME))
+        assertThat(result.items.single().afterValue)
+            .isEqualTo(
+                CompanyProfileProposalValueResult.BasicInformation(
+                    CompanyProfileBasicInformationValueResult("새 회사"),
+                ),
+            )
+    }
+
+    @Test
     fun `알 수 없는 proposal source는 persistence 내부 오류로 축약한다`() {
         val error = assertThrows<MateException> { mapper.toResult(proposal("RAW_SOURCE", emptyList())) }
 
@@ -160,6 +210,9 @@ class CompanyProfileProposalResultMapperTest {
         currentValue = current,
         decidedAt = null,
     )
+
+    private fun basicValue(value: String) =
+        CompanyProfileProposalValueReadModel.BasicInformation(CompanyProfileBasicInformationValueReadModel(value))
 
     private companion object {
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-15T00:00:00Z")

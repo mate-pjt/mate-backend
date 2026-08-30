@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChange
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalStatus
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileBasicInformationField
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryProposalItemType
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileProposalDecision
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
@@ -60,6 +61,9 @@ data class LockedCompanyProfileProposal(
     val sourceSnapshotId: UUID?,
     val sourceRunId: UUID?,
     val sourceStepId: UUID?,
+    val sourceDocumentId: UUID? = null,
+    val sourceDocumentVersionId: UUID? = null,
+    val sourceOcrResultId: UUID? = null,
 )
 
 /** 결정 transaction이 잠근 item의 typed target/source 값이다. */
@@ -92,6 +96,9 @@ data class LockedCompanyProfileProposalItem(
     val beforeRepresentativeIndustryId: Long?,
     val afterRepresentativeIndustryId: Long?,
     val sourceIndustryObservationId: Long?,
+    val basicField: CompanyProfileBasicInformationField? = null,
+    val beforeTextValue: String? = null,
+    val afterTextValue: String? = null,
 ) {
     override fun toString(): String =
         "LockedCompanyProfileProposalItem(id=$id, version=$version, fieldType=$fieldType, status=$status, values=[REDACTED])"

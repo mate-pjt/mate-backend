@@ -4,6 +4,8 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePro
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalReadPage
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalReadQuery
+import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_REGISTRATION_OCR_RESULTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_CHANGE_PROPOSALS
 import kr.co.mate.mate_api.generated.jooq.tables.references.PROCUREMENT_COMPANY_REPORT_SNAPSHOTS
 import kr.co.mate.mate_api.global.exception.CompanyProfileProposalErrorCode
@@ -30,10 +32,21 @@ class CompanyProfileProposalQueryPersistenceAdapter(
                 .select(
                     COMPANY_PROFILE_CHANGE_PROPOSALS.asterisk(),
                     PROCUREMENT_COMPANY_REPORT_SNAPSHOTS.SNAPSHOT_DATE,
+                    COMPANY_DOCUMENT_VERSIONS.VERSION_NUMBER,
+                    BUSINESS_REGISTRATION_OCR_RESULTS.ISSUE_DATE,
                 ).from(COMPANY_PROFILE_CHANGE_PROPOSALS)
                 .leftJoin(PROCUREMENT_COMPANY_REPORT_SNAPSHOTS)
                 .on(PROCUREMENT_COMPANY_REPORT_SNAPSHOTS.ID.eq(COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_SNAPSHOT_ID))
-                .where(condition)
+                .leftJoin(COMPANY_DOCUMENT_VERSIONS)
+                .on(COMPANY_DOCUMENT_VERSIONS.ID.eq(COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_DOCUMENT_VERSION_ID))
+                .and(COMPANY_DOCUMENT_VERSIONS.DOCUMENT_ID.eq(COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_DOCUMENT_ID))
+                .leftJoin(BUSINESS_REGISTRATION_OCR_RESULTS)
+                .on(BUSINESS_REGISTRATION_OCR_RESULTS.ID.eq(COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_OCR_RESULT_ID))
+                .and(
+                    BUSINESS_REGISTRATION_OCR_RESULTS.VERSION_ID.eq(
+                        COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_DOCUMENT_VERSION_ID,
+                    ),
+                ).where(condition)
                 .orderBy(
                     COMPANY_PROFILE_CHANGE_PROPOSALS.DETECTED_AT.desc(),
                     COMPANY_PROFILE_CHANGE_PROPOSALS.ID.desc(),
@@ -54,10 +67,21 @@ class CompanyProfileProposalQueryPersistenceAdapter(
             .select(
                 COMPANY_PROFILE_CHANGE_PROPOSALS.asterisk(),
                 PROCUREMENT_COMPANY_REPORT_SNAPSHOTS.SNAPSHOT_DATE,
+                COMPANY_DOCUMENT_VERSIONS.VERSION_NUMBER,
+                BUSINESS_REGISTRATION_OCR_RESULTS.ISSUE_DATE,
             ).from(COMPANY_PROFILE_CHANGE_PROPOSALS)
             .leftJoin(PROCUREMENT_COMPANY_REPORT_SNAPSHOTS)
             .on(PROCUREMENT_COMPANY_REPORT_SNAPSHOTS.ID.eq(COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_SNAPSHOT_ID))
-            .where(COMPANY_PROFILE_CHANGE_PROPOSALS.COMPANY_ID.eq(companyId))
+            .leftJoin(COMPANY_DOCUMENT_VERSIONS)
+            .on(COMPANY_DOCUMENT_VERSIONS.ID.eq(COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_DOCUMENT_VERSION_ID))
+            .and(COMPANY_DOCUMENT_VERSIONS.DOCUMENT_ID.eq(COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_DOCUMENT_ID))
+            .leftJoin(BUSINESS_REGISTRATION_OCR_RESULTS)
+            .on(BUSINESS_REGISTRATION_OCR_RESULTS.ID.eq(COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_OCR_RESULT_ID))
+            .and(
+                BUSINESS_REGISTRATION_OCR_RESULTS.VERSION_ID.eq(
+                    COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_DOCUMENT_VERSION_ID,
+                ),
+            ).where(COMPANY_PROFILE_CHANGE_PROPOSALS.COMPANY_ID.eq(companyId))
             .and(COMPANY_PROFILE_CHANGE_PROPOSALS.ID.eq(proposalId))
             .fetchOne { header -> mapProposal(header) }
 

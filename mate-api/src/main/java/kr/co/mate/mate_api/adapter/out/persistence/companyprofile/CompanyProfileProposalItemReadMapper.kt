@@ -1,11 +1,15 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileBasicInformationValueReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalItemReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalTargetReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalValueReadModel
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChangeAction
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileBasicInformationField
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileBasicInformationValuePolicy
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_REPRESENTATIVE_STATES
@@ -65,6 +69,10 @@ class CompanyProfileProposalItemReadMapper {
                     enumValue(record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.CERTIFICATION_TYPE]),
                 )
             CompanyProfileProposalFieldType.INDUSTRY -> industryTarget(record, aliases)
+            CompanyProfileProposalFieldType.BASIC_INFORMATION ->
+                CompanyProfileProposalTargetReadModel.BasicInformation(
+                    enumValue(record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.BASIC_FIELD]),
+                )
         }
 
     private fun industryTarget(
@@ -93,7 +101,24 @@ class CompanyProfileProposalItemReadMapper {
             CompanyProfileProposalFieldType.CAPABILITY_AMOUNT -> capabilityValue(record, before)
             CompanyProfileProposalFieldType.PUBLIC_CERTIFICATION -> certificationValue(record, before)
             CompanyProfileProposalFieldType.INDUSTRY -> industryValue(record, before, aliases)
+            CompanyProfileProposalFieldType.BASIC_INFORMATION -> basicInformationValue(record, before)
         }
+    }
+
+    /** 제안 row의 회사 기본정보 문자열을 family wrapper가 있는 read model로 변환한다. */
+    private fun basicInformationValue(
+        record: Record,
+        before: Boolean,
+    ): CompanyProfileProposalValueReadModel.BasicInformation {
+        val value =
+            if (before) {
+                record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.BEFORE_TEXT_VALUE]
+            } else {
+                record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.AFTER_TEXT_VALUE]
+            }
+        return CompanyProfileProposalValueReadModel.BasicInformation(
+            CompanyProfileBasicInformationValueReadModel(required(value)),
+        )
     }
 
     private fun certificationValue(
@@ -180,6 +205,7 @@ class CompanyProfileProposalItemReadMapper {
                     record[COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VERSION]
                         ?: 0L
                 }
+            CompanyProfileProposalFieldType.BASIC_INFORMATION -> 0L
         }
 
     private fun currentValue(
@@ -200,7 +226,27 @@ class CompanyProfileProposalItemReadMapper {
                         record[aliases.currentRepresentativeIndustry.NAME],
                     )
                 }
+            CompanyProfileProposalFieldType.BASIC_INFORMATION -> currentBasicInformation(record)
         }
+
+    /** 회사 row의 최신 기본정보를 proposal target과 같은 문자열 표현으로 읽는다. */
+    private fun currentBasicInformation(record: Record): CompanyProfileProposalValueReadModel.BasicInformation? {
+        val field = enumValue<CompanyProfileBasicInformationField>(record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.BASIC_FIELD])
+        val value =
+            when (field) {
+                CompanyProfileBasicInformationField.COMPANY_NAME -> record[COMPANIES.COMPANY_NAME]
+                CompanyProfileBasicInformationField.REPRESENTATIVE_NAME -> record[COMPANIES.REPRESENTATIVE_NAME]
+                CompanyProfileBasicInformationField.OPENING_DATE -> record[COMPANIES.OPENING_DATE]?.toString()
+                CompanyProfileBasicInformationField.BASE_ADDRESS ->
+                    CompanyProfileBasicInformationValuePolicy.fullAddress(
+                        record[COMPANIES.BASE_ADDRESS],
+                        record[COMPANIES.DETAIL_ADDRESS],
+                    )
+            } ?: return null
+        return CompanyProfileProposalValueReadModel.BasicInformation(
+            CompanyProfileBasicInformationValueReadModel(value),
+        )
+    }
 
     private fun currentCapability(record: Record): CompanyProfileProposalValueReadModel? =
         if (record[COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.IS_ACTIVE] == true) {

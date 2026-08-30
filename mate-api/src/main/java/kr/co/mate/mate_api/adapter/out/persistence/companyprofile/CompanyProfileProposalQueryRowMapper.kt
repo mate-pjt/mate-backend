@@ -3,7 +3,10 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalReadModel
 import kr.co.mate.mate_api.generated.jooq.tables.CompanyIndustries
 import kr.co.mate.mate_api.generated.jooq.tables.Industries
+import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_REGISTRATION_OCR_RESULTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_REPRESENTATIVE_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_CHANGE_PROPOSALS
@@ -36,6 +39,10 @@ class CompanyProfileProposalQueryRowMapper(
             sourceRunId = record[COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_RUN_ID],
             detectedAt = required(record[COMPANY_PROFILE_CHANGE_PROPOSALS.DETECTED_AT]),
             items = emptyList(),
+            sourceDocumentId = record[COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_DOCUMENT_ID],
+            sourceDocumentVersionId = record[COMPANY_PROFILE_CHANGE_PROPOSALS.SOURCE_DOCUMENT_VERSION_ID],
+            sourceDocumentVersionNumber = record[COMPANY_DOCUMENT_VERSIONS.VERSION_NUMBER],
+            sourceIssueDate = record[BUSINESS_REGISTRATION_OCR_RESULTS.ISSUE_DATE],
         )
 
     fun findItems(proposalId: UUID): List<kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalItemReadModel> {
@@ -66,7 +73,15 @@ class CompanyProfileProposalQueryRowMapper(
                 COMPANY_INDUSTRIES.DELETED_AT,
                 COMPANY_INDUSTRY_REPRESENTATIVE_STATES.REPRESENTATIVE_STATUS,
                 COMPANY_INDUSTRY_REPRESENTATIVE_STATES.VERSION,
+                COMPANIES.COMPANY_NAME,
+                COMPANIES.REPRESENTATIVE_NAME,
+                COMPANIES.OPENING_DATE,
+                COMPANIES.BASE_ADDRESS,
+                COMPANIES.DETAIL_ADDRESS,
             ).from(COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS)
+            .join(COMPANIES)
+            .on(COMPANIES.ID.eq(COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.COMPANY_ID))
+            .and(COMPANIES.DELETED_AT.isNull)
             .leftJoin(aliases.displayIndustry)
             .on(aliases.displayIndustry.ID.eq(COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.DISPLAY_INDUSTRY_ID))
             .leftJoin(aliases.membershipIndustry)

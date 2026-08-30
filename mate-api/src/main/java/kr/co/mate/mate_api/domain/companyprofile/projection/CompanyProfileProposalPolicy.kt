@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.domain.companyprofile.projection
 
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileBasicInformationField
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
@@ -20,6 +21,9 @@ object CompanyProfileProposalPolicy {
 
     /** 회사별 단일 representative-state proposal target key를 만든다. */
     fun industryRepresentativeTargetKey(): String = sha256("industry-representative-state")
+
+    /** 회사 법적 기본정보 필드를 다른 proposal family와 충돌하지 않는 target key로 만든다. */
+    fun basicInformationTargetKey(field: CompanyProfileBasicInformationField): String = sha256("basic-information:${field.name}")
 
     /** PENDING이 없을 때 PENDING 계열 aggregate 상태가 남지 않게 item 상태를 집계한다. */
     fun aggregateStatus(statuses: List<CompanyProfileProposalItemStatus>): CompanyProfileProposalStatus {

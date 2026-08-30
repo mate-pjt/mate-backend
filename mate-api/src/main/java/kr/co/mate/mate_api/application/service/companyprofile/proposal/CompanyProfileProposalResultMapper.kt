@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.companyprofile.proposal
 
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileBasicInformationValueResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileChangeProposalItemResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileChangeProposalResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalSourceResult
@@ -28,6 +29,10 @@ class CompanyProfileProposalResultMapper {
                     snapshotId = value.sourceSnapshotId,
                     snapshotDate = value.sourceSnapshotDate,
                     runId = value.sourceRunId,
+                    documentId = value.sourceDocumentId,
+                    documentVersionId = value.sourceDocumentVersionId,
+                    versionNumber = value.sourceDocumentVersionNumber,
+                    issueDate = value.sourceIssueDate,
                 ),
             detectedAt = value.detectedAt,
             items = value.items.map(::toItem),
@@ -68,6 +73,8 @@ class CompanyProfileProposalResultMapper {
                 )
             CompanyProfileProposalTargetReadModel.IndustryRepresentative ->
                 CompanyProfileProposalTargetResult.IndustryRepresentative
+            is CompanyProfileProposalTargetReadModel.BasicInformation ->
+                CompanyProfileProposalTargetResult.BasicInformation(value.basicField)
         }
 
     private fun proposalValue(value: CompanyProfileProposalValueReadModel): CompanyProfileProposalValueResult =
@@ -87,6 +94,10 @@ class CompanyProfileProposalResultMapper {
                     value.status,
                     value.industryId,
                     value.industryName,
+                )
+            is CompanyProfileProposalValueReadModel.BasicInformation ->
+                CompanyProfileProposalValueResult.BasicInformation(
+                    CompanyProfileBasicInformationValueResult(value.basicInformation.value),
                 )
         }
 

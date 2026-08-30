@@ -31,6 +31,7 @@ enum class CompanyProfileProposalFieldType {
     CAPABILITY_AMOUNT,
     PUBLIC_CERTIFICATION,
     INDUSTRY,
+    BASIC_INFORMATION,
 }
 
 /** 회사 profile 변경 제안 항목의 독립 결정 상태다. */
