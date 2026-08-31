@@ -13,7 +13,6 @@ import kr.co.mate.mate_api.application.service.bid.BidNoticeDisplayMetadataPolic
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelection
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionQuery
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.common.vo.Money
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -23,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
 
-/** 현재 공고의 선택 범위와 source facts로 관련 최근공고 exact-match Slice를 조합한다. */
+/** 기준 공고의 선택 범위와 공식 업종·품목으로 현재 참여 가능한 관련 공고 목록을 조합한다. */
 @Service
 @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 class RelatedBidNoticeQueryService(
@@ -32,7 +31,7 @@ class RelatedBidNoticeQueryService(
     private val candidateQueryPort: RelatedBidNoticeCandidateQueryPort,
     private val clock: Clock,
 ) : RelatedBidNoticeQueryUseCase {
-    /** source 종료 정책과 relation fallback을 적용한 뒤 DB가 선별한 target Slice를 반환한다. */
+    /** 기준 공고가 삭제됐는지만 확인하고, 저장된 업종·품목을 사용해 진행 중인 후보를 조회한다. */
     override fun get(query: RelatedBidNoticeQuery): RelatedBidNoticeResult {
         validate(query)
         val sourceState =
@@ -49,7 +48,6 @@ class RelatedBidNoticeQueryService(
             )
         validateIdentity(sourceState, selection)
         val requestedAt = OffsetDateTime.now(clock)
-        if (sourceState.isEndedAt(requestedAt)) return emptyResult(query)
 
         val sourceFacts =
             sourceFactsPort.findMatchFacts(
@@ -89,10 +87,6 @@ class RelatedBidNoticeQueryService(
             is BidNoticeClassificationSelection.AllClassifications -> null
             is BidNoticeClassificationSelection.SelectedClassification -> classification.bidClsfcNo
         }
-
-    /** missing과 구분해 삭제·취소·마감된 source가 정상적인 빈 Slice가 되도록 판정한다. */
-    private fun RelatedBidNoticeSourceStateReadModel.isEndedAt(requestedAt: OffsetDateTime): Boolean =
-        status == BidNoticeStatus.CANCELLED || (bidEndAt != null && !bidEndAt.isAfter(requestedAt))
 
     /** lifecycle 조회와 기존 분류 resolver가 같은 공고 snapshot을 가리키는지 검산한다. */
     private fun validateIdentity(
