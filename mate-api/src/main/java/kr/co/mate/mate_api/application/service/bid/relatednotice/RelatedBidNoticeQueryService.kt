@@ -31,8 +31,8 @@ class RelatedBidNoticeQueryService(
     private val candidateQueryPort: RelatedBidNoticeCandidateQueryPort,
     private val clock: Clock,
 ) : RelatedBidNoticeQueryUseCase {
-    /** 기준 공고가 삭제됐는지만 확인하고, 저장된 업종·품목을 사용해 진행 중인 후보를 조회한다. */
     override fun get(query: RelatedBidNoticeQuery): RelatedBidNoticeResult {
+        // 요청값과 기준 공고를 확인하고, 삭제된 공고는 비교 기준에서 제외한다.
         validate(query)
         val sourceState =
             sourceFactsPort.findState(query.bidNoticeId)
@@ -42,6 +42,7 @@ class RelatedBidNoticeQueryService(
                 )
         if (sourceState.deletedAt != null) return emptyResult(query)
 
+        // 화면에서 선택한 물품 분류가 실제 기준 공고에 속하는지 확인한다.
         val selection =
             selectionResolver.resolve(
                 BidNoticeClassificationSelectionQuery(query.bidNoticeId, query.bidClsfcNo),
@@ -49,6 +50,7 @@ class RelatedBidNoticeQueryService(
         validateIdentity(sourceState, selection)
         val requestedAt = OffsetDateTime.now(clock)
 
+        // 공식 업종·품목을 읽어 이번 조회에서 사용할 한 종류의 비교 기준을 결정한다.
         val sourceFacts =
             sourceFactsPort.findMatchFacts(
                 RelatedBidNoticeSourceFactsQuery(
@@ -60,6 +62,8 @@ class RelatedBidNoticeQueryService(
         val decision =
             RelatedBidNoticeRelationPolicy.decide(selection.businessType, sourceFacts)
                 ?: return emptyResult(query)
+
+        // 현재 시각을 전달해 아직 참여 가능한 공고만 최신 상태로 조회한다.
         val slice =
             candidateQueryPort.findSlice(
                 RelatedBidNoticeCandidateQuery(
@@ -80,7 +84,7 @@ class RelatedBidNoticeQueryService(
         )
     }
 
-    /** 구매품목 source 범위가 지원하는 all/selected classification을 persistence query로 바꾼다. */
+    /** 하나의 분류를 선택하면 그 번호를, 공고 전체나 전체 분류를 선택하면 모든 품목을 뜻하는 null을 반환한다. */
     private fun BidNoticeClassificationSelection.selectedBidClsfcNo(): String? =
         when (this) {
             is BidNoticeClassificationSelection.Notice -> null
@@ -88,7 +92,7 @@ class RelatedBidNoticeQueryService(
             is BidNoticeClassificationSelection.SelectedClassification -> classification.bidClsfcNo
         }
 
-    /** lifecycle 조회와 기존 분류 resolver가 같은 공고 snapshot을 가리키는지 검산한다. */
+    /** 저장 상태와 분류 선택이 같은 공고·업무 유형을 가리키는지 확인해 서로 다른 조회 결과가 섞이지 않게 한다. */
     private fun validateIdentity(
         sourceState: RelatedBidNoticeSourceStateReadModel,
         selection: BidNoticeClassificationSelection,
@@ -101,7 +105,7 @@ class RelatedBidNoticeQueryService(
         }
     }
 
-    /** jOOQ offset에 안전한 기존 공개 목록 범위로 application query를 제한한다. */
+    /** 공고 ID와 0부터 시작하는 페이지, 1~100개의 목록 크기, DB가 처리할 수 있는 조회 범위를 검사한다. */
     private fun validate(query: RelatedBidNoticeQuery) {
         if (
             query.bidNoticeId <= 0L ||
@@ -122,7 +126,7 @@ class RelatedBidNoticeQueryService(
             hasNext = false,
         )
 
-    /** persistence 카드 사실을 application의 시간대와 금액 값 객체로 변환한다. */
+    /** 저장된 시각을 서비스 시간대로 맞추고 추정가격·부가세를 상세 화면과 같은 사업금액으로 계산한다. */
     private fun toResultItem(item: RelatedBidNoticeCandidateSliceReadModel.Item): RelatedBidNoticeResult.Item {
         val estimatedPrice = item.estimatedPrice?.let(Money::wons)
         val vatAmount = item.vatAmount?.let(Money::wons)

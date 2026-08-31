@@ -2,15 +2,16 @@ package kr.co.mate.mate_api.application.port.input.bid.relatednotice
 
 import kr.co.mate.mate_api.global.exception.MateException
 
-/** 과거 공고를 포함한 공개 공고 상세에서 현재 참여 가능한 같은 업종·품목 공고를 조회한다. */
+/** 공개 공고 상세에서 기준 공고와 업종·품목이 같고 현재 참여 가능한 공고를 조회한다. */
 fun interface RelatedBidNoticeQueryUseCase {
     /**
-     * 저장된 기준 공고 또는 선택 분류의 업종·품목을 사용해 요청 시점에 진행 중인 관련 공고를 반환한다.
-     * 기준 공고가 마감되거나 취소됐어도 조회하며, 삭제됐거나 일치 기준이 없으면 빈 목록을 반환한다.
+     * 기준 공고는 추천 대상이 아니라 업종·품목을 비교하는 기준이므로 마감되거나 취소됐어도 사용할 수 있다.
+     * 반면 추천 결과는 지금 참여할 공고를 안내하므로 요청 시점에 진행 중인 공고만 포함한다.
+     * 삭제된 기준 공고나 비교할 업종·품목이 없는 공고는 관련공고를 판단할 수 없어 빈 목록을 반환한다.
      *
-     * @param query 기준 공고, 선택 분류와 조회할 목록 범위
-     * @return 현재 참여 가능한 관련 공고와 다음 목록 존재 여부
-     * @throws MateException 기준 공고·선택 분류가 없거나 목록 범위가 올바르지 않은 경우
+     * @param query 비교 기준 공고 ID, 선택한 물품 분류와 0부터 시작하는 페이지·1~100개의 목록 크기
+     * @return 현재 참여 가능한 관련공고와 다음 페이지 존재 여부. 비교 기준이 없으면 빈 목록
+     * @throws MateException 기준 공고나 선택 분류가 없거나 공고 ID·페이지 범위가 올바르지 않은 경우
      */
     fun get(query: RelatedBidNoticeQuery): RelatedBidNoticeResult
 }
