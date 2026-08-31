@@ -145,23 +145,35 @@ class RelatedBidNoticeQueryServiceTest {
     }
 
     @Test
-    @DisplayName("삭제·취소·기준시각에 마감된 source는 분류나 후보를 읽지 않고 빈 Slice다")
-    fun inactiveSource_returnsEmptySlice() {
-        val inactiveStates =
+    @DisplayName("삭제된 기준 공고는 분류나 후보를 읽지 않고 빈 Slice다")
+    fun deletedSource_returnsEmptySlice() {
+        val source = FakeSourceFactsPort(state(BidType.GOODS, deletedAt = NOW.minusMinutes(1)), facts())
+        val candidates = FakeCandidatePort(candidateSlice())
+
+        val result = service(BidType.GOODS, source = source, candidates = candidates).get(RelatedBidNoticeQuery(1L))
+
+        assertThat(result.items).isEmpty()
+        assertThat(candidates.query).isNull()
+    }
+
+    @Test
+    @DisplayName("마감·취소된 기준 공고도 공식 식별값으로 진행 중 후보를 조회한다")
+    fun endedSource_queriesActiveCandidates() {
+        val endedStates =
             listOf(
-                state(BidType.GOODS, deletedAt = NOW.minusMinutes(1)),
                 state(BidType.GOODS, status = BidNoticeStatus.CANCELLED),
                 state(BidType.GOODS, bidEndAt = NOW),
             )
 
-        inactiveStates.forEach { state ->
+        endedStates.forEach { state ->
             val source = FakeSourceFactsPort(state, facts(items = listOf(item(classification = "I"))))
             val candidates = FakeCandidatePort(candidateSlice())
 
             val result = service(BidType.GOODS, source = source, candidates = candidates).get(RelatedBidNoticeQuery(1L))
 
-            assertThat(result.items).isEmpty()
-            assertThat(candidates.query).isNull()
+            assertThat(result.relationType).isEqualTo(RelatedBidNoticeRelationType.ITEM_CLASSIFICATION)
+            assertThat(result.items).hasSize(1)
+            assertThat(candidates.query?.requestedAt).isEqualTo(NOW)
         }
     }
 
