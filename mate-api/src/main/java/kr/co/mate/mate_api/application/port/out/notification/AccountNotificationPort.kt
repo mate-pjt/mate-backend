@@ -3,21 +3,66 @@ package kr.co.mate.mate_api.application.port.out.notification
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import java.time.OffsetDateTime
 
+/** 계정 알림의 사건 단위 저장, 목록 조회, 단건 조회와 읽음 전이를 제공한다. */
 interface AccountNotificationPort {
+    /**
+     * 지정한 계정들에 동일한 알림 사건을 저장한다.
+     *
+     * @param command 수신 계정, 원인 자원, 사건 중복 제거 key, 표시 snapshot과 생성 시각
+     *
+     * 계정과 deduplication key가 같은 행은 다시 생성하지 않는다.
+     */
     fun insert(command: AccountNotificationInsertCommand)
 
+    /**
+     * 한 계정의 알림을 최신순으로 조회한다.
+     *
+     * @param query 계정, 0 기반 페이지 정보와 미확인 알림 한정 여부
+     * @return 요청 조건의 페이지, 조건에 맞는 전체 수와 필터와 무관한 미확인 수
+     */
     fun findPage(query: AccountNotificationPageReadQuery): AccountNotificationPageReadModel
 
+    /**
+     * 알림 ID로 저장된 사건을 조회한다.
+     *
+     * @param notificationId 조회할 알림 ID
+     * @return 저장된 알림. 존재하지 않으면 null이다.
+     *
+     * 이 경계는 계정 소유권을 판정하지 않으므로 호출자가 반환 행의 accountId를 확인해야 한다.
+     */
     fun findById(notificationId: Long): AccountNotificationRecord?
 
+    /**
+     * 아직 읽지 않은 소유 계정의 알림에 최초 읽음 시각을 기록한다.
+     *
+     * @param command 알림·계정 ID와 서버에서 확정한 읽음 시각
+     * @return 이번 호출이 읽음 상태를 변경했으면 true, 대상이 없거나 이미 읽었으면 false
+     */
     fun markRead(command: AccountNotificationMarkReadCommand): Boolean
 }
 
+/**
+ * 여러 계정에 저장할 하나의 알림 사건이다.
+ *
+ * @property accountIds 알림을 받을 계정 ID 집합
+ * @property type 알림 사건의 종류
+ * @property resourceId 알림 원인이 된 자원 ID
+ * @property createdAt 사건이 발생한 서버 시각
+ * @property deduplicationKey 같은 계정에서 동일 사건인지 판정하는 key. 생략하면 기존 type+resource 멱등성을 유지하며,
+ * 서로 다른 key를 지정하면 type과 resource가 같아도 별도 사건으로 저장한다.
+ * @property titleSnapshot 사건 발생 당시 확정한 제목. 작성자가 제공하지 않으면 null이다.
+ * @property bodySnapshot 사건 발생 당시 확정한 본문. 작성자가 제공하지 않으면 null이다.
+ * @property actionPathSnapshot 사건 발생 당시 확정한 앱 내부 절대 경로. 이동 대상이 없으면 null이다.
+ */
 data class AccountNotificationInsertCommand(
     val accountIds: Set<Long>,
     val type: AccountNotificationType,
     val resourceId: Long,
     val createdAt: OffsetDateTime,
+    val deduplicationKey: String = "${type.name}:$resourceId",
+    val titleSnapshot: String? = null,
+    val bodySnapshot: String? = null,
+    val actionPathSnapshot: String? = null,
 )
 
 data class AccountNotificationPageReadQuery(
@@ -33,11 +78,21 @@ data class AccountNotificationPageReadModel(
     val unreadCount: Long,
 )
 
+/**
+ * 저장된 알림 사건과 표시 snapshot이다.
+ *
+ * snapshot은 원본 자원이 나중에 바뀌어도 알림 생성 당시 내용을 유지하며, 기존 작성자가 값을 남기지 않았으면 null일 수 있다.
+ * readAt이 null이면 아직 읽지 않은 알림이다.
+ */
 data class AccountNotificationRecord(
     val id: Long,
     val accountId: Long,
     val type: AccountNotificationType,
     val resourceId: Long,
+    val deduplicationKey: String,
+    val titleSnapshot: String?,
+    val bodySnapshot: String?,
+    val actionPathSnapshot: String?,
     val createdAt: OffsetDateTime,
     val readAt: OffsetDateTime?,
 )

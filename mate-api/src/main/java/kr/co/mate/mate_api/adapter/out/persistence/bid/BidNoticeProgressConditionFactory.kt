@@ -13,13 +13,21 @@ import java.time.OffsetDateTime
 /** 기존 공고 목록과 분류 행 목록이 같은 진행 상태 판정을 사용하게 한다. */
 @Component
 class BidNoticeProgressConditionFactory {
-    /** 조회 시각을 기준으로 요청한 진행 상태에 해당하는 공고 조건을 만든다. */
+    /**
+     * 조회 시각을 기준으로 요청한 진행 상태에 해당하는 공고 조건을 만든다.
+     *
+     * @param state 조회할 공고 진행 상태
+     * @param requestedAt 시작·마감 여부를 판정할 단일 기준 시각
+     * @return 요청한 진행 상태에 해당하는 공고만 선택하는 조건
+     *
+     * 취소와 결과 발표를 먼저 제외한 뒤 예정·진행·마감을 판정해 한 공고가 서로 충돌하는 진행 상태로 해석되지 않게 한다.
+     */
     fun condition(
         state: BidNoticeProgressState,
         requestedAt: OffsetDateTime,
     ): Condition {
         val cancelled = BID_NOTICES.STATUS.eq(BidNoticeStatus.CANCELLED.name)
-        val resultAvailable = resultAvailable()
+        val resultAvailable = resultAvailableCondition()
         val notCancelledWithoutResult = cancelled.not().and(resultAvailable.not())
         val notStarted = BID_NOTICES.BID_BEGIN_DATE.isNotNull.and(BID_NOTICES.BID_BEGIN_DATE.gt(requestedAt))
         val started = BID_NOTICES.BID_BEGIN_DATE.isNull.or(BID_NOTICES.BID_BEGIN_DATE.le(requestedAt))
@@ -38,8 +46,12 @@ class BidNoticeProgressConditionFactory {
         }
     }
 
-    /** 결과 발표로 보는 상태가 하나라도 저장된 공고인지 확인한다. */
-    private fun resultAvailable(): Condition =
+    /**
+     * 기존 공고 목록과 다른 조회가 공유할 결과 발표 조건을 만든다.
+     *
+     * @return 삭제되지 않은 개찰·낙찰 결과 중 결과 발표 상태가 하나라도 존재하는 공고 조건
+     */
+    internal fun resultAvailableCondition(): Condition =
         DSL.exists(
             DSL
                 .selectOne()

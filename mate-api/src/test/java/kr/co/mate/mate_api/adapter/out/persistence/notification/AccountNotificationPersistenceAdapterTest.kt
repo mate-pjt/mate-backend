@@ -72,6 +72,71 @@ class AccountNotificationPersistenceAdapterTest {
         assertThat(unread.content.single().resourceId).isEqualTo(200L)
     }
 
+    @Test
+    fun `explicit keys preserve separate events and their delivery snapshots`() {
+        port.insert(
+            AccountNotificationInsertCommand(
+                setOf(accountId),
+                AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_RECEIVED,
+                100L,
+                NOW,
+                deduplicationKey = "membership-request:100:submitted",
+                titleSnapshot = "새 소속 신청",
+                bodySnapshot = "확인이 필요한 신청이 있습니다.",
+                actionPathSnapshot = "/company/membership-requests/100",
+            ),
+        )
+        port.insert(
+            AccountNotificationInsertCommand(
+                setOf(accountId),
+                AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_RECEIVED,
+                100L,
+                NOW.plusSeconds(1),
+                deduplicationKey = "membership-request:100:reminded",
+            ),
+        )
+
+        val page = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false))
+
+        assertThat(page.totalElements).isEqualTo(2L)
+        assertThat(page.content.map { it.deduplicationKey })
+            .containsExactly("membership-request:100:reminded", "membership-request:100:submitted")
+        assertThat(page.content.last().titleSnapshot).isEqualTo("새 소속 신청")
+        assertThat(page.content.last().bodySnapshot).isEqualTo("확인이 필요한 신청이 있습니다.")
+        assertThat(page.content.last().actionPathSnapshot).isEqualTo("/company/membership-requests/100")
+    }
+
+    @Test
+    fun `the same event key is deduplicated independently for each account`() {
+        val otherAccountId =
+            requireNotNull(
+                jdbc.queryForObject(
+                    "INSERT INTO accounts (email, status) VALUES ('notification-other@example.com', 'ACTIVE') RETURNING id",
+                    Long::class.java,
+                ),
+            )
+        val event =
+            AccountNotificationInsertCommand(
+                setOf(accountId, otherAccountId),
+                AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_RECEIVED,
+                100L,
+                NOW,
+                deduplicationKey = "membership-request:100:submitted",
+            )
+
+        port.insert(event)
+        port.insert(event)
+
+        assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM account_notifications WHERE deduplication_key='membership-request:100:submitted'",
+                Int::class.java,
+            ),
+        ).isEqualTo(2)
+        assertThat(port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false)).totalElements).isEqualTo(1)
+        assertThat(port.findPage(AccountNotificationPageReadQuery(otherAccountId, 0, 20, false)).totalElements).isEqualTo(1)
+    }
+
     private companion object {
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-26T00:00:00Z")
     }

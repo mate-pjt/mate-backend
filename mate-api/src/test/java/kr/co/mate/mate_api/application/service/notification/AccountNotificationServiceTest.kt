@@ -36,8 +36,37 @@ class AccountNotificationServiceTest {
         val result = service.findPage(MyAccountNotificationPageQuery(ACCOUNT_ID, 0, 20, true))
 
         assertThat(result.content).hasSize(1)
+        assertThat(result.content.single().titleSnapshot).isNull()
+        assertThat(result.content.single().bodySnapshot).isNull()
+        assertThat(result.content.single().actionPathSnapshot).isNull()
         assertThat(result.totalElements).isEqualTo(1L)
         assertThat(result.unreadCount).isEqualTo(4L)
+    }
+
+    @Test
+    fun `page preserves non-null delivery snapshots in the service result`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        val query = AccountNotificationPageReadQuery(ACCOUNT_ID, 0, 20, false)
+        `when`(notifications.findPage(query)).thenReturn(
+            AccountNotificationPageReadModel(
+                listOf(
+                    notification(
+                        titleSnapshot = "소속 신청 승인",
+                        bodySnapshot = "요청한 소속 신청이 승인되었습니다.",
+                        actionPathSnapshot = "/companies/88/memberships",
+                    ),
+                ),
+                1L,
+                0L,
+            ),
+        )
+
+        val result = service.findPage(MyAccountNotificationPageQuery(ACCOUNT_ID, 0, 20, false))
+
+        val item = result.content.single()
+        assertThat(item.titleSnapshot).isEqualTo("소속 신청 승인")
+        assertThat(item.bodySnapshot).isEqualTo("요청한 소속 신청이 승인되었습니다.")
+        assertThat(item.actionPathSnapshot).isEqualTo("/companies/88/memberships")
     }
 
     @Test
@@ -69,15 +98,22 @@ class AccountNotificationServiceTest {
             null,
         )
 
-    private fun notification() =
-        AccountNotificationRecord(
-            NOTIFICATION_ID,
-            ACCOUNT_ID,
-            AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_APPROVED,
-            88L,
-            NOW.minusMinutes(1),
-            null,
-        )
+    private fun notification(
+        titleSnapshot: String? = null,
+        bodySnapshot: String? = null,
+        actionPathSnapshot: String? = null,
+    ) = AccountNotificationRecord(
+        NOTIFICATION_ID,
+        ACCOUNT_ID,
+        AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_APPROVED,
+        88L,
+        "COMPANY_MEMBERSHIP_REQUEST_APPROVED:88",
+        titleSnapshot,
+        bodySnapshot,
+        actionPathSnapshot,
+        NOW.minusMinutes(1),
+        null,
+    )
 
     private companion object {
         const val ACCOUNT_ID = 10L
