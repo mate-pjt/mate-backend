@@ -27,7 +27,7 @@ Report every row as `PASS`, `FAIL`, or `N/A` with concrete evidence. `N/A` requi
 | Data and invariants | Null/state semantics, identity, idempotency, freshness, count equations, DB constraints, and application validation express the same contract. |
 | Failure and lifecycle | Error translation, transaction boundary, locking, retry, concurrency, timeout, and resource ownership cover every path introduced by the diff. |
 | External and framework contract | Actual external fields and framework binding, numeric, enum, duration, redirect, serialization, and generated-code behavior were verified instead of inferred. |
-| Function documentation | Every new or meaningfully changed production function was reviewed; boundary and non-obvious functions have current Korean KDoc or reason comments, and orchestration functions expose the core call flow in plain Korean without narrating every obvious call. Omissions are limited to self-explanatory accessors or one-line delegation. |
+| Function documentation | `.agents/rules/10_code_comments.md` 전체와 policy ID `comment-function-contract`, `comment-rule-ownership`, `comment-flow`, `comment-audit`을 기준으로 변경된 production 함수마다 `PASS`, `FAIL`, 또는 `N/A + 생략 근거`를 판정했다. 원본상 필수 주석의 누락이나 규칙 소유 위치의 오배치는 `FAIL`이다. |
 | Maintainability | Names, file placement, class size, duplicate branching, comments, and abstractions match existing patterns and keep the next change local. |
 | Validation integrity | Focused validation exercised the changed production boundary; production behavior or existing expectations were not weakened merely to obtain a pass. |
 | Residual risk | Unverified behavior, environment dependency, migration risk, or deferred work is explicitly reported. |
@@ -39,7 +39,7 @@ Report every row as `PASS`, `FAIL`, or `N/A` with concrete evidence. `N/A` requi
 3. Do not report the implementation complete or hand it to the test workflow while any `FAIL` remains.
 4. Do not turn this audit into a list of tests for the test workflow. Record behavior and evidence only; independent test design remains independent.
 5. If the approved contract itself is contradictory, stop and request a contract decision instead of choosing a convenient interpretation.
-6. Include the changed production function list and documentation decision in the audit; a missing required comment is a `FAIL`.
+6. Include the changed production function list and the `.agents/rules/10_code_comments.md` decision for each function in the audit; missing or misplaced required documentation is a `FAIL`.
 
 ## Completion Report
 

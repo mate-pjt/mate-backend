@@ -5,6 +5,16 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORKFLOW="$ROOT_DIR/.agents/bin/workflow"
 DEV_SERVER="$ROOT_DIR/.agents/bin/dev-server"
 CODE_COMMENTS="$ROOT_DIR/.agents/rules/10_code_comments.md"
+IMPLEMENT_WORKFLOW="$ROOT_DIR/.agents/workflows/implement.md"
+IMPLEMENTATION_AUDIT="$ROOT_DIR/.agents/skills/implementation-self-audit/SKILL.md"
+CONVENTIONS_CHECK="$ROOT_DIR/.agents/skills/mate-conventions-check/SKILL.md"
+REFRESH_RULES="$ROOT_DIR/.agents/bin/refresh-rules"
+COMMENT_POLICY_CONSUMERS=(
+  "$IMPLEMENT_WORKFLOW"
+  "$IMPLEMENTATION_AUDIT"
+  "$CONVENTIONS_CHECK"
+  "$REFRESH_RULES"
+)
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mate-workflow-self-test.XXXXXX")"
 PLAN_FILE="$TMP_DIR/implementation_plan.md"
 STATE_DIR="$TMP_DIR/state"
@@ -34,10 +44,19 @@ expect_output_contains() {
 expect_file_contains() {
   local file="$1"
   local expected="$2"
-  grep -Fq "$expected" "$file" || {
+  grep -Fq -- "$expected" "$file" || {
     echo "FAIL: $file does not invoke $expected" >&2
     exit 1
   }
+}
+
+expect_file_not_contains() {
+  local file="$1"
+  local forbidden="$2"
+  if grep -Fq -- "$forbidden" "$file"; then
+    echo "FAIL: $file duplicates comment policy detail $forbidden" >&2
+    exit 1
+  fi
 }
 
 expect_failure() {
@@ -123,11 +142,71 @@ expect_file_contains "$ROOT_DIR/.agents/workflows/inspect.md" "5분 안에 읽�
 expect_file_contains "$CODE_COMMENTS" "실제 입력, 핵심 판단, 만들어지는 결과"
 expect_file_contains "$CODE_COMMENTS" 'canonical`, `relation`, `projector`, `facts'
 expect_file_contains "$CODE_COMMENTS" "삭제되지 않은 공고마다 중복 제거된 분류번호"
-expect_file_contains "$CODE_COMMENTS" "호출 흐름을 보여주는 주석"
+for policy_id in comment-function-contract comment-rule-ownership comment-flow comment-audit; do
+  expect_file_contains "$CODE_COMMENTS" "<a id=\"$policy_id\"></a>"
+done
+expect_file_contains "$CODE_COMMENTS" '각 파라미터가 업무에서 무엇을 뜻하는지 `@param`'
+expect_file_contains "$CODE_COMMENTS" 'receiver의 업무 의미가 비자명하면 `@receiver`'
+expect_file_contains "$CODE_COMMENTS" "명시적인 public extension mapper도 공개 경계"
+expect_file_contains "$CODE_COMMENTS" '반환값이 `Unit`이 아니면 `@return`'
+expect_file_contains "$CODE_COMMENTS" '주요 실패 조건은 `@throws`'
+expect_file_contains "$CODE_COMMENTS" "명시적으로 선언한 public/protected 함수와 interface 함수"
+expect_file_contains "$CODE_COMMENTS" 'nullable의 null, empty collection, `false`'
+expect_file_contains "$CODE_COMMENTS" "boolean의 true/false 의미"
+expect_file_contains "$CODE_COMMENTS" "범위·단위·기준 시각"
+expect_file_contains "$CODE_COMMENTS" "이미 문서화된 application-defined interface/abstract 계약"
+expect_file_contains "$CODE_COMMENTS" "호출자가 관찰할 수 있는 의미 변경 없이 구현하는 override"
+expect_file_contains "$CODE_COMMENTS" "새 관찰 가능 의미·부작용·실패가 발견되면"
+expect_file_contains "$CODE_COMMENTS" "소유 interface/abstract 계약을 갱신한다"
+expect_file_contains "$CODE_COMMENTS" "구현체에는 locking·SQL·external mechanism"
+expect_file_contains "$CODE_COMMENTS" "프로젝트가 소유한 상위 application 계약이 없는 override"
+expect_file_contains "$CODE_COMMENTS" "callback의 application specialization을 로컬 KDoc으로 소유"
+expect_file_contains "$CODE_COMMENTS" "새 관찰 가능 의미·부작용·실패를 만들면 반드시 문서화"
+expect_file_not_contains "$CODE_COMMENTS" "새 caller-visible 의미·부작용·실패를 추가하면 KDoc"
+expect_file_not_contains "$CODE_COMMENTS" "상위 계약을 그대로 위임"
+expect_file_not_contains "$CODE_COMMENTS" "input contract/DTO: 입력·반환·실패 계약"
+expect_file_not_contains "$CODE_COMMENTS" "adapter/SQL: locking·동시성·멱등성"
+expect_file_contains "$CODE_COMMENTS" "상태 전이, 우선순위, 같은 요청 재처리의 관찰 가능한 결과"
+expect_file_contains "$CODE_COMMENTS" "규칙은 실제로 소유하고 집행하는 계층에 한 번만 둔다"
+expect_file_contains "$CODE_COMMENTS" "비즈니스 규칙의 이유"
+expect_file_contains "$CODE_COMMENTS" "도메인 불변식"
+expect_file_contains "$CODE_COMMENTS" "반드시 성립해야 하는 조건"
+expect_file_contains "$CODE_COMMENTS" "domain/policy: 업무 용어의 의미, 허용 상태 전이, 우선순위, 계산 규칙과 도메인 불변식"
+expect_file_contains "$CODE_COMMENTS" "input port/use case/application contract: transport-independent 관찰 결과"
+expect_file_contains "$CODE_COMMENTS" "업무 실패 의미, 같은 요청 재처리 결과, null·empty·false 결과"
+expect_file_contains "$CODE_COMMENTS" "input adapter/HTTP: request binding, HTTP validation, status, header·cache, serialization"
+expect_file_contains "$CODE_COMMENTS" "공개 오류의 노출·변환"
+expect_file_contains "$CODE_COMMENTS" "DTO: 필드 직렬화, validation, 외부 표시 의미"
+expect_file_contains "$CODE_COMMENTS" "use case 실패 계약을 소유하거나 복제하지 않는다"
+expect_file_contains "$CODE_COMMENTS" "controller/exception handler는 application의 업무 실패 계약을 소유하거나 복제하지 않고"
+expect_file_contains "$CODE_COMMENTS" "input adapter/HTTP가 소유한 HTTP 노출·변환만 문서화"
+expect_file_contains "$CODE_COMMENTS" 'application service: use case orchestration, `Clock`이 공급하는 기준 시각, transaction 순서와 그 이유'
+expect_file_contains "$CODE_COMMENTS" "공개 계약을 복제하지 않는다"
+expect_file_contains "$CODE_COMMENTS" "adapter/SQL: unique constraint·lock·CAS·isolation"
+expect_file_contains "$CODE_COMMENTS" "정책 수준의 idempotency는 같은 요청을 다시 처리했을 때"
+expect_file_contains "$CODE_COMMENTS" "저장 기술은 그 결과를 보장하는 수단"
 expect_file_contains "$CODE_COMMENTS" "무엇을 확인하고 → 무엇을 만들고 → 어디에 넘기는지"
 expect_file_contains "$CODE_COMMENTS" "모든 줄이나 자명한 위임 호출에 주석을 반복하지 않는다"
-expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "핵심 호출 바로 위에 실제 도메인 결과와 다음 단계가 드러나는 흐름 주석"
-expect_file_contains "$ROOT_DIR/.agents/skills/implementation-self-audit/SKILL.md" "core call flow in plain Korean"
+expect_file_contains "$CODE_COMMENTS" "적용 또는 생략 시 self-audit 근거를 함수별로 남긴다"
+expect_file_contains "$CODE_COMMENTS" "생략 기준은 private/internal helper에만 적용한다"
+expect_file_contains "$CODE_COMMENTS" "구현문을 순서대로 번역"
+for consumer in "${COMMENT_POLICY_CONSUMERS[@]}"; do
+  expect_file_contains "$consumer" ".agents/rules/10_code_comments.md"
+  for policy_id in comment-function-contract comment-rule-ownership comment-flow comment-audit; do
+    expect_file_contains "$consumer" "$policy_id"
+  done
+  for forbidden in '`@param`' '`@return`' '`@throws`' '`@receiver`' "framework override" "boolean·nullable" "null·empty·false" "caller-visible" "unique constraint·lock·CAS"; do
+    expect_file_not_contains "$consumer" "$forbidden"
+  done
+done
+expect_file_contains "$IMPLEMENT_WORKFLOW" "전체를 적용하며"
+expect_file_contains "$IMPLEMENT_WORKFLOW" "step을 완료하지 않는다"
+expect_file_contains "$IMPLEMENT_WORKFLOW" "함수별 근거를 audit에 포함한다"
+expect_file_contains "$IMPLEMENTATION_AUDIT" '`PASS`, `FAIL`, 또는 `N/A + 생략 근거`'
+expect_file_contains "$IMPLEMENTATION_AUDIT" '누락이나 규칙 소유 위치의 오배치는 `FAIL`'
+expect_file_contains "$CONVENTIONS_CHECK" 'outside its owning layer is `FAIL`'
+expect_file_contains "$REFRESH_RULES" "Read and apply all of"
+expect_file_contains "$REFRESH_RULES" "fail the implementation gate"
 expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "approve strategy"
 expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "approve step"
 expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "complete step"
