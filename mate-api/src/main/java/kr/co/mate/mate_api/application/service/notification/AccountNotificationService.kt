@@ -58,7 +58,8 @@ class AccountNotificationService(
         }
     }
 
-    private fun AccountNotificationRecord.toResult() = AccountNotificationResult(id, type, resourceId, createdAt, readAt)
+    private fun AccountNotificationRecord.toResult() =
+        AccountNotificationResult(id, type, resourceId, titleSnapshot, bodySnapshot, actionPathSnapshot, createdAt, readAt)
 
     private fun notFound(): Nothing = throw MateException(AccountNotificationErrorCode.NOTIFICATION_NOT_FOUND)
 

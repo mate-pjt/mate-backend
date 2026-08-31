@@ -12,11 +12,12 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_NOTIFICATION
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
 
-/** 알림의 최소 원인 사실과 읽음 시각만 저장·조회한다. */
+/** 알림 원인과 사건별 중복 제거 key, 발송 당시 표시 snapshot, 읽음 시각을 저장·조회한다. */
 @Repository
 class AccountNotificationPersistenceAdapter(
     private val dsl: DSLContext,
 ) : AccountNotificationPort {
+    /** 같은 계정·사건 key의 중복 요청은 무시해 최초 저장된 표시 snapshot과 생성 시각을 보존한다. */
     override fun insert(command: AccountNotificationInsertCommand) {
         if (command.accountIds.isEmpty()) return
         dsl
@@ -27,6 +28,10 @@ class AccountNotificationPersistenceAdapter(
                         .set(ACCOUNT_NOTIFICATIONS.ACCOUNT_ID, accountId)
                         .set(ACCOUNT_NOTIFICATIONS.TYPE, command.type.name)
                         .set(ACCOUNT_NOTIFICATIONS.RESOURCE_ID, command.resourceId)
+                        .set(ACCOUNT_NOTIFICATIONS.DEDUPLICATION_KEY, command.deduplicationKey)
+                        .set(ACCOUNT_NOTIFICATIONS.TITLE_SNAPSHOT, command.titleSnapshot)
+                        .set(ACCOUNT_NOTIFICATIONS.BODY_SNAPSHOT, command.bodySnapshot)
+                        .set(ACCOUNT_NOTIFICATIONS.ACTION_PATH_SNAPSHOT, command.actionPathSnapshot)
                         .set(ACCOUNT_NOTIFICATIONS.CREATED_AT, command.createdAt)
                         .onConflictDoNothing()
                 },
@@ -75,6 +80,10 @@ class AccountNotificationPersistenceAdapter(
             accountId = requireNotNull(record.accountId),
             type = AccountNotificationType.valueOf(requireNotNull(record.type)),
             resourceId = requireNotNull(record.resourceId),
+            deduplicationKey = requireNotNull(record.deduplicationKey),
+            titleSnapshot = record.titleSnapshot,
+            bodySnapshot = record.bodySnapshot,
+            actionPathSnapshot = record.actionPathSnapshot,
             createdAt = requireNotNull(record.createdAt),
             readAt = record.readAt,
         )

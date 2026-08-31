@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
+import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
@@ -68,20 +69,52 @@ class AccountNotificationControllerTest {
             ).andExpect(status().isOk)
             .andExpect(jsonPath("$.data.unreadCount").value(4))
             .andExpect(jsonPath("$.data.content[0].type").value("COMPANY_MEMBERSHIP_REQUEST_APPROVED"))
+            .andExpect(jsonPath("$.data.content[0].title").value(nullValue()))
+            .andExpect(jsonPath("$.data.content[0].body").value(nullValue()))
+            .andExpect(jsonPath("$.data.content[0].actionPath").value(nullValue()))
         mockMvc
             .perform(patch("/api/v1/me/notifications/10/read").header(HttpHeaders.AUTHORIZATION, "Bearer token"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.readAt").value("2026-08-26T00:00:00Z"))
     }
 
-    private fun notification(readAt: OffsetDateTime? = null) =
-        AccountNotificationResult(
-            10L,
-            AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_APPROVED,
-            20L,
-            NOW.minusMinutes(1),
-            readAt,
-        )
+    @Test
+    fun `notification list exposes persisted delivery snapshots without changing legacy fields`() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+        doAnswer {
+            AccountNotificationPageResult(
+                listOf(notification(title = "소속 승인", body = "소속 신청이 승인되었습니다.", actionPath = "/companies/20")),
+                0,
+                20,
+                1L,
+                1L,
+            )
+        }.`when`(useCase).findPage(anyPageQuery())
+
+        mockMvc
+            .perform(get("/api/v1/me/notifications").header(HttpHeaders.AUTHORIZATION, "Bearer token"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.content[0].resourceId").value(20))
+            .andExpect(jsonPath("$.data.content[0].title").value("소속 승인"))
+            .andExpect(jsonPath("$.data.content[0].body").value("소속 신청이 승인되었습니다."))
+            .andExpect(jsonPath("$.data.content[0].actionPath").value("/companies/20"))
+    }
+
+    private fun notification(
+        readAt: OffsetDateTime? = null,
+        title: String? = null,
+        body: String? = null,
+        actionPath: String? = null,
+    ) = AccountNotificationResult(
+        10L,
+        AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_APPROVED,
+        20L,
+        title,
+        body,
+        actionPath,
+        NOW.minusMinutes(1),
+        readAt,
+    )
 
     private fun anyAccessCommand(): AccessAuthenticationCommand {
         any<AccessAuthenticationCommand>()

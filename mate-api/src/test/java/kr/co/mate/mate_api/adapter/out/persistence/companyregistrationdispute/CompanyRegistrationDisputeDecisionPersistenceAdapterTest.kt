@@ -64,10 +64,11 @@ class CompanyRegistrationDisputeDecisionPersistenceAdapterTest {
         val notificationCreatedAt = NOW.minusDays(2)
         jdbc.update(
             """
-            INSERT INTO account_notifications(account_id,type,resource_id,created_at,read_at)
-            VALUES (?,'COMPANY_MERGE_REQUEST_RECEIVED',?,?,?)
+            INSERT INTO account_notifications(account_id,type,resource_id,deduplication_key,created_at,read_at)
+            VALUES (?,'COMPANY_MERGE_REQUEST_RECEIVED',?,'COMPANY_MERGE_REQUEST_RECEIVED:' || ?,?,?)
             """.trimIndent(),
             fixture.initiatorAccountId,
+            fixture.caseId,
             fixture.caseId,
             notificationCreatedAt,
             NOW.minusDays(1),
@@ -101,6 +102,14 @@ class CompanyRegistrationDisputeDecisionPersistenceAdapterTest {
                 fixture.caseId,
             ),
         ).isNull()
+        assertThat(
+            jdbc.queryForMap(
+                "SELECT count(*) AS count, min(deduplication_key) AS deduplication_key FROM account_notifications WHERE account_id=? AND resource_id=?",
+                fixture.initiatorAccountId,
+                fixture.caseId,
+            ),
+        ).containsEntry("count", 1L)
+            .containsEntry("deduplication_key", "COMPANY_MERGE_REQUEST_RECEIVED:${fixture.caseId}")
         assertThat(
             jdbc.queryForObject("SELECT decision FROM company_merge_member_decisions WHERE case_id=?", String::class.java, fixture.caseId),
         ).isEqualTo("PENDING")

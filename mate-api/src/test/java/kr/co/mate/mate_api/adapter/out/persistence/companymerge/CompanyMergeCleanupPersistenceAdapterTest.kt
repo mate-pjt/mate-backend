@@ -268,8 +268,9 @@ class CompanyMergeCleanupPersistenceAdapterTest {
             NOW.minusDays(1),
         )
         jdbc.update(
-            "INSERT INTO account_notifications(account_id,type,resource_id,created_at) VALUES (?,'COMPANY_MERGE_CLEANUP_STARTED',?,?)",
+            "INSERT INTO account_notifications(account_id,type,resource_id,deduplication_key,created_at) VALUES (?,'COMPANY_MERGE_CLEANUP_STARTED',?,'COMPANY_MERGE_CLEANUP_STARTED:' || ?,?)",
             sourceAccountId,
+            caseId,
             caseId,
             NOW.minusMinutes(1),
         )

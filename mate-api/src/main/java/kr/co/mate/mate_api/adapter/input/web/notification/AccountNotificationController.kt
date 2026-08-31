@@ -21,11 +21,21 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.time.OffsetDateTime
 
+/** 인증 계정의 알림 목록·읽음 API를 제공하며 개인 알림 응답을 캐시하지 않는다. */
 @Validated
 @RestController
 class AccountNotificationController(
     private val useCase: AccountNotificationUseCase,
 ) {
+    /**
+     * 인증 계정의 알림을 최신순으로 조회한다.
+     *
+     * @param principal 알림을 소유한 인증 계정
+     * @param page 0부터 시작하는 페이지 번호
+     * @param size 페이지당 항목 수. 1 이상 100 이하여야 한다.
+     * @param unreadOnly true이면 읽지 않은 알림만 content와 totalElements에 포함한다.
+     * @return 요청한 알림 페이지와 필터와 무관한 현재 전체 미확인 알림 수
+     */
     @GetMapping("/api/v1/me/notifications", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun findPage(
         @AuthenticationPrincipal principal: AccountPrincipal,
@@ -35,6 +45,13 @@ class AccountNotificationController(
     ): ResponseEntity<CommonResponse<AccountNotificationPageResponse>> =
         ok(useCase.findPage(MyAccountNotificationPageQuery(principal.accountId, page, size, unreadOnly)).toResponse())
 
+    /**
+     * 인증 계정이 소유한 알림을 읽음 상태로 전환한다.
+     *
+     * @param principal 알림을 소유한 인증 계정
+     * @param notificationId 읽을 알림 ID. 양수여야 한다.
+     * @return 최초 읽음 시각이 반영된 알림. 이미 읽은 알림이면 기존 읽음 시각을 유지한다.
+     */
     @PatchMapping("/api/v1/me/notifications/{notificationId}/read", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun markRead(
         @AuthenticationPrincipal principal: AccountPrincipal,
@@ -46,6 +63,7 @@ class AccountNotificationController(
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(CommonResponse.success(body))
 }
 
+/** 요청 조건의 알림 page와 필터 적용 여부와 무관한 전체 미확인 알림 수를 반환한다. */
 data class AccountNotificationPageResponse(
     val content: List<AccountNotificationResponse>,
     val page: Int,
@@ -55,10 +73,19 @@ data class AccountNotificationPageResponse(
     val unreadCount: Long,
 )
 
+/**
+ * 저장된 알림과 사건 발생 당시 표시 snapshot이다.
+ *
+ * title·body·actionPath는 기존 알림이나 이동 대상이 없는 알림에서 null일 수 있으며 actionPath는 앱 내부 절대 경로다.
+ * readAt이 null이면 아직 읽지 않은 알림이다.
+ */
 data class AccountNotificationResponse(
     val notificationId: Long,
     val type: AccountNotificationType,
     val resourceId: Long,
+    val title: String?,
+    val body: String?,
+    val actionPath: String?,
     val createdAt: OffsetDateTime,
     val readAt: OffsetDateTime?,
 )
@@ -66,4 +93,5 @@ data class AccountNotificationResponse(
 private fun AccountNotificationPageResult.toResponse() =
     AccountNotificationPageResponse(content.map(AccountNotificationResult::toResponse), page, size, totalElements, totalPages, unreadCount)
 
-private fun AccountNotificationResult.toResponse() = AccountNotificationResponse(notificationId, type, resourceId, createdAt, readAt)
+private fun AccountNotificationResult.toResponse() =
+    AccountNotificationResponse(notificationId, type, resourceId, titleSnapshot, bodySnapshot, actionPathSnapshot, createdAt, readAt)
