@@ -25,4 +25,4 @@ Use this skill as the local constitution gate for Mate backend work.
 - Exception: use `MateException` with domain `ErrorCode`.
 - Logging: logs contain safe identifiers and structured warn/error events through `AppLog`; runtime secrets remain in the secret store.
 - Time: injected `Clock` supplies the current time.
-- Documentation: every new or meaningfully changed production function is reviewed against `rules/10_code_comments.md`; boundary and non-obvious behavior has current Korean KDoc or a reason comment.
+- Documentation: apply the whole of `.agents/rules/10_code_comments.md`, including policy IDs `comment-function-contract`, `comment-rule-ownership`, `comment-flow`, and `comment-audit`, as the single rule source. Missing required documentation or placing a rule outside its owning layer is `FAIL`.
