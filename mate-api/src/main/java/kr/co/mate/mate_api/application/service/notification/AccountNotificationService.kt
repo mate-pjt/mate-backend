@@ -2,9 +2,11 @@ package kr.co.mate.mate_api.application.service.notification
 
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationPageResult
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationResult
+import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationUnreadCountResult
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationUseCase
 import kr.co.mate.mate_api.application.port.input.notification.MarkAccountNotificationReadCommand
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationPageQuery
+import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationUnreadCountQuery
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationMarkReadCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPageReadQuery
@@ -27,6 +29,11 @@ class AccountNotificationService(
     private val notifications: AccountNotificationPort,
     private val clock: Clock,
 ) : AccountNotificationUseCase {
+    override fun findUnreadCount(query: MyAccountNotificationUnreadCountQuery): AccountNotificationUnreadCountResult {
+        requireActiveAccount(query.accountId)
+        return AccountNotificationUnreadCountResult(notifications.countUnread(query.accountId))
+    }
+
     override fun findPage(query: MyAccountNotificationPageQuery): AccountNotificationPageResult {
         requireActiveAccount(query.accountId)
         if (query.page < 0 || query.size !in 1..100) invalidInput()

@@ -35,7 +35,7 @@ class UserAccessTokenFilter(
             filterChain.doFilter(request, response)
             return
         }
-        val accessToken = authorizationHeaders.singleOrNull()?.toBearerTokenOrNull()
+        val accessToken = UserBearerTokenExtractor.extract(authorizationHeaders)
         if (accessToken == null) {
             responseWriter.write(response, AuthenticationErrorCode.ACCESS_TOKEN_INVALID)
             return
@@ -55,19 +55,9 @@ class UserAccessTokenFilter(
         }
     }
 
-    /** Authorization 값은 대소문자 무관 Bearer scheme과 비어 있지 않은 단일 token만 허용한다. */
-    private fun String.toBearerTokenOrNull(): String? {
-        if (contains(',')) {
-            return null
-        }
-        val match = BEARER_PATTERN.matchEntire(this) ?: return null
-        return match.groupValues[1].takeIf(String::isNotBlank)
-    }
-
     private companion object {
         const val USER_API_PREFIX = "/api/v1/"
         val EXCLUDED_PREFIXES = listOf("/internal", "/api/v1/admin", "/api/v1/auth")
-        val BEARER_PATTERN = Regex("^Bearer +([^\\s,]+)$", RegexOption.IGNORE_CASE)
         val EXPECTED_AUTHENTICATION_ERRORS =
             setOf(
                 AuthenticationErrorCode.ACCESS_TOKEN_INVALID,

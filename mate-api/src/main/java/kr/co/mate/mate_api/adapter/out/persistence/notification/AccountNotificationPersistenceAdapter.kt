@@ -9,14 +9,20 @@ import kr.co.mate.mate_api.application.port.out.notification.AccountNotification
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import kr.co.mate.mate_api.generated.jooq.tables.records.AccountNotificationsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_NOTIFICATIONS
+import org.jooq.Condition
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 
-/** 알림 원인과 사건별 중복 제거 key, 발송 당시 표시 snapshot, 읽음 시각을 저장·조회한다. */
+/** 알림 원인과 사건별 중복 제거 key, 발송 당시 표시 snapshot, 읽음 시각과 미확인 수를 저장·조회한다. */
 @Repository
 class AccountNotificationPersistenceAdapter(
     private val dsl: DSLContext,
 ) : AccountNotificationPort {
+    /** accountId와 미확인 조건을 함께 사용하고 PostgreSQL count를 Long으로 직접 받아 현재 DB 행을 정확히 집계한다. */
+    override fun countUnread(accountId: Long): Long =
+        countRows(ACCOUNT_NOTIFICATIONS.ACCOUNT_ID.eq(accountId).and(ACCOUNT_NOTIFICATIONS.READ_AT.isNull))
+
     /** 같은 계정·사건 key의 중복 요청은 무시해 최초 저장된 표시 snapshot과 생성 시각을 보존한다. */
     override fun insert(command: AccountNotificationInsertCommand) {
         if (command.accountIds.isEmpty()) return
@@ -41,13 +47,8 @@ class AccountNotificationPersistenceAdapter(
     override fun findPage(query: AccountNotificationPageReadQuery): AccountNotificationPageReadModel {
         var condition = ACCOUNT_NOTIFICATIONS.ACCOUNT_ID.eq(query.accountId)
         if (query.unreadOnly) condition = condition.and(ACCOUNT_NOTIFICATIONS.READ_AT.isNull)
-        val total = dsl.fetchCount(ACCOUNT_NOTIFICATIONS, condition).toLong()
-        val unreadCount =
-            dsl
-                .fetchCount(
-                    ACCOUNT_NOTIFICATIONS,
-                    ACCOUNT_NOTIFICATIONS.ACCOUNT_ID.eq(query.accountId).and(ACCOUNT_NOTIFICATIONS.READ_AT.isNull),
-                ).toLong()
+        val total = countRows(condition)
+        val unreadCount = countUnread(query.accountId)
         val content =
             dsl
                 .selectFrom(ACCOUNT_NOTIFICATIONS)
@@ -57,6 +58,18 @@ class AccountNotificationPersistenceAdapter(
                 .offset(query.page * query.size)
                 .fetch(::toRecord)
         return AccountNotificationPageReadModel(content, total, unreadCount)
+    }
+
+    /** PostgreSQL aggregate를 Int 중간 변환 없이 Long으로 읽어 모든 알림 집계가 같은 숫자 계약을 사용하게 한다. */
+    private fun countRows(condition: Condition): Long {
+        val rowCount = DSL.count(ACCOUNT_NOTIFICATIONS.ID).cast(Long::class.java)
+        return requireNotNull(
+            dsl
+                .select(rowCount)
+                .from(ACCOUNT_NOTIFICATIONS)
+                .where(condition)
+                .fetchSingle(rowCount),
+        )
     }
 
     override fun findById(notificationId: Long): AccountNotificationRecord? =

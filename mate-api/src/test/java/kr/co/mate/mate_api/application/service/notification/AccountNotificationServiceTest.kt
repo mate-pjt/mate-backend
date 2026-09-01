@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.service.notification
 
 import kr.co.mate.mate_api.application.port.input.notification.MarkAccountNotificationReadCommand
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationPageQuery
+import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationUnreadCountQuery
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationMarkReadCommand
@@ -12,10 +13,14 @@ import kr.co.mate.mate_api.application.port.out.notification.AccountNotification
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
+import kr.co.mate.mate_api.global.exception.AccountErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import java.time.Clock
 import java.time.Instant
@@ -26,6 +31,50 @@ class AccountNotificationServiceTest {
     private val accounts = mock(AccountPort::class.java)
     private val notifications = mock(AccountNotificationPort::class.java)
     private val service = AccountNotificationService(accounts, notifications, CLOCK)
+
+    @Test
+    fun `unread count validates active account and returns the exact persistence result`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        `when`(notifications.countUnread(ACCOUNT_ID)).thenReturn(7L)
+
+        val result = service.findUnreadCount(MyAccountNotificationUnreadCountQuery(ACCOUNT_ID))
+
+        assertThat(result.unreadCount).isEqualTo(7L)
+        verify(notifications).countUnread(ACCOUNT_ID)
+    }
+
+    @Test
+    fun `unread count rejects inactive account before persistence delegation`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account().copy(status = AccountStatus.SUSPENDED))
+
+        assertThatThrownBy { service.findUnreadCount(MyAccountNotificationUnreadCountQuery(ACCOUNT_ID)) }
+            .isInstanceOfSatisfying(MateException::class.java) { error ->
+                assertThat(error.errorCode).isEqualTo(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
+            }
+        verifyNoInteractions(notifications)
+    }
+
+    @Test
+    fun `unread count rejects a missing account before persistence delegation`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(null)
+
+        assertThatThrownBy { service.findUnreadCount(MyAccountNotificationUnreadCountQuery(ACCOUNT_ID)) }
+            .isInstanceOfSatisfying(MateException::class.java) { error ->
+                assertThat(error.errorCode).isEqualTo(AccountErrorCode.ACCOUNT_NOT_FOUND)
+            }
+        verifyNoInteractions(notifications)
+    }
+
+    @Test
+    fun `unread count rejects a deleted active account before persistence delegation`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account().copy(deletedAt = NOW))
+
+        assertThatThrownBy { service.findUnreadCount(MyAccountNotificationUnreadCountQuery(ACCOUNT_ID)) }
+            .isInstanceOfSatisfying(MateException::class.java) { error ->
+                assertThat(error.errorCode).isEqualTo(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
+            }
+        verifyNoInteractions(notifications)
+    }
 
     @Test
     fun `page returns unread count independently from the selected filter page`() {

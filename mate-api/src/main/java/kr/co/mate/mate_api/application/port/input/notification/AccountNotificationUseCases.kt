@@ -3,8 +3,19 @@ package kr.co.mate.mate_api.application.port.input.notification
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import java.time.OffsetDateTime
 
-/** 인증 계정이 자신의 알림을 조회하고 읽음 상태를 변경하는 입력 경계다. */
+/** 인증 계정이 자신의 알림 목록·미확인 수를 조회하고 읽음 상태를 변경하는 입력 경계다. */
 interface AccountNotificationUseCase {
+    /**
+     * 인증 계정의 현재 미확인 알림 수를 DB 원본 기준으로 조회한다.
+     *
+     * 실시간 변경 신호는 재조회 계기일 뿐 개수를 운반하지 않으므로, 호출할 때마다 저장된 현재 상태를 반환한다.
+     *
+     * @param query 미확인 알림을 소유한 인증 계정
+     * @return 해당 계정에서 아직 읽지 않은 알림의 정확한 현재 개수
+     * @throws kr.co.mate.mate_api.global.exception.MateException 계정이 없거나 활성 상태가 아닐 때
+     */
+    fun findUnreadCount(query: MyAccountNotificationUnreadCountQuery): AccountNotificationUnreadCountResult
+
     /**
      * 인증 계정의 알림을 최신순으로 조회한다.
      *
@@ -21,6 +32,24 @@ interface AccountNotificationUseCase {
      */
     fun markRead(command: MarkAccountNotificationReadCommand): AccountNotificationResult
 }
+
+/**
+ * 인증 계정의 미확인 알림 수를 조회하는 application 입력이다.
+ *
+ * @property accountId HTTP 요청값이 아니라 인증 주체에서 확정한 알림 소유 계정 ID
+ */
+data class MyAccountNotificationUnreadCountQuery(
+    val accountId: Long,
+)
+
+/**
+ * DB에 현재 저장된 인증 계정의 미확인 알림 집계 결과다.
+ *
+ * @property unreadCount readAt이 아직 기록되지 않은 계정 알림 행의 개수
+ */
+data class AccountNotificationUnreadCountResult(
+    val unreadCount: Long,
+)
 
 data class MyAccountNotificationPageQuery(
     val accountId: Long,

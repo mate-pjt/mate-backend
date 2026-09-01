@@ -147,6 +147,18 @@ class UserAccessTokenSecurityTest {
     }
 
     @Test
+    fun `WebSocket handshake GET is public while other methods remain protected`() {
+        mockMvc
+            .perform(get("/ws/v1/notifications"))
+            .andExpect(status().isNotFound)
+        mockMvc
+            .perform(post("/ws/v1/notifications"))
+            .andExpect(status().isUnauthorized)
+
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
     fun `case insensitive Bearer token authenticates only the minimal principal`() {
         doAnswer { invocation ->
             val command = invocation.getArgument<AccessAuthenticationCommand>(0)
