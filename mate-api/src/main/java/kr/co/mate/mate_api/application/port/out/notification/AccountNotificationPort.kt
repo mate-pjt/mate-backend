@@ -3,8 +3,16 @@ package kr.co.mate.mate_api.application.port.out.notification
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import java.time.OffsetDateTime
 
-/** 계정 알림의 사건 단위 저장, 목록 조회, 단건 조회와 읽음 전이를 제공한다. */
+/** 계정 알림의 사건 단위 저장, 목록·미확인 수·단건 조회와 읽음 전이를 제공한다. */
 interface AccountNotificationPort {
+    /**
+     * 한 계정에 현재 저장된 미확인 알림 행의 개수를 조회한다.
+     *
+     * @param accountId 미확인 알림을 소유한 계정 ID
+     * @return readAt이 null인 알림 행의 정확한 현재 개수
+     */
+    fun countUnread(accountId: Long): Long
+
     /**
      * 지정한 계정들에 동일한 알림 사건을 저장한다.
      *

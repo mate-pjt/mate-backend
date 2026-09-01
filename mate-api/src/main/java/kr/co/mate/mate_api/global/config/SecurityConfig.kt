@@ -21,6 +21,15 @@ import org.springframework.security.web.SecurityFilterChain
 @EnableWebSecurity
 @Import(InternalApiSecurityConfiguration::class)
 class SecurityConfig {
+    /**
+     * internal·admin·user API 보안과 공개 HTTP 경계를 하나의 stateless filter chain으로 조립한다.
+     *
+     * @param http Spring Security HTTP 정책 builder
+     * @param internalApiSecurityConfigurer internal token 인증 설정
+     * @param userApiSecurityConfigurerProvider 사용자 access JWT 인증 설정 공급자
+     * @param domainAuthorizationConfigurers 도메인별 request authorization 규칙
+     * @return 공개 경로와 인증 경로가 확정된 application 보안 filter chain
+     */
     @Bean
     fun securityFilterChain(
         http: HttpSecurity,
@@ -63,6 +72,9 @@ class SecurityConfig {
                         "/actuator/health/readiness",
                         "/actuator/info",
                     ).permitAll()
+                    // 브라우저 WebSocket handshake에는 임의 Authorization header를 넣을 수 없어 STOMP CONNECT에서 인증한다.
+                    .requestMatchers(HttpMethod.GET, "/ws/v1/notifications")
+                    .permitAll()
                     .requestMatchers("/swagger-ui/**", "/v3/api-docs/**")
                     .permitAll()
                     .anyRequest()

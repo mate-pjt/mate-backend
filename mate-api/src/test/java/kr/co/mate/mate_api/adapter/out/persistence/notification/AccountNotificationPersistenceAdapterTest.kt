@@ -7,6 +7,10 @@ import kr.co.mate.mate_api.application.port.out.notification.AccountNotification
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import org.assertj.core.api.Assertions.assertThat
+import org.jooq.SQLDialect
+import org.jooq.impl.DSL
+import org.jooq.tools.jdbc.MockConnection
+import org.jooq.tools.jdbc.MockResult
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -15,6 +19,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import java.time.OffsetDateTime
+import java.util.concurrent.atomic.AtomicReference
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -38,6 +43,75 @@ class AccountNotificationPersistenceAdapterTest {
                     Long::class.java,
                 ),
             )
+    }
+
+    @Test
+    fun `unread count preserves a PostgreSQL bigint result beyond the Int range`() {
+        val expected = Int.MAX_VALUE.toLong() + 1L
+        val executedSql = AtomicReference<String>()
+        val field = DSL.field("unread_count", Long::class.java)
+        val context = DSL.using(SQLDialect.POSTGRES)
+        val result = context.newResult(field)
+        result.add(context.newRecord(field).apply { value1(expected) })
+        val adapter =
+            AccountNotificationPersistenceAdapter(
+                DSL.using(
+                    MockConnection { execution ->
+                        executedSql.set(execution.sql())
+                        arrayOf(MockResult(1, result))
+                    },
+                    SQLDialect.POSTGRES,
+                ),
+            )
+
+        val actual: Long = adapter.countUnread(accountId)
+
+        assertThat(actual).isEqualTo(expected)
+        assertThat(executedSql.get())
+            .containsIgnoringCase("cast(count(")
+            .containsIgnoringCase("as bigint")
+            .containsIgnoringCase("account_id")
+            .containsIgnoringCase("read_at")
+    }
+
+    @Test
+    fun `unread count includes only unread rows owned by the requested account`() {
+        val otherAccountId =
+            requireNotNull(
+                jdbc.queryForObject(
+                    "INSERT INTO accounts (email, status) VALUES ('notification-count-other@example.com', 'ACTIVE') RETURNING id",
+                    Long::class.java,
+                ),
+            )
+        port.insert(
+            AccountNotificationInsertCommand(
+                setOf(accountId),
+                AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_RECEIVED,
+                101L,
+                NOW,
+            ),
+        )
+        port.insert(
+            AccountNotificationInsertCommand(
+                setOf(accountId),
+                AccountNotificationType.COMPANY_MEMBERSHIP_INVITATION_RECEIVED,
+                102L,
+                NOW.plusSeconds(1),
+            ),
+        )
+        port.insert(
+            AccountNotificationInsertCommand(
+                setOf(otherAccountId),
+                AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_RECEIVED,
+                103L,
+                NOW.plusSeconds(2),
+            ),
+        )
+        val first = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false)).content.last()
+        port.markRead(AccountNotificationMarkReadCommand(first.id, accountId, NOW.plusMinutes(1)))
+
+        assertThat(port.countUnread(accountId)).isEqualTo(1L)
+        assertThat(port.countUnread(otherAccountId)).isEqualTo(1L)
     }
 
     @Test

@@ -5,9 +5,11 @@ import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationUseCa
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationPageResult
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationResult
+import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationUnreadCountResult
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationUseCase
 import kr.co.mate.mate_api.application.port.input.notification.MarkAccountNotificationReadCommand
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationPageQuery
+import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationUnreadCountQuery
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
@@ -16,6 +18,7 @@ import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.verify
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
@@ -26,6 +29,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.OffsetDateTime
@@ -52,6 +56,33 @@ class AccountNotificationControllerTest {
 
     @MockitoBean
     private lateinit var useCase: AccountNotificationUseCase
+
+    @Test
+    fun `unread count uses only authenticated account and returns no-store CommonResponse`() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+        doAnswer { AccountNotificationUnreadCountResult(6L) }
+            .`when`(useCase)
+            .findUnreadCount(anyUnreadCountQuery())
+
+        mockMvc
+            .perform(
+                get("/api/v1/me/notifications/unread-count")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer token")
+                    .queryParam("accountId", "999"),
+            ).andExpect(status().isOk)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.isSuccess").value(true))
+            .andExpect(jsonPath("$.data.unreadCount").value(6))
+
+        verify(useCase).findUnreadCount(MyAccountNotificationUnreadCountQuery(PRINCIPAL.accountId))
+    }
+
+    @Test
+    fun `unauthenticated unread count request remains unauthorized`() {
+        mockMvc
+            .perform(get("/api/v1/me/notifications/unread-count"))
+            .andExpect(status().isUnauthorized)
+    }
 
     @Test
     fun `notification endpoints expose unread count and persisted read time`() {
@@ -124,6 +155,11 @@ class AccountNotificationControllerTest {
     private fun anyPageQuery(): MyAccountNotificationPageQuery {
         any<MyAccountNotificationPageQuery>()
         return MyAccountNotificationPageQuery(1L, 0, 20, false)
+    }
+
+    private fun anyUnreadCountQuery(): MyAccountNotificationUnreadCountQuery {
+        any<MyAccountNotificationUnreadCountQuery>()
+        return MyAccountNotificationUnreadCountQuery(1L)
     }
 
     private fun anyReadCommand(): MarkAccountNotificationReadCommand {

@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.input.notification.AccountNotificati
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationUseCase
 import kr.co.mate.mate_api.application.port.input.notification.MarkAccountNotificationReadCommand
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationPageQuery
+import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationUnreadCountQuery
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import kr.co.mate.mate_api.global.common.CommonResponse
 import org.springframework.http.CacheControl
@@ -21,12 +22,28 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.time.OffsetDateTime
 
-/** 인증 계정의 알림 목록·읽음 API를 제공하며 개인 알림 응답을 캐시하지 않는다. */
+/** 인증 계정의 알림 목록·미확인 수·읽음 API를 제공하며 개인 알림 응답을 캐시하지 않는다. */
 @Validated
 @RestController
 class AccountNotificationController(
     private val useCase: AccountNotificationUseCase,
 ) {
+    /**
+     * 인증 계정의 현재 미확인 알림 수를 반환한다.
+     *
+     * WebSocket 변경 신호를 받은 client가 DB 원본과 다시 동기화하는 응답이므로 캐시 저장을 금지한다.
+     *
+     * @param principal 미확인 알림을 소유한 인증 계정. 요청 parameter로 계정 ID를 받지 않는다.
+     * @return 현재 DB에 저장된 미확인 알림 수를 담은 no-store 응답
+     */
+    @GetMapping("/api/v1/me/notifications/unread-count", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun findUnreadCount(
+        @AuthenticationPrincipal principal: AccountPrincipal,
+    ): ResponseEntity<CommonResponse<AccountNotificationUnreadCountResponse>> {
+        val result = useCase.findUnreadCount(MyAccountNotificationUnreadCountQuery(principal.accountId))
+        return ok(AccountNotificationUnreadCountResponse(result.unreadCount))
+    }
+
     /**
      * 인증 계정의 알림을 최신순으로 조회한다.
      *
@@ -62,6 +79,15 @@ class AccountNotificationController(
     private fun <T> ok(body: T): ResponseEntity<CommonResponse<T>> =
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(CommonResponse.success(body))
 }
+
+/**
+ * 인증 계정의 현재 미확인 알림 집계를 반환하는 HTTP 응답이다.
+ *
+ * @property unreadCount 응답 시점에 DB에서 readAt이 null인 해당 계정 알림 행의 개수
+ */
+data class AccountNotificationUnreadCountResponse(
+    val unreadCount: Long,
+)
 
 /** 요청 조건의 알림 page와 필터 적용 여부와 무관한 전체 미확인 알림 수를 반환한다. */
 data class AccountNotificationPageResponse(
