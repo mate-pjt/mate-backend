@@ -521,6 +521,18 @@ class BidNoticeQueryServiceTest {
     }
 
     @Test
+    @DisplayName("관리자 상세는 사용자 공개 전 공고도 조회한다")
+    fun getAdminBidNotice_unpublished_returnsDetail() {
+        val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L))
+        val service = service(port = port, facts = factsReadModel(100L), published = false)
+
+        val result = service.getAdminBidNotice(BidNoticeDetailQuery(id = 100L))
+
+        assertThat(port.detailQuery).isEqualTo(BidNoticeDetailPortQuery(id = 100L))
+        assertThat(result.id).isEqualTo(100L)
+    }
+
+    @Test
     @DisplayName("물품 상세의 선택 분류와 숫자 의미로 정렬된 전체 분류 catalog를 함께 반환한다")
     fun getBidNotice_selectedGoodsClassification_returnsSelectionAndWholeCatalog() {
         val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L, bidType = BidType.GOODS))

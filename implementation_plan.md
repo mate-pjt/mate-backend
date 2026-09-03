@@ -88,6 +88,7 @@ base_revision: 0b286ca
 - 공고 알림 `activate`는 공개 공고만 허용하고 관리 목록도 공개 공고만 표시한다. 기존 이력을 안전하게 해제할 수 있도록 `deactivate`는 publication 때문에 막지 않는다.
 - 공개 전 직접 접근은 모두 기존 공고 미존재와 구분되지 않는 404로 응답한다.
 - Admin API와 internal 수집 API에는 사용자 publication guard를 적용하지 않는다.
+- 관리자 화면의 상세 본문은 `/api/v1/admin/bid-notices/{id}`로 조회해 공개 전 공고도 열 수 있게 한다. 사용자용 상세 API의 404 정책은 그대로 유지한다.
 - 관리자 목록의 각 `management.userPublished`와 상세 관리 요약의 `userPublished`에는 실제 사용자 공개 기록 존재 여부를 제공한다.
 - 공개 전 공고도 관리자 조회에서는 제외하지 않으며 `userPublished=false`로 구분한다.
 
@@ -118,6 +119,7 @@ base_revision: 0b286ca
 ### mat185-admin-publication-status
 
 - 관리자 공고 정보를 읽을 때 사용자 공개 기록의 존재 여부를 함께 조회한다.
+- 관리자 상세 본문 조회를 사용자용 상세 경로와 분리해 공개 전 공고도 조회한다.
 - 관리자 목록과 상세 관리 요약에 같은 `userPublished` 값을 제공하되 공개 전 공고도 계속 조회한다.
 - 공개 전·공개 후 값, 목록·상세 JSON 응답을 검증한다.
 

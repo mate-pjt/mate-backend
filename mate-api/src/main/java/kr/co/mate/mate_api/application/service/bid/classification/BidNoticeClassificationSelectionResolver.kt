@@ -23,10 +23,34 @@ class BidNoticeClassificationSelectionResolver(
      * @throws MateException ID가 올바르지 않거나 공고가 공개되지 않았거나 선택 분류가 없는 경우
      */
     fun resolve(query: BidNoticeClassificationSelectionQuery): BidNoticeClassificationSelection {
-        if (query.bidNoticeId <= 0) {
+        validateBidNoticeId(query.bidNoticeId)
+        publicationGuard.requirePublished(query.bidNoticeId)
+        return select(query)
+    }
+
+    /**
+     * 관리자 화면에서 요청한 분류번호가 해당 공고에 속하는지 확인한 뒤 선택 결과를 반환한다.
+     *
+     * 관리자는 공개 준비 상태를 확인해야 하므로 사용자 공개 여부는 검사하지 않는다.
+     *
+     * @param query 조회할 공고 ID와, 물품·용역 공고에서 선택한 분류번호가 있다면 그 값
+     * @return 삭제되지 않은 공고의 업무 유형과 검증된 분류 선택
+     * @throws MateException ID가 올바르지 않거나 공고 또는 선택 분류가 없는 경우
+     */
+    fun resolveForAdmin(query: BidNoticeClassificationSelectionQuery): BidNoticeClassificationSelection {
+        validateBidNoticeId(query.bidNoticeId)
+        return select(query)
+    }
+
+    /** 공고 ID가 저장소 조회에 사용할 수 있는 양수인지 확인한다. */
+    private fun validateBidNoticeId(bidNoticeId: Long) {
+        if (bidNoticeId <= 0) {
             throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "공고 ID는 양수여야 합니다.")
         }
-        publicationGuard.requirePublished(query.bidNoticeId)
+    }
+
+    /** 삭제되지 않은 공고의 분류 목록에서 요청한 분류를 선택한다. */
+    private fun select(query: BidNoticeClassificationSelectionQuery): BidNoticeClassificationSelection {
         val catalog =
             catalogQueryPort.findByBidNoticeId(query.bidNoticeId)
                 ?: throw MateException(

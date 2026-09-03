@@ -57,7 +57,7 @@ class NaraCollectionRunOperationPublicationCoordinatorTransactionTest {
         assertThatThrownBy {
             transactionTemplate.executeWithoutResult { coordinator.completeAndProject(completeCommand(runId)) }
         }.isInstanceOf(MateException::class.java)
-            .hasMessageContaining("공고의 공개 checklist 구성이 업무 유형과 맞지 않습니다.")
+            .hasMessageContaining("공고의 공개 확인 항목이 업무 유형과 맞지 않습니다.")
 
         assertThat(operationStatus(runId)).isEqualTo("RUNNING")
         assertThat(operationCompletedAt(runId)).isNull()
