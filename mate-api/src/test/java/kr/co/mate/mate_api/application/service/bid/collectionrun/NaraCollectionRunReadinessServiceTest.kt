@@ -417,6 +417,7 @@ class NaraCollectionRunReadinessServiceTest {
             }
             NaraCollectionRunService(
                 port = collectionRunPort,
+                operationPublicationCoordinator = mock(),
                 readinessContextPort = NaraCollectionRunOperationReadinessContextPort(context),
                 runTargetPort = runTargetPort,
                 purchaseItemCollectionPort = purchaseItemCollectionPort,

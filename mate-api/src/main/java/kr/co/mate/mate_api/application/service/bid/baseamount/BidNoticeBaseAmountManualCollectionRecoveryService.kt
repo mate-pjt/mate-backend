@@ -8,13 +8,13 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNotice
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionStaleRecord
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
-import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobStateResult
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
+import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionRunOperationPublicationCoordinator
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
@@ -28,13 +28,18 @@ import java.time.Clock
 import java.time.Duration
 import java.time.OffsetDateTime
 
-/** 30분 동안 끝나지 않은 수동 요청을 작은 독립 transaction으로 정합화한다. */
+/** 30분 동안 끝나지 않은 수동 요청을 찾아 한 건씩 독립된 데이터베이스 작업으로 복구한다. */
 @Service
 class BidNoticeBaseAmountManualCollectionRecoveryService(
     private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
     private val recoveryTransaction: BidNoticeBaseAmountManualCollectionRecoveryTransaction,
     private val clock: Clock,
 ) {
+    /**
+     * 허용 시간을 넘겨 처리 중으로 남은 수동 요청을 정해진 개수만큼 찾아 각각 독립적으로 복구한다.
+     *
+     * @return 이번 실행에서 복구 대상으로 넘긴 수동 요청 수
+     */
     fun recover(): Int {
         val startedBefore = OffsetDateTime.now(clock).minus(STALE_TIMEOUT)
         val candidates = manualCollectionPort.findStaleProcessing(startedBefore, RECOVERY_BATCH_SIZE)
@@ -48,16 +53,23 @@ class BidNoticeBaseAmountManualCollectionRecoveryService(
     }
 }
 
-/** stale 후보 한 건의 잠금 순서와 terminal 결과 전이를 소유한다. */
+/** 오래 멈춘 요청 한 건을 잠그고 최신 원문 처리 결과에 맞춰 대기·완료·실패 중 하나로 정리한다. */
 @Service
 class BidNoticeBaseAmountManualCollectionRecoveryTransaction(
     private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val operationAcceptancePort: NaraCollectionRunOperationAcceptancePort,
-    private val collectionRunPort: NaraCollectionRunPort,
+    private val operationPublicationCoordinator: NaraCollectionRunOperationPublicationCoordinator,
     private val auditRecorder: AdminAuditEventRecorder,
     private val clock: Clock,
 ) {
+    /**
+     * 오래 멈춘 요청과 원문 처리 상태를 다시 확인해 대기 상태로 되돌리거나 실제 최종 결과에 맞춰 종료한다.
+     *
+     * 실제 최종 결과에 맞춰 종료할 때는 수집 작업 상태와 사용자 공개 여부 판단도 한 작업 단위에서 함께 반영한다.
+     *
+     * @param candidate 복구 후보를 찾았을 때의 요청 ID, 현재 처리 권한값, 연결된 원문 처리 ID가 있다면 그 값
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun recover(candidate: BidNoticeBaseAmountManualCollectionStaleRecord) {
         if (candidate.processingJobId == null) {
@@ -124,6 +136,7 @@ class BidNoticeBaseAmountManualCollectionRecoveryTransaction(
         }
     }
 
+    /** 실제 원문 처리 건수가 맞는지 확인한 뒤 수동 요청, 수집 작업, 공개 여부 판단을 모두 완료 상태로 확정한다. */
     private fun complete(
         manual: BidNoticeBaseAmountManualCollectionRecord,
         job: NaraSourcePayloadJobStateResult,
@@ -152,7 +165,8 @@ class BidNoticeBaseAmountManualCollectionRecoveryTransaction(
         ) {
             "stale 수동 요청을 완료 상태로 정합화할 수 없습니다. requestId=${manual.requestId}"
         }
-        collectionRunPort.completeOperation(
+        // 복구한 수동 요청과 이미 끝난 원문 처리 기록을 기준으로 작업 종료와 사용자 공개 여부를 함께 확정한다.
+        operationPublicationCoordinator.completeAndProject(
             NaraCollectionRunOperationCompleteSaveCommand(
                 collectionRunId = manual.collectionRunId,
                 operation = NaraCollectionRunOperation.BASE_AMOUNT,
@@ -162,6 +176,7 @@ class BidNoticeBaseAmountManualCollectionRecoveryTransaction(
         auditRecorder.recordTerminal(manual.toAdminAuditContext(), AdminAuditResult.COMPLETED, null, completedAt)
     }
 
+    /** 실제 원문 처리 실패와 공고별 실패 기록을 확인해 수동 요청, 수집 작업, 공개 여부 판단을 함께 확정한다. */
     private fun fail(
         manual: BidNoticeBaseAmountManualCollectionRecord,
         job: NaraSourcePayloadJobStateResult,
@@ -181,7 +196,8 @@ class BidNoticeBaseAmountManualCollectionRecoveryTransaction(
         ) {
             "stale 수동 요청을 실패 상태로 정합화할 수 없습니다. requestId=${manual.requestId}"
         }
-        collectionRunPort.failOperation(
+        // 원문 처리 실패에 연결된 공고별 실패 기록이 있을 때만 그 시도를 사용자 공개 여부 판단에 반영한다.
+        operationPublicationCoordinator.failAndProject(
             NaraCollectionRunOperationFailureSaveCommand(
                 collectionRunId = manual.collectionRunId,
                 operation = NaraCollectionRunOperation.BASE_AMOUNT,

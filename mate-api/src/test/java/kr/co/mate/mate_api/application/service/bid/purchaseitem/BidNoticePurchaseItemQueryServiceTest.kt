@@ -5,13 +5,16 @@ import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurc
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationReadPort
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemSectionReadModel
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemSectionReadQuery
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -56,7 +59,31 @@ class BidNoticePurchaseItemQueryServiceTest {
         assertThat(item.specificationType).isEqualTo(expected)
     }
 
-    private fun service(port: BidNoticePurchaseItemQueryPort): BidNoticePurchaseItemQueryService {
+    @Test
+    @DisplayName("미공개 공고는 구매품목 section을 읽기 전에 C003으로 거부한다")
+    fun get_unpublished_rejectsBeforeSectionRead() {
+        var sectionQueried = false
+        val service =
+            service(
+                port =
+                    queryPort {
+                        sectionQueried = true
+                        emptySection()
+                    },
+                published = false,
+            )
+
+        assertThatThrownBy { service.get(BidNoticePurchaseItemQuery(1L, 0, 20, "10")) }
+            .isInstanceOfSatisfying(kr.co.mate.mate_api.global.exception.MateException::class.java) { exception ->
+                assertThat(exception.errorCode).isEqualTo(kr.co.mate.mate_api.global.exception.GlobalErrorCode.RESOURCE_NOT_FOUND)
+            }
+        assertThat(sectionQueried).isFalse()
+    }
+
+    private fun service(
+        port: BidNoticePurchaseItemQueryPort,
+        published: Boolean = true,
+    ): BidNoticePurchaseItemQueryService {
         val catalogPort =
             BidNoticeClassificationCatalogQueryPort {
                 BidNoticeClassificationCatalogReadModel(
@@ -65,7 +92,13 @@ class BidNoticePurchaseItemQueryServiceTest {
                     listOf(BidNoticeClassificationCatalogReadModel.Item("10", AT)),
                 )
             }
-        return BidNoticePurchaseItemQueryService(BidNoticeClassificationSelectionResolver(catalogPort), port)
+        return BidNoticePurchaseItemQueryService(
+            BidNoticeClassificationSelectionResolver(
+                catalogPort,
+                BidNoticeUserPublicationGuard(BidNoticeUserPublicationReadPort { published }),
+            ),
+            port,
+        )
     }
 
     private fun queryPort(find: (BidNoticePurchaseItemSectionReadQuery) -> BidNoticePurchaseItemSectionReadModel?) =

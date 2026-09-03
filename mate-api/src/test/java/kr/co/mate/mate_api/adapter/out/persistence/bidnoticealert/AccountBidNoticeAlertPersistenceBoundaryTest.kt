@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bidnoticealert
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeProgressConditionFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeUserPublicationConditionFactory
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertLifecyclePort
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertManagedListQueryPort
 import org.assertj.core.api.Assertions.assertThat
@@ -37,6 +38,7 @@ class AccountBidNoticeAlertPersistenceBoundaryTest {
             DSLContext::class.java,
             BidNoticeProgressConditionFactory::class.java,
             AccountBidNoticeAlertCategoryConditionFactory::class.java,
+            BidNoticeUserPublicationConditionFactory::class.java,
         )
     }
 }

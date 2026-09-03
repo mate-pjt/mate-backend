@@ -283,18 +283,25 @@ class BidNoticeBaseAmountOutcomeAggregationIntegrationTest {
     private fun insertNotice(
         runId: Long,
         index: Int,
-    ): Long =
-        requireNotNull(
-            jdbcTemplate.queryForObject(
-                """
-                INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status)
-                VALUES (?, '00', '자동 outcome 테스트', 'CONSTRUCTION', 'NORMAL')
-                RETURNING id
-                """.trimIndent(),
-                Long::class.java,
-                "OUTCOME-$runId-$index",
-            ),
+    ): Long {
+        val noticeId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    """
+                    INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status)
+                    VALUES (?, '00', '자동 outcome 테스트', 'CONSTRUCTION', 'NORMAL')
+                    RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    "OUTCOME-$runId-$index",
+                ),
+            )
+        jdbcTemplate.batchUpdate(
+            "INSERT INTO bid_notice_user_publication_requirements(bid_notice_id, requirement_type) VALUES (?, ?)",
+            listOf("LICENSE_LIMIT", "PARTICIPATION_REGION", "BASE_AMOUNT").map { arrayOf<Any>(noticeId, it) },
         )
+        return noticeId
+    }
 
     private fun insertJob(
         runId: Long,

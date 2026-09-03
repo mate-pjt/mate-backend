@@ -1,20 +1,27 @@
 package kr.co.mate.mate_api.application.port.input.bid.constructioncapability
 
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeConstructionCapabilityLimitMappingStatus
+import kr.co.mate.mate_api.global.exception.MateException
 import java.math.BigDecimal
 
-/** 공개 공고 상세에서 현재 시공능력평가금액 제한 section을 조회한다. */
+/** 사용자에게 공개된 공고 상세에서 현재 시공능력평가금액 제한을 조회한다. */
 fun interface BidNoticeConstructionCapabilityLimitQueryUseCase {
-    /** 활성 공고가 소유한 bounded current 제한 목록을 반환한다. */
+    /**
+     * 사용자에게 공개된 공고에서 현재 유효한 시공능력 제한을 허용된 최대 개수까지만 반환한다.
+     *
+     * @param query 시공능력 제한을 조회할 공고 ID
+     * @return 원문 순서와 현재 업종 해석을 보존한 시공능력 제한 목록
+     * @throws MateException 공고가 없거나 삭제·미공개 상태인 경우
+     */
     fun get(query: BidNoticeConstructionCapabilityLimitQuery): BidNoticeConstructionCapabilityLimitResult
 }
 
-/** 시공능력 제한을 조회할 backend 공고 식별자다. */
+/** 시공능력 제한을 조회할 공고 ID를 담는다. */
 data class BidNoticeConstructionCapabilityLimitQuery(
     val bidNoticeId: Long,
 )
 
-/** 내부 provenance를 제외하고 공개할 시공능력 제한 section이다. */
+/** 내부 수집 근거는 제외하고 사용자에게 보여줄 시공능력 제한 목록이다. */
 data class BidNoticeConstructionCapabilityLimitResult(
     val bidNoticeId: Long,
     val limits: List<Item>,

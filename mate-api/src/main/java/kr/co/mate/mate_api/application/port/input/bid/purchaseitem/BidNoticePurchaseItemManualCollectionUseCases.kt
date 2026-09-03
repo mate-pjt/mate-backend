@@ -29,7 +29,7 @@ data class BidNoticePurchaseItemManualCollectionCreateResult(
 )
 
 fun interface BidNoticePurchaseItemManualCollectionClaimUseCase {
-    /** 과거 generation 또는 미제출 DAG는 예외 대신 claimed=false로 안전하게 종료한다. */
+    /** 이미 지난 제출 회차이거나 아직 Airflow에 제출되지 않은 요청이면 오류 대신 처리 대상이 아님을 반환한다. */
     fun claim(
         requestId: Long,
         triggerGeneration: Long,
@@ -54,6 +54,13 @@ data class BidNoticePurchaseItemManualCollectionClaimResult(
 )
 
 fun interface BidNoticePurchaseItemManualCollectionCompleteUseCase {
+    /**
+     * 수동 수집을 끝내고 공고별 수집 대상, 결과 확인, 원문 처리 기록이 모두 맞으면 공개 여부 판단에 반영한다.
+     * 같은 완료 요청이 다시 오면 저장된 요청은 바꾸지 않고 최초 완료 시각에 남은 기록을 다시 확인한다.
+     *
+     * @param command 종료할 수동 요청의 식별자와 현재 처리권
+     * @return 수동 요청과 수집 작업의 최종 상태 및 이미 처리한 완료 요청이었는지 여부
+     */
     fun complete(command: BidNoticePurchaseItemManualCollectionCompleteCommand): BidNoticePurchaseItemManualCollectionTerminalResult
 }
 
@@ -65,6 +72,13 @@ data class BidNoticePurchaseItemManualCollectionCompleteCommand(
 )
 
 fun interface BidNoticePurchaseItemManualCollectionFailureUseCase {
+    /**
+     * 수동 수집을 실패로 끝내고 실제 공고별 실패 기록이 있는 경우에만 공개 여부 판단에 반영한다.
+     * 같은 실패 요청이 다시 오면 처음 저장한 실패 정보와 완료 시각으로 기록을 다시 확인하되 수동 요청은 바꾸지 않는다.
+     *
+     * @param command 실패할 수동 요청의 현재 처리권, 안전한 오류 정보와 감사 원인
+     * @return 수동 요청과 수집 작업의 실패 상태 및 이미 처리한 실패 요청이었는지 여부
+     */
     fun fail(command: BidNoticePurchaseItemManualCollectionFailureCommand): BidNoticePurchaseItemManualCollectionTerminalResult
 }
 

@@ -4,7 +4,7 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidN
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListResult
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.management.AdminBidNoticeManagementResult
 
-/** Application의 펼쳐진 행 page를 재계산 없이 관리자 목록 HTTP 계약으로 변환한다. */
+/** 서비스가 준비한 공고별 표시 행과 페이지 정보를 값 변경 없이 관리자 목록 응답으로 바꾼다. */
 fun AdminBidNoticeListResult.toResponse(): AdminBidNoticeListResponse =
     AdminBidNoticeListResponse(
         items =
@@ -30,6 +30,7 @@ fun AdminBidNoticeListResult.toResponse(): AdminBidNoticeListResponse =
         hasNext = hasNext,
     )
 
+/** 관리자 상세 조회 결과의 사용자 공개 여부와 수집·품질 상태를 웹 응답으로 바꾼다. */
 fun AdminBidNoticeManagementResult.toResponse(): AdminBidNoticeManagementResponse =
     AdminBidNoticeManagementResponse(
         bidNoticeId = bidNoticeId,
@@ -44,6 +45,7 @@ fun AdminBidNoticeManagementResult.toResponse(): AdminBidNoticeManagementRespons
         revision = revision,
         exclusionStatus = exclusionStatus,
         availableActions = availableActions,
+        userPublished = userPublished,
     )
 
 private fun AdminBidNoticeListMetadataResult.toResponse(): AdminBidNoticeManagementSummaryResponse =
@@ -80,4 +82,5 @@ private fun AdminBidNoticeListMetadataResult.toResponse(): AdminBidNoticeManagem
         revision = revision,
         exclusionStatus = exclusionStatus,
         availableActions = availableActions,
+        userPublished = userPublished,
     )

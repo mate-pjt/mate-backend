@@ -1392,17 +1392,30 @@ class BidNoticePurchaseItemPostgresContractTest {
         no: String,
         version: OffsetDateTime,
         bidType: String = "GOODS",
-    ): Long =
-        jdbc.queryForObject(
-            """
-            INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status, source_version_at)
-            VALUES (?, '00', '테스트 공고', ?, 'NORMAL', ?) RETURNING id
-            """.trimIndent(),
-            Long::class.java,
-            no,
-            bidType,
-            version,
-        )!!
+    ): Long {
+        val noticeId =
+            jdbc.queryForObject(
+                """
+                INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status, source_version_at)
+                VALUES (?, '00', '테스트 공고', ?, 'NORMAL', ?) RETURNING id
+                """.trimIndent(),
+                Long::class.java,
+                no,
+                bidType,
+                version,
+            )!!
+        val requirementTypes =
+            if (bidType == "CONSTRUCTION") {
+                listOf("LICENSE_LIMIT", "PARTICIPATION_REGION", "BASE_AMOUNT")
+            } else {
+                listOf("LICENSE_LIMIT", "PARTICIPATION_REGION", "PURCHASE_ITEM", "BASE_AMOUNT")
+            }
+        jdbc.batchUpdate(
+            "INSERT INTO bid_notice_user_publication_requirements(bid_notice_id, requirement_type) VALUES (?, ?)",
+            requirementTypes.map { arrayOf<Any>(noticeId, it) },
+        )
+        return noticeId
+    }
 
     private fun insertTarget(
         runId: Long,

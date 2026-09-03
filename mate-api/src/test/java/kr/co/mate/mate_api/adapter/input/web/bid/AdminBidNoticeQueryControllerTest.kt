@@ -175,6 +175,7 @@ class AdminBidNoticeQueryControllerTest {
                 .andExpect(jsonPath("$.data.items[0].management.licenseLimitStatus").value("NO_ROWS"))
                 .andExpect(jsonPath("$.data.items[0].management.dataQualityStatus").value("HEALTHY"))
                 .andExpect(jsonPath("$.data.items[0].management.qualityIssueCount").value(0))
+                .andExpect(jsonPath("$.data.items[0].management.userPublished").value(true))
                 .andExpect(jsonPath("$.data.page").value(0))
                 .andExpect(jsonPath("$.data.size").value(20))
                 .andExpect(jsonPath("$.data.totalElements").value(5))
@@ -251,6 +252,7 @@ class AdminBidNoticeQueryControllerTest {
                 revision = "17:3",
                 exclusionStatus = AdminBidNoticeExclusionStatus.INCLUDED,
                 availableActions = listOf(AdminBidNoticeAction.RECOLLECT_PURCHASE_ITEMS),
+                userPublished = false,
             )
         }.`when`(managementUseCase).getManagementSummary(anyManagementQuery())
 
@@ -263,6 +265,7 @@ class AdminBidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.dataQualityStatus").value("INCOMPLETE"))
             .andExpect(jsonPath("$.data.latestCollectionRunId").value(21))
             .andExpect(jsonPath("$.data.revision").value("17:3"))
+            .andExpect(jsonPath("$.data.userPublished").value(false))
             .andExpect(jsonPath("$.data.availableActions[0]").value("RECOLLECT_PURCHASE_ITEMS"))
     }
 
@@ -427,6 +430,7 @@ class AdminBidNoticeQueryControllerTest {
                 revision = "$id:1",
                 exclusionStatus = AdminBidNoticeExclusionStatus.INCLUDED,
                 availableActions = listOf(AdminBidNoticeAction.RECOLLECT_PURCHASE_ITEMS),
+                userPublished = true,
             ),
     )
 

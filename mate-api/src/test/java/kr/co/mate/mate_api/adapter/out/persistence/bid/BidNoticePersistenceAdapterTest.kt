@@ -64,6 +64,8 @@ class BidNoticePersistenceAdapterTest {
 
     @BeforeEach
     fun setUp() {
+        jdbcTemplate.update("DELETE FROM bid_notice_user_publications")
+        jdbcTemplate.update("DELETE FROM bid_notice_user_publication_requirements")
         jdbcTemplate.update(
             "DELETE FROM bid_notice_a_value_component_definitions WHERE review_status = 'NEEDS_REVIEW'",
         )
@@ -92,6 +94,33 @@ class BidNoticePersistenceAdapterTest {
         assertThat(aValueState["calculation_status"]).isEqualTo("NOT_REQUESTED")
         assertThat(aValueState["last_checked_at"]).isNull()
         assertThat(aValueState["next_check_at"]).isNull()
+    }
+
+    @Test
+    @DisplayName("공고 저장은 공사 3개와 물품·용역 4개 공개 checklist를 만들고 재수집에도 그대로 둔다")
+    fun upsertAll_activeNotices_ensuresBusinessTypeChecklistWithoutReplayMutation() {
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(bidNtceNo = "CHECK-CONSTRUCTION", bidType = BidType.CONSTRUCTION),
+                command(bidNtceNo = "CHECK-GOODS", bidType = BidType.GOODS),
+                command(bidNtceNo = "CHECK-SERVICE", bidType = BidType.SERVICE),
+            ),
+        )
+        val beforeReplay = publicationRequirements()
+
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(bidNtceNo = "CHECK-CONSTRUCTION", bidType = BidType.CONSTRUCTION, noticeName = "재수집 공사"),
+                command(bidNtceNo = "CHECK-GOODS", bidType = BidType.GOODS, noticeName = "재수집 물품"),
+                command(bidNtceNo = "CHECK-SERVICE", bidType = BidType.SERVICE, noticeName = "재수집 용역"),
+            ),
+        )
+
+        assertThat(beforeReplay.groupBy { it["bid_ntce_no"] }.mapValues { it.value.map { row -> row["requirement_type"] } })
+            .containsEntry("CHECK-CONSTRUCTION", listOf("BASE_AMOUNT", "LICENSE_LIMIT", "PARTICIPATION_REGION"))
+            .containsEntry("CHECK-GOODS", listOf("BASE_AMOUNT", "LICENSE_LIMIT", "PARTICIPATION_REGION", "PURCHASE_ITEM"))
+            .containsEntry("CHECK-SERVICE", listOf("BASE_AMOUNT", "LICENSE_LIMIT", "PARTICIPATION_REGION", "PURCHASE_ITEM"))
+        assertThat(publicationRequirements()).isEqualTo(beforeReplay)
     }
 
     @ParameterizedTest
@@ -1119,6 +1148,20 @@ class BidNoticePersistenceAdapterTest {
             bidNtceNo,
             bidNtceOrd,
         ) ?: 0
+
+    private fun publicationRequirements(): List<Map<String, Any?>> =
+        jdbcTemplate.queryForList(
+            """
+            SELECT notice.bid_ntce_no, requirement.requirement_type,
+                   requirement.first_attempted_at, requirement.first_outcome,
+                   requirement.evidence_kind, requirement.evidence_collection_run_id,
+                   requirement.created_at, requirement.updated_at
+            FROM bid_notice_user_publication_requirements requirement
+            JOIN bid_notices notice ON notice.id = requirement.bid_notice_id
+            WHERE notice.bid_ntce_no LIKE 'CHECK-%'
+            ORDER BY notice.bid_ntce_no, requirement.requirement_type
+            """.trimIndent(),
+        )
 
     private fun Any?.toInstant(): Instant =
         when (this) {

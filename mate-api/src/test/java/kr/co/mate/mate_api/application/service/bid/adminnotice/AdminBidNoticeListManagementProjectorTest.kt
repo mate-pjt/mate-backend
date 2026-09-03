@@ -44,6 +44,7 @@ class AdminBidNoticeListManagementProjectorTest {
         assertThat(result.displayState.baseAmount.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
         assertThat(result.displayState.baseAmount.freshness).isEqualTo(BidNoticeSectionFreshness.CURRENT)
         assertThat(result.dataQualityStatus.name).isEqualTo("HEALTHY")
+        assertThat(result.userPublished).isTrue()
         assertThat(result.revision).isEqualTo("17:${AT.toInstant().toEpochMilli()}")
     }
 
@@ -140,6 +141,7 @@ class AdminBidNoticeListManagementProjectorTest {
         return AdminBidNoticeFactsReadModel(
             bidNoticeId = 17L,
             bidType = BidType.GOODS,
+            userPublished = true,
             noticePublishedAt = AT.minusDays(2),
             contractMethod = ContractMethod.GENERAL,
             estimatedPrice = 100L,

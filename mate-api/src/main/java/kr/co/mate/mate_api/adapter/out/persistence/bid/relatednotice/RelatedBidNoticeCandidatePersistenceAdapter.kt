@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid.relatednotice
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeUserPublicationConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationObservationRelation
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentPublicationReader
@@ -26,14 +27,15 @@ import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
 
-/** exact-match relation을 활성 target 공고 카드의 count 없는 Slice로 조회하는 jOOQ adapter다. */
+/** 같은 업종 또는 품목 번호가 정확히 일치하는 공개 공고를 최신순으로 찾아 다음 페이지 존재 여부와 함께 반환한다. */
 @Repository
 internal class RelatedBidNoticeCandidatePersistenceAdapter(
     private val dsl: DSLContext,
     private val classificationObservationRelation: BidNoticeClassificationObservationRelation,
     private val participationRegionPublicationReader: BidNoticeParticipationRegionCurrentPublicationReader,
+    private val publicationConditionFactory: BidNoticeUserPublicationConditionFactory,
 ) : RelatedBidNoticeCandidateQueryPort {
-    /** identifier로 후보를 먼저 제한하고 target dedupe·정렬·size+1을 한 DB query에서 적용한다. */
+    /** 요청한 업종·품목 번호와 일치하는 후보만 남긴 뒤, 공고 중복 제거와 최신순 정렬 및 다음 페이지 확인을 처리한다. */
     override fun findSlice(query: RelatedBidNoticeCandidateQuery): RelatedBidNoticeCandidateSliceReadModel {
         require(query.criterion.values.isNotEmpty()) { "관련 공고 exact-match 값은 비어 있을 수 없습니다." }
         val matches = createMatchRelation(query.criterion)
@@ -105,7 +107,7 @@ internal class RelatedBidNoticeCandidatePersistenceAdapter(
         )
     }
 
-    /** 업종은 notice-wide null identity로, 품목은 실제 matching row의 canonical 첫 분류로 target을 한 번만 만든다. */
+    /** 업종 검색은 공고 전체를 한 건으로, 품목 검색은 실제로 일치한 분류 가운데 번호가 가장 앞선 한 건을 후보로 만든다. */
     private fun createMatchRelation(criterion: RelatedBidNoticeMatchCriterion): MatchRelation {
         val table =
             when (criterion) {
@@ -135,7 +137,7 @@ internal class RelatedBidNoticeCandidatePersistenceAdapter(
         )
     }
 
-    /** 한 target의 matching item이 여러 개여도 실제 일치 row 중 canonical 분류 하나만 남긴다. */
+    /** 한 공고에 일치하는 품목이 여러 개면 분류번호 순으로 가장 앞선 분류 하나만 남긴다. */
     private fun createItemMatchRelation(
         identifier: Field<String?>,
         values: Set<String>,
@@ -153,7 +155,7 @@ internal class RelatedBidNoticeCandidatePersistenceAdapter(
                     BidNoticeClassificationSqlOrder.ascending(BID_NOTICE_PURCHASE_ITEMS.BID_CLSFC_NO),
             ).asTable(MATCH_TABLE)
 
-    /** size+1로 먼저 제한된 target들만 기존 active classification observation에서 batch 집계한다. */
+    /** 현재 페이지에 들어갈 공고만 대상으로 각 공고에서 확인된 분류 수를 한 번에 계산한다. */
     private fun findClassificationCounts(bidNoticeIds: Set<Long>): Map<Long, Int> {
         if (bidNoticeIds.isEmpty()) return emptyMap()
         val observations = classificationObservationRelation.table(bidNoticeIds)
@@ -174,7 +176,7 @@ internal class RelatedBidNoticeCandidatePersistenceAdapter(
             .eachCount()
     }
 
-    /** 업종은 notice-wide null, 품목은 실제 matching canonical 분류라는 port identity 계약을 고정한다. */
+    /** 업종 검색은 분류번호가 없어야 하고, 품목 검색은 올바른 형식의 실제 분류번호가 있어야 한다. */
     private fun validatedTargetBidClsfcNo(
         criterion: RelatedBidNoticeMatchCriterion,
         bidNoticeId: Long,
@@ -202,11 +204,12 @@ internal class RelatedBidNoticeCandidatePersistenceAdapter(
             }
         }
 
-    /** 모든 industry/item query branch가 같은 target 활성 lifecycle 의미를 사용한다. */
+    /** 업종이나 품목으로 찾은 모든 관련 공고에 동일한 삭제 여부와 사용자 공개 여부를 적용한다. */
     private fun activeTargetCondition(requestedAt: OffsetDateTime): Condition =
         BID_NOTICES.DELETED_AT.isNull
             .and(BID_NOTICES.STATUS.ne(BidNoticeStatus.CANCELLED.name))
             .and(BID_NOTICES.BID_END_DATE.isNull.or(BID_NOTICES.BID_END_DATE.gt(requestedAt)))
+            .and(publicationConditionFactory.existsFor(BID_NOTICES.ID))
 
     private fun <T : Any> requiredField(
         table: Table<out Record>,

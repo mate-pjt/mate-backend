@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.BidNoticeQueryUseCa
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.baseamount.AdminBidNoticeBaseAmountSummaryPort
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowPageQuery
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowQueryPort
@@ -24,6 +25,7 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRo
 import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetailQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationReadPort
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
@@ -83,6 +85,12 @@ class BidNoticeQueryPersistenceAdapterTest {
 
     @Autowired
     private lateinit var publicBidNoticeListRowQueryPort: PublicBidNoticeListRowQueryPort
+
+    @Autowired
+    private lateinit var adminBidNoticeFactsPort: AdminBidNoticeFactsPort
+
+    @Autowired
+    private lateinit var publicationReadPort: BidNoticeUserPublicationReadPort
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
@@ -205,6 +213,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         insertNotice(id = 2L, bidNtceNo = "PUBLIC-GOODS-ZERO", bidType = BidType.GOODS)
         insertNotice(id = 3L, bidNtceNo = "PUBLIC-SERVICE-ONE", bidType = BidType.SERVICE)
         insertNotice(id = 4L, bidNtceNo = "PUBLIC-GOODS-MULTI", bidType = BidType.GOODS)
+        insertNotice(id = 5L, bidNtceNo = "ADMIN-ONLY", bidType = BidType.CONSTRUCTION, userPublished = false)
         insertResult(
             bidNoticeId = 1L,
             id = 101L,
@@ -227,6 +236,10 @@ class BidNoticeQueryPersistenceAdapterTest {
         val second = publicBidNoticeListRowQueryPort.findPage(publicRowPageQuery(page = 1, size = 4))
         val empty = publicBidNoticeListRowQueryPort.findPage(publicRowPageQuery(page = 2, size = 4))
         val admin = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(size = 20))
+        val adminLegacy =
+            bidNoticeQueryPort.findPage(
+                pageQuery(adminQuery = AdminBidNoticeListQuery(publicQuery = BidNoticeListQuery()), size = 20),
+            )
 
         assertThat(legacy.totalElements).isEqualTo(4)
         assertThat(legacy.items.map { it.id }).containsExactly(4L, 3L, 2L, 1L)
@@ -238,8 +251,25 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(second.items.map { it.baseAmount }).containsExactly(200L, 1_000L)
         assertThat(listOf(first.totalElements, second.totalElements, empty.totalElements)).containsOnly(6L)
         assertThat(empty.items).isEmpty()
+        assertThat(admin.totalElements).isEqualTo(7)
         assertThat(admin.items.map { it.notice.id to it.bidClsfcNo })
-            .containsExactly(1L to null, 2L to null, 3L to "7", 4L to "1", 4L to "2", 4L to "10")
+            .containsExactly(1L to null, 2L to null, 3L to "7", 4L to "1", 4L to "2", 4L to "10", 5L to null)
+        assertThat(adminLegacy.totalElements).isEqualTo(5)
+        assertThat(adminLegacy.items.map { it.id }).contains(5L)
+        assertThat(adminBidNoticeFactsPort.findByBidNoticeId(5L)).isNotNull
+    }
+
+    @Test
+    @DisplayName("publication read는 활성 공개만 true이고 미공개·삭제·미존재를 모두 false로 반환한다")
+    fun publicationRead_returnsOnlyActivePublishedNotice() {
+        insertNotice(id = 1L, bidNtceNo = "PUBLISHED")
+        insertNotice(id = 2L, bidNtceNo = "UNPUBLISHED", userPublished = false)
+        insertNotice(id = 3L, bidNtceNo = "DELETED-PUBLISHED", deleted = true, userPublished = true)
+
+        assertThat(publicationReadPort.isPublished(1L)).isTrue()
+        assertThat(publicationReadPort.isPublished(2L)).isFalse()
+        assertThat(publicationReadPort.isPublished(3L)).isFalse()
+        assertThat(publicationReadPort.isPublished(404L)).isFalse()
     }
 
     @Test
@@ -2281,6 +2311,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         jointSupplyMethodName: String? = null,
         noticeUrl: String? = null,
         deleted: Boolean = false,
+        userPublished: Boolean = !deleted,
     ) {
         jdbcTemplate.update(
             """
@@ -2356,6 +2387,13 @@ class BidNoticeQueryPersistenceAdapterTest {
             noticeUrl,
             if (deleted) closeAt("2026-07-01T12:00:00+09:00") else null,
         )
+        if (userPublished) {
+            jdbcTemplate.update(
+                "INSERT INTO bid_notice_user_publications (bid_notice_id, published_at) VALUES (?, ?)",
+                id,
+                closeAt("2026-06-20T10:00:00+09:00"),
+            )
+        }
         val baseAmountSourcePayloadId =
             if (baseAmountPublicationStatus == BidNoticeBaseAmountPublicationStatus.PUBLISHED) {
                 insertBaseAmountSourcePayload(id, bidNtceNo, bidNtceOrd)

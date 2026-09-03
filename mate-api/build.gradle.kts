@@ -336,6 +336,10 @@ tasks.jacocoTestReport {
                         // Every consumer branch is covered; only Kotlin's private companion property getters remain.
                         "**/AdminBidNoticeFilterConditionFactory\$Companion.class",
                         "**/AdminBidNoticeCoreCollectionFactsReader\$Companion.class",
+                        // MAT-185의 비공개 보조 클래스는 실행 코드 없이 조회문·고정값·필수 수집 종류만 보관한다.
+                        // 이 값을 사용하는 코드와 공고 공개 규칙은 PostgreSQL 연동 테스트에서 확인한다.
+                        "**/BidNoticeUserPublicationEvidencePersistenceAdapter\$Companion.class",
+                        "**/BidNoticeUserPublicationStore\$Companion.class",
                         // MAT-151 private companion getters only expose constants already exercised by consumers.
                         "**/PublicBidNoticeListRowQuerySpecFactory\$Companion.class",
                         "**/CompanyRegionLookupPersistenceAdapter\$Companion.class",
@@ -445,6 +449,10 @@ tasks.jacocoTestCoverageVerification {
                         "AdminBidNoticeFilterConditionFactory.Companion",
                     "kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts." +
                         "AdminBidNoticeCoreCollectionFactsReader.Companion",
+                    // 위 보고서에서 제외한 MAT-185 비공개 보조 클래스를 검사 대상에서도 동일하게 제외한다.
+                    "kr.co.mate.mate_api.adapter.out.persistence.bid." +
+                        "BidNoticeUserPublicationEvidencePersistenceAdapter.Companion",
+                    "kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeUserPublicationStore.Companion",
                     // Matching MAT-151 private companion constant-holder exclusions from the report configuration.
                     "kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist." +
                         "PublicBidNoticeListRowQuerySpecFactory.Companion",

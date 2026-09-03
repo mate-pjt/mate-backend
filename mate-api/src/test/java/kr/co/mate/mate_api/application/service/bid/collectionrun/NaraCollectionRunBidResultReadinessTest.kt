@@ -36,6 +36,7 @@ class NaraCollectionRunBidResultReadinessTest {
     private val service =
         NaraCollectionRunService(
             runPort,
+            mock(NaraCollectionRunOperationPublicationCoordinator::class.java),
             contextPort,
             baseAmountPort,
             purchaseItemPort,

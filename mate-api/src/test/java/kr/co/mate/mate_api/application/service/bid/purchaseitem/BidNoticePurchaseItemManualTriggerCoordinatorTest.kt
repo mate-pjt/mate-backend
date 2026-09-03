@@ -1,6 +1,5 @@
 package kr.co.mate.mate_api.application.service.bid.purchaseitem
 
-import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationFailureSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurchaseItemManualCollectionPort
@@ -10,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.ManualCollectio
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.PurchaseItemManualCollectionRecord
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.PurchaseItemManualTriggerSubmission
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
+import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionRunOperationPublicationCoordinator
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualTriggerStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -63,7 +63,7 @@ class BidNoticePurchaseItemManualTriggerCoordinatorTest {
     @DisplayName("영구 거부는 manual request를 먼저 잠근 뒤 Run operation과 현재 submission을 실패 처리한다")
     fun permanentFailure_locksManualBeforeRunAndCurrentSubmissionUpdate() {
         val manual = mock(BidNoticePurchaseItemManualCollectionPort::class.java)
-        val run = mock(NaraCollectionRunPort::class.java)
+        val run = mock(NaraCollectionRunOperationPublicationCoordinator::class.java)
         val record = record()
         val command =
             NaraCollectionRunOperationFailureSaveCommand(
@@ -74,7 +74,7 @@ class BidNoticePurchaseItemManualTriggerCoordinatorTest {
                 NOW,
             )
         `when`(manual.findByIdForUpdate(REQUEST_ID)).thenReturn(record)
-        `when`(run.failOperation(command)).thenReturn(
+        `when`(run.failAndProject(command)).thenReturn(
             NaraCollectionRunOperationFailureSaveResult(
                 RUN_ID,
                 NaraCollectionRunStatus.FAILED,
@@ -99,7 +99,7 @@ class BidNoticePurchaseItemManualTriggerCoordinatorTest {
 
         inOrder(manual, run).apply {
             verify(manual).findByIdForUpdate(REQUEST_ID)
-            verify(run).failOperation(command)
+            verify(run).failAndProject(command)
             verify(manual).markTriggerPermanentFailure(SUBMISSION, command.errorCode, command.errorMessage, NOW)
         }
     }
@@ -108,7 +108,7 @@ class BidNoticePurchaseItemManualTriggerCoordinatorTest {
     @DisplayName("현재 submission token이 아니면 영구 거부 callback은 Run을 변경하지 않는다")
     fun permanentFailure_staleSubmissionDoesNothing() {
         val manual = mock(BidNoticePurchaseItemManualCollectionPort::class.java)
-        val run = mock(NaraCollectionRunPort::class.java)
+        val run = mock(NaraCollectionRunOperationPublicationCoordinator::class.java)
         `when`(manual.findByIdForUpdate(REQUEST_ID)).thenReturn(record().copy(triggerSubmissionToken = UUID.randomUUID()))
 
         BidNoticePurchaseItemManualTriggerTransaction(manual, run, mock(AdminAuditEventRecorder::class.java))

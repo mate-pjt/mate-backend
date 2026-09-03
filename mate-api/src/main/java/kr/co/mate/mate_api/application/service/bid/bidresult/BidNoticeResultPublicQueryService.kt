@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSec
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelection
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionQuery
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.service.BidNoticeClassificationIdentityPolicy
 import kr.co.mate.mate_api.domain.bid.service.BidNoticeResultClassificationIdentityPolicy
@@ -26,18 +27,19 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
 
-/** 공개 개찰·낙찰 section과 참여업체 page의 입력 및 응답 계약을 조립한다. */
+/** 사용자에게 공개된 공고의 개찰·낙찰 결과와 참여업체 목록을 요청 범위에 맞게 조립한다. */
 @Service
 @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 class BidNoticeResultPublicQueryService(
     private val selectionResolver: BidNoticeClassificationSelectionResolver,
     private val queryPort: BidNoticeResultPublicQueryPort,
     private val clock: Clock,
+    private val publicationGuard: BidNoticeUserPublicationGuard,
 ) : BidNoticeResultPublicQueryUseCase,
     BidNoticeResultParticipantQueryUseCase {
     private val rebidNoPattern = Regex("^[0-9]{3}$")
 
-    /** optional 분류 selection과 업무유형을 같은 read snapshot에서 확정해 공개 결과 section을 조립한다. */
+    /** 선택한 분류와 공고 업무 유형을 같은 조회 시점에서 확인해 개찰 결과를 조립한다. */
     override fun get(query: BidNoticeResultPublicQuery): BidNoticeResultSectionResult {
         validateId(query.bidNoticeId, "공고 ID")
         val selection =
@@ -86,7 +88,7 @@ class BidNoticeResultPublicQueryService(
         )
     }
 
-    /** full canonical catalog와 response scope를 분리해 persistence condition으로 변환한다. */
+    /** 공고의 전체 분류와 사용자가 선택한 조회 범위를 구분해 데이터베이스 검색 조건을 만든다. */
     private fun BidNoticeClassificationSelection.toSectionCondition(): BidNoticeResultSectionCondition =
         when (this) {
             is BidNoticeClassificationSelection.Notice ->
@@ -108,13 +110,15 @@ class BidNoticeResultPublicQueryService(
                 )
         }
 
-    /** 요청한 공고가 소유한 정확한 개찰 결과 회차의 참여업체 page를 조회한다. */
+    /** 요청한 공고에 실제로 속한 개찰 회차의 참여업체를 페이지로 조회한다. */
     override fun get(query: BidNoticeResultParticipantQuery): BidNoticeResultParticipantPageResult {
         validateId(query.bidNoticeId, "공고 ID")
         validateId(query.bidResultId, "개찰 결과 ID")
         if (query.page < 0 || query.size !in 1..MAX_PAGE_SIZE) invalidInput("page는 0 이상이고 size는 1..100이어야 합니다.")
         val offsetLong = query.page.toLong() * query.size.toLong()
         if (offsetLong > Int.MAX_VALUE) invalidInput("요청한 참여업체 페이지 범위가 너무 큽니다.")
+        // 공고 공개를 결과 회차보다 먼저 확인해 공개 전 공고에 개찰결과가 있는지 드러나지 않게 한다.
+        publicationGuard.requirePublished(query.bidNoticeId)
         val readModel =
             queryPort.findParticipants(
                 BidNoticeResultParticipantPageCondition(

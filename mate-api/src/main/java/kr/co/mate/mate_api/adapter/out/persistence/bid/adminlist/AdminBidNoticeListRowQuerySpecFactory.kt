@@ -21,7 +21,7 @@ class AdminBidNoticeListRowQuerySpecFactory internal constructor(
         rows: BidNoticeClassificationRows,
     ): Condition =
         noticeQuerySpecFactory
-            .condition(query.noticeQuery, null)
+            .commonCondition(query.noticeQuery)
             .and(adminFilterFactory.conditionForRow(query.adminQuery, query.noticeQuery.requestedAt, rows.baseAmount))
 
     /** 관리자 주 정렬과 공고 ID 뒤에 숫자 의미의 분류번호 순서를 한 번 적용한다. */

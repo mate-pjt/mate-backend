@@ -13,7 +13,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.springframework.stereotype.Repository
 
-/** 관리자 화면의 공고 기본값, 수집 상태, 마지막 정상 게시 정보를 공고별 조회 결과로 결합한다. */
+/** 관리자 화면에 필요한 공고 기본값, 사용자 공개 여부, 수집 상태와 마지막 정상 게시 정보를 공고별로 합친다. */
 @Repository
 internal class AdminBidNoticeMetadataPersistenceAdapter(
     private val coreReader: AdminBidNoticeCoreCollectionFactsReader,
@@ -41,6 +41,7 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
             AdminBidNoticeFactsReadModel(
                 bidNoticeId = bidNoticeId,
                 bidType = notice.bidType,
+                userPublished = notice.userPublished,
                 noticePublishedAt = notice.noticePublishedAt,
                 contractMethod = notice.contractMethod,
                 estimatedPrice = notice.estimatedPrice,
@@ -108,7 +109,7 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
 
     override fun findByBidNoticeId(bidNoticeId: Long): AdminBidNoticeFactsReadModel? = findByBidNoticeIds(setOf(bidNoticeId))[bidNoticeId]
 
-    /** 최신 구매품목 target과 같은 run의 operation만 결합하고, target이 없으면 미요청 상태를 유지한다. */
+    /** 최근 구매품목 수집 요청과 같은 수집 실행의 작업 상태만 합치며, 요청 이력이 없으면 미요청으로 남긴다. */
     private fun purchaseCollectionFacts(
         latestRunId: Long?,
         core: kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeCoreCollectionFacts,

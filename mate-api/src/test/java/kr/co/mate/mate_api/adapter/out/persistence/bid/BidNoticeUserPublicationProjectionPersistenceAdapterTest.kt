@@ -1,0 +1,306 @@
+package kr.co.mate.mate_api.adapter.out.persistence.bid
+
+import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationEvidenceKind
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationFact
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationOutcome
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationProjectionPort
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationRequirementType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.global.exception.MateException
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.context.ActiveProfiles
+import org.springframework.transaction.IllegalTransactionStateException
+import java.sql.Timestamp
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+@SpringBootTest
+@ActiveProfiles("test")
+@Import(
+    BidNoticePersistenceAdapter::class,
+    BidNoticeUserPublicationStore::class,
+    BidNoticeUserPublicationProjectionPersistenceAdapter::class,
+    TestcontainersConfiguration::class,
+    FixedClockConfiguration::class,
+)
+class BidNoticeUserPublicationProjectionPersistenceAdapterTest {
+    @Autowired
+    private lateinit var noticePort: BidNoticePersistencePort
+
+    @Autowired
+    private lateinit var projectionPort: BidNoticeUserPublicationProjectionPort
+
+    @Autowired
+    private lateinit var store: BidNoticeUserPublicationStore
+
+    @Autowired
+    private lateinit var jdbcTemplate: JdbcTemplate
+
+    @BeforeEach
+    fun setUp() {
+        jdbcTemplate.update("DELETE FROM bid_notice_user_publications")
+        jdbcTemplate.update("DELETE FROM bid_notice_user_publication_requirements")
+        jdbcTemplate.update("DELETE FROM bid_notices")
+    }
+
+    @Test
+    fun `제공된 네 outcome을 보존하고 마지막 최초 시각에만 공개한다`() {
+        val noticeId = insertNotice("PROJECTION-OUTCOMES", BidType.GOODS)
+        val runId = insertRun()
+        val facts =
+            listOf(
+                fact(noticeId, LICENSE_LIMIT, HAS_ROWS, ENRICHMENT_STATUS, runId, at(10)),
+                fact(noticeId, PARTICIPATION_REGION, NO_ROWS, ENRICHMENT_STATUS, runId, at(12)),
+                fact(noticeId, BASE_AMOUNT, FAILED, BASE_AMOUNT_TARGET, runId, at(11)),
+                fact(noticeId, PURCHASE_ITEM, UNKNOWN, PURCHASE_ITEM_TARGET, runId, at(13)),
+            )
+
+        projectionPort.project(facts.dropLast(1))
+        assertThat(publicationTime(noticeId)).isNull()
+
+        projectionPort.project(listOf(facts.last()))
+
+        assertThat(requirementOutcomes(noticeId))
+            .containsEntry("LICENSE_LIMIT", "HAS_ROWS")
+            .containsEntry("PARTICIPATION_REGION", "NO_ROWS")
+            .containsEntry("BASE_AMOUNT", "FAILED")
+            .containsEntry("PURCHASE_ITEM", "UNKNOWN")
+        assertThat(publicationTime(noticeId)).isEqualTo(at(13).toInstant())
+    }
+
+    @Test
+    fun `replay와 늦은 재수집은 최초 requirement와 공개 시각을 바꾸지 않는다`() {
+        val noticeId = insertNotice("PROJECTION-REPLAY", BidType.CONSTRUCTION)
+        val firstRunId = insertRun()
+        val laterRunId = insertRun()
+        val firstFacts =
+            listOf(
+                fact(noticeId, LICENSE_LIMIT, HAS_ROWS, ENRICHMENT_STATUS, firstRunId, at(10)),
+                fact(noticeId, PARTICIPATION_REGION, NO_ROWS, ENRICHMENT_STATUS, firstRunId, at(11)),
+                fact(noticeId, BASE_AMOUNT, UNKNOWN, SOURCE_PAYLOAD_JOB, firstRunId, at(12)),
+            )
+        projectionPort.project(firstFacts)
+        val beforeReplay = requirements(noticeId)
+        val publishedAt = publicationTime(noticeId)
+
+        projectionPort.project(
+            listOf(
+                fact(noticeId, LICENSE_LIMIT, FAILED, ENRICHMENT_STATUS, laterRunId, at(20)),
+                fact(noticeId, PARTICIPATION_REGION, UNKNOWN, ENRICHMENT_STATUS, laterRunId, at(21)),
+                fact(noticeId, BASE_AMOUNT, HAS_ROWS, BASE_AMOUNT_TARGET, laterRunId, at(22)),
+            ),
+        )
+
+        assertThat(requirements(noticeId)).isEqualTo(beforeReplay)
+        assertThat(publicationTime(noticeId)).isEqualTo(publishedAt)
+    }
+
+    @Test
+    fun `누락 checklist가 섞이면 다른 정상 fact까지 모두 rollback한다`() {
+        val validNoticeId = insertNotice("PRJ-ROLLBACK-VALID", BidType.CONSTRUCTION)
+        val malformedNoticeId = insertNotice("PRJ-ROLLBACK-BAD", BidType.CONSTRUCTION)
+        val runId = insertRun()
+        jdbcTemplate.update(
+            "DELETE FROM bid_notice_user_publication_requirements WHERE bid_notice_id = ? AND requirement_type = 'BASE_AMOUNT'",
+            malformedNoticeId,
+        )
+
+        assertThatThrownBy {
+            projectionPort.project(
+                listOf(
+                    fact(validNoticeId, LICENSE_LIMIT, HAS_ROWS, ENRICHMENT_STATUS, runId, at(10)),
+                    fact(malformedNoticeId, LICENSE_LIMIT, HAS_ROWS, ENRICHMENT_STATUS, runId, at(10)),
+                ),
+            )
+        }.isInstanceOf(MateException::class.java)
+
+        assertThat(requirement(validNoticeId, "LICENSE_LIMIT")["first_attempted_at"]).isNull()
+        assertThat(publicationTime(validNoticeId)).isNull()
+        assertThat(publicationTime(malformedNoticeId)).isNull()
+    }
+
+    @Test
+    fun `기존 한 행만 모두 채울 수 있는 불완전 checklist도 공개하지 않고 전체 실패한다`() {
+        val noticeId = insertNotice("PRJ-INCOMPLETE", BidType.CONSTRUCTION)
+        val runId = insertRun()
+        jdbcTemplate.update(
+            "DELETE FROM bid_notice_user_publication_requirements WHERE bid_notice_id = ? AND requirement_type <> 'LICENSE_LIMIT'",
+            noticeId,
+        )
+
+        assertThatThrownBy {
+            projectionPort.project(listOf(fact(noticeId, LICENSE_LIMIT, HAS_ROWS, ENRICHMENT_STATUS, runId, at(10))))
+        }.isInstanceOf(MateException::class.java)
+
+        assertThat(requirement(noticeId, "LICENSE_LIMIT")["first_attempted_at"]).isNull()
+        assertThat(publicationTime(noticeId)).isNull()
+    }
+
+    @Test
+    fun `soft deleted collection run은 신뢰 가능한 근거로 받지 않는다`() {
+        val noticeId = insertNotice("PRJ-DELETED-RUN", BidType.CONSTRUCTION)
+        val deletedRunId = insertRun(deleted = true)
+
+        assertThatThrownBy {
+            projectionPort.project(listOf(fact(noticeId, LICENSE_LIMIT, HAS_ROWS, ENRICHMENT_STATUS, deletedRunId, at(10))))
+        }.isInstanceOf(MateException::class.java)
+
+        assertThat(requirement(noticeId, "LICENSE_LIMIT")["first_attempted_at"]).isNull()
+    }
+
+    @Test
+    fun `같은 공고의 서로 다른 마지막 요구사항이 동시에 끝나도 공개를 놓치지 않는다`() {
+        val noticeId = insertNotice("PRJ-CONCURRENT", BidType.CONSTRUCTION)
+        val runId = insertRun()
+        projectionPort.project(listOf(fact(noticeId, BASE_AMOUNT, NO_ROWS, BASE_AMOUNT_TARGET, runId, at(10))))
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val license =
+                executor.submit<Unit> {
+                    start.await(5, TimeUnit.SECONDS)
+                    projectionPort.project(listOf(fact(noticeId, LICENSE_LIMIT, HAS_ROWS, ENRICHMENT_STATUS, runId, at(11))))
+                }
+            val region =
+                executor.submit<Unit> {
+                    start.await(5, TimeUnit.SECONDS)
+                    projectionPort.project(listOf(fact(noticeId, PARTICIPATION_REGION, UNKNOWN, ENRICHMENT_STATUS, runId, at(12))))
+                }
+            start.countDown()
+            license.get(10, TimeUnit.SECONDS)
+            region.get(10, TimeUnit.SECONDS)
+        } finally {
+            executor.shutdownNow()
+        }
+
+        assertThat(publicationTime(noticeId)).isEqualTo(at(12).toInstant())
+    }
+
+    @Test
+    fun `내부 store는 기존 transaction 없이는 실행할 수 없다`() {
+        val noticeId = insertNotice("PRJ-MANDATORY", BidType.CONSTRUCTION)
+        val runId = insertRun()
+
+        assertThatThrownBy {
+            store.project(listOf(fact(noticeId, LICENSE_LIMIT, HAS_ROWS, ENRICHMENT_STATUS, runId, at(10))))
+        }.isInstanceOf(IllegalTransactionStateException::class.java)
+    }
+
+    private fun insertNotice(
+        key: String,
+        bidType: BidType,
+    ): Long {
+        noticePort.upsertAll(
+            listOf(
+                BidNoticeUpsertCommand(
+                    bidNtceNo = key,
+                    bidNtceOrd = "00",
+                    sourceVersionAt = at(1),
+                    noticeName = key,
+                    bidType = bidType,
+                    status = BidNoticeStatus.NORMAL,
+                ),
+            ),
+        )
+        return jdbcTemplate.queryForObject("SELECT id FROM bid_notices WHERE bid_ntce_no = ?", Long::class.java, key)!!
+    }
+
+    private fun insertRun(deleted: Boolean = false): Long =
+        jdbcTemplate.queryForObject(
+            """
+            INSERT INTO nara_collection_runs (
+                collection_run_key, collection_mode, window_start, window_end,
+                status, started_at, completed_at, deleted_at
+            ) VALUES (?, 'INCREMENTAL', ?, ?, 'COMPLETED', ?, ?, ?)
+            RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+            "projection-${UUID.randomUUID()}",
+            at(1),
+            at(2),
+            at(1),
+            at(2),
+            at(3).takeIf { deleted },
+        )!!
+
+    private fun fact(
+        noticeId: Long,
+        type: BidNoticeUserPublicationRequirementType,
+        outcome: BidNoticeUserPublicationOutcome,
+        evidenceKind: BidNoticeUserPublicationEvidenceKind,
+        runId: Long,
+        attemptedAt: OffsetDateTime,
+    ) = BidNoticeUserPublicationFact(noticeId, type, outcome, evidenceKind, runId, attemptedAt)
+
+    private fun requirements(noticeId: Long): List<Map<String, Any?>> =
+        jdbcTemplate.queryForList(
+            """
+            SELECT requirement_type, first_attempted_at, first_outcome, evidence_kind, evidence_collection_run_id, created_at, updated_at
+            FROM bid_notice_user_publication_requirements
+            WHERE bid_notice_id = ?
+            ORDER BY requirement_type
+            """.trimIndent(),
+            noticeId,
+        )
+
+    private fun requirementOutcomes(noticeId: Long): Map<String, String?> =
+        requirements(noticeId).associate { it["requirement_type"] as String to it["first_outcome"] as String? }
+
+    private fun requirement(
+        noticeId: Long,
+        type: String,
+    ): Map<String, Any?> =
+        jdbcTemplate.queryForMap(
+            "SELECT * FROM bid_notice_user_publication_requirements WHERE bid_notice_id = ? AND requirement_type = ?",
+            noticeId,
+            type,
+        )
+
+    private fun publicationTime(noticeId: Long): Instant? =
+        jdbcTemplate
+            .query(
+                "SELECT published_at FROM bid_notice_user_publications WHERE bid_notice_id = ?",
+                { resultSet, _ -> resultSet.getObject("published_at") },
+                noticeId,
+            ).singleOrNull()
+            ?.toInstant()
+
+    private fun Any.toInstant(): Instant =
+        when (this) {
+            is OffsetDateTime -> toInstant()
+            is Timestamp -> toInstant()
+            else -> error("Unsupported timestamp value: $this")
+        }
+
+    private fun at(hour: Int): OffsetDateTime = OffsetDateTime.parse("2026-08-01T%02d:00:00+09:00".format(hour))
+
+    private companion object {
+        val LICENSE_LIMIT = BidNoticeUserPublicationRequirementType.LICENSE_LIMIT
+        val PARTICIPATION_REGION = BidNoticeUserPublicationRequirementType.PARTICIPATION_REGION
+        val BASE_AMOUNT = BidNoticeUserPublicationRequirementType.BASE_AMOUNT
+        val PURCHASE_ITEM = BidNoticeUserPublicationRequirementType.PURCHASE_ITEM
+        val HAS_ROWS = BidNoticeUserPublicationOutcome.HAS_ROWS
+        val NO_ROWS = BidNoticeUserPublicationOutcome.NO_ROWS
+        val FAILED = BidNoticeUserPublicationOutcome.FAILED
+        val UNKNOWN = BidNoticeUserPublicationOutcome.UNKNOWN
+        val ENRICHMENT_STATUS = BidNoticeUserPublicationEvidenceKind.ENRICHMENT_STATUS
+        val PURCHASE_ITEM_TARGET = BidNoticeUserPublicationEvidenceKind.PURCHASE_ITEM_TARGET
+        val BASE_AMOUNT_TARGET = BidNoticeUserPublicationEvidenceKind.BASE_AMOUNT_TARGET
+        val SOURCE_PAYLOAD_JOB = BidNoticeUserPublicationEvidenceKind.SOURCE_PAYLOAD_JOB
+    }
+}

@@ -12,14 +12,20 @@ import kr.co.mate.mate_api.application.service.bid.purchaseitem.BidNoticePurchas
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import org.springframework.stereotype.Component
 
-/** 공고 facts와 기초금액 summary를 기존 관리자 목록 management 계약으로 투영한다. */
+/** 공고의 실제 저장 상태와 기초금액 요약을 관리자 목록에 표시할 정보로 정리한다. */
 @Component
 class AdminBidNoticeListManagementProjector(
     private val qualityProjector: AdminBidNoticeQualityProjector,
     private val actionPolicy: AdminBidNoticeActionPolicy,
     private val revisionPolicy: AdminBidNoticeRevisionPolicy,
 ) {
-    /** 표시 행과 무관한 공고별 관리 상태를 한 번 계산한다. */
+    /**
+     * 같은 공고가 분류별로 여러 행에 나타나도 공고별 사용자 공개·수집·품질 정보는 한 번만 계산한다.
+     *
+     * @param facts 공고의 사용자 공개 여부와 현재 수집·품질 판단 자료
+     * @param baseAmountSummary 공고 또는 분류별 기초금액 제공 건수와 범위
+     * @return 관리자 목록의 모든 분류 행이 함께 사용할 공고별 관리 정보
+     */
     fun project(
         facts: AdminBidNoticeFactsReadModel,
         baseAmountSummary: AdminBidNoticeBaseAmountSummaryResult,
@@ -74,6 +80,7 @@ class AdminBidNoticeListManagementProjector(
             revision = revisionPolicy.create(facts.bidNoticeId, facts.updatedAt),
             exclusionStatus = AdminBidNoticeExclusionStatus.INCLUDED,
             availableActions = actionPolicy.availableActions(facts.bidType),
+            userPublished = facts.userPublished,
         )
     }
 }

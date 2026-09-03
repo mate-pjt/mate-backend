@@ -1,20 +1,32 @@
 package kr.co.mate.mate_api.application.service.bid.classification
 
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogQueryPort
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Component
 
-/** 공통 catalog를 한 번 조회해 공고 section들이 공유할 분류 선택을 확정한다. */
+/** 사용자용 공고 상세 영역들이 같은 공개 여부와 분류 선택 규칙을 사용하게 한다. */
 @Component
 class BidNoticeClassificationSelectionResolver(
     private val catalogQueryPort: BidNoticeClassificationCatalogQueryPort,
+    private val publicationGuard: BidNoticeUserPublicationGuard,
 ) {
-    /** 공고와 optional 분류 query를 검증하고 immutable selection을 반환한다. */
+    /**
+     * 공고가 사용자에게 공개됐는지와 요청한 분류번호가 해당 공고에 속하는지 확인한 뒤 선택 결과를 반환한다.
+     *
+     * 이 규칙은 사용자용 상세·기초금액·구매품목·개찰결과·관련공고 조회에서만 사용한다.
+     * 분류 정보를 읽기 전에 공개 여부를 확인해, 공개 전 공고가 존재하는지 다른 오류를 통해 알아내지 못하게 한다.
+     *
+     * @param query 조회할 공고 ID와, 물품·용역 공고에서 선택한 분류번호가 있다면 그 값
+     * @return 공개 공고의 업무 유형과 검증된 분류 선택
+     * @throws MateException ID가 올바르지 않거나 공고가 공개되지 않았거나 선택 분류가 없는 경우
+     */
     fun resolve(query: BidNoticeClassificationSelectionQuery): BidNoticeClassificationSelection {
         if (query.bidNoticeId <= 0) {
             throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "공고 ID는 양수여야 합니다.")
         }
+        publicationGuard.requirePublished(query.bidNoticeId)
         val catalog =
             catalogQueryPort.findByBidNoticeId(query.bidNoticeId)
                 ?: throw MateException(

@@ -26,6 +26,7 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.Purchas
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.result.PurchaseItemAppliedResult
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
+import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionRunOperationPublicationCoordinator
 import kr.co.mate.mate_api.application.service.bid.purchaseitem.event.BidNoticePurchaseItemManualCollectionRequestedPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemApplyResult
@@ -45,12 +46,13 @@ import java.time.Clock
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** 구매품목 수동 요청 생성, claim과 token 기반 terminal callback을 조립한다. */
+/** 구매품목 수동 수집 요청을 만들고, 한 작업자에게 맡긴 요청의 완료·실패 결과를 안전하게 반영한다. */
 @Service
 class BidNoticePurchaseItemManualCollectionService(
     private val manualPort: BidNoticePurchaseItemManualCollectionPort,
     private val collectionPort: BidNoticePurchaseItemCollectionPort,
     private val runPort: NaraCollectionRunPort,
+    private val operationPublicationCoordinator: NaraCollectionRunOperationPublicationCoordinator,
     private val auditRecorder: AdminAuditEventRecorder,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
@@ -164,12 +166,21 @@ class BidNoticePurchaseItemManualCollectionService(
             if (manual.status == BidNoticePurchaseItemManualCollectionStatus.FAILED) {
                 consistencyError("실패한 구매품목 수동 요청에 반대 완료 결과가 전달됐습니다.")
             }
-            recordExistingTerminal(manual)
+            val completedAt = recordExistingTerminal(manual)
+            // 같은 완료 요청이 다시 오면 최초 완료 시각의 작업과 공고별 기록을 다시 읽어 누락된 공개 여부만 보완한다.
+            operationPublicationCoordinator.completeAndProject(
+                NaraCollectionRunOperationCompleteSaveCommand(
+                    manual.collectionRunId,
+                    NaraCollectionRunOperation.PURCHASE_ITEM,
+                    completedAt,
+                ),
+            )
             return manual.terminalResult(duplicate = true)
         }
         val completedAt = OffsetDateTime.now(clock)
+        // 이미 저장된 공고별 수집 대상, 결과 확인, 원문 처리 기록을 검증해 작업 종료와 사용자 공개 여부를 함께 반영한다.
         val operation =
-            runPort.completeOperation(
+            operationPublicationCoordinator.completeAndProject(
                 NaraCollectionRunOperationCompleteSaveCommand(
                     manual.collectionRunId,
                     NaraCollectionRunOperation.PURCHASE_ITEM,
@@ -229,12 +240,25 @@ class BidNoticePurchaseItemManualCollectionService(
             if (manual.status != BidNoticePurchaseItemManualCollectionStatus.FAILED) {
                 consistencyError("완료된 구매품목 수동 요청에 반대 실패 결과가 전달됐습니다.")
             }
-            recordExistingTerminal(manual)
+            val completedAt = recordExistingTerminal(manual)
+            val errorCode = manual.lastErrorCode ?: consistencyError("실패한 구매품목 수동 요청 오류 코드가 없습니다.")
+            val errorMessage = manual.lastErrorMessage ?: consistencyError("실패한 구매품목 수동 요청 오류 메시지가 없습니다.")
+            // 최초 실패 정보와 시각으로 같은 실패 요청인지 확인한 뒤 공고별 실패 기록을 공개 여부 판단에 다시 반영한다.
+            operationPublicationCoordinator.failAndProject(
+                NaraCollectionRunOperationFailureSaveCommand(
+                    manual.collectionRunId,
+                    NaraCollectionRunOperation.PURCHASE_ITEM,
+                    errorCode,
+                    errorMessage,
+                    completedAt,
+                ),
+            )
             return manual.terminalResult(duplicate = true)
         }
         val failedAt = OffsetDateTime.now(clock)
+        // 공고별 실패 기록이 실제로 남은 경우에만 해당 수집을 시도 완료로 보고 사용자 공개 여부 판단에 반영한다.
         val operation =
-            runPort.failOperation(
+            operationPublicationCoordinator.failAndProject(
                 NaraCollectionRunOperationFailureSaveCommand(
                     manual.collectionRunId,
                     NaraCollectionRunOperation.PURCHASE_ITEM,
@@ -349,7 +373,8 @@ class BidNoticePurchaseItemManualCollectionService(
             duplicate,
         )
 
-    private fun recordExistingTerminal(manual: PurchaseItemManualCollectionRecord) {
+    /** 같은 완료 요청이 다시 오면 최초 완료 시각으로 감사 기록을 보완하고 그 시각을 공개 여부 판단 단계에 전달한다. */
+    private fun recordExistingTerminal(manual: PurchaseItemManualCollectionRecord): OffsetDateTime {
         val completedAt = manual.completedAt ?: consistencyError("terminal 수동 요청 완료시각이 없습니다.")
         if (manual.status == BidNoticePurchaseItemManualCollectionStatus.FAILED) {
             auditRecorder.recordTerminal(
@@ -361,6 +386,7 @@ class BidNoticePurchaseItemManualCollectionService(
         } else {
             auditRecorder.recordTerminal(manual.toAdminAuditContext(), AdminAuditResult.COMPLETED, null, completedAt)
         }
+        return completedAt
     }
 
     private fun BidNoticePurchaseItemManualCollectionFailureOrigin.toAuditFailureReason() =

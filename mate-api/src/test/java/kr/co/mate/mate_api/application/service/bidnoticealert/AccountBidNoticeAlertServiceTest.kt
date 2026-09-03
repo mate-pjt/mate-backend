@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeA
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertRecord
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.DisableAccountBidNoticeAlertCommand
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.SaveAccountBidNoticeAlertCommand
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.bidnoticealert.AccountBidNoticeAlertCategory
 import kr.co.mate.mate_api.domain.common.vo.Email
@@ -23,8 +24,11 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
@@ -35,12 +39,13 @@ import java.time.ZoneOffset
 
 class AccountBidNoticeAlertServiceTest {
     private val accounts = mock(AccountPort::class.java)
+    private val publicationGuard = mock(BidNoticeUserPublicationGuard::class.java)
     private val lifecycle = mock(AccountBidNoticeAlertLifecyclePort::class.java)
     private val managedList = mock(AccountBidNoticeAlertManagedListQueryPort::class.java)
-    private val service = AccountBidNoticeAlertService(accounts, lifecycle, managedList, CLOCK)
+    private val service = AccountBidNoticeAlertService(accounts, publicationGuard, lifecycle, managedList, CLOCK)
 
     @Test
-    fun `activate locks the active account and uses the server confirmed time`() {
+    fun `published activation locks the active account and uses the server confirmed time`() {
         `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
         val save = SaveAccountBidNoticeAlertCommand(ACCOUNT_ID, BID_NOTICE_ID, NOW)
         `when`(lifecycle.activate(save)).thenReturn(AccountBidNoticeAlertRecord(BID_NOTICE_ID, true, NOW))
@@ -49,7 +54,30 @@ class AccountBidNoticeAlertServiceTest {
 
         assertThat(result.active).isTrue()
         assertThat(result.registeredAt).isEqualTo(NOW)
-        verify(lifecycle).activate(save)
+        inOrder(accounts, publicationGuard, lifecycle).run {
+            verify(accounts).findByIdForUpdate(ACCOUNT_ID)
+            verify(publicationGuard).requirePublished(BID_NOTICE_ID)
+            verify(lifecycle).activate(save)
+        }
+    }
+
+    @Test
+    fun `unpublished activation returns resource not found before lifecycle write`() {
+        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
+        doThrow(MateException(GlobalErrorCode.RESOURCE_NOT_FOUND))
+            .`when`(publicationGuard)
+            .requirePublished(BID_NOTICE_ID)
+
+        assertThatThrownBy { service.activate(ChangeAccountBidNoticeAlertCommand(ACCOUNT_ID, BID_NOTICE_ID)) }
+            .isInstanceOfSatisfying(MateException::class.java) { error ->
+                assertThat(error.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
+            }
+
+        inOrder(accounts, publicationGuard).run {
+            verify(accounts).findByIdForUpdate(ACCOUNT_ID)
+            verify(publicationGuard).requirePublished(BID_NOTICE_ID)
+        }
+        verifyNoInteractions(lifecycle)
     }
 
     @Test
@@ -74,6 +102,7 @@ class AccountBidNoticeAlertServiceTest {
         assertThat(result.active).isFalse()
         assertThat(result.registeredAt).isNull()
         verify(lifecycle).deactivate(disable)
+        verifyNoInteractions(publicationGuard)
     }
 
     @Test
@@ -97,6 +126,7 @@ class AccountBidNoticeAlertServiceTest {
             .isInstanceOfSatisfying(MateException::class.java) { error ->
                 assertThat(error.errorCode).isEqualTo(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
             }
+        verifyNoInteractions(publicationGuard, lifecycle)
     }
 
     @Test

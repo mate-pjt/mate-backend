@@ -109,6 +109,7 @@ class AdminBidNoticeQueryServicesTest {
         assertThat(item.notice.id).isEqualTo(17L)
         assertThat(item.admin.dataQualityStatus.name).isEqualTo("HEALTHY")
         assertThat(item.admin.qualityIssueCount).isZero()
+        assertThat(item.admin.userPublished).isTrue()
         assertThat(item.admin.displayState.licenseLimit.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
         assertThat(item.admin.displayState.participationRegion.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
         assertThat(item.admin.displayState.baseAmount.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
@@ -233,6 +234,7 @@ class AdminBidNoticeQueryServicesTest {
         assertThat(result.bidNoticeId).isEqualTo(19L)
         assertThat(result.dataQualityStatus.name).isEqualTo("HEALTHY")
         assertThat(result.latestCollectionRunId).isEqualTo(900L)
+        assertThat(result.userPublished).isTrue()
         assertThat(result.revision).isEqualTo("19:${UPDATED_AT.toInstant().toEpochMilli()}")
     }
 
@@ -441,6 +443,7 @@ class AdminBidNoticeQueryServicesTest {
         return AdminBidNoticeFactsReadModel(
             bidNoticeId = id,
             bidType = BidType.GOODS,
+            userPublished = true,
             noticePublishedAt = UPDATED_AT.minusDays(1),
             contractMethod = ContractMethod.GENERAL,
             estimatedPrice = 100L,

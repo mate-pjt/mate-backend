@@ -11,9 +11,12 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCo
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationCompleteSaveResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationFailureSaveResult
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationEvidenceReadPort
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationProjectionPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobStateResult
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
+import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionRunOperationPublicationCoordinator
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -202,7 +205,7 @@ class BidNoticeBaseAmountManualCollectionRecoveryServiceTest {
                     NaraCollectionRunOperationAcceptancePort { _, _ ->
                         NaraCollectionRunOperationStatus.PENDING
                     },
-                collectionRunPort = collectionRun.port,
+                operationPublicationCoordinator = collectionRun.coordinator,
                 auditRecorder = mock(AdminAuditEventRecorder::class.java),
                 clock = CLOCK,
             )
@@ -309,6 +312,13 @@ class BidNoticeBaseAmountManualCollectionRecoveryServiceTest {
                     else -> error("이 테스트에서 호출하지 않는 Run 포트 메서드입니다. method=${method.name}")
                 }
             } as NaraCollectionRunPort
+
+        val coordinator =
+            NaraCollectionRunOperationPublicationCoordinator(
+                port,
+                BidNoticeUserPublicationEvidenceReadPort { _, _ -> emptyList() },
+                BidNoticeUserPublicationProjectionPort { },
+            )
     }
 
     private companion object {

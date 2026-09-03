@@ -25,6 +25,7 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.Purchas
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.result.PurchaseItemAppliedResult
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
+import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionRunOperationPublicationCoordinator
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemApplyResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualCollectionStatus
@@ -40,8 +41,10 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
@@ -56,6 +59,7 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
     private val manualPort = mock(BidNoticePurchaseItemManualCollectionPort::class.java)
     private val collectionPort = mock(BidNoticePurchaseItemCollectionPort::class.java)
     private val runPort = mock(NaraCollectionRunPort::class.java)
+    private val operationPublicationCoordinator = mock(NaraCollectionRunOperationPublicationCoordinator::class.java)
     private val auditRecorder = mock(AdminAuditEventRecorder::class.java)
     private val eventPublisher = mock(ApplicationEventPublisher::class.java)
     private val service =
@@ -63,6 +67,7 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
             manualPort,
             collectionPort,
             runPort,
+            operationPublicationCoordinator,
             auditRecorder,
             eventPublisher,
             CLOCK,
@@ -111,7 +116,7 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
         val result = service.create(createCommand())
 
         assertThat(result.duplicate).isTrue()
-        verifyNoInteractions(collectionPort, runPort, eventPublisher)
+        verifyNoInteractions(collectionPort, runPort, operationPublicationCoordinator, eventPublisher)
     }
 
     @Test
@@ -123,7 +128,7 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
             .isInstanceOfSatisfying(MateException::class.java) {
                 assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
             }
-        verifyNoInteractions(collectionPort, runPort, auditRecorder, eventPublisher)
+        verifyNoInteractions(collectionPort, runPort, operationPublicationCoordinator, auditRecorder, eventPublisher)
     }
 
     @Test
@@ -140,7 +145,7 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
                     assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
                 }
         }
-        verifyNoInteractions(manualPort, collectionPort, runPort, auditRecorder, eventPublisher)
+        verifyNoInteractions(manualPort, collectionPort, runPort, operationPublicationCoordinator, auditRecorder, eventPublisher)
     }
 
     @Test
@@ -171,7 +176,7 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
     @DisplayName("완료 callback은 적용된 빈 결과를 NO_DATA로 확정하고 token으로 저장한다")
     fun complete_appliedNoRows_completesAsNoData() {
         `when`(manualPort.findByIdForUpdate(41L)).thenReturn(record(status = BidNoticePurchaseItemManualCollectionStatus.PROCESSING))
-        `when`(runPort.completeOperation(anyCompleteOperationCommand())).thenReturn(completeRunResult())
+        `when`(operationPublicationCoordinator.completeAndProject(anyCompleteOperationCommand())).thenReturn(completeRunResult())
         `when`(collectionPort.findAppliedResult(301L))
             .thenReturn(PurchaseItemAppliedResult(BidNoticePurchaseItemApplyResult.APPLIED, BidNoticeEnrichmentStatus.NO_ROWS, null, null))
         `when`(manualPort.complete(anyCompleteCommand())).thenReturn(true)
@@ -194,7 +199,7 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
     @DisplayName("operation 또는 적용 결과가 실패하면 성공 callback도 수동 요청을 FAILED로 확정한다")
     fun complete_failedCollectionResult_marksRequestFailed() {
         `when`(manualPort.findByIdForUpdate(41L)).thenReturn(record(status = BidNoticePurchaseItemManualCollectionStatus.PROCESSING))
-        `when`(runPort.completeOperation(anyCompleteOperationCommand()))
+        `when`(operationPublicationCoordinator.completeAndProject(anyCompleteOperationCommand()))
             .thenReturn(completeRunResult(operationStatus = NaraCollectionRunOperationStatus.PARTIALLY_FAILED))
         `when`(collectionPort.findAppliedResult(301L))
             .thenReturn(
@@ -223,7 +228,7 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
     @DisplayName("실패 callback은 Run과 요청을 같은 오류 identity로 실패 확정한다")
     fun fail_processingRequest_failsRunAndRequest() {
         `when`(manualPort.findByIdForUpdate(41L)).thenReturn(record(status = BidNoticePurchaseItemManualCollectionStatus.PROCESSING))
-        `when`(runPort.failOperation(anyFailureOperationCommand())).thenReturn(failureRunResult())
+        `when`(operationPublicationCoordinator.failAndProject(anyFailureOperationCommand())).thenReturn(failureRunResult())
         `when`(manualPort.fail(anyFailCommand())).thenReturn(true)
 
         val result =
@@ -239,19 +244,30 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
 
         assertThat(result.status).isEqualTo(BidNoticePurchaseItemManualCollectionStatus.FAILED)
         assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.FAILED)
-        verify(runPort).failOperation(anyFailureOperationCommand())
+        verify(operationPublicationCoordinator).failAndProject(anyFailureOperationCommand())
     }
 
     @Test
     @DisplayName("terminal callback은 처리 token과 상태를 검증하고 동일 결과만 멱등 허용한다")
     fun terminalCallbacks_enforceTokenStateAndDirection() {
+        val terminalAt = NOW.minusMinutes(5)
         `when`(manualPort.findByIdForUpdate(41L))
-            .thenReturn(record(status = BidNoticePurchaseItemManualCollectionStatus.NO_DATA, completedAt = NOW))
+            .thenReturn(record(status = BidNoticePurchaseItemManualCollectionStatus.NO_DATA, completedAt = terminalAt))
+        `when`(operationPublicationCoordinator.completeAndProject(anyCompleteOperationCommand()))
+            .thenReturn(completeRunResult().copy(duplicate = true))
 
         val duplicate = service.complete(BidNoticePurchaseItemManualCollectionCompleteCommand(41L, TOKEN))
 
         assertThat(duplicate.duplicate).isTrue()
         assertThat(duplicate.status).isEqualTo(BidNoticePurchaseItemManualCollectionStatus.NO_DATA)
+        val replay = ArgumentCaptor.forClass(NaraCollectionRunOperationCompleteSaveCommand::class.java)
+        verify(operationPublicationCoordinator).completeAndProject(replay.capture() ?: fallbackCompleteOperationCommand())
+        assertThat(replay.value.collectionRunId).isEqualTo(101L)
+        assertThat(replay.value.operation).isEqualTo(NaraCollectionRunOperation.PURCHASE_ITEM)
+        assertThat(replay.value.completedAt).isEqualTo(terminalAt)
+        verify(manualPort, never()).complete(anyCompleteCommand())
+        verify(manualPort, never()).fail(anyFailCommand())
+        verify(collectionPort, never()).findAppliedResult(301L)
 
         `when`(manualPort.findByIdForUpdate(42L))
             .thenReturn(record(requestId = 42L, status = BidNoticePurchaseItemManualCollectionStatus.PENDING))
@@ -266,6 +282,45 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
             .isInstanceOfSatisfying(MateException::class.java) {
                 assertThat(it.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_CONFLICT)
             }
+    }
+
+    @Test
+    @DisplayName("FAILED terminal callback replay는 저장된 실패 identity와 시각으로 projection만 복구한다")
+    fun fail_terminalRequest_replaysPublicationWithoutManualRewrite() {
+        val terminalAt = NOW.minusMinutes(7)
+        `when`(manualPort.findByIdForUpdate(41L))
+            .thenReturn(
+                record(
+                    status = BidNoticePurchaseItemManualCollectionStatus.FAILED,
+                    completedAt = terminalAt,
+                    lastErrorCode = "ORIGINAL_FAILURE",
+                    lastErrorMessage = "원래 실패",
+                ),
+            )
+        `when`(operationPublicationCoordinator.failAndProject(anyFailureOperationCommand()))
+            .thenReturn(failureRunResult().copy(duplicate = true))
+
+        val result =
+            service.fail(
+                BidNoticePurchaseItemManualCollectionFailureCommand(
+                    41L,
+                    TOKEN,
+                    "REPLAY_FAILURE",
+                    "재전송 실패",
+                ),
+            )
+
+        assertThat(result.duplicate).isTrue()
+        assertThat(result.status).isEqualTo(BidNoticePurchaseItemManualCollectionStatus.FAILED)
+        val replay = ArgumentCaptor.forClass(NaraCollectionRunOperationFailureSaveCommand::class.java)
+        verify(operationPublicationCoordinator).failAndProject(replay.capture() ?: fallbackFailureOperationCommand())
+        assertThat(replay.value.collectionRunId).isEqualTo(101L)
+        assertThat(replay.value.operation).isEqualTo(NaraCollectionRunOperation.PURCHASE_ITEM)
+        assertThat(replay.value.errorCode).isEqualTo("ORIGINAL_FAILURE")
+        assertThat(replay.value.errorMessage).isEqualTo("원래 실패")
+        assertThat(replay.value.failedAt).isEqualTo(terminalAt)
+        verify(manualPort, never()).complete(anyCompleteCommand())
+        verify(manualPort, never()).fail(anyFailCommand())
     }
 
     @Test
@@ -301,6 +356,8 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
         businessType: BidType = BidType.GOODS,
         token: UUID? = TOKEN,
         completedAt: OffsetDateTime? = null,
+        lastErrorCode: String? = null,
+        lastErrorMessage: String? = null,
         triggerGeneration: Long = 1L,
     ) = PurchaseItemManualCollectionRecord(
         requestId = requestId,
@@ -317,8 +374,8 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
         processingToken = token,
         processingStartedAt = if (status == BidNoticePurchaseItemManualCollectionStatus.PROCESSING) NOW else null,
         completedAt = completedAt,
-        lastErrorCode = null,
-        lastErrorMessage = null,
+        lastErrorCode = lastErrorCode,
+        lastErrorMessage = lastErrorMessage,
         createdAt = NOW,
         triggerGeneration = triggerGeneration,
         triggerAttemptCount = 1,
@@ -405,14 +462,20 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
         )
 
     private fun anyCompleteOperationCommand(): NaraCollectionRunOperationCompleteSaveCommand =
-        any(NaraCollectionRunOperationCompleteSaveCommand::class.java) ?: NaraCollectionRunOperationCompleteSaveCommand(
+        any(NaraCollectionRunOperationCompleteSaveCommand::class.java) ?: fallbackCompleteOperationCommand()
+
+    private fun fallbackCompleteOperationCommand() =
+        NaraCollectionRunOperationCompleteSaveCommand(
             1L,
             NaraCollectionRunOperation.PURCHASE_ITEM,
             NOW,
         )
 
     private fun anyFailureOperationCommand(): NaraCollectionRunOperationFailureSaveCommand =
-        any(NaraCollectionRunOperationFailureSaveCommand::class.java) ?: NaraCollectionRunOperationFailureSaveCommand(
+        any(NaraCollectionRunOperationFailureSaveCommand::class.java) ?: fallbackFailureOperationCommand()
+
+    private fun fallbackFailureOperationCommand() =
+        NaraCollectionRunOperationFailureSaveCommand(
             1L,
             NaraCollectionRunOperation.PURCHASE_ITEM,
             "FALLBACK",
