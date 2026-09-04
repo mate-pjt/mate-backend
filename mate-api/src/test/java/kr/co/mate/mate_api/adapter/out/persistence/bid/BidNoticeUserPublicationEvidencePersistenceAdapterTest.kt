@@ -25,6 +25,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import java.time.OffsetDateTime
+import java.util.Comparator
 import java.util.UUID
 
 /** 실제 PostgreSQL에서 원본 수집 행의 연결 조건과 사용자 공개 evidence mapping을 검증한다. */
@@ -57,21 +58,23 @@ class BidNoticeUserPublicationEvidencePersistenceAdapterTest {
         insertEnrichment(failedNoticeId, licenseRunId, "LICENSE_LIMIT", "FETCH_FAILED", at(10))
         insertEnrichment(unknownNoticeId, licenseRunId, "LICENSE_LIMIT", "UNKNOWN", at(11))
 
-        assertThat(evidenceReadPort.findFacts(licenseRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
-            .containsExactly(
-                fact(hasRowsNoticeId, LICENSE_LIMIT, HAS_ROWS, ENRICHMENT_STATUS, licenseRunId, at(8)),
-                fact(noRowsNoticeId, LICENSE_LIMIT, NO_ROWS, ENRICHMENT_STATUS, licenseRunId, at(9)),
-                fact(failedNoticeId, LICENSE_LIMIT, FAILED, ENRICHMENT_STATUS, licenseRunId, at(10)),
-                fact(unknownNoticeId, LICENSE_LIMIT, UNKNOWN, ENRICHMENT_STATUS, licenseRunId, at(11)),
-            )
+        assertFacts(
+            evidenceReadPort.findFacts(licenseRunId, NaraCollectionRunOperation.LICENSE_LIMIT),
+            fact(hasRowsNoticeId, LICENSE_LIMIT, HAS_ROWS, ENRICHMENT_STATUS, licenseRunId, at(8)),
+            fact(noRowsNoticeId, LICENSE_LIMIT, NO_ROWS, ENRICHMENT_STATUS, licenseRunId, at(9)),
+            fact(failedNoticeId, LICENSE_LIMIT, FAILED, ENRICHMENT_STATUS, licenseRunId, at(10)),
+            fact(unknownNoticeId, LICENSE_LIMIT, UNKNOWN, ENRICHMENT_STATUS, licenseRunId, at(11)),
+        )
 
         val regionRunId = insertRun("ENRICHMENT-REGION")
         val regionNoticeId = insertNotice("ENRICHMENT-REGION-NOTICE")
         insertTerminalOperation(regionRunId, "PARTICIPATION_REGION", "COMPLETED", at(13))
         insertRunNotice(regionRunId, regionNoticeId)
         insertEnrichment(regionNoticeId, regionRunId, "PARTICIPATION_REGION", "NO_ROWS", at(12))
-        assertThat(evidenceReadPort.findFacts(regionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
-            .containsExactly(fact(regionNoticeId, PARTICIPATION_REGION, NO_ROWS, ENRICHMENT_STATUS, regionRunId, at(12)))
+        assertFacts(
+            evidenceReadPort.findFacts(regionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION),
+            fact(regionNoticeId, PARTICIPATION_REGION, NO_ROWS, ENRICHMENT_STATUS, regionRunId, at(12)),
+        )
     }
 
     @Test
@@ -118,12 +121,12 @@ class BidNoticeUserPublicationEvidencePersistenceAdapterTest {
         insertPurchaseSection(runId, appliedNoticeId, "NO_ROWS", at(11))
         insertPurchaseSourceTarget(runId, retainedNoticeId, "GOODS", "PURCHASE-RETAINED", "FAILED", "FAILED_RETAINED", at(12))
 
-        assertThat(evidenceReadPort.findFacts(runId, NaraCollectionRunOperation.PURCHASE_ITEM))
-            .containsExactly(
-                fact(externalFailureNoticeId, PURCHASE_ITEM, FAILED, PURCHASE_ITEM_TARGET, runId, at(8)),
-                fact(appliedNoticeId, PURCHASE_ITEM, NO_ROWS, PURCHASE_ITEM_TARGET, runId, at(11)),
-                fact(retainedNoticeId, PURCHASE_ITEM, FAILED, PURCHASE_ITEM_TARGET, runId, at(12)),
-            )
+        assertFacts(
+            evidenceReadPort.findFacts(runId, NaraCollectionRunOperation.PURCHASE_ITEM),
+            fact(externalFailureNoticeId, PURCHASE_ITEM, FAILED, PURCHASE_ITEM_TARGET, runId, at(8)),
+            fact(appliedNoticeId, PURCHASE_ITEM, NO_ROWS, PURCHASE_ITEM_TARGET, runId, at(11)),
+            fact(retainedNoticeId, PURCHASE_ITEM, FAILED, PURCHASE_ITEM_TARGET, runId, at(12)),
+        )
     }
 
     @Test
@@ -206,14 +209,14 @@ class BidNoticeUserPublicationEvidencePersistenceAdapterTest {
         insertAutomaticBaseTarget(runId, unknownId, "BASE-UNKNOWN", "PARTIALLY_PROCESSED", at(11), itemCount = 2)
         insertBaseExternalFailure(runId, externalId, "BASE-EXTERNAL", at(12))
 
-        assertThat(evidenceReadPort.findFacts(runId, NaraCollectionRunOperation.BASE_AMOUNT))
-            .containsExactly(
-                fact(hasRowsId, BASE_AMOUNT, HAS_ROWS, BASE_AMOUNT_TARGET, runId, at(8)),
-                fact(noRowsId, BASE_AMOUNT, NO_ROWS, BASE_AMOUNT_TARGET, runId, at(9)),
-                fact(failedId, BASE_AMOUNT, FAILED, BASE_AMOUNT_TARGET, runId, at(10)),
-                fact(unknownId, BASE_AMOUNT, UNKNOWN, BASE_AMOUNT_TARGET, runId, at(11)),
-                fact(externalId, BASE_AMOUNT, FAILED, BASE_AMOUNT_TARGET, runId, at(12)),
-            )
+        assertFacts(
+            evidenceReadPort.findFacts(runId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(hasRowsId, BASE_AMOUNT, HAS_ROWS, BASE_AMOUNT_TARGET, runId, at(8)),
+            fact(noRowsId, BASE_AMOUNT, NO_ROWS, BASE_AMOUNT_TARGET, runId, at(9)),
+            fact(failedId, BASE_AMOUNT, FAILED, BASE_AMOUNT_TARGET, runId, at(10)),
+            fact(unknownId, BASE_AMOUNT, UNKNOWN, BASE_AMOUNT_TARGET, runId, at(11)),
+            fact(externalId, BASE_AMOUNT, FAILED, BASE_AMOUNT_TARGET, runId, at(12)),
+        )
     }
 
     @Test
@@ -243,16 +246,22 @@ class BidNoticeUserPublicationEvidencePersistenceAdapterTest {
         insertTerminalOperation(genericRunId, "BASE_AMOUNT", "FAILED", at(12))
         insertManualBaseFailure(genericRunId, genericNoticeId, "BASE-MANUAL-GENERIC", at(10), withEvent = false)
 
-        assertThat(evidenceReadPort.findFacts(successRunId, NaraCollectionRunOperation.BASE_AMOUNT))
-            .containsExactly(fact(successNoticeId, BASE_AMOUNT, HAS_ROWS, BASE_AMOUNT_TARGET, successRunId, at(10)))
-        assertThat(evidenceReadPort.findFacts(noDataRunId, NaraCollectionRunOperation.BASE_AMOUNT))
-            .containsExactly(fact(noDataNoticeId, BASE_AMOUNT, NO_ROWS, BASE_AMOUNT_TARGET, noDataRunId, at(10)))
-        assertThat(evidenceReadPort.findFacts(failureRunId, NaraCollectionRunOperation.BASE_AMOUNT))
-            .containsExactly(fact(failureNoticeId, BASE_AMOUNT, FAILED, BASE_AMOUNT_TARGET, failureRunId, at(10)))
-        assertThat(evidenceReadPort.findFacts(sourceJobFailureRunId, NaraCollectionRunOperation.BASE_AMOUNT))
-            .containsExactly(
-                fact(sourceJobFailureNoticeId, BASE_AMOUNT, FAILED, BASE_AMOUNT_TARGET, sourceJobFailureRunId, at(10)),
-            )
+        assertFacts(
+            evidenceReadPort.findFacts(successRunId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(successNoticeId, BASE_AMOUNT, HAS_ROWS, BASE_AMOUNT_TARGET, successRunId, at(10)),
+        )
+        assertFacts(
+            evidenceReadPort.findFacts(noDataRunId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(noDataNoticeId, BASE_AMOUNT, NO_ROWS, BASE_AMOUNT_TARGET, noDataRunId, at(10)),
+        )
+        assertFacts(
+            evidenceReadPort.findFacts(failureRunId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(failureNoticeId, BASE_AMOUNT, FAILED, BASE_AMOUNT_TARGET, failureRunId, at(10)),
+        )
+        assertFacts(
+            evidenceReadPort.findFacts(sourceJobFailureRunId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(sourceJobFailureNoticeId, BASE_AMOUNT, FAILED, BASE_AMOUNT_TARGET, sourceJobFailureRunId, at(10)),
+        )
         assertThat(evidenceReadPort.findFacts(genericRunId, NaraCollectionRunOperation.BASE_AMOUNT)).isEmpty()
     }
 
@@ -263,14 +272,22 @@ class BidNoticeUserPublicationEvidencePersistenceAdapterTest {
         val failedRunId = insertWindowRun("WINDOW-FAILED", "FAILED", "FAILED")
         val unknownRunId = insertWindowPartialRun("WINDOW-UNKNOWN")
 
-        assertThat(evidenceReadPort.findFacts(hasRowsRunId.runId, NaraCollectionRunOperation.BASE_AMOUNT))
-            .containsExactly(fact(hasRowsRunId.noticeId, BASE_AMOUNT, HAS_ROWS, SOURCE_PAYLOAD_JOB, hasRowsRunId.runId, at(12)))
-        assertThat(evidenceReadPort.findFacts(noRowsRunId.runId, NaraCollectionRunOperation.BASE_AMOUNT))
-            .containsExactly(fact(noRowsRunId.noticeId, BASE_AMOUNT, NO_ROWS, SOURCE_PAYLOAD_JOB, noRowsRunId.runId, at(12)))
-        assertThat(evidenceReadPort.findFacts(failedRunId.runId, NaraCollectionRunOperation.BASE_AMOUNT))
-            .containsExactly(fact(failedRunId.noticeId, BASE_AMOUNT, FAILED, SOURCE_PAYLOAD_JOB, failedRunId.runId, at(12)))
-        assertThat(evidenceReadPort.findFacts(unknownRunId.runId, NaraCollectionRunOperation.BASE_AMOUNT))
-            .containsExactly(fact(unknownRunId.noticeId, BASE_AMOUNT, UNKNOWN, SOURCE_PAYLOAD_JOB, unknownRunId.runId, at(12)))
+        assertFacts(
+            evidenceReadPort.findFacts(hasRowsRunId.runId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(hasRowsRunId.noticeId, BASE_AMOUNT, HAS_ROWS, SOURCE_PAYLOAD_JOB, hasRowsRunId.runId, at(12)),
+        )
+        assertFacts(
+            evidenceReadPort.findFacts(noRowsRunId.runId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(noRowsRunId.noticeId, BASE_AMOUNT, NO_ROWS, SOURCE_PAYLOAD_JOB, noRowsRunId.runId, at(12)),
+        )
+        assertFacts(
+            evidenceReadPort.findFacts(failedRunId.runId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(failedRunId.noticeId, BASE_AMOUNT, FAILED, SOURCE_PAYLOAD_JOB, failedRunId.runId, at(12)),
+        )
+        assertFacts(
+            evidenceReadPort.findFacts(unknownRunId.runId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(unknownRunId.noticeId, BASE_AMOUNT, UNKNOWN, SOURCE_PAYLOAD_JOB, unknownRunId.runId, at(12)),
+        )
     }
 
     @Test
@@ -364,8 +381,10 @@ class BidNoticeUserPublicationEvidencePersistenceAdapterTest {
         insertWindowPayload(runId, noticeId, "CONSTRUCTION", "EARLIEST-WINDOW", "PROCESSED", at(9), 1, window = true)
         insertAutomaticBaseTarget(runId, noticeId, "EARLIEST-DIRECT", "PROCESSED", at(8))
 
-        assertThat(evidenceReadPort.findFacts(runId, NaraCollectionRunOperation.BASE_AMOUNT))
-            .containsExactly(fact(noticeId, BASE_AMOUNT, NO_ROWS, BASE_AMOUNT_TARGET, runId, at(8)))
+        assertFacts(
+            evidenceReadPort.findFacts(runId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(noticeId, BASE_AMOUNT, NO_ROWS, BASE_AMOUNT_TARGET, runId, at(8)),
+        )
 
         val tieRunId = insertRun("DETERMINISTIC-TIE")
         val tieNoticeId = insertNotice("DETERMINISTIC-TIE-NOTICE")
@@ -373,8 +392,10 @@ class BidNoticeUserPublicationEvidencePersistenceAdapterTest {
         insertRunNotice(tieRunId, tieNoticeId)
         insertWindowPayload(tieRunId, tieNoticeId, "CONSTRUCTION", "TIE-WINDOW", "PROCESSED", at(11), 1, window = true)
         insertAutomaticBaseTarget(tieRunId, tieNoticeId, "TIE-DIRECT", "PROCESSED", at(12))
-        assertThat(evidenceReadPort.findFacts(tieRunId, NaraCollectionRunOperation.BASE_AMOUNT))
-            .containsExactly(fact(tieNoticeId, BASE_AMOUNT, NO_ROWS, BASE_AMOUNT_TARGET, tieRunId, at(12)))
+        assertFacts(
+            evidenceReadPort.findFacts(tieRunId, NaraCollectionRunOperation.BASE_AMOUNT),
+            fact(tieNoticeId, BASE_AMOUNT, NO_ROWS, BASE_AMOUNT_TARGET, tieRunId, at(12)),
+        )
 
         assertThat(evidenceReadPort.findFacts(runId, NaraCollectionRunOperation.BID_NOTICE_LIST)).isEmpty()
         assertThat(evidenceReadPort.findFacts(runId, NaraCollectionRunOperation.BID_RESULT)).isEmpty()
@@ -976,6 +997,27 @@ class BidNoticeUserPublicationEvidencePersistenceAdapterTest {
             at(8),
             payloadId,
         )
+    }
+
+    /**
+     * PostgreSQL `TIMESTAMPTZ`가 보존하는 동일한 시점을 기준으로 공개 근거를 비교한다.
+     *
+     * 입력 오프셋은 데이터베이스에서 보존되지 않으므로 시각은 `Instant`로 비교하고,
+     * 나머지 값과 목록 순서는 조회 계약 그대로 비교한다.
+     *
+     * @param actual 저장소에서 조회한 공개 근거 목록
+     * @param expected 기대하는 공개 근거 목록
+     */
+    private fun assertFacts(
+        actual: List<BidNoticeUserPublicationFact>,
+        vararg expected: BidNoticeUserPublicationFact,
+    ) {
+        assertThat(actual)
+            .usingRecursiveComparison()
+            .withComparatorForType(
+                Comparator<OffsetDateTime> { left, right -> left.toInstant().compareTo(right.toInstant()) },
+                OffsetDateTime::class.java,
+            ).isEqualTo(expected.toList())
     }
 
     private fun fact(
