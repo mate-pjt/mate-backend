@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.application.service.bid
 import kr.co.mate.mate_api.application.port.input.bid.constructioncapability.BidNoticeConstructionCapabilityLimitQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.constructioncapability.BidNoticeConstructionCapabilityLimitQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.constructioncapability.BidNoticeConstructionCapabilityLimitReadModel
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationReadPort
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeConstructionCapabilityLimitMappingStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -17,7 +19,7 @@ import java.math.BigDecimal
 
 class BidNoticeConstructionCapabilityLimitQueryServiceTest {
     private val queryPort = mock(BidNoticeConstructionCapabilityLimitQueryPort::class.java)
-    private val service = BidNoticeConstructionCapabilityLimitQueryService(queryPort)
+    private val service = BidNoticeConstructionCapabilityLimitQueryService(queryPort, publicationGuard())
 
     @Test
     @DisplayName("persistence read model을 내부 provenance 없는 query result로 변환한다")
@@ -74,6 +76,18 @@ class BidNoticeConstructionCapabilityLimitQueryServiceTest {
     }
 
     @Test
+    @DisplayName("미공개 공고는 시공능력 제한을 읽기 전에 404로 거부한다")
+    fun get_unpublished_rejectsBeforeRead() {
+        val unpublishedService = BidNoticeConstructionCapabilityLimitQueryService(queryPort, publicationGuard(false))
+
+        assertThatThrownBy { unpublishedService.get(BidNoticeConstructionCapabilityLimitQuery(42L)) }
+            .isInstanceOfSatisfying(MateException::class.java) { exception ->
+                assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
+            }
+        verifyNoInteractions(queryPort)
+    }
+
+    @Test
     @DisplayName("양수가 아닌 ID는 persistence를 호출하지 않고 400으로 거부한다")
     fun get_nonPositive_rejectsBeforeRead() {
         assertThatThrownBy { service.get(BidNoticeConstructionCapabilityLimitQuery(0L)) }
@@ -82,4 +96,6 @@ class BidNoticeConstructionCapabilityLimitQueryServiceTest {
             }
         verifyNoInteractions(queryPort)
     }
+
+    private fun publicationGuard(published: Boolean = true) = BidNoticeUserPublicationGuard(BidNoticeUserPublicationReadPort { published })
 }

@@ -7,11 +7,14 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmou
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationReadPort
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.bid.entity.baseamount.BidNoticeBaseAmountCollectionState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import java.time.OffsetDateTime
@@ -81,18 +84,46 @@ class BidNoticeBaseAmountSectionQueryServiceTest {
         assertThat(result.classificationCatalogAvailability).isEqualTo(BidNoticeValueAvailability.NOT_EVALUATED)
     }
 
+    @Test
+    @DisplayName("미공개 공고는 기초금액 section을 읽기 전에 C003으로 거부한다")
+    fun get_unpublished_rejectsBeforeSectionRead() {
+        var sectionQueried = false
+        val service =
+            service(
+                BidType.CONSTRUCTION,
+                emptyList(),
+                readModel(),
+                published = false,
+                onSectionRead = { sectionQueried = true },
+            )
+
+        assertThatThrownBy { service.get(query()) }
+            .isInstanceOfSatisfying(kr.co.mate.mate_api.global.exception.MateException::class.java) { exception ->
+                assertThat(exception.errorCode).isEqualTo(kr.co.mate.mate_api.global.exception.GlobalErrorCode.RESOURCE_NOT_FOUND)
+            }
+        assertThat(sectionQueried).isFalse()
+    }
+
     private fun service(
         bidType: BidType,
         classifications: List<BidNoticeClassificationCatalogReadModel.Item>,
         readModel: BidNoticeBaseAmountSectionReadModel,
+        published: Boolean = true,
+        onSectionRead: () -> Unit = {},
     ): BidNoticeBaseAmountSectionQueryService {
         val catalogPort =
             BidNoticeClassificationCatalogQueryPort {
                 BidNoticeClassificationCatalogReadModel(1L, bidType, classifications)
             }
         return BidNoticeBaseAmountSectionQueryService(
-            BidNoticeClassificationSelectionResolver(catalogPort),
-            BidNoticeBaseAmountSectionQueryPort { readModel },
+            BidNoticeClassificationSelectionResolver(
+                catalogPort,
+                BidNoticeUserPublicationGuard(BidNoticeUserPublicationReadPort { published }),
+            ),
+            BidNoticeBaseAmountSectionQueryPort {
+                onSectionRead()
+                readModel
+            },
         )
     }
 

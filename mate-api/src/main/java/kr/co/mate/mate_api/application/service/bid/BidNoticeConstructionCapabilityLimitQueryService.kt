@@ -5,19 +5,23 @@ import kr.co.mate.mate_api.application.port.input.bid.constructioncapability.Bid
 import kr.co.mate.mate_api.application.port.input.bid.constructioncapability.BidNoticeConstructionCapabilityLimitResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.constructioncapability.BidNoticeConstructionCapabilityLimitQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.notice.constructioncapability.BidNoticeConstructionCapabilityLimitReadModel
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
-/** 공개 공고별 시공능력 제한 query를 검증하고 persistence read model을 API result로 변환한다. */
+/** 사용자에게 공개된 공고인지 확인한 뒤 시공능력 제한을 조회 결과로 제공한다. */
 @Service
 @Transactional(readOnly = true)
 class BidNoticeConstructionCapabilityLimitQueryService(
     private val queryPort: BidNoticeConstructionCapabilityLimitQueryPort,
+    private val publicationGuard: BidNoticeUserPublicationGuard,
 ) : BidNoticeConstructionCapabilityLimitQueryUseCase {
     override fun get(query: BidNoticeConstructionCapabilityLimitQuery): BidNoticeConstructionCapabilityLimitResult {
         if (query.bidNoticeId <= 0L) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "공고 ID는 양수여야 합니다.")
+        // 제한 내용을 읽기 전에 공고 공개를 확인해 미공개 상태를 빈 제한 목록과 구분할 수 없게 한다.
+        publicationGuard.requirePublished(query.bidNoticeId)
         val readModel =
             queryPort.findByBidNoticeId(query.bidNoticeId)
                 ?: throw MateException(GlobalErrorCode.RESOURCE_NOT_FOUND, "입찰공고를 찾을 수 없습니다. id=${query.bidNoticeId}")

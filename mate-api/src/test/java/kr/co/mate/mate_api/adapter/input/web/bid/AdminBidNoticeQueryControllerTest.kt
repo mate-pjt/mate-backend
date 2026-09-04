@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.input.web.bid
 
 import kr.co.mate.mate_api.adapter.input.web.bid.request.AdminBidNoticeListQueryParameterValidator
+import kr.co.mate.mate_api.application.port.input.bid.adminnotice.detail.AdminBidNoticeDetailQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountPresence
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeAmountType
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeCompactDisplayStateResult
@@ -29,6 +30,7 @@ import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCo
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionFreshness
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
@@ -41,6 +43,8 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.common.vo.Money
 import kr.co.mate.mate_api.global.config.SecurityConfig
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -70,6 +74,9 @@ class AdminBidNoticeQueryControllerTest {
 
     @MockitoBean
     private lateinit var listUseCase: AdminBidNoticeListQueryUseCase
+
+    @MockitoBean
+    private lateinit var detailUseCase: AdminBidNoticeDetailQueryUseCase
 
     @MockitoBean
     private lateinit var managementUseCase: AdminBidNoticeManagementQueryUseCase
@@ -175,6 +182,7 @@ class AdminBidNoticeQueryControllerTest {
                 .andExpect(jsonPath("$.data.items[0].management.licenseLimitStatus").value("NO_ROWS"))
                 .andExpect(jsonPath("$.data.items[0].management.dataQualityStatus").value("HEALTHY"))
                 .andExpect(jsonPath("$.data.items[0].management.qualityIssueCount").value(0))
+                .andExpect(jsonPath("$.data.items[0].management.userPublished").value(true))
                 .andExpect(jsonPath("$.data.page").value(0))
                 .andExpect(jsonPath("$.data.size").value(20))
                 .andExpect(jsonPath("$.data.totalElements").value(5))
@@ -251,6 +259,7 @@ class AdminBidNoticeQueryControllerTest {
                 revision = "17:3",
                 exclusionStatus = AdminBidNoticeExclusionStatus.INCLUDED,
                 availableActions = listOf(AdminBidNoticeAction.RECOLLECT_PURCHASE_ITEMS),
+                userPublished = false,
             )
         }.`when`(managementUseCase).getManagementSummary(anyManagementQuery())
 
@@ -263,7 +272,24 @@ class AdminBidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.dataQualityStatus").value("INCOMPLETE"))
             .andExpect(jsonPath("$.data.latestCollectionRunId").value(21))
             .andExpect(jsonPath("$.data.revision").value("17:3"))
+            .andExpect(jsonPath("$.data.userPublished").value(false))
             .andExpect(jsonPath("$.data.availableActions[0]").value("RECOLLECT_PURCHASE_ITEMS"))
+    }
+
+    @Test
+    @DisplayName("관리자 상세는 선택 분류를 관리자 전용 조회 계약에 전달한다")
+    fun getBidNotice_selectedClassification_usesAdminDetailQuery() {
+        var captured: BidNoticeDetailQuery? = null
+        doAnswer { invocation ->
+            captured = invocation.getArgument(0)
+            throw MateException(GlobalErrorCode.RESOURCE_NOT_FOUND)
+        }.`when`(detailUseCase).getAdminBidNotice(anyDetailQuery())
+
+        mockMvc
+            .perform(get("/api/v1/admin/bid-notices/17").param("bidClsfcNo", "2"))
+            .andExpect(status().isNotFound)
+
+        assertThat(captured).isEqualTo(BidNoticeDetailQuery(id = 17L, bidClsfcNo = "2"))
     }
 
     @Test
@@ -318,6 +344,10 @@ class AdminBidNoticeQueryControllerTest {
     private fun anyAdminListQuery(): AdminBidNoticeListQuery =
         any(AdminBidNoticeListQuery::class.java)
             ?: AdminBidNoticeListQuery(publicQuery = BidNoticeListQuery())
+
+    private fun anyDetailQuery(): BidNoticeDetailQuery =
+        any(BidNoticeDetailQuery::class.java)
+            ?: BidNoticeDetailQuery(id = 1L)
 
     private fun anyManagementQuery(): AdminBidNoticeManagementQuery =
         any(AdminBidNoticeManagementQuery::class.java)
@@ -427,6 +457,7 @@ class AdminBidNoticeQueryControllerTest {
                 revision = "$id:1",
                 exclusionStatus = AdminBidNoticeExclusionStatus.INCLUDED,
                 availableActions = listOf(AdminBidNoticeAction.RECOLLECT_PURCHASE_ITEMS),
+                userPublished = true,
             ),
     )
 

@@ -25,8 +25,10 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageR
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeResultSummaryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationReadPort
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeAmountMetadata
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeEligibilityMetadata
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
@@ -506,6 +508,31 @@ class BidNoticeQueryServiceTest {
     }
 
     @Test
+    @DisplayName("미공개 상세는 catalog와 상세 facts를 읽기 전에 C003으로 거부한다")
+    fun getBidNotice_unpublished_rejectsBeforeDetailReads() {
+        val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L))
+        val service = service(port = port, published = false)
+
+        assertThatThrownBy { service.getBidNotice(BidNoticeDetailQuery(id = 100L)) }
+            .isInstanceOfSatisfying(MateException::class.java) { exception ->
+                assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
+            }
+        assertThat(port.detailQuery).isNull()
+    }
+
+    @Test
+    @DisplayName("관리자 상세는 사용자 공개 전 공고도 조회한다")
+    fun getAdminBidNotice_unpublished_returnsDetail() {
+        val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L))
+        val service = service(port = port, facts = factsReadModel(100L), published = false)
+
+        val result = service.getAdminBidNotice(BidNoticeDetailQuery(id = 100L))
+
+        assertThat(port.detailQuery).isEqualTo(BidNoticeDetailPortQuery(id = 100L))
+        assertThat(result.id).isEqualTo(100L)
+    }
+
+    @Test
     @DisplayName("물품 상세의 선택 분류와 숫자 의미로 정렬된 전체 분류 catalog를 함께 반환한다")
     fun getBidNotice_selectedGoodsClassification_returnsSelectionAndWholeCatalog() {
         val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L, bidType = BidType.GOODS))
@@ -659,6 +686,7 @@ class BidNoticeQueryServiceTest {
         bidType: BidType = BidType.CONSTRUCTION,
         classificationNos: Array<String> = emptyArray(),
         rowPort: PublicBidNoticeListRowQueryPort = FakePublicBidNoticeListRowQueryPort(),
+        published: Boolean = true,
     ): BidNoticeQueryService {
         val catalogPort =
             BidNoticeClassificationCatalogQueryPort { bidNoticeId ->
@@ -679,7 +707,10 @@ class BidNoticeQueryServiceTest {
             rowPort,
             FakeAdminBidNoticeFactsPort(facts),
             PublicBidNoticeListRowProjector(),
-            BidNoticeClassificationSelectionResolver(catalogPort),
+            BidNoticeClassificationSelectionResolver(
+                catalogPort,
+                BidNoticeUserPublicationGuard(BidNoticeUserPublicationReadPort { published }),
+            ),
             FIXED_CLOCK,
         )
     }

@@ -2,6 +2,8 @@ package kr.co.mate.mate_api.application.service.bid.classification
 
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogReadModel
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationReadPort
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.service.BidNoticeClassificationIdentityPolicy
 import kr.co.mate.mate_api.domain.bid.service.BidNoticeResultClassificationIdentityPolicy
@@ -176,6 +178,7 @@ class BidNoticeClassificationSelectionPolicyTest {
                     called = true
                     null
                 },
+                publicationGuard(),
             )
 
         assertError(GlobalErrorCode.INVALID_INPUT_VALUE) {
@@ -187,15 +190,43 @@ class BidNoticeClassificationSelectionPolicyTest {
     @Test
     @DisplayName("활성 공고가 없으면 C003으로 거부한다")
     fun resolve_missingNotice_throwsNotFound() {
-        val resolver = BidNoticeClassificationSelectionResolver(BidNoticeClassificationCatalogQueryPort { null })
+        val resolver =
+            BidNoticeClassificationSelectionResolver(
+                BidNoticeClassificationCatalogQueryPort { null },
+                publicationGuard(),
+            )
 
         assertError(GlobalErrorCode.RESOURCE_NOT_FOUND) {
             resolver.resolve(BidNoticeClassificationSelectionQuery(1L, null))
         }
     }
 
+    @Test
+    @DisplayName("미공개 공고는 catalog를 읽기 전에 C003으로 거부한다")
+    fun resolve_unpublishedNotice_rejectsBeforeCatalogRead() {
+        var catalogQueried = false
+        val resolver =
+            BidNoticeClassificationSelectionResolver(
+                BidNoticeClassificationCatalogQueryPort {
+                    catalogQueried = true
+                    catalog(BidType.CONSTRUCTION)
+                },
+                publicationGuard(published = false),
+            )
+
+        assertError(GlobalErrorCode.RESOURCE_NOT_FOUND) {
+            resolver.resolve(BidNoticeClassificationSelectionQuery(1L, null))
+        }
+        assertThat(catalogQueried).isFalse()
+    }
+
     private fun resolver(readModel: BidNoticeClassificationCatalogReadModel) =
-        BidNoticeClassificationSelectionResolver(BidNoticeClassificationCatalogQueryPort { readModel })
+        BidNoticeClassificationSelectionResolver(
+            BidNoticeClassificationCatalogQueryPort { readModel },
+            publicationGuard(),
+        )
+
+    private fun publicationGuard(published: Boolean = true) = BidNoticeUserPublicationGuard(BidNoticeUserPublicationReadPort { published })
 
     private fun catalog(
         bidType: BidType,

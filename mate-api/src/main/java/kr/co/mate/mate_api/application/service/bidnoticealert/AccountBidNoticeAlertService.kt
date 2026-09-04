@@ -18,6 +18,7 @@ import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeA
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertRecord
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.DisableAccountBidNoticeAlertCommand
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.SaveAccountBidNoticeAlertCommand
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.global.exception.AccountErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -28,26 +29,30 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
 
-/** 활성 계정 소유권과 서버 시각을 확인하고 상태 변경과 동일 snapshot 목록 조회를 조정한다. */
+/** 로그인 계정과 서버 시각을 기준으로 공고 알림을 켜고 끄며, 목록과 분류별 건수를 같은 조회 시점으로 맞춘다. */
 @Service
 @Transactional(readOnly = true)
 class AccountBidNoticeAlertService(
     private val accounts: AccountPort,
+    private val publicationGuard: BidNoticeUserPublicationGuard,
     private val lifecycle: AccountBidNoticeAlertLifecyclePort,
     private val managedList: AccountBidNoticeAlertManagedListQueryPort,
     private val clock: Clock,
 ) : AccountBidNoticeAlertUseCase {
     /**
-     * 활성 계정을 먼저 잠그고 서버 시각으로 등록해 같은 계정의 동시 변경 순서와 시작 경계를 확정한다.
+     * 활성 계정을 먼저 잠근 뒤 사용자에게 공개된 공고인지 확인하고 서버 시각으로 등록한다.
+     * 계정 검증을 먼저 수행해 기존 소유권·보안 오류 순서를 유지하며, 미공개 상태는 공고 미존재와 구분하지 않는다.
      *
      * @param command 인증 계정과 등록할 공고 ID
      * @return 활성 상태와 저장소에서 확정한 등록 시작 시각
-     * @throws MateException 식별자·계정이 유효하지 않거나 공고가 없거나 삭제된 경우
+     * @throws MateException 식별자·계정이 유효하지 않거나 공고가 없거나 삭제·미공개 상태인 경우
      */
     @Transactional
     override fun activate(command: ChangeAccountBidNoticeAlertCommand): AccountBidNoticeAlertStatusResult {
         validateIds(command.accountId, command.bidNoticeId)
         requireActiveAccount(command.accountId, lock = true)
+        // 계정 소유권을 확인한 뒤 공개 공고만 새 알림 이력을 시작할 수 있게 한다.
+        publicationGuard.requirePublished(command.bidNoticeId)
         val registeredAt = OffsetDateTime.now(clock)
         val saved =
             lifecycle.activate(SaveAccountBidNoticeAlertCommand(command.accountId, command.bidNoticeId, registeredAt))
@@ -57,6 +62,7 @@ class AccountBidNoticeAlertService(
 
     /**
      * 활성 계정을 잠근 뒤 최초 해제 시각만 기록해 동시·중복 요청에도 등록 이력과 시간 경계를 보존한다.
+     * 과거에 켠 알림은 공고가 현재 공개 상태인지 또는 삭제됐는지와 관계없이 끌 수 있어야 하므로 공개 여부를 확인하지 않는다.
      *
      * @param command 인증 계정과 해제할 공고 ID
      * @return 비활성 상태와 마지막 등록 시작 시각. 등록 행이 없으면 시각은 null이다.
@@ -66,6 +72,7 @@ class AccountBidNoticeAlertService(
     override fun deactivate(command: ChangeAccountBidNoticeAlertCommand): AccountBidNoticeAlertStatusResult {
         validateIds(command.accountId, command.bidNoticeId)
         requireActiveAccount(command.accountId, lock = true)
+        // 공개 전이거나 삭제된 공고의 과거 알림도 끌 수 있도록 공개 여부 확인을 생략한다.
         val saved =
             lifecycle.deactivate(
                 DisableAccountBidNoticeAlertCommand(command.accountId, command.bidNoticeId, OffsetDateTime.now(clock)),
@@ -88,11 +95,11 @@ class AccountBidNoticeAlertService(
     }
 
     /**
-     * 요청 시각을 한 번 확정하고 page와 모든 분류 count를 반복 가능한 읽기 snapshot에서 조합한다.
-     * 이렇게 해야 조회 도중 등록 상태가 바뀌어도 content와 count가 서로 다른 시점을 나타내지 않는다.
+     * 요청 시각을 한 번 확정하고 현재 페이지와 모든 분류별 건수를 같은 데이터베이스 조회 시점에서 조합한다.
+     * 이렇게 해야 조회 도중 등록 상태가 바뀌어도 목록과 건수가 서로 다른 시점을 나타내지 않는다.
      *
      * @param query 인증 계정, 조회 분류, 페이지 번호와 페이지 크기
-     * @return 요청 분류의 페이지와 같은 snapshot에서 계산한 모든 분류의 공고 수
+     * @return 요청 분류의 페이지와 같은 조회 시점에서 계산한 모든 분류의 공고 수
      * @throws MateException 페이지·크기 또는 계정이 유효하지 않은 경우
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -125,7 +132,7 @@ class AccountBidNoticeAlertService(
      * 계정이 존재하고 활성 상태인지 확인한다.
      *
      * @param accountId 확인할 계정 ID
-     * @param lock true이면 같은 계정의 알림 상태 변경을 직렬화하기 위해 계정 행을 잠그고, false이면 잠금 없이 조회한다.
+     * @param lock true이면 같은 계정의 알림 변경이 동시에 겹치지 않도록 계정을 잠그고, false이면 잠금 없이 조회한다.
      * @throws MateException 계정이 없거나 비활성·삭제 상태인 경우
      */
     private fun requireActiveAccount(
@@ -139,7 +146,7 @@ class AccountBidNoticeAlertService(
         }
     }
 
-    /** HTTP 밖에서 호출돼도 계정·공고 식별자가 양수라는 application 경계를 유지한다. */
+    /** 웹 요청이 아닌 내부 호출에서도 계정과 공고 ID가 양수인지 확인한다. */
     private fun validateIds(
         accountId: Long,
         bidNoticeId: Long,

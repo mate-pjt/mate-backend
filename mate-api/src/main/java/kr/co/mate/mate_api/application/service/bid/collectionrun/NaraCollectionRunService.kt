@@ -57,6 +57,7 @@ private val ERROR_CODE_PATTERN = Regex("[A-Z][A-Z0-9_.-]{0,99}")
 @Transactional(readOnly = true)
 class NaraCollectionRunService(
     private val port: NaraCollectionRunPort,
+    private val operationPublicationCoordinator: NaraCollectionRunOperationPublicationCoordinator,
     private val readinessContextPort: NaraCollectionRunOperationReadinessContextPort,
     private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort,
     private val purchaseItemCollectionPort: BidNoticePurchaseItemCollectionPort,
@@ -81,7 +82,10 @@ class NaraCollectionRunService(
     }
 
     /**
-     * 수집 실행 안의 특정 작업을 완료 처리한다.
+     * 입력값을 확인한 뒤 수집 작업 완료와 공고별 실제 시도 기록 반영을 한 작업 단위에서 수행한다.
+     *
+     * @param command 완료할 수집 실행과 작업
+     * @return 확정된 작업·실행 상태와 작업별 결과 집계
      */
     @Transactional
     override fun complete(command: NaraCollectionRunOperationCompleteCommand): NaraCollectionRunOperationCompleteResult {
@@ -89,18 +93,25 @@ class NaraCollectionRunService(
             invalidInput("collectionRunId는 양수여야 합니다.")
         }
 
-        val saved = port.completeOperation(command.toSaveCommand(completedAt = OffsetDateTime.now(clock)))
+        // 수집 작업 완료와 검증된 공고별 시도 반영을 모두 저장한 뒤 응답에 넣을 대상별 처리 결과를 읽는다.
+        val saved = operationPublicationCoordinator.completeAndProject(command.toSaveCommand(completedAt = OffsetDateTime.now(clock)))
         val targetSummary = targetSummary(command.collectionRunId, command.operation)
         return saved.toCompleteResult(targetSummary)
     }
 
-    /** 실패한 작업과 아직 끝나지 않은 후속 작업을 한 transaction에서 terminal 상태로 확정한다. */
+    /**
+     * 실패한 작업과 시작할 수 없게 된 후속 작업을 종료하고 공고별 실제 실패 기록을 한 작업 단위에서 반영한다.
+     *
+     * @param command 실패할 수집 실행·작업과 안전한 오류 정보
+     * @return 확정된 실패 상태와 함께 종료된 후속 작업
+     */
     @Transactional
     override fun fail(command: NaraCollectionRunOperationFailureCommand): NaraCollectionRunOperationFailureResult {
         command.validate()
 
-        return port
-            .failOperation(
+        // 작업 실패와 실제 공고별 실패 기록을 함께 저장해 둘 중 하나만 남지 않게 한다.
+        return operationPublicationCoordinator
+            .failAndProject(
                 NaraCollectionRunOperationFailureSaveCommand(
                     collectionRunId = command.collectionRunId,
                     operation = command.operation,
@@ -111,7 +122,7 @@ class NaraCollectionRunService(
             ).toFailureResult()
     }
 
-    /** 공통 Job 집계와 작업별 0건 규칙을 조합해 완료 준비 상태를 조회한다. */
+    /** 원문 처리 건수와 수집 종류별 0건 허용 규칙을 함께 확인해 작업을 끝낼 수 있는지 판단한다. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     override fun getReadiness(query: NaraCollectionRunOperationReadinessQuery): NaraCollectionRunOperationReadinessResult {
         validateReadinessQuery(query)
@@ -158,7 +169,7 @@ class NaraCollectionRunService(
         }
     }
 
-    /** 기준 공고가 없는 보강 작업에 원문 처리 Job이 생긴 모순된 저장 상태를 거부한다. */
+    /** 기준 공고가 하나도 없는데 업종·지역 원문 처리 기록이 생긴 모순된 저장 상태를 거부한다. */
     private fun validateEnrichmentContext(
         context: NaraCollectionRunOperationReadinessContext,
         readiness: NaraSourcePayloadJobReadinessResult,
@@ -196,7 +207,7 @@ class NaraCollectionRunService(
             else -> false
         }
 
-    /** DB 집계가 공통 Job 상태와 item 수 계약을 만족하는지 검산한다. */
+    /** 데이터베이스가 계산한 원문 처리 상태별 건수와 항목별 건수가 전체 건수와 맞는지 검산한다. */
     private fun validateReadinessAggregate(readiness: NaraSourcePayloadJobReadinessResult) {
         val counts =
             listOf(

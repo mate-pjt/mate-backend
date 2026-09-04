@@ -32,21 +32,26 @@ class RelatedBidNoticeQueryService(
     private val clock: Clock,
 ) : RelatedBidNoticeQueryUseCase {
     override fun get(query: RelatedBidNoticeQuery): RelatedBidNoticeResult {
-        // 요청값과 기준 공고를 확인하고, 삭제된 공고는 비교 기준에서 제외한다.
+        // 요청값과 사용자 공개를 먼저 확인해 미공개·삭제된 기준 공고의 상태나 비교값을 읽지 않는다.
         validate(query)
+        val selection =
+            selectionResolver.resolve(
+                BidNoticeClassificationSelectionQuery(query.bidNoticeId, query.bidClsfcNo),
+            )
         val sourceState =
             sourceFactsPort.findState(query.bidNoticeId)
                 ?: throw MateException(
                     GlobalErrorCode.RESOURCE_NOT_FOUND,
                     "입찰공고를 찾을 수 없습니다. id=${query.bidNoticeId}",
                 )
-        if (sourceState.deletedAt != null) return emptyResult(query)
-
-        // 화면에서 선택한 물품 분류가 실제 기준 공고에 속하는지 확인한다.
-        val selection =
-            selectionResolver.resolve(
-                BidNoticeClassificationSelectionQuery(query.bidNoticeId, query.bidClsfcNo),
+        if (sourceState.deletedAt != null) {
+            throw MateException(
+                GlobalErrorCode.RESOURCE_NOT_FOUND,
+                "입찰공고를 찾을 수 없습니다. id=${query.bidNoticeId}",
             )
+        }
+
+        // 별도로 읽은 원본 공고 상태가 앞에서 공개 대상으로 확인한 공고와 같은지 다시 확인한다.
         validateIdentity(sourceState, selection)
         val requestedAt = OffsetDateTime.now(clock)
 

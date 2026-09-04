@@ -5,7 +5,6 @@ import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionCompleteCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
-import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
@@ -14,6 +13,7 @@ import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorde
 import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountBusinessTypePolicy
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureService
+import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionRunOperationPublicationCoordinator
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureContext
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureHandlerRegistry
@@ -26,19 +26,27 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 
-/** 기초금액/A 결과와 공통 Job 상태를 같은 짧은 transaction에서 확정한다. */
+/** 기초금액·A값 결과와 원문 처리 상태를 짧은 하나의 데이터베이스 작업으로 확정한다. */
 @Service
 class BidNoticeBaseAmountSourcePayloadJobFinalizer(
     private val normalizationUseCase: BidNoticeBaseAmountNormalizationUseCase,
     private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
-    private val collectionRunPort: NaraCollectionRunPort,
+    private val operationPublicationCoordinator: NaraCollectionRunOperationPublicationCoordinator,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val terminalFailureHandlerRegistry: NaraSourcePayloadJobTerminalFailureHandlerRegistry,
     private val technicalFailureService: BidNoticeBaseAmountTechnicalFailureService,
     private val businessTypePolicy: BidNoticeBaseAmountBusinessTypePolicy,
     private val auditRecorder: AdminAuditEventRecorder,
 ) {
-    /** 잠근 Job, 준비 결과와 수동 요청의 업무 유형을 재검증한 뒤 결과를 원자적으로 확정한다. */
+    /**
+     * 다른 처리와 겹치지 않게 확보한 원문 작업, 준비된 결과, 수동 요청의 업무 유형을 다시 확인한 뒤 한 번에 저장한다.
+     *
+     * 수동 요청이면 원문 작업과 요청을 최종 상태로 저장한 뒤 같은 기록을 이용해 수집 작업과 사용자 공개 여부도 함께 확정한다.
+     *
+     * @param claim 앞선 단계에서 확보한 원문 작업 ID와 이 작업을 처리할 권한값
+     * @param preparedResult 데이터베이스 저장 전에 정리한 입력값 또는 여러 건 처리 중 발생한 실패 정보
+     * @return 현재 처리 권한으로 원문 작업을 확보해 최종 결과를 저장했으면 `true`, 이미 다른 처리가 끝냈으면 `false`
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun finalize(
         claim: NaraSourcePayloadJobClaimResult,
@@ -140,6 +148,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
         return true
     }
 
+    /** 수동 요청과 원문 작업을 최종 상태로 저장한 뒤 한 작업 단위에서 수집 작업 종료와 공개 여부 판단을 반영한다. */
     private fun completeManualCollection(
         claim: NaraSourcePayloadJobClaimResult,
         manual: BidNoticeBaseAmountManualCollectionRecord,
@@ -158,7 +167,8 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
         ) {
             "수동 수집 요청을 완료 상태로 저장할 수 없습니다. requestId=${manual.requestId}, jobId=${claim.jobId}"
         }
-        collectionRunPort.completeOperation(
+        // 수동 요청과 원문 작업의 최종 상태를 저장한 뒤 같은 기록을 다시 읽어 수집 작업 종료와 공개 여부를 함께 확정한다.
+        operationPublicationCoordinator.completeAndProject(
             NaraCollectionRunOperationCompleteSaveCommand(
                 collectionRunId = manual.collectionRunId,
                 operation = kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation.BASE_AMOUNT,

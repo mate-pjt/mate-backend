@@ -17,5 +17,14 @@ interface BidNoticePersistencePort {
         bidNtceOrds: List<String>,
     ): List<BidNotice>
 
+    /**
+     * 새 공고를 저장하거나 기존 공고를 최신 원문으로 갱신하고, 업무 유형별 필수 수집 확인 기록도 빠짐없이 만든다.
+     *
+     * 재수집은 기존 최초 시도와 공개 이력을 초기화하지 않는다. 같은 요청에 공고번호와 차수가 같은 항목이 중복되거나 기존 활성 공고의 업무 유형과
+     * 충돌하면 전체 저장을 반영하지 않고 실패한다.
+     *
+     * @param commands 공고번호와 차수로 식별되는 저장 후보 목록
+     * @return 새로 저장·갱신·유지된 건수와 실제 반영된 공고번호·차수 목록
+     */
     fun upsertAll(commands: List<BidNoticeUpsertCommand>): BidNoticeUpsertResult
 }

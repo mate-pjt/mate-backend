@@ -37,6 +37,7 @@ class AdminBidNoticeManagementQueryService(
             revision = revisionPolicy.create(facts.bidNoticeId, facts.updatedAt),
             exclusionStatus = AdminBidNoticeExclusionStatus.INCLUDED,
             availableActions = actionPolicy.availableActions(facts.bidType),
+            userPublished = facts.userPublished,
         )
     }
 }

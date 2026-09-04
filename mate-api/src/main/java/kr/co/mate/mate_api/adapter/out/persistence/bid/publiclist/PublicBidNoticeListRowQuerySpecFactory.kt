@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeCommonConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeFinalIndustryConditionBuilder
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeProgressConditionFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeUserPublicationConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeRegionEligibilityConditionBuilder
@@ -29,8 +30,9 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
     private val progressConditionFactory: BidNoticeProgressConditionFactory,
     private val regionConditionBuilder: BidNoticeRegionEligibilityConditionBuilder,
     private val industryConditionBuilder: BidNoticeFinalIndustryConditionBuilder,
+    private val publicationConditionFactory: BidNoticeUserPublicationConditionFactory,
 ) {
-    /** 분류를 펼친 현재 행에 목록 종류와 사용자 필터를 적용한다. */
+    /** 공개가 확정된 분류 행에 목록 종류와 개인 검색 조건을 함께 적용한다. */
     internal fun condition(
         query: PublicBidNoticeListRowPageQuery,
         rows: BidNoticeClassificationRows,
@@ -40,6 +42,7 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
         var condition =
             commonConditionFactory
                 .condition(noticeQuery.keyword, noticeQuery.bidTypes, noticeQuery.contractMethods)
+                .and(publicationConditionFactory.existsFor(BID_NOTICES.ID))
 
         condition =
             when (query.view) {
@@ -77,7 +80,7 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
         return condition
     }
 
-    /** 마감일, 공고 ID, 숫자 의미의 분류번호 순으로 page를 안정화한다. */
+    /** 같은 조건을 다시 조회해도 순서가 바뀌지 않도록 마감일, 공고 ID, 숫자로 본 분류번호 순으로 정렬한다. */
     internal fun orderFields(
         query: PublicBidNoticeListRowPageQuery,
         rows: BidNoticeClassificationRows,

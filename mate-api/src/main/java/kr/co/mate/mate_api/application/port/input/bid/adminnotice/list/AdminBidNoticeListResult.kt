@@ -23,20 +23,20 @@ data class AdminBidNoticeListResult(
         get() = page + 1 < totalPages
 }
 
-/** 공고 공통 정보와 독립 표시 행, 공고별 관리 metadata를 한 목록 item으로 묶는다. */
+/** 공고 기본 정보, 목록에서 구분할 행, 관리자에게 보여줄 수집·공개 상태를 한 항목으로 묶는다. */
 data class AdminBidNoticeListItemResult(
     val notice: BidNoticeSummaryResult,
     val row: AdminBidNoticeListRowResult,
     val admin: AdminBidNoticeListMetadataResult,
 )
 
-/** 관리자 목록에서 독립적으로 pagination되는 표시 행의 identity 종류다. */
+/** 관리자 목록의 한 행이 공고 전체인지 특정 분류인지 구분한다. */
 enum class AdminBidNoticeListRowKind {
     NOTICE,
     CLASSIFICATION,
 }
 
-/** Application이 identity와 availability 불변식을 검증해 반환하는 표시 행이다. */
+/** 공고 전체 또는 한 분류를 관리자 목록에 표시할 때 필요한 분류번호와 금액 제공 상태다. */
 data class AdminBidNoticeListRowResult(
     val kind: AdminBidNoticeListRowKind,
     val bidClsfcNo: String?,
@@ -57,6 +57,7 @@ data class AdminBidNoticeBaseAmountSummaryResult(
     val classificationCatalogAvailability: BidNoticeValueAvailability,
 )
 
+/** 관리자 목록의 한 공고에 표시할 사용자 공개 여부, 수집 상태, 품질 문제와 가능한 운영 작업을 담는다. */
 data class AdminBidNoticeListMetadataResult(
     val scope: BidNoticeBaseAmountScope,
     val knownClassificationCount: Int,
@@ -78,6 +79,7 @@ data class AdminBidNoticeListMetadataResult(
     val revision: String,
     val exclusionStatus: AdminBidNoticeExclusionStatus,
     val availableActions: List<AdminBidNoticeAction>,
+    val userPublished: Boolean = false,
 )
 
 data class AdminBidNoticeCompactDisplayStateResult(

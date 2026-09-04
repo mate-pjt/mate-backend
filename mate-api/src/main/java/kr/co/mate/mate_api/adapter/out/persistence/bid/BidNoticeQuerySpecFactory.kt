@@ -13,7 +13,7 @@ import java.time.Clock
 import java.time.LocalDate
 import java.time.OffsetDateTime
 
-/** 공개 공고 조건과 기존 관리자 확장 조건을 재사용 가능한 jOOQ query spec으로 조립한다. */
+/** 일반 사용자와 관리자가 공고 목록을 조회할 때 적용할 데이터베이스 검색 조건을 만든다. */
 @Component
 class BidNoticeQuerySpecFactory(
     private val clock: Clock,
@@ -22,12 +22,27 @@ class BidNoticeQuerySpecFactory(
     private val adminFilterFactory: AdminBidNoticeFilterConditionFactory,
     private val finalIndustryConditionBuilder: BidNoticeFinalIndustryConditionBuilder,
     private val participationRegionConditionBuilder: BidNoticeParticipationRegionCurrentConditionBuilder,
+    private val publicationConditionFactory: BidNoticeUserPublicationConditionFactory,
 ) {
-    /** 공고 공통 조건에 query가 보유한 기존 관리자 확장 조건을 선택적으로 결합한다. */
+    /**
+     * 공통 검색 조건에 관리자 전용 조건 또는 사용자 공개 조건 중 하나만 더한다.
+     *
+     * @param query 공통 검색 조건과 관리자 분기 여부를 가진 목록 조회 조건
+     * @param baseAmountAggregate 관리자가 금액으로 검색할 때 사용할 기초금액 집계표. 금액 조건이 없으면 null
+     * @return 관리자 조회에는 관리자 전용 조건을, 사용자 조회에는 공개된 공고만 남기는 조건을 더한 데이터베이스 검색 조건
+     */
     fun condition(
         query: BidNoticePageQuery,
         baseAmountAggregate: AdminBidNoticeBaseAmountAggregate?,
     ): Condition {
+        val condition = commonCondition(query)
+        return query.adminQuery?.let {
+            condition.and(adminFilterFactory.condition(it, query.requestedAt, baseAmountAggregate))
+        } ?: condition.and(publicationConditionFactory.existsFor(BID_NOTICES.ID))
+    }
+
+    /** 사용자와 관리자 목록이 공유하는 공고 자체 조건만 만들고 경로별 공개·관리자 조건은 추가하지 않는다. */
+    internal fun commonCondition(query: BidNoticePageQuery): Condition {
         var condition = commonConditionFactory.condition(query.keyword, query.bidTypes, query.contractMethods)
         if (query.statuses.isNotEmpty()) {
             condition = condition.and(BID_NOTICES.STATUS.`in`(query.statuses.map { it.name }))
@@ -53,9 +68,7 @@ class BidNoticeQuerySpecFactory(
         query.estimatedPriceMin?.let { condition = condition.and(BID_NOTICES.ESTIMATED_PRICE.ge(it)) }
         query.estimatedPriceMax?.let { condition = condition.and(BID_NOTICES.ESTIMATED_PRICE.le(it)) }
 
-        return query.adminQuery?.let {
-            condition.and(adminFilterFactory.condition(it, query.requestedAt, baseAmountAggregate))
-        } ?: condition
+        return condition
     }
 
     /** 공개 목록 또는 기존 관리자 목록의 정렬 계약을 선택한다. */

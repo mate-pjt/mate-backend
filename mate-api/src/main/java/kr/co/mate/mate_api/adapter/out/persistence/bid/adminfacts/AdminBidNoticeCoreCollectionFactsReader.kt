@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_SOURCE_PAYLOADS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_USER_PUBLICATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_OPERATIONS
@@ -18,7 +19,7 @@ import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 
-/** 공고 core와 현재 collection run/job facts를 읽는다. */
+/** 관리자 화면에 필요한 공고 기본 정보와 최근 수집 실행·원문 처리 상태를 읽는다. */
 @Component
 internal class AdminBidNoticeCoreCollectionFactsReader(
     private val dsl: DSLContext,
@@ -34,11 +35,24 @@ internal class AdminBidNoticeCoreCollectionFactsReader(
         )
     }
 
-    private fun findNotices(bidNoticeIds: Set<Long>): Map<Long, AdminBidNoticeCoreFacts> =
-        dsl
+    /** 관리자에게는 모든 공고를 보여주면서 각 공고에 사용자 공개 기록이 있는지도 함께 읽는다. */
+    private fun findNotices(bidNoticeIds: Set<Long>): Map<Long, AdminBidNoticeCoreFacts> {
+        val userPublished =
+            DSL
+                .field(
+                    DSL
+                        .exists(
+                            DSL
+                                .selectOne()
+                                .from(BID_NOTICE_USER_PUBLICATIONS)
+                                .where(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID.eq(BID_NOTICES.ID)),
+                        ),
+                ).`as`("user_published")
+        return dsl
             .select(
                 BID_NOTICES.ID,
                 BID_NOTICES.BID_TYPE,
+                userPublished,
                 BID_NOTICES.NOTICE_PUBLISHED_AT,
                 BID_NOTICES.CONTRACT_METHOD,
                 BID_NOTICES.ESTIMATED_PRICE,
@@ -52,6 +66,7 @@ internal class AdminBidNoticeCoreCollectionFactsReader(
                 {
                     AdminBidNoticeCoreFacts(
                         bidType = adminFactEnum(requiredAdminFact(it[BID_NOTICES.BID_TYPE], "공고 유형이 없습니다.")),
+                        userPublished = requiredAdminFact(it[userPublished], "사용자 공개 여부가 없습니다."),
                         noticePublishedAt = it[BID_NOTICES.NOTICE_PUBLISHED_AT],
                         contractMethod = it[BID_NOTICES.CONTRACT_METHOD]?.let { value -> adminFactEnum<ContractMethod>(value) },
                         estimatedPrice = it[BID_NOTICES.ESTIMATED_PRICE],
@@ -60,6 +75,7 @@ internal class AdminBidNoticeCoreCollectionFactsReader(
                     )
                 },
             )
+    }
 
     private fun findLatestRuns(bidNoticeIds: Set<Long>): Map<Long, AdminBidNoticeLatestRunFacts> =
         dsl
@@ -217,6 +233,7 @@ internal data class AdminBidNoticeOperationFacts(
 
 internal data class AdminBidNoticeCoreFacts(
     val bidType: BidType,
+    val userPublished: Boolean,
     val noticePublishedAt: OffsetDateTime?,
     val contractMethod: ContractMethod?,
     val estimatedPrice: Long?,

@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeCommonConditionF
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeFinalIndustryConditionBuilder
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeProgressConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeQuerySpecFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeUserPublicationConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNoticeFilterConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentConditionBuilder
@@ -38,6 +39,7 @@ class AdminBidNoticeListRowQuerySpecFactoryTest {
                 adminFilterFactory,
                 BidNoticeFinalIndustryConditionBuilder(),
                 regionConditionBuilder,
+                BidNoticeUserPublicationConditionFactory(),
             ),
             adminFilterFactory,
         )

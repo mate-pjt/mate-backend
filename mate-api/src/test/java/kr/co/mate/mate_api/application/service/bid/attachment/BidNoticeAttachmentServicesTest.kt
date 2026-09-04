@@ -10,6 +10,8 @@ import kr.co.mate.mate_api.application.port.out.bid.attachment.command.BidNotice
 import kr.co.mate.mate_api.application.port.out.bid.attachment.result.BidNoticeAttachmentContentReadModel
 import kr.co.mate.mate_api.application.port.out.bid.attachment.result.BidNoticeAttachmentListReadModel
 import kr.co.mate.mate_api.application.port.out.bid.attachment.result.BidNoticeAttachmentOpenedContent
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationReadPort
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAttachmentPreviewType
 import kr.co.mate.mate_api.global.config.properties.BidNoticeAttachmentContentProperties
 import kr.co.mate.mate_api.global.exception.BidNoticeAttachmentErrorCode
@@ -40,7 +42,7 @@ class BidNoticeAttachmentServicesTest {
         )
     private val policy = BidNoticeAttachmentContentPolicy(properties)
     private val admissionController = BidNoticeAttachmentStreamAdmissionController(properties)
-    private val queryService = BidNoticeAttachmentQueryService(queryPort, policy)
+    private val queryService = BidNoticeAttachmentQueryService(queryPort, policy, publicationGuard())
     private val contentService =
         BidNoticeAttachmentContentService(
             queryPort,
@@ -48,6 +50,7 @@ class BidNoticeAttachmentServicesTest {
             NaraBidNoticeAttachmentUrlPolicy(),
             policy,
             admissionController,
+            publicationGuard(),
         )
 
     @ParameterizedTest
@@ -115,12 +118,42 @@ class BidNoticeAttachmentServicesTest {
     }
 
     @Test
+    @DisplayName("미공개 공고의 첨부 목록은 attachment DB 조회 전에 C003이다")
+    fun query_unpublishedNotice_rejectsBeforeAttachmentRead() {
+        val unpublishedService = BidNoticeAttachmentQueryService(queryPort, policy, publicationGuard(false))
+
+        assertMateError(GlobalErrorCode.RESOURCE_NOT_FOUND) {
+            unpublishedService.get(BidNoticeAttachmentQuery(1L))
+        }
+        verifyNoInteractions(queryPort)
+    }
+
+    @Test
     @DisplayName("본문의 0 이하 식별자는 DB·원천 호출 전에 C001로 거부한다")
     fun content_invalidIds_rejectsBeforeDatabaseAndUpstream() {
         listOf(0L to 1L, 1L to 0L, -1L to -1L).forEach { (noticeId, attachmentId) ->
             assertMateError(GlobalErrorCode.INVALID_INPUT_VALUE) {
                 contentService.open(contentQuery(noticeId, attachmentId))
             }
+        }
+        verifyNoInteractions(queryPort, contentPort)
+    }
+
+    @Test
+    @DisplayName("미공개 공고 본문은 첨부 오류와 원천 I/O보다 먼저 C003이다")
+    fun content_unpublishedNotice_rejectsBeforeAttachmentReadAndUpstream() {
+        val unpublishedService =
+            BidNoticeAttachmentContentService(
+                queryPort,
+                contentPort,
+                NaraBidNoticeAttachmentUrlPolicy(),
+                policy,
+                admissionController,
+                publicationGuard(false),
+            )
+
+        assertMateError(GlobalErrorCode.RESOURCE_NOT_FOUND) {
+            unpublishedService.open(contentQuery())
         }
         verifyNoInteractions(queryPort, contentPort)
     }
@@ -309,7 +342,10 @@ class BidNoticeAttachmentServicesTest {
             NaraBidNoticeAttachmentUrlPolicy(),
             policy,
             admissionController,
+            publicationGuard(),
         )
+
+    private fun publicationGuard(published: Boolean = true) = BidNoticeUserPublicationGuard(BidNoticeUserPublicationReadPort { published })
 
     private fun openCommand() =
         BidNoticeAttachmentContentOpenCommand(

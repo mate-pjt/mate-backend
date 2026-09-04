@@ -9,12 +9,13 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
+import kr.co.mate.mate_api.global.exception.MateException
 import tools.jackson.databind.JsonNode
 import java.math.BigDecimal
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** 현재 Run의 물품·용역 공고를 immutable 구매품목 target snapshot으로 확정한다. */
+/** 현재 수집 실행에서 구매품목을 모을 물품·용역 공고를 변경되지 않는 목록으로 확정한다. */
 fun interface BidNoticePurchaseItemTargetSnapshotUseCase {
     fun create(collectionRunId: Long): BidNoticePurchaseItemTargetSnapshotResult
 }
@@ -27,7 +28,7 @@ data class BidNoticePurchaseItemTargetSnapshotResult(
     val duplicate: Boolean,
 )
 
-/** Airflow가 전달한 구매품목 원문 한 페이지를 공통 Job과 함께 접수한다. */
+/** Airflow가 전달한 구매품목 원문 한 페이지를 처리 대기 기록과 함께 접수한다. */
 fun interface BidNoticePurchaseItemSourcePayloadIngestionUseCase {
     fun ingest(command: BidNoticePurchaseItemSourcePayloadIngestCommand): BidNoticePurchaseItemSourcePayloadIngestResult
 }
@@ -56,7 +57,7 @@ data class BidNoticePurchaseItemSourcePayloadIngestResult(
     val duplicate: Boolean,
 )
 
-/** Pipeline이 나라장터 최종 호출 실패를 target outcome으로 멱등 보고한다. */
+/** 나라장터 최종 호출 실패를 같은 요청이 다시 와도 한 번만 반영되도록 기록한다. */
 fun interface BidNoticePurchaseItemCollectionFailureUseCase {
     fun report(command: BidNoticePurchaseItemCollectionFailureCommand): BidNoticePurchaseItemCollectionFailureResult
 }
@@ -79,7 +80,7 @@ data class BidNoticePurchaseItemCollectionFailureResult(
     val duplicate: Boolean,
 )
 
-/** Window Job 종료 뒤 아직 원문 결과가 없는 target을 요청 상한까지 반환한다. */
+/** 수집 구간이 끝난 뒤에도 원문 결과가 없는 공고를 요청한 최대 건수까지 반환한다. */
 fun interface BidNoticePurchaseItemUnresolvedTargetUseCase {
     fun find(
         collectionRunId: Long,
@@ -102,8 +103,15 @@ data class BidNoticePurchaseItemUnresolvedTarget(
     val directRequestKey: String,
 )
 
-/** 사용자에게 공고별 현재 구매품목 section을 페이지로 제공한다. */
+/** 사용자에게 공개된 공고의 현재 구매품목과 수집 상태를 페이지로 제공한다. */
 fun interface BidNoticePurchaseItemQueryUseCase {
+    /**
+     * 사용자 공개가 확정된 물품·용역 공고의 현재 구매품목을 조회한다.
+     *
+     * @param query 공고 ID, 선택한 분류번호가 있다면 그 값, 0부터 시작하는 페이지 조건
+     * @return 요청 분류 범위의 구매품목과 수집 상태 및 전체 항목 수
+     * @throws MateException 공고가 없거나 삭제·미공개 상태이거나 선택 분류가 없는 경우
+     */
     fun get(query: BidNoticePurchaseItemQuery): BidNoticePurchaseItemSectionResult
 }
 

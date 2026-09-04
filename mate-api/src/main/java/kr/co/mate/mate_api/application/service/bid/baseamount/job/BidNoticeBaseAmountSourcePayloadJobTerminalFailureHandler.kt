@@ -5,12 +5,12 @@ import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionFailCommand
-import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureCommand
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureService
+import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionRunOperationPublicationCoordinator
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureContext
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureHandler
@@ -22,12 +22,12 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import org.springframework.stereotype.Service
 
-/** BASE_AMOUNT 단건 Job의 최종 실패를 대상별 기술 상태에 함께 반영한다. */
+/** 기초금액 원문 한 건의 처리가 최종 실패하면 해당 공고의 기초금액 수집 상태에도 실패를 반영한다. */
 @Service
 class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandler(
     private val sourcePayloadPort: BidNoticeBaseAmountSourcePayloadPort,
     private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
-    private val collectionRunPort: NaraCollectionRunPort,
+    private val operationPublicationCoordinator: NaraCollectionRunOperationPublicationCoordinator,
     private val technicalFailureService: BidNoticeBaseAmountTechnicalFailureService,
     private val auditRecorder: AdminAuditEventRecorder,
 ) : NaraSourcePayloadJobTerminalFailureHandler {
@@ -99,7 +99,8 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandler(
             ) {
                 "수동 수집 요청을 실패 상태로 저장할 수 없습니다. requestId=${it.requestId}, jobId=${context.jobId}"
             }
-            collectionRunPort.failOperation(
+            // 원문 처리 실패와 공고별 실패 기록을 저장한 뒤 수집 작업 실패와 사용자 공개 여부를 함께 확정한다.
+            operationPublicationCoordinator.failAndProject(
                 NaraCollectionRunOperationFailureSaveCommand(
                     collectionRunId = it.collectionRunId,
                     operation = NaraCollectionRunOperation.BASE_AMOUNT,

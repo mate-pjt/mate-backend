@@ -11,10 +11,10 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmou
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionFailCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
-import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
+import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionRunOperationPublicationCoordinator
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionFailureSource
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -26,14 +26,14 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
 
-/** Airflow 자동 단건 호출의 최종 실패를 검증하고 기술 상태와 함께 원자적으로 저장한다. */
+/** 나라장터 자동·수동 단건 호출의 최종 실패를 검증하고 기술 상태와 수동 작업 종료를 원자적으로 조립한다. */
 @Service
 class BidNoticeBaseAmountCollectionFailureReportService(
     private val recoveryPort: BidNoticeBaseAmountCollectionRecoveryPort,
     private val manualCollectionPort: BidNoticeBaseAmountManualCollectionPort,
     private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort,
     private val operationAcceptancePort: NaraCollectionRunOperationAcceptancePort,
-    private val collectionRunPort: NaraCollectionRunPort,
+    private val operationPublicationCoordinator: NaraCollectionRunOperationPublicationCoordinator,
     private val technicalFailureService: BidNoticeBaseAmountTechnicalFailureService,
     private val businessTypePolicy: BidNoticeBaseAmountBusinessTypePolicy,
     private val auditRecorder: AdminAuditEventRecorder,
@@ -85,7 +85,7 @@ class BidNoticeBaseAmountCollectionFailureReportService(
         return result.toReportResult()
     }
 
-    /** 잠근 자동 target과 실패 보고의 업무 유형 및 immutable 식별자를 대조한다. */
+    /** 저장 당시 확정한 자동 수집 대상과 이번 실패 보고의 공고·업무 유형·다음 확인 시각이 같은지 확인한다. */
     private fun validateAutomaticTarget(
         target: BidNoticeBaseAmountCollectionRunOutcomeTargetRecord,
         command: BidNoticeBaseAmountCollectionFailureReportCommand,
@@ -132,13 +132,25 @@ class BidNoticeBaseAmountCollectionFailureReportService(
             invalidInput("현재 수동 수집 처리권과 일치하지 않는 token입니다.")
         }
         if (manual.status == BidNoticeBaseAmountManualCollectionStatus.FAILED) {
+            val completedAt = manual.completedAt ?: consistencyError("실패한 수동 요청 완료시각이 없습니다.")
             auditRecorder.recordTerminal(
                 manual.toAdminAuditContext(),
                 AdminAuditResult.FAILED,
                 AdminAuditFailureReason.EXTERNAL_CALL_FAILED,
-                manual.completedAt ?: consistencyError("실패한 수동 요청 완료시각이 없습니다."),
+                completedAt,
             )
-            return recordTechnicalFailure(command).toReportResult()
+            val result = recordTechnicalFailure(command)
+            // 같은 실패 보고가 다시 오면 최초 저장 시각의 실패 기록을 다시 확인해 누락된 공개 여부 판단만 보완한다.
+            operationPublicationCoordinator.failAndProject(
+                NaraCollectionRunOperationFailureSaveCommand(
+                    collectionRunId = manual.collectionRunId,
+                    operation = NaraCollectionRunOperation.BASE_AMOUNT,
+                    errorCode = command.errorCode.trim(),
+                    errorMessage = command.errorMessage.trim(),
+                    failedAt = completedAt,
+                ),
+            )
+            return result.toReportResult()
         }
         if (manual.status == BidNoticeBaseAmountManualCollectionStatus.SUCCEEDED ||
             manual.status == BidNoticeBaseAmountManualCollectionStatus.NO_DATA
@@ -171,7 +183,8 @@ class BidNoticeBaseAmountCollectionFailureReportService(
         ) {
             "수동 수집 요청을 실패 상태로 저장할 수 없습니다. requestId=$requestId"
         }
-        collectionRunPort.failOperation(
+        // 공고별 실패 기록과 수동 요청을 모두 저장한 뒤 한 작업 단위에서 수집 실패와 공개 여부를 함께 확정한다.
+        operationPublicationCoordinator.failAndProject(
             NaraCollectionRunOperationFailureSaveCommand(
                 collectionRunId = command.collectionRunId,
                 operation = NaraCollectionRunOperation.BASE_AMOUNT,

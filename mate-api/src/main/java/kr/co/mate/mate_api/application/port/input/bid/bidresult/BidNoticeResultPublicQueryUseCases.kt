@@ -4,23 +4,30 @@ import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCo
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultRecheckPhase
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultRecheckStatus
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
+import kr.co.mate.mate_api.global.exception.MateException
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.OffsetDateTime
 
-/** 선택한 공고 분류 범위의 전체 active 결과 이력과 분류별 수집 상태를 조회한다. */
+/** 사용자에게 공개된 공고에서 선택한 분류 범위의 개찰 결과 이력과 수집 상태를 조회한다. */
 fun interface BidNoticeResultPublicQueryUseCase {
-    /** 공고와 optional 분류 query를 검증해 공개 결과 section을 반환한다. */
+    /**
+     * 공고가 사용자에게 공개됐는지와 선택한 분류번호가 해당 공고에 속하는지 확인한 뒤 개찰결과를 반환한다.
+     *
+     * @param query 결과를 조회할 공고 ID와, 물품·용역 공고에서 선택한 분류번호가 있다면 그 값
+     * @return 요청 분류 범위의 결과 이력과 분류별 수집 상태
+     * @throws MateException 공고가 없거나 삭제·미공개 상태이거나 선택 분류가 없는 경우
+     */
     fun get(query: BidNoticeResultPublicQuery): BidNoticeResultSectionResult
 }
 
-/** 공개 결과 section을 조회할 공고와 optional 입찰분류번호다. */
+/** 개찰 결과를 조회할 공고와, 물품·용역 공고에서 선택한 분류번호를 담는다. */
 data class BidNoticeResultPublicQuery(
     val bidNoticeId: Long,
     val bidClsfcNo: String? = null,
 )
 
-/** 기존 top-level 결과 계약과 요청 범위의 분류별 상태·전체 회차 결과를 함께 전달한다. */
+/** 공고 전체의 개찰 상태와 요청 범위에 속한 분류별 상태 및 회차 결과를 함께 전달한다. */
 data class BidNoticeResultSectionResult(
     val bidNoticeId: Long,
     val noticeLevelState: NoticeLevelState?,
@@ -49,7 +56,7 @@ data class BidNoticeResultSectionResult(
         val resultStatus: BidNoticeResultStatus,
         val plannedOpenAt: OffsetDateTime?,
         val actualOpenAt: OffsetDateTime?,
-        /** 결과 summary가 존재할 때 null은 나라장터 원천 미제공이며 현재 활성 participant row 수와 별도다. */
+        /** 값이 null이면 나라장터가 참여업체 수를 주지 않은 것이며, 현재 저장된 참여업체 건수와는 별개다. */
         val participantCount: Int?,
         val openingResultMessage: String?,
         val openingFirstPlace: Participant?,
@@ -105,13 +112,19 @@ enum class BidNoticeResultSectionCompleteness {
     RESULTS_AVAILABLE,
 }
 
-/** 공고가 소유한 정확한 active 결과 회차의 참여업체 page를 조회한다. */
+/** 사용자에게 공개된 공고의 특정 개찰 회차에 참여한 업체를 페이지로 조회한다. */
 fun interface BidNoticeResultParticipantQueryUseCase {
-    /** exact 공고·결과 identity와 pagination 조건으로 참여업체를 반환한다. */
+    /**
+     * 사용자에게 공개된 공고에서 요청한 개찰결과 회차의 참여업체를 반환한다.
+     *
+     * @param query 공개 공고·결과 회차 ID와 0부터 시작하는 페이지 조건
+     * @return 해당 결과 회차의 참여업체와 전체 수 및 다음 페이지 여부
+     * @throws MateException 공고가 없거나 삭제·미공개 상태이거나 결과 회차가 없는 경우
+     */
     fun get(query: BidNoticeResultParticipantQuery): BidNoticeResultParticipantPageResult
 }
 
-/** 참여업체를 조회할 exact 공고·결과 identity와 page 조건이다. */
+/** 참여업체를 조회할 공고·개찰 회차 식별자와 페이지 번호·크기를 담는다. */
 data class BidNoticeResultParticipantQuery(
     val bidNoticeId: Long,
     val bidResultId: Long,
@@ -119,7 +132,7 @@ data class BidNoticeResultParticipantQuery(
     val size: Int,
 )
 
-/** 검증된 결과 회차 identity와 동일 snapshot의 참여업체 count/page를 전달한다. */
+/** 확인된 개찰 회차 정보와 같은 조회 시점의 참여업체 목록·전체 건수를 전달한다. */
 data class BidNoticeResultParticipantPageResult(
     val bidNoticeId: Long,
     val bidResultId: Long,

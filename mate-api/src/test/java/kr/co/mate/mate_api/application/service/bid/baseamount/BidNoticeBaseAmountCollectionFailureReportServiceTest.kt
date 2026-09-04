@@ -8,10 +8,10 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmou
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionFailCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
-import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationFailureSaveResult
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
+import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionRunOperationPublicationCoordinator
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTechnicalStatus
@@ -43,7 +43,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
     private lateinit var manualPort: BidNoticeBaseAmountManualCollectionPort
     private lateinit var runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort
     private lateinit var acceptancePort: NaraCollectionRunOperationAcceptancePort
-    private lateinit var collectionRunPort: NaraCollectionRunPort
+    private lateinit var operationPublicationCoordinator: NaraCollectionRunOperationPublicationCoordinator
     private lateinit var technicalFailureService: BidNoticeBaseAmountTechnicalFailureService
     private lateinit var service: BidNoticeBaseAmountCollectionFailureReportService
 
@@ -53,7 +53,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
         manualPort = mock(BidNoticeBaseAmountManualCollectionPort::class.java)
         runTargetPort = mock(BidNoticeBaseAmountCollectionRunTargetPort::class.java)
         acceptancePort = mock(NaraCollectionRunOperationAcceptancePort::class.java)
-        collectionRunPort = mock(NaraCollectionRunPort::class.java)
+        operationPublicationCoordinator = mock(NaraCollectionRunOperationPublicationCoordinator::class.java)
         technicalFailureService = mock(BidNoticeBaseAmountTechnicalFailureService::class.java)
         service =
             BidNoticeBaseAmountCollectionFailureReportService(
@@ -61,7 +61,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
                 manualPort,
                 runTargetPort,
                 acceptancePort,
-                collectionRunPort,
+                operationPublicationCoordinator,
                 technicalFailureService,
                 BidNoticeBaseAmountBusinessTypePolicy(),
                 mock(AdminAuditEventRecorder::class.java),
@@ -172,7 +172,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
         `when`(acceptancePort.lockForPayloadIngestion(COLLECTION_RUN_ID, NaraCollectionRunOperation.BASE_AMOUNT))
             .thenReturn(NaraCollectionRunOperationStatus.PENDING)
         `when`(manualPort.fail(anyManualFailCommand())).thenReturn(true)
-        `when`(collectionRunPort.failOperation(anyOperationFailCommand())).thenReturn(operationFailureResult())
+        `when`(operationPublicationCoordinator.failAndProject(anyOperationFailCommand())).thenReturn(operationFailureResult())
 
         val result = service.report(command)
 
@@ -183,22 +183,35 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
         assertThat(manualCaptor.value.errorMessage).isEqualTo("일시 장애")
         assertThat(manualCaptor.value.completedAt).isEqualTo(FAILED_AT)
         val operationCaptor = ArgumentCaptor.forClass(NaraCollectionRunOperationFailureSaveCommand::class.java)
-        verify(collectionRunPort).failOperation(operationCaptor.capture() ?: fallbackOperationFailCommand())
+        verify(operationPublicationCoordinator).failAndProject(operationCaptor.capture() ?: fallbackOperationFailCommand())
         assertThat(operationCaptor.value.failedAt).isEqualTo(FAILED_AT)
         assertThat(result.duplicate).isFalse()
     }
 
-    @DisplayName("이미 FAILED인 같은 수동 요청은 기술 실패 멱등 결과만 반환하고 상태를 다시 종료하지 않는다")
+    @DisplayName("이미 FAILED인 같은 수동 요청은 저장 시각으로 projection을 복구하고 상태를 다시 종료하지 않는다")
     @Test
-    fun report_manualAlreadyFailed_returnsTechnicalIdempotencyOnly() {
+    fun report_manualAlreadyFailed_replaysPublicationWithoutManualRewrite() {
+        val terminalAt = FAILED_AT.minusMinutes(9)
         `when`(manualPort.findByIdForUpdate(REQUEST_ID))
-            .thenReturn(manualRecord(status = BidNoticeBaseAmountManualCollectionStatus.FAILED))
+            .thenReturn(manualRecord(status = BidNoticeBaseAmountManualCollectionStatus.FAILED, completedAt = terminalAt))
+        `when`(technicalFailureService.recordFailure(anyTechnicalCommand()))
+            .thenReturn(technicalResult(MANUAL_REQUEST_KEY).copy(duplicate = true))
+        `when`(operationPublicationCoordinator.failAndProject(anyOperationFailCommand()))
+            .thenReturn(operationFailureResult().copy(duplicate = true))
 
         val result = service.report(manualCommand())
 
         assertThat(result.requestKey).isEqualTo(MANUAL_REQUEST_KEY)
+        assertThat(result.duplicate).isTrue()
+        val replay = ArgumentCaptor.forClass(NaraCollectionRunOperationFailureSaveCommand::class.java)
+        verify(operationPublicationCoordinator).failAndProject(replay.capture() ?: fallbackOperationFailCommand())
+        assertThat(replay.value.collectionRunId).isEqualTo(COLLECTION_RUN_ID)
+        assertThat(replay.value.operation).isEqualTo(NaraCollectionRunOperation.BASE_AMOUNT)
+        assertThat(replay.value.errorCode).isEqualTo("NARA-500")
+        assertThat(replay.value.errorMessage).isEqualTo("일시 장애")
+        assertThat(replay.value.failedAt).isEqualTo(terminalAt)
         verify(manualPort, never()).fail(anyManualFailCommand())
-        verify(collectionRunPort, never()).failOperation(anyOperationFailCommand())
+        verify(acceptancePort, never()).lockForPayloadIngestion(COLLECTION_RUN_ID, NaraCollectionRunOperation.BASE_AMOUNT)
     }
 
     @DisplayName("수동 ID와 token은 둘 다 필요하고 nextCheckAt은 허용하지 않는다")
@@ -290,6 +303,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
         bidNoticeId: Long = BID_NOTICE_ID,
         status: BidNoticeBaseAmountManualCollectionStatus = BidNoticeBaseAmountManualCollectionStatus.PROCESSING,
         processingJobId: Long? = null,
+        completedAt: OffsetDateTime? = if (status == BidNoticeBaseAmountManualCollectionStatus.FAILED) FAILED_AT else null,
     ) = BidNoticeBaseAmountManualCollectionRecord(
         requestId = REQUEST_ID,
         manualExecutionId = UUID.fromString("f2f6bc1a-d113-4163-9210-8071c2e41062"),
@@ -308,7 +322,7 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
         createdAt = FAILED_AT.minusMinutes(2),
         requestedByPrincipal = "test-operator",
         requestedByOperatorId = null,
-        completedAt = if (status == BidNoticeBaseAmountManualCollectionStatus.FAILED) FAILED_AT else null,
+        completedAt = completedAt,
     )
 
     private fun technicalResult(requestKey: String) =

@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bidnoticealert
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeProgressConditionFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeUserPublicationConditionFactory
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertCategoryCountsReadModel
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertItemReadModel
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertManagedListQueryPort
@@ -19,28 +20,29 @@ import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
 
-/** 활성 등록 공고의 배타적 분류 page와 분류별 고유 공고 수를 조회한다. */
+/** 사용자가 알림을 켠 공개 공고를 선택한 분류로 나누어 조회하고 분류별 공고 수도 함께 계산한다. */
 @Repository
 class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
     private val dsl: DSLContext,
     private val progressConditions: BidNoticeProgressConditionFactory,
     private val categoryConditions: AccountBidNoticeAlertCategoryConditionFactory,
+    private val publicationConditions: BidNoticeUserPublicationConditionFactory,
 ) : AccountBidNoticeAlertManagedListQueryPort {
     /**
-     * 동일 분류 조건의 count를 먼저 확정하고 content를 호출 transaction의 같은 snapshot에서 조회한다.
+     * 분류별 공고 수와 현재 페이지의 공고를 같은 조회 시점의 데이터로 계산한다.
      *
      * @param query 계정, 분류, 페이지 정보와 공고 상태를 판정할 기준 시각
      * @return 요청 분류의 페이지와 모든 분류의 고유 공고 수
      *
-     * 시작점을 Long으로 계산해 Int 곱셈 overflow를 피한다. 시작점이 total 이상이면 OFFSET SQL을 만들지 않아
-     * PostgreSQL의 offset 범위를 넘는 큰 페이지도 빈 content와 정확한 count로 반환한다.
+     * 페이지 시작 위치는 큰 정수로 계산해 숫자 범위를 넘지 않게 한다. 시작 위치가 전체 건수보다 크면 건수만 조회해
+     * PostgreSQL이 처리할 수 없는 큰 페이지 번호도 빈 목록과 정확한 건수로 반환한다.
      */
     override fun findPage(query: AccountBidNoticeAlertPageReadQuery): AccountBidNoticeAlertPageReadModel {
         val categories = categoryConditions.conditions(query.requestedAt)
         val counts = countByCategory(query.accountId, categories)
         val totalElements = counts.count(query.category)
         val offset = query.page.toLong() * query.size.toLong()
-        // 범위를 벗어난 page는 OFFSET SQL 자체를 만들지 않아 큰 page도 count snapshot만 안전하게 반환한다.
+        // 결과 범위를 벗어난 페이지는 시작 위치를 데이터베이스에 전달하지 않고 건수와 빈 목록만 반환한다.
         val content =
             if (offset >= totalElements) {
                 emptyList()
@@ -79,7 +81,7 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
             .fetch { row -> row.toItem(query.category, progressState) }
     }
 
-    /** 네 분류 count를 한 집계 query로 읽어 합계와 분류 page 기준이 갈라지지 않게 한다. */
+    /** 네 분류의 공고 수를 한 번에 계산해 전체 합계와 현재 분류의 건수가 같은 시점을 가리키게 한다. */
     private fun countByCategory(
         accountId: Long,
         categories: Map<AccountBidNoticeAlertCategory, Condition>,
@@ -122,12 +124,13 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
             .otherwise(BidNoticeProgressState.CLOSED.name)
             .`as`("progress_state")
 
-    /** 해제되지 않았고 원본 공고도 삭제되지 않은 등록만 현재 활성 목록에 노출한다. */
+    /** 알림을 끄지 않았고 삭제되지 않았으며 사용자에게 공개된 공고만 목록과 모든 분류별 건수에 포함한다. */
     private fun activeListCondition(accountId: Long) =
         ACCOUNT_BID_NOTICE_ALERTS.ACCOUNT_ID
             .eq(accountId)
             .and(ACCOUNT_BID_NOTICE_ALERTS.DISABLED_AT.isNull)
             .and(BID_NOTICES.DELETED_AT.isNull)
+            .and(publicationConditions.existsFor(BID_NOTICES.ID))
 
     private fun Record.toItem(
         category: AccountBidNoticeAlertCategory,

@@ -136,6 +136,13 @@ class RelatedBidNoticePersistenceAdapterTest {
                 publishedAt = NOW.plusHours(3),
                 deletedAt = NOW.minusMinutes(1),
             )
+        val unpublishedId =
+            insertNotice(
+                "MAT185-ITEM-UNPUB",
+                BidType.GOODS,
+                publishedAt = NOW.plusHours(4),
+                userPublished = false,
+            )
         val unrelatedId = insertNotice("MAT127-ITEM-OTHER", BidType.GOODS)
         insertPurchaseItem(olderId, BidType.GOODS, "10", 1, detailed = "EXACT")
         insertPurchaseItem(olderId, BidType.GOODS, "2", 1, detailed = "EXACT")
@@ -143,6 +150,7 @@ class RelatedBidNoticePersistenceAdapterTest {
         insertPurchaseItem(newerId, BidType.GOODS, "3", 1, detailed = "EXACT-SIMILAR")
         insertPurchaseItem(endedId, BidType.GOODS, "1", 1, detailed = "EXACT")
         insertPurchaseItem(deletedId, BidType.GOODS, "1", 1, detailed = "EXACT")
+        insertPurchaseItem(unpublishedId, BidType.GOODS, "1", 1, detailed = "EXACT")
         insertResult(unrelatedId, "01")
         publishParticipationRegion(olderId, "NO_ROWS")
 
@@ -232,25 +240,36 @@ class RelatedBidNoticePersistenceAdapterTest {
         estimatedPrice: Long? = null,
         vatAmount: Long? = null,
         deletedAt: OffsetDateTime? = null,
-    ): Long =
-        id(
-            """
-            INSERT INTO bid_notices (
-                bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status,
-                bid_end_date, notice_published_at, estimated_price, vat_amount, deleted_at
-            ) VALUES (?, '000', ?, ?, ?, ?, ?, ?, ?, ?)
-            RETURNING id
-            """.trimIndent(),
-            key,
-            "$key 공고",
-            bidType.name,
-            status.name,
-            bidEndAt,
-            publishedAt,
-            estimatedPrice,
-            vatAmount,
-            deletedAt,
-        )
+        userPublished: Boolean = deletedAt == null,
+    ): Long {
+        val bidNoticeId =
+            id(
+                """
+                INSERT INTO bid_notices (
+                    bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status,
+                    bid_end_date, notice_published_at, estimated_price, vat_amount, deleted_at
+                ) VALUES (?, '000', ?, ?, ?, ?, ?, ?, ?, ?)
+                RETURNING id
+                """.trimIndent(),
+                key,
+                "$key 공고",
+                bidType.name,
+                status.name,
+                bidEndAt,
+                publishedAt,
+                estimatedPrice,
+                vatAmount,
+                deletedAt,
+            )
+        if (userPublished) {
+            jdbc.update(
+                "INSERT INTO bid_notice_user_publications (bid_notice_id, published_at) VALUES (?, ?)",
+                bidNoticeId,
+                NOW.minusDays(2),
+            )
+        }
+        return bidNoticeId
+    }
 
     private fun publishParticipationRegion(
         bidNoticeId: Long,

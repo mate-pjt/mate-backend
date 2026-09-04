@@ -45,6 +45,7 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         assertThat(displayFacts).containsOnlyKeys(activeId)
         assertThat(displayFacts.getValue(activeId).participationRegionCollectionFacts.requestExists).isFalse()
         assertThat(facts.getValue(activeId).bidNoticeId).isEqualTo(activeId)
+        assertThat(facts.getValue(activeId).userPublished).isFalse()
         assertThat(facts.getValue(activeId).latestCollectionRunId).isNull()
         assertThat(facts.getValue(activeId).latestCollectionRunStatus).isNull()
         assertThat(facts.getValue(activeId).lastCollectedAt).isNull()
@@ -54,6 +55,14 @@ class AdminBidNoticeMetadataPersistenceAdapterTest {
         assertThat(facts.getValue(activeId).aValueAcquisitionStatus).isNull()
         assertThat(facts.getValue(activeId).purchaseItemState).isNull()
         assertThat(facts.getValue(activeId).bidResultState).isNull()
+
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_user_publications (bid_notice_id, published_at) VALUES (?, ?)",
+            activeId,
+            NOW,
+        )
+
+        assertThat(factsPort.findByBidNoticeIds(setOf(activeId)).getValue(activeId).userPublished).isTrue()
     }
 
     @Test

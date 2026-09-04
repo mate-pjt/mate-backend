@@ -13,10 +13,10 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeB
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountSourcePayloadResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountTechnicalStateResult
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountTechnicalStateResumeLockResult
-import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureService
+import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionRunOperationPublicationCoordinator
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureContext
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionFailureSource
@@ -48,7 +48,7 @@ import java.util.UUID
 class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
     private lateinit var sourcePayloadPort: BidNoticeBaseAmountSourcePayloadPort
     private lateinit var manualCollectionPort: BidNoticeBaseAmountManualCollectionPort
-    private lateinit var collectionRunPort: NaraCollectionRunPort
+    private lateinit var operationPublicationCoordinator: NaraCollectionRunOperationPublicationCoordinator
     private lateinit var technicalFailureService: BidNoticeBaseAmountTechnicalFailureService
     private lateinit var recoveryPort: RecordingRecoveryPort
     private lateinit var handler: BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandler
@@ -57,7 +57,7 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
     fun setUp() {
         sourcePayloadPort = mock(BidNoticeBaseAmountSourcePayloadPort::class.java)
         manualCollectionPort = mock(BidNoticeBaseAmountManualCollectionPort::class.java)
-        collectionRunPort = mock(NaraCollectionRunPort::class.java)
+        operationPublicationCoordinator = mock(NaraCollectionRunOperationPublicationCoordinator::class.java)
         recoveryPort = RecordingRecoveryPort()
         technicalFailureService =
             BidNoticeBaseAmountTechnicalFailureService(
@@ -68,7 +68,7 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
             BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandler(
                 sourcePayloadPort = sourcePayloadPort,
                 manualCollectionPort = manualCollectionPort,
-                collectionRunPort = collectionRunPort,
+                operationPublicationCoordinator = operationPublicationCoordinator,
                 technicalFailureService = technicalFailureService,
                 auditRecorder = mock(AdminAuditEventRecorder::class.java),
             )
@@ -82,7 +82,7 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
         handler.handle(context())
 
         assertThat(recoveryPort.events).isEmpty()
-        verifyNoInteractions(manualCollectionPort, collectionRunPort)
+        verifyNoInteractions(manualCollectionPort, operationPublicationCoordinator)
     }
 
     @DisplayName("A_VALUE 단건 Job 실패는 해당 공고와 대상의 기술 실패로 정확히 변환한다")
@@ -109,7 +109,7 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
                 BidNoticeBaseAmountCollectionFailureSource.SOURCE_PAYLOAD_JOB,
                 JOB_ID,
             )
-        verifyNoInteractions(manualCollectionPort, collectionRunPort)
+        verifyNoInteractions(manualCollectionPort, operationPublicationCoordinator)
     }
 
     @DisplayName("수동 단건 Job 실패는 기술 상태, 수동 요청과 Collection Run을 같은 handler에서 실패 처리한다")
@@ -132,8 +132,8 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
         handler.handle(context())
 
         verify(manualCollectionPort).fail(expectedManualFailure)
-        verify(collectionRunPort)
-            .failOperation(
+        verify(operationPublicationCoordinator)
+            .failAndProject(
                 NaraCollectionRunOperationFailureSaveCommand(
                     collectionRunId = COLLECTION_RUN_ID,
                     operation = NaraCollectionRunOperation.BASE_AMOUNT,
@@ -154,7 +154,7 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
             .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
 
         assertThat(recoveryPort.events).isEmpty()
-        verifyNoInteractions(manualCollectionPort, collectionRunPort)
+        verifyNoInteractions(manualCollectionPort, operationPublicationCoordinator)
     }
 
     @DisplayName("원문의 Job, requestKey, Run 또는 operation 연결이 다르면 영구 실패한다")
@@ -175,7 +175,7 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
                 .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
         }
         assertThat(recoveryPort.events).isEmpty()
-        verifyNoInteractions(manualCollectionPort, collectionRunPort)
+        verifyNoInteractions(manualCollectionPort, operationPublicationCoordinator)
     }
 
     @DisplayName("단건 Job에 Run ID가 없으면 기술 실패를 기록하지 않고 영구 실패한다")
@@ -201,7 +201,7 @@ class BidNoticeBaseAmountSourcePayloadJobTerminalFailureHandlerTest {
             .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
 
         assertThat(recoveryPort.events).isEmpty()
-        verifyNoInteractions(collectionRunPort)
+        verifyNoInteractions(operationPublicationCoordinator)
         verify(manualCollectionPort).findByProcessingJobIdForUpdate(JOB_ID)
         verifyNoMoreInteractions(manualCollectionPort)
     }

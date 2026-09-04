@@ -200,6 +200,36 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
     }
 
     @Test
+    fun `managed list excludes unpublished history from content and every count while deactivation remains available`() {
+        val published = insertBidNotice("PUBLISHED-HISTORY")
+        val unpublished = insertBidNotice("UNPUBLISHED-HISTORY", published = false)
+        alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, published, NOW))
+        alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, unpublished, NOW.plusSeconds(1)))
+
+        val result = page(AccountBidNoticeAlertCategory.GENERAL)
+
+        assertThat(result.content.map { it.bidNoticeId }).containsExactly(published)
+        assertThat(result.totalElements).isEqualTo(1)
+        assertThat(result.counts.total).isEqualTo(1)
+        assertThat(result.counts.general).isEqualTo(1)
+        assertThat(result.counts.corrected).isZero()
+        assertThat(result.counts.closed).isZero()
+        assertThat(result.counts.resultCompleted).isZero()
+
+        val deactivated = useCase.deactivate(ChangeAccountBidNoticeAlertCommand(accountId, unpublished))
+
+        assertThat(deactivated.active).isFalse()
+        assertThat(deactivated.registeredAt).isEqualTo(NOW.plusSeconds(1))
+        assertThat(
+            timestamp(
+                "SELECT disabled_at FROM account_bid_notice_alerts WHERE account_id=? AND bid_notice_id=?",
+                accountId,
+                unpublished,
+            ),
+        ).isNotNull()
+    }
+
+    @Test
     fun `managed list prioritizes every overlapping classification and excludes unavailable registrations`() {
         val modifiedAndClosed = insertBidNotice("MODIFIED-CLOSED", "MODIFIED", NOW.minusDays(2), NOW.minusMinutes(1))
         val rebidAndClosed = insertBidNotice("REBID-CLOSED", "REBID", NOW.minusDays(2), NOW.minusMinutes(1))
@@ -267,17 +297,28 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
         status: String = "NORMAL",
         bidBeginAt: OffsetDateTime? = null,
         bidCloseAt: OffsetDateTime? = null,
-    ): Long =
-        requireNotNull(
-            jdbc.queryForObject(
-                "INSERT INTO bid_notices(bid_ntce_no,bid_ntce_ord,notice_name,bid_type,status,bid_begin_date,bid_end_date) VALUES (?,'00','알림 대상','CONSTRUCTION',?,?,?) RETURNING id",
-                Long::class.java,
-                noticeNo,
-                status,
-                bidBeginAt,
-                bidCloseAt,
-            ),
-        )
+        published: Boolean = true,
+    ): Long {
+        val bidNoticeId =
+            requireNotNull(
+                jdbc.queryForObject(
+                    "INSERT INTO bid_notices(bid_ntce_no,bid_ntce_ord,notice_name,bid_type,status,bid_begin_date,bid_end_date) VALUES (?,'00','알림 대상','CONSTRUCTION',?,?,?) RETURNING id",
+                    Long::class.java,
+                    noticeNo,
+                    status,
+                    bidBeginAt,
+                    bidCloseAt,
+                ),
+            )
+        if (published) {
+            jdbc.update(
+                "INSERT INTO bid_notice_user_publications(bid_notice_id,published_at) VALUES (?,?)",
+                bidNoticeId,
+                NOW,
+            )
+        }
+        return bidNoticeId
+    }
 
     private fun timestamp(
         sql: String,

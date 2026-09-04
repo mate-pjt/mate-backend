@@ -8,12 +8,15 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeB
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountNormalizeResult
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationEvidenceReadPort
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationProjectionPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountBusinessTypePolicy
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountTechnicalFailureService
+import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionRunOperationPublicationCoordinator
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureHandlerRegistry
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
@@ -48,7 +51,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
         BidNoticeBaseAmountSourcePayloadJobFinalizer(
             normalizationUseCase = normalizationPort,
             manualCollectionPort = manualCollectionStub.port,
-            collectionRunPort = collectionRunStub.port,
+            operationPublicationCoordinator = collectionRunStub.coordinator,
             processingJobPort = processingJobStub.port,
             terminalFailureHandlerRegistry = terminalRegistry,
             technicalFailureService = technicalFailureService,
@@ -173,7 +176,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
                 BidNoticeBaseAmountSourcePayloadJobFinalizer(
                     normalizationUseCase = localNormalizationPort,
                     manualCollectionPort = manualCollectionStub.port,
-                    collectionRunPort = collectionRunStub.port,
+                    operationPublicationCoordinator = collectionRunStub.coordinator,
                     processingJobPort = localJobStub.port,
                     terminalFailureHandlerRegistry = terminalRegistry,
                     technicalFailureService = technicalFailureService,
@@ -383,6 +386,13 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
                     else -> error("이 테스트에서 호출하지 않는 Collection Run 포트 메서드입니다. method=${method.name}")
                 }
             } as NaraCollectionRunPort
+
+        val coordinator =
+            NaraCollectionRunOperationPublicationCoordinator(
+                port,
+                BidNoticeUserPublicationEvidenceReadPort { _, _ -> emptyList() },
+                BidNoticeUserPublicationProjectionPort { },
+            )
     }
 
     private companion object {

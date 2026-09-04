@@ -14,7 +14,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import java.time.OffsetDateTime
 
-/** 펼쳐진 표시 행 기준 items와 pagination metadata를 전달하는 관리자 목록 응답이다. */
+/** 분류별로 나눈 공고 행과 페이지 번호·전체 건수를 전달하는 관리자 목록 응답이다. */
 data class AdminBidNoticeListResponse(
     val items: List<AdminBidNoticeListItemResponse>,
     val page: Int,
@@ -24,7 +24,7 @@ data class AdminBidNoticeListResponse(
     val hasNext: Boolean,
 )
 
-/** 공고 공통 응답, 표시 행, 공고별 management를 필수 필드로 제공하는 목록 item이다. */
+/** 공고 기본 정보, 목록의 한 행, 관리자용 수집·공개 상태를 함께 전달한다. */
 data class AdminBidNoticeListItemResponse(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
     val notice: BidNoticeSummaryResponse,
@@ -34,7 +34,7 @@ data class AdminBidNoticeListItemResponse(
     val management: AdminBidNoticeManagementSummaryResponse,
 )
 
-/** Nullable identity와 값도 JSON key를 유지하는 관리자 표시 행 응답이다. */
+/** 공고 전체 행인지 특정 분류 행인지와 금액 제공 여부를 전달하며, 값이 없어도 JSON 항목을 생략하지 않는다. */
 @JsonInclude(JsonInclude.Include.ALWAYS)
 data class AdminBidNoticeListRowResponse(
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
@@ -51,6 +51,7 @@ data class AdminBidNoticeListRowResponse(
     val baseAmountAvailability: BidNoticeValueAvailability,
 )
 
+/** 관리자 공고 목록에서 한 공고의 사용자 공개 여부와 현재 수집·품질 상태를 전달한다. */
 data class AdminBidNoticeManagementSummaryResponse(
     val scope: BidNoticeBaseAmountScope,
     val knownClassificationCount: Int,
@@ -72,6 +73,8 @@ data class AdminBidNoticeManagementSummaryResponse(
     val revision: String,
     val exclusionStatus: AdminBidNoticeExclusionStatus,
     val availableActions: List<AdminBidNoticeAction>,
+    @field:Schema(description = "일반 사용자가 이 공고를 조회할 수 있으면 true")
+    val userPublished: Boolean,
 )
 
 data class AdminBidNoticeCompactDisplayStateResponse(
@@ -87,6 +90,7 @@ data class AdminBidNoticeCompactDisplayStateResponse(
     val pureConstructionCostAvailability: BidNoticeValueAvailability,
 )
 
+/** 관리자 공고 상세에서 사용자 공개 여부와 현재 수집·품질·운영 상태를 전달한다. */
 data class AdminBidNoticeManagementResponse(
     val bidNoticeId: Long,
     val licenseLimitStatus: BidNoticeEnrichmentStatus,
@@ -100,4 +104,6 @@ data class AdminBidNoticeManagementResponse(
     val revision: String,
     val exclusionStatus: AdminBidNoticeExclusionStatus,
     val availableActions: List<AdminBidNoticeAction>,
+    @field:Schema(description = "일반 사용자가 이 공고를 조회할 수 있으면 true")
+    val userPublished: Boolean,
 )

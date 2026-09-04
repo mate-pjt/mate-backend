@@ -38,6 +38,7 @@ import java.time.ZoneId
 
 class NaraCollectionRunServiceTest {
     private val port: NaraCollectionRunPort = mock()
+    private val operationPublicationCoordinator: NaraCollectionRunOperationPublicationCoordinator = mock()
     private val readinessContextPort: NaraCollectionRunOperationReadinessContextPort = mock()
     private val runTargetPort: BidNoticeBaseAmountCollectionRunTargetPort = mock()
     private val purchaseItemCollectionPort: BidNoticePurchaseItemCollectionPort = mock()
@@ -48,6 +49,7 @@ class NaraCollectionRunServiceTest {
     private val service =
         NaraCollectionRunService(
             port,
+            operationPublicationCoordinator,
             readinessContextPort,
             runTargetPort,
             purchaseItemCollectionPort,
@@ -92,7 +94,7 @@ class NaraCollectionRunServiceTest {
             )
         }.isInstanceOf(MateException::class.java)
 
-        verifyNoInteractions(port)
+        verifyNoInteractions(port, operationPublicationCoordinator)
     }
 
     @Test
@@ -102,7 +104,7 @@ class NaraCollectionRunServiceTest {
             service.create(createCommand(collectionRunKey = "   "))
         }.isInstanceOf(MateException::class.java)
 
-        verifyNoInteractions(port)
+        verifyNoInteractions(port, operationPublicationCoordinator)
     }
 
     @Test
@@ -112,7 +114,7 @@ class NaraCollectionRunServiceTest {
             service.create(createCommand(operations = emptyList()))
         }.isInstanceOf(MateException::class.java)
 
-        verifyNoInteractions(port)
+        verifyNoInteractions(port, operationPublicationCoordinator)
     }
 
     @Test
@@ -130,7 +132,7 @@ class NaraCollectionRunServiceTest {
             )
         }.isInstanceOf(MateException::class.java)
 
-        verifyNoInteractions(port)
+        verifyNoInteractions(port, operationPublicationCoordinator)
     }
 
     @Test
@@ -140,7 +142,7 @@ class NaraCollectionRunServiceTest {
         doAnswer { invocation ->
             capturedCommand = invocation.getArgument(0)
             completeResult(duplicate = false)
-        }.`when`(port).completeOperation(anyCompleteSaveCommand())
+        }.`when`(operationPublicationCoordinator).completeAndProject(anyCompleteSaveCommand())
 
         val result =
             service.complete(
@@ -177,7 +179,7 @@ class NaraCollectionRunServiceTest {
             )
         }.isInstanceOf(MateException::class.java)
 
-        verifyNoInteractions(port)
+        verifyNoInteractions(port, operationPublicationCoordinator)
     }
 
     @Test
@@ -195,7 +197,7 @@ class NaraCollectionRunServiceTest {
                 abortedOperations = listOf(NaraCollectionRunOperation.PARTICIPATION_REGION),
                 duplicate = false,
             )
-        }.`when`(port).failOperation(anyFailureSaveCommand())
+        }.`when`(operationPublicationCoordinator).failAndProject(anyFailureSaveCommand())
 
         val result =
             service.fail(
@@ -227,7 +229,7 @@ class NaraCollectionRunServiceTest {
             ),
         )
 
-        verifyNoInteractions(port)
+        verifyNoInteractions(port, operationPublicationCoordinator)
     }
 
     @Test
@@ -255,7 +257,7 @@ class NaraCollectionRunServiceTest {
             )
         }
 
-        verifyNoInteractions(port)
+        verifyNoInteractions(port, operationPublicationCoordinator)
     }
 
     @Test
@@ -272,7 +274,7 @@ class NaraCollectionRunServiceTest {
             )
         }
 
-        verifyNoInteractions(port)
+        verifyNoInteractions(port, operationPublicationCoordinator)
     }
 
     private fun createCommand(

@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.service.bidnoticealert
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeProgressConditionFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeUserPublicationConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bidnoticealert.AccountBidNoticeAlertCategoryConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bidnoticealert.AccountBidNoticeAlertManagedListQueryPersistenceAdapter
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertPageQuery
@@ -122,13 +123,21 @@ class AccountBidNoticeAlertRepeatableReadIntegrationTest {
             ),
         )
 
-    private fun insertBidNotice(): Long =
-        requireNotNull(
-            jdbc.queryForObject(
-                "INSERT INTO bid_notices(bid_ntce_no,bid_ntce_ord,notice_name,bid_type,status) VALUES ('SNAPSHOT-1','00','snapshot 공고','CONSTRUCTION','NORMAL') RETURNING id",
-                Long::class.java,
-            ),
+    private fun insertBidNotice(): Long {
+        val bidNoticeId =
+            requireNotNull(
+                jdbc.queryForObject(
+                    "INSERT INTO bid_notices(bid_ntce_no,bid_ntce_ord,notice_name,bid_type,status) VALUES ('SNAPSHOT-1','00','snapshot 공고','CONSTRUCTION','NORMAL') RETURNING id",
+                    Long::class.java,
+                ),
+            )
+        jdbc.update(
+            "INSERT INTO bid_notice_user_publications(bid_notice_id,published_at) VALUES (?,?)",
+            bidNoticeId,
+            NOW,
         )
+        return bidNoticeId
+    }
 
     private fun insertAlert(
         accountId: Long,
@@ -155,6 +164,7 @@ class AccountBidNoticeAlertRepeatableReadIntegrationTest {
             dsl: DSLContext,
             progressConditions: BidNoticeProgressConditionFactory,
             categoryConditions: AccountBidNoticeAlertCategoryConditionFactory,
+            publicationConditions: BidNoticeUserPublicationConditionFactory,
             gate: ManagedListSnapshotGate,
         ): AccountBidNoticeAlertManagedListQueryPort {
             val listener =
@@ -164,7 +174,12 @@ class AccountBidNoticeAlertRepeatableReadIntegrationTest {
                     }
                 }
             val observedDsl = DSL.using(dsl.configuration().derive(DefaultExecuteListenerProvider(listener)))
-            return AccountBidNoticeAlertManagedListQueryPersistenceAdapter(observedDsl, progressConditions, categoryConditions)
+            return AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
+                observedDsl,
+                progressConditions,
+                categoryConditions,
+                publicationConditions,
+            )
         }
     }
 

@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.bid.relatednotice.RelatedBidNo
 import kr.co.mate.mate_api.application.port.input.bid.relatednotice.RelatedBidNoticeRelationType
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.classification.BidNoticeClassificationCatalogReadModel
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationReadPort
 import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoticeCandidateQuery
 import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoticeCandidateQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoticeCandidateSliceReadModel
@@ -13,6 +14,7 @@ import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoti
 import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoticeSourceMatchFactsReadModel
 import kr.co.mate.mate_api.application.port.out.bid.relatednotice.RelatedBidNoticeSourceStateReadModel
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -145,14 +147,33 @@ class RelatedBidNoticeQueryServiceTest {
     }
 
     @Test
-    @DisplayName("삭제된 기준 공고는 분류나 후보를 읽지 않고 빈 Slice다")
-    fun deletedSource_returnsEmptySlice() {
+    @DisplayName("삭제된 기준 공고는 빈 Slice 대신 C003으로 거부한다")
+    fun deletedSource_returnsNotFound() {
         val source = FakeSourceFactsPort(state(BidType.GOODS, deletedAt = NOW.minusMinutes(1)), facts())
         val candidates = FakeCandidatePort(candidateSlice())
 
-        val result = service(BidType.GOODS, source = source, candidates = candidates).get(RelatedBidNoticeQuery(1L))
+        assertThatThrownBy {
+            service(BidType.GOODS, source = source, candidates = candidates).get(RelatedBidNoticeQuery(1L))
+        }.isInstanceOfSatisfying(MateException::class.java) {
+            assertThat(it.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
+        }
+        assertThat(candidates.query).isNull()
+    }
 
-        assertThat(result.items).isEmpty()
+    @Test
+    @DisplayName("미공개 기준 공고는 source 상태와 비교 facts보다 먼저 C003으로 거부한다")
+    fun unpublishedSource_rejectsBeforeSourceReads() {
+        val source = fakeSource(BidType.GOODS, items = listOf(item(classification = "I")))
+        val candidates = FakeCandidatePort(candidateSlice())
+
+        assertThatThrownBy {
+            service(BidType.GOODS, source = source, candidates = candidates, published = false)
+                .get(RelatedBidNoticeQuery(1L))
+        }.isInstanceOfSatisfying(MateException::class.java) {
+            assertThat(it.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_NOT_FOUND)
+        }
+        assertThat(source.stateQuery).isNull()
+        assertThat(source.factsQuery).isNull()
         assertThat(candidates.query).isNull()
     }
 
@@ -216,9 +237,13 @@ class RelatedBidNoticeQueryServiceTest {
         private val state: RelatedBidNoticeSourceStateReadModel?,
         private val facts: RelatedBidNoticeSourceMatchFactsReadModel,
     ) : RelatedBidNoticeSourceFactsPort {
+        var stateQuery: Long? = null
         var factsQuery: RelatedBidNoticeSourceFactsQuery? = null
 
-        override fun findState(bidNoticeId: Long): RelatedBidNoticeSourceStateReadModel? = state
+        override fun findState(bidNoticeId: Long): RelatedBidNoticeSourceStateReadModel? {
+            stateQuery = bidNoticeId
+            return state
+        }
 
         override fun findMatchFacts(query: RelatedBidNoticeSourceFactsQuery): RelatedBidNoticeSourceMatchFactsReadModel {
             factsQuery = query
@@ -242,6 +267,7 @@ class RelatedBidNoticeQueryServiceTest {
         classifications: List<String> = emptyList(),
         source: FakeSourceFactsPort = fakeSource(bidType),
         candidates: FakeCandidatePort = FakeCandidatePort(),
+        published: Boolean = true,
     ): RelatedBidNoticeQueryService {
         val catalogPort =
             BidNoticeClassificationCatalogQueryPort { bidNoticeId ->
@@ -255,7 +281,10 @@ class RelatedBidNoticeQueryServiceTest {
                 )
             }
         return RelatedBidNoticeQueryService(
-            BidNoticeClassificationSelectionResolver(catalogPort),
+            BidNoticeClassificationSelectionResolver(
+                catalogPort,
+                BidNoticeUserPublicationGuard(BidNoticeUserPublicationReadPort { published }),
+            ),
             source,
             candidates,
             FIXED_CLOCK,

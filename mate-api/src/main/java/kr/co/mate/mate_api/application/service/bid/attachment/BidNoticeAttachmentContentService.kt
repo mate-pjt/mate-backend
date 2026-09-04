@@ -10,12 +10,13 @@ import kr.co.mate.mate_api.application.port.out.bid.attachment.BidNoticeAttachme
 import kr.co.mate.mate_api.application.port.out.bid.attachment.command.BidNoticeAttachmentContentOpenCommand
 import kr.co.mate.mate_api.application.port.out.bid.attachment.result.BidNoticeAttachmentContentReadModel
 import kr.co.mate.mate_api.application.port.out.bid.attachment.result.BidNoticeAttachmentOpenedContent
+import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.global.exception.BidNoticeAttachmentErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
 
-/** 첨부파일 메타데이터 조회, 원천 URL 검증과 외부 stream 개방을 조합한다. */
+/** 첨부파일 정보와 나라장터 주소를 확인한 뒤 파일 내용을 열어 사용자에게 전송할 준비를 한다. */
 @Service
 class BidNoticeAttachmentContentService(
     private val queryPort: BidNoticeAttachmentQueryPort,
@@ -23,10 +24,13 @@ class BidNoticeAttachmentContentService(
     private val urlPolicy: NaraBidNoticeAttachmentUrlPolicy,
     private val contentPolicy: BidNoticeAttachmentContentPolicy,
     private val admissionController: BidNoticeAttachmentStreamAdmissionController,
+    private val publicationGuard: BidNoticeUserPublicationGuard,
 ) : BidNoticeAttachmentContentUseCase {
-    /** 외부 I/O 전에 DB 조회를 끝내고 검증된 원천 stream의 소유권을 결과로 이전한다. */
+    /** 외부 파일 연결 전에 데이터베이스 확인을 끝내고, 검증한 파일을 닫을 책임까지 반환 결과에 넘긴다. */
     override fun open(query: BidNoticeAttachmentContentQuery): BidNoticeAttachmentContentResult {
         validateIds(query)
+        // 공고 공개를 첨부파일 존재·형식·주소와 외부 연결보다 먼저 확인해 공개 전 공고가 첨부파일 오류로 드러나지 않게 한다.
+        publicationGuard.requirePublished(query.bidNoticeId)
         val metadata =
             queryPort.findContent(query.bidNoticeId, query.attachmentId)
                 ?: throw MateException(BidNoticeAttachmentErrorCode.ATTACHMENT_NOT_FOUND)
@@ -67,14 +71,14 @@ class BidNoticeAttachmentContentService(
         }
     }
 
-    /** 외부 연결이나 DB 조회 전에 application 경계의 식별자를 검증한다. */
+    /** 외부 파일 연결이나 데이터베이스 조회 전에 공고와 첨부파일 ID가 양수인지 확인한다. */
     private fun validateIds(query: BidNoticeAttachmentContentQuery) {
         if (query.bidNoticeId <= 0L || query.attachmentId <= 0L) {
             throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "공고 ID와 첨부파일 ID는 양수여야 합니다.")
         }
     }
 
-    /** output adapter의 연결 오류를 사용자 API 오류 계약으로 번역한다. */
+    /** 나라장터 파일 연결의 시간 초과와 잘못된 응답을 사용자에게 노출할 정해진 오류로 바꾼다. */
     private fun openUpstream(metadata: BidNoticeAttachmentContentReadModel) =
         try {
             contentPort.open(
@@ -92,7 +96,7 @@ class BidNoticeAttachmentContentService(
             throw MateException(BidNoticeAttachmentErrorCode.UPSTREAM_BAD_GATEWAY)
         }
 
-    /** stream을 연 뒤 inline 검증이 실패하면 호출자가 즉시 resource를 닫을 수 있도록 예외를 발생시킨다. */
+    /** 브라우저 표시용 파일은 길이를 반드시 확인하고, 허용 크기를 넘으면 열린 파일을 닫을 수 있도록 실패시킨다. */
     private fun validatePreviewLength(
         disposition: BidNoticeAttachmentContentDisposition,
         inlineMaxBytes: Long?,

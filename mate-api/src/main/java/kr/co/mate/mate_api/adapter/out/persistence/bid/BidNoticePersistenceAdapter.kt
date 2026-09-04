@@ -33,10 +33,12 @@ import java.time.Clock
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 
+/** 공고 본문, 기초금액 기본 상태, 사용자 공개에 필요한 수집 확인 기록을 한 작업 단위로 저장한다. */
 @Repository
-class BidNoticePersistenceAdapter(
+class BidNoticePersistenceAdapter internal constructor(
     private val dsl: DSLContext,
     private val clock: Clock,
+    private val userPublicationStore: BidNoticeUserPublicationStore,
 ) : BidNoticePersistencePort {
     override fun findByBidNtceNoAndBidNtceOrd(
         bidNtceNo: String,
@@ -73,6 +75,15 @@ class BidNoticePersistenceAdapter(
             .fetch { it.toDomain() }
     }
 
+    /**
+     * 새 공고는 추가하고 이미 저장된 공고는 최신 원문으로 갱신한 뒤, 사용자 공개에 필요한 필수 수집 기록까지 함께 준비한다.
+     *
+     * 같은 요청에 공고번호와 차수가 같은 항목이 두 번 들어오거나, 기존 공고의 업무 유형이 새 입력과 다르면 아무것도 반영하지 않는다.
+     * 여러 요청이 같은 공고를 동시에 갱신해도 충돌을 줄이도록 항상 공고번호와 차수 순서로 처리하며, 중간 단계가 실패하면 전체 저장을 취소한다.
+     *
+     * @param commands 공고번호와 차수, 업무 유형, 나라장터 원문 값을 담은 저장 요청 목록
+     * @return 새로 추가·갱신·변경 없이 유지된 건수와 실제 반영된 공고번호·차수 목록
+     */
     @Transactional
     override fun upsertAll(commands: List<BidNoticeUpsertCommand>): BidNoticeUpsertResult {
         if (commands.isEmpty()) return BidNoticeUpsertResult.EMPTY
@@ -125,7 +136,7 @@ class BidNoticePersistenceAdapter(
         return results
     }
 
-    /** INSERT 충돌 대상을 key 순서로 한 번에 잠그고 활성 공고의 업무 유형을 UPDATE 전에 검증한다. */
+    /** 이미 저장된 공고를 일정한 순서로 잠근 뒤, 삭제되지 않은 공고의 업무 유형이 새 입력과 같은지 확인한다. */
     private fun lockAndValidateBusinessTypes(commands: List<BidNoticeUpsertCommand>) {
         if (commands.isEmpty()) return
 
@@ -171,8 +182,8 @@ class BidNoticePersistenceAdapter(
     }
 
     /**
-     * 저장한 활성 공고의 정확한 복합 key를 조회해 기초금액과 A 기본 상태를 같은 transaction에서 보장한다.
-     * 상태 행은 공고당 평생 한 건이며, 재수집 시 기존 공개 상태를 초기화하지 않는다.
+     * 방금 저장한 활성 공고를 공고번호와 차수로 다시 찾아 기초금액·A값의 기본 상태와 업무 유형별 필수 수집 기록을 함께 만든다.
+     * 같은 공고를 다시 수집해도 최초 시도 시각과 이미 확정된 사용자 공개 상태는 초기화하지 않는다.
      */
     private fun initializeDefaultStates(commands: List<BidNoticeUpsertCommand>) {
         val noticeKeys = commands.map { row(it.bidNtceNo, it.bidNtceOrd) }
@@ -238,6 +249,15 @@ class BidNoticePersistenceAdapter(
 
         if (baseAmountQueries.isNotEmpty()) dsl.batch(baseAmountQueries).execute()
         if (aValueQueries.isNotEmpty()) dsl.batch(aValueQueries).execute()
+        userPublicationStore.ensureRequirements(
+            notices.map { notice ->
+                BidNoticePublicationChecklistSeed(
+                    bidNoticeId = required(notice[BID_NOTICES.ID], "공개 확인 항목을 생성할 공고 ID가 없습니다."),
+                    bidType = required(notice[BID_NOTICES.BID_TYPE], "공개 checklist를 생성할 공고 업무 유형이 없습니다.").toBidType(),
+                    noticeCreatedAt = required(notice[BID_NOTICES.CREATED_AT], "공개 checklist를 생성할 공고 저장 시각이 없습니다."),
+                )
+            },
+        )
     }
 
     private fun activeCondition() = BID_NOTICES.DELETED_AT.isNull

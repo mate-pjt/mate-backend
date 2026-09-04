@@ -2,7 +2,7 @@ package kr.co.mate.mate_api.application.port.out.bidnoticealert
 
 import java.time.OffsetDateTime
 
-/** 계정별 공고 알림의 등록 경계와 해제 이력을 변경하고 현재 상태를 읽는다. */
+/** 계정별 공고 알림 등록·해제 이력을 공고의 현재 공개 여부와 별도로 보관하고 현재 등록 상태를 읽는다. */
 interface AccountBidNoticeAlertLifecyclePort {
     /**
      * 계정·공고당 한 행으로 활성 상태를 수렴시키며 중복 활성화는 기존 시작 시각을 보존한다.
@@ -51,7 +51,7 @@ data class AccountBidNoticeAlertReadQuery(
     val bidNoticeId: Long,
 )
 
-/** active는 해제 또는 공고 삭제 시 false이고, registeredAt은 삭제하지 않은 마지막 등록 시작 시각이다. */
+/** 알림을 끄거나 공고가 삭제되면 비활성으로 보며, 등록 시각은 마지막으로 알림을 켠 시각을 보존한다. */
 data class AccountBidNoticeAlertRecord(
     val bidNoticeId: Long,
     val active: Boolean,

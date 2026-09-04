@@ -42,6 +42,8 @@ class BidNoticeAttachmentPersistenceAdapterTest {
     @BeforeEach
     fun setUp() {
         jdbcTemplate.update("DELETE FROM bid_notice_attachments")
+        jdbcTemplate.update("DELETE FROM bid_notice_user_publications")
+        jdbcTemplate.update("DELETE FROM bid_notice_user_publication_requirements")
         jdbcTemplate.update("DELETE FROM bid_notices")
     }
 

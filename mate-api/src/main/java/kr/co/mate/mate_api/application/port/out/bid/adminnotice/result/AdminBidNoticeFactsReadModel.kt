@@ -11,9 +11,11 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import java.time.OffsetDateTime
 
+/** 관리자 목록과 상세를 만들기 위해 데이터베이스에서 읽은 공고의 사용자 공개 여부와 수집·품질 판단 자료다. */
 data class AdminBidNoticeFactsReadModel(
     val bidNoticeId: Long,
     val bidType: BidType,
+    val userPublished: Boolean = false,
     val noticePublishedAt: OffsetDateTime?,
     val contractMethod: ContractMethod?,
     val estimatedPrice: Long? = null,
