@@ -38,7 +38,7 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
         val fixture = fixture("LATEST")
         val first = opening(fixture, VERSION, FP_A, "최초")
 
-        assertThat(port.apply(first)).isEqualTo(BidNoticeResultProjectionApplyResult.APPLIED)
+        assertOutcome(port.apply(first), BidNoticeResultProjectionApplyResult.APPLIED, emptySet())
         val storedVersion =
             requireNotNull(
                 jdbc.queryForObject(
@@ -49,11 +49,17 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
                 ),
             )
         assertThat(storedVersion).isEqualTo(VERSION)
-        assertThat(port.apply(first)).isEqualTo(BidNoticeResultProjectionApplyResult.DUPLICATE)
-        assertThat(port.apply(opening(fixture, VERSION.minusSeconds(1), FP_B, "과거")))
-            .isEqualTo(BidNoticeResultProjectionApplyResult.SUPERSEDED)
-        assertThat(port.apply(opening(fixture, VERSION.plusSeconds(1), FP_B, "최신")))
-            .isEqualTo(BidNoticeResultProjectionApplyResult.APPLIED)
+        assertOutcome(port.apply(first), BidNoticeResultProjectionApplyResult.DUPLICATE, emptySet())
+        assertOutcome(
+            port.apply(opening(fixture, VERSION.minusSeconds(1), FP_B, "과거")),
+            BidNoticeResultProjectionApplyResult.SUPERSEDED,
+            emptySet(),
+        )
+        assertOutcome(
+            port.apply(opening(fixture, VERSION.plusSeconds(1), FP_B, "최신")),
+            BidNoticeResultProjectionApplyResult.APPLIED,
+            emptySet(),
+        )
         assertThrows<NaraSourcePayloadJobPermanentException> {
             port.apply(opening(fixture, VERSION.plusSeconds(1), FP_A, "충돌"))
         }
@@ -100,11 +106,14 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
                 listOf(fixture.resultId, awardedId, fixture.resultId),
             )
 
-        assertThat(port.applyNoRows(command)).isEqualTo(BidNoticeResultProjectionApplyResult.APPLIED)
+        assertOutcome(port.applyNoRows(command), BidNoticeResultProjectionApplyResult.APPLIED, emptySet())
         assertThat(status(fixture.resultId)).isEqualTo("AWARD_PENDING")
         assertThat(status(awardedId)).isEqualTo("AWARDED")
-        assertThat(port.applyNoRows(command.copy(bidResultIds = emptyList())))
-            .isEqualTo(BidNoticeResultProjectionApplyResult.APPLIED)
+        assertOutcome(
+            port.applyNoRows(command.copy(bidResultIds = emptyList())),
+            BidNoticeResultProjectionApplyResult.APPLIED,
+            emptySet(),
+        )
     }
 
     @Test
@@ -131,14 +140,14 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
                 LocalDate.parse("2026-08-12"),
                 "담당자",
             )
-        assertThat(port.apply(award)).isEqualTo(BidNoticeResultProjectionApplyResult.APPLIED)
+        assertOutcome(port.apply(award), BidNoticeResultProjectionApplyResult.APPLIED, emptySet())
         assertThat(status(awardFixture.resultId)).isEqualTo("AWARDED")
         assertThat(
             jdbc.queryForObject("SELECT winner_name FROM bid_notice_results WHERE id = ?", String::class.java, awardFixture.resultId),
         ).isEqualTo("낙찰사")
 
         val failingFixture = fixture("FAILING", FAILING)
-        assertThat(
+        assertOutcome(
             port.apply(
                 BidNoticeResultScalarProjectionCommand.Failing(
                     failingFixture.payloadId,
@@ -151,13 +160,15 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
                     "유찰 사유",
                 ),
             ),
-        ).isEqualTo(BidNoticeResultProjectionApplyResult.APPLIED)
+            BidNoticeResultProjectionApplyResult.APPLIED,
+            emptySet(),
+        )
         assertThat(status(failingFixture.resultId)).isEqualTo("UNSUCCESSFUL")
 
         val rebidFixture = fixture("REBID", REBID)
         jdbc.update("UPDATE bid_notice_results SET result_status = 'UNSUCCESSFUL' WHERE id = ?", rebidFixture.resultId)
         val nextKey = BidNoticeResultExecutionKey(rebidFixture.noticeId, "1", "002")
-        assertThat(
+        assertOutcome(
             port.apply(
                 BidNoticeResultScalarProjectionCommand.Rebid(
                     rebidFixture.payloadId,
@@ -173,7 +184,9 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
                     "재입찰",
                 ),
             ),
-        ).isEqualTo(BidNoticeResultProjectionApplyResult.APPLIED)
+            BidNoticeResultProjectionApplyResult.APPLIED,
+            emptySet(),
+        )
         assertThat(status(rebidFixture.resultId)).isEqualTo("REBID")
         assertThat(
             jdbc.queryForObject(
@@ -183,6 +196,181 @@ class BidNoticeResultProjectionPersistenceAdapterTest {
             ),
         ).isEqualTo("NOT_PUBLISHED")
     }
+
+    @Test
+    fun `신규 또는 미공개 실행이 공개 상태가 될 때만 해당 결과 ID를 반환한다`() {
+        listOf("OPENED", "AWARDED", "UNSUCCESSFUL", "REBID").forEachIndexed { index, expectedStatus ->
+            val fixture = fixture("NEW-$expectedStatus-$index", operationFor(expectedStatus))
+            val newExecution = fixture.copy(key = fixture.key.copy(bidClassificationNo = "NEW-$index"))
+
+            val outcome = port.apply(publicCommand(newExecution, expectedStatus, VERSION.plusSeconds(index.toLong())))
+            val resultId = activeResultId(newExecution.key)
+
+            assertOutcome(outcome, BidNoticeResultProjectionApplyResult.APPLIED, setOf(resultId))
+            assertThat(status(resultId)).isEqualTo(expectedStatus)
+        }
+
+        listOf("OPENED", "AWARDED", "UNSUCCESSFUL", "REBID").forEachIndexed { index, expectedStatus ->
+            val fixture = fixture("EXISTING-$expectedStatus-$index", operationFor(expectedStatus))
+            jdbc.update("UPDATE bid_notice_results SET result_status = 'NOT_PUBLISHED' WHERE id = ?", fixture.resultId)
+
+            val outcome = port.apply(publicCommand(fixture, expectedStatus, VERSION.plusMinutes(index.toLong())))
+
+            assertOutcome(outcome, BidNoticeResultProjectionApplyResult.APPLIED, setOf(fixture.resultId))
+            assertThat(status(fixture.resultId)).isEqualTo(expectedStatus)
+        }
+    }
+
+    @Test
+    fun `이미 공개된 실행의 상태 보강과 낙찰 대기는 완료 ID를 반환하지 않는다`() {
+        val opened = fixture("OPENED-ENRICH", FINAL_AWARD)
+        assertOutcome(port.apply(finalAward(opened, VERSION)), BidNoticeResultProjectionApplyResult.APPLIED, emptySet())
+
+        val pending = fixture("AWARD-PENDING", FINAL_AWARD)
+        jdbc.update("UPDATE bid_notice_results SET result_status = 'AWARD_PENDING' WHERE id = ?", pending.resultId)
+        assertOutcome(port.apply(finalAward(pending, VERSION)), BidNoticeResultProjectionApplyResult.APPLIED, emptySet())
+
+        val noRows = fixture("NO-ROWS-COMPLETION", FINAL_AWARD)
+        val noRowsCommand =
+            BidNoticeResultScalarNoRowsCommand(
+                noRows.payloadId,
+                noRows.targetId,
+                FINAL_AWARD,
+                VERSION,
+                NOW,
+                FP_A,
+                listOf(noRows.resultId),
+            )
+        assertOutcome(port.applyNoRows(noRowsCommand), BidNoticeResultProjectionApplyResult.APPLIED, emptySet())
+        assertThat(status(noRows.resultId)).isEqualTo("AWARD_PENDING")
+    }
+
+    @Test
+    fun `재입찰은 기존 미공개 실행만 완료 ID로 반환하고 새 실행은 제외한다`() {
+        val fixture = fixture("REBID-FIRST", REBID)
+        jdbc.update("UPDATE bid_notice_results SET result_status = 'NOT_PUBLISHED' WHERE id = ?", fixture.resultId)
+        val nextKey = BidNoticeResultExecutionKey(fixture.noticeId, "1", "002")
+
+        val outcome =
+            port.apply(
+                BidNoticeResultScalarProjectionCommand.Rebid(
+                    fixture.payloadId,
+                    fixture.targetId,
+                    REBID,
+                    VERSION,
+                    NOW,
+                    FP_A,
+                    nextKey,
+                    fixture.resultId,
+                    NOW.plusDays(1),
+                    NOW.plusDays(2),
+                    "재입찰",
+                ),
+            )
+
+        assertOutcome(outcome, BidNoticeResultProjectionApplyResult.APPLIED, setOf(fixture.resultId))
+        assertThat(status(fixture.resultId)).isEqualTo("REBID")
+        assertThat(status(activeResultId(nextKey))).isEqualTo("NOT_PUBLISHED")
+    }
+
+    @Test
+    fun `분류번호와 재입찰번호가 다르면 각각 독립된 완료 ID를 반환한다`() {
+        val fixture = fixture("INDEPENDENT")
+        jdbc.update("DELETE FROM bid_notice_results WHERE id = ?", fixture.resultId)
+        val keys =
+            listOf(
+                fixture.key,
+                fixture.key.copy(bidClassificationNo = "2"),
+                fixture.key.copy(rebidNo = "002"),
+            )
+
+        val completed =
+            keys.mapIndexed { index, key ->
+                port
+                    .apply(opening(fixture.copy(key = key), VERSION.plusSeconds(index.toLong()), ("c$index").padEnd(64, 'c'), "공개"))
+                    .completedResultIds
+                    .single()
+            }
+
+        assertThat(completed).doesNotHaveDuplicates().hasSize(3)
+    }
+
+    private fun publicCommand(
+        fixture: Fixture,
+        status: String,
+        version: OffsetDateTime,
+    ): BidNoticeResultScalarProjectionCommand =
+        when (status) {
+            "OPENED" -> opening(fixture, version, FP_A, "개찰")
+            "AWARDED" -> finalAward(fixture, version)
+            "UNSUCCESSFUL" ->
+                BidNoticeResultScalarProjectionCommand.Failing(
+                    fixture.payloadId,
+                    fixture.targetId,
+                    FAILING,
+                    version,
+                    NOW,
+                    FP_A,
+                    fixture.key,
+                    "유찰",
+                )
+            "REBID" ->
+                opening(fixture, version, FP_A, "재입찰").copy(progress = NaraBidResultOpeningProgress.REBID)
+            else -> error("지원하지 않는 테스트 상태입니다. status=$status")
+        }
+
+    private fun operationFor(status: String): BidNoticeResultSourceOperation =
+        when (status) {
+            "OPENED" -> OPENING
+            "AWARDED" -> FINAL_AWARD
+            "UNSUCCESSFUL" -> FAILING
+            "REBID" -> OPENING
+            else -> error("지원하지 않는 테스트 상태입니다. status=$status")
+        }
+
+    private fun finalAward(
+        fixture: Fixture,
+        version: OffsetDateTime,
+    ) = BidNoticeResultScalarProjectionCommand.FinalAward(
+        fixture.payloadId,
+        fixture.targetId,
+        FINAL_AWARD,
+        version,
+        NOW,
+        FP_A,
+        fixture.key,
+        1,
+        "낙찰사",
+        "1234567890",
+        null,
+        null,
+        null,
+        null,
+        null,
+        NOW.minusHours(1),
+        null,
+        null,
+    )
+
+    private fun assertOutcome(
+        outcome: kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultProjectionOutcome,
+        expectedDecision: BidNoticeResultProjectionApplyResult,
+        expectedCompletedIds: Set<Long>,
+    ) {
+        assertThat(outcome.decision).isEqualTo(expectedDecision)
+        assertThat(outcome.completedResultIds).containsExactlyInAnyOrderElementsOf(expectedCompletedIds)
+    }
+
+    private fun activeResultId(key: BidNoticeResultExecutionKey): Long =
+        requireNotNull(
+            jdbc.queryForObject(
+                "SELECT id FROM bid_notice_results WHERE bid_notice_id = ? AND bid_clsfc_no = ? AND rbid_no = ? AND deleted_at IS NULL",
+                Long::class.java,
+                key.bidNoticeId,
+                key.bidClassificationNo,
+                key.rebidNo,
+            ),
+        )
 
     private fun opening(
         fixture: Fixture,

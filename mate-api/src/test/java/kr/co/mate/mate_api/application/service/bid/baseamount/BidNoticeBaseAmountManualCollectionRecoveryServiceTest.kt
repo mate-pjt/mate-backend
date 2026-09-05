@@ -317,7 +317,8 @@ class BidNoticeBaseAmountManualCollectionRecoveryServiceTest {
             NaraCollectionRunOperationPublicationCoordinator(
                 port,
                 BidNoticeUserPublicationEvidenceReadPort { _, _ -> emptyList() },
-                BidNoticeUserPublicationProjectionPort { },
+                BidNoticeUserPublicationProjectionPort { emptySet() },
+                mock(kr.co.mate.mate_api.application.service.bid.noticeevent.BidNoticeAlertEventDispatchService::class.java),
             )
     }
 

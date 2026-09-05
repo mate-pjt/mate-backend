@@ -52,16 +52,22 @@ internal class BidNoticeUserPublicationStore(
     /**
      * 실제 수집이 끝났다고 검증한 내용을 최초 시도가 비어 있는 항목에만 기록하고 모든 필수 항목이 채워진 공고를 공개한다.
      *
-     * 공고 ID와 필수 수집 종류 순서로 관련 기록을 모두 잠가 같은 공고의 여러 수집 완료가 하나씩 반영되게 한다.
+     * 공고 ID 순서로 공고를 먼저 잠그고 필수 수집 종류 순서로 관련 기록을 잠가 여러 완료가 하나씩 반영되게 한다.
      * 잠근 뒤 필수 항목을 다시 확인하므로 마지막 작업은 앞에서 끝난 수집까지 보고 공개 상태를 만들 수 있다.
      *
      * @param facts 원본 기록 검증을 마친 공고별 실제 수집 완료 사실
+     * @return 입력 공고 중 저장 뒤 현재 공개 상태인 공고 ID. 재처리 전에 이미 공개된 공고도 포함한다.
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    fun project(facts: List<BidNoticeUserPublicationFact>) {
+    fun project(facts: List<BidNoticeUserPublicationFact>): Set<Long> {
         validateFacts(facts)
         val noticeIds = facts.map(BidNoticeUserPublicationFact::bidNoticeId).distinct().sorted()
         validateCollectionRuns(facts)
+
+        val lockedNotices = lockActiveNotices(noticeIds)
+        if (lockedNotices.size != noticeIds.size) {
+            invalidInput("활성 상태가 아닌 공고가 최초 시도 사실에 포함되어 있습니다.")
+        }
 
         val lockedRequirements =
             dsl
@@ -73,7 +79,7 @@ internal class BidNoticeUserPublicationStore(
                 ).forUpdate()
                 .fetch()
 
-        validateLockedChecklists(noticeIds, lockedRequirements.map { it.bidNoticeId to it.requirementType })
+        validateLockedChecklists(lockedNotices, lockedRequirements.map { it.bidNoticeId to it.requirementType })
         val lockedKeys =
             lockedRequirements
                 .map { requirement ->
@@ -88,7 +94,22 @@ internal class BidNoticeUserPublicationStore(
 
         facts.sortedWith(compareBy({ it.bidNoticeId }, { it.requirementType.ordinal })).forEach(::recordFirstAttempt)
         noticeIds.forEach(::createPublicationWhenComplete)
+        return findPublishedNoticeIds(noticeIds)
     }
+
+    /** 공개 처리와 사건 생성이 같은 공고를 서로 다른 순서로 기다리지 않도록 공고 ID가 작은 순서로 먼저 잠근다. */
+    private fun lockActiveNotices(noticeIds: List<Long>): List<Pair<Long, String>> =
+        dsl
+            .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE)
+            .from(BID_NOTICES)
+            .where(BID_NOTICES.ID.`in`(noticeIds))
+            .and(BID_NOTICES.DELETED_AT.isNull)
+            .orderBy(BID_NOTICES.ID.asc())
+            .forUpdate()
+            .fetch { row ->
+                required(row[BID_NOTICES.ID], "사용자 공개를 확인할 공고 ID가 없습니다.") to
+                    required(row[BID_NOTICES.BID_TYPE], "사용자 공개를 확인할 업무 유형이 없습니다.")
+            }
 
     /** 업무 유형별 필수 수집 종류는 새 공고 저장과 기존 공고 데이터 보정에서 같은 규칙을 사용한다. */
     private fun requirementTypes(bidType: BidType): List<BidNoticeUserPublicationRequirementType> =
@@ -128,28 +149,16 @@ internal class BidNoticeUserPublicationStore(
 
     /** 잠근 기록이 활성 공고에 필요한 필수 수집 종류와 정확히 일치할 때만 최초 시도를 기록한다. */
     private fun validateLockedChecklists(
-        noticeIds: List<Long>,
+        activeNotices: List<Pair<Long, String>>,
         lockedRequirementValues: List<Pair<Long?, String?>>,
     ) {
-        val activeNotices =
-            dsl
-                .select(BID_NOTICES.ID, BID_NOTICES.BID_TYPE)
-                .from(BID_NOTICES)
-                .where(BID_NOTICES.ID.`in`(noticeIds))
-                .and(BID_NOTICES.DELETED_AT.isNull)
-                .fetch()
-        if (activeNotices.size != noticeIds.size) {
-            invalidInput("활성 상태가 아닌 공고가 최초 시도 사실에 포함되어 있습니다.")
-        }
-
         val lockedTypesByNotice =
             lockedRequirementValues.groupBy(
                 keySelector = { required(it.first, "잠근 공개 확인 항목의 공고 ID가 없습니다.") },
                 valueTransform = { required(it.second, "잠근 공개 확인 항목의 필수 수집 종류가 없습니다.") },
             )
-        activeNotices.forEach { notice ->
-            val noticeId = required(notice[BID_NOTICES.ID], "공개 확인 항목을 검증할 공고 ID가 없습니다.")
-            val bidType = required(notice[BID_NOTICES.BID_TYPE], "공개 확인 항목을 검증할 업무 유형이 없습니다.").toBidType()
+        activeNotices.forEach { (noticeId, storedBidType) ->
+            val bidType = storedBidType.toBidType()
             val expectedTypes = requirementTypes(bidType).map { it.name }.toSet()
             val lockedTypes = lockedTypesByNotice[noticeId].orEmpty().toSet()
             if (lockedTypes != expectedTypes) {
@@ -215,6 +224,17 @@ internal class BidNoticeUserPublicationStore(
             .doNothing()
             .execute()
     }
+
+    /** 이번 입력에 속한 공고 중 공개 행이 있는 ID를 돌려줘 완료 요청 재처리에서도 보류 사건을 다시 전달하게 한다. */
+    private fun findPublishedNoticeIds(noticeIds: List<Long>): Set<Long> =
+        dsl
+            .select(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID)
+            .from(BID_NOTICE_USER_PUBLICATIONS)
+            .where(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID.`in`(noticeIds))
+            .orderBy(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID.asc())
+            .fetch(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID)
+            .filterNotNull()
+            .toSet()
 
     /** 동시에 처리되는 수집끼리 잠금 순서가 엇갈리지 않도록 공고 ID와 필수 수집 종류의 정렬 순서를 고정한다. */
     private fun requirementOrderField() =

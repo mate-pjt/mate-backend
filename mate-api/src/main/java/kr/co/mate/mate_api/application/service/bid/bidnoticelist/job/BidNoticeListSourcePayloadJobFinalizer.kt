@@ -8,12 +8,14 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollection
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunNoticeRecordCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeReannouncementHistoryConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.constructioncapability.BidNoticeConstructionCapabilityLimitPersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseFailure
+import kr.co.mate.mate_api.application.service.bid.noticeevent.BidNoticeAlertEventRecordingService
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
@@ -31,7 +33,16 @@ class BidNoticeListSourcePayloadJobFinalizer(
     private val collectionRunNoticePort: NaraCollectionRunNoticePort,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val bidNoticeResultRecheckLifecyclePort: BidNoticeResultRecheckLifecyclePort,
+    private val alertEventRecordingService: BidNoticeAlertEventRecordingService,
 ) {
+    /**
+     * 처리 권한을 확보한 원문의 잠금 준비, 저장, 사건 기록, 완료 상태를 짧은 새 트랜잭션에서 함께 확정한다.
+     *
+     * @param claim 현재 처리 주체가 소유권을 확보한 원문 작업 정보
+     * @param preparedResult 트랜잭션 밖에서 파싱·정규화를 마친 원문 처리 결과
+     * @return 처리 권한이 여전히 유효해 완료했으면 true, 다른 처리 주체로 소유권이 넘어갔으면 false
+     * @throws NaraSourcePayloadJobPermanentException 준비 결과가 모순되거나 기존 공고의 업무 유형·재공고 이력과 충돌할 때
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun finalize(
         claim: NaraSourcePayloadJobClaimResult,
@@ -62,6 +73,7 @@ class BidNoticeListSourcePayloadJobFinalizer(
         return true
     }
 
+    /** 실제 반영 공고에만 하위 자료 교체와 사건 기록을 적용한 뒤 한 페이지의 처리 결과를 만든다. */
     private fun finalizePage(
         claim: NaraSourcePayloadJobClaimResult,
         preparedResult: BidNoticeListSourcePayloadPreparedResult.Page,
@@ -78,12 +90,21 @@ class BidNoticeListSourcePayloadJobFinalizer(
         }
 
         BidNoticeListReplacementConsistency.validatePrepared(preparedResult)
+        if (preparedResult.upsertCommands.isNotEmpty()) {
+            // 관련 번호의 처리 순서와 기존 공고를 먼저 확보해 동시 수집도 같은 이전 공고 관계를 보게 한다.
+            alertEventRecordingService.prepareForNoticeUpsert(preparedResult.upsertCommands)
+        }
         val upsertResult =
             try {
                 bidNoticePersistencePort.upsertAll(preparedResult.upsertCommands)
             } catch (exception: BidNoticeBusinessTypeConflictException) {
                 throw NaraSourcePayloadJobPermanentException(
                     "공고 목록 원문의 업무 유형이 기존 공고와 충돌합니다. " +
+                        "sourcePayloadId=${preparedResult.sourcePayloadId}, cause=${exception.message}",
+                )
+            } catch (exception: BidNoticeReannouncementHistoryConflictException) {
+                throw NaraSourcePayloadJobPermanentException(
+                    "공고 목록 원문의 이전 공고번호가 이미 연결된 이력과 충돌합니다. " +
                         "sourcePayloadId=${preparedResult.sourcePayloadId}, cause=${exception.message}",
                 )
             }
@@ -109,6 +130,13 @@ class BidNoticeListSourcePayloadJobFinalizer(
             )
         }
         val applied = BidNoticeListReplacementConsistency.selectApplied(preparedResult, upsertResult.appliedNoticeKeys)
+        if (upsertResult.appliedNoticeKeys.isNotEmpty()) {
+            alertEventRecordingService.recordAppliedNotices(
+                preparedResult.upsertCommands,
+                upsertResult.appliedNoticeKeys,
+                preparedResult.processedAt,
+            )
+        }
         bidNoticeResultRecheckLifecyclePort.synchronizeAppliedNotices(applied.upsertCommands, preparedResult.processedAt)
         attachmentPersistencePort.replaceAll(applied.attachments)
         constructionCapabilityLimitPersistencePort.replaceAll(

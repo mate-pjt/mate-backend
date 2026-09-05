@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeReannouncementHistoryConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
@@ -75,15 +76,7 @@ class BidNoticePersistenceAdapter internal constructor(
             .fetch { it.toDomain() }
     }
 
-    /**
-     * 새 공고는 추가하고 이미 저장된 공고는 최신 원문으로 갱신한 뒤, 사용자 공개에 필요한 필수 수집 기록까지 함께 준비한다.
-     *
-     * 같은 요청에 공고번호와 차수가 같은 항목이 두 번 들어오거나, 기존 공고의 업무 유형이 새 입력과 다르면 아무것도 반영하지 않는다.
-     * 여러 요청이 같은 공고를 동시에 갱신해도 충돌을 줄이도록 항상 공고번호와 차수 순서로 처리하며, 중간 단계가 실패하면 전체 저장을 취소한다.
-     *
-     * @param commands 공고번호와 차수, 업무 유형, 나라장터 원문 값을 담은 저장 요청 목록
-     * @return 새로 추가·갱신·변경 없이 유지된 건수와 실제 반영된 공고번호·차수 목록
-     */
+    /** 이미 저장된 공고를 잠근 뒤 갱신 여부를 판단하도록, 신규 저장과 기존 공고 갱신을 같은 트랜잭션으로 묶는다. */
     @Transactional
     override fun upsertAll(commands: List<BidNoticeUpsertCommand>): BidNoticeUpsertResult {
         if (commands.isEmpty()) return BidNoticeUpsertResult.EMPTY
@@ -98,8 +91,16 @@ class BidNoticePersistenceAdapter internal constructor(
             uniqueCommands.zip(insertResults.toList()).mapNotNull { (command, affectedRowCount) ->
                 command.takeIf { affectedRowCount == 0 }
             }
-        lockAndValidateBusinessTypes(conflictedCommands)
-        val updateResults = executeExactBatch(conflictedCommands.map { it.toUpdateQuery(savedAt) }, "공고 update")
+        val existingReannouncementHistory = lockAndReadExistingHistory(conflictedCommands)
+        val effectiveUpdateCommands =
+            conflictedCommands.map { command ->
+                val existing = existingReannouncementHistory[command.key] ?: return@map command
+                command.copy(
+                    isReannouncement = command.isReannouncement || existing.isReannouncement,
+                    previousBidNoticeNo = command.previousBidNoticeNo ?: existing.previousBidNoticeNo,
+                )
+            }
+        val updateResults = executeExactBatch(effectiveUpdateCommands.map { it.toUpdateQuery(savedAt) }, "공고 update")
 
         initializeDefaultStates(uniqueCommands)
 
@@ -136,9 +137,14 @@ class BidNoticePersistenceAdapter internal constructor(
         return results
     }
 
-    /** 이미 저장된 공고를 일정한 순서로 잠근 뒤, 삭제되지 않은 공고의 업무 유형이 새 입력과 같은지 확인한다. */
-    private fun lockAndValidateBusinessTypes(commands: List<BidNoticeUpsertCommand>) {
-        if (commands.isEmpty()) return
+    /**
+     * 이미 저장된 공고를 공고번호·차수 순서로 잠근 뒤, 연결된 이전 공고의 실제 번호를 한 번에 조회한다.
+     * 연결이 없는 행도 잠글 수 있도록 이전 공고 조회는 외부 조인 대신 별도 일괄 조회로 처리한다.
+     */
+    private fun lockAndReadExistingHistory(
+        commands: List<BidNoticeUpsertCommand>,
+    ): Map<BidNoticeSourceKey, ExistingReannouncementHistory> {
+        if (commands.isEmpty()) return emptyMap()
 
         val commandsByKey = commands.associateBy(BidNoticeUpsertCommand::key)
         val noticeKeys = commands.map { row(it.bidNtceNo, it.bidNtceOrd) }
@@ -148,6 +154,10 @@ class BidNoticePersistenceAdapter internal constructor(
                     BID_NOTICES.BID_NTCE_NO,
                     BID_NOTICES.BID_NTCE_ORD,
                     BID_NOTICES.BID_TYPE,
+                    BID_NOTICES.SOURCE_VERSION_AT,
+                    BID_NOTICES.IS_REANNOUNCEMENT,
+                    BID_NOTICES.PREVIOUS_BID_NOTICE_NO,
+                    BID_NOTICES.PREVIOUS_BID_NOTICE_ID,
                     BID_NOTICES.DELETED_AT,
                 ).from(BID_NOTICES)
                 .where(row(BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD).`in`(noticeKeys))
@@ -162,23 +172,64 @@ class BidNoticePersistenceAdapter internal constructor(
             )
         }
 
-        lockedNotices.forEach { notice ->
-            if (notice[BID_NOTICES.DELETED_AT] != null) return@forEach
-
-            val key =
-                BidNoticeSourceKey(
-                    bidNtceNo = required(notice[BID_NOTICES.BID_NTCE_NO], "잠근 공고번호가 없습니다."),
-                    bidNtceOrd = required(notice[BID_NOTICES.BID_NTCE_ORD], "잠근 공고차수가 없습니다."),
-                )
-            val incoming = commandsByKey[key] ?: persistenceError("잠근 공고에 대응하는 저장 command가 없습니다. key=$key")
-            val persistedBusinessType = required(notice[BID_NOTICES.BID_TYPE], "잠근 공고 업무 유형이 없습니다.")
-            if (persistedBusinessType != incoming.bidType.name) {
-                throw BidNoticeBusinessTypeConflictException(
-                    "같은 공고 key의 업무 유형을 변경할 수 없습니다. " +
-                        "key=$key, persistedBusinessType=$persistedBusinessType, incomingBusinessType=${incoming.bidType}",
-                )
+        val previousBidNoticeIds = lockedNotices.mapNotNull { it[BID_NOTICES.PREVIOUS_BID_NOTICE_ID] }.toSet()
+        val previousBidNoticeNosById =
+            if (previousBidNoticeIds.isEmpty()) {
+                emptyMap()
+            } else {
+                dsl
+                    .select(BID_NOTICES.ID, BID_NOTICES.BID_NTCE_NO)
+                    .from(BID_NOTICES)
+                    .where(BID_NOTICES.ID.`in`(previousBidNoticeIds))
+                    .fetchMap(BID_NOTICES.ID, BID_NOTICES.BID_NTCE_NO)
             }
+        if (previousBidNoticeNosById.size != previousBidNoticeIds.size) {
+            persistenceError(
+                "연결된 이전 공고를 모두 찾을 수 없습니다. " +
+                    "requestedIds=$previousBidNoticeIds, resolvedIds=${previousBidNoticeNosById.keys}",
+            )
         }
+
+        return lockedNotices
+            .mapNotNull { notice ->
+                if (notice[BID_NOTICES.DELETED_AT] != null) return@mapNotNull null
+
+                val key =
+                    BidNoticeSourceKey(
+                        bidNtceNo = required(notice[BID_NOTICES.BID_NTCE_NO], "잠근 공고번호가 없습니다."),
+                        bidNtceOrd = required(notice[BID_NOTICES.BID_NTCE_ORD], "잠근 공고차수가 없습니다."),
+                    )
+                val incoming = commandsByKey[key] ?: persistenceError("잠근 공고에 대응하는 저장 command가 없습니다. key=$key")
+                val persistedBusinessType = required(notice[BID_NOTICES.BID_TYPE], "잠근 공고 업무 유형이 없습니다.")
+                if (persistedBusinessType != incoming.bidType.name) {
+                    throw BidNoticeBusinessTypeConflictException(
+                        "같은 공고 key의 업무 유형을 변경할 수 없습니다. " +
+                            "key=$key, persistedBusinessType=$persistedBusinessType, incomingBusinessType=${incoming.bidType}",
+                    )
+                }
+                val previousBidNoticeId = notice[BID_NOTICES.PREVIOUS_BID_NOTICE_ID]
+                // 갱신 SQL과 같은 시각 조건을 잠근 행에 적용해, 실제로 저장될 원문만 이력 모순을 검사한다.
+                val persistedSourceVersionAt = notice[BID_NOTICES.SOURCE_VERSION_AT]
+                val isUpdateEligible = persistedSourceVersionAt == null || persistedSourceVersionAt.isBefore(incoming.sourceVersionAt)
+                if (isUpdateEligible && previousBidNoticeId != null && incoming.previousBidNoticeNo != null) {
+                    val linkedPreviousBidNoticeNo =
+                        previousBidNoticeNosById[previousBidNoticeId]
+                            ?: persistenceError("연결된 이전 공고를 찾을 수 없습니다. previousBidNoticeId=$previousBidNoticeId")
+                    if (incoming.previousBidNoticeNo != linkedPreviousBidNoticeNo) {
+                        throw BidNoticeReannouncementHistoryConflictException(
+                            "이미 연결된 재공고의 이전 공고번호를 변경할 수 없습니다. " +
+                                "key=$key, linkedPreviousBidNoticeNo=$linkedPreviousBidNoticeNo, " +
+                                "incomingPreviousBidNoticeNo=${incoming.previousBidNoticeNo}",
+                        )
+                    }
+                }
+                key to
+                    ExistingReannouncementHistory(
+                        isReannouncement = notice[BID_NOTICES.IS_REANNOUNCEMENT] == true,
+                        previousBidNoticeNo = notice[BID_NOTICES.PREVIOUS_BID_NOTICE_NO],
+                        previousBidNoticeId = previousBidNoticeId,
+                    )
+            }.toMap()
     }
 
     /**
@@ -277,6 +328,7 @@ class BidNoticePersistenceAdapter internal constructor(
             }.toSet()
     }
 
+    /** 신규 공고의 현재 값과 원문에서 확인한 재공고 이력을 같은 행에 처음 저장한다. */
     private fun BidNoticeUpsertCommand.toInsertQuery(savedAt: OffsetDateTime): Query =
         dsl
             .insertInto(BID_NOTICES)
@@ -290,6 +342,8 @@ class BidNoticePersistenceAdapter internal constructor(
             .set(BID_NOTICES.STATUS, status.name)
             .set(BID_NOTICES.NOTICE_CHANGED_AT, noticeChangedAt)
             .set(BID_NOTICES.CHANGE_REASON, changeReason)
+            .set(BID_NOTICES.IS_REANNOUNCEMENT, isReannouncement)
+            .set(BID_NOTICES.PREVIOUS_BID_NOTICE_NO, previousBidNoticeNo)
             .set(BID_NOTICES.BID_BEGIN_DATE, bidBeginDate.toApplicationOffsetDateTime())
             .set(BID_NOTICES.BID_END_DATE, bidEndDate.toApplicationOffsetDateTime())
             .set(BID_NOTICES.OPEN_DATE, openDate.toApplicationOffsetDateTime())
@@ -331,6 +385,7 @@ class BidNoticePersistenceAdapter internal constructor(
             .onConflict(BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD)
             .doNothing()
 
+    /** 잠근 기존 이력과 합친 최신 공고 값을 원문 기준 시각이 실제로 더 최신일 때만 갱신한다. */
     private fun BidNoticeUpsertCommand.toUpdateQuery(savedAt: OffsetDateTime): Query =
         dsl
             .update(BID_NOTICES)
@@ -342,6 +397,8 @@ class BidNoticePersistenceAdapter internal constructor(
             .set(BID_NOTICES.STATUS, status.name)
             .set(BID_NOTICES.NOTICE_CHANGED_AT, noticeChangedAt)
             .set(BID_NOTICES.CHANGE_REASON, changeReason)
+            .set(BID_NOTICES.IS_REANNOUNCEMENT, isReannouncement)
+            .set(BID_NOTICES.PREVIOUS_BID_NOTICE_NO, previousBidNoticeNo)
             .set(BID_NOTICES.BID_BEGIN_DATE, bidBeginDate.toApplicationOffsetDateTime())
             .set(BID_NOTICES.BID_END_DATE, bidEndDate.toApplicationOffsetDateTime())
             .set(BID_NOTICES.OPEN_DATE, openDate.toApplicationOffsetDateTime())
@@ -483,4 +540,10 @@ class BidNoticePersistenceAdapter internal constructor(
     ): T = value ?: persistenceError(message)
 
     private fun persistenceError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
+
+    private data class ExistingReannouncementHistory(
+        val isReannouncement: Boolean,
+        val previousBidNoticeNo: String?,
+        val previousBidNoticeId: Long?,
+    )
 }

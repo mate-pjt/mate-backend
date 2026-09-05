@@ -119,6 +119,42 @@ class AccountNotificationServiceTest {
     }
 
     @Test
+    fun `page preserves every bid notice notification type and stored display value`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        val query = AccountNotificationPageReadQuery(ACCOUNT_ID, 0, 20, false)
+        val types =
+            listOf(
+                AccountNotificationType.BID_NOTICE_CORRECTED,
+                AccountNotificationType.BID_NOTICE_REANNOUNCED,
+                AccountNotificationType.BID_NOTICE_RESULT_COMPLETED,
+            )
+        `when`(notifications.findPage(query)).thenReturn(
+            AccountNotificationPageReadModel(
+                types.mapIndexed { index, type ->
+                    notification(
+                        type = type,
+                        resourceId = 300L + index,
+                        titleSnapshot = "${type.name} 제목",
+                        bodySnapshot = "${type.name} 본문",
+                        actionPathSnapshot = "/bid-notices/${300L + index}",
+                    )
+                },
+                types.size.toLong(),
+                types.size.toLong(),
+            ),
+        )
+
+        val result = service.findPage(MyAccountNotificationPageQuery(ACCOUNT_ID, 0, 20, false))
+
+        assertThat(result.content.map { it.type }).containsExactlyElementsOf(types)
+        assertThat(result.content.map { it.resourceId }).containsExactly(300L, 301L, 302L)
+        assertThat(result.content.map { it.titleSnapshot }).containsExactlyElementsOf(types.map { "${it.name} 제목" })
+        assertThat(result.content.map { it.bodySnapshot }).containsExactlyElementsOf(types.map { "${it.name} 본문" })
+        assertThat(result.content.map { it.actionPathSnapshot })
+            .containsExactly("/bid-notices/300", "/bid-notices/301", "/bid-notices/302")
+    }
+
+    @Test
     fun `mark read only changes the authenticated account notification and returns persisted time`() {
         `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
         val unread = notification()
@@ -130,6 +166,31 @@ class AccountNotificationServiceTest {
 
         assertThat(result.readAt).isEqualTo(NOW)
         verify(notifications).markRead(AccountNotificationMarkReadCommand(NOTIFICATION_ID, ACCOUNT_ID, NOW))
+    }
+
+    @Test
+    fun `mark read preserves a bid notice notification type and display values`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        val unread =
+            notification(
+                type = AccountNotificationType.BID_NOTICE_RESULT_COMPLETED,
+                resourceId = 901L,
+                titleSnapshot = "개찰 결과가 공개되었습니다",
+                bodySnapshot = "도로 보수 공사",
+                actionPathSnapshot = "/bid-notices/901",
+            )
+        val read = unread.copy(readAt = NOW)
+        `when`(notifications.findById(NOTIFICATION_ID)).thenReturn(unread, read)
+        `when`(notifications.markRead(AccountNotificationMarkReadCommand(NOTIFICATION_ID, ACCOUNT_ID, NOW))).thenReturn(true)
+
+        val result = service.markRead(MarkAccountNotificationReadCommand(ACCOUNT_ID, NOTIFICATION_ID))
+
+        assertThat(result.type).isEqualTo(AccountNotificationType.BID_NOTICE_RESULT_COMPLETED)
+        assertThat(result.resourceId).isEqualTo(901L)
+        assertThat(result.titleSnapshot).isEqualTo("개찰 결과가 공개되었습니다")
+        assertThat(result.bodySnapshot).isEqualTo("도로 보수 공사")
+        assertThat(result.actionPathSnapshot).isEqualTo("/bid-notices/901")
+        assertThat(result.readAt).isEqualTo(NOW)
     }
 
     private fun account() =
@@ -148,14 +209,16 @@ class AccountNotificationServiceTest {
         )
 
     private fun notification(
+        type: AccountNotificationType = AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_APPROVED,
+        resourceId: Long = 88L,
         titleSnapshot: String? = null,
         bodySnapshot: String? = null,
         actionPathSnapshot: String? = null,
     ) = AccountNotificationRecord(
         NOTIFICATION_ID,
         ACCOUNT_ID,
-        AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_APPROVED,
-        88L,
+        type,
+        resourceId,
         "COMPANY_MEMBERSHIP_REQUEST_APPROVED:88",
         titleSnapshot,
         bodySnapshot,

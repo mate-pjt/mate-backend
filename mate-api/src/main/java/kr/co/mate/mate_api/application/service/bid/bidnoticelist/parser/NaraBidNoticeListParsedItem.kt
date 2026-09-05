@@ -12,9 +12,12 @@ import java.math.BigDecimal
 import java.time.OffsetDateTime
 
 /**
- * 정규화 가능한 나라장터 공고 원본 item이다.
+ * 필수 값과 형식을 확인해 저장 요청으로 바꿀 수 있는 나라장터 공고 한 건이다.
  *
  * parser가 외부 상태와 정정 정보를 검산해 도메인 값으로 준비하며, 저장 mapper는 원문 본문의 나머지 필드만 변환한다.
+ *
+ * @property isReannouncement 공식 재공고 값이 있으면 그 값을 따르고, 없으면 공고 종류로 확인한 재공고 이력
+ * @property previousBidNoticeNo 원문이 명시한 이전 공고번호를 공백·길이 규칙에 맞춰 정규화한 값
  */
 data class NaraBidNoticeListParsedItem(
     val itemIndex: Int,
@@ -35,6 +38,8 @@ data class NaraBidNoticeListParsedItem(
     val status: BidNoticeStatus,
     val noticeChangedAt: OffsetDateTime?,
     val changeReason: String?,
+    val isReannouncement: Boolean = false,
+    val previousBidNoticeNo: String? = null,
     val sourceItemKey: String,
     val attachments: List<NaraBidNoticeListParsedAttachment> = emptyList(),
     val rawItemJson: JsonNode,

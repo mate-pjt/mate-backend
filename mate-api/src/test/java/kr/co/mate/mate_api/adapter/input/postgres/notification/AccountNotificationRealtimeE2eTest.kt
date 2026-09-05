@@ -99,6 +99,27 @@ class AccountNotificationRealtimeE2eTest {
         assertThat(first.pollPayload(otherAccountId, QUIET_TIMEOUT_MILLIS)).isNull()
     }
 
+    @Test
+    fun `bid notice notification inserts use the existing account change signal without exposing their type`() {
+        val accountId = insertAccount("realtime-bid-notice")
+        val pipeline = startPipeline(mapOf(accountId to "bid-notice-session"))
+        awaitListening(pipeline)
+
+        listOf("BID_NOTICE_CORRECTED", "BID_NOTICE_REANNOUNCED", "BID_NOTICE_RESULT_COMPLETED")
+            .forEach { type ->
+                insertNotification(accountId, "bid-notice:$type", type)
+                assertThat(pipeline.takePayload(accountId)).isEqualTo(EXPECTED_PAYLOAD)
+                assertThat(
+                    writer.queryForObject(
+                        "SELECT type FROM account_notifications WHERE account_id=? AND deduplication_key=?",
+                        String::class.java,
+                        accountId,
+                        "bid-notice:$type",
+                    ),
+                ).isEqualTo(type)
+            }
+    }
+
     private fun startPipeline(sessions: Map<Long, String>): LocalApplicationPipeline {
         val listenerConnectionFactory = TrackingConnectionFactory(database.jdbcUrl, database.username, database.password)
         val pipeline = LocalApplicationPipeline(listenerConnectionFactory, sessions)
@@ -127,11 +148,13 @@ class AccountNotificationRealtimeE2eTest {
     private fun insertNotification(
         accountId: Long,
         deduplicationKey: String,
+        type: String = "COMPANY_MEMBERSHIP_REQUEST_RECEIVED",
     ) {
         writer.update(
             "INSERT INTO account_notifications(account_id,type,resource_id,deduplication_key,created_at) " +
-                "VALUES (?,'COMPANY_MEMBERSHIP_REQUEST_RECEIVED',1,?,CURRENT_TIMESTAMP)",
+                "VALUES (?,?,1,?,CURRENT_TIMESTAMP)",
             accountId,
+            type,
             deduplicationKey,
         )
     }

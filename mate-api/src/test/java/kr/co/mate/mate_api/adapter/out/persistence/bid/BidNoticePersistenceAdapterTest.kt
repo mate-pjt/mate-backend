@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeReannouncementHistoryConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.aop.framework.Advised
 import org.springframework.aop.support.AopUtils
 import org.springframework.beans.factory.annotation.Autowired
@@ -69,6 +71,7 @@ class BidNoticePersistenceAdapterTest {
         jdbcTemplate.update(
             "DELETE FROM bid_notice_a_value_component_definitions WHERE review_status = 'NEEDS_REVIEW'",
         )
+        jdbcTemplate.update("UPDATE bid_notices SET previous_bid_notice_id = NULL")
         jdbcTemplate.update("DELETE FROM bid_notices")
     }
 
@@ -94,6 +97,229 @@ class BidNoticePersistenceAdapterTest {
         assertThat(aValueState["calculation_status"]).isEqualTo("NOT_REQUESTED")
         assertThat(aValueState["last_checked_at"]).isNull()
         assertThat(aValueState["next_check_at"]).isNull()
+    }
+
+    @Test
+    @DisplayName("더 최신 정정 원문에 재공고 필드가 없어도 기존 재공고 이력은 유지한다")
+    fun upsertAll_newerCorrectionWithoutReannouncementFields_preservesHistory() {
+        val firstVersion = OffsetDateTime.parse("2026-07-29T09:00:00+09:00")
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(bidNtceNo = "2023999"),
+                command(
+                    sourceVersionAt = firstVersion,
+                    status = BidNoticeStatus.REBID,
+                    isReannouncement = true,
+                    previousBidNoticeNo = "2023999",
+                ),
+            ),
+        )
+        val previousBidNoticeId = findId("2023999", "00")
+        linkPreviousNotice("2024001", "00", previousBidNoticeId)
+
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(
+                    sourceVersionAt = firstVersion.plusHours(1),
+                    status = BidNoticeStatus.MODIFIED,
+                    isReannouncement = false,
+                    previousBidNoticeNo = null,
+                ),
+            ),
+        )
+
+        val row = findRow("2024001", "00")
+        assertThat(row["status"]).isEqualTo(BidNoticeStatus.MODIFIED.name)
+        assertThat(row["is_reannouncement"]).isEqualTo(true)
+        assertThat(row["previous_bid_notice_no"]).isEqualTo("2023999")
+        assertThat(row["previous_bid_notice_id"]).isEqualTo(previousBidNoticeId)
+    }
+
+    @Test
+    @DisplayName("연결된 이전 공고와 다른 명시 번호는 전체 저장을 거부하고 기존 스냅샷을 유지한다")
+    fun upsertAll_linkedReannouncementWithDifferentExplicitPreviousNo_rejectsAndRollsBackBatch() {
+        val originalVersion = OffsetDateTime.parse("2026-07-29T08:00:00+09:00")
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(bidNtceNo = "P1"),
+                command(bidNtceNo = "P2"),
+                command(
+                    bidNtceNo = "TARGET",
+                    noticeName = "기존 재공고",
+                    sourceVersionAt = originalVersion,
+                    status = BidNoticeStatus.REBID,
+                    isReannouncement = true,
+                    previousBidNoticeNo = "P1",
+                ),
+            ),
+        )
+        val previousBidNoticeId = findId("P1", "00")
+        linkPreviousNotice("TARGET", "00", previousBidNoticeId)
+
+        assertThatThrownBy {
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(bidNtceNo = "NEW-IN-BATCH", noticeName = "롤백될 신규 공고"),
+                    command(
+                        bidNtceNo = "TARGET",
+                        noticeName = "잘못된 최신 재공고",
+                        sourceVersionAt = originalVersion.plusHours(1),
+                        status = BidNoticeStatus.MODIFIED,
+                        isReannouncement = true,
+                        previousBidNoticeNo = "P2",
+                    ),
+                ),
+            )
+        }.isInstanceOf(BidNoticeReannouncementHistoryConflictException::class.java)
+
+        val row = findRow("TARGET", "00")
+        assertThat(countRows()).isEqualTo(3)
+        assertThat(row["notice_name"]).isEqualTo("기존 재공고")
+        assertThat(row["status"]).isEqualTo(BidNoticeStatus.REBID.name)
+        assertThat(row["source_version_at"].toInstant()).isEqualTo(originalVersion.toInstant())
+        assertThat(row["is_reannouncement"]).isEqualTo(true)
+        assertThat(row["previous_bid_notice_no"]).isEqualTo("P1")
+        assertThat(row["previous_bid_notice_id"]).isEqualTo(previousBidNoticeId)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM bid_notices WHERE bid_ntce_no = ?",
+                Int::class.java,
+                "NEW-IN-BATCH",
+            ),
+        ).isZero()
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = [-1, 0])
+    @DisplayName("과거·동일 버전의 모순된 이전번호는 기존 스냅샷과 연결을 유지하고 같은 배치의 신규 공고를 저장한다")
+    fun upsertAll_staleOrEqualContradictoryPreviousNo_preservesSnapshotAndInsertsOtherNotice(versionOffsetHours: Long) {
+        val storedVersion = OffsetDateTime.parse("2026-07-29T09:00:00+09:00")
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(bidNtceNo = "P1"),
+                command(bidNtceNo = "P2"),
+                command(
+                    bidNtceNo = "TARGET",
+                    noticeName = "기존 재공고",
+                    sourceVersionAt = storedVersion,
+                    status = BidNoticeStatus.REBID,
+                    isReannouncement = true,
+                    previousBidNoticeNo = "P1",
+                ),
+            ),
+        )
+        val previousBidNoticeId = findId("P1", "00")
+        linkPreviousNotice("TARGET", "00", previousBidNoticeId)
+        val before = findRow("TARGET", "00")
+        assertThat(before["previous_bid_notice_no"]).isEqualTo("P1")
+        assertThat(before["previous_bid_notice_id"]).isEqualTo(previousBidNoticeId)
+
+        val result =
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(
+                        bidNtceNo = "TARGET",
+                        noticeName = "반영되면 안 되는 재공고",
+                        budgetAmount = Money.wons(9000L),
+                        sourceVersionAt = storedVersion.plusHours(versionOffsetHours),
+                        status = BidNoticeStatus.MODIFIED,
+                        isReannouncement = true,
+                        previousBidNoticeNo = "P2",
+                    ),
+                    command(
+                        bidNtceNo = "NEW-IN-BATCH",
+                        noticeName = "함께 저장할 신규 공고",
+                        sourceVersionAt = storedVersion.plusHours(1),
+                    ),
+                ),
+            )
+
+        assertThat(result.insertedCount).isOne()
+        assertThat(result.updatedCount).isZero()
+        assertThat(result.unchangedCount).isOne()
+        assertThat(result.appliedNoticeKeys).containsExactly(BidNoticeSourceKey("NEW-IN-BATCH", "00"))
+        assertThat(findRow("TARGET", "00")).isEqualTo(before)
+        assertThat(countRows()).isEqualTo(4)
+        assertThat(findRow("NEW-IN-BATCH", "00")["notice_name"]).isEqualTo("함께 저장할 신규 공고")
+    }
+
+    @Test
+    @DisplayName("같은 공고번호의 이전 차수로 연결된 뒤 동일 명시 번호가 오면 갱신을 허용한다")
+    fun upsertAll_fallbackLinkedReannouncementWithSameExplicitPreviousNo_allowsUpdate() {
+        val originalVersion = OffsetDateTime.parse("2026-07-29T08:00:00+09:00")
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(bidNtceNo = "FALLBACK", bidNtceOrd = "00"),
+                command(
+                    bidNtceNo = "FALLBACK",
+                    bidNtceOrd = "01",
+                    noticeName = "번호 없는 재공고",
+                    sourceVersionAt = originalVersion,
+                    status = BidNoticeStatus.REBID,
+                    isReannouncement = true,
+                ),
+            ),
+        )
+        val previousBidNoticeId = findId("FALLBACK", "00")
+        linkPreviousNotice("FALLBACK", "01", previousBidNoticeId)
+
+        val result =
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(
+                        bidNtceNo = "FALLBACK",
+                        bidNtceOrd = "01",
+                        noticeName = "번호가 확인된 재공고",
+                        sourceVersionAt = originalVersion.plusHours(1),
+                        status = BidNoticeStatus.REBID,
+                        isReannouncement = true,
+                        previousBidNoticeNo = "FALLBACK",
+                    ),
+                ),
+            )
+
+        val row = findRow("FALLBACK", "01")
+        assertThat(result.updatedCount).isEqualTo(1)
+        assertThat(row["notice_name"]).isEqualTo("번호가 확인된 재공고")
+        assertThat(row["previous_bid_notice_no"]).isEqualTo("FALLBACK")
+        assertThat(row["previous_bid_notice_id"]).isEqualTo(previousBidNoticeId)
+    }
+
+    @Test
+    @DisplayName("이전 공고가 아직 연결되지 않았으면 더 최신 원문의 명시 번호로 갱신한다")
+    fun upsertAll_unresolvedReannouncementWithNewExplicitPreviousNo_updatesHistory() {
+        val originalVersion = OffsetDateTime.parse("2026-07-29T08:00:00+09:00")
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                command(
+                    bidNtceNo = "UNRESOLVED",
+                    sourceVersionAt = originalVersion,
+                    status = BidNoticeStatus.REBID,
+                    isReannouncement = true,
+                    previousBidNoticeNo = "P1",
+                ),
+            ),
+        )
+
+        val result =
+            bidNoticePersistencePort.upsertAll(
+                listOf(
+                    command(
+                        bidNtceNo = "UNRESOLVED",
+                        noticeName = "새 번호가 확인된 재공고",
+                        sourceVersionAt = originalVersion.plusHours(1),
+                        status = BidNoticeStatus.REBID,
+                        isReannouncement = true,
+                        previousBidNoticeNo = "P2",
+                    ),
+                ),
+            )
+
+        val row = findRow("UNRESOLVED", "00")
+        assertThat(result.updatedCount).isEqualTo(1)
+        assertThat(row["notice_name"]).isEqualTo("새 번호가 확인된 재공고")
+        assertThat(row["previous_bid_notice_no"]).isEqualTo("P2")
+        assertThat(row["previous_bid_notice_id"]).isNull()
     }
 
     @Test
@@ -1030,6 +1256,8 @@ class BidNoticePersistenceAdapterTest {
         changeReason: String? = null,
         amountMetadata: BidNoticeAmountMetadata = BidNoticeAmountMetadata(budgetAmount = budgetAmount),
         procedureMetadata: BidNoticeProcedureMetadata = BidNoticeProcedureMetadata(),
+        isReannouncement: Boolean = false,
+        previousBidNoticeNo: String? = null,
     ): BidNoticeUpsertCommand =
         BidNoticeUpsertCommand(
             bidNtceNo = bidNtceNo,
@@ -1042,6 +1270,8 @@ class BidNoticePersistenceAdapterTest {
             changeReason = changeReason,
             amountMetadata = amountMetadata,
             procedureMetadata = procedureMetadata,
+            isReannouncement = isReannouncement,
+            previousBidNoticeNo = previousBidNoticeNo,
         )
 
     private fun completeCommand(): BidNoticeUpsertCommand =
@@ -1095,6 +1325,32 @@ class BidNoticePersistenceAdapterTest {
         )
 
     private fun countRows(): Int = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM bid_notices", Int::class.java) ?: 0
+
+    private fun findId(
+        bidNtceNo: String,
+        bidNtceOrd: String,
+    ): Long =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT id FROM bid_notices WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
+                Long::class.java,
+                bidNtceNo,
+                bidNtceOrd,
+            ),
+        )
+
+    private fun linkPreviousNotice(
+        bidNtceNo: String,
+        bidNtceOrd: String,
+        previousBidNoticeId: Long,
+    ) {
+        jdbcTemplate.update(
+            "UPDATE bid_notices SET previous_bid_notice_id = ? WHERE bid_ntce_no = ? AND bid_ntce_ord = ?",
+            previousBidNoticeId,
+            bidNtceNo,
+            bidNtceOrd,
+        )
+    }
 
     private fun awaitBidNoticeWriteLockWait(backendPid: Int): Boolean {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)

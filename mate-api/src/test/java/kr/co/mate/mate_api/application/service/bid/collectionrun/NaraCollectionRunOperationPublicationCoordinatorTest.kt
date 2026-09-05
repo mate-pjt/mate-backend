@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPub
 import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationOutcome
 import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationProjectionPort
 import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationRequirementType
+import kr.co.mate.mate_api.application.service.bid.noticeevent.BidNoticeAlertEventDispatchService
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
@@ -27,11 +28,13 @@ class NaraCollectionRunOperationPublicationCoordinatorTest {
     private val collectionRunPort: NaraCollectionRunPort = mock()
     private val evidenceReadPort: BidNoticeUserPublicationEvidenceReadPort = mock()
     private val projectionPort: BidNoticeUserPublicationProjectionPort = mock()
+    private val dispatchService: BidNoticeAlertEventDispatchService = mock()
     private val coordinator =
         NaraCollectionRunOperationPublicationCoordinator(
             collectionRunPort,
             evidenceReadPort,
             projectionPort,
+            dispatchService,
         )
 
     @Test
@@ -41,14 +44,16 @@ class NaraCollectionRunOperationPublicationCoordinatorTest {
         val facts = listOf(fact())
         `when`(collectionRunPort.completeOperation(command)).thenReturn(saved)
         `when`(evidenceReadPort.findFacts(command.collectionRunId, command.operation)).thenReturn(facts)
+        `when`(projectionPort.project(facts)).thenReturn(setOf(7L))
 
         val result = coordinator.completeAndProject(command)
 
         assertThat(result).isSameAs(saved)
-        inOrder(collectionRunPort, evidenceReadPort, projectionPort).run {
+        inOrder(collectionRunPort, evidenceReadPort, projectionPort, dispatchService).run {
             verify(collectionRunPort).completeOperation(command)
             verify(evidenceReadPort).findFacts(command.collectionRunId, command.operation)
             verify(projectionPort).project(facts)
+            verify(dispatchService).dispatchPublishedNotices(setOf(7L))
         }
     }
 
@@ -59,14 +64,16 @@ class NaraCollectionRunOperationPublicationCoordinatorTest {
         val facts = listOf(fact(outcome = BidNoticeUserPublicationOutcome.FAILED))
         `when`(collectionRunPort.failOperation(command)).thenReturn(saved)
         `when`(evidenceReadPort.findFacts(command.collectionRunId, command.operation)).thenReturn(facts)
+        `when`(projectionPort.project(facts)).thenReturn(setOf(7L))
 
         val result = coordinator.failAndProject(command)
 
         assertThat(result).isSameAs(saved)
-        inOrder(collectionRunPort, evidenceReadPort, projectionPort).run {
+        inOrder(collectionRunPort, evidenceReadPort, projectionPort, dispatchService).run {
             verify(collectionRunPort).failOperation(command)
             verify(evidenceReadPort).findFacts(command.collectionRunId, command.operation)
             verify(projectionPort).project(facts)
+            verify(dispatchService).dispatchPublishedNotices(setOf(7L))
         }
     }
 
@@ -76,12 +83,14 @@ class NaraCollectionRunOperationPublicationCoordinatorTest {
         val facts = listOf(fact())
         `when`(collectionRunPort.completeOperation(command)).thenReturn(completeResult(duplicate = true))
         `when`(evidenceReadPort.findFacts(command.collectionRunId, command.operation)).thenReturn(facts)
+        `when`(projectionPort.project(facts)).thenReturn(setOf(7L))
 
         val result = coordinator.completeAndProject(command)
 
         assertThat(result.duplicate).isTrue()
         verify(evidenceReadPort).findFacts(command.collectionRunId, command.operation)
         verify(projectionPort).project(facts)
+        verify(dispatchService).dispatchPublishedNotices(setOf(7L))
     }
 
     @Test

@@ -33,8 +33,8 @@ class BidNoticeResultReserveWholeSetWriterTest {
         staging(fixture, 2, "1100", selected = true, commonPrice = "1500")
         staging(fixture, 1, "1000", selected = false, commonPrice = "1500")
 
-        assertThat(writer.finalize(command(fixture.targetId))).isEqualTo(BidNoticeResultWholeSetFinalizeResult.APPLIED)
-        assertThat(writer.finalize(command(fixture.targetId))).isEqualTo(BidNoticeResultWholeSetFinalizeResult.DUPLICATE)
+        assertOutcome(writer.finalize(command(fixture.targetId)), BidNoticeResultWholeSetFinalizeResult.APPLIED, emptySet())
+        assertOutcome(writer.finalize(command(fixture.targetId)), BidNoticeResultWholeSetFinalizeResult.DUPLICATE, emptySet())
         assertThat(
             jdbc
                 .queryForList(
@@ -83,7 +83,7 @@ class BidNoticeResultReserveWholeSetWriterTest {
         )
         metadataOnlyStaging(fixture)
 
-        assertThat(writer.finalize(command(fixture.targetId))).isEqualTo(BidNoticeResultWholeSetFinalizeResult.APPLIED)
+        assertOutcome(writer.finalize(command(fixture.targetId)), BidNoticeResultWholeSetFinalizeResult.APPLIED, emptySet())
         assertThat(activePrices(fixture.resultId)).isZero()
         assertThat(
             jdbc.queryForObject(
@@ -110,6 +110,61 @@ class BidNoticeResultReserveWholeSetWriterTest {
         assertThrows<NaraSourcePayloadJobPermanentException> { writer.finalize(command(fixture.targetId)) }
         assertThat(activePrices(fixture.resultId)).isZero()
     }
+
+    @Test
+    fun `예비가격 전체 저장은 신규 실행과 기존 미공개 실행을 처음 공개한 ID만 반환한다`() {
+        val newFixture = fixture("NEW-COMPLETION")
+        jdbc.update("DELETE FROM bid_notice_results WHERE id = ?", newFixture.resultId)
+        staging(newFixture, 1, "1000", selected = true, declared = 1)
+
+        val newOutcome = writer.finalize(command(newFixture.targetId))
+        val newResultId = activeResultId(newFixture.noticeId)
+
+        assertOutcome(newOutcome, BidNoticeResultWholeSetFinalizeResult.APPLIED, setOf(newResultId))
+        assertThat(status(newResultId)).isEqualTo("OPENED")
+
+        val existing = fixture("NOT-PUBLISHED-COMPLETION")
+        jdbc.update("UPDATE bid_notice_results SET result_status = 'NOT_PUBLISHED' WHERE id = ?", existing.resultId)
+        staging(existing, 1, "1000", selected = true, declared = 1)
+
+        val existingOutcome = writer.finalize(command(existing.targetId))
+
+        assertOutcome(existingOutcome, BidNoticeResultWholeSetFinalizeResult.APPLIED, setOf(existing.resultId))
+        assertThat(status(existing.resultId)).isEqualTo("OPENED")
+    }
+
+    @Test
+    fun `이미 공개된 예비가격 실행의 보강과 같은 원문 재처리는 완료 ID를 반환하지 않는다`() {
+        val fixture = fixture("PUBLIC-ENRICHMENT")
+        staging(fixture, 1, "1000", selected = true, declared = 1)
+
+        val applied = writer.finalize(command(fixture.targetId))
+        val duplicate = writer.finalize(command(fixture.targetId))
+
+        assertOutcome(applied, BidNoticeResultWholeSetFinalizeResult.APPLIED, emptySet())
+        assertOutcome(duplicate, BidNoticeResultWholeSetFinalizeResult.DUPLICATE, emptySet())
+    }
+
+    private fun assertOutcome(
+        outcome: kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultWholeSetOutcome,
+        expectedDecision: BidNoticeResultWholeSetFinalizeResult,
+        expectedCompletedIds: Set<Long>,
+    ) {
+        assertThat(outcome.decision).isEqualTo(expectedDecision)
+        assertThat(outcome.completedResultIds).containsExactlyInAnyOrderElementsOf(expectedCompletedIds)
+    }
+
+    private fun activeResultId(noticeId: Long): Long =
+        requireNotNull(
+            jdbc.queryForObject(
+                "SELECT id FROM bid_notice_results WHERE bid_notice_id = ? AND bid_clsfc_no = '1' AND rbid_no = '001'",
+                Long::class.java,
+                noticeId,
+            ),
+        )
+
+    private fun status(resultId: Long): String =
+        requireNotNull(jdbc.queryForObject("SELECT result_status FROM bid_notice_results WHERE id = ?", String::class.java, resultId))
 
     private fun fixture(key: String): Fixture {
         val runId =

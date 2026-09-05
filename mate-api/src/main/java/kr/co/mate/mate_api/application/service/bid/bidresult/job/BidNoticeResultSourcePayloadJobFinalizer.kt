@@ -12,8 +12,10 @@ import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeR
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultWholeSetFinalizeCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultLockedTarget
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultProjectionApplyResult
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultProjectionOutcome
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultSourcePayloadRecord
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultWholeSetFinalizeResult
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultWholeSetOutcome
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
@@ -21,6 +23,7 @@ import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultRequ
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultSemanticGroup
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultTargetBinding
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultEnvelopeStatus
+import kr.co.mate.mate_api.application.service.bid.noticeevent.BidNoticeResultAlertEventRecordingService
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureContext
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureHandler
@@ -31,7 +34,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 
-/** token 소유 worker의 page 증거, projection, Job terminal과 whole-set 판정을 원자적으로 확정한다. */
+/** 수집한 결과 원문을 저장하고, 처음 공개된 결과의 알림 사건까지 한 트랜잭션에서 확정한다. */
 @Service
 class BidNoticeResultSourcePayloadJobFinalizer(
     private val jobPort: NaraSourcePayloadProcessingJobPort,
@@ -41,9 +44,18 @@ class BidNoticeResultSourcePayloadJobFinalizer(
     private val projectionPort: BidNoticeResultProjectionPort,
     private val discoveryPort: BidNoticeResultSummaryDiscoveryPort,
     private val wholeSetPort: BidNoticeResultWholeSetPort,
+    private val alertEventRecordingService: BidNoticeResultAlertEventRecordingService,
     private val commandMapper: BidNoticeResultPersistenceCommandMapper,
     private val fingerprint: BidNoticeResultContentFingerprint,
 ) {
+    /**
+     * 잠근 수집 작업과 해석된 결과를 받아 원문 적용, 작업 완료, 개찰 결과 사건 기록을 함께 처리한다.
+     *
+     * @param claim 처리 권한을 확인할 작업 ID와 처리 토큰
+     * @param prepared 원문 ID, 해석된 결과, 실제 반영 시각
+     * @return 처리 토큰이 여전히 유효해 저장을 마쳤으면 `true`, 이미 다른 처리가 끝냈으면 `false`
+     * @throws NaraSourcePayloadJobPermanentException 원문 대상이나 결과 내용이 서로 모순될 때
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun finalize(
         claim: NaraSourcePayloadJobClaimResult,
@@ -61,8 +73,9 @@ class BidNoticeResultSourcePayloadJobFinalizer(
         val parents = contextPort.findActiveNoticesForUpdate(commandMapper.noticeKeys(prepared.page))
         val resolved = commandMapper.map(source, prepared.page, target, parents, prepared.processedAt)
         evidencePort.save(resolved.evidence)
+        val completedResultIds = linkedSetOf<Long>()
         resolved.scalarProjections.forEach { projection ->
-            projectionPort.apply(projection)
+            completedResultIds += projectionPort.apply(projection).completedResultIds
             if (projection is BidNoticeResultScalarProjectionCommand.OpeningSummary) {
                 discoveryPort.record(projection)
             }
@@ -92,7 +105,13 @@ class BidNoticeResultSourcePayloadJobFinalizer(
                     BidNoticeResultWholeSetFinalizeCommand(lockedTarget.id, source.sourceOperation, prepared.processedAt),
                 )
             }
-        wholeSetResult?.let { handleWholeSetResult(source, it) }
+        wholeSetResult?.let { result ->
+            handleWholeSetResult(source, result.decision)
+            completedResultIds += result.completedResultIds
+        }
+        if (completedResultIds.isNotEmpty()) {
+            alertEventRecordingService.recordCompletedResults(completedResultIds, prepared.processedAt)
+        }
         markTargetNoDataIfConfirmed(source, prepared, target, scalarNoRowsResult, wholeSetResult)
         return true
     }
@@ -111,7 +130,7 @@ class BidNoticeResultSourcePayloadJobFinalizer(
         source: BidNoticeResultSourcePayloadRecord,
         prepared: BidNoticeResultSourcePayloadPreparedResult,
         target: BidNoticeResultLockedTarget?,
-    ): BidNoticeResultProjectionApplyResult? {
+    ): BidNoticeResultProjectionOutcome? {
         if (
             prepared.page.observation.envelopeStatus != NaraBidResultEnvelopeStatus.NO_ROWS ||
             source.sourceOperation.semanticGroup in WHOLE_SET_GROUPS
@@ -142,8 +161,8 @@ class BidNoticeResultSourcePayloadJobFinalizer(
         source: BidNoticeResultSourcePayloadRecord,
         prepared: BidNoticeResultSourcePayloadPreparedResult,
         target: BidNoticeResultLockedTarget?,
-        scalarResult: BidNoticeResultProjectionApplyResult?,
-        wholeSetResult: BidNoticeResultWholeSetFinalizeResult?,
+        scalarResult: BidNoticeResultProjectionOutcome?,
+        wholeSetResult: BidNoticeResultWholeSetOutcome?,
     ) {
         if (prepared.page.observation.envelopeStatus != NaraBidResultEnvelopeStatus.NO_ROWS || target == null) return
         if (source.pageNo != 1 || source.targetPageCount != 1 || target.expectedPayloadCount != 1) {
@@ -152,13 +171,13 @@ class BidNoticeResultSourcePayloadJobFinalizer(
         val accepted =
             when (source.sourceOperation.semanticGroup) {
                 in WHOLE_SET_GROUPS ->
-                    wholeSetResult == BidNoticeResultWholeSetFinalizeResult.APPLIED ||
-                        wholeSetResult == BidNoticeResultWholeSetFinalizeResult.DUPLICATE ||
-                        wholeSetResult == BidNoticeResultWholeSetFinalizeResult.SUPERSEDED
+                    wholeSetResult?.decision == BidNoticeResultWholeSetFinalizeResult.APPLIED ||
+                        wholeSetResult?.decision == BidNoticeResultWholeSetFinalizeResult.DUPLICATE ||
+                        wholeSetResult?.decision == BidNoticeResultWholeSetFinalizeResult.SUPERSEDED
                 else ->
-                    scalarResult == BidNoticeResultProjectionApplyResult.APPLIED ||
-                        scalarResult == BidNoticeResultProjectionApplyResult.DUPLICATE ||
-                        scalarResult == BidNoticeResultProjectionApplyResult.SUPERSEDED
+                    scalarResult?.decision == BidNoticeResultProjectionApplyResult.APPLIED ||
+                        scalarResult?.decision == BidNoticeResultProjectionApplyResult.DUPLICATE ||
+                        scalarResult?.decision == BidNoticeResultProjectionApplyResult.SUPERSEDED
             }
         if (accepted && !contextPort.markTargetNoData(target.id, prepared.processedAt)) {
             permanent("정상 0건 BID_RESULT target을 NO_DATA로 전이할 수 없습니다.")

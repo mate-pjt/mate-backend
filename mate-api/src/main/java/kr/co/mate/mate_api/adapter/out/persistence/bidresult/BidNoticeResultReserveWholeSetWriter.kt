@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bidresult
 
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultWholeSetFinalizeCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultWholeSetFinalizeResult
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultWholeSetOutcome
 import kr.co.mate.mate_api.application.service.bid.bidresult.job.BidNoticeResultContentFingerprint
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.generated.jooq.tables.records.BidNoticeResultReservePriceStagingRowsRecord
@@ -14,14 +15,21 @@ import org.jooq.DSLContext
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 
-/** reserve staging의 공통값과 선택적인 후보 sequence를 검증한 뒤 전체 목록을 교체한다. */
+/** 여러 페이지의 예비가격 공통값과 후보 순번을 검증한 뒤 해당 개찰 실행의 예비가격 전체를 교체한다. */
 @Component
 class BidNoticeResultReserveWholeSetWriter(
     private val dsl: DSLContext,
     private val fingerprint: BidNoticeResultContentFingerprint,
     private val stateStore: BidNoticeResultWholeSetStateStore,
 ) {
-    fun finalize(command: BidNoticeResultWholeSetFinalizeCommand): BidNoticeResultWholeSetFinalizeResult {
+    /**
+     * 예비가격 전체를 실행별로 저장하고 이번 처리에서 처음 공개된 결과 ID를 모두 돌려준다.
+     *
+     * @param command 모든 페이지가 준비된 수집 대상과 서버 처리 시각
+     * @return 원문 적용 결론과 신규 또는 미공개 상태에서 `OPENED`가 된 결과 ID
+     * @throws NaraSourcePayloadJobPermanentException 후보 순번이나 실행별 공통 값이 모순될 때
+     */
+    fun finalize(command: BidNoticeResultWholeSetFinalizeCommand): BidNoticeResultWholeSetOutcome {
         val rows =
             dsl
                 .selectFrom(BID_NOTICE_RESULT_RESERVE_PRICE_STAGING_ROWS)
@@ -34,7 +42,7 @@ class BidNoticeResultReserveWholeSetWriter(
                     BID_NOTICE_RESULT_RESERVE_PRICE_STAGING_ROWS.ID,
                 ).fetch()
         if (rows.isEmpty()) persistenceError("reserve staging이 비어 있습니다.")
-        var aggregate = BidNoticeResultWholeSetFinalizeResult.DUPLICATE
+        var aggregate = BidNoticeResultWholeSetOutcome(BidNoticeResultWholeSetFinalizeResult.DUPLICATE)
         rows.groupBy { Triple(it.bidNoticeId, it.bidClsfcNo, it.rbidNo) }.forEach { (key, groupRows) ->
             val result = finalizeGroup(command, key, groupRows)
             aggregate = combine(aggregate, result)
@@ -46,7 +54,7 @@ class BidNoticeResultReserveWholeSetWriter(
         command: BidNoticeResultWholeSetFinalizeCommand,
         key: Triple<Long?, String?, String?>,
         rows: List<BidNoticeResultReservePriceStagingRowsRecord>,
-    ): BidNoticeResultWholeSetFinalizeResult {
+    ): BidNoticeResultWholeSetOutcome {
         val declared = rows.map { it.declaredReservePriceCount }.toSet()
         val versions = rows.map { it.sourceVersionAt }.toSet()
         val commonHashes = rows.map { fingerprint.create(commonValues(it)) }.toSet()
@@ -54,7 +62,7 @@ class BidNoticeResultReserveWholeSetWriter(
             conflict("reserve 공통 증거가 서로 다릅니다.")
         }
         val candidateRows = validateCandidates(rows, declared.single())
-        val resultId =
+        val resolvedResult =
             resolveResult(
                 required(key.first, "reserve 공고 ID가 없습니다."),
                 required(key.second, "reserve 분류번호가 없습니다."),
@@ -64,15 +72,21 @@ class BidNoticeResultReserveWholeSetWriter(
         val ordered = candidateRows.sortedBy { it.sequenceNo }
         val fingerprintRows = ordered.ifEmpty { rows }
         val hash = fingerprint.create(fingerprintRows.map(::rowValues))
-        return stateStore.apply(
-            resultId,
-            command,
-            required(versions.single(), "reserve version이 없습니다."),
-            hash,
-        ) {
-            replacePrices(resultId, command, ordered)
-            applyCommon(resultId, rows.first(), command.finalizedAt)
-        }
+        var completedResultIds = emptySet<Long>()
+        val decision =
+            stateStore.apply(
+                resolvedResult.id,
+                command,
+                required(versions.single(), "reserve version이 없습니다."),
+                hash,
+            ) {
+                replacePrices(resolvedResult.id, command, ordered)
+                applyCommon(resolvedResult.id, rows.first(), command.finalizedAt, resolvedResult.status)
+                if (resolvedResult.inserted || resolvedResult.status == RESULT_NOT_PUBLISHED) {
+                    completedResultIds = setOf(resolvedResult.id)
+                }
+            }
+        return BidNoticeResultWholeSetOutcome(decision, completedResultIds)
     }
 
     private fun validateCandidates(
@@ -101,27 +115,35 @@ class BidNoticeResultReserveWholeSetWriter(
         bidClassificationNo: String,
         rebidNo: String,
         now: OffsetDateTime,
-    ): Long {
-        dsl
-            .insertInto(BID_NOTICE_RESULTS)
-            .set(BID_NOTICE_RESULTS.BID_NOTICE_ID, bidNoticeId)
-            .set(BID_NOTICE_RESULTS.BID_CLSFC_NO, bidClassificationNo)
-            .set(BID_NOTICE_RESULTS.RBID_NO, rebidNo)
-            .set(BID_NOTICE_RESULTS.RESULT_STATUS, RESULT_OPENED)
-            .set(BID_NOTICE_RESULTS.CREATED_AT, now)
-            .set(BID_NOTICE_RESULTS.UPDATED_AT, now)
-            .onConflictDoNothing()
-            .execute()
-        return dsl
-            .select(BID_NOTICE_RESULTS.ID)
-            .from(BID_NOTICE_RESULTS)
-            .where(BID_NOTICE_RESULTS.BID_NOTICE_ID.eq(bidNoticeId))
-            .and(BID_NOTICE_RESULTS.BID_CLSFC_NO.eq(bidClassificationNo))
-            .and(BID_NOTICE_RESULTS.RBID_NO.eq(rebidNo))
-            .and(BID_NOTICE_RESULTS.DELETED_AT.isNull)
-            .forUpdate()
-            .fetchOne(BID_NOTICE_RESULTS.ID)
-            ?: persistenceError("reserve result를 생성하거나 잠글 수 없습니다.")
+    ): ResolvedResult {
+        // 같은 공고·분류번호·재입찰번호의 기존 상태를 보존해, 미공개였던 실행인지 새 실행인지 구분한다.
+        val inserted =
+            dsl
+                .insertInto(BID_NOTICE_RESULTS)
+                .set(BID_NOTICE_RESULTS.BID_NOTICE_ID, bidNoticeId)
+                .set(BID_NOTICE_RESULTS.BID_CLSFC_NO, bidClassificationNo)
+                .set(BID_NOTICE_RESULTS.RBID_NO, rebidNo)
+                .set(BID_NOTICE_RESULTS.RESULT_STATUS, RESULT_OPENED)
+                .set(BID_NOTICE_RESULTS.CREATED_AT, now)
+                .set(BID_NOTICE_RESULTS.UPDATED_AT, now)
+                .onConflictDoNothing()
+                .execute() == 1
+        val result =
+            dsl
+                .select(BID_NOTICE_RESULTS.ID, BID_NOTICE_RESULTS.RESULT_STATUS)
+                .from(BID_NOTICE_RESULTS)
+                .where(BID_NOTICE_RESULTS.BID_NOTICE_ID.eq(bidNoticeId))
+                .and(BID_NOTICE_RESULTS.BID_CLSFC_NO.eq(bidClassificationNo))
+                .and(BID_NOTICE_RESULTS.RBID_NO.eq(rebidNo))
+                .and(BID_NOTICE_RESULTS.DELETED_AT.isNull)
+                .forUpdate()
+                .fetchOne()
+                ?: persistenceError("reserve result를 생성하거나 잠글 수 없습니다.")
+        return ResolvedResult(
+            required(result[BID_NOTICE_RESULTS.ID], "reserve result ID가 없습니다."),
+            required(result[BID_NOTICE_RESULTS.RESULT_STATUS], "reserve result 상태가 없습니다."),
+            inserted,
+        )
     }
 
     private fun replacePrices(
@@ -158,10 +180,15 @@ class BidNoticeResultReserveWholeSetWriter(
         if (counts.size != rows.size || counts.any { it != 1 }) persistenceError("reserve 전체 목록을 저장할 수 없습니다.")
     }
 
+    /**
+     * 예비가격 전체가 처음 저장된 신규 실행과 이전까지 미공개였던 실행만 `OPENED`로 바꾼다.
+     * 이미 공개된 결과는 금액 정보만 보강하고 상태를 유지해 같은 개찰 결과를 다시 알리지 않는다.
+     */
     private fun applyCommon(
         bidResultId: Long,
         row: BidNoticeResultReservePriceStagingRowsRecord,
         updatedAt: OffsetDateTime,
+        previousStatus: String,
     ) {
         val affected =
             dsl
@@ -173,7 +200,10 @@ class BidNoticeResultReserveWholeSetWriter(
                 .set(BID_NOTICE_RESULTS.RESERVE_PRICE_OPENED_AT, row.reservePriceOpenedAt)
                 .set(BID_NOTICE_RESULTS.BASE_AMOUNT_UPPER_COUNT, row.baseAmountUpperCount)
                 .set(BID_NOTICE_RESULTS.PLANNED_PRICE_PURE_CONSTRUCTION_COST, row.plannedPricePureConstructionCost)
-                .set(BID_NOTICE_RESULTS.UPDATED_AT, updatedAt)
+                .set(
+                    BID_NOTICE_RESULTS.RESULT_STATUS,
+                    if (previousStatus == RESULT_NOT_PUBLISHED) RESULT_OPENED else previousStatus,
+                ).set(BID_NOTICE_RESULTS.UPDATED_AT, updatedAt)
                 .where(BID_NOTICE_RESULTS.ID.eq(bidResultId))
                 .and(BID_NOTICE_RESULTS.DELETED_AT.isNull)
                 .execute()
@@ -197,17 +227,21 @@ class BidNoticeResultReserveWholeSetWriter(
             row.plannedPricePureConstructionCost,
         )
 
+    /** 여러 실행 그룹의 적용 결론은 가장 강한 상태로 접고, 처음 공개된 결과 ID는 알림 기록을 위해 모두 누적한다. */
     private fun combine(
-        current: BidNoticeResultWholeSetFinalizeResult,
-        next: BidNoticeResultWholeSetFinalizeResult,
-    ): BidNoticeResultWholeSetFinalizeResult =
-        when {
-            current == BidNoticeResultWholeSetFinalizeResult.APPLIED || next == BidNoticeResultWholeSetFinalizeResult.APPLIED ->
-                BidNoticeResultWholeSetFinalizeResult.APPLIED
-            current == BidNoticeResultWholeSetFinalizeResult.SUPERSEDED || next == BidNoticeResultWholeSetFinalizeResult.SUPERSEDED ->
-                BidNoticeResultWholeSetFinalizeResult.SUPERSEDED
-            else -> next
-        }
+        current: BidNoticeResultWholeSetOutcome,
+        next: BidNoticeResultWholeSetOutcome,
+    ): BidNoticeResultWholeSetOutcome {
+        val decision =
+            when {
+                current.decision == BidNoticeResultWholeSetFinalizeResult.APPLIED ||
+                    next.decision == BidNoticeResultWholeSetFinalizeResult.APPLIED -> BidNoticeResultWholeSetFinalizeResult.APPLIED
+                current.decision == BidNoticeResultWholeSetFinalizeResult.SUPERSEDED ||
+                    next.decision == BidNoticeResultWholeSetFinalizeResult.SUPERSEDED -> BidNoticeResultWholeSetFinalizeResult.SUPERSEDED
+                else -> next.decision
+            }
+        return BidNoticeResultWholeSetOutcome(decision, current.completedResultIds + next.completedResultIds)
+    }
 
     private fun conflict(message: String): Nothing = throw NaraSourcePayloadJobPermanentException(message)
 
@@ -220,5 +254,12 @@ class BidNoticeResultReserveWholeSetWriter(
 
     private companion object {
         const val RESULT_OPENED = "OPENED"
+        const val RESULT_NOT_PUBLISHED = "NOT_PUBLISHED"
     }
+
+    private data class ResolvedResult(
+        val id: Long,
+        val status: String,
+        val inserted: Boolean,
+    )
 }

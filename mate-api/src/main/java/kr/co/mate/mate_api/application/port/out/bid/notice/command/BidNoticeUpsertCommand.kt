@@ -16,6 +16,7 @@ import java.time.OffsetDateTime
  * 정규화를 마친 현재 공고를 조건부 저장하기 위해 persistence port에 전달하는 값이다.
  *
  * `sourceVersionAt`은 저장 최신성 기준이고 `noticeChangedAt`은 사용자 표시용 변경·취소 시각이다.
+ * 재공고 여부와 이전 공고번호는 이후 원문에서 빠져도 이미 확인한 이력을 지우지 않는 저장 입력이다.
  */
 data class BidNoticeUpsertCommand(
     val bidNtceNo: String,
@@ -28,6 +29,8 @@ data class BidNoticeUpsertCommand(
     val status: BidNoticeStatus = BidNoticeStatus.NORMAL,
     val noticeChangedAt: OffsetDateTime? = null,
     val changeReason: String? = null,
+    val isReannouncement: Boolean = false,
+    val previousBidNoticeNo: String? = null,
     val bidBeginDate: LocalDateTime? = null,
     val bidEndDate: LocalDateTime? = null,
     val openDate: LocalDateTime? = null,
