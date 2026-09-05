@@ -22,9 +22,9 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 
 /**
- * 나라장터 source payload를 정상 item과 데이터 품질 오류 item으로 분리한다.
+ * 나라장터 공고 목록 응답을 저장 가능한 공고와 해당 공고만 제외할 데이터 오류로 나눈다.
  *
- * 이 parser는 DB 저장이나 upsert command 변환을 하지 않는다. 원본 JSON 해석과 item 단위 오류 격리만 담당한다.
+ * 이 단계에서는 DB에 저장하지 않으며, 원본 JSON을 해석하고 잘못된 공고 한 건이 나머지 공고 처리를 막지 않게 분리한다.
  */
 @Component
 class NaraBidNoticeListPayloadParser(
@@ -33,6 +33,13 @@ class NaraBidNoticeListPayloadParser(
     private val displayMetadataNormalizer: NaraBidNoticeListDisplayMetadataNormalizer,
     private val officialMetadataNormalizer: NaraBidNoticeOfficialMetadataNormalizer,
 ) {
+    /**
+     * 나라장터 응답을 읽어 공고별 필수 값, 현재 상태와 재공고 이력을 검증하고 정상 공고와 해당 공고만 제외할 오류로 나눈다.
+     *
+     * @param payloadJson 나라장터 공고 목록 API의 한 page 응답
+     * @param expectedBusinessType 현재 수집 작업이 요청한 공사·물품·용역 업무 유형
+     * @return 정상화된 공고, 공고별 오류 또는 응답 전체를 처리할 수 없는 오류
+     */
     fun parse(
         payloadJson: JsonNode,
         expectedBusinessType: BidType,
@@ -134,6 +141,7 @@ class NaraBidNoticeListPayloadParser(
         )
     }
 
+    /** 공고 한 건의 표시·계약·재공고 정보와 기준 시각을 검증해 저장 가능한 공고 또는 해당 공고만 제외할 오류를 만든다. */
     private fun parseBusinessItem(
         index: Int,
         item: JsonNode,
@@ -177,6 +185,28 @@ class NaraBidNoticeListPayloadParser(
                     )
                 is NaraBidNoticeOfficialMetadataNormalizer.Result.Success -> result
             }
+        val reannouncementMetadata =
+            when (
+                val result =
+                    NaraBidNoticeReannouncementMetadataNormalizer.normalize(
+                        reannouncementYnValue = item.path(REANNOUNCEMENT_YN),
+                        noticeKindName = item.fieldText(NTCE_KIND_NM),
+                        previousBidNoticeNoValue = item.path(PREVIOUS_BID_NOTICE_NO),
+                    )
+            ) {
+                is NaraBidNoticeReannouncementMetadataNormalizer.Result.Failure ->
+                    return ParsedItemResult.Failure(
+                        itemFailure(
+                            index,
+                            sourceItemKey(bidNtceNo, bidNtceOrd),
+                            result.errorCode,
+                            result.errorField,
+                            result.errorMessage,
+                            item,
+                        ),
+                    )
+                is NaraBidNoticeReannouncementMetadataNormalizer.Result.Success -> result
+            }
 
         return when (
             val sourceVersion =
@@ -216,6 +246,8 @@ class NaraBidNoticeListPayloadParser(
                                 status = changeMetadata.status,
                                 noticeChangedAt = changeMetadata.noticeChangedAt,
                                 changeReason = changeMetadata.changeReason,
+                                isReannouncement = reannouncementMetadata.isReannouncement,
+                                previousBidNoticeNo = reannouncementMetadata.previousBidNoticeNo,
                                 noticeAgencyOfficerName = metadata.noticeAgencyOfficerName,
                                 noticeAgencyOfficerPhone = metadata.noticeAgencyOfficerPhone,
                                 noticeAgencyOfficerEmail = metadata.noticeAgencyOfficerEmail,
@@ -453,6 +485,8 @@ class NaraBidNoticeListPayloadParser(
         private const val BID_NTCE_ORD = "bidNtceOrd"
         private const val BSNS_DIV_NM = "bsnsDivNm"
         private const val NTCE_KIND_NM = "ntceKindNm"
+        private const val REANNOUNCEMENT_YN = "reNtceYn"
+        private const val PREVIOUS_BID_NOTICE_NO = "befBidBbancNo"
         private const val CHG_DT = "chgDt"
         private const val CHG_NTCE_RSN = "chgNtceRsn"
         private const val RGST_DT = "rgstDt"

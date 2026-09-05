@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollection
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunNoticeRecordCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeBusinessTypeConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
+import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticeReannouncementHistoryConflictException
 import kr.co.mate.mate_api.application.port.out.bid.notice.constructioncapability.BidNoticeConstructionCapabilityLimitPersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.notice.model.BidNoticeSourceKey
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
@@ -18,6 +19,7 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseFailure
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParsedItem
+import kr.co.mate.mate_api.application.service.bid.noticeevent.BidNoticeAlertEventRecordingService
 import kr.co.mate.mate_api.application.service.bid.toUpsertCommands
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
@@ -33,9 +35,11 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.verifyNoMoreInteractions
 import org.mockito.Mockito.`when`
 import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
@@ -49,6 +53,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
     private val collectionRunNoticePort = mock(NaraCollectionRunNoticePort::class.java)
     private val processingJobPort = mock(NaraSourcePayloadProcessingJobPort::class.java)
     private val recheckLifecyclePort = mock(BidNoticeResultRecheckLifecyclePort::class.java)
+    private val alertEventRecordingService = mock(BidNoticeAlertEventRecordingService::class.java)
     private val finalizer =
         BidNoticeListSourcePayloadJobFinalizer(
             bidNoticePort,
@@ -58,6 +63,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             collectionRunNoticePort,
             processingJobPort,
             recheckLifecyclePort,
+            alertEventRecordingService,
         )
     private val jsonMapper = JsonMapper.builder().build()
     private val claim = claim()
@@ -89,7 +95,10 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
         assertThat(command.itemCount).isEqualTo(1)
         assertThat(command.succeededItemCount).isEqualTo(1)
         assertThat(command.failedItemCount).isZero()
-        verify(bidNoticePort).upsertAll(org.mockito.ArgumentMatchers.anyList())
+        inOrder(alertEventRecordingService, bidNoticePort).also { order ->
+            order.verify(alertEventRecordingService).prepareForNoticeUpsert(result.upsertCommands)
+            order.verify(bidNoticePort).upsertAll(result.upsertCommands)
+        }
         verify(failurePort).saveFailures(emptyList())
     }
 
@@ -132,6 +141,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
         assertThat(command.status).isEqualTo(NaraSourcePayloadJobStatus.FAILED)
         assertThat(command.succeededItemCount).isZero()
         assertThat(command.failedItemCount).isEqualTo(2)
+        verifyNoInteractions(alertEventRecordingService)
     }
 
     @Test
@@ -201,6 +211,22 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
         assertThatThrownBy { finalizer.finalize(claim, result) }
             .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
             .hasMessageContaining("업무 유형", "sourcePayloadId=${result.sourcePayloadId}")
+
+        verifyNoInteractions(failurePort, collectionRunNoticePort)
+    }
+
+    @Test
+    @DisplayName("새 이전 공고번호가 이미 연결된 이력과 충돌하면 Job 성공으로 숨기지 않고 영구 실패한다")
+    fun finalize_reannouncementHistoryConflict_throwsPermanentExceptionBeforeCompletion() {
+        val result = pageResult(listOf(parsedItem(0)), emptyList())
+        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
+        doThrow(BidNoticeReannouncementHistoryConflictException("linked=P1, incoming=P2"))
+            .`when`(bidNoticePort)
+            .upsertAll(result.upsertCommands)
+
+        assertThatThrownBy { finalizer.finalize(claim, result) }
+            .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
+            .hasMessageContaining("이전 공고번호", "sourcePayloadId=${result.sourcePayloadId}")
 
         verifyNoInteractions(failurePort, collectionRunNoticePort)
     }
@@ -277,6 +303,8 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             prepared.processedAt,
             prepared.constructionCapabilityLimitReplacements.filter { it.noticeKey in appliedKeys },
         )
+        verify(alertEventRecordingService).prepareForNoticeUpsert(prepared.upsertCommands)
+        verify(alertEventRecordingService).recordAppliedNotices(prepared.upsertCommands, appliedKeys, prepared.processedAt)
     }
 
     @Test
@@ -299,6 +327,8 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
 
         verify(attachmentPort).replaceAll(emptyList())
         verify(constructionCapabilityLimitPort).replaceAll(result.sourcePayloadId, result.processedAt, emptyList())
+        verify(alertEventRecordingService).prepareForNoticeUpsert(result.upsertCommands)
+        verifyNoMoreInteractions(alertEventRecordingService)
     }
 
     @Test

@@ -110,7 +110,8 @@ class BidNoticeResultSourcePersistenceAdapter(
             .from(BID_NOTICES)
             .where(condition)
             .and(BID_NOTICES.DELETED_AT.isNull)
-            .orderBy(BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD, BID_NOTICES.ID)
+            // 여러 결과가 같은 공고들을 함께 확인해도 항상 공고 ID가 작은 순서로 잠가 교착을 피한다.
+            .orderBy(BID_NOTICES.ID)
             .forUpdate()
             .fetch()
             .associate { row ->

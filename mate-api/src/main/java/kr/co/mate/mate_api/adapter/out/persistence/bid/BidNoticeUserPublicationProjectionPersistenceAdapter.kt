@@ -14,9 +14,8 @@ class BidNoticeUserPublicationProjectionPersistenceAdapter internal constructor(
      * 앞 단계에서 실제 수집이 끝났다고 확인한 기록을 공고별로 잠근 뒤 한 번에 반영한다.
      *
      * @param facts 공고별 필수 수집이 실제로 끝났음을 확인한 기록 목록
+     * @return 입력 공고 중 이번 처리 뒤 사용자에게 공개 중인 공고 ID
      */
     @Transactional
-    override fun project(facts: List<BidNoticeUserPublicationFact>) {
-        store.project(facts)
-    }
+    override fun project(facts: List<BidNoticeUserPublicationFact>): Set<Long> = store.project(facts)
 }

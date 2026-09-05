@@ -211,6 +211,44 @@ class AccountNotificationPersistenceAdapterTest {
         assertThat(port.findPage(AccountNotificationPageReadQuery(otherAccountId, 0, 20, false)).totalElements).isEqualTo(1)
     }
 
+    @Test
+    fun `bid notice notification types satisfy the database constraint and preserve stored display values`() {
+        val types =
+            listOf(
+                AccountNotificationType.BID_NOTICE_CORRECTED,
+                AccountNotificationType.BID_NOTICE_REANNOUNCED,
+                AccountNotificationType.BID_NOTICE_RESULT_COMPLETED,
+            )
+
+        types.forEachIndexed { index, type ->
+            port.insert(
+                AccountNotificationInsertCommand(
+                    accountIds = setOf(accountId),
+                    type = type,
+                    resourceId = 500L + index,
+                    createdAt = NOW.plusSeconds(index.toLong()),
+                    deduplicationKey = "bid-notice-contract:${type.name}",
+                    titleSnapshot = "${type.name} 제목",
+                    bodySnapshot = "${type.name} 본문",
+                    actionPathSnapshot = "/bid-notices/${500L + index}",
+                ),
+            )
+        }
+
+        val notifications = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false)).content
+
+        assertThat(notifications.map { it.type }).containsExactlyElementsOf(types.reversed())
+        assertThat(notifications.map { it.titleSnapshot }).containsExactlyElementsOf(types.reversed().map { "${it.name} 제목" })
+        assertThat(notifications.map { it.bodySnapshot }).containsExactlyElementsOf(types.reversed().map { "${it.name} 본문" })
+        assertThat(notifications.map { it.actionPathSnapshot })
+            .containsExactly("/bid-notices/502", "/bid-notices/501", "/bid-notices/500")
+
+        val corrected = notifications.single { it.type == AccountNotificationType.BID_NOTICE_CORRECTED }
+        assertThat(port.markRead(AccountNotificationMarkReadCommand(corrected.id, accountId, NOW.plusMinutes(1)))).isTrue()
+        assertThat(port.countUnread(accountId)).isEqualTo(2L)
+        assertThat(port.findById(corrected.id)?.type).isEqualTo(AccountNotificationType.BID_NOTICE_CORRECTED)
+    }
+
     private companion object {
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-26T00:00:00Z")
     }

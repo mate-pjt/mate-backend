@@ -3,7 +3,7 @@ package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
 /**
  * 나라장터 source payload 정규화 전 검사에서 사용하는 오류 코드다.
  *
- * batch 오류는 page 전체를 실패시킬 수 있고, item 오류는 해당 item만 제외하고 나머지 item 처리를 계속한다.
+ * 응답 전체 오류는 현재 페이지 처리를 실패시킬 수 있고, 공고별 오류는 해당 공고만 제외하고 나머지 공고 처리를 계속한다.
  */
 enum class NaraBidNoticeListParseErrorCode {
     INVALID_ENVELOPE,
@@ -13,6 +13,8 @@ enum class NaraBidNoticeListParseErrorCode {
     MISSING_BID_NOTICE_ORDER,
     BUSINESS_TYPE_MISMATCH,
     INVALID_NOTICE_KIND,
+    INVALID_REANNOUNCEMENT_FLAG,
+    INVALID_PREVIOUS_BID_NOTICE_NO,
     INVALID_CHANGE_REASON,
     INVALID_SOURCE_VERSION,
     INVALID_DATE_TIME,

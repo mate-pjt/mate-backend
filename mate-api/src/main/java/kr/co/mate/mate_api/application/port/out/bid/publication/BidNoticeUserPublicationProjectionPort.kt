@@ -16,8 +16,9 @@ fun interface BidNoticeUserPublicationProjectionPort {
      * 공고 ID, 수집 실행 ID, 필수 수집 종류와 원본 기록의 조합이 올바르지 않거나 필수 수집 기록이 없으면 전체 입력을 반영하지 않는다.
      *
      * @param facts 원본 수집 기록을 확인한 뒤 공고별로 확정한 실제 시도 완료 목록
+     * @return 입력 공고 중 이번 처리 뒤 현재 공개 상태인 공고 ID. 같은 완료 요청을 다시 처리한 경우도 포함한다.
      */
-    fun project(facts: List<BidNoticeUserPublicationFact>)
+    fun project(facts: List<BidNoticeUserPublicationFact>): Set<Long>
 }
 
 /**

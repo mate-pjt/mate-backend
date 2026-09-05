@@ -131,15 +131,75 @@ class AccountNotificationControllerTest {
             .andExpect(jsonPath("$.data.content[0].actionPath").value("/companies/20"))
     }
 
+    @Test
+    fun `notification list serializes every bid notice type with its stored display values`() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+        val types =
+            listOf(
+                AccountNotificationType.BID_NOTICE_CORRECTED,
+                AccountNotificationType.BID_NOTICE_REANNOUNCED,
+                AccountNotificationType.BID_NOTICE_RESULT_COMPLETED,
+            )
+        doAnswer {
+            AccountNotificationPageResult(
+                types.mapIndexed { index, type ->
+                    notification(
+                        type = type,
+                        resourceId = 700L + index,
+                        title = "${type.name} 제목",
+                        body = "${type.name} 본문",
+                        actionPath = "/bid-notices/${700L + index}",
+                    )
+                },
+                0,
+                20,
+                types.size.toLong(),
+                types.size.toLong(),
+            )
+        }.`when`(useCase).findPage(anyPageQuery())
+        doAnswer {
+            notification(
+                readAt = NOW,
+                type = AccountNotificationType.BID_NOTICE_RESULT_COMPLETED,
+                resourceId = 702L,
+                title = "개찰 결과가 공개되었습니다",
+                body = "도로 보수 공사",
+                actionPath = "/bid-notices/702",
+            )
+        }.`when`(useCase).markRead(anyReadCommand())
+
+        val result = mockMvc.perform(get("/api/v1/me/notifications").header(HttpHeaders.AUTHORIZATION, "Bearer token"))
+
+        types.forEachIndexed { index, type ->
+            result
+                .andExpect(jsonPath("$.data.content[$index].type").value(type.name))
+                .andExpect(jsonPath("$.data.content[$index].resourceId").value(700 + index))
+                .andExpect(jsonPath("$.data.content[$index].title").value("${type.name} 제목"))
+                .andExpect(jsonPath("$.data.content[$index].body").value("${type.name} 본문"))
+                .andExpect(jsonPath("$.data.content[$index].actionPath").value("/bid-notices/${700 + index}"))
+        }
+        mockMvc
+            .perform(patch("/api/v1/me/notifications/10/read").header(HttpHeaders.AUTHORIZATION, "Bearer token"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.type").value("BID_NOTICE_RESULT_COMPLETED"))
+            .andExpect(jsonPath("$.data.resourceId").value(702))
+            .andExpect(jsonPath("$.data.title").value("개찰 결과가 공개되었습니다"))
+            .andExpect(jsonPath("$.data.body").value("도로 보수 공사"))
+            .andExpect(jsonPath("$.data.actionPath").value("/bid-notices/702"))
+            .andExpect(jsonPath("$.data.readAt").value("2026-08-26T00:00:00Z"))
+    }
+
     private fun notification(
         readAt: OffsetDateTime? = null,
+        type: AccountNotificationType = AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_APPROVED,
+        resourceId: Long = 20L,
         title: String? = null,
         body: String? = null,
         actionPath: String? = null,
     ) = AccountNotificationResult(
         10L,
-        AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_APPROVED,
-        20L,
+        type,
+        resourceId,
         title,
         body,
         actionPath,

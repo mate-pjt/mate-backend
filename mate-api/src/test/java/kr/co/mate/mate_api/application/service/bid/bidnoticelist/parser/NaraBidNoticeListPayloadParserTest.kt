@@ -10,6 +10,8 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_NOTICE_KIND
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_NUMBER
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_OFFICIAL_DISPLAY_METADATA
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_PREVIOUS_BID_NOTICE_NO
+import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_REANNOUNCEMENT_FLAG
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.INVALID_SOURCE_VERSION
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.ITEM_NOT_OBJECT
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_NO
@@ -406,6 +408,47 @@ class NaraBidNoticeListPayloadParserTest {
         assertThat(item.status).isEqualTo(BidNoticeStatus.MODIFIED)
         assertThat(item.noticeChangedAt).isEqualTo(OffsetDateTime.parse("2026-08-11T14:30:00+09:00"))
         assertThat(item.changeReason).isEqualTo("원문 정정 사유")
+    }
+
+    @Test
+    @DisplayName("공식 재공고 여부와 정규화한 이전 공고번호를 parsed item에 보존한다")
+    fun parse_officialReannouncement_preservesHistoryMetadata() {
+        val result =
+            parseConstruction(
+                successPayload(
+                    """
+                    "items":{"item":[
+                      ${validItem("2026000002", "00", extraFields = """"reNtceYn":"Y","befBidBbancNo":" 2026000001 """")}
+                    ]}
+                    """,
+                ),
+            )
+
+        assertThat(result.itemFailures).isEmpty()
+        assertThat(result.parsedItems.single().isReannouncement).isTrue()
+        assertThat(result.parsedItems.single().previousBidNoticeNo).isEqualTo("2026000001")
+    }
+
+    @Test
+    @DisplayName("잘못된 재공고 여부와 이전 공고번호는 각각 item 실패로 격리한다")
+    fun parse_invalidReannouncementMetadata_isolatesItemFailures() {
+        val result =
+            parseConstruction(
+                successPayload(
+                    """
+                    "items":{"item":[
+                      ${validItem("2026000001", "00", extraFields = """"reNtceYn":"YES"""")},
+                      ${validItem("2026000002", "00", extraFields = """"befBidBbancNo":"2026 000001"""")},
+                      ${validItem("2026000004", "00", extraFields = """"reNtceYn":true""")},
+                      ${validItem("2026000003", "00")}
+                    ]}
+                    """,
+                ),
+            )
+
+        assertThat(result.itemFailures.map { it.errorCode })
+            .containsExactly(INVALID_REANNOUNCEMENT_FLAG, INVALID_PREVIOUS_BID_NOTICE_NO, INVALID_REANNOUNCEMENT_FLAG)
+        assertThat(result.parsedItems.single().bidNtceNo).isEqualTo("2026000003")
     }
 
     @Test

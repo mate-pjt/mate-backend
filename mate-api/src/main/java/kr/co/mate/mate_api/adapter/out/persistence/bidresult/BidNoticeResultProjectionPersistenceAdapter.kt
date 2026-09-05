@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPro
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultScalarNoRowsCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultScalarProjectionCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultProjectionApplyResult
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultProjectionOutcome
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultSemanticGroup
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultOpeningProgress
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
@@ -13,73 +14,96 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
 
-/** source별 최신성과 독립된 업무 상태 전이 규칙을 적용해 scalar 결과와 정상 0건을 저장한다. */
+/** 한 건의 결과 원문이 기존 저장값보다 최신인지 확인하고 공개 상태 변경이나 정상 0건을 저장한다. */
 @Repository
 class BidNoticeResultProjectionPersistenceAdapter(
     private val dsl: DSLContext,
     private val sourceStateStore: BidNoticeResultScalarSourceStateStore,
 ) : BidNoticeResultProjectionPort {
-    override fun apply(command: BidNoticeResultScalarProjectionCommand): BidNoticeResultProjectionApplyResult {
+    override fun apply(command: BidNoticeResultScalarProjectionCommand): BidNoticeResultProjectionOutcome {
         val evidence = evidence(command, HAS_ROWS)
         if (command is BidNoticeResultScalarProjectionCommand.Rebid) {
+            // 재입찰 원문은 새 미공개 실행이 아니라 직전 실행을 처음 REBID로 바꾼 경우에만 그 직전 결과를 알린다.
             val previousStatus = lockResultStatus(command.previousBidResultId)
-            return sourceStateStore.apply(command.previousBidResultId, evidence) {
-                val projectedResultId = resolveResult(command)
-                applyProjection(projectedResultId, command)
-                applyPreviousRebidStatus(command, previousStatus)
+            var completedResultIds = emptySet<Long>()
+            val decision =
+                sourceStateStore.apply(command.previousBidResultId, evidence) {
+                    val projectedResult = resolveResult(command)
+                    applyProjection(projectedResult.id, command)
+                    applyPreviousRebidStatus(command, previousStatus)
+                    if (previousStatus == RESULT_NOT_PUBLISHED) {
+                        completedResultIds = setOf(command.previousBidResultId)
+                    }
+                }
+            return BidNoticeResultProjectionOutcome(decision, completedResultIds)
+        }
+        val projectedResult = resolveResult(command)
+        var completedResultIds = emptySet<Long>()
+        val decision =
+            sourceStateStore.apply(projectedResult.id, evidence) {
+                val change = applyProjection(projectedResult.id, command)
+                if (isFirstPublicResult(projectedResult.inserted, change)) {
+                    completedResultIds = setOf(projectedResult.id)
+                }
             }
-        }
-        val projectedResultId = resolveResult(command)
-        return sourceStateStore.apply(projectedResultId, evidence) {
-            applyProjection(projectedResultId, command)
-        }
+        return BidNoticeResultProjectionOutcome(decision, completedResultIds)
     }
 
-    override fun applyNoRows(command: BidNoticeResultScalarNoRowsCommand): BidNoticeResultProjectionApplyResult {
-        if (command.bidResultIds.isEmpty()) return BidNoticeResultProjectionApplyResult.APPLIED
+    override fun applyNoRows(command: BidNoticeResultScalarNoRowsCommand): BidNoticeResultProjectionOutcome {
+        if (command.bidResultIds.isEmpty()) {
+            return BidNoticeResultProjectionOutcome(BidNoticeResultProjectionApplyResult.APPLIED)
+        }
         var aggregate = BidNoticeResultProjectionApplyResult.DUPLICATE
         command.bidResultIds.distinct().sorted().forEach { resultId ->
             lockResultStatus(resultId)
             val decision = sourceStateStore.apply(resultId, evidence(command, NO_ROWS)) { applyNoRowsStatus(resultId, command) }
             aggregate = combine(aggregate, decision)
         }
-        return aggregate
+        return BidNoticeResultProjectionOutcome(aggregate)
     }
 
-    private fun resolveResult(command: BidNoticeResultScalarProjectionCommand): Long {
-        dsl
-            .insertInto(BID_NOTICE_RESULTS)
-            .set(BID_NOTICE_RESULTS.BID_NOTICE_ID, command.resultKey.bidNoticeId)
-            .set(BID_NOTICE_RESULTS.BID_CLSFC_NO, command.resultKey.bidClassificationNo)
-            .set(BID_NOTICE_RESULTS.RBID_NO, command.resultKey.rebidNo)
-            .set(BID_NOTICE_RESULTS.RESULT_STATUS, initialStatus(command))
-            .set(BID_NOTICE_RESULTS.CREATED_AT, command.observedAt)
-            .set(BID_NOTICE_RESULTS.UPDATED_AT, command.observedAt)
-            .onConflictDoNothing()
-            .execute()
-        return dsl
-            .select(BID_NOTICE_RESULTS.ID)
-            .from(BID_NOTICE_RESULTS)
-            .where(BID_NOTICE_RESULTS.BID_NOTICE_ID.eq(command.resultKey.bidNoticeId))
-            .and(BID_NOTICE_RESULTS.BID_CLSFC_NO.eq(command.resultKey.bidClassificationNo))
-            .and(BID_NOTICE_RESULTS.RBID_NO.eq(command.resultKey.rebidNo))
-            .and(BID_NOTICE_RESULTS.DELETED_AT.isNull)
-            .forUpdate()
-            .fetchOne(BID_NOTICE_RESULTS.ID)
-            ?: persistenceError("BID_RESULT 실행을 생성하거나 잠글 수 없습니다.")
+    /** 신규 여부를 상태와 함께 보존해 처음부터 공개 상태로 생긴 실행도 완료 대상으로 판단할 수 있게 한다. */
+    private fun resolveResult(command: BidNoticeResultScalarProjectionCommand): ResolvedResult {
+        val inserted =
+            dsl
+                .insertInto(BID_NOTICE_RESULTS)
+                .set(BID_NOTICE_RESULTS.BID_NOTICE_ID, command.resultKey.bidNoticeId)
+                .set(BID_NOTICE_RESULTS.BID_CLSFC_NO, command.resultKey.bidClassificationNo)
+                .set(BID_NOTICE_RESULTS.RBID_NO, command.resultKey.rebidNo)
+                .set(BID_NOTICE_RESULTS.RESULT_STATUS, initialStatus(command))
+                .set(BID_NOTICE_RESULTS.CREATED_AT, command.observedAt)
+                .set(BID_NOTICE_RESULTS.UPDATED_AT, command.observedAt)
+                .onConflictDoNothing()
+                .execute() == 1
+        val resultId =
+            dsl
+                .select(BID_NOTICE_RESULTS.ID)
+                .from(BID_NOTICE_RESULTS)
+                .where(BID_NOTICE_RESULTS.BID_NOTICE_ID.eq(command.resultKey.bidNoticeId))
+                .and(BID_NOTICE_RESULTS.BID_CLSFC_NO.eq(command.resultKey.bidClassificationNo))
+                .and(BID_NOTICE_RESULTS.RBID_NO.eq(command.resultKey.rebidNo))
+                .and(BID_NOTICE_RESULTS.DELETED_AT.isNull)
+                .forUpdate()
+                .fetchOne(BID_NOTICE_RESULTS.ID)
+                ?: persistenceError("BID_RESULT 실행을 생성하거나 잠글 수 없습니다.")
+        return ResolvedResult(resultId, inserted)
     }
 
+    /**
+     * 잠근 결과의 이전 상태와 원문 종류로 다음 상태를 정해 저장한다.
+     * 반환한 전후 상태는 미공개 결과가 이번 저장으로 처음 공개됐는지 판단하는 데 사용한다.
+     */
     private fun applyProjection(
         resultId: Long,
         command: BidNoticeResultScalarProjectionCommand,
-    ) {
+    ): ResultStatusChange {
         val currentStatus = lockResultStatus(resultId)
         val nextStatus = nextStatus(currentStatus, command)
         if (command is BidNoticeResultScalarProjectionCommand.OpeningSummary &&
             openingStatus(command.progress) == RESULT_OPENED &&
             currentStatus in TERMINAL_STATUSES
         ) {
-            return
+            return ResultStatusChange(currentStatus, currentStatus)
         }
         val update = dsl.update(BID_NOTICE_RESULTS).set(BID_NOTICE_RESULTS.UPDATED_AT, command.observedAt)
         val affected =
@@ -129,7 +153,17 @@ class BidNoticeResultProjectionPersistenceAdapter(
                         .execute()
             }
         if (affected != 1) persistenceError("BID_RESULT scalar projection 반영 건수가 올바르지 않습니다.")
+        return ResultStatusChange(currentStatus, nextStatus)
     }
+
+    /**
+     * 결과가 새로 생겼거나 이전 상태가 미공개이고, 저장 뒤 사용자가 볼 수 있는 상태가 됐을 때만 true다.
+     * 이미 공개된 실행의 낙찰·유찰·재입찰 보강은 다시 알리지 않기 위해 false로 남긴다.
+     */
+    private fun isFirstPublicResult(
+        inserted: Boolean,
+        change: ResultStatusChange,
+    ): Boolean = (inserted || change.before == RESULT_NOT_PUBLISHED) && change.after in PUBLIC_STATUSES
 
     private fun nextStatus(
         current: String,
@@ -275,5 +309,16 @@ class BidNoticeResultProjectionPersistenceAdapter(
         const val RESULT_UNSUCCESSFUL = "UNSUCCESSFUL"
         const val RESULT_REBID = "REBID"
         val TERMINAL_STATUSES = setOf(RESULT_AWARDED, RESULT_UNSUCCESSFUL, RESULT_REBID)
+        val PUBLIC_STATUSES = setOf(RESULT_OPENED, RESULT_AWARDED, RESULT_UNSUCCESSFUL, RESULT_REBID)
     }
+
+    private data class ResolvedResult(
+        val id: Long,
+        val inserted: Boolean,
+    )
+
+    private data class ResultStatusChange(
+        val before: String,
+        val after: String,
+    )
 }

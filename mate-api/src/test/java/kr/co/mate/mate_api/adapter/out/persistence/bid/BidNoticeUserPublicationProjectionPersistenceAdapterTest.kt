@@ -70,10 +70,10 @@ class BidNoticeUserPublicationProjectionPersistenceAdapterTest {
                 fact(noticeId, PURCHASE_ITEM, UNKNOWN, PURCHASE_ITEM_TARGET, runId, at(13)),
             )
 
-        projectionPort.project(facts.dropLast(1))
+        assertThat(projectionPort.project(facts.dropLast(1))).isEmpty()
         assertThat(publicationTime(noticeId)).isNull()
 
-        projectionPort.project(listOf(facts.last()))
+        assertThat(projectionPort.project(listOf(facts.last()))).containsExactly(noticeId)
 
         assertThat(requirementOutcomes(noticeId))
             .containsEntry("LICENSE_LIMIT", "HAS_ROWS")
@@ -94,17 +94,19 @@ class BidNoticeUserPublicationProjectionPersistenceAdapterTest {
                 fact(noticeId, PARTICIPATION_REGION, NO_ROWS, ENRICHMENT_STATUS, firstRunId, at(11)),
                 fact(noticeId, BASE_AMOUNT, UNKNOWN, SOURCE_PAYLOAD_JOB, firstRunId, at(12)),
             )
-        projectionPort.project(firstFacts)
+        assertThat(projectionPort.project(firstFacts)).containsExactly(noticeId)
         val beforeReplay = requirements(noticeId)
         val publishedAt = publicationTime(noticeId)
 
-        projectionPort.project(
-            listOf(
-                fact(noticeId, LICENSE_LIMIT, FAILED, ENRICHMENT_STATUS, laterRunId, at(20)),
-                fact(noticeId, PARTICIPATION_REGION, UNKNOWN, ENRICHMENT_STATUS, laterRunId, at(21)),
-                fact(noticeId, BASE_AMOUNT, HAS_ROWS, BASE_AMOUNT_TARGET, laterRunId, at(22)),
+        assertThat(
+            projectionPort.project(
+                listOf(
+                    fact(noticeId, LICENSE_LIMIT, FAILED, ENRICHMENT_STATUS, laterRunId, at(20)),
+                    fact(noticeId, PARTICIPATION_REGION, UNKNOWN, ENRICHMENT_STATUS, laterRunId, at(21)),
+                    fact(noticeId, BASE_AMOUNT, HAS_ROWS, BASE_AMOUNT_TARGET, laterRunId, at(22)),
+                ),
             ),
-        )
+        ).containsExactly(noticeId)
 
         assertThat(requirements(noticeId)).isEqualTo(beforeReplay)
         assertThat(publicationTime(noticeId)).isEqualTo(publishedAt)

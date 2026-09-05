@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bidresult
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultWholeSetPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultWholeSetFinalizeCommand
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultWholeSetFinalizeResult
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultWholeSetOutcome
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultSemanticGroup
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_COLLECTION_TARGETS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_COLLECTION_TARGET_RESULTS
@@ -15,7 +16,7 @@ import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
 
-/** target lock 아래 page 완결성을 판정하고 의미 그룹별 whole-set writer를 호출한다. */
+/** 수집 대상을 잠근 상태에서 모든 페이지가 준비됐는지 확인하고 자료 종류에 맞는 전체 목록을 저장한다. */
 @Repository
 class BidNoticeResultWholeSetPersistenceAdapter(
     private val dsl: DSLContext,
@@ -23,9 +24,9 @@ class BidNoticeResultWholeSetPersistenceAdapter(
     private val reserveWriter: BidNoticeResultReserveWholeSetWriter,
     private val stateStore: BidNoticeResultWholeSetStateStore,
 ) : BidNoticeResultWholeSetPort {
-    override fun finalizeIfReady(command: BidNoticeResultWholeSetFinalizeCommand): BidNoticeResultWholeSetFinalizeResult {
+    override fun finalizeIfReady(command: BidNoticeResultWholeSetFinalizeCommand): BidNoticeResultWholeSetOutcome {
         val group = command.sourceOperation.semanticGroup
-        if (group !in WHOLE_SET_GROUPS) return BidNoticeResultWholeSetFinalizeResult.NOT_APPLICABLE
+        if (group !in WHOLE_SET_GROUPS) return outcome(BidNoticeResultWholeSetFinalizeResult.NOT_APPLICABLE)
         val target =
             dsl
                 .selectFrom(BID_NOTICE_RESULT_COLLECTION_TARGETS)
@@ -34,28 +35,30 @@ class BidNoticeResultWholeSetPersistenceAdapter(
                 .fetchOne() ?: persistenceError("whole-set target을 찾을 수 없습니다.")
         val targetId = required(target.id, "whole-set target ID가 없습니다.")
         if (target.sourceOperation != command.sourceOperation.name) persistenceError("whole-set target operation이 다릅니다.")
-        val expected = target.expectedPayloadCount ?: return BidNoticeResultWholeSetFinalizeResult.WAITING
+        val expected = target.expectedPayloadCount ?: return outcome(BidNoticeResultWholeSetFinalizeResult.WAITING)
         val pages = loadPages(command.targetId)
-        pageReadiness(pages, expected)?.let { return it }
+        pageReadiness(pages, expected)?.let { return outcome(it) }
 
         val statuses = pages.map { it.envelopeStatus }.toSet()
         if (statuses == setOf(NO_ROWS)) {
             if (pages.size != 1 || pages.single().reportedTotalCount != 0) {
-                return BidNoticeResultWholeSetFinalizeResult.CONTRACT_CONFLICT
+                return outcome(BidNoticeResultWholeSetFinalizeResult.CONTRACT_CONFLICT)
             }
-            return stateStore.applyNoRows(resultIds(targetId, target.bidResultId), command, pages.single().fetchedAt)
+            return outcome(stateStore.applyNoRows(resultIds(targetId, target.bidResultId), command, pages.single().fetchedAt))
         }
-        if (statuses != setOf(HAS_ROWS)) return BidNoticeResultWholeSetFinalizeResult.CONTRACT_CONFLICT
+        if (statuses != setOf(HAS_ROWS)) return outcome(BidNoticeResultWholeSetFinalizeResult.CONTRACT_CONFLICT)
         val totalCounts = pages.map { it.reportedTotalCount }.toSet()
         if (totalCounts.size != 1 || pages.sumOf { it.succeededCount } != totalCounts.single()) {
-            return BidNoticeResultWholeSetFinalizeResult.CONTRACT_CONFLICT
+            return outcome(BidNoticeResultWholeSetFinalizeResult.CONTRACT_CONFLICT)
         }
         return when (group) {
             BidNoticeResultSemanticGroup.PARTICIPANT -> participantWriter.finalize(target.bidResultId, command)
             BidNoticeResultSemanticGroup.RESERVE_PRICE -> reserveWriter.finalize(command)
-            else -> BidNoticeResultWholeSetFinalizeResult.NOT_APPLICABLE
+            else -> outcome(BidNoticeResultWholeSetFinalizeResult.NOT_APPLICABLE)
         }
     }
+
+    private fun outcome(decision: BidNoticeResultWholeSetFinalizeResult) = BidNoticeResultWholeSetOutcome(decision)
 
     private fun pageReadiness(
         pages: List<PageEvidence>,

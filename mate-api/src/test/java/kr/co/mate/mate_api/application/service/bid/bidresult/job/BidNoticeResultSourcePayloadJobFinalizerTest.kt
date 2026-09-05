@@ -14,8 +14,10 @@ import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeR
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.model.BidNoticeResultExecutionKey
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultLockedTarget
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultProjectionApplyResult
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultProjectionOutcome
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultSourcePayloadRecord
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultWholeSetFinalizeResult
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultWholeSetOutcome
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
@@ -24,6 +26,7 @@ import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultSour
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultTargetStage
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultEnvelopeStatus
 import kr.co.mate.mate_api.application.service.bid.bidresult.parser.NaraBidResultOpeningProgress
+import kr.co.mate.mate_api.application.service.bid.noticeevent.BidNoticeResultAlertEventRecordingService
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureContext
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -52,6 +55,7 @@ class BidNoticeResultSourcePayloadJobFinalizerTest {
     private val projectionPort = mock(BidNoticeResultProjectionPort::class.java)
     private val discoveryPort = mock(BidNoticeResultSummaryDiscoveryPort::class.java)
     private val wholeSetPort = mock(BidNoticeResultWholeSetPort::class.java)
+    private val alertEventRecordingService = mock(BidNoticeResultAlertEventRecordingService::class.java)
     private val commandMapper = mock(BidNoticeResultPersistenceCommandMapper::class.java)
     private val fingerprint = mock(BidNoticeResultContentFingerprint::class.java)
     private val finalizer =
@@ -63,6 +67,7 @@ class BidNoticeResultSourcePayloadJobFinalizerTest {
             projectionPort,
             discoveryPort,
             wholeSetPort,
+            alertEventRecordingService,
             commandMapper,
             fingerprint,
         )
@@ -112,6 +117,8 @@ class BidNoticeResultSourcePayloadJobFinalizerTest {
         `when`(commandMapper.noticeKeys(page)).thenReturn(emptySet())
         `when`(contextPort.findActiveNoticesForUpdate(emptySet())).thenReturn(emptyMap())
         `when`(commandMapper.map(source, page, null, emptyMap(), NOW)).thenReturn(resolved)
+        `when`(projectionPort.apply(projection))
+            .thenReturn(BidNoticeResultProjectionOutcome(BidNoticeResultProjectionApplyResult.APPLIED, emptySet()))
         val completeCommand =
             NaraSourcePayloadJobCompleteCommand(
                 claim.jobId,
@@ -149,10 +156,11 @@ class BidNoticeResultSourcePayloadJobFinalizerTest {
         stubLocked(source, target, page, resolved, itemCount = 0)
         `when`(contextPort.findTargetResultIdsForUpdate(target.id)).thenReturn(emptyList())
         `when`(fingerprint.create(listOf("SCALAR_NO_ROWS", operation, target.id, emptyList<Long>()))).thenReturn(FP)
-        `when`(projectionPort.applyNoRows(noRows)).thenReturn(BidNoticeResultProjectionApplyResult.APPLIED)
+        `when`(projectionPort.applyNoRows(noRows))
+            .thenReturn(BidNoticeResultProjectionOutcome(BidNoticeResultProjectionApplyResult.APPLIED, emptySet()))
         `when`(jobPort.complete(complete)).thenReturn(true)
         `when`(wholeSetPort.finalizeIfReady(BidNoticeResultWholeSetFinalizeCommand(target.id, operation, NOW)))
-            .thenReturn(BidNoticeResultWholeSetFinalizeResult.NOT_APPLICABLE)
+            .thenReturn(BidNoticeResultWholeSetOutcome(BidNoticeResultWholeSetFinalizeResult.NOT_APPLICABLE, emptySet()))
         `when`(contextPort.markTargetNoData(target.id, NOW)).thenReturn(true)
 
         assertThat(finalizer.finalize(claim(0), prepared)).isTrue()
@@ -174,10 +182,36 @@ class BidNoticeResultSourcePayloadJobFinalizerTest {
         stubLocked(source, target, page, resolved, itemCount = 0)
         `when`(jobPort.complete(complete)).thenReturn(true)
         `when`(wholeSetPort.finalizeIfReady(BidNoticeResultWholeSetFinalizeCommand(target.id, operation, NOW)))
-            .thenReturn(BidNoticeResultWholeSetFinalizeResult.CONTRACT_CONFLICT)
+            .thenReturn(BidNoticeResultWholeSetOutcome(BidNoticeResultWholeSetFinalizeResult.CONTRACT_CONFLICT, emptySet()))
 
         assertThat(assertThrows<NaraSourcePayloadJobPermanentException> { finalizer.finalize(claim(0), prepared) }.message)
             .contains("완결성 계약")
+    }
+
+    @Test
+    fun `scalar와 전체 저장에서 같은 완료 ID가 나오면 중복을 제거해 한 번 기록한다`() {
+        val operation = BidNoticeResultSourceOperation.GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT
+        val source = directSource(operation, itemCount = 1)
+        val target = lockedTarget(operation, resultId = 77)
+        val page = directPage(operation, NaraBidResultEnvelopeStatus.HAS_ROWS, classification = "1", rebid = "001")
+        val prepared = BidNoticeResultSourcePayloadPreparedResult(source.id, 1, page, NOW)
+        val first = openingProjection(source)
+        val second = first.copy(sourceItemIndex = 1, resultKey = first.resultKey.copy(bidClassificationNo = "2"))
+        val resolved = BidNoticeResultResolvedPage(mock(BidNoticeResultPageEvidenceCommand::class.java), listOf(first, second), 1, 0, 0)
+        val complete =
+            NaraSourcePayloadJobCompleteCommand(1, claim(1).processingToken, NaraSourcePayloadJobStatus.PROCESSED, 1, 1, 0, 0, NOW)
+        stubLocked(source, target, page, resolved, itemCount = 1)
+        `when`(projectionPort.apply(first))
+            .thenReturn(BidNoticeResultProjectionOutcome(BidNoticeResultProjectionApplyResult.APPLIED, setOf(101, 102)))
+        `when`(projectionPort.apply(second))
+            .thenReturn(BidNoticeResultProjectionOutcome(BidNoticeResultProjectionApplyResult.APPLIED, setOf(102)))
+        `when`(jobPort.complete(complete)).thenReturn(true)
+        `when`(wholeSetPort.finalizeIfReady(BidNoticeResultWholeSetFinalizeCommand(target.id, operation, NOW)))
+            .thenReturn(BidNoticeResultWholeSetOutcome(BidNoticeResultWholeSetFinalizeResult.APPLIED, setOf(102, 103)))
+
+        assertThat(finalizer.finalize(claim(1), prepared)).isTrue()
+
+        verify(alertEventRecordingService).recordCompletedResults(setOf(101, 102, 103), NOW)
     }
 
     @Test

@@ -147,6 +147,22 @@ class NaraBidNoticeUpsertCommandMapperTest {
     }
 
     @Test
+    @DisplayName("검증된 재공고 이력 값을 저장 command에 그대로 전달한다")
+    fun toCommand_reannouncementMetadata_preservesNormalizedValues() {
+        val command =
+            parsedItem(
+                bidNtceNo = "20260623-RE",
+                bidNtceOrd = "00",
+                noticeName = "재공고",
+                isReannouncement = true,
+                previousBidNoticeNo = "20260623-ORIGINAL",
+            ).toUpsertCommand()
+
+        assertThat(command.isReannouncement).isTrue()
+        assertThat(command.previousBidNoticeNo).isEqualTo("20260623-ORIGINAL")
+    }
+
+    @Test
     @DisplayName("여러 parsed item을 같은 순서의 upsert command 목록으로 변환한다")
     fun toCommands_parsedItems_preservesOrder() {
         val first = parsedItem(bidNtceNo = "A", bidNtceOrd = "00", noticeName = "첫 번째")
@@ -261,6 +277,8 @@ class NaraBidNoticeUpsertCommandMapperTest {
         status: BidNoticeStatus = BidNoticeStatus.NORMAL,
         noticeChangedAt: OffsetDateTime? = null,
         changeReason: String? = null,
+        isReannouncement: Boolean = false,
+        previousBidNoticeNo: String? = null,
     ): NaraBidNoticeListParsedItem =
         NaraBidNoticeListParsedItem(
             itemIndex = 0,
@@ -276,6 +294,8 @@ class NaraBidNoticeUpsertCommandMapperTest {
             status = status,
             noticeChangedAt = noticeChangedAt,
             changeReason = changeReason,
+            isReannouncement = isReannouncement,
+            previousBidNoticeNo = previousBidNoticeNo,
             sourceItemKey = "$bidNtceNo:$bidNtceOrd",
             rawItemJson =
                 rawItemJson(

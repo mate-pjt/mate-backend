@@ -1,7 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bidresult
 
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultWholeSetFinalizeCommand
-import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultWholeSetFinalizeResult
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultWholeSetOutcome
 import kr.co.mate.mate_api.application.service.bid.bidresult.job.BidNoticeResultContentFingerprint
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.generated.jooq.tables.records.BidNoticeResultParticipantStagingRowsRecord
@@ -12,17 +12,25 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.springframework.stereotype.Component
 
-/** participant staging을 증거 순서로 정렬해 최종 순번을 부여하고 전체 목록을 교체한다. */
+/** 여러 페이지에서 모은 참가자를 원문 순서로 정렬해 최종 순위를 매기고 해당 결과의 참가자 전체를 교체한다. */
 @Component
 class BidNoticeResultParticipantWholeSetWriter(
     private val dsl: DSLContext,
     private val fingerprint: BidNoticeResultContentFingerprint,
     private val stateStore: BidNoticeResultWholeSetStateStore,
 ) {
+    /**
+     * 모든 참가자 페이지가 준비된 결과 ID에 순위를 부여해 참가자 전체 목록을 저장한다.
+     *
+     * @param bidResultId 참가자 목록이 속한 공고 결과 ID
+     * @param command 수집 대상, 원문 종류와 실제 반영 시각
+     * @return 전체 목록 적용 결론. 참가자 목록만으로는 개찰 결과 완료 ID를 만들지 않는다.
+     * @throws NaraSourcePayloadJobPermanentException 같은 위치의 참가자가 중복되거나 같은 시각의 내용이 다를 때
+     */
     fun finalize(
         bidResultId: Long?,
         command: BidNoticeResultWholeSetFinalizeCommand,
-    ): BidNoticeResultWholeSetFinalizeResult {
+    ): BidNoticeResultWholeSetOutcome {
         val resultId = bidResultId ?: persistenceError("participant target의 result ID가 없습니다.")
         val rows =
             dsl
@@ -39,7 +47,8 @@ class BidNoticeResultParticipantWholeSetWriter(
         }
         val version = rows.maxOf { required(it.sourceVersionAt, "participant version이 없습니다.") }
         val hash = fingerprint.create(rows.map(::fingerprintValues))
-        return stateStore.apply(resultId, command, version, hash) { replace(resultId, command, rows) }
+        val decision = stateStore.apply(resultId, command, version, hash) { replace(resultId, command, rows) }
+        return BidNoticeResultWholeSetOutcome(decision)
     }
 
     private fun replace(

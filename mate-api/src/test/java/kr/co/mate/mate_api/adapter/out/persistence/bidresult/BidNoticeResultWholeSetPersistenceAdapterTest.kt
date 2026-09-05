@@ -37,7 +37,8 @@ class BidNoticeResultWholeSetPersistenceAdapterTest {
 
         val result = port.finalizeIfReady(command(fixture.targetId))
 
-        assertThat(result).isEqualTo(BidNoticeResultWholeSetFinalizeResult.WAITING)
+        assertThat(result.decision).isEqualTo(BidNoticeResultWholeSetFinalizeResult.WAITING)
+        assertThat(result.completedResultIds).isEmpty()
         assertThat(activeParticipants(fixture.resultId)).isEmpty()
     }
 
@@ -48,7 +49,8 @@ class BidNoticeResultWholeSetPersistenceAdapterTest {
 
         val result = port.finalizeIfReady(command(fixture.targetId))
 
-        assertThat(result).isEqualTo(BidNoticeResultWholeSetFinalizeResult.BLOCKED_BY_PAGE_FAILURE)
+        assertThat(result.decision).isEqualTo(BidNoticeResultWholeSetFinalizeResult.BLOCKED_BY_PAGE_FAILURE)
+        assertThat(result.completedResultIds).isEmpty()
         assertThat(activeParticipants(fixture.resultId)).isEmpty()
     }
 
@@ -61,7 +63,8 @@ class BidNoticeResultWholeSetPersistenceAdapterTest {
 
         val result = port.finalizeIfReady(command(fixture.targetId))
 
-        assertThat(result).isEqualTo(BidNoticeResultWholeSetFinalizeResult.APPLIED)
+        assertThat(result.decision).isEqualTo(BidNoticeResultWholeSetFinalizeResult.APPLIED)
+        assertThat(result.completedResultIds).isEmpty()
         assertThat(activeParticipants(fixture.resultId)).containsExactly("첫 번째", "두 번째")
         assertThat(
             jdbcTemplate.queryForObject(
@@ -77,7 +80,8 @@ class BidNoticeResultWholeSetPersistenceAdapterTest {
     fun finalizeIfReady_sameVersionDifferentContent_throwsPermanentAndPreservesCurrentSet() {
         val fixture = fixture(expectedPages = 1, jobStatus = "PROCESSED")
         insertParticipantStaging(fixture, itemIndex = 0, name = "기존 업체")
-        assertThat(port.finalizeIfReady(command(fixture.targetId))).isEqualTo(BidNoticeResultWholeSetFinalizeResult.APPLIED)
+        assertThat(port.finalizeIfReady(command(fixture.targetId)).decision)
+            .isEqualTo(BidNoticeResultWholeSetFinalizeResult.APPLIED)
         jdbcTemplate.update(
             "UPDATE bid_notice_result_participant_staging_rows SET participant_name = '변경 업체' WHERE target_id = ?",
             fixture.targetId,
@@ -111,7 +115,7 @@ class BidNoticeResultWholeSetPersistenceAdapterTest {
             OPERATION.name,
         )
 
-        assertThat(port.finalizeIfReady(command(fixture.targetId)))
+        assertThat(port.finalizeIfReady(command(fixture.targetId)).decision)
             .isEqualTo(BidNoticeResultWholeSetFinalizeResult.APPLIED)
         assertThat(activeParticipants(fixture.resultId)).containsExactly("기존 업체")
         assertThat(
