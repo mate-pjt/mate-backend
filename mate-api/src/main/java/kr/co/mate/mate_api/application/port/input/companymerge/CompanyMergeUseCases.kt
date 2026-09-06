@@ -7,20 +7,42 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeManualSettingsDecision
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDecisionStatus
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposal
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponse
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpening
 import java.time.OffsetDateTime
 
 /** source 구성원이 회사 합치기 검토를 요청한다. */
 fun interface RequestCompanyMergeUseCase {
+    /**
+     * source의 실제 신청을 저장해 검토를 연다. 같은 신청의 재처리는 기존 저장 결과를 반환한다.
+     * @param command source 신청 권한 보유자와 case revision, 신청 메시지
+     * @return 실제 신청 후 source에게 허용된 case 상세
+     * @throws kr.co.mate.mate_api.global.exception.MateException 권한·revision·현재 상태가 유효하지 않으면 실패한다.
+     */
     fun request(command: RequestCompanyMergeCommand): CompanyMergeCaseResult
 }
 
 /** source 구성원과 verified reviewer가 자신의 범위에 맞는 case 상세를 조회한다. */
 fun interface GetCompanyMergeCaseUseCase {
+    /**
+     * source 자신의 절차 또는 target의 현재 개시 범위에 맞는 상세를 조회한다.
+     * @param query 조회 계정과 회사, 사건 ID
+     * @return 제안·응답·개시 요약과 허용된 상세. target의 검토 개시 전 구성원은 빈 목록이고 자료 상세는 null이다.
+     * @throws kr.co.mate.mate_api.global.exception.MateException 입력이 잘못되거나 접근 가능한 사건이 없으면 실패한다.
+     */
     fun get(query: GetCompanyMergeCaseQuery): CompanyMergeCaseResult
 }
 
 /** 회사 화면이 접근 가능한 현재 보호·검토 case를 찾는다. */
 fun interface FindCurrentCompanyMergeCaseUseCase {
+    /**
+     * 현재 접근 가능한 보호·검토 사건을 찾는다.
+     * @param query 조회 계정과 회사 ID
+     * @return 허용된 사건 결과, 현재 사건이 없으면 null. target 개시 전 상세는 제외한다.
+     * @throws kr.co.mate.mate_api.global.exception.MateException 입력이 유효하지 않으면 실패한다.
+     */
     fun find(query: FindCurrentCompanyMergeCaseQuery): CompanyMergeCaseResult?
 }
 
@@ -34,6 +56,12 @@ interface ReviewCompanyMergeUseCase {
 
     fun approveRepresentatives(command: ApproveCompanyMergeRepresentativesCommand): CompanyMergeCaseResult
 
+    /**
+     * 개시된 CROSS 검토를 거절하고 새 이의제기 기한을 시작한다. 과거 제안 응답과 연락 이력은 보존한다.
+     * @param command 인증 회사 검토자와 case revision, 거절 사유
+     * @return 거절 후 case 상세. 같은 거절의 재처리는 기존 결과
+     * @throws kr.co.mate.mate_api.global.exception.MateException 권한·revision·현재 상태가 유효하지 않으면 실패한다.
+     */
     fun reject(command: RejectCompanyMergeCommand): CompanyMergeCaseResult
 
     /**
@@ -139,6 +167,7 @@ data class FinalizeCompanyMergeCommand(
     val expectedRevision: Long,
 )
 
+/** 조회 권한이 적용된 사건 결과다. reviewRequested는 실제 source 신청이며 별도 수락·자동 개시는 reviewOpening으로 구분한다. */
 data class CompanyMergeCaseResult(
     val caseId: Long,
     val type: CompanyMergeCaseType,
@@ -162,8 +191,13 @@ data class CompanyMergeCaseResult(
     val actions: CompanyMergeActionAvailabilityResult,
     val members: List<CompanyMergeMemberDecisionResult>,
     val manualSettings: CompanyMergeManualSettingsResult?,
+    val proposal: CompanyMergeProposal? = null,
+    val proposalResponse: CompanyMergeProposalResponse? = null,
+    val reviewOpening: CompanyMergeReviewOpening? = null,
+    val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
 )
 
+/** 현재 조회 시점의 행동 가능성이다. null은 해당 역할의 행동이 아니며 true가 저장 시점의 권한을 보장하지 않는다. */
 data class CompanyMergeActionAvailabilityResult(
     val canRequest: Boolean?,
     val canReview: Boolean?,
@@ -177,6 +211,8 @@ data class CompanyMergeActionAvailabilityResult(
     val canAppeal: Boolean?,
     val canSubmitInquiry: Boolean?,
     val representativeApprovalState: CompanyMergeRepresentativeApprovalState?,
+    val canPropose: Boolean? = null,
+    val canRespondToProposal: Boolean? = null,
 )
 
 enum class CompanyMergeRepresentativeApprovalState {

@@ -1,139 +1,133 @@
 ---
 status: approved
 readiness: ready
-active_track: MAT-197-merge-admin-membership-guard
-linear_issue: MAT-197
+active_track: MAT-208-company-membership-separation
+linear_issue: MAT-208
 repository: mate-backend
-parent_issue: none
-phase: approved
+parent_issue: MAT-198
 ---
 
-# MAT-197 합치기 검토 중 관리자 계산과 최종화 보호
+# MAT-208 회사 분리와 합치기 제안·응답 기한
 
-[Linear 실행 계약](https://linear.app/mate-pjt/issue/MAT-197/backend-합치기-검토-중-관리자-계산과-최종화-보호)이 goal, done_when, non_goals, allowed_files, risk_checks, validation_commands, dependency의 유일한 범위 원천이다. 이 계획은 그 계약의 구현 순서와 책임을 구체화한다. 해당 필드를 별도의 독립된 범위 원천으로 복제하지 않는다.
+범위 원천은 [MAT-208](https://linear.app/mate-pjt/issue/MAT-208)의 goal, done_when, non_goals, allowed_files, risk_checks, validation_commands다. 이 계획은 책임·데이터·API와 coding step을 설명한다.
 
-- 계약 확인 시각: 2026-09-05T13:25:55.137Z
-- 기준 commit: fb248ae1e52e7ea81ff048df4eee38ed8261c196 (origin/main fetch 후 확인)
-- branch: codex/MAT-197-merge-admin-membership-guard
-- worktree: /Users/sanghoon/Desktop/shoon/project/mate/mate-backend-mat197
-- 업무 규칙과 관리자 계산 수정·최종화 검증 방향은 사용자가 확인했다. 사용자가 이 실행 계획을 승인했고 총괄의 피드백 아래 구현·테스트·리뷰를 서브에이전트로 진행하도록 위임했다.
-- MAT-176의 별도 진행 때문에 worktree를 분리했다. 기본 mate-backend checkout과 그 계획은 수정하지 않는다.
+## 승인 상태와 기준
 
-## 사용자에게 달라지는 결과
+- 사용자는 양방향 합치기 제안, 수락 시 검토 개시, 거절 후 3일 내 이의제기 시 삭제 보류·심사, 미이의 시 정리, 제안 후 7일 무응답 시 검토만 자동 개시를 명시 승인했다. 업무 정책의 이전 질문은 종료했다.
+- 2026-09-06 사용자가 이 계획의 전체 전략과 1단계 구현 승인 요청에 “좋아 진행해줘”라고 답했다. 계획·전체 전략·MAT-208-step-1은 승인되었다. 이후 사용자가 2단계 상세 전략 제시에 “다 진행해줘”라고 지시하여 남은 2·3단계와 필요한 독립 test/review·inspect까지 연속 진행을 승인했다. 총괄이 각 단계의 결과를 확인하고 피드백하며 같은 범위의 단계별 재승인을 요구하지 않는다.
+- 기준 branch는 codex/MAT-208-company-membership-separation, base는 main cafc10d 위에 MAT-197을 보존한 fe21fe7이다. 기존 MAT-197 PR #89와 다른 작업 경로를 바꾸지 않는다.
+- 승인된 1·2·3단계 구현과 구현자 자체 감사를 완료했다. 신규 제안·기한·알림·DB 전환·가입 경계의 독립 테스트를 수행하고, 새 독립 리뷰와 총괄 inspect로 이어간다. 실제 실행 결과와 결함 처리 상태의 원본은 Linear에 남긴다.
 
-회사 이어받기를 선택해도 기존 구성원은 개별 승인 후 소속이 반영되어야 인증 회사에 들어온다. 검토 대상 A가 예전에 관리자였다는 이유만으로 인증 회사의 유일한 관리자 B가 권한을 내려놓거나 탈퇴할 수 없어야 한다.
+## 사용자에게 제공할 동작
 
-구성원별 APPROVED/REJECTED 저장은 검토 결정이며, 현재 흐름은 마지막 최종화에서 소속을 반영한다. 미반영 A는 관리자 수에서 제외한다. 반영 뒤 A가 실제 전체 leaf를 가지면 포함하고, VIEWER/AGENT 또는 거절자는 포함하지 않는다.
+| 사건 | 검토·소속 결과 | 기한 처리 |
+| --- | --- | --- |
+| 외부 인증 후 합치기 제안 | 별도 인증 회사 생성, source에 제안 알림, 아직 검토 미개시 | 제안 시점부터 7일 응답 대기 |
+| source가 먼저 합치기 신청 | 인증 회사 검토 개시 | 기존 신청 흐름 유지 |
+| source가 제안 수락 | 검토 개시, 실제 가입은 미반영 | 응답 대기 종료 |
+| source가 제안 거절 | 검토 중단, 거절 사유 기록 | 거절부터 3일 이의제기 기회 |
+| 기한 내 이의제기 | 삭제 보류, 운영 심사 | 이의제기 상태를 기한 worker가 정리하지 않음 |
+| 거절 후 기한 내 이의 없음 | 기존 cleanup 절차 | 원자적 정리 시작 후 재시도 가능한 purge |
+| 제안 후 7일 무응답 | 검토만 자동 개시 | 실제 신청/수락과 다른 개시 사유 기록 |
+| 검토자가 개별 결정 후 최종화 | 승인 구성원과 허용 데이터만 이전 | 기존 대표자 동의·최소 ADMIN 유지 검사 |
 
-이어받기 선택과 기존 회사 ID 사용을 유지한다. 자동 삭제 정책, 구성원별 결정의 즉시 가입 전환, 대표자 승인 정책, 전체 팀 목록·계정 소속 표시 재설계는 이 계획으로 변경하지 않는다. 상세 제외 범위는 Linear를 따른다.
+외부 인증과 자기 회사 인증을 구분한다. 기존 구성원이 자기 회사를 정상 인증할 때에는 ID와 구성원·권한을 보존한다. 새 target의 정상 가입자는 정상 권한을 갖고 source 초안은 target 권한이 아니다.
 
-## 현재 경계와 설계
+'새 인증 회사 만들기'만 선택하여 제안을 보내지 않은 case는 기존 source 신청 보호 기간을 유지한다. 제안 후 무응답 정책을 제안 없는 case까지 확대하지 않는다. target은 그 보호 기간 안에서 최초 제안을 나중에 보낼 수 있으며, 이때 응답 기한은 제안 시점부터 7일이다. 동일 제안을 재요청해 기한을 계속 연장하지 않는다.
 
-### 1. 현재 관리자 수의 의미
+## 도메인과 저장 책임
 
-CompanyMembershipTransactionPort.countActiveAdmins(companyId)의 계약은 해당 회사에서 승인되어 반영된 ACTIVE 소속 중 현재 모든 회사 leaf를 가진 관리자 수다. 이 의미와 조회 결과를 변경 정책/화면 모두 공유한다. 보유 leaf 판정은 기존 registry와 policy를 재사용한다.
+기존 CROSS_COMPANY case, source snapshot, 구성원별 draft, 수동 설정 allowlist, 대표자 동의, 최종화와 cleanup을 재사용한다. 같은 ID에 예외를 누적하는 방식으로 신규 외부 인증을 구현하지 않는다.
 
-CompanyMembershipPersistenceAdapter는 기존 company ID + ACTIVE + 전체 permission 개수 조건에 NOT EXISTS 조건을 추가한다.
+case에 다음 nullable 묶음을 추가한다.
 
-- IN_PLACE_MEMBER_REVIEW이며 REVIEW_PENDING인 case만 대상으로 한다.
-- 해당 case의 기존 구성원 decision snapshot에 source_membership_id가 일치하는 membership만 제외한다.
-- PENDING, REJECTED, APPROVED 결정 모두 최종화 전에는 미반영이다. APPROVED 문자열만으로 바로 포함하지 않는다.
-- 시작자와 snapshot에 없는 정상 가입자까지 제외하지 않는다.
-- CROSS_COMPANY 원본 회사의 관리자, 완료된 과거 case의 현재 승인 소속을 잘못 제외하지 않는다.
-- 기존 case/source-membership key와 company lookup을 사용하고 관리자별 추가 조회를 만들지 않는다.
+- 제안: 제안자 account/membership, proposed_at, proposal_response_due_at.
+- source 응답: ACCEPT/DECLINE, 응답자 account/membership, 응답 시각, 거절 사유.
+- 검토 개시: review_opened_at, review_open_origin. SOURCE_REQUEST, SOURCE_ACCEPTED, TARGET_PROPOSAL_TIMEOUT, IN_PLACE_REGISTRATION, ADMIN_REVIEW_REQUIRED를 구분한다.
+- 거절 주체: rejection_origin. source의 제안 거절과 target의 검토 거절을 운영 화면이 혼동하지 않도록 한다.
 
-이 query는 일반 mutation의 기존 회사 잠금 안에서 호출된다. 해당 수정은 CompanyMembershipMutationService의 사전·사후 검사와 CompanyTeamMemberQueryService의 canSelfDemote/canLeave 계산에 함께 전달된다. 두 service에 따로 다른 관리자 기준을 만들지 않는다.
+review_requested_*는 실제 source 신청만 기록한다. timeout에 사람의 ID나 동의 시각을 만들어 넣지 않는다. 운영 재검토는 운영 판정 감사 기록을 근거로 개시한다. source DECLINE 이력은 운영 재검토/최종화 후에도 과거 응답으로 해석하며 현재 status=REJECTED에 강하게 결합하지 않는다.
 
-### 2. 최종화의 원자적 보장
+7일/3일 계산과 기한 경계의 원본은 순수 도메인 정책과 주입 Clock이다. DB는 null 묶음, 회사·계정·소속 참조, 응답 시각/기한의 정합성을 검사한다. 실제 권한과 현재 ACTIVE 상태는 transaction 안에서 재검증한다. 응답은 기한 미만, timeout은 기한 이상으로 상보적으로 판단한다.
 
-기존 Controller → ReviewUseCase → CompanyMergeCommandPersistenceAdapter의 실제 Spring transaction → CompanyMergeFinalizeWriter 흐름을 유지한다.
+기존 review_requested_at이 있는 CROSS case 및 기존 IN_PLACE의 개시 사실만 backfill한다. 신규 필드를 null로 두는 구버전 writer와 기존 request/status CHECK를 깨지 않는다. 구버전 writer가 migration 후 저장한 실제 신청도 호환 reader가 해석한다.
 
-1. 회사 ID 순 잠금, case 잠금, actor 권한, 완료 재요청, status/revision 검사.
-2. 검토 결정과 실제 source 소속을 잠그고 기존 대표자 승인·draft 유효성 검사.
-3. 승인자의 직급·권한 반영 및 거절 소속 종료. CROSS_COMPANY의 기존 부수 변경 수행.
-4. case를 FINALIZED로 저장.
-5. **commit 전 같은 transaction에서 살아남는 인증 회사의 countActiveAdmins를 확인한다.**
-6. 0명이면 MateException(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED)을 던진다. 정상 return 직전의 마지막 불변식 검사이며, 최종화 전체가 rollback된다.
-7. 1명 이상이면 기존 Success(caseId, revision + 1)를 반환한다.
+## API와 application 경계
 
-4 → 5 순서가 필요한 이유: 미반영 구성원 제외 조건은 진행 중 case에 적용되므로, 승인 소속과 case 반영 뒤에 세어야 새로 승인된 ADMIN을 실제 구성원으로 포함할 수 있다. transaction 밖에서 FINALIZED가 보였다가 되돌아가는 단계는 만들지 않는다. 오류를 일반 실패 outcome으로 반환하면 write transaction이 commit될 수 있으므로 RuntimeException을 유지한다.
+기존 /api/v1/companies/{companyId}/merge-cases/{caseId} 자원과 request/rejection/appeal/개별 결정/finalization endpoint를 유지한다. 새 endpoint는 CommonResponse<CompanyMergeCaseResponse>와 HTTP 200으로 기존 mutation 응답 방식에 맞춘다.
 
-완료된 case 재요청의 기존 조기 반환·권한 검사는 보존한다. 기존 잘못된 데이터의 자동 복구나 소급 판정은 하지 않는다. 종료되는 CROSS_COMPANY source에는 관리자 유지 조건을 강제하지 않는다.
+| API | 입력 | application 책임 |
+| --- | --- | --- |
+| POST .../proposals | expectedRevision > 0, message 최대 1000자(선택) | ProposeCompanyMergeUseCase.propose(command): target의 최초 제안 |
+| POST .../proposal-responses | expectedRevision > 0, decision ACCEPT/DECLINE, DECLINE이면 공백 아닌 reason 최대 500자 | RespondToCompanyMergeProposalUseCase.respond(command): source 수락/거절 |
+| 기존 GET/current | 형태 유지, additive proposal/response/reviewOpening 및 canPropose/canRespondToProposal | 사람의 신청·수락과 자동 개시를 명시적으로 반환 |
+| 기존 등록 확정 | REUSE_EXISTING enum 유지 | 외부이면 새 회사·CROSS case·최초 제안, 기존 구성원이면 자기 회사 인증 |
 
-### 3. 화면의 가능 여부와 API
+외부 등록 결과는 CREATED와 새로운 companyId/membershipId다. 자기 회사 인증은 CONVERTED와 기존 ID다. 등록 충돌 응답의 REUSE 의미를 클라이언트가 구분할 명시적 reuseMode(VERIFY_CURRENT_COMPANY/PROPOSE_MERGE)를 additive로 제공한다. enum 값만으로 회사 ID 재사용을 추측하지 않게 한다.
 
-공개 URI, request/response DTO 모양을 유지한다. 변경되는 응답 의미는 다음과 같다.
+target 제안자는 실제 target ACTIVE 구성원이며 COMPANY_MERGE_REVIEW leaf를 가져야 한다. source 응답자는 실제 source ACTIVE 구성원이며 COMPANY_MERGE_REQUEST leaf를 가져야 한다. 일반 권한 변경 actor loader로 source 합치기 절차를 잠그지 않는다.
 
-| 경계 | 계약 |
-| --- | --- |
-| 기존 자기 권한 축소·탈퇴 API | 미반영 기존 ADMIN을 제외한 결과가 마지막 관리자라면 기존 409/CM006 |
-| POST /api/v1/companies/{companyId}/merge-cases/{caseId}/finalization | 실제 결과가 관리자 0명이면 409/CM006, 전체 rollback |
-| 팀 목록·상세의 canSelfDemote/canLeave | 수정된 공용 관리자 수 사용 |
-| 합치기 상세의 canFinalize | 기존 조건과 적용 예정 관리자 최소 1명 조건을 모두 충족할 때 true |
+기존 오류 CASE_NOT_FOUND(404), REVIEW_FORBIDDEN(403), REVISION_CONFLICT/STATE_CONFLICT(409)와 입력 검증(400)을 재사용한다. 미래·과거 revision으로 경계를 우회하지 않으며, 이미 처리된 새 proposal 요청의 stale 재전송은 409로 끝나도 추가 저장/알림/기한 연장을 하지 않는다. 등록 전체 재시도는 기존 idempotency 결과를 유지한다.
 
-CompanyMergeReviewerFactsReadModel에 confirmedActiveAdminCount: Int를 내부 필드로 추가하는 안이다. CompanyMergeQueryPersistenceAdapter는 countActiveAdmins를 통해 확정 관리자 수를 얻어 application에 넘긴다. application은 REVIEW_PENDING의 APPROVED decision에서 preset + extraPermissions를 합친 실제 권한을 기존 domain policy로 판정한다.
+Controller는 DTO 변환만 하고 service는 인증·orchestration, 순수 domain은 기한/상태 판단, persistence writer는 회사→case lock 아래 저장·알림 transaction을 맡는다. 기존 거대 writer에 독립적인 제안 수명주기를 모두 섞지 않는다.
 
-적용 예정 관리자 수 = 검토 대상 밖의 확정된 관리자 수 + 승인 시 적용될 전체 leaf 소유자 수.
+## 알림·기한 worker·운영 판정
 
-기존 A의 보유 권한이나 ADMIN preset 문자열만 보지 않는다. 승인 예정 VIEWER + 나머지 모든 leaf도 실제 ADMIN 집합으로 판단한다. 완료 case의 canFinalize는 false이므로 이미 반영된 승인을 다시 더해 처리하지 않는다.
+- 제안과 내부 알림을 함께 commit한다. 수신자는 snapshot 전체가 아니라 실제 활성 source 구성원 중 COMPANY_MERGE_REQUEST 보유자다.
+- 기존 AccountNotificationPort의 dedup/actionPath와 commit 후 realtime 신호를 재사용한다. 새 notification type은 enum과 DB CHECK를 함께 확장한다.
+- 제안 알림은 응답 기한과 7일 무응답 시 검토만 자동 개시됨을 알려준다. 수락/자동 개시 시 target 검토자에게 검토 가능 상태를 알리되 사람의 신청으로 표현하지 않는다.
+- 기존 expiry worker가 후보 선정 뒤 회사→case를 잠그고 현재 상태를 다시 확인한다. 미응답 제안이면 검토 개시, 제안 없는 미신청이면 기존 cleanup, 거절 후 미이의이면 기존 cleanup으로 분기한다.
+- timeout은 membership/permission/member decision/manual setting/finalized 값을 바꾸지 않는다.
+- reviewRequestedAt 대신 명시적 개시 사실을 review/query/finalize policy와 service/adapter에서 사용한다. API는 과거 실제 신청과 개시를 분리한다.
+- Admin 분쟁 목록의 검토 지연 필터와 overview/detail/decision도 개시 사실을 읽는다. source 거절→이의제기→운영 재검토 요구에서는 ADMIN_REVIEW_REQUIRED로 검토를 열어 다시 미신청 cleanup으로 떨어지지 않게 한다.
+- 운영 재검토 후 새 거절은 새 이의제기 기회를 갖는다. 기존 contact를 보존하며 사건 전체의 APPEAL 1회 유일성은 현재 거절에 대한 중복 방지와 구분한다. 회사→case lock, REJECTED→APPEAL_SUBMITTED CAS와 actor/idempotency key 검사를 유지해 같은 거절에 이의제기가 중복 접수되지 않게 한다. 과거 이의제기 재시도는 새 거절에 대한 새 접수로 해석하지 않는다.
 
-canFinalize는 화면 안내이며 동시 변경을 확정하지 못한다. 실제 저장 결과는 2절의 잠금·transaction 검사로 보장한다. DB snapshot isolation이나 새 lock을 도입하지 않는다.
+## 가입 검색·소속 보안
 
-## 책임 배치와 계약 문서화
+같은 사업자번호의 활성 인증 회사가 있으면 source 미인증 회사를 일반 가입 검색에서 제외한다. content/count에 같은 조건을 적용한다. 직접 source 회사 ID로 신청하는 경로와 승인 직전의 상태를 같이 검사한다.
 
-| 위치 | 변경 책임 |
-| --- | --- |
-| CompanyMembershipPort.kt | 관리자 수의 소속 반영 의미와 호출 계약 KDoc |
-| CompanyMembershipPersistenceAdapter.kt | snapshot/case 범위 제외 SQL |
-| CompanyMergeUseCases.kt | 최종화의 관리자 유지 실패·원자성에 대한 공개 use case 계약 |
-| CompanyMergePersistencePort.kt | 최종화 port 실패 계약, 내부 확정 관리자 read model 필드 의미 |
-| CompanyMergeFinalizeWriter.kt | case 반영 후 관리자 검사와 RuntimeException |
-| CompanyMergeQueryPersistenceAdapter.kt | 확정 관리자 사실 조회 |
-| CompanyMergeServices.kt | 실제 적용 권한에 기반한 canFinalize 결합 |
+상세 검토 미개시 상태에서 target의 source 구성원·자료 검토와 최종화를 차단한다. source는 자신의 합치기·이의제기 화면에 접근할 수 있다. 정상 target 가입자의 실제 권한 사용과 source draft의 권한 미반영을 검증한다. source가 target의 일반 변경/내보내기 대상이 아님을 유지한다.
 
-실제 허용 파일 목록은 Linear를 따른다. jOOQ 타입은 adapter 밖으로 전달하지 않는다. 회사 leaf 판정 자체를 SQL과 service에 새로 중복 정의하지 않는다. 변경 함수와 필드는 .agents/rules/10_code_comments.md에 따라 소유 interface의 관찰 계약과 adapter의 기술 수단을 구분해 문서화한다.
+## 전체 구현 전략과 coding steps
 
-## 구현 단계
+### MAT-208-step-1 — 저장 구조와 순수 기한·개시 정책
 
-각 단계는 implement workflow에서 전체 전략 및 단계별 상세 전략 승인 후 수행한다. 이 목록 자체가 coding-step 승인을 대신하지 않는다.
+- 결과: 새 제안·응답·개시 사실을 기존 데이터와 구분해 저장할 기반. 제품 흐름은 아직 전환하지 않는다.
+- 파일: 신규 V105__company_merge_proposal_review_opening.sql, domain/companymerge/CompanyMergeProposalPolicy.kt, CompanyMergeReviewOpening.kt. migration 번호는 병행 작업 때문에 실제 편집 직전 재확인한다.
+- 방식: nullable 필드·참조/shape CHECK·만료 조회 index, 입증된 기존 개시 사실만 backfill. V92/V95의 기존 request/status 계약을 보존한다.
+- 위험: false human consent, 기존 row/구버전 write와 충돌, 과거 응답 이력 유실, DB에 기한 규칙 중복 소유.
+- 실제 검증: .agents/bin/gradle-safe compileKotlin이 Kotlin daemon OOM 뒤 Gradle 자체 fallback으로 8m 17s에 성공했다. 4GB로 재실행하지 않았다. 이후 focused 검증에는 -Pkotlin.daemon.jvmargs=-Xmx4g를 적용한다. PostgreSQL Testcontainers에서 Flyway 전체 적용→jOOQ 생성→기존 코드 compile을 확인한다. 이것이 기존 row backfill/제약 동작의 완전한 검증을 대신하지는 않는다.
 
-1. **현재 관리자 계산과 초기 차단**
-   - 실제 case/소속 fixture에서 미반영 PENDING/APPROVED/REJECTED 제외를 재현하고 count query를 수정한다.
-   - 공개 selfDemote/leave use case에서 B 차단, 상태/version/권한 불변 및 팀 화면 capability를 검증한다.
-   - 정상 회사와 CROSS_COMPANY source, snapshot 밖 승인 구성원, 완료 후 ADMIN 포함을 검증한다.
-2. **최종화 후 보장과 전체 rollback**
-   - 실제 ReviewUseCase로 결정 저장·최종화를 호출하는 integration test를 작성한다.
-   - case 저장 후 관리자 수 검사를 추가하고 CM006/409 오류 경계를 확인한다.
-   - 정상 ADMIN 승인/VIEWER 승인/거절, 이미 낮아진 시작자 + 기존 유효 승인안, source 종료, stale revision, 완료 replay를 검증한다.
-   - 실패 전후 실제 DB 상태를 비교해 신규 직급·권한·membership version·applied_membership_id·case revision/완료 시각 및 부수 변경 전체를 확인한다.
-3. **최종화 가능 여부와 동시성**
-   - 내부 read model과 canFinalize를 보완하고 직접 생성 fixture의 기존 service tests도 명시적으로 갱신한다.
-   - 자기 권한 축소 ↔ 최종화의 두 순서와 실제 병행 요청을 공개 use case로 실행한다. 작업들이 모두 끝난 뒤 별도 조회로 관리자 수와 commit 결과를 검증한다.
-   - 회사 잠금 대기/순서를 latch 등 결정적 동기화로 확인한다. 임의 sleep이나 mocked count로 동시성 보장을 주장하지 않는다.
-4. **인계**
-   - 변경된 production 함수의 주석 계약, 범위·요구사항별 implementation self-audit을 수행한다.
-   - 독립 test/review에 Linear, 이 계획, 실제 diff와 필요한 문서만 제공한다.
-   - inspect에서 전체 QC, 장기 문서 영향 판정, 최종 diff 설명과 PR 승인을 진행한다.
+### MAT-208-step-2 — 등록·제안/응답·알림과 검토 API 연결
 
-## 검증과 운영 영향
+- 결과: 외부 등록과 뒤늦은 최초 제안, source 수락/거절, source 신청, 조회 capability가 명시적 개시 사실을 공유한다.
+- 파일: registration domain/service/adapter, 신규 proposal use case/port/service/writer, merge request/review/query/finalize, web DTO/controller, notification type/writer와 CHECK migration, 관련 OpenAPI.
+- 방식: registration과 후속 제안에 동일한 proposal 저장 경계를 재사용하고 새 회사/소속 생성과 제안/알림을 각각 기존 transaction에 결합한다. target 권한과 source 응답 권한을 구분한다.
+- focused validation: registration/merge/notification의 영향받은 기존 tests와 compile. 전체 파일·검증 목록은 이 step 시작 시 실제 직전 diff를 기준으로 제시한다.
 
-실행할 정확한 명령과 완료 기준은 Linear의 validation_commands/done_when/risk_checks를 따른다. focused tests는 구현 단계별로 한 번씩 필요한 경계에 맞춰 실행하고, full clean build + coverage는 inspect에서 수행한다.
+### MAT-208-step-3 — 기한 자동 개시·운영 심사·가입 경계 완성
 
-모든 Backend Gradle 실행은 이 worktree root의 .agents/bin/gradle-safe를 사용한다. 공통 lock이 사용 중이면 기다린다. 다른 task의 Gradle/container/server를 종료하지 않는다.
+- 결과: 7일 timeout은 검토만 개시하고 3일 미이의 cleanup/운영 재검토는 올바르게 분리된다. 정상 target 가입·검색과 source 접근 경계를 완성한다.
+- 파일: expiry/policy, companyregistrationdispute query/detail/decision, companysearch, membershiprequest와 필요한 관련 read model/response, 재검토 후 새 거절의 이의제기를 지원하는 contact 제약 migration과 저장 경계.
+- 방식: 같은 lock/revision 아래 현재 상태를 재확인하고 반복 worker가 정리·개시·알림을 중복 반영하지 않게 한다. 운영 재검토 개시와 일반 source 신청을 같은 사건으로 위조하지 않는다.
+- focused validation: 영향받은 CompanyMerge/CompanyRegistrationDispute/CompanySearch/CompanyMembershipRequest tests. 이후 implementation-self-audit으로 승인 계약과 최종 diff를 대조한다.
 
-초기 상태 fixture 작성에는 안전한 테스트 SQL을 쓸 수 있지만 문제 행동은 실제 Spring public use case와 실제 transaction을 거쳐야 한다. rollback 검증용 상태를 정상 운영 시나리오에서 재현했다고 오인하지 않도록, 합법적인 행동의 회귀와 이미 잘못된 상태에 대한 방어 검증을 구분한다.
+총괄의 코드 대조에서 기존 uq_company_merge_contacts_case_appeal이 사건당 APPEAL 1개만 허용해 재검토 후 새 거절의 이의제기가 실패하는 결함을 발견했다. 승인된 거절→3일 이의제기 보호 흐름을 완성하기 위해 V107에서 해당 제약만 제거하고 회사→case lock·상태 CAS·actor/idempotency key로 현재 거절의 중복 접수를 막았다. 기존 contact/운영 판정 이력은 보존한다. 이 보완을 포함한 구현자 최종 focused 170개 검증과 자체 감사는 통과했으며 독립 검증은 별도로 판정한다.
 
-보안 설계: 미반영 구성원을 근거로 마지막 관리자가 사라지는 것을 막는다. 검토자 권한·대표자 동의 범위는 확대하지 않는다. 새 외부 입력, secret, 로그, 외부 API 호출, migration을 추가하지 않는다. 기존 CM006의 안전한 메시지를 사용한다.
+제품 편집은 GPT-6 medium 구현 서브에이전트가 수행하고 총괄이 각 단계에 피드백한다. 새 GPT-6 medium 테스트 에이전트가 독립 matrix와 검증을 담당하며, 새 GPT-6 xhigh 리뷰 에이전트가 독립 review를 한다. 최종 inspect는 총괄이 직접 수행한다. 남은 단계의 승인 기록은 사용자의 “다 진행해줘” 지시에 근거해 각 단계 진입 시 남긴다. 승인된 범위 안의 수정·검증·리뷰 피드백은 총괄이 이어서 처리한다. 새로운 업무 정책이나 publish 승인으로 확대 해석하지 않는다.
 
-이 PR은 Backend 단독으로 merge/test/review/revert 가능하다. DB 구조 변경이 없으므로 rollback은 Backend commit revert로 가능하나, revert는 이 결함 보호를 제거한다. 기존 잘못된 회사 상태를 자동으로 복구하거나 사용자를 ADMIN으로 승격하지 않는다.
+## 검증·배포·rollback·inspect 인계
 
-장기 문서 영향 후보: 인증 회사 관리자 수에서 미반영 검토 대상을 제외하는 의미를 permissions.md 및 merge-and-dispute.md에서 확인한다. 실제 문서 갱신은 inspect의 Wiki Update Check 후 진행한다.
+Focused/full QC의 범위 원천은 MAT-208이다. 모든 Backend Gradle은 .agents/bin/gradle-safe만 사용한다. 테스트 담당은 신규/기존 row migration, 실제 DB rollback, 권한/회사 경계, 7일/3일 직전·정각·직후, timeout과 수락/거절/이의제기 동시 실행, 정상 가입→권한 사용, 최종화 후 관리자를 독립 검증한다.
 
-## 설계 승인 시점의 확인 결과
+step 1만 완료한 상태는 제품 전달 완료가 아니다. 새 제안 writer와 reader·expiry·운영 판정 전환을 모두 마치기 전 신규 제안을 활성화/배포하지 않는다. 구버전 scheduler가 신규 제안을 옛 미신청 cleanup 대상으로 처리하지 않도록 배포 때 구 worker 정지를 확인한다. 신규 제안 데이터가 존재한 뒤에는 코드만 구버전으로 되돌리는 rollback을 허용하지 않고 forward fix 또는 worker를 멈춘 호환 복구 절차를 사용한다. schema 변경 자체는 additive로 유지한다.
 
-- origin/main 최신 fetch 및 관련 code path 재확인 완료.
-- 새로운 MAT-197 worktree의 design workflow 시작·규칙 refresh 완료.
-- 사용자 확인 규칙과 실행 계약 초안을 Linear에 정리함.
-- 제품 코드 변경 없음. 테스트·Gradle 실행 없음.
-- 계획 승인: status=approved, readiness=ready. 사용자가 총괄에게 단계별 피드백과 진행을 위임했다. 각 실행 에이전트는 실제 단계 전략을 총괄에게 제시하고 승인된 label만 기록한다.
-- 실행 순서: 구현 GPT-6 medium → 새 테스트 GPT-6 medium → 새 리뷰 GPT-6 xhigh → 총괄 직접 inspect. commit·push·PR은 inspect의 최종 결과를 제시한 뒤 별도 승인한다.
+Web Reference [MAT-215](https://linear.app/mate-pjt/issue/MAT-215)는 optional 신규 계약을 소비하고 구 API를 유지하는 호환 화면을 준비했다. 총괄의 실제 서버·브라우저 검증에서 제안·알림 진입·수락·최종화·거절·이의제기·무응답 개시·권한 회수 후 차단을 확인했다. 운영 Admin UI는 새 제안·응답·개시 기록을 아직 타임라인에 소비하지 않으므로 승인된 별도 slice 원칙에 따라 [MAT-217](https://linear.app/mate-pjt/issue/MAT-217)에 코드 근거·완료조건·위험을 등록했다. 신규 제안 배포 준비 시 이 화면 의존성도 확인한다.
+
+신규 외부 인증에서 IN_PLACE 생성은 중단한다. 기존 case·소속·문서·identity를 임의 삭제/재배치하지 않는다. 미종결 IN_PLACE가 있는 환경은 별도 안전한 전환 절차를 확정하기 전 배포 완료로 판정하지 않는다. 이 설계에서 운영 DB를 읽거나 변경하지 않는다.
+
+장기 문서 영향 후보: 외부 인증의 회사/소속 경계, 합치기 제안과 source 응답·7일/3일 처리, 가입 검색. final QC 후 inspect가 문서 갱신 여부를 판정한다. 진행 현황·결함·완료조건은 Linear에 유지한다.
+
+총괄 전체 QC에서 새 notification enum 때문에 V103→104 마이그레이션 테스트가 V103에서 지원하지 않은 값을 삽입하는 fixture 결합을 확인했다. 승인된 신규 알림과 기존 데이터 호환 검증을 완성하기 위해 BidDeadlineReminderMigrationTest.kt의 역사적 알림 종류 목록만 V103 기준으로 고정한다. DB 제약과 기존 행 보존 assertion은 유지한다. 이 파일을 Linear allowed_files에 명시했으며, 새 테스트의 wildcard import와 알림 문구의 줄 길이 위반도 같은 review-fixes 범위에서 보완한다.
+
+두 번째 전체 QC의 클래스별 coverage 검사에 따라 전환 후 참조가 없는 ExistingCompanyAdminMembershipWriter를 제거한다. 신규 외부 인증은 별도 인증 회사의 초기 관리자 writer를 쓰고 기존 in-place 사건 처리에는 이 writer 호출이 없음을 저장소 전체 참조로 검산한다. 실제 제안 조회 결과·서비스 오류와 입력 경계의 테스트 공백도 보완한다. coverage 제외나 임계값 변경, getter만 실행하는 테스트는 추가하지 않는다.

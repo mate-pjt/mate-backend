@@ -16,6 +16,8 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequ
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyPositionRecord
+import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchQueryPort
+import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchRowReadModel
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationInsertCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
 import kr.co.mate.mate_api.application.service.companymembership.CompanyMembershipActorLoader
@@ -59,6 +61,7 @@ class CompanyMembershipRequestDecisionServiceTest {
     private lateinit var requests: CompanyMembershipRequestPort
     private lateinit var invitations: CompanyMembershipInvitationPort
     private lateinit var notifications: AccountNotificationPort
+    private lateinit var companies: CompanySearchQueryPort
     private lateinit var service: CompanyMembershipRequestDecisionService
 
     @BeforeEach
@@ -73,6 +76,10 @@ class CompanyMembershipRequestDecisionServiceTest {
         requests = mock(CompanyMembershipRequestPort::class.java)
         invitations = mock(CompanyMembershipInvitationPort::class.java)
         notifications = mock(AccountNotificationPort::class.java)
+        companies = mock(CompanySearchQueryPort::class.java)
+        `when`(
+            companies.findActiveById(COMPANY_ID),
+        ).thenReturn(CompanySearchRowReadModel(COMPANY_ID, "회사", "1234567891", null, CompanyVerificationStatus.VERIFIED))
         service =
             CompanyMembershipRequestDecisionService(
                 authorization,
@@ -86,6 +93,7 @@ class CompanyMembershipRequestDecisionServiceTest {
                 invitations,
                 notifications,
                 CLOCK,
+                companies,
             )
     }
 

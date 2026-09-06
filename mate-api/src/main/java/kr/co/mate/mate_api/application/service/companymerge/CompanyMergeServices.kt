@@ -47,6 +47,7 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeFinalizePolicy
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeManualSettingsDecision
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDecisionStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDraft
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalPolicy
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewAvailabilityPolicy
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -375,6 +376,10 @@ internal fun CompanyMergeCaseView.toResult(now: OffsetDateTime): CompanyMergeCas
         actions = actions,
         members = visibleMembers.map { it.toResult() },
         manualSettings = visibleManualSettings,
+        proposal = case.proposal,
+        proposalResponse = case.proposalResponse,
+        reviewOpening = case.reviewOpening,
+        rejectionOrigin = case.rejectionOrigin,
     )
 }
 
@@ -382,11 +387,13 @@ internal fun CompanyMergeCaseView.toResult(now: OffsetDateTime): CompanyMergeCas
 private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): CompanyMergeActionAvailabilityResult {
     val contactPolicy = CompanyMergeContactPolicy()
     val reviewPolicy = CompanyMergeReviewAvailabilityPolicy()
+    val proposalPolicy = CompanyMergeProposalPolicy()
+    val reviewOpened = case.reviewOpening != null || case.reviewRequested
     if (this is CompanyMergeCaseView.Source) {
         return CompanyMergeActionAvailabilityResult(
             canRequest =
-                reviewPolicy.canRequest(case.type, case.status, case.reviewRequested, case.decisionDueAt, now) &&
-                    ownMember?.sourcePermissions?.contains(CompanyPermission.COMPANY_MERGE_REQUEST) == true,
+                reviewPolicy.canRequest(case.type, case.status, reviewOpened, case.proposal?.responseDueAt ?: case.decisionDueAt, now) &&
+                    CompanyPermission.COMPANY_MERGE_REQUEST in actorPermissions,
             canReview = null,
             canEditPosition = null,
             canManagePermissions = null,
@@ -396,23 +403,34 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
             canReject = null,
             canFinalize = null,
             canAppeal =
-                ownMember?.sourcePermissions?.contains(CompanyPermission.COMPANY_APPEAL_SUBMIT) == true &&
+                CompanyPermission.COMPANY_APPEAL_SUBMIT in actorPermissions &&
                     contactPolicy.canSubmitAppeal(case.type, case.status, case.appealDueAt, now),
             canSubmitInquiry =
                 contactPolicy.canSubmitInquiry(
                     case.type,
                     case.status,
-                    case.reviewRequested,
-                    case.decisionDueAt,
+                    reviewOpened,
+                    case.proposal?.responseDueAt ?: case.decisionDueAt,
                     case.appealDueAt,
                     now,
                 ),
             representativeApprovalState = null,
+            canRespondToProposal =
+                CompanyPermission.COMPANY_MERGE_REQUEST in actorPermissions &&
+                    proposalPolicy.canRespond(
+                        case.type,
+                        case.status,
+                        reviewOpened,
+                        case.proposal?.proposedAt,
+                        case.proposal?.responseDueAt,
+                        case.proposalResponse?.decision,
+                        now,
+                    ),
         )
     }
     this as CompanyMergeCaseView.Reviewer
     val pending = case.status == CompanyMergeCaseStatus.REVIEW_PENDING
-    val reviewStateOpen = pending && reviewPolicy.canReview(case.type, case.reviewRequested)
+    val reviewStateOpen = pending && reviewPolicy.canReview(case.type, reviewOpened)
     val reviewable = reviewStateOpen && facts.actorCaseReviewer
     val approvalState =
         when {
@@ -427,7 +445,7 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
             (facts.confirmedActiveAdminCount > 0 || members.any { it.appliesAdminPermissions() }) &&
             runCatching {
                 CompanyMergeFinalizePolicy().requireFinalizable(
-                    case.reviewRequested,
+                    reviewOpened,
                     members.map { it.decision },
                     case.manualSettingsDecision,
                     facts.existingRepresentativeCount,
@@ -454,6 +472,16 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
         canAppeal = null,
         canSubmitInquiry = null,
         representativeApprovalState = approvalState,
+        canPropose =
+            facts.actorCaseReviewer &&
+                proposalPolicy.canPropose(
+                    case.type,
+                    case.status,
+                    reviewOpened,
+                    case.proposal?.proposedAt,
+                    case.decisionDueAt,
+                    now,
+                ),
     )
 }
 

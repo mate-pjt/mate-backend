@@ -76,6 +76,32 @@ class CompanySearchPersistenceAdapterTest {
         assertThat(port.findActiveById(deleted)).isNull()
     }
 
+    @Test
+    fun `동일 번호의 인증 회사가 있으면 이름과 번호의 content count 직접 조회에서 source를 제외한다`() {
+        val source = insertCompany("검색 source", "2000000091", CompanyVerificationStatus.UNVERIFIED)
+        val target = insertCompany("검색 target", "2000000091", CompanyVerificationStatus.VERIFIED)
+        for ((value, type) in listOf("검색" to CompanySearchType.COMPANY_NAME, "2000000091" to CompanySearchType.BUSINESS_NUMBER)) {
+            val page = port.findPage(CompanySearchPageQuery(value, type, 0, 1))
+            assertThat(page.content.map { it.companyId }).containsExactly(target)
+            assertThat(page.totalElements).isEqualTo(1L)
+            assertThat(port.findPage(CompanySearchPageQuery(value, type, 1, 1)).content).isEmpty()
+        }
+        assertThat(port.findActiveById(source)).isNull()
+        assertThat(port.findActiveById(target)?.companyId).isEqualTo(target)
+    }
+
+    @Test
+    fun `LEGACY도 source를 숨기지만 삭제된 인증 회사는 source 가입을 가리지 않는다`() {
+        val source = insertCompany("검색 source", "2000000092", CompanyVerificationStatus.UNVERIFIED)
+        val target = insertCompany("검색 target", "2000000092", CompanyVerificationStatus.LEGACY)
+        assertThat(port.findActiveById(source)).isNull()
+        jdbc.update("UPDATE companies SET deleted_at=? WHERE id=?", NOW, target)
+        assertThat(port.findActiveById(source)?.companyId).isEqualTo(source)
+        val page = port.findPage(CompanySearchPageQuery("2000000092", CompanySearchType.BUSINESS_NUMBER, 0, 10))
+        assertThat(page.content.map { it.companyId }).containsExactly(source)
+        assertThat(page.totalElements).isEqualTo(1L)
+    }
+
     private fun insertCompany(
         name: String,
         businessNumber: String,

@@ -6,7 +6,12 @@ import java.util.UUID
 
 /** 인증 Account가 현재 회사 등록 제안 snapshot을 조회하는 사용자 application 경계다. */
 fun interface GetCompanyRegistrationProposalUseCase {
-    /** 소유권과 current 검증 관계가 확인된 제안을 반환한다. */
+    /**
+     * 계정 소유의 회사 등록 제안과 선택 가능성을 조회한다.
+     * @param query 계정과 업로드 문서의 조회 식별값
+     * @return 외부 REUSE를 합치기 제안으로 구분하는 등록 제안 결과
+     * @throws kr.co.mate.mate_api.global.exception.MateException 소유권·문서·검증 상태가 유효하지 않으면 실패한다.
+     */
     fun get(query: GetCompanyRegistrationProposalQuery): CompanyRegistrationProposalResult
 }
 
@@ -68,6 +73,7 @@ data class CompanyRegistrationConflictResult(
     val existingCompanyName: String,
     val decisionRequired: Boolean,
     val allowedChoices: Set<CompanyRegistrationConflictChoice>,
+    val reuseMode: kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationReuseMode? = null,
 )
 
 /** 가입 화면에 기본 표시할 현재 active 주력 업종 한 건이다. */

@@ -52,8 +52,62 @@ class CompanyMergeControllerTest {
     private val requestUseCase = mock(RequestCompanyMergeUseCase::class.java)
     private val reviewUseCase = mock(ReviewCompanyMergeUseCase::class.java)
     private val contactUseCase = mock(CompanyMergeContactUseCase::class.java)
+    private val proposeUseCase = mock(kr.co.mate.mate_api.application.port.input.companymerge.ProposeCompanyMergeUseCase::class.java)
+    private val respondUseCase =
+        mock(kr.co.mate.mate_api.application.port.input.companymerge.RespondToCompanyMergeProposalUseCase::class.java)
     private val controller =
-        CompanyMergeController(getUseCase, findCurrentUseCase, requestUseCase, reviewUseCase, contactUseCase)
+        CompanyMergeController(
+            getUseCase,
+            findCurrentUseCase,
+            requestUseCase,
+            reviewUseCase,
+            contactUseCase,
+            proposeUseCase,
+            respondUseCase,
+        )
+
+    @Test
+    fun `제안과 응답은 인증 actor 경로 revision 사유를 전달하고 200 no-store 계약을 유지한다`() {
+        val proposal =
+            kr.co.mate.mate_api.application.port.input.companymerge.ProposeCompanyMergeCommand(
+                PRINCIPAL.accountId,
+                20L,
+                30L,
+                1L,
+                "제안",
+            )
+        val response =
+            kr.co.mate.mate_api.application.port.input.companymerge.RespondToCompanyMergeProposalCommand(
+                PRINCIPAL.accountId,
+                20L,
+                30L,
+                2L,
+                kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponseDecision.DECLINE,
+                "사유",
+            )
+        `when`(proposeUseCase.propose(proposal)).thenReturn(RESULT)
+        `when`(respondUseCase.respond(response)).thenReturn(RESULT)
+        assertOk(
+            controller.propose(
+                PRINCIPAL,
+                20L,
+                30L,
+                kr.co.mate.mate_api.adapter.input.web.companymerge.request
+                    .ProposeCompanyMergeRequest(1L, "제안"),
+            ),
+        )
+        assertOk(
+            controller.respondToProposal(
+                PRINCIPAL,
+                20L,
+                30L,
+                kr.co.mate.mate_api.adapter.input.web.companymerge.request
+                    .RespondToCompanyMergeProposalRequest(2L, response.decision, "사유"),
+            ),
+        )
+        verify(proposeUseCase).propose(proposal)
+        verify(respondUseCase).respond(response)
+    }
 
     @Test
     fun `접근 가능한 현재 case가 없으면 정상 empty 응답을 반환한다`() {

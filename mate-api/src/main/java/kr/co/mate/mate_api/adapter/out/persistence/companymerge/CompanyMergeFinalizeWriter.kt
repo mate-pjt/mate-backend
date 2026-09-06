@@ -119,7 +119,7 @@ class CompanyMergeFinalizeWriter(
         val approvalValid = representativeApprovalValid(case, selectedRepresentativeIds)
         try {
             finalizePolicy.requireFinalizable(
-                case.reviewRequestedAt != null,
+                case.reviewOpening() != null,
                 decisions.map { enumValueOf<CompanyMergeMemberDecisionStatus>(requireNotNull(it.decision)) },
                 enumValueOf<CompanyMergeManualSettingsDecision>(requireNotNull(case.manualSettingsDecision)),
                 existingRepresentativeCount,
@@ -303,6 +303,7 @@ class CompanyMergeFinalizeWriter(
         if (identityUpdated != 1) abort("사업자번호 보호 회사 연결을 정리하지 못했습니다.")
     }
 
+    /** 모든 소속·자료 반영 성공 뒤 최종 상태를 확정한다. 현재 거절·이의제기는 닫고 별도 제안 응답 이력은 보존한다. */
     private fun finalizeCase(
         case: CompanyMergeCasesRecord,
         command: FinalizeCompanyMergePersistenceCommand,
@@ -315,6 +316,14 @@ class CompanyMergeFinalizeWriter(
                 .set(COMPANY_MERGE_CASES.FINALIZED_BY_ACCOUNT_ID, command.actorAccountId)
                 .set(COMPANY_MERGE_CASES.FINALIZED_MEMBER_COUNT, finalizedMemberCount)
                 .set(COMPANY_MERGE_CASES.FINALIZED_AT, command.now)
+                // 현재 거절·이의제기 상태 필드는 닫되 제안 응답 이력과 검토 개시 사실은 보존한다.
+                .setNull(COMPANY_MERGE_CASES.REJECTED_BY_ACCOUNT_ID)
+                .setNull(COMPANY_MERGE_CASES.REJECTION_REASON)
+                .setNull(COMPANY_MERGE_CASES.REJECTED_AT)
+                .setNull(COMPANY_MERGE_CASES.REJECTION_ORIGIN)
+                .setNull(COMPANY_MERGE_CASES.APPEAL_DUE_AT)
+                .setNull(COMPANY_MERGE_CASES.APPEAL_SUBMITTED_BY_ACCOUNT_ID)
+                .setNull(COMPANY_MERGE_CASES.APPEAL_SUBMITTED_AT)
                 .set(COMPANY_MERGE_CASES.REVISION, command.expectedRevision + 1L)
                 .set(COMPANY_MERGE_CASES.UPDATED_AT, command.now)
                 .where(COMPANY_MERGE_CASES.ID.eq(case.id))

@@ -4,8 +4,17 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 
 /** 검증된 검색 조건으로 공개 회사 page와 신청 대상 회사 정보를 읽는다. */
 interface CompanySearchQueryPort {
+    /**
+     * 같은 사업자번호의 활성 인증 회사(VERIFIED 또는 LEGACY)가 있으면 미인증 회사는 일반 가입 대상에서 제외한다.
+     * @param query 정규화된 검색값과 page 범위
+     * @return 동일한 가입 대상 조건으로 조회한 content와 totalElements, 일치 대상이 없으면 빈 page
+     */
     fun findPage(query: CompanySearchPageQuery): CompanySearchPageReadModel
 
+    /**
+     * @param companyId 신청 준비 또는 회사 잠금 후 가입 확정 직전에 확인할 회사 ID
+     * @return 일반 가입 가능한 회사, 삭제되었거나 같은 번호의 활성 인증 회사에 가려진 미인증 회사면 null
+     */
     fun findActiveById(companyId: Long): CompanySearchRowReadModel?
 }
 

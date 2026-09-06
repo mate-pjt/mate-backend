@@ -54,6 +54,7 @@ data class CompanyRegistrationConflictResponse(
     val existingCompanyName: String,
     val decisionRequired: Boolean,
     val allowedChoices: Set<String>,
+    val reuseMode: kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationReuseMode? = null,
 )
 
 /** 내부 업종 ID 없이 code와 이름만 제공하는 주력 업종 응답이다. */
@@ -64,7 +65,11 @@ class CompanyRegistrationProposalPrimaryIndustryResponse(
     override fun toString(): String = "CompanyRegistrationProposalPrimaryIndustryResponse(values=[REDACTED])"
 }
 
-/** application 결과를 추가 판단 없이 공개 응답으로 변환한다. */
+/**
+ * application 결과를 추가 판단 없이 공개 응답으로 변환한다.
+ * @receiver 현재 계정의 등록 선택 가능성을 판정한 회사 등록 제안
+ * @return REUSE 선택의 자기 회사 인증·외부 합치기 제안 의미를 포함한 공개 응답
+ */
 fun CompanyRegistrationProposalResult.toResponse(): CompanyRegistrationProposalResponse =
     CompanyRegistrationProposalResponse(
         proposalId = proposalId,
@@ -96,6 +101,7 @@ fun CompanyRegistrationProposalResult.toResponse(): CompanyRegistrationProposalR
                     existingCompanyName = it.existingCompanyName,
                     decisionRequired = it.decisionRequired,
                     allowedChoices = it.allowedChoices.mapTo(linkedSetOf()) { choice -> choice.name },
+                    reuseMode = it.reuseMode,
                 )
             },
         businessNumberCorrection =

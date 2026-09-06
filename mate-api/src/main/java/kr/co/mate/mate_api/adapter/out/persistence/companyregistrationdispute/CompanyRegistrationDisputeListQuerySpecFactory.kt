@@ -17,7 +17,11 @@ import java.time.OffsetDateTime
 /** 운영 대기열과 완료 이력의 SQL 조건·기준 시각·안정 정렬만 구성한다. */
 @Component
 internal class CompanyRegistrationDisputeListQuerySpecFactory {
-    /** 이의제기와 요청 후 기한 초과 조건을 선택한 사유 filter에 맞게 만든다. */
+    /**
+     * 실제 개시된 검토의 지연과 접수된 이의제기만 선택하여 제안 응답 대기를 제외한다.
+     * @param query 조회 기준 시각과 선택적인 운영 심사 사유
+     * @return 목록 content/count가 함께 사용할 현재 심사 대상 조건
+     */
     fun actionRequiredCondition(query: CompanyRegistrationDisputePageQuery): Condition {
         val appeal =
             COMPANY_MERGE_CASES.TYPE
@@ -27,7 +31,7 @@ internal class CompanyRegistrationDisputeListQuerySpecFactory {
             COMPANY_MERGE_CASES.TYPE
                 .eq(CompanyMergeCaseType.CROSS_COMPANY.name)
                 .and(COMPANY_MERGE_CASES.STATUS.eq(CompanyMergeCaseStatus.REVIEW_PENDING.name))
-                .and(COMPANY_MERGE_CASES.REVIEW_REQUESTED_AT.isNotNull)
+                .and(COMPANY_MERGE_CASES.REVIEW_OPENED_AT.isNotNull.or(COMPANY_MERGE_CASES.REVIEW_REQUESTED_AT.isNotNull))
                 .and(COMPANY_MERGE_CASES.DECISION_DUE_AT.le(query.asOf))
         return when (query.reviewReason) {
             CompanyRegistrationDisputeReviewReason.APPEAL_SUBMITTED -> appeal
