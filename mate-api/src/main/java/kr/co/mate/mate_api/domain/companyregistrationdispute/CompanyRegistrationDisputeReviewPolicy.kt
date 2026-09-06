@@ -19,11 +19,22 @@ enum class CompanyRegistrationDisputeDecision {
 
 /** 기존 merge case 사실만으로 현재 운영자가 처리할 사유와 대기 시작 시각을 판단한다. */
 class CompanyRegistrationDisputeReviewPolicy {
-    /** 이의제기 접수 또는 요청된 검토의 기한 도달 시에만 처리 필요 결과를 반환한다. */
+    /**
+     * 이의제기 접수 또는 개시된 검토의 기존 처리 기한 도달을 운영 심사 대상으로 판단한다.
+     * 제안 응답 대기는 검토가 아니므로 최초 기한이 지나도 지연으로 보지 않는다.
+     *
+     * @param type 서로 다른 회사의 사건만 운영 심사 대상으로 판단한다.
+     * @param status 저장된 현재 사건 상태
+     * @param reviewOpenedAt 실제 신청·수락·자동·운영 개시 시각, null이면 검토가 열리지 않았다.
+     * @param decisionDueAt 기존 회사 검토의 운영 처리 마감, null이면 지연을 판단하지 않는다.
+     * @param appealSubmittedAt 실제 이의제기 접수 시각, null이면 접수 사실이 없다.
+     * @param asOf 조회 또는 판정 기준 시각이며 처리 마감 정각부터 지연이다.
+     * @return 처리 사유와 대기 시작 시각, 현재 심사가 필요하지 않으면 null
+     */
     fun actionRequired(
         type: CompanyMergeCaseType,
         status: CompanyMergeCaseStatus,
-        reviewRequestedAt: OffsetDateTime?,
+        reviewOpenedAt: OffsetDateTime?,
         decisionDueAt: OffsetDateTime?,
         appealSubmittedAt: OffsetDateTime?,
         asOf: OffsetDateTime,
@@ -36,7 +47,7 @@ class CompanyRegistrationDisputeReviewPolicy {
                     appealSubmittedAt,
                 )
             status == CompanyMergeCaseStatus.REVIEW_PENDING &&
-                reviewRequestedAt != null &&
+                reviewOpenedAt != null &&
                 decisionDueAt != null &&
                 !asOf.isBefore(decisionDueAt) ->
                 CompanyRegistrationDisputeReviewRequirement(

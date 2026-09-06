@@ -155,6 +155,7 @@ class GetCompanyRegistrationProposalService(
                         existingCompanyName = it.existingCompanyName,
                         decisionRequired = true,
                         allowedChoices = it.allowedChoices,
+                        reuseMode = it.reuseMode,
                     )
                 },
             businessNumberCorrection = businessNumberCorrection,

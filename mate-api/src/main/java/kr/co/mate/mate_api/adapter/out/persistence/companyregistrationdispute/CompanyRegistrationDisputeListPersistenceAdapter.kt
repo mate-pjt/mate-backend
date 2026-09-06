@@ -79,6 +79,7 @@ internal class CompanyRegistrationDisputeListPersistenceAdapter(
             .where(condition)
             .fetchOne(0, Long::class.java) ?: consistencyError("처리 필요 심사 건수를 읽을 수 없습니다.")
 
+    /** 대기열 판정에 실제 신청과 별도 개시를 모두 제공하며 회사 상세는 공개 이름으로 제한한다. */
     private fun actionSelect() =
         dsl
             .select(
@@ -88,6 +89,7 @@ internal class CompanyRegistrationDisputeListPersistenceAdapter(
                 COMPANY_MERGE_CASES.BUSINESS_NUMBER,
                 COMPANY_MERGE_CASES.REVISION,
                 COMPANY_MERGE_CASES.REVIEW_REQUESTED_AT,
+                COMPANY_MERGE_CASES.REVIEW_OPENED_AT,
                 COMPANY_MERGE_CASES.DECISION_DUE_AT,
                 COMPANY_MERGE_CASES.APPEAL_SUBMITTED_AT,
                 verifiedCompany.ID,
@@ -100,6 +102,7 @@ internal class CompanyRegistrationDisputeListPersistenceAdapter(
             .join(sourceCompany)
             .on(sourceCompany.ID.eq(COMPANY_MERGE_CASES.SOURCE_COMPANY_ID))
 
+    /** 완료 판정 이력을 현재 case 사실과 결합하되 실제 신청 시각을 별도 개시로 덮어쓰지 않는다. */
     private fun completedSelect() =
         dsl
             .select(
@@ -109,6 +112,7 @@ internal class CompanyRegistrationDisputeListPersistenceAdapter(
                 COMPANY_MERGE_CASES.BUSINESS_NUMBER,
                 COMPANY_MERGE_CASES.REVISION,
                 COMPANY_MERGE_CASES.REVIEW_REQUESTED_AT,
+                COMPANY_MERGE_CASES.REVIEW_OPENED_AT,
                 COMPANY_MERGE_CASES.DECISION_DUE_AT,
                 COMPANY_MERGE_CASES.APPEAL_SUBMITTED_AT,
                 verifiedCompany.ID,
@@ -132,7 +136,7 @@ internal class CompanyRegistrationDisputeListPersistenceAdapter(
             reviewPolicy.actionRequired(
                 enumValueOf(requireNotNull(get(COMPANY_MERGE_CASES.TYPE))),
                 enumValueOf(requireNotNull(get(COMPANY_MERGE_CASES.STATUS))),
-                get(COMPANY_MERGE_CASES.REVIEW_REQUESTED_AT),
+                get(COMPANY_MERGE_CASES.REVIEW_OPENED_AT) ?: get(COMPANY_MERGE_CASES.REVIEW_REQUESTED_AT),
                 get(COMPANY_MERGE_CASES.DECISION_DUE_AT),
                 get(COMPANY_MERGE_CASES.APPEAL_SUBMITTED_AT),
                 query.asOf,

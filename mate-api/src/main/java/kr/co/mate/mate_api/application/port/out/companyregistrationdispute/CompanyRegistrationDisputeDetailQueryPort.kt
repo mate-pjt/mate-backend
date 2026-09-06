@@ -4,6 +4,10 @@ import kr.co.mate.mate_api.application.port.input.companyregistrationdispute.Com
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeContactType
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposal
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponse
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpening
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeDecision
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeReviewReason
 import java.time.LocalDate
@@ -12,6 +16,13 @@ import java.util.UUID
 
 /** 한 사건의 회사, 검증 근거, 연락, 정리, 판정 이력을 정해진 개수만 조회한다. */
 fun interface CompanyRegistrationDisputeDetailQueryPort {
+    /**
+     * 실제 신청과 별도 제안·응답·개시 사실을 구분해 읽는다.
+     * @param caseId 심사할 사건 ID
+     * @param contactLimit 최근 연락 이력의 최대 조회 개수
+     * @param decisionLimit 최근 운영 판정의 최대 조회 개수
+     * @return 사건 상세와 제한된 이력, 사건이 없으면 null
+     */
     fun findDetail(
         caseId: Long,
         contactLimit: Int,
@@ -27,6 +38,7 @@ data class CompanyRegistrationDisputeDetailReadModel(
     val decisions: BoundedCompanyRegistrationDisputeDecisions,
 )
 
+/** 운영 심사에 필요한 회사·사건의 저장 사실이다. 제안 응답 이력은 현재 거절 상태와 독립적으로 보존한다. */
 data class CompanyRegistrationDisputeOverviewReadModel(
     val caseId: Long,
     val type: CompanyMergeCaseType,
@@ -56,6 +68,10 @@ data class CompanyRegistrationDisputeOverviewReadModel(
     val identity: CompanyRegistrationDisputeBusinessIdentityReadModel,
     val verifiedDocumentVersionId: UUID?,
     val verifiedCompanyEvidencePurgedAt: OffsetDateTime?,
+    val proposal: CompanyMergeProposal? = null,
+    val proposalResponse: CompanyMergeProposalResponse? = null,
+    val reviewOpening: CompanyMergeReviewOpening? = null,
+    val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
 )
 
 data class CompanyRegistrationDisputeCompanyReadModel(

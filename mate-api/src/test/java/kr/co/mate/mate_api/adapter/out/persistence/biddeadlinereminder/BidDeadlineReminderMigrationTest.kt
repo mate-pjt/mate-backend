@@ -1,7 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.biddeadlinereminder
 
 import kr.co.mate.mate_api.SharedPostgresTestServers
-import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
@@ -29,11 +28,22 @@ class BidDeadlineReminderMigrationTest {
         jdbc.execute(
             "INSERT INTO bid_notices(id,bid_ntce_no,bid_ntce_ord,notice_name,bid_type,status,bid_end_date) VALUES (1,'KNOWN','00','기존 공고','CONSTRUCTION','NORMAL','2026-09-05T15:00:00Z'),(2,'NULL','00','미확정','CONSTRUCTION','NORMAL',NULL)",
         )
+        // V103__bid_notice_alert_events.sql의 CHECK 목록이다. 현재 enum 확장이 과거 schema fixture에 섞이지 않게 고정한다.
         val oldTypes =
-            AccountNotificationType.entries
-                .filterNot {
-                    it == AccountNotificationType.BID_NOTICE_DEADLINE_REMINDER
-                }.map { it.name }
+            listOf(
+                "COMPANY_MEMBERSHIP_REQUEST_RECEIVED",
+                "COMPANY_MEMBERSHIP_REQUEST_APPROVED",
+                "COMPANY_MEMBERSHIP_REQUEST_REJECTED",
+                "COMPANY_MEMBERSHIP_INVITATION_RECEIVED",
+                "COMPANY_MERGE_REQUEST_RECEIVED",
+                "COMPANY_MERGE_REJECTED",
+                "COMPANY_MERGE_APPEAL_RECEIVED",
+                "COMPANY_MERGE_INQUIRY_RECEIVED",
+                "COMPANY_MERGE_CLEANUP_STARTED",
+                "BID_NOTICE_CORRECTED",
+                "BID_NOTICE_REANNOUNCED",
+                "BID_NOTICE_RESULT_COMPLETED",
+            )
         oldTypes.forEach { type ->
             jdbc.update(
                 "INSERT INTO account_notifications(account_id,type,resource_id,deduplication_key,created_at) VALUES (1,?,1,?,CURRENT_TIMESTAMP)",

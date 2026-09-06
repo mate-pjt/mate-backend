@@ -51,7 +51,7 @@ class CompanyRegistrationConflictPoliciesTest {
                 null,
                 CompanyRegistrationConflictChoice.REUSE_EXISTING,
             ),
-        ).isEqualTo(CompanyRegistrationConflictResolution.ReuseAsExternal(EXISTING_COMPANY_ID))
+        ).isEqualTo(CompanyRegistrationConflictResolution.CreateVerified(EXISTING_COMPANY_ID, proposeMerge = true))
         assertThat(
             resolutionPolicy.resolve(
                 EXISTING_COMPANY_ID,

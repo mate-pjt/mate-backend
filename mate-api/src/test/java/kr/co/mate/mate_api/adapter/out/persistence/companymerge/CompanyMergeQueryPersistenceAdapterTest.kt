@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companymerge
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.out.persistence.companymembership.CompanyMembershipPersistenceAdapter
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipInsertCommand
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCaseView
@@ -70,6 +71,38 @@ class CompanyMergeQueryPersistenceAdapterTest {
         assertThat(fiveMemberSelects).isLessThanOrEqualTo(14)
     }
 
+    @Test
+    fun `검토 개시 전 target은 source 상세 SQL을 실행하지 않고 비어 있는 상세만 반환한다`() {
+        val fixture = insertCase(sourceMemberCount = 2)
+        jdbc.update(
+            "UPDATE company_merge_cases SET review_requested_by_account_id=NULL,review_requested_by_membership_id=NULL,review_requested_at=NULL,review_request_message=NULL WHERE id=?",
+            fixture.caseId,
+        )
+        val statements = mutableListOf<String>()
+        val countingDsl =
+            DSL.using(
+                dsl.configuration().derive(
+                    DefaultExecuteListenerProvider(
+                        object : DefaultExecuteListener() {
+                            override fun executeStart(ctx: ExecuteContext) {
+                                ctx.query()?.sql?.let(statements::add)
+                            }
+                        },
+                    ),
+                ),
+            )
+        val query = CompanyMergeQueryPersistenceAdapter(countingDsl, CompanyMembershipPersistenceAdapter(countingDsl))
+        val view = query.findCase(fixture.reviewerAccountId, fixture.targetCompanyId, fixture.caseId) as CompanyMergeCaseView.Reviewer
+        assertThat(view.members).isEmpty()
+        assertThat(view.manualSettings).isNull()
+        assertThat(view.case.reviewOpening).isNull()
+        assertThat(statements).noneMatch {
+            (it.contains("company_merge_member_decisions") && it.contains("source_account_id")) ||
+                it.contains("company_merge_manual") ||
+                it.contains("company_documents")
+        }
+    }
+
     private fun countReviewerSelects(
         fixture: Fixture,
         expectedMemberCount: Int,
@@ -92,12 +125,14 @@ class CompanyMergeQueryPersistenceAdapterTest {
                     },
                 ),
             )
-        val countingQuery = CompanyMergeQueryPersistenceAdapter(DSL.using(configuration))
+        val countingDsl = DSL.using(configuration)
+        val countingQuery = CompanyMergeQueryPersistenceAdapter(countingDsl, CompanyMembershipPersistenceAdapter(countingDsl))
 
         val view = countingQuery.findCase(fixture.reviewerAccountId, fixture.targetCompanyId, fixture.caseId)
 
         assertThat(view).isInstanceOf(CompanyMergeCaseView.Reviewer::class.java)
         assertThat((view as CompanyMergeCaseView.Reviewer).members).hasSize(expectedMemberCount)
+        assertThat(view.facts.confirmedActiveAdminCount).isEqualTo(1)
         return selects.get()
     }
 

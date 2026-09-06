@@ -19,7 +19,11 @@ interface CompanyRegistrationPersistencePort {
     /**
      * 구현은 `account → business identity → company/membership → proposal/document → connection → run/steps`
      * 순서로 잠근다. 미인증 회사 인증은 같은 사업자번호의 ACTIVE 소속과 문서관리 권한을 잠금 안에서 다시
-     * 확인하며, 기존 회사 식별자와 구성원 정보를 유지한다. 외부 API는 이 DB 작업 안에서 호출하지 않는다.
+     * 확인하며, 기존 회사 식별자와 구성원 정보를 유지한다. 외부인은 별도 인증 회사와 소속을 만들며
+     * REUSE_EXISTING이면 source 제안·알림까지 원자적으로 저장한다. 외부 API는 여기서 호출하지 않는다.
+     *
+     * @param command 공식 제안 식별자, actor, 사용자 선택과 외부 회사 생성의 보호 기한
+     * @return 생성·자기 회사 인증 결과 또는 전체 rollback된 업무 충돌. 같은 idempotency 요청은 기존 결과다.
      */
     fun register(command: RegisterVerifiedCompanyPersistenceCommand): CompanyRegistrationPersistenceOutcome
 }
@@ -40,7 +44,7 @@ data class RegisterVerifiedCompanyPersistenceCommand(
     val conflictChoice: CompanyRegistrationConflictChoice? = null,
     /** 현재 미인증 회사 번호를 증명서에서 확인한 번호로 바로잡겠다는 선택이다. */
     val businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
-    /** 서로 다른 회사를 유지하는 선택에만 사용하며 application의 주입 시계로 계산한 7일 기한이다. */
+    /** 외부인의 두 충돌 선택에서 사용하며 자기 회사 인증에서는 무시하는 application의 주입 시계로 계산한 7일 기한이다. */
     val conflictProtectionDueAt: OffsetDateTime? = null,
 ) {
     init {

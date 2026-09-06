@@ -8,6 +8,12 @@ import java.util.UUID
 
 /** 운영 판정을 중복 없이 저장하고 사건과 관련 회사를 함께 변경한다. */
 fun interface CompanyRegistrationDisputeDecisionPersistencePort {
+    /**
+     * 판정 감사 이력과 사건 변경을 함께 저장한다. 재검토는 별도 운영 개시로 기록하고 실제 source 신청·응답을 만들지 않는다.
+     * @param command 운영자와 판정 시각, 기대 revision 및 멱등 요청 정보
+     * @return 저장 결과 또는 쓰기 전 충돌. 같은 요청은 기존 판정 결과
+     * @throws kr.co.mate.mate_api.global.exception.MateException 부분 저장을 완료하지 못하면 전체 transaction을 rollback한다.
+     */
     fun decide(command: CompanyRegistrationDisputeDecisionPersistenceCommand): CompanyRegistrationDisputeDecisionPersistenceOutcome
 }
 

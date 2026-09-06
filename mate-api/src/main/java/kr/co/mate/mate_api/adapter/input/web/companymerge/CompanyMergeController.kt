@@ -7,8 +7,10 @@ import kr.co.mate.mate_api.adapter.input.web.companymerge.request.CompanyMergeRe
 import kr.co.mate.mate_api.adapter.input.web.companymerge.request.DecideCompanyMergeManualSettingsRequest
 import kr.co.mate.mate_api.adapter.input.web.companymerge.request.DecideCompanyMergeMemberRequest
 import kr.co.mate.mate_api.adapter.input.web.companymerge.request.DecideCompanyMergeMembersRequest
+import kr.co.mate.mate_api.adapter.input.web.companymerge.request.ProposeCompanyMergeRequest
 import kr.co.mate.mate_api.adapter.input.web.companymerge.request.RejectCompanyMergeRequest
 import kr.co.mate.mate_api.adapter.input.web.companymerge.request.RequestCompanyMergeRequest
+import kr.co.mate.mate_api.adapter.input.web.companymerge.request.RespondToCompanyMergeProposalRequest
 import kr.co.mate.mate_api.adapter.input.web.companymerge.request.SubmitCompanyMergeContactRequest
 import kr.co.mate.mate_api.adapter.input.web.companymerge.response.toResponse
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
@@ -24,9 +26,13 @@ import kr.co.mate.mate_api.application.port.input.companymerge.FindCurrentCompan
 import kr.co.mate.mate_api.application.port.input.companymerge.FindCurrentCompanyMergeCaseUseCase
 import kr.co.mate.mate_api.application.port.input.companymerge.GetCompanyMergeCaseQuery
 import kr.co.mate.mate_api.application.port.input.companymerge.GetCompanyMergeCaseUseCase
+import kr.co.mate.mate_api.application.port.input.companymerge.ProposeCompanyMergeCommand
+import kr.co.mate.mate_api.application.port.input.companymerge.ProposeCompanyMergeUseCase
 import kr.co.mate.mate_api.application.port.input.companymerge.RejectCompanyMergeCommand
 import kr.co.mate.mate_api.application.port.input.companymerge.RequestCompanyMergeCommand
 import kr.co.mate.mate_api.application.port.input.companymerge.RequestCompanyMergeUseCase
+import kr.co.mate.mate_api.application.port.input.companymerge.RespondToCompanyMergeProposalCommand
+import kr.co.mate.mate_api.application.port.input.companymerge.RespondToCompanyMergeProposalUseCase
 import kr.co.mate.mate_api.application.port.input.companymerge.ReviewCompanyMergeUseCase
 import kr.co.mate.mate_api.application.port.input.companymerge.SubmitCompanyMergeContactCommand
 import kr.co.mate.mate_api.global.common.CommonResponse
@@ -52,6 +58,8 @@ class CompanyMergeController(
     private val requestUseCase: RequestCompanyMergeUseCase,
     private val reviewUseCase: ReviewCompanyMergeUseCase,
     private val contactUseCase: CompanyMergeContactUseCase,
+    private val proposalUseCase: ProposeCompanyMergeUseCase,
+    private val proposalResponseUseCase: RespondToCompanyMergeProposalUseCase,
 ) {
     @GetMapping("/api/v1/companies/{companyId}/merge-cases/current", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun current(
@@ -70,6 +78,57 @@ class CompanyMergeController(
         @PathVariable @Positive companyId: Long,
         @PathVariable @Positive caseId: Long,
     ) = ok(getUseCase.get(GetCompanyMergeCaseQuery(principal.accountId, companyId, caseId)).toResponse())
+
+    /**
+     * 제안 JSON을 application 입력으로 변환하고 기존 case 응답 형식으로 반환한다.
+     *
+     * @param principal 인증된 요청 계정
+     * @param companyId 제안하는 인증 회사의 경로 식별값
+     * @param caseId 제안할 case의 경로 식별값
+     * @param request 검증된 revision과 선택 메시지
+     * @return HTTP 200, no-store인 CommonResponse case 응답
+     */
+    @PostMapping("/api/v1/companies/{companyId}/merge-cases/{caseId}/proposals", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun propose(
+        @AuthenticationPrincipal principal: AccountPrincipal,
+        @PathVariable @Positive companyId: Long,
+        @PathVariable @Positive caseId: Long,
+        @Valid @RequestBody request: ProposeCompanyMergeRequest,
+    ) = ok(
+        proposalUseCase
+            .propose(
+                ProposeCompanyMergeCommand(principal.accountId, companyId, caseId, request.expectedRevision, request.message),
+            ).toResponse(),
+    )
+
+    /**
+     * 수락·거절 JSON을 application 입력으로 변환한다.
+     *
+     * @param principal 인증된 요청 계정
+     * @param companyId 응답하는 source 회사의 경로 식별값
+     * @param caseId 응답할 case의 경로 식별값
+     * @param request 검증된 revision과 실제 응답
+     * @return HTTP 200, no-store인 CommonResponse case 응답
+     */
+    @PostMapping("/api/v1/companies/{companyId}/merge-cases/{caseId}/proposal-responses", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun respondToProposal(
+        @AuthenticationPrincipal principal: AccountPrincipal,
+        @PathVariable @Positive companyId: Long,
+        @PathVariable @Positive caseId: Long,
+        @Valid @RequestBody request: RespondToCompanyMergeProposalRequest,
+    ) = ok(
+        proposalResponseUseCase
+            .respond(
+                RespondToCompanyMergeProposalCommand(
+                    principal.accountId,
+                    companyId,
+                    caseId,
+                    request.expectedRevision,
+                    request.decision,
+                    request.reason,
+                ),
+            ).toResponse(),
+    )
 
     @PostMapping("/api/v1/companies/{companyId}/merge-cases/{caseId}/request", consumes = [MediaType.APPLICATION_JSON_VALUE])
     fun request(

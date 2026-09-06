@@ -10,7 +10,6 @@ import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProtectionDeadlinePolicy
-import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
@@ -76,7 +75,6 @@ class RegisterVerifiedCompanyService(
                         businessNumberCorrectionChoice = command.businessNumberCorrectionChoice,
                         conflictProtectionDueAt =
                             command.conflictChoice
-                                ?.takeIf { it == CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED }
                                 ?.let { protectionDeadlinePolicy.calculate(OffsetDateTime.now(clock)) },
                     ),
                 )

@@ -100,7 +100,7 @@ class RegisterVerifiedCompanyServiceTest {
     }
 
     @Test
-    fun `새 인증 회사 선택에만 주입 시계 기준 7일 보호 기한을 전달한다`() {
+    fun `외부 회사 생성 가능성이 있는 두 선택에 주입 시계 기준 보호 기한을 전달한다`() {
         val registered =
             CompanyRegistrationPersistenceOutcome.Registered(
                 11L,
@@ -125,7 +125,7 @@ class RegisterVerifiedCompanyServiceTest {
                     .parse("2026-08-26T00:00:00Z")
                     .plusDays(7),
             )
-        assertThat(captor.allValues[1].conflictProtectionDueAt).isNull()
+        assertThat(captor.allValues[1].conflictProtectionDueAt).isEqualTo(captor.allValues[0].conflictProtectionDueAt)
     }
 
     @Test

@@ -109,6 +109,7 @@ class CompanyMembershipRequestCommandService(
     private val notificationRecipients: CompanyPermissionRecipientQueryPort,
     private val notifications: AccountNotificationPort,
     private val clock: Clock,
+    private val companies: CompanySearchQueryPort,
 ) : CompanyMembershipRequestCommandUseCase {
     @Transactional
     override fun create(command: CreateCompanyMembershipRequestCommand): CompanyMembershipRequestResult {
@@ -124,6 +125,8 @@ class CompanyMembershipRequestCommandService(
 
         // 대상 회사를 잠근 뒤 기존 직급을 선택한 신청만 회사·직급 소속을 검증한다.
         if (!membershipTransactions.lockCompany(command.companyId)) throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
+        // 인증 회사 생성과 공유하는 회사 잠금 이후 조회해 숨겨진 원본 회사 ID로의 직접 신청을 막는다.
+        if (companies.findActiveById(command.companyId) == null) throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
         val now = OffsetDateTime.now(clock)
         invitations.findPendingByCompanyAndEmail(command.companyId, verifiedEmail.value)?.let { invitation ->
             if (invitation.expiresAt > now) {

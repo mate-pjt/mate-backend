@@ -49,7 +49,7 @@ class CompanyRegistrationDisputeDetailService(
                 .actionRequired(
                     overview.type,
                     overview.status,
-                    overview.reviewRequestedAt,
+                    overview.reviewOpening?.openedAt ?: overview.reviewRequestedAt,
                     overview.decisionDueAt,
                     overview.appealSubmittedAt,
                     OffsetDateTime.now(clock),
@@ -63,6 +63,7 @@ class CompanyRegistrationDisputeDetailService(
     }
 }
 
+/** 실제 신청·거절과 별도 제안 응답·개시를 합치지 않고 운영 화면의 각 이력으로 보낸다. */
 private fun CompanyRegistrationDisputeDetailReadModel.toResult(
     currentReason: kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeReviewReason?,
 ): CompanyRegistrationDisputeDetailResult {
@@ -101,6 +102,10 @@ private fun CompanyRegistrationDisputeDetailReadModel.toResult(
                 },
                 o.cleanupStartedAt,
                 o.cleanupCompletedAt,
+                o.proposal,
+                o.proposalResponse,
+                o.reviewOpening,
+                o.rejectionOrigin,
             ),
         companies = CompanyRegistrationDisputeCompaniesResult(o.verifiedCompany.toResult(), o.sourceCompany.toResult()),
         businessIdentity =

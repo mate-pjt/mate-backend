@@ -74,6 +74,7 @@ class CompanyMembershipRequestServicesTest {
             notificationRecipients,
             notifications,
             FIXED_CLOCK,
+            companies,
         )
 
     @Test
@@ -201,6 +202,9 @@ class CompanyMembershipRequestServicesTest {
     }
 
     private fun givenEligibleAccount() {
+        `when`(
+            companies.findActiveById(COMPANY_ID),
+        ).thenReturn(CompanySearchRowReadModel(COMPANY_ID, "회사", "1234567891", null, CompanyVerificationStatus.VERIFIED))
         `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
         `when`(identities.findByAccountIdAndProvider(ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity(GOOGLE_EMAIL))
         `when`(membershipQueries.findActiveByAccountId(ACCOUNT_ID)).thenReturn(null)

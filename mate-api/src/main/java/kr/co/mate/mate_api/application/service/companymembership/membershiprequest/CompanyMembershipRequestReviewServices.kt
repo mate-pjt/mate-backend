@@ -30,6 +30,7 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequ
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestReviewReadModel
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyPositionRecord
+import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchQueryPort
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationInsertCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
 import kr.co.mate.mate_api.application.service.companymembership.CompanyMembershipActorLoader
@@ -113,6 +114,7 @@ class CompanyMembershipRequestDecisionService(
     private val invitations: CompanyMembershipInvitationPort,
     private val notifications: AccountNotificationPort,
     private val clock: Clock,
+    private val companies: CompanySearchQueryPort,
 ) : CompanyMembershipRequestDecisionUseCase {
     private val policy = CompanyMembershipChangePolicy()
     private val roleResolver = CompanyRoleResolver()
@@ -130,6 +132,8 @@ class CompanyMembershipRequestDecisionService(
         // 취소와 승인 모두 신청자 계정부터 잠가 서로 다른 처리 결과가 동시에 확정되지 않게 한다.
         val applicant = requireActiveAccount(accounts.findByIdForUpdate(hint.accountId))
         if (!membershipTransactions.lockCompany(command.companyId)) throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
+        // 신청 후 인증 회사가 생겼더라도 원본 회사에 소속을 추가하지 않도록 잠금 이후 가입 대상을 재확인한다.
+        if (companies.findActiveById(command.companyId) == null) throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
         val current = requirePendingLocked(command.companyId, command.requestId, command.expectedVersion, hint.accountId)
         val actor = requireCurrentReviewer(command.actorAccountId, command.companyId)
         if (membershipQueries.findActiveByAccountId(current.accountId) != null) {

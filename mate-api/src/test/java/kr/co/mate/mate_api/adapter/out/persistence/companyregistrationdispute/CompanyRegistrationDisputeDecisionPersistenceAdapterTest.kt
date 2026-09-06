@@ -388,6 +388,8 @@ class CompanyRegistrationDisputeDecisionPersistenceAdapterTest {
             CompanyMergeExpiryPersistenceAdapter(
                 DSL.using(dsl.configuration().derive(DefaultExecuteListenerProvider(listener))),
                 cleanupStarter,
+                kr.co.mate.mate_api.adapter.out.persistence.companymerge
+                    .CompanyMergeProposalNotificationWriter(),
             )
         val executor = Executors.newFixedThreadPool(2)
         try {

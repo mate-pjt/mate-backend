@@ -1,237 +1,133 @@
+---
 status: approved
 readiness: ready
-active_track: MAT-176-bid-deadline-reminders
-linear_issue: MAT-176
+active_track: MAT-208-company-membership-separation
+linear_issue: MAT-208
 repository: mate-backend
-parent_issue: MAT-166
-base_revision: fb248ae1e52e7ea81ff048df4eee38ed8261c196
+parent_issue: MAT-198
+---
 
-# MAT-176 공고 마감 사전 알림
+# MAT-208 회사 분리와 합치기 제안·응답 기한
 
-사용자는 2026-09-05 이 계획의 구현 진행을 승인했고, 총괄이 서브에이전트의 단계별 상세안과 결과를 검토·피드백하도록 위임했다. 전체 구현 전략은 아래 네 단계다. 총괄은 현재 단계의 상세안을 검토한 뒤에만 해당 단계의 편집 gate를 승인하고, 동작·범위가 바뀌면 사용자에게 다시 확인한다. 구현 범위의 원본인 goal, done_when, non_goals, allowed_files, risk_checks, validation_commands와 dependency는 실제 Linear MAT-176에서 관리하며 이 계획에 파일 허용 목록을 복제하지 않는다.
+범위 원천은 [MAT-208](https://linear.app/mate-pjt/issue/MAT-208)의 goal, done_when, non_goals, allowed_files, risk_checks, validation_commands다. 이 계획은 책임·데이터·API와 coding step을 설명한다.
 
-## 목표와 한 PR의 경계
+## 승인 상태와 기준
 
-관리자가 서비스 공통 마감 알림 간격을 관리하고, 알림을 켜 둔 사용자가 각 예정 시점에 내부 알림을 받는다. 서버가 일시 중단돼도 마감 전 복구하면 미전달 알림을 다시 처리하고, 같은 계정의 같은 마감 알림은 한 번만 저장한다.
+- 사용자는 양방향 합치기 제안, 수락 시 검토 개시, 거절 후 3일 내 이의제기 시 삭제 보류·심사, 미이의 시 정리, 제안 후 7일 무응답 시 검토만 자동 개시를 명시 승인했다. 업무 정책의 이전 질문은 종료했다.
+- 2026-09-06 사용자가 이 계획의 전체 전략과 1단계 구현 승인 요청에 “좋아 진행해줘”라고 답했다. 계획·전체 전략·MAT-208-step-1은 승인되었다. 이후 사용자가 2단계 상세 전략 제시에 “다 진행해줘”라고 지시하여 남은 2·3단계와 필요한 독립 test/review·inspect까지 연속 진행을 승인했다. 총괄이 각 단계의 결과를 확인하고 피드백하며 같은 범위의 단계별 재승인을 요구하지 않는다.
+- 기준 branch는 codex/MAT-208-company-membership-separation, base는 main cafc10d 위에 MAT-197을 보존한 fe21fe7이다. 기존 MAT-197 PR #89와 다른 작업 경로를 바꾸지 않는다.
+- 승인된 1·2·3단계 구현과 구현자 자체 감사를 완료했다. 신규 제안·기한·알림·DB 전환·가입 경계의 독립 테스트를 수행하고, 새 독립 리뷰와 총괄 inspect로 이어간다. 실제 실행 결과와 결함 처리 상태의 원본은 Linear에 남긴다.
 
-관리자 화면은 MAT-179, 테스트 프론트의 화면 연결은 MAT-177이 소유한다. 이메일·사용자별 간격·새 WebSocket 구현·새 관리자 로그인 체계·MAT-162·다른 공고 목록 리팩터링은 이 계획에 포함하지 않는다. MAT-174의 정정·재공고·개찰 사건 저장 경로는 변경하지 않는다.
+## 사용자에게 제공할 동작
 
-규칙 API와 스케줄러를 나누어 배포하면 실제 알림이 생성되지 않는 설정만 남으므로 한 PR로 완성한다. 기존 초기 3일 전 규칙을 포함하며 UI 없이도 관리자 API와 기존 사용자 알림 API로 기능을 검증할 수 있다.
+| 사건 | 검토·소속 결과 | 기한 처리 |
+| --- | --- | --- |
+| 외부 인증 후 합치기 제안 | 별도 인증 회사 생성, source에 제안 알림, 아직 검토 미개시 | 제안 시점부터 7일 응답 대기 |
+| source가 먼저 합치기 신청 | 인증 회사 검토 개시 | 기존 신청 흐름 유지 |
+| source가 제안 수락 | 검토 개시, 실제 가입은 미반영 | 응답 대기 종료 |
+| source가 제안 거절 | 검토 중단, 거절 사유 기록 | 거절부터 3일 이의제기 기회 |
+| 기한 내 이의제기 | 삭제 보류, 운영 심사 | 이의제기 상태를 기한 worker가 정리하지 않음 |
+| 거절 후 기한 내 이의 없음 | 기존 cleanup 절차 | 원자적 정리 시작 후 재시도 가능한 purge |
+| 제안 후 7일 무응답 | 검토만 자동 개시 | 실제 신청/수락과 다른 개시 사유 기록 |
+| 검토자가 개별 결정 후 최종화 | 승인 구성원과 허용 데이터만 이전 | 기존 대표자 동의·최소 ADMIN 유지 검사 |
 
-## 확정한 정책
+외부 인증과 자기 회사 인증을 구분한다. 기존 구성원이 자기 회사를 정상 인증할 때에는 ID와 구성원·권한을 보존한다. 새 target의 정상 가입자는 정상 권한을 갖고 source 초안은 target 권한이 아니다.
 
-- 초기 활성 간격은 3일 전 하나다. 관리자가 양의 정수와 DAY, HOUR, MINUTE를 조합해 여러 간격을 설정한다.
-- 6일 전, 5시간 전, 10분 전 등 임의의 간격을 허용한다. 사용자별·공고별 간격은 두지 않는다.
-- 1일과 24시간처럼 환산 간격이 같으면 같은 규칙으로 본다. 활성 규칙 사이의 동일 간격과 0 이하 값은 거부한다.
-- 새 간격 또는 변경한 간격은 이미 지난 알림 시점에 소급 적용하지 않는다. 삭제는 아직 생성하지 않은 알림만 중단하며 과거 이력은 유지한다.
-- 사용자가 알림을 켜기 전의 예정 시점은 소급하지 않는다. 해제·재등록 후에도 이전 등록 기간의 미전달 알림을 되살리지 않는다.
-- 마감 시각은 bid_end_date다. 자격 등록 마감과 개찰 예정 시각으로 대체하지 않는다.
-- 각 간격은 별도 알림이다. 서버 중단 중 여러 간격이 지났더라도 아직 마감 전이고 현재 수신 자격이 있으면 각각 복구한다.
-- 마감이 끝났거나 공고가 취소·삭제됐으면 보내지 않는다. 마감 시각이 없으면 임의 시각을 만들지 않는다.
-- 공고는 사용자에게 공개돼 있어야 한다. 계정은 수신 대상 확인 시점에 활성·미삭제 상태여야 한다.
-- 전달 완료는 사용자 알림과 전달 기록의 DB commit이다. WebSocket 수신 성공이나 로그인 중 여부를 발송 성공 조건으로 사용하지 않는다.
+'새 인증 회사 만들기'만 선택하여 제안을 보내지 않은 case는 기존 source 신청 보호 기간을 유지한다. 제안 후 무응답 정책을 제안 없는 case까지 확대하지 않는다. target은 그 보호 기간 안에서 최초 제안을 나중에 보낼 수 있으며, 이때 응답 기한은 제안 시점부터 7일이다. 동일 제안을 재요청해 기한을 계속 연장하지 않는다.
 
-## 시간 판단과 새 설정의 비소급
+## 도메인과 저장 책임
 
-한 공고·규칙의 알림 예정 시각은 현재 입찰 마감 시각에서 환산 간격을 뺀 값이다.
+기존 CROSS_COMPANY case, source snapshot, 구성원별 draft, 수동 설정 allowlist, 대표자 동의, 최종화와 cleanup을 재사용한다. 같은 ID에 예외를 누적하는 방식으로 신규 외부 인증을 구현하지 않는다.
 
-    scheduledAt = deadlineAt - offsetMinutes
-    scheduledAt <= now < deadlineAt
-    rule.effectiveFrom <= scheduledAt
-    notice.deadlineReminderEligibleFrom <= scheduledAt
-    alert.registeredAt <= scheduledAt
-    alert.disabledAt == null
+case에 다음 nullable 묶음을 추가한다.
 
-경계 시각이 같으면 자격을 인정한다. 현재 공고 공개·취소·삭제, 계정 상태와 중복 전달 기록도 함께 확인한다.
+- 제안: 제안자 account/membership, proposed_at, proposal_response_due_at.
+- source 응답: ACCEPT/DECLINE, 응답자 account/membership, 응답 시각, 거절 사유.
+- 검토 개시: review_opened_at, review_open_origin. SOURCE_REQUEST, SOURCE_ACCEPTED, TARGET_PROPOSAL_TIMEOUT, IN_PLACE_REGISTRATION, ADMIN_REVIEW_REQUIRED를 구분한다.
+- 거절 주체: rejection_origin. source의 제안 거절과 target의 검토 거절을 운영 화면이 혼동하지 않도록 한다.
 
-예시: 15:00 마감의 30분 전 알림은 14:30부터 대상이다. 14:40 복구면 전송하지만 15:00 이상이면 전송하지 않는다. 반면 14:35에 새 30분 전 규칙을 만들거나 새로 알림을 등록한 사용자는 그 14:30 알림을 받지 않는다. 조회 범위를 최근 1분 같은 고정 구간으로 잘라 장애 중 누락을 영구히 놓치지 않는다.
+review_requested_*는 실제 source 신청만 기록한다. timeout에 사람의 ID나 동의 시각을 만들어 넣지 않는다. 운영 재검토는 운영 판정 감사 기록을 근거로 개시한다. source DECLINE 이력은 운영 재검토/최종화 후에도 과거 응답으로 해석하며 현재 status=REJECTED에 강하게 결합하지 않는다.
 
-스케줄러가 처음 읽은 시각으로 전체 발송을 확정하지 않는다. 실제 저장에 필요한 잠금을 확보한 뒤 Clock을 다시 읽어 마감 여부와 자격을 재확인한다. 이 판정 후 짧은 transaction이 commit되는 동안 시간이 흐르는 것을 0초 지연 보장으로 표현하지 않는다.
+7일/3일 계산과 기한 경계의 원본은 순수 도메인 정책과 주입 Clock이다. DB는 null 묶음, 회사·계정·소속 참조, 응답 시각/기한의 정합성을 검사한다. 실제 권한과 현재 ACTIVE 상태는 transaction 안에서 재검증한다. 응답은 기한 미만, timeout은 기한 이상으로 상보적으로 판단한다.
 
-모든 업무 시각은 injected Clock과 OffsetDateTime/Instant를 사용한다. 동일한 순간의 UTC offset 차이나 PostgreSQL의 microsecond 정밀도 때문에 중복 key가 달라지지 않도록 DB에서 확정된 마감 값을 사용한다. 운영 시간 제한 측정에는 업무 시계가 아니라 단조 증가 경과 시간을 사용한다.
+기존 review_requested_at이 있는 CROSS case 및 기존 IN_PLACE의 개시 사실만 backfill한다. 신규 필드를 null로 두는 구버전 writer와 기존 request/status CHECK를 깨지 않는다. 구버전 writer가 migration 후 저장한 실제 신청도 호환 reader가 해석한다.
 
-### 마감 변경을 위한 별도 기준
+## API와 application 경계
 
-공고의 updated_at은 제목 등 다른 사실이 바뀌어도 갱신되므로 마감 알림 시작 기준으로 쓰지 않는다.
+기존 /api/v1/companies/{companyId}/merge-cases/{caseId} 자원과 request/rejection/appeal/개별 결정/finalization endpoint를 유지한다. 새 endpoint는 CommonResponse<CompanyMergeCaseResponse>와 HTTP 200으로 기존 mutation 응답 방식에 맞춘다.
 
-bid_notices에 deadline_reminder_eligible_from을 추가한다. 이 값은 현재 마감 시각으로 사전 알림을 적용하기 시작할 수 있는 서버 시각이며, 외부의 실제 마감 변경 시각을 주장하는 값이 아니다.
+| API | 입력 | application 책임 |
+| --- | --- | --- |
+| POST .../proposals | expectedRevision > 0, message 최대 1000자(선택) | ProposeCompanyMergeUseCase.propose(command): target의 최초 제안 |
+| POST .../proposal-responses | expectedRevision > 0, decision ACCEPT/DECLINE, DECLINE이면 공백 아닌 reason 최대 500자 | RespondToCompanyMergeProposalUseCase.respond(command): source 수락/거절 |
+| 기존 GET/current | 형태 유지, additive proposal/response/reviewOpening 및 canPropose/canRespondToProposal | 사람의 신청·수락과 자동 개시를 명시적으로 반환 |
+| 기존 등록 확정 | REUSE_EXISTING enum 유지 | 외부이면 새 회사·CROSS case·최초 제안, 기존 구성원이면 자기 회사 인증 |
 
-- 새 공고에 마감 시각이 있으면 저장 시각으로 초기화한다.
-- 실제 최신 원문 반영에서 마감 시각이 다른 값으로 바뀌면, 공고 행 잠금을 확보한 뒤 확정한 서버 시각으로 갱신한다.
-- 마감 시각이 null이 되면 기준도 null로 비운다. 다시 알려지면 새 적용 시각으로 시작한다.
-- 같은 마감 시각의 제목 정정·재수집·stale/equal 원문은 이 값을 바꾸지 않는다.
-- 배포 전 공고는 migration 실행 시각으로 초기화한다. 과거 변경 시각을 추정하지 않고 배포 전 예정 알림을 소급하지 않는다.
-- 새 마감으로 계산한 예정 시각이 변경 반영 때 이미 지났다면 그 간격은 새로 발송하지 않는다. 이후 도래하는 간격은 새 마감 기준으로 발송한다.
-- 마감이 A에서 B로 바뀌었다가 A로 돌아와도 이미 전달한 계정·공고·A·간격 조합은 다시 알리지 않는다.
+외부 등록 결과는 CREATED와 새로운 companyId/membershipId다. 자기 회사 인증은 CONVERTED와 기존 ID다. 등록 충돌 응답의 REUSE 의미를 클라이언트가 구분할 명시적 reuseMode(VERIFY_CURRENT_COMPANY/PROPOSE_MERGE)를 additive로 제공한다. enum 값만으로 회사 ID 재사용을 추측하지 않게 한다.
 
-## 저장 구조 초안
+target 제안자는 실제 target ACTIVE 구성원이며 COMPANY_MERGE_REVIEW leaf를 가져야 한다. source 응답자는 실제 source ACTIVE 구성원이며 COMPANY_MERGE_REQUEST leaf를 가져야 한다. 일반 권한 변경 actor loader로 source 합치기 절차를 잠그지 않는다.
 
-V104__bid_deadline_reminders.sql 한 개로 확장한다. 기존 migration은 수정하지 않는다.
+기존 오류 CASE_NOT_FOUND(404), REVIEW_FORBIDDEN(403), REVISION_CONFLICT/STATE_CONFLICT(409)와 입력 검증(400)을 재사용한다. 미래·과거 revision으로 경계를 우회하지 않으며, 이미 처리된 새 proposal 요청의 stale 재전송은 409로 끝나도 추가 저장/알림/기한 연장을 하지 않는다. 등록 전체 재시도는 기존 idempotency 결과를 유지한다.
 
-### 관리자 규칙: bid_deadline_reminder_rules
+Controller는 DTO 변환만 하고 service는 인증·orchestration, 순수 domain은 기한/상태 판단, persistence writer는 회사→case lock 아래 저장·알림 transaction을 맡는다. 기존 거대 writer에 독립적인 제안 수명주기를 모두 섞지 않는다.
 
-- id: 규칙 식별자. 수정 때도 API resource ID를 유지한다.
-- interval_value, interval_unit: 관리자가 입력한 값과 DAY/HOUR/MINUTE.
-- offset_minutes: 비교·중복 판정에 사용하는 환산 분.
-- effective_from: 현재 간격이 적용되기 시작한 서버 시각.
-- revision: 관리자 동시 수정 충돌을 감지하는 양의 정수.
-- created_at, updated_at, deleted_at: 생성·변경·삭제 시각. 삭제는 행을 제거하지 않는다.
-- 변경 주체는 기존 AdminRequestActorResolver가 제공하는 principal과 nullable operatorId를 사용한다. 내부 인증에 없는 실제 관리자 계정 ID를 만들어 기록하지 않는다.
-- deleted_at이 null인 offset_minutes에 partial unique index를 둔다.
-- 양수 값·단위·환산 일치·시간 순서·양의 revision을 DB에서도 검증한다.
-- 입력과 환산 결과는 양의 32-bit 정수 범위로 제한한다. 환산은 넓은 정수로 검사한 뒤 저장해 곱셈 overflow를 막는다. 일수 선택지를 제한하는 제품 정책이 아니라 저장 가능한 숫자 범위의 검증이다.
-- 최초 규칙은 3 DAY / 4320분 / revision 1이다. migration 이후 규칙을 전부 삭제했더라도 재시작 시 기본 규칙을 되살리지 않는다.
+## 알림·기한 worker·운영 판정
 
-간격 수정은 의미상 기존 간격 종료 + 새 간격 시작이다. 실제 분 수가 바뀌면 effective_from을 새로 설정한다. 같은 값·단위의 재저장은 no-op이며 시각과 revision을 보존한다. 1 DAY를 24 HOUR로 표시만 바꾸는 경우에는 환산 간격이 같으므로 effective_from은 보존하고 표시값·revision만 갱신한다. 과거 전달 이력에는 당시 간격을 별도로 보관한다.
+- 제안과 내부 알림을 함께 commit한다. 수신자는 snapshot 전체가 아니라 실제 활성 source 구성원 중 COMPANY_MERGE_REQUEST 보유자다.
+- 기존 AccountNotificationPort의 dedup/actionPath와 commit 후 realtime 신호를 재사용한다. 새 notification type은 enum과 DB CHECK를 함께 확장한다.
+- 제안 알림은 응답 기한과 7일 무응답 시 검토만 자동 개시됨을 알려준다. 수락/자동 개시 시 target 검토자에게 검토 가능 상태를 알리되 사람의 신청으로 표현하지 않는다.
+- 기존 expiry worker가 후보 선정 뒤 회사→case를 잠그고 현재 상태를 다시 확인한다. 미응답 제안이면 검토 개시, 제안 없는 미신청이면 기존 cleanup, 거절 후 미이의이면 기존 cleanup으로 분기한다.
+- timeout은 membership/permission/member decision/manual setting/finalized 값을 바꾸지 않는다.
+- reviewRequestedAt 대신 명시적 개시 사실을 review/query/finalize policy와 service/adapter에서 사용한다. API는 과거 실제 신청과 개시를 분리한다.
+- Admin 분쟁 목록의 검토 지연 필터와 overview/detail/decision도 개시 사실을 읽는다. source 거절→이의제기→운영 재검토 요구에서는 ADMIN_REVIEW_REQUIRED로 검토를 열어 다시 미신청 cleanup으로 떨어지지 않게 한다.
+- 운영 재검토 후 새 거절은 새 이의제기 기회를 갖는다. 기존 contact를 보존하며 사건 전체의 APPEAL 1회 유일성은 현재 거절에 대한 중복 방지와 구분한다. 회사→case lock, REJECTED→APPEAL_SUBMITTED CAS와 actor/idempotency key 검사를 유지해 같은 거절에 이의제기가 중복 접수되지 않게 한다. 과거 이의제기 재시도는 새 거절에 대한 새 접수로 해석하지 않는다.
 
-### 전달 기록: bid_deadline_reminder_deliveries
+## 가입 검색·소속 보안
 
-- account_id, bid_notice_id, deadline_at, offset_minutes: 같은 알림인지 판단하는 네 값. 복합 unique 또는 primary key로 보호한다.
-- rule_id, rule_revision, interval_value, interval_unit: 전달 당시 규칙 정보.
-- scheduled_at: 알림 예정 시각.
-- delivered_at: 실제 저장 판정 시각.
-- notification_id: 함께 저장한 account_notifications 행의 ID. not-null unique FK로 연결한다.
-- 계정·공고·규칙 참조와 예정/마감/전달 시각의 의미를 DB 제약으로 보호한다. 규칙 삭제·수정이 과거 기록을 지우거나 바꾸지 않는다.
+같은 사업자번호의 활성 인증 회사가 있으면 source 미인증 회사를 일반 가입 검색에서 제외한다. content/count에 같은 조건을 적용한다. 직접 source 회사 ID로 신청하는 경로와 승인 직전의 상태를 같이 검사한다.
 
-전달 기록은 미래 예약 queue가 아니라 이미 저장에 성공한 알림의 근거다. 실제 사용자에게 보여줄 제목·본문·읽음 상태는 account_notifications가 계속 소유한다. PENDING/PROCESSING 같은 전달 상태 기계를 추가하지 않는다. 실패한 transaction은 두 기록 모두 남기지 않아 다음 조회에서 다시 대상이 된다.
+상세 검토 미개시 상태에서 target의 source 구성원·자료 검토와 최종화를 차단한다. source는 자신의 합치기·이의제기 화면에 접근할 수 있다. 정상 target 가입자의 실제 권한 사용과 source draft의 권한 미반영을 검증한다. source가 target의 일반 변경/내보내기 대상이 아님을 유지한다.
 
-account_notifications에는 BID_NOTICE_DEADLINE_REMINDER 종류를 추가한다. 기존 unique(account_id, deduplication_key)도 유지하며 key에는 공고 ID·동일 순간으로 정규화한 마감 시각·환산 분을 포함한다. 규칙 ID나 표시 단위로 같은 간격의 중복을 허용하지 않는다.
+## 전체 구현 전략과 coding steps
 
-### 필요한 조회 근거
+### MAT-208-step-1 — 저장 구조와 순수 기한·개시 정책
 
-- 기존 공고 마감 시각 index를 재사용하고 현재 공개·취소·삭제 조건을 함께 적용한다.
-- account_bid_notice_alerts에 공고 ID, 등록 시각, 계정 ID 순서의 활성 행 partial index를 추가해 공고별 수신자 조회를 지원한다.
-- 전달 기록의 계정·공고·마감·분 unique key로 미전달 여부를 NOT EXISTS로 확인한다.
-- 수신 자격이 있고 미전달인 등록자가 있는 공고·규칙만 후보로 찾는다. 모든 사용자 또는 모든 공고를 JVM으로 읽어 순회하지 않는다.
-- 바인딩한 시각 범위, 제한된 후보 수와 keyset 순서를 사용한다. offset pagination으로 처리 중 사라지는 후보를 건너뛰지 않는다.
-- 공고·규칙 후보뿐 아니라 수신자도 실행 안에서는 (registered_at, account_id) keyset으로 이어서 읽는다. 이미 확인한 앞부분을 매 batch 재검사하지 않고, 실제 행 잠금은 계정 ID 순서를 유지한다. cursor는 영구 완료 기록이 아니며 다음 실행에 초기화해 실패·동시 자격 변경의 미전달 대상을 다시 확인한다.
-- 각 규칙에서 공고 마감 column을 가공하는 대신 `bid_end_date > now AND bid_end_date <= now + offset`의 범위 조건을 우선 사용한다. 수년치 과거 공고, 현실적인 활성 등록·전달 이력을 포함한 데이터로 EXPLAIN (ANALYZE, BUFFERS)를 확인한다. 대부분 이미 발송돼 결과가 없는 경우도 포함하며 LIMIT만으로 실제 읽기 비용이 제한된다고 가정하지 않는다.
+- 결과: 새 제안·응답·개시 사실을 기존 데이터와 구분해 저장할 기반. 제품 흐름은 아직 전환하지 않는다.
+- 파일: 신규 V105__company_merge_proposal_review_opening.sql, domain/companymerge/CompanyMergeProposalPolicy.kt, CompanyMergeReviewOpening.kt. migration 번호는 병행 작업 때문에 실제 편집 직전 재확인한다.
+- 방식: nullable 필드·참조/shape CHECK·만료 조회 index, 입증된 기존 개시 사실만 backfill. V92/V95의 기존 request/status 계약을 보존한다.
+- 위험: false human consent, 기존 row/구버전 write와 충돌, 과거 응답 이력 유실, DB에 기한 규칙 중복 소유.
+- 실제 검증: .agents/bin/gradle-safe compileKotlin이 Kotlin daemon OOM 뒤 Gradle 자체 fallback으로 8m 17s에 성공했다. 4GB로 재실행하지 않았다. 이후 focused 검증에는 -Pkotlin.daemon.jvmargs=-Xmx4g를 적용한다. PostgreSQL Testcontainers에서 Flyway 전체 적용→jOOQ 생성→기존 코드 compile을 확인한다. 이것이 기존 row backfill/제약 동작의 완전한 검증을 대신하지는 않는다.
 
-## 관리자 HTTP 계약 초안
+### MAT-208-step-2 — 등록·제안/응답·알림과 검토 API 연결
 
-기본 경로: /api/v1/admin/bid-notice-deadline-reminder-rules
+- 결과: 외부 등록과 뒤늦은 최초 제안, source 수락/거절, source 신청, 조회 capability가 명시적 개시 사실을 공유한다.
+- 파일: registration domain/service/adapter, 신규 proposal use case/port/service/writer, merge request/review/query/finalize, web DTO/controller, notification type/writer와 CHECK migration, 관련 OpenAPI.
+- 방식: registration과 후속 제안에 동일한 proposal 저장 경계를 재사용하고 새 회사/소속 생성과 제안/알림을 각각 기존 transaction에 결합한다. target 권한과 source 응답 권한을 구분한다.
+- focused validation: registration/merge/notification의 영향받은 기존 tests와 compile. 전체 파일·검증 목록은 이 step 시작 시 실제 직전 diff를 기준으로 제시한다.
 
-| 메서드 | 경로 | 입력 | 성공 응답 |
-| --- | --- | --- | --- |
-| GET | 기본 경로 | 없음 | 200, 활성 규칙 목록 |
-| POST | 기본 경로 | value, unit | 201, 생성된 규칙 |
-| PUT | /{ruleId} | value, unit, expectedRevision | 200, 저장된 규칙 |
-| DELETE | /{ruleId} | query expectedRevision | 200, CommonResponse.success() |
+### MAT-208-step-3 — 기한 자동 개시·운영 심사·가입 경계 완성
 
-목록은 offsetMinutes 내림차순, id 오름차순으로 반환한다. 처음에는 3일 전 한 행이며 활성 규칙이 없으면 빈 목록이다. 현재 관리자 공통 정책의 작은 집합이므로 사용자 공고 page와 별도의 pagination 체계를 만들지 않는다.
+- 결과: 7일 timeout은 검토만 개시하고 3일 미이의 cleanup/운영 재검토는 올바르게 분리된다. 정상 target 가입·검색과 source 접근 경계를 완성한다.
+- 파일: expiry/policy, companyregistrationdispute query/detail/decision, companysearch, membershiprequest와 필요한 관련 read model/response, 재검토 후 새 거절의 이의제기를 지원하는 contact 제약 migration과 저장 경계.
+- 방식: 같은 lock/revision 아래 현재 상태를 재확인하고 반복 worker가 정리·개시·알림을 중복 반영하지 않게 한다. 운영 재검토 개시와 일반 source 신청을 같은 사건으로 위조하지 않는다.
+- focused validation: 영향받은 CompanyMerge/CompanyRegistrationDispute/CompanySearch/CompanyMembershipRequest tests. 이후 implementation-self-audit으로 승인 계약과 최종 diff를 대조한다.
 
-규칙 응답: id, value, unit, offsetMinutes, effectiveFrom, revision, createdAt, updatedAt. 삭제된 규칙은 활성 목록에서 제외하며 별도의 삭제 이력 조회 API는 추가하지 않는다.
+총괄의 코드 대조에서 기존 uq_company_merge_contacts_case_appeal이 사건당 APPEAL 1개만 허용해 재검토 후 새 거절의 이의제기가 실패하는 결함을 발견했다. 승인된 거절→3일 이의제기 보호 흐름을 완성하기 위해 V107에서 해당 제약만 제거하고 회사→case lock·상태 CAS·actor/idempotency key로 현재 거절의 중복 접수를 막았다. 기존 contact/운영 판정 이력은 보존한다. 이 보완을 포함한 구현자 최종 focused 170개 검증과 자체 감사는 통과했으며 독립 검증은 별도로 판정한다.
 
-입력 예시:
+제품 편집은 GPT-6 medium 구현 서브에이전트가 수행하고 총괄이 각 단계에 피드백한다. 새 GPT-6 medium 테스트 에이전트가 독립 matrix와 검증을 담당하며, 새 GPT-6 xhigh 리뷰 에이전트가 독립 review를 한다. 최종 inspect는 총괄이 직접 수행한다. 남은 단계의 승인 기록은 사용자의 “다 진행해줘” 지시에 근거해 각 단계 진입 시 남긴다. 승인된 범위 안의 수정·검증·리뷰 피드백은 총괄이 이어서 처리한다. 새로운 업무 정책이나 publish 승인으로 확대 해석하지 않는다.
 
-    POST { "value": 30, "unit": "MINUTE" }
-    PUT  { "value": 6, "unit": "DAY", "expectedRevision": 1 }
+## 검증·배포·rollback·inspect 인계
 
-모든 응답은 CommonResponse로 감싼다. 삭제는 body 없는 성공으로 반환하되 기존 wrapper를 유지하기 위해 204 대신 200을 사용한다. 삭제 완료 행의 중복 DELETE는 no-op 성공이며 존재한 적 없는 ID는 404다. 활성 행의 revision이 다르면 삭제·수정하지 않고 409로 응답한다. 수정하려는 행이 삭제됐으면 404다.
+Focused/full QC의 범위 원천은 MAT-208이다. 모든 Backend Gradle은 .agents/bin/gradle-safe만 사용한다. 테스트 담당은 신규/기존 row migration, 실제 DB rollback, 권한/회사 경계, 7일/3일 직전·정각·직후, timeout과 수락/거절/이의제기 동시 실행, 정상 가입→권한 사용, 최종화 후 관리자를 독립 검증한다.
 
-BidDeadlineReminderErrorCode를 새로 두어 잘못된 간격 BDR001(400), 규칙 미존재 BDR002(404), 동일 활성 간격 BDR003(409), 수정 충돌 BDR004(409)을 구분한다. 기존 전역 ErrorCode에서 BDR prefix 미사용을 확인했다. JSON binding·필수값·양수 ID/revision 같은 일반 입력 오류는 기존 GlobalErrorCode 계약을 유지한다. 메시지에 SQL, 원문, token을 넣지 않는다. 저장 계층은 해당 unique constraint 충돌만 간격 중복으로 바꾸며 관련 없는 DB 장애를 입력 오류로 숨기지 않는다.
+step 1만 완료한 상태는 제품 전달 완료가 아니다. 새 제안 writer와 reader·expiry·운영 판정 전환을 모두 마치기 전 신규 제안을 활성화/배포하지 않는다. 구버전 scheduler가 신규 제안을 옛 미신청 cleanup 대상으로 처리하지 않도록 배포 때 구 worker 정지를 확인한다. 신규 제안 데이터가 존재한 뒤에는 코드만 구버전으로 되돌리는 rollback을 허용하지 않고 forward fix 또는 worker를 멈춘 호환 복구 절차를 사용한다. schema 변경 자체는 additive로 유지한다.
 
-관리자 인증은 기존 /api/v1/admin/**의 INTERNAL_API 권한 경계를 재사용한다. 일반 사용자 JWT만으로 정책을 읽거나 바꾸지 못한다. 새 관리자 JWT나 회사 권한 모델을 만들지 않는다. HTTP가 인증한 변경 주체를 기존 resolver로 application command에 전달하고 application은 필드·revision·주체의 유효성을 검증한다.
+Web Reference [MAT-215](https://linear.app/mate-pjt/issue/MAT-215)는 optional 신규 계약을 소비하고 구 API를 유지하는 호환 화면을 준비했다. 총괄의 실제 서버·브라우저 검증에서 제안·알림 진입·수락·최종화·거절·이의제기·무응답 개시·권한 회수 후 차단을 확인했다. 운영 Admin UI는 새 제안·응답·개시 기록을 아직 타임라인에 소비하지 않으므로 승인된 별도 slice 원칙에 따라 [MAT-217](https://linear.app/mate-pjt/issue/MAT-217)에 코드 근거·완료조건·위험을 등록했다. 신규 제안 배포 준비 시 이 화면 의존성도 확인한다.
 
-## 책임과 클래스 경계
+신규 외부 인증에서 IN_PLACE 생성은 중단한다. 기존 case·소속·문서·identity를 임의 삭제/재배치하지 않는다. 미종결 IN_PLACE가 있는 환경은 별도 안전한 전환 절차를 확정하기 전 배포 완료로 판정하지 않는다. 이 설계에서 운영 DB를 읽거나 변경하지 않는다.
 
-새 namespace는 biddeadlinereminder로 통일한다. 기존 공고 목록 및 정정 사건 service에 마감 스케줄링을 섞지 않는다.
+장기 문서 영향 후보: 외부 인증의 회사/소속 경계, 합치기 제안과 source 응답·7일/3일 처리, 가입 검색. final QC 후 inspect가 문서 갱신 여부를 판정한다. 진행 현황·결함·완료조건은 Linear에 유지한다.
 
-- domain/biddeadlinereminder: BidDeadlineReminderInterval, BidDeadlineReminderUnit, BidDeadlineReminderEligibilityPolicy. 환산·같은 간격의 의미·시간 경계를 소유한다.
-- adapter/input/web/biddeadlinereminder: BidDeadlineReminderRuleController와 request/response DTO. HTTP binding, validation, status와 인증 주체 전달만 담당한다.
-- application/port/input/biddeadlinereminder: BidDeadlineReminderRuleUseCase, ProcessBidDeadlineRemindersUseCase 및 command/result.
-- application/service/biddeadlinereminder: BidDeadlineReminderRuleService, ProcessBidDeadlineRemindersService, BidDeadlineReminderDeliveryService. Clock, 단위 작업, 재확인 순서와 transaction을 조정한다.
-- application/port/out/biddeadlinereminder: 규칙 저장·후보 조회·잠금 후 읽기·원자적 전달 저장 계약과 read model. jOOQ record를 노출하지 않는다.
-- adapter/out/persistence/biddeadlinereminder: 규칙, 후보 조회, 전달 저장 adapter. SQL 조건·index·행 잠금·unique 충돌 처리를 소유한다.
-- adapter/input/scheduler/biddeadlinereminder: BidDeadlineReminderScheduler. ShedLock을 획득한 실행에서만 처리 use case를 호출하고 안전한 실행 결과를 남긴다.
-- global/config/properties/BidDeadlineReminderProperties: 실행 간격, 처리량·시간 제한, enable 설정 검증.
-- 기존 BidNoticePersistenceAdapter: 실제 마감 값 변경에서만 알림 적용 기준을 갱신한다. 일반 공고 조회 응답에는 새 내부 필드를 노출하지 않는다.
+총괄 전체 QC에서 새 notification enum 때문에 V103→104 마이그레이션 테스트가 V103에서 지원하지 않은 값을 삽입하는 fixture 결합을 확인했다. 승인된 신규 알림과 기존 데이터 호환 검증을 완성하기 위해 BidDeadlineReminderMigrationTest.kt의 역사적 알림 종류 목록만 V103 기준으로 고정한다. DB 제약과 기존 행 보존 assertion은 유지한다. 이 파일을 Linear allowed_files에 명시했으며, 새 테스트의 wildcard import와 알림 문구의 줄 길이 위반도 같은 review-fixes 범위에서 보완한다.
 
-주요 입력 계약 예시:
-
-    rules.list(): List<BidDeadlineReminderRuleResult>
-    rules.create(command: CreateBidDeadlineReminderRuleCommand): BidDeadlineReminderRuleResult
-    rules.update(command: UpdateBidDeadlineReminderRuleCommand): BidDeadlineReminderRuleResult
-    rules.delete(command: DeleteBidDeadlineReminderRuleCommand): Unit
-    worker.processDue(): BidDeadlineReminderRunResult
-
-처리 결과에는 확인한 후보 수·새로 저장한 알림 수·재확인으로 제외한 수·실패 batch 수만 둔다. 운영 로그에 계정 목록, 공고명, 이메일, 알림 본문, 인증값을 남기지 않는다.
-
-## 스케줄러와 실행 제한
-
-기존 PostgreSQL ShedLock provider와 usingDbTime 설정을 재사용한다. 모든 서버에서 같은 잠금 이름 bidDeadlineReminderWorkerLock을 사용한다. 별도 Redis나 broker를 추가하지 않는다.
-
-- 기본 fixed-delay 10초. 작업이 끝난 뒤의 대기 간격이며 10초 이내 전달 SLA를 의미하지 않는다.
-- 초기 운영값: lockAtLeastFor 1초, lockAtMostFor 5분.
-- 한 실행은 후보 최대 50개, 한 전달 transaction은 수신자 최대 200명으로 제한한다.
-- 실행은 약 20초의 경과 시간 예산 안에서 새 batch 시작을 멈추며, 이미 시작한 transaction은 10초 제한으로 끝낸다. DB 조회·잠금 대기도 유한 timeout으로 제한한다.
-- 실행 간격·batch·시간 예산은 양수, lock 최소 시간은 최대 시간보다 작아야 한다. 정상 실행 예산과 단일 transaction 종료 여유보다 lockAtMostFor가 충분히 길도록 검증한다.
-- 잠금을 얻지 못한 서버는 이번 실행을 건너뛴다. 정상 실행과 중복 실행 감소는 ShedLock이 맡고, 만료 후 중첩·직접 use case 재호출·재시도에서의 저장 정확성은 DB가 맡는다.
-- scheduler-enabled 설정으로 실행을 중단할 수 있다. 운영 기본은 활성이고 자동 tick이 필요 없는 통합 테스트는 이 worker를 명시적으로 비활성화한다.
-
-ShedLock의 lockAtMostFor는 작업 강제 종료 장치가 아니다. 잠금 유효 시간을 넘긴 기존 실행을 자동 중단한다고 가정하지 않는다. 실제 PostgreSQL 공유 잠금을 사용하는 두 실행의 경쟁과, lock 만료를 가정한 동시 저장 모두 검증한다.
-
-## 한 batch의 실제 저장 흐름
-
-1. 마감이 아직 남았고 예정 시각이 지난 활성 규칙·공개 공고 중, 자격 있는 미전달 사용자가 있는 후보를 제한된 수로 조회한다. 마감이 가까운 공고부터 처리하고 같은 시각의 순서를 공고·규칙 ID로 고정한다.
-2. 한 공고·규칙의 수신 후보 계정 ID를 최대 200개만 고른다. 이 목록은 확정 수신자가 아니라 잠금·재확인 대상이다.
-3. 별도 delivery service의 짧은 transaction에서 계정 FK 보호 잠금, 규칙 잠금, 공고 잠금, 등록 행 잠금을 일관된 순서로 얻는다.
-4. 잠금 후 Clock을 다시 읽고 최신 규칙 값·적용 시작·공고 마감·공개·취소·삭제·현재 등록 시작·해제·계정 활성 상태를 재확인한다. 규칙/마감이 후보 조회 이후 달라지면 오래된 후보로 저장하지 않는다.
-5. 전달 기록을 다시 확인하고 새로운 사용자 알림을 batch 저장한 뒤 해당 notification ID들과 전달 기록을 같은 transaction에 저장한다. expected unique 충돌은 기존 동일 알림을 유지하며, 예상하지 못한 불일치·저장 실패는 전체 batch를 rollback한다.
-6. commit 뒤 기존 PostgreSQL trigger가 사용자 알림 변경 신호를 낸다. 이 worker는 STOMP나 외부 네트워크를 직접 호출하지 않는다.
-7. 남은 미전달 사용자는 다음 batch/tick에서 찾는다. 중간 실패한 후보는 그 실행 안에서 무한 반복하지 않고 다른 후보를 처리한 뒤 다음 tick에서 다시 확인한다. 실패 후보가 뒤 후보를 영구히 가리는 구조를 피한다.
-
-### 잠금 순서와 경합
-
-기존 알림 등록 요청은 account FOR UPDATE 뒤 notice와 alert를 잠근다. 새 알림 INSERT의 account FK 잠금과 이 순서가 역전되지 않도록, 전달 후보 계정을 ID 순으로 먼저 FOR KEY SHARE 잠금한다. 이는 계정 상태를 FOR UPDATE로 고정하는 정책이 아니라 FK 충돌 순서를 맞추는 수단이다.
-
-그다음 rule FOR SHARE, notice FOR UPDATE, alert를 account ID 순 FOR UPDATE로 잠근다. rule 변경·삭제는 rule FOR UPDATE를 사용하고 공고나 등록 행을 잠그지 않는다. 수신자의 활성·미삭제 판정은 마지막 수신 조회 시점에 수행하며, 이후 동시 상태 변경이 이미 진행 중인 저장까지 취소한다는 보장을 추가하지 않는다.
-
-계정·규칙·공고·등록 변경과 실제 row blocking을 관측하는 동시성 테스트로 이 순서를 확인한다. 테스트가 입증하지 못한 잠금 안전성을 계획 문장만으로 통과 처리하지 않는다.
-
-여러 batch를 전체 run transaction으로 감싸지 않는다. 단일 후보 실패는 해당 batch만 취소하고 이미 성공한 다른 알림은 유지한다. transaction timeout·DB 오류 때문에 실패한 알림은 마감 전 재시도할 수 있으며 마감 이후에는 생성하지 않는다.
-
-## 알림 표시
-
-type은 BID_NOTICE_DEADLINE_REMINDER, resourceId는 공고 ID, actionPath는 서버가 만든 /bid-notices/{id}다. 입력 원문에서 외부 링크를 만들지 않는다.
-
-제목·본문은 저장 시점의 공고명과 마감 일시를 안전한 길이로 보존한다. 지연 복구 시 실제로 20분만 남았는데 “30분 남았습니다”라고 쓰지 않는다. 예정 간격은 알림 기준으로 설명하고 정확한 마감 일시를 함께 안내한다. 화면 실시간 미읽음 수, 목록과 읽음 처리 계약은 변경하지 않는다.
-
-## 검증 계획
-
-새 코드 실행은 승인 후 implement/test 단계에서 한다. 지금 설계 단계에서는 Gradle이나 수신자 알림 생성을 실행하지 않는다.
-
-| 경계 | 반드시 검증할 것 |
-| --- | --- |
-| 간격 | 3일 초기값, 6일/5시간/10분, 양수·정수·단위, 환산 overflow, 1일/24시간 중복 |
-| 규칙 변경 | 추가·변경의 비소급, 표시 단위만 바꿀 때 시작 시각 보존, 동일 저장 no-op, 삭제 이력 보존, 빈 정책 재시작, 동시 동일 간격 추가, revision 충돌 |
-| 예정 시각 | 직전 미전송, 정확한 예정 시각 전송, 14:40 복구 전송, 정확한 마감 시각 미전송, 여러 간격 개별 복구 |
-| 등록·계정 | 예정 시각 전/같음/후 등록, 해제, 재등록, 비활성·삭제, 다른 계정 격리 |
-| 공고 | 공개 전·삭제·취소·마감 없음 제외, 마감 변경의 새 기준, 제목만 변경 시 보존, stale/equal no-op, A→B→A 중복 방지 |
-| 저장 | 계정·공고·마감·분 unique, 다른 간격/새 마감의 독립성, 알림·전달 기록 동시 rollback, 재시도 후 한 건, DB timestamp offset/precision |
-| 경합 | 실제 ShedLock 2-worker 경쟁, 잠금 만료 후 중첩 가정, 등록/해제/규칙 변경/마감 변경과 발송 경합, FK 잠금 역전 방지 |
-| 처리량 | 수신자 batch 경계, keyset 누락 방지, 큰 수신자 목록을 무제한 적재하지 않음, 한 후보 실패가 다른 후보를 가리지 않음 |
-| HTTP·보안 | DTO·정렬·CommonResponse·상태 코드, 운영 token 필수 설정에서 미인증/일반 사용자 거절, 누락·잘못된 revision, 안전한 오류 |
-| 기존 전달 | 실제 PG 저장→기존 STOMP 신호→HTTP 알림 목록/미읽음/읽음, 다른 계정 격리 |
-| 주석 | 변경 production 함수 전수의 입력·반환·실패·시간 의미, 규칙 소유 위치, 복잡한 본문 흐름 주석 |
-
-Focused 명령 대상은 BidDeadlineReminder*Test와 변경한 BidNoticePersistenceAdapterTest, 기존 알림 reader 테스트다. migration 전용 검증은 migrationTest로 실행한다. 최종 명령과 실제 허용 경로는 Linear MAT-176에서 확인한다.
-
-새 알림 type의 응답·읽음·DB 제약, 새 migration과 index를 실제 PostgreSQL로 확인한다. mock만으로 ShedLock·unique·row lock·rollback 성공을 주장하지 않는다. 네트워크 E2E는 실제 PostgreSQL·STOMP·HTTP 검증이며 아직 없는 MAT-179/MAT-177 브라우저 화면의 완성 검증으로 부르지 않는다.
-
-## 구현 단계와 인계
-
-1. mat176-rule-contract: migration·간격 domain·규칙 API·보안·revision 충돌·초기값과 비소급 계약. 이 단계만 별도 PR로 내지 않고 focused 검증 후 다음 단계로 간다.
-2. mat176-deadline-basis: 실제 마감 변경에만 적용 기준을 갱신하고 기존 공고 저장의 최신성·count·재공고 이력 계약을 보존한다.
-3. mat176-due-delivery: 제한된 미전달 후보 조회, 잠금 후 재확인, 알림·전달 이력 원자적 저장과 오류·동시성 검증.
-4. mat176-scheduler-integration: ShedLock·실행 제한·관측 결과·기존 신호 연동을 연결하고 전체 self-audit을 완료한다.
-
-설계는 이 대화에서 직접 소유한다. 사용자의 최신 지정에 따라 구현은 GPT-6 Astra medium subagent, 독립 test는 새 GPT-6 Astra medium subagent, 독립 review는 새 GPT-6 Astra xhigh subagent로 진행하고 총괄은 단계별 피드백·책임 분리·명세·주석을 확인한다. 별도 사용자 작업을 새로 만들지 않는다. 독립 test/review 후 총괄이 inspect와 실제 네트워크 E2E 근거를 확인한다. commit·push·PR은 별도 사용자 승인 전에는 수행하지 않는다.
-
-## 주석·문서·배포
-
-주석은 .agents/rules/10_code_comments.md 전체를 따른다. 공개/interface 함수의 @param, non-Unit @return, 주요 실패와 private의 비자명한 시간·단위·잠금 의미를 빠짐없이 검토한다. “어떤 값을 받아 어떤 조건으로 무엇을 저장하거나 반환하는지”를 평이한 한국어로 적고, 업무 규칙과 이유는 domain/input 계약에, SQL 잠금·제약의 이유는 저장 계층에 둔다. 구현체 override에 같은 공개 계약을 복제하지 않는다.
-
-장기 문서는 이미 합의한 기본 마감 정책을 포함한다. 장애 복구와 새 적용 기준이 추가 설명을 필요로 하는지 inspect가 최종 판단한다. 작업 현황은 Linear로만 관리하며 설계 단계에서 mate-docs에 구현 상태를 추가하지 않는다.
-
-V104는 추가형 schema다. 이미 저장한 새 알림 enum을 모르는 구버전 reader로 단순 rollback하지 않는다. 장애 시 worker를 끄고 새 enum을 읽는 호환 reader를 유지하면서 수정 버전으로 복구한다. 기존 알림·전달 이력이나 새 table/column을 삭제해 복구하지 않는다. 외부 메일 발송은 없으며 기존 NOTIFY transaction 경계를 유지한다.
+두 번째 전체 QC의 클래스별 coverage 검사에 따라 전환 후 참조가 없는 ExistingCompanyAdminMembershipWriter를 제거한다. 신규 외부 인증은 별도 인증 회사의 초기 관리자 writer를 쓰고 기존 in-place 사건 처리에는 이 writer 호출이 없음을 저장소 전체 참조로 검산한다. 실제 제안 조회 결과·서비스 오류와 입력 경계의 테스트 공백도 보완한다. coverage 제외나 임계값 변경, getter만 실행하는 테스트는 추가하지 않는다.
