@@ -21,8 +21,17 @@ class BidNoticeClassificationRowSource internal constructor(
     private val observationSource: BidNoticeClassificationObservationRelation,
 ) {
     /** 공사는 한 행, 물품·용역은 확인된 분류 수만큼 행을 만든다. */
-    internal fun create(): BidNoticeClassificationRows {
-        val catalog = mergedClassifications()
+    internal fun create(): BidNoticeClassificationRows = createRows(null)
+
+    /** 지정한 공고만 세 수집 원천의 집계 이전에 제한한다. 빈 집합을 전체 조회로 해석하지 않는다. */
+    internal fun create(bidNoticeIds: Set<Long>): BidNoticeClassificationRows {
+        require(bidNoticeIds.isNotEmpty() && bidNoticeIds.all { it > 0 }) { "분류 행 조회에는 양수 공고 ID가 필요합니다." }
+        return createRows(bidNoticeIds)
+    }
+
+    /** null은 기존 전체 목록 경로다. 제한 경로도 같은 분류·금액·개수 규칙을 쓰되 본문과 관찰 원천을 함께 좁힌다. */
+    private fun createRows(bidNoticeIds: Set<Long>?): BidNoticeClassificationRows {
+        val catalog = mergedClassifications(bidNoticeIds)
         val catalogNoticeId = requiredField(catalog, BID_NOTICE_ID, Long::class.java)
         val catalogBidClsfcNo = nullableField(catalog, BID_CLSFC_NO, String::class.java)
         val catalogObservedAt = nullableField(catalog, OBSERVED_AT, OffsetDateTime::class.java)
@@ -45,6 +54,7 @@ class BidNoticeClassificationRowSource internal constructor(
                 ).leftJoin(baseAmount)
                 .on(baseAmountJoinCondition(baseAmount, catalogBidClsfcNo))
                 .where(BID_NOTICES.DELETED_AT.isNull)
+                .and(bidNoticeIds?.let(BID_NOTICES.ID::`in`) ?: DSL.noCondition())
                 .asTable(TABLE_NAME)
         return BidNoticeClassificationRows(
             table = table,
@@ -57,8 +67,8 @@ class BidNoticeClassificationRowSource internal constructor(
     }
 
     /** 세 수집 결과에 반복된 같은 분류를 하나로 합치고 최초 확인 시각을 남긴다. */
-    private fun mergedClassifications(): Table<out Record> {
-        val observations = observationSource.table()
+    private fun mergedClassifications(bidNoticeIds: Set<Long>?): Table<out Record> {
+        val observations = bidNoticeIds?.let(observationSource::table) ?: observationSource.table()
         val bidNoticeId = requiredField(observations, BID_NOTICE_ID, Long::class.java)
         val bidClsfcNo = nullableField(observations, BID_CLSFC_NO, String::class.java)
         val observedAt = nullableField(observations, OBSERVED_AT, OffsetDateTime::class.java)

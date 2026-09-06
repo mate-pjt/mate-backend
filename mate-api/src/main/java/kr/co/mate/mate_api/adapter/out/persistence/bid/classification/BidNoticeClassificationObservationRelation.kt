@@ -18,10 +18,18 @@ import org.springframework.stereotype.Component
 internal class BidNoticeClassificationObservationRelation(
     private val dsl: DSLContext,
 ) {
-    /** 모든 active 물품·용역 공고의 분류 관찰을 관리자 page relation에 제공한다. */
+    /**
+     * 모든 활성 물품·용역 공고의 분류 관찰을 기존 전체 목록에 제공한다.
+     * @return 세 수집 원천의 분류 조회식. 확인된 분류가 없으면 실행 결과는 빈 행 집합이다.
+     */
     fun table(): Table<out Record> = createTable(null)
 
-    /** 지정한 공고들의 active 기초금액·구매품목·분류별 최신 결과 관찰을 결합한다. */
+    /**
+     * 지정한 공고들의 활성 기초금액·구매품목·분류별 최신 결과 관찰을 결합한다.
+     * @param bidNoticeIds 집계 전에 범위를 제한할 비어 있지 않은 공고 ID 집합
+     * @return 지정 범위의 분류 조회식. 활성 물품·용역 또는 확인된 분류가 없으면 실행 결과는 빈 행 집합이다.
+     * @throws IllegalArgumentException 빈 ID 집합은 전체 조회로 간주하지 않고 거부한다.
+     */
     fun table(bidNoticeIds: Set<Long>): Table<out Record> {
         require(bidNoticeIds.isNotEmpty()) { "분류 관찰 relation의 공고 ID 집합은 비어 있을 수 없습니다." }
         return createTable(bidNoticeIds)
@@ -36,7 +44,7 @@ internal class BidNoticeClassificationObservationRelation(
                 BID_NOTICE_BASE_AMOUNTS.CREATED_AT.`as`(OBSERVED_AT),
             ).from(BID_NOTICE_BASE_AMOUNTS)
             .where(bidNoticeIds?.let(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID::`in`) ?: DSL.noCondition())
-            .and(activeClassificationNotice(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID))
+            .and(activeClassificationNotice(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID, bidNoticeIds))
             .and(BID_NOTICE_BASE_AMOUNTS.SCOPE.eq(CLASSIFICATION_SCOPE))
             .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull)
             .unionAll(
@@ -47,7 +55,7 @@ internal class BidNoticeClassificationObservationRelation(
                         BID_NOTICE_PURCHASE_ITEMS.CREATED_AT.`as`(OBSERVED_AT),
                     ).from(BID_NOTICE_PURCHASE_ITEMS)
                     .where(bidNoticeIds?.let(BID_NOTICE_PURCHASE_ITEMS.BID_NOTICE_ID::`in`) ?: DSL.noCondition())
-                    .and(activeClassificationNotice(BID_NOTICE_PURCHASE_ITEMS.BID_NOTICE_ID))
+                    .and(activeClassificationNotice(BID_NOTICE_PURCHASE_ITEMS.BID_NOTICE_ID, bidNoticeIds))
                     .and(BID_NOTICE_PURCHASE_ITEMS.DELETED_AT.isNull),
             ).unionAll(latestResultObservations(bidNoticeIds))
             .asTable("bid_notice_classification_observations")
@@ -66,7 +74,7 @@ internal class BidNoticeClassificationObservationRelation(
             ).distinctOn(BID_NOTICE_RESULTS.BID_NOTICE_ID, BID_NOTICE_RESULTS.BID_CLSFC_NO)
             .from(BID_NOTICE_RESULTS)
             .where(bidNoticeIds?.let(BID_NOTICE_RESULTS.BID_NOTICE_ID::`in`) ?: DSL.noCondition())
-            .and(activeClassificationNotice(BID_NOTICE_RESULTS.BID_NOTICE_ID))
+            .and(activeClassificationNotice(BID_NOTICE_RESULTS.BID_NOTICE_ID, bidNoticeIds))
             .and(BID_NOTICE_RESULTS.DELETED_AT.isNull)
             .orderBy(
                 BID_NOTICE_RESULTS.BID_NOTICE_ID,
@@ -75,14 +83,18 @@ internal class BidNoticeClassificationObservationRelation(
                 BID_NOTICE_RESULTS.ID.desc(),
             )
 
-    /** 세 observation branch가 동일한 active GOODS/SERVICE 공고 집합만 보도록 제한한다. */
-    private fun activeClassificationNotice(sourceBidNoticeId: Field<Long?>): Condition {
+    /** 세 수집 원천의 활성 물품·용역 확인에도 같은 ID 범위를 전달해, 제한 조회가 전체 공고와 결합되지 않게 한다. null은 기존 전체 경로다. */
+    private fun activeClassificationNotice(
+        sourceBidNoticeId: Field<Long?>,
+        bidNoticeIds: Set<Long>?,
+    ): Condition {
         val activeNotice = BID_NOTICES.`as`("active_classification_notice")
         return DSL.exists(
             dsl
                 .selectOne()
                 .from(activeNotice)
                 .where(activeNotice.ID.eq(sourceBidNoticeId))
+                .and(bidNoticeIds?.let(activeNotice.ID::`in`) ?: DSL.noCondition())
                 .and(activeNotice.BID_TYPE.`in`(BidType.GOODS.name, BidType.SERVICE.name))
                 .and(activeNotice.DELETED_AT.isNull),
         )

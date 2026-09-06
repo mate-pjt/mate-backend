@@ -15,12 +15,14 @@ import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
 import java.time.OffsetDateTime
 
 /** 공고별 필수 수집 기록을 만들고 검증된 최초 시도와 사용자 공개 상태를 저장한다. */
 @Repository
 internal class BidNoticeUserPublicationStore(
     private val dsl: DSLContext,
+    private val clock: Clock,
 ) {
     /**
      * 저장된 활성 공고의 업무 유형에 맞는 필수 수집 확인 기록을 중복 없이 만든다.
@@ -200,7 +202,7 @@ internal class BidNoticeUserPublicationStore(
             .execute()
     }
 
-    /** 잠근 필수 수집 기록을 다시 확인해 모두 채워진 경우에만 가장 늦게 끝난 최초 시각으로 공개 상태를 한 번 만든다. */
+    /** 필수 수집을 모두 시도한 공고에 시도 근거 시각과 실제 공개 기록 작성 시각을 각각 한 번만 남긴다. */
     private fun createPublicationWhenComplete(bidNoticeId: Long) {
         val completion =
             dsl
@@ -216,10 +218,15 @@ internal class BidNoticeUserPublicationStore(
         val publishedAt = completion.value3()
         if (requirementCount == 0 || requirementCount != attemptedCount || publishedAt == null) return
 
+        // 회차 후보 복사가 끝날 때까지 기다린 다음 시각을 읽어, 복사 뒤 저장된 공고가 앞 구간에 끼어 누락되지 않게 한다.
+        // 공고 → 필수 수집 기록의 기존 잠금 순서는 유지하고, 후보 복사 쪽에서는 이 두 행을 잠그지 않는다.
+        dsl.execute("LOCK TABLE bid_notice_user_publications IN ROW EXCLUSIVE MODE")
+        val firstAvailableAt = OffsetDateTime.now(clock)
         dsl
             .insertInto(BID_NOTICE_USER_PUBLICATIONS)
             .set(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID, bidNoticeId)
             .set(BID_NOTICE_USER_PUBLICATIONS.PUBLISHED_AT, publishedAt)
+            .set(BID_NOTICE_USER_PUBLICATIONS.FIRST_AVAILABLE_AT, firstAvailableAt)
             .onConflict(BID_NOTICE_USER_PUBLICATIONS.BID_NOTICE_ID)
             .doNothing()
             .execute()

@@ -70,7 +70,7 @@ class BidNoticeAlertEventDispatchPersistenceAdapterTest {
             )
         recordingAdapter = BidNoticeAlertEventRecordingPersistenceAdapter(dsl, BidNoticeAlertEventPersistenceWriter(dsl))
         recordingService = BidNoticeAlertEventRecordingService(recordingAdapter, service)
-        val publicationStore = BidNoticeUserPublicationStore(dsl)
+        val publicationStore = BidNoticeUserPublicationStore(dsl, Clock.fixed(DETECTED_AT.toInstant(), ZoneOffset.UTC))
         bidNoticePersistencePort = BidNoticePersistenceAdapter(dsl, Clock.fixed(DETECTED_AT.toInstant(), ZoneOffset.UTC), publicationStore)
         publicationAdapter = BidNoticeUserPublicationProjectionPersistenceAdapter(publicationStore)
         alertLifecycleAdapter = AccountBidNoticeAlertLifecyclePersistenceAdapter(dsl)
