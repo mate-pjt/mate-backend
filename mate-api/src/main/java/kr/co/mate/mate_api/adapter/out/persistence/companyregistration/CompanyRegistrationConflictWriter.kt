@@ -38,7 +38,21 @@ class CompanyRegistrationConflictWriter {
             .forUpdate()
             .fetchOne() != null
 
-    /** 기준 회사와 기존 구성원 검토 대상, 최초 인증자 소속을 한 행으로 연결한다. */
+    /**
+     * 등록 transaction 안에서 충돌 case와 기존 구성원의 검토 기본안을 함께 저장한다.
+     *
+     * @param tx 회사 등록과 동일한 원자적 저장 범위를 사용하는 DB 연결
+     * @param businessNumber 두 회사가 공유하는 검증된 사업자번호
+     * @param type 같은 회사 구성원 검토인지, 서로 다른 회사 간 검토인지 구분
+     * @param verifiedCompanyId 인증을 완료한 기준 회사 ID
+     * @param sourceCompanyId 기존 구성원을 검토할 미인증 회사 ID
+     * @param initiatedByAccountId 최초 인증을 수행한 계정 ID
+     * @param initiatorMembershipId 최초 인증자의 기준 회사 소속 ID
+     * @param decisionDueAt 교차 회사의 보호 기한이며, 같은 회사 구성원 검토에는 null
+     * @param now 등록 transaction에서 공유하는 기준 시각
+     * @return DB에 저장된 정밀도의 보호 기한을 포함한 case 요약. 같은 회사 구성원 검토의 기한은 null
+     * @throws MateException case 저장 결과를 읽을 수 없는 경우
+     */
     fun createCase(
         tx: DSLContext,
         businessNumber: BusinessNumber,
@@ -83,6 +97,7 @@ class CompanyRegistrationConflictWriter {
                 .returning(
                     COMPANY_MERGE_CASES.ID,
                     COMPANY_MERGE_CASES.REVISION,
+                    COMPANY_MERGE_CASES.DECISION_DUE_AT,
                 ).fetchOne() ?: persistenceError("회사 충돌 검토를 시작할 수 없습니다.")
         val caseId = requireNotNull(record[COMPANY_MERGE_CASES.ID])
         createMemberDecisionDefaults(tx, caseId, verifiedCompanyId, sourceCompanyId, initiatorMembershipId, type, now)
@@ -93,7 +108,7 @@ class CompanyRegistrationConflictWriter {
             verifiedCompanyId = verifiedCompanyId,
             sourceCompanyId = sourceCompanyId,
             revision = requireNotNull(record[COMPANY_MERGE_CASES.REVISION]),
-            decisionDueAt = decisionDueAt,
+            decisionDueAt = record[COMPANY_MERGE_CASES.DECISION_DUE_AT],
         )
     }
 

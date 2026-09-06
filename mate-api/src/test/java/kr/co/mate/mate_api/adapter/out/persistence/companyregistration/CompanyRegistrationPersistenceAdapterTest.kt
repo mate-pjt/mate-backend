@@ -1879,7 +1879,7 @@ class CompanyRegistrationPersistenceAdapterTest {
             command(
                 proposal,
                 conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
-                conflictProtectionDueAt = OffsetDateTime.now().plusDays(7),
+                conflictProtectionDueAt = OffsetDateTime.parse("2030-09-13T12:34:56.123456789+09:00"),
             )
         jdbcTemplate.execute(
             "CREATE FUNCTION test_registration_notification_failure() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''notification failed''; END'",
@@ -1907,6 +1907,14 @@ class CompanyRegistrationPersistenceAdapterTest {
         val registered = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
         val replay = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
         assertThat(replay).isEqualTo(registered.copy(replayed = true))
+        val persistedDueAt =
+            jdbcTemplate.queryForObject(
+                "SELECT decision_due_at FROM company_merge_cases WHERE id=?",
+                OffsetDateTime::class.java,
+                requireNotNull(registered.conflict).caseId,
+            )
+        assertThat(registered.conflict?.decisionDueAt).isEqualTo(persistedDueAt)
+        assertThat(persistedDueAt).isEqualTo(OffsetDateTime.parse("2030-09-13T03:34:56.123457Z"))
         assertThat(registered.companyId).isNotEqualTo(source.companyId)
         assertThat(count("company_merge_cases")).isEqualTo(1)
         assertThat(
@@ -1976,21 +1984,28 @@ class CompanyRegistrationPersistenceAdapterTest {
             unverifiedPort.register(unverifiedCommand(numberFixture))
                 as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
         val proposal = insertAcceptedProposal("new-verifier@example.com")
-        val dueAt = OffsetDateTime.now().plusDays(7)
+        val request =
+            command(
+                proposal,
+                conflictChoice = CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED,
+                conflictProtectionDueAt = OffsetDateTime.parse("2030-09-13T12:34:56.123456789+09:00"),
+            )
 
-        val registered =
-            port.register(
-                command(
-                    proposal,
-                    conflictChoice = CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED,
-                    conflictProtectionDueAt = dueAt,
-                ),
-            ) as CompanyRegistrationPersistenceOutcome.Registered
+        val registered = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
+        val replay = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
 
         assertThat(registered.companyId).isNotEqualTo(unverified.companyId)
         assertThat(registered.registrationMode).isEqualTo(CompanyRegistrationMode.CREATED)
         assertThat(requireNotNull(registered.conflict).sourceCompanyId).isEqualTo(unverified.companyId)
-        assertThat(registered.conflict?.decisionDueAt).isEqualTo(dueAt)
+        assertThat(replay).isEqualTo(registered.copy(replayed = true))
+        val persistedDueAt =
+            jdbcTemplate.queryForObject(
+                "SELECT decision_due_at FROM company_merge_cases WHERE id=?",
+                OffsetDateTime::class.java,
+                requireNotNull(registered.conflict).caseId,
+            )
+        assertThat(registered.conflict?.decisionDueAt).isEqualTo(persistedDueAt)
+        assertThat(persistedDueAt).isEqualTo(OffsetDateTime.parse("2030-09-13T03:34:56.123457Z"))
         assertThat(count("companies")).isEqualTo(2)
         assertThat(count("company_merge_cases")).isEqualTo(1)
         assertThat(
