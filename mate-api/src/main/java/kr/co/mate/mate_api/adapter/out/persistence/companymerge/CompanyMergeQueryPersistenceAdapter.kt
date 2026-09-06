@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companymerge
 
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCaseReadModel
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCaseView
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeManualSettingsReadModel
@@ -35,6 +36,7 @@ import org.springframework.stereotype.Repository
 @Repository
 class CompanyMergeQueryPersistenceAdapter(
     private val dsl: DSLContext,
+    private val memberships: CompanyMembershipTransactionPort,
 ) : CompanyMergeQueryPort {
     override fun findCurrentCase(
         actorAccountId: Long,
@@ -156,6 +158,7 @@ class CompanyMergeQueryPersistenceAdapter(
         return ReviewerActor(positionType, actorCaseReviewer, permissions)
     }
 
+    /** 대표자 승인 기록과 확정 관리자 수를 읽어 화면 판단에 전달한다. 회사 잠금 없는 조회이므로 저장 시 재검증이 필요하다. */
     private fun readReviewerFacts(
         caseId: Long,
         verifiedCompanyId: Long,
@@ -164,6 +167,7 @@ class CompanyMergeQueryPersistenceAdapter(
         members: List<CompanyMergeMemberDecisionReadModel>,
         caseRevision: Long,
     ): CompanyMergeReviewerFactsReadModel {
+        // 구성원 승인안에서 현재 대표자의 동의가 필요한 후보를 계산한다.
         val selection =
             CompanyMergeRepresentativeSelection.requiringApproval(
                 caseType,
@@ -187,6 +191,7 @@ class CompanyMergeQueryPersistenceAdapter(
                 .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name))
                 .and(COMPANY_POSITIONS.TYPE.eq(CompanyPositionType.REPRESENTATIVE.name))
                 .fetchOne(0, Int::class.java) ?: 0
+        // 같은 후보와 revision에 대한 승인 기록인지 확인할 값과 현재 확정 관리자 수를 함께 전달한다.
         val approval =
             dsl
                 .select(
@@ -200,6 +205,7 @@ class CompanyMergeQueryPersistenceAdapter(
             actorCaseReviewer = actor.caseReviewer,
             actorPermissions = actor.permissions,
             existingRepresentativeCount = existingRepresentativeCount,
+            confirmedActiveAdminCount = memberships.countActiveAdmins(verifiedCompanyId),
             selectedRepresentativeMembershipIds = selectedRepresentativeIds,
             representativeApprovalValid =
                 selection.approvalMatches(

@@ -167,6 +167,50 @@ class CompanyMergeServicesTest {
     }
 
     @Test
+    fun `최종화 가능 여부는 승인 예정 실제 leaf와 확정 관리자만 계산한다`() {
+        val query = CompanyMergeQueryService(queries, clock)
+        val base =
+            member(11L, 101L).copy(
+                decision = CompanyMergeMemberDecisionStatus.APPROVED,
+                sourcePermissions = CompanyPermissionPresetRegistry.adminPermissions,
+            )
+
+        fun available(
+            member: CompanyMergeMemberDecisionReadModel,
+            count: Int = 0,
+            status: CompanyMergeCaseStatus = CompanyMergeCaseStatus.REVIEW_PENDING,
+        ): Boolean? {
+            `when`(queries.findCase(1L, 10L, 30L)).thenReturn(
+                CompanyMergeCaseView.Reviewer(
+                    CASE.copy(status = status),
+                    listOf(member),
+                    CompanyMergeManualSettingsReadModel(0, 0, 0, false),
+                    reviewerFacts().copy(confirmedActiveAdminCount = count),
+                ),
+            )
+            return query.get(GetCompanyMergeCaseQuery(1L, 10L, 30L)).actions.canFinalize
+        }
+        assertThat(available(base)).isFalse()
+        assertThat(available(base.copy(permissionPreset = CompanyPermissionPreset.AGENT))).isFalse()
+        assertThat(available(base.copy(permissionPreset = CompanyPermissionPreset.ADMIN))).isTrue()
+        assertThat(
+            available(
+                base.copy(
+                    extraPermissions =
+                        CompanyPermissionPresetRegistry.adminPermissions - CompanyPermissionPresetRegistry.viewerPermissions,
+                ),
+            ),
+        ).isTrue()
+        assertThat(
+            available(base.copy(decision = CompanyMergeMemberDecisionStatus.REJECTED, permissionPreset = CompanyPermissionPreset.ADMIN)),
+        ).isFalse()
+        assertThat(available(base, count = 1)).isTrue()
+        assertThat(
+            available(base.copy(permissionPreset = CompanyPermissionPreset.ADMIN), status = CompanyMergeCaseStatus.FINALIZED),
+        ).isFalse()
+    }
+
+    @Test
     fun `CROSS 신청 전에는 reviewer의 검토 거절 최종화 행동을 열지 않는다`() {
         val preRequest =
             CompanyMergeCaseView.Reviewer(
@@ -402,6 +446,7 @@ class CompanyMergeServicesTest {
             actorCaseReviewer = true,
             actorPermissions = CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.ADMIN).toSet(),
             existingRepresentativeCount = 1,
+            confirmedActiveAdminCount = 1,
             selectedRepresentativeMembershipIds = emptySet(),
             representativeApprovalValid = false,
         )
