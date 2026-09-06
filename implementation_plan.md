@@ -1,202 +1,237 @@
 status: approved
 readiness: ready
-active_track: MAT-174-bid-notice-event-notifications
-linear_issue: MAT-174
+active_track: MAT-176-bid-deadline-reminders
+linear_issue: MAT-176
 repository: mate-backend
 parent_issue: MAT-166
-base_revision: 3771ca1
+base_revision: fb248ae1e52e7ea81ff048df4eee38ed8261c196
 
-# MAT-174 공고 정정·재공고·개찰 사건별 내부 알림 생성
+# MAT-176 공고 마감 사전 알림
 
-## 목적
+사용자는 2026-09-05 이 계획의 구현 진행을 승인했고, 총괄이 서브에이전트의 단계별 상세안과 결과를 검토·피드백하도록 위임했다. 전체 구현 전략은 아래 네 단계다. 총괄은 현재 단계의 상세안을 검토한 뒤에만 해당 단계의 편집 gate를 승인하고, 동작·범위가 바뀌면 사용자에게 다시 확인한다. 구현 범위의 원본인 goal, done_when, non_goals, allowed_files, risk_checks, validation_commands와 dependency는 실제 Linear MAT-176에서 관리하며 이 계획에 파일 허용 목록을 복제하지 않는다.
 
-사용자가 알림을 켠 공고에서 정정, 재공고, 개찰 결과 공개가 실제로 발생하면 사건마다 계정 알림을 한 건씩 만든다. 같은 원문이나 작업이 다시 처리돼도 같은 사건은 중복 생성하지 않고, 서로 다른 정정이나 분류별 개찰 결과는 각각 보존한다. 재공고 대상 공고가 아직 사용자 공개 전이면 사건을 잃지 않고 보류했다가 공개 조건이 충족된 뒤 알림을 만든다.
+## 목표와 한 PR의 경계
 
-## 제외 범위
+관리자가 서비스 공통 마감 알림 간격을 관리하고, 알림을 켜 둔 사용자가 각 예정 시점에 내부 알림을 받는다. 서버가 일시 중단돼도 마감 전 복구하면 미전달 알림을 다시 처리하고, 같은 계정의 같은 마감 알림은 한 번만 저장한다.
 
-- 마감 3일 전 같은 시간 기반 사전 알림은 MAT-176 범위다.
-- WebSocket/STOMP 실시간 전송은 MAT-170의 기존 PostgreSQL 알림 trigger가 새 `account_notifications` 행을 전달하므로 이 PR에서 별도 연결을 만들지 않는다.
-- 이메일 추천·요약과 프론트 화면은 변경하지 않는다.
-- 취소 공고, 낙찰자 확정 또는 계약 체결을 별도 알림 사건으로 추가하지 않는다.
-- 나라장터 정정 이력 전용 API를 새로 수집하지 않는다. 이 PR은 서버가 공고 목록 원문에서 순서대로 실제 수집한 서로 다른 정정만 알린다. 한 번의 조회 사이에 외부에서 여러 정정이 발생하고 최신 상태만 내려오면 중간 정정을 복원하지 않는다.
-- 제목, 기관명, 금액 또는 문장 유사도로 이전 공고를 추정하지 않는다.
+관리자 화면은 MAT-179, 테스트 프론트의 화면 연결은 MAT-177이 소유한다. 이메일·사용자별 간격·새 WebSocket 구현·새 관리자 로그인 체계·MAT-162·다른 공고 목록 리팩터링은 이 계획에 포함하지 않는다. MAT-174의 정정·재공고·개찰 사건 저장 경로는 변경하지 않는다.
 
-## 확정한 업무 규칙
+규칙 API와 스케줄러를 나누어 배포하면 실제 알림이 생성되지 않는 설정만 남으므로 한 PR로 완성한다. 기존 초기 3일 전 규칙을 포함하며 UI 없이도 관리자 API와 기존 사용자 알림 API로 기능을 검증할 수 있다.
 
-### 공통
+## 확정한 정책
 
-- 정정, 재공고, 개찰 결과는 서로 다른 알림 종류다.
-- 동일 사건 재처리는 알림을 늘리지 않고, 서로 다른 사건은 같은 공고에서 연속 발생해도 모두 알린다.
-- 수신자는 알림 사건을 우리 서버가 처음 기록한 시각 이전부터 해당 공고 알림을 켜 두었고, 수신자를 확정하는 조회 시점에 알림을 해제하지 않은 활성·미삭제 계정이다. 조회 전에 끝난 비활성화는 제외하지만 조회 뒤 동시에 비활성화되면 이미 진행 중인 알림은 저장될 수 있다.
-- 외부 기관의 과거 발생 시각은 표시·추적 정보로 보존하되 등록 자격 경계로 사용하지 않는다. 오래된 원문 재처리 뒤 새로 알림을 켠 사용자에게 과거 사건을 보내지 않기 위해서다.
-- 보류 중인 사건이 실제 알림으로 바뀌기 전에 사용자가 해당 공고 알림을 끄면 보내지 않는다. 다시 켜더라도 새 등록 시각이 사건 기록 시각보다 늦으므로 과거 사건을 받지 않는다.
-- 수신자가 한 명도 없더라도 사건은 처리 완료로 남긴다. 나중에 알림을 켠 사용자에게 과거 사건을 소급하지 않는다.
+- 초기 활성 간격은 3일 전 하나다. 관리자가 양의 정수와 DAY, HOUR, MINUTE를 조합해 여러 간격을 설정한다.
+- 6일 전, 5시간 전, 10분 전 등 임의의 간격을 허용한다. 사용자별·공고별 간격은 두지 않는다.
+- 1일과 24시간처럼 환산 간격이 같으면 같은 규칙으로 본다. 활성 규칙 사이의 동일 간격과 0 이하 값은 거부한다.
+- 새 간격 또는 변경한 간격은 이미 지난 알림 시점에 소급 적용하지 않는다. 삭제는 아직 생성하지 않은 알림만 중단하며 과거 이력은 유지한다.
+- 사용자가 알림을 켜기 전의 예정 시점은 소급하지 않는다. 해제·재등록 후에도 이전 등록 기간의 미전달 알림을 되살리지 않는다.
+- 마감 시각은 bid_end_date다. 자격 등록 마감과 개찰 예정 시각으로 대체하지 않는다.
+- 각 간격은 별도 알림이다. 서버 중단 중 여러 간격이 지났더라도 아직 마감 전이고 현재 수신 자격이 있으면 각각 복구한다.
+- 마감이 끝났거나 공고가 취소·삭제됐으면 보내지 않는다. 마감 시각이 없으면 임의 시각을 만들지 않는다.
+- 공고는 사용자에게 공개돼 있어야 한다. 계정은 수신 대상 확인 시점에 활성·미삭제 상태여야 한다.
+- 전달 완료는 사용자 알림과 전달 기록의 DB commit이다. WebSocket 수신 성공이나 로그인 중 여부를 발송 성공 조건으로 사용하지 않는다.
 
-### 정정
+## 시간 판단과 새 설정의 비소급
 
-- 최신성 검사를 통과해 실제 반영된 공고 목록 원문 중 `변경공고`이고 유효한 변경 시각이 있는 항목만 `BID_NOTICE_CORRECTED` 사건으로 기록한다.
-- 같은 공고와 같은 변경 시각은 같은 정정으로 본다. 같은 원문 replay는 무시하고 변경 시각이 다른 다음 정정은 새 사건으로 기록한다.
-- 현재 공고 snapshot이 단순히 더 최신 버전으로 갱신됐다는 이유만으로 정정 알림을 만들지 않는다.
+한 공고·규칙의 알림 예정 시각은 현재 입찰 마감 시각에서 환산 간격을 뺀 값이다.
 
-### 재공고
+    scheduledAt = deadlineAt - offsetMinutes
+    scheduledAt <= now < deadlineAt
+    rule.effectiveFrom <= scheduledAt
+    notice.deadlineReminderEligibleFrom <= scheduledAt
+    alert.registeredAt <= scheduledAt
+    alert.disabledAt == null
 
-- 나라장터 `reNtceYn`의 명시적 `Y` 또는 `N` 판정을 우선하고, 값이 없을 때만 기존 `ntceKindNm=재공고`를 호환 근거로 사용한다. 따라서 `reNtceYn=Y`인데 `ntceKindNm=등록공고`인 원문은 재공고이고, `reNtceYn=N`인데 `ntceKindNm=재공고`인 원문은 재공고가 아니다.
-- 재공고 여부는 이후 정정으로 현재 공고 상태가 바뀌어도 사라지지 않는 이력 속성으로 저장한다.
-- `befBidBbancNo`가 있으면 그 번호와 정확히 같은 이전 공고만 찾는다. 같은 번호의 여러 차수가 있으면 새 공고보다 앞서 게시된 후보 중 게시 시각, 차수, 내부 ID가 가장 최신인 공고를 선택한다.
-- `befBidBbancNo`가 없을 때만 같은 `bidNtceNo`에서 현재 차수보다 작은 가장 큰 차수를 이전 공고로 선택한다.
-- 명시된 이전 공고번호를 아직 저장소에서 찾지 못하면 다른 공고로 대체하지 않는다. 원문 관계를 미해결 상태로 보존하고 이후 관련 공고가 수집될 때 정확한 번호로 다시 연결한다.
-- 이전 공고의 알림 등록자를 수신 기준으로 삼고 새 공고를 알림 이동 대상으로 삼아 `BID_NOTICE_REANNOUNCED`를 만든다. 새 공고 추천 여부와는 독립적이다.
-- 같은 이전 공고와 새 공고의 연결은 한 사건이다. 새 원문 재처리나 이후 정정으로 재공고 알림을 반복하지 않는다.
+경계 시각이 같으면 자격을 인정한다. 현재 공고 공개·취소·삭제, 계정 상태와 중복 전달 기록도 함께 확인한다.
 
-### 개찰 결과
+예시: 15:00 마감의 30분 전 알림은 14:30부터 대상이다. 14:40 복구면 전송하지만 15:00 이상이면 전송하지 않는다. 반면 14:35에 새 30분 전 규칙을 만들거나 새로 알림을 등록한 사용자는 그 14:30 알림을 받지 않는다. 조회 범위를 최근 1분 같은 고정 구간으로 잘라 장애 중 누락을 영구히 놓치지 않는다.
 
-- `bid_notice_results`의 공고·분류번호·재입찰번호 한 행을 하나의 독립적인 개찰 실행으로 본다.
-- 결과가 없거나 `NOT_PUBLISHED`인 상태에서 처음으로 사용자에게 결과를 보여줄 수 있는 `OPENED`, `AWARDED`, `UNSUCCESSFUL`, `REBID` 중 하나가 되면 `BID_NOTICE_RESULT_COMPLETED` 사건을 한 번 기록한다.
-- `AWARD_PENDING`은 이미 개찰 결과가 공개된 실행의 후속 상태이므로 새 사건이 아니다. `OPENED` 뒤 낙찰 정보가 추가되거나 terminal 상태로 보강돼도 같은 실행을 다시 알리지 않는다.
-- 공식 응답 순서 때문에 `AWARDED`, `UNSUCCESSFUL`, `REBID`가 첫 공개 가능 상태가 되면 그 전이를 개찰 완료 사건으로 인정한다.
-- 분류가 열 개인 공고에서 열 분류의 결과가 각각 처음 공개되면 알림도 열 건 생성한다. 이메일 카드 묶음 규칙은 내부 사건 알림에 적용하지 않는다.
-- 결과 완료 사건은 나라장터 실제 결과 시각과 서버 반영 시각의 차이를 계산하거나 사용자에게 표시하지 않으며, 그 차이를 알림 정책에도 사용하지 않는다.
+스케줄러가 처음 읽은 시각으로 전체 발송을 확정하지 않는다. 실제 저장에 필요한 잠금을 확보한 뒤 Clock을 다시 읽어 마감 여부와 자격을 재확인한다. 이 판정 후 짧은 transaction이 commit되는 동안 시간이 흐르는 것을 0초 지연 보장으로 표현하지 않는다.
 
-## 데이터·DB 계약
+모든 업무 시각은 injected Clock과 OffsetDateTime/Instant를 사용한다. 동일한 순간의 UTC offset 차이나 PostgreSQL의 microsecond 정밀도 때문에 중복 key가 달라지지 않도록 DB에서 확정된 마감 값을 사용한다. 운영 시간 제한 측정에는 업무 시계가 아니라 단조 증가 경과 시간을 사용한다.
 
-### 공고 재공고 이력
+### 마감 변경을 위한 별도 기준
 
-`bid_notices`에 아래 값을 추가한다.
+공고의 updated_at은 제목 등 다른 사실이 바뀌어도 갱신되므로 마감 알림 시작 기준으로 쓰지 않는다.
 
-- `is_reannouncement`: 나라장터 원문으로 확인된 재공고 여부. 이후 정정 상태와 별도로 유지한다.
-- `previous_bid_notice_no`: 원문 `befBidBbancNo`를 길이·공백 규칙에 맞춰 정규화한 이전 공고번호.
-- `previous_bid_notice_id`: 정확한 번호 또는 같은 번호의 이전 차수 규칙으로 연결한 내부 공고 ID.
+bid_notices에 deadline_reminder_eligible_from을 추가한다. 이 값은 현재 마감 시각으로 사전 알림을 적용하기 시작할 수 있는 서버 시각이며, 외부의 실제 마감 변경 시각을 주장하는 값이 아니다.
 
-자기 자신을 이전 공고로 연결할 수 없게 하고, 내부 연결은 삭제 제한 self FK로 보존한다. 이전 공고번호와 미해결 내부 연결을 조회할 수 있는 index를 둔다.
+- 새 공고에 마감 시각이 있으면 저장 시각으로 초기화한다.
+- 실제 최신 원문 반영에서 마감 시각이 다른 값으로 바뀌면, 공고 행 잠금을 확보한 뒤 확정한 서버 시각으로 갱신한다.
+- 마감 시각이 null이 되면 기준도 null로 비운다. 다시 알려지면 새 적용 시각으로 시작한다.
+- 같은 마감 시각의 제목 정정·재수집·stale/equal 원문은 이 값을 바꾸지 않는다.
+- 배포 전 공고는 migration 실행 시각으로 초기화한다. 과거 변경 시각을 추정하지 않고 배포 전 예정 알림을 소급하지 않는다.
+- 새 마감으로 계산한 예정 시각이 변경 반영 때 이미 지났다면 그 간격은 새로 발송하지 않는다. 이후 도래하는 간격은 새 마감 기준으로 발송한다.
+- 마감이 A에서 B로 바뀌었다가 A로 돌아와도 이미 전달한 계정·공고·A·간격 조합은 다시 알리지 않는다.
 
-### 공고 알림 사건 원장
+## 저장 구조 초안
 
-새 `bid_notice_alert_events` table은 계정별 전달 행이 아니라 한 번 발생한 업무 사건을 보존한다.
+V104__bid_deadline_reminders.sql 한 개로 확장한다. 기존 migration은 수정하지 않는다.
 
-- `event_type`: `CORRECTED`, `REANNOUNCED`, `RESULT_COMPLETED`
-- `followed_bid_notice_id`: 어떤 공고의 알림 등록자를 수신 후보로 삼는지 나타낸다.
-- `target_bid_notice_id`: 알림에서 열 새 공고 또는 결과가 속한 공고다.
-- `bid_notice_result_id`: 개찰 실행 사건일 때만 채운다.
-- `deduplication_key`: 정정은 공고 ID와 변경 시각, 재공고는 이전·새 공고 ID, 개찰은 결과 ID로 만드는 결정적 사건 key다.
-- `source_occurred_at`: 정정·재공고는 나라장터 원문에서 확인한 변경·게시 시각을 사용한다. 결과 완료는 우리 서버가 해당 결과를 처음 사용자에게 공개 가능한 상태로 실제 반영한 시각을 사용하며 `detected_at`과 같다.
-- `detected_at`: 우리 서버가 이 사건을 처음 받아들인 시각이며 알림 등록 자격 경계다.
-- `title_snapshot`, `body_snapshot`, `action_path_snapshot`: 실제 전달이 늦어져도 사건 당시 확정한 안전한 표시 값을 사용한다.
-- `dispatched_at`: 수신자 알림 생성까지 끝났거나 수신자가 없어 소급하지 않기로 확정한 시각이다. 대상 공고가 아직 비공개면 비어 있다.
+### 관리자 규칙: bid_deadline_reminder_rules
 
-DB unique key로 사건 replay를 차단하고 event 종류별 공고·결과 참조 조합, 내부 절대 이동 경로, 시각 순서를 check constraint로 검증한다. 기존 결과·정정에 대한 알림을 migration에서 소급 생성하지 않는다.
+- id: 규칙 식별자. 수정 때도 API resource ID를 유지한다.
+- interval_value, interval_unit: 관리자가 입력한 값과 DAY/HOUR/MINUTE.
+- offset_minutes: 비교·중복 판정에 사용하는 환산 분.
+- effective_from: 현재 간격이 적용되기 시작한 서버 시각.
+- revision: 관리자 동시 수정 충돌을 감지하는 양의 정수.
+- created_at, updated_at, deleted_at: 생성·변경·삭제 시각. 삭제는 행을 제거하지 않는다.
+- 변경 주체는 기존 AdminRequestActorResolver가 제공하는 principal과 nullable operatorId를 사용한다. 내부 인증에 없는 실제 관리자 계정 ID를 만들어 기록하지 않는다.
+- deleted_at이 null인 offset_minutes에 partial unique index를 둔다.
+- 양수 값·단위·환산 일치·시간 순서·양의 revision을 DB에서도 검증한다.
+- 입력과 환산 결과는 양의 32-bit 정수 범위로 제한한다. 환산은 넓은 정수로 검사한 뒤 저장해 곱셈 overflow를 막는다. 일수 선택지를 제한하는 제품 정책이 아니라 저장 가능한 숫자 범위의 검증이다.
+- 최초 규칙은 3 DAY / 4320분 / revision 1이다. migration 이후 규칙을 전부 삭제했더라도 재시작 시 기본 규칙을 되살리지 않는다.
 
-### 기존 계정 알림
+간격 수정은 의미상 기존 간격 종료 + 새 간격 시작이다. 실제 분 수가 바뀌면 effective_from을 새로 설정한다. 같은 값·단위의 재저장은 no-op이며 시각과 revision을 보존한다. 1 DAY를 24 HOUR로 표시만 바꾸는 경우에는 환산 간격이 같으므로 effective_from은 보존하고 표시값·revision만 갱신한다. 과거 전달 이력에는 당시 간격을 별도로 보관한다.
 
-`AccountNotificationType`과 DB type constraint에 아래 값을 추가한다.
+### 전달 기록: bid_deadline_reminder_deliveries
 
-- `BID_NOTICE_CORRECTED`
-- `BID_NOTICE_REANNOUNCED`
-- `BID_NOTICE_RESULT_COMPLETED`
+- account_id, bid_notice_id, deadline_at, offset_minutes: 같은 알림인지 판단하는 네 값. 복합 unique 또는 primary key로 보호한다.
+- rule_id, rule_revision, interval_value, interval_unit: 전달 당시 규칙 정보.
+- scheduled_at: 알림 예정 시각.
+- delivered_at: 실제 저장 판정 시각.
+- notification_id: 함께 저장한 account_notifications 행의 ID. not-null unique FK로 연결한다.
+- 계정·공고·규칙 참조와 예정/마감/전달 시각의 의미를 DB 제약으로 보호한다. 규칙 삭제·수정이 과거 기록을 지우거나 바꾸지 않는다.
 
-`account_notifications.resource_id`는 사용자가 열 `target_bid_notice_id`를 저장한다. 계정별 `deduplication_key`에는 사건 원장의 key를 사용해 같은 사건이 재시도돼도 최초 알림 snapshot과 생성 시각을 보존한다.
+전달 기록은 미래 예약 queue가 아니라 이미 저장에 성공한 알림의 근거다. 실제 사용자에게 보여줄 제목·본문·읽음 상태는 account_notifications가 계속 소유한다. PENDING/PROCESSING 같은 전달 상태 기계를 추가하지 않는다. 실패한 transaction은 두 기록 모두 남기지 않아 다음 조회에서 다시 대상이 된다.
 
-## application 책임과 의존 방향
+account_notifications에는 BID_NOTICE_DEADLINE_REMINDER 종류를 추가한다. 기존 unique(account_id, deduplication_key)도 유지하며 key에는 공고 ID·동일 순간으로 정규화한 마감 시각·환산 분을 포함한다. 규칙 ID나 표시 단위로 같은 간격의 중복을 허용하지 않는다.
 
-- 공고 목록 parser는 나라장터의 재공고 여부와 이전 공고번호를 검증·정규화한다. 외부 Y/N 값과 현재 공고 종류가 충돌하지 않게 재공고 우선순위를 한 정책에서 결정한다.
-- 공고 저장 port는 재공고 이력 값을 현재 snapshot과 함께 원자적으로 저장하고, 실제 insert 또는 최신 update가 적용된 공고 key를 기존 결과로 돌려준다.
-- 공고 목록 finalizer의 사건 조정 service는 실제 반영된 command만 받아 정정 사건을 기록하고, 재공고의 이전 공고를 정확한 규칙으로 연결한 뒤 사건을 기록한다.
-- 결과 projection port는 단순 `APPLIED` 여부뿐 아니라 이번 transaction에서 처음 공개 가능한 상태가 된 결과 ID를 반환한다. scalar projection과 예비가격 whole-set 경로가 같은 완료 의미를 사용한다.
-- 결과 finalizer는 모든 projection이 끝난 뒤 새로 완료된 결과 ID만 사건 조정 service에 전달한다.
-- 사건 저장·전달 adapter는 대상 공고 행을 먼저 잠그고 사건을 멱등 저장한 뒤, 사용자 공개 사실이 있으면 대상 사건과 알림 등록 행을 잠가 계정 알림을 bulk 저장한다.
-- 사용자 공개 coordinator는 publication projection 직후 같은 transaction에서 해당 공고의 보류 사건 전달을 다시 시도한다.
-- `account_notifications` insert 뒤 기존 V101 PostgreSQL trigger가 commit된 변경을 LISTEN/NOTIFY로 전달한다. MAT-174는 WebSocket/STOMP 계층을 직접 호출하지 않는다.
+### 필요한 조회 근거
 
-## transaction·동시성·재시도
+- 기존 공고 마감 시각 index를 재사용하고 현재 공개·취소·삭제 조건을 함께 적용한다.
+- account_bid_notice_alerts에 공고 ID, 등록 시각, 계정 ID 순서의 활성 행 partial index를 추가해 공고별 수신자 조회를 지원한다.
+- 전달 기록의 계정·공고·마감·분 unique key로 미전달 여부를 NOT EXISTS로 확인한다.
+- 수신 자격이 있고 미전달인 등록자가 있는 공고·규칙만 후보로 찾는다. 모든 사용자 또는 모든 공고를 JVM으로 읽어 순회하지 않는다.
+- 바인딩한 시각 범위, 제한된 후보 수와 keyset 순서를 사용한다. offset pagination으로 처리 중 사라지는 후보를 건너뛰지 않는다.
+- 공고·규칙 후보뿐 아니라 수신자도 실행 안에서는 (registered_at, account_id) keyset으로 이어서 읽는다. 이미 확인한 앞부분을 매 batch 재검사하지 않고, 실제 행 잠금은 계정 ID 순서를 유지한다. cursor는 영구 완료 기록이 아니며 다음 실행에 초기화해 실패·동시 자격 변경의 미전달 대상을 다시 확인한다.
+- 각 규칙에서 공고 마감 column을 가공하는 대신 `bid_end_date > now AND bid_end_date <= now + offset`의 범위 조건을 우선 사용한다. 수년치 과거 공고, 현실적인 활성 등록·전달 이력을 포함한 데이터로 EXPLAIN (ANALYZE, BUFFERS)를 확인한다. 대부분 이미 발송돼 결과가 없는 경우도 포함하며 LIMIT만으로 실제 읽기 비용이 제한된다고 가정하지 않는다.
 
-- 공고 원문 반영, 정정·재공고 사건 기록, 즉시 가능한 계정 알림 생성, 원문 Job 완료는 현재 finalizer transaction 안에서 함께 성공하거나 함께 취소된다.
-- 공고 목록 finalizer는 공고 저장 전에 사건 기록 준비 경계를 먼저 호출한다. 저장 계층은 batch의 공고번호와 명시 이전 공고번호를 정렬해 기능 전용 PostgreSQL advisory lock을 잡고, 그 뒤 현재 저장된 입력 공고·입력 번호를 기다리던 미해결 재공고·입력 또는 저장 메타데이터에서 파생되는 이전 후보 공고를 내부 ID 오름차순으로 잠근다. 새 row는 번호 gate가, 기존 row는 ID 순서 lock이 보호하므로 전역 직렬화 없이 재공고와 이전 공고 동시 수집의 역순 row lock deadlock과 미커밋 신규 row 가시성 누락을 막는다.
-- 공고 저장 뒤 사건 판단은 `loadContext`로 최신 저장값을 다시 읽어 이전 공고 후보를 정확히 고른다. 이후 관계 연결·사건 저장·전달은 준비 단계에서 이미 잠근 기존 row와 현재 transaction이 삽입한 row만 사용해 outer upsert와 반대 순서의 새 공고 row lock을 만들지 않는다.
-- 결과 projection, 개찰 사건 기록, 즉시 가능한 계정 알림 생성, 결과 원문 Job 완료도 같은 transaction에서 함께 성공하거나 함께 취소된다.
-- 대상 공고가 비공개면 사건만 저장하고 성공 처리한다. 마지막 필수 하위 수집이 publication을 만들 때 같은 transaction에서 보류 사건을 전달한다.
-- 사건 생성과 사용자 공개가 동시에 실행돼도 알림을 놓치지 않도록 양쪽 모두 대상 공고 ID 오름차순으로 `bid_notices` 행을 먼저 잠근다. 먼저 끝난 transaction의 사건 또는 공개 사실을 뒤 transaction이 다시 읽는다.
-- 한 대상의 사건은 ID 순서로 잠그고, 수신 후보 alert 행은 계정 ID 순서로 잠근다. 알림 해제와 경합하면 먼저 잠금을 얻은 transaction의 결과가 확정된 뒤 다음 transaction이 현재 상태를 다시 확인한다.
-- `detected_at` 이전 또는 같은 시각에 등록했고 `disabled_at IS NULL`인 alert만 수신한다. 계정의 활성·미삭제 여부는 수신자를 확정하는 조회 시점에 판정한다. 그 조회 전에 끝난 비활성화는 제외하고, 조회 뒤 동시에 비활성화되면 진행 중인 알림은 저장될 수 있으며 별도 계정 잠금으로 더 강한 경계를 만들지 않는다.
-- 계정 알림 bulk insert나 사건 완료 표시 중 하나라도 실패하면 전체 transaction을 rollback한다. source Job 또는 publication 재처리가 사건 unique key와 계정 알림 unique key를 이용해 안전하게 다시 시도한다.
-- 대상이 공개됐고 현재 수신자가 없으면 `dispatched_at`을 기록한다. 이후 등록자에게 소급 발송하지 않는다.
+## 관리자 HTTP 계약 초안
 
-## 실패·관측 가능성·복구
+기본 경로: /api/v1/admin/bid-notice-deadline-reminder-rules
 
-- `reNtceYn`, 공고번호, 차수 형식이 유효하지 않으면 기존 item 격리 방식으로 해당 원문 항목만 실패 처리하고 다음 항목은 계속 처리한다.
-- 명시적 이전 공고번호가 아직 없으면 잘못 연결하거나 Job 전체를 실패시키지 않는다. 미해결 건수와 공고 식별 key 최대 20개만 처리당 한 번 안전한 AppLog info로 남기고 이후 정확한 후보 수집 시 재시도한다.
-- 동일 source version에 서로 다른 원문이 들어오는 기존 충돌 계약은 유지하며, 충돌한 원문에서는 사건을 만들지 않는다.
-- 이미 연결된 이전 공고의 실제 번호와 더 최신 원문의 명시적 이전 공고번호가 다르면 typed conflict를 영구 원문 실패로 변환해 전체 transaction을 취소한다. 같거나 오래된 source version은 기존 최신성 계약대로 정상 no-op으로 처리해 저장된 snapshot과 재공고 이력을 보존한다.
-- 사건 key 충돌은 같은 업무 사건 replay로만 허용한다. 같은 key에 다른 공고·결과·snapshot이 들어오면 조용히 무시하지 않고 영구 처리 오류로 rollback한다.
-- 운영 복구는 미전달 사건을 공개된 대상별로 다시 전달하는 application 경계를 재사용한다. 계정 알림 unique key 때문에 반복 실행해도 중복되지 않는다.
-- 새 알림 enum을 사용하는 행이 생긴 뒤에는 이를 알지 못하는 구버전 binary로 단순 rollback할 수 없고, producer만 중단해도 이미 저장된 행의 호환 문제는 남는다. 장애 복구는 새 enum을 읽을 수 있는 호환 reader를 유지한 채 수정 버전을 roll-forward하며, 이미 기록된 사건과 알림 이력은 삭제하지 않는다.
+| 메서드 | 경로 | 입력 | 성공 응답 |
+| --- | --- | --- | --- |
+| GET | 기본 경로 | 없음 | 200, 활성 규칙 목록 |
+| POST | 기본 경로 | value, unit | 201, 생성된 규칙 |
+| PUT | /{ruleId} | value, unit, expectedRevision | 200, 저장된 규칙 |
+| DELETE | /{ruleId} | query expectedRevision | 200, CommonResponse.success() |
 
-## API 계약
+목록은 offsetMinutes 내림차순, id 오름차순으로 반환한다. 처음에는 3일 전 한 행이며 활성 규칙이 없으면 빈 목록이다. 현재 관리자 공통 정책의 작은 집합이므로 사용자 공고 page와 별도의 pagination 체계를 만들지 않는다.
 
-- 새 HTTP endpoint, request, pagination, status, error 형식은 없다.
-- 기존 알림 목록·미확인 수·읽음 API 응답의 `type`에 공고 알림 enum 세 값이 추가될 수 있다.
-- 제목·본문·이동 경로는 기존 snapshot 필드를 그대로 사용한다.
-- 프론트 계약 변경은 이 PR 범위가 아니지만 enum을 닫힌 union으로 해석하는 소비자는 후속 프론트 작업에서 세 값을 추가해야 한다.
+규칙 응답: id, value, unit, offsetMinutes, effectiveFrom, revision, createdAt, updatedAt. 삭제된 규칙은 활성 목록에서 제외하며 별도의 삭제 이력 조회 API는 추가하지 않는다.
 
-## 보안 계약
+입력 예시:
 
-- 사용자가 직접 전달하는 새 입력이나 권한 endpoint는 없다.
-- 수신자는 DB의 계정 소유 알림 등록 관계로만 결정하고, 활성·미삭제 계정만 포함한다.
-- `target_bid_notice_id`에 사용자 공개 사실이 있고 공고가 삭제되지 않은 경우에만 계정 알림을 만든다. 아직 숨겨진 공고의 제목·ID·이동 경로를 알림 API나 실시간 payload로 노출하지 않는다.
-- 이동 경로는 서버가 `target_bid_notice_id`로 만든 앱 내부 절대 경로만 저장하며 기존 DB 안전 제약을 통과해야 한다.
-- 외부 변경 사유와 공고명은 기존 길이 검증을 통과한 값만 snapshot으로 사용하고 DB 한도 안에서 명시적으로 자른다. HTML이나 외부 URL을 만들지 않는다.
-- 로그에는 수신 계정 ID 집합, 알림 본문, 외부 원문 전체 또는 개인정보를 남기지 않는다.
+    POST { "value": 30, "unit": "MINUTE" }
+    PUT  { "value": 6, "unit": "DAY", "expectedRevision": 1 }
 
-## 한 PR로 유지하는 이유
+모든 응답은 CommonResponse로 감싼다. 삭제는 body 없는 성공으로 반환하되 기존 wrapper를 유지하기 위해 204 대신 200을 사용한다. 삭제 완료 행의 중복 DELETE는 no-op 성공이며 존재한 적 없는 ID는 404다. 활성 행의 revision이 다르면 삭제·수정하지 않고 409로 응답한다. 수정하려는 행이 삭제됐으면 404다.
 
-재공고 메타데이터만 먼저 merge하면 소비자가 없는 중간 schema가 생기고, 사건 원장만 먼저 merge하면 정정·재공고·개찰 중 일부 경로가 누락된다. 반대로 이번 변경은 새 알림 type을 외부에 노출하는 순간 세 사건의 멱등 저장과 공개 gate가 모두 필요하다. 따라서 MAT-174 한 PR에서 완결하되 아래 coding step을 책임별로 나눠 각 단계의 focused 검증을 통과시킨다.
+BidDeadlineReminderErrorCode를 새로 두어 잘못된 간격 BDR001(400), 규칙 미존재 BDR002(404), 동일 활성 간격 BDR003(409), 수정 충돌 BDR004(409)을 구분한다. 기존 전역 ErrorCode에서 BDR prefix 미사용을 확인했다. JSON binding·필수값·양수 ID/revision 같은 일반 입력 오류는 기존 GlobalErrorCode 계약을 유지한다. 메시지에 SQL, 원문, token을 넣지 않는다. 저장 계층은 해당 unique constraint 충돌만 간격 중복으로 바꾸며 관련 없는 DB 장애를 입력 오류로 숨기지 않는다.
 
-## 구현 단계
+관리자 인증은 기존 /api/v1/admin/**의 INTERNAL_API 권한 경계를 재사용한다. 일반 사용자 JWT만으로 정책을 읽거나 바꾸지 못한다. 새 관리자 JWT나 회사 권한 모델을 만들지 않는다. HTTP가 인증한 변경 주체를 기존 resolver로 application command에 전달하고 application은 필드·revision·주체의 유효성을 검증한다.
 
-### mat174-reannouncement-source-contract
+## 책임과 클래스 경계
 
-- migration에 재공고 이력 column, self FK, index와 알림 사건 원장 table·constraint·index, 계정 알림 type 확장을 추가한다.
-- parser, parsed item, upsert command와 공고 저장 mapping에 `reNtceYn`, `befBidBbancNo` 계약을 추가한다.
-- 공식 재공고 Y/N 우선순위, 등록공고와 Y 조합, 이전 번호 공백·길이·형식, 같은 번호 차수 fallback을 검증한다.
+새 namespace는 biddeadlinereminder로 통일한다. 기존 공고 목록 및 정정 사건 service에 마감 스케줄링을 섞지 않는다.
 
-### mat174-notice-event-recording
+- domain/biddeadlinereminder: BidDeadlineReminderInterval, BidDeadlineReminderUnit, BidDeadlineReminderEligibilityPolicy. 환산·같은 간격의 의미·시간 경계를 소유한다.
+- adapter/input/web/biddeadlinereminder: BidDeadlineReminderRuleController와 request/response DTO. HTTP binding, validation, status와 인증 주체 전달만 담당한다.
+- application/port/input/biddeadlinereminder: BidDeadlineReminderRuleUseCase, ProcessBidDeadlineRemindersUseCase 및 command/result.
+- application/service/biddeadlinereminder: BidDeadlineReminderRuleService, ProcessBidDeadlineRemindersService, BidDeadlineReminderDeliveryService. Clock, 단위 작업, 재확인 순서와 transaction을 조정한다.
+- application/port/out/biddeadlinereminder: 규칙 저장·후보 조회·잠금 후 읽기·원자적 전달 저장 계약과 read model. jOOQ record를 노출하지 않는다.
+- adapter/out/persistence/biddeadlinereminder: 규칙, 후보 조회, 전달 저장 adapter. SQL 조건·index·행 잠금·unique 충돌 처리를 소유한다.
+- adapter/input/scheduler/biddeadlinereminder: BidDeadlineReminderScheduler. ShedLock을 획득한 실행에서만 처리 use case를 호출하고 안전한 실행 결과를 남긴다.
+- global/config/properties/BidDeadlineReminderProperties: 실행 간격, 처리량·시간 제한, enable 설정 검증.
+- 기존 BidNoticePersistenceAdapter: 실제 마감 값 변경에서만 알림 적용 기준을 갱신한다. 일반 공고 조회 응답에는 새 내부 필드를 노출하지 않는다.
 
-- 실제 적용된 공고 command만 정정 사건 후보로 만들고 같은 변경 replay와 연속 정정을 구분한다.
-- 명시적 이전 공고번호 우선, 필드 부재 시 같은 번호 이전 차수 규칙으로 재공고 관계를 연결한다.
-- 이전 공고가 늦게 수집되는 경우 미해결 관계를 정확한 번호로 재검사하고 한 번만 재공고 사건을 기록한다.
+주요 입력 계약 예시:
 
-### mat174-result-completion-signal
+    rules.list(): List<BidDeadlineReminderRuleResult>
+    rules.create(command: CreateBidDeadlineReminderRuleCommand): BidDeadlineReminderRuleResult
+    rules.update(command: UpdateBidDeadlineReminderRuleCommand): BidDeadlineReminderRuleResult
+    rules.delete(command: DeleteBidDeadlineReminderRuleCommand): Unit
+    worker.processDue(): BidDeadlineReminderRunResult
 
-- scalar·재입찰·예비가격 whole-set projection 결과가 이번 처리에서 처음 공개 가능해진 결과 ID를 반환하게 한다.
-- `NOT_PUBLISHED` 또는 신규 행에서 공개 가능 상태로 가는 전이만 완료로 보고, 이미 열린 결과의 후속 갱신과 정상 0건은 새 완료로 보지 않는다.
-- 분류번호와 재입찰번호가 다른 결과는 각각 완료 사건으로 기록한다.
+처리 결과에는 확인한 후보 수·새로 저장한 알림 수·재확인으로 제외한 수·실패 batch 수만 둔다. 운영 로그에 계정 목록, 공고명, 이메일, 알림 본문, 인증값을 남기지 않는다.
 
-### mat174-event-dispatch
+## 스케줄러와 실행 제한
 
-- 공개된 대상의 미전달 사건, 활성 계정, 등록 시각, 현재 alert 상태를 한 번에 조회하고 account notification을 bulk 저장한다.
-- 새 공고 publication 직후 보류 재공고 사건을 다시 전달하도록 기존 coordinator를 연결한다.
-- 사건 생성·공개 동시 실행, 알림 해제 경합, 수신자 0명, 중간 실패와 replay에서 누락·중복이 없음을 검증한다.
+기존 PostgreSQL ShedLock provider와 usingDbTime 설정을 재사용한다. 모든 서버에서 같은 잠금 이름 bidDeadlineReminderWorkerLock을 사용한다. 별도 Redis나 broker를 추가하지 않는다.
 
-### mat174-notification-contract
+- 기본 fixed-delay 10초. 작업이 끝난 뒤의 대기 간격이며 10초 이내 전달 SLA를 의미하지 않는다.
+- 초기 운영값: lockAtLeastFor 1초, lockAtMostFor 5분.
+- 한 실행은 후보 최대 50개, 한 전달 transaction은 수신자 최대 200명으로 제한한다.
+- 실행은 약 20초의 경과 시간 예산 안에서 새 batch 시작을 멈추며, 이미 시작한 transaction은 10초 제한으로 끝낸다. DB 조회·잠금 대기도 유한 timeout으로 제한한다.
+- 실행 간격·batch·시간 예산은 양수, lock 최소 시간은 최대 시간보다 작아야 한다. 정상 실행 예산과 단일 transaction 종료 여유보다 lockAtMostFor가 충분히 길도록 검증한다.
+- 잠금을 얻지 못한 서버는 이번 실행을 건너뛴다. 정상 실행과 중복 실행 감소는 ShedLock이 맡고, 만료 후 중첩·직접 use case 재호출·재시도에서의 저장 정확성은 DB가 맡는다.
+- scheduler-enabled 설정으로 실행을 중단할 수 있다. 운영 기본은 활성이고 자동 tick이 필요 없는 통합 테스트는 이 worker를 명시적으로 비활성화한다.
 
-- 공고 알림 세 type과 표시 snapshot mapping을 기존 알림 조회·읽음 계약에 연결한다.
-- 새 production public/protected/interface 함수에는 실제 입력, 반환값, 주요 실패를 설명하는 한국어 KDoc을 남긴다.
-- 복잡한 private 함수에는 어떤 값을 받아 무엇을 기준으로 관계·수신자·상태 전이를 결정하고 어떤 결과를 만드는지 평이한 한국어로 남긴다. 내부 구현 용어만 나열하거나 코드를 문장으로 번역하는 주석은 쓰지 않는다.
+ShedLock의 lockAtMostFor는 작업 강제 종료 장치가 아니다. 잠금 유효 시간을 넘긴 기존 실행을 자동 중단한다고 가정하지 않는다. 실제 PostgreSQL 공유 잠금을 사용하는 두 실행의 경쟁과, lock 만료를 가정한 동시 저장 모두 검증한다.
 
-## focused implementation validation
+## 한 batch의 실제 저장 흐름
 
-- parser/정규화: `.agents/bin/gradle-safe test --tests '*NaraBidNotice*ParserTest' --tests '*NaraBidNotice*NormalizerTest' --tests '*NaraBidNoticeUpsertCommandMapperTest'`
-- 공고 저장·관계·사건 DB: `.agents/bin/gradle-safe test --tests '*BidNoticePersistenceAdapterTest' --tests '*BidNoticeAlertEvent*Test'`
-- 개찰 전이: `.agents/bin/gradle-safe test --tests '*BidNoticeResultProjectionPersistenceAdapterTest' --tests '*BidNoticeResult*WholeSet*Test' --tests '*BidNoticeResultSourcePayloadJobFinalizerTest'`
-- 전달·공개 경합: `.agents/bin/gradle-safe test --tests '*BidNoticeAlertEvent*Test' --tests '*BidNoticeUserPublication*Test' --tests '*NaraCollectionRunOperationPublicationCoordinatorTest'`
-- 알림 회귀: `.agents/bin/gradle-safe test --tests '*AccountNotification*Test' --tests '*AccountBidNoticeAlert*Test'`
-- 정적 규칙: `.agents/bin/gradle-safe ktlintCheck`
+1. 마감이 아직 남았고 예정 시각이 지난 활성 규칙·공개 공고 중, 자격 있는 미전달 사용자가 있는 후보를 제한된 수로 조회한다. 마감이 가까운 공고부터 처리하고 같은 시각의 순서를 공고·규칙 ID로 고정한다.
+2. 한 공고·규칙의 수신 후보 계정 ID를 최대 200개만 고른다. 이 목록은 확정 수신자가 아니라 잠금·재확인 대상이다.
+3. 별도 delivery service의 짧은 transaction에서 계정 FK 보호 잠금, 규칙 잠금, 공고 잠금, 등록 행 잠금을 일관된 순서로 얻는다.
+4. 잠금 후 Clock을 다시 읽고 최신 규칙 값·적용 시작·공고 마감·공개·취소·삭제·현재 등록 시작·해제·계정 활성 상태를 재확인한다. 규칙/마감이 후보 조회 이후 달라지면 오래된 후보로 저장하지 않는다.
+5. 전달 기록을 다시 확인하고 새로운 사용자 알림을 batch 저장한 뒤 해당 notification ID들과 전달 기록을 같은 transaction에 저장한다. expected unique 충돌은 기존 동일 알림을 유지하며, 예상하지 못한 불일치·저장 실패는 전체 batch를 rollback한다.
+6. commit 뒤 기존 PostgreSQL trigger가 사용자 알림 변경 신호를 낸다. 이 worker는 STOMP나 외부 네트워크를 직접 호출하지 않는다.
+7. 남은 미전달 사용자는 다음 batch/tick에서 찾는다. 중간 실패한 후보는 그 실행 안에서 무한 반복하지 않고 다른 후보를 처리한 뒤 다음 tick에서 다시 확인한다. 실패 후보가 뒤 후보를 영구히 가리는 구조를 피한다.
 
-## inspect full QC
+### 잠금 순서와 경합
 
-`.agents/bin/gradle-safe clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g`
+기존 알림 등록 요청은 account FOR UPDATE 뒤 notice와 alert를 잠근다. 새 알림 INSERT의 account FK 잠금과 이 순서가 역전되지 않도록, 전달 후보 계정을 ID 순으로 먼저 FOR KEY SHARE 잠금한다. 이는 계정 상태를 FOR UPDATE로 고정하는 정책이 아니라 FK 충돌 순서를 맞추는 수단이다.
 
-## Inspect 인계
+그다음 rule FOR SHARE, notice FOR UPDATE, alert를 account ID 순 FOR UPDATE로 잠근다. rule 변경·삭제는 rule FOR UPDATE를 사용하고 공고나 등록 행을 잠그지 않는다. 수신자의 활성·미삭제 판정은 마지막 수신 조회 시점에 수행하며, 이후 동시 상태 변경이 이미 진행 중인 저장까지 취소한다는 보장을 추가하지 않는다.
 
-- 실제 diff 기준으로 공고 원문 수집 → 정정·재공고 판정 → 사건 원장 → 사용자 공개 gate → 계정 알림 insert → PostgreSQL NOTIFY → WebSocket/STOMP 전달 흐름을 코드 호출 순서대로 설명한다.
-- 개찰은 분류·재입찰 실행별 첫 공개 가능 전이만 알린다는 것을 상태 전이 test와 함께 확인한다.
-- 재공고 사건과 사용자 공개가 동시에 끝나는 transaction 경합을 실제 PostgreSQL 검증으로 확인한다.
-- Wiki Update Check 후보는 재공고 식별 우선순위, 공고 사건 원장과 계정별 전달 분리, 개찰 실행별 최초 공개 알림 규칙이다. 최종 판정이 `UPDATE_REQUIRED`일 때만 `mate-docs`를 별도 commit·PR로 갱신한다.
+계정·규칙·공고·등록 변경과 실제 row blocking을 관측하는 동시성 테스트로 이 순서를 확인한다. 테스트가 입증하지 못한 잠금 안전성을 계획 문장만으로 통과 처리하지 않는다.
+
+여러 batch를 전체 run transaction으로 감싸지 않는다. 단일 후보 실패는 해당 batch만 취소하고 이미 성공한 다른 알림은 유지한다. transaction timeout·DB 오류 때문에 실패한 알림은 마감 전 재시도할 수 있으며 마감 이후에는 생성하지 않는다.
+
+## 알림 표시
+
+type은 BID_NOTICE_DEADLINE_REMINDER, resourceId는 공고 ID, actionPath는 서버가 만든 /bid-notices/{id}다. 입력 원문에서 외부 링크를 만들지 않는다.
+
+제목·본문은 저장 시점의 공고명과 마감 일시를 안전한 길이로 보존한다. 지연 복구 시 실제로 20분만 남았는데 “30분 남았습니다”라고 쓰지 않는다. 예정 간격은 알림 기준으로 설명하고 정확한 마감 일시를 함께 안내한다. 화면 실시간 미읽음 수, 목록과 읽음 처리 계약은 변경하지 않는다.
+
+## 검증 계획
+
+새 코드 실행은 승인 후 implement/test 단계에서 한다. 지금 설계 단계에서는 Gradle이나 수신자 알림 생성을 실행하지 않는다.
+
+| 경계 | 반드시 검증할 것 |
+| --- | --- |
+| 간격 | 3일 초기값, 6일/5시간/10분, 양수·정수·단위, 환산 overflow, 1일/24시간 중복 |
+| 규칙 변경 | 추가·변경의 비소급, 표시 단위만 바꿀 때 시작 시각 보존, 동일 저장 no-op, 삭제 이력 보존, 빈 정책 재시작, 동시 동일 간격 추가, revision 충돌 |
+| 예정 시각 | 직전 미전송, 정확한 예정 시각 전송, 14:40 복구 전송, 정확한 마감 시각 미전송, 여러 간격 개별 복구 |
+| 등록·계정 | 예정 시각 전/같음/후 등록, 해제, 재등록, 비활성·삭제, 다른 계정 격리 |
+| 공고 | 공개 전·삭제·취소·마감 없음 제외, 마감 변경의 새 기준, 제목만 변경 시 보존, stale/equal no-op, A→B→A 중복 방지 |
+| 저장 | 계정·공고·마감·분 unique, 다른 간격/새 마감의 독립성, 알림·전달 기록 동시 rollback, 재시도 후 한 건, DB timestamp offset/precision |
+| 경합 | 실제 ShedLock 2-worker 경쟁, 잠금 만료 후 중첩 가정, 등록/해제/규칙 변경/마감 변경과 발송 경합, FK 잠금 역전 방지 |
+| 처리량 | 수신자 batch 경계, keyset 누락 방지, 큰 수신자 목록을 무제한 적재하지 않음, 한 후보 실패가 다른 후보를 가리지 않음 |
+| HTTP·보안 | DTO·정렬·CommonResponse·상태 코드, 운영 token 필수 설정에서 미인증/일반 사용자 거절, 누락·잘못된 revision, 안전한 오류 |
+| 기존 전달 | 실제 PG 저장→기존 STOMP 신호→HTTP 알림 목록/미읽음/읽음, 다른 계정 격리 |
+| 주석 | 변경 production 함수 전수의 입력·반환·실패·시간 의미, 규칙 소유 위치, 복잡한 본문 흐름 주석 |
+
+Focused 명령 대상은 BidDeadlineReminder*Test와 변경한 BidNoticePersistenceAdapterTest, 기존 알림 reader 테스트다. migration 전용 검증은 migrationTest로 실행한다. 최종 명령과 실제 허용 경로는 Linear MAT-176에서 확인한다.
+
+새 알림 type의 응답·읽음·DB 제약, 새 migration과 index를 실제 PostgreSQL로 확인한다. mock만으로 ShedLock·unique·row lock·rollback 성공을 주장하지 않는다. 네트워크 E2E는 실제 PostgreSQL·STOMP·HTTP 검증이며 아직 없는 MAT-179/MAT-177 브라우저 화면의 완성 검증으로 부르지 않는다.
+
+## 구현 단계와 인계
+
+1. mat176-rule-contract: migration·간격 domain·규칙 API·보안·revision 충돌·초기값과 비소급 계약. 이 단계만 별도 PR로 내지 않고 focused 검증 후 다음 단계로 간다.
+2. mat176-deadline-basis: 실제 마감 변경에만 적용 기준을 갱신하고 기존 공고 저장의 최신성·count·재공고 이력 계약을 보존한다.
+3. mat176-due-delivery: 제한된 미전달 후보 조회, 잠금 후 재확인, 알림·전달 이력 원자적 저장과 오류·동시성 검증.
+4. mat176-scheduler-integration: ShedLock·실행 제한·관측 결과·기존 신호 연동을 연결하고 전체 self-audit을 완료한다.
+
+설계는 이 대화에서 직접 소유한다. 사용자의 최신 지정에 따라 구현은 GPT-6 Astra medium subagent, 독립 test는 새 GPT-6 Astra medium subagent, 독립 review는 새 GPT-6 Astra xhigh subagent로 진행하고 총괄은 단계별 피드백·책임 분리·명세·주석을 확인한다. 별도 사용자 작업을 새로 만들지 않는다. 독립 test/review 후 총괄이 inspect와 실제 네트워크 E2E 근거를 확인한다. commit·push·PR은 별도 사용자 승인 전에는 수행하지 않는다.
+
+## 주석·문서·배포
+
+주석은 .agents/rules/10_code_comments.md 전체를 따른다. 공개/interface 함수의 @param, non-Unit @return, 주요 실패와 private의 비자명한 시간·단위·잠금 의미를 빠짐없이 검토한다. “어떤 값을 받아 어떤 조건으로 무엇을 저장하거나 반환하는지”를 평이한 한국어로 적고, 업무 규칙과 이유는 domain/input 계약에, SQL 잠금·제약의 이유는 저장 계층에 둔다. 구현체 override에 같은 공개 계약을 복제하지 않는다.
+
+장기 문서는 이미 합의한 기본 마감 정책을 포함한다. 장애 복구와 새 적용 기준이 추가 설명을 필요로 하는지 inspect가 최종 판단한다. 작업 현황은 Linear로만 관리하며 설계 단계에서 mate-docs에 구현 상태를 추가하지 않는다.
+
+V104는 추가형 schema다. 이미 저장한 새 알림 enum을 모르는 구버전 reader로 단순 rollback하지 않는다. 장애 시 worker를 끄고 새 enum을 읽는 호환 reader를 유지하면서 수정 버전으로 복구한다. 기존 알림·전달 이력이나 새 table/column을 삭제해 복구하지 않는다. 외부 메일 발송은 없으며 기존 NOTIFY transaction 경계를 유지한다.

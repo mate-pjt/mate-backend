@@ -23,8 +23,6 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.awaitility.Awaitility.await
-import org.flywaydb.core.Flyway
-import org.flywaydb.core.api.MigrationVersion
 import org.jooq.SQLDialect
 import org.jooq.impl.DSL
 import org.junit.jupiter.api.BeforeEach
@@ -59,17 +57,10 @@ class BidNoticeAlertEventDispatchPersistenceAdapterTest {
     @BeforeEach
     fun setUp() {
         val server = SharedPostgresTestServers.migration
-        server.resetMigrationDatabase(102)
+        server.resetMigrationDatabase()
         val postgres = server.container
         val dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         jdbc = JdbcTemplate(dataSource)
-        Flyway
-            .configure()
-            .dataSource(dataSource)
-            .locations("classpath:db/migration")
-            .target(MigrationVersion.fromVersion("103"))
-            .load()
-            .migrate()
         transaction = TransactionTemplate(DataSourceTransactionManager(dataSource))
         val dsl = DSL.using(TransactionAwareDataSourceProxy(dataSource), SQLDialect.POSTGRES)
         service =

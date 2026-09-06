@@ -251,6 +251,8 @@ spring:
     activate:
       on-profile: "test"
 mate:
+  bid-deadline-reminder:
+    scheduler-enabled: false
   company-merge:
     expiry:
       scheduler-enabled: false
