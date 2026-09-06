@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistrationdispute
 
+import kr.co.mate.mate_api.adapter.out.persistence.companymerge.reviewOpening
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCleanupStartPort
 import kr.co.mate.mate_api.application.port.out.companymerge.StartCompanyMergeCleanupCommand
 import kr.co.mate.mate_api.application.port.out.companyregistrationdispute.CompanyRegistrationDisputeDecisionPersistenceCommand
@@ -7,6 +8,7 @@ import kr.co.mate.mate_api.application.port.out.companyregistrationdispute.Compa
 import kr.co.mate.mate_api.application.port.out.companyregistrationdispute.CompanyRegistrationDisputeDecisionPersistencePort
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeDecision
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeDecisionPolicy
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeReviewPolicy
@@ -123,6 +125,7 @@ internal class CompanyRegistrationDisputeDecisionPersistenceAdapter(
         return success(command, reviewReason, resultRevision, status, replayed = false)
     }
 
+    /** 같은 transaction에 저장한 운영 판정 이력을 근거로 재검토를 열며 과거 source 응답·이의제기는 보존한다. */
     private fun requireReview(
         case: CompanyMergeCasesRecord,
         command: CompanyRegistrationDisputeDecisionPersistenceCommand,
@@ -132,6 +135,8 @@ internal class CompanyRegistrationDisputeDecisionPersistenceAdapter(
                 .update(COMPANY_MERGE_CASES)
                 .set(COMPANY_MERGE_CASES.STATUS, CompanyMergeCaseStatus.REVIEW_PENDING.name)
                 .set(COMPANY_MERGE_CASES.DECISION_DUE_AT, decisionPolicy.nextDecisionDueAt(command.decidedAt))
+                .set(COMPANY_MERGE_CASES.REVIEW_OPENED_AT, command.decidedAt)
+                .set(COMPANY_MERGE_CASES.REVIEW_OPEN_ORIGIN, CompanyMergeReviewOpenOrigin.ADMIN_REVIEW_REQUIRED.name)
                 .set(COMPANY_MERGE_CASES.REVISION, command.expectedRevision + 1L)
                 .set(COMPANY_MERGE_CASES.UPDATED_AT, command.decidedAt)
                 .where(COMPANY_MERGE_CASES.ID.eq(command.caseId))
@@ -140,6 +145,7 @@ internal class CompanyRegistrationDisputeDecisionPersistenceAdapter(
         check(updated == 1) { "회사 재검토 기한을 저장할 수 없습니다." }
     }
 
+    /** 회사·사건 잠금 이후 실제 개시와 현재 기한을 재평가해 stale 운영 판정의 저장을 막는다. */
     private fun actionReason(
         case: CompanyMergeCasesRecord,
         command: CompanyRegistrationDisputeDecisionPersistenceCommand,
@@ -148,7 +154,7 @@ internal class CompanyRegistrationDisputeDecisionPersistenceAdapter(
             .actionRequired(
                 CompanyMergeCaseType.valueOf(requireNotNull(case.type)),
                 CompanyMergeCaseStatus.valueOf(requireNotNull(case.status)),
-                case.reviewRequestedAt,
+                case.reviewOpening()?.openedAt,
                 case.decisionDueAt,
                 case.appealSubmittedAt,
                 command.decidedAt,

@@ -38,25 +38,40 @@ class InvalidCompanyMergeMemberDraftException : IllegalArgumentException()
 
 class CompanyMergeReviewerPermissionException : IllegalArgumentException()
 
-/** 다른 회사와 합칠 때는 원본 회사가 기한 안에 검토를 신청한 뒤에만 검토 행동을 연다. */
+/** CROSS 검토는 실제 신청·제안 수락·무응답 만료·운영 판정으로 열린 뒤에만 가능하다. */
 class CompanyMergeReviewAvailabilityPolicy {
+    /**
+     * source가 기한 내 실제 검토 신청을 새로 남길 수 있는지 판단한다.
+     * @param caseType 서로 다른 회사인지 구분하는 종류
+     * @param status 현재 case 상태
+     * @param reviewOpened 실제 개시 또는 구버전 신청 기록으로 검토가 이미 열렸는지 여부
+     * @param decisionDueAt 적용 중인 source 신청 보호 기한 또는 제안 응답 기한
+     * @param now 주입 Clock의 현재 시각이며 마감 정각은 신청할 수 없다.
+     * @return 아직 검토가 열리지 않은 CROSS case에서 기한 내 신청할 수 있으면 true
+     */
     fun canRequest(
         caseType: CompanyMergeCaseType,
         status: CompanyMergeCaseStatus,
-        reviewRequested: Boolean,
+        reviewOpened: Boolean,
         decisionDueAt: OffsetDateTime?,
         now: OffsetDateTime,
     ): Boolean =
         caseType == CompanyMergeCaseType.CROSS_COMPANY &&
             status == CompanyMergeCaseStatus.REVIEW_PENDING &&
-            !reviewRequested &&
+            !reviewOpened &&
             decisionDueAt != null &&
             now.isBefore(decisionDueAt)
 
+    /**
+     * 실제 개시 사건이 있는지 확인하며 사람의 신청과 시스템 개시를 같은 기록으로 만들지 않는다.
+     * @param caseType 기존 IN_PLACE의 즉시 검토 호환 여부를 구분하는 종류
+     * @param reviewOpened 실제 신청·수락·timeout·운영 판정으로 검토가 열렸는지 여부
+     * @return 개별 결정과 최종화의 검토 개시 조건이 충족되면 true
+     */
     fun canReview(
         caseType: CompanyMergeCaseType,
-        reviewRequested: Boolean,
-    ): Boolean = caseType == CompanyMergeCaseType.IN_PLACE_MEMBER_REVIEW || reviewRequested
+        reviewOpened: Boolean,
+    ): Boolean = caseType == CompanyMergeCaseType.IN_PLACE_MEMBER_REVIEW || reviewOpened
 }
 
 /** 빠른 기본 승인과 명시적인 대표자·직급·권한 변경 규칙을 판단한다. */
@@ -138,15 +153,25 @@ class CompanyMergeMemberDecisionPolicy {
 
 /** 모든 검토 결정과 대표자 승인 여부로 최종 병합 가능 여부를 판단한다. */
 class CompanyMergeFinalizePolicy {
+    /**
+     * 검토 개시와 모든 결정·대표자 동의가 준비되어야 최종 이전을 허용한다.
+     * @param reviewOpened 사람이 신청했는지와 별개인 실제 검토 개시 여부
+     * @param memberDecisions source snapshot의 모든 구성원 결정
+     * @param manualSettingsDecision 허용된 수동 자료 이전 결정
+     * @param existingRepresentativeCount 인증 회사의 현재 활성 대표자 수
+     * @param selectedRepresentativeMembershipIds 대표자로 이전하려는 source 소속 ID 집합
+     * @param representativeApprovalValid 해당 후보와 revision에 대한 기존 대표자 승인이 유효한지 여부
+     * @throws IllegalArgumentException 검토 미개시, 미결정 구성원·자료 또는 필요한 대표자 동의가 없으면 실패한다.
+     */
     fun requireFinalizable(
-        reviewRequested: Boolean,
+        reviewOpened: Boolean,
         memberDecisions: Collection<CompanyMergeMemberDecisionStatus>,
         manualSettingsDecision: CompanyMergeManualSettingsDecision,
         existingRepresentativeCount: Int,
         selectedRepresentativeMembershipIds: Set<Long>,
         representativeApprovalValid: Boolean,
     ) {
-        require(reviewRequested) { "Merge review request is required" }
+        require(reviewOpened) { "Merge review opening is required" }
         require(memberDecisions.none { it == CompanyMergeMemberDecisionStatus.PENDING }) {
             "Every source member decision is required"
         }

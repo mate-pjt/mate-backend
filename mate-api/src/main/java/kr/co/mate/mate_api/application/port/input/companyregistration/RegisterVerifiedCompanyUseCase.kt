@@ -12,7 +12,12 @@ import java.util.UUID
 
 /** 증명서 밖의 사용자 선택값과 공식 검증 proposal을 하나의 회사 등록으로 확정하는 입력 경계다. */
 fun interface RegisterVerifiedCompanyUseCase {
-    /** 회사명·주소·identity는 persistence가 OCR에서 읽고 전화번호와 사용자 선택값만 request에서 사용한다. */
+    /**
+     * 공식 회사 제안을 확정한다. 본인 회사 인증은 ID를 보존하고 외부인의 REUSE는 별도 회사와 합치기 제안이다.
+     * @param command 공식 제안과 계정 식별값 및 증명서 밖의 사용자 선택
+     * @return 인증 회사·실제 최초 소속과 등록 방식, 필요한 경우 source와 연결한 case 요약
+     * @throws kr.co.mate.mate_api.global.exception.MateException 입력·인증·권한·상태·멱등 충돌이면 실패한다.
+     */
     fun register(command: RegisterVerifiedCompanyCommand): RegisteredCompanyResult
 }
 

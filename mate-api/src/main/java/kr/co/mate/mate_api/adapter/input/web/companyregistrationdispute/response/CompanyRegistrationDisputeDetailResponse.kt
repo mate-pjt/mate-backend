@@ -1,5 +1,8 @@
 package kr.co.mate.mate_api.adapter.input.web.companyregistrationdispute.response
 
+import kr.co.mate.mate_api.adapter.input.web.companymerge.response.CompanyMergeProposalDecisionResponse
+import kr.co.mate.mate_api.adapter.input.web.companymerge.response.CompanyMergeProposalSummaryResponse
+import kr.co.mate.mate_api.adapter.input.web.companymerge.response.CompanyMergeReviewOpeningResponse
 import kr.co.mate.mate_api.application.port.input.companyregistrationdispute.CompanyRegistrationDisputeCompanyDetailResult
 import kr.co.mate.mate_api.application.port.input.companyregistrationdispute.CompanyRegistrationDisputeDetailResult
 import kr.co.mate.mate_api.application.port.input.companyregistrationdispute.CompanyRegistrationDisputeEvidenceType
@@ -7,6 +10,7 @@ import kr.co.mate.mate_api.application.port.input.companyregistrationdispute.Com
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeContactType
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeDecision
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeReviewReason
 import java.time.LocalDate
@@ -23,6 +27,7 @@ data class CompanyRegistrationDisputeDetailResponse(
     val decisions: DecisionHistoryResponse,
 )
 
+/** 기존 심사 필드에 제안·응답·개시 요약과 현재 거절 주체를 optional 필드로 추가한 HTTP 사건 응답이다. */
 data class CaseResponse(
     val caseId: Long,
     val type: CompanyMergeCaseType,
@@ -40,6 +45,10 @@ data class CaseResponse(
     val finalization: FinalizationResponse?,
     val cleanupStartedAt: OffsetDateTime?,
     val cleanupCompletedAt: OffsetDateTime?,
+    val proposal: CompanyMergeProposalSummaryResponse? = null,
+    val proposalResponse: CompanyMergeProposalDecisionResponse? = null,
+    val reviewOpening: CompanyMergeReviewOpeningResponse? = null,
+    val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
 )
 
 data class ReviewRequestResponse(
@@ -144,7 +153,11 @@ data class DecisionResponse(
     val decidedAt: OffsetDateTime,
 )
 
-/** application 상세 결과를 transport 전용 section으로 변환한다. */
+/**
+ * 실제 신청과 별도 검토 개시를 구분하는 additive HTTP 필드로 상세 결과를 변환한다.
+ * @receiver 운영 심사 상세의 application 결과
+ * @return 기존 필드와 제안·응답·개시 요약을 포함한 HTTP 응답
+ */
 fun CompanyRegistrationDisputeDetailResult.toResponse() =
     CompanyRegistrationDisputeDetailResponse(
         case =
@@ -165,6 +178,10 @@ fun CompanyRegistrationDisputeDetailResult.toResponse() =
                 case.finalization?.let { FinalizationResponse(it.finalizedByAccountId, it.finalizedAt, it.finalizedMemberCount) },
                 case.cleanupStartedAt,
                 case.cleanupCompletedAt,
+                case.proposal?.let { CompanyMergeProposalSummaryResponse(it.message, it.proposedAt, it.responseDueAt) },
+                case.proposalResponse?.let { CompanyMergeProposalDecisionResponse(it.decision, it.respondedAt, it.reason) },
+                case.reviewOpening?.let { CompanyMergeReviewOpeningResponse(it.openedAt, it.origin) },
+                case.rejectionOrigin,
             ),
         companies = CompaniesResponse(companies.verified.toResponse(), companies.source.toResponse()),
         businessIdentity =

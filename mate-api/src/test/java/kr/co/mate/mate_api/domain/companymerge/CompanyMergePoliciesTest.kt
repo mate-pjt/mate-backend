@@ -109,7 +109,7 @@ class CompanyMergePoliciesTest {
     @Test
     fun `기존 대표자가 0명이면 새 대표자를 지정하지 않아도 최종화할 수 있다`() {
         CompanyMergeFinalizePolicy().requireFinalizable(
-            reviewRequested = true,
+            reviewOpened = true,
             memberDecisions = listOf(CompanyMergeMemberDecisionStatus.APPROVED),
             manualSettingsDecision = CompanyMergeManualSettingsDecision.SKIP,
             existingRepresentativeCount = 0,
@@ -121,7 +121,7 @@ class CompanyMergePoliciesTest {
     @Test
     fun `기존 대표자가 0명이면 여러 초기 대표자를 지정해도 별도 대표자 승인이 필요 없다`() {
         CompanyMergeFinalizePolicy().requireFinalizable(
-            reviewRequested = true,
+            reviewOpened = true,
             memberDecisions =
                 listOf(
                     CompanyMergeMemberDecisionStatus.APPROVED,
@@ -138,7 +138,7 @@ class CompanyMergePoliciesTest {
     fun `기존 대표자가 있는데 새 대표자를 선택하면 기존 대표자 승인이 필요하다`() {
         assertThatThrownBy {
             CompanyMergeFinalizePolicy().requireFinalizable(
-                reviewRequested = true,
+                reviewOpened = true,
                 memberDecisions = listOf(CompanyMergeMemberDecisionStatus.APPROVED),
                 manualSettingsDecision = CompanyMergeManualSettingsDecision.SKIP,
                 existingRepresentativeCount = 1,
@@ -175,7 +175,7 @@ class CompanyMergePoliciesTest {
         assertThat(selection.membershipIds).containsExactly(11L)
         assertThatThrownBy {
             CompanyMergeFinalizePolicy().requireFinalizable(
-                reviewRequested = true,
+                reviewOpened = true,
                 memberDecisions = listOf(CompanyMergeMemberDecisionStatus.APPROVED),
                 manualSettingsDecision = CompanyMergeManualSettingsDecision.NOT_APPLICABLE,
                 existingRepresentativeCount = 1,
@@ -190,7 +190,7 @@ class CompanyMergePoliciesTest {
                 listOf(CompanyMergeRepresentativeDecision(10L, CompanyPositionType.REPRESENTATIVE, true, true)),
             )
         CompanyMergeFinalizePolicy().requireFinalizable(
-            reviewRequested = true,
+            reviewOpened = true,
             memberDecisions = listOf(CompanyMergeMemberDecisionStatus.APPROVED),
             manualSettingsDecision = CompanyMergeManualSettingsDecision.NOT_APPLICABLE,
             existingRepresentativeCount = 1,

@@ -12,8 +12,12 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeManualSettingsDecision
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDecisionStatus
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponseDecision
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin
 import java.time.OffsetDateTime
 
+/** 실제 신청 여부와 별도 제안·응답·개시를 구분하는 HTTP 응답이다. 개시 전 target의 구성원은 빈 목록, 자료는 null이다. */
 data class CompanyMergeCaseResponse(
     val caseId: Long,
     val type: CompanyMergeCaseType,
@@ -37,8 +41,13 @@ data class CompanyMergeCaseResponse(
     val actions: CompanyMergeActionAvailabilityResponse,
     val members: List<CompanyMergeMemberDecisionResponse>,
     val manualSettings: CompanyMergeManualSettingsResponse?,
+    val proposal: CompanyMergeProposalSummaryResponse? = null,
+    val proposalResponse: CompanyMergeProposalDecisionResponse? = null,
+    val reviewOpening: CompanyMergeReviewOpeningResponse? = null,
+    val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
 )
 
+/** 현재 actor에게 해당되는 행동만 표시한다. null은 해당 actor 역할의 행동이 아님을 뜻하며 저장 시 권한을 다시 확인한다. */
 data class CompanyMergeActionAvailabilityResponse(
     val canRequest: Boolean?,
     val canReview: Boolean?,
@@ -52,6 +61,8 @@ data class CompanyMergeActionAvailabilityResponse(
     val canAppeal: Boolean?,
     val canSubmitInquiry: Boolean?,
     val representativeApprovalState: CompanyMergeRepresentativeApprovalState?,
+    val canPropose: Boolean? = null,
+    val canRespondToProposal: Boolean? = null,
 )
 
 data class CompanyMergeMemberDecisionResponse(
@@ -77,6 +88,11 @@ data class CompanyMergeManualSettingsResponse(
     val hasBidNoticePreference: Boolean,
 )
 
+/**
+ * actor에게 허용된 application 결과만 HTTP case 응답으로 직렬화한다.
+ * @receiver 접근 범위가 적용된 합치기 조회 결과
+ * @return 실제 신청과 제안·응답·개시를 분리한 공개 DTO
+ */
 fun CompanyMergeCaseResult.toResponse(): CompanyMergeCaseResponse =
     CompanyMergeCaseResponse(
         caseId = caseId,
@@ -101,6 +117,10 @@ fun CompanyMergeCaseResult.toResponse(): CompanyMergeCaseResponse =
         actions = actions.toResponse(),
         members = members.map(CompanyMergeMemberDecisionResult::toResponse),
         manualSettings = manualSettings?.toResponse(),
+        proposal = proposal?.let { CompanyMergeProposalSummaryResponse(it.message, it.proposedAt, it.responseDueAt) },
+        proposalResponse = proposalResponse?.let { CompanyMergeProposalDecisionResponse(it.decision, it.respondedAt, it.reason) },
+        reviewOpening = reviewOpening?.let { CompanyMergeReviewOpeningResponse(it.openedAt, it.origin) },
+        rejectionOrigin = rejectionOrigin,
     )
 
 private fun CompanyMergeActionAvailabilityResult.toResponse() =
@@ -117,6 +137,8 @@ private fun CompanyMergeActionAvailabilityResult.toResponse() =
         canAppeal,
         canSubmitInquiry,
         representativeApprovalState,
+        canPropose,
+        canRespondToProposal,
     )
 
 private fun CompanyMergeMemberDecisionResult.toResponse(): CompanyMergeMemberDecisionResponse =
@@ -143,3 +165,23 @@ private fun CompanyMergeManualSettingsResult.toResponse(): CompanyMergeManualSet
         manualCertificationCount,
         hasBidNoticePreference,
     )
+
+/** 상대 회사의 구성원 상세 없이 제공하는 최초 제안과 ISO 응답 기한이다. */
+data class CompanyMergeProposalSummaryResponse(
+    val message: String?,
+    val proposedAt: OffsetDateTime,
+    val responseDueAt: OffsetDateTime,
+)
+
+/** 실제 source 응답이며 개인정보 식별값 없이 결정·시각·거절 사유를 표시한다. */
+data class CompanyMergeProposalDecisionResponse(
+    val decision: CompanyMergeProposalResponseDecision,
+    val respondedAt: OffsetDateTime,
+    val reason: String?,
+)
+
+/** 자동 개시를 사람의 동의와 구별하는 검토 개시 응답이다. */
+data class CompanyMergeReviewOpeningResponse(
+    val openedAt: OffsetDateTime,
+    val origin: CompanyMergeReviewOpenOrigin,
+)

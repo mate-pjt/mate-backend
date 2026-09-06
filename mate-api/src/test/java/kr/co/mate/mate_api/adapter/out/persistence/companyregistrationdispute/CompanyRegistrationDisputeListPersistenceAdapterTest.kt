@@ -121,6 +121,33 @@ class CompanyRegistrationDisputeListPersistenceAdapterTest {
         assertThat(find(CompanyRegistrationDisputeListScope.COMPLETED, asOf = newDueAt).items).isEmpty()
     }
 
+    @Test
+    fun `늦은 제안의 응답 대기는 초기 기한이 지나도 운영 지연이 아니며 개시 후에는 원래 기한을 사용한다`() {
+        val id = insertReviewPendingFixture(1, NOW.minusDays(1), requested = false)
+        jdbc.update(
+            "UPDATE company_merge_cases SET proposed_by_account_id=initiated_by_account_id,proposed_by_membership_id=initiator_membership_id,proposed_at=?,proposal_response_due_at=? WHERE id=?",
+            NOW.minusDays(2),
+            NOW.plusDays(5),
+            id,
+        )
+        val waiting = find(CompanyRegistrationDisputeListScope.ACTION_REQUIRED)
+        assertThat(waiting.items).isEmpty()
+        assertThat(waiting.totalElements).isZero()
+        jdbc.update(
+            "UPDATE company_merge_cases SET review_open_origin='TARGET_PROPOSAL_TIMEOUT',review_opened_at=proposal_response_due_at WHERE id=?",
+            id,
+        )
+        val opened = find(CompanyRegistrationDisputeListScope.ACTION_REQUIRED, asOf = NOW.plusDays(5))
+        assertThat(opened.items.map { it.caseId }).containsExactly(id)
+        assertThat(opened.totalElements).isEqualTo(1L)
+        assertThat(
+            opened.items
+                .single()
+                .actionRequiredAt
+                ?.toInstant(),
+        ).isEqualTo(NOW.minusDays(1).toInstant())
+    }
+
     private fun find(
         scope: CompanyRegistrationDisputeListScope,
         page: Int = 0,

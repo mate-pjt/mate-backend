@@ -22,7 +22,7 @@ class CompanySearchPersistenceAdapter(
 ) : CompanySearchQueryPort {
     override fun findPage(query: CompanySearchPageQuery): CompanySearchPageReadModel {
         val normalizedName = query.value.lowercase()
-        val condition = searchCondition(query, normalizedName).and(COMPANIES.DELETED_AT.isNull)
+        val condition = searchCondition(query, normalizedName).and(joinableCondition())
         val relevance =
             when (query.type) {
                 CompanySearchType.BUSINESS_NUMBER -> null
@@ -71,8 +71,25 @@ class CompanySearchPersistenceAdapter(
                 COMPANIES.VERIFICATION_STATUS,
             ).from(COMPANIES)
             .where(COMPANIES.ID.eq(companyId))
-            .and(COMPANIES.DELETED_AT.isNull)
+            .and(joinableCondition())
             .fetchOne(::toReadModel)
+
+    /** 검색 content/count와 직접 가입 확인에 같은 활성 인증 회사 제외 조건을 적용한다. */
+    private fun joinableCondition(): Condition {
+        val verified = COMPANIES.`as`("joinable_verified_company")
+        val activeVerifiedExists =
+            DSL.exists(
+                dsl
+                    .selectOne()
+                    .from(verified)
+                    .where(verified.BUSINESS_NUMBER.eq(COMPANIES.BUSINESS_NUMBER))
+                    .and(verified.VERIFICATION_STATUS.`in`(CompanyVerificationStatus.VERIFIED.name, CompanyVerificationStatus.LEGACY.name))
+                    .and(verified.DELETED_AT.isNull),
+            )
+        return COMPANIES.DELETED_AT.isNull.and(
+            COMPANIES.VERIFICATION_STATUS.ne(CompanyVerificationStatus.UNVERIFIED.name).or(activeVerifiedExists.not()),
+        )
+    }
 
     private fun searchCondition(
         query: CompanySearchPageQuery,

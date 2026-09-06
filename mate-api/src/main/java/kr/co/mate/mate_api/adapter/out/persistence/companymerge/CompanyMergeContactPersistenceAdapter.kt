@@ -43,6 +43,7 @@ class CompanyMergeContactPersistenceAdapter(
         }
         if (!allowed(case, command)) return CompanyMergeContactPersistenceOutcome.StateConflict
 
+        // 동일 거절의 이의는 잠금과 REJECTED/revision 전이로 한 번만 접수하고 과거 연락은 그대로 보존한다.
         val resultingRevision =
             if (command.type == CompanyMergeContactType.APPEAL) {
                 val updated =
@@ -83,6 +84,7 @@ class CompanyMergeContactPersistenceAdapter(
                 AccountNotificationType.COMPANY_MERGE_INQUIRY_RECEIVED
             },
             command.now,
+            eventRevision = resultingRevision.takeIf { command.type == CompanyMergeContactType.APPEAL },
         )
         return CompanyMergeContactPersistenceOutcome.Success(command.caseId, resultingRevision)
     }
@@ -110,6 +112,7 @@ class CompanyMergeContactPersistenceAdapter(
             type == command.type.name &&
             requestHash == command.requestHash
 
+    /** 실제 검토 개시 또는 제안 응답 보호 기한을 사용해 문의·이의제기의 현재 허용 상태를 판단한다. */
     private fun allowed(
         case: CompanyMergeCasesRecord,
         command: SubmitCompanyMergeContactPersistenceCommand,
@@ -126,8 +129,8 @@ class CompanyMergeContactPersistenceAdapter(
                 policy.canSubmitInquiry(
                     enumValueOf(requireNotNull(case.type)),
                     enumValueOf(requireNotNull(case.status)),
-                    case.reviewRequestedAt != null,
-                    case.decisionDueAt,
+                    case.reviewOpening() != null,
+                    case.proposalResponseDueAt ?: case.decisionDueAt,
                     case.appealDueAt,
                     command.now,
                 )

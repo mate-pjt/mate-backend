@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
+import kr.co.mate.mate_api.adapter.out.persistence.companymerge.CompanyMergeProposalWriter
 import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyActiveAdminRefreshCancellationWriter
 import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyAutomaticG2bProfileInvalidationWriter
 import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyAutomaticIndustryInvalidationWriter
@@ -32,7 +33,7 @@ class CompanyRegistrationPersistenceAdapterSecurityTest {
             mock(CompanyRegistrationProfilePromotionCoordinator::class.java),
             mock(InitialCompanyAdminMembershipWriter::class.java),
             mock(UnverifiedCompanyVerificationWriter::class.java),
-            mock(ExistingCompanyAdminMembershipWriter::class.java),
+            mock(CompanyMergeProposalWriter::class.java),
             mock(CompanyRegistrationConflictWriter::class.java),
             mock(CompanyRegistrationConflictFactReader::class.java),
             mock(CompanyIndustryPrimaryConfirmationWriter::class.java),

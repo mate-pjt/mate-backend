@@ -1845,7 +1845,7 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
-    fun `외부 인증자가 기존 회사를 재사용하면 새 관리자와 같은 회사 구성원 검토 case를 함께 만든다`() {
+    fun `외부 인증자가 합치기를 제안하면 별도 인증 회사와 미개시 CROSS case를 만든다`() {
         val numberFixture = prepareNumberRegistration("existing-owner@example.com")
         val unverified =
             unverifiedPort.register(unverifiedCommand(numberFixture))
@@ -1854,20 +1854,91 @@ class CompanyRegistrationPersistenceAdapterTest {
 
         val registered =
             port.register(
-                command(proposal, conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING),
+                command(
+                    proposal,
+                    conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+                    conflictProtectionDueAt = OffsetDateTime.now().plusDays(7),
+                ),
             ) as CompanyRegistrationPersistenceOutcome.Registered
 
-        assertThat(registered.companyId).isEqualTo(unverified.companyId)
-        assertThat(registered.registrationMode).isEqualTo(CompanyRegistrationMode.CONVERTED)
-        assertThat(requireNotNull(registered.conflict).type.name).isEqualTo("IN_PLACE_MEMBER_REVIEW")
-        assertThat(registered.conflict?.decisionDueAt).isNull()
-        assertThat(count("companies")).isEqualTo(1)
+        assertThat(registered.companyId).isNotEqualTo(unverified.companyId)
+        assertThat(registered.registrationMode).isEqualTo(CompanyRegistrationMode.CREATED)
+        assertThat(requireNotNull(registered.conflict).type.name).isEqualTo("CROSS_COMPANY")
+        assertThat(registered.conflict?.decisionDueAt).isNotNull()
+        assertThat(count("companies")).isEqualTo(2)
         assertThat(count("company_memberships")).isEqualTo(2)
         assertThat(count("company_merge_cases")).isEqualTo(1)
     }
 
     @Test
-    fun `기존 회사 재사용 인증자는 자유 입력 custom 직급과 ADMIN 최소 권한으로 합류한다`() {
+    fun `외부 REUSE 등록의 제안 알림 실패는 새 회사 소속 case까지 rollback하고 retry한다`() {
+        val numberFixture = prepareNumberRegistration("rollback-source@example.com")
+        val source = unverifiedPort.register(unverifiedCommand(numberFixture)) as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal = insertAcceptedProposal("rollback-external@example.com")
+        val request =
+            command(
+                proposal,
+                conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+                conflictProtectionDueAt = OffsetDateTime.parse("2030-09-13T12:34:56.123456789+09:00"),
+            )
+        jdbcTemplate.execute(
+            "CREATE FUNCTION test_registration_notification_failure() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''notification failed''; END'",
+        )
+        jdbcTemplate.execute(
+            "CREATE TRIGGER test_registration_notification_failure BEFORE INSERT ON account_notifications FOR EACH ROW EXECUTE FUNCTION test_registration_notification_failure()",
+        )
+        try {
+            assertThatThrownBy { port.register(request) }.isInstanceOf(RuntimeException::class.java)
+        } finally {
+            jdbcTemplate.execute("DROP TRIGGER test_registration_notification_failure ON account_notifications")
+            jdbcTemplate.execute("DROP FUNCTION test_registration_notification_failure()")
+        }
+        assertThat(count("companies")).isEqualTo(1)
+        assertThat(count("company_memberships")).isEqualTo(1)
+        assertThat(count("company_merge_cases")).isZero()
+        assertThat(count("company_registration_requests")).isZero()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT unverified_company_id FROM business_identities WHERE business_number=?",
+                Long::class.java,
+                BUSINESS_NUMBER,
+            ),
+        ).isEqualTo(source.companyId)
+        val registered = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
+        val replay = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
+        assertThat(replay).isEqualTo(registered.copy(replayed = true))
+        val persistedDueAt =
+            jdbcTemplate.queryForObject(
+                "SELECT decision_due_at FROM company_merge_cases WHERE id=?",
+                OffsetDateTime::class.java,
+                requireNotNull(registered.conflict).caseId,
+            )
+        assertThat(registered.conflict?.decisionDueAt).isEqualTo(persistedDueAt)
+        assertThat(persistedDueAt).isEqualTo(OffsetDateTime.parse("2030-09-13T03:34:56.123457Z"))
+        assertThat(registered.companyId).isNotEqualTo(source.companyId)
+        assertThat(count("company_merge_cases")).isEqualTo(1)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM account_notifications WHERE type='COMPANY_MERGE_PROPOSAL_RECEIVED'",
+                Int::class.java,
+            ),
+        ).isEqualTo(1)
+        assertThat(
+            jdbcTemplate.queryForObject("SELECT company_id FROM company_memberships WHERE id=?", Long::class.java, source.membershipId),
+        ).isEqualTo(source.companyId)
+        assertThat(
+            jdbcTemplate.queryForObject("SELECT company_id FROM company_memberships WHERE id=?", Long::class.java, registered.membershipId),
+        ).isEqualTo(registered.companyId)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT proposed_at IS NOT NULL AND proposal_response_due_at=proposed_at + INTERVAL '7 days' AND review_opened_at IS NULL AND review_requested_at IS NULL FROM company_merge_cases",
+                Boolean::class.java,
+            ),
+        ).isTrue()
+    }
+
+    @Test
+    fun `외부 제안 인증자는 별도 회사에서 custom 직급과 ADMIN 최소 권한을 가진다`() {
         val numberFixture = prepareNumberRegistration("existing-custom-owner@example.com")
         val unverified =
             unverifiedPort.register(unverifiedCommand(numberFixture))
@@ -1881,10 +1952,11 @@ class CompanyRegistrationPersistenceAdapterTest {
                     representative = false,
                     positionName = "인증 담당자",
                     conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+                    conflictProtectionDueAt = OffsetDateTime.now().plusDays(7),
                 ),
             ) as CompanyRegistrationPersistenceOutcome.Registered
 
-        assertThat(registered.companyId).isEqualTo(unverified.companyId)
+        assertThat(registered.companyId).isNotEqualTo(unverified.companyId)
         assertThat(registered.positionName).isEqualTo("인증 담당자")
         assertThat(
             jdbcTemplate.queryForObject(
@@ -1912,21 +1984,28 @@ class CompanyRegistrationPersistenceAdapterTest {
             unverifiedPort.register(unverifiedCommand(numberFixture))
                 as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
         val proposal = insertAcceptedProposal("new-verifier@example.com")
-        val dueAt = OffsetDateTime.now().plusDays(7)
+        val request =
+            command(
+                proposal,
+                conflictChoice = CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED,
+                conflictProtectionDueAt = OffsetDateTime.parse("2030-09-13T12:34:56.123456789+09:00"),
+            )
 
-        val registered =
-            port.register(
-                command(
-                    proposal,
-                    conflictChoice = CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED,
-                    conflictProtectionDueAt = dueAt,
-                ),
-            ) as CompanyRegistrationPersistenceOutcome.Registered
+        val registered = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
+        val replay = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
 
         assertThat(registered.companyId).isNotEqualTo(unverified.companyId)
         assertThat(registered.registrationMode).isEqualTo(CompanyRegistrationMode.CREATED)
         assertThat(requireNotNull(registered.conflict).sourceCompanyId).isEqualTo(unverified.companyId)
-        assertThat(registered.conflict?.decisionDueAt).isEqualTo(dueAt)
+        assertThat(replay).isEqualTo(registered.copy(replayed = true))
+        val persistedDueAt =
+            jdbcTemplate.queryForObject(
+                "SELECT decision_due_at FROM company_merge_cases WHERE id=?",
+                OffsetDateTime::class.java,
+                requireNotNull(registered.conflict).caseId,
+            )
+        assertThat(registered.conflict?.decisionDueAt).isEqualTo(persistedDueAt)
+        assertThat(persistedDueAt).isEqualTo(OffsetDateTime.parse("2030-09-13T03:34:56.123457Z"))
         assertThat(count("companies")).isEqualTo(2)
         assertThat(count("company_merge_cases")).isEqualTo(1)
         assertThat(

@@ -46,6 +46,11 @@ class CompanyMergeReviewWriter(
     private val decisionPolicy = CompanyMergeMemberDecisionPolicy()
     private val availabilityPolicy = CompanyMergeReviewAvailabilityPolicy()
 
+    /**
+     * source의 실제 신청과 검토 개시를 동일 transaction에서 기록한다.
+     * @param command source 계정·회사·case, 기대 revision과 정규화한 메시지, 사건 시각
+     * @return 최초 신청 또는 같은 메시지 재요청의 성공 revision. 권한·개시·기한 충돌은 쓰기 전 반환한다.
+     */
     fun request(command: RequestCompanyMergePersistenceCommand): CompanyMergePersistenceOutcome {
         // 원본 회사와 case를 잠근 뒤 요청자가 아직 이 회사의 활성 구성원인지 확인한다.
         if (!lockCompany(command.sourceCompanyId)) return CompanyMergePersistenceOutcome.NotFound
@@ -61,12 +66,13 @@ class CompanyMergeReviewWriter(
         if (case.reviewRequestedAt != null) {
             return if (case.reviewRequestMessage == command.message) case.success() else CompanyMergePersistenceOutcome.StateConflict
         }
+        if (case.reviewOpening() != null) return CompanyMergePersistenceOutcome.StateConflict
         if (
             !availabilityPolicy.canRequest(
                 CompanyMergeCaseType.valueOf(requireNotNull(case.type)),
                 CompanyMergeCaseStatus.valueOf(requireNotNull(case.status)),
                 false,
-                case.decisionDueAt,
+                case.proposalResponseDueAt ?: case.decisionDueAt,
                 command.now,
             )
         ) {
@@ -81,6 +87,8 @@ class CompanyMergeReviewWriter(
                 .set(COMPANY_MERGE_CASES.REVIEW_REQUESTED_BY_MEMBERSHIP_ID, actor.membershipId)
                 .set(COMPANY_MERGE_CASES.REVIEW_REQUEST_MESSAGE, command.message)
                 .set(COMPANY_MERGE_CASES.REVIEW_REQUESTED_AT, command.now)
+                .set(COMPANY_MERGE_CASES.REVIEW_OPENED_AT, command.now)
+                .set(COMPANY_MERGE_CASES.REVIEW_OPEN_ORIGIN, "SOURCE_REQUEST")
                 .set(COMPANY_MERGE_CASES.REVISION, case.revision!! + 1L)
                 .set(COMPANY_MERGE_CASES.UPDATED_AT, command.now)
                 .where(COMPANY_MERGE_CASES.ID.eq(command.caseId))
@@ -176,8 +184,13 @@ class CompanyMergeReviewWriter(
         return revisionOutcome
     }
 
+    /**
+     * 열린 CROSS 검토를 인증 회사가 거절한 사실과 이의제기 기한을 저장한다.
+     * @param command 실제 검토자와 case, 기대 revision, 거절 사유 및 기한
+     * @return 거절 revision 또는 같은 사유의 기존 성공. 권한·상태 충돌은 쓰기 전 반환한다.
+     */
     fun reject(command: RejectCompanyMergePersistenceCommand): CompanyMergePersistenceOutcome {
-        // 검토자와 case를 잠근 뒤 신청이 실제 접수된 다른 회사 병합인지 확인한다.
+        // 검토자와 case를 잠근 뒤 검토가 개시된 서로 다른 회사의 사건인지 확인한다.
         val reviewer = lockReviewerCase(command.actorAccountId, command.verifiedCompanyId, command.caseId)
         val context = reviewer.context ?: return requireNotNull(reviewer.failure)
         if (context.case.type != CompanyMergeCaseType.CROSS_COMPANY.name) {
@@ -195,7 +208,7 @@ class CompanyMergeReviewWriter(
         if (
             !availabilityPolicy.canReview(
                 CompanyMergeCaseType.valueOf(requireNotNull(context.case.type)),
-                context.case.reviewRequestedAt != null,
+                context.case.reviewOpening() != null,
             )
         ) {
             return CompanyMergePersistenceOutcome.StateConflict
@@ -208,8 +221,12 @@ class CompanyMergeReviewWriter(
                 .set(COMPANY_MERGE_CASES.STATUS, CompanyMergeCaseStatus.REJECTED.name)
                 .set(COMPANY_MERGE_CASES.REJECTED_BY_ACCOUNT_ID, command.actorAccountId)
                 .set(COMPANY_MERGE_CASES.REJECTION_REASON, command.reason)
+                .set(COMPANY_MERGE_CASES.REJECTION_ORIGIN, "TARGET_REVIEW_REJECTED")
                 .set(COMPANY_MERGE_CASES.REJECTED_AT, command.now)
                 .set(COMPANY_MERGE_CASES.APPEAL_DUE_AT, command.appealDueAt)
+                // 재검토 후 다시 거절하면 새 이의제기 기한을 시작한다. 이전 접수 내용은 연락·운영 판정 이력에 남는다.
+                .setNull(COMPANY_MERGE_CASES.APPEAL_SUBMITTED_BY_ACCOUNT_ID)
+                .setNull(COMPANY_MERGE_CASES.APPEAL_SUBMITTED_AT)
                 .set(COMPANY_MERGE_CASES.REVISION, command.expectedRevision + 1L)
                 .set(COMPANY_MERGE_CASES.UPDATED_AT, command.now)
                 .where(COMPANY_MERGE_CASES.ID.eq(command.caseId))
@@ -222,6 +239,7 @@ class CompanyMergeReviewWriter(
             command.caseId,
             AccountNotificationType.COMPANY_MERGE_REJECTED,
             command.now,
+            eventRevision = command.expectedRevision + 1L,
         )
         return CompanyMergePersistenceOutcome.Success(command.caseId, command.expectedRevision + 1L)
     }
@@ -306,6 +324,7 @@ class CompanyMergeReviewWriter(
         }
     }
 
+    /** 현재 검토자와 사건을 잠근 뒤 실제 개시와 revision을 확인한다. 미개시 검토는 상태 충돌이다. */
     private fun lockReview(
         actorAccountId: Long,
         verifiedCompanyId: Long,
@@ -317,7 +336,7 @@ class CompanyMergeReviewWriter(
         if (
             !availabilityPolicy.canReview(
                 CompanyMergeCaseType.valueOf(requireNotNull(context.case.type)),
-                context.case.reviewRequestedAt != null,
+                context.case.reviewOpening() != null,
             )
         ) {
             return ReviewLock(failure = CompanyMergePersistenceOutcome.StateConflict)
@@ -363,7 +382,7 @@ class CompanyMergeReviewWriter(
         ) {
             return ReviewLock(failure = CompanyMergePersistenceOutcome.Forbidden)
         }
-        if (!availabilityPolicy.canReview(enumValueOf(requireNotNull(case.type)), case.reviewRequestedAt != null)) {
+        if (!availabilityPolicy.canReview(enumValueOf(requireNotNull(case.type)), case.reviewOpening() != null)) {
             return ReviewLock(failure = CompanyMergePersistenceOutcome.StateConflict)
         }
         if (!case.isPending(expectedRevision)) return ReviewLock(failure = case.conflict(expectedRevision))
