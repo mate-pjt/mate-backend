@@ -68,9 +68,10 @@ class MatchedBidEmailMigrationTest {
             ),
         ).isEqualTo(oldTime)
         assertThat(migrate()).isZero()
+        // 다른 기능의 이관 이력과 무관하게 V108이 성공적으로 한 번만 적용됐는지 확인한다.
         assertThat(
-            jdbc.queryForList("SELECT version FROM flyway_schema_history WHERE version IN ('105','106','107')", String::class.java),
-        ).isEmpty()
+            jdbc.queryForList("SELECT success FROM flyway_schema_history WHERE version = '108'", Boolean::class.java),
+        ).containsExactly(true)
         assertThat(jdbc.queryForObject("SELECT count(*) FROM account_matched_bid_email_settings", Long::class.java)).isZero()
         assertThat(jdbc.queryForList("SELECT indexname FROM pg_indexes WHERE indexname LIKE 'idx_mbe_%'", String::class.java))
             .contains("idx_mbe_publication_window", "idx_mbe_job_retry", "idx_mbe_job_claim_lease", "idx_mbe_job_sending")
