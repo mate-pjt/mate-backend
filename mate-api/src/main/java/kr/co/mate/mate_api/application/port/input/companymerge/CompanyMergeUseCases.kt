@@ -36,6 +36,14 @@ interface ReviewCompanyMergeUseCase {
 
     fun reject(command: RejectCompanyMergeCommand): CompanyMergeCaseResult
 
+    /**
+     * 검토 결정을 소속에 반영하고 합치기를 완료한다. 완료된 요청은 권한 확인 뒤 기존 완료 결과를 반환한다.
+     *
+     * @param command 인증 회사의 검토자, 대상 case와 화면에서 확인한 revision
+     * @return 반영 후 case 상세. 완료 재요청이면 이미 저장된 완료 상세
+     * @throws kr.co.mate.mate_api.global.exception.MateException 권한·revision·검토 조건이 맞지 않는 경우.
+     * 반영 결과 인증 회사의 실제 활성 관리자가 0명이면 CM006으로 소속·권한·직급·case·부수 변경 전체를 되돌린다.
+     */
     fun finalize(command: FinalizeCompanyMergeCommand): CompanyMergeCaseResult
 }
 

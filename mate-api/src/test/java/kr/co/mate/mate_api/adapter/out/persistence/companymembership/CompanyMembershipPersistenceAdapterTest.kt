@@ -241,6 +241,118 @@ class CompanyMembershipPersistenceAdapterTest {
         assertThat(preserved.permissions).isEqualTo(agent())
     }
 
+    @Test
+    fun `in-place snapshot admins are excluded until applied regardless of draft decision`() {
+        val fixture = fixture("initiator@example.com", "1000000008")
+        val initiator = port.insert(command(fixture, admin()))
+        val oldAccount = insertAccount("old-admin@example.com")
+        val old = port.insert(CompanyMembershipInsertCommand(oldAccount, fixture.companyId, fixture.customPositionId, admin(), NOW, NOW))
+        val outsider = insertAccount("joined-admin@example.com")
+        port.insert(CompanyMembershipInsertCommand(outsider, fixture.companyId, fixture.customPositionId, admin(), NOW, NOW))
+        val caseId = insertReviewCase(fixture, initiator.id, fixture.companyId, "IN_PLACE_MEMBER_REVIEW")
+        insertPendingSnapshot(caseId, fixture.companyId, fixture.companyId, old.id, oldAccount, fixture.customPositionId)
+        assertThat(port.countActiveAdmins(fixture.companyId)).isEqualTo(2)
+        jdbc.update(
+            "UPDATE company_merge_member_decisions SET decision='APPROVED', target_representative=FALSE, " +
+                "target_position_id=?, permission_preset='ADMIN', decided_by_account_id=?, decided_at=? WHERE case_id=?",
+            fixture.customPositionId,
+            fixture.accountId,
+            NOW,
+            caseId,
+        )
+        assertThat(port.countActiveAdmins(fixture.companyId)).isEqualTo(2)
+        jdbc.update("UPDATE company_merge_member_decisions SET decision='REJECTED' WHERE case_id=?", caseId)
+        assertThat(port.countActiveAdmins(fixture.companyId)).isEqualTo(2)
+        jdbc.update(
+            "UPDATE company_merge_member_decisions SET decision='APPROVED', applied_membership_id=? WHERE case_id=?",
+            old.id,
+            caseId,
+        )
+        jdbc.update(
+            "UPDATE company_merge_cases SET status='FINALIZED', finalized_by_account_id=?, finalized_member_count=1, finalized_at=? WHERE id=?",
+            fixture.accountId,
+            NOW,
+            caseId,
+        )
+        assertThat(port.countActiveAdmins(fixture.companyId)).isEqualTo(3)
+    }
+
+    @Test
+    fun `cross-company snapshot does not exclude the source admin`() {
+        val fixture = fixture("cross-initiator@example.com", "1000000008")
+        val initiator = port.insert(command(fixture, admin()))
+        val sourceCompany =
+            requireNotNull(
+                jdbc.queryForObject(
+                    "INSERT INTO companies(type,company_name,business_number,verification_status) " +
+                        "VALUES ('CONSTRUCTION','source','1000000008','UNVERIFIED') RETURNING id",
+                    Long::class.java,
+                ),
+            )
+        val position = insertPosition(sourceCompany, CompanyPositionType.CUSTOM, "사원")
+        val account = insertAccount("source-admin@example.com")
+        val source = port.insert(CompanyMembershipInsertCommand(account, sourceCompany, position, admin(), NOW, NOW))
+        val caseId = insertReviewCase(fixture, initiator.id, sourceCompany, "CROSS_COMPANY")
+        insertPendingSnapshot(caseId, fixture.companyId, sourceCompany, source.id, account, position)
+        assertThat(port.countActiveAdmins(sourceCompany)).isEqualTo(1)
+        assertThat(port.countActiveAdmins(fixture.companyId)).isEqualTo(1)
+    }
+
+    private fun insertReviewCase(
+        fixture: Fixture,
+        initiatorId: Long,
+        sourceCompanyId: Long,
+        type: String,
+    ): Long {
+        jdbc.update(
+            "INSERT INTO business_identities(business_number,status,verified_company_id,created_at,updated_at) " +
+                "VALUES ('1000000008','VERIFIED',?,?,?)",
+            fixture.companyId,
+            NOW,
+            NOW,
+        )
+        return requireNotNull(
+            jdbc.queryForObject(
+                "INSERT INTO company_merge_cases(business_number,type,status,verified_company_id,source_company_id," +
+                    "initiated_by_account_id,initiator_membership_id,decision_due_at,manual_settings_decision,created_at,updated_at) " +
+                    "VALUES ('1000000008',?,'REVIEW_PENDING',?,?,?,?,?,?,?,?) RETURNING id",
+                Long::class.java,
+                type,
+                fixture.companyId,
+                sourceCompanyId,
+                fixture.accountId,
+                initiatorId,
+                NOW.plusDays(7).takeIf { type == "CROSS_COMPANY" },
+                if (type == "CROSS_COMPANY") "PENDING" else "NOT_APPLICABLE",
+                NOW,
+                NOW,
+            ),
+        )
+    }
+
+    private fun insertPendingSnapshot(
+        caseId: Long,
+        target: Long,
+        source: Long,
+        membership: Long,
+        account: Long,
+        position: Long,
+    ) {
+        jdbc.update(
+            "INSERT INTO company_merge_member_decisions(case_id,verified_company_id,source_company_id,source_membership_id," +
+                "source_account_id,source_position_id,source_position_type,source_position_name,decision,created_at,updated_at) " +
+                "VALUES (?,?,?,?,?,?,'CUSTOM','사원','PENDING',?,?)",
+            caseId,
+            target,
+            source,
+            membership,
+            account,
+            position,
+            NOW,
+            NOW,
+        )
+    }
+
     private fun fixture(
         email: String,
         businessNumber: String,

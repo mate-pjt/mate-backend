@@ -37,6 +37,7 @@ import kr.co.mate.mate_api.application.port.out.companymerge.RequestCompanyMerge
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeAppealDeadlinePolicy
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
@@ -44,6 +45,7 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeContactPolicy
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeFinalizePolicy
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeManualSettingsDecision
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDecisionStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDraft
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewAvailabilityPolicy
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
@@ -376,6 +378,7 @@ internal fun CompanyMergeCaseView.toResult(now: OffsetDateTime): CompanyMergeCas
     )
 }
 
+/** 현재 검토 상태·actor 권한·반영 예정 구성원을 조합해 화면 행동을 계산한다. 저장 시점의 동시 변경까지 보장하지 않는다. */
 private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): CompanyMergeActionAvailabilityResult {
     val contactPolicy = CompanyMergeContactPolicy()
     val reviewPolicy = CompanyMergeReviewAvailabilityPolicy()
@@ -418,8 +421,10 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
             facts.representativeApprovalValid -> CompanyMergeRepresentativeApprovalState.APPROVED
             else -> CompanyMergeRepresentativeApprovalState.REQUIRED
         }
+    // 기존 검토 조건에 더해 확정 관리자 또는 승인 시 전체 leaf를 받을 구성원이 남는지 확인한다.
     val canFinalize =
         reviewable &&
+            (facts.confirmedActiveAdminCount > 0 || members.any { it.appliesAdminPermissions() }) &&
             runCatching {
                 CompanyMergeFinalizePolicy().requireFinalizable(
                     case.reviewRequested,
@@ -450,6 +455,14 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
         canSubmitInquiry = null,
         representativeApprovalState = approvalState,
     )
+}
+
+/** 승인 결정의 preset과 추가 leaf를 합친 적용 예정 집합만 판정한다. 미결정·거절·초안 누락은 관리자를 만들지 않는다. */
+private fun CompanyMergeMemberDecisionReadModel.appliesAdminPermissions(): Boolean {
+    if (decision != CompanyMergeMemberDecisionStatus.APPROVED) return false
+    val preset = permissionPreset ?: return false
+    val appliedPermissions = CompanyPermissionSet.of(CompanyPermissionPresetRegistry.permissionsFor(preset).toSet() + extraPermissions)
+    return CompanyRoleResolver().resolve(appliedPermissions) == CompanyRole.ADMIN
 }
 
 private fun CompanyMergeMemberDecisionReadModel.toResult(): CompanyMergeMemberDecisionResult =

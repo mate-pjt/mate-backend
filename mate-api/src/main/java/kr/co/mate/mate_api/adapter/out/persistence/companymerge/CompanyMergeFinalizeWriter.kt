@@ -26,6 +26,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_MEMBER
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_MEMBER_DECISION_EXTRA_PERMISSIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_REPRESENTATIVE_APPROVALS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_POSITIONS
+import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
@@ -43,6 +44,13 @@ class CompanyMergeFinalizeWriter(
 ) {
     private val finalizePolicy = CompanyMergeFinalizePolicy()
 
+    /**
+     * 호출 adapter의 transaction 안에서 회사·case를 잠그고 이전 writer와 최종 저장을 조율한다.
+     *
+     * @param command 잠글 인증 회사와 case, 검토자, 기대 revision 및 완료 시각
+     * @return 쓰기 전 충돌 또는 저장된 완료 revision. 완료 case는 기존 결과를 반환한다.
+     * @throws MateException 쓰기 실패나 최종 관리자 검사 실패. 호출 transaction까지 전파해 전체를 되돌린다.
+     */
     fun finalize(command: FinalizeCompanyMergePersistenceCommand): CompanyMergePersistenceOutcome {
         // case를 먼저 읽어 잠가야 할 인증 회사와 원본 회사 ID를 확정한다.
         val initial =
@@ -151,6 +159,11 @@ class CompanyMergeFinalizeWriter(
         }
         // 실제 이전 인원 수와 완료 시각을 case에 기록해 재요청도 같은 완료 결과를 받게 한다.
         finalizeCase(case, command, applied.approvedMemberCount)
+        // FINALIZED를 먼저 기록해야 같은 transaction의 count에서 방금 승인 반영한 소속도 포함된다.
+        // 회사 잠금을 유지한 채 검사하고 예외를 전파해 모든 이전·완료 기록을 함께 rollback한다.
+        if (memberships.countActiveAdmins(command.verifiedCompanyId) < 1) {
+            throw MateException(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED)
+        }
         return CompanyMergePersistenceOutcome.Success(command.caseId, command.expectedRevision + 1L)
     }
 

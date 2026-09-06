@@ -63,11 +63,14 @@ data class CompanyMergeCaseReadModel(
     val cleanupCompletedAt: OffsetDateTime?,
 )
 
+/** 검토자의 현재 권한과 최종화 가능 여부를 계산할 저장 사실이다. */
 data class CompanyMergeReviewerFactsReadModel(
     val actorRepresentative: Boolean,
     val actorCaseReviewer: Boolean,
     val actorPermissions: Set<CompanyPermission>,
     val existingRepresentativeCount: Int,
+    /** 인증 회사에서 승인되어 반영된 활성 관리자 수. 진행 중 이어받기 snapshot은 승인 초안도 제외한다. */
+    val confirmedActiveAdminCount: Int,
     val selectedRepresentativeMembershipIds: Set<Long>,
     val representativeApprovalValid: Boolean,
 )
@@ -107,6 +110,14 @@ interface CompanyMergeCommandPersistencePort {
 
     fun reject(command: RejectCompanyMergePersistenceCommand): CompanyMergePersistenceOutcome
 
+    /**
+     * 검토 결과와 완료 상태를 한 transaction으로 반영한다.
+     *
+     * @param command 인증 회사 검토자, case, 기대 revision과 완료 기준 시각
+     * @return 완료 결과 또는 쓰기 전 발견한 접근·상태 충돌. 완료 재요청은 기존 완료 revision
+     * @throws kr.co.mate.mate_api.global.exception.MateException 반영 결과 인증 회사의 활성 관리자가 없으면
+     * LAST_ADMIN_REQUIRED로 전체 변경을 rollback한다. 쓰기 후 실패는 outcome으로 반환하지 않는다.
+     */
     fun finalize(command: FinalizeCompanyMergePersistenceCommand): CompanyMergePersistenceOutcome
 }
 

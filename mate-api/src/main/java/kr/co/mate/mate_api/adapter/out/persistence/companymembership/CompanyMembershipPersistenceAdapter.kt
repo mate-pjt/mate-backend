@@ -13,10 +13,14 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatu
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
 import kr.co.mate.mate_api.generated.jooq.tables.records.CompanyMembershipsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_PERMISSIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_CASES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_MEMBER_DECISIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_POSITIONS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -103,12 +107,27 @@ class CompanyMembershipPersistenceAdapter(
                 .from(COMPANY_MEMBERSHIP_PERMISSIONS)
                 .where(COMPANY_MEMBERSHIP_PERMISSIONS.MEMBERSHIP_ID.eq(COMPANY_MEMBERSHIPS.ID))
                 .asField<Int>()
+        // 진행 중 이어받기 검토와 기존 구성원 목록을 현재 소속 행에 연결해, 한 SQL에서 미반영 소속만 제외한다.
+        val awaitingMembershipApplication =
+            DSL.exists(
+                DSL
+                    .selectOne()
+                    .from(COMPANY_MERGE_MEMBER_DECISIONS)
+                    .join(COMPANY_MERGE_CASES)
+                    .on(COMPANY_MERGE_CASES.ID.eq(COMPANY_MERGE_MEMBER_DECISIONS.CASE_ID))
+                    .where(COMPANY_MERGE_MEMBER_DECISIONS.SOURCE_MEMBERSHIP_ID.eq(COMPANY_MEMBERSHIPS.ID))
+                    .and(COMPANY_MERGE_CASES.VERIFIED_COMPANY_ID.eq(COMPANY_MEMBERSHIPS.COMPANY_ID))
+                    .and(COMPANY_MERGE_CASES.SOURCE_COMPANY_ID.eq(COMPANY_MEMBERSHIPS.COMPANY_ID))
+                    .and(COMPANY_MERGE_CASES.TYPE.eq(CompanyMergeCaseType.IN_PLACE_MEMBER_REVIEW.name))
+                    .and(COMPANY_MERGE_CASES.STATUS.eq(CompanyMergeCaseStatus.REVIEW_PENDING.name)),
+            )
         return dsl.fetchCount(
             COMPANY_MEMBERSHIPS,
             COMPANY_MEMBERSHIPS.COMPANY_ID
                 .eq(companyId)
                 .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name))
-                .and(permissionCount.eq(CompanyPermission.entries.size)),
+                .and(permissionCount.eq(CompanyPermission.entries.size))
+                .and(awaitingMembershipApplication.not()),
         )
     }
 

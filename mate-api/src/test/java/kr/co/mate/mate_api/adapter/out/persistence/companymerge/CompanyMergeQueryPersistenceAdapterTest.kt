@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companymerge
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.out.persistence.companymembership.CompanyMembershipPersistenceAdapter
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipInsertCommand
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCaseView
@@ -92,12 +93,14 @@ class CompanyMergeQueryPersistenceAdapterTest {
                     },
                 ),
             )
-        val countingQuery = CompanyMergeQueryPersistenceAdapter(DSL.using(configuration))
+        val countingDsl = DSL.using(configuration)
+        val countingQuery = CompanyMergeQueryPersistenceAdapter(countingDsl, CompanyMembershipPersistenceAdapter(countingDsl))
 
         val view = countingQuery.findCase(fixture.reviewerAccountId, fixture.targetCompanyId, fixture.caseId)
 
         assertThat(view).isInstanceOf(CompanyMergeCaseView.Reviewer::class.java)
         assertThat((view as CompanyMergeCaseView.Reviewer).members).hasSize(expectedMemberCount)
+        assertThat(view.facts.confirmedActiveAdminCount).isEqualTo(1)
         return selects.get()
     }
 

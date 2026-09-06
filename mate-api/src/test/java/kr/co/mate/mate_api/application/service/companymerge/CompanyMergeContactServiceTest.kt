@@ -159,6 +159,7 @@ class CompanyMergeContactServiceTest {
                     true,
                     CompanyPermissionPresetRegistry.viewerPermissions,
                     0,
+                    0,
                     emptySet(),
                     false,
                 ),
