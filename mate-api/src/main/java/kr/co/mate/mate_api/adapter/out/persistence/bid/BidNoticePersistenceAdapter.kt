@@ -26,8 +26,11 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOU
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
+import org.jooq.Field
 import org.jooq.Query
+import org.jooq.impl.DSL
 import org.jooq.impl.DSL.row
+import org.jooq.impl.SQLDataType
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
@@ -92,6 +95,8 @@ class BidNoticePersistenceAdapter internal constructor(
                 command.takeIf { affectedRowCount == 0 }
             }
         val existingReannouncementHistory = lockAndReadExistingHistory(conflictedCommands)
+        // 충돌한 모든 공고를 잠근 뒤 현재 마감의 적용 시작을 확정해 잠금 대기 전 시각으로 소급하지 않는다.
+        val deadlineChangedAt = OffsetDateTime.now(clock)
         val effectiveUpdateCommands =
             conflictedCommands.map { command ->
                 val existing = existingReannouncementHistory[command.key] ?: return@map command
@@ -100,7 +105,7 @@ class BidNoticePersistenceAdapter internal constructor(
                     previousBidNoticeNo = command.previousBidNoticeNo ?: existing.previousBidNoticeNo,
                 )
             }
-        val updateResults = executeExactBatch(effectiveUpdateCommands.map { it.toUpdateQuery(savedAt) }, "공고 update")
+        val updateResults = executeExactBatch(effectiveUpdateCommands.map { it.toUpdateQuery(savedAt, deadlineChangedAt) }, "공고 update")
 
         initializeDefaultStates(uniqueCommands)
 
@@ -328,7 +333,11 @@ class BidNoticePersistenceAdapter internal constructor(
             }.toSet()
     }
 
-    /** 신규 공고의 현재 값과 원문에서 확인한 재공고 이력을 같은 행에 처음 저장한다. */
+    /**
+     * 공고 본문과 재공고 이력을 같은 행에 쓰는 INSERT를 만든다.
+     * savedAt은 INSERT 실행 전에 Clock에서 읽은 시각이며 생성·수정 시각과 마감 기준 열의 값 바인딩에 사용한다.
+     * 마감 기준의 초기화 의미는 [BidNoticePersistencePort.upsertAll] 계약을 따른다.
+     */
     private fun BidNoticeUpsertCommand.toInsertQuery(savedAt: OffsetDateTime): Query =
         dsl
             .insertInto(BID_NOTICES)
@@ -381,12 +390,20 @@ class BidNoticePersistenceAdapter internal constructor(
             .set(BID_NOTICES.REGIONAL_MANDATORY_JOINT_CONTRACT_RULE, jointSupplyMetadata.regionalMandatoryRule?.name)
             .set(BID_NOTICES.NOTICE_URL, noticeUrl)
             .set(BID_NOTICES.CREATED_AT, savedAt)
+            .set(BID_NOTICES.DEADLINE_REMINDER_ELIGIBLE_FROM, if (bidEndDate == null) null else savedAt)
             .set(BID_NOTICES.UPDATED_AT, savedAt)
             .onConflict(BID_NOTICES.BID_NTCE_NO, BID_NOTICES.BID_NTCE_ORD)
             .doNothing()
 
-    /** 잠근 기존 이력과 합친 최신 공고 값을 원문 기준 시각이 실제로 더 최신일 때만 갱신한다. */
-    private fun BidNoticeUpsertCommand.toUpdateQuery(savedAt: OffsetDateTime): Query =
+    /**
+     * 잠근 기존 이력과 합친 공고 값에 원문 버전 WHERE와 마감 기준 CASE를 적용한 UPDATE를 만든다.
+     * savedAt은 충돌 행 잠금 전에 Clock에서 읽어 수정 시각에 쓰는 값이고, deadlineChangedAt은 잠금 후 별도로 읽은 시각이다.
+     * 마감 기준 CASE는 SET 절의 나열 순서와 무관하게 변경 전 행 값을 읽는다.
+     */
+    private fun BidNoticeUpsertCommand.toUpdateQuery(
+        savedAt: OffsetDateTime,
+        deadlineChangedAt: OffsetDateTime,
+    ): Query =
         dsl
             .update(BID_NOTICES)
             .set(BID_NOTICES.SOURCE_VERSION_AT, sourceVersionAt)
@@ -436,6 +453,7 @@ class BidNoticePersistenceAdapter internal constructor(
             .set(BID_NOTICES.REGIONAL_MANDATORY_JOINT_CONTRACT_RULE, jointSupplyMetadata.regionalMandatoryRule?.name)
             .set(BID_NOTICES.NOTICE_URL, noticeUrl)
             .set(BID_NOTICES.UPDATED_AT, savedAt)
+            .set(BID_NOTICES.DEADLINE_REMINDER_ELIGIBLE_FROM, deadlineReminderEligibilityField(deadlineChangedAt))
             .where(BID_NOTICES.BID_NTCE_NO.eq(bidNtceNo))
             .and(BID_NOTICES.BID_NTCE_ORD.eq(bidNtceOrd))
             .and(activeCondition())
@@ -445,6 +463,23 @@ class BidNoticePersistenceAdapter internal constructor(
                     .isNull
                     .or(BID_NOTICES.SOURCE_VERSION_AT.lt(sourceVersionAt)),
             )
+
+    /**
+     * IS DISTINCT FROM으로 null까지 구별하고 입력을 timestamp(6)으로 맞춰 DB에 저장되는 정밀도에서 비교한다.
+     * CASE는 변경 전 행의 마감과 기준을 읽으며, 새 기준 값에는 행 잠금 후 읽은 deadlineChangedAt을 바인딩한다.
+     * 기준 부재를 SQL NULL로 표현해야 하므로 반환 Field와 바인딩 값은 nullable이다.
+     */
+    private fun BidNoticeUpsertCommand.deadlineReminderEligibilityField(deadlineChangedAt: OffsetDateTime): Field<OffsetDateTime?> {
+        val incomingDeadline =
+            DSL
+                .`val`(bidEndDate.toApplicationOffsetDateTime(), BID_NOTICES.BID_END_DATE.dataType)
+                .cast(SQLDataType.TIMESTAMPWITHTIMEZONE(6))
+        val changedAtOrNull = if (bidEndDate == null) null else deadlineChangedAt
+        val changedBasis = DSL.`val`(changedAtOrNull, BID_NOTICES.DEADLINE_REMINDER_ELIGIBLE_FROM.dataType)
+        return DSL
+            .`when`(BID_NOTICES.BID_END_DATE.isDistinctFrom(incomingDeadline), changedBasis)
+            .otherwise(BID_NOTICES.DEADLINE_REMINDER_ELIGIBLE_FROM)
+    }
 
     private fun BidNoticesRecord.toDomain(): BidNotice =
         BidNotice(

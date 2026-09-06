@@ -18,6 +18,11 @@ import kr.co.mate.mate_api.domain.common.vo.Money
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.jooq.DSLContext
+import org.jooq.ExecuteContext
+import org.jooq.ExecuteListener
+import org.jooq.impl.DSL
+import org.jooq.impl.DefaultExecuteListenerProvider
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -46,10 +51,12 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -63,6 +70,12 @@ class BidNoticePersistenceAdapterTest {
 
     @Autowired
     private lateinit var transactionManager: PlatformTransactionManager
+
+    @Autowired
+    private lateinit var dsl: DSLContext
+
+    @Autowired
+    private lateinit var userPublicationStore: BidNoticeUserPublicationStore
 
     @BeforeEach
     fun setUp() {
@@ -1242,6 +1255,160 @@ class BidNoticePersistenceAdapterTest {
             .containsExactly("ACTIVE")
         assertThat(bidNoticePersistencePort.findByBidNtceNoInAndBidNtceOrdIn(emptyList(), listOf("00"))).isEmpty()
         assertThat(bidNoticePersistencePort.findByBidNtceNoInAndBidNtceOrdIn(listOf("ACTIVE"), emptyList())).isEmpty()
+    }
+
+    @Test
+    fun upsertAll_deadlineBasis_preservesSameDeadlineAndResetsOnlyRealChanges() {
+        val clock = ReminderClock()
+        val sqls = CopyOnWriteArrayList<String>()
+        val adapter = reminderAdapter(clock, sqls)
+        val first = command().copy(bidEndDate = LocalDateTime.of(2026, 8, 10, 18, 0, 0, 123456000))
+
+        fun save(value: BidNoticeUpsertCommand): BidNoticeUpsertResult =
+            requireNotNull(TransactionTemplate(transactionManager).execute { adapter.upsertAll(listOf(value)) })
+
+        assertThat(save(first).insertedCount).isOne()
+        assertThat(findRow("2024001", "00")["deadline_reminder_eligible_from"].toInstant()).isEqualTo(FIXED_INSTANT)
+        clock.now.set(FIXED_INSTANT.plusSeconds(60))
+        val titleOnly = first.copy(noticeName = "제목만 변경", sourceVersionAt = first.sourceVersionAt.plusHours(1))
+        assertThat(save(titleOnly).updatedCount).isOne()
+        assertThat(findRow("2024001", "00")["deadline_reminder_eligible_from"].toInstant()).isEqualTo(FIXED_INSTANT)
+
+        // 더 작은 정밀도의 차이는 DB에 저장되는 같은 마감 시각이다.
+        val sameDatabaseDeadline =
+            titleOnly.copy(
+                bidEndDate = first.bidEndDate!!.plusNanos(100),
+                sourceVersionAt = first.sourceVersionAt.plusHours(2),
+            )
+        assertThat(save(sameDatabaseDeadline).updatedCount).isOne()
+        assertThat(findRow("2024001", "00")["bid_end_date"].toInstant())
+            .isEqualTo(first.bidEndDate.atZone(clock.zone).toInstant())
+        assertThat(findRow("2024001", "00")["deadline_reminder_eligible_from"].toInstant()).isEqualTo(FIXED_INSTANT)
+        for (stale in listOf(sameDatabaseDeadline, first)) {
+            val result = save(stale.copy(bidEndDate = first.bidEndDate.plusDays(1)))
+            assertThat(result.updatedCount).isZero()
+            assertThat(result.unchangedCount).isOne()
+            assertThat(findRow("2024001", "00")["deadline_reminder_eligible_from"].toInstant()).isEqualTo(FIXED_INSTANT)
+        }
+
+        val changed = first.copy(bidEndDate = first.bidEndDate.plusDays(1), sourceVersionAt = first.sourceVersionAt.plusHours(3))
+        assertThat(save(changed).updatedCount).isOne()
+        assertThat(findRow("2024001", "00")["deadline_reminder_eligible_from"].toInstant()).isEqualTo(clock.now.get())
+        assertThat(save(changed.copy(bidEndDate = null, sourceVersionAt = first.sourceVersionAt.plusHours(4))).updatedCount).isOne()
+        assertThat(findRow("2024001", "00")["deadline_reminder_eligible_from"]).isNull()
+        clock.now.set(FIXED_INSTANT.plusSeconds(120))
+        assertThat(save(first.copy(sourceVersionAt = first.sourceVersionAt.plusHours(5))).updatedCount).isOne()
+        assertThat(findRow("2024001", "00")["deadline_reminder_eligible_from"].toInstant()).isEqualTo(clock.now.get())
+
+        val updateSql = sqls.first { it.startsWith("update", ignoreCase = true) && it.contains("deadline_reminder_eligible_from") }
+        assertThat(updateSql).contains("is distinct from", "case", "else", "timestamp(6) with time zone")
+        assertThat(updateSql).contains("\"bid_end_date\" = ", "\"bid_notices\".\"bid_end_date\" is distinct from")
+        assertThat(updateSql).contains("\"source_version_at\" is null", "\"source_version_at\" <")
+        println("MAT176_DEADLINE_UPDATE_SQL=$updateSql")
+    }
+
+    @Test
+    fun upsertAll_deadlineBasis_mixedBatchKeepsCountsAndUnknownDeadline() {
+        val clock = ReminderClock()
+        val adapter = reminderAdapter(clock)
+        val deadline = LocalDateTime.of(2026, 8, 10, 18, 0)
+        val old = command(bidNtceNo = "BASIS-UPDATE").copy(bidEndDate = deadline)
+        val equal = command(bidNtceNo = "BASIS-EQUAL").copy(bidEndDate = deadline)
+        TransactionTemplate(transactionManager).executeWithoutResult { adapter.upsertAll(listOf(old, equal)) }
+        clock.now.set(FIXED_INSTANT.plusSeconds(60))
+        val result =
+            requireNotNull(
+                TransactionTemplate(transactionManager).execute {
+                    adapter.upsertAll(
+                        listOf(
+                            old.copy(bidEndDate = deadline.plusHours(1), sourceVersionAt = old.sourceVersionAt.plusHours(1)),
+                            equal.copy(bidEndDate = null),
+                            command(bidNtceNo = "BASIS-UNKNOWN"),
+                        ),
+                    )
+                },
+            )
+        assertThat(result.insertedCount).isOne()
+        assertThat(result.updatedCount).isOne()
+        assertThat(result.unchangedCount).isOne()
+        assertThat(result.appliedNoticeKeys).containsExactlyInAnyOrder(old.key, BidNoticeSourceKey("BASIS-UNKNOWN", "00"))
+        assertThat(findRow("BASIS-UPDATE", "00")["deadline_reminder_eligible_from"].toInstant()).isEqualTo(clock.now.get())
+        assertThat(findRow("BASIS-EQUAL", "00")["deadline_reminder_eligible_from"].toInstant()).isEqualTo(FIXED_INSTANT)
+        assertThat(findRow("BASIS-UNKNOWN", "00")["deadline_reminder_eligible_from"]).isNull()
+    }
+
+    @Test
+    fun upsertAll_deadlineBasis_usesClockAfterObservedPostgresRowLockWait() {
+        val clock = ReminderClock()
+        val adapter = reminderAdapter(clock)
+        val original = command(bidNtceNo = "BASIS-LOCK").copy(bidEndDate = LocalDateTime.of(2026, 8, 10, 18, 0))
+        TransactionTemplate(transactionManager).executeWithoutResult { adapter.upsertAll(listOf(original)) }
+        clock.reads.clear()
+        val executor = Executors.newSingleThreadExecutor()
+        val backendPid = CompletableFuture<Int>()
+        var future: Future<BidNoticeUpsertResult?>? = null
+        val afterWait = FIXED_INSTANT.plusSeconds(300)
+        try {
+            TransactionTemplate(transactionManager).executeWithoutResult {
+                jdbcTemplate.queryForObject("SELECT id FROM bid_notices WHERE bid_ntce_no = 'BASIS-LOCK' FOR UPDATE", Long::class.java)
+                future =
+                    executor.submit<BidNoticeUpsertResult?> {
+                        TransactionTemplate(transactionManager).execute {
+                            backendPid.complete(requireNotNull(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Int::class.java)))
+                            adapter.upsertAll(
+                                listOf(
+                                    original.copy(
+                                        bidEndDate = original.bidEndDate!!.plusDays(1),
+                                        sourceVersionAt = original.sourceVersionAt.plusHours(1),
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                val pid = backendPid.get(5, TimeUnit.SECONDS)
+                assertThat(awaitBidNoticeWriteLockWait(pid)).isTrue()
+                assertThat(clock.reads).containsExactly(FIXED_INSTANT)
+                // DB가 실제로 잠금을 기다리는 것을 확인한 뒤 시각을 진행하고 holder transaction을 commit한다.
+                clock.now.set(afterWait)
+                println("MAT176_DEADLINE_LOCK_OBSERVED=true savedAt=$FIXED_INSTANT afterWait=$afterWait")
+            }
+            assertThat(requireNotNull(future).get(10, TimeUnit.SECONDS)!!.updatedCount).isOne()
+            assertThat(clock.reads).containsExactly(FIXED_INSTANT, afterWait)
+            val row = findRow("BASIS-LOCK", "00")
+            assertThat(row["updated_at"].toInstant()).isEqualTo(FIXED_INSTANT)
+            assertThat(row["deadline_reminder_eligible_from"].toInstant()).isEqualTo(afterWait)
+        } finally {
+            executor.shutdown()
+            assertThat(executor.awaitTermination(15, TimeUnit.SECONDS)).isTrue()
+        }
+    }
+
+    private fun reminderAdapter(
+        clock: Clock,
+        sqls: MutableList<String> = CopyOnWriteArrayList(),
+    ): BidNoticePersistenceAdapter {
+        val listener =
+            object : ExecuteListener {
+                override fun executeStart(ctx: ExecuteContext) {
+                    sqls.addAll(ctx.batchSQL().filterNotNull())
+                    ctx.sql()?.let { sqls.add(it) }
+                }
+            }
+        val observedDsl = DSL.using(dsl.configuration().deriveAppending(DefaultExecuteListenerProvider(listener)))
+        return BidNoticePersistenceAdapter(observedDsl, clock, userPublicationStore)
+    }
+
+    private class ReminderClock(
+        val now: AtomicReference<Instant> = AtomicReference(FIXED_INSTANT),
+        private val clockZone: ZoneId = ZoneId.of("Asia/Seoul"),
+    ) : Clock() {
+        val reads = CopyOnWriteArrayList<Instant>()
+
+        override fun getZone(): ZoneId = clockZone
+
+        override fun withZone(zone: ZoneId): Clock = ReminderClock(now, zone)
+
+        override fun instant(): Instant = now.get().also { reads.add(it) }
     }
 
     private fun command(
