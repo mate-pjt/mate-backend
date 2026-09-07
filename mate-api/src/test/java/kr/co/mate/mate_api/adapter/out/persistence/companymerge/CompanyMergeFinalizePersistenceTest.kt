@@ -288,7 +288,7 @@ class CompanyMergeFinalizePersistenceTest {
     }
 
     @Test
-    fun `IN_PLACE non-initiator 기존 대표자는 신규 대표자 승인을 하고 일반 구성원은 할 수 없다`() {
+    fun `저장된 IN_PLACE 같은 회사 ACTIVE 대표자는 시작자가 아니어도 승인하고 일반 구성원은 할 수 없다`() {
         val companyId = insertCompany("4500000001", "LEGACY")
         val representativePositionId = insertPosition(companyId, "REPRESENTATIVE", "대표자")
         val customPositionId = insertPosition(companyId, "CUSTOM", "관리자")
@@ -339,6 +339,10 @@ class CompanyMergeFinalizePersistenceTest {
         val view = queries.findCase(representativeAccountId, companyId, caseId)
         assertThat(view).isInstanceOf(CompanyMergeCaseView.Reviewer::class.java)
         view as CompanyMergeCaseView.Reviewer
+        // 과거 저장 형식은 source와 target이 같은 회사다. 별도 회사 source 대표자 자격을 뜻하지 않는다.
+        assertThat(view.case.sourceCompanyId).isEqualTo(view.case.verifiedCompanyId)
+        assertThat(view.facts.existingRepresentativeCount).isEqualTo(1)
+        assertThat(view.facts.actorRepresentative).isTrue()
         assertThat(view.facts.actorCaseReviewer).isFalse()
         assertThat(view.facts.selectedRepresentativeMembershipIds).containsExactly(ordinary.id)
 
@@ -492,7 +496,7 @@ class CompanyMergeFinalizePersistenceTest {
     }
 
     @Test
-    fun `IN_PLACE 최종화는 initiator를 제외한 승인 구성원을 제자리 갱신하고 거절 구성원만 종료한다`() {
+    fun `저장된 IN_PLACE 같은 회사 소속은 시작자와 기존 대표자를 유지하고 승인 갱신과 거절 종료를 적용한다`() {
         val companyId = insertCompany("4400000001", "LEGACY")
         val reviewerPositionId = insertPosition(companyId, "CUSTOM", "관리자")
         val representativePositionId = insertPosition(companyId, "REPRESENTATIVE", "대표자")

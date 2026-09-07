@@ -162,7 +162,22 @@ class CompanyMergePoliciesTest {
     }
 
     @Test
-    fun `IN_PLACE 기존 대표자 유지는 승인 대상이 아니고 일반 구성원 승격은 승인 대상이다`() {
+    fun `CROSS 다른 회사의 기존 대표자도 새 target 대표자 승인 후보에 포함된다`() {
+        val selection =
+            CompanyMergeRepresentativeSelection.requiringApproval(
+                CompanyMergeCaseType.CROSS_COMPANY,
+                listOf(
+                    CompanyMergeRepresentativeDecision(10L, CompanyPositionType.REPRESENTATIVE, true, true),
+                    CompanyMergeRepresentativeDecision(11L, CompanyPositionType.CUSTOM, true, true),
+                    CompanyMergeRepresentativeDecision(12L, CompanyPositionType.REPRESENTATIVE, false, true),
+                    CompanyMergeRepresentativeDecision(13L, CompanyPositionType.REPRESENTATIVE, true, false),
+                ),
+            )
+        assertThat(selection.membershipIds).containsExactlyInAnyOrder(10L, 11L)
+    }
+
+    @Test
+    fun `저장된 IN_PLACE 같은 회사 기존 대표자 유지 호환성과 일반 구성원 승격 동의를 보존한다`() {
         val selection =
             CompanyMergeRepresentativeSelection.requiringApproval(
                 CompanyMergeCaseType.IN_PLACE_MEMBER_REVIEW,
