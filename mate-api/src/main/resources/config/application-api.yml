@@ -11,6 +11,24 @@ spring:
       request-timeout: ${MATE_HTTP_ASYNC_REQUEST_TIMEOUT:5m}
 
 mate:
+  matched-bid-email:
+    # 공개 시각 writer와 migration 배포 확인 후 명시적으로 활성화한다.
+    scheduler-enabled: ${MATE_MATCHED_BID_EMAIL_SCHEDULER_ENABLED:false}
+    origin: ${MATE_MATCHED_BID_EMAIL_ORIGIN:}
+    from: ${mate.notification-email.from:}
+    limits:
+      account-count: 25
+      preparation-count: 25
+      delivery-count: 10
+      cleanup-count: 25
+      candidate-chunk-size: 100
+      execution-budget: 30s
+      statement-timeout: 10s
+      lock-timeout: 2s
+      lease: 1m
+      stale-sending: 2m
+      max-mime-bytes: 5242880
+      completion-attempts: 3
   company-merge:
     expiry:
       scheduler-enabled: ${MATE_COMPANY_MERGE_EXPIRY_SCHEDULER_ENABLED:true}
@@ -251,6 +269,8 @@ spring:
     activate:
       on-profile: "test"
 mate:
+  matched-bid-email:
+    scheduler-enabled: false
   bid-deadline-reminder:
     scheduler-enabled: false
   company-merge:

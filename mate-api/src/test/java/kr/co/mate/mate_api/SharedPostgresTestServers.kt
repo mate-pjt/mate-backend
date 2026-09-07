@@ -88,9 +88,7 @@ class SharedPostgresTestServer(
                 .sorted()
                 .also { versions ->
                     check(versions.isNotEmpty()) { "No versioned Flyway migrations were found" }
-                    check(versions == (versions.first()..versions.last()).toList()) {
-                        "Migration snapshot builder requires consecutive integer versions: $versions"
-                    }
+                    // 실제 존재하는 하위 버전에서 요청 버전까지 이관하므로 중간 번호가 비어 있어도 된다.
                 }
         migrationBuilderReady = true
     }
