@@ -41,14 +41,24 @@ data class CompanyTeamMemberResponse(
     val capabilities: CompanyTeamMemberCapabilitiesResponse,
 )
 
+/** 기존 직접 행동과 별도의 요청 시작·본인 대표자 취임 가능 여부다. */
 data class CompanyTeamMemberCapabilitiesResponse(
     val canChangePermissions: Boolean,
     val canChangePosition: Boolean,
     val canRemove: Boolean,
     val canSelfDemote: Boolean,
     val canLeave: Boolean,
+    /** 요청 편집을 시작할 수 있음. 최종 제출 내용의 승인을 보장하지 않는다. */
+    val canRequestPermissionChange: Boolean = false,
+    val canRequestPositionChange: Boolean = false,
+    val canRequestRemoval: Boolean = false,
+    val canAppointSelfRepresentative: Boolean = false,
 )
 
+/**
+ * @receiver 팀원 목록과 실행자의 현재 행동 가능 여부
+ * @return 요청 시작 capability를 포함한 HTTP 페이지
+ */
 fun CompanyTeamMemberPageResult.toResponse() =
     CompanyTeamMemberPageResponse(
         content.map(CompanyTeamMemberResult::toResponse),
@@ -59,6 +69,10 @@ fun CompanyTeamMemberPageResult.toResponse() =
         capabilities.toResponse(),
     )
 
+/**
+ * @receiver 팀원 정보와 실행자의 현재 행동 가능 여부
+ * @return 직접 변경과 요청 시작을 구분한 HTTP 팀원 행
+ */
 fun CompanyTeamMemberResult.toResponse() =
     CompanyTeamMemberResponse(
         membershipId,
@@ -78,6 +92,16 @@ fun CompanyTeamMemberResult.toResponse() =
     )
 
 private fun CompanyTeamMemberCapabilities.toResponse() =
-    CompanyTeamMemberCapabilitiesResponse(canChangePermissions, canChangePosition, canRemove, canSelfDemote, canLeave)
+    CompanyTeamMemberCapabilitiesResponse(
+        canChangePermissions,
+        canChangePosition,
+        canRemove,
+        canSelfDemote,
+        canLeave,
+        canRequestPermissionChange,
+        canRequestPositionChange,
+        canRequestRemoval,
+        canAppointSelfRepresentative,
+    )
 
 private fun CompanyTeamCapabilities.toResponse() = CompanyTeamCapabilitiesResponse(canInvite, canReviewRequests, canManagePositions)
