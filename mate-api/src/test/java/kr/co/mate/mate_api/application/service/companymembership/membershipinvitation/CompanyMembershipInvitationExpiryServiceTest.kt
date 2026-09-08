@@ -5,6 +5,8 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvi
 import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvitation.CompanyMembershipInvitationRecord
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationStatus
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
@@ -46,6 +48,26 @@ class CompanyMembershipInvitationExpiryServiceTest {
         service.expireByTokenDigest("digest")
 
         verify(invitations).expireIfDue(INVITATION_ID, 1L, NOW)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["ID", "TOKEN"])
+    fun expire_atExactDeadline_expiresUnderCompanyLock(entry: String) {
+        val due = invitation(NOW)
+        `when`(memberships.lockCompany(COMPANY_ID)).thenReturn(true)
+        `when`(invitations.findByIdForUpdate(INVITATION_ID)).thenReturn(due)
+        if (entry == "ID") {
+            `when`(invitations.findById(INVITATION_ID)).thenReturn(due)
+            service.expireById(INVITATION_ID)
+        } else {
+            `when`(invitations.findByTokenDigest("digest")).thenReturn(due)
+            service.expireByTokenDigest("digest")
+        }
+
+        val ordered = org.mockito.Mockito.inOrder(memberships, invitations)
+        ordered.verify(memberships).lockCompany(COMPANY_ID)
+        ordered.verify(invitations).findByIdForUpdate(INVITATION_ID)
+        ordered.verify(invitations).expireIfDue(INVITATION_ID, 1L, NOW)
     }
 
     private fun invitation(expiresAt: OffsetDateTime): CompanyMembershipInvitationRecord {
