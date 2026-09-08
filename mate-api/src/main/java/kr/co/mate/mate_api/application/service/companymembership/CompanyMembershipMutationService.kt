@@ -19,6 +19,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatu
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyMembershipChangePolicy
+import kr.co.mate.mate_api.domain.companymembership.service.CompanyMembershipSelfChangePolicy
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
@@ -41,9 +42,11 @@ class CompanyMembershipMutationService(
     private val clock: Clock,
 ) : CompanyMembershipCommandUseCase {
     private val policy = CompanyMembershipChangePolicy()
+    private val selfChanges = CompanyMembershipSelfChangePolicy()
 
     @Transactional
     override fun changePermissions(command: CompanyMembershipPermissionChangeCommand): CompanyMembershipResult {
+        // 회사와 원 소속을 잠근 뒤 version·활성 상태를 확인한다.
         val target = lockTarget(command.membershipId, command.expectedVersion)
         requireActiveForMutation(target)
         if (target.accountId == command.actorAccountId) {
@@ -51,11 +54,13 @@ class CompanyMembershipMutationService(
         }
         val actor = requireActor(command.actorAccountId, target.companyId, CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE)
         val requested = CompanyPermissionSet.fromCodes(command.permissionCodes)
-        requireDirect(
-            policy.classifyPermissionChange(actor.permissions, target.permissions, target.positionType, requested),
-        )
+        // 권한과 대상 자격을 먼저 확인해 동일 상태 요청으로 금지된 변경을 우회하지 못하게 한다.
+        val decision = policy.classifyPermissionChange(actor.permissions, target.permissions, target.positionType, requested)
+        if (decision == CompanyMembershipChangeDecision.FORBIDDEN) forbidden()
         if (requested == target.permissions) return target.toResult()
+        requireDirect(decision)
         requireAdminRemains(target, requested)
+        // 검증을 마친 최종 상태만 같은 transaction에서 저장한다.
         val now = OffsetDateTime.now(clock)
         if (!transactions.replacePermissions(CompanyMembershipPermissionReplaceCommand(target.id, target.version, requested, now))) {
             stale()
@@ -66,22 +71,21 @@ class CompanyMembershipMutationService(
 
     @Transactional
     override fun changePosition(command: CompanyMembershipPositionChangeCommand): CompanyMembershipResult {
+        // 회사와 원 소속을 잠근 뒤 version·활성 상태를 확인한다.
         val target = lockTarget(command.membershipId, command.expectedVersion)
         requireActiveForMutation(target)
-        if (target.accountId == command.actorAccountId) {
-            throw MateException(CompanyMembershipErrorCode.SELF_PERMISSION_CHANGE_FORBIDDEN)
-        }
         val actor = requireActor(command.actorAccountId, target.companyId, CompanyPermission.COMPANY_MEMBER_PROFILE_EDIT)
-        if (command.positionId == target.positionId) {
-            requireDirect(policy.classifyPositionChange(actor.permissions, target.permissions, target.positionType))
-            return target.toResult()
-        }
+        if (target.accountId == command.actorAccountId) return appointSelfRepresentative(target, command.positionId)
         val nextPosition = requirePosition(target.companyId, command.positionId)
+        val decision = policy.classifyPositionChange(actor.permissions, target.permissions, target.positionType)
+        if (decision == CompanyMembershipChangeDecision.FORBIDDEN) forbidden()
+        if (command.positionId == target.positionId) return target.toResult()
         if (nextPosition.type == CompanyPositionType.REPRESENTATIVE) {
             if (!policy.isAdmin(actor.permissions)) forbidden()
             approvalRequired()
         }
-        requireDirect(policy.classifyPositionChange(actor.permissions, target.permissions, target.positionType))
+        requireDirect(decision)
+        // 검증을 마친 최종 상태만 같은 transaction에서 저장한다.
         val now = OffsetDateTime.now(clock)
         if (
             !transactions.changePosition(
@@ -95,19 +99,22 @@ class CompanyMembershipMutationService(
 
     @Transactional
     override fun selfDemote(command: CompanyMembershipSelfDemotionCommand): CompanyMembershipResult {
+        // 회사와 원 소속을 잠근 뒤 version·활성 상태를 확인한다.
         val target = lockTarget(command.membershipId, command.expectedVersion)
         requireActiveForMutation(target)
         if (target.accountId != command.actorAccountId) forbidden()
         actorLoader.loadActive(command.actorAccountId)
         val requested = CompanyPermissionSet.fromCodes(command.permissionCodes)
         requireDirect(policy.classifySelfDemotion(target.permissions, requested))
-        if (policy.isAdmin(requested)) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
         if (target.positionType != CompanyPositionType.REPRESENTATIVE && command.positionId != null) {
             throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
         }
+        // 본인의 유효한 동일 권한 요청은 저장하지 않는다. 일반 구성원의 직급 변경 금지는 위에서 유지한다.
         if (requested == target.permissions && command.positionId == null) return target.toResult()
         val nextPosition = resolveSelfDemotionPosition(target, command.positionId)
+        // 대표자 해제 뒤 ADMIN을 유지하면 관리자 수는 줄지 않으므로 마지막 관리자도 해제할 수 있다.
         requireAdminRemains(target, requested)
+        // 검증을 마친 최종 상태만 같은 transaction에서 저장한다.
         val now = OffsetDateTime.now(clock)
         if (
             !transactions.replaceState(
@@ -153,6 +160,32 @@ class CompanyMembershipMutationService(
         requireDirect(policy.classifyPositionChange(actor.permissions, target.permissions, target.positionType))
         requireAdminCanEnd(target)
         return end(target, CompanyMembershipStatus.REMOVED, command.actorAccountId)
+    }
+
+    /**
+     * 본인 요청의 유효 직급과 동일 상태를 확인한 뒤 취임 정책에 넘긴다.
+     * 회사 잠금 안에서 대표자 수를 읽어 동시 취임을 직렬화하고, 이미 같은 대표자인 결과는 쓰지 않는다.
+     */
+    private fun appointSelfRepresentative(
+        target: CompanyMembershipRecord,
+        positionId: Long,
+    ): CompanyMembershipResult {
+        val nextPosition = requirePosition(target.companyId, positionId)
+        if (!policy.isAdmin(target.permissions) || nextPosition.type != CompanyPositionType.REPRESENTATIVE) {
+            throw MateException(CompanyMembershipErrorCode.SELF_PERMISSION_CHANGE_FORBIDDEN)
+        }
+        if (target.positionId == positionId) return target.toResult()
+        if (!selfChanges.canAppointRepresentative(target.permissions, queries.countActiveRepresentatives(target.companyId))) {
+            throw MateException(CompanyMembershipErrorCode.SELF_PERMISSION_CHANGE_FORBIDDEN)
+        }
+        // 자격과 회사의 대표자 부재가 확인된 뒤 직급만 바꾸며 이미 가진 전체 ADMIN 권한은 유지한다.
+        if (!transactions.changePosition(
+                PersistencePositionChangeCommand(target.id, target.version, positionId, OffsetDateTime.now(clock)),
+            )
+        ) {
+            stale()
+        }
+        return requireNotNull(queries.findById(target.id)).toResult()
     }
 
     private fun lockTarget(
@@ -236,6 +269,7 @@ class CompanyMembershipMutationService(
         status: CompanyMembershipStatus,
         actorId: Long,
     ): CompanyMembershipResult {
+        // 검증을 마친 최종 상태만 같은 transaction에서 저장한다.
         val now = OffsetDateTime.now(clock)
         if (!transactions.end(CompanyMembershipEndCommand(target.id, target.version, status, now, actorId, now))) stale()
         requireCompanyHasAdmin(target.companyId)

@@ -10,6 +10,9 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_PRO
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_REPRESENTATIVE_HISTORY
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_REPRESENTATIVE_PROVENANCES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_REPRESENTATIVE_STATES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_CHANGE_REQUESTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_CHANGE_REQUEST_COMMANDS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_CHANGE_REQUEST_PERMISSIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_INVITATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_INVITATION_HANDOFFS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_INVITATION_MAIL_DELIVERIES
@@ -31,10 +34,14 @@ import org.springframework.stereotype.Component
 class CompanyMergeOwnedDataPurger(
     private val dsl: DSLContext,
 ) {
+    /**
+     * @param sourceCompanyId 정리가 승인된 미인증 source 회사 ID. 회사 소유 자식부터 삭제한다
+     */
     fun purge(sourceCompanyId: Long) {
         purgeProfile(sourceCompanyId)
         purgeMembershipRequests(sourceCompanyId)
         purgeInvitations(sourceCompanyId)
+        purgeMembershipChanges(sourceCompanyId)
     }
 
     private fun purgeProfile(sourceCompanyId: Long) {
@@ -135,6 +142,17 @@ class CompanyMergeOwnedDataPurger(
             .deleteFrom(UNVERIFIED_COMPANY_REGISTRATION_REQUESTS)
             .where(UNVERIFIED_COMPANY_REGISTRATION_REQUESTS.COMPANY_ID.eq(sourceCompanyId))
             .execute()
+    }
+
+    /** 변경 요청 이력을 다른 회사로 옮기지 않고 승인된 source의 자식부터 지운다. 일반 소속 종료에는 호출하지 않는다. */
+    private fun purgeMembershipChanges(sourceCompanyId: Long) {
+        val requests = COMPANY_MEMBERSHIP_CHANGE_REQUESTS
+        val commands = COMPANY_MEMBERSHIP_CHANGE_REQUEST_COMMANDS
+        val permissions = COMPANY_MEMBERSHIP_CHANGE_REQUEST_PERMISSIONS
+        val requestIds = dsl.select(requests.ID).from(requests).where(requests.COMPANY_ID.eq(sourceCompanyId))
+        dsl.deleteFrom(commands).where(commands.COMPANY_ID.eq(sourceCompanyId)).execute()
+        dsl.deleteFrom(permissions).where(permissions.REQUEST_ID.`in`(requestIds)).execute()
+        dsl.deleteFrom(requests).where(requests.COMPANY_ID.eq(sourceCompanyId)).execute()
     }
 
     private fun purgeInvitations(sourceCompanyId: Long) {

@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.domain.notification
 
 /** 계정 알림 저장 제약과 목록 응답에서 사용하는 업무 알림 종류다. */
 enum class AccountNotificationType {
+    COMPANY_MEMBERSHIP_CHANGE_REQUEST_RECEIVED,
     COMPANY_MEMBERSHIP_REQUEST_RECEIVED,
     COMPANY_MEMBERSHIP_REQUEST_APPROVED,
     COMPANY_MEMBERSHIP_REQUEST_REJECTED,

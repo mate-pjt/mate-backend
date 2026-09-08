@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.companymembership
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberDetailQuery
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberPageQuery
+import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMemberPageReadModel
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMemberPageReadQuery
@@ -27,7 +28,8 @@ class CompanyTeamMemberQueryServiceTest {
     private val actors = mock(CompanyMembershipActorLoader::class.java)
     private val queries = mock(CompanyTeamMemberQueryPort::class.java)
     private val memberships = mock(CompanyMembershipTransactionPort::class.java)
-    private val service = CompanyTeamMemberQueryService(authorization, actors, queries, memberships)
+    private val membershipQueries = mock(CompanyMembershipQueryPort::class.java)
+    private val service = CompanyTeamMemberQueryService(authorization, actors, queries, memberships, membershipQueries)
 
     @Test
     fun `page returns contact profile Google login and actor capabilities without exposing identity email`() {
@@ -47,6 +49,9 @@ class CompanyTeamMemberQueryServiceTest {
         assertThat(member.capabilities.canChangePermissions).isTrue()
         assertThat(member.capabilities.canChangePosition).isTrue()
         assertThat(member.capabilities.canRemove).isTrue()
+        assertThat(member.capabilities.canRequestPermissionChange).isTrue()
+        assertThat(member.capabilities.canRequestPositionChange).isTrue()
+        assertThat(member.capabilities.canRequestRemoval).isFalse()
     }
 
     @Test
@@ -60,6 +65,25 @@ class CompanyTeamMemberQueryServiceTest {
             }
 
         assertThat(error.errorCode).isEqualTo(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_FOUND)
+    }
+
+    @Test
+    fun `last ADMIN can appoint self and last representative can release while retaining ADMIN`() {
+        `when`(actors.loadActive(ACTOR_ACCOUNT_ID)).thenReturn(actor())
+        `when`(memberships.countActiveAdmins(COMPANY_ID)).thenReturn(1)
+        val self = member().copy(accountId = ACTOR_ACCOUNT_ID, permissions = actor().permissions)
+        `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(self)
+        `when`(membershipQueries.countActiveRepresentatives(COMPANY_ID)).thenReturn(0)
+        val ordinary = service.get(CompanyTeamMemberDetailQuery(ACTOR_ACCOUNT_ID, COMPANY_ID, MEMBERSHIP_ID)).capabilities
+        assertThat(ordinary.canAppointSelfRepresentative).isTrue()
+        assertThat(ordinary.canSelfDemote).isFalse()
+        assertThat(ordinary.canRequestPositionChange).isFalse()
+        `when`(membershipQueries.countActiveRepresentatives(COMPANY_ID)).thenReturn(1)
+        `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(self.copy(positionType = CompanyPositionType.REPRESENTATIVE))
+        val representative = service.get(CompanyTeamMemberDetailQuery(ACTOR_ACCOUNT_ID, COMPANY_ID, MEMBERSHIP_ID)).capabilities
+        assertThat(representative.canAppointSelfRepresentative).isFalse()
+        assertThat(representative.canSelfDemote).isTrue()
+        assertThat(representative.canLeave).isFalse()
     }
 
     private fun actor() =

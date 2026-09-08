@@ -207,12 +207,10 @@ class CompanyMembershipServiceTest {
         val peer = membership(2L, 20L, agent())
         stubLock(peer)
         `when`(actors.loadActive(delegated.accountId)).thenReturn(delegated)
-        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
-            service.changePermissions(permissionCommand(delegated.accountId, peer, peer.permissions))
-        }
-        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
-            service.changePosition(positionCommand(delegated.accountId, peer, peer.positionId))
-        }
+        assertThat(
+            service.changePermissions(permissionCommand(delegated.accountId, peer, peer.permissions)).version,
+        ).isEqualTo(peer.version)
+        assertThat(service.changePosition(positionCommand(delegated.accountId, peer, peer.positionId)).version).isEqualTo(peer.version)
 
         val representative = representative(3L, 30L)
         stubLock(representative)
@@ -225,12 +223,12 @@ class CompanyMembershipServiceTest {
 
         val adminActor = membership(4L, 40L, admin())
         `when`(actors.loadActive(adminActor.accountId)).thenReturn(adminActor)
-        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
-            service.changePermissions(permissionCommand(adminActor.accountId, representative, representative.permissions))
-        }
-        assertError(CompanyMembershipErrorCode.TARGET_APPROVAL_REQUIRED) {
-            service.changePosition(positionCommand(adminActor.accountId, representative, representative.positionId))
-        }
+        assertThat(
+            service.changePermissions(permissionCommand(adminActor.accountId, representative, representative.permissions)).version,
+        ).isEqualTo(representative.version)
+        assertThat(
+            service.changePosition(positionCommand(adminActor.accountId, representative, representative.positionId)).version,
+        ).isEqualTo(representative.version)
 
         verify(transactions, never()).replacePermissions(anyPermissionReplace())
         verify(transactions, never()).changePosition(anyPositionChange())
@@ -451,10 +449,77 @@ class CompanyMembershipServiceTest {
         verify(actors, never()).loadActive(10L)
     }
 
+    @Test
+    fun `identical permissions do not bypass self ban or missing action leaf`() {
+        val target = membership(2L, 20L, viewer())
+        stubLock(target)
+        assertError(CompanyMembershipErrorCode.SELF_PERMISSION_CHANGE_FORBIDDEN) {
+            service.changePermissions(permissionCommand(target.accountId, target, target.permissions))
+        }
+        `when`(actors.loadActive(10L)).thenReturn(membership(1L, 10L, viewer()))
+        assertError(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) {
+            service.changePermissions(permissionCommand(10L, target, target.permissions))
+        }
+        verify(transactions, never()).replacePermissions(anyPermissionReplace())
+    }
+
+    @Test
+    fun `last representative can release position and retain ADMIN`() {
+        val target = representative(2L, 20L)
+        val updated = target.copy(positionId = 9L, positionName = "사원", positionType = CompanyPositionType.CUSTOM, version = 2L)
+        stubLock(target)
+        `when`(actors.loadActive(target.accountId)).thenReturn(target)
+        `when`(positions.findActiveById(COMPANY_ID, 9L)).thenReturn(position(9L, "사원"))
+        `when`(transactions.countActiveAdmins(COMPANY_ID)).thenReturn(1)
+        `when`(transactions.replaceState(anyStateReplace())).thenReturn(true)
+        `when`(queries.findById(target.id)).thenReturn(target, updated)
+
+        val result = service.selfDemote(selfCommand(target, admin(), 9L))
+        assertThat(result.version).isEqualTo(2)
+        assertThat(result.permissions).isEqualTo(admin().toSet())
+        verify(transactions).replaceState(anyStateReplace())
+    }
+
+    @Test
+    fun `ADMIN identical self demotion is no-op but ordinary self position editing remains forbidden`() {
+        val target = membership(2L, 20L, admin())
+        stubLock(target)
+        `when`(actors.loadActive(target.accountId)).thenReturn(target)
+        assertThat(service.selfDemote(selfCommand(target, admin())).version).isEqualTo(1)
+        assertError(GlobalErrorCode.INVALID_INPUT_VALUE) { service.selfDemote(selfCommand(target, admin(), target.positionId)) }
+        verify(transactions, never()).replaceState(anyStateReplace())
+    }
+
+    @Test
+    fun `self representative appointment requires no representative and latest repeat writes nothing`() {
+        val target = membership(2L, 20L, admin())
+        val rep = position(3L, "대표자", CompanyPositionType.REPRESENTATIVE)
+        val updated = target.copy(positionId = rep.id, positionName = rep.name, positionType = rep.type, version = 2L)
+        stubLock(target)
+        `when`(actors.loadActive(target.accountId)).thenReturn(target)
+        `when`(positions.findActiveById(COMPANY_ID, rep.id)).thenReturn(rep)
+        `when`(queries.countActiveRepresentatives(COMPANY_ID)).thenReturn(1)
+        assertError(CompanyMembershipErrorCode.SELF_PERMISSION_CHANGE_FORBIDDEN) {
+            service.changePosition(positionCommand(target.accountId, target, rep.id))
+        }
+        `when`(queries.countActiveRepresentatives(COMPANY_ID)).thenReturn(0)
+        `when`(transactions.changePosition(anyPositionChange())).thenReturn(true)
+        `when`(queries.findById(target.id)).thenReturn(target, updated)
+        assertThat(service.changePosition(positionCommand(target.accountId, target, rep.id)).version).isEqualTo(2)
+        stubLock(updated)
+        `when`(actors.loadActive(target.accountId)).thenReturn(updated)
+        `when`(queries.countActiveRepresentatives(COMPANY_ID)).thenReturn(1)
+        assertThat(service.changePosition(positionCommand(updated.accountId, updated, rep.id)).version).isEqualTo(2)
+        verify(transactions, times(1)).changePosition(anyPositionChange())
+    }
+
     private fun stubLock(target: CompanyMembershipRecord) {
         `when`(queries.findById(target.id)).thenReturn(target)
         `when`(transactions.lockCompany(target.companyId)).thenReturn(true)
         `when`(transactions.findByIdForUpdate(target.id)).thenReturn(target)
+        `when`(
+            positions.findActiveById(target.companyId, target.positionId),
+        ).thenReturn(position(target.positionId, target.positionName, target.positionType))
     }
 
     private fun permissionCommand(
