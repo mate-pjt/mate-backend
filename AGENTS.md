@@ -15,6 +15,11 @@ Worktree는 서로 다른 미병합 branch를 실제로 동시에 작업할 때�
 - `mate-api`에서 `./gradlew`를 직접 실행하거나 다른 wrapper로 우회하지 않는다. compile과 code generation도 Testcontainers를 시작할 수 있어 예외가 아니다.
 - 공통 lock이 사용 중이면 두 번째 Gradle JVM을 시작하지 않고 기다린다. 살아 있는 owner의 lock, Gradle worker, Ryuk, PostgreSQL container를 임의로 제거하지 않는다.
 - 현재 worktree에 wrapper가 없으면 직접 Gradle로 fallback하지 않고 harness를 최신화한다.
+- wrapper는 Python 3 표준 `fcntl.flock`과 영구 일반 파일을 사용한다. 잠금·권한·기록 검증에 실패하면 실행하지 않으며, Python 3가 없을 때도 우회하지 않는다.
+- macOS에서는 열린 파일·부모 FD의 ACL도 검사하여 비소유자의 위험 allow를 거절한다. deny-only·읽기-only는 허용하며 ACL을 자동 수정하지 않는다. Linux는 POSIX mode/ACL mask 계약을 적용하고 그 외 OS는 지원하지 않는다.
+- 잠금 override는 정규화된 절대 파일 경로여야 하고 부모 symlink를 허용하지 않는다. 상대 경로·`..`·`/tmp` 별칭 대신 `/private/tmp` 같은 실제 경로를 사용한다.
+- 기존 공통 경로가 디렉터리면 보존하고 실행을 거절한다. 영구 잠금 파일은 삭제·교체하지 않으며 PID 생존 여부로 자동 복구하지 않는다. 미완료·손상·빈 기존 기록은 실제 작업 종료 확인과 명시적 복구 승인 전까지 재실행하지 않는다.
+- 잠금 FD는 자식에 상속되고 명시적으로 unlock하지 않는다. 강제 종료 후 자식이 남는 경우와 실제 Gradle daemon의 보장 한계, 구버전 혼용·용량 제한은 [Gradle 잠금 운영 안내](.agents/docs/gradle-lock.md)를 따른다.
 - Admin·Frontend 개발을 위한 장기 실행 Backend 서버는 `gradle-safe bootRun`으로 띄우지 않는다. `.agents/bin/dev-server`로 lock 안에서 executable JAR만 빌드한 뒤, lock 밖의 Java process로 실행한다.
 
 ## Entry point
