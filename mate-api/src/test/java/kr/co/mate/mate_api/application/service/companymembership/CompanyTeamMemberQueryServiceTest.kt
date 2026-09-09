@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatu
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeAccessState
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -33,7 +34,9 @@ class CompanyTeamMemberQueryServiceTest {
 
     @Test
     fun `page returns contact profile Google login and actor capabilities without exposing identity email`() {
-        `when`(actors.loadActive(ACTOR_ACCOUNT_ID)).thenReturn(actor())
+        `when`(
+            actors.loadActiveForRead(ACTOR_ACCOUNT_ID, COMPANY_ID),
+        ).thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL))
         `when`(memberships.countActiveAdmins(COMPANY_ID)).thenReturn(2)
         `when`(queries.findPage(CompanyTeamMemberPageReadQuery(COMPANY_ID, 0, 20)))
             .thenReturn(CompanyTeamMemberPageReadModel(listOf(member()), 1L))
@@ -56,7 +59,9 @@ class CompanyTeamMemberQueryServiceTest {
 
     @Test
     fun `detail rejects a membership outside the requested active company`() {
-        `when`(actors.loadActive(ACTOR_ACCOUNT_ID)).thenReturn(actor())
+        `when`(
+            actors.loadActiveForRead(ACTOR_ACCOUNT_ID, COMPANY_ID),
+        ).thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL))
         `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(null)
 
         val error =
@@ -69,7 +74,9 @@ class CompanyTeamMemberQueryServiceTest {
 
     @Test
     fun `last ADMIN can appoint self and last representative can release while retaining ADMIN`() {
-        `when`(actors.loadActive(ACTOR_ACCOUNT_ID)).thenReturn(actor())
+        `when`(
+            actors.loadActiveForRead(ACTOR_ACCOUNT_ID, COMPANY_ID),
+        ).thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL))
         `when`(memberships.countActiveAdmins(COMPANY_ID)).thenReturn(1)
         val self = member().copy(accountId = ACTOR_ACCOUNT_ID, permissions = actor().permissions)
         `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(self)
