@@ -21,13 +21,49 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Python runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Gradle lock self-test (fake Gradle only)
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bash .agents/bin/gradle-safe-self-test
+
+      - name: Preserve lock test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-lock-test-evidence-${{ matrix.os }}
+          path: ${{ runner.temp }}/test-gradle-lock-*
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Python syntax
+        run: |
+          python3 -B -c 'import ast, pathlib; p = pathlib.Path(".agents/bin/gradle-safe-lock.py"); ast.parse(p.read_text(), filename=str(p))'
+          python3 -B -c 'import ast, pathlib; p = pathlib.Path(".agents/bin/gradle-safe-lock-test.py"); ast.parse(p.read_text(), filename=str(p))'
 
       - name: Workflow self-test
         run: bash .agents/bin/workflow-self-test
 
       - name: Shell syntax
-        run: bash -n .agents/bin/workflow .agents/bin/workflow-self-test .agents/bin/dev-server
+        run: |
+          bash -n .agents/bin/workflow
+          bash -n .agents/bin/workflow-self-test
+          bash -n .agents/bin/dev-server
+          bash -n .agents/bin/gradle-safe
+          bash -n .agents/bin/gradle-safe-self-test
