@@ -43,17 +43,17 @@ class CompanyTeamMemberQueryService(
         if (query.page < 0 || query.size !in 1..100) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
         // 회사 팀원 조회 권한과 현재 실행자의 소속을 확인한다.
         authorization.requirePermission(query.actorAccountId, query.companyId, CompanyPermission.COMPANY_MEMBER_LIST_VIEW)
-        val actor = actors.loadActive(query.actorAccountId)
+        val actor = actors.loadActiveForRead(query.actorAccountId, query.companyId)
         // 페이지와 현재 관리자·대표자 수를 읽어 각 팀원 행에 편집 시작 가능 여부를 붙인다.
         val page = queries.findPage(CompanyTeamMemberPageReadQuery(query.companyId, query.page, query.size))
         val activeAdminCount = memberships.countActiveAdmins(query.companyId)
         val representativeCount = membershipQueries.countActiveRepresentatives(query.companyId)
         return CompanyTeamMemberPageResult(
-            content = page.content.map { it.toResult(actor.accountId, actor.permissions, activeAdminCount, representativeCount) },
+            content = page.content.map { it.toResult(actor, activeAdminCount, representativeCount) },
             page = query.page,
             size = query.size,
             totalElements = page.totalElements,
-            capabilities = actor.permissions.toTeamCapabilities(),
+            capabilities = actor.toTeamCapabilities(),
         )
     }
 
@@ -61,34 +61,38 @@ class CompanyTeamMemberQueryService(
         if (query.membershipId <= 0L) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
         // 회사 팀원 조회 권한과 현재 실행자의 소속을 확인한다.
         authorization.requirePermission(query.actorAccountId, query.companyId, CompanyPermission.COMPANY_MEMBER_LIST_VIEW)
-        val actor = actors.loadActive(query.actorAccountId)
+        val actor = actors.loadActiveForRead(query.actorAccountId, query.companyId)
         // 같은 회사의 대상 행을 찾고 현재 관리자·대표자 수를 함께 사용해 행동 가능 여부를 계산한다.
         val member =
             queries.findById(query.companyId, query.membershipId)
                 ?: throw MateException(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_FOUND)
         return member.toResult(
-            actor.accountId,
-            actor.permissions,
+            actor,
             memberships.countActiveAdmins(query.companyId),
             membershipQueries.countActiveRepresentatives(query.companyId),
         )
     }
 
-    private fun kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet.toTeamCapabilities() =
+    /** 조회의 합치기 상태로 변경 제한을 적용한 뒤 저장된 팀 관리 권한을 표시한다. */
+    private fun CompanyMembershipReadActor.toTeamCapabilities() =
         CompanyTeamCapabilities(
-            canInvite = CompanyPermission.COMPANY_MEMBER_INVITE in this,
-            canReviewRequests = CompanyPermission.COMPANY_MEMBERSHIP_REQUEST_REVIEW in this,
-            canManagePositions = CompanyPermission.COMPANY_POSITION_MANAGE in this,
+            canInvite = canMutate && CompanyPermission.COMPANY_MEMBER_INVITE in membership.permissions,
+            canReviewRequests = canMutate && CompanyPermission.COMPANY_MEMBERSHIP_REQUEST_REVIEW in membership.permissions,
+            canManagePositions = canMutate && CompanyPermission.COMPANY_POSITION_MANAGE in membership.permissions,
         )
 
-    /** 현재 행과 실행자의 권한·회사 관리자/대표자 수로 편집 시작 가능 여부를 계산한다. 제출 시 최종 내용은 다시 검사한다. */
+    /**
+     * 현재 행과 실행자의 권한·회사 관리자/대표자 수로 편집 시작 가능 여부를 계산한다.
+     * 합치기 조회 전용 상태에서는 본인 변경과 승인 요청도 회사 변경이므로 모두 false로 표시한다.
+     * 반환된 값은 조회 시점의 표시이며 실제 제출은 변경 흐름에서 현재 상태를 다시 검사한다.
+     */
     private fun CompanyTeamMemberReadModel.toResult(
-        actorAccountId: Long,
-        actorPermissions: kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet,
+        actor: CompanyMembershipReadActor,
         activeAdminCount: Int,
         representativeCount: Int,
     ): CompanyTeamMemberResult {
-        val isSelf = accountId == actorAccountId
+        val actorPermissions = actor.membership.permissions
+        val isSelf = accountId == actor.membership.accountId
         val targetIsAdmin = policy.isAdmin(permissions)
         val directPositionChange =
             policy.classifyPositionChange(actorPermissions, permissions, positionType) == CompanyMembershipChangeDecision.DIRECT
@@ -113,29 +117,43 @@ class CompanyTeamMemberQueryService(
             joinedAt,
             lastLoginAt,
             version,
-            CompanyTeamMemberCapabilities(
-                canChangePermissions =
-                    !isSelf &&
-                        CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE in actorPermissions &&
-                        directPermissionChange,
-                canChangePosition =
-                    !isSelf && CompanyPermission.COMPANY_MEMBER_PROFILE_EDIT in actorPermissions && directPositionChange,
-                canRemove =
-                    !isSelf && CompanyPermission.COMPANY_MEMBER_REMOVE in actorPermissions && directPositionChange && canEnd,
-                canSelfDemote = isSelf && targetIsAdmin && (activeAdminCount > 1 || positionType == CompanyPositionType.REPRESENTATIVE),
-                canLeave = isSelf && canEnd,
-                canRequestPermissionChange =
-                    !isSelf &&
-                        CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE in actorPermissions &&
-                        (canRequestTargetChange || actorIsAdmin),
-                canRequestPositionChange =
-                    !isSelf &&
-                        CompanyPermission.COMPANY_MEMBER_PROFILE_EDIT in actorPermissions &&
-                        (canRequestTargetChange || actorIsAdmin),
-                canRequestRemoval =
-                    !isSelf && CompanyPermission.COMPANY_MEMBER_REMOVE in actorPermissions && canRequestTargetChange && canEnd,
-                canAppointSelfRepresentative = isSelf && selfChanges.canAppointRepresentative(permissions, representativeCount),
-            ),
+            if (!actor.canMutate) {
+                CompanyTeamMemberCapabilities(
+                    canChangePermissions = false,
+                    canChangePosition = false,
+                    canRemove = false,
+                    canSelfDemote = false,
+                    canLeave = false,
+                    canRequestPermissionChange = false,
+                    canRequestPositionChange = false,
+                    canRequestRemoval = false,
+                    canAppointSelfRepresentative = false,
+                )
+            } else {
+                CompanyTeamMemberCapabilities(
+                    canChangePermissions =
+                        !isSelf &&
+                            CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE in actorPermissions &&
+                            directPermissionChange,
+                    canChangePosition =
+                        !isSelf && CompanyPermission.COMPANY_MEMBER_PROFILE_EDIT in actorPermissions && directPositionChange,
+                    canRemove =
+                        !isSelf && CompanyPermission.COMPANY_MEMBER_REMOVE in actorPermissions && directPositionChange && canEnd,
+                    canSelfDemote = isSelf && targetIsAdmin && (activeAdminCount > 1 || positionType == CompanyPositionType.REPRESENTATIVE),
+                    canLeave = isSelf && canEnd,
+                    canRequestPermissionChange =
+                        !isSelf &&
+                            CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE in actorPermissions &&
+                            (canRequestTargetChange || actorIsAdmin),
+                    canRequestPositionChange =
+                        !isSelf &&
+                            CompanyPermission.COMPANY_MEMBER_PROFILE_EDIT in actorPermissions &&
+                            (canRequestTargetChange || actorIsAdmin),
+                    canRequestRemoval =
+                        !isSelf && CompanyPermission.COMPANY_MEMBER_REMOVE in actorPermissions && canRequestTargetChange && canEnd,
+                    canAppointSelfRepresentative = isSelf && selfChanges.canAppointRepresentative(permissions, representativeCount),
+                )
+            },
         )
     }
 }
