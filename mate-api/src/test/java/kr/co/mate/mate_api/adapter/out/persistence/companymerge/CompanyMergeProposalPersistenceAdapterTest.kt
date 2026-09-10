@@ -31,6 +31,8 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -72,6 +74,28 @@ class CompanyMergeProposalPersistenceAdapterTest {
     @BeforeEach
     fun setUp() {
         jdbc.execute("TRUNCATE TABLE companies, accounts RESTART IDENTITY CASCADE")
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = [-1000, 0])
+    fun `lagging proposal response uses stored lower bound and retains deadline`(nanos: Long) {
+        val f = insertFixture("REVIEW_PENDING", NOW.plusDays(1), false)
+        grantRequest(f)
+        proposals.propose(proposal(f))
+        val due = NOW.plusDays(7)
+        jdbc.update("UPDATE company_merge_cases SET updated_at=? WHERE id=?", due.plusNanos(nanos), f.caseId)
+        val before = jdbc.queryForMap("SELECT * FROM company_merge_cases WHERE id=?", f.caseId)
+        val result = proposals.respond(response(f).copy(now = NOW.minusSeconds(1)))
+        if (nanos == 0L) {
+            assertThat(result).isEqualTo(CompanyMergePersistenceOutcome.StateConflict)
+            assertThat(jdbc.queryForMap("SELECT * FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(before)
+        } else {
+            assertThat(result).isEqualTo(CompanyMergePersistenceOutcome.Success(f.caseId, 3L))
+            assertThat(
+                timestamp("SELECT proposal_responded_at FROM company_merge_cases WHERE id=?", f.caseId),
+            ).isEqualTo(due.plusNanos(nanos))
+        }
+        assertThat(timestamp("SELECT proposal_response_due_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(due)
     }
 
     @Test

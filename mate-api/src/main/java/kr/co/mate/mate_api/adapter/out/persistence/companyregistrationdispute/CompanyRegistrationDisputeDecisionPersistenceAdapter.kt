@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistrationdispute
 
+import kr.co.mate.mate_api.adapter.out.persistence.companymerge.mergeOwnedWriteTime
 import kr.co.mate.mate_api.adapter.out.persistence.companymerge.reviewOpening
+import kr.co.mate.mate_api.adapter.out.persistence.companymerge.writeTime
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCleanupStartPort
 import kr.co.mate.mate_api.application.port.out.companymerge.StartCompanyMergeCleanupCommand
 import kr.co.mate.mate_api.application.port.out.companyregistrationdispute.CompanyRegistrationDisputeDecisionPersistenceCommand
@@ -69,60 +71,71 @@ internal class CompanyRegistrationDisputeDecisionPersistenceAdapter(
             return CompanyRegistrationDisputeDecisionPersistenceOutcome.StateConflict
         }
         if (case.revision != command.expectedRevision) return CompanyRegistrationDisputeDecisionPersistenceOutcome.RevisionConflict
-        val reviewReason = actionReason(case, command) ?: return CompanyRegistrationDisputeDecisionPersistenceOutcome.StateConflict
-        if (!decisionPolicy.allows(reviewReason, command.decision)) {
+        // 재검토는 사건만, 종료·복구 판정은 실제 회사 기록도 반영하여 이력과 최초 응답 시각을 일치시킨다.
+        val caseTime = case.writeTime(command.decidedAt)
+        val decidedAt =
+            when (command.decision) {
+                CompanyRegistrationDisputeDecision.REQUIRE_COMPANY_REVIEW -> caseTime
+                CompanyRegistrationDisputeDecision.KEEP_VERIFIED_COMPANY ->
+                    dsl.mergeOwnedWriteTime(listOf(requireNotNull(case.sourceCompanyId)), caseTime)
+                CompanyRegistrationDisputeDecision.CANCEL_VERIFICATION_AND_RESTORE_SOURCE ->
+                    dsl.mergeOwnedWriteTime(listOf(requireNotNull(case.verifiedCompanyId)), caseTime)
+            }
+        val timedCommand = command.copy(decidedAt = decidedAt)
+        val reviewReason = actionReason(case, timedCommand) ?: return CompanyRegistrationDisputeDecisionPersistenceOutcome.StateConflict
+        if (!decisionPolicy.allows(reviewReason, timedCommand.decision)) {
             return CompanyRegistrationDisputeDecisionPersistenceOutcome.StateConflict
         }
-        val resultRevision = command.expectedRevision + 1L
+        val resultRevision = timedCommand.expectedRevision + 1L
         val inserted =
             dsl
                 .insertInto(COMPANY_REGISTRATION_DISPUTE_DECISIONS)
-                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.CASE_ID, command.caseId)
+                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.CASE_ID, timedCommand.caseId)
                 .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.REVIEW_REASON, reviewReason.name)
-                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.DECISION, command.decision.name)
-                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.EXPECTED_REVISION, command.expectedRevision)
+                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.DECISION, timedCommand.decision.name)
+                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.EXPECTED_REVISION, timedCommand.expectedRevision)
                 .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.RESULT_REVISION, resultRevision)
-                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.IDEMPOTENCY_KEY, command.idempotencyKey)
-                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.REQUEST_DIGEST, command.requestDigest)
-                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.ACTOR_PRINCIPAL, command.actorPrincipal)
-                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.ACTOR_OPERATOR_ID, command.actorOperatorId)
-                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.DECISION_REASON, command.decisionReason)
-                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.USER_RESPONSE, command.userResponse)
-                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.DECIDED_AT, command.decidedAt)
+                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.IDEMPOTENCY_KEY, timedCommand.idempotencyKey)
+                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.REQUEST_DIGEST, timedCommand.requestDigest)
+                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.ACTOR_PRINCIPAL, timedCommand.actorPrincipal)
+                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.ACTOR_OPERATOR_ID, timedCommand.actorOperatorId)
+                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.DECISION_REASON, timedCommand.decisionReason)
+                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.USER_RESPONSE, timedCommand.userResponse)
+                .set(COMPANY_REGISTRATION_DISPUTE_DECISIONS.DECIDED_AT, timedCommand.decidedAt)
                 .onConflictDoNothing()
                 .returning(COMPANY_REGISTRATION_DISPUTE_DECISIONS.ID)
                 .fetchOne()
         if (inserted == null) {
-            return findRequest(command)?.toReplay(command)
+            return findRequest(timedCommand)?.toReplay(timedCommand)
                 ?: CompanyRegistrationDisputeDecisionPersistenceOutcome.StateConflict
         }
         val status =
-            when (command.decision) {
+            when (timedCommand.decision) {
                 CompanyRegistrationDisputeDecision.KEEP_VERIFIED_COMPANY -> {
                     check(
                         cleanupStarter.start(
                             StartCompanyMergeCleanupCommand(
-                                command.caseId,
+                                timedCommand.caseId,
                                 requireNotNull(case.sourceCompanyId),
-                                command.expectedRevision,
+                                timedCommand.expectedRevision,
                                 requireNotNull(case.initiatedByAccountId),
-                                command.decidedAt,
+                                timedCommand.decidedAt,
                             ),
                         ),
                     ) { "운영 판정 cleanup을 시작할 수 없습니다." }
                     CompanyMergeCaseStatus.CLEANUP_PENDING
                 }
                 CompanyRegistrationDisputeDecision.REQUIRE_COMPANY_REVIEW -> {
-                    requireReview(case, command)
-                    reviewerNotificationWriter.refresh(command.caseId, requireNotNull(case.verifiedCompanyId), command.decidedAt)
+                    requireReview(case, timedCommand)
+                    reviewerNotificationWriter.refresh(timedCommand.caseId, requireNotNull(case.verifiedCompanyId), timedCommand.decidedAt)
                     CompanyMergeCaseStatus.REVIEW_PENDING
                 }
                 CompanyRegistrationDisputeDecision.CANCEL_VERIFICATION_AND_RESTORE_SOURCE -> {
-                    cancellationWriter.cancel(case, command.expectedRevision, command.decidedAt)
+                    cancellationWriter.cancel(case, timedCommand.expectedRevision, timedCommand.decidedAt)
                     CompanyMergeCaseStatus.VERIFICATION_CANCELLED
                 }
             }
-        return success(command, reviewReason, resultRevision, status, replayed = false)
+        return success(timedCommand, reviewReason, resultRevision, status, replayed = false)
     }
 
     /** 같은 transaction에 저장한 운영 판정 이력을 근거로 재검토를 열며 과거 source 응답·이의제기는 보존한다. */

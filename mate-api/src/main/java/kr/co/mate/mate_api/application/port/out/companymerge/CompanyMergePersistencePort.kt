@@ -121,7 +121,11 @@ data class CompanyMergeManualSettingsReadModel(
     val hasBidNoticePreference: Boolean,
 )
 
-/** 합치기 요청·검토·최종화를 각 transaction에서 원자 처리한다. */
+/**
+ * 합치기 요청·검토·최종화를 각 transaction에서 원자 처리한다.
+ * 요청 Clock은 실제 선행 기록을 하한으로 보정하고 마이크로초로 절삭하여 판정과 저장에 함께 사용한다.
+ * 저장된 기한은 유지하고 새 거절의 이의제기 기한은 보정된 거절 시각부터 기존 기간 정책으로 계산한다.
+ */
 interface CompanyMergeCommandPersistencePort {
     /**
      * 실제 신청과 검토 개시를 같은 transaction에 저장한다. 동일한 실제 신청은 기존 결과를 반환한다.
@@ -131,15 +135,30 @@ interface CompanyMergeCommandPersistencePort {
      */
     fun request(command: RequestCompanyMergePersistenceCommand): CompanyMergePersistenceOutcome
 
+    /**
+     * 선택한 원본 구성원들의 검토 초안을 함께 저장한다.
+     * @param command 실제 검토자와 사건, 기대 revision 및 선택 내용과 요청 시각
+     * @return 변경된 revision 또는 쓰기 전 접근·상태·선택 충돌
+     */
     fun decideMembers(command: DecideCompanyMergeMembersPersistenceCommand): CompanyMergePersistenceOutcome
 
+    /**
+     * 검토자의 수동 회사 자료 이전 선택을 저장한다.
+     * @param command 실제 검토자와 사건, 기대 revision 및 선택 내용과 요청 시각
+     * @return 변경된 revision 또는 쓰기 전 접근·상태·선택 충돌
+     */
     fun decideManualSettings(command: DecideCompanyMergeManualSettingsPersistenceCommand): CompanyMergePersistenceOutcome
 
+    /**
+     * 현재 대표자가 선택된 대표자 후보에 동의한 사실을 저장한다.
+     * @param command 실제 검토자와 사건, 기대 revision 및 선택 내용과 요청 시각
+     * @return 변경된 revision 또는 쓰기 전 접근·상태·선택 충돌
+     */
     fun approveRepresentatives(command: ApproveCompanyMergeRepresentativesPersistenceCommand): CompanyMergePersistenceOutcome
 
     /**
      * 현재 검토 거절과 새 이의제기 기간을 저장하며 과거 제안 응답·연락은 보존한다.
-     * @param command 인증 회사 검토자와 기대 revision, 거절 사유와 마감 시각
+     * @param command 인증 회사 검토자와 기대 revision, 거절 사유와 요청 시각. 이의제기 마감은 보정된 거절 시각에서 기존 기간으로 산출한다
      * @return 거절 revision 또는 같은 거절의 기존 결과, 쓰기 전 접근·상태 충돌
      * @throws kr.co.mate.mate_api.global.exception.MateException 권한·revision·현재 상태가 유효하지 않으면 실패한다.
      */

@@ -59,6 +59,94 @@ class CompanyRegistrationDisputeDecisionPersistenceAdapterTest {
     }
 
     @Test
+    fun independentDispute_keepWithLaterDocument_preservesDecisionReceiptAndCausalCleanup() {
+        val f = insertFixture(51, "APPEAL_SUBMITTED", InvitationCompany.SOURCE)
+        val evidence = attachDocumentEvidence(f, sourceDocument = true)
+        val decisionTime = NOW.plusMinutes(30)
+        val documentTime = NOW.plusHours(1)
+        jdbc.update("UPDATE company_memberships SET updated_at=? WHERE id=?", decisionTime, f.sourceMembershipId)
+        jdbc.update("UPDATE company_documents SET updated_at=? WHERE id=?", documentTime, evidence.documentId)
+        val request = command(f, CompanyRegistrationDisputeDecision.KEEP_VERIFIED_COMPANY).copy(decidedAt = NOW.minusMinutes(5))
+        val first = decisions.decide(request) as CompanyRegistrationDisputeDecisionPersistenceOutcome.Success
+        assertThat(first.decidedAt).isEqualTo(decisionTime)
+        assertThat(
+            timestamp("SELECT decided_at FROM company_registration_dispute_decisions WHERE case_id=?", f.caseId),
+        ).isEqualTo(decisionTime)
+        assertThat(timestamp("SELECT cleanup_started_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(documentTime)
+        assertThat(timestamp("SELECT deleted_at FROM companies WHERE id=?", f.sourceCompanyId)).isEqualTo(documentTime)
+        assertThat(timestamp("SELECT deleted_at FROM company_documents WHERE id=?", evidence.documentId)).isEqualTo(documentTime)
+        assertThat(timestamp("SELECT created_at FROM company_merge_cleanup_jobs WHERE case_id=?", f.caseId)).isEqualTo(documentTime)
+        val beforeReplay = independentDisputeSnapshot()
+        assertThat(decisions.decide(request.copy(decidedAt = NOW.plusDays(10)))).isEqualTo(first.copy(replayed = true))
+        assertThat(independentDisputeSnapshot()).isEqualTo(beforeReplay)
+    }
+
+    @Test
+    fun independentDispute_reopenAfterClockRollback_usesPersistedCaseTimeAndKeepsAppealEvidence() {
+        val f = insertFixture(52, "APPEAL_SUBMITTED", null)
+        val later = NOW.plusMinutes(30)
+        jdbc.update("UPDATE company_merge_cases SET updated_at=? WHERE id=?", later, f.caseId)
+        val appealDue = timestamp("SELECT appeal_due_at FROM company_merge_cases WHERE id=?", f.caseId)
+        val appealAt = timestamp("SELECT appeal_submitted_at FROM company_merge_cases WHERE id=?", f.caseId)
+        val request = command(f, CompanyRegistrationDisputeDecision.REQUIRE_COMPANY_REVIEW).copy(decidedAt = NOW.minusDays(2))
+        val first = decisions.decide(request) as CompanyRegistrationDisputeDecisionPersistenceOutcome.Success
+        assertThat(first.decidedAt).isEqualTo(later)
+        assertThat(timestamp("SELECT review_opened_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(later)
+        assertThat(timestamp("SELECT updated_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(later)
+        assertThat(timestamp("SELECT decision_due_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(later.plusDays(7))
+        assertThat(timestamp("SELECT appeal_due_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(appealDue)
+        assertThat(timestamp("SELECT appeal_submitted_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(appealAt)
+        val beforeReplay = independentDisputeSnapshot()
+        assertThat(decisions.decide(request)).isEqualTo(first.copy(replayed = true))
+        assertThat(independentDisputeSnapshot()).isEqualTo(beforeReplay)
+    }
+
+    @Test
+    fun independentDispute_cancel_usesChangedVerifiedMembershipAndIgnoresUntouchedSourceRows() {
+        val f = insertFixture(53, "APPEAL_SUBMITTED", InvitationCompany.SOURCE)
+        val later = NOW.plusHours(1)
+        val unrelated = NOW.plusDays(10)
+        jdbc.update("UPDATE company_memberships SET updated_at=? WHERE id=?", later, f.initiatorMembershipId)
+        jdbc.update("UPDATE company_memberships SET updated_at=? WHERE id=?", unrelated, f.sourceMembershipId)
+        jdbc.update("UPDATE company_membership_invitations SET updated_at=? WHERE company_id=?", unrelated, f.sourceCompanyId)
+        val sourceMember = jdbc.queryForMap("SELECT * FROM company_memberships WHERE id=?", f.sourceMembershipId)
+        val sourceInvites = jdbc.queryForList("SELECT * FROM company_membership_invitations WHERE company_id=?", f.sourceCompanyId)
+        val request =
+            command(
+                f,
+                CompanyRegistrationDisputeDecision.CANCEL_VERIFICATION_AND_RESTORE_SOURCE,
+            ).copy(decidedAt = NOW.minusHours(1))
+        val first = decisions.decide(request) as CompanyRegistrationDisputeDecisionPersistenceOutcome.Success
+        assertThat(first.decidedAt).isEqualTo(later)
+        assertThat(timestamp("SELECT updated_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(later)
+        assertThat(timestamp("SELECT ended_at FROM company_memberships WHERE id=?", f.initiatorMembershipId)).isEqualTo(later)
+        assertThat(timestamp("SELECT updated_at FROM business_identities WHERE business_number=?", f.businessNumber)).isEqualTo(later)
+        assertThat(jdbc.queryForMap("SELECT * FROM company_memberships WHERE id=?", f.sourceMembershipId)).isEqualTo(sourceMember)
+        assertThat(
+            jdbc.queryForList("SELECT * FROM company_membership_invitations WHERE company_id=?", f.sourceCompanyId),
+        ).isEqualTo(sourceInvites)
+        val beforeReplay = independentDisputeSnapshot()
+        assertThat(decisions.decide(request.copy(decidedAt = unrelated))).isEqualTo(first.copy(replayed = true))
+        assertThat(independentDisputeSnapshot()).isEqualTo(beforeReplay)
+    }
+
+    private fun independentDisputeSnapshot(): Map<String, List<Map<String, Any?>>> =
+        listOf(
+            "company_merge_cases",
+            "company_registration_dispute_decisions",
+            "company_merge_cleanup_jobs",
+            "company_documents",
+            "company_document_versions",
+            "companies",
+            "company_memberships",
+            "company_membership_permissions",
+            "company_membership_invitations",
+            "business_identities",
+            "company_merge_member_decisions",
+            "account_notifications",
+        ).associateWith { table -> jdbc.queryForList("SELECT * FROM $table ORDER BY 1,2") }
+
+    @Test
     fun `REQUIRE는 새 7일 기한과 unread reviewer inbox만 갱신하고 사건 초안은 보존한다`() {
         val fixture = insertFixture(1, "REVIEW_PENDING", invitationCompany = null)
         val notificationCreatedAt = NOW.minusDays(2)
@@ -613,13 +701,15 @@ class CompanyRegistrationDisputeDecisionPersistenceAdapterTest {
         requireNotNull(
             jdbc.queryForObject(
                 """
-                INSERT INTO companies(type,company_name,business_number,representative_name,verification_status)
-                VALUES ('CONSTRUCTION',?,?,'대표자',?) RETURNING id
+                INSERT INTO companies(type,company_name,business_number,representative_name,verification_status,created_at,updated_at)
+                VALUES ('CONSTRUCTION',?,?,'대표자',?,?,?) RETURNING id
                 """.trimIndent(),
                 Long::class.java,
                 name,
                 businessNumber,
                 verificationStatus,
+                NOW.minusDays(10),
+                NOW.minusDays(10),
             ),
         )
 
@@ -689,7 +779,10 @@ class CompanyRegistrationDisputeDecisionPersistenceAdapterTest {
         )
     }
 
-    private fun attachDocumentEvidence(fixture: Fixture): EvidenceFixture =
+    private fun attachDocumentEvidence(
+        fixture: Fixture,
+        sourceDocument: Boolean = false,
+    ): EvidenceFixture =
         requireNotNull(
             TransactionTemplate(transactionManager).execute {
                 val documentId = UUID.randomUUID()
@@ -703,7 +796,7 @@ class CompanyRegistrationDisputeDecisionPersistenceAdapterTest {
                     """.trimIndent(),
                     documentId,
                     fixture.initiatorAccountId,
-                    fixture.verifiedCompanyId,
+                    if (sourceDocument) fixture.sourceCompanyId else fixture.verifiedCompanyId,
                     versionId,
                     NOW.minusDays(2),
                     NOW.minusDays(1),
@@ -736,17 +829,19 @@ class CompanyRegistrationDisputeDecisionPersistenceAdapterTest {
                     NOW.minusDays(2),
                     NOW.minusDays(1),
                 )
-                jdbc.update(
-                    """
-                    UPDATE business_identities
-                    SET verified_document_version_id=?,verified_at=?,updated_at=?
-                    WHERE business_number=?
-                    """.trimIndent(),
-                    versionId,
-                    NOW.minusDays(1),
-                    NOW.minusDays(1),
-                    fixture.businessNumber,
-                )
+                if (!sourceDocument) {
+                    jdbc.update(
+                        """
+                        UPDATE business_identities
+                        SET verified_document_version_id=?,verified_at=?,updated_at=?
+                        WHERE business_number=?
+                        """.trimIndent(),
+                        versionId,
+                        NOW.minusDays(1),
+                        NOW.minusDays(1),
+                        fixture.businessNumber,
+                    )
+                }
                 EvidenceFixture(documentId, versionId, storageKey)
             },
         )

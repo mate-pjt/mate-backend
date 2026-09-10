@@ -42,6 +42,8 @@ class CompanyMergeProposalWriter(
     ): CompanyMergePersistenceOutcome {
         if (!lockCompany(tx, command.verifiedCompanyId)) return CompanyMergePersistenceOutcome.NotFound
         val case = lockCase(tx, command.caseId) ?: return CompanyMergePersistenceOutcome.NotFound
+        // 잠금 뒤 읽은 선행 시각으로 정책 판정과 저장에 쓸 시각을 일치시킨다.
+        val now = case.writeTime(command.now)
         if (case.verifiedCompanyId != command.verifiedCompanyId) return CompanyMergePersistenceOutcome.NotFound
         val membershipId =
             activeActor(tx, command.actorAccountId, command.verifiedCompanyId, CompanyPermission.COMPANY_MERGE_REVIEW)
@@ -53,12 +55,12 @@ class CompanyMergeProposalWriter(
                 case.reviewOpening() != null,
                 case.proposedAt,
                 case.decisionDueAt,
-                command.now,
+                now,
             )
         ) {
             return CompanyMergePersistenceOutcome.StateConflict
         }
-        return storeProposal(tx, case, command.actorAccountId, membershipId, command.message, command.now)
+        return storeProposal(tx, case, command.actorAccountId, membershipId, command.message, now)
     }
 
     /**
@@ -96,6 +98,8 @@ class CompanyMergeProposalWriter(
     ): CompanyMergePersistenceOutcome {
         if (!lockCompany(tx, command.sourceCompanyId)) return CompanyMergePersistenceOutcome.NotFound
         val case = lockCase(tx, command.caseId) ?: return CompanyMergePersistenceOutcome.NotFound
+        // 잠금 뒤 읽은 선행 시각으로 정책 판정과 저장에 쓸 시각을 일치시킨다.
+        val now = case.writeTime(command.now)
         if (case.sourceCompanyId != command.sourceCompanyId || case.type != CompanyMergeCaseType.CROSS_COMPANY.name) {
             return CompanyMergePersistenceOutcome.NotFound
         }
@@ -112,7 +116,7 @@ class CompanyMergeProposalWriter(
                 case.proposalResponseDecision?.let {
                     CompanyMergeProposalResponseDecision.valueOf(it)
                 },
-                command.now,
+                now,
             )
         ) {
             return CompanyMergePersistenceOutcome.StateConflict
@@ -126,21 +130,21 @@ class CompanyMergeProposalWriter(
                 .set(COMPANY_MERGE_CASES.PROPOSAL_RESPONSE_DECISION, command.decision.name)
                 .set(COMPANY_MERGE_CASES.PROPOSAL_RESPONDED_BY_ACCOUNT_ID, command.actorAccountId)
                 .set(COMPANY_MERGE_CASES.PROPOSAL_RESPONDED_BY_MEMBERSHIP_ID, membershipId)
-                .set(COMPANY_MERGE_CASES.PROPOSAL_RESPONDED_AT, command.now)
+                .set(COMPANY_MERGE_CASES.PROPOSAL_RESPONDED_AT, now)
                 .set(COMPANY_MERGE_CASES.PROPOSAL_DECLINE_REASON, command.reason)
                 .set(COMPANY_MERGE_CASES.REVISION, command.expectedRevision + 1L)
-                .set(COMPANY_MERGE_CASES.UPDATED_AT, command.now)
+                .set(COMPANY_MERGE_CASES.UPDATED_AT, now)
         if (declined) {
             update
                 .set(COMPANY_MERGE_CASES.STATUS, CompanyMergeCaseStatus.REJECTED.name)
                 .set(COMPANY_MERGE_CASES.REJECTED_BY_ACCOUNT_ID, command.actorAccountId)
                 .set(COMPANY_MERGE_CASES.REJECTION_REASON, command.reason)
-                .set(COMPANY_MERGE_CASES.REJECTED_AT, command.now)
-                .set(COMPANY_MERGE_CASES.APPEAL_DUE_AT, appealPolicy.calculate(command.now))
+                .set(COMPANY_MERGE_CASES.REJECTED_AT, now)
+                .set(COMPANY_MERGE_CASES.APPEAL_DUE_AT, appealPolicy.calculate(now))
                 .set(COMPANY_MERGE_CASES.REJECTION_ORIGIN, CompanyMergeRejectionOrigin.SOURCE_PROPOSAL_DECLINED.name)
         } else {
             update
-                .set(COMPANY_MERGE_CASES.REVIEW_OPENED_AT, command.now)
+                .set(COMPANY_MERGE_CASES.REVIEW_OPENED_AT, now)
                 .set(COMPANY_MERGE_CASES.REVIEW_OPEN_ORIGIN, CompanyMergeReviewOpenOrigin.SOURCE_ACCEPTED.name)
         }
         val updated =
@@ -154,7 +158,7 @@ class CompanyMergeProposalWriter(
             command.caseId,
             requireNotNull(case.verifiedCompanyId),
             if (declined) AccountNotificationType.COMPANY_MERGE_PROPOSAL_DECLINED else AccountNotificationType.COMPANY_MERGE_REVIEW_OPENED,
-            command.now,
+            now,
         )
         return CompanyMergePersistenceOutcome.Success(command.caseId, command.expectedRevision + 1L)
     }
