@@ -37,6 +37,28 @@ class CompanyMergeExpiryPersistenceAdapterTest {
     }
 
     @Test
+    fun `기한 직전 나노초는 후보 조회에서 정각으로 반올림하지 않는다`() {
+        val fixture = insertFixture("REVIEW_PENDING", NOW, reviewRequested = false)
+        assertThat(expiry.expireNext(NOW.minusNanos(1))).isFalse()
+        assertThat(timestamp("SELECT decision_due_at FROM company_merge_cases WHERE id=?", fixture.caseId)).isEqualTo(NOW)
+        assertThat(expiry.expireNext(NOW)).isTrue()
+    }
+
+    @Test
+    fun `늦은 문서 시각은 사건 회사 문서와 job의 정리 시작에 함께 적용한다`() {
+        val fixture = insertFixture("REVIEW_PENDING", NOW, reviewRequested = false, document = true)
+        val documentTime = NOW.plusSeconds(1)
+        jdbc.update("UPDATE company_documents SET updated_at=? WHERE company_id=?", documentTime, fixture.sourceCompanyId)
+        assertThat(expiry.expireNext(NOW)).isTrue()
+        assertThat(timestamp("SELECT cleanup_started_at FROM company_merge_cases WHERE id=?", fixture.caseId)).isEqualTo(documentTime)
+        assertThat(timestamp("SELECT deleted_at FROM companies WHERE id=?", fixture.sourceCompanyId)).isEqualTo(documentTime)
+        assertThat(
+            timestamp("SELECT deleted_at FROM company_documents WHERE company_id=?", fixture.sourceCompanyId),
+        ).isEqualTo(documentTime)
+        assertThat(timestamp("SELECT created_at FROM company_merge_cleanup_jobs WHERE case_id=?", fixture.caseId)).isEqualTo(documentTime)
+    }
+
+    @Test
     fun `신청하지 않은 회사는 기한에 즉시 닫고 문서 정리와 job과 알림을 한 번만 예약한다`() {
         val fixture = insertFixture("REVIEW_PENDING", NOW, reviewRequested = false, document = true, invitation = true)
 
@@ -268,8 +290,8 @@ class CompanyMergeExpiryPersistenceAdapterTest {
                 """
                 INSERT INTO companies(
                     type,company_name,business_number,representative_name,verification_status,logo_url,zip_code,
-                    base_address,detail_address,employee_scale,established_year,website,phone,preferred_bid_notice_amount_range
-                ) VALUES ('CONSTRUCTION',?,?,?,? ,?,?,?,?,?,?,?,?,?) RETURNING id
+                    base_address,detail_address,employee_scale,established_year,website,phone,preferred_bid_notice_amount_range,created_at,updated_at
+                ) VALUES ('CONSTRUCTION',?,?,?,? ,?,?,?,?,?,?,?,?,?,?,?) RETURNING id
                 """.trimIndent(),
                 Long::class.java,
                 name,
@@ -285,6 +307,8 @@ class CompanyMergeExpiryPersistenceAdapterTest {
                 "https://example.com".takeIf { profile },
                 "02-0000-0000".takeIf { profile },
                 "ANY".takeIf { profile },
+                NOW.minusDays(10),
+                NOW.minusDays(10),
             ),
         )
 

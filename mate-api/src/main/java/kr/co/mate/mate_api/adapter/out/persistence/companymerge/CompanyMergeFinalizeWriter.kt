@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companymerge
 
+import kr.co.mate.mate_api.adapter.out.persistence.companymembership.membershipinvitation.invitationRecipientsScope
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
 import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvitation.CompanyMembershipInvitationPort
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
@@ -20,6 +21,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_IDENTITIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_INVITATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_PERMISSIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_CASES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_MEMBER_DECISIONS
@@ -30,6 +32,7 @@ import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 
@@ -142,8 +145,69 @@ class CompanyMergeFinalizeWriter(
                 readExtras(command.caseId),
             ) ?: return CompanyMergePersistenceOutcome.InvalidDecision
 
+        val crossCompany = case.type == CompanyMergeCaseType.CROSS_COMPANY.name
+        val approvedAccountIds =
+            prepared.plans
+                .filter { it.status == CompanyMergeMemberDecisionStatus.APPROVED }
+                .mapTo(linkedSetOf()) { it.sourceMembership.accountId }
+        val approvedEmails = if (crossCompany) approvedEmails(approvedAccountIds) else emptySet()
+        val changedCompanyIds =
+            if (crossCompany) {
+                // 수동 설정 writer는 source 값이 있고 target 값이 없을 때만 target 회사를 갱신한다.
+                // 이미 잠근 회사의 동일 조건으로 실제 복사 대상만 시각 하한에 포함한다.
+                if (
+                    case.manualSettingsDecision == CompanyMergeManualSettingsDecision.TRANSFER.name &&
+                    lockedCompanies.getValue(requireNotNull(case.sourceCompanyId)).preferredBidNoticeAmountRange != null &&
+                    lockedCompanies.getValue(command.verifiedCompanyId).preferredBidNoticeAmountRange == null
+                ) {
+                    companyIds
+                } else {
+                    listOf(requireNotNull(case.sourceCompanyId))
+                }
+            } else {
+                emptyList()
+            }
+        // 현재 최종화에 실제 필요한 동의만 하한에 포함한다. case 잠금이 승인 갱신도 직렬화한다.
+        val usedApprovalAt =
+            if (existingRepresentativeCount > 0 && selectedRepresentativeIds.isNotEmpty() && approvalValid) {
+                dsl
+                    .select(COMPANY_MERGE_REPRESENTATIVE_APPROVALS.CREATED_AT)
+                    .from(COMPANY_MERGE_REPRESENTATIVE_APPROVALS)
+                    .where(COMPANY_MERGE_REPRESENTATIVE_APPROVALS.CASE_ID.eq(command.caseId))
+                    .fetchOne(COMPANY_MERGE_REPRESENTATIVE_APPROVALS.CREATED_AT)
+            } else {
+                null
+            }
+        // 회사 잠금으로 보호된 이전 대상과 이미 잠근 결정·소속보다 이른 종료 시각을 만들지 않는다.
+        val now =
+            dsl.mergeOwnedWriteTime(
+                changedCompanyIds,
+                case.writeTime(
+                    command.now,
+                    usedApprovalAt,
+                    *decisions.flatMap { listOf(it.createdAt, it.updatedAt, it.decidedAt) }.toTypedArray(),
+                ),
+                membershipScope = COMPANY_MEMBERSHIPS.ID.`in`(sourceMemberships.keys),
+                invitationScope =
+                    if (crossCompany) {
+                        COMPANY_MEMBERSHIP_INVITATIONS.COMPANY_ID
+                            .eq(case.sourceCompanyId)
+                            .or(invitationRecipientsScope(command.verifiedCompanyId, approvedAccountIds, approvedEmails))
+                    } else {
+                        DSL.falseCondition()
+                    },
+                identityScope =
+                    if (crossCompany) {
+                        BUSINESS_IDENTITIES.BUSINESS_NUMBER
+                            .eq(case.businessNumber)
+                            .and(BUSINESS_IDENTITIES.VERIFIED_COMPANY_ID.eq(case.verifiedCompanyId))
+                            .and(BUSINESS_IDENTITIES.UNVERIFIED_COMPANY_ID.eq(case.sourceCompanyId))
+                    } else {
+                        DSL.falseCondition()
+                    },
+            )
         // 이 지점부터는 검증 실패를 반환하지 않는다. 저장 실패는 예외로 transaction 전체를 되돌린다.
-        val applied = membershipTransfer.apply(case, prepared, command.actorAccountId, command.now)
+        val applied = membershipTransfer.apply(case, prepared, command.actorAccountId, now)
         if (case.type == CompanyMergeCaseType.CROSS_COMPANY.name) {
             // 다른 회사끼리 합치는 경우에만 선택한 설정을 옮기고 초대와 원본 회사를 종료한다.
             if (case.manualSettingsDecision == CompanyMergeManualSettingsDecision.TRANSFER.name) {
@@ -151,14 +215,14 @@ class CompanyMergeFinalizeWriter(
                     requireNotNull(case.sourceCompanyId),
                     requireNotNull(case.verifiedCompanyId),
                     command.actorAccountId,
-                    command.now,
+                    now,
                 )
             }
-            cancelCrossCompanyInvitations(case, applied.approvedAccountIds, command.actorAccountId, command.now)
-            deleteSourceCompany(case, command.now)
+            cancelCrossCompanyInvitations(case, approvedAccountIds, approvedEmails, command.actorAccountId, now)
+            deleteSourceCompany(case, now)
         }
         // 실제 이전 인원 수와 완료 시각을 case에 기록해 재요청도 같은 완료 결과를 받게 한다.
-        finalizeCase(case, command, applied.approvedMemberCount)
+        finalizeCase(case, command.copy(now = now), applied.approvedMemberCount)
         // FINALIZED를 먼저 기록해야 같은 transaction의 count에서 방금 승인 반영한 소속도 포함된다.
         // 회사 잠금을 유지한 채 검사하고 예외를 전파해 모든 이전·완료 기록을 함께 rollback한다.
         if (memberships.countActiveAdmins(command.verifiedCompanyId) < 1) {
@@ -250,25 +314,29 @@ class CompanyMergeFinalizeWriter(
             .and(COMPANY_POSITIONS.TYPE.eq("REPRESENTATIVE"))
             .fetchOne(0, Int::class.java) ?: 0
 
+    /** 승인된 계정의 저장 이메일을 한 번 읽어 시각 조회와 실제 초대 취소에 같은 수신자 집합을 전달한다. */
+    private fun approvedEmails(accountIds: Set<Long>): Set<String> =
+        if (accountIds.isEmpty()) {
+            emptySet()
+        } else {
+            dsl
+                .select(ACCOUNTS.EMAIL)
+                .from(ACCOUNTS)
+                .where(ACCOUNTS.ID.`in`(accountIds))
+                .fetchSet(ACCOUNTS.EMAIL)
+                .filterNotNull()
+                .toSet()
+        }
+
+    /** 동일한 승인 계정·이메일 집합으로 원본 대기 초대 전체와 인증 회사의 해당 수신자 초대를 취소한다. */
     private fun cancelCrossCompanyInvitations(
         case: CompanyMergeCasesRecord,
         approvedAccountIds: Set<Long>,
+        approvedEmails: Set<String>,
         canceledByAccountId: Long,
         now: OffsetDateTime,
     ) {
         invitations.cancelPendingByCompany(requireNotNull(case.sourceCompanyId), canceledByAccountId, now)
-        val approvedEmails =
-            if (approvedAccountIds.isEmpty()) {
-                emptySet()
-            } else {
-                dsl
-                    .select(ACCOUNTS.EMAIL)
-                    .from(ACCOUNTS)
-                    .where(ACCOUNTS.ID.`in`(approvedAccountIds))
-                    .fetchSet(ACCOUNTS.EMAIL)
-                    .filterNotNull()
-                    .toSet()
-            }
         invitations.cancelPendingByCompanyForRecipients(
             requireNotNull(case.verifiedCompanyId),
             approvedAccountIds,

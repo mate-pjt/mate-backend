@@ -52,6 +52,15 @@ interface CompanyMembershipInvitationPort {
         completedAt: OffsetDateTime,
     ): Int
 
+    /**
+     * 회사의 대기 초대 중 계정 또는 이메일로 지정한 수신자에 해당하는 초대를 취소한다.
+     * @param companyId 초대를 보낸 회사 ID
+     * @param accountIds 취소 대상 수신자 계정 ID 집합
+     * @param normalizedEmails 같은 대상의 정규화 이메일 집합. 계정 또는 이메일 중 하나가 일치하면 포함한다
+     * @param canceledByAccountId 취소 이력에 기록할 실행자 계정 ID
+     * @param completedAt 취소·완료·수정 이력에 함께 저장할 사건 시각
+     * @return 취소한 대기 초대 수. 두 수신자 집합이 비었거나 일치하는 대기 초대가 없으면 0
+     */
     fun cancelPendingByCompanyForRecipients(
         companyId: Long,
         accountIds: Set<Long>,

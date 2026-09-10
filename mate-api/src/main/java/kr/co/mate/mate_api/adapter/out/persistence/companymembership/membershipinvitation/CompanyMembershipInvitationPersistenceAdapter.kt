@@ -285,12 +285,8 @@ class CompanyMembershipInvitationPersistenceAdapter(
         completedAt: OffsetDateTime,
     ): Int {
         if (accountIds.isEmpty() && normalizedEmails.isEmpty()) return 0
-        val recipient =
-            COMPANY_MEMBERSHIP_INVITATIONS.INVITED_ACCOUNT_ID
-                .`in`(accountIds)
-                .or(COMPANY_MEMBERSHIP_INVITATIONS.INVITED_EMAIL.`in`(normalizedEmails))
         return cancelPending(
-            COMPANY_MEMBERSHIP_INVITATIONS.COMPANY_ID.eq(companyId).and(recipient),
+            invitationRecipientsScope(companyId, accountIds, normalizedEmails),
             canceledByAccountId,
             completedAt,
         )

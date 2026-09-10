@@ -21,6 +21,8 @@ import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistration
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -56,6 +58,34 @@ class CompanyMergeContactPersistenceAdapterTest {
     @BeforeEach
     fun setUp() {
         jdbc.execute("TRUNCATE TABLE companies, accounts RESTART IDENTITY CASCADE")
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = [-1000, 0])
+    fun `lagging appeal uses stored lower bound and cannot cross fixed deadline`(nanos: Long) {
+        val f = insertFixture(rejected = true, revision = 3L)
+        jdbc.update(
+            "INSERT INTO company_membership_permissions(membership_id,permission_code,created_at) VALUES (?,?,?)",
+            f.sourceMembershipId,
+            CompanyPermission.COMPANY_APPEAL_SUBMIT.name,
+            NOW,
+        )
+        val due = jdbc.queryForObject("SELECT appeal_due_at FROM company_merge_cases WHERE id=?", OffsetDateTime::class.java, f.caseId)!!
+        jdbc.update("UPDATE company_merge_cases SET updated_at=? WHERE id=?", due.plusNanos(nanos), f.caseId)
+        val before = jdbc.queryForMap("SELECT * FROM company_merge_cases WHERE id=?", f.caseId)
+        val result = contacts.submit(command(f, CompanyMergeContactType.APPEAL, 3L).copy(now = NOW.minusDays(2)))
+        if (nanos == 0L) {
+            assertThat(result).isEqualTo(CompanyMergeContactPersistenceOutcome.StateConflict)
+            assertThat(jdbc.queryForMap("SELECT * FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(before)
+        } else {
+            assertThat(result).isEqualTo(CompanyMergeContactPersistenceOutcome.Success(f.caseId, 4L))
+            assertThat(
+                jdbc.queryForObject("SELECT appeal_submitted_at FROM company_merge_cases WHERE id=?", OffsetDateTime::class.java, f.caseId),
+            ).isEqualTo(due.plusNanos(nanos))
+        }
+        assertThat(
+            jdbc.queryForObject("SELECT appeal_due_at FROM company_merge_cases WHERE id=?", OffsetDateTime::class.java, f.caseId),
+        ).isEqualTo(due)
     }
 
     @Test

@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistrationdispute
 
+import kr.co.mate.mate_api.adapter.out.persistence.companymerge.mergeOwnedWriteTime
+import kr.co.mate.mate_api.adapter.out.persistence.companymerge.writeTime
 import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvitation.CompanyMembershipInvitationPort
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
@@ -21,15 +23,24 @@ internal class CompanyRegistrationDisputeCancellationWriter(
     private val dsl: DSLContext,
     private val invitations: CompanyMembershipInvitationPort,
 ) {
+    /**
+     * 이미 잠긴 두 회사와 사건의 인증 취소·원본 복구를 같은 transaction에 저장한다.
+     * 기존 순서로 하위 행을 잠근 후 선행 기록보다 이르지 않은 시각을 종료 기록에 공유한다.
+     * @param case 호출자가 잠근 이의제기 사건
+     * @param expectedRevision 운영 판정이 확인한 현재 사건 revision
+     * @param requestedAt 판정 이력의 유효 시각
+     * @throws IllegalStateException identity 복구나 회사·사건 종료가 실패하면 전체 transaction을 되돌린다
+     */
     fun cancel(
         case: CompanyMergeCasesRecord,
         expectedRevision: Long,
-        now: OffsetDateTime,
+        requestedAt: OffsetDateTime,
     ) {
         val verifiedCompanyId = requireNotNull(case.verifiedCompanyId)
         val sourceCompanyId = requireNotNull(case.sourceCompanyId)
         val initiatorAccountId = requireNotNull(case.initiatedByAccountId)
         lockOwnedRows(case, verifiedCompanyId, sourceCompanyId)
+        val now = dsl.mergeOwnedWriteTime(listOf(verifiedCompanyId), case.writeTime(requestedAt))
         invitations.cancelPendingByCompany(verifiedCompanyId, initiatorAccountId, now)
         dsl
             .update(COMPANY_MEMBERSHIPS)
