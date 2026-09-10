@@ -11,15 +11,19 @@ import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMem
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMemberReadModel
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeAccessState
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import java.time.OffsetDateTime
@@ -91,6 +95,45 @@ class CompanyTeamMemberQueryServiceTest {
         assertThat(representative.canAppointSelfRepresentative).isFalse()
         assertThat(representative.canSelfDemote).isTrue()
         assertThat(representative.canLeave).isFalse()
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "AGENT,VIEWER,CUSTOM,true,false,false",
+        "AGENT,AGENT,CUSTOM,false,true,false",
+        "AGENT,ADMIN,CUSTOM,false,false,false",
+        "AGENT,ADMIN,REPRESENTATIVE,false,false,false",
+        "ADMIN,ADMIN,CUSTOM,false,true,false",
+        "ADMIN,ADMIN,REPRESENTATIVE,false,true,false",
+        "ADMIN,VIEWER,CUSTOM,true,true,false",
+        "AGENT,VIEWER,CUSTOM,false,false,true",
+    )
+    fun `permission edit preserves rank action leaf and approval boundaries`(
+        actorPreset: CompanyPermissionPreset,
+        targetPreset: CompanyPermissionPreset,
+        positionType: CompanyPositionType,
+        direct: Boolean,
+        request: Boolean,
+        removeActionLeaf: Boolean,
+    ) {
+        val actorLeaves =
+            CompanyPermissionPresetRegistry.permissionsFor(actorPreset).toSet() + CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE
+        val actorPermissions =
+            CompanyPermissionSet.of(
+                if (removeActionLeaf) actorLeaves - CompanyPermission.COMPANY_MEMBER_PERMISSION_MANAGE else actorLeaves,
+            )
+        `when`(actors.loadActiveForRead(ACTOR_ACCOUNT_ID, COMPANY_ID))
+            .thenReturn(CompanyMembershipReadActor(actor().copy(permissions = actorPermissions), CompanyMergeAccessState.NORMAL))
+        `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(
+            member().copy(
+                permissions = CompanyPermissionPresetRegistry.permissionsFor(targetPreset),
+                positionType = positionType,
+            ),
+        )
+        val capabilities = service.get(CompanyTeamMemberDetailQuery(ACTOR_ACCOUNT_ID, COMPANY_ID, MEMBERSHIP_ID)).capabilities
+        assertThat(capabilities.canChangePermissions).isEqualTo(direct)
+        assertThat(capabilities.canRequestPermissionChange).isEqualTo(request)
+        assertThat(capabilities.canSelfDemote).isFalse()
     }
 
     private fun actor() =
