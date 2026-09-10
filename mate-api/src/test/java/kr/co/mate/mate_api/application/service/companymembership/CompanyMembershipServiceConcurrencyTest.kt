@@ -19,21 +19,27 @@ import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyPositionErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Import(TestcontainersConfiguration::class)
+@Import(TestcontainersConfiguration::class, CompanyMembershipServiceConcurrencyTest.FixtureClockConfiguration::class)
 class CompanyMembershipServiceConcurrencyTest {
     @Autowired
     private lateinit var useCase: CompanyMembershipCommandUseCase
@@ -199,21 +205,73 @@ class CompanyMembershipServiceConcurrencyTest {
                 outcomes.any { it is DeletedCompanyPositionResult } &&
                     outcomes.contains(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_FOUND)
             assertThat(assignmentWon || deletionWon).isTrue()
-            assertThat(
-                jdbc.queryForObject(
-                    """
-                    SELECT COUNT(*)
-                    FROM company_memberships membership
-                    JOIN company_positions position ON position.id = membership.position_id
-                    WHERE membership.status = 'ACTIVE' AND position.deleted_at IS NOT NULL
-                    """.trimIndent(),
-                    Int::class.java,
-                ),
-            ).isZero()
+            assertNoActiveMembershipOnDeletedPosition()
         } finally {
             start.countDown()
             executor.shutdownNow()
         }
+    }
+
+    @Test
+    fun `delete first succeeds with coherent timestamps and later assignment preserves the original membership`() {
+        val companyId = insertCompany("1000000023")
+        insertPosition(companyId, CompanyPositionType.REPRESENTATIVE, "대표자")
+        val originalPositionId = insertPosition(companyId, CompanyPositionType.CUSTOM, "사원")
+        val nextPositionId = insertPosition(companyId, CompanyPositionType.CUSTOM, "대리")
+        val actorAccountId = insertAccount("delete-first-admin@example.com")
+        memberships.insert(command(actorAccountId, companyId, originalPositionId))
+        val target =
+            memberships.insert(
+                CompanyMembershipInsertCommand(
+                    insertAccount("delete-first-target@example.com"),
+                    companyId,
+                    originalPositionId,
+                    CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.VIEWER),
+                    NOW,
+                    NOW,
+                ),
+            )
+
+        val deleted = deletePosition.delete(DeleteCompanyPositionCommand(actorAccountId, companyId, nextPositionId, 1L))
+
+        assertThat(deleted.positionId).isEqualTo(nextPositionId)
+        assertThat(deleted.version).isEqualTo(2L)
+        assertThat(deleted.deletedAt.toInstant()).isEqualTo(NOW.toInstant())
+        val storedTimes =
+            jdbc.queryForObject(
+                "SELECT created_at, updated_at, deleted_at FROM company_positions WHERE id = ?",
+                { row, _ ->
+                    listOf("created_at", "updated_at", "deleted_at").map {
+                        row.getObject(it, OffsetDateTime::class.java).toInstant()
+                    }
+                },
+                nextPositionId,
+            )
+        assertThat(storedTimes).containsExactly(NOW.toInstant(), NOW.toInstant(), NOW.toInstant())
+
+        assertThatThrownBy {
+            useCase.changePosition(
+                CompanyMembershipPositionChangeCommand(actorAccountId, target.id, target.version, nextPositionId),
+            )
+        }.isInstanceOfSatisfying(MateException::class.java) {
+            assertThat(it.errorCode).isEqualTo(CompanyMembershipErrorCode.COMPANY_MEMBERSHIP_NOT_FOUND)
+        }
+        assertThat(memberships.findById(target.id)).isEqualTo(target)
+        assertNoActiveMembershipOnDeletedPosition()
+    }
+
+    private fun assertNoActiveMembershipOnDeletedPosition() {
+        assertThat(
+            jdbc.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM company_memberships membership
+                JOIN company_positions position ON position.id = membership.position_id
+                WHERE membership.status = 'ACTIVE' AND position.deleted_at IS NOT NULL
+                """.trimIndent(),
+                Int::class.java,
+            ),
+        ).isZero()
     }
 
     private fun command(
@@ -231,19 +289,23 @@ class CompanyMembershipServiceConcurrencyTest {
 
     private fun insertAccount(email: String): Long =
         jdbc.queryForObject(
-            "INSERT INTO accounts (email, status) VALUES (?, 'ACTIVE') RETURNING id",
+            "INSERT INTO accounts (email, status, created_at, updated_at) VALUES (?, 'ACTIVE', ?, ?) RETURNING id",
             Long::class.java,
             email,
+            NOW,
+            NOW,
         ) ?: error("account")
 
     private fun insertCompany(businessNumber: String = "1000000020"): Long =
         jdbc.queryForObject(
             """
-            INSERT INTO companies (type, company_name, business_number, representative_name, verification_status)
-            VALUES ('CONSTRUCTION', '동시성 회사', ?, '대표자', 'LEGACY') RETURNING id
+            INSERT INTO companies (type, company_name, business_number, representative_name, verification_status, created_at, updated_at)
+            VALUES ('CONSTRUCTION', '동시성 회사', ?, '대표자', 'LEGACY', ?, ?) RETURNING id
             """.trimIndent(),
             Long::class.java,
             businessNumber,
+            NOW,
+            NOW,
         ) ?: error("company")
 
     private fun insertPosition(
@@ -252,14 +314,24 @@ class CompanyMembershipServiceConcurrencyTest {
         name: String,
     ): Long =
         jdbc.queryForObject(
-            "INSERT INTO company_positions (company_id, type, name) VALUES (?, ?, ?) RETURNING id",
+            "INSERT INTO company_positions (company_id, type, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?) RETURNING id",
             Long::class.java,
             companyId,
             type.name,
             name,
+            NOW,
+            NOW,
         ) ?: error("position")
 
+    @TestConfiguration(proxyBeanMethods = false)
+    class FixtureClockConfiguration {
+        /** 서비스 변경 시각과 명시적으로 삽입한 fixture 시각을 같은 마이크로초 기준으로 맞춘다. */
+        @Bean
+        @Primary
+        fun fixtureClock(): Clock = Clock.fixed(NOW.toInstant(), ZoneOffset.UTC)
+    }
+
     private companion object {
-        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-24T00:00:00Z")
+        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-24T00:00:00.123456Z")
     }
 }

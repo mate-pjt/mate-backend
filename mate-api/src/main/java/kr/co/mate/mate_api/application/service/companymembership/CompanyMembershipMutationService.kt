@@ -29,6 +29,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipPositionChangeCommand as PersistencePositionChangeCommand
 
 /** Company lock 안에서 검증된 DIRECT/self/lifecycle 변경만 원자 persistence primitive로 연결한다. */
@@ -264,13 +265,22 @@ class CompanyMembershipMutationService(
         if (transactions.countActiveAdmins(companyId) < 1) throw MateException(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED)
     }
 
+    /**
+     * 회사와 소속을 잠근 채 검증한 활성 소속을 탈퇴(LEFT) 또는 내보내기(REMOVED) 상태로 저장하고 다시 읽어 반환한다.
+     * target의 가입·생성·수정 시각과 Clock 중 가장 늦은 순간을 골라 시계가 뒤로 움직여도 선행 기록보다 먼저 종료하지 않는다.
+     * 저장된 선행 시각은 이미 PostgreSQL 마이크로초 정밀도이므로 그대로 두고 Clock의 마이크로초 미만 부분만 버린다.
+     * actorId는 검증된 종료 요청 계정이며 종료 시각과 수정 시각에는 같은 값을 기록한다.
+     * 저장 중 version이 달라지거나 저장 후 회사에 관리자가 없으면 실패하여 현재 transaction을 되돌린다.
+     */
     private fun end(
         target: CompanyMembershipRecord,
         status: CompanyMembershipStatus,
         actorId: Long,
     ): CompanyMembershipResult {
-        // 검증을 마친 최종 상태만 같은 transaction에서 저장한다.
-        val now = OffsetDateTime.now(clock)
+        // 잠근 소속의 선행 기록을 보존하는 종료 시각으로 검증된 최종 상태를 저장한다.
+        val now =
+            listOf(OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS), target.joinedAt, target.createdAt, target.updatedAt)
+                .maxBy { it.toInstant() }
         if (!transactions.end(CompanyMembershipEndCommand(target.id, target.version, status, now, actorId, now))) stale()
         requireCompanyHasAdmin(target.companyId)
         return requireNotNull(queries.findById(target.id)).toResult()
