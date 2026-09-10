@@ -15,10 +15,11 @@ import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMem
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMemberReadModel
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipChangeDecision
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
-import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyMembershipChangePolicy
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyMembershipSelfChangePolicy
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
+import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -96,9 +97,15 @@ class CompanyTeamMemberQueryService(
         val targetIsAdmin = policy.isAdmin(permissions)
         val directPositionChange =
             policy.classifyPositionChange(actorPermissions, permissions, positionType) == CompanyMembershipChangeDecision.DIRECT
+        // 최소 VIEWER를 최종 후보로 기존 정책에 넘겨 직접 편집 가능한 선택지가 있는지 확인한다.
+        // 기존 대상 권한을 그대로 부여할 수 있는지는 진입 조건이 아니며 선택한 최종 집합은 저장 시 다시 검사한다.
         val directPermissionChange =
-            policy.classifyPermissionChange(actorPermissions, permissions, positionType, permissions) ==
-                CompanyMembershipChangeDecision.DIRECT
+            policy.classifyPermissionChange(
+                actorPermissions,
+                permissions,
+                positionType,
+                CompanyPermissionSet.of(CompanyPermissionPresetRegistry.viewerPermissions),
+            ) == CompanyMembershipChangeDecision.DIRECT
         val targetChangeDecision = policy.classifyPositionChange(actorPermissions, permissions, positionType)
         val actorIsAdmin = policy.isAdmin(actorPermissions)
         val canRequestTargetChange = targetChangeDecision == CompanyMembershipChangeDecision.TARGET_APPROVAL_REQUIRED
@@ -139,7 +146,7 @@ class CompanyTeamMemberQueryService(
                         !isSelf && CompanyPermission.COMPANY_MEMBER_PROFILE_EDIT in actorPermissions && directPositionChange,
                     canRemove =
                         !isSelf && CompanyPermission.COMPANY_MEMBER_REMOVE in actorPermissions && directPositionChange && canEnd,
-                    canSelfDemote = isSelf && targetIsAdmin && (activeAdminCount > 1 || positionType == CompanyPositionType.REPRESENTATIVE),
+                    canSelfDemote = isSelf && selfChanges.canStartSelfDemotion(permissions, positionType, activeAdminCount),
                     canLeave = isSelf && canEnd,
                     canRequestPermissionChange =
                         !isSelf &&
