@@ -51,6 +51,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPat
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 @SpringBootTest
@@ -325,8 +326,17 @@ class CompanyMergeRepresentativeEligibilityIntegrationTest {
         return issuer.issue(AccessTokenIssueCommand(accountId, id, now)).value
     }
 
-    /** 최종화된 회사에 다음 미인증 회사가 신청한 초기 사건을 마련한다. 동의 자체는 실제 use case로 처리한다. */
+    /**
+     * 최종화된 회사에 다음 미인증 회사가 신청한 사건을 마련한다.
+     * 준비 시각은 실제 서비스에 주입된 Clock에서 한 번 얻어 공유하며 DB와의 시각 차이로 순서가 뒤집히지 않게 한다.
+     * PostgreSQL 저장 시 미래로 반올림되지 않도록 마이크로초 아래 정밀도는 버린다.
+     * 검토자의 새 회사 구성원 편입 승인은 실제 use case로 처리해 새 사건의 대표자 승인 흐름을 검증할 수 있게 한다.
+     *
+     * @param f 최종화된 대상 회사와 검토자 정보를 가진 기존 사건의 테스트 데이터
+     * @return 새 원본 회사와 구성원이 연결되고 해당 구성원의 편입이 승인된 다음 사건의 테스트 데이터
+     */
     private fun nextCase(f: AdminRetentionFixture): AdminRetentionFixture {
+        val now = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS)
         val source =
             requireNotNull(
                 jdbc.queryForObject(
@@ -358,8 +368,8 @@ class CompanyMergeRepresentativeEligibilityIntegrationTest {
                     source,
                     position,
                     CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.ADMIN),
-                    OffsetDateTime.now(clock),
-                    OffsetDateTime.now(clock),
+                    now,
+                    now,
                 ),
             )
         val case =
@@ -371,8 +381,8 @@ class CompanyMergeRepresentativeEligibilityIntegrationTest {
                         "review_requested_by_account_id,review_requested_by_membership_id,review_requested_at," +
                         "manual_settings_decision,created_at,updated_at,decision_due_at) " +
                         "VALUES " +
-                        "('4900000001','CROSS_COMPANY','REVIEW_PENDING',?,?,?,?,?,?,CURRENT_TIMESTAMP,'SKIP'," +
-                        "CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP + INTERVAL '30 days') RETURNING id",
+                        "('4900000001','CROSS_COMPANY','REVIEW_PENDING',?,?,?,?,?,?,?,'SKIP'," +
+                        "?,?,?) RETURNING id",
                     Long::class.java,
                     f.target,
                     source,
@@ -380,19 +390,25 @@ class CompanyMergeRepresentativeEligibilityIntegrationTest {
                     f.reviewer.id,
                     account,
                     membership.id,
+                    now,
+                    now,
+                    now,
+                    now.plusDays(30),
                 ),
             )
         jdbc.update(
             "INSERT INTO " +
                 "company_merge_member_decisions(case_id,verified_company_id,source_company_id,source_membership_id," +
                 "source_account_id,source_position_id,source_position_type,source_position_name,decision,created_at,updated_at) " +
-                "VALUES (?,?,?,?,?,?,'CUSTOM','직원','PENDING',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                "VALUES (?,?,?,?,?,?,'CUSTOM','직원','PENDING',?,?)",
             case,
             f.target,
             source,
             membership.id,
             account,
             position,
+            now,
+            now,
         )
         jdbc.update(
             "UPDATE company_merge_cases SET review_opened_at=review_requested_at, review_open_origin='SOURCE_REQUEST' WHERE id=?",

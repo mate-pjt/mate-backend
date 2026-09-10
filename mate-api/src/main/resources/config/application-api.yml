@@ -11,6 +11,8 @@ spring:
       request-timeout: ${MATE_HTTP_ASYNC_REQUEST_TIMEOUT:5m}
 
 mate:
+  admin-notification:
+    scheduler-enabled: ${MATE_ADMIN_NOTIFICATION_SCHEDULER_ENABLED:true}
   matched-bid-email:
     # 공개 시각 writer와 migration 배포 확인 후 명시적으로 활성화한다.
     scheduler-enabled: ${MATE_MATCHED_BID_EMAIL_SCHEDULER_ENABLED:false}
@@ -269,6 +271,8 @@ spring:
     activate:
       on-profile: "test"
 mate:
+  admin-notification:
+    scheduler-enabled: false
   matched-bid-email:
     scheduler-enabled: false
   bid-deadline-reminder:
