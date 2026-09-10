@@ -31,11 +31,12 @@ class CompanyMergeExpiryPersistenceAdapter(
     @Transactional
     override fun expireNext(now: OffsetDateTime): Boolean {
         // 기존 mutation 경로와 같은 company -> case 순서로 잠근 뒤 공용 cleanup-start 경계에 전이를 위임한다.
-        val candidate = findCandidate(now) ?: return false
+        val candidate = findCandidate(CompanyMergeWriteTime.resolve(now)) ?: return false
         val sourceCompanyId = requireNotNull(candidate.sourceCompanyId)
         if (!lockActiveSourceCompany(sourceCompanyId)) return false
         val case = lockCase(requireNotNull(candidate.id)) ?: return false
         if (case.sourceCompanyId != sourceCompanyId) return false
+        val effectiveAt = case.writeTime(now)
         // 응답과 같은 행 잠금 아래 무응답을 재확인한다. 이 분기는 검토 개시와 알림만 저장한다.
         if (proposalPolicy.canOpenAfterTimeout(
                 enumValueOf(requireNotNull(case.type)),
@@ -44,20 +45,20 @@ class CompanyMergeExpiryPersistenceAdapter(
                 case.proposedAt,
                 case.proposalResponseDueAt,
                 case.proposalResponseDecision?.let { CompanyMergeProposalResponseDecision.valueOf(it) },
-                now,
+                effectiveAt,
             )
         ) {
-            openReview(case, now)
+            openReview(case, effectiveAt)
             return true
         }
-        if (!isDue(case, now)) return false
+        if (!isDue(case, effectiveAt)) return false
         return cleanupStarter.start(
             StartCompanyMergeCleanupCommand(
                 requireNotNull(case.id),
                 sourceCompanyId,
                 requireNotNull(case.revision),
                 requireNotNull(case.initiatedByAccountId),
-                now,
+                effectiveAt,
             ),
         )
     }

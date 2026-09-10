@@ -33,6 +33,7 @@ class CompanyMergeContactPersistenceAdapter(
         replay(command)?.let { return it }
         if (!lockActiveCompany(command.sourceCompanyId)) return CompanyMergeContactPersistenceOutcome.NotFound
         val case = lockCase(command.caseId) ?: return CompanyMergeContactPersistenceOutcome.NotFound
+        val now = case.writeTime(command.now)
         if (case.sourceCompanyId != command.sourceCompanyId) return CompanyMergeContactPersistenceOutcome.NotFound
         replay(command)?.let { return it }
         val membershipId =
@@ -41,7 +42,7 @@ class CompanyMergeContactPersistenceAdapter(
         if (command.type == CompanyMergeContactType.APPEAL && case.revision != command.expectedRevision) {
             return CompanyMergeContactPersistenceOutcome.RevisionConflict
         }
-        if (!allowed(case, command)) return CompanyMergeContactPersistenceOutcome.StateConflict
+        if (!allowed(case, command.copy(now = now))) return CompanyMergeContactPersistenceOutcome.StateConflict
 
         // 동일 거절의 이의는 잠금과 REJECTED/revision 전이로 한 번만 접수하고 과거 연락은 그대로 보존한다.
         val resultingRevision =
@@ -51,9 +52,9 @@ class CompanyMergeContactPersistenceAdapter(
                         .update(COMPANY_MERGE_CASES)
                         .set(COMPANY_MERGE_CASES.STATUS, CompanyMergeCaseStatus.APPEAL_SUBMITTED.name)
                         .set(COMPANY_MERGE_CASES.APPEAL_SUBMITTED_BY_ACCOUNT_ID, command.actorAccountId)
-                        .set(COMPANY_MERGE_CASES.APPEAL_SUBMITTED_AT, command.now)
+                        .set(COMPANY_MERGE_CASES.APPEAL_SUBMITTED_AT, now)
                         .set(COMPANY_MERGE_CASES.REVISION, command.expectedRevision + 1L)
-                        .set(COMPANY_MERGE_CASES.UPDATED_AT, command.now)
+                        .set(COMPANY_MERGE_CASES.UPDATED_AT, now)
                         .where(COMPANY_MERGE_CASES.ID.eq(command.caseId))
                         .and(COMPANY_MERGE_CASES.REVISION.eq(command.expectedRevision))
                         .and(COMPANY_MERGE_CASES.STATUS.eq(CompanyMergeCaseStatus.REJECTED.name))
@@ -73,7 +74,7 @@ class CompanyMergeContactPersistenceAdapter(
             .set(COMPANY_MERGE_CONTACTS.IDEMPOTENCY_KEY, command.idempotencyKey)
             .set(COMPANY_MERGE_CONTACTS.REQUEST_HASH, command.requestHash)
             .set(COMPANY_MERGE_CONTACTS.MESSAGE, command.message)
-            .set(COMPANY_MERGE_CONTACTS.CREATED_AT, command.now)
+            .set(COMPANY_MERGE_CONTACTS.CREATED_AT, now)
             .execute()
         notificationWriter.notifyReviewers(
             command.caseId,
@@ -83,7 +84,7 @@ class CompanyMergeContactPersistenceAdapter(
             } else {
                 AccountNotificationType.COMPANY_MERGE_INQUIRY_RECEIVED
             },
-            command.now,
+            now,
             eventRevision = resultingRevision.takeIf { command.type == CompanyMergeContactType.APPEAL },
         )
         return CompanyMergeContactPersistenceOutcome.Success(command.caseId, resultingRevision)

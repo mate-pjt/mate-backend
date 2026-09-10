@@ -1,9 +1,16 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.companymerge.CompanyMergeMemberReviewDecision
+import kr.co.mate.mate_api.application.port.input.companymerge.DecideCompanyMergeMemberCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyProfileAdminRefreshRunCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyProfileAdminRefreshRunUseCase
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.CurrentCompanyBidNoticeFilterSourceQueryPort
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCommandPersistencePort
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergePersistenceOutcome
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeProposalPersistencePort
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeQueryPort
+import kr.co.mate.mate_api.application.port.out.companymerge.RespondToCompanyMergeProposalPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepClaim
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentTargetBusinessNumber
 import kr.co.mate.mate_api.application.port.out.companyprofile.PublicProcurementPerformanceResult
@@ -15,6 +22,7 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnve
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterVerifiedCompanyPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistencePort
+import kr.co.mate.mate_api.application.service.companymerge.CompanyMergeReviewService
 import kr.co.mate.mate_api.application.service.companyprofile.enrichment.CompanyProfileEnrichmentStepCommitResult
 import kr.co.mate.mate_api.application.service.companyprofile.enrichment.CompanyProfileEnrichmentStepExecution
 import kr.co.mate.mate_api.application.service.companyprofile.enrichment.CompleteCompanyProfileEnrichmentStepService
@@ -23,6 +31,7 @@ import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboar
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponseDecision
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
 import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPerformanceValue
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
@@ -49,6 +58,7 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.math.BigInteger
+import java.time.Clock
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -86,6 +96,12 @@ class CompanyRegistrationPersistenceAdapterTest {
 
     @Autowired
     private lateinit var performancePeriodTransactionService: PublicProcurementPerformancePeriodTransactionService
+
+    @Autowired private lateinit var mergeCommands: CompanyMergeCommandPersistencePort
+
+    @Autowired private lateinit var mergeQueries: CompanyMergeQueryPort
+
+    @Autowired private lateinit var mergeProposals: CompanyMergeProposalPersistencePort
 
     private val digester = CompanyOnboardingRequestDigester()
 
@@ -1842,6 +1858,65 @@ class CompanyRegistrationPersistenceAdapterTest {
             start.countDown()
             executor.shutdownNow()
         }
+    }
+
+    @Test
+    fun mergeReviewUsesPersistedTimeAfterRealRegistrationWithLaggingClock() {
+        val owner = prepareNumberRegistration("clock-source@example.com")
+        val source = unverifiedPort.register(unverifiedCommand(owner)) as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal = insertAcceptedProposal("clock-verifier@example.com")
+        val target =
+            port.register(
+                command(
+                    proposal,
+                    conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+                    conflictProtectionDueAt = OffsetDateTime.now().plusDays(7),
+                ),
+            ) as CompanyRegistrationPersistenceOutcome.Registered
+        val caseId = requireNotNull(target.conflict).caseId
+        val createdAt =
+            jdbcTemplate.queryForObject(
+                "SELECT created_at FROM company_merge_cases WHERE id=?",
+                OffsetDateTime::class.java,
+                caseId,
+            )!!
+        val openedAt = createdAt.plusSeconds(1)
+        val opened =
+            mergeProposals.respond(
+                RespondToCompanyMergeProposalPersistenceCommand(
+                    owner.accountId,
+                    source.companyId,
+                    caseId,
+                    requireNotNull(target.conflict).revision,
+                    CompanyMergeProposalResponseDecision.ACCEPT,
+                    null,
+                    openedAt,
+                ),
+            ) as CompanyMergePersistenceOutcome.Success
+        // 실제 등록은 DB 시각으로 생성한다. 실제 검토 서비스만 느린 Clock으로 호출해 혼용을 결정적으로 재현한다.
+        val lagging =
+            CompanyMergeReviewService(mergeCommands, mergeQueries, Clock.fixed(createdAt.minusSeconds(1).toInstant(), createdAt.offset))
+        val result =
+            lagging.decideMember(
+                DecideCompanyMergeMemberCommand(
+                    proposal.accountId,
+                    target.companyId,
+                    caseId,
+                    source.membershipId,
+                    opened.revision,
+                    CompanyMergeMemberReviewDecision.REJECT,
+                    null,
+                ),
+            )
+        assertThat(result.revision).isEqualTo(opened.revision + 1)
+        val timestamps =
+            jdbcTemplate.queryForMap(
+                "SELECT c.created_at,c.updated_at,d.decided_at FROM company_merge_cases c " +
+                    "JOIN company_merge_member_decisions d ON d.case_id=c.id WHERE c.id=?",
+                caseId,
+            )
+        assertThat((timestamps["updated_at"] as java.sql.Timestamp).toInstant()).isEqualTo(openedAt.toInstant())
+        assertThat((timestamps["decided_at"] as java.sql.Timestamp).toInstant()).isEqualTo(openedAt.toInstant())
     }
 
     @Test

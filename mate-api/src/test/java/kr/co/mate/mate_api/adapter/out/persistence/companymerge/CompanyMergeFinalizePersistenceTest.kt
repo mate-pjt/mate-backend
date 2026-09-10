@@ -24,9 +24,14 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeManualSettingsDecisio
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDraft
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.jooq.DSLContext
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.mockito.Mockito.doThrow
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.eq
+import org.mockito.Mockito.doAnswer
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -49,6 +54,8 @@ class CompanyMergeFinalizePersistenceTest {
 
     @Autowired private lateinit var jdbc: JdbcTemplate
 
+    @Autowired private lateinit var dsl: DSLContext
+
     @MockitoBean
     private lateinit var manualSettingsTransfer: CompanyMergeManualSettingsTransferWriter
 
@@ -56,6 +63,247 @@ class CompanyMergeFinalizePersistenceTest {
     fun setUp() {
         jdbc.execute("TRUNCATE TABLE companies, accounts RESTART IDENTITY CASCADE")
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["NO_SOURCE_VALUE", "TARGET_ALREADY_SET", "ACTUAL_COPY"])
+    fun transferTargetTimeOnlyAppliesWhenPreferenceIsCopied(boundary: String) {
+        val f = insertCase(listOf("APPROVED_VIEWER"), "TRANSFER")
+        val later = NOW.plusHours(2)
+        val sourcePreference = "ANY".takeUnless { boundary == "NO_SOURCE_VALUE" }
+        val targetPreference = "BELOW_100_MILLION".takeIf { boundary == "TARGET_ALREADY_SET" }
+        jdbc.update(
+            "UPDATE companies SET created_at=?,updated_at=?,preferred_bid_notice_amount_range=? WHERE id=?",
+            NOW,
+            NOW,
+            sourcePreference,
+            f.sourceCompanyId,
+        )
+        jdbc.update(
+            "UPDATE companies SET created_at=?,updated_at=?,preferred_bid_notice_amount_range=? WHERE id=?",
+            NOW,
+            later,
+            targetPreference,
+            f.targetCompanyId,
+        )
+        val targetBefore = jdbc.queryForMap("SELECT * FROM companies WHERE id=?", f.targetCompanyId)
+        // 실제 command adapter의 transaction-aware DSL로 원래 writer를 실행하며 이 세 경계에서만 mock을 위임한다.
+        val actualTransfer = CompanyMergeManualSettingsTransferWriter(dsl)
+        var transferAt: OffsetDateTime? = null
+        doAnswer { invocation ->
+            val now = invocation.getArgument<OffsetDateTime>(3)
+            transferAt = now
+            actualTransfer.transfer(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), now)
+            null
+        }.`when`(manualSettingsTransfer).transfer(
+            eq(f.sourceCompanyId),
+            eq(f.targetCompanyId),
+            eq(f.reviewerAccountId),
+            any(OffsetDateTime::class.java) ?: NOW,
+        )
+        assertThat(commands.finalize(FinalizeCompanyMergePersistenceCommand(f.reviewerAccountId, f.targetCompanyId, f.caseId, 1L, NOW)))
+            .isEqualTo(CompanyMergePersistenceOutcome.Success(f.caseId, 2L))
+        val expectedAt = if (boundary == "ACTUAL_COPY") later else NOW
+        assertThat(transferAt).isEqualTo(expectedAt)
+        assertThat(timestamp("SELECT finalized_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(expectedAt)
+        assertThat(timestamp("SELECT deleted_at FROM companies WHERE id=?", f.sourceCompanyId)).isEqualTo(expectedAt)
+        if (boundary == "ACTUAL_COPY") {
+            assertThat(
+                jdbc.queryForObject(
+                    "SELECT preferred_bid_notice_amount_range FROM companies WHERE id=?",
+                    String::class.java,
+                    f.targetCompanyId,
+                ),
+            ).isEqualTo(sourcePreference)
+            assertThat(timestamp("SELECT updated_at FROM companies WHERE id=?", f.targetCompanyId)).isEqualTo(later)
+        } else {
+            assertThat(jdbc.queryForMap("SELECT * FROM companies WHERE id=?", f.targetCompanyId)).isEqualTo(targetBefore)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = [-1000, 0])
+    fun independentReviewRequest_storedTimeAtDeadline_preservesExclusiveBoundary(nanos: Long) {
+        val f = insertCase(listOf("APPROVED_VIEWER"), "SKIP")
+        val actor = f.sourceAccounts.first().first
+        grant(activeMembershipId(actor, f.sourceCompanyId), CompanyPermission.COMPANY_MERGE_REQUEST)
+        clearReviewRequest(f.caseId)
+        val due = timestamp("SELECT decision_due_at FROM company_merge_cases WHERE id=?", f.caseId)
+        val stored = due.plusNanos(nanos)
+        jdbc.update("UPDATE company_merge_cases SET updated_at=? WHERE id=?", stored, f.caseId)
+        val before = independentMergeSnapshot()
+        val result = commands.request(RequestCompanyMergePersistenceCommand(actor, f.sourceCompanyId, f.caseId, 1L, null, NOW))
+        if (nanos == 0L) {
+            assertThat(result).isEqualTo(CompanyMergePersistenceOutcome.StateConflict)
+            assertThat(independentMergeSnapshot()).isEqualTo(before)
+        } else {
+            assertThat(result).isEqualTo(CompanyMergePersistenceOutcome.Success(f.caseId, 2L))
+            assertThat(timestamp("SELECT review_requested_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(stored)
+            assertThat(timestamp("SELECT updated_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(stored)
+        }
+        assertThat(timestamp("SELECT decision_due_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(due)
+    }
+
+    @Test
+    fun independentReviewDecision_laterSelectedDecision_survivesClockRollbackAndInvalidRequests() {
+        val f = insertCase(listOf("APPROVED_VIEWER"), "SKIP")
+        val member = activeMembershipId(f.sourceAccounts.first().first, f.sourceCompanyId)
+        val later = NOW.plusHours(2)
+        jdbc.update("UPDATE company_merge_member_decisions SET decided_at=?,updated_at=? WHERE case_id=?", later, later, f.caseId)
+        val command =
+            DecideCompanyMergeMembersPersistenceCommand(
+                f.reviewerAccountId,
+                f.targetCompanyId,
+                f.caseId,
+                1L,
+                CompanyMergeMemberSelection.Memberships(setOf(member)),
+                CompanyMergeMemberDecisionAction.REJECT,
+                null,
+                NOW.minusDays(1),
+            )
+        val before = independentMergeSnapshot()
+        assertThat(commands.decideMembers(command.copy(expectedRevision = 999L))).isEqualTo(CompanyMergePersistenceOutcome.RevisionConflict)
+        assertThat(independentMergeSnapshot()).isEqualTo(before)
+        assertThat(commands.decideMembers(command.copy(actorAccountId = f.sourceAccounts.first().first)))
+            .isEqualTo(CompanyMergePersistenceOutcome.Forbidden)
+        assertThat(independentMergeSnapshot()).isEqualTo(before)
+        assertThat(commands.decideMembers(command)).isEqualTo(CompanyMergePersistenceOutcome.Success(f.caseId, 2L))
+        assertThat(timestamp("SELECT updated_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(later)
+        assertThat(timestamp("SELECT decided_at FROM company_merge_member_decisions WHERE case_id=?", f.caseId)).isEqualTo(later)
+        assertThat(timestamp("SELECT updated_at FROM company_merge_member_decisions WHERE case_id=?", f.caseId)).isEqualTo(later)
+        assertThat(
+            commands.decideManualSettings(
+                DecideCompanyMergeManualSettingsPersistenceCommand(
+                    f.reviewerAccountId,
+                    f.targetCompanyId,
+                    f.caseId,
+                    2L,
+                    CompanyMergeManualSettingsDecision.TRANSFER,
+                    NOW.minusDays(2),
+                ),
+            ),
+        ).isEqualTo(CompanyMergePersistenceOutcome.Success(f.caseId, 3L))
+        assertThat(timestamp("SELECT updated_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(later)
+    }
+
+    @Test
+    fun independentReviewReject_laggingClock_startsThreeDaysAtStoredRejectionAndReplayDoesNotWrite() {
+        val f = insertCase(listOf("APPROVED_VIEWER"), "SKIP")
+        val later = NOW.plusHours(4)
+        jdbc.update("UPDATE company_merge_cases SET updated_at=? WHERE id=?", later, f.caseId)
+        val command =
+            RejectCompanyMergePersistenceCommand(
+                f.reviewerAccountId,
+                f.targetCompanyId,
+                f.caseId,
+                1L,
+                "정보 불일치",
+                NOW.minusDays(1),
+                NOW.plusDays(2),
+            )
+        val before = independentMergeSnapshot()
+        assertThat(commands.reject(command.copy(expectedRevision = 999L))).isEqualTo(CompanyMergePersistenceOutcome.RevisionConflict)
+        assertThat(independentMergeSnapshot()).isEqualTo(before)
+        assertThat(commands.reject(command.copy(actorAccountId = f.sourceAccounts.first().first)))
+            .isEqualTo(CompanyMergePersistenceOutcome.Forbidden)
+        assertThat(independentMergeSnapshot()).isEqualTo(before)
+        assertThat(commands.reject(command)).isEqualTo(CompanyMergePersistenceOutcome.Success(f.caseId, 2L))
+        assertThat(timestamp("SELECT rejected_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(later)
+        assertThat(timestamp("SELECT appeal_due_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(later.plusDays(3))
+        assertThat(timestamp("SELECT decision_due_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(NOW.plusDays(7))
+        val rejected = independentMergeSnapshot()
+        assertThat(commands.reject(command.copy(now = later.plusDays(10)))).isEqualTo(CompanyMergePersistenceOutcome.Success(f.caseId, 2L))
+        assertThat(independentMergeSnapshot()).isEqualTo(rejected)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["membership", "identity", "invitation"])
+    fun independentFinalize_changedOwnedRowLater_sharesOneTimeAcrossTransfer(kind: String) {
+        val f = insertCase(listOf("APPROVED_VIEWER"), "SKIP")
+        val late = timestamp("SELECT max(updated_at) FROM companies").plusDays(1)
+        val sourceMember = activeMembershipId(f.sourceAccounts.first().first, f.sourceCompanyId)
+        insertPendingInvitation(f.targetCompanyId, f.reviewerAccountId, f.sourceAccounts.first().second, null, f.targetCustomPositionId)
+        when (kind) {
+            "membership" -> jdbc.update("UPDATE company_memberships SET updated_at=? WHERE id=?", late, sourceMember)
+            "identity" -> jdbc.update("UPDATE business_identities SET updated_at=? WHERE business_number='4300000001'", late)
+            "invitation" -> jdbc.update("UPDATE company_membership_invitations SET updated_at=?", late)
+        }
+        assertThat(commands.finalize(FinalizeCompanyMergePersistenceCommand(f.reviewerAccountId, f.targetCompanyId, f.caseId, 1L, NOW)))
+            .isEqualTo(CompanyMergePersistenceOutcome.Success(f.caseId, 2L))
+        assertThat(timestamp("SELECT finalized_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(late)
+        assertThat(timestamp("SELECT updated_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(late)
+        assertThat(timestamp("SELECT ended_at FROM company_memberships WHERE id=?", sourceMember)).isEqualTo(late)
+        val targetMember = activeMembershipId(f.sourceAccounts.first().first, f.targetCompanyId)
+        assertThat(timestamp("SELECT joined_at FROM company_memberships WHERE id=?", targetMember)).isEqualTo(late)
+        assertThat(timestamp("SELECT created_at FROM company_memberships WHERE id=?", targetMember)).isEqualTo(late)
+        assertThat(timestamp("SELECT deleted_at FROM companies WHERE id=?", f.sourceCompanyId)).isEqualTo(late)
+        assertThat(timestamp("SELECT updated_at FROM business_identities WHERE business_number='4300000001'")).isEqualTo(late)
+        assertThat(timestamp("SELECT canceled_at FROM company_membership_invitations")).isEqualTo(late)
+    }
+
+    @Test
+    fun independentFinalize_unchangedTargetAndUnusedApproval_doNotAdvanceTransferTime() {
+        val f = insertCase(listOf("APPROVED_VIEWER"), "SKIP")
+        val expected = timestamp("SELECT updated_at FROM companies WHERE id=?", f.sourceCompanyId)
+        val future = expected.plusDays(20)
+        val reviewerMember = activeMembershipId(f.reviewerAccountId, f.targetCompanyId)
+        jdbc.update("UPDATE companies SET updated_at=? WHERE id=?", future, f.targetCompanyId)
+        jdbc.update("UPDATE company_memberships SET updated_at=? WHERE id=?", future, reviewerMember)
+        insertPendingInvitation(f.targetCompanyId, f.reviewerAccountId, "unrelated@example.com", null, f.targetCustomPositionId)
+        jdbc.update("UPDATE company_membership_invitations SET updated_at=?", future)
+        jdbc.update(
+            "INSERT INTO company_merge_representative_approvals(case_id,verified_company_id,approver_account_id,approver_membership_id," +
+                "approved_case_revision,selection_fingerprint,created_at) VALUES (?,?,?,?,1,?,?)",
+            f.caseId,
+            f.targetCompanyId,
+            f.reviewerAccountId,
+            reviewerMember,
+            "0".repeat(64),
+            future,
+        )
+        val target = jdbc.queryForMap("SELECT * FROM companies WHERE id=?", f.targetCompanyId)
+        val member = jdbc.queryForMap("SELECT * FROM company_memberships WHERE id=?", reviewerMember)
+        val invitation = jdbc.queryForList("SELECT * FROM company_membership_invitations")
+        assertThat(commands.finalize(FinalizeCompanyMergePersistenceCommand(f.reviewerAccountId, f.targetCompanyId, f.caseId, 1L, NOW)))
+            .isEqualTo(CompanyMergePersistenceOutcome.Success(f.caseId, 2L))
+        assertThat(timestamp("SELECT finalized_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(expected)
+        assertThat(jdbc.queryForMap("SELECT * FROM companies WHERE id=?", f.targetCompanyId)).isEqualTo(target)
+        assertThat(jdbc.queryForMap("SELECT * FROM company_memberships WHERE id=?", reviewerMember)).isEqualTo(member)
+        assertThat(jdbc.queryForList("SELECT * FROM company_membership_invitations")).isEqualTo(invitation)
+    }
+
+    @Test
+    fun independentFinalize_requiredRepresentativeApprovalLater_precedesFinalization() {
+        val f = insertCase(listOf("APPROVED_REP"), "SKIP")
+        val representativeAccount = insertAccount("independent-representative@example.com")
+        insertAdminMembership(representativeAccount, f.targetCompanyId, f.targetRepresentativePositionId)
+        assertThat(
+            commands.approveRepresentatives(
+                ApproveCompanyMergeRepresentativesPersistenceCommand(representativeAccount, f.targetCompanyId, f.caseId, 1L, NOW),
+            ),
+        ).isEqualTo(CompanyMergePersistenceOutcome.Success(f.caseId, 2L))
+        val approvalTime = timestamp("SELECT max(updated_at) FROM companies").plusDays(1)
+        jdbc.update("UPDATE company_merge_representative_approvals SET created_at=? WHERE case_id=?", approvalTime, f.caseId)
+        assertThat(commands.finalize(FinalizeCompanyMergePersistenceCommand(f.reviewerAccountId, f.targetCompanyId, f.caseId, 2L, NOW)))
+            .isEqualTo(CompanyMergePersistenceOutcome.Success(f.caseId, 3L))
+        assertThat(timestamp("SELECT finalized_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(approvalTime)
+        assertThat(
+            timestamp(
+                "SELECT joined_at FROM company_memberships WHERE id=?",
+                activeMembershipId(f.sourceAccounts.first().first, f.targetCompanyId),
+            ),
+        ).isEqualTo(approvalTime)
+    }
+
+    private fun independentMergeSnapshot(): Map<String, List<Map<String, Any?>>> =
+        listOf(
+            "company_merge_cases",
+            "company_merge_member_decisions",
+            "company_merge_member_decision_extra_permissions",
+            "company_merge_representative_approvals",
+            "account_notifications",
+            "company_memberships",
+            "company_membership_permissions",
+        ).associateWith { table -> jdbc.queryForList("SELECT * FROM $table ORDER BY 1,2") }
 
     @Test
     fun `CROSS 신청은 기한 직전에 성공해 reviewer에게 한 번 알리고 replay는 중복 알림하지 않는다`() {
@@ -456,9 +704,22 @@ class CompanyMergeFinalizePersistenceTest {
     @Test
     fun `membership 이전 뒤 수동 설정 writer가 실패하면 case와 모든 membership 변경을 rollback한다`() {
         val fixture = insertCase(listOf("APPROVED_VIEWER"), "TRANSFER")
-        doThrow(IllegalStateException("forced transfer failure"))
-            .`when`(manualSettingsTransfer)
-            .transfer(fixture.sourceCompanyId, fixture.targetCompanyId, fixture.reviewerAccountId, NOW)
+        val persistedAt =
+            timestamp(
+                "SELECT updated_at FROM companies WHERE id=?",
+                fixture.sourceCompanyId,
+            )
+        var transferAt: OffsetDateTime? = null
+        doAnswer { invocation ->
+            transferAt = invocation.getArgument(3)
+            throw IllegalStateException("forced transfer failure")
+        }.`when`(manualSettingsTransfer)
+            .transfer(
+                eq(fixture.sourceCompanyId),
+                eq(fixture.targetCompanyId),
+                eq(fixture.reviewerAccountId),
+                any(OffsetDateTime::class.java) ?: NOW,
+            )
 
         assertThatThrownBy {
             commands.finalize(
@@ -471,6 +732,7 @@ class CompanyMergeFinalizePersistenceTest {
                 ),
             )
         }.isInstanceOf(IllegalStateException::class.java)
+        assertThat(transferAt).isEqualTo(persistedAt)
 
         assertThat(
             jdbc.queryForObject("SELECT status FROM company_merge_cases WHERE id=?", String::class.java, fixture.caseId),

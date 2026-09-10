@@ -13,6 +13,8 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.reset
 import org.springframework.beans.factory.annotation.Autowired
@@ -41,6 +43,103 @@ class CompanyMergeCleanupPersistenceAdapterTest {
     fun setUp() {
         reset(purger)
         jdbc.execute("TRUNCATE TABLE companies, accounts RESTART IDENTITY CASCADE")
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = [-1000, 0])
+    fun independentCleanup_purgedDocumentLater_rechecksExclusiveLeaseBeforeAnyDelete(nanos: Long) {
+        val f = insertFixture(documentStatus = "PURGED")
+        val claim = claim(NOW)
+        val purgedAt = claim.leaseUntil.plusNanos(nanos)
+        jdbc.update("UPDATE company_documents SET purged_at=?,updated_at=? WHERE company_id=?", purgedAt, purgedAt, f.sourceCompanyId)
+        val before = independentCleanupSnapshot()
+        val result = persistence.complete(claim, NOW.minusMinutes(1))
+        if (nanos == 0L) {
+            assertThat(result).isEqualTo(CompanyMergeCleanupCompletion.LOST_LEASE)
+            assertThat(independentCleanupSnapshot()).isEqualTo(before)
+        } else {
+            assertThat(result).isEqualTo(CompanyMergeCleanupCompletion.COMPLETED)
+            assertThat(timestamp("SELECT cleanup_completed_at FROM company_merge_cases WHERE id=?", f.caseId)).isEqualTo(purgedAt)
+            assertThat(timestamp("SELECT completed_at FROM company_merge_cleanup_jobs WHERE id=?", claim.jobId)).isEqualTo(purgedAt)
+            assertThat(timestamp("SELECT updated_at FROM company_merge_cleanup_jobs WHERE id=?", claim.jobId)).isEqualTo(purgedAt)
+            assertThat(
+                jdbc.queryForObject("SELECT count(*) FROM company_industries WHERE company_id=?", Int::class.java, f.sourceCompanyId),
+            ).isZero()
+        }
+    }
+
+    @Test
+    fun independentCleanup_retryAfterClockRollback_keepsDelayFromEffectiveFailureAndRejectsStaleLease() {
+        val f = insertFixture(documentStatus = "PROCESSING")
+        val claim = claim(NOW)
+        val request =
+            RetryCompanyMergeCleanupCommand(claim.jobId, claim.leaseOwner, claim.attemptCount, NOW.minusMinutes(2), NOW.plusMinutes(3))
+        val before = independentCleanupSnapshot()
+        assertThat(persistence.markRetry(request.copy(leaseOwner = UUID.randomUUID()))).isFalse()
+        assertThat(independentCleanupSnapshot()).isEqualTo(before)
+        assertThat(persistence.markRetry(request)).isTrue()
+        assertThat(timestamp("SELECT updated_at FROM company_merge_cleanup_jobs WHERE id=?", claim.jobId)).isEqualTo(NOW)
+        assertThat(
+            timestamp("SELECT next_attempt_at FROM company_merge_cleanup_jobs WHERE id=?", claim.jobId),
+        ).isEqualTo(NOW.plusMinutes(5))
+        assertThat(persistence.claimNext(claimCommand(NOW.plusMinutes(5).minusNanos(1000)))).isNull()
+        val next = claim(NOW.plusMinutes(5))
+        assertThat(next.attemptCount).isEqualTo(2)
+        assertThat(next.leaseUntil).isEqualTo(NOW.plusMinutes(10))
+        val current = independentCleanupSnapshot()
+        assertThat(
+            persistence.markRetry(
+                RetryCompanyMergeCleanupCommand(
+                    next.jobId,
+                    next.leaseOwner,
+                    next.attemptCount,
+                    next.leaseUntil,
+                    next.leaseUntil.plusMinutes(5),
+                ),
+            ),
+        ).isFalse()
+        assertThat(independentCleanupSnapshot()).isEqualTo(current)
+        assertThat(jdbc.queryForObject("SELECT status FROM company_merge_cases WHERE id=?", String::class.java, f.caseId))
+            .isEqualTo("CLEANUP_PENDING")
+    }
+
+    private fun independentCleanupSnapshot(): Map<String, List<Map<String, Any?>>> =
+        listOf(
+            "company_merge_cases",
+            "company_merge_cleanup_jobs",
+            "company_documents",
+            "company_industries",
+            "companies",
+            "company_memberships",
+            "company_membership_permissions",
+            "company_membership_requests",
+            "company_membership_invitations",
+            "company_membership_invitation_permissions",
+            "company_membership_invitation_handoffs",
+            "company_membership_invitation_mail_deliveries",
+            "company_merge_contacts",
+            "account_notifications",
+        ).associateWith { table -> jdbc.queryForList("SELECT * FROM $table ORDER BY 1,2") }
+
+    @Test
+    fun `마이크로초 미만의 lease 직전 완료는 반올림으로 소유권을 잃지 않는다`() {
+        val fixture = insertFixture(documentStatus = "PURGED")
+        val claim = claim(NOW)
+        val justBefore = claim.leaseUntil.minusNanos(1)
+        assertThat(persistence.complete(claim, justBefore)).isEqualTo(CompanyMergeCleanupCompletion.COMPLETED)
+        assertThat(timestamp("SELECT cleanup_completed_at FROM company_merge_cases WHERE id=?", fixture.caseId))
+            .isEqualTo(claim.leaseUntil.minusNanos(1000))
+    }
+
+    @Test
+    fun `재시도 시각 직전 claim은 다음 마이크로초로 반올림하지 않는다`() {
+        insertFixture(documentStatus = "PURGED")
+        val first = claim(NOW)
+        val dueAt = NOW.plusMinutes(1)
+        assertThat(persistence.markRetry(RetryCompanyMergeCleanupCommand(first.jobId, first.leaseOwner, first.attemptCount, NOW, dueAt)))
+            .isTrue()
+        assertThat(persistence.claimNext(claimCommand(dueAt.minusNanos(1)))).isNull()
+        assertThat(persistence.claimNext(claimCommand(dueAt))?.attemptCount).isEqualTo(2)
     }
 
     @Test
