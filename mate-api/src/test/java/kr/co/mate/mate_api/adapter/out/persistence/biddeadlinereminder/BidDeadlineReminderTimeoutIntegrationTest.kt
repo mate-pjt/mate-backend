@@ -4,7 +4,11 @@ import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.biddeadlinereminder.BidDeadlineReminderRunResult
 import kr.co.mate.mate_api.application.port.input.biddeadlinereminder.ProcessBidDeadlineRemindersUseCase
 import kr.co.mate.mate_api.application.service.biddeadlinereminder.BidDeadlineReminderTransactions
+import kr.co.mate.mate_api.global.config.properties.BidDeadlineReminderProperties
 import org.assertj.core.api.Assertions.assertThat
+import org.jooq.DSLContext
+import org.jooq.impl.DSL
+import org.jooq.impl.DataSourceConnectionProvider
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.postgresql.util.PSQLException
@@ -12,6 +16,9 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.datasource.SingleConnectionDataSource
+import org.springframework.jdbc.datasource.TransactionAwareDataSourceProxy
+import org.springframework.jdbc.support.JdbcTransactionManager
 import org.springframework.test.context.ActiveProfiles
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -28,9 +35,9 @@ class BidDeadlineReminderTimeoutIntegrationTest {
 
     @Autowired private lateinit var clock: ReminderMutableClock
 
-    @Autowired private lateinit var transactions: BidDeadlineReminderTransactions
+    @Autowired private lateinit var properties: BidDeadlineReminderProperties
 
-    @Autowired private lateinit var sql: BidDeadlineReminderSqlExecutor
+    @Autowired private lateinit var dsl: DSLContext
 
     @Autowired private lateinit var worker: ProcessBidDeadlineRemindersUseCase
     private lateinit var data: ReminderTestData
@@ -47,24 +54,26 @@ class BidDeadlineReminderTimeoutIntegrationTest {
 
     @Test
     fun transaction_defaultTenSecondTimeout_cancelsSqlAndRestoresSameConnection() {
-        val before = jdbc.queryForMap(settings)
-        var inside: Map<String, Any?>? = null
-        // pg_sleep는 경합 증명이 아니라 PostgreSQL statement 취소의 유한 진단 부하다.
-        val failure =
-            runCatching {
-                transactions.execute(false, 20000) { budget ->
-                    inside = sql.fetch(budget, settings).first().intoMap()
-                    sql.fetch(budget, "SELECT pg_sleep(15)")
-                }
-            }.exceptionOrNull()
-        assertThat(failure).isNotNull()
-        assertThat(generateSequence(failure) { it.cause }.filterIsInstance<PSQLException>().single().sqlState).isEqualTo("57014")
-        assertThat(inside!!["pid"]).isEqualTo(before["pid"])
-        assertThat(inside!!["lock"]).isEqualTo("2s")
-        assertThat(inside!!["statement"]).isNotEqualTo(before["statement"])
-        val after = jdbc.queryForMap(settings)
-        assertThat(after).isEqualTo(before)
-        println("MAT176 timeout rollback settings: before=$before inside=$inside after=$after sqlState=57014")
+        withRetainedConnection { retainedJdbc, transactions, sql ->
+            val before = retainedJdbc.queryForMap(settings)
+            var inside: Map<String, Any?>? = null
+            // pg_sleep는 경합 증명이 아니라 PostgreSQL statement 취소의 유한 진단 부하다.
+            val failure =
+                runCatching {
+                    transactions.execute(false, 20000) { budget ->
+                        inside = sql.fetch(budget, settings).first().intoMap()
+                        sql.fetch(budget, "SELECT pg_sleep(15)")
+                    }
+                }.exceptionOrNull()
+            assertThat(failure).isNotNull()
+            assertThat(generateSequence(failure) { it.cause }.filterIsInstance<PSQLException>().single().sqlState).isEqualTo("57014")
+            assertThat(inside!!["pid"]).isEqualTo(before["pid"])
+            assertThat(inside!!["lock"]).isEqualTo("2s")
+            assertThat(inside!!["statement"]).isNotEqualTo(before["statement"])
+            val after = retainedJdbc.queryForMap(settings)
+            assertThat(after).isEqualTo(before)
+            println("MAT176 timeout rollback settings: before=$before inside=$inside after=$after sqlState=57014")
+        }
     }
 
     @Test
@@ -84,21 +93,28 @@ class BidDeadlineReminderTimeoutIntegrationTest {
                         }
                     val future =
                         executor.submit {
-                            val before = jdbc.queryForMap(settings)
-                            val failure =
-                                runCatching {
-                                    transactions.execute(
-                                        false,
-                                        10000,
-                                    ) { budget -> sql.fetch(budget, "SELECT id FROM bid_notices WHERE id=? FOR UPDATE", notice) }
-                                }.exceptionOrNull()
-                            assertThat(failure).isNotNull()
-                            assertThat(
-                                generateSequence(failure) { it.cause }.filterIsInstance<PSQLException>().single().sqlState,
-                            ).isEqualTo("55P03")
-                            val after = jdbc.queryForMap(settings)
-                            assertThat(after).isEqualTo(before)
-                            println("MAT176 lock timeout rollback settings: before=$before after=$after sqlState=55P03")
+                            withRetainedConnection { retainedJdbc, transactions, sql ->
+                                val before = retainedJdbc.queryForMap(settings)
+                                assertThat(before["pid"]).isNotEqualTo(pid)
+                                var inside: Map<String, Any?>? = null
+                                val failure =
+                                    runCatching {
+                                        transactions.execute(false, 10000) { budget ->
+                                            inside = sql.fetch(budget, settings).first().intoMap()
+                                            sql.fetch(budget, "SELECT id FROM bid_notices WHERE id=? FOR UPDATE", notice)
+                                        }
+                                    }.exceptionOrNull()
+                                assertThat(failure).isNotNull()
+                                assertThat(
+                                    generateSequence(failure) { it.cause }.filterIsInstance<PSQLException>().single().sqlState,
+                                ).isEqualTo("55P03")
+                                assertThat(inside!!["pid"]).isEqualTo(before["pid"])
+                                assertThat(inside!!["lock"]).isEqualTo("2s")
+                                assertThat(inside!!["statement"]).isNotEqualTo(before["statement"])
+                                val after = retainedJdbc.queryForMap(settings)
+                                assertThat(after).isEqualTo(before)
+                                println("MAT176 lock timeout rollback settings: before=$before inside=$inside after=$after sqlState=55P03")
+                            }
                         }
                     awaitBlocked(pid)
                     future.get(5, TimeUnit.SECONDS)
@@ -155,6 +171,24 @@ class BidDeadlineReminderTimeoutIntegrationTest {
         } finally {
             executor.shutdown()
             assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue()
+        }
+    }
+
+    /**
+     * 풀에서 빌린 물리 연결 하나로 트랜잭션 전·중·후를 관찰한다.
+     * 실제 REQUIRES_NEW와 SQL executor는 동일 DataSource에 바인딩된 Spring 트랜잭션에 참여한다.
+     * JDBC·jOOQ의 close는 억제하고, 트랜잭션 관리자가 rollback과 상태 복원을 마친 뒤에도 연결을 보유한다.
+     * 연결의 최종 반환은 바깥 use가 소유하므로 구성·실행·검증 중 예외가 나도 풀에 반환한다.
+     * @param action 이 스레드에서만 보유 연결을 사용하는 JDBC 조회와 실제 트랜잭션·SQL 실행 및 검증
+     */
+    private fun withRetainedConnection(action: (JdbcTemplate, BidDeadlineReminderTransactions, BidDeadlineReminderSqlExecutor) -> Unit) {
+        dataSource.connection.use { connection ->
+            val retainedDataSource = SingleConnectionDataSource(connection, true)
+            val retainedJdbc = JdbcTemplate(retainedDataSource)
+            val transactions = BidDeadlineReminderTransactions(JdbcTransactionManager(retainedDataSource), properties)
+            val connectionProvider = DataSourceConnectionProvider(TransactionAwareDataSourceProxy(retainedDataSource))
+            val retainedDsl = DSL.using(dsl.configuration().derive(connectionProvider))
+            action(retainedJdbc, transactions, BidDeadlineReminderSqlExecutor(retainedDsl))
         }
     }
 

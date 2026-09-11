@@ -24,6 +24,8 @@ interface CompanyMembershipCommandUseCase {
     fun selfDemote(command: CompanyMembershipSelfDemotionCommand): CompanyMembershipResult
 
     /**
+     * 본인 소속을 탈퇴 처리한다. 종료·수정 시각은 같으며 저장된 가입·생성·수정 시각보다 이르지 않다.
+     * 현재 시계가 선행 기록보다 뒤로 움직여도 소속의 발생 순서를 보존한다. 같은 종료 상태의 재요청은 시각과 version을 다시 쓰지 않는다.
      * @param command 탈퇴할 본인과 원 소속 version
      * @return LEFT로 종료한 소속 또는 같은 종료 상태
      * @throws kr.co.mate.mate_api.global.exception.MateException 다른 본인·stale·마지막 ADMIN이면 실패
@@ -31,6 +33,8 @@ interface CompanyMembershipCommandUseCase {
     fun leave(command: CompanyMembershipLeaveCommand): CompanyMembershipResult
 
     /**
+     * 권한을 가진 담당자가 대상 소속을 내보낸다. 종료·수정 시각은 같으며 저장된 가입·생성·수정 시각보다 이르지 않다.
+     * 현재 시계가 선행 기록보다 뒤로 움직여도 소속의 발생 순서를 보존한다. 같은 종료 상태의 재요청은 시각과 version을 다시 쓰지 않는다.
      * @param command 현재 내보내기 담당자와 대상 원 소속 version
      * @return 직접 REMOVED로 종료한 소속 또는 같은 종료 상태
      * @throws kr.co.mate.mate_api.global.exception.MateException 자기 내보내기·자격 부족·stale·마지막 ADMIN·대상 동의 필요이면 실패

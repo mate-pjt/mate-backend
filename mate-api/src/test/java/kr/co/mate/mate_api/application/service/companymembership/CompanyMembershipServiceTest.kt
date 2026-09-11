@@ -27,6 +27,8 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
@@ -511,6 +513,108 @@ class CompanyMembershipServiceTest {
         `when`(queries.countActiveRepresentatives(COMPANY_ID)).thenReturn(1)
         assertThat(service.changePosition(positionCommand(updated.accountId, updated, rep.id)).version).isEqualTo(2)
         verify(transactions, times(1)).changePosition(anyPositionChange())
+    }
+
+    @ParameterizedTest(name = "{0} end time: {1}")
+    @CsvSource(
+        "LEFT,clock",
+        "REMOVED,clock",
+        "LEFT,equality",
+        "REMOVED,equality",
+        "LEFT,joined",
+        "REMOVED,joined",
+        "LEFT,created",
+        "REMOVED,created",
+        "LEFT,updated",
+        "REMOVED,updated",
+        "LEFT,offset-clock",
+        "REMOVED,offset-clock",
+        "LEFT,offset-stored",
+        "REMOVED,offset-stored",
+        "LEFT,clock-micros",
+        "REMOVED,clock-micros",
+        "LEFT,next-stored-micro",
+        "REMOVED,next-stored-micro",
+    )
+    fun `lifecycle end persists exact ordered command and replay never rewrites it`(
+        status: CompanyMembershipStatus,
+        scenario: String,
+    ) {
+        // 요청 시각, 잠긴 가입·생성·수정 시각, 기대 시각을 각각 명시한다. 저장 값은 마이크로초 단위다.
+        val future = NOW.plusSeconds(1)
+        val east = ZoneOffset.ofHours(9)
+        val west = ZoneOffset.ofHours(-9)
+        val (requested, joinedAt, createdAt, updatedAt, expected) =
+            when (scenario) {
+                "clock" -> listOf(future, NOW, NOW, NOW, future)
+                "equality" -> listOf(NOW, NOW, NOW, NOW, NOW)
+                "joined" -> listOf(NOW, future, NOW, NOW, future)
+                "created" -> listOf(NOW, NOW, future, NOW, future)
+                "updated" -> listOf(NOW, NOW, NOW, future, future)
+                "offset-clock" ->
+                    listOf(
+                        future.withOffsetSameInstant(west),
+                        NOW.withOffsetSameInstant(east),
+                        NOW,
+                        NOW,
+                        future.withOffsetSameInstant(west),
+                    )
+                "offset-stored" ->
+                    listOf(
+                        NOW.withOffsetSameInstant(east),
+                        NOW,
+                        NOW,
+                        future.withOffsetSameInstant(west),
+                        future.withOffsetSameInstant(west),
+                    )
+                "clock-micros" -> listOf(NOW.plusNanos(1_999), NOW, NOW, NOW, NOW.plusNanos(1_000))
+                "next-stored-micro" -> listOf(NOW.plusNanos(1_999), NOW, NOW, NOW.plusNanos(2_000), NOW.plusNanos(2_000))
+                else -> error("Unknown time scenario")
+            }
+        service =
+            CompanyMembershipMutationService(
+                queries,
+                transactions,
+                positions,
+                actors,
+                Clock.fixed(requested.toInstant(), requested.offset),
+            )
+        val target = membership(2L, 20L, viewer()).copy(joinedAt = joinedAt, createdAt = createdAt, updatedAt = updatedAt)
+        val actor = if (status == CompanyMembershipStatus.LEFT) target else membership(1L, 10L, admin())
+        val ended =
+            target.copy(
+                status = status,
+                version = target.version + 1,
+                endedAt = expected,
+                updatedAt = expected,
+                endedByAccountId = actor.accountId,
+            )
+        stubLock(target)
+        `when`(actors.loadActive(actor.accountId)).thenReturn(actor)
+        `when`(transactions.end(anyEnd())).thenReturn(true)
+        `when`(transactions.countActiveAdmins(COMPANY_ID)).thenReturn(1)
+        `when`(queries.findById(target.id)).thenReturn(target, ended)
+
+        val result =
+            if (status == CompanyMembershipStatus.LEFT) {
+                service.leave(CompanyMembershipLeaveCommand(actor.accountId, target.id, target.version))
+            } else {
+                service.remove(CompanyMembershipRemoveCommand(actor.accountId, target.id, target.version))
+            }
+
+        verify(transactions).end(CompanyMembershipEndCommand(target.id, target.version, status, expected, actor.accountId, expected))
+        assertThat(result.status).isEqualTo(status)
+        assertThat(result.version).isEqualTo(target.version + 1)
+        // 종료 기록이 현재 시계보다 앞선 경우도 최신 version의 재요청은 시각을 낮추거나 다시 쓰지 않는다.
+        stubLock(ended)
+        val replay =
+            if (status == CompanyMembershipStatus.LEFT) {
+                service.leave(CompanyMembershipLeaveCommand(actor.accountId, ended.id, ended.version))
+            } else {
+                service.remove(CompanyMembershipRemoveCommand(actor.accountId, ended.id, ended.version))
+            }
+        assertThat(replay).isEqualTo(result)
+        verify(transactions, times(1)).end(anyEnd())
     }
 
     private fun stubLock(target: CompanyMembershipRecord) {

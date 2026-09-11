@@ -27,11 +27,11 @@
 
     <!-- 프로필별 설정 -->
     <springProfile name="local">
-        <root level="DEBUG">
+        <root level="INFO">
             <appender-ref ref="CONSOLE"/>
         </root>
         <logger name="kr.co.mate" level="DEBUG"/>
-        <logger name="org.jooq.tools.LoggerListener" level="DEBUG"/>
+        <logger name="org.jooq.tools.LoggerListener" level="INFO"/>
     </springProfile>
 
     <springProfile name="dev">
