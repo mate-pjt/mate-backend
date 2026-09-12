@@ -17,6 +17,10 @@ MAT-224 통합 설계는 2026-09-09 사용자 승인 완료다. 2026-09-10 사�
 
 ## 확인한 사실
 
+### 공식 MinIO 동일 버전 레지스트리 전환 승인
+
+사용자 승인 `official-minio-registry`는 CompanyDocumentUploadFlowIntegrationTest, MinioPresignedPutIntegrationTest 및 이 계획 3파일만 변경한다. Docker Hub의 기존 태그 API가 404인 반면 공식 Quay 동일 RELEASE.2025-04-22T22-12-26Z는 공개 manifest 200이며 multi-arch digest a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e가 기존 로컬 이미지와 일치한다. 해당 release의 공식 README도 quay.io/minio/minio를 안내한다. 두 image literal의 registry만 전환하며 버전·테스트 본문·검증 기준·제품·기존 이미지 cache는 보존한다. 편집 전 소스와 원천 메타데이터를 보존하고 공식 wrapper로 두 클래스와 서식을 집중 검증한다. CI 재실행과 commit은 root가 수행한다.
+
 ### 역사 버전과 최신 전체 마이그레이션 검증 분리 승인
 
 사용자 승인 `migration-history-and-latest`는 AdminNotificationMigrationTest 및 이 계획 2파일만 변경한다. 기존 빈 DB V110 계약은 명시 target 110으로 적용·재실행하고 scripts/tables/history 기대를 보존한다. 별도 빈 DB 최신 전체 테스트는 untargeted Flyway의 적용 전 pending version/script 전체 집합을 적용 후 applied 집합과 대조하고 validate·pending 0·재실행 0·history 불변을 검증한다. 최신 숫자를 하드코딩하거나 repeatable의 null version을 제외하지 않는다. 제품 migration·기준·기존 다른 테스트는 변경하지 않는다. 원본 실패 XML과 편집 전 소스를 보존하며 공식 wrapper로 해당 migration 클래스 전체 20case와 서식을 검증한다. 전체 QC는 root 소유이고 Linear 전송은 하지 않는다.
