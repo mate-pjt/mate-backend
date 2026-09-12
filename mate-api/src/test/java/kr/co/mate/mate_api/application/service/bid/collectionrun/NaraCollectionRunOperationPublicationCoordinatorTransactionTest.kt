@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.collectionrun
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.input.scheduler.nara.NaraSourcePayloadJobRecoveryScheduler
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -14,6 +15,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.transaction.IllegalTransactionStateException
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
@@ -24,6 +26,9 @@ import java.util.UUID
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
 class NaraCollectionRunOperationPublicationCoordinatorTransactionTest {
+    @MockitoBean
+    private lateinit var recoveryScheduler: NaraSourcePayloadJobRecoveryScheduler
+
     @Autowired
     private lateinit var coordinator: NaraCollectionRunOperationPublicationCoordinator
 

@@ -7,6 +7,8 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.global.config.SecurityConfig
+import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.exception.NaraRangeCollectionErrorCode
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -15,6 +17,7 @@ import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
@@ -23,13 +26,16 @@ import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
-import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post as postRequest
 
-@WebMvcTest(BidNoticeListSourcePayloadController::class)
+@WebMvcTest(
+    BidNoticeListSourcePayloadController::class,
+    properties = ["mate.internal-api.ingestion-token=mat225-ingress-test-only", "mate.internal-api.token-required=true"],
+)
 @AutoConfigureMockMvc
 @Import(SecurityConfig::class)
 class BidNoticeListSourcePayloadControllerTest {
@@ -222,6 +228,86 @@ class BidNoticeListSourcePayloadControllerTest {
             .andExpect(jsonPath("$.code").value("C001"))
     }
 
+    @Test
+    fun ingest_rangeOwner_preservesLongStringsAndExistingNumericRunId() {
+        var captured: BidNoticeListSourcePayloadIngestCommand? = null
+        doAnswer { invocation ->
+            captured = invocation.getArgument(0)
+            createResult(false)
+        }.`when`(useCase).ingest(anyCommand())
+        mockMvc
+            .perform(post("/internal/v1/nara/source-payloads").contentType(MediaType.APPLICATION_JSON).content(ownerJson()))
+            .andExpect(status().isCreated)
+        val owner = requireNotNull(captured?.rangeOwnership)
+        assertThat(owner.attemptId).isEqualTo(Long.MAX_VALUE)
+        assertThat(owner.generation).isEqualTo(9_007_199_254_740_993L)
+        assertThat(owner.runId).isEqualTo(101L)
+        assertThat(owner.claimKey.toString()).isEqualTo(OWNER_KEY)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["0", "01", "-1", "+1", " 1", "1.0", "9223372036854775808"])
+    fun ingest_invalidOwnerDecimal_returnsNrc001(value: String) {
+        for (field in listOf("attemptId", "generation")) {
+            mockMvc
+                .perform(
+                    post("/internal/v1/nara/source-payloads")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(ownerJson().replace(if (field == "attemptId") Long.MAX_VALUE.toString() else "9007199254740993", value)),
+                ).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("NRC001"))
+        }
+        verifyNoInteractions(useCase)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["1", "true", "null", "{}", "[]"])
+    fun ingest_nonStringOwner_returnsFrameworkC001(token: String) {
+        mockMvc
+            .perform(
+                post("/internal/v1/nara/source-payloads")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(ownerJson().replace("\"${Long.MAX_VALUE}\"", token)),
+            ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("C001"))
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
+    fun ingest_missingRunOrMalformedOwnerUuid_returnsNrc001() {
+        for (body in listOf(ownerJson().replace("\"collectionRunId\":101,", ""), ownerJson().replace(OWNER_KEY, "1-1-1-1-1"))) {
+            mockMvc
+                .perform(post("/internal/v1/nara/source-payloads").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("NRC001"))
+        }
+        verifyNoInteractions(useCase)
+    }
+
+    @Test
+    fun ingest_rangeFenceError_preservesSafeConflictCode() {
+        `when`(useCase.ingest(anyCommand())).thenThrow(MateException(NaraRangeCollectionErrorCode.WRITE_FENCED))
+        mockMvc
+            .perform(post("/internal/v1/nara/source-payloads").contentType(MediaType.APPLICATION_JSON).content(ownerJson()))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("NRC015"))
+    }
+
+    @Test
+    fun ingest_withoutInternalToken_isUnauthorized() {
+        mockMvc
+            .perform(postRequest("/internal/v1/nara/source-payloads").contentType(MediaType.APPLICATION_JSON).content(ownerJson()))
+            .andExpect(status().isUnauthorized)
+        verifyNoInteractions(useCase)
+    }
+
+    private fun post(path: String) = postRequest(path).header("Authorization", "Bearer mat225-ingress-test-only")
+
+    private fun ownerJson(): String =
+        validRequestJson().dropLast(1) +
+            """, "collectionRunId":101,"collectionOperation":"BID_NOTICE_LIST",
+        "rangeOwnership":{"attemptId":"${Long.MAX_VALUE}","claimKey":"$OWNER_KEY","generation":"9007199254740993"}}"""
+
     private fun createResult(duplicate: Boolean): BidNoticeListSourcePayloadIngestResult =
         BidNoticeListSourcePayloadIngestResult(
             id = 101L,
@@ -264,6 +350,7 @@ class BidNoticeListSourcePayloadControllerTest {
 
     companion object {
         private const val INVALID_INPUT_MESSAGE = "잘못된 입력값입니다."
+        private const val OWNER_KEY = "469c8759-dbbd-5c3c-8043-42c6030486f6"
         private const val REQUEST_KEY =
             "NARA:GET_BID_PBLANC_LIST_INFO_CNSTWK:div=1:from=202606131000:to=202606131029:page=1:rows=100"
     }

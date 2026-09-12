@@ -29,7 +29,9 @@ data class BidNoticeResultSourcePayloadIngestRequest(
     @field:Positive val pageNo: Int,
     @field:Positive val targetId: Long? = null,
     @field:Positive val targetPageCount: Int? = null,
+    val rangeOwnership: NaraRangeSourceOwnershipRequest? = null,
 ) {
+    /** 기존 원문 envelope와 엄격히 파싱한 범위 소유권을 application command로 전달한다. */
     fun toCommand() =
         BidNoticeResultSourcePayloadIngestCommand(
             source,
@@ -45,6 +47,7 @@ data class BidNoticeResultSourcePayloadIngestRequest(
             pageNo,
             targetId,
             targetPageCount,
+            rangeOwnership?.toOwnership(collectionRunId),
         )
 
     private inline fun <reified T : Enum<T>> enumValue(

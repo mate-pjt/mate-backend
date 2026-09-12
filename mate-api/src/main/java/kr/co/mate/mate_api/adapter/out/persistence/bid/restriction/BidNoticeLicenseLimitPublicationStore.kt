@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ENRICHMENT_STATUSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_CURRENT_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_PUBLICATION_SOURCES
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Propagation
@@ -20,21 +21,28 @@ import java.time.OffsetDateTime
 class BidNoticeLicenseLimitPublicationStore(
     private val dsl: DSLContext,
 ) {
-    /** 정상 결과만 공식 내용과 제한 여부를 교체하고, 실패·미확정은 이번 시도 상태만 기록한다. */
+    /**
+     * @param plan 공고 잠금 아래 검증한 게시 변경과 독립적인 최근 진단 변경
+     * @param completedAt 이번 저장 처리 시각. 실제 정상 수집 시각은 계획의 관측 기준을 사용한다.
+     * @throws IllegalArgumentException 게시할 행과 선택 정상 관측의 공고 집합이 일치하지 않는 경우
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     fun store(
         plan: BidNoticeLicenseLimitCompletionPlan,
         completedAt: OffsetDateTime,
     ) {
         validateBeforeFirstWrite(plan)
+        // 정상 게시·표시 행·boolean을 함께 교체하고, 진단은 자체 관측 기준을 통과한 행만 기록한다.
         val publishTransitions = plan.transitions.filter { it.publication is BidNoticeRestrictionPublication.Publish }
         val publishNoticeIds = publishTransitions.map { it.bidNoticeId }
         upsertPublications(plan, publishTransitions, completedAt)
+        replaceSelectedSources(plan, publishNoticeIds)
         replaceCurrentIndustries(plan, publishNoticeIds, completedAt)
         updateRestrictionBooleans(publishTransitions, completedAt)
         upsertCurrentAttempts(plan, completedAt)
     }
 
+    /** 첫 쓰기 전에 정상 게시와 표시 행·대표 원문·선택 집합의 공고별 일치를 확인한다. */
     private fun validateBeforeFirstWrite(plan: BidNoticeLicenseLimitCompletionPlan) {
         require(plan.collectionRunId > 0) { "업종 publication run ID는 양수여야 합니다." }
         val transitionIds = plan.transitions.map { it.bidNoticeId }
@@ -52,8 +60,18 @@ class BidNoticeLicenseLimitPublicationStore(
             "HAS_ROWS와 final industry 공고 집합이 일치해야 합니다."
         }
         require(plan.finalFingerprintByNoticeId.keys == hasRowsIds) { "HAS_ROWS와 fingerprint 공고 집합이 일치해야 합니다." }
+        hasRowsIds.forEach { id ->
+            val selected =
+                plan.observations.successesByNoticeId
+                    .getValue(id)
+                    .sourcePayloadIds
+            require(selected.isNotEmpty() && plan.sourcePayloadIdByNoticeId.getValue(id) in selected) {
+                "HAS_ROWS의 선택 원문 집합에는 대표 원문이 포함되어야 합니다."
+            }
+        }
     }
 
+    /** 실제 선택된 정상 관측과 선택 원문 수를 게시 identity와 원자적으로 기록한다. */
     private fun upsertPublications(
         plan: BidNoticeLicenseLimitCompletionPlan,
         transitions: List<kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionTransition>,
@@ -63,8 +81,22 @@ class BidNoticeLicenseLimitPublicationStore(
         val queries =
             transitions.map { transition ->
                 val publication = transition.publication as BidNoticeRestrictionPublication.Publish
+                val observation =
+                    plan.observations.successesByNoticeId
+                        .getValue(transition.bidNoticeId)
+                        .key
                 val sourcePayloadId = plan.sourcePayloadIdByNoticeId[transition.bidNoticeId]
                 val finalFingerprint = plan.finalFingerprintByNoticeId[transition.bidNoticeId]
+                val selectedCount =
+                    if (sourcePayloadId ==
+                        null
+                    ) {
+                        0
+                    } else {
+                        plan.observations.successesByNoticeId
+                            .getValue(transition.bidNoticeId)
+                            .sourcePayloadIds.size
+                    }
                 dsl
                     .insertInto(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.BID_NOTICE_ID, transition.bidNoticeId)
@@ -72,6 +104,9 @@ class BidNoticeLicenseLimitPublicationStore(
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.COLLECTION_RUN_ID, plan.collectionRunId)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.SOURCE_PAYLOAD_ID, sourcePayloadId)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.FINAL_INDUSTRY_FINGERPRINT, finalFingerprint)
+                    .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.SELECTED_SOURCE_COUNT, selectedCount)
+                    .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OBSERVED_AT, observation.observedAt.atOffset(java.time.ZoneOffset.UTC))
+                    .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OBSERVATION_SOURCE_PAYLOAD_ID, observation.sourcePayloadId)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.PUBLISHED_AT, completedAt)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.CREATED_AT, completedAt)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.UPDATED_AT, completedAt)
@@ -81,10 +116,35 @@ class BidNoticeLicenseLimitPublicationStore(
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.COLLECTION_RUN_ID, plan.collectionRunId)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.SOURCE_PAYLOAD_ID, sourcePayloadId)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.FINAL_INDUSTRY_FINGERPRINT, finalFingerprint)
+                    .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.SELECTED_SOURCE_COUNT, selectedCount)
+                    .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OBSERVED_AT, observation.observedAt.atOffset(java.time.ZoneOffset.UTC))
+                    .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OBSERVATION_SOURCE_PAYLOAD_ID, observation.sourcePayloadId)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.PUBLISHED_AT, completedAt)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.UPDATED_AT, completedAt)
             }
         dsl.batch(queries).execute()
+    }
+
+    /** 정상 게시가 실제 교체되는 공고만 선택 원문을 전부 교체한다. 정상 빈 결과에는 원문 행을 남기지 않는다. */
+    private fun replaceSelectedSources(
+        plan: BidNoticeLicenseLimitCompletionPlan,
+        noticeIds: List<Long>,
+    ) {
+        if (noticeIds.isEmpty()) return
+        dsl
+            .deleteFrom(BID_NOTICE_LICENSE_LIMIT_PUBLICATION_SOURCES)
+            .where(BID_NOTICE_LICENSE_LIMIT_PUBLICATION_SOURCES.BID_NOTICE_ID.`in`(noticeIds))
+            .execute()
+        val inserts =
+            plan.sourcePayloadIdByNoticeId.keys.sorted().flatMap { id ->
+                plan.observations.successesByNoticeId.getValue(id).sourcePayloadIds.sorted().map { sourceId ->
+                    dsl
+                        .insertInto(BID_NOTICE_LICENSE_LIMIT_PUBLICATION_SOURCES)
+                        .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATION_SOURCES.BID_NOTICE_ID, id)
+                        .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATION_SOURCES.SOURCE_PAYLOAD_ID, sourceId)
+                }
+            }
+        if (inserts.isNotEmpty()) dsl.batch(inserts).execute()
     }
 
     private fun replaceCurrentIndustries(
@@ -141,32 +201,27 @@ class BidNoticeLicenseLimitPublicationStore(
             ).execute()
     }
 
+    /** 최근 진단의 관측 기준을 통과한 행만 갱신한다. 정상 게시 변경과 서로 독립적이다. */
     private fun upsertCurrentAttempts(
         plan: BidNoticeLicenseLimitCompletionPlan,
         completedAt: OffsetDateTime,
     ) {
-        if (plan.transitions.isEmpty()) return
+        if (plan.observations.diagnosticsByNoticeId.isEmpty()) return
         val queries =
-            plan.transitions.map { transition ->
-                val errorMessage =
-                    if (transition.currentAttemptStatus.isPreserveAttempt()) {
-                        plan.errorMessages.getValue(transition.bidNoticeId)
-                    } else {
-                        null
-                    }
-                val sourcePayloadId =
-                    if (transition.currentAttemptStatus == BidNoticeEnrichmentStatus.HAS_ROWS) {
-                        plan.sourcePayloadIdByNoticeId.getValue(transition.bidNoticeId)
-                    } else {
-                        null
-                    }
+            plan.observations.diagnosticsByNoticeId.toSortedMap().map { (id, diagnostic) ->
+                val key = diagnostic.key
+                val errorMessage = plan.errorMessages[id]
+                val sourcePayloadId = if (diagnostic.status == BidNoticeEnrichmentStatus.HAS_ROWS) key.sourcePayloadId else null
                 dsl
                     .insertInto(BID_NOTICE_ENRICHMENT_STATUSES)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID, transition.bidNoticeId)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID, id)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.ENRICHMENT_TYPE, BidNoticeEnrichmentType.LICENSE_LIMIT.name)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, transition.currentAttemptStatus.name)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, plan.collectionRunId)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, diagnostic.status.name)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, key.collectionRunId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.SOURCE_PAYLOAD_ID, sourcePayloadId)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_OBSERVED_AT, key.observedAt.atOffset(java.time.ZoneOffset.UTC))
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_KIND, key.kind.name)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_SOURCE_PAYLOAD_ID, key.sourcePayloadId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.PROCESSED_AT, completedAt)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.ERROR_MESSAGE, errorMessage)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.CREATED_AT, completedAt)
@@ -174,9 +229,12 @@ class BidNoticeLicenseLimitPublicationStore(
                     .onConflict(BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID, BID_NOTICE_ENRICHMENT_STATUSES.ENRICHMENT_TYPE)
                     .where(BID_NOTICE_ENRICHMENT_STATUSES.DELETED_AT.isNull)
                     .doUpdate()
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, transition.currentAttemptStatus.name)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, plan.collectionRunId)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, diagnostic.status.name)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, key.collectionRunId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.SOURCE_PAYLOAD_ID, sourcePayloadId)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_OBSERVED_AT, key.observedAt.atOffset(java.time.ZoneOffset.UTC))
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_KIND, key.kind.name)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_SOURCE_PAYLOAD_ID, key.sourcePayloadId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.PROCESSED_AT, completedAt)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.ERROR_MESSAGE, errorMessage)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.UPDATED_AT, completedAt)

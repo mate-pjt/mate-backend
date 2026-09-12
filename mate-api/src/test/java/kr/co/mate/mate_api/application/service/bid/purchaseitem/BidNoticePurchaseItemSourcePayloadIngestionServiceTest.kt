@@ -132,6 +132,8 @@ class BidNoticePurchaseItemSourcePayloadIngestionServiceTest {
                 job,
                 ApplicationEventPublisher { event -> events += event },
                 CLOCK,
+                kr.co.mate.mate_api.application.service.bid.collectionrange
+                    .ingestionOnlyFence(),
             )
 
         init {

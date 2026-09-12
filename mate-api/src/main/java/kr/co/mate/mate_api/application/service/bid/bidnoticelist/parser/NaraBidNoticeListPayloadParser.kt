@@ -38,7 +38,7 @@ class NaraBidNoticeListPayloadParser(
      *
      * @param payloadJson 나라장터 공고 목록 API의 한 page 응답
      * @param expectedBusinessType 현재 수집 작업이 요청한 공사·물품·용역 업무 유형
-     * @return 정상화된 공고, 공고별 오류 또는 응답 전체를 처리할 수 없는 오류
+     * @return 정상화된 공고, 명시적 0건 응답의 빈 목록, 공고별 오류 또는 응답 전체를 처리할 수 없는 오류
      */
     fun parse(
         payloadJson: JsonNode,
@@ -65,6 +65,14 @@ class NaraBidNoticeListPayloadParser(
         }
 
         val body = response.path(BODY)
+        // 원천 03은 body를 생략할 수 있지만, 응답이 선언한 0건과 실제 행·totalCount가 모순되면 거절한다.
+        if (resultCode == "03") {
+            return if (isExplicitNoData(body)) {
+                parseItems(emptyList(), expectedBusinessType)
+            } else {
+                batchFailure(INVALID_ENVELOPE, "$RESPONSE.$BODY", "명시적 0건 응답의 본문이 0건 선언과 일치하지 않습니다.")
+            }
+        }
         if (!body.isObject) {
             return batchFailure(INVALID_ENVELOPE, "$RESPONSE.$BODY", "나라장터 응답 body가 없습니다.")
         }
@@ -74,6 +82,33 @@ class NaraBidNoticeListPayloadParser(
                 ?: return batchFailure(INVALID_ENVELOPE, "$RESPONSE.$BODY.$ITEMS", "나라장터 응답 items 구조가 올바르지 않습니다.")
 
         return parseItems(items, expectedBusinessType)
+    }
+
+    /** 원천 03에서만 생략된 body·빈 items를 인정하며 양수 totalCount나 실제 행을 무시하지 않는다. */
+    private fun isExplicitNoData(body: JsonNode): Boolean {
+        if (body.isMissingNode ||
+            body.isNull ||
+            (body.isString && body.stringValue().isEmpty()) ||
+            (body.isArray && body.size() == 0)
+        ) {
+            return true
+        }
+        if (!body.isObject) return false
+        val total = body.path("totalCount")
+        if (!total.isMissingNode &&
+            !total.isNull &&
+            total.toString() != "0" &&
+            !(total.isString && total.stringValue() == "0")
+        ) {
+            return false
+        }
+        val items = body.path(ITEMS)
+        if (items.isMissingNode || items.isNull || (items.isString && items.stringValue().isEmpty())) return true
+        if (items.isArray) return items.size() == 0
+        if (!items.isObject) return false
+        if (items.size() == 0) return true
+        val item = items.path(ITEM)
+        return (item.isArray && item.size() == 0) || (item.isString && item.stringValue().isEmpty())
     }
 
     private fun parseItems(

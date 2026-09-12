@@ -59,6 +59,8 @@ class BidNoticeResultSourcePayloadIngestionServiceTest {
             BidNoticeResultRawItemCounter(NaraBidResultItemContainerReader()),
             publisher,
             Clock.fixed(Instant.parse("2026-08-12T00:00:00Z"), ZoneOffset.UTC),
+            kr.co.mate.mate_api.application.service.bid.collectionrange
+                .ingestionOnlyFence(),
         )
 
     @BeforeEach

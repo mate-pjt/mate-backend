@@ -13,6 +13,7 @@ data class NaraCollectionRunCreateResult(
     val status: NaraCollectionRunStatus,
     val operations: List<NaraCollectionRunOperationResult>,
     val duplicate: Boolean,
+    val coveragePlan: kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoveragePlanResult? = null,
 )
 
 /**

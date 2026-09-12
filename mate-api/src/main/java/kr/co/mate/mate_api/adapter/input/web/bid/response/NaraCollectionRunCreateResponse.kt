@@ -22,6 +22,7 @@ data class NaraCollectionRunCreateResponse(
     val operations: List<NaraCollectionRunOperationResponse>,
     @field:Schema(description = "같은 collectionRunKey가 이미 저장되어 있었는지 여부", example = "false")
     val duplicate: Boolean,
+    val coveragePlan: NaraCollectionCoveragePlanResponse? = null,
 )
 
 /**
@@ -35,6 +36,11 @@ data class NaraCollectionRunOperationResponse(
     val status: NaraCollectionRunOperationStatus,
 )
 
+/**
+ * 수락한 실행 결과와 실제 저장 계획을 HTTP 응답으로 옮긴다.
+ * @receiver application이 만든 신규 또는 재전송 결과다.
+ * @return legacy의 coveragePlan은 null인 생성 응답이다.
+ */
 fun NaraCollectionRunCreateResult.toResponse(): NaraCollectionRunCreateResponse =
     NaraCollectionRunCreateResponse(
         collectionRunId = collectionRunId,
@@ -42,6 +48,7 @@ fun NaraCollectionRunCreateResult.toResponse(): NaraCollectionRunCreateResponse 
         status = status,
         operations = operations.map { it.toResponse() },
         duplicate = duplicate,
+        coveragePlan = coveragePlan?.toResponse(),
     )
 
 private fun NaraCollectionRunOperationResult.toResponse(): NaraCollectionRunOperationResponse =

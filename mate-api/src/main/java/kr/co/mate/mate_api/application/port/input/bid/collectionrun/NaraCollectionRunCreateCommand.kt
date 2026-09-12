@@ -13,4 +13,5 @@ data class NaraCollectionRunCreateCommand(
     val windowStart: OffsetDateTime,
     val windowEnd: OffsetDateTime,
     val operations: List<NaraCollectionRunOperation>,
+    val coverage: kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoveragePlanCommand? = null,
 )

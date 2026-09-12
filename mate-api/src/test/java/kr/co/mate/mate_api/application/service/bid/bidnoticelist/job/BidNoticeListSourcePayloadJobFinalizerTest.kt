@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.job
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.input.scheduler.nara.NaraSourcePayloadJobRecoveryScheduler
 import kr.co.mate.mate_api.application.port.out.bid.attachment.BidNoticeAttachmentPersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.attachment.command.BidNoticeAttachmentReplaceCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
@@ -19,6 +20,8 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.companyprofile.IndustryReferenceTarget
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
+import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.exception.NaraRangeCollectionErrorCode
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
@@ -27,9 +30,9 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
-import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
 import java.time.OffsetDateTime
@@ -39,6 +42,9 @@ import java.util.UUID
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
 class BidNoticeListSourcePayloadJobFinalizerTest {
+    // 수동 worker·복구 쿼리 검증은 유지하고 cleanup과 경합하는 자율 스케줄러만 격리한다.
+    @MockitoBean private lateinit var recoveryScheduler: NaraSourcePayloadJobRecoveryScheduler
+
     @Autowired
     private lateinit var finalizer: BidNoticeListSourcePayloadJobFinalizer
 
@@ -111,8 +117,8 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
     }
 
     @Test
-    @DisplayName("결과 확정 중 후속 저장이 실패하면 공고와 Job 완료 상태를 함께 rollback한다")
-    fun finalize_pageWriteFailure_rollsBackNoticeAndJobCompletion() {
+    @DisplayName("다른 run의 Page는 공고와 Job 완료를 쓰기 전에 거절한다")
+    fun finalize_wrongRun_rejectsBeforeNoticeAndJobCompletion() {
         val claim = insertProcessingJob(itemCount = 1)
         val prepared =
             BidNoticeListSourcePayloadPreparedResult.Page(
@@ -157,7 +163,9 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
             )
 
         assertThatThrownBy { finalizer.finalize(claim, prepared) }
-            .isInstanceOf(DataIntegrityViolationException::class.java)
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(NaraRangeCollectionErrorCode.INVALID_HISTORY)
+            }
 
         assertThat(
             jdbcTemplate.queryForObject(
@@ -176,8 +184,8 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
     }
 
     @Test
-    @DisplayName("첨부파일 교체 뒤 후속 저장이 실패하면 공고·첨부파일·Job을 함께 rollback한다")
-    fun finalize_afterAttachmentReplacementFailure_rollsBackWholeTransaction() {
+    @DisplayName("다른 run의 Page는 기존 공고와 첨부파일을 변경하지 않는다")
+    fun finalize_wrongRun_preservesNoticeAndAttachment() {
         val key = BidNoticeSourceKey("ROLLBACK-ATTACHMENT", "00")
         val oldVersion = OffsetDateTime.parse("2026-07-15T08:00:00+09:00")
         bidNoticePort.upsertAll(
@@ -243,7 +251,9 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
             )
 
         assertThatThrownBy { finalizer.finalize(claim, prepared) }
-            .isInstanceOf(DataIntegrityViolationException::class.java)
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(NaraRangeCollectionErrorCode.INVALID_HISTORY)
+            }
 
         val notice =
             jdbcTemplate.queryForMap(
@@ -269,8 +279,8 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
     }
 
     @Test
-    @DisplayName("시공능력 제한 교체가 실패하면 공고·첨부·Job 완료도 모두 rollback한다")
-    fun finalize_capabilityReplacementFailure_rollsBackNoticeAttachmentAndCompletion() {
+    @DisplayName("다른 raw의 Page는 공고·첨부·시공능력·Job을 변경하지 않는다")
+    fun finalize_wrongRaw_preservesNoticeAttachmentAndCompletion() {
         val key = BidNoticeSourceKey("ROLLBACK-CAPABILITY", "00")
         val claim = insertProcessingJob(itemCount = 1)
         val sourceVersion = claim.processingStartedAt.plusSeconds(1)
@@ -344,7 +354,9 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
             )
 
         assertThatThrownBy { finalizer.finalize(claim, prepared) }
-            .isInstanceOf(DataIntegrityViolationException::class.java)
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(NaraRangeCollectionErrorCode.INVALID_HISTORY)
+            }
 
         assertThat(
             jdbcTemplate.queryForObject(
@@ -384,6 +396,18 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
                     itemCount,
                 ),
             )
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_source_payloads
+                (id, source, operation, collection_mode, request_key, request_params, payload_json,
+                 fetched_at, item_count, processing_job_id)
+            VALUES (11, 'NARA', 'GET_BID_PBLANC_LIST_INFO_CNSTWK', 'REALTIME', ?, '{}'::jsonb, '{}'::jsonb, ?, ?, ?)
+            """.trimIndent(),
+            "raw-${UUID.randomUUID()}",
+            startedAt,
+            itemCount,
+            jobId,
+        )
         return NaraSourcePayloadJobClaimResult(
             jobId = jobId,
             payloadType = NaraSourcePayloadType.BID_NOTICE_LIST,

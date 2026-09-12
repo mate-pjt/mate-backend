@@ -27,6 +27,7 @@ data class BidNoticeResultDetailSnapshotContext(
     val summaryTargets: List<BidNoticeResultSummaryTargetState>,
     val discoveries: List<BidNoticeResultDetailCandidate>,
     val windowSummaryPageInvariantViolationCount: Long,
+    val initialSelectedTargetCount: Int? = null,
 )
 
 data class BidNoticeResultDetailSnapshotRecord(

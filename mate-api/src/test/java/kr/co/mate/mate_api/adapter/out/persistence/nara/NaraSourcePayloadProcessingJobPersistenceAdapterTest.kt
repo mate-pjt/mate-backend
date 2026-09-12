@@ -1,6 +1,19 @@
 package kr.co.mate.mate_api.adapter.out.persistence.nara
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.input.scheduler.nara.NaraSourcePayloadJobRecoveryScheduler
+import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeAttemptClaimCommand
+import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeAttemptClaimUseCase
+import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeAttemptPreparationUseCase
+import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeAttemptPrepareCommand
+import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeAttemptResult
+import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeCollectionCreateUseCase
+import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeCollectionPreviewUseCase
+import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeCollectionQueryUseCase
+import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeCreateCommand
+import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeDetailQuery
+import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangePreviewCommand
+import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangePreviewConfirmation
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobClaimCommand
@@ -10,8 +23,12 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobMarkRetryWaitCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobReadinessQuery
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobRecoveryCandidateQuery
+import kr.co.mate.mate_api.domain.bid.collectioncoverage.NaraCollectionCoverageGroup
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeRequestMode
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeSelection
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
@@ -26,17 +43,114 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-@SpringBootTest
+@SpringBootTest(properties = ["mate.nara.range-collection.enabled=true"])
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
 class NaraSourcePayloadProcessingJobPersistenceAdapterTest {
+    // 수동 worker·복구 쿼리 검증은 유지하고 cleanup과 경합하는 자율 스케줄러만 격리한다.
+    @MockitoBean private lateinit var recoveryScheduler: NaraSourcePayloadJobRecoveryScheduler
+
+    @Autowired private lateinit var rangeCreate: NaraRangeCollectionCreateUseCase
+
+    @Autowired private lateinit var rangePreview: NaraRangeCollectionPreviewUseCase
+
+    @Autowired private lateinit var rangeQuery: NaraRangeCollectionQueryUseCase
+
+    @Autowired private lateinit var rangePrepare: NaraRangeAttemptPreparationUseCase
+
+    @Autowired private lateinit var rangeClaim: NaraRangeAttemptClaimUseCase
+
+    @Autowired private lateinit var clock: Clock
+
+    @Test
+    fun `closed or expired bound rows are excluded before regular and exhausted limits even without cleanup`() {
+        val bound = rangeBinding()
+        val savedAt = bound.asOf.atOffset(ZoneOffset.UTC)
+        val old =
+            port
+                .insertIfAbsent(
+                    insertCommand().copy(
+                        payloadType = NaraSourcePayloadType.BID_NOTICE_LIST,
+                        requestKey = "closed-bound-${UUID.randomUUID()}",
+                        businessType = BidType.CONSTRUCTION,
+                        collectionRunId = bound.runId,
+                        collectionOperation = NaraCollectionRunOperation.BID_NOTICE_LIST,
+                        queryType = NaraBidNoticeQueryType.REGISTERED_AT,
+                        pageNo = 1,
+                        savedAt = savedAt,
+                    ),
+                ).jobId
+        val legacy =
+            port
+                .insertIfAbsent(
+                    insertCommand().copy(
+                        payloadType = NaraSourcePayloadType.BID_NOTICE_LIST,
+                        requestKey = "later-legacy-${UUID.randomUUID()}",
+                        businessType = BidType.CONSTRUCTION,
+                        queryType = NaraBidNoticeQueryType.REGISTERED_AT,
+                        savedAt = savedAt.plusSeconds(1),
+                    ),
+                ).jobId
+        // 실제 oldest-first 순서를 고정한다. bound raw 부재를 legacy 분류로 사용하지 않는 query다.
+        jdbcTemplate.update("UPDATE nara_source_payload_processing_jobs SET created_at=? WHERE id=?", savedAt.minusSeconds(1), old)
+        jdbcTemplate.update("UPDATE nara_source_payload_processing_jobs SET created_at=? WHERE id=?", savedAt, legacy)
+        val active =
+            NaraSourcePayloadJobRecoveryCandidateQuery(NaraSourcePayloadType.BID_NOTICE_LIST, savedAt, savedAt.minusSeconds(60), 3, 1)
+        assertThat(port.findRecoveryCandidateIds(active)).containsExactly(old)
+        val expired = active.copy(now = bound.currentLeaseExpiresAt!!.atOffset(ZoneOffset.UTC))
+        assertThat(port.findRecoveryCandidateIds(expired)).containsExactly(legacy)
+        jdbcTemplate.update("UPDATE nara_source_payload_processing_jobs SET processing_attempt_count=3 WHERE id IN (?,?)", old, legacy)
+        assertThat(port.findExhaustedRecoveryCandidateIds(expired)).containsExactly(legacy)
+        // scheduler가 아직 실행되지 않아 실제 target/run은 RUNNING인 상태 그대로다.
+        assertThat(
+            jdbcTemplate.queryForObject("SELECT status FROM nara_range_collection_targets WHERE id=?", String::class.java, bound.targetId),
+        ).isEqualTo("RUNNING")
+        jdbcTemplate.update("UPDATE nara_range_collection_targets SET status='NEEDS_REVIEW' WHERE id=?", bound.targetId)
+        assertThat(port.findExhaustedRecoveryCandidateIds(active)).containsExactly(legacy)
+        jdbcTemplate.update("UPDATE nara_source_payload_processing_jobs SET processing_attempt_count=0 WHERE id IN (?,?)", old, legacy)
+        assertThat(port.findRecoveryCandidateIds(active)).containsExactly(legacy)
+    }
+
+    private fun rangeBinding(): NaraRangeAttemptResult {
+        val end = clock.instant().truncatedTo(ChronoUnit.MINUTES).minusSeconds(60)
+        val group = NaraCollectionCoverageGroup(NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK, NaraBidNoticeQueryType.REGISTERED_AT)
+        val selection = NaraRangeSelection(end.minusSeconds(60), end, setOf(group))
+        val preview = rangePreview.preview(NaraRangePreviewCommand(selection, NaraRangeRequestMode.FORCE, 100))
+        val request =
+            rangeCreate.create(
+                NaraRangeCreateCommand(
+                    UUID.randomUUID().toString(),
+                    selection,
+                    NaraRangeRequestMode.FORCE,
+                    100,
+                    "candidate query regression",
+                    true,
+                    NaraRangePreviewConfirmation(preview.previewedAt, preview.plan.stateFingerprint),
+                    "candidate-test",
+                ),
+            )
+        val target =
+            rangeQuery
+                .find(NaraRangeDetailQuery(request.requestId))
+                .targets.items
+                .single()
+        val prepared = rangePrepare.prepare(NaraRangeAttemptPrepareCommand(target.targetId))
+        return rangeClaim.claim(
+            NaraRangeAttemptClaimCommand(request.requestId, target.targetId, prepared.attemptId, prepared.dagRunId, UUID.randomUUID()),
+        )
+    }
+
     @Autowired
     private lateinit var port: NaraSourcePayloadProcessingJobPort
 

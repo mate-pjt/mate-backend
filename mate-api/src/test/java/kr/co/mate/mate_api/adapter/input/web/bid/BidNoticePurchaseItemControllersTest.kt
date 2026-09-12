@@ -302,7 +302,13 @@ class BidNoticePurchaseItemControllersTest {
 
     private fun internalController(snapshot: () -> BidNoticePurchaseItemTargetSnapshotResult) =
         BidNoticePurchaseItemInternalController(
-            snapshotUseCase = { snapshot() },
+            snapshotUseCase =
+                object : kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemTargetSnapshotUseCase {
+                    override fun create(
+                        collectionRunId: Long,
+                        rangeOwnership: kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeWriteOwnership?,
+                    ) = snapshot()
+                },
             ingestionUseCase = {
                 BidNoticePurchaseItemSourcePayloadIngestResult(1L, 2L, "key", NaraSourcePayloadJobStatus.RECEIVED, false)
             },

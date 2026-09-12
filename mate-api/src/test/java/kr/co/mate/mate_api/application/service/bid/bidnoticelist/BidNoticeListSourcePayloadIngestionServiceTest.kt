@@ -63,11 +63,35 @@ class BidNoticeListSourcePayloadIngestionServiceTest {
         eventPublisher = RecordingApplicationEventPublisher()
         service =
             BidNoticeListSourcePayloadIngestionService(
-                repository,
-                processingJobPort,
-                operationAcceptancePort,
-                eventPublisher,
-                clock,
+                BidNoticeListSourcePayloadIngestionFinalizer(
+                    repository,
+                    processingJobPort,
+                    operationAcceptancePort,
+                    eventPublisher,
+                    clock,
+                    org.mockito.Mockito.mock(
+                        kr.co.mate.mate_api.application.port.out.bid.collectioncoverage.NaraCollectionCoveragePagePort::class.java,
+                    ),
+                    org.mockito.Mockito.mock(
+                        kr.co.mate.mate_api.application.port.out.bid.collectioncoverage.NaraCollectionCoveragePort::class.java,
+                    ),
+                    org.mockito.Mockito.mock(
+                        kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService::class.java,
+                    ) {
+                        if (it.method.name == "beginForRun") {
+                            org.mockito.Mockito.mock(
+                                kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeLockedWriteContext::class.java,
+                            )
+                        } else {
+                            null
+                        }
+                    },
+                ),
+                kr.co.mate.mate_api.adapter.out.persistence.bid.collectioncoverage
+                    .NaraCollectionCoverageMetadataParser(),
+                org.mockito.Mockito.mock(
+                    kr.co.mate.mate_api.application.port.out.bid.collectioncoverage.NaraCollectionCoveragePort::class.java,
+                ),
             )
     }
 

@@ -165,7 +165,48 @@ class BidNoticeParticipationRegionPublicationPlannerTest {
         publishedStates = publishedStates,
         errorMessages = errorMessages,
         staleNoticeIds = staleNoticeIds,
+        observations =
+            observations(
+                runNoticeIds - staleNoticeIds,
+                itemsByNoticeId.keys,
+                emptySet(),
+                hasUnidentifiedFailure,
+                unknownNoticeIds,
+            ),
     )
+
+    private fun observations(
+        ids: Set<Long>,
+        rows: Set<Long>,
+        failures: Set<Long>,
+        globalFailure: Boolean,
+        unknown: Set<Long>,
+    ): BidNoticeRestrictionObservationSelection {
+        val at = java.time.Instant.parse("2026-07-07T01:00:00Z")
+        val statuses =
+            ids.associateWith { id ->
+                when {
+                    id in rows -> BidNoticeEnrichmentStatus.HAS_ROWS
+                    id in failures || globalFailure -> BidNoticeEnrichmentStatus.FETCH_FAILED
+                    id in unknown -> BidNoticeEnrichmentStatus.UNKNOWN
+                    else -> BidNoticeEnrichmentStatus.NO_ROWS
+                }
+            }
+        return BidNoticeRestrictionObservationSelection(
+            statuses
+                .filterValues { it == BidNoticeEnrichmentStatus.HAS_ROWS || it == BidNoticeEnrichmentStatus.NO_ROWS }
+                .mapValues { (id, status) ->
+                    BidNoticeRestrictionSuccessfulObservation(status, BidNoticeRestrictionObservationKey(at, id), setOf(id))
+                },
+            statuses.mapValues { (id, status) ->
+                BidNoticeRestrictionDiagnosticObservation(
+                    status,
+                    BidNoticeRestrictionDiagnosticKey(at, BidNoticeRestrictionObservationKind.FETCHED, id, 100),
+                )
+            },
+            statuses,
+        )
+    }
 
     private fun item(
         bidNoticeId: Long,

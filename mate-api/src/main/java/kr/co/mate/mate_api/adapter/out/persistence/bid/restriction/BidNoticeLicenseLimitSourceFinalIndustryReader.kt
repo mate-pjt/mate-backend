@@ -21,18 +21,47 @@ class BidNoticeLicenseLimitSourceFinalIndustryReader(
     private val dsl: DSLContext,
 ) : BidNoticeLicenseLimitFinalIndustryAssemblyPort {
     /** 공고별 선택 원문만 읽어 코드 중복 제거, 이름 우선순위, 안정된 표시 순서를 적용한다. */
-    override fun read(sourcePayloadIdByNoticeId: Map<Long, Long>): Map<Long, List<BidNoticeLicenseLimitFinalIndustry>> {
-        if (sourcePayloadIdByNoticeId.isEmpty()) return emptyMap()
-        val sourcePayloadIds = sourcePayloadIdByNoticeId.values.toSet()
+    override fun read(sourcePayloadIdByNoticeId: Map<Long, Long>): Map<Long, List<BidNoticeLicenseLimitFinalIndustry>> =
+        readSources(sourcePayloadIdByNoticeId.mapValues { setOf(it.value) })
+
+    /**
+     * 선택된 페이지들의 필수·허용·포함 업종 후보를 먼저 합친 뒤 기존 이름·중복·표시 순서를 적용한다.
+     *
+     * @param sourcePayloadIdsByNoticeId 정상 관측 정책이 선택한 공고별 원문 집합
+     * @return 공고별 전체 업종 목록. 빈 목록은 공개할 업종 후보가 없음을 뜻한다.
+     * @throws IllegalArgumentException 선택 원문 집합이 비었거나 범위가 일치하지 않는 경우
+     */
+    override fun readSources(sourcePayloadIdsByNoticeId: Map<Long, Set<Long>>): Map<Long, List<BidNoticeLicenseLimitFinalIndustry>> {
+        if (sourcePayloadIdsByNoticeId.isEmpty()) return emptyMap()
+        require(sourcePayloadIdsByNoticeId.values.all { it.isNotEmpty() }) { "선택 원문 집합은 비어 있을 수 없습니다." }
+        val sourcePayloadIds = sourcePayloadIdsByNoticeId.values.flatten().toSet()
         val candidates =
             (readRequirements(sourcePayloadIds) + readAllowed(sourcePayloadIds) + readSnapshots(sourcePayloadIds))
                 .filter { candidate ->
-                    sourcePayloadIdByNoticeId[candidate.bidNoticeId] == candidate.sourcePayloadId
+                    candidate.sourcePayloadId in sourcePayloadIdsByNoticeId[candidate.bidNoticeId].orEmpty()
                 }.groupBy({ it.bidNoticeId }, { it.candidate })
-        require(candidates.keys.all { id -> sourcePayloadIdByNoticeId[id] != null }) {
+        require(candidates.keys.all { id -> sourcePayloadIdsByNoticeId[id] != null }) {
             "선택하지 않은 면허제한 source payload의 최종 업종이 조회되었습니다."
         }
-        return sourcePayloadIdByNoticeId.keys.associateWith { id -> merge(candidates[id].orEmpty()) }
+        return sourcePayloadIdsByNoticeId.keys.associateWith { id -> merge(candidates[id].orEmpty()) }
+    }
+
+    /**
+     * 게시 최신성 비교 전에 각 원문이 실제 표시 업종을 만들 수 있는지 독립 검산한다.
+     *
+     * @param sources 검증할 공고별 정상 원문 집합
+     * @return 공고·원문 쌍별 표시 업종. 빈 목록은 요구조건 형태와 별개로 표시할 값이 없다는 뜻이다.
+     */
+    fun readIndividualSources(sources: Map<Long, Set<Long>>): Map<Pair<Long, Long>, List<BidNoticeLicenseLimitFinalIndustry>> {
+        if (sources.isEmpty()) return emptyMap()
+        val ids = sources.values.flatten().toSet()
+        val candidates =
+            (readRequirements(ids) + readAllowed(ids) + readSnapshots(ids))
+                .filter { it.sourcePayloadId in sources[it.bidNoticeId].orEmpty() }
+                .groupBy({ it.bidNoticeId to it.sourcePayloadId }, { it.candidate })
+        return sources
+            .flatMap { (noticeId, sourceIds) -> sourceIds.map { noticeId to it } }
+            .associateWith { merge(candidates[it].orEmpty()) }
     }
 
     private fun readRequirements(sourcePayloadIds: Set<Long>): List<NoticeCandidate> =

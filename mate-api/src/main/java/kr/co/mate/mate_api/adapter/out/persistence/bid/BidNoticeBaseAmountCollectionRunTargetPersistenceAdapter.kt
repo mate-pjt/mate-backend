@@ -12,11 +12,13 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraInitialTargetSelectionOrigin
 import kr.co.mate.mate_api.generated.jooq.tables.records.BidNoticeBaseAmountCollectionRunTargetsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_OPERATIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_RANGE_INITIAL_TARGET_SNAPSHOTS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
@@ -72,6 +74,8 @@ class BidNoticeBaseAmountCollectionRunTargetPersistenceAdapter(
                             .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.TARGET_TYPE, target.targetType.name)
                             .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.BUSINESS_TYPE, target.businessType.name)
                             .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.SELECTED_NEXT_CHECK_AT, target.selectedNextCheckAt)
+                            .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.SELECTION_ORIGIN, target.selectionOrigin.name)
+                            .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.SELECTED_AT, command.createdAt)
                             .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.REQUEST_KEY, target.requestKey)
                             .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.CREATED_AT, command.createdAt)
                             .set(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.UPDATED_AT, command.createdAt)
@@ -143,7 +147,23 @@ class BidNoticeBaseAmountCollectionRunTargetPersistenceAdapter(
                 .where(BID_NOTICE_BASE_AMOUNT_COLLECTION_RUN_TARGETS.COLLECTION_RUN_ID.eq(collectionRunId))
                 .fetchOne() ?: return null
         val selected = record[selectedCount].toLong()
-        if (selected == 0L) return null
+        if (selected == 0L) {
+            val m = NARA_RANGE_INITIAL_TARGET_SNAPSHOTS
+            val markers =
+                dsl
+                    .selectFrom(m)
+                    .where(m.COLLECTION_RUN_ID.eq(collectionRunId))
+                    .and(m.PHASE.`in`("BASE_AMOUNT", "A_VALUE"))
+                    .fetch()
+            if (markers.size == 2 &&
+                markers.all {
+                    it.noticeCount == 0 && it.selectedTargetCount == 0 && it.blockedNoticeCount == 0
+                }
+            ) {
+                return BidNoticeBaseAmountCollectionRunOutcomeSummary(0, 0, 0, initialEmptySelection = true)
+            }
+            return null
+        }
         return BidNoticeBaseAmountCollectionRunOutcomeSummary(
             selectedTargetCount = selected,
             sourcePayloadReceivedTargetCount = record[sourcePayloadCount].toLong(),
@@ -189,10 +209,11 @@ class BidNoticeBaseAmountCollectionRunTargetPersistenceAdapter(
             bidNoticeId = required(bidNoticeId, "자동 재확인 snapshot 공고 ID가 없습니다."),
             targetType = parseEnum(targetType, "자동 재확인 대상 유형", BidNoticeBaseAmountCollectionTargetType::valueOf),
             businessType = parseEnum(businessType, "자동 재확인 업무 유형", BidType::valueOf),
-            selectedNextCheckAt = required(selectedNextCheckAt, "자동 재확인 선택 시각이 없습니다."),
+            selectedNextCheckAt = selectedNextCheckAt,
             requestKey = required(requestKey, "자동 재확인 requestKey가 없습니다."),
             sourcePayloadId = sourcePayloadId,
             externalFailureEventId = externalFailureEventId,
+            selectionOrigin = parseEnum(selectionOrigin, "대상 선택 원인", NaraInitialTargetSelectionOrigin::valueOf),
         )
 
     private fun <T> required(

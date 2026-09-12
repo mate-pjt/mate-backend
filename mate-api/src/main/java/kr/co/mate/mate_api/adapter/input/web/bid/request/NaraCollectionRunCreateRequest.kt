@@ -27,10 +27,15 @@ data class NaraCollectionRunCreateRequest(
     @field:NotEmpty
     @field:Schema(description = "이번 수집 실행에서 수행할 작업 목록", example = "[\"BID_NOTICE_LIST\", \"LICENSE_LIMIT\"]")
     val operations: List<NaraCollectionRunOperation>,
+    @field:jakarta.validation.Valid
+    val coverage: NaraCollectionCoveragePlanRequest? = null,
 )
 
 /**
  * Web request DTO를 수집 실행 생성 command로 바꾼다.
+ * @receiver Airflow가 보낸 실행 범위와 optional 증거 계획이다.
+ * @return HTTP 표현과 분리된 application command다.
+ * @throws MateException run 범위 역전 또는 중복 작업 입력이면 400이다.
  */
 fun NaraCollectionRunCreateRequest.toCommand(): NaraCollectionRunCreateCommand {
     validate()
@@ -41,6 +46,7 @@ fun NaraCollectionRunCreateRequest.toCommand(): NaraCollectionRunCreateCommand {
         windowStart = windowStart,
         windowEnd = windowEnd,
         operations = operations,
+        coverage = coverage?.toCommand(),
     )
 }
 

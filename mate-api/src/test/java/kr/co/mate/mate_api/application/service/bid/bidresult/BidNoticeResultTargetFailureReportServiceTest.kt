@@ -80,7 +80,12 @@ class BidNoticeResultTargetFailureReportServiceTest {
     private fun service(
         port: FakeFailurePort,
         status: NaraCollectionRunOperationStatus = NaraCollectionRunOperationStatus.PENDING,
-    ) = BidNoticeResultTargetFailureReportService({ _, _ -> status }, port)
+    ) = BidNoticeResultTargetFailureReportService(
+        { _, _ -> status },
+        port,
+        kr.co.mate.mate_api.application.service.bid.collectionrange
+            .ingestionOnlyFence(),
+    )
 
     private fun command() =
         BidNoticeResultTargetFailureReportCommand(

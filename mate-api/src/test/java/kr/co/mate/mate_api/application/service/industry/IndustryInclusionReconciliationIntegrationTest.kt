@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.industry
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.input.scheduler.nara.NaraSourcePayloadJobRecoveryScheduler
 import kr.co.mate.mate_api.application.port.input.industry.IndustryInclusionReconciliationUseCase
 import kr.co.mate.mate_api.application.port.input.industry.command.IndustryInclusionReconciliationCommand
 import org.assertj.core.api.Assertions.assertThat
@@ -13,6 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
@@ -22,6 +24,9 @@ import java.util.UUID
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
 class IndustryInclusionReconciliationIntegrationTest {
+    // 수동 worker·복구 쿼리 검증은 유지하고 cleanup과 경합하는 자율 스케줄러만 격리한다.
+    @MockitoBean private lateinit var recoveryScheduler: NaraSourcePayloadJobRecoveryScheduler
+
     @Autowired
     private lateinit var useCase: IndustryInclusionReconciliationUseCase
 
@@ -30,6 +35,13 @@ class IndustryInclusionReconciliationIntegrationTest {
 
     @Autowired
     private lateinit var transactionManager: PlatformTransactionManager
+
+    @Autowired
+    private lateinit var reconciliationStore:
+        kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitReconciliationStorePort
+
+    @Autowired
+    private lateinit var assembly: kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitFinalIndustryAssemblyPort
 
     @BeforeEach
     fun setUp() {
@@ -227,6 +239,283 @@ class IndustryInclusionReconciliationIntegrationTest {
         assertThat(activeIndexCodes()).containsExactly("5246")
         assertThat(countActiveSnapshots(fixture.requirementIds.first())).isZero()
         assertPublicationIdentityUnchanged(fixture)
+    }
+
+    @Test
+    fun reconcile_recordedTwoPagePublication_preservesUnionAtLimitOneAndConverges() {
+        val fixture = insertPublishedLicenseRequirementWithInclusionRelations()
+        val second = addSelectedPage(fixture)
+        val before = membershipSnapshot(fixture.bidNoticeId)
+        useCase.reconcile(IndustryInclusionReconciliationCommand(null, 1))
+        assertThat(currentIndustryCodes(fixture.bidNoticeId)).contains("5246", "7777", "4013", "5211")
+        assertThat(activeIndexCodes()).contains("5246", "7777", "5211")
+        val stable = currentIndustryUpdatedAt(fixture.bidNoticeId)
+        useCase.reconcile(IndustryInclusionReconciliationCommand(null, 1))
+        assertThat(currentIndustryUpdatedAt(fixture.bidNoticeId)).isEqualTo(stable)
+        assertThat(membershipSnapshot(fixture.bidNoticeId)).isEqualTo(before)
+        assertThat(second).isNotEqualTo(fixture.sourcePayloadId)
+        assertPublicationIdentityUnchanged(fixture)
+    }
+
+    @Test
+    fun reconcile_recordedMembershipMissing_reachesValidationThroughRepresentative() {
+        val fixture = insertPublishedLicenseRequirementWithInclusionRelations()
+        addSelectedPage(fixture)
+        jdbcTemplate.update("DELETE FROM bid_notice_license_limit_publication_sources WHERE bid_notice_id=?", fixture.bidNoticeId)
+        assertThatThrownBy { useCase.reconcile(IndustryInclusionReconciliationCommand(null, 1)) }
+            .isInstanceOf(kr.co.mate.mate_api.global.exception.MateException::class.java)
+        assertThat(currentIndustryCodes(fixture.bidNoticeId)).containsExactly("5246")
+        assertThat(countActiveSnapshots(fixture.requirementIds.first())).isZero()
+    }
+
+    @Test
+    fun reconcile_selectedPageHierarchyMissing_rejectsInsteadOfPublishingPartialUnion() {
+        val fixture = insertPublishedLicenseRequirementWithInclusionRelations()
+        val second = addSelectedPage(fixture)
+        jdbcTemplate.update("UPDATE bid_notice_license_limit_requirements SET deleted_at=now() WHERE source_payload_id=?", second)
+        assertThatThrownBy { useCase.reconcile(IndustryInclusionReconciliationCommand(null, 1)) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(currentIndustryCodes(fixture.bidNoticeId)).containsExactly("5246")
+        assertThat(countActiveSnapshots(fixture.requirementIds.first())).isZero()
+    }
+
+    @Test
+    fun reconcile_crossedRequirementRootsWithinSelectedSet_rejectsBeforeWrites() {
+        val fixture = insertPublishedLicenseRequirementWithInclusionRelations()
+        val second = addSelectedPage(fixture)
+        jdbcTemplate.update(
+            "UPDATE bid_notice_license_limit_requirements SET source_payload_id=? WHERE source_payload_id=?",
+            fixture.sourcePayloadId,
+            second,
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notice_license_limit_requirements SET source_payload_id=? WHERE id=?",
+            second,
+            fixture.requirementIds.last(),
+        )
+        assertThatThrownBy { useCase.reconcile(IndustryInclusionReconciliationCommand(null, 1)) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(currentIndustryCodes(fixture.bidNoticeId)).containsExactly("5246")
+        assertThat(countActiveSnapshots(fixture.requirementIds.first())).isZero()
+    }
+
+    @Test
+    fun reconcile_softDeletedSelectedRaw_keepsStoredPublicationIdentity() {
+        val fixture = insertPublishedLicenseRequirementWithInclusionRelations()
+        val second = addSelectedPage(fixture)
+        jdbcTemplate.update("UPDATE bid_notice_license_limit_source_payloads SET deleted_at=now() WHERE id=?", second)
+        useCase.reconcile(IndustryInclusionReconciliationCommand(null, 1))
+        assertThat(currentIndustryCodes(fixture.bidNoticeId)).contains("5246", "7777")
+        assertPublicationIdentityUnchanged(fixture)
+    }
+
+    @Test
+    fun reconcile_recordedMembershipOuterRollback_preservesWholeSnapshot() {
+        val fixture = insertPublishedLicenseRequirementWithInclusionRelations()
+        addSelectedPage(fixture)
+        val before = membershipSnapshot(fixture.bidNoticeId)
+        assertThatThrownBy {
+            TransactionTemplate(transactionManager).executeWithoutResult {
+                useCase.reconcile(IndustryInclusionReconciliationCommand(null, 1))
+                error("rollback")
+            }
+        }.isInstanceOf(IllegalStateException::class.java)
+        assertThat(membershipSnapshot(fixture.bidNoticeId)).isEqualTo(before)
+        assertThat(currentIndustryCodes(fixture.bidNoticeId)).containsExactly("5246")
+        assertThat(finalFingerprint(fixture.bidNoticeId)).isNull()
+    }
+
+    private fun membershipSnapshot(noticeId: Long) =
+        jdbcTemplate.queryForList(
+            """
+            SELECT p.selected_source_count,m.source_payload_id FROM bid_notice_license_limit_publications p
+            LEFT JOIN bid_notice_license_limit_publication_sources m ON m.bid_notice_id=p.bid_notice_id WHERE
+            p.bid_notice_id=? ORDER BY m.source_payload_id
+            """.trimIndent(),
+            noticeId,
+        )
+
+    @Test
+    fun reconcile_legacyStrayMembership_rejectsInsteadOfGuessingSelection() {
+        val fixture = insertPublishedLicenseRequirementWithInclusionRelations()
+        jdbcTemplate.update(
+            "INSERT INTO bid_notice_license_limit_publication_sources VALUES (?,?)",
+            fixture.bidNoticeId,
+            fixture.sourcePayloadId,
+        )
+        assertThatThrownBy { useCase.reconcile(IndustryInclusionReconciliationCommand(null, 1)) }
+            .isInstanceOf(kr.co.mate.mate_api.global.exception.MateException::class.java)
+        assertThat(currentIndustryCodes(fixture.bidNoticeId)).containsExactly("5246")
+        assertThat(countActiveSnapshots(fixture.requirementIds.first())).isZero()
+    }
+
+    @Test
+    fun reconcile_recordedRepresentativeMissing_rejectsEvenWhenCountMatches() {
+        val fixture = insertPublishedLicenseRequirementWithInclusionRelations()
+        addSelectedPage(fixture)
+        jdbcTemplate.update(
+            "DELETE FROM bid_notice_license_limit_publication_sources WHERE bid_notice_id=? AND source_payload_id=?",
+            fixture.bidNoticeId,
+            fixture.sourcePayloadId,
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notice_license_limit_publications SET selected_source_count=1 WHERE bid_notice_id=?",
+            fixture.bidNoticeId,
+        )
+        assertThatThrownBy { useCase.reconcile(IndustryInclusionReconciliationCommand(null, 1)) }
+            .isInstanceOf(kr.co.mate.mate_api.global.exception.MateException::class.java)
+        assertThat(currentIndustryCodes(fixture.bidNoticeId)).containsExactly("5246")
+    }
+
+    private fun addSelectedPage(fixture: Fixture): Long {
+        val key = "page-${UUID.randomUUID()}"
+        val job =
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO nara_source_payload_processing_jobs(collection_run_id,collection_operation,payload_type,
+                request_key,status,processing_attempt_count,item_count,succeeded_item_count,failed_item_count,
+                excluded_item_count)
+                VALUES (?,'LICENSE_LIMIT','LICENSE_LIMIT',?,'PROCESSED',1,1,1,0,0) RETURNING id
+                """.trimIndent(),
+                Long::class.javaObjectType,
+                fixture.collectionRunId,
+                key,
+            )!!
+        val source =
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO bid_notice_license_limit_source_payloads(processing_job_id,source,operation,request_key,
+                request_params,payload_json,fetched_at,item_count,collection_run_id,collection_operation,
+                request_scope,raw_bid_ntce_no,raw_bid_ntce_ord)
+                VALUES (?,'NARA','getBidPblancListInfoLicenseLimit',?,'{}','{}',now(),1,?,'LICENSE_LIMIT','BID_NOTICE','RECONCILE-1','00')
+                RETURNING id
+                """.trimIndent(),
+                Long::class.javaObjectType,
+                job,
+                key,
+                fixture.collectionRunId,
+            )!!
+        jdbcTemplate.update(
+            "UPDATE bid_notice_license_limit_source_payloads SET fetched_at=? WHERE id=?",
+            fixture.publishedAt.minusSeconds(1),
+            source,
+        )
+        val group =
+            jdbcTemplate.queryForObject(
+                """
+                INSERT INTO bid_notice_license_limit_groups(bid_notice_id,source_payload_id,group_no,raw_bid_ntce_no,raw_bid_ntce_ord)
+                VALUES (?,?,1,'RECONCILE-1','00') RETURNING id
+                """.trimIndent(),
+                Long::class.javaObjectType,
+                fixture.bidNoticeId,
+                source,
+            )!!
+        val industry = insertIndustry("7777", "둘째 페이지 업종")
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_license_limit_requirements(group_id,source_payload_id,sequence_no,
+            required_industry_id,parsed_license_name,parsed_license_code,mapping_status)
+            VALUES (?,?,1,?,'둘째 페이지 업종','7777','MATCHED_BY_CODE')
+            """.trimIndent(),
+            group,
+            source,
+            industry,
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notice_license_limit_source_payloads SET collection_run_id=?,collection_operation='LICENSE_LIMIT' WHERE id=?",
+            fixture.collectionRunId,
+            fixture.sourcePayloadId,
+        )
+        jdbcTemplate.update(
+            "UPDATE bid_notice_license_limit_publications SET selected_source_count=2 WHERE bid_notice_id=?",
+            fixture.bidNoticeId,
+        )
+        listOf(fixture.sourcePayloadId, source).forEach {
+            jdbcTemplate.update(
+                "INSERT INTO bid_notice_license_limit_publication_sources(bid_notice_id,source_payload_id) VALUES (?,?)",
+                fixture.bidNoticeId,
+                it,
+            )
+        }
+        return source
+    }
+
+    @Test
+    fun reconcile_partialMembershipAndForeignRunEachRejectWithoutMutation() {
+        val fixture = insertPublishedLicenseRequirementWithInclusionRelations()
+        val second = addSelectedPage(fixture)
+        val before = membershipSnapshot(fixture.bidNoticeId)
+        listOf("partial", "foreign-run").forEach { corruption ->
+            TransactionTemplate(transactionManager).executeWithoutResult { tx ->
+                if (corruption == "partial") {
+                    jdbcTemplate.update(
+                        "DELETE FROM bid_notice_license_limit_publication_sources WHERE bid_notice_id=? AND source_payload_id=?",
+                        fixture.bidNoticeId,
+                        second,
+                    )
+                } else {
+                    val otherRun =
+                        jdbcTemplate.queryForObject(
+                            """
+                            INSERT INTO nara_collection_runs(collection_run_key,collection_mode,window_start,window_end) VALUES
+                            (?,'BACKFILL',now(),now()) RETURNING id
+                            """.trimIndent(),
+                            Long::class.javaObjectType,
+                            "foreign-${UUID.randomUUID()}",
+                        )!!
+                    jdbcTemplate.update(
+                        "UPDATE bid_notice_license_limit_source_payloads SET collection_run_id=? WHERE id=?",
+                        otherRun,
+                        second,
+                    )
+                }
+                assertThatThrownBy { useCase.reconcile(IndustryInclusionReconciliationCommand(null, 1)) }
+                    .describedAs(corruption)
+                    .isInstanceOf(kr.co.mate.mate_api.global.exception.MateException::class.java)
+                assertThat(currentIndustryCodes(fixture.bidNoticeId)).containsExactly("5246")
+                assertThat(activeIndexCodes()).containsExactly("5246")
+                assertThat(finalFingerprint(fixture.bidNoticeId)).isNull()
+                tx.setRollbackOnly()
+            }
+            assertThat(membershipSnapshot(fixture.bidNoticeId)).isEqualTo(before)
+        }
+    }
+
+    @Test
+    fun store_selectionChangedAfterPlanning_rejectsWithSameRepresentativeRunAndFingerprint() {
+        val fixture = insertPublishedLicenseRequirementWithInclusionRelations()
+        val oldPlan =
+            IndustryInclusionReconciliationPlanner(
+                kr.co.mate.mate_api.application.service.bid.restriction
+                    .BidNoticeLicenseLimitFinalIndustryFingerprint(),
+            ).plan(
+                listOf(
+                    IndustryInclusionReconciliationSource(
+                        fixture.bidNoticeId,
+                        fixture.sourcePayloadId,
+                        fixture.collectionRunId,
+                        null,
+                        fixture.requirementIds,
+                    ),
+                ),
+                assembly.read(mapOf(fixture.bidNoticeId to fixture.sourcePayloadId)),
+            )
+        addSelectedPage(fixture)
+        val before = membershipSnapshot(fixture.bidNoticeId)
+        assertThatThrownBy {
+            TransactionTemplate(transactionManager).executeWithoutResult {
+                jdbcTemplate.queryForObject(
+                    "SELECT id FROM bid_notices WHERE id=? FOR UPDATE",
+                    Long::class.javaObjectType,
+                    fixture.bidNoticeId,
+                )
+                reconciliationStore.store(oldPlan, fixture.publishedAt.plusSeconds(1))
+            }
+        }.isInstanceOf(kr.co.mate.mate_api.global.exception.MateException::class.java)
+        assertThat(membershipSnapshot(fixture.bidNoticeId)).isEqualTo(before)
+        assertThat(currentIndustryCodes(fixture.bidNoticeId)).containsExactly("5246")
+        assertThat(finalFingerprint(fixture.bidNoticeId)).isNull()
+        assertThat(activeIndexCodes()).containsExactly("5246")
     }
 
     private fun insertPublishedLicenseRequirementWithInclusionRelations(): Fixture {

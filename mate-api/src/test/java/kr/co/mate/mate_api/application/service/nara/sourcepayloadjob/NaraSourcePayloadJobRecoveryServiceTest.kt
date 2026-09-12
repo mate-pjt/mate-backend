@@ -31,6 +31,10 @@ import java.util.UUID
 
 class NaraSourcePayloadJobRecoveryServiceTest {
     private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneId.of("Asia/Seoul"))
+    private val guard =
+        mock(NaraSourcePayloadJobWriteGuard::class.java) {
+            if (it.method.name == "beginExhausted") mock(NaraSourcePayloadJobWriteContext.Legacy::class.java) else null
+        }
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(SourcePayloadProperties())
     private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(SourcePayloadProperties())
     private val baseAmountPolicy = BidNoticeBaseAmountSourcePayloadJobPolicy(SourcePayloadProperties())
@@ -115,6 +119,8 @@ class NaraSourcePayloadJobRecoveryServiceTest {
                 NaraSourcePayloadJobExhaustedFailureService(
                     port,
                     NaraSourcePayloadJobTerminalFailureHandlerRegistry(listOf(BaseAmountTerminalNoopHandler)),
+                    guard,
+                    clock,
                 ),
             clock = clock,
         )

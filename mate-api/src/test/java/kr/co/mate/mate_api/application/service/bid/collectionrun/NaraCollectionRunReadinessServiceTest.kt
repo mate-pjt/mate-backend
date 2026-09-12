@@ -425,6 +425,12 @@ class NaraCollectionRunReadinessServiceTest {
                 bidNoticeResultReadinessPort = mock(BidNoticeResultReadinessPort::class.java),
                 bidNoticeResultStagePolicy = BidNoticeResultStagePolicy(),
                 clock = Clock.systemUTC(),
+                rangeLinks = mock(kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeWriteLinkagePort::class.java),
+                rangeFence = mock(kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService::class.java),
+                coverageService =
+                    mock(
+                        kr.co.mate.mate_api.application.service.bid.collectioncoverage.NaraCollectionCoverageService::class.java,
+                    ),
             )
         }
 

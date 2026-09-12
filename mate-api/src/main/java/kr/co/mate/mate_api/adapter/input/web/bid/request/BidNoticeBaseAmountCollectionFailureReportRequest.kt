@@ -34,6 +34,7 @@ data class BidNoticeBaseAmountCollectionFailureReportRequest(
     @field:NotBlank
     @field:Size(max = 1000)
     val errorMessage: String,
+    val rangeOwnership: NaraRangeSourceOwnershipRequest? = null,
 )
 
 /** legacy 업무 유형 누락을 공사로 확정하고 application의 non-null command로 변환한다. */
@@ -49,4 +50,5 @@ fun BidNoticeBaseAmountCollectionFailureReportRequest.toCommand(): BidNoticeBase
         manualProcessingToken = manualProcessingToken,
         errorCode = errorCode,
         errorMessage = errorMessage,
+        rangeOwnership = rangeOwnership?.toOwnership(collectionRunId),
     )

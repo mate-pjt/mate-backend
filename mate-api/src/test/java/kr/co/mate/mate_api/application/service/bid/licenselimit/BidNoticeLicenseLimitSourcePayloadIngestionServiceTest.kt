@@ -57,6 +57,9 @@ class BidNoticeLicenseLimitSourcePayloadIngestionServiceTest {
                 operationAcceptancePort = operationAcceptancePort,
                 eventPublisher = eventPublisher,
                 clock = clock,
+                fence =
+                    kr.co.mate.mate_api.application.service.bid.collectionrange
+                        .ingestionOnlyFence(),
             )
     }
 

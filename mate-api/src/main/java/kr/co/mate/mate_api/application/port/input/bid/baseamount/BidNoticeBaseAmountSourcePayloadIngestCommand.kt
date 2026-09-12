@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.bid.baseamount
 
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeWriteOwnership
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -26,4 +27,5 @@ data class BidNoticeBaseAmountSourcePayloadIngestCommand(
     val requestParams: JsonNode,
     val fetchedAt: OffsetDateTime,
     val payloadJson: JsonNode,
+    val rangeOwnership: NaraRangeWriteOwnership? = null,
 )

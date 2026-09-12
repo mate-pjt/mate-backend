@@ -14,7 +14,10 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollection
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
 import kr.co.mate.mate_api.application.service.adminaudit.toAdminAuditContext
+import kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService
 import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionRunOperationPublicationCoordinator
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraInitialTargetObservationPolicy
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeInitialRequestKey
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionFailureSource
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -38,15 +41,20 @@ class BidNoticeBaseAmountCollectionFailureReportService(
     private val businessTypePolicy: BidNoticeBaseAmountBusinessTypePolicy,
     private val auditRecorder: AdminAuditEventRecorder,
     private val clock: Clock,
+    private val fence: NaraRangeWriteFenceService,
 ) : BidNoticeBaseAmountCollectionFailureReportUseCase {
     @Transactional
     override fun report(command: BidNoticeBaseAmountCollectionFailureReportCommand): BidNoticeBaseAmountCollectionFailureReportResult {
         businessTypePolicy.validateAllowed(command.targetType, command.businessType)
-        return if (command.manualCollectionRequestId == null && command.manualProcessingToken == null) {
-            reportAutomatic(command)
-        } else {
-            reportManual(command)
-        }
+        val context = fence.beginForRun(command.collectionRunId, command.rangeOwnership, NaraCollectionRunOperation.BASE_AMOUNT)
+        val result =
+            if (command.manualCollectionRequestId == null && command.manualProcessingToken == null) {
+                reportAutomatic(command)
+            } else {
+                reportManual(command)
+            }
+        fence.verifyBeforeFinish(context)
+        return result
     }
 
     private fun reportAutomatic(
@@ -91,12 +99,11 @@ class BidNoticeBaseAmountCollectionFailureReportService(
         command: BidNoticeBaseAmountCollectionFailureReportCommand,
     ) {
         businessTypePolicy.requireSame(target.businessType, command.businessType, "자동 재확인 target과 외부 실패 보고")
-        val nextCheckAt = command.nextCheckAt ?: consistencyError("자동 재확인 nextCheckAt이 없습니다.")
         if (
             target.collectionRunId != command.collectionRunId ||
             target.bidNoticeId != command.bidNoticeId ||
             target.targetType != command.targetType ||
-            !target.selectedNextCheckAt.toInstant().equals(nextCheckAt.toInstant())
+            !NaraInitialTargetObservationPolicy.matches(target.selectionOrigin, target.selectedNextCheckAt, command.nextCheckAt)
         ) {
             conflict("자동 재확인 snapshot 대상과 실패 요청의 Run, 공고, 유형 또는 nextCheckAt이 일치하지 않습니다.")
         }
@@ -203,6 +210,14 @@ class BidNoticeBaseAmountCollectionFailureReportService(
     }
 
     private fun validateAutomaticRequest(command: BidNoticeBaseAmountCollectionFailureReportCommand) {
+        if (command.rangeOwnership != null && command.nextCheckAt == null) {
+            if (command.requestKey !=
+                NaraRangeInitialRequestKey.baseAmount(command.collectionRunId, command.bidNoticeId, command.targetType)
+            ) {
+                invalidInput("초기 대상의 canonical requestKey가 일치하지 않습니다.")
+            }
+            return
+        }
         val nextCheckAt = command.nextCheckAt ?: invalidInput("자동 단건 재확인 실패에는 nextCheckAt이 필요합니다.")
         val canonicalRequestKey =
             BidNoticeBaseAmountAutomaticRequestKey.create(

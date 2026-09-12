@@ -13,6 +13,8 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.BidNoticePurcha
 import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.PurchaseItemExternalFailureCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadJobReadinessPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobReadinessQuery
+import kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeWriteOwnership
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemTargetOutcome
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -31,11 +33,17 @@ import java.time.OffsetDateTime
 class BidNoticePurchaseItemTargetSnapshotService(
     private val collectionPort: BidNoticePurchaseItemCollectionPort,
     private val clock: Clock,
+    private val fence: NaraRangeWriteFenceService,
 ) : BidNoticePurchaseItemTargetSnapshotUseCase {
     @Transactional
-    override fun create(collectionRunId: Long): BidNoticePurchaseItemTargetSnapshotResult {
+    override fun create(
+        collectionRunId: Long,
+        rangeOwnership: NaraRangeWriteOwnership?,
+    ): BidNoticePurchaseItemTargetSnapshotResult {
         if (collectionRunId <= 0) invalidInput("collectionRunId는 양수여야 합니다.")
+        val context = fence.beginForRun(collectionRunId, rangeOwnership, NaraCollectionRunOperation.PURCHASE_ITEM)
         val saved = collectionPort.createSnapshot(collectionRunId, OffsetDateTime.now(clock))
+        fence.verifyBeforeFinish(context)
         return BidNoticePurchaseItemTargetSnapshotResult(
             saved.collectionRunId,
             saved.totalCount,
@@ -52,9 +60,17 @@ class BidNoticePurchaseItemCollectionFailureService(
     private val operationPort: NaraCollectionRunOperationAcceptancePort,
     private val collectionPort: BidNoticePurchaseItemCollectionPort,
     private val manualPort: BidNoticePurchaseItemManualCollectionPort,
+    private val fence: NaraRangeWriteFenceService,
 ) : BidNoticePurchaseItemCollectionFailureUseCase {
     @Transactional
     override fun report(command: BidNoticePurchaseItemCollectionFailureCommand): BidNoticePurchaseItemCollectionFailureResult {
+        val context = fence.beginForRun(command.collectionRunId, command.rangeOwnership, NaraCollectionRunOperation.PURCHASE_ITEM)
+        val result = reportCurrent(command)
+        fence.verifyBeforeFinish(context)
+        return result
+    }
+
+    private fun reportCurrent(command: BidNoticePurchaseItemCollectionFailureCommand): BidNoticePurchaseItemCollectionFailureResult {
         if (command.collectionRunId <= 0 ||
             command.collectionTargetId <= 0 ||
             command.directRequestKey.isBlank() ||

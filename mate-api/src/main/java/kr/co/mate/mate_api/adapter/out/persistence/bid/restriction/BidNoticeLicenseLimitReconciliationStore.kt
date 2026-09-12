@@ -20,6 +20,7 @@ import java.time.OffsetDateTime
 @Repository
 class BidNoticeLicenseLimitReconciliationStore(
     private val dsl: DSLContext,
+    private val publicationSourceReader: BidNoticeLicenseLimitPublicationSourceReader,
 ) : BidNoticeLicenseLimitReconciliationStorePort {
     @Transactional(propagation = Propagation.MANDATORY)
     override fun store(
@@ -57,6 +58,7 @@ class BidNoticeLicenseLimitReconciliationStore(
         }
     }
 
+    /** 공고 잠금 다음으로 게시를 잠근 뒤 대표뿐 아니라 전체 선택 집합까지 저장 전 기대값과 대조한다. */
     private fun lockAndValidatePublications(entries: List<BidNoticeLicenseLimitReconciliationStoreEntry>) {
         val publications =
             dsl
@@ -80,6 +82,16 @@ class BidNoticeLicenseLimitReconciliationStore(
                 row[BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.COLLECTION_RUN_ID] != entry.expectedCollectionRunId ||
                 row[BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.SOURCE_PAYLOAD_ID] != entry.expectedSourcePayloadId ||
                 row[BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.FINAL_INDUSTRY_FINGERPRINT] != entry.expectedFinalIndustryFingerprint
+            ) {
+                stale(entry.bidNoticeId)
+            }
+        }
+        // 게시 행을 잠근 뒤 같은 snapshot의 메타데이터·원문 집합을 다시 검산한다.
+        val selected = publicationSourceReader.read(entries.map { it.bidNoticeId })
+        entries.forEach { entry ->
+            val actual = selected[entry.bidNoticeId] ?: stale(entry.bidNoticeId)
+            if (actual.recordedCount != entry.expectedSelectedSourceCount ||
+                actual.sourcePayloadIds != entry.expectedSelectedSourcePayloadIds
             ) {
                 stale(entry.bidNoticeId)
             }

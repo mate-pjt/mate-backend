@@ -58,9 +58,11 @@ class BidNoticeLicenseLimitPublicationPlannerTest {
                 ),
             )
 
-        assertThat(plan.transitions.map { it.currentAttemptStatus })
-            .containsExactly(BidNoticeEnrichmentStatus.FETCH_FAILED, BidNoticeEnrichmentStatus.UNKNOWN)
-        assertThat(plan.transitions.map { it.publication.isRestricted }).containsExactly(true, false)
+        assertThat(
+            plan.observations.diagnosticsByNoticeId.values
+                .map { it.status },
+        ).containsExactly(BidNoticeEnrichmentStatus.FETCH_FAILED, BidNoticeEnrichmentStatus.UNKNOWN)
+        assertThat(plan.transitions).isEmpty()
         assertThat(plan.sourcePayloadIdByNoticeId).isEmpty()
         assertThat(plan.industriesByNoticeId).isEmpty()
     }
@@ -79,6 +81,8 @@ class BidNoticeLicenseLimitPublicationPlannerTest {
             )
 
         assertThat(plan.transitions.map { it.currentAttemptStatus })
+            .containsExactly(BidNoticeEnrichmentStatus.HAS_ROWS)
+        assertThat(plan.observations.operationOutcomesByNoticeId.values)
             .containsExactly(BidNoticeEnrichmentStatus.HAS_ROWS, BidNoticeEnrichmentStatus.FETCH_FAILED)
     }
 
@@ -116,7 +120,48 @@ class BidNoticeLicenseLimitPublicationPlannerTest {
         publishedStates = publishedStates,
         errorMessages = errors,
         staleNoticeIds = emptySet(),
+        observations =
+            observations(
+                runNoticeIds,
+                industries.keys,
+                identifiedFailures,
+                globalFailure,
+                unknownNoticeIds,
+            ),
     )
+
+    private fun observations(
+        ids: Set<Long>,
+        rows: Set<Long>,
+        failures: Set<Long>,
+        globalFailure: Boolean,
+        unknown: Set<Long>,
+    ): BidNoticeRestrictionObservationSelection {
+        val at = java.time.Instant.parse("2026-07-07T01:00:00Z")
+        val statuses =
+            ids.associateWith { id ->
+                when {
+                    id in rows -> BidNoticeEnrichmentStatus.HAS_ROWS
+                    id in failures || globalFailure -> BidNoticeEnrichmentStatus.FETCH_FAILED
+                    id in unknown -> BidNoticeEnrichmentStatus.UNKNOWN
+                    else -> BidNoticeEnrichmentStatus.NO_ROWS
+                }
+            }
+        return BidNoticeRestrictionObservationSelection(
+            statuses
+                .filterValues { it == BidNoticeEnrichmentStatus.HAS_ROWS || it == BidNoticeEnrichmentStatus.NO_ROWS }
+                .mapValues { (id, status) ->
+                    BidNoticeRestrictionSuccessfulObservation(status, BidNoticeRestrictionObservationKey(at, id), setOf(id))
+                },
+            statuses.mapValues { (id, status) ->
+                BidNoticeRestrictionDiagnosticObservation(
+                    status,
+                    BidNoticeRestrictionDiagnosticKey(at, BidNoticeRestrictionObservationKind.FETCHED, id, 7),
+                )
+            },
+            statuses,
+        )
+    }
 
     private fun industry(
         key: String,

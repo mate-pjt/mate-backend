@@ -21,4 +21,6 @@ data class BidNoticeLicenseLimitReconciliationStoreEntry(
     val expectedFinalIndustryFingerprint: String?,
     val industries: List<BidNoticeLicenseLimitFinalIndustry>,
     val finalIndustryFingerprint: String,
+    val expectedSelectedSourceCount: Int? = null,
+    val expectedSelectedSourcePayloadIds: Set<Long> = setOf(expectedSourcePayloadId),
 )

@@ -9,24 +9,20 @@ import org.springframework.stereotype.Component
 class BidNoticeParticipationRegionPublicationPlanner(
     private val transitionPolicy: BidNoticeRestrictionTransitionPolicy,
 ) {
+    /**
+     * 선택된 정상 원문 집합을 게시할 행으로 고정하고 최근 진단·실행 집계를 별도로 전달한다.
+     *
+     * @param input 잠금과 원문 검증을 마친 공고별 관측 선택 및 게시할 전체 행
+     * @return 게시 변경, 진단 변경, 실행 결과를 구분한 계획. 변경 없는 경로는 빈 집합이다.
+     * @throws IllegalArgumentException 공고 범위, 행 식별자 또는 관측과 게시 집합이 다른 경우
+     */
     fun plan(input: BidNoticeParticipationRegionCompletionInput): BidNoticeParticipationRegionCompletionPlan {
         input.validate()
-        val eligibleNoticeIds = input.runNoticeIds - input.staleNoticeIds
+        // 게시 변경만 전이 목록에 넣고, 시도 진단과 이번 실행 집계는 별도 계획으로 보존한다.
         val transitions =
-            transitionPolicy.decide(
-                BidNoticeRestrictionCompletionEvidence(
-                    runNoticeIds = eligibleNoticeIds,
-                    confirmedHasRowsNoticeIds =
-                        input.itemsByNoticeId
-                            .filterValues { it.isNotEmpty() }
-                            .keys
-                            .intersect(eligibleNoticeIds),
-                    identifiedFailureNoticeIds = input.identifiedFailureNoticeIds.intersect(eligibleNoticeIds),
-                    hasUnidentifiedFailure = input.hasUnidentifiedFailure,
-                    unknownNoticeIds = input.unknownNoticeIds.intersect(eligibleNoticeIds),
-                    publishedStates = input.publishedStates.filterKeys { it in eligibleNoticeIds },
-                ),
-            )
+            input.observations.successesByNoticeId.toSortedMap().map { (id, success) ->
+                BidNoticeRestrictionTransition.publish(id, success.outcome)
+            }
         val plannedItems =
             transitions
                 .filter { it.currentAttemptStatus == BidNoticeEnrichmentStatus.HAS_ROWS }
@@ -52,22 +48,14 @@ class BidNoticeParticipationRegionPublicationPlanner(
                 }
 
         val attemptErrors =
-            transitions
-                .filter {
-                    it.currentAttemptStatus == BidNoticeEnrichmentStatus.FETCH_FAILED ||
-                        it.currentAttemptStatus == BidNoticeEnrichmentStatus.UNKNOWN
-                }.associate { transition ->
-                    transition.bidNoticeId to
-                        (
-                            input.errorMessages[transition.bidNoticeId]
-                                ?: when (transition.currentAttemptStatus) {
-                                    BidNoticeEnrichmentStatus.FETCH_FAILED ->
-                                        "참가가능지역 수집 실패로 마지막 정상 결과를 보존했습니다."
-                                    BidNoticeEnrichmentStatus.UNKNOWN ->
-                                        "참가가능지역 결과를 확정할 수 없어 마지막 정상 결과를 보존했습니다."
-                                    else -> error("오류 메시지가 필요하지 않은 상태입니다.")
-                                }
-                        )
+            input.observations.diagnosticsByNoticeId
+                .filterValues { it.status == BidNoticeEnrichmentStatus.FETCH_FAILED || it.status == BidNoticeEnrichmentStatus.UNKNOWN }
+                .mapValues { (id, diagnostic) ->
+                    input.errorMessages[id] ?: if (diagnostic.status == BidNoticeEnrichmentStatus.FETCH_FAILED) {
+                        "수집 또는 정규화 실패로 마지막 정상 결과를 보존했습니다."
+                    } else {
+                        "정상 응답 근거가 없어 마지막 정상 결과를 보존했습니다."
+                    }
                 }
 
         return BidNoticeParticipationRegionCompletionPlan(
@@ -76,6 +64,7 @@ class BidNoticeParticipationRegionPublicationPlanner(
             itemsByNoticeId = plannedItems,
             errorMessages = attemptErrors,
             staleNoticeIds = input.staleNoticeIds.sorted(),
+            observations = input.observations,
         ).also { it.validate() }
     }
 
@@ -116,16 +105,15 @@ class BidNoticeParticipationRegionPublicationPlanner(
                 require(itemCount == 0) { "HAS_ROWS 이외 계획에는 참가가능지역 row를 저장할 수 없습니다." }
             }
         }
-        val preserveNoticeIds =
-            transitions
-                .filter {
-                    it.currentAttemptStatus == BidNoticeEnrichmentStatus.FETCH_FAILED ||
-                        it.currentAttemptStatus == BidNoticeEnrichmentStatus.UNKNOWN
-                }.map { it.bidNoticeId }
-                .toSet()
-        require(errorMessages.keys == preserveNoticeIds && errorMessages.values.all(String::isNotBlank)) {
-            "실패·미확정 저장 계획에는 공고별 오류 메시지가 필요합니다."
+        val preserveIds =
+            observations.diagnosticsByNoticeId
+                .filterValues {
+                    it.status == BidNoticeEnrichmentStatus.FETCH_FAILED || it.status == BidNoticeEnrichmentStatus.UNKNOWN
+                }.keys
+        require(errorMessages.keys == preserveIds && errorMessages.values.all(String::isNotBlank)) {
+            "실패·미확정 진단에는 공고별 오류 메시지가 필요합니다."
         }
+        require(observations.successesByNoticeId.keys == transitionIds.toSet()) { "선택 정상 관측과 게시 계획이 일치해야 합니다." }
     }
 }
 
@@ -140,6 +128,7 @@ data class BidNoticeParticipationRegionCompletionInput(
     val publishedStates: Map<Long, BidNoticeRestrictionPublishedState>,
     val errorMessages: Map<Long, String>,
     val staleNoticeIds: Set<Long>,
+    val observations: BidNoticeRestrictionObservationSelection,
 )
 
 /** current publication에 복사할 참가가능지역 한 행이다. */
@@ -171,4 +160,5 @@ data class BidNoticeParticipationRegionCompletionPlan(
     val itemsByNoticeId: Map<Long, List<BidNoticeParticipationRegionItem>>,
     val errorMessages: Map<Long, String>,
     val staleNoticeIds: List<Long>,
+    val observations: BidNoticeRestrictionObservationSelection,
 )

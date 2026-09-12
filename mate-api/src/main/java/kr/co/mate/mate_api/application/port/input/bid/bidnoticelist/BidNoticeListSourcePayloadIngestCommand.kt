@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.bid.bidnoticelist
 
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeWriteOwnership
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
@@ -22,4 +23,6 @@ data class BidNoticeListSourcePayloadIngestCommand(
     val fetchedAt: OffsetDateTime,
     val collectionRunId: Long? = null,
     val collectionOperation: NaraCollectionRunOperation? = null,
+    // 실제 bound run에서는 최초 claim의 owner가 필수다. null 자체가 legacy 판정은 아니다.
+    val rangeOwnership: NaraRangeWriteOwnership? = null,
 )

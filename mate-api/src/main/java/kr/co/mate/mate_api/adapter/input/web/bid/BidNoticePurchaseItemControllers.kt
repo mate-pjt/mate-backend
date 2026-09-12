@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.input.web.bid
 import jakarta.validation.Valid
 import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticePurchaseItemCollectionFailureRequest
 import kr.co.mate.mate_api.adapter.input.web.bid.request.BidNoticePurchaseItemSourcePayloadIngestRequest
+import kr.co.mate.mate_api.adapter.input.web.bid.request.NaraRangeOwnedWriteRequest
 import kr.co.mate.mate_api.adapter.input.web.bid.response.BidNoticePurchaseItemCollectionFailureResponse
 import kr.co.mate.mate_api.adapter.input.web.bid.response.BidNoticePurchaseItemSectionResponse
 import kr.co.mate.mate_api.adapter.input.web.bid.response.BidNoticePurchaseItemSourcePayloadIngestResponse
@@ -41,8 +42,9 @@ class BidNoticePurchaseItemInternalController(
     @PostMapping("/collection-runs/{collectionRunId}/operations/PURCHASE_ITEM/targets", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun createTargets(
         @PathVariable collectionRunId: Long,
+        @RequestBody(required = false) request: NaraRangeOwnedWriteRequest? = null,
     ): ResponseEntity<CommonResponse<BidNoticePurchaseItemTargetSnapshotResponse>> {
-        val result = snapshotUseCase.create(collectionRunId)
+        val result = snapshotUseCase.create(collectionRunId, request?.rangeOwnership?.toOwnership(collectionRunId))
         return ResponseEntity
             .status(if (result.duplicate) HttpStatus.OK else HttpStatus.CREATED)
             .body(CommonResponse.success(result.toResponse()))

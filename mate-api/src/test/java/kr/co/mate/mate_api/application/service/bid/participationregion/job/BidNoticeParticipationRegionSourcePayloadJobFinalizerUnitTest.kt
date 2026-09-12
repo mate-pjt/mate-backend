@@ -22,7 +22,13 @@ import java.util.UUID
 class BidNoticeParticipationRegionSourcePayloadJobFinalizerUnitTest {
     private val sourcePayloadPort = mock(BidNoticeParticipationRegionSourcePayloadPort::class.java)
     private val processingJobPort = mock(NaraSourcePayloadProcessingJobPort::class.java)
-    private val finalizer = BidNoticeParticipationRegionSourcePayloadJobFinalizer(sourcePayloadPort, processingJobPort)
+    private val finalizer =
+        BidNoticeParticipationRegionSourcePayloadJobFinalizer(
+            sourcePayloadPort,
+            processingJobPort,
+            kr.co.mate.mate_api.application.service.nara.sourcepayloadjob
+                .normalizationOnlyWriteGuard(),
+        )
     private val claim = claim()
 
     @Test

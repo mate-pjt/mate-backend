@@ -112,7 +112,7 @@ class AdminNotificationMigrationTest {
     @Test
     fun migration_emptyDatabase_appliesThrough110WithoutClean() {
         SharedPostgresTestServers.migration.resetMigrationDatabase(0)
-        assertThat(migrate(target = null)).isPositive()
+        assertThat(migrate(target = "110")).isPositive()
         assertThat(jdbc.queryForObject("SELECT max(version::int) FROM flyway_schema_history WHERE success", Int::class.java)).isEqualTo(110)
         assertThat(
             jdbc.queryForList("SELECT script FROM flyway_schema_history WHERE version='109' AND success", String::class.java),
@@ -133,7 +133,27 @@ class AdminNotificationMigrationTest {
             "admin_notification_retry_requests",
         )
         val history = jdbc.queryForList("SELECT * FROM flyway_schema_history ORDER BY installed_rank")
-        assertThat(migrate(target = null)).isZero()
+        assertThat(migrate(target = "110")).isZero()
+        assertThat(jdbc.queryForList("SELECT * FROM flyway_schema_history ORDER BY installed_rank")).isEqualTo(history)
+    }
+
+    @Test
+    fun migration_emptyDatabase_appliesAllResolvedMigrationsAndReplay() {
+        SharedPostgresTestServers.migration.resetMigrationDatabase(0)
+        val latest = flyway(target = null)
+        // 버전 번호를 고정하지 않고 현재 classpath의 전체 대상을 적용 전후 대조한다.
+        // Repeatable migration의 null version도 script와 함께 보존하며 어떤 대상도 제외하지 않는다.
+        val expected = latest.info().pending().map { it.version?.toString() to it.script }
+        assertThat(expected).isNotEmpty().doesNotHaveDuplicates()
+        assertThat(latest.migrate().migrationsExecuted).isEqualTo(expected.size)
+        latest.validate()
+        assertThat(latest.info().pending()).isEmpty()
+        assertThat(latest.info().applied().map { it.version?.toString() to it.script })
+            .containsExactlyInAnyOrderElementsOf(expected)
+        val history = jdbc.queryForList("SELECT * FROM flyway_schema_history ORDER BY installed_rank")
+        assertThat(latest.migrate().migrationsExecuted).isZero()
+        latest.validate()
+        assertThat(latest.info().pending()).isEmpty()
         assertThat(jdbc.queryForList("SELECT * FROM flyway_schema_history ORDER BY installed_rank")).isEqualTo(history)
     }
 
@@ -270,15 +290,15 @@ class AdminNotificationMigrationTest {
     }
 
     // null은 명시 target을 생략해 빈 DB에서 실제 최신 migration까지 적용하는 경로다.
-    private fun migrate(target: String? = "110"): Int =
+    private fun migrate(target: String? = "110"): Int = flyway(target).migrate().migrationsExecuted
+
+    private fun flyway(target: String?): Flyway =
         Flyway
             .configure()
             .dataSource(jdbc.dataSource)
             .locations("classpath:db/migration")
             .apply { if (target != null) this.target(target) }
             .load()
-            .migrate()
-            .migrationsExecuted
 
     // 양수 사건 ID로 서로 다른 합성 내용과 중복 키를 만들며 null readAt은 유효한 미읽음 상태다.
     private fun insertNotificationSnapshot(

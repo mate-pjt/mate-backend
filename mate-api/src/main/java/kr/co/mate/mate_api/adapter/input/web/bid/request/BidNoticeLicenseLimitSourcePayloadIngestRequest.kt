@@ -107,8 +107,15 @@ data class BidNoticeLicenseLimitSourcePayloadIngestRequest(
         requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
     val collectionOperation: NaraCollectionRunOperation? = null,
+    val rangeOwnership: NaraRangeSourceOwnershipRequest? = null,
 )
 
+/**
+ * 원문과 선택적 처리권을 application 입력으로 옮긴다.
+ * @receiver 기존 원문 접수 HTTP 본문이다.
+ * @return owner 생략은 그대로 보존하며 bound 여부는 저장 경계가 판정한다.
+ * @throws kr.co.mate.mate_api.global.exception.MateException owner 형식 오류는 NRC001이다.
+ */
 fun BidNoticeLicenseLimitSourcePayloadIngestRequest.toCommand(): BidNoticeLicenseLimitSourcePayloadIngestCommand =
     BidNoticeLicenseLimitSourcePayloadIngestCommand(
         source = source,
@@ -122,6 +129,7 @@ fun BidNoticeLicenseLimitSourcePayloadIngestRequest.toCommand(): BidNoticeLicens
         requestScope = requestScope,
         collectionRunId = collectionRunId,
         collectionOperation = collectionOperation,
+        rangeOwnership = rangeOwnership?.toOwnership(collectionRunId),
     )
 
 private fun String?.blankToNull(): String? = this?.trim()?.takeIf { it.isNotEmpty() }

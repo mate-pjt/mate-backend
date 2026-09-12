@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSource
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobWriteGuard
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.global.logging.AppLog
 import org.slf4j.LoggerFactory
@@ -20,18 +21,30 @@ import org.springframework.transaction.annotation.Transactional
 class BidNoticeParticipationRegionSourcePayloadJobFinalizer(
     private val sourcePayloadPort: BidNoticeParticipationRegionSourcePayloadPort,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
+    private val writeGuard: NaraSourcePayloadJobWriteGuard,
 ) {
     /**
      * 현재 token이 유효한 Job row를 먼저 잠근 뒤 참가가능지역 결과와 Job 완료를 함께 저장한다.
      *
      * 어느 DB 쓰기든 실패하면 transaction 전체가 rollback되며 coordinator가 별도 transaction으로 재시도 상태를 기록한다.
+     * 처리권 거절은 기술 실패로 기록하지 않고 그대로 전파한다.
+     * @param claim 원래 token과 bound owner다. 상위 처리권을 job보다 먼저 잠근다.
+     * @param preparedResult transaction 밖의 typed 해석 결과다.
+     * @return 이미 종료한 token은 false, 현재 처리권으로 저장하면 true다.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun finalize(
         claim: NaraSourcePayloadJobClaimResult,
         preparedResult: BidNoticeParticipationRegionSourcePayloadPreparedResult,
     ): Boolean {
-        processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        val guard = writeGuard.beginOwned(claim) ?: return false
+        val actual = processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        writeGuard.verifyLockedClaim(guard, actual, claim.processingToken)
+        writeGuard.verifyDetailPrepared(
+            guard,
+            preparedResult.payloadType,
+            (preparedResult as? BidNoticeParticipationRegionSourcePayloadPreparedResult.Normalize)?.command?.sourcePayloadId,
+        )
 
         val completion =
             when (preparedResult) {
@@ -77,6 +90,7 @@ class BidNoticeParticipationRegionSourcePayloadJobFinalizer(
         check(processingJobPort.complete(completion)) {
             "잠근 나라장터 원문 처리 Job을 완료 상태로 저장할 수 없습니다. jobId=${claim.jobId}"
         }
+        writeGuard.finish(guard)
         return true
     }
 

@@ -56,6 +56,9 @@ class BidNoticeParticipationRegionSourcePayloadIngestionServiceTest {
                 },
             eventPublisher = eventPublisher,
             clock = Clock.fixed(Instant.parse("2026-07-09T01:00:00Z"), ZoneId.of("Asia/Seoul")),
+            fence =
+                kr.co.mate.mate_api.application.service.bid.collectionrange
+                    .ingestionOnlyFence(),
         )
 
     @Test

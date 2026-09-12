@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.bid.licenselimit
 
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeWriteOwnership
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import tools.jackson.databind.JsonNode
@@ -22,4 +23,5 @@ data class BidNoticeLicenseLimitSourcePayloadIngestCommand(
     val requestScope: BidNoticeLicenseLimitRequestScope = BidNoticeLicenseLimitRequestScope.BID_NOTICE,
     val collectionRunId: Long? = null,
     val collectionOperation: NaraCollectionRunOperation? = null,
+    val rangeOwnership: NaraRangeWriteOwnership? = null,
 )

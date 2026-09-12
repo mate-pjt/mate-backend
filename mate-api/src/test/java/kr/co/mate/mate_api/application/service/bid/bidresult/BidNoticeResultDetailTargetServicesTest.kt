@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSum
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultUnresolvedTargetPage
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultUnresolvedTargetQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultUnresolvedTargetRecord
+import kr.co.mate.mate_api.application.service.bid.collectionrange.ingestionOnlyFence
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -29,7 +30,8 @@ class BidNoticeResultDetailTargetServicesTest {
     @DisplayName("summary 실행 증거가 없으면 0건 detail snapshot도 확정하지 않는다")
     fun create_noSummaryEvidence_throwsResourceConflict() {
         val port = FakeSnapshotPort(context())
-        val service = BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock)
+        val service =
+            BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock, ingestionOnlyFence())
 
         val exception = assertThrows<MateException> { service.create(1) }
 
@@ -41,7 +43,8 @@ class BidNoticeResultDetailTargetServicesTest {
     @DisplayName("recheck 0건 marker는 detail target 0건 snapshot을 정상 확정한다")
     fun create_zeroRecheckMarker_createsZeroTargetSnapshot() {
         val port = FakeSnapshotPort(context(recheckCount = 0))
-        val service = BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock)
+        val service =
+            BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock, ingestionOnlyFence())
 
         val result = service.create(1)
 
@@ -54,7 +57,8 @@ class BidNoticeResultDetailTargetServicesTest {
     @DisplayName("summary FAILED Job은 terminal이므로 성공 discovery로 detail target을 확정한다")
     fun create_failedSummaryJobWithDiscovery_createsTargets() {
         val port = FakeSnapshotPort(context(jobStatuses = listOf("FAILED"), discoveries = listOf(candidate())))
-        val service = BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock)
+        val service =
+            BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock, ingestionOnlyFence())
 
         val result = service.create(1)
 
@@ -66,7 +70,8 @@ class BidNoticeResultDetailTargetServicesTest {
     @DisplayName("기존 marker 재호출은 target을 재선정하지 않고 저장 count를 반환한다")
     fun create_existingMarker_returnsStoredDuplicate() {
         val port = FakeSnapshotPort(context(existing = BidNoticeResultDetailSnapshotRecord(2)), stored = 2)
-        val service = BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock)
+        val service =
+            BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock, ingestionOnlyFence())
 
         val result = service.create(1)
 
@@ -79,7 +84,8 @@ class BidNoticeResultDetailTargetServicesTest {
     @DisplayName("recheck marker count와 summary target 수가 다르면 C006이다")
     fun create_recheckMarkerTargetMismatch_throwsInternalServerError() {
         val port = FakeSnapshotPort(context(recheckCount = 1))
-        val service = BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock)
+        val service =
+            BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock, ingestionOnlyFence())
 
         val exception = assertThrows<MateException> { service.create(1) }
 
@@ -90,7 +96,8 @@ class BidNoticeResultDetailTargetServicesTest {
     @DisplayName("Window summary page 불변식 위반이 있으면 detail snapshot을 확정하지 않는다")
     fun create_incompleteWindowSummary_throwsResourceConflict() {
         val port = FakeSnapshotPort(context(jobStatuses = listOf("PROCESSED"), windowPageViolations = 1))
-        val service = BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock)
+        val service =
+            BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock, ingestionOnlyFence())
 
         val exception = assertThrows<MateException> { service.create(1) }
 
@@ -102,7 +109,8 @@ class BidNoticeResultDetailTargetServicesTest {
     @DisplayName("detail target은 100건까지 snapshot으로 확정한다")
     fun create_oneHundredDetailTargets_createsSnapshot() {
         val port = FakeSnapshotPort(context(jobStatuses = listOf("PROCESSED"), discoveries = candidates(100)))
-        val service = BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock)
+        val service =
+            BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock, ingestionOnlyFence())
 
         val result = service.create(1)
 
@@ -114,7 +122,8 @@ class BidNoticeResultDetailTargetServicesTest {
     @DisplayName("detail target이 101건이면 일부를 자르지 않고 snapshot을 거부한다")
     fun create_oneHundredOneDetailTargets_throwsResourceConflict() {
         val port = FakeSnapshotPort(context(jobStatuses = listOf("PROCESSED"), discoveries = candidates(101)))
-        val service = BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock)
+        val service =
+            BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock, ingestionOnlyFence())
 
         val exception = assertThrows<MateException> { service.create(1) }
 

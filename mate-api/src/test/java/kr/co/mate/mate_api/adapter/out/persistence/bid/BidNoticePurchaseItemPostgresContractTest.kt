@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.input.scheduler.nara.NaraSourcePayloadJobRecoveryScheduler
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionClaimUseCase
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionCompleteCommand
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionCompleteUseCase
@@ -81,6 +82,9 @@ import java.util.concurrent.atomic.AtomicInteger
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
 class BidNoticePurchaseItemPostgresContractTest {
+    @MockitoBean
+    private lateinit var recoveryScheduler: NaraSourcePayloadJobRecoveryScheduler
+
     @Autowired
     private lateinit var runPort: NaraCollectionRunPort
 

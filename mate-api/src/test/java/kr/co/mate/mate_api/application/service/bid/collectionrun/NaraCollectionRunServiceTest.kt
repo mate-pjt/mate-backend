@@ -37,6 +37,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 
 class NaraCollectionRunServiceTest {
+    private val rangeLinks = mock(kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeWriteLinkagePort::class.java)
     private val port: NaraCollectionRunPort = mock()
     private val operationPublicationCoordinator: NaraCollectionRunOperationPublicationCoordinator = mock()
     private val readinessContextPort: NaraCollectionRunOperationReadinessContextPort = mock()
@@ -57,6 +58,9 @@ class NaraCollectionRunServiceTest {
             bidNoticeResultReadinessPort,
             bidNoticeResultStagePolicy,
             clock,
+            mock(kr.co.mate.mate_api.application.service.bid.collectioncoverage.NaraCollectionCoverageService::class.java),
+            rangeLinks,
+            mock(kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService::class.java),
         )
 
     @Test
@@ -80,6 +84,31 @@ class NaraCollectionRunServiceTest {
         assertThat(result.collectionRunId).isEqualTo(1)
         assertThat(result.duplicate).isFalse()
         assertThat(result.operations).hasSize(2)
+    }
+
+    @Test
+    fun boundRunCannotBypassAttemptTerminalThroughLegacyCompleteOrFail() {
+        org.mockito.Mockito.`when`(rangeLinks.findRunLink(1)).thenReturn(
+            kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeRunWriteLink(
+                1,
+                3,
+                2,
+                true,
+                null,
+                null,
+                NaraCollectionRunOperationStatus.PENDING,
+                NaraCollectionRunStatus.RUNNING,
+            ),
+        )
+        for (action in listOf<() -> Unit>(
+            { service.complete(NaraCollectionRunOperationCompleteCommand(1, NaraCollectionRunOperation.BID_NOTICE_LIST)) },
+            { service.fail(NaraCollectionRunOperationFailureCommand(1, NaraCollectionRunOperation.BID_NOTICE_LIST, "TEST", "test")) },
+        )) {
+            assertThatThrownBy(action)
+                .isInstanceOf(MateException::class.java)
+                .hasFieldOrPropertyWithValue("errorCode", kr.co.mate.mate_api.global.exception.NaraRangeCollectionErrorCode.WRITE_FENCED)
+        }
+        verifyNoInteractions(operationPublicationCoordinator, port)
     }
 
     @Test

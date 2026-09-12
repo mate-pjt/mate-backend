@@ -107,10 +107,14 @@ data class BidNoticeParticipationRegionSourcePayloadIngestRequest(
         requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
     val collectionOperation: NaraCollectionRunOperation? = null,
+    val rangeOwnership: NaraRangeSourceOwnershipRequest? = null,
 )
 
 /**
  * Web 요청 값을 application service가 사용하는 command로 변환한다.
+ * @receiver 기존 원문 접수 HTTP 본문이다.
+ * @return 원문과 선택적 owner를 보존하며 실제 처리권은 저장 transaction에서 검산한다.
+ * @throws kr.co.mate.mate_api.global.exception.MateException owner 형식 오류는 NRC001이다.
  */
 fun BidNoticeParticipationRegionSourcePayloadIngestRequest.toCommand(): BidNoticeParticipationRegionSourcePayloadIngestCommand =
     BidNoticeParticipationRegionSourcePayloadIngestCommand(
@@ -125,6 +129,7 @@ fun BidNoticeParticipationRegionSourcePayloadIngestRequest.toCommand(): BidNotic
         requestScope = requestScope,
         collectionRunId = collectionRunId,
         collectionOperation = collectionOperation,
+        rangeOwnership = rangeOwnership?.toOwnership(collectionRunId),
     )
 
 private fun String?.blankToNull(): String? = this?.trim()?.takeIf { it.isNotEmpty() }

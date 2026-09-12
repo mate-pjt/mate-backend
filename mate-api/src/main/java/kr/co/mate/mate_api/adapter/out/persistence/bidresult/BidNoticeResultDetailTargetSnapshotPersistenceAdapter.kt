@@ -24,6 +24,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_SO
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_SUMMARY_DISCOVERIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_OPERATIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_RANGE_INITIAL_TARGET_SNAPSHOTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -64,7 +65,18 @@ class BidNoticeResultDetailTargetSnapshotPersistenceAdapter(
             findSummaryTargets(collectionRunId),
             findDiscoveries(collectionRunId),
             windowSummaryPageInvariantReader.countViolations(collectionRunId),
+            findInitialSelectedCount(collectionRunId),
         )
+    }
+
+    private fun findInitialSelectedCount(runId: Long): Int? {
+        val marker = NARA_RANGE_INITIAL_TARGET_SNAPSHOTS
+        return dsl
+            .select(marker.SELECTED_TARGET_COUNT)
+            .from(marker)
+            .where(marker.COLLECTION_RUN_ID.eq(runId))
+            .and(marker.PHASE.eq("BID_RESULT_SUMMARY"))
+            .fetchOne(marker.SELECTED_TARGET_COUNT)
     }
 
     override fun insertSnapshot(

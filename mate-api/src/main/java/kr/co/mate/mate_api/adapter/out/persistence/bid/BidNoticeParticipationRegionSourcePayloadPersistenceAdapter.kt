@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionSourceEvidenceStore
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.BidNoticeParticipationRegionSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionNormalizeCommand
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.command.BidNoticeParticipationRegionNormalizeFailure
@@ -20,6 +21,7 @@ import org.jooq.DSLContext
 import org.jooq.JSONB
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Transactional
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -31,6 +33,7 @@ import java.time.OffsetDateTime
 @Repository
 class BidNoticeParticipationRegionSourcePayloadPersistenceAdapter(
     private val dsl: DSLContext,
+    private val sourceEvidenceStore: BidNoticeParticipationRegionSourceEvidenceStore,
 ) : BidNoticeParticipationRegionSourcePayloadPort {
     private val jsonMapper = JsonMapper.builder().build()
 
@@ -79,24 +82,34 @@ class BidNoticeParticipationRegionSourcePayloadPersistenceAdapter(
             ?.toResult()
 
     /**
-     * 파싱 결과를 공고별 참가가능지역 row와 실패 테이블에 저장한다.
+     * 원문별 정규화 기록과 기존 공고별 지역·실패 행을 같은 transaction에 저장한다.
+     * 원문 row 잠금과 한 transaction으로 source 기록과 global 행의 쓰기 경쟁을 막는다.
      */
+    @Transactional
     override fun normalize(command: BidNoticeParticipationRegionNormalizeCommand): BidNoticeParticipationRegionNormalizeResult {
         val bidNoticeIds = findBidNoticeIds(command.parsedItems)
         val normalizableItems = command.parsedItems.filter { bidNoticeIds[it.bidKey] != null }
         val missingBidNoticeFailures = command.parsedItems.filter { bidNoticeIds[it.bidKey] == null }.map { it.toMissingBidNoticeFailure() }
-
-        saveParticipationRegions(
-            sourcePayloadId = command.sourcePayloadId,
-            items = normalizableItems,
-            bidNoticeIds = bidNoticeIds,
-            savedAt = command.normalizedAt,
-        )
-
-        saveFailures(command.sourcePayloadId, command.itemFailures, missingBidNoticeFailures, command.normalizedAt)
-
         val succeededItemCount = normalizableItems.size
         val failedItemCount = command.itemFailures.size + missingBidNoticeFailures.size
+
+        // 최초 원문 집합을 먼저 보존해 다른 source가 공고별 행을 덮어도 이번 집합은 남게 한다.
+        val inserted =
+            sourceEvidenceStore.storeIfAbsent(
+                command = command,
+                items = normalizableItems.map { required(bidNoticeIds[it.bidKey], "지역 정규화 공고 ID가 없습니다.") to it },
+                failedItemCount = failedItemCount,
+            )
+        if (inserted) {
+            saveParticipationRegions(
+                sourcePayloadId = command.sourcePayloadId,
+                items = normalizableItems,
+                bidNoticeIds = bidNoticeIds,
+                savedAt = command.normalizedAt,
+            )
+
+            saveFailures(command.sourcePayloadId, command.itemFailures, missingBidNoticeFailures, command.normalizedAt)
+        }
 
         return BidNoticeParticipationRegionNormalizeResult(
             sourcePayloadId = command.sourcePayloadId,

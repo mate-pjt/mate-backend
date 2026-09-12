@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.out.bid.participationregion.BidNotic
 import kr.co.mate.mate_api.application.port.out.bid.participationregion.result.BidNoticeParticipationRegionSourcePayloadResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
+import kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService
 import kr.co.mate.mate_api.application.service.bid.participationregion.event.BidNoticeParticipationRegionSourcePayloadReceivedPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -35,6 +36,7 @@ class BidNoticeParticipationRegionSourcePayloadIngestionService(
     private val operationAcceptancePort: NaraCollectionRunOperationAcceptancePort,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
+    private val fence: NaraRangeWriteFenceService,
 ) : BidNoticeParticipationRegionSourcePayloadIngestionUseCase {
     /**
      * 같은 requestKey가 이미 저장되어 있으면 기존 저장 결과를 반환하고, 신규 저장이면 정규화 이벤트를 발행한다.
@@ -44,7 +46,16 @@ class BidNoticeParticipationRegionSourcePayloadIngestionService(
         command: BidNoticeParticipationRegionSourcePayloadIngestCommand,
     ): BidNoticeParticipationRegionSourcePayloadIngestResult {
         validateCommand(command)
+        val context = fence.beginForRun(command.collectionRunId, command.rangeOwnership, NaraCollectionRunOperation.PARTICIPATION_REGION)
+        val result = ingestCurrent(command)
+        fence.verifyBeforeFinish(context)
+        return result
+    }
 
+    /** 동일 owner의 상위 잠금 뒤 원문·job을 저장하며 중복 반환도 마지막 처리권 검산을 생략하지 않는다. */
+    private fun ingestCurrent(
+        command: BidNoticeParticipationRegionSourcePayloadIngestCommand,
+    ): BidNoticeParticipationRegionSourcePayloadIngestResult {
         val savedAt = now()
         val operationStatus = lockCollectionOperation(command)
         processingJobPort.findByRequestKeyIncludingDeleted(command.requestKey)?.let { existing ->

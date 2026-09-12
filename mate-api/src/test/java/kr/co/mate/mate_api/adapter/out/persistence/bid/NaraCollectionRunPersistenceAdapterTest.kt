@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.input.scheduler.nara.NaraSourcePayloadJobRecoveryScheduler
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessQuery
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunOperationReadinessUseCase
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
@@ -10,6 +11,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCo
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunSaveResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionMappingStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -30,6 +32,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
@@ -39,6 +42,9 @@ import java.util.UUID
 @ActiveProfiles("test")
 @Import(NaraCollectionRunPersistenceAdapter::class, TestcontainersConfiguration::class)
 class NaraCollectionRunPersistenceAdapterTest {
+    // 수동 worker·복구 쿼리 검증은 유지하고 cleanup과 경합하는 자율 스케줄러만 격리한다.
+    @MockitoBean private lateinit var recoveryScheduler: NaraSourcePayloadJobRecoveryScheduler
+
     @Autowired
     private lateinit var port: NaraCollectionRunPort
 
@@ -48,7 +54,9 @@ class NaraCollectionRunPersistenceAdapterTest {
     @Autowired
     private lateinit var readinessUseCase: NaraCollectionRunOperationReadinessUseCase
 
-    private var nextParticipationRegionPageNo = 1
+    @Autowired
+    private lateinit var regionSourcePort:
+        kr.co.mate.mate_api.application.port.out.bid.participationregion.BidNoticeParticipationRegionSourcePayloadPort
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
@@ -405,6 +413,10 @@ class NaraCollectionRunPersistenceAdapterTest {
 
         assertThat(firstCompletion.duplicate).isFalse()
         assertThat(duplicate.duplicate).isTrue()
+        assertThat(duplicate.totalNoticeCount).isEqualTo(firstCompletion.totalNoticeCount)
+        assertThat(duplicate.hasRowsCount).isEqualTo(firstCompletion.hasRowsCount)
+        assertThat(duplicate.noRowsCount).isEqualTo(firstCompletion.noRowsCount)
+        assertThat(duplicate.failedCount).isEqualTo(firstCompletion.failedCount)
         assertThat(duplicate.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
         assertThat(operationStatus(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
             .isEqualTo(NaraCollectionRunOperationStatus.COMPLETED.name)
@@ -523,7 +535,8 @@ class NaraCollectionRunPersistenceAdapterTest {
         val bidNoticeId = insertBidNotice("PARTIAL-LICENSE", "00")
         insertRunNotice(run.collectionRunId, bidNoticeId, "PARTIAL-LICENSE", "00")
         port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
-        insertLicenseLimitPayload(run.collectionRunId)
+        val source = insertLicenseLimitPayload(run.collectionRunId)
+        insertLicenseLimitGroup(source, bidNoticeId, "PARTIAL-LICENSE", "00", "정상 업종")
 
         val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
 
@@ -538,13 +551,15 @@ class NaraCollectionRunPersistenceAdapterTest {
         insertBidNoticeListPayload(run.collectionRunId, status = "PARTIALLY_PROCESSED", itemCount = 2)
         val bidNoticeId = insertBidNotice("PARTIAL-REGION", "00")
         insertRunNotice(run.collectionRunId, bidNoticeId, "PARTIAL-REGION", "00")
-        insertParticipationRegionPayload(
-            collectionRunId = run.collectionRunId,
-            bidNtceNo = "PARTIAL-REGION",
-            bidNtceOrd = "00",
-            status = "PROCESSED",
-            succeededItemCount = 1,
-        )
+        val source =
+            insertParticipationRegionPayload(
+                collectionRunId = run.collectionRunId,
+                bidNtceNo = "PARTIAL-REGION",
+                bidNtceOrd = "00",
+                status = "PROCESSED",
+                succeededItemCount = 1,
+            )
+        insertParticipationRegion(source, bidNoticeId, "서울")
         port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
 
         val result = port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
@@ -776,7 +791,7 @@ class NaraCollectionRunPersistenceAdapterTest {
 
         val noRowsRun = port.saveIfAbsent(saveCommand(collectionRunKey = "license-no-second"))
         insertRunNotice(noRowsRun.collectionRunId, noticeId, "LICENSE-NO-REPLACE", "00")
-        insertLicenseLimitPayload(noRowsRun.collectionRunId)
+        insertLicenseLimitPayload(noRowsRun.collectionRunId, normalItemCount = 0)
         port.completeOperation(completeCommand(noRowsRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
         port.completeOperation(completeCommand(noRowsRun.collectionRunId, NaraCollectionRunOperation.LICENSE_LIMIT))
 
@@ -785,6 +800,20 @@ class NaraCollectionRunPersistenceAdapterTest {
         assertThat(currentLicenseIndustryNames(noticeId)).isEmpty()
         assertThat(activeLicenseIndexCodes(noticeId)).isEmpty()
         assertThat(isIndustryRestricted(noticeId)).isFalse()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT selected_source_count FROM bid_notice_license_limit_publications WHERE bid_notice_id=?",
+                Int::class.javaObjectType,
+                noticeId,
+            ),
+        ).isZero()
+        assertThat(
+            jdbcTemplate.queryForList(
+                "SELECT source_payload_id FROM bid_notice_license_limit_publication_sources WHERE bid_notice_id=?",
+                Long::class.javaObjectType,
+                noticeId,
+            ),
+        ).isEmpty()
     }
 
     @Test
@@ -1490,6 +1519,111 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("단건 정상 빈응답은 NO_ROWS이고 미응답 공고는 이전 정상 결과를 보존한 UNKNOWN이다")
+    fun completeOperation_participationRegion_singleEmptyResponsePreservesUnansweredNotices() {
+        assertUnansweredParticipationRegionsPreserved("PROCESSED")
+    }
+
+    @Test
+    @DisplayName("단건 실패는 FETCH_FAILED이고 미응답 공고는 이전 정상 결과를 보존한 UNKNOWN이다")
+    fun completeOperation_participationRegion_singleFailurePreservesUnansweredNotices() {
+        assertUnansweredParticipationRegionsPreserved("FAILED")
+    }
+
+    private fun assertUnansweredParticipationRegionsPreserved(responseStatus: String) {
+        val previousRun =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "region-unanswered-previous",
+                    windowStart = OffsetDateTime.parse("2026-07-07T08:00:00+09:00"),
+                    windowEnd = OffsetDateTime.parse("2026-07-07T08:29:59+09:00"),
+                    operations = participationRegionOperations(),
+                ),
+            )
+        val answeredNoticeId = insertBidNotice("REG-ANSWERED", "00")
+        val preservedNoticeId = insertBidNotice("REG-UNANSWERED-OLD", "00")
+        val newNoticeId = insertBidNotice("REG-UNANSWERED-NEW", "00")
+        insertRunNotice(previousRun.collectionRunId, preservedNoticeId, "REG-UNANSWERED-OLD", "00")
+        val previousPayloadId =
+            insertParticipationRegionPayload(
+                previousRun.collectionRunId,
+                "REG-UNANSWERED-OLD",
+                "00",
+                "PROCESSED",
+                itemCount = 1,
+                succeededItemCount = 1,
+            )
+        insertParticipationRegion(previousPayloadId, preservedNoticeId, "충청남도")
+        port.completeOperation(completeCommand(previousRun.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        port.completeOperation(completeCommand(previousRun.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        val previousPublication =
+            jdbcTemplate.queryForMap(
+                "SELECT * FROM bid_notice_participation_region_publications WHERE bid_notice_id = ?",
+                preservedNoticeId,
+            )
+        val previousItems =
+            jdbcTemplate.queryForList(
+                "SELECT * FROM bid_notice_participation_region_current_items WHERE bid_notice_id = ? ORDER BY id",
+                preservedNoticeId,
+            )
+        assertThat(previousPublication["published_at"]).isNotNull()
+        assertThat(previousItems).hasSize(1)
+
+        val run =
+            port.saveIfAbsent(
+                saveCommand(collectionRunKey = "region-unanswered-current", operations = participationRegionOperations())
+                    .copy(startedAt = OffsetDateTime.parse("2026-07-07T11:00:00+09:00")),
+            )
+        insertRunNotice(run.collectionRunId, answeredNoticeId, "REG-ANSWERED", "00")
+        insertRunNotice(run.collectionRunId, preservedNoticeId, "REG-UNANSWERED-OLD", "00")
+        insertRunNotice(run.collectionRunId, newNoticeId, "REG-UNANSWERED-NEW", "00")
+        insertParticipationRegionPayload(
+            run.collectionRunId,
+            "REG-ANSWERED",
+            "00",
+            responseStatus,
+            itemCount = if (responseStatus == "FAILED") 1 else 0,
+            failedItemCount = if (responseStatus == "FAILED") 1 else 0,
+            fetchedAt = OffsetDateTime.parse("2026-07-07T11:20:00+09:00"),
+        )
+        port.completeOperation(
+            completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST)
+                .copy(completedAt = OffsetDateTime.parse("2026-07-07T11:10:00+09:00")),
+        )
+        port.completeOperation(
+            completeCommand(run.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION)
+                .copy(completedAt = OffsetDateTime.parse("2026-07-07T11:40:00+09:00")),
+        )
+
+        val answeredStatus = if (responseStatus == "FAILED") "FETCH_FAILED" else "NO_ROWS"
+        assertThat(enrichmentStatus(answeredNoticeId, "PARTICIPATION_REGION")).isEqualTo(answeredStatus)
+        assertThat(publicationOutcome(answeredNoticeId)).isEqualTo(if (responseStatus == "FAILED") null else "NO_ROWS")
+        assertThat(isLocalRestricted(answeredNoticeId)).isFalse()
+        assertThat(currentParticipationRegionNames(answeredNoticeId)).isEmpty()
+        listOf(preservedNoticeId, newNoticeId).forEach { noticeId ->
+            assertThat(enrichmentStatus(noticeId, "PARTICIPATION_REGION")).isEqualTo("UNKNOWN")
+            assertThat(enrichmentRunId(noticeId)).isEqualTo(run.collectionRunId)
+            assertThat(enrichmentErrorMessage(noticeId)).isNotBlank()
+        }
+        assertThat(
+            jdbcTemplate.queryForMap(
+                "SELECT * FROM bid_notice_participation_region_publications WHERE bid_notice_id = ?",
+                preservedNoticeId,
+            ),
+        ).isEqualTo(previousPublication)
+        assertThat(
+            jdbcTemplate.queryForList(
+                "SELECT * FROM bid_notice_participation_region_current_items WHERE bid_notice_id = ? ORDER BY id",
+                preservedNoticeId,
+            ),
+        ).isEqualTo(previousItems)
+        assertThat(isLocalRestricted(preservedNoticeId)).isTrue()
+        assertThat(publicationOutcome(newNoticeId)).isNull()
+        assertThat(currentParticipationRegionNames(newNoticeId)).isEmpty()
+        assertThat(isLocalRestricted(newNoticeId)).isFalse()
+    }
+
+    @Test
     @DisplayName("설명되지 않은 부분 실패는 정상 row를 우선 게시하고 나머지 공고를 NO_ROWS로 오판하지 않는다")
     fun completeOperation_participationRegion_unexplainedPartialFailurePreservesNonHasNotices() {
         val run =
@@ -1633,7 +1767,7 @@ class NaraCollectionRunPersistenceAdapterTest {
 
         val result = port.completeOperation(completeCommand(oldRun.collectionRunId, NaraCollectionRunOperation.PARTICIPATION_REGION))
 
-        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.FAILED)
         assertThat(publicationOutcome(bidNoticeId)).isNull()
         assertThat(enrichmentStatusOrNull(bidNoticeId, "PARTICIPATION_REGION")).isNull()
         assertThat(currentParticipationRegionNames(bidNoticeId)).isEmpty()
@@ -2222,6 +2356,583 @@ class NaraCollectionRunPersistenceAdapterTest {
         return run
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["LICENSE_LIMIT", "PARTICIPATION_REGION"])
+    fun completeOperation_observationFetchedAtWinsOverWindowRunAndSourceId(type: String) {
+        val operation = NaraCollectionRunOperation.valueOf(type)
+        val key = "${type.take(3)}-OBS-WINNER"
+        val notice = insertBidNotice(key, "00")
+        val wide = observationRun(type, notice, key, "wide", "2026-07-07T00:00:00+09:00", "2026-07-07T23:59:59+09:00")
+        val narrow = observationRun(type, notice, key, "narrow", "2026-07-07T12:00:00+09:00", "2026-07-07T12:29:59+09:00")
+        // 더 작은 원문 ID와 더 작은 조회 window가 실제로는 더 늦게 수집된 결과다.
+        val winner = observationSource(type, narrow, notice, key, 11, listOf("최신"))
+        val loser = observationSource(type, wide, notice, key, 10, listOf("과거"))
+        assertThat(winner).isLessThan(loser)
+        port.completeOperation(completeCommand(narrow, operation))
+        val publication = observationPublicationSnapshot(type, notice)
+        val diagnostic = observationDiagnosticSnapshot(type, notice)
+        val result = port.completeOperation(completeCommand(wide, operation))
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(observationPublicationSnapshot(type, notice)).isEqualTo(publication)
+        assertThat(observationDiagnosticSnapshot(type, notice)).isEqualTo(diagnostic)
+        val row =
+            jdbcTemplate.queryForMap(
+                "SELECT observed_at,observation_source_payload_id FROM ${observationPrefix(type)}_publications WHERE bid_notice_id=?",
+                notice,
+            )
+        assertThat(row["observation_source_payload_id"]).isEqualTo(winner)
+        assertThat((row["observed_at"] as java.sql.Timestamp).toInstant()).isEqualTo(observationTime(11).toInstant())
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT fetched_count FROM nara_collection_run_operations WHERE collection_run_id=? AND operation=?",
+                Int::class.java,
+                wide,
+                type,
+            ),
+        ).isEqualTo(1)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["LICENSE_LIMIT", "PARTICIPATION_REGION"])
+    fun completeOperation_observationFailureDoesNotContaminateSuccessfulWatermark(type: String) {
+        val operation = NaraCollectionRunOperation.valueOf(type)
+        val key = "${type.take(3)}-OBS-FAIL"
+        val notice = insertBidNotice(key, "00")
+        val failedRun = observationRun(type, notice, key, "failed")
+        observationSource(type, failedRun, notice, key, 12, emptyList(), failed = true)
+        assertThat(
+            port.completeOperation(completeCommand(failedRun, operation)).operationStatus,
+        ).isEqualTo(NaraCollectionRunOperationStatus.FAILED)
+        val failedDiagnostic = observationDiagnosticSnapshot(type, notice)
+        val successRun = observationRun(type, notice, key, "success")
+        val success = observationSource(type, successRun, notice, key, 11, listOf("보존"))
+        val result = port.completeOperation(completeCommand(successRun, operation))
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.COMPLETED)
+        assertThat(observationDiagnosticSnapshot(type, notice)).isEqualTo(failedDiagnostic)
+        assertThat(result.hasRowsCount).isEqualTo(1)
+        assertThat(result.noRowsCount).isZero()
+        assertThat(result.failedCount).isZero()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT observation_source_payload_id FROM ${observationPrefix(type)}_publications WHERE bid_notice_id=?",
+                Long::class.java,
+                notice,
+            ),
+        ).isEqualTo(success)
+        val publication = observationPublicationSnapshot(type, notice)
+        assertThat(publication.getValue("items")).isNotEmpty()
+        assertThat(publication.getValue("boolean").single().values).contains(true)
+        val duplicate = port.completeOperation(completeCommand(successRun, operation))
+        assertThat(duplicate.hasRowsCount).isEqualTo(result.hasRowsCount)
+        assertThat(duplicate.noRowsCount).isEqualTo(result.noRowsCount)
+        assertThat(duplicate.failedCount).isEqualTo(result.failedCount)
+        assertThat(observationPublicationSnapshot(type, notice)).isEqualTo(publication)
+        assertThat(observationDiagnosticSnapshot(type, notice)).isEqualTo(failedDiagnostic)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["LICENSE_LIMIT", "PARTICIPATION_REGION"])
+    fun completeOperation_observationLatestEmptyRemovesRowsAndOlderSuccessCannotReturn(type: String) {
+        val operation = NaraCollectionRunOperation.valueOf(type)
+        val key = "${type.take(3)}-OBS-EMPTY"
+        val notice = insertBidNotice(key, "00")
+        val first = observationRun(type, notice, key, "first")
+        observationSource(type, first, notice, key, 11, listOf("지워질 값"))
+        port.completeOperation(completeCommand(first, operation))
+        val latest = observationRun(type, notice, key, "empty")
+        val emptySource = observationSource(type, latest, notice, key, 12, emptyList())
+        port.completeOperation(completeCommand(latest, operation))
+        val snapshot = observationPublicationSnapshot(type, notice)
+        assertThat(snapshot.getValue("items")).isEmpty()
+        assertThat(snapshot.getValue("boolean").single().values).contains(false)
+        assertThat(snapshot.getValue("publication").single())
+            .containsEntry("outcome", "NO_ROWS")
+            .containsEntry("observation_source_payload_id", emptySource)
+        if (type == "LICENSE_LIMIT") {
+            assertThat(snapshot.getValue("publication").single()).containsEntry("source_payload_id", null)
+            assertThat(activeLicenseIndexCodes(notice)).isEmpty()
+        }
+        val old = observationRun(type, notice, key, "old")
+        observationSource(type, old, notice, key, 10, listOf("되살아나면 안 됨"))
+        port.completeOperation(completeCommand(old, operation))
+        assertThat(observationPublicationSnapshot(type, notice)).isEqualTo(snapshot)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["LICENSE_LIMIT", "PARTICIPATION_REGION"])
+    fun completeOperation_observationSameRunLatestDirectEmptyWins(type: String) {
+        val key = "${type.take(3)}-OBS-SAME"
+        val notice = insertBidNotice(key, "00")
+        val run = observationRun(type, notice, key, "same")
+        observationSource(type, run, notice, key, 10, listOf("과거"))
+        val empty = observationSource(type, run, notice, key, 11, emptyList())
+        port.completeOperation(completeCommand(run, NaraCollectionRunOperation.valueOf(type)))
+        val state = observationPublicationSnapshot(type, notice)
+        assertThat(state.getValue("publication").single())
+            .containsEntry("outcome", "NO_ROWS")
+            .containsEntry("observation_source_payload_id", empty)
+        assertThat(state.getValue("items")).isEmpty()
+        assertThat(state.getValue("boolean").single().values).contains(false)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["LICENSE_LIMIT", "PARTICIPATION_REGION"])
+    fun completeOperation_observationLastEmptyPagePreservesAllEarlierRows(type: String) {
+        for (scope in listOf("WINDOW", "BID_NOTICE")) {
+            val key = "${type.take(3)}-PAGES-${scope.take(1)}"
+            val notice = insertBidNotice(key, "00")
+            val run = observationRun(type, notice, key, scope)
+            val first = observationSource(type, run, notice, key, 10, listOf("첫 페이지"), scope = scope, page = 1)
+            val second = observationSource(type, run, notice, key, 11, listOf("둘째 페이지"), scope = scope, page = 2)
+            observationSource(type, run, notice, key, 12, emptyList(), scope = scope, page = 3)
+            port.completeOperation(completeCommand(run, NaraCollectionRunOperation.valueOf(type)))
+            val state = observationPublicationSnapshot(type, notice)
+            assertThat(state.getValue("items")).hasSize(2)
+            assertThat(state.getValue("publication").single())
+                .containsEntry("outcome", "HAS_ROWS")
+                .containsEntry("observation_source_payload_id", second)
+            assertThat(state.getValue("boolean").single().values).contains(true)
+            if (type == "LICENSE_LIMIT") {
+                assertThat(
+                    jdbcTemplate.queryForObject(
+                        "SELECT selected_source_count FROM bid_notice_license_limit_publications WHERE bid_notice_id=?",
+                        Int::class.javaObjectType,
+                        notice,
+                    ),
+                ).isEqualTo(2)
+                assertThat(
+                    jdbcTemplate.queryForList(
+                        "SELECT source_payload_id FROM bid_notice_license_limit_publication_sources WHERE bid_notice_id=?",
+                        Long::class.javaObjectType,
+                        notice,
+                    ),
+                ).containsExactlyInAnyOrder(first, second)
+            }
+        }
+    }
+
+    @Test
+    fun completeOperation_observationRegionImmutableSourcesPreserveCompleteSetAfterGlobalOverlap() {
+        val type = "PARTICIPATION_REGION"
+        val key = "OBS-IMMUTABLE"
+        val notice = insertBidNotice(key, "00")
+        val old = observationRun(type, notice, key, "old")
+        val oldSource = observationSource(type, old, notice, key, 10, listOf("서울", "부산"))
+        val newer = observationRun(type, notice, key, "newer")
+        observationSource(type, newer, notice, key, 11, listOf("서울"))
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM bid_notice_participation_regions WHERE source_payload_id=?",
+                Int::class.java,
+                oldSource,
+            ),
+        ).isEqualTo(1)
+        port.completeOperation(completeCommand(old, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        val published = observationPublicationSnapshot(type, notice)
+        assertThat(currentParticipationRegionNames(notice)).containsExactly("서울", "부산")
+        assertThat(published.getValue("publication").single()).containsEntry("observation_source_payload_id", oldSource)
+        assertThat(published.getValue("boolean").single().values).contains(true)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM bid_notice_participation_region_source_items WHERE source_payload_id=?",
+                Int::class.java,
+                oldSource,
+            ),
+        ).isEqualTo(2)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["LICENSE_LIMIT", "PARTICIPATION_REGION"])
+    fun completeOperation_observationWindowUsesEachNoticeActualRowTime(type: String) {
+        val operation = NaraCollectionRunOperation.valueOf(type)
+        val aKey = "${type.take(3)}-PER-A"
+        val bKey = "${type.take(3)}-PER-B"
+        val a = insertBidNotice(aKey, "00")
+        val b = insertBidNotice(bKey, "00")
+        val run =
+            port.saveIfAbsent(
+                saveCommand(collectionRunKey = "obs-per-$type", operations = listOf(NaraCollectionRunOperation.BID_NOTICE_LIST, operation)),
+            )
+        insertRunNotice(run.collectionRunId, a, aKey, "00")
+        insertRunNotice(run.collectionRunId, b, bKey, "00")
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        val aSource = observationSource(type, run.collectionRunId, a, aKey, 10, listOf("A 과거"), scope = "WINDOW", page = 1)
+        observationSource(type, run.collectionRunId, b, bKey, 15, listOf("B 최신"), scope = "WINDOW", page = 2)
+        port.completeOperation(completeCommand(run.collectionRunId, operation))
+        assertThat(
+            observationPublicationSnapshot(type, a).getValue("publication").single(),
+        ).containsEntry("observation_source_payload_id", aSource)
+        val beforeB = observationPublicationSnapshot(type, b)
+        val newerA = observationRun(type, a, aKey, "newer")
+        val newerSource = observationSource(type, newerA, a, aKey, 12, listOf("A 최신"))
+        port.completeOperation(completeCommand(newerA, operation))
+        assertThat(
+            observationPublicationSnapshot(type, a).getValue("publication").single(),
+        ).containsEntry("observation_source_payload_id", newerSource)
+        assertThat(observationPublicationSnapshot(type, b)).isEqualTo(beforeB)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["LICENSE_LIMIT", "PARTICIPATION_REGION"])
+    fun completeOperation_observationEqualFetchedAtUsesStableSourceId(type: String) {
+        val key = "${type.take(3)}-OBS-TIE"
+        val notice = insertBidNotice(key, "00")
+        val run = observationRun(type, notice, key, "tie")
+        val old = observationSource(type, run, notice, key, 10, listOf("동률 과거"))
+        val latest = observationSource(type, run, notice, key, 10, emptyList())
+        assertThat(latest).isGreaterThan(old)
+        port.completeOperation(completeCommand(run, NaraCollectionRunOperation.valueOf(type)))
+        val snapshot = observationPublicationSnapshot(type, notice)
+        assertThat(
+            snapshot.getValue("publication").single(),
+        ).containsEntry("outcome", "NO_ROWS").containsEntry("observation_source_payload_id", latest)
+        assertThat(snapshot.getValue("items")).isEmpty()
+        assertThat(snapshot.getValue("boolean").single().values).contains(false)
+    }
+
+    @Test
+    fun completeOperation_observationRegionReceiptMissingItemsIsUnknownNotEmpty() {
+        val type = "PARTICIPATION_REGION"
+        val key = "OBS-RECEIPT-LOSS"
+        val notice = insertBidNotice(key, "00")
+        val first = observationRun(type, notice, key, "first")
+        observationSource(type, first, notice, key, 10, listOf("보존 지역"))
+        port.completeOperation(completeCommand(first, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        val before = observationPublicationSnapshot(type, notice)
+        val damaged = observationRun(type, notice, key, "damaged")
+        val damagedSource = observationSource(type, damaged, notice, key, 11, listOf("누락 지역"))
+        jdbcTemplate.update("DELETE FROM bid_notice_participation_region_source_items WHERE source_payload_id=?", damagedSource)
+        val result = port.completeOperation(completeCommand(damaged, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.FAILED)
+        assertThat(observationPublicationSnapshot(type, notice)).isEqualTo(before)
+        assertThat(observationDiagnosticSnapshot(type, notice)).containsEntry("status", "UNKNOWN")
+    }
+
+    @Test
+    fun completeOperation_observationRegionSameSemanticRowsAcrossPagesAreDeduplicated() {
+        val type = "PARTICIPATION_REGION"
+        val key = "OBS-REGION-DEDUPE"
+        val notice = insertBidNotice(key, "00")
+        val run = observationRun(type, notice, key, "pages")
+        observationSource(type, run, notice, key, 10, listOf("서울"), page = 1)
+        val latest = observationSource(type, run, notice, key, 11, listOf("서울"), page = 2)
+        port.completeOperation(completeCommand(run, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        val state = observationPublicationSnapshot(type, notice)
+        assertThat(state.getValue("items")).hasSize(1)
+        assertThat(state.getValue("items").single()).containsEntry("source_payload_id", latest)
+        assertThat(state.getValue("publication").single()).containsEntry("observation_source_payload_id", latest)
+    }
+
+    @Test
+    fun completeOperation_observationRegionConflictingSemanticRowsAcrossPagesRejectsAtomically() {
+        val type = "PARTICIPATION_REGION"
+        val key = "OBS-REGION-CONFLICT"
+        val notice = insertBidNotice(key, "00")
+        val run = observationRun(type, notice, key, "conflict")
+        observationSource(type, run, notice, key, 10, listOf("서울"), page = 1)
+        val latest = observationSource(type, run, notice, key, 11, listOf("서울"), page = 2)
+        jdbcTemplate.update(
+            "UPDATE bid_notice_participation_region_source_items SET normalized_region_name='상이한 정규화' WHERE source_payload_id=?",
+            latest,
+        )
+        val before = observationPublicationSnapshot(type, notice)
+        assertThatThrownBy { port.completeOperation(completeCommand(run, NaraCollectionRunOperation.PARTICIPATION_REGION)) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(observationPublicationSnapshot(type, notice)).isEqualTo(before)
+        assertThat(enrichmentStatusOrNull(notice, type)).isNull()
+        assertThat(operationStatus(run, NaraCollectionRunOperation.PARTICIPATION_REGION)).isEqualTo("PENDING")
+    }
+
+    @Test
+    fun completeOperation_observationRegionNewNormalCanReplaceDamagedLegacyInSameRun() {
+        val type = "PARTICIPATION_REGION"
+        val key = "OBS-LEGACY-NEW"
+        val notice = insertBidNotice(key, "00")
+        val run = observationRun(type, notice, key, "mixed")
+        val legacy =
+            insertParticipationRegionPayload(
+                run,
+                key,
+                "00",
+                "PROCESSED",
+                itemCount = 2,
+                succeededItemCount = 2,
+                fetchedAt = observationTime(10),
+            )
+        insertParticipationRegion(legacy, notice, "서울")
+        insertParticipationRegion(legacy, notice, "부산")
+        val newer = observationSource(type, run, notice, key, 11, listOf("서울"))
+        // 기존 helper 행의 nullable 순번과 새 정규화 순번을 같게 맞춰 실제 identity 이동을 만든다.
+        linkParticipationRegionToPayload(notice, "서울", newer)
+        port.completeOperation(completeCommand(run, NaraCollectionRunOperation.PARTICIPATION_REGION))
+        val state = observationPublicationSnapshot(type, notice)
+        assertThat(state.getValue("publication").single()).containsEntry("observation_source_payload_id", newer)
+        assertThat(state.getValue("items")).hasSize(1)
+        assertThat(state.getValue("boolean").single().values).contains(true)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["LICENSE_LIMIT", "PARTICIPATION_REGION"])
+    fun completeOperation_observationNullItemCountIsRejectedAndPreservesPublication(type: String) {
+        val operation = NaraCollectionRunOperation.valueOf(type)
+        val key = "${type.take(3)}-NULL-COUNT"
+        val notice = insertBidNotice(key, "00")
+        val first = observationRun(type, notice, key, "first")
+        observationSource(type, first, notice, key, 10, listOf("보존"))
+        port.completeOperation(completeCommand(first, operation))
+        val before = observationPublicationSnapshot(type, notice)
+        val next = observationRun(type, notice, key, "unknown")
+        val source = observationSource(type, next, notice, key, 11, emptyList())
+        assertThatThrownBy {
+            jdbcTemplate.update("UPDATE ${observationPrefix(type)}_source_payloads SET item_count=NULL WHERE id=?", source)
+        }.isInstanceOf(org.springframework.dao.DataIntegrityViolationException::class.java)
+        assertThat(observationPublicationSnapshot(type, notice)).isEqualTo(before)
+        assertThat(operationStatus(next, operation)).isEqualTo("PENDING")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["LICENSE_LIMIT", "PARTICIPATION_REGION"])
+    fun completeOperation_observationDirectTargetMismatchRejectsBeforeWrites(type: String) {
+        val operation = NaraCollectionRunOperation.valueOf(type)
+        val aKey = "${type.take(3)}-TARGET-A"
+        val bKey = "${type.take(3)}-TARGET-B"
+        val a = insertBidNotice(aKey, "00")
+        val b = insertBidNotice(bKey, "00")
+        val run = observationRun(type, a, aKey, "mismatch")
+        insertRunNotice(run, b, bKey, "00")
+        val source = observationSource(type, run, a, aKey, 10, listOf("대상 불일치"))
+        jdbcTemplate.update("UPDATE ${observationPrefix(type)}_source_payloads SET raw_bid_ntce_no=? WHERE id=?", bKey, source)
+        val beforeA = observationPublicationSnapshot(type, a)
+        val beforeB = observationPublicationSnapshot(type, b)
+        assertThatThrownBy { port.completeOperation(completeCommand(run, operation)) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(observationPublicationSnapshot(type, a)).isEqualTo(beforeA)
+        assertThat(observationPublicationSnapshot(type, b)).isEqualTo(beforeB)
+        assertThat(enrichmentStatusOrNull(a, type)).isNull()
+        assertThat(enrichmentStatusOrNull(b, type)).isNull()
+        assertThat(operationStatus(run, operation)).isEqualTo("PENDING")
+    }
+
+    @Test
+    fun completeOperation_observationStaleUndisplayableLicenseDoesNotLabelNewFailure() {
+        val type = "LICENSE_LIMIT"
+        val operation = NaraCollectionRunOperation.LICENSE_LIMIT
+        val key = "LIC-EMPTY-DISPLAY"
+        val notice = insertBidNotice(key, "00")
+        val publishedRun = observationRun(type, notice, key, "published")
+        observationSource(type, publishedRun, notice, key, 12, listOf("보존 업종"))
+        port.completeOperation(completeCommand(publishedRun, operation))
+        val published = observationPublicationSnapshot(type, notice)
+        val publishedDiagnostic = observationDiagnosticSnapshot(type, notice)
+
+        val staleRun = observationRun(type, notice, key, "stale-display")
+        val stale =
+            insertLicenseLimitPayload(
+                staleRun,
+                requestScope = "BID_NOTICE",
+                bidNtceNo = key,
+                bidNtceOrd = "00",
+                fetchedAt = observationTime(11),
+            )
+        insertLicenseLimitGroup(stale, notice, key, "00", "")
+        val staleResult = port.completeOperation(completeCommand(staleRun, operation))
+        assertThat(staleResult.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.FAILED)
+        assertThat(staleResult.hasRowsCount).isZero()
+        assertThat(staleResult.noRowsCount).isZero()
+        assertThat(observationPublicationSnapshot(type, notice)).isEqualTo(published)
+        assertThat(observationDiagnosticSnapshot(type, notice)).isEqualTo(publishedDiagnostic)
+
+        val mixedRun = observationRun(type, notice, key, "mixed-display-failure")
+        val undisplayable =
+            insertLicenseLimitPayload(
+                mixedRun,
+                requestScope = "BID_NOTICE",
+                bidNtceNo = key,
+                bidNtceOrd = "00",
+                fetchedAt = observationTime(10),
+            )
+        insertLicenseLimitGroup(undisplayable, notice, key, "00", "")
+        val failed = observationSource(type, mixedRun, notice, key, 13, emptyList(), failed = true)
+        val result = port.completeOperation(completeCommand(mixedRun, operation))
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.FAILED)
+        assertThat(result.hasRowsCount).isZero()
+        assertThat(result.noRowsCount).isZero()
+        assertThat(observationPublicationSnapshot(type, notice)).isEqualTo(published)
+        assertThat(observationDiagnosticSnapshot(type, notice))
+            .containsEntry("status", "FETCH_FAILED")
+            .containsEntry("diagnostic_source_payload_id", failed)
+        assertThat(enrichmentErrorMessage(notice, type)).contains("수집 또는 정규화 실패").doesNotContain("최종 업종")
+    }
+
+    private fun observationTime(hour: Int): OffsetDateTime =
+        OffsetDateTime.parse("2026-07-07T${hour.toString().padStart(2, '0')}:00:00+09:00")
+
+    private fun observationPrefix(type: String): String =
+        if (type ==
+            "LICENSE_LIMIT"
+        ) {
+            "bid_notice_license_limit"
+        } else {
+            "bid_notice_participation_region"
+        }
+
+    private fun observationRun(
+        type: String,
+        notice: Long,
+        key: String,
+        suffix: String,
+        start: String = "2026-07-07T09:00:00+09:00",
+        end: String = "2026-07-07T09:29:59+09:00",
+    ): Long {
+        val run =
+            port.saveIfAbsent(
+                saveCommand(
+                    collectionRunKey = "$key-$suffix",
+                    windowStart = OffsetDateTime.parse(start),
+                    windowEnd = OffsetDateTime.parse(end),
+                    operations = listOf(NaraCollectionRunOperation.BID_NOTICE_LIST, NaraCollectionRunOperation.valueOf(type)),
+                ),
+            )
+        insertRunNotice(run.collectionRunId, notice, key, "00")
+        port.completeOperation(completeCommand(run.collectionRunId, NaraCollectionRunOperation.BID_NOTICE_LIST))
+        return run.collectionRunId
+    }
+
+    private fun observationSource(
+        type: String,
+        run: Long,
+        notice: Long,
+        key: String,
+        hour: Int,
+        names: List<String>,
+        failed: Boolean = false,
+        scope: String = "BID_NOTICE",
+        page: Int? = null,
+    ): Long {
+        val source =
+            if (type == "LICENSE_LIMIT") {
+                insertLicenseLimitPayload(
+                    run,
+                    status = if (failed) "FAILED" else "PROCESSED",
+                    failedItemCount = if (failed) 1 else 0,
+                    requestScope = scope,
+                    bidNtceNo = key.takeIf { scope == "BID_NOTICE" },
+                    bidNtceOrd = "00".takeIf { scope == "BID_NOTICE" },
+                    fetchedAt = observationTime(hour),
+                    normalItemCount = names.size,
+                ).also { id ->
+                    names.forEach { name ->
+                        insertLicenseLimitGroup(id, notice, key, "00", name)
+                        mapLicenseRequirementToActiveIndustry(id, name)
+                    }
+                }
+            } else {
+                insertParticipationRegionPayload(
+                    run,
+                    key.takeIf { scope == "BID_NOTICE" },
+                    "00".takeIf { scope == "BID_NOTICE" },
+                    if (failed) "FAILED" else "PROCESSED",
+                    itemCount = if (failed) 1 else names.size,
+                    succeededItemCount = names.size,
+                    failedItemCount = if (failed) 1 else 0,
+                    requestScope = scope,
+                    fetchedAt = observationTime(hour),
+                    pageNumber = page,
+                ).also { id ->
+                    if (!failed) {
+                        regionSourcePort.normalize(
+                            kr.co.mate.mate_api.application.port.out.bid.participationregion.command
+                                .BidNoticeParticipationRegionNormalizeCommand(
+                                    id,
+                                    names.mapIndexed { index, name ->
+                                        kr.co.mate.mate_api.application.port.out.bid.participationregion.command
+                                            .BidNoticeParticipationRegionNormalizeItem(
+                                                index,
+                                                key,
+                                                "00",
+                                                "$key:$index:$name",
+                                                index + 1,
+                                                name,
+                                                name,
+                                                null,
+                                                BidNoticeParticipationRegionMappingStatus.UNMATCHED,
+                                                tools.jackson.databind.json.JsonMapper
+                                                    .builder()
+                                                    .build()
+                                                    .readTree("{}"),
+                                            )
+                                    },
+                                    emptyList(),
+                                    names.size,
+                                    observationTime(hour).plusMinutes(1),
+                                ),
+                        )
+                    }
+                }
+            }
+        if (page != null) {
+            val prefix = observationPrefix(type)
+            jdbcTemplate.update(
+                """
+                UPDATE nara_source_payload_processing_jobs SET page_no=?
+                WHERE id=(SELECT processing_job_id FROM ${prefix}_source_payloads WHERE id=?)
+                """.trimIndent(),
+                page,
+                source,
+            )
+            jdbcTemplate.update(
+                "UPDATE ${prefix}_source_payloads SET request_params=CAST(? AS jsonb) WHERE id=?",
+                """{"pageNo":$page,"numOfRows":2,"inqryDiv":"1","inqryBgnDt":"202607070900","inqryEndDt":"202607070929"}""",
+                source,
+            )
+        }
+        return source
+    }
+
+    private fun observationPublicationSnapshot(
+        type: String,
+        notice: Long,
+    ): Map<String, List<Map<String, Any?>>> {
+        val prefix = observationPrefix(type)
+        val rows = if (type == "LICENSE_LIMIT") "${prefix}_current_industries" else "${prefix}_current_items"
+        val flag = if (type == "LICENSE_LIMIT") "is_industry_restricted" else "is_local_restricted"
+        return mapOf(
+            "publication" to jdbcTemplate.queryForList("SELECT * FROM ${prefix}_publications WHERE bid_notice_id=?", notice),
+            "selectedSources" to
+                if (type ==
+                    "LICENSE_LIMIT"
+                ) {
+                    jdbcTemplate.queryForList(
+                        "SELECT * FROM bid_notice_license_limit_publication_sources WHERE bid_notice_id=? ORDER BY source_payload_id",
+                        notice,
+                    )
+                } else {
+                    emptyList()
+                },
+            "items" to jdbcTemplate.queryForList("SELECT * FROM $rows WHERE bid_notice_id=? ORDER BY display_order", notice),
+            "boolean" to jdbcTemplate.queryForList("SELECT $flag FROM bid_notices WHERE id=?", notice),
+            "index" to
+                if (type == "LICENSE_LIMIT") {
+                    jdbcTemplate.queryForList(
+                        "SELECT * FROM bid_notice_industries WHERE bid_notice_id=? AND source_type='LICENSE_LIMIT' ORDER BY id",
+                        notice,
+                    )
+                } else {
+                    emptyList()
+                },
+        )
+    }
+
+    private fun observationDiagnosticSnapshot(
+        type: String,
+        notice: Long,
+    ): Map<String, Any?> =
+        jdbcTemplate.queryForMap(
+            "SELECT * FROM bid_notice_enrichment_statuses WHERE bid_notice_id=? AND enrichment_type=? AND deleted_at IS NULL",
+            notice,
+            type,
+        )
+
     private fun saveCommand(
         collectionRunKey: String = COLLECTION_RUN_KEY,
         windowStart: OffsetDateTime = OffsetDateTime.parse("2026-07-07T10:00:00+09:00"),
@@ -2480,11 +3191,12 @@ class NaraCollectionRunPersistenceAdapterTest {
         bidNtceNo: String? = null,
         bidNtceOrd: String? = null,
         fetchedAt: OffsetDateTime = OffsetDateTime.parse("2026-07-07T10:10:00+09:00"),
+        normalItemCount: Int = 1,
     ): Long {
         val succeededItemCount =
             when (status) {
                 "PARTIALLY_PROCESSED" -> 1
-                "PROCESSED" -> 1
+                "PROCESSED" -> normalItemCount
                 else -> 0
             }
         val itemCount = succeededItemCount + failedItemCount
@@ -2704,9 +3416,27 @@ class NaraCollectionRunPersistenceAdapterTest {
         failedItemCount: Int = 0,
         requestScope: String = "BID_NOTICE",
         jobStatus: String = status,
+        fetchedAt: OffsetDateTime = OffsetDateTime.parse("2026-07-07T10:20:00+09:00"),
+        pageNumber: Int? = null,
     ): Long {
-        val requestKey = "participation-region-payload-$collectionRunId-$bidNtceNo-$bidNtceOrd-$status"
-        val pageNo = if (requestScope == "WINDOW") nextParticipationRegionPageNo++ else null
+        val requestKey = "participation-region-payload-$collectionRunId-$bidNtceNo-$bidNtceOrd-$status-${rowCount(
+            "nara_source_payload_processing_jobs",
+        ) + 1}"
+        val pageNo =
+            pageNumber ?: if (requestScope == "WINDOW") {
+                (
+                    jdbcTemplate.queryForObject(
+                        """
+                        SELECT coalesce(max(page_no),0) FROM nara_source_payload_processing_jobs WHERE collection_run_id=?
+                        AND collection_operation='PARTICIPATION_REGION'
+                        """.trimIndent(),
+                        Int::class.java,
+                        collectionRunId,
+                    ) ?: 0
+                ) + 1
+            } else {
+                null
+            }
         val processingJobId =
             insertParticipationRegionJob(
                 requestKey = requestKey,
@@ -2755,7 +3485,7 @@ class NaraCollectionRunPersistenceAdapterTest {
             processingJobId,
             requestKey,
             pageNo?.let { "{\"pageNo\":$it}" } ?: "{}",
-            OffsetDateTime.parse("2026-07-07T10:20:00+09:00"),
+            fetchedAt,
             itemCount,
             collectionRunId,
             requestScope,

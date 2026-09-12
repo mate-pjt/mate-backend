@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.port.input.bid.purchaseitem
 
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeValueAvailability
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeWriteOwnership
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -16,8 +17,18 @@ import java.time.OffsetDateTime
 import java.util.UUID
 
 /** 현재 수집 실행에서 구매품목을 모을 물품·용역 공고를 변경되지 않는 목록으로 확정한다. */
-fun interface BidNoticePurchaseItemTargetSnapshotUseCase {
-    fun create(collectionRunId: Long): BidNoticePurchaseItemTargetSnapshotResult
+interface BidNoticePurchaseItemTargetSnapshotUseCase {
+    /**
+     * 기존 snapshot을 동일 run 안에 확정하며 bound는 원래 owner를 필수 검산한다.
+     * @param collectionRunId 대상 run이다.
+     * @param rangeOwnership 최초 claim의 처리권이며 unbound만 생략한다.
+     * @return 실제 저장한 대상 수와 멱등 여부다.
+     * @throws MateException 처리권·단계·공고 연결 오류는 transaction 전체 rollback한다.
+     */
+    fun create(
+        collectionRunId: Long,
+        rangeOwnership: NaraRangeWriteOwnership? = null,
+    ): BidNoticePurchaseItemTargetSnapshotResult
 }
 
 data class BidNoticePurchaseItemTargetSnapshotResult(
@@ -30,6 +41,12 @@ data class BidNoticePurchaseItemTargetSnapshotResult(
 
 /** Airflow가 전달한 구매품목 원문 한 페이지를 처리 대기 기록과 함께 접수한다. */
 fun interface BidNoticePurchaseItemSourcePayloadIngestionUseCase {
+    /**
+     * 원문과 관련 수신 상태를 같은 transaction에서 멱등 저장한다.
+     * @param command bound 실행은 원래 rangeOwnership을 전달하며 기존 대상·수동·재확인 계약도 별도로 검산한다.
+     * @return 원문·Job·단건 page의 실제 접수 결과이며 정규화 완료를 의미하지 않는다.
+     * @throws kr.co.mate.mate_api.global.exception.MateException 현재 처리권·대상·멱등 내용 오류는 전체 rollback한다.
+     */
     fun ingest(command: BidNoticePurchaseItemSourcePayloadIngestCommand): BidNoticePurchaseItemSourcePayloadIngestResult
 }
 
@@ -47,6 +64,7 @@ data class BidNoticePurchaseItemSourcePayloadIngestCommand(
     val targetPageCount: Int?,
     val manualCollectionRequestId: Long?,
     val manualProcessingToken: UUID?,
+    val rangeOwnership: NaraRangeWriteOwnership? = null,
 )
 
 data class BidNoticePurchaseItemSourcePayloadIngestResult(
@@ -59,6 +77,12 @@ data class BidNoticePurchaseItemSourcePayloadIngestResult(
 
 /** 나라장터 최종 호출 실패를 같은 요청이 다시 와도 한 번만 반영되도록 기록한다. */
 fun interface BidNoticePurchaseItemCollectionFailureUseCase {
+    /**
+     * 해당 공고 대상의 최종 외부 호출 실패를 기록하며 다른 대상의 결과를 덮어쓰지 않는다.
+     * @param command 실제 선택 대상과 안전한 오류 정보다. bound 실행은 원래 rangeOwnership를 함께 전달한다.
+     * @return 같은 실패를 재전달하면 기존 결과와 duplicate=true를 반환한다.
+     * @throws MateException 현재 처리권·선택 대상·멱등 내용 불일치는 transaction 전체를 rollback한다.
+     */
     fun report(command: BidNoticePurchaseItemCollectionFailureCommand): BidNoticePurchaseItemCollectionFailureResult
 }
 
@@ -71,6 +95,7 @@ data class BidNoticePurchaseItemCollectionFailureCommand(
     val failedAt: OffsetDateTime,
     val manualCollectionRequestId: Long?,
     val manualProcessingToken: UUID?,
+    val rangeOwnership: NaraRangeWriteOwnership? = null,
 )
 
 data class BidNoticePurchaseItemCollectionFailureResult(

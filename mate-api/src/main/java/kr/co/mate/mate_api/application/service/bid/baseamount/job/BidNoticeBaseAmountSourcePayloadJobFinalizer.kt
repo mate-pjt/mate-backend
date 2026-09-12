@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.application.service.bid.collectionrun.NaraCollectionR
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureContext
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureHandlerRegistry
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobWriteGuard
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
@@ -37,6 +38,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
     private val technicalFailureService: BidNoticeBaseAmountTechnicalFailureService,
     private val businessTypePolicy: BidNoticeBaseAmountBusinessTypePolicy,
     private val auditRecorder: AdminAuditEventRecorder,
+    private val writeGuard: NaraSourcePayloadJobWriteGuard,
 ) {
     /**
      * 다른 처리와 겹치지 않게 확보한 원문 작업, 준비된 결과, 수동 요청의 업무 유형을 다시 확인한 뒤 한 번에 저장한다.
@@ -52,7 +54,14 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
         claim: NaraSourcePayloadJobClaimResult,
         preparedResult: BidNoticeBaseAmountSourcePayloadPreparedResult,
     ): Boolean {
-        val lockedClaim = processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        val guard = writeGuard.beginOwned(claim) ?: return false
+        val actual = processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        val lockedClaim = writeGuard.verifyLockedClaim(guard, actual, claim.processingToken)
+        writeGuard.verifyDetailPrepared(
+            guard,
+            preparedResult.payloadType,
+            (preparedResult as? BidNoticeBaseAmountSourcePayloadPreparedResult.Normalize)?.command?.sourcePayloadId,
+        )
         val manual = manualCollectionPort.findByProcessingJobIdForUpdate(claim.jobId)
         val lockedBusinessType = lockedClaim.businessType ?: permanentError("기초금액 Job 업무 유형이 없습니다.")
         businessTypePolicy.requireSame(lockedBusinessType, preparedResult.businessType, "잠근 Job과 준비 결과")
@@ -145,6 +154,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
         manualCompletionStatus?.let { status ->
             manual?.let { completeManualCollection(lockedClaim, it, status, completion.completedAt) }
         }
+        writeGuard.finish(guard)
         return true
     }
 

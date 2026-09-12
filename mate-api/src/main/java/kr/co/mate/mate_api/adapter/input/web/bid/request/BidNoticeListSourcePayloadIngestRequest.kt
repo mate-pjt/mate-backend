@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.input.bid.bidnoticelist.BidNoticeLis
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.SourceCollectionMode
+import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.validation.JsonObject
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
@@ -97,8 +98,16 @@ data class BidNoticeListSourcePayloadIngestRequest(
         requiredMode = Schema.RequiredMode.NOT_REQUIRED,
     )
     val collectionOperation: NaraCollectionRunOperation? = null,
+    @field:Schema(description = "범위 수집의 최초 claim identity. 인증 비밀이 아니며 현재 저장 권한은 서버가 검산한다.")
+    val rangeOwnership: NaraRangeSourceOwnershipRequest? = null,
 )
 
+/**
+ * HTTP 원문과 선택적 owner를 강제 숫자 변환 없이 application 입력으로 옮긴다.
+ * @receiver 내부 원문 접수 API가 받은 JSON 본문이다.
+ * @return 원문·실제 run과 선택적 owner이며 legacy의 생략은 그대로 보존한다.
+ * @throws MateException owner의 run/문자열 identity 형식이 잘못되면 NRC001이다.
+ */
 fun BidNoticeListSourcePayloadIngestRequest.toCommand(): BidNoticeListSourcePayloadIngestCommand =
     BidNoticeListSourcePayloadIngestCommand(
         source = source,
@@ -110,4 +119,5 @@ fun BidNoticeListSourcePayloadIngestRequest.toCommand(): BidNoticeListSourcePayl
         fetchedAt = fetchedAt,
         collectionRunId = collectionRunId,
         collectionOperation = collectionOperation,
+        rangeOwnership = rangeOwnership?.toOwnership(collectionRunId),
     )

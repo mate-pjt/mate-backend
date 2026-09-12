@@ -22,6 +22,8 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.noticeevent.BidNoticeAlertEventRecordingService
 import kr.co.mate.mate_api.application.service.bid.toUpsertCommands
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobWriteContext
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobWriteGuard
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
@@ -54,6 +56,14 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
     private val processingJobPort = mock(NaraSourcePayloadProcessingJobPort::class.java)
     private val recheckLifecyclePort = mock(BidNoticeResultRecheckLifecyclePort::class.java)
     private val alertEventRecordingService = mock(BidNoticeAlertEventRecordingService::class.java)
+    private val guard =
+        mock(NaraSourcePayloadJobWriteGuard::class.java) {
+            when (it.method.name) {
+                "beginOwned" -> mock(NaraSourcePayloadJobWriteContext.Legacy::class.java)
+                "verifyLockedClaim" -> it.arguments[1]
+                else -> null
+            }
+        }
     private val finalizer =
         BidNoticeListSourcePayloadJobFinalizer(
             bidNoticePort,
@@ -64,6 +74,7 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
             processingJobPort,
             recheckLifecyclePort,
             alertEventRecordingService,
+            guard,
         )
     private val jsonMapper = JsonMapper.builder().build()
     private val claim = claim()
@@ -241,7 +252,8 @@ class BidNoticeListSourcePayloadJobFinalizerUnitTest {
                 collectionOperation = NaraCollectionRunOperation.BID_NOTICE_LIST,
             )
         val activeKey = result.upsertCommands.last().key
-        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(claim)
+        val actual = claim.copy(collectionRunId = 101L, collectionOperation = NaraCollectionRunOperation.BID_NOTICE_LIST)
+        `when`(processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken)).thenReturn(actual)
         doReturn(
             BidNoticeUpsertResult(
                 insertedCount = 1,

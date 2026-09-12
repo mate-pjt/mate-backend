@@ -161,6 +161,56 @@ class IndustryInclusionReconciliationServiceTest {
         }
     }
 
+    @Test
+    fun reconcile_multipleSelectedSources_expandsAllBeforeAssembly() {
+        val first = candidate(11, 101, 1).copy(selectedSourceCount = 2, selectedSourcePayloadIds = setOf(101, 102))
+        val second = first.copy(requirementId = 12, sourcePayloadId = 102)
+        selection.candidates = listOf(first, second)
+        selection.latest = listOf(first)
+        selection.currentSourceRequirements = listOf(first, second)
+        assembly.result = mapOf(1L to listOf(industry()))
+
+        val result = service.reconcile(IndustryInclusionReconciliationCommand(null, 1))
+
+        assertThat(result.processedRequirementCount).isEqualTo(1)
+        assertThat(result.hasMore).isTrue()
+        assertThat(backfill.commands.single().requirementIds).containsExactly(11, 12)
+        assertThat(assembly.sourceSetArguments.single()).isEqualTo(mapOf(1L to setOf(101L, 102L)))
+        assertThat(
+            store.commands
+                .single()
+                .entries
+                .single()
+                .expectedSelectedSourcePayloadIds,
+        ).containsExactlyInAnyOrder(101, 102)
+    }
+
+    @Test
+    fun reconcile_selectedPageHierarchyMissing_failsBeforeWrites() {
+        val first = candidate(11, 101, 1).copy(selectedSourceCount = 2, selectedSourcePayloadIds = setOf(101, 102))
+        selection.candidates = listOf(first)
+        selection.latest = listOf(first)
+        selection.currentSourceRequirements = listOf(first)
+
+        assertThatThrownBy { service.reconcile(IndustryInclusionReconciliationCommand(null, 1)) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(backfill.commands).isEmpty()
+        assertThat(store.commands).isEmpty()
+    }
+
+    @Test
+    fun reconcile_selectedSetChangesWithSameRepresentative_skipsWithoutWrites() {
+        val first = candidate(11, 101, 1).copy(selectedSourceCount = 2, selectedSourcePayloadIds = setOf(101, 102))
+        selection.candidates = listOf(first)
+        selection.latest = listOf(first.copy(selectedSourcePayloadIds = setOf(101, 103)))
+
+        val result = service.reconcile(IndustryInclusionReconciliationCommand(null, 1))
+
+        assertThat(result.processedRequirementCount).isZero()
+        assertThat(backfill.commands).isEmpty()
+        assertThat(store.commands).isEmpty()
+    }
+
     private fun candidate(
         requirementId: Long,
         sourcePayloadId: Long,
@@ -234,6 +284,16 @@ class IndustryInclusionReconciliationServiceTest {
     private class FakeAssemblyPort : BidNoticeLicenseLimitFinalIndustryAssemblyPort {
         var result: Map<Long, List<BidNoticeLicenseLimitFinalIndustry>> = emptyMap()
         val arguments = mutableListOf<Map<Long, Long>>()
+        val sourceSetArguments = mutableListOf<Map<Long, Set<Long>>>()
+
+        override fun readSources(sourcePayloadIdsByNoticeId: Map<Long, Set<Long>>): Map<Long, List<BidNoticeLicenseLimitFinalIndustry>> {
+            sourceSetArguments += sourcePayloadIdsByNoticeId
+            if (sourcePayloadIdsByNoticeId.values.all { it.size == 1 }) {
+                arguments +=
+                    sourcePayloadIdsByNoticeId.mapValues { it.value.single() }
+            }
+            return result
+        }
 
         override fun read(sourcePayloadIdByNoticeId: Map<Long, Long>): Map<Long, List<BidNoticeLicenseLimitFinalIndustry>> {
             arguments += sourcePayloadIdByNoticeId

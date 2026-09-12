@@ -122,6 +122,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
             .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull)
             .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.PROCESSING_ATTEMPT_COUNT.lt(query.maxProcessingAttempts))
             .and(recoveryReadyCondition(query.now, query.staleStartedBefore))
+            .and(activeRangeBindingCondition(query.now))
             .orderBy(
                 NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.CREATED_AT.asc(),
                 NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.asc(),
@@ -219,6 +220,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
             .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull)
             .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.PROCESSING_ATTEMPT_COUNT.ge(query.maxProcessingAttempts))
             .and(recoveryReadyCondition(query.now, query.staleStartedBefore))
+            .and(activeRangeBindingCondition(query.now))
             .orderBy(
                 NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.CREATED_AT.asc(),
                 NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.asc(),
@@ -361,6 +363,35 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
                     .eq(NaraSourcePayloadJobStatus.PROCESSING.name)
                     .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.PROCESSING_STARTED_AT.le(staleStartedBefore)),
             )
+
+    /**
+     * 종료/만료/reset된 실제 bound job은 LIMIT 전에 제외한다. 서버 정리 지연이나 비활성 설정에도 앞쪽 poison 후보가 뒤 legacy를 가리지 않는다.
+     * raw 부재나 caller context로 unbound를 만들지 않고 실제 run→attempt FK와 고정 계획의 정책 순서를 사용한다.
+     */
+    private fun activeRangeBindingCondition(now: OffsetDateTime): Condition =
+        DSL.condition(
+            """
+            NOT EXISTS (
+              SELECT 1 FROM nara_range_collection_attempts a
+              JOIN nara_range_collection_targets t ON t.id=a.target_id
+              JOIN nara_collection_runs r ON r.id=a.collection_run_id
+              WHERE a.collection_run_id={0} AND (
+                t.current_attempt_id IS DISTINCT FROM a.id OR t.status<>'RUNNING' OR r.status IN ('COMPLETED','FAILED')
+                OR a.current_lease_expires_at<=CAST({1} AS TIMESTAMPTZ) OR a.processing_deadline_at<=CAST({1} AS TIMESTAMPTZ)
+                OR EXISTS (SELECT 1 FROM nara_range_collection_target_groups tg WHERE tg.target_id=t.id AND tg.reservation_status<>'HELD')
+                OR EXISTS (
+                  SELECT 1 FROM nara_range_collection_attempt_groups ag
+                  JOIN nara_range_collection_policy_events e ON e.source_operation=ag.source_operation AND e.query_type=ag.query_type
+                  WHERE ag.attempt_id=a.id AND e.policy_sequence>ag.claim_reset_watermark
+                    AND e.event_type IN ('VERIFIED_SUCCESS','ADMIN_RESUMED')
+                    AND e.window_start<a.window_end_exclusive AND e.window_end_exclusive>a.window_start
+                )
+              )
+            )
+            """.trimIndent(),
+            NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.COLLECTION_RUN_ID,
+            DSL.`val`(now),
+        )
 
     private fun recoveryReadyCondition(
         now: OffsetDateTime,

@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.bid.participationregion
 
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeWriteOwnership
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import tools.jackson.databind.JsonNode
@@ -20,4 +21,5 @@ data class BidNoticeParticipationRegionSourcePayloadIngestCommand(
     val requestScope: BidNoticeParticipationRegionRequestScope = BidNoticeParticipationRegionRequestScope.WINDOW,
     val collectionRunId: Long? = null,
     val collectionOperation: NaraCollectionRunOperation? = null,
+    val rangeOwnership: NaraRangeWriteOwnership? = null,
 )

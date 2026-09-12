@@ -34,8 +34,14 @@ data class NaraCollectionRunOperationCompleteResponse(
     val bidResultSummary: NaraCollectionRunBidResultCompletionSummaryResponse?,
     @field:Schema(description = "이미 완료된 작업을 다시 완료 요청했는지 여부", example = "false")
     val duplicate: Boolean,
+    val coverage: NaraCollectionCoverageResponse? = null,
 )
 
+/**
+ * 확정된 완료 상태와 optional 목록 증거 판정을 HTTP 응답으로 옮긴다.
+ * @receiver 완료 transaction이 확정한 application 결과다.
+ * @return 기존 완료 필드와 목록의 확인·확정 시각을 함께 제공한다.
+ */
 fun NaraCollectionRunOperationCompleteResult.toResponse(): NaraCollectionRunOperationCompleteResponse =
     NaraCollectionRunOperationCompleteResponse(
         collectionRunId = collectionRunId,
@@ -49,6 +55,7 @@ fun NaraCollectionRunOperationCompleteResult.toResponse(): NaraCollectionRunOper
         targetSummary = targetSummary?.toResponse(),
         bidResultSummary = bidResultSummary?.toResponse(),
         duplicate = duplicate,
+        coverage = coverage?.toResponse(),
     )
 
 data class NaraCollectionRunBidResultCompletionSummaryResponse(

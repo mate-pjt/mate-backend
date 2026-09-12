@@ -5,6 +5,8 @@ import kr.co.mate.mate_api.application.port.input.nara.sourcepayloadjob.NaraSour
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobExhaustedFailureCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.NaraSourcePayloadJobRecoveryCandidateQuery
+import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.exception.NaraRangeCollectionErrorCode
 import kr.co.mate.mate_api.global.logging.AppLog
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -62,12 +64,16 @@ class NaraSourcePayloadJobRecoveryService(
                         exhaustedFailedCount += 1
                     }
                 } catch (exception: RuntimeException) {
-                    AppLog.error(
-                        log,
-                        "NARA_SOURCE_PAYLOAD_JOB_EXHAUSTED_FAILURE",
-                        "최대 시도 소진 Job의 최종 실패 확정에 실패했습니다. jobId=$jobId",
-                        exception,
-                    )
+                    if ((exception as? MateException)?.errorCode == NaraRangeCollectionErrorCode.WRITE_FENCED) {
+                        AppLog.info(log, "NARA_SOURCE_PAYLOAD_JOB_EXHAUSTED_WRITE_FENCED", "jobId=$jobId")
+                    } else {
+                        AppLog.error(
+                            log,
+                            "NARA_SOURCE_PAYLOAD_JOB_EXHAUSTED_FAILURE",
+                            "최대 시도 소진 Job의 최종 실패 확정에 실패했습니다. jobId=$jobId",
+                            exception,
+                        )
+                    }
                 }
             }
 

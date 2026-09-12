@@ -11,6 +11,13 @@ import org.springframework.stereotype.Component
 class IndustryInclusionReconciliationPlanner(
     private val fingerprint: BidNoticeLicenseLimitFinalIndustryFingerprint,
 ) {
+    /**
+     * 검산한 게시 전체 원문과 업종을 기존 게시 identity에 조건부 저장할 명령으로 고정한다.
+     * @param sources 공고순으로 정렬된 전체 선택 원문과 기존 게시 identity
+     * @param industriesByNoticeId 모든 선택 원문을 합쳐 조립한 공고별 업종 목록
+     * @return 기존 원문 집합까지 재확인한 뒤 저장할 명령
+     * @throws IllegalArgumentException 공고 집합·정렬·업종 목록이 게시 계약과 일치하지 않는 경우
+     */
     fun plan(
         sources: List<IndustryInclusionReconciliationSource>,
         industriesByNoticeId: Map<Long, List<BidNoticeLicenseLimitFinalIndustry>>,
@@ -40,20 +47,31 @@ class IndustryInclusionReconciliationPlanner(
                         expectedFinalIndustryFingerprint = source.finalIndustryFingerprint,
                         industries = industries,
                         finalIndustryFingerprint = fingerprint.calculate(industries),
+                        expectedSelectedSourceCount = source.selectedSourceCount,
+                        expectedSelectedSourcePayloadIds = source.selectedSourcePayloadIds,
                     )
                 },
         )
     }
 }
 
+/** 현재 게시 전체를 재계산하기 위해 선택 원문과 전체 요구조건을 고정한 입력이다. */
 data class IndustryInclusionReconciliationSource(
     val bidNoticeId: Long,
     val sourcePayloadId: Long,
     val collectionRunId: Long,
     val finalIndustryFingerprint: String?,
     val requirementIds: List<Long>,
+    val selectedSourceCount: Int? = null,
+    val selectedSourcePayloadIds: Set<Long> = setOf(sourcePayloadId),
 ) {
     init {
+        require(selectedSourcePayloadIds.isNotEmpty() && sourcePayloadId in selectedSourcePayloadIds) {
+            "게시 선택 원문 집합은 대표 원문을 포함해야 합니다."
+        }
+        require(selectedSourceCount == null || selectedSourceCount == selectedSourcePayloadIds.size) {
+            "게시 선택 원문 수와 전체 집합이 일치해야 합니다."
+        }
         require(bidNoticeId > 0 && sourcePayloadId > 0 && collectionRunId > 0) {
             "업종 관계 재계산 게시 identity는 양수여야 합니다."
         }

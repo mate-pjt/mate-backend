@@ -13,6 +13,9 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollection
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.service.bid.baseamount.event.BidNoticeBaseAmountSourcePayloadReceivedPayload
+import kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraInitialTargetObservationPolicy
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeInitialRequestKey
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
@@ -41,15 +44,20 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
     private val businessTypePolicy: BidNoticeBaseAmountBusinessTypePolicy,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
+    private val fence: NaraRangeWriteFenceService,
 ) : BidNoticeBaseAmountSourcePayloadIngestionUseCase {
     @Transactional
     override fun ingest(command: BidNoticeBaseAmountSourcePayloadIngestCommand): BidNoticeBaseAmountSourcePayloadIngestResult {
         validateCommand(command)
-        return if (command.manualCollectionRequestId == null) {
-            ingestAutomatic(command)
-        } else {
-            ingestManual(command)
-        }
+        val context = fence.beginForRun(command.collectionRunId, command.rangeOwnership, NaraCollectionRunOperation.BASE_AMOUNT)
+        val result =
+            if (command.manualCollectionRequestId == null) {
+                ingestAutomatic(command)
+            } else {
+                ingestManual(command)
+            }
+        fence.verifyBeforeFinish(context)
+        return result
     }
 
     private fun ingestAutomatic(command: BidNoticeBaseAmountSourcePayloadIngestCommand): BidNoticeBaseAmountSourcePayloadIngestResult =
@@ -141,12 +149,11 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
         command: BidNoticeBaseAmountSourcePayloadIngestCommand,
     ) {
         businessTypePolicy.requireSame(target.businessType, command.businessType, "자동 재확인 target과 원문 접수")
-        val nextCheckAt = command.nextCheckAt ?: consistencyError("자동 재확인 nextCheckAt이 없습니다.")
         if (
             target.collectionRunId != command.collectionRunId ||
             target.bidNoticeId != command.targetBidNoticeId ||
             target.targetType != command.sourceOperation.toTargetType() ||
-            !target.selectedNextCheckAt.toInstant().equals(nextCheckAt.toInstant())
+            !NaraInitialTargetObservationPolicy.matches(target.selectionOrigin, target.selectedNextCheckAt, command.nextCheckAt)
         ) {
             conflict("자동 재확인 snapshot 대상과 원문 요청의 Run, 공고, 유형 또는 nextCheckAt이 일치하지 않습니다.")
         }
@@ -298,7 +305,9 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
                 if (command.pageNo != null) invalidInput("BID_NOTICE 범위에는 pageNo를 전달할 수 없습니다.")
                 val targetType = command.sourceOperation.toTargetType()
                 val canonicalRequestKey =
-                    if (command.manualCollectionRequestId == null) {
+                    if (command.rangeOwnership != null && command.manualCollectionRequestId == null && command.nextCheckAt == null) {
+                        NaraRangeInitialRequestKey.baseAmount(command.collectionRunId, command.targetBidNoticeId, targetType)
+                    } else if (command.manualCollectionRequestId == null) {
                         val nextCheckAt =
                             command.nextCheckAt
                                 ?: invalidInput("자동 BID_NOTICE 범위에는 nextCheckAt이 필수입니다.")

@@ -19,6 +19,8 @@ import kr.co.mate.mate_api.application.service.bid.purchaseitem.job.BidNoticePur
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.config.properties.SourcePayloadProperties
+import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.exception.NaraRangeCollectionErrorCode
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
@@ -36,6 +38,14 @@ import java.util.UUID
 
 class NaraSourcePayloadJobCoordinatorTest {
     private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneOffset.ofHours(9))
+    private val guard =
+        mock(NaraSourcePayloadJobWriteGuard::class.java) {
+            when (it.method.name) {
+                "beginClaim", "beginOwned" -> mock(NaraSourcePayloadJobWriteContext.Legacy::class.java)
+                "verifyLockedClaim" -> it.arguments[1]
+                else -> null
+            }
+        }
     private val properties = SourcePayloadProperties()
     private val policy = BidNoticeParticipationRegionSourcePayloadJobPolicy(properties)
     private val bidNoticeListPolicy = BidNoticeListSourcePayloadJobPolicy(properties)
@@ -160,11 +170,41 @@ class NaraSourcePayloadJobCoordinatorTest {
         }.isInstanceOf(IllegalArgumentException::class.java)
     }
 
+    @Test
+    fun process_claimWriteRejection_neverInvokesHandlerOrFailure() {
+        listOf(
+            NaraRangeCollectionErrorCode.WRITE_FENCED,
+            NaraRangeCollectionErrorCode.INVALID_HISTORY,
+            NaraRangeCollectionErrorCode.INVALID_WRITE_TRANSACTION,
+        ).forEach { code ->
+            val claims = mock(NaraSourcePayloadJobClaimService::class.java)
+            val handlers = mock(NaraSourcePayloadJobHandlerRegistry::class.java)
+            val failures = mock(NaraSourcePayloadJobFailureService::class.java)
+            `when`(claims.claim(JOB_ID)).thenThrow(MateException(code))
+            NaraSourcePayloadJobCoordinator(claims, handlers, failures).process(JOB_ID)
+            verifyNoInteractions(handlers, failures)
+        }
+    }
+
+    @Test
+    fun process_handlerWriteRejection_neverConsumesTechnicalFailure() {
+        listOf(
+            NaraRangeCollectionErrorCode.WRITE_FENCED,
+            NaraRangeCollectionErrorCode.INVALID_HISTORY,
+            NaraRangeCollectionErrorCode.INVALID_WRITE_TRANSACTION,
+        ).forEach { code ->
+            val port = RecordingJobPort()
+            coordinator(port, RecordingHandler(MateException(code))).process(JOB_ID)
+            assertThat(port.retryCommand).isNull()
+            assertThat(port.failedCommand).isNull()
+        }
+    }
+
     private fun coordinator(
         port: RecordingJobPort,
         handler: RecordingHandler,
     ): NaraSourcePayloadJobCoordinator {
-        val claimService = NaraSourcePayloadJobClaimService(port, policyRegistry, clock)
+        val claimService = NaraSourcePayloadJobClaimService(port, policyRegistry, clock, guard)
         val handlerRegistry =
             NaraSourcePayloadJobHandlerRegistry(
                 listOf(
@@ -179,7 +219,7 @@ class NaraSourcePayloadJobCoordinatorTest {
             )
         val terminalRegistry =
             NaraSourcePayloadJobTerminalFailureHandlerRegistry(listOf(BaseAmountTerminalNoopFailureHandler))
-        val failureService = NaraSourcePayloadJobFailureService(port, policyRegistry, terminalRegistry, clock)
+        val failureService = NaraSourcePayloadJobFailureService(port, policyRegistry, terminalRegistry, clock, guard)
         return NaraSourcePayloadJobCoordinator(claimService, handlerRegistry, failureService)
     }
 

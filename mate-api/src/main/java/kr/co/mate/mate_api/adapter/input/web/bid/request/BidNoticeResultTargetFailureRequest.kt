@@ -22,6 +22,7 @@ data class BidNoticeResultTargetFailureRequest(
     @field:NotBlank @field:Pattern(regexp = "[A-Z0-9_.:-]{1,100}") val errorCode: String,
     val retryable: Boolean,
     @field:NotNull val failedAt: OffsetDateTime,
+    val rangeOwnership: NaraRangeSourceOwnershipRequest? = null,
 ) {
     fun toCommand(targetId: Long) =
         BidNoticeResultTargetFailureReportCommand(
@@ -35,5 +36,6 @@ data class BidNoticeResultTargetFailureRequest(
             errorCode,
             retryable,
             failedAt,
+            rangeOwnership?.toOwnership(collectionRunId),
         )
 }

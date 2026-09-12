@@ -41,6 +41,7 @@ class IndustryInclusionReconciliationService(
         }
 
         selectionPort.lockBidNotices(pageCandidates.map { it.bidNoticeId })
+        // 정상 동시 게시 교체는 최초 후보와 잠금 후 조회의 identity 차이로 제외한다.
         val latestByRequirementId =
             selectionPort
                 .findCurrentCandidates(pageCandidates.map { it.requirementId })
@@ -54,6 +55,7 @@ class IndustryInclusionReconciliationService(
             return IndustryInclusionReconciliationResult(0, 0, nextRequirementId, fetchedCandidates.size > command.limit)
         }
         val synchronizedAt = OffsetDateTime.now(clock)
+        // cursor 밖의 페이지도 포함한 전체 요구조건을 보강한 뒤 동일 선택 집합으로 표시 업종을 합친다.
         val snapshotResult =
             inclusionBackfillPort.synchronize(
                 BidNoticeLicenseLimitInclusionBackfillCommand(
@@ -62,7 +64,7 @@ class IndustryInclusionReconciliationService(
                 ),
             )
         val industriesByNoticeId =
-            finalIndustryAssemblyPort.read(sources.associate { it.bidNoticeId to it.sourcePayloadId })
+            finalIndustryAssemblyPort.readSources(sources.associate { it.bidNoticeId to it.selectedSourcePayloadIds })
         val plan = reconciliationPlanner.plan(sources, industriesByNoticeId)
         reconciliationStorePort.store(plan, synchronizedAt)
         industryIndexPort.synchronize(
@@ -80,6 +82,7 @@ class IndustryInclusionReconciliationService(
         )
     }
 
+    /** 같은 게시의 모든 선택 원문이 요구조건으로 남아 있는지 확인하고 전체 재계산 입력을 만든다. */
     private fun findCurrentSources(
         currentPageCandidates: List<IndustryInclusionReconciliationCandidate>,
     ): List<IndustryInclusionReconciliationSource> {
@@ -100,19 +103,27 @@ class IndustryInclusionReconciliationService(
             require(currentRows.isNotEmpty() && currentRows.all { it.hasSamePublication(expected) }) {
                 "current publication source의 요구조건 계층이 게시 identity와 일치하지 않습니다. bidNoticeId=$bidNoticeId"
             }
+            require(currentRows.map { it.sourcePayloadId }.toSet() == expected.selectedSourcePayloadIds) {
+                "게시 선택 원문 전체의 요구조건 계층이 필요합니다. bidNoticeId=$bidNoticeId"
+            }
             IndustryInclusionReconciliationSource(
                 bidNoticeId = bidNoticeId,
-                sourcePayloadId = expected.sourcePayloadId,
+                sourcePayloadId = expected.publicationSourcePayloadId,
                 collectionRunId = expected.collectionRunId,
                 finalIndustryFingerprint = expected.finalIndustryFingerprint,
                 requirementIds = currentRows.map { it.requirementId }.distinct().sorted(),
+                selectedSourceCount = expected.selectedSourceCount,
+                selectedSourcePayloadIds = expected.selectedSourcePayloadIds,
             )
         }
     }
 
+    /** 서로 다른 페이지의 요구조건이어도 대표·실행·fingerprint·전체 선택 집합이 같으면 같은 게시다. */
     private fun IndustryInclusionReconciliationCandidate.hasSamePublication(other: IndustryInclusionReconciliationCandidate): Boolean =
         bidNoticeId == other.bidNoticeId &&
-            sourcePayloadId == other.sourcePayloadId &&
+            publicationSourcePayloadId == other.publicationSourcePayloadId &&
+            selectedSourceCount == other.selectedSourceCount &&
+            selectedSourcePayloadIds == other.selectedSourcePayloadIds &&
             collectionRunId == other.collectionRunId &&
             finalIndustryFingerprint == other.finalIndustryFingerprint
 

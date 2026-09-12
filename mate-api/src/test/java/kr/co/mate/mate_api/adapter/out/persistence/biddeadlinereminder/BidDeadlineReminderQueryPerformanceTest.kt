@@ -9,6 +9,7 @@ import org.jooq.ExecuteContext
 import org.jooq.ExecuteListener
 import org.jooq.impl.DSL
 import org.jooq.impl.DefaultExecuteListenerProvider
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -19,6 +20,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.OffsetDateTime
 
+@Tag("performance")
 @SpringBootTest(properties = ["mate.bid-deadline-reminder.scheduler-enabled=false"])
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
