@@ -28,7 +28,7 @@ bash -n .agents/bin/workflow .agents/bin/workflow-self-test
 
 6. final QC가 통과하고 Wiki Update Check가 `UPDATE_REQUIRED`이면 장기 문서를 바로 갱신한다.
    - `../mate-docs/llms.md`에서 질문에 맞는 기존 문서 하나를 고르고, 기존 문서로 설명할 수 없을 때만 새 문서를 만든다.
-   - 편집 직전 `.agents/bin/workflow guard edit <mate-docs-path...>`를 실행한다. inspect가 수정할 수 있는 경로는 `../mate-docs/llms.md`와 `../mate-docs/docs/**`뿐이다.
+   - 편집 직전 `.agents/bin/workflow guard edit <mate-docs-path...>`를 실행한다. 장기 문서 경로는 `../mate-docs/llms.md`와 `../mate-docs/docs/**`이며, 로컬 결과물은 아래 현재 이슈 ELI5 HTML만 별도로 허용한다.
    - 별도 문서 Linear issue를 만들지 않고 현재 child issue를 추적 근거로 사용한다.
    - Backend PR에 문서를 섞지 않고 `mate-docs` 저장소의 별도 commit과 PR로 전달한다.
    - `mate-docs`에 다른 작업의 미완료 변경이 있으면 덮어쓰지 않고 충돌을 보고한 뒤 문서 갱신만 보류한다.
@@ -36,6 +36,7 @@ bash -n .agents/bin/workflow .agents/bin/workflow-self-test
 8. 통과하면 공통 PR template으로 문제, PR slice, 결정, 위험, finding 처리, validation evidence, rollback, Linear links와 Wiki Update Check 결과를 준비한다.
 9. 최종 QC가 끝난 실제 diff를 `.agents/skills/eli5/SKILL.md`로 설명하는 `ELI5 HTML`을 항상 생성한다.
    - 결과물은 원격 의존성이 없는 단일 HTML이며 `build/reports/eli5/<linear-issue>.html`에 둔다.
+   - 편집 직전 `.agents/bin/workflow guard edit build/reports/eli5/<linear-issue>.html`을 실행한다. 현재 plan의 정확한 `MAT-숫자` 이슈 파일만 허용하며 다른 이슈·제품 경로·경로 우회·symlink는 허용하지 않는다. HTML은 로컬 검토 결과물로 제품 commit에 넣지 않는다.
    - 사용자가 겪는 상황과 눈에 보이는 결과를 먼저 말하고, 입력이 어떤 판단을 거쳐 어떤 결과가 되는지 정상 흐름을 짧게 연결한다.
    - 사용자 결과가 달라지는 중요한 거절·재시도·rollback만 한 갈래로 보여준다. 실제 diff와 검증 근거에 없는 동작이나 고민을 만들지 않는다.
    - 비밀값, token, private payload와 실제 개인정보·회사정보는 넣지 않는다.

@@ -392,6 +392,31 @@ long_term_doc_path_allowed() {
   esac
 }
 
+# 현재 이슈의 단일 로컬 보고서만 허용한다. 경로 별칭과 symlink를 따라 제품 파일로 빠져나가지 않는다.
+inspect_artifact_path_allowed() {
+  local path="$1" issue expected component current
+  issue="$(metadata_value linear_issue)"
+  [[ "$issue" =~ ^MAT-[0-9]+$ ]] || return 1
+  expected="build/reports/eli5/$issue.html"
+  case "$path" in
+    "$expected"|"./$expected"|"$ROOT_DIR/$expected") ;;
+    *) return 1 ;;
+  esac
+  current="$ROOT_DIR"
+  for component in build reports eli5 "$issue.html"; do
+    current="$current/$component"
+    [[ ! -L "$current" ]] || return 1
+    if [[ -e "$current" ]]; then
+      if [[ "$component" == "$issue.html" ]]; then
+        [[ -f "$current" ]] || return 1
+      else
+        [[ -d "$current" ]] || return 1
+      fi
+    fi
+  done
+  return 0
+}
+
 design_path_allowed() {
   local path="$1"
   case "$path" in
@@ -447,12 +472,12 @@ guard_edit() {
       ;;
     inspect)
       [[ $# -gt 0 ]] || {
-        echo "ERROR: inspect edit guard requires mate-docs target paths." >&2
+        echo "ERROR: inspect edit guard requires mate-docs or current-issue ELI5 target paths." >&2
         exit 1
       }
       for path in "$@"; do
-        long_term_doc_path_allowed "$path" || {
-          echo "ERROR: inspect workflow may edit only mate-docs long-term documents after final QC: $path" >&2
+        long_term_doc_path_allowed "$path" || inspect_artifact_path_allowed "$path" || {
+          echo "ERROR: inspect workflow may edit only mate-docs documents or the current-issue ELI5 report after final QC: $path" >&2
           exit 1
         }
       done
