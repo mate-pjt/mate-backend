@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.bid.baseamount
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.input.scheduler.nara.NaraSourcePayloadJobRecoveryScheduler
 import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountRecheckRunCreateCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.query.BidNoticeBaseAmountCollectionTargetReadQuery
@@ -28,6 +29,9 @@ import java.time.OffsetDateTime
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
 class BidNoticeBaseAmountRecheckRunTransactionTest {
+    @MockitoBean
+    private lateinit var recoveryScheduler: NaraSourcePayloadJobRecoveryScheduler
+
     @Autowired
     private lateinit var service: BidNoticeBaseAmountRecheckRunService
 

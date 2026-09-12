@@ -19,17 +19,23 @@ import java.time.OffsetDateTime
 class BidNoticeParticipationRegionPublicationStore(
     private val dsl: DSLContext,
 ) {
+    /**
+     * @param plan 공고 잠금 아래 검증한 게시 변경과 독립적인 최근 진단 변경
+     * @param completedAt 이번 저장 처리 시각. 실제 정상 수집 시각은 계획의 관측 기준을 사용한다.
+     * @throws IllegalArgumentException 게시할 행과 선택 정상 관측의 공고 집합이 일치하지 않는 경우
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     fun store(
         plan: BidNoticeParticipationRegionCompletionPlan,
         completedAt: OffsetDateTime,
     ) {
         validateBeforeFirstWrite(plan)
+        // 정상 게시·표시 행·boolean을 함께 교체하고, 진단은 자체 관측 기준을 통과한 행만 기록한다.
         val publishTransitions =
             plan.transitions.filter { it.publication is BidNoticeRestrictionPublication.Publish }
         val publishNoticeIds = publishTransitions.map { it.bidNoticeId }
 
-        upsertPublications(plan.collectionRunId, publishTransitions, completedAt)
+        upsertPublications(plan, publishTransitions, completedAt)
         replaceCurrentItems(plan, publishNoticeIds, completedAt)
         updateRestrictionBooleans(publishTransitions, completedAt)
         upsertCurrentAttempts(plan, completedAt)
@@ -51,7 +57,7 @@ class BidNoticeParticipationRegionPublicationStore(
     }
 
     private fun upsertPublications(
-        collectionRunId: Long,
+        plan: BidNoticeParticipationRegionCompletionPlan,
         transitions: List<kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionTransition>,
         completedAt: OffsetDateTime,
     ) {
@@ -59,18 +65,30 @@ class BidNoticeParticipationRegionPublicationStore(
         val queries =
             transitions.map { transition ->
                 val publication = transition.publication as BidNoticeRestrictionPublication.Publish
+                val observation =
+                    plan.observations.successesByNoticeId
+                        .getValue(transition.bidNoticeId)
+                        .key
                 dsl
                     .insertInto(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS)
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.BID_NOTICE_ID, transition.bidNoticeId)
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.OUTCOME, publication.outcome.name)
-                    .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.COLLECTION_RUN_ID, collectionRunId)
+                    .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.COLLECTION_RUN_ID, plan.collectionRunId)
+                    .set(
+                        BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.OBSERVED_AT,
+                        observation.observedAt.atOffset(java.time.ZoneOffset.UTC),
+                    ).set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.OBSERVATION_SOURCE_PAYLOAD_ID, observation.sourcePayloadId)
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.PUBLISHED_AT, completedAt)
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.CREATED_AT, completedAt)
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.UPDATED_AT, completedAt)
                     .onConflict(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.BID_NOTICE_ID)
                     .doUpdate()
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.OUTCOME, publication.outcome.name)
-                    .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.COLLECTION_RUN_ID, collectionRunId)
+                    .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.COLLECTION_RUN_ID, plan.collectionRunId)
+                    .set(
+                        BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.OBSERVED_AT,
+                        observation.observedAt.atOffset(java.time.ZoneOffset.UTC),
+                    ).set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.OBSERVATION_SOURCE_PAYLOAD_ID, observation.sourcePayloadId)
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.PUBLISHED_AT, completedAt)
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.UPDATED_AT, completedAt)
             }
@@ -126,39 +144,40 @@ class BidNoticeParticipationRegionPublicationStore(
         dsl.batch(queries).execute()
     }
 
+    /** 최근 진단의 관측 기준을 통과한 행만 갱신한다. 정상 게시 변경과 서로 독립적이다. */
     private fun upsertCurrentAttempts(
         plan: BidNoticeParticipationRegionCompletionPlan,
         completedAt: OffsetDateTime,
     ) {
-        if (plan.transitions.isEmpty()) return
+        if (plan.observations.diagnosticsByNoticeId.isEmpty()) return
         val queries =
-            plan.transitions.map { transition ->
-                val errorMessage =
-                    when (transition.currentAttemptStatus) {
-                        BidNoticeEnrichmentStatus.FETCH_FAILED,
-                        BidNoticeEnrichmentStatus.UNKNOWN,
-                        -> plan.errorMessages.getValue(transition.bidNoticeId)
-                        else -> null
-                    }
+            plan.observations.diagnosticsByNoticeId.toSortedMap().map { (id, diagnostic) ->
+                val key = diagnostic.key
+                val errorMessage = plan.errorMessages[id]
+                val sourcePayloadId = null as Long?
                 dsl
                     .insertInto(BID_NOTICE_ENRICHMENT_STATUSES)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID, transition.bidNoticeId)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID, id)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.ENRICHMENT_TYPE, BidNoticeEnrichmentType.PARTICIPATION_REGION.name)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, transition.currentAttemptStatus.name)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, plan.collectionRunId)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.SOURCE_PAYLOAD_ID, null as Long?)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, diagnostic.status.name)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, key.collectionRunId)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.SOURCE_PAYLOAD_ID, sourcePayloadId)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_OBSERVED_AT, key.observedAt.atOffset(java.time.ZoneOffset.UTC))
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_KIND, key.kind.name)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_SOURCE_PAYLOAD_ID, key.sourcePayloadId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.PROCESSED_AT, completedAt)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.ERROR_MESSAGE, errorMessage)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.CREATED_AT, completedAt)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.UPDATED_AT, completedAt)
-                    .onConflict(
-                        BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID,
-                        BID_NOTICE_ENRICHMENT_STATUSES.ENRICHMENT_TYPE,
-                    ).where(BID_NOTICE_ENRICHMENT_STATUSES.DELETED_AT.isNull)
+                    .onConflict(BID_NOTICE_ENRICHMENT_STATUSES.BID_NOTICE_ID, BID_NOTICE_ENRICHMENT_STATUSES.ENRICHMENT_TYPE)
+                    .where(BID_NOTICE_ENRICHMENT_STATUSES.DELETED_AT.isNull)
                     .doUpdate()
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, transition.currentAttemptStatus.name)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, plan.collectionRunId)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.SOURCE_PAYLOAD_ID, null as Long?)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, diagnostic.status.name)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, key.collectionRunId)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.SOURCE_PAYLOAD_ID, sourcePayloadId)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_OBSERVED_AT, key.observedAt.atOffset(java.time.ZoneOffset.UTC))
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_KIND, key.kind.name)
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_SOURCE_PAYLOAD_ID, key.sourcePayloadId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.PROCESSED_AT, completedAt)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.ERROR_MESSAGE, errorMessage)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.UPDATED_AT, completedAt)

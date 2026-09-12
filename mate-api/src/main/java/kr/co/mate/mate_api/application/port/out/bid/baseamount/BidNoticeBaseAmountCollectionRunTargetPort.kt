@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraInitialTargetSelectionOrigin
 import java.time.OffsetDateTime
 
 /** 자동 재확인 Run의 immutable 대상 snapshot 조회와 저장을 담당한다. */
@@ -73,10 +74,11 @@ data class BidNoticeBaseAmountCollectionRunOutcomeTargetRecord(
     val bidNoticeId: Long,
     val targetType: BidNoticeBaseAmountCollectionTargetType,
     val businessType: BidType,
-    val selectedNextCheckAt: OffsetDateTime,
+    val selectedNextCheckAt: OffsetDateTime?,
     val requestKey: String,
     val sourcePayloadId: Long?,
     val externalFailureEventId: Long?,
+    val selectionOrigin: NaraInitialTargetSelectionOrigin = NaraInitialTargetSelectionOrigin.RECHECK,
 )
 
 /** 자동 재확인 Run snapshot의 상호 배타적인 결과 도착 집계다. */
@@ -84,6 +86,8 @@ data class BidNoticeBaseAmountCollectionRunOutcomeSummary(
     val selectedTargetCount: Long,
     val sourcePayloadReceivedTargetCount: Long,
     val externalCallFailedTargetCount: Long,
+    /** BASE와 A 두 실제 초기 marker가 모두 정상 0건일 때만 true다. 미선택을 대체하지 않는다. */
+    val initialEmptySelection: Boolean = false,
 ) {
     val missingTargetCount: Long
         get() = selectedTargetCount - sourcePayloadReceivedTargetCount - externalCallFailedTargetCount

@@ -1,3 +1,4 @@
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import org.jlleitschuh.gradle.ktlint.tasks.KtLintCheckTask
 
 plugins {
@@ -197,9 +198,35 @@ val verifyTestInfrastructureConventions by tasks.registering {
 }
 
 tasks.test {
+    useJUnitPlatform {
+        excludeTags("performance")
+    }
     exclude("**/*MigrationTest.class")
     maxParallelForks = 2
     finalizedBy(tasks.jacocoTestReport)
+}
+
+val performanceTest by tasks.registering(Test::class) {
+    description = "대용량 성능 테스트를 명시적으로 선택해 단일 worker에서 실행합니다."
+    group = "verification"
+    testClassesDirs =
+        sourceSets.test
+            .get()
+            .output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("performance")
+    }
+    exclude("**/*MigrationTest.class")
+    maxParallelForks = 1
+    reports {
+        junitXml.outputLocation.set(layout.buildDirectory.dir("test-results/performanceTest"))
+        html.outputLocation.set(layout.buildDirectory.dir("reports/tests/performanceTest"))
+    }
+    // 측정 시간에 계측 비용을 더하거나 일반 테스트 커버리지에 성능 실행 결과를 섞지 않는다.
+    extensions.configure<JacocoTaskExtension> {
+        isEnabled = false
+    }
 }
 
 tasks.check {

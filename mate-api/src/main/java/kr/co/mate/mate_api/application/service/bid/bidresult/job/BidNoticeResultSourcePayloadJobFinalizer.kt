@@ -27,6 +27,7 @@ import kr.co.mate.mate_api.application.service.bid.noticeevent.BidNoticeResultAl
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureContext
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobTerminalFailureHandler
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobWriteGuard
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
@@ -47,6 +48,7 @@ class BidNoticeResultSourcePayloadJobFinalizer(
     private val alertEventRecordingService: BidNoticeResultAlertEventRecordingService,
     private val commandMapper: BidNoticeResultPersistenceCommandMapper,
     private val fingerprint: BidNoticeResultContentFingerprint,
+    private val writeGuard: NaraSourcePayloadJobWriteGuard,
 ) {
     /**
      * 잠근 수집 작업과 해석된 결과를 받아 원문 적용, 작업 완료, 개찰 결과 사건 기록을 함께 처리한다.
@@ -61,7 +63,10 @@ class BidNoticeResultSourcePayloadJobFinalizer(
         claim: NaraSourcePayloadJobClaimResult,
         prepared: BidNoticeResultSourcePayloadPreparedResult,
     ): Boolean {
-        val lockedClaim = jobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        val guard = writeGuard.beginOwned(claim) ?: return false
+        val actual = jobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        val lockedClaim = writeGuard.verifyLockedClaim(guard, actual, claim.processingToken)
+        writeGuard.verifyDetailPrepared(guard, prepared.payloadType, prepared.sourcePayloadId)
         val source = sourcePort.findForUpdate(prepared.sourcePayloadId) ?: permanent("BID_RESULT 원문을 잠글 수 없습니다.")
         validateLockedContext(lockedClaim, source, prepared)
         val target =
@@ -113,6 +118,7 @@ class BidNoticeResultSourcePayloadJobFinalizer(
             alertEventRecordingService.recordCompletedResults(completedResultIds, prepared.processedAt)
         }
         markTargetNoDataIfConfirmed(source, prepared, target, scalarNoRowsResult, wholeSetResult)
+        writeGuard.finish(guard)
         return true
     }
 

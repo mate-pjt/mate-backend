@@ -32,7 +32,9 @@ data class BidNoticePurchaseItemSourcePayloadIngestRequest(
     @field:Positive val targetPageCount: Int? = null,
     @field:Positive val manualCollectionRequestId: Long? = null,
     val manualProcessingToken: UUID? = null,
+    val rangeOwnership: NaraRangeSourceOwnershipRequest? = null,
 ) {
+    /** 기존 원문 envelope와 엄격히 파싱한 범위 소유권을 application command로 전달한다. */
     fun toCommand() =
         BidNoticePurchaseItemSourcePayloadIngestCommand(
             source,
@@ -49,6 +51,7 @@ data class BidNoticePurchaseItemSourcePayloadIngestRequest(
             targetPageCount,
             manualCollectionRequestId,
             manualProcessingToken,
+            rangeOwnership?.toOwnership(collectionRunId),
         )
 }
 
@@ -62,6 +65,7 @@ data class BidNoticePurchaseItemCollectionFailureRequest(
     @field:NotNull val failedAt: OffsetDateTime,
     @field:Positive val manualCollectionRequestId: Long? = null,
     val manualProcessingToken: UUID? = null,
+    val rangeOwnership: NaraRangeSourceOwnershipRequest? = null,
 ) {
     fun toCommand() =
         BidNoticePurchaseItemCollectionFailureCommand(
@@ -73,5 +77,6 @@ data class BidNoticePurchaseItemCollectionFailureRequest(
             failedAt,
             manualCollectionRequestId,
             manualProcessingToken,
+            rangeOwnership?.toOwnership(collectionRunId),
         )
 }

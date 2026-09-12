@@ -26,7 +26,13 @@ import java.util.UUID
 class BidNoticePurchaseItemSourcePayloadJobFinalizerTest {
     private val sourcePort: BidNoticePurchaseItemSourcePayloadPort = mock(BidNoticePurchaseItemSourcePayloadPort::class.java)
     private val jobPort: NaraSourcePayloadProcessingJobPort = mock(NaraSourcePayloadProcessingJobPort::class.java)
-    private val finalizer = BidNoticePurchaseItemSourcePayloadJobFinalizer(sourcePort, jobPort)
+    private val finalizer =
+        BidNoticePurchaseItemSourcePayloadJobFinalizer(
+            sourcePort,
+            jobPort,
+            kr.co.mate.mate_api.application.service.nara.sourcepayloadjob
+                .normalizationOnlyWriteGuard(),
+        )
     private val token = UUID.fromString("00000000-0000-0000-0000-000000000061")
     private val at = OffsetDateTime.parse("2026-08-07T10:00:00+09:00")
     private val claim =

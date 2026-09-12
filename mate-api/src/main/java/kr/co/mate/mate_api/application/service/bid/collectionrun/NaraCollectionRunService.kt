@@ -23,6 +23,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmou
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultOperationSnapshot
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultReadinessPort
+import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeWriteLinkagePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
@@ -39,9 +40,14 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.query.Nara
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobReadinessResult
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStageDecision
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStagePolicy
+import kr.co.mate.mate_api.application.service.bid.collectioncoverage.NaraCollectionCoverageService
+import kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService
+import kr.co.mate.mate_api.domain.bid.collectioncoverage.NaraCollectionCoverageStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.exception.NaraCollectionCoverageErrorCode
+import kr.co.mate.mate_api.global.exception.NaraRangeCollectionErrorCode
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
@@ -65,6 +71,9 @@ class NaraCollectionRunService(
     private val bidNoticeResultReadinessPort: BidNoticeResultReadinessPort,
     private val bidNoticeResultStagePolicy: BidNoticeResultStagePolicy,
     private val clock: Clock,
+    private val coverageService: NaraCollectionCoverageService,
+    private val rangeLinks: NaraRangeWriteLinkagePort,
+    private val rangeFence: NaraRangeWriteFenceService,
 ) : NaraCollectionRunCreateUseCase,
     NaraCollectionRunOperationCompleteUseCase,
     NaraCollectionRunOperationFailureUseCase,
@@ -74,11 +83,13 @@ class NaraCollectionRunService(
      */
     @Transactional
     override fun create(command: NaraCollectionRunCreateCommand): NaraCollectionRunCreateResult {
+        // 실행 범위와 선택적 조회 계획이 같은 요청을 뜻하는지 현재 서버 시각으로 확인한다.
         command.validate()
 
+        // 멱등 저장으로 수락한 실행을 찾고 실제 저장된 계획을 생성 응답에 연결한다.
         return port
             .saveIfAbsent(command.toSaveCommand(startedAt = OffsetDateTime.now(clock)))
-            .toCreateResult()
+            .let { saved -> saved.toCreateResult().copy(coveragePlan = coverageService.acceptedPlan(saved.collectionRunId)) }
     }
 
     /**
@@ -92,11 +103,28 @@ class NaraCollectionRunService(
         if (command.collectionRunId <= 0) {
             invalidInput("collectionRunId는 양수여야 합니다.")
         }
+        val context =
+            command.rangeOwnership?.let {
+                rangeFence.beginForOperationEnd(command.collectionRunId, it, command.operation)
+            } ?: run {
+                rejectBoundTerminal(command.collectionRunId)
+                null
+            }
 
         // 수집 작업 완료와 검증된 공고별 시도 반영을 모두 저장한 뒤 응답에 넣을 대상별 처리 결과를 읽는다.
         val saved = operationPublicationCoordinator.completeAndProject(command.toSaveCommand(completedAt = OffsetDateTime.now(clock)))
         val targetSummary = targetSummary(command.collectionRunId, command.operation)
-        return saved.toCompleteResult(targetSummary)
+        context?.let { rangeFence.verifyAfterOperationEnd(it, saved.operationStatus, saved.runStatus) }
+        return saved.toCompleteResult(targetSummary).copy(
+            coverage =
+                if (command.operation ==
+                    NaraCollectionRunOperation.BID_NOTICE_LIST
+                ) {
+                    coverageService.assess(command.collectionRunId)
+                } else {
+                    null
+                },
+        )
     }
 
     /**
@@ -108,18 +136,35 @@ class NaraCollectionRunService(
     @Transactional
     override fun fail(command: NaraCollectionRunOperationFailureCommand): NaraCollectionRunOperationFailureResult {
         command.validate()
+        val context =
+            command.rangeOwnership?.let {
+                rangeFence.beginForOperationEnd(command.collectionRunId, it, command.operation)
+            } ?: run {
+                rejectBoundTerminal(command.collectionRunId)
+                null
+            }
 
         // 작업 실패와 실제 공고별 실패 기록을 함께 저장해 둘 중 하나만 남지 않게 한다.
-        return operationPublicationCoordinator
-            .failAndProject(
-                NaraCollectionRunOperationFailureSaveCommand(
-                    collectionRunId = command.collectionRunId,
-                    operation = command.operation,
-                    errorCode = command.errorCode.trim(),
-                    errorMessage = command.errorMessage.trim(),
-                    failedAt = OffsetDateTime.now(clock),
-                ),
-            ).toFailureResult()
+        val result =
+            operationPublicationCoordinator
+                .failAndProject(
+                    NaraCollectionRunOperationFailureSaveCommand(
+                        collectionRunId = command.collectionRunId,
+                        operation = command.operation,
+                        errorCode = command.errorCode.trim(),
+                        errorMessage = command.errorMessage.trim(),
+                        failedAt = OffsetDateTime.now(clock),
+                    ),
+                ).toFailureResult()
+        context?.let { rangeFence.verifyAfterOperationEnd(it, result.operationStatus, result.runStatus) }
+        return result
+    }
+
+    /** 불변 attempt에 연결된 run은 전용 종료 영수증 경계를 사용한다. unbound의 기존 완료·실패 의미는 유지한다. */
+    private fun rejectBoundTerminal(runId: Long) {
+        val link = rangeLinks.findRunLink(runId) ?: return
+        if (link.attemptId != null) throw MateException(NaraRangeCollectionErrorCode.WRITE_FENCED)
+        if (link.reservedRunKey || link.targetId != null) throw MateException(NaraRangeCollectionErrorCode.INVALID_HISTORY)
     }
 
     /** 원문 처리 건수와 수집 종류별 0건 허용 규칙을 함께 확인해 작업을 끝낼 수 있는지 판단한다. */
@@ -154,12 +199,31 @@ class NaraCollectionRunService(
             validateAutomaticBaseAmountAggregate(runTargetPort.findOutcomeSummary(query.collectionRunId), readiness)
         }
 
-        return readiness.toResult(
-            context = context,
-            targetSummary = targetSummary,
-            bidResultStage = bidResultSnapshot?.toStage(bidResultDecision ?: internalError("BID_RESULT 단계 판정이 없습니다.")),
-            readyToComplete = bidResultDecision?.readyToComplete ?: isReadyToComplete(context, readiness, targetSummary),
-        )
+        // 현재 Job 집계와 같은 snapshot에서 목록 페이지 근거를 읽어 완료 준비 응답에 결합한다.
+        val coverage =
+            if (query.operation ==
+                NaraCollectionRunOperation.BID_NOTICE_LIST
+            ) {
+                coverageService.assess(query.collectionRunId)
+            } else {
+                null
+            }
+        val legacyReady = bidResultDecision?.readyToComplete ?: isReadyToComplete(context, readiness, targetSummary)
+        return readiness
+            .toResult(
+                context = context,
+                targetSummary = targetSummary,
+                bidResultStage = bidResultSnapshot?.toStage(bidResultDecision ?: internalError("BID_RESULT 단계 판정이 없습니다.")),
+                readyToComplete =
+                    if (coverage == null ||
+                        coverage.status == NaraCollectionCoverageStatus.LEGACY_UNVERIFIED
+                    ) {
+                        legacyReady
+                    } else {
+                        legacyReady &&
+                            coverage.status == NaraCollectionCoverageStatus.VERIFIED
+                    },
+            ).copy(coverage = coverage)
     }
 
     private fun validateReadinessQuery(query: NaraCollectionRunOperationReadinessQuery) {
@@ -339,7 +403,8 @@ class NaraCollectionRunService(
 
     private fun BidNoticeBaseAmountCollectionRunOutcomeSummary.validated(): BidNoticeBaseAmountCollectionRunOutcomeSummary {
         if (
-            selectedTargetCount <= 0 ||
+            selectedTargetCount < 0 ||
+            (selectedTargetCount == 0L && !initialEmptySelection) ||
             sourcePayloadReceivedTargetCount < 0 ||
             externalCallFailedTargetCount < 0 ||
             missingTargetCount < 0 ||
@@ -391,6 +456,7 @@ class NaraCollectionRunService(
             else -> null
         }
 
+    /** 기본 실행 입력과 선택적 계획의 시간 경계를 검산하며, 미래 조회를 미리 인증할 수 있는 입력은 거절한다. */
     private fun NaraCollectionRunCreateCommand.validate() {
         if (collectionRunKey.isBlank()) {
             invalidInput("collectionRunKey는 비어 있을 수 없습니다.")
@@ -403,6 +469,19 @@ class NaraCollectionRunService(
         }
         if (windowStart.isAfter(windowEnd)) {
             invalidInput("windowStart는 windowEnd보다 늦을 수 없습니다.")
+        }
+        coverage?.toPlan()?.let { plan ->
+            // 기존 run은 inclusive 초 단위 종료를 유지하고 새 계획만 반개구간으로 비교한다.
+            if (NaraCollectionRunOperation.BID_NOTICE_LIST !in operations ||
+                plan.windowStart != windowStart.toInstant() ||
+                plan.windowEndExclusive.minusSeconds(1) != windowEnd.toInstant()
+            ) {
+                throw MateException(NaraCollectionCoverageErrorCode.INVALID_PLAN)
+            }
+            // 미래 범위를 미리 조회한 빈 페이지가 시간이 지난 뒤 완료 증거로 쓰이는 것을 막는다.
+            if (plan.windowEndExclusive.isAfter(java.time.Instant.now(clock))) {
+                throw MateException(NaraCollectionCoverageErrorCode.INVALID_PLAN)
+            }
         }
     }
 
@@ -426,6 +505,7 @@ class NaraCollectionRunService(
             windowEnd = windowEnd.toApplicationOffsetDateTime(),
             operations = operations.distinct(),
             startedAt = startedAt,
+            coverage = coverage?.toPlan(),
         )
 
     private fun OffsetDateTime.toApplicationOffsetDateTime(): OffsetDateTime = atZoneSameInstant(clock.zone).toOffsetDateTime()

@@ -16,7 +16,9 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseFailure
 import kr.co.mate.mate_api.application.service.bid.noticeevent.BidNoticeAlertEventRecordingService
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobDeclaredRun
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobWriteGuard
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.springframework.stereotype.Service
@@ -34,6 +36,7 @@ class BidNoticeListSourcePayloadJobFinalizer(
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
     private val bidNoticeResultRecheckLifecyclePort: BidNoticeResultRecheckLifecyclePort,
     private val alertEventRecordingService: BidNoticeAlertEventRecordingService,
+    private val writeGuard: NaraSourcePayloadJobWriteGuard,
 ) {
     /**
      * 처리 권한을 확보한 원문의 잠금 준비, 저장, 사건 기록, 완료 상태를 짧은 새 트랜잭션에서 함께 확정한다.
@@ -42,21 +45,30 @@ class BidNoticeListSourcePayloadJobFinalizer(
      * @param preparedResult 트랜잭션 밖에서 파싱·정규화를 마친 원문 처리 결과
      * @return 처리 권한이 여전히 유효해 완료했으면 true, 다른 처리 주체로 소유권이 넘어갔으면 false
      * @throws NaraSourcePayloadJobPermanentException 준비 결과가 모순되거나 기존 공고의 업무 유형·재공고 이력과 충돌할 때
+     * @throws kr.co.mate.mate_api.global.exception.MateException 처리권·저장 연결 거절은 이미 쓴 공고·알림까지 전체 rollback한다.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun finalize(
         claim: NaraSourcePayloadJobClaimResult,
         preparedResult: BidNoticeListSourcePayloadPreparedResult,
     ): Boolean {
-        processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        val guard = writeGuard.beginOwned(claim) ?: return false
+        val actual = processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        val lockedClaim = writeGuard.verifyLockedClaim(guard, actual, claim.processingToken)
+        // 파싱 결과가 다른 원문이나 실행의 자료이면 공고 저장을 시작하지 않는다.
+        val declaredRun =
+            (preparedResult as? BidNoticeListSourcePayloadPreparedResult.Page)?.let {
+                NaraSourcePayloadJobDeclaredRun(it.collectionRunId, it.collectionOperation)
+            }
+        writeGuard.verifyListPrepared(guard, lockedClaim, preparedResult.sourcePayloadId, declaredRun)
 
         val completion =
             when (preparedResult) {
-                is BidNoticeListSourcePayloadPreparedResult.Page -> finalizePage(claim, preparedResult)
+                is BidNoticeListSourcePayloadPreparedResult.Page -> finalizePage(lockedClaim, preparedResult)
                 is BidNoticeListSourcePayloadPreparedResult.BatchFailure ->
                     NaraSourcePayloadJobCompleteCommand(
-                        jobId = claim.jobId,
-                        processingToken = claim.processingToken,
+                        jobId = lockedClaim.jobId,
+                        processingToken = lockedClaim.processingToken,
                         status = NaraSourcePayloadJobStatus.FAILED,
                         itemCount = preparedResult.itemCount,
                         succeededItemCount = 0,
@@ -70,6 +82,8 @@ class BidNoticeListSourcePayloadJobFinalizer(
         check(processingJobPort.complete(completion)) {
             "잠근 공고 목록 원문 처리 Job을 완료 상태로 저장할 수 없습니다. jobId=${claim.jobId}"
         }
+        // 공고 잠금 대기와 같은 TX의 알림 기록 뒤에도 권한이 유효해야 전체 결과를 commit한다.
+        writeGuard.finish(guard)
         return true
     }
 
@@ -144,7 +158,7 @@ class BidNoticeListSourcePayloadJobFinalizer(
             processedAt = preparedResult.processedAt,
             replacements = applied.constructionCapabilityLimits,
         )
-        recordCollectionRunNotices(preparedResult, upsertResult.activeNoticeKeys)
+        recordCollectionRunNotices(claim, preparedResult, upsertResult.activeNoticeKeys)
         sourcePayloadFailurePort.saveFailures(parseResult.itemFailures.map { it.toSaveCommand(preparedResult.sourcePayloadId) })
 
         return NaraSourcePayloadJobCompleteCommand(
@@ -159,12 +173,14 @@ class BidNoticeListSourcePayloadJobFinalizer(
         )
     }
 
+    /** 파싱 시점의 복사본이 아닌 잠긴 실제 job 소속으로 발견 공고를 기록한다. */
     private fun recordCollectionRunNotices(
+        claim: NaraSourcePayloadJobClaimResult,
         preparedResult: BidNoticeListSourcePayloadPreparedResult.Page,
         activeNoticeKeys: Set<BidNoticeSourceKey>,
     ) {
-        val collectionRunId = preparedResult.collectionRunId ?: return
-        if (preparedResult.collectionOperation != NaraCollectionRunOperation.BID_NOTICE_LIST) {
+        val collectionRunId = claim.collectionRunId ?: return
+        if (claim.collectionOperation != NaraCollectionRunOperation.BID_NOTICE_LIST) {
             throw NaraSourcePayloadJobPermanentException(
                 "공고 목록 원문 처리 Job의 수집 작업 이름이 올바르지 않습니다. sourcePayloadId=${preparedResult.sourcePayloadId}",
             )

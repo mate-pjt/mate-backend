@@ -50,6 +50,7 @@ data class BidNoticeBaseAmountSourcePayloadIngestRequest(
     @field:NotNull
     @field:JsonObject
     val payload: JsonNode,
+    val rangeOwnership: NaraRangeSourceOwnershipRequest? = null,
 )
 
 /** legacy 업무 유형 누락을 공사로 확정하고 application의 non-null command로 변환한다. */
@@ -71,4 +72,5 @@ fun BidNoticeBaseAmountSourcePayloadIngestRequest.toCommand(): BidNoticeBaseAmou
         requestParams = requestParams,
         fetchedAt = fetchedAt,
         payloadJson = payload,
+        rangeOwnership = rangeOwnership?.toOwnership(collectionRunId),
     )

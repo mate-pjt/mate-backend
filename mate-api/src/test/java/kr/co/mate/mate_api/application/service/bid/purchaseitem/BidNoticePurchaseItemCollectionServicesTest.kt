@@ -21,6 +21,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.Nar
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelection
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionQuery
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
+import kr.co.mate.mate_api.application.service.bid.collectionrange.ingestionOnlyFence
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemTargetOutcome
@@ -49,7 +50,7 @@ class BidNoticePurchaseItemCollectionServicesTest {
     @DisplayName("snapshot service는 저장소의 immutable target 집계를 그대로 반환하고 재호출 멱등 표시를 보존한다")
     fun snapshot_create_mapsFreshAndDuplicateResults() {
         val port = mock(BidNoticePurchaseItemCollectionPort::class.java)
-        val service = BidNoticePurchaseItemTargetSnapshotService(port, CLOCK)
+        val service = BidNoticePurchaseItemTargetSnapshotService(port, CLOCK, ingestionOnlyFence())
         `when`(port.createSnapshot(71L, AT))
             .thenReturn(PurchaseItemSnapshotRecord(71L, 2, 1, false))
             .thenReturn(PurchaseItemSnapshotRecord(71L, 2, 1, true))
@@ -67,7 +68,8 @@ class BidNoticePurchaseItemCollectionServicesTest {
     fun snapshot_invalidRunId_rejectsBeforeWrite() {
         val port = mock(BidNoticePurchaseItemCollectionPort::class.java)
 
-        val exception = assertThrows<MateException> { BidNoticePurchaseItemTargetSnapshotService(port, CLOCK).create(0) }
+        val exception =
+            assertThrows<MateException> { BidNoticePurchaseItemTargetSnapshotService(port, CLOCK, ingestionOnlyFence()).create(0) }
 
         assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
         verify(port, never()).createSnapshot(0, AT)
@@ -135,7 +137,7 @@ class BidNoticePurchaseItemCollectionServicesTest {
                 null,
             )
 
-        val result = BidNoticePurchaseItemCollectionFailureService(operation, collection, manual).report(command)
+        val result = BidNoticePurchaseItemCollectionFailureService(operation, collection, manual, ingestionOnlyFence()).report(command)
 
         verify(collection).reportExternalFailure(savedCommand)
         assertThat(result.outcome).isEqualTo(BidNoticePurchaseItemTargetOutcome.EXTERNAL_FAILED.name)
@@ -155,7 +157,9 @@ class BidNoticePurchaseItemCollectionServicesTest {
         val saved = PurchaseItemExternalFailureCommand(71L, 9L, "direct-key", "TIMEOUT", "timeout", AT)
         `when`(collection.reportExternalFailure(saved)).thenReturn(PurchaseItemExternalFailureResult(9L, true))
 
-        assertThat(BidNoticePurchaseItemCollectionFailureService(operation, collection, manual).report(command).duplicate).isTrue()
+        assertThat(
+            BidNoticePurchaseItemCollectionFailureService(operation, collection, manual, ingestionOnlyFence()).report(command).duplicate,
+        ).isTrue()
         inOrder(manual, operation, collection).apply {
             verify(manual).findByIdForUpdate(11L)
             verify(operation).lockForPayloadIngestion(71L, NaraCollectionRunOperation.PURCHASE_ITEM)
@@ -165,7 +169,7 @@ class BidNoticePurchaseItemCollectionServicesTest {
         `when`(manual.findByIdForUpdate(11L)).thenReturn(manualRecord().copy(processingToken = UUID.randomUUID()))
         val exception =
             assertThrows<MateException> {
-                BidNoticePurchaseItemCollectionFailureService(operation, collection, manual).report(command)
+                BidNoticePurchaseItemCollectionFailureService(operation, collection, manual, ingestionOnlyFence()).report(command)
             }
         assertThat(exception.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_CONFLICT)
     }

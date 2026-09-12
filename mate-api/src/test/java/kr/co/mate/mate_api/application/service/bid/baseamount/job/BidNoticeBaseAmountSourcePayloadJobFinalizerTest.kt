@@ -57,6 +57,9 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
             technicalFailureService = technicalFailureService,
             businessTypePolicy = BidNoticeBaseAmountBusinessTypePolicy(),
             auditRecorder = mock(AdminAuditEventRecorder::class.java),
+            writeGuard =
+                kr.co.mate.mate_api.application.service.nara.sourcepayloadjob
+                    .normalizationOnlyWriteGuard(),
         )
 
     @DisplayName("현재 token이 아닌 worker는 정규화와 Job 완료를 모두 수행하지 않는다")
@@ -182,6 +185,9 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizerTest {
                     technicalFailureService = technicalFailureService,
                     businessTypePolicy = BidNoticeBaseAmountBusinessTypePolicy(),
                     auditRecorder = mock(AdminAuditEventRecorder::class.java),
+                    writeGuard =
+                        kr.co.mate.mate_api.application.service.nara.sourcepayloadjob
+                            .normalizationOnlyWriteGuard(),
                 )
             val claim = claim(itemCount = normalized.itemCount)
             val prepared = normalizePrepared(itemCount = normalized.itemCount)

@@ -24,7 +24,13 @@ import java.util.UUID
 class BidNoticeLicenseLimitSourcePayloadJobFinalizerTest {
     private val normalizationCoordinator = mock(BidNoticeLicenseLimitNormalizationCoordinator::class.java)
     private val processingJobPort = mock(NaraSourcePayloadProcessingJobPort::class.java)
-    private val finalizer = BidNoticeLicenseLimitSourcePayloadJobFinalizer(normalizationCoordinator, processingJobPort)
+    private val finalizer =
+        BidNoticeLicenseLimitSourcePayloadJobFinalizer(
+            normalizationCoordinator,
+            processingJobPort,
+            kr.co.mate.mate_api.application.service.nara.sourcepayloadjob
+                .normalizationOnlyWriteGuard(),
+        )
     private val claim = claim()
 
     @Test

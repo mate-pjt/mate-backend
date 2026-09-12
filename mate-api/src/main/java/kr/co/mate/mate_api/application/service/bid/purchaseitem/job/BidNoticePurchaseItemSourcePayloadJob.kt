@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourceP
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPreparedResult
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobWriteGuard
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.config.properties.SourcePayloadProperties
@@ -103,13 +104,24 @@ class BidNoticePurchaseItemSourcePayloadJobHandler(
 class BidNoticePurchaseItemSourcePayloadJobFinalizer(
     private val sourcePort: BidNoticePurchaseItemSourcePayloadPort,
     private val jobPort: NaraSourcePayloadProcessingJobPort,
+    private val writeGuard: NaraSourcePayloadJobWriteGuard,
 ) {
+    /**
+     * 상위 owner와 실제 job을 잠근 뒤 구매품목 대상 결과와 job 종료를 함께 저장한다.
+     * @param claim 원래 worker token과 bound owner다.
+     * @param prepared 잠금 밖에서 해석한 전용 원문 결과다.
+     * @return token이 끝났으면 false, 현재 처리권으로 저장했으면 true다.
+     * @throws kr.co.mate.mate_api.global.exception.MateException 처리권·원문 불일치는 전체 rollback한다.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun finalize(
         claim: NaraSourcePayloadJobClaimResult,
         prepared: BidNoticePurchaseItemPreparedResult,
     ): Boolean {
-        jobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        val guard = writeGuard.beginOwned(claim) ?: return false
+        val actual = jobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        writeGuard.verifyLockedClaim(guard, actual, claim.processingToken)
+        writeGuard.verifyDetailPrepared(guard, prepared.payloadType, prepared.sourcePayloadId)
         val finalized =
             sourcePort.finalize(
                 PurchaseItemFinalizeCommand(
@@ -147,6 +159,7 @@ class BidNoticePurchaseItemSourcePayloadJobFinalizer(
         ) {
             "잠근 구매품목 Job을 완료할 수 없습니다. jobId=${claim.jobId}"
         }
+        writeGuard.finish(guard)
         return true
     }
 

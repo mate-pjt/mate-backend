@@ -101,6 +101,42 @@ class NaraCollectionRunControllerTest {
     }
 
     @Test
+    fun create_optionalCoverageMapsCommandAndReturnsPersistedPlan() {
+        var captured: NaraCollectionRunCreateCommand? = null
+        val accepted =
+            kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoveragePlanResult(
+                1,
+                OffsetDateTime.parse("2026-07-07T01:00:00Z"),
+                OffsetDateTime.parse("2026-07-07T01:30:00Z"),
+                100,
+                listOf(
+                    kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoveragePlannedGroupResult(
+                        kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation.GET_BID_PBLANC_LIST_INFO_CNSTWK,
+                        kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType.REGISTERED_AT,
+                    ),
+                ),
+            )
+        doAnswer { invocation ->
+            captured = invocation.getArgument(0)
+            result(duplicate = false).copy(coveragePlan = accepted)
+        }.`when`(useCase).create(anyCommand())
+        val request =
+            validRequestJson().trim().dropLast(1) +
+                """
+                ,
+                "coverage":{"version":1,"windowStart":"2026-07-07T10:00:00+09:00","windowEndExclusive":"2026-07-07T10:30:00+09:00","pageSize":100,"expectedGroups":[{"sourceOperation":"GET_BID_PBLANC_LIST_INFO_CNSTWK","queryType":"REGISTERED_AT"}]}}
+                """.trimIndent()
+        mockMvc
+            .perform(post("/internal/v1/nara/collection-runs").contentType(MediaType.APPLICATION_JSON).content(request))
+            .andExpect(status().isCreated)
+            .andExpect(jsonPath("$.data.coveragePlan.version").value(1))
+            .andExpect(jsonPath("$.data.coveragePlan.windowStart").value("2026-07-07T01:00:00Z"))
+            .andExpect(jsonPath("$.data.coveragePlan.expectedGroups[0].queryType").value("REGISTERED_AT"))
+        assertThat(captured!!.coverage!!.pageSize).isEqualTo(100)
+        assertThat(captured!!.coverage!!.windowEndExclusive.toInstant()).isEqualTo(accepted.windowEndExclusive.toInstant())
+    }
+
+    @Test
     @DisplayName("수집 시간 범위가 역전되면 400을 반환하고 use case를 호출하지 않는다")
     fun create_invalidWindow_returnsBadRequest() {
         mockMvc

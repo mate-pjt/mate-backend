@@ -19,6 +19,7 @@ data class NaraCollectionRunOperationCompleteResult(
     val targetSummary: NaraCollectionRunTargetSummary?,
     val bidResultSummary: NaraCollectionRunBidResultCompletionSummary?,
     val duplicate: Boolean,
+    val coverage: kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoverageResult? = null,
 )
 
 /** BID_RESULT complete가 확정한 immutable Run 소유 집계다. */

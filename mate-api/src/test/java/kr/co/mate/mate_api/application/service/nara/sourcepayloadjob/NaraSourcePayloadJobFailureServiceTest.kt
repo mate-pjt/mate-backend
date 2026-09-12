@@ -23,6 +23,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -47,6 +48,14 @@ class NaraSourcePayloadJobFailureServiceTest {
     private val purchaseItemPolicy = BidNoticePurchaseItemSourcePayloadJobPolicy(SourcePayloadProperties())
     private val bidResultPolicy = BidNoticeResultSourcePayloadJobPolicy(SourcePayloadProperties())
     private val terminalHandler = RecordingBaseAmountTerminalHandler()
+    private val guard =
+        mock(NaraSourcePayloadJobWriteGuard::class.java) {
+            when (it.method.name) {
+                "beginOwned" -> mock(NaraSourcePayloadJobWriteContext.Legacy::class.java)
+                "verifyLockedClaim" -> it.arguments[1]
+                else -> null
+            }
+        }
     private val service = createService(port, terminalHandler)
 
     private fun createService(
@@ -61,6 +70,7 @@ class NaraSourcePayloadJobFailureServiceTest {
         terminalFailureHandlerRegistry =
             NaraSourcePayloadJobTerminalFailureHandlerRegistry(listOf(handler)),
         clock = clock,
+        writeGuard = guard,
     )
 
     @Test

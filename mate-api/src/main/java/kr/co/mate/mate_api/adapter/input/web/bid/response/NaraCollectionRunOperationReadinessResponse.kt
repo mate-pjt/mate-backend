@@ -36,8 +36,14 @@ data class NaraCollectionRunOperationReadinessResponse(
     val bidResultStage: NaraCollectionRunBidResultStageResponse?,
     @field:Schema(description = "모든 비동기 처리가 끝나 완료 여부를 판단할 수 있는지", example = "false")
     val readyToComplete: Boolean,
+    val coverage: NaraCollectionCoverageResponse? = null,
 )
 
+/**
+ * 현재 수집 상태와 optional 목록 증거 판정을 HTTP 응답으로 옮긴다.
+ * @receiver application이 같은 snapshot에서 읽은 완료 준비 결과다.
+ * @return 목록 외 작업의 coverage는 null이며 기존 필드는 유지한다.
+ */
 fun NaraCollectionRunOperationReadinessResult.toResponse(): NaraCollectionRunOperationReadinessResponse =
     NaraCollectionRunOperationReadinessResponse(
         collectionRunId = collectionRunId,
@@ -52,6 +58,7 @@ fun NaraCollectionRunOperationReadinessResult.toResponse(): NaraCollectionRunOpe
         targetSummary = targetSummary?.toResponse(),
         bidResultStage = bidResultStage?.toResponse(),
         readyToComplete = readyToComplete,
+        coverage = coverage?.toResponse(),
     )
 
 data class NaraCollectionRunBidResultStageResponse(

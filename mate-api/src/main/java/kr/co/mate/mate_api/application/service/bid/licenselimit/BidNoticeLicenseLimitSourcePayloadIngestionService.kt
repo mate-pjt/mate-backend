@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicens
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.result.BidNoticeLicenseLimitSourcePayloadResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
+import kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService
 import kr.co.mate.mate_api.application.service.bid.licenselimit.event.BidNoticeLicenseLimitSourcePayloadReceivedPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
@@ -31,11 +32,19 @@ class BidNoticeLicenseLimitSourcePayloadIngestionService(
     private val operationAcceptancePort: NaraCollectionRunOperationAcceptancePort,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
+    private val fence: NaraRangeWriteFenceService,
 ) : BidNoticeLicenseLimitSourcePayloadIngestionUseCase {
     @Transactional
     override fun ingest(command: BidNoticeLicenseLimitSourcePayloadIngestCommand): BidNoticeLicenseLimitSourcePayloadIngestResult {
         validateCommand(command)
+        val context = fence.beginForRun(command.collectionRunId, command.rangeOwnership, NaraCollectionRunOperation.LICENSE_LIMIT)
+        val result = ingestCurrent(command)
+        fence.verifyBeforeFinish(context)
+        return result
+    }
 
+    /** 상위 owner 검산 뒤 기존 멱등 원문·job 저장을 수행하며 모든 반환은 바깥 마지막 검산을 거친다. */
+    private fun ingestCurrent(command: BidNoticeLicenseLimitSourcePayloadIngestCommand): BidNoticeLicenseLimitSourcePayloadIngestResult {
         val savedAt = OffsetDateTime.now(clock)
         val operationStatus = lockCollectionOperation(command)
         processingJobPort.findByRequestKeyIncludingDeleted(command.requestKey)?.let { existingJob ->

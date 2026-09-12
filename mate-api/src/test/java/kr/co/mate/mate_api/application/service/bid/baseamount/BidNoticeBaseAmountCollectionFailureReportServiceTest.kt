@@ -66,6 +66,8 @@ class BidNoticeBaseAmountCollectionFailureReportServiceTest {
                 BidNoticeBaseAmountBusinessTypePolicy(),
                 mock(AdminAuditEventRecorder::class.java),
                 Clock.fixed(FAILED_AT.toInstant(), ZoneOffset.UTC),
+                kr.co.mate.mate_api.application.service.bid.collectionrange
+                    .ingestionOnlyFence(),
             )
         `when`(technicalFailureService.recordFailure(anyTechnicalCommand())).thenAnswer { invocation ->
             technicalResult(invocation.getArgument<BidNoticeBaseAmountTechnicalFailureCommand>(0).requestKey)

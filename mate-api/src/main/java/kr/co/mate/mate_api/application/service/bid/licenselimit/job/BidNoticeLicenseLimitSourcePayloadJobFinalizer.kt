@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSource
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
+import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobWriteGuard
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLicenseLimitRequestScope
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.springframework.stereotype.Service
@@ -15,13 +16,28 @@ import org.springframework.transaction.annotation.Transactional
 class BidNoticeLicenseLimitSourcePayloadJobFinalizer(
     private val normalizationCoordinator: BidNoticeLicenseLimitNormalizationCoordinator,
     private val processingJobPort: NaraSourcePayloadProcessingJobPort,
+    private val writeGuard: NaraSourcePayloadJobWriteGuard,
 ) {
+    /**
+     * 상위 처리권을 먼저 잠근 뒤 정규화 결과와 job 종료를 같은 transaction에 기록한다.
+     * @param claim 원래 worker token과 bound 처리권이다.
+     * @param preparedResult transaction 밖에서 해석한 typed 결과다.
+     * @return token이 이미 끝났으면 false, 같은 권한으로 저장했으면 true다.
+     * @throws kr.co.mate.mate_api.global.exception.MateException owner·원문 연결 거절은 전체 rollback한다.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     fun finalize(
         claim: NaraSourcePayloadJobClaimResult,
         preparedResult: BidNoticeLicenseLimitSourcePayloadPreparedResult,
     ): Boolean {
-        processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        val guard = writeGuard.beginOwned(claim) ?: return false
+        val actual = processingJobPort.findClaimForUpdate(claim.jobId, claim.processingToken) ?: return false
+        writeGuard.verifyLockedClaim(guard, actual, claim.processingToken)
+        writeGuard.verifyDetailPrepared(
+            guard,
+            preparedResult.payloadType,
+            (preparedResult as? BidNoticeLicenseLimitSourcePayloadPreparedResult.Normalize)?.command?.sourcePayloadId,
+        )
 
         val completion =
             when (preparedResult) {
@@ -43,6 +59,7 @@ class BidNoticeLicenseLimitSourcePayloadJobFinalizer(
         check(processingJobPort.complete(completion)) {
             "잠근 면허제한 원문 처리 Job을 완료 상태로 저장할 수 없습니다. jobId=${claim.jobId}"
         }
+        writeGuard.finish(guard)
         return true
     }
 

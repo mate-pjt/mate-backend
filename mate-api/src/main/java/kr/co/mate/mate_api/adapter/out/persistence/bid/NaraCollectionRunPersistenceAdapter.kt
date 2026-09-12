@@ -8,6 +8,10 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmou
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultCompletionRecord
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultOperationCompletionPort
+import kr.co.mate.mate_api.application.port.out.bid.collectioncoverage.NaraCollectionCoverageCompletionPort
+import kr.co.mate.mate_api.application.port.out.bid.collectioncoverage.NaraCollectionCoveragePort
+import kr.co.mate.mate_api.application.port.out.bid.collectioncoverage.NaraCoverageManagedScopePort
+import kr.co.mate.mate_api.application.port.out.bid.collectioncoverage.NaraCoverageScopeOrigin
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
@@ -28,6 +32,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.Nar
 import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeLicenseLimitPublicationPlanner
 import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeParticipationRegionPublicationPlanner
 import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionPublication
+import kr.co.mate.mate_api.domain.bid.collectioncoverage.NaraCoverageInterval
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
@@ -44,6 +49,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.exception.NaraCollectionCoverageErrorCode
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
@@ -67,6 +73,9 @@ class NaraCollectionRunPersistenceAdapter(
     private val licenseLimitPublicationPlanner: BidNoticeLicenseLimitPublicationPlanner,
     private val licenseLimitPublicationStore: BidNoticeLicenseLimitPublicationStore,
     private val licenseLimitIndustryIndexPort: BidNoticeLicenseLimitIndustryIndexPort,
+    private val coveragePort: NaraCollectionCoveragePort,
+    private val coverageCompletionPort: NaraCollectionCoverageCompletionPort,
+    private val coverageManagedScopePort: NaraCoverageManagedScopePort,
 ) : NaraCollectionRunPort,
     NaraCollectionRunOperationAcceptancePort,
     NaraCollectionRunOperationReadinessContextPort {
@@ -120,7 +129,7 @@ class NaraCollectionRunPersistenceAdapter(
     }
 
     /**
-     * collectionRunKey가 없으면 새로 만들고, 이미 있으면 기존 수집 실행 묶음을 반환한다.
+     * 같은 key의 생성 경합을 직렬화하고 실행·작업·선택적 계획을 한 transaction에서 저장하거나 재조회한다.
      */
     @Transactional
     override fun saveIfAbsent(command: NaraCollectionRunSaveCommand): NaraCollectionRunSaveResult {
@@ -150,6 +159,33 @@ class NaraCollectionRunPersistenceAdapter(
 
         if (!duplicate) {
             insertOperations(run.idOrThrow(), command)
+            command.coverage?.let {
+                coveragePort.savePlan(run.idOrThrow(), it)
+                // 실제 BACKFILL 접수와 관리 범위를 함께 저장해 이후 실행 실패로 범위가 사라지지 않게 한다.
+                if (command.collectionMode == NaraCollectionMode.BACKFILL) {
+                    coverageManagedScopePort.registerManagedScope(
+                        NaraCoverageScopeOrigin.DIRECT_BACKFILL_RUN,
+                        run.idOrThrow().toString(),
+                        NaraCoverageInterval(it.windowStart, it.windowEndExclusive),
+                        it.expectedGroups,
+                        command.startedAt.toInstant(),
+                    )
+                }
+            }
+        } else {
+            val existingPlan = coveragePort.findPlan(run.idOrThrow())
+            if (command.coverage != null || existingPlan != null) {
+                // 같은 key에 legacy 계획을 추가하거나 기존 opt-in 계획을 제거하는 것도 충돌이다.
+                val operations = findOperationsForUpdate(run.idOrThrow()).map { parseOperation(it.operation) }.toSet()
+                if (existingPlan != command.coverage ||
+                    run.collectionMode != command.collectionMode.name ||
+                    run.windowStart?.toInstant() != command.windowStart.toInstant() ||
+                    run.windowEnd?.toInstant() != command.windowEnd.toInstant() ||
+                    operations != command.operations.toSet()
+                ) {
+                    throw MateException(NaraCollectionCoverageErrorCode.CONTRACT_CONFLICT)
+                }
+            }
         }
 
         return run.toResult(duplicate = duplicate)
@@ -167,7 +203,10 @@ class NaraCollectionRunPersistenceAdapter(
 
         if (!duplicate) {
             when (command.operation) {
-                NaraCollectionRunOperation.BID_NOTICE_LIST -> completeBidNoticeList(operation, command.completedAt)
+                NaraCollectionRunOperation.BID_NOTICE_LIST -> {
+                    coverageCompletionPort.completeAfterOperationLock(command.collectionRunId, command.completedAt)
+                    completeBidNoticeList(operation, command.completedAt)
+                }
                 NaraCollectionRunOperation.LICENSE_LIMIT -> completeLicenseLimit(operation, command.completedAt)
                 NaraCollectionRunOperation.PARTICIPATION_REGION -> completeParticipationRegion(operation, command.completedAt)
                 NaraCollectionRunOperation.BASE_AMOUNT -> completeBaseAmount(operation, command.completedAt)
@@ -226,6 +265,10 @@ class NaraCollectionRunPersistenceAdapter(
         }
 
         validateFailurePredecessors(command, operations)
+        if (command.operation == NaraCollectionRunOperation.BID_NOTICE_LIST) {
+            // 접수를 실패 상태로 봉인할 때 이미 완료된 조회 그룹의 근거는 함께 보존한다.
+            coverageCompletionPort.recordVerifiedGroupsAfterOperationLock(command.collectionRunId, command.failedAt)
+        }
         if (command.operation == NaraCollectionRunOperation.BID_RESULT) {
             bidNoticeResultOperationCompletionPort.releaseReservationsAfterFailure(command.collectionRunId, command.failedAt)
         }
@@ -365,19 +408,20 @@ class NaraCollectionRunPersistenceAdapter(
                 ),
             )
         }
-        val hasRowsCount = plan.transitions.count { it.currentAttemptStatus == BidNoticeEnrichmentStatus.HAS_ROWS }
+        // 이번 실행의 결과 집계는 기존 게시보다 오래되었는지와 무관하게 유지한다.
+        val outcomes = plan.observations.operationOutcomesByNoticeId.values
+        val hasRowsCount = outcomes.count { it == BidNoticeEnrichmentStatus.HAS_ROWS }
         val preserveCount =
-            plan.transitions.count {
-                it.currentAttemptStatus == BidNoticeEnrichmentStatus.FETCH_FAILED ||
-                    it.currentAttemptStatus == BidNoticeEnrichmentStatus.UNKNOWN
+            outcomes.count {
+                it == BidNoticeEnrichmentStatus.FETCH_FAILED || it == BidNoticeEnrichmentStatus.UNKNOWN
             }
-        val allEffectiveNoticesFailed = plan.transitions.isNotEmpty() && preserveCount == plan.transitions.size
+        val allEffectiveNoticesFailed = outcomes.isNotEmpty() && preserveCount == outcomes.size
         val allSourceJobsFailed = readiness.totalCount > 0 && readiness.failedCount == readiness.totalCount
         val hasRawPartialFailure =
             readiness.partiallyProcessedCount > 0 || readiness.failedCount > 0 || readiness.failedItemCount > 0
         val operationStatus =
             when {
-                allEffectiveNoticesFailed || (plan.transitions.isEmpty() && allSourceJobsFailed) ->
+                allEffectiveNoticesFailed || (outcomes.isEmpty() && allSourceJobsFailed) ->
                     NaraCollectionRunOperationStatus.FAILED
                 preserveCount > 0 || hasRawPartialFailure -> NaraCollectionRunOperationStatus.PARTIALLY_FAILED
                 else -> NaraCollectionRunOperationStatus.COMPLETED
@@ -401,6 +445,7 @@ class NaraCollectionRunPersistenceAdapter(
                     null
                 },
         )
+        storeRestrictionCounts(operation, outcomes, Math.toIntExact(readiness.failedItemCount))
     }
 
     private fun completeParticipationRegion(
@@ -425,13 +470,14 @@ class NaraCollectionRunPersistenceAdapter(
         val evidence = participationRegionEvidenceReader.lockAndRead(collectionRunId)
         val plan = participationRegionPublicationPlanner.plan(evidence)
         participationRegionPublicationStore.store(plan, completedAt)
-        val hasRowsCount = plan.transitions.count { it.currentAttemptStatus == BidNoticeEnrichmentStatus.HAS_ROWS }
+        // 이번 실행의 결과 집계는 기존 게시보다 오래되었는지와 무관하게 유지한다.
+        val outcomes = plan.observations.operationOutcomesByNoticeId.values
+        val hasRowsCount = outcomes.count { it == BidNoticeEnrichmentStatus.HAS_ROWS }
         val preserveCount =
-            plan.transitions.count {
-                it.currentAttemptStatus == BidNoticeEnrichmentStatus.FETCH_FAILED ||
-                    it.currentAttemptStatus == BidNoticeEnrichmentStatus.UNKNOWN
+            outcomes.count {
+                it == BidNoticeEnrichmentStatus.FETCH_FAILED || it == BidNoticeEnrichmentStatus.UNKNOWN
             }
-        val allEffectiveNoticesFailed = plan.transitions.isNotEmpty() && preserveCount == plan.transitions.size
+        val allEffectiveNoticesFailed = outcomes.isNotEmpty() && preserveCount == outcomes.size
         val allSourceJobsFailed =
             readiness.totalCount > 0 && readiness.failedCount == readiness.totalCount
         val hasRawPartialFailure =
@@ -440,7 +486,7 @@ class NaraCollectionRunPersistenceAdapter(
                 readiness.failedItemCount > 0
         val operationStatus =
             when {
-                allEffectiveNoticesFailed || (plan.transitions.isEmpty() && allSourceJobsFailed) ->
+                allEffectiveNoticesFailed || (outcomes.isEmpty() && allSourceJobsFailed) ->
                     NaraCollectionRunOperationStatus.FAILED
                 preserveCount > 0 || hasRawPartialFailure -> NaraCollectionRunOperationStatus.PARTIALLY_FAILED
                 else -> NaraCollectionRunOperationStatus.COMPLETED
@@ -464,6 +510,7 @@ class NaraCollectionRunPersistenceAdapter(
                     null
                 },
         )
+        storeRestrictionCounts(operation, outcomes, Math.toIntExact(readiness.failedItemCount))
     }
 
     private fun completeBaseAmount(
@@ -574,7 +621,8 @@ class NaraCollectionRunPersistenceAdapter(
     ) {
         validateAutomaticBaseAmountReadiness(targetSummary, readiness)
         val allExternalFailed =
-            targetSummary.sourcePayloadReceivedTargetCount == 0L &&
+            targetSummary.selectedTargetCount > 0L &&
+                targetSummary.sourcePayloadReceivedTargetCount == 0L &&
                 targetSummary.externalCallFailedTargetCount == targetSummary.selectedTargetCount
         val partiallyFailed = targetSummary.externalCallFailedTargetCount > 0 || readiness.partiallyProcessedCount > 0
         val status =
@@ -610,7 +658,8 @@ class NaraCollectionRunPersistenceAdapter(
         readiness: NaraSourcePayloadJobReadinessResult,
     ) {
         if (
-            targetSummary.selectedTargetCount <= 0 ||
+            targetSummary.selectedTargetCount < 0 ||
+            (targetSummary.selectedTargetCount == 0L && !targetSummary.initialEmptySelection) ||
             targetSummary.sourcePayloadReceivedTargetCount < 0 ||
             targetSummary.externalCallFailedTargetCount < 0 ||
             targetSummary.missingTargetCount < 0
@@ -677,7 +726,7 @@ class NaraCollectionRunPersistenceAdapter(
         )
 
     /**
-     * 공고가 0건이면 참가가능지역 원문 처리 Job 상태와 관계없이 처리 건수 0으로 완료한다.
+     * 공고와 원문 처리 Job이 없는 것을 확인한 경로에서 참가가능지역 완료 집계를 0건으로 고정한다.
      */
     private fun completeEmptyParticipationRegionOperation(
         operation: NaraCollectionRunOperationsRecord,
@@ -693,6 +742,7 @@ class NaraCollectionRunPersistenceAdapter(
             completedAt = completedAt,
             errorMessage = null,
         )
+        if (operation.operation in setOf("LICENSE_LIMIT", "PARTICIPATION_REGION")) storeRestrictionCounts(operation, emptyList(), 0)
     }
 
     /** 원문 요청이 없거나 아직 처리 중이거나 최종 실패한 공고 목록 Job이 있으면 완료 요청을 거부한다. */
@@ -796,7 +846,7 @@ class NaraCollectionRunPersistenceAdapter(
     }
 
     /**
-     * 이번 수집 실행의 공고가 0건이면 보강할 대상도 없으므로 원문 JSON 상태와 관계없이 정상 완료한다.
+     * 공고와 원문이 없는 것을 확인한 경로에서 보강 작업을 완료하고 제한 종류의 완료 집계를 0건으로 고정한다.
      */
     private fun completeEmptyEnrichmentOperation(
         operation: NaraCollectionRunOperationsRecord,
@@ -812,6 +862,7 @@ class NaraCollectionRunPersistenceAdapter(
             completedAt = completedAt,
             errorMessage = null,
         )
+        if (operation.operation in setOf("LICENSE_LIMIT", "PARTICIPATION_REGION")) storeRestrictionCounts(operation, emptyList(), 0)
     }
 
     private fun completeBidResult(
@@ -1000,6 +1051,22 @@ class NaraCollectionRunPersistenceAdapter(
         persistenceError("직접 실패한 작업 없이 중립 종료 상태만 존재합니다. statuses=$operationStatuses")
     }
 
+    /** 이번 실행의 결과와 실패 item 수를 같은 완료 transaction에 고정해 이후 진단이나 중복 요청과 분리한다. */
+    private fun storeRestrictionCounts(
+        operation: NaraCollectionRunOperationsRecord,
+        outcomes: Collection<BidNoticeEnrichmentStatus>,
+        failedItemCount: Int,
+    ) {
+        dsl
+            .update(NARA_COLLECTION_RUN_OPERATIONS)
+            .set(NARA_COLLECTION_RUN_OPERATIONS.RESTRICTION_HAS_ROWS_COUNT, outcomes.count { it == BidNoticeEnrichmentStatus.HAS_ROWS })
+            .set(NARA_COLLECTION_RUN_OPERATIONS.RESTRICTION_NO_ROWS_COUNT, outcomes.count { it == BidNoticeEnrichmentStatus.NO_ROWS })
+            .set(NARA_COLLECTION_RUN_OPERATIONS.RESTRICTION_FAILED_ITEM_COUNT, failedItemCount)
+            .where(NARA_COLLECTION_RUN_OPERATIONS.ID.eq(operation.idOrThrow()))
+            .execute()
+    }
+
+    /** 새 제한 완료 집계는 저장 snapshot을 반환하고, 미기록 과거·직접 실패 경로만 기존 조회를 유지한다. */
     private fun completeResult(
         collectionRunId: Long,
         operation: NaraCollectionRunOperation,
@@ -1008,15 +1075,34 @@ class NaraCollectionRunPersistenceAdapter(
     ): NaraCollectionRunOperationCompleteSaveResult {
         val run = findRunById(collectionRunId) ?: persistenceError("수집 실행 묶음을 다시 조회할 수 없습니다. id=$collectionRunId")
         val operationRow = findOperation(collectionRunId, operation) ?: persistenceError("수집 작업을 다시 조회할 수 없습니다. operation=$operation")
-        val totalNoticeCount = countRunNotices(collectionRunId)
+        val countSnapshot =
+            listOf(operationRow.restrictionHasRowsCount, operationRow.restrictionNoRowsCount, operationRow.restrictionFailedItemCount)
+        require(countSnapshot.all { it == null } || countSnapshot.all { it != null }) { "제한 완료 집계가 일부만 저장되었습니다." }
+        val hasSnapshot = countSnapshot.all { it != null }
+        val totalNoticeCount =
+            if (hasSnapshot) {
+                operationRow.totalCount ?: persistenceError(
+                    "제한 완료 공고 수가 없습니다.",
+                )
+            } else {
+                countRunNotices(collectionRunId)
+            }
         val hasRowsCount =
-            operation.toEnrichmentType()?.let { enrichmentType ->
-                countEnrichmentStatuses(collectionRunId, enrichmentType, BidNoticeEnrichmentStatus.HAS_ROWS)
-            } ?: 0
+            if (hasSnapshot) {
+                operationRow.restrictionHasRowsCount!!
+            } else {
+                operation.toEnrichmentType()?.let { enrichmentType ->
+                    countEnrichmentStatuses(collectionRunId, enrichmentType, BidNoticeEnrichmentStatus.HAS_ROWS)
+                } ?: 0
+            }
         val noRowsCount =
-            operation.toEnrichmentType()?.let { enrichmentType ->
-                countEnrichmentStatuses(collectionRunId, enrichmentType, BidNoticeEnrichmentStatus.NO_ROWS)
-            } ?: 0
+            if (hasSnapshot) {
+                operationRow.restrictionNoRowsCount!!
+            } else {
+                operation.toEnrichmentType()?.let { enrichmentType ->
+                    countEnrichmentStatuses(collectionRunId, enrichmentType, BidNoticeEnrichmentStatus.NO_ROWS)
+                } ?: 0
+            }
 
         return NaraCollectionRunOperationCompleteSaveResult(
             collectionRunId = collectionRunId,
@@ -1027,28 +1113,32 @@ class NaraCollectionRunPersistenceAdapter(
             hasRowsCount = hasRowsCount,
             noRowsCount = noRowsCount,
             failedCount =
-                when (operation) {
-                    NaraCollectionRunOperation.BID_NOTICE_LIST ->
-                        Math.toIntExact(findBidNoticeListReadiness(collectionRunId).failedItemCount)
-                    NaraCollectionRunOperation.LICENSE_LIMIT ->
-                        if (totalNoticeCount == 0) 0 else Math.toIntExact(findLicenseLimitReadiness(collectionRunId).failedItemCount)
-                    NaraCollectionRunOperation.PARTICIPATION_REGION ->
-                        if (totalNoticeCount == 0) {
-                            0
-                        } else {
-                            Math.toIntExact(findParticipationRegionReadiness(collectionRunId).failedItemCount)
-                        }
-                    NaraCollectionRunOperation.BASE_AMOUNT ->
-                        toIntExact(findBaseAmountReadiness(collectionRunId).failedItemCount, "기초금액 원문 실패 item 수")
-                    NaraCollectionRunOperation.PURCHASE_ITEM ->
-                        toIntExact(findPurchaseItemReadiness(collectionRunId).failedItemCount, "구매품목 원문 실패 item 수")
-                    NaraCollectionRunOperation.BID_RESULT ->
-                        toIntExact(
-                            bidResultCompletion?.failedItemCount
-                                ?: persistenceError("BID_RESULT 완료 결과가 없습니다."),
-                            "BID_RESULT 실패 item 수",
-                        )
-                    else -> 0
+                if (hasSnapshot) {
+                    operationRow.restrictionFailedItemCount!!
+                } else {
+                    when (operation) {
+                        NaraCollectionRunOperation.BID_NOTICE_LIST ->
+                            Math.toIntExact(findBidNoticeListReadiness(collectionRunId).failedItemCount)
+                        NaraCollectionRunOperation.LICENSE_LIMIT ->
+                            if (totalNoticeCount == 0) 0 else Math.toIntExact(findLicenseLimitReadiness(collectionRunId).failedItemCount)
+                        NaraCollectionRunOperation.PARTICIPATION_REGION ->
+                            if (totalNoticeCount == 0) {
+                                0
+                            } else {
+                                Math.toIntExact(findParticipationRegionReadiness(collectionRunId).failedItemCount)
+                            }
+                        NaraCollectionRunOperation.BASE_AMOUNT ->
+                            toIntExact(findBaseAmountReadiness(collectionRunId).failedItemCount, "기초금액 원문 실패 item 수")
+                        NaraCollectionRunOperation.PURCHASE_ITEM ->
+                            toIntExact(findPurchaseItemReadiness(collectionRunId).failedItemCount, "구매품목 원문 실패 item 수")
+                        NaraCollectionRunOperation.BID_RESULT ->
+                            toIntExact(
+                                bidResultCompletion?.failedItemCount
+                                    ?: persistenceError("BID_RESULT 완료 결과가 없습니다."),
+                                "BID_RESULT 실패 item 수",
+                            )
+                        else -> 0
+                    }
                 },
             bidResultCompletion = bidResultCompletion,
             duplicate = duplicate,

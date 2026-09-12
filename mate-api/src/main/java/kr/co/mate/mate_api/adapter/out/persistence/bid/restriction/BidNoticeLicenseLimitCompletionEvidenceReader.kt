@@ -1,7 +1,11 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid.restriction
 
 import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeLicenseLimitCompletionInput
+import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionObservationInput
+import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionObservationPolicy
 import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionPublishedState
+import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionQueryScope
+import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionResponseObservation
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentType
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
@@ -13,7 +17,6 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_L
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_REQUIREMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_LICENSE_LIMIT_SOURCE_PAYLOADS
-import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -27,60 +30,116 @@ import java.time.OffsetDateTime
 class BidNoticeLicenseLimitCompletionEvidenceReader(
     private val dsl: DSLContext,
     private val finalIndustryReader: BidNoticeLicenseLimitSourceFinalIndustryReader,
+    private val observationReader: BidNoticeRestrictionObservationPersistenceReader,
+    private val observationPolicy: BidNoticeRestrictionObservationPolicy,
 ) {
-    /** 대상 공고를 ID 순서로 잠근 뒤 저장 판단에 필요한 정상·실패·미확정 근거를 만든다. */
+    /**
+     * 공고 잠금 뒤 원문·계층을 검증하여 실제 수집 시각에 따른 게시와 진단 변경을 만든다.
+     *
+     * @param collectionRunId 완료 transaction이 잠근 수집 실행
+     * @return 선택한 원문들의 전체 업종 및 독립적인 게시·진단·실행 결과. 미응답은 정상 부재가 아니다.
+     * @throws IllegalArgumentException 원문·작업·업종 부모 연결 또는 관측 기준이 일치하지 않는 경우
+     * @throws MateException 필수 저장 값이나 실행 대상 공고를 찾지 못한 경우
+     */
     fun lockAndRead(collectionRunId: Long): BidNoticeLicenseLimitCompletionInput {
         val runNotices = lockRunNotices(collectionRunId)
         val runNoticeIds = runNotices.map(RunNotice::bidNoticeId).toSet()
         val noticeIdByKey = runNotices.associate { (it.bidNtceNo to it.bidNtceOrd) to it.bidNoticeId }
         val payloads = readAndValidatePayloadJobs(collectionRunId)
         val hierarchy = readAndValidateHierarchy(payloads, noticeIdByKey)
-        val failures = readFailures(collectionRunId, payloads, noticeIdByKey)
-        val currentStates = readCurrentStates(runNoticeIds)
-        val staleNoticeIds = findStaleNoticeIds(collectionRunId, runNoticeIds, currentStates)
-
-        val canonicalSources = chooseCanonicalSources(payloads, hierarchy)
-        val finalIndustries = finalIndustryReader.read(canonicalSources)
-        val emptyFinalNoticeIds = finalIndustries.filterValues(List<*>::isEmpty).keys
-        val confirmedSources = canonicalSources - emptyFinalNoticeIds
-        val confirmedIndustries = finalIndustries - emptyFinalNoticeIds
-        val coveredNoticeIds = coveredNoticeIds(payloads, noticeIdByKey, runNoticeIds)
-        val incompleteOnlyNoticeIds = hierarchy.groups.map(GroupFact::bidNoticeId).toSet() - canonicalSources.keys
-        val baseUnknown = (runNoticeIds - coveredNoticeIds) + incompleteOnlyNoticeIds + emptyFinalNoticeIds
-        val unknownNoticeIds =
-            if (failures.hasUnidentifiedFailure) {
-                emptySet()
-            } else {
-                baseUnknown - failures.identifiedNoticeIds - confirmedSources.keys
+        val sources = observationReader.readSources(BidNoticeEnrichmentType.LICENSE_LIMIT, collectionRunId)
+        require(sources.keys == payloads.map { it.id }.toSet()) { "업종 관측 원문 범위가 검증된 원문과 다릅니다." }
+        val failures = readSourceFailures(sources, noticeIdByKey)
+        val completePairs =
+            hierarchy.groups
+                .filter {
+                    it.mappedToNotice &&
+                        (it.bidNoticeId to it.sourcePayloadId) !in hierarchy.incompletePairs &&
+                        sources.getValue(it.sourcePayloadId).status != "FAILED"
+                }.groupBy { it.bidNoticeId }
+                .mapValues { (_, groups) -> groups.map { it.sourcePayloadId }.toSet() }
+        val individualIndustries = finalIndustryReader.readIndividualSources(completePairs)
+        val emptyFinalPairs = individualIndustries.filterValues { it.isEmpty() }.keys
+        val incompletePairs = hierarchy.incompletePairs + emptyFinalPairs
+        val groupsBySource = hierarchy.groups.groupBy { it.sourcePayloadId }
+        sources.values.filter { it.scope == BidNoticeRestrictionQueryScope.BID_NOTICE }.forEach { source ->
+            val target = noticeIdByKey[source.rawKey]
+            require(groupsBySource[source.key.sourcePayloadId].orEmpty().all { it.bidNoticeId == target }) {
+                "단건 요청 공고와 정규화 결과 공고가 다릅니다."
             }
-        val errorMessages =
-            buildMap {
-                failures.identifiedNoticeIds.forEach {
-                    put(it, "업종 제한 수집 또는 정규화 실패 근거가 확인되었습니다.")
-                }
-                unknownNoticeIds.forEach {
-                    put(
-                        it,
-                        if (it in emptyFinalNoticeIds) {
-                            "면허제한 source hierarchy에서 공개 가능한 최종 업종을 구성하지 못했습니다."
-                        } else {
-                            "면허제한 정상 run coverage 또는 완전한 source hierarchy를 확인하지 못했습니다."
+        }
+        val responses =
+            sources.values.mapNotNull { source ->
+                val directId = noticeIdByKey[source.rawKey]
+                if (source.scope == BidNoticeRestrictionQueryScope.BID_NOTICE && directId == null) {
+                    require(source.status == "FAILED" || failures[source.key.sourcePayloadId]?.second == true) {
+                        "단건 업종 정상 원문이 실행 대상 공고를 가리키지 않습니다."
+                    }
+                    null
+                } else {
+                    val ids = if (source.scope == BidNoticeRestrictionQueryScope.BID_NOTICE) setOf(directId!!) else runNoticeIds
+                    val groups = groupsBySource[source.key.sourcePayloadId].orEmpty().groupBy { it.bidNoticeId }
+                    val failure = failures[source.key.sourcePayloadId]
+                    BidNoticeRestrictionResponseObservation(
+                        source.key,
+                        source.group(directId.takeIf { source.scope == BidNoticeRestrictionQueryScope.BID_NOTICE }),
+                        source.pageNo,
+                        ids.associateWith { id ->
+                            when {
+                                source.status != "FAILED" &&
+                                    groups[id].orEmpty().isNotEmpty() &&
+                                    (id to source.key.sourcePayloadId) !in incompletePairs -> BidNoticeEnrichmentStatus.HAS_ROWS
+                                source.status == "FAILED" || id in failure?.first.orEmpty() || failure?.second == true ->
+                                    BidNoticeEnrichmentStatus.FETCH_FAILED
+                                (id to source.key.sourcePayloadId) in incompletePairs -> BidNoticeEnrichmentStatus.UNKNOWN
+                                source.status != "FAILED" && (source.itemCount == 0 || groups.isNotEmpty()) ->
+                                    BidNoticeEnrichmentStatus.NO_ROWS
+                                else -> BidNoticeEnrichmentStatus.UNKNOWN
+                            }
                         },
                     )
                 }
             }
-
+        val currentStates = readCurrentStates(runNoticeIds)
+        val keys = observationReader.readKeys(BidNoticeEnrichmentType.LICENSE_LIMIT, runNoticeIds)
+        val observationInput =
+            BidNoticeRestrictionObservationInput(
+                collectionRunId,
+                observationReader.readStartedAt(collectionRunId),
+                runNoticeIds,
+                responses,
+                keys.published,
+                keys.diagnostics,
+                unassignedFailureKeys = failures.filterValues { it.second }.keys.map { sources.getValue(it).key },
+            )
+        val selection = observationPolicy.select(observationInput)
+        val finalHas = selection.successesByNoticeId.filterValues { it.outcome == BidNoticeEnrichmentStatus.HAS_ROWS }
+        // 선택된 모든 페이지의 업종 후보를 합친 뒤 기존 표시 규칙을 한 번 적용한다.
+        val finalIndustries = finalIndustryReader.readSources(finalHas.mapValues { it.value.sourcePayloadIds })
+        require(finalIndustries.values.all { it.isNotEmpty() }) { "선택한 정상 업종 원문의 표시 목록이 비었습니다." }
         return BidNoticeLicenseLimitCompletionInput(
             collectionRunId = collectionRunId,
             runNoticeIds = runNoticeIds,
-            sourcePayloadIdByNoticeId = confirmedSources,
-            finalIndustriesByNoticeId = confirmedIndustries,
-            identifiedFailureNoticeIds = failures.identifiedNoticeIds,
-            hasUnidentifiedFailure = failures.hasUnidentifiedFailure,
-            unknownNoticeIds = unknownNoticeIds,
+            sourcePayloadIdByNoticeId = finalHas.mapValues { it.value.key.sourcePayloadId },
+            finalIndustriesByNoticeId = finalIndustries,
+            identifiedFailureNoticeIds = emptySet(),
+            hasUnidentifiedFailure = false,
+            unknownNoticeIds = emptySet(),
             publishedStates = currentStates.publishedStates,
-            errorMessages = errorMessages,
-            staleNoticeIds = staleNoticeIds,
+            errorMessages =
+                selection.diagnosticsByNoticeId
+                    .filter { (id, diagnostic) ->
+                        diagnostic.status == BidNoticeEnrichmentStatus.UNKNOWN &&
+                            (id to diagnostic.key.sourcePayloadId) in emptyFinalPairs
+                    }.mapValues { "면허제한 원문에서 공개 가능한 최종 업종을 구성하지 못했습니다." },
+            staleNoticeIds =
+                selection.operationOutcomesByNoticeId
+                    .filterValues {
+                        it == BidNoticeEnrichmentStatus.HAS_ROWS ||
+                            it == BidNoticeEnrichmentStatus.NO_ROWS
+                    }.keys -
+                    selection.successesByNoticeId.keys,
+            observations = selection,
         )
     }
 
@@ -279,104 +338,34 @@ class BidNoticeLicenseLimitCompletionEvidenceReader(
         return HierarchyFacts(groups, incompletePairs)
     }
 
-    /** 공고마다 완전한 업종 계층이 있는 정상 원문 중 수집시각과 ID가 가장 최신인 한 벌을 선택한다. */
-    private fun chooseCanonicalSources(
-        payloads: List<PayloadFact>,
-        hierarchy: HierarchyFacts,
-    ): Map<Long, Long> {
-        val successfulPayloads = payloads.filter { it.jobStatus.isSuccessful() }.associateBy(PayloadFact::id)
-        return hierarchy.groups
-            .filter {
-                it.mappedToNotice &&
-                    (it.bidNoticeId to it.sourcePayloadId) !in hierarchy.incompletePairs &&
-                    it.sourcePayloadId in successfulPayloads
-            }.groupBy(GroupFact::bidNoticeId)
-            .mapValues { (_, groups) ->
-                groups
-                    .map(GroupFact::sourcePayloadId)
-                    .distinct()
-                    .maxWith(
-                        compareBy<Long>(
-                            { successfulPayloads.getValue(it).fetchedAt },
-                            { it },
-                        ),
-                    )
-            }
-    }
-
-    /** 전체 범위 정상 응답은 실행 공고 전체를, 공고 단건 정상 응답은 해당 공고만 정상 조회 범위로 인정한다. */
-    private fun coveredNoticeIds(
-        payloads: List<PayloadFact>,
+    /** 원문마다 실패를 귀속하며, 공고 미식별 또는 partial 건수 누락은 별도 전체 실패 근거로 전달한다. */
+    private fun readSourceFailures(
+        sources: Map<Long, RestrictionStoredObservation>,
         noticeIdByKey: Map<Pair<String, String>, Long>,
-        runNoticeIds: Set<Long>,
-    ): Set<Long> {
-        val successful = payloads.filter { it.jobStatus.isSuccessful() }
-        val covered = mutableSetOf<Long>()
-        if (successful.any { it.requestScope == WINDOW_SCOPE }) covered += runNoticeIds
-        successful.filter { it.requestScope == BID_NOTICE_SCOPE }.forEach { payload ->
-            val key = payload.rawBidNtceNo to payload.rawBidNtceOrd
-            val noticeId =
-                if (key.first == null || key.second == null) {
-                    persistenceError("BID_NOTICE 면허제한 payload에 공고 key가 없습니다.")
-                } else {
-                    noticeIdByKey[key.first!! to key.second!!]
-                        ?: persistenceError("BID_NOTICE 면허제한 payload가 run 공고 집합 밖을 가리킵니다. key=$key")
-                }
-            covered += noticeId
-        }
-        return covered
-    }
-
-    /** 공고번호가 있는 실패는 해당 공고에, 귀속할 수 없는 실패는 정상 행이 없는 모든 공고에 적용할 근거로 만든다. */
-    private fun readFailures(
-        collectionRunId: Long,
-        payloads: List<PayloadFact>,
-        noticeIdByKey: Map<Pair<String, String>, Long>,
-    ): FailureEvidence {
-        if (payloads.isEmpty()) return FailureEvidence(emptySet(), false)
-        val payloadById = payloads.associateBy(PayloadFact::id)
-        val failureKeys =
+    ): Map<Long, Pair<Set<Long>, Boolean>> {
+        if (sources.isEmpty()) return emptyMap()
+        val rows =
             dsl
                 .select(
                     BID_NOTICE_LICENSE_LIMIT_FAILURES.SOURCE_PAYLOAD_ID,
                     BID_NOTICE_LICENSE_LIMIT_FAILURES.RAW_BID_NTCE_NO,
                     BID_NOTICE_LICENSE_LIMIT_FAILURES.RAW_BID_NTCE_ORD,
                 ).from(BID_NOTICE_LICENSE_LIMIT_FAILURES)
-                .where(BID_NOTICE_LICENSE_LIMIT_FAILURES.SOURCE_PAYLOAD_ID.`in`(payloadById.keys))
+                .where(BID_NOTICE_LICENSE_LIMIT_FAILURES.SOURCE_PAYLOAD_ID.`in`(sources.keys))
                 .and(BID_NOTICE_LICENSE_LIMIT_FAILURES.RESOLUTION_STATUS.eq(RESOLUTION_OPEN))
-                .fetch { row ->
-                    FailureKey(
-                        sourcePayloadId = required(row[BID_NOTICE_LICENSE_LIMIT_FAILURES.SOURCE_PAYLOAD_ID], "면허제한 실패 payload ID가 없습니다."),
-                        rawBidNtceNo = row[BID_NOTICE_LICENSE_LIMIT_FAILURES.RAW_BID_NTCE_NO],
-                        rawBidNtceOrd = row[BID_NOTICE_LICENSE_LIMIT_FAILURES.RAW_BID_NTCE_ORD],
-                    )
-                }
-        val failedPayloadKeys =
-            payloads
-                .filter { it.jobStatus == NaraSourcePayloadJobStatus.FAILED }
-                .map { FailureKey(it.id, it.rawBidNtceNo, it.rawBidNtceOrd) }
-        val allFailureKeys = failedPayloadKeys + failureKeys
-        val identified =
-            allFailureKeys
-                .mapNotNull { key ->
-                    if (key.rawBidNtceNo == null || key.rawBidNtceOrd == null) {
-                        null
-                    } else {
-                        noticeIdByKey[key.rawBidNtceNo to key.rawBidNtceOrd]
-                    }
-                }.toSet()
-        val partialFailureRows =
-            failureKeys.count { payloadById.getValue(it.sourcePayloadId).jobStatus == NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED }
-        val partialFailedWork =
-            payloads.filter { it.jobStatus == NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED }.sumOf(PayloadFact::failedItemCount)
-        val hasUnidentified =
-            allFailureKeys.any { key ->
-                key.rawBidNtceNo == null ||
-                    key.rawBidNtceOrd == null ||
-                    noticeIdByKey[key.rawBidNtceNo to key.rawBidNtceOrd] == null
-            } ||
-                partialFailedWork > partialFailureRows
-        return FailureEvidence(identified, hasUnidentified)
+                .fetch()
+                .groupBy { it[BID_NOTICE_LICENSE_LIMIT_FAILURES.SOURCE_PAYLOAD_ID]!! }
+        return sources.mapValues { (id, source) ->
+            val failureKeys =
+                rows[id].orEmpty().map {
+                    it[BID_NOTICE_LICENSE_LIMIT_FAILURES.RAW_BID_NTCE_NO] to it[BID_NOTICE_LICENSE_LIMIT_FAILURES.RAW_BID_NTCE_ORD]
+                } + if (source.status == "FAILED") listOf(source.rawKey) else emptyList()
+            failureKeys.mapNotNull { noticeIdByKey[it] }.toSet() to
+                (
+                    failureKeys.any { noticeIdByKey[it] == null } ||
+                        (source.status == "PARTIALLY_PROCESSED" && source.failedItemCount > rows[id].orEmpty().size)
+                )
+        }
     }
 
     private fun readCurrentStates(runNoticeIds: Set<Long>): CurrentStates {
@@ -420,48 +409,10 @@ class BidNoticeLicenseLimitCompletionEvidenceReader(
         return CurrentStates(publishedStates, publicationRunIds, attemptRunIds)
     }
 
-    /** 더 최신 실행이 이미 이번 시도나 공식 결과를 기록한 공고를 찾아 오래된 완료의 저장 대상에서 제외한다. */
-    private fun findStaleNoticeIds(
-        collectionRunId: Long,
-        runNoticeIds: Set<Long>,
-        states: CurrentStates,
-    ): Set<Long> {
-        val comparedRunIds = (states.publicationRunIds.values + states.attemptRunIds.values + collectionRunId).toSet()
-        val runOrders = readRunOrders(comparedRunIds)
-        val incoming = required(runOrders[collectionRunId], "현재 업종 completion run 순서를 찾을 수 없습니다.")
-        return runNoticeIds.filterTo(mutableSetOf()) { bidNoticeId ->
-            sequenceOf(states.publicationRunIds[bidNoticeId], states.attemptRunIds[bidNoticeId])
-                .filterNotNull()
-                .map { required(runOrders[it], "기존 업종 상태 run 순서를 찾을 수 없습니다. runId=$it") }
-                .any { it > incoming }
-        }
-    }
-
-    private fun readRunOrders(collectionRunIds: Set<Long>): Map<Long, CollectionRunOrder> =
-        dsl
-            .select(
-                NARA_COLLECTION_RUNS.ID,
-                NARA_COLLECTION_RUNS.WINDOW_END,
-                NARA_COLLECTION_RUNS.WINDOW_START,
-                NARA_COLLECTION_RUNS.STARTED_AT,
-            ).from(NARA_COLLECTION_RUNS)
-            .where(NARA_COLLECTION_RUNS.ID.`in`(collectionRunIds))
-            .and(NARA_COLLECTION_RUNS.DELETED_AT.isNull)
-            .fetchMap(
-                { required(it[NARA_COLLECTION_RUNS.ID], "수집 실행 ID가 없습니다.") },
-                {
-                    CollectionRunOrder(
-                        required(it[NARA_COLLECTION_RUNS.WINDOW_END], "수집 실행 windowEnd가 없습니다."),
-                        required(it[NARA_COLLECTION_RUNS.WINDOW_START], "수집 실행 windowStart가 없습니다."),
-                        required(it[NARA_COLLECTION_RUNS.STARTED_AT], "수집 실행 startedAt이 없습니다."),
-                        required(it[NARA_COLLECTION_RUNS.ID], "수집 실행 ID가 없습니다."),
-                    )
-                },
-            )
-
+    /** 저장된 작업 상태가 지원 enum인지 검증하고 손상은 내부 저장 오류로 거절한다. */
     private fun parseJobStatus(value: String): NaraSourcePayloadJobStatus =
         runCatching { NaraSourcePayloadJobStatus.valueOf(value) }
-            .getOrElse { persistenceError("지원하지 않는 업종 제한 Job 상태입니다. status=$value") }
+            .getOrElse { persistenceError("지원하지 않는 업종 원문 작업 상태입니다.") }
 
     private fun parsePublishedOutcome(value: String): BidNoticeEnrichmentStatus =
         runCatching { BidNoticeEnrichmentStatus.valueOf(value) }
@@ -515,39 +466,11 @@ class BidNoticeLicenseLimitCompletionEvidenceReader(
         val incompletePairs: Set<Pair<Long, Long>>,
     )
 
-    private data class FailureKey(
-        val sourcePayloadId: Long,
-        val rawBidNtceNo: String?,
-        val rawBidNtceOrd: String?,
-    )
-
-    private data class FailureEvidence(
-        val identifiedNoticeIds: Set<Long>,
-        val hasUnidentifiedFailure: Boolean,
-    )
-
     private data class CurrentStates(
         val publishedStates: Map<Long, BidNoticeRestrictionPublishedState>,
         val publicationRunIds: Map<Long, Long>,
         val attemptRunIds: Map<Long, Long>,
     )
-
-    private data class CollectionRunOrder(
-        val windowEnd: OffsetDateTime,
-        val windowStart: OffsetDateTime,
-        val startedAt: OffsetDateTime,
-        val collectionRunId: Long,
-    ) : Comparable<CollectionRunOrder> {
-        override fun compareTo(other: CollectionRunOrder): Int =
-            compareValuesBy(
-                this,
-                other,
-                CollectionRunOrder::windowEnd,
-                CollectionRunOrder::windowStart,
-                CollectionRunOrder::startedAt,
-                CollectionRunOrder::collectionRunId,
-            )
-    }
 
     private companion object {
         const val OPERATION = "LICENSE_LIMIT"

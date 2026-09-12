@@ -70,6 +70,8 @@ class BidNoticeResultSourcePayloadJobFinalizerTest {
             alertEventRecordingService,
             commandMapper,
             fingerprint,
+            kr.co.mate.mate_api.application.service.nara.sourcepayloadjob
+                .normalizationOnlyWriteGuard(),
         )
     private val json = JsonMapper.builder().build()
 

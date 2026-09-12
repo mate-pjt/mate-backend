@@ -22,6 +22,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -49,7 +50,15 @@ class NaraSourcePayloadJobClaimServiceTest {
             ),
         )
     private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneOffset.ofHours(9))
-    private val service = NaraSourcePayloadJobClaimService(port, policyRegistry, clock)
+    private val guard =
+        mock(NaraSourcePayloadJobWriteGuard::class.java) {
+            when (it.method.name) {
+                "beginClaim" -> mock(NaraSourcePayloadJobWriteContext.Legacy::class.java)
+                "verifyLockedClaim" -> it.arguments[1]
+                else -> null
+            }
+        }
+    private val service = NaraSourcePayloadJobClaimService(port, policyRegistry, clock, guard)
 
     @Test
     @DisplayName("Job 종류의 timeout과 최대 시도 횟수를 적용해 선점 command를 만든다")

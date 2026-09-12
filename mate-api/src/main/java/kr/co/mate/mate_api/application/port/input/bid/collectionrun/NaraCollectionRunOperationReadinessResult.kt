@@ -16,6 +16,7 @@ data class NaraCollectionRunOperationReadinessResult(
     val targetSummary: NaraCollectionRunTargetSummary?,
     val bidResultStage: NaraCollectionRunBidResultStage?,
     val readyToComplete: Boolean,
+    val coverage: kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoverageResult? = null,
 )
 
 /** BID_RESULT의 summary/detail 실행 단계를 명시적으로 전달한다. */

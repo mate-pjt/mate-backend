@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.Purchas
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobInsertCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
+import kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService
 import kr.co.mate.mate_api.application.service.bid.purchaseitem.event.BidNoticePurchaseItemSourcePayloadReceivedPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
@@ -40,9 +41,17 @@ class BidNoticePurchaseItemSourcePayloadIngestionService(
     private val jobPort: NaraSourcePayloadProcessingJobPort,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
+    private val fence: NaraRangeWriteFenceService,
 ) : BidNoticePurchaseItemSourcePayloadIngestionUseCase {
     @Transactional
     override fun ingest(command: BidNoticePurchaseItemSourcePayloadIngestCommand): BidNoticePurchaseItemSourcePayloadIngestResult {
+        val context = fence.beginForRun(command.collectionRunId, command.rangeOwnership, NaraCollectionRunOperation.PURCHASE_ITEM)
+        val result = ingestCurrent(command)
+        fence.verifyBeforeFinish(context)
+        return result
+    }
+
+    private fun ingestCurrent(command: BidNoticePurchaseItemSourcePayloadIngestCommand): BidNoticePurchaseItemSourcePayloadIngestResult {
         val metadata = validate(command)
         validateManualProcessingRight(command, metadata)
         val status = operationPort.lockForPayloadIngestion(command.collectionRunId, NaraCollectionRunOperation.PURCHASE_ITEM)

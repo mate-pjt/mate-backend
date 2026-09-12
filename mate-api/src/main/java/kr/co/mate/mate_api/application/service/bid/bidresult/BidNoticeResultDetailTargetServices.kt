@@ -13,6 +13,8 @@ import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultTar
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultUnresolvedTargetQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultFailureInsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
+import kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeWriteOwnership
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -27,9 +29,20 @@ class BidNoticeResultDetailTargetSnapshotService(
     private val port: BidNoticeResultDetailTargetSnapshotPort,
     private val policy: BidNoticeResultDetailTargetSelectionPolicy,
     private val clock: Clock,
+    private val fence: NaraRangeWriteFenceService,
 ) : BidNoticeResultDetailTargetSnapshotUseCase {
     @Transactional
-    override fun create(collectionRunId: Long): BidNoticeResultDetailTargetSnapshotResult {
+    override fun create(
+        collectionRunId: Long,
+        rangeOwnership: NaraRangeWriteOwnership?,
+    ): BidNoticeResultDetailTargetSnapshotResult {
+        val context = fence.beginForRun(collectionRunId, rangeOwnership, NaraCollectionRunOperation.BID_RESULT)
+        val result = createCurrent(collectionRunId)
+        fence.verifyBeforeFinish(context)
+        return result
+    }
+
+    private fun createCurrent(collectionRunId: Long): BidNoticeResultDetailTargetSnapshotResult {
         if (collectionRunId <= 0) invalidInput("collectionRunId는 양수여야 합니다.")
         val context = port.lockContext(collectionRunId) ?: invalidInput("활성 BID_RESULT Collection Run을 찾을 수 없습니다.")
         context.existingMarker?.let {
@@ -44,6 +57,7 @@ class BidNoticeResultDetailTargetSnapshotService(
             context.summaryTargets.map { it.outcome },
             context.recheckSelectedTargetCount,
             context.windowSummaryPageInvariantViolationCount,
+            context.initialSelectedTargetCount,
         )
         val targets = policy.select(collectionRunId, context.discoveries)
         if (targets.size > MAX_DETAIL_TARGET_COUNT) {
@@ -58,14 +72,20 @@ class BidNoticeResultDetailTargetSnapshotService(
         targetOutcomes: List<String>,
         recheckSelectedTargetCount: Int?,
         windowSummaryPageInvariantViolationCount: Long,
+        initialSelectedTargetCount: Int?,
     ) {
         if (jobStatuses.any { it !in TERMINAL_JOB_STATUSES }) conflict("BID_RESULT summary Job 처리가 아직 끝나지 않았습니다.")
         if (targetOutcomes.any { it == PENDING }) conflict("BID_RESULT summary target 원문이 아직 도착하지 않았습니다.")
-        if (jobStatuses.isEmpty() && targetOutcomes.isEmpty() && recheckSelectedTargetCount == null) {
+        if (jobStatuses.isEmpty() && targetOutcomes.isEmpty() && recheckSelectedTargetCount == null && initialSelectedTargetCount == null) {
             conflict("summary 실행 증거나 정상 무작업 recheck marker가 없습니다.")
         }
         if (recheckSelectedTargetCount != null && recheckSelectedTargetCount != targetOutcomes.size) {
             consistencyError("recheck marker count와 SUMMARY target 수가 일치하지 않습니다.")
+        }
+        if (initialSelectedTargetCount != null &&
+            (recheckSelectedTargetCount != null || initialSelectedTargetCount != targetOutcomes.size)
+        ) {
+            consistencyError("초기 SUMMARY marker count와 target 수 또는 선택 원인이 일치하지 않습니다.")
         }
         if (windowSummaryPageInvariantViolationCount > 0) {
             conflict("BID_RESULT Window summary page가 아직 완결되지 않았거나 최초 page와 일치하지 않습니다.")
@@ -146,9 +166,17 @@ class BidNoticeResultUnresolvedTargetQueryService(
 class BidNoticeResultTargetFailureReportService(
     private val operationPort: NaraCollectionRunOperationAcceptancePort,
     private val failurePort: BidNoticeResultTargetFailurePort,
+    private val fence: NaraRangeWriteFenceService,
 ) : BidNoticeResultTargetFailureReportUseCase {
     @Transactional
     override fun report(command: BidNoticeResultTargetFailureReportCommand): BidNoticeResultTargetFailureReportResult {
+        val context = fence.beginForRun(command.collectionRunId, command.rangeOwnership, NaraCollectionRunOperation.BID_RESULT)
+        val result = reportCurrent(command)
+        fence.verifyBeforeFinish(context)
+        return result
+    }
+
+    private fun reportCurrent(command: BidNoticeResultTargetFailureReportCommand): BidNoticeResultTargetFailureReportResult {
         validate(command)
         val operationStatus = operationPort.lockForPayloadIngestion(command.collectionRunId, NaraCollectionRunOperation.BID_RESULT)
         val target = failurePort.lockTarget(command.targetId) ?: invalidInput("BID_RESULT target을 찾을 수 없습니다.")
