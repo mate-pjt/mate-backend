@@ -4,11 +4,14 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeDis
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeDispatchAction
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeDispatchOutcome
 import kr.co.mate.mate_api.global.config.properties.AirflowProperties
+import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.exception.RuntimeFeatureErrorCode
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
 import java.time.Instant
@@ -27,6 +30,7 @@ class AirflowRangeCollectionClientTest {
                 Duration.ofSeconds(3),
                 Duration.ofSeconds(10),
                 0,
+                enabled = true,
             ),
         )
     private val work =
@@ -60,6 +64,31 @@ class AirflowRangeCollectionClientTest {
         assertThat(tree.path("conf").size()).isEqualTo(3)
         assertThat(tree.path("conf").path("requestId").isString).isTrue()
         assertThat(server.requestCount).isEqualTo(1)
+    }
+
+    @Test fun `disabled runtime rejects post and get without sending HTTP despite valid connection settings`() {
+        val disabledClient =
+            AirflowRangeCollectionClient(
+                AirflowProperties(
+                    baseUrl = server.url("/").toString(),
+                    manualDagId = "unused",
+                    purchaseItemManualDagId = "unused",
+                    authToken = "test-token",
+                    connectTimeout = Duration.ofSeconds(3),
+                    readTimeout = Duration.ofSeconds(10),
+                    retryDelay = 0,
+                    enabled = false,
+                ),
+            )
+        try {
+            for (action in listOf(NaraRangeDispatchAction.POST, NaraRangeDispatchAction.GET)) {
+                assertThat(assertThrows<MateException> { disabledClient.execute(work.copy(action = action)) }.errorCode)
+                    .isEqualTo(RuntimeFeatureErrorCode.MANUAL_COLLECTION_DISABLED)
+            }
+            assertThat(server.requestCount).isZero()
+        } finally {
+            disabledClient.close()
+        }
     }
 
     @Test fun `409 empty success malformed response and 404 never imply submission confirmation`() {

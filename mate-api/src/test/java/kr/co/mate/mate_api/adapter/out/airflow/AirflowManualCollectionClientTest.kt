@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.adapter.out.airflow
 
 import kr.co.mate.mate_api.global.config.properties.AirflowProperties
+import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.exception.RuntimeFeatureErrorCode
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.assertj.core.api.Assertions.assertThat
@@ -32,6 +34,7 @@ class AirflowManualCollectionClientTest {
         fun client(): AirflowManualCollectionClient =
             AirflowManualCollectionClient(
                 AirflowProperties(
+                    enabled = true,
                     baseUrl = server.url("/").toString().removeSuffix("/"),
                     manualDagId = "manual-base-amount",
                     purchaseItemManualDagId = "manual-purchase-item",
@@ -46,6 +49,7 @@ class AirflowManualCollectionClientTest {
         fun purchaseItemClient(): AirflowPurchaseItemManualCollectionClient =
             AirflowPurchaseItemManualCollectionClient(
                 AirflowProperties(
+                    enabled = true,
                     baseUrl = server.url("/").toString().removeSuffix("/"),
                     manualDagId = "manual-base-amount",
                     purchaseItemManualDagId = "manual-purchase-item",
@@ -186,10 +190,11 @@ class AirflowManualCollectionClientTest {
         val unavailable =
             AirflowPurchaseItemManualCollectionClient(
                 AirflowProperties(
+                    enabled = true,
                     baseUrl = "http://127.0.0.1:1",
                     manualDagId = "manual-base-amount",
                     purchaseItemManualDagId = "manual-purchase-item",
-                    authToken = "",
+                    authToken = "synthetic-token",
                     connectTimeout = Duration.ofMillis(100),
                     readTimeout = Duration.ofMillis(100),
                     retryDelay = 0,
@@ -201,6 +206,40 @@ class AirflowManualCollectionClientTest {
     }
 
     private fun requestsMade(): Int = server.requestCount - requestCountBefore
+
+    @Test
+    fun trigger_disabledWithoutCredentials_rejectsWithoutHttp() {
+        val properties = disabledProperties()
+        val disabled = AirflowManualCollectionClient(properties)
+        assertThatThrownBy { disabled.trigger(1L) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(RuntimeFeatureErrorCode.MANUAL_COLLECTION_DISABLED)
+            }
+        assertThat(requestsMade()).isZero()
+    }
+
+    @Test
+    fun purchaseItemTrigger_disabledWithoutCredentials_rejectsWithoutHttp() {
+        val properties = disabledProperties()
+        val disabled = AirflowPurchaseItemManualCollectionClient(properties)
+        assertThatThrownBy { disabled.trigger(1L, 1L) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(RuntimeFeatureErrorCode.MANUAL_COLLECTION_DISABLED)
+            }
+        assertThat(requestsMade()).isZero()
+    }
+
+    private fun disabledProperties() =
+        AirflowProperties(
+            enabled = false,
+            baseUrl = server.url("/").toString(),
+            authToken = "",
+            manualDagId = "manual-base-amount",
+            purchaseItemManualDagId = "manual-purchase-item",
+            connectTimeout = Duration.ofSeconds(1),
+            readTimeout = Duration.ofSeconds(1),
+            retryDelay = 0,
+        )
 
     companion object {
         private val server = MockWebServer().apply { start() }

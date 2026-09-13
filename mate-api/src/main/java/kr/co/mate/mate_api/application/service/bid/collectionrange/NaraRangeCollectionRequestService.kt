@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeReq
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeReservationPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeStoredRequest
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.command.NaraRangeRequestSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.ManualCollectionAvailabilityPort
 import kr.co.mate.mate_api.domain.bid.collectioncoverage.NaraCoverageInterval
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeAdmissionPolicy
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeRequestMode
@@ -32,9 +33,12 @@ class NaraRangeCollectionRequestService(
     private val scopes: NaraCoverageManagedScopePort,
     private val properties: NaraRangeCollectionProperties,
     private val clock: Clock,
+    private val availability: ManualCollectionAvailabilityPort,
 ) : NaraRangeCollectionCreateUseCase {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     override fun create(command: NaraRangeCreateCommand): NaraRangeRequestResult {
+        // 비활성 환경은 기존 요청 복원에도 DB를 읽지 않도록 접수의 첫 경계에서 거절한다.
+        availability.requireAvailable()
         validateBody(command)
         val reason = command.reason.trim()
         val hash =

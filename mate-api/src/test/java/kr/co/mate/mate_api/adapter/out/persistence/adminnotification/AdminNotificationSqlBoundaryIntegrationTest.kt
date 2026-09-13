@@ -25,7 +25,7 @@ import java.sql.SQLException
 import java.util.concurrent.TimeUnit
 
 @SpringBootTest
-@ActiveProfiles("local", "test")
+@ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class, AdminNotificationTestClockConfiguration::class)
 class AdminNotificationSqlBoundaryIntegrationTest {
     @Autowired private lateinit var sql: AdminNotificationSqlExecutor

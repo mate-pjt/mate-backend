@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurc
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionTerminalResult
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditFailureReason
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.ManualCollectionAvailabilityPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
@@ -56,6 +57,7 @@ class BidNoticePurchaseItemManualCollectionService(
     private val auditRecorder: AdminAuditEventRecorder,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
+    private val availability: ManualCollectionAvailabilityPort,
 ) : BidNoticePurchaseItemManualCollectionCreateUseCase,
     BidNoticePurchaseItemManualCollectionClaimUseCase,
     BidNoticePurchaseItemManualCollectionCompleteUseCase,
@@ -64,6 +66,8 @@ class BidNoticePurchaseItemManualCollectionService(
 
     @Transactional
     override fun create(command: BidNoticePurchaseItemManualCollectionCreateCommand): BidNoticePurchaseItemManualCollectionCreateResult {
+        // 테스트에서 전체 수집을 눌러도 run·target·job·이벤트가 남지 않도록 첫 단계에서 확인한다.
+        availability.requireAvailable()
         validateCreate(command)
         val key = command.idempotencyKey.trim()
         manualPort.lockIdempotencyKey(key)

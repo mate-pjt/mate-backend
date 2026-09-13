@@ -1,0 +1,201 @@
+package kr.co.mate.mate_api.global.config.runtime
+
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
+
+@ExtendWith(OutputCaptureExtension::class)
+class RuntimeParameterStoreConfigDataTest {
+    @ParameterizedTest
+    @ValueSource(strings = ["dev", "prod"])
+    fun `server config loads every SSM page without dropping classpath imports`(profile: String) {
+        SsmConfigDataTestSupport(profile).use { fixture ->
+            fixture.run().use { context ->
+                val environment = context.environment
+                assertThat(environment.getProperty("spring.datasource.password"))
+                    .isEqualTo(fixture.values["spring.datasource.password"])
+                assertThat(environment.getProperty("mate.internal-api.ingestion-token")).isEqualTo("operations-token")
+                assertThat(environment.getProperty("spring.mail.properties.mail.smtp.connectiontimeout")).isEqualTo("5000")
+                assertThat(environment.getProperty("spring.jooq.sql-dialect")).isEqualTo("postgres")
+                assertThat(environment.getProperty("spring.flyway.enabled")).isEqualTo("false")
+                assertThat(environment.propertySources.map { it.name })
+                    .anyMatch { it.contains("application-db.yml") }
+                    .anyMatch { it.contains("application-api.yml") }
+                    .anyMatch { it.contains("application-mail.yml") }
+            }
+            assertThat(fixture.requests).hasSizeGreaterThanOrEqualTo(3)
+            assertThat(fixture.requests.drop(1)).anyMatch { it.contains("\"NextToken\":") }
+            assertThat(fixture.requests).allSatisfy { request ->
+                assertThat(request).contains("\"Path\":\"${fixture.path}\"", "\"WithDecryption\":true")
+            }
+        }
+    }
+
+    @Test
+    fun `Mac environment URL wins while remote credentials remain unchanged`() {
+        SsmConfigDataTestSupport().use { fixture ->
+            val url = "jdbc:postgresql://vm.test.invalid:5432/mate_test"
+            fixture.run(environmentVariables = mapOf("SPRING_DATASOURCE_URL" to url)).use { context ->
+                assertThat(context.environment.getProperty("spring.datasource.url")).isEqualTo(url)
+                assertThat(context.environment.getProperty("spring.datasource.username")).isEqualTo("mate_test_app")
+                assertThat(context.environment.getProperty("spring.datasource.password"))
+                    .isEqualTo(fixture.values["spring.datasource.password"])
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["\${known}", "\${missing}", "\\\${known}", "\${outer:\${known}}", "\${unfinished", "\${known} and \${unfinished"],
+    )
+    fun `remote password remains literal rather than becoming a Spring placeholder`(password: String) {
+        SsmConfigDataTestSupport().use { fixture ->
+            fixture.values["spring.datasource.password"] = password
+            fixture.values["mate.literal-probe.password"] = password
+            fixture.run(LiteralBindingConfiguration::class.java, properties = listOf("known=WRONG-INTERPOLATED-VALUE")).use { context ->
+                assertThat(context.environment.getProperty("spring.datasource.password")).isEqualTo(password)
+                assertThat(context.getBean(LiteralProbeProperties::class.java).password).isEqualTo(password)
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", " ", "\n\t"])
+    fun `blank remote password fails even when a valid execution override exists`(blank: String) {
+        SsmConfigDataTestSupport().use { fixture ->
+            fixture.values["spring.datasource.password"] = blank
+            assertThatThrownBy {
+                fixture.run(environmentVariables = mapOf("SPRING_DATASOURCE_PASSWORD" to "synthetic-override")).close()
+            }.hasStackTraceContaining("spring.datasource.password")
+        }
+    }
+
+    @Test
+    fun `missing remote password is not hidden by an execution override`() {
+        SsmConfigDataTestSupport().use { fixture ->
+            fixture.values.remove("spring.datasource.password")
+            assertThatThrownBy {
+                fixture.run(environmentVariables = mapOf("SPRING_DATASOURCE_PASSWORD" to "synthetic-override")).close()
+            }.hasStackTraceContaining("spring.datasource.password")
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "spring.config.import", "spring.profiles.active", "spring.flyway.enabled", "logging.level.root",
+            "management.endpoints.web.exposure.include", "mate.runtime.mailpit.host", "spring.datasource.hikari.jdbc-url",
+            "Spring.datasource.password", "mate/runtime/mailpit/host", "mate.run-time.scheduling-enabled",
+            "mate.runtime", "mate.api.air-flow.enabled",
+        ],
+    )
+    fun `remote bootstrap or safety policy keys are rejected before registration`(
+        key: String,
+        output: CapturedOutput,
+    ) {
+        SsmConfigDataTestSupport().use { fixture ->
+            fixture.values[key] = "SECRET-REMOTE-POLICY-PAYLOAD"
+            assertThatThrownBy { fixture.run().close() }
+                .hasStackTraceContaining("Parameter Store")
+                .isInstanceOfSatisfying(Throwable::class.java) {
+                    assertThat(it.stackTraceToString()).doesNotContain("SECRET-REMOTE-POLICY-PAYLOAD")
+                }
+            assertThat(output.all).doesNotContain("SECRET-REMOTE-POLICY-PAYLOAD")
+        }
+    }
+
+    @Test
+    fun `SSM access denied fails closed without leaking AWS response in cause or logs`(output: CapturedOutput) {
+        SsmConfigDataTestSupport(
+            failureBody = """{"__type":"AccessDeniedException","message":"SECRET-AWS-ERROR-PAYLOAD"}""",
+        ).use { fixture ->
+            assertThatThrownBy { fixture.run().close() }
+                .hasStackTraceContaining("Parameter Store")
+                .isInstanceOfSatisfying(Throwable::class.java) {
+                    assertThat(it.stackTraceToString()).doesNotContain("SECRET-AWS-ERROR-PAYLOAD")
+                }
+            assertThat(output.all).doesNotContain("SECRET-AWS-ERROR-PAYLOAD")
+        }
+    }
+
+    @Test
+    fun `empty SSM path cannot start a server`() {
+        SsmConfigDataTestSupport(values = linkedMapOf()).use { fixture ->
+            assertThatThrownBy { fixture.run().close() }.isInstanceOf(IllegalStateException::class.java)
+        }
+    }
+
+    @Test
+    fun `parameter returned outside requested path is rejected`() {
+        SsmConfigDataTestSupport(responseMutation = { response ->
+            response["Parameters"] =
+                listOf(mapOf("Name" to "/other/backend/mate.token", "Value" to "SECRET-OUTSIDE-PREFIX", "Type" to "SecureString"))
+        }).use { fixture ->
+            assertThatThrownBy { fixture.run().close() }
+                .isInstanceOfSatisfying(Throwable::class.java) {
+                    assertThat(it.stackTraceToString()).doesNotContain("SECRET-OUTSIDE-PREFIX")
+                }
+        }
+    }
+
+    @Test
+    fun `SSM service 500 body is not printed`(output: CapturedOutput) {
+        SsmConfigDataTestSupport(
+            failureBody = """{"__type":"InternalServerError","message":"SECRET-SSM-500-BODY"}""",
+            responseStatus = 500,
+        ).use { fixture ->
+            assertThatThrownBy { fixture.run().close() }
+                .isInstanceOfSatisfying(Throwable::class.java) {
+                    assertThat(it.stackTraceToString()).doesNotContain("SECRET-SSM-500-BODY")
+                }
+            assertThat(output.all).doesNotContain("SECRET-SSM-500-BODY")
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "spring.datasource.hikari.jdbc-url",
+            "spring.datasource.hikari.username",
+            "spring.datasource.hikari.data-source-properties.user",
+            "spring.datasource.hikari.jdbcUrl",
+            "spring.datasource.hikari.dataSourceProperties.user",
+        ],
+    )
+    fun `Hikari execution aliases cannot replace guarded DB connection`(key: String) {
+        SsmConfigDataTestSupport().use { fixture ->
+            assertThatThrownBy { fixture.run(properties = listOf("$key=SECRET-DB-OVERRIDE")).close() }
+                .isInstanceOfSatisfying(Throwable::class.java) {
+                    assertThat(it.stackTraceToString()).doesNotContain("SECRET-DB-OVERRIDE")
+                }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["local", "test"])
+    fun `non server profiles never request SSM`(profile: String) {
+        SsmConfigDataTestSupport().use { fixture ->
+            fixture.run(activeProfiles = arrayOf(profile)).use { context ->
+                assertThat(context.environment.propertySources.map { it.name }).noneMatch { it.startsWith("aws-parameterstore:") }
+            }
+            assertThat(fixture.requests).isEmpty()
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @EnableConfigurationProperties(LiteralProbeProperties::class)
+    class LiteralBindingConfiguration
+
+    @ConfigurationProperties("mate.literal-probe")
+    class LiteralProbeProperties(
+        val password: String,
+    )
+}

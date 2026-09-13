@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNotice
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionNotice
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionPendingRecord
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.ManualCollectionAvailabilityPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.result.NaraCollectionRunOperationSaveResult
@@ -21,6 +22,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationSta
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.exception.RuntimeFeatureErrorCode
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -57,7 +59,31 @@ class BidNoticeBaseAmountManualCollectionServiceTest {
                 mock(AdminAuditEventRecorder::class.java),
                 eventPublisher,
                 clock,
+                ManualCollectionAvailabilityPort {},
             )
+    }
+
+    @Test
+    fun create_disabledEnvironment_rejectsBeforeAnyDatabaseOrEventInteraction() {
+        val manualPort = mock(BidNoticeBaseAmountManualCollectionPort::class.java)
+        val runPort = mock(NaraCollectionRunPort::class.java)
+        val audit = mock(AdminAuditEventRecorder::class.java)
+        val events = mock(ApplicationEventPublisher::class.java)
+        val disabled =
+            BidNoticeBaseAmountManualCollectionService(
+                manualPort,
+                runPort,
+                BidNoticeBaseAmountBusinessTypePolicy(),
+                audit,
+                events,
+                clock,
+                ManualCollectionAvailabilityPort { throw MateException(RuntimeFeatureErrorCode.MANUAL_COLLECTION_DISABLED) },
+            )
+
+        val error = assertThrows<MateException> { disabled.create(command()) }
+
+        assertThat(error.errorCode).isEqualTo(RuntimeFeatureErrorCode.MANUAL_COLLECTION_DISABLED)
+        org.mockito.Mockito.verifyNoInteractions(manualPort, runPort, audit, events)
     }
 
     @DisplayName("신규 수동 요청은 Backend UUID Run key와 canonical 원문 key를 사용하고 commit event를 발행한다")

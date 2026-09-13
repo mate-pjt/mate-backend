@@ -45,6 +45,10 @@ val jooqCodegenSourceSet =
 
 dependencies {
     implementation(platform("software.amazon.awssdk:bom:2.49.6"))
+    implementation(platform("io.awspring.cloud:spring-cloud-aws-dependencies:4.0.2"))
+    implementation("io.awspring.cloud:spring-cloud-aws-starter-parameter-store")
+    // aws login으로 생성한 login_session을 SDK 기본 인증 체인에서 읽는다.
+    implementation("software.amazon.awssdk:signin")
     implementation("software.amazon.awssdk:s3")
     implementation("software.amazon.awssdk:auth")
     implementation("org.springframework.boot:spring-boot-micrometer-tracing-brave")

@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurc
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemManualCollectionFailureOrigin
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditFailureReason
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.ManualCollectionAvailabilityPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationFailureSaveCommand
@@ -37,6 +38,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationSta
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.exception.RuntimeFeatureErrorCode
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
@@ -71,7 +73,29 @@ class BidNoticePurchaseItemManualCollectionServiceTest {
             auditRecorder,
             eventPublisher,
             CLOCK,
+            ManualCollectionAvailabilityPort {},
         )
+
+    @Test
+    fun create_disabledEnvironment_rejectsBeforeAnyDatabaseOrEventInteraction() {
+        val disabled =
+            BidNoticePurchaseItemManualCollectionService(
+                manualPort,
+                collectionPort,
+                runPort,
+                operationPublicationCoordinator,
+                auditRecorder,
+                eventPublisher,
+                CLOCK,
+                ManualCollectionAvailabilityPort { throw MateException(RuntimeFeatureErrorCode.MANUAL_COLLECTION_DISABLED) },
+            )
+
+        assertThatThrownBy { disabled.create(createCommand()) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(RuntimeFeatureErrorCode.MANUAL_COLLECTION_DISABLED)
+            }
+        verifyNoInteractions(manualPort, collectionPort, runPort, operationPublicationCoordinator, auditRecorder, eventPublisher)
+    }
 
     @Test
     @DisplayName("신규 물품 공고 요청은 독립 Run과 target을 만들고 감사·비동기 이벤트를 남긴다")

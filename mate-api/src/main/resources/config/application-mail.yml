@@ -34,20 +34,16 @@ spring:
     activate:
       on-profile: dev
   mail:
-    host: ${MAIL_HOST}
-    port: ${MAIL_PORT:587}
-    username: ${MAIL_USERNAME}
-    password: ${MAIL_PASSWORD}
+    port: 1025
     properties:
       mail:
         smtp:
-          auth: true
-          connectiontimeout: ${MAIL_CONNECTION_TIMEOUT:5000}
-          timeout: ${MAIL_READ_TIMEOUT:5000}
-          writetimeout: ${MAIL_WRITE_TIMEOUT:5000}
+          auth: false
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
           starttls:
-            enable: true
-            required: true
+            enable: false
 management:
   endpoint:
     health:
@@ -59,13 +55,6 @@ management:
   health:
     mail:
       enabled: true
-mate:
-  notification-email:
-    from: ${MATE_NOTIFICATION_EMAIL_FROM}
-    verification-key: ${MATE_NOTIFICATION_EMAIL_VERIFICATION_KEY}
-  company-membership:
-    invitation-mail:
-      from: ${MATE_INVITATION_MAIL_FROM}
 
 ---
 spring:
@@ -73,10 +62,7 @@ spring:
     activate:
       on-profile: prod
   mail:
-    host: ${MAIL_HOST}
-    port: ${MAIL_PORT:587}
-    username: ${MAIL_USERNAME}
-    password: ${MAIL_PASSWORD}
+    port: 587
     properties:
       mail:
         smtp:
@@ -98,13 +84,6 @@ management:
   health:
     mail:
       enabled: true
-mate:
-  notification-email:
-    from: ${MATE_NOTIFICATION_EMAIL_FROM}
-    verification-key: ${MATE_NOTIFICATION_EMAIL_VERIFICATION_KEY}
-  company-membership:
-    invitation-mail:
-      from: ${MATE_INVITATION_MAIL_FROM}
 
 ---
 spring:

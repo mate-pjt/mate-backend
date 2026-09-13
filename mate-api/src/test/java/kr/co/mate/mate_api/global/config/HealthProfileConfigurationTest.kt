@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.global.config
 
 import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
+import kr.co.mate.mate_api.global.config.runtime.SsmConfigDataTestSupport
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.boot.WebApplicationType
@@ -25,6 +26,7 @@ import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
+import org.springframework.context.event.ContextClosedEvent
 import org.springframework.core.env.Environment
 import org.springframework.mail.javamail.JavaMailSenderImpl
 
@@ -56,12 +58,8 @@ class HealthProfileConfigurationTest {
     fun `prod binds internal token and protected generic SMTP health group`() {
         runContext(
             "prod",
-            "MATE_BACKEND_INGESTION_TOKEN=operations-token",
             "MATE_INTERNAL_API_TOKEN_REQUIRED=true",
-            "MAIL_HOST=smtp.test.invalid",
-            "MAIL_PORT=2465",
-            "MAIL_USERNAME=smtp-user",
-            "MAIL_PASSWORD=smtp-password",
+            "spring.mail.port=2465",
         ).use { context ->
             val properties =
                 org.springframework.boot.context.properties.bind.Binder
@@ -121,12 +119,36 @@ class HealthProfileConfigurationTest {
     private fun runContext(
         profile: String,
         vararg properties: String,
-    ): ConfigurableApplicationContext =
-        SpringApplicationBuilder(ProfileHealthTestConfiguration::class.java)
+    ): ConfigurableApplicationContext {
+        if (profile == "prod" || profile == "dev") {
+            val fixture = SsmConfigDataTestSupport(profile)
+            try {
+                return fixture.run(ProfileHealthTestConfiguration::class.java, properties.toList()).also { context ->
+                    context.addApplicationListener { event -> if (event is ContextClosedEvent) fixture.close() }
+                }
+            } catch (failure: Throwable) {
+                fixture.close()
+                throw failure
+            }
+        }
+        return SpringApplicationBuilder(ProfileHealthTestConfiguration::class.java)
             .web(WebApplicationType.NONE)
             .profiles(profile)
             .logStartupInfo(false)
             .run(*properties.map { "--$it" }.toTypedArray())
+    }
+
+    @Test
+    fun `dev Mailpit retains protected SMTP health group without production credentials`() {
+        runContext("dev").use { context ->
+            assertThat(context.getBean(MailProperties::class.java).host).isEqualTo("mailpit.test.invalid")
+            assertThat(context.getBean(MailProperties::class.java).username).isNullOrEmpty()
+            assertThat(context.getBean(MailProperties::class.java).password).isNullOrEmpty()
+            assertThat(context.getBeansOfType(MailHealthIndicator::class.java)).hasSize(1)
+            assertThat(context.getBean(HealthEndpointGroups::class.java).names)
+                .containsExactlyInAnyOrder("liveness", "readiness", "mail")
+        }
+    }
 }
 
 @TestConfiguration(proxyBeanMethods = false)

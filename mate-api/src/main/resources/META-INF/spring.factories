@@ -1,0 +1,3 @@
+org.springframework.boot.bootstrap.BootstrapRegistryInitializer=kr.co.mate.mate_api.global.config.runtime.ParameterStoreBootstrap
+org.springframework.boot.EnvironmentPostProcessor=kr.co.mate.mate_api.global.config.runtime.RuntimeConfigurationEnvironmentPostProcessor
+org.springframework.boot.diagnostics.FailureAnalyzer=kr.co.mate.mate_api.global.config.runtime.RuntimeConfigurationBindingFailureAnalyzer

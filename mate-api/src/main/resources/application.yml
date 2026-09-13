@@ -2,6 +2,13 @@ spring:
   application:
     name: mate-api
 
+  cloud:
+    aws:
+      region:
+        static: ap-northeast-2
+      parameterstore:
+        enabled: false
+
   jooq:
     sql-dialect: postgres
 
@@ -47,3 +54,25 @@ logging:
     org.springframework.messaging.simp.stomp.StompDecoder: OFF
     org.springframework.web.SimpLogging: OFF
     org.springframework.web.socket.messaging.StompSubProtocolHandler: OFF
+
+---
+spring:
+  config:
+    activate:
+      on-profile: dev
+    import: "aws-parameterstore:/mate/test/backend/"
+  cloud:
+    aws:
+      parameterstore:
+        enabled: true
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+    import: "aws-parameterstore:/mate/prod/backend/"
+  cloud:
+    aws:
+      parameterstore:
+        enabled: true
