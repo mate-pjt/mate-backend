@@ -44,15 +44,17 @@ class CompanyMergeFinalizeWriter(
     private val invitations: CompanyMembershipInvitationPort,
     private val membershipTransfer: CompanyMergeMembershipTransferWriter,
     private val manualSettingsTransfer: CompanyMergeManualSettingsTransferWriter,
+    private val cleanupRegistration: FinalizedCompanyMergeCleanupRegistrationWriter,
 ) {
     private val finalizePolicy = CompanyMergeFinalizePolicy()
 
     /**
-     * 호출 adapter의 transaction 안에서 회사·case를 잠그고 이전 writer와 최종 저장을 조율한다.
+     * 호출 adapter의 transaction 안에서 회사·case를 잠그고 이전 writer와 최종 저장 및 성공 정리 등록을 조율한다.
      *
      * @param command 잠글 인증 회사와 case, 검토자, 기대 revision 및 완료 시각
      * @return 쓰기 전 충돌 또는 저장된 완료 revision. 완료 case는 기존 결과를 반환한다.
      * @throws MateException 쓰기 실패나 최종 관리자 검사 실패. 호출 transaction까지 전파해 전체를 되돌린다.
+     * @throws RuntimeException 성공 정리 등록 실패도 같은 transaction의 이전·소속·최종 저장을 모두 되돌린다.
      */
     fun finalize(command: FinalizeCompanyMergePersistenceCommand): CompanyMergePersistenceOutcome {
         // case를 먼저 읽어 잠가야 할 인증 회사와 원본 회사 ID를 확정한다.
@@ -228,6 +230,8 @@ class CompanyMergeFinalizeWriter(
         if (memberships.countActiveAdmins(command.verifiedCompanyId) < 1) {
             throw MateException(CompanyMembershipErrorCode.LAST_ADMIN_REQUIRED)
         }
+        // 성공과 원본 정리 예약을 함께 저장하여 commit 이후 정리 실패가 이전 결과를 되돌리지 않게 한다.
+        if (crossCompany) cleanupRegistration.register(command.caseId, requireNotNull(case.sourceCompanyId), now)
         return CompanyMergePersistenceOutcome.Success(command.caseId, command.expectedRevision + 1L)
     }
 
