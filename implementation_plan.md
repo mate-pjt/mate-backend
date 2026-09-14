@@ -83,6 +83,10 @@ step 1 자체 점검: scope/의존 방향/예외 원문 비노출/단일 JDBC �
 
 ## 비범위·위험·인계
 
+## 추가 step: discovery-service-coverage (2026-09-14 승인)
+
+CI 34824064335의 일반·마이그레이션·build 통과 뒤 최신 main에서 추가된 `DiscoverFinalizedCompanyMergeCleanupService` 직접 검증 공백(라인 75%)을 보완한다. 승인 범위는 신규 동일 이름 ServiceTest와 계획이며 production·coverage 기준·제외·기존 assertion은 변경하지 않는다. 고정 Clock의 offset/nanosecond와 limit 정확 전달·호출 1회·등록 건수 0/양수 보존·동일 예외 전파를 검증했다. 첫 집중 실행은 일반 interface를 lambda로 만든 fixture 컴파일 오류로 실패하여 명시 object override로 정정했다. session 85808의 동일 집중 검증이 exit 0, 35초에 끝났고 실제 XML 신규 2개+구조 19개 총 21개 모두 통과했다. 해당 클래스 JaCoCo는 LINE 4/4, INSTRUCTION 20/20, METHOD 2/2이다. 승인범위·시험계약·검증무결성 self-audit PASS, production 변경 없음으로 함수 문서 N/A. 최종 CI와 PR 반영은 총괄 책임이며 focused 통과를 전체 검증 통과로 간주하지 않는다.
+
 AWS/VM/infra repo 변경, 비밀값 조회·생성, DB schema/비즈니스 정책 변경, Airflow/AI/Backend 배포는 하지 않는다. MAT-181 추가 scheduler는 이 branch에 없으므로 merge 시 공통 guard 적용을 확인한다. 모든 Gradle은 .agents/bin/gradle-safe 공통 lock을 사용한다. step 완료 후 승인을 만료시키고 총괄에게 결과를 보고한다. 모든 production 함수의 한국어 계약 주석, 책임 응집도와 보안 경계를 self-audit한다. 최종 full test/review/inspect 및 장기 문서 갱신 여부는 독립 단계에 인계한다.
 
 ## step 2 self-audit 초안 — 완료 판정 아님
