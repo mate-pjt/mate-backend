@@ -17,8 +17,10 @@ fun interface NaraRangeCollectionCreateUseCase {
      * 확인된 계획을 접수하고 실제 그룹 범위를 같은 transaction에 예약·관리 등록한다.
      * @param command UUID 요청 키, 업무 본문, 일회성 확인과 인증된 service actor다.
      * @return 같은 키·본문은 최초 접수 결과다. NO_ACTION도 실제 request 식별자를 갖는다.
-     * @throws kr.co.mate.mate_api.global.exception.MateException key 본문 충돌은 현재 계획보다 우선한다.
-     * 신규만 비활성/TTL/계획 변경/실행 불가/주체별 접수 제한을 검사한다. 일부 접수는 원선택 전체 성공이 아니다.
+     * @throws kr.co.mate.mate_api.global.exception.MateException 외부 수집이 비활성인 실행 환경은 RT001로
+     * 기존 요청 조회와 접수·예약·관리 범위 저장 전에 거절한다. 테스트 환경의 수집 접수가 남지 않게 하며 같은 키 재요청도 포함한다.
+     * 실행 허용 환경에서는 key 본문 충돌이 현재 계획보다 우선한다.
+     * 신규만 범위 기능 비활성/TTL/계획 변경/실행 불가/주체별 접수 제한을 검사한다. 일부 접수는 원선택 전체 성공이 아니다.
      */
     fun create(command: NaraRangeCreateCommand): NaraRangeRequestResult
 }

@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid.collectionrange
 
+import kr.co.mate.mate_api.adapter.out.airflow.AirflowAvailabilityAdapter
 import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeCreateCommand
 import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangePreviewConfirmation
 import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeRequestResult
@@ -11,6 +12,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeReq
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeReservationPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeStoredRequest
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.command.NaraRangeRequestSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.ManualCollectionAvailabilityPort
 import kr.co.mate.mate_api.domain.bid.collectioncoverage.NaraCollectionCoverageGroup
 import kr.co.mate.mate_api.domain.bid.collectioncoverage.NaraCoverageInterval
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangePlanningSnapshot
@@ -21,13 +23,18 @@ import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeRequestStatus
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeSelection
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
+import kr.co.mate.mate_api.global.config.properties.AirflowProperties
 import kr.co.mate.mate_api.global.config.properties.NaraRangeCollectionProperties
 import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.exception.NaraRangeCollectionErrorCode
+import kr.co.mate.mate_api.global.exception.RuntimeFeatureErrorCode
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verifyNoInteractions
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -149,8 +156,59 @@ class NaraRangeCollectionRequestServiceTest {
             }
         }
 
-    private fun service(properties: NaraRangeCollectionProperties = NaraRangeCollectionProperties(true)) =
-        NaraRangeCollectionRequestService(reservations, lookup, snapshots, scopes, properties, clock)
+    private fun service(
+        properties: NaraRangeCollectionProperties = NaraRangeCollectionProperties(true),
+        availability: ManualCollectionAvailabilityPort = ManualCollectionAvailabilityPort {},
+    ) = NaraRangeCollectionRequestService(reservations, lookup, snapshots, scopes, properties, clock, availability)
+
+    private fun disabledAvailability() =
+        AirflowAvailabilityAdapter(
+            AirflowProperties(
+                manualDagId = "unused",
+                purchaseItemManualDagId = "unused",
+                connectTimeout = Duration.ofSeconds(3),
+                readTimeout = Duration.ofSeconds(10),
+                retryDelay = 0,
+                enabled = false,
+            ),
+        )
+
+    @Test fun `disabled runtime rejects a new request before reading or writing any collection state`() {
+        val blockedReservations = mock(NaraRangeReservationPort::class.java)
+        val blockedLookup = mock(NaraRangeRequestLookupPort::class.java)
+        val blockedSnapshots = mock(NaraRangePlanningSnapshotPort::class.java)
+        val blockedScopes = mock(NaraCoverageManagedScopePort::class.java)
+        val denied =
+            NaraRangeCollectionRequestService(
+                blockedReservations,
+                blockedLookup,
+                blockedSnapshots,
+                blockedScopes,
+                NaraRangeCollectionProperties(true),
+                clock,
+                disabledAvailability(),
+            )
+
+        assertThat(assertThrows<MateException> { denied.create(command) }.errorCode)
+            .isEqualTo(RuntimeFeatureErrorCode.MANUAL_COLLECTION_DISABLED)
+        verifyNoInteractions(blockedReservations, blockedLookup, blockedSnapshots, blockedScopes)
+        assertThat(calls).isEmpty()
+        assertThat(stored).isNull()
+        assertThat(queueDeadline).isNull()
+        assertThat(scopeWindow).isNull()
+    }
+
+    @Test fun `disabled runtime rejects the same request before looking up its committed result`() {
+        service().create(command)
+        val original = stored
+        calls.clear()
+        val denied = service(availability = disabledAvailability())
+
+        assertThat(assertThrows<MateException> { denied.create(command) }.errorCode)
+            .isEqualTo(RuntimeFeatureErrorCode.MANUAL_COLLECTION_DISABLED)
+        assertThat(calls).isEmpty()
+        assertThat(stored).isSameAs(original)
+    }
 
     @Test fun `same key same normalized body restores before disabled expiry and quota`() {
         val first = service().create(command)

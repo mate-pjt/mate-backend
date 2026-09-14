@@ -22,6 +22,7 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollecti
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunCreateUseCase
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeAttemptPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeReservationPort
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.ManualCollectionAvailabilityPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeAttemptService
 import kr.co.mate.mate_api.domain.bid.collectioncoverage.NaraCollectionCoverageGroup
@@ -75,6 +76,9 @@ import java.util.concurrent.atomic.AtomicReference
 class NaraRangeAttemptBindingIntegrationTest {
     // 수동 worker·복구 쿼리 검증은 유지하고 cleanup과 경합하는 자율 스케줄러만 격리한다.
     @MockitoBean private lateinit var recoveryScheduler: NaraSourcePayloadJobRecoveryScheduler
+
+    // DB 접수·예약 계약은 허용된 실행 조건으로 검증하고 비활성 경계는 별도 회귀에서 검사한다.
+    @MockitoBean private lateinit var collectionAvailability: ManualCollectionAvailabilityPort
 
     @Autowired private lateinit var create: NaraRangeCollectionCreateUseCase
 

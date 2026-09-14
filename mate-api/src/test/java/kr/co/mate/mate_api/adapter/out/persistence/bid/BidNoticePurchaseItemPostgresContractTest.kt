@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditEventAppend
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditEventAppendPort
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditResult
 import kr.co.mate.mate_api.application.port.out.adminaudit.AdminAuditTargetType
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.ManualCollectionAvailabilityPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunOperationCompleteSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
@@ -123,6 +124,10 @@ class BidNoticePurchaseItemPostgresContractTest {
 
     @MockitoBean
     private lateinit var manualTriggerPort: BidNoticePurchaseItemManualCollectionTriggerPort
+
+    // 이 테스트는 DB 계약만 검증하며, 실행 차단 정책은 별도 런타임 안전성 테스트에서 검증한다.
+    @MockitoBean
+    private lateinit var manualCollectionAvailabilityPort: ManualCollectionAvailabilityPort
 
     @Autowired
     private lateinit var jdbc: JdbcTemplate

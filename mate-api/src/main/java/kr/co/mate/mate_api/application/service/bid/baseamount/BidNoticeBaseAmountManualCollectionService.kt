@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAm
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountManualCollectionPort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountManualCollectionInsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountManualCollectionRecord
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.ManualCollectionAvailabilityPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.command.NaraCollectionRunSaveCommand
 import kr.co.mate.mate_api.application.service.adminaudit.AdminAuditEventRecorder
@@ -39,11 +40,14 @@ class BidNoticeBaseAmountManualCollectionService(
     private val auditRecorder: AdminAuditEventRecorder,
     private val eventPublisher: ApplicationEventPublisher,
     private val clock: Clock,
+    private val availability: ManualCollectionAvailabilityPort,
 ) : BidNoticeBaseAmountManualCollectionCreateUseCase,
     BidNoticeBaseAmountManualCollectionPendingUseCase,
     BidNoticeBaseAmountManualCollectionClaimUseCase {
     @Transactional
     override fun create(command: BidNoticeBaseAmountManualCollectionCreateCommand): BidNoticeBaseAmountManualCollectionCreateResult {
+        // 외부 실행을 금지한 환경에서는 대기 작업이나 감사 기록을 만들기 전에 거절한다.
+        availability.requireAvailable()
         command.validate()
         val idempotencyKey = command.idempotencyKey.trim()
         manualCollectionPort.lockIdempotencyKey(idempotencyKey)

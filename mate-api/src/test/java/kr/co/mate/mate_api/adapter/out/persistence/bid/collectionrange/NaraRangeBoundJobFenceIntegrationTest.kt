@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeC
 import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangeDetailQuery
 import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangePreviewCommand
 import kr.co.mate.mate_api.application.port.input.bid.collectionrange.NaraRangePreviewConfirmation
+import kr.co.mate.mate_api.application.port.out.bid.collectionrun.ManualCollectionAvailabilityPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.NaraSourcePayloadProcessingJobPort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobClaimCommand
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.NaraSourcePayloadJobCompleteCommand
@@ -260,6 +261,9 @@ class NaraRangeBoundJobFenceIntegrationTest : NaraRangeBoundJobIntegrationSuppor
 abstract class NaraRangeBoundJobIntegrationSupport {
     // 수동 worker·복구 쿼리 검증은 유지하고 cleanup과 경합하는 자율 스케줄러만 격리한다.
     @MockitoBean private lateinit var recoveryScheduler: NaraSourcePayloadJobRecoveryScheduler
+
+    // DB 접수·예약 계약은 허용된 실행 조건으로 검증하고 비활성 경계는 별도 회귀에서 검사한다.
+    @MockitoBean private lateinit var collectionAvailability: ManualCollectionAvailabilityPort
 
     @Autowired protected lateinit var create: NaraRangeCollectionCreateUseCase
 

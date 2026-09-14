@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference
 class AirflowRangeCollectionClient(
     properties: AirflowProperties,
 ) : NaraRangeDispatchPort {
+    private val availability = AirflowAvailabilityAdapter(properties)
     private val baseUrl = properties.baseUrl.trimEnd('/')
     private val authToken = properties.authToken
     private val mapper = JsonMapper.builder().build()
@@ -46,6 +47,8 @@ class AirflowRangeCollectionClient(
         }
 
     override fun execute(work: NaraRangeDispatchWork): NaraRangeDispatchOutcome {
+        // 복구·재확인 경로도 HTTP 요청을 만들기 전에 실행 환경의 외부 호출 제한을 적용한다.
+        availability.requireAvailable()
         val expected =
             mapOf(
                 "requestId" to work.requestId.toString(),

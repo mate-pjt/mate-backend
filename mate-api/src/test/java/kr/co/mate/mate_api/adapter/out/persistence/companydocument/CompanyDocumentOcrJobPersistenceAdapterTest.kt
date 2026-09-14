@@ -20,6 +20,7 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentS
 import kr.co.mate.mate_api.application.port.out.companydocument.CompleteCompanyDocumentManagedCleanupCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.CompleteCompanyDocumentOcrCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.CompleteCompanyDocumentPromotionReconciliationCommand
+import kr.co.mate.mate_api.application.port.out.companydocument.CompleteCompanyDocumentSourceCleanupCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.FailCompanyDocumentOcrCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.FindCompanyDocumentProcessingCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.ManagedCompanyDocumentObject
@@ -475,6 +476,69 @@ class CompanyDocumentOcrJobPersistenceAdapterTest {
         jdbcTemplate.update("DELETE FROM company_document_ocr_jobs WHERE id=?", claim.identity.jobId)
 
         assertThat(rowCount("company_document_managed_promotions", ids.versionId)).isZero()
+    }
+
+    @Test
+    fun `원본 cleanup은 pending의 정확한 저장 identity만 한 번 완료하고 완료 뒤에는 조회하지 않는다`() {
+        assertThat(cleanupAdapter.findNextPendingSourceCleanup()).isNull()
+        val claim = requireNotNull(claim(NOW, LEASE_ONE))
+        assertThat(adapter.completeSuccess(successCommand(claim, LEASE_ONE, NOW.plusSeconds(2))))
+            .isEqualTo(CompanyDocumentOcrCompletionOutcome.APPLIED)
+
+        val cleanup = requireNotNull(cleanupAdapter.findNextPendingSourceCleanup())
+        val location =
+            CompanyDocumentStorageLocation(
+                "private-bucket",
+                "quarantine/company-documents/2026/08/${ids.documentId}/${ids.versionId}",
+            )
+        val version = requireNotNull(CompanyDocumentStorageVersionId.from("source-version"))
+        assertThat(cleanup.documentId).isEqualTo(ids.documentId)
+        assertThat(cleanup.versionId).isEqualTo(ids.versionId)
+        assertThat(cleanup.storageLocation).isEqualTo(location)
+        assertThat(cleanup.storageVersionId).isEqualTo(version)
+
+        val staleCommands =
+            listOf(
+                CompleteCompanyDocumentSourceCleanupCommand(UUID.randomUUID(), location, version),
+                CompleteCompanyDocumentSourceCleanupCommand(
+                    ids.versionId,
+                    CompanyDocumentStorageLocation("stale-bucket", location.key),
+                    version,
+                ),
+                CompleteCompanyDocumentSourceCleanupCommand(
+                    ids.versionId,
+                    CompanyDocumentStorageLocation(location.bucket, "quarantine/company-documents/stale"),
+                    version,
+                ),
+                CompleteCompanyDocumentSourceCleanupCommand(
+                    ids.versionId,
+                    location,
+                    requireNotNull(CompanyDocumentStorageVersionId.from("stale-source-version")),
+                ),
+            )
+        staleCommands.forEach { stale ->
+            assertThat(cleanupAdapter.completeSourceCleanup(stale)).isFalse()
+            assertThat(
+                jdbcTemplate.queryForObject(
+                    "SELECT source_cleanup_pending FROM company_document_versions WHERE id=?",
+                    Boolean::class.java,
+                    ids.versionId,
+                ),
+            ).isTrue()
+            assertThat(cleanupAdapter.findNextPendingSourceCleanup()?.versionId).isEqualTo(ids.versionId)
+        }
+
+        val exact = CompleteCompanyDocumentSourceCleanupCommand(ids.versionId, location, version)
+        assertThat(cleanupAdapter.completeSourceCleanup(exact)).isTrue()
+        assertThat(cleanupAdapter.completeSourceCleanup(exact)).isFalse()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT source_cleanup_pending FROM company_document_versions WHERE id=?",
+                Boolean::class.java,
+                ids.versionId,
+            ),
+        ).isFalse()
+        assertThat(cleanupAdapter.findNextPendingSourceCleanup()).isNull()
     }
 
     @Test

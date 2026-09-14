@@ -25,6 +25,8 @@ interface NaraRangeDispatchPort {
      * 명시적 권한/입력 거절이나 다른 실행 identity 응답은 REJECTED다.
      * 응답 body까지 15초, 연결 3초, 읽기 무응답 10초, body 256KiB를 넘기면 취소하여 UNKNOWN을 반환한다.
      * @throws IllegalArgumentException ID가 양수가 아니거나 결정적 DAG 실행 ID와 맞지 않으면 HTTP 전에 거절한다.
+     * @throws kr.co.mate.mate_api.global.exception.MateException 외부 수집 비활성 환경에서는 제출과 기존 실행 확인 모두
+     * HTTP 요청 전에 RT001로 거절한다. 이 정책 거절은 전송 결과 UNKNOWN으로 바꾸지 않는다.
      */
     fun execute(work: NaraRangeDispatchWork): NaraRangeDispatchOutcome
 }

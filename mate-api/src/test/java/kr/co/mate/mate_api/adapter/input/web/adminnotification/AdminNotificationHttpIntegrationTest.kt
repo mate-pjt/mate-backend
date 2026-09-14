@@ -54,10 +54,14 @@ import java.util.UUID
         "mate.internal-api.ingestion-token=mat181-synthetic-internal",
         "mate.internal-api.token-required=true",
         "logging.config=classpath:logback-spring.xml",
+        // 실행 프로필은 test 하나로 두고 local과 같은 관찰 레벨에서 로그 비노출을 검증한다.
+        "logging.level.root=INFO",
+        "logging.level.kr.co.mate=DEBUG",
+        "logging.level.org.jooq.tools.LoggerListener=INFO",
     ],
 )
 @AutoConfigureMockMvc
-@ActiveProfiles("local", "test")
+@ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class, AdminNotificationTestClockConfiguration::class)
 class AdminNotificationHttpIntegrationTest {
     @Autowired private lateinit var mvc: MockMvc
@@ -338,7 +342,7 @@ class AdminNotificationHttpIntegrationTest {
     }
 
     @Test
-    fun privacy_actualLocalDefaults_hideQueryDtoAndExistingNotificationBody() {
+    fun privacy_localEquivalentLevels_hideQueryDtoAndExistingNotificationBody() {
         val root = org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME) as ch.qos.logback.classic.Logger
         val jooq = org.slf4j.LoggerFactory.getLogger("org.jooq.tools.LoggerListener") as ch.qos.logback.classic.Logger
         val app = org.slf4j.LoggerFactory.getLogger("kr.co.mate") as ch.qos.logback.classic.Logger

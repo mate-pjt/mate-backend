@@ -8,7 +8,14 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import java.util.UUID
 
+/** 외부 구매품목 수집이 허용된 환경에서 운영자의 수동 요청을 접수한다. */
 fun interface BidNoticePurchaseItemManualCollectionCreateUseCase {
+    /**
+     * 수동 수집을 접수하거나 같은 멱등 요청의 기존 결과를 반환한다.
+     * @param command 물품 공고와 운영자·멱등 요청 식별자
+     * @return 새 요청 또는 같은 요청의 기존 실행 정보
+     * @throws kr.co.mate.mate_api.global.exception.MateException 비활성 환경이면 RT001로 거절하며 DB·감사·이벤트를 변경하지 않는다
+     */
     fun create(command: BidNoticePurchaseItemManualCollectionCreateCommand): BidNoticePurchaseItemManualCollectionCreateResult
 }
 

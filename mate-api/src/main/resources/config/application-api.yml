@@ -13,6 +13,8 @@ spring:
 mate:
   admin-notification:
     scheduler-enabled: ${MATE_ADMIN_NOTIFICATION_SCHEDULER_ENABLED:true}
+  runtime:
+    scheduling-enabled: false
   matched-bid-email:
     # 공개 시각 writer와 migration 배포 확인 후 명시적으로 활성화한다.
     scheduler-enabled: ${MATE_MATCHED_BID_EMAIL_SCHEDULER_ENABLED:false}
@@ -163,13 +165,14 @@ mate:
   api:
     nara-market:
       base-url: https://apis.data.go.kr/1230000
-      service-key: ${NARA_MARKET_SERVICE_KEY:test-key}
+      service-key: ${NARA_MARKET_SERVICE_KEY:}
       page-size: 100
     airflow:
-      base-url: ${MATE_AIRFLOW_BASE_URL:http://localhost:8081}
+      enabled: false
+      base-url: ""
       manual-dag-id: ${MATE_AIRFLOW_MANUAL_DAG_ID:mate-base-amount-manual}
       purchase-item-manual-dag-id: ${MATE_AIRFLOW_PURCHASE_ITEM_MANUAL_DAG_ID:nara_bid_notice_purchase_item_manual}
-      auth-token: ${MATE_AIRFLOW_AUTH_TOKEN:}
+      auth-token: ""
       connect-timeout: ${MATE_AIRFLOW_CONNECT_TIMEOUT:3s}
       read-timeout: ${MATE_AIRFLOW_READ_TIMEOUT:10s}
       retry-delay: ${MATE_AIRFLOW_RETRY_DELAY:500}
@@ -230,6 +233,9 @@ spring:
 server:
   forward-headers-strategy: none
 mate:
+  api:
+    nara-market:
+      service-key: ${NARA_MARKET_SERVICE_KEY:test-key}
   business-verification:
     nts:
       service-key: ${NTS_SERVICE_KEY:${NARA_SERVICE_KEY:}}
@@ -275,6 +281,9 @@ mate:
     scheduler-enabled: false
   matched-bid-email:
     scheduler-enabled: false
+  api:
+    nara-market:
+      service-key: test-key
   bid-deadline-reminder:
     scheduler-enabled: false
   company-merge:
@@ -343,30 +352,22 @@ server:
       protocol-header: X-Forwarded-Proto
       internal-proxies: ${MATE_TRUSTED_PROXY_CIDRS:}
 mate:
-  business-verification:
-    nts:
-      service-key: ${NTS_SERVICE_KEY}
-    nara:
-      service-key: ${NARA_SERVICE_KEY}
   company-document:
-    ocr:
-      base-url: ${MATE_COMPANY_DOCUMENT_OCR_BASE_URL}
-      internal-token: ${MATE_COMPANY_DOCUMENT_OCR_INTERNAL_TOKEN}
     storage:
-      bucket: ${MATE_COMPANY_DOCUMENT_BUCKET}
       sse-required: true
   auth:
     http:
-      frontend-origin: ${MATE_FRONTEND_ORIGIN}
       forwarded-headers-enabled: true
       trusted-proxy-cidrs: ${MATE_TRUSTED_PROXY_CIDRS:}
-    google:
-      client-id: ${MATE_AUTH_GOOGLE_CLIENT_ID}
-      client-secret: ${MATE_AUTH_GOOGLE_CLIENT_SECRET}
-      redirect-uri: ${MATE_AUTH_GOOGLE_REDIRECT_URI}
-    oauth-security:
-      encryption-key: ${MATE_AUTH_OAUTH_ENCRYPTION_KEY}
-  jwt:
-    current-key:
-      id: ${MATE_AUTH_JWT_CURRENT_KEY_ID}
-      base64-key: ${MATE_AUTH_JWT_CURRENT_BASE64_KEY}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+mate:
+  runtime:
+    scheduling-enabled: true
+  api:
+    airflow:
+      enabled: true

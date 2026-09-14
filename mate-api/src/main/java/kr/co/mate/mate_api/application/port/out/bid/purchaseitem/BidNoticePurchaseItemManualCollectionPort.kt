@@ -128,6 +128,12 @@ data class PurchaseItemManualTriggerSubmission(
 )
 
 fun interface BidNoticePurchaseItemManualCollectionTriggerPort {
+    /**
+     * commit된 구매품목 요청의 제출 회차를 외부 실행기에 전달한다. 비활성 환경이면 외부 요청 없이 RT001로 거절한다.
+     * @param requestId commit된 수동 요청 식별자
+     * @param triggerGeneration 지난 재시도와 구분하는 현재 제출 회차
+     * @throws kr.co.mate.mate_api.global.exception.MateException 런타임에서 외부 실행을 금지한 경우
+     */
     fun trigger(
         requestId: Long,
         triggerGeneration: Long,

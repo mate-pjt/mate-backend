@@ -8,6 +8,12 @@ import java.util.UUID
 
 /** 운영자의 기초금액/A 일회성 수집 요청을 생성하는 application 진입점이다. */
 fun interface BidNoticeBaseAmountManualCollectionCreateUseCase {
+    /**
+     * 허용된 실행 환경에서만 수동 수집 요청을 만들거나 기존 멱등 요청을 반환한다.
+     * @param command 수집 대상과 운영자·멱등 요청 식별자
+     * @return 새 요청 또는 동일 요청의 기존 실행 정보
+     * @throws kr.co.mate.mate_api.global.exception.MateException 비활성 환경이면 RT001로 거절하며 DB·감사·이벤트를 변경하지 않는다
+     */
     fun create(command: BidNoticeBaseAmountManualCollectionCreateCommand): BidNoticeBaseAmountManualCollectionCreateResult
 }
 

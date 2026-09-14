@@ -1,144 +1,123 @@
 ---
 status: approved
 readiness: ready
-active_track: MAT-227-finalized-source-cleanup
-linear_issue: MAT-227
+active_track: MAT-216-parameter-store-runtime
+linear_issue: MAT-216
 repository: mate-backend
-parent_issue: MAT-207
+parent_issue: none
 ---
 
-# MAT-227 합치기 성공 후 원본 자료 정리와 과거 완료 건 소급 처리
+# MAT-216 Spring Parameter Store 직접 연동과 테스트 환경 안전 경계
 
-## 범위 원천과 승인 상태
+## 승인 근거와 경계
 
-실행 범위 원천은 [Linear MAT-227](https://linear.app/mate-pjt/issue/MAT-227)의 goal, done_when, non_goals, allowed_files, risk_checks, validation_commands다. 이 문서는 그 계약을 구현으로 옮기는 방법이며 같은 필드를 별도 범위 원천으로 복제하지 않는다.
+2026-09-08 사용자는 부모 대화에서 설계를 승인하고 “너가 서브에이전트한테 리뷰하고 피드백하면서 진행해”라고 세부 구현 전략·step 리뷰를 총괄에게 위임했다. 총괄은 아래 전체 2-step 전략과 첫 config-data-foundation step을 승인했다. step 2는 step 1 결과 리뷰 후 별도 승인한다. commit/push/PR/merge는 구현 담당 권한 밖이다.
 
-2026-09-10 사용자는 기존 구성원별 승인, 수동 자료 묶음 TRANSFER/SKIP, 문서 이전 없음이라는 구조 유지에 동의했다. 성공 후 원본 잔여 자료 정리, 성공 이력 보존, 정리만 재시도하는 원칙과 과거 FINALIZED 건 포함에도 동의했다. 구현 계획서 제시 후 사용자가 2026-09-10 “whgdk”(좋아)로 계획과 구현 시작에 동의했다. 승인된 범위의 상세 구현·검증은 총괄의 단계별 피드백과 내부 서브에이전트로 진행한다. 코드·운영 데이터 변경이나 삭제를 실행한 상태가 아니다.
+전용 worktree mate-backend-mat216, branch codex/MAT-216-parameter-store-runtime, 기준 origin/main cdb16f0. 기본 저장소 MAT-181 변경은 포함하거나 수정하지 않는다. 이 worktree의 MAT-210 계획만 이번 승인 계획으로 대체한다. Linear MAT-216 본문 및 2026-09-08 부모 승인 댓글이 범위 원천이며 최신 사용자 합의가 과거 임시 필수값 목록보다 우선한다.
 
-최초 구현 기준은 main 18b57a20e298ceb3b9701ebdad411d2ffac43055였으며, 2026-09-13 사용자 승인으로 최신 origin/main 6616a104e8259848f40325d4de0293637f781baa를 fast-forward 통합했다. 현재 검증 기준은 6616a104e8259848f40325d4de0293637f781baa와 MAT-227 미커밋 변경이다. 완료된 MAT-201 checkout을 재사용해 codex/MAT-227-finalized-source-cleanup branch를 만들었다. 새 worktree나 사용자에게 보이는 별도 task는 만들지 않았다.
+## 합의한 동작
 
-## 확인된 구조와 설계 결정
+- 공유 개발(dev)과 VM 테스트는 /mate/test/backend/, 운영(prod)은 /mate/prod/backend/를 Spring Config Data로 직접 읽는다. local은 독립 개발, test는 자동화 테스트로 보존하고 AWS를 읽지 않는다.
+- Spring dotted 속성명으로 직접 바인딩한다. Mac은 SPRING_DATASOURCE_URL로 VM 테스트 DB 주소만 덮어쓴다. AWS 인증은 SDK 기본 체인(aws login, credential_process)을 사용한다. Python 로더·장기키·동적 reload는 도입하지 않는다.
+- 필수 경로/설정 누락과 접근 거부는 시작 실패다. 값·토큰·자격증명을 오류에 노출하지 않는다. dev는 mate_test/mate_test_app, prod는 mate_prod/mate_prod_app 및 verify-full을 검사하되 이는 물리 DB 격리를 대체하지 않는다.
+- 자동화 테스트는 실제 AWS/RDS 없이 가짜 설정과 격리된 의존 서비스를 사용한다.
+- local/dev/test의 외부 메일 전달과 자동 스케줄러/Airflow 우회를 차단한다. 공유 dev 메일은 VM Mailpit으로만 전달하며 실제 설치는 infra 범위다. 비활성 Airflow와 Mailpit SMTP에는 운영 자격증명을 요구하지 않는다.
+- 전역 스케줄러 스위치와 기존 개별 스위치를 함께 적용한다. Airflow 비활성 요청은 HTTP·DB run/job/event 생성 전에 명확히 거절한다.
 
-현재 CompanyMergeFinalizeWriter는 CROSS_COMPANY의 검토 대상 소속을 종료하고 승인자 소속과 허용된 수동 값을 인증 회사에 반영한 뒤 source.deleted_at과 FINALIZED를 저장한다. 원본 문서 purge와 잔여 자료 정리 job은 만들지 않는다.
+## step 1: config-data-foundation (승인됨)
 
-기존 CompanyMergeCleanupStartAdapter와 CompanyMergeCleanupPersistenceAdapter는 삭제 확정 사건을 CLEANUP_PENDING → CLEANUP_COMPLETED로 처리한다. V95 제약은 FINALIZED와 cleanup 시각의 혼용을 금지한다. 이 경로를 성공 사건에 그대로 적용하지 않는다.
+예상 파일: build.gradle.kts, application.yml 및 config/application-{db,mail,api}.yml, global/config/runtime 하위 bootstrap 검증 클래스, META-INF 등록, Backend 실행 문서.
 
-성공 후 정리는 별도 영속 job과 worker로 처리한다. 기존 삭제 worker가 새 작업을 잘못 claim하지 않으며 FINALIZED 상태·시각·처리자·적용 인원·revision을 변경하지 않는다. 문서 예약, 문서 저장소 purge, 소유 DB 데이터 삭제라는 하위 기능은 재사용한다. 기존 HTTP endpoint, 요청/응답 DTO, 권한 판단, 소속 반영 정책 변경은 없다.
+Boot4 호환 Spring Cloud AWS4 BOM/starter를 추가하되 기존 SDK BOM2.49.6은 호환될 경우 유지한다. ConfigData credentials 생성 시점과 일반 AWS Bean 생성 시점 차이를 공식 문서·SDK 코드로 확인한다. dev/prod 중간 placeholder 제거 및 환경변수 우선순위를 검증한다. 필수값은 환경·기능별로 판단하고 DB URL의 중복 query·credential override·multi-host 우회를 검사한다. 금지 bootstrap key는 이미 import한 뒤 막았다고 주장하지 않고 ConfigData 등록 전 방어와 infra 쓰기권한을 구분한다. 만능 설정 엔진은 만들지 않는다.
 
-## 데이터의 처리 의미
+검증: .agents/bin/gradle-safe compileKotlin, 기존 설정 focused test, dependencyInsight 및 격리된 진단. 실제 credentials와 원격 AWS 호출은 사용하지 않는다. 설정값을 담을 수 있는 예외 원인을 그대로 연결하지 않는다.
 
-| 데이터 | 최종화에서 처리 | 성공 후 정리에서 처리 |
-| --- | --- | --- |
-| 승인된 구성원 | 인증 회사 새 소속과 승인한 권한·직급 반영 | target 소속·권한·직급 보존 |
-| 원본 소속·직급·권한 | 기존 정책대로 소속 종료 | 이력 행 보존, LEFT/REMOVED 재작성 금지 |
-| 수동 업종·시공능력·인증 현재값·희망 금액 | 기존 TRANSFER/SKIP 및 target 기존 값 우선 | 원본 잔여 값·관련 이력/근거만 기존 purger 목록으로 제거 |
-| 원본 회사 상세값 | 원본 회사 사용 불가 | 대표자명·로고·주소·규모·설립연도·웹사이트·전화·지역·희망 금액 제거; 회사 식별 tombstone 유지 |
-| 원본 문서 | 이전하지 않음 | 다른 회사 참조가 없는 원본 문서의 version·저장소 객체·기존 파생 자료를 기존 purge 경로로 제거 |
-| 원본 회사 변경안·소속 신청·소속 변경 요청·초대 관련 데이터 | 기존 최종화 동작 유지 | CompanyMergeOwnedDataPurger가 이미 명시한 목록만 삭제 |
-| Account, 합치기 결정·적용 연결, 이의제기·운영 판정 등 감사 기록 | 보존 | 보존 |
-| 외부 수집 원문, 인증 회사 공식 정보·인증 문서 | 이전 계약 유지 | 이 작업의 삭제 대상에서 제외 |
+## step 2: test-side-effect-boundary (승인됨, 검증 중)
 
-문서 목록·작업 목록에 없는 테이블을 일괄 cascade 삭제하지 않는다. company row 자체를 DELETE하지 않는다. 사용자 입력 회사 자료의 수정 이력은 기존 purger 대상이고 합치기·이의제기 감사 이력과 구별한다. 문서 PURGED tombstone과 정리 job은 완료 증거로 남긴다.
+2026-09-09 총괄이 step 1 리뷰 후 이 step을 승인했다. 예상 파일: SchedulerConfig, AirflowProperties/클라이언트 및 수동 수집 서비스·port·오류, 메일 안전 설정 클래스, 프로필 YAML. Airflow 서비스 create 진입에서 저장 전에 거부하고 adapter에서도 HTTP 전 방어한다. SchedulerConfig 전체 예약 등록을 조건화하되 일반 요청과 실시간 알림 lifecycle은 유지한다. Mailpit endpoint는 실제 IP를 하드코드하지 않고 신뢰된 배포 입력으로 제한하며 SSM에서 안전정책을 변경하지 못하도록 한다.
 
-## 책임과 의존 방향
+리뷰 보완도 동일 step으로 승인됐다: 예약 키의 Spring relaxed 이름 차단, SSM 원문의 placeholder를 원격 응답에 한정한 공식 escape로 보존, dev/prod Flyway false 및 별도 migration 계약, dev SMTP health 유지, 합법적 보조 프로필 허용, dev/prod 공식 BindHandlerAdvisor와 marker 전용 FailureAnalyzer를 통한 값 없는 오류. 독립 테스트에서 발견한 SDK modeled exception 타입 제약에 따라 오류 subtype을 유지하는 toBuilder 정리도 승인됐다. test 파일은 독립 담당만 수정한다.
 
-이름은 구현 시 기존 convention에 맞추되 책임은 다음처럼 분리한다.
+검증: 기존 scheduler/airflow/mail focused test와 compile. 독립 test 담당이 no-HTTP/no-write, 프로필 격리, 잘못된 설정 반례를 검증한다.
 
-- domain/companymerge: FinalizedCompanyMergeCleanupPolicy가 삭제 가능 사건/원본 조건과 결과 코드를 판단한다. 기존 CompanyMergeCleanupRetryPolicy의 backoff를 재사용한다.
-- application/port/input/companymerge: DiscoverFinalizedCompanyMergeCleanupUseCase.discoverBatch(limit), ProcessFinalizedCompanyMergeCleanupUseCase.processNext()를 정의한다.
-- application/port/out/companymerge: 등록/탐색 port, claim/prepare/complete/retry port와 plain command/result/claim 모델을 둔다. claim은 jobId, caseId, sourceCompanyId, leaseOwner, attemptCount, leaseUntil을 포함한다.
-- application/service/companymerge: 주입 Clock으로 시각을 제공하고 한 번의 batch/attempt 및 결과별 재시도를 조율한다. jOOQ record나 저장소 key를 input 경계에 노출하지 않는다.
-- adapter/input/scheduler/companymerge: 독립 설정 prefix mate.company-merge.finalized-cleanup, 고유 ShedLock 이름으로 탐색/처리를 호출한다. 주기는 기존 1분 관례, batch는 유한한 기본값 100으로 시작하고 매 tick 최대 등록/처리량을 제한한다. 최종값과 enable 설정은 구현 테스트로 검증한다.
-- adapter/out/persistence/companymerge: 신규 FinalizedCompanyMergeCleanupRegistrationWriter, discovery adapter, persistence adapter가 각각 원자적 등록, 과거 탐색, 상태별 DB 작업을 담당한다.
-- CompanyMergeFinalizeWriter: 최종화의 모든 검증/이전/최소 관리자 검사가 성공한 transaction 안에서 새 job 등록만 추가한다. 실제 파일 삭제는 호출하지 않는다.
-- CompanyMergeDocumentCleanupWriter와 CompanyMergeOwnedDataPurger는 명시적 원본 회사 범위를 유지해 재사용한다. 원본 상세값 제거는 별도 작은 writer로 분리하거나 기존 retirement의 해당 동작만 추출한다. retire 전체를 재호출하지 않는다.
+## step 1 실행 근거 (2026-09-08)
 
-## 신규 스키마
+- dependencyInsight: Cloud AWS 4.0.2의 SDK 2.42.36 제약보다 기존 AWS SDK 2.49.6이 선택되어 auth/ssm/signin을 같은 버전으로 유지한다. 공식 AWS Java 문서와 2.49.6 ProfileCredentialsUtils 소스에서 login_session→signin 모듈, credential_process 분기를 확인했다.
+- compileKotlin 성공. Hikari driver 속성 우회 검사 추가 뒤 Binder nullable Map 오류 1건을 isNullOrEmpty로 수정하고 동일 집중 검증을 통과했다.
+- PropertiesBindingTest 25, LocalDatabaseConfigurationTest 4, JwtPropertiesTest 2, harness ArchitectureTest 19: 총 50개 실패/오류 0.
+- /private/tmp/mat216-config-probe.Nkiryp의 throwaway fake SsmClient 진단으로 dev/prod SpringApplication ConfigData 로딩, dotted key, 한글/개행 보존, classpath import 유지와 dev 실행 URL 우선순위를 확인했다. 금지 bootstrap 키를 응답 단계에서 거부했다. 실제 AWS/DB 네트워크 client는 사용하지 않았다.
+- ktlintMainSourceSetCheck 성공, git diff --check 성공. 기존 Kotlin/플러그인 deprecated warning은 범위 밖으로 유지했다.
+- 기존 prod profile을 쓰는 HealthProfileConfigurationTest/ForwardedHeaderProfileConfigurationTest는 현재 가짜 env placeholder 방식이다. 원격 호출 없이 독립 test 단계에서 fake SSM fixture로 정렬해야 하므로 수정 없이 실행하지 않았다. 실제 로그인/VM 세션·SSM/RDS 검증은 미수행이다.
 
-새 additive Flyway migration으로 company_merge_finalized_cleanup_jobs를 만든다. migration 버전은 구현 시작 시 main의 최신 번호를 확인해 선택한다. 이전 migration을 수정하지 않고 jOOQ는 공식 생성 절차를 사용한다.
+step 1 자체 점검: scope/의존 방향/예외 원문 비노출/단일 JDBC 형태/ConfigData 등록 전 키 제한 PASS. 원격 응답 정책, DB URL 해석, 환경 최종값 검증은 별도 책임 클래스로 분리했다. 공개 callback initialize/beforeExecution/modifyResponse/modifyException/getOrder/postProcessEnvironment 및 validate에는 한국어 입력·반환·실패 계약을 적용했다. private allowedKey/requiredValue/validateKey는 정책·보안 이유 주석, valid는 단순 검사 위임으로 별도 KDoc 생략. 전체 slice 완료/audit는 step 2와 독립 검증 후 수행한다.
 
-- id PK, case_id UNIQUE FK(RESTRICT), source_company_id UNIQUE FK(RESTRICT).
-- state: PENDING, PROCESSING, RETRY_WAIT, COMPLETED. retry 사유는 안전한 enum/code로 기록한다.
-- attempt_count, next_attempt_at, lease_owner, lease_until, last_started_at, last_failed_at, last_failure_code, completed_at, created_at, updated_at.
-- documents_scheduled_at: 최초 문서 예약 완료를 증명하며 재실행 시 기존 문서 lease/attempt를 초기화하지 않는다.
-- lifecycle CHECK는 기존 job의 시각·lease·종료 제약 수준으로 둔다. retry는 lease를 해제하고 미래 next_attempt_at을 갖는다. 완료는 문서 예약 이후, attempt 시작 이후여야 한다.
-- due/만료 lease 조회용 index, case/source uniqueness로 신규/소급 중복을 방지한다. 오래된 구버전 cleanup worker는 이 테이블을 조회하지 않는다.
-- 사건의 기존 cleanup_started_at/cleanup_completed_at 필드와 V95의 FINALIZED 제약은 바꾸지 않는다.
+## 추가 step: range-runtime-boundary (2026-09-13 승인)
 
-## 신규 최종화와 소급 탐색
+최신 main `6616a10` 반영 후 사용자는 Admin이 연결한 테스트 백엔드에서는 자동·수동 수집 모두 차단하고 운영 백엔드는 기존 권한·설정에 따라 허용하도록 확정했다. 총괄은 범위 수집 접수 서비스와 Airflow 범위 클라이언트에 기존 공통 정책을 적용하는 단일 step을 승인했다.
 
-신규 최종화는 기존 회사 ID 정렬 잠금 → 사건 → 소속/결정 검증 → 이전 → FINALIZED → 최소 관리자 검사 → job 등록을 같은 transaction으로 수행한다. job 등록 실패는 전체 rollback한다. FINALIZED 재요청은 저장된 성공 결과를 반환하며 데이터 이전을 다시 하지 않는다. 구버전이나 과거 코드가 남긴 job 없는 성공 건은 탐색기가 보완한다.
+승인 범위는 `NaraRangeCollectionRequestService`, `AirflowRangeCollectionClient`, 소유 input/output port 계약, 해당 unit/HTTP 회귀 및 기존 범위 수집 DB fixture 6파일이다. 서비스는 기존 요청 조회보다 먼저 거절하고 adapter는 POST/GET 모두 HTTP 전에 RT001을 그대로 전달한다. 허용 환경의 멱등성·예약·시간 제한·응답 판정은 유지한다. DB fixture의 정책 mock은 실제 영속성 검증을 위한 허용 조건이며 별도 회귀에서 real availability adapter의 거절과 저장소 무상호작용·HTTP 0건을 검증한다.
 
-소급 탐색은 CROSS_COMPANY, FINALIZED, source != target, 원본 deleted_at 존재, 신규 job 없음, 기존 삭제 job 없음인 건을 ID 순서로 유한 batch 조회한다. 각 건은 별도 짧은 transaction에서 관련 회사 ID 정렬 → 사건 잠금 뒤 조건을 재검사하고 등록한다. FK/UNIQUE 충돌은 동일 소유 job인지 구분하며 다른 사건의 job을 덮어쓰지 않는다. source 기준 기존 job도 조회 조건에서 제외해 같은 충돌 후보가 batch를 영구 점유하지 않는다. 후보를 SQL 한 번으로 전부 삭제하거나 Flyway 안에서 파일을 삭제하지 않는다.
+전체 QC session 31344 자연종료 후에만 이 step 편집을 시작했다. 해당 QC에서 확인된 `local,test` 혼합 프로필 fixture 실패는 이 step 범위가 아니며 자동 수정하지 않는다. 집중검증 후 독립 리뷰를 요청하며 전체 재실행·commit·PR은 총괄에 인계한다.
 
-등록은 삭제 실행이 아니다. 현재 소속/identity/문서 관계 등 추가 검사는 실행 직전 수행하며 부적합 건은 job의 RETRY_WAIT와 사유로 남겨 정상 후속 job을 진행한다. 과거 target 회사가 이후 다시 합쳐졌다는 이유만으로 무조건 제외하지 않는다. 삭제하려는 source가 현재 사용되지 않고 보호할 다른 회사 자료를 건드리지 않는지가 기준이다.
+추가 step 검증 완료: session 79153의 scoped ktlintFormat 및 범위 수집 service/HTTP/PostgreSQL 집중 테스트가 2분 48초에 exit 0으로 끝났다. 실제 XML 202개 중 201개 통과, 기존 opt-in Python HTTP 1개 생략, 실패·오류 0이다. 구조 검사 19개와 서비스 8개, HTTP 6개가 포함된다. 독립 리뷰에서 R1 해결과 기존 assertion 유지가 확인됐고 신규 finding은 없었다. 이번 step self-audit는 승인계약·책임·의존·데이터·실패·프레임워크·주석·검증 무결성 모두 PASS다. 공개 계약을 소유 input/output port에 갱신하고 구현 override 두 개에는 검사 순서의 한국어 이유 주석을 남겼다. 기존 full QC 실패와 전체 slice 최종 검증은 별도 인계하며 PR 준비 완료를 주장하지 않는다.
 
-## 처리 단계와 transaction
+## 추가 step: admin-notification-test-profile (2026-09-13 승인)
 
-1. Claim: job만 짧게 FOR UPDATE SKIP LOCKED로 claim한다. 기존 retry 정책과 5분 lease 관례를 따르고 transaction을 끝낸 뒤 다음 단계로 간다.
-2. Prepare: source/target 회사 ID 정렬 → 사건 → job lease 재확인 → identity·소속·초대 등 owned rows → source 문서 ID 순서로 잠근다. source가 삭제된 CROSS_COMPANY 성공 건이며 여전히 미인증인지, 활성 소속/현재 보호 identity 연결/다른 사건 정리와 충돌이 없는지 확인한다. 보호 조건 실패 시 문서 예약·상세값 제거 없이 재시도 사유만 기록한다.
-3. 문서 참조 검사를 통과하면 source 상세값을 비우고 기존 prepare/schedule로 문서 purge를 예약하며 documents_scheduled_at을 저장한다. 이 transaction을 commit한다. Account나 종료 소속을 수정하지 않는다.
-4. 기존 문서 purge worker가 저장소의 해당 객체 version을 제거하고 문서 파생 자료/version을 삭제한다. 외부 호출은 DB transaction 밖에서 이루어진다.
-5. Complete: 같은 회사/사건/job 잠금 순서를 사용해 lease와 소유 조건을 재확인한다. 원본 문서가 모두 PURGED면 기존 owned-data purger를 실행하고 job만 COMPLETED로 저장한다. 문서가 남으면 DOCUMENTS_PENDING으로 재예약한다. DB purge/완료 저장은 하나의 transaction이므로 부분 DB 삭제는 rollback된다.
+전체 QC에서 관리자 알림 HTTP/SQL 경계 검증 두 클래스의 `local,test` 혼합 활성화가 단일 실행 프로필 계약과 충돌했다. 사용자는 이 fixture 충돌의 해결을 승인했다. 두 클래스는 자동화 `test` 프로필 하나만 사용하며 실제 Testcontainers·인증 mock·HTTP/DB assertion을 유지한다. HTTP의 로그 비노출 검증은 기존 production logback 로딩을 보존하고 테스트 속성으로 local과 같은 root INFO/application DEBUG/jOOQ INFO 관찰 레벨을 명시한다. positive control과 비밀 sentinel 검사는 그대로이며 메서드 이름만 실제 local 실행이 아닌 동등한 로그 레벨 검증임을 나타낸다. SQL의 DEBUG 진단·원래 레벨 복원·positive control은 기존대로다. production 프로필 검증·로그 설정·공유 test 자원은 바꾸지 않는다.
 
-job claim은 단독 transaction이므로 회사 잠금 대기 중 job을 선점한 채 기존 최종화와 역순으로 교착하지 않는다. 소급 탐색과 prepare/complete도 회사 → 사건 순서를 지킨다. 기존 문서 purge 완료는 문서→회사 순서이므로 성공 Prepare에서는 source 문서들을 ID 순서 FOR UPDATE NOWAIT로 먼저 확보한다. 확보 실패는 해당 transaction 전체를 rollback하고 새 transaction에서 retry를 기록해 회사 잠금을 즉시 해제한다. 기존 documentWriter.prepare는 이미 확보한 행에만 호출하거나 동일한 비대기 잠금 옵션을 제공한다. source가 삭제된 뒤 문서 생성이 차단되는 기존 쓰기 경계도 검증한다. 회사 잠금을 가진 채 문서 잠금을 기다리지 않는다는 조건을 실제 DB 경쟁 테스트로 확인한다.
+집중검증은 두 클래스와 자동 포함 구조 검사로 한정하며, 통과 후 독립 리뷰와 최종 전체 QC를 인계한다.
 
-## 문서 보호와 실패 복구
+집중검증 완료: session 17319 exit 0, 1분 34초. 실제 XML HTTP 10개·SQL 9개·구조 검사 19개 총 38개 모두 통과했고 생략·실패·오류는 없다. 기존 로그 관찰 positive control과 비노출 assertion, DB timeout·트랜잭션·예외 경계 assertion은 유지했다. self-audit는 승인범위·검증무결성·로그 관찰 조건 보존 PASS이며 production 함수 변경이 없어 production 책임·주석 변경은 N/A다. 최종 전체 QC는 독립 담당에게 인계한다.
 
-원본 문서 version을 다른 회사의 verified_by_document_version_id나 다른 business identity의 verified_document_version_id가 참조하는지 확인한다. current/replacement version, registration request, provenance 및 저장소 key의 교차 소유 참조도 기존 스키마와 writer 경로를 기준으로 점검한다. 기존 purge는 version 기준으로 회사/identity 참조를 제거하므로 sourceCompanyId만 확인하고 예약하면 충분하지 않다.
+## 추가 step: source-job-db-fixture (2026-09-14 승인)
 
-정상 upload의 문서/version별 고유 object key 생성 경계를 코드와 테스트로 확인한다. 원본/격리/managed promotion target key가 다른 회사 문서와 공유되는 이상 자료는 삭제 예약 전에 차단한다. 원본 version의 다른 회사 참조를 새로 만들 수 있는 경로가 있다면 예약 검사만으로 경쟁을 막았다고 간주하지 않는다. 행 잠금/기존 문서 상태 검사가 이를 막는지 입증하고 부족하면 해당 writer/purge 범위 변경을 계획과 Linear에 추가해야 한다. 위험 자료를 인증 회사로 자동 이전하거나 참조를 자동 해제하지 않는다. 보호 문서 한 건이라도 발견하면 그 문서만 누락한 채 완료시키지 않고 source 회사의 정리 작업 전체를 보류한다. 신규 삭제 예약이나 회사 자료 삭제 없이 사유를 저장한다. bucket+key 쌍으로 모든 version의 current/managed·quarantine 위치 및 promotion target 위치의 source 밖 교차 참조를 비교하며 bucket이 다른 같은 key는 공유로 판단하지 않는다.
+최신 전체 QC의 유일 실패는 `NaraSourcePayloadProcessingJobPersistenceAdapterTest`의 DB fixture 접수가 새 범위 수집 정책을 만나 RT001로 거절된 것이다. 사용자와 총괄은 이 클래스의 `ManualCollectionAvailabilityPort`만 허용 mock으로 지정하도록 승인했다. 실제 DB·복구 쿼리·closed/expired row 필터·limit assertion과 production 실행 차단은 그대로 유지한다. 수정 전 실패 XML은 `/private/tmp/mat216-source-job-fixture-failure.xml`에 보존했다. 이 클래스 집중검증과 독립 리뷰 후 소스 동결 및 최종 전체 QC 준비 완료를 독립 검증 담당에 통보한다.
 
-- 실행 대상 부적합: 안전한 사유 코드로 RETRY_WAIT, 개인정보/문서 내용/key는 로그 제외. 긴 backoff로 정상 job을 막지 않고 재검사한다.
-- 문서 진행 중: 보호 참조가 없으면 기존 문서 PROCESSING lease와 attempt를 유지하고 완료를 기다린다. 보호 참조가 있는 PROCESSING은 이미 transaction 밖 삭제 claim이 발행되었을 수 있으므로 lease를 변경해 취소됐다고 간주하지 않는다. 성공 정리 job은 보류하고 PURGE_ALREADY_IN_FLIGHT 보호 사유와 식별자만 남긴다. 기존 일반 purge가 이미 시작한 삭제를 이 기능이 복구·취소한다고 보장하지 않는다.
-- 문서/S3 실패: 문서 worker의 durable retry를 재사용한다. 성공 후 정리 job은 완료시키지 않는다.
-- 프로세스 종료/lease 만료: 새 worker가 다음 attempt로 인계한다. 오래된 claim의 완료/실패 UPDATE는 owner+attempt+lease 조건으로 거절한다.
-- 회사 데이터 purge 실패: 같은 DB transaction rollback 후 retry한다. 이미 외부에서 삭제된 문서는 다시 살리지 않고 PURGED 증거로 이어간다.
-- 시각: injected Clock과 CompanyMergeWriteTime을 사용해 마이크로초 정밀도 및 선행 저장 시각 하한을 보장한다. 과거 finalized_at을 현재 삭제 시각으로 덮어쓰지 않는다.
+집중검증 완료: session 5656 exit 0, 1분. 실제 XML 대상 15개와 구조 검사 19개 총 34개가 생략·실패·오류 없이 통과했다. 승인한 import/mock/주석 4줄 외 테스트 본문은 무변경이며 production 변경도 없다. step 자체 승인범위·검증무결성·DB 계약 유지 self-audit PASS, production 함수 주석은 변경 없음으로 N/A다.
 
-## 구현 순서
+## 추가 step: cleanup-expiry-coverage (2026-09-14 승인)
 
-1. 신규 스키마와 정책/port/등록 writer: lifecycle·unique·대상 판정·원자적 등록 실패 회귀를 작성한다. 실제 DB fixture로 migration/jOOQ 계약을 확인한다.
-2. 신규 최종화 연결과 소급 탐색: 신규/과거/중복/경쟁/이미 정리 중/IN_PLACE 제외, 최종화 결과 불변을 검증한다.
-3. Prepare/문서 예약/원본 상세값 제거: 보존 목록과 교차 참조 차단, 기존 문서 lease 유지, 반복 예약을 검증한다.
-4. 완료/purger/재시도/scheduler: 실제 여러 attempt로 저장소 실패 → 회복 → DB 정리까지 연결한다. 시각·lease·재시작·한 건 이상에 대한 후속 처리 지속을 검증한다.
-5. 구현 self-audit 후 새 TEST와 새 REVIEW가 독립 검증한다. 총괄 INSPECT에서 full QC, 삭제/보존 증거, 문서 영향과 최종 diff를 확인한다.
+전체 기능·마이그레이션 검증 통과 뒤 coverage 기준 미달이 확인된 원본 cleanup 저장소와 합치기 만료 서비스의 미실행 계약을 검증한다. 사용자·총괄은 `CompanyDocumentOcrJobPersistenceAdapterTest`의 실제 DB source cleanup identity 조회/불일치 거절/정확한 1회 완료/반복·없음 결과 보강 및 신규 `ProcessCompanyMergeExpiryServiceTest`의 고정 Clock 전달·true/false 보존·예외 전파 검증을 승인했다. production·coverage 기준·제외·스케줄러는 바꾸지 않는다. 원본 전체 XML·migration XML·JaCoCo 보고서를 `/private/tmp/mat216-coverage-before.hl4Lnv`에 보존했다. 집중검증·독립 리뷰 통과 후 소스 동결 및 최종 전체 QC를 인계한다.
 
-구현은 사용자 지정 GPT-6 medium 내부 서브에이전트, TEST는 새 medium, REVIEW는 새 xhigh, INSPECT는 총괄이 직접 수행한다. 총괄이 각 단계의 diff와 증거에 피드백한다. 별도 사용자 task를 생성하지 않는다.
+집중검증 완료: 신규 cleanup의 초기 직접 pending SQL fixture는 lifecycle constraint 때문에 실패하여 실제 OCR claim·완료 경로로 정정했다. 제약은 그대로 유지했다. session 6027 exit 0, 55초, DB 27개·expiry 2개·구조 19개 총 48개가 생략·실패·오류 없이 통과했다. 승인범위·검증무결성·DB 불변식·시각/결과/예외 계약 self-audit PASS, production 함수 변경이 없어 production 주석은 N/A다. 전체 coverage 판정은 최종 QC 담당에게 인계한다.
 
-## 검증 설계
+## 비범위·위험·인계
 
-| 위험 | 필수 검증 |
+## 추가 step: discovery-service-coverage (2026-09-14 승인)
+
+CI 34824064335의 일반·마이그레이션·build 통과 뒤 최신 main에서 추가된 `DiscoverFinalizedCompanyMergeCleanupService` 직접 검증 공백(라인 75%)을 보완한다. 승인 범위는 신규 동일 이름 ServiceTest와 계획이며 production·coverage 기준·제외·기존 assertion은 변경하지 않는다. 고정 Clock의 offset/nanosecond와 limit 정확 전달·호출 1회·등록 건수 0/양수 보존·동일 예외 전파를 검증했다. 첫 집중 실행은 일반 interface를 lambda로 만든 fixture 컴파일 오류로 실패하여 명시 object override로 정정했다. session 85808의 동일 집중 검증이 exit 0, 35초에 끝났고 실제 XML 신규 2개+구조 19개 총 21개 모두 통과했다. 해당 클래스 JaCoCo는 LINE 4/4, INSTRUCTION 20/20, METHOD 2/2이다. 승인범위·시험계약·검증무결성 self-audit PASS, production 변경 없음으로 함수 문서 N/A. 최종 CI와 PR 반영은 총괄 책임이며 focused 통과를 전체 검증 통과로 간주하지 않는다.
+
+AWS/VM/infra repo 변경, 비밀값 조회·생성, DB schema/비즈니스 정책 변경, Airflow/AI/Backend 배포는 하지 않는다. MAT-181 추가 scheduler는 이 branch에 없으므로 merge 시 공통 guard 적용을 확인한다. 모든 Gradle은 .agents/bin/gradle-safe 공통 lock을 사용한다. step 완료 후 승인을 만료시키고 총괄에게 결과를 보고한다. 모든 production 함수의 한국어 계약 주석, 책임 응집도와 보안 경계를 self-audit한다. 최종 full test/review/inspect 및 장기 문서 갱신 여부는 독립 단계에 인계한다.
+
+## step 2 self-audit 초안 — 완료 판정 아님
+
+2026-09-09 production 동결 시점의 정적 점검이다. 최종 컴파일·집중 검증 및 독립 리뷰 결과를 받기 전에는 구현 완료로 판정하지 않는다.
+
+현재 독립 검증 전달 근거: 집중 140개 중 139개 통과, 혼합 프로필 fixture 1개는 test 담당이 수정했다. SSM literal/Binder 소비, alias, SDK 오류 타입·로그, Mailpit, scheduler, Airflow 경계가 이 집중 검증에 포함됐다. 전체 clean build는 main lint 5건에서 중단됐고 승인된 두 runtime 파일의 줄바꿈만 수정했다. 이후 우리 client 종료와 공통 실행 상태를 총괄·test 담당이 정리 중이므로 구현 담당은 신규 Gradle을 실행하지 않는다. 전체 build/coverage 통과를 아직 주장하지 않는다.
+
+| 항목 | 현재 근거 / 남은 확인 |
 | --- | --- |
-| 성공했는데 job 없음 | job 저장 실패로 이전·소속·FINALIZED 모두 rollback; 정상 성공과 job 단일 commit |
-| 복사한 데이터 손실 | TRANSFER/SKIP 각각 source 삭제 후 target 자료·기존값·승인 소속 전체 snapshot 보존 |
-| 과거 데이터 오삭제 | deleted source/FINALIZED/CROSS 조건, 활성 소속·identity·교차 문서 참조 반례, source=target 제외 |
-| 중복/동시 실행 | finalize 재요청, 탐색기 2개, worker 2개, 만료 lease의 오래된 complete/retry, 기존 job 충돌 |
-| 문서 삭제 실패 | ACTIVE/DELETED(PENDING·RETRY_WAIT·PROCESSING)/PURGED 혼합, 저장소 실패 후 회복, 문서 0건 |
-| 부분 정리 | 외부 삭제 완료 뒤 DB 실패/재시작, source company tombstone과 job만 완료 상태 전환 |
-| 이력 손실 | Account·소속/권한/직급·merge 결정/적용 연결·이의제기 이력, case revision/finalized 필드 전후 비교 |
-| 회귀 | 기존 만료·거절·운영 KEEP_VERIFIED 정리, IN_PLACE 검토, 일반 문서 purge 기존 테스트 |
-| 배치·운영 | 낮은 ID 이상 건이 있어도 뒤 정상 건 처리, batch 상한, disable 설정, 안전한 사유 코드 |
-| 시각 | future stored timestamp, PostgreSQL 마이크로초 경계, lease 만료 경계, retry 시각 역전 방지 |
+| 승인 계약 | dev/prod 직접 import, 환경 DB 검사, Airflow no-write/no-HTTP, 전체 scheduling switch, Mailpit trusted 입력을 각각 소유 클래스에 구현했다. 최종 실행 검증 대기. |
+| 범위 | 기본 MAT-181 worktree와 AWS/VM/infra를 변경하지 않았다. spring.factories는 승인 plan에 있고 Linear allowed_files 명시 보완을 총괄에 요청했다. |
+| 책임·의존 방향 | runtime의 ConfigData 응답/최종 환경/DB URL/메일/바인딩 진단을 분리했다. application은 AvailabilityPort만 호출하고 HTTP 구현을 참조하지 않는다. |
+| 데이터 불변식 | create 첫 진입에서 비활성을 거절하여 기존 멱등성·저장·감사·이벤트 흐름 전에 차단한다. 스키마·SQL 변경 없음. |
+| 실패·수명 | 비활성 adapter는 RestClient 지연 생성 전 거절, RT001은 기존 일시실패 재시도 대상이 아니다. 기존 HTTP timeout/retry/transaction은 유지. |
+| 외부·프레임워크 | CloudAWS customizer, SDK modeled exception, Spring placeholder, relaxed key, MailProperties typed bind, Binder advisor/FailureAnalyzer를 실제 의존성 소스로 확인했다. 최종 오류 로그 검증 대기. |
+| 유지보수 | policy 오류 코드와 availability port를 하나씩 추가하고 기존 수집 서비스 변경은 진입 guard로 제한했다. 응답 escape는 SSM 전용이며 전역 resolver를 교체하지 않는다. |
+| 검증 무결성 | 테스트 파일은 독립 담당 소유, production 동결 후 독립 fake SSM 검증 중이다. 초기 subtype 오류를 숨기지 않고 부모 승인 하에 수정했다. |
+| 남은 위험 | 실제 IAM login/VM 세션·인증서 파일·네트워크 및 DB 권한은 배포 검증 전이다. SDK 소스 지원 확인을 실제 운영 인증 성공으로 표현하지 않는다. |
 
-실행 명령은 Linear validation_commands를 따른다. 모든 Backend Gradle은 repository root의 .agents/bin/gradle-safe만 사용한다. focused 검증 → 독립 TEST/REVIEW → INSPECT clean build jacocoTestCoverageVerification 순서이며 공유 lock을 우회하지 않는다. 설계 단계에서 테스트 실행 완료로 기록하지 않는다.
+함수별 주석 점검 초안:
 
-## 배포·rollback·문서
-
-Backend 한 PR로 신규와 과거 성공 건 정리가 완성된다. 새 job 테이블은 additive이고 기존 삭제 worker가 읽지 않으므로 혼합 버전에서도 상태 혼동을 막는다. 구버전이 새로 만든 job 없는 성공 건은 탐색기가 나중에 찾는다. scheduler 설정으로 신규 claim을 중지할 수 있으나 이미 문서 purge에 예약한 작업까지 자동 취소되는 것은 아니다. 진행 중 lease와 예약된 문서 작업을 별도 확인해야 한다. 실제 삭제는 코드 revert만으로 복구되지 않는다.
-
-HTTP 계약 변경은 없어 api-design-principles는 N/A다. security-auditor의 핵심 검증은 회사 소유권·문서 참조·로그 비노출·삭제 권한 경계다. 문서 작성 후보는 merge-and-dispute의 '이전 완료 후 잔여 자료 정리와 성공 이력 유지'라는 업무 의미이며 장기 문서에 worker 미구현 목록을 다시 넣지 않는다. 실제 문서 변경 여부는 INSPECT가 판정하고 필요한 경우 같은 이슈로 별도 docs commit/PR을 만든다.
-
-## 독립 설계 검산
-
-내부 읽기 전용 검산에서 기존 문서 purge의 회사 범위 없는 인증 근거 해제, 문서→회사 잠금 역순, 세 저장소 위치의 교차 공유 가능성, 이미 발행된 삭제 claim을 lease만으로 취소할 수 없는 점을 확인했다. 이에 전체 job 보류, NOWAIT 문서 확보/transaction rollback, bucket+key 교차 참조 검사, 진행 중 보호 문서의 한계를 위 설계와 검증 행렬에 반영했다. 코드와 기존 테스트 내용을 확인한 것이며 새 테스트 실행 증거는 아니다.
-
-## 승인 기록
-
-2026-09-10 사용자가 제시된 계획에 동의하여 구현을 승인했다. 업무 범위는 합의되었다. 별도 성공 정리 job, 신규 원자적 예약과 과거 batch 탐색, 보존 검사 후 문서→DB 정리, 단계별 검증 전략을 사용자에게 제시했고 승인받았다. status: approved, readiness: ready 및 workflow plan 승인을 기록하고 구현 workflow로 이동한다. 이 문서 작성만으로 구현·commit·push·PR 또는 운영 삭제가 수행된 것은 아니다.
-
-## 2026-09-13 최신 main 통합
-
-사용자가 승인한 기계적 통합 범위에서 기존 MAT-227 구현과 이 계획을 보존하고 최신 main을 반영했다. 양쪽 scheduler 설정을 유지하고, main에서 V110부터 V122까지 사용하므로 신규 성공 정리 migration을 V123__company_merge_finalized_cleanup.sql로 옮겼다. Migration 검증의 target도 123으로 맞췄다. 기능 동작이나 삭제·보존 계약은 바꾸지 않았다.
-
-통합 전 28개 변경 파일은 외부 /private/tmp 백업 및 SHA-256 manifest와 보존 stash로 복구 가능하다. 이 단계에서는 Gradle을 실행하지 않았다. 이전 437개 검증 결과는 구 기준의 증거이므로 현재 main 통합본의 통과 증거로 사용하지 않는다. 기존 검증의 미해결 실패 3건을 포함한 재검증과 독립 TEST/REVIEW 및 INSPECT가 남아 있다. 구현 완료 또는 PR 준비 완료로 판정하지 않는다.
+- ParameterStoreBootstrap.initialize, ParameterStoreBoundaryInterceptor.beforeExecution/modifyResponse/modifyException: framework callback의 입력·출력·경로 실패/비밀값 정책 KDoc 있음. private allowedKey는 정규화 우회 방지 이유 주석.
+- ParameterStoreLiteralValues.escape: 원문·escape 소비 계약 KDoc, private hasClosingBrace는 미완결/중첩 문법 이유 주석.
+- RuntimeConfigurationEnvironmentPostProcessor.getOrder/postProcessEnvironment: 실행 시점·프로필·필수값·실패 계약 KDoc. private requiredValue/validateKey는 오류 원문 제거 이유, final값 검사 단계는 본문 주석. Hikari relaxed 키 누락 후보는 실제 SpringApplication의 ConfigurationPropertySources attach 후 getProperty가 동일 별칭을 검출한다는 독립 재현으로 기각하여, 불필요한 Binder 조회 변경을 복원했다.
+- RuntimeDatabaseBoundary.validate: DB/계정/TLS 및 물리 격리 한계 KDoc. private valid는 고정 키 오류의 단순 check 위임이므로 상세 KDoc 생략.
+- NonProductionRuntimeBoundary.validate: off 정책과 실패값 비노출 KDoc. private validateMail/executionValue는 신뢰된 실행 원천·자동화 포트·SSM 정책 우회 차단 이유 주석.
+- RuntimeConfigurationBindingSafety.runtimeConfigurationBindHandlerAdvisor: 서버 failclosed/성공 위임 KDoc. 익명 onFailure framework callback에도 입력·실패·원인값 미연결 KDoc을 보완했다.
+- RuntimeConfigurationBindingFailureAnalyzer.getOrder/analyze: marker 전용 순서·입력·안전한 결과 KDoc.
+- ManualCollectionAvailabilityPort.requireAvailable: 저장 전 거절 계약 KDoc. AirflowAvailabilityAdapter.requireAvailable은 이 application-defined 계약을 그대로 구현하여 KDoc 반복 생략.
+- 두 수동 수집 service.create: 소유 input port의 비활성 오류·결과·입력 계약을 갱신했고 구현에는 저장 전 검사 순서 이유만 둔다.
+- 두 Airflow client.trigger: 소유 output port의 RT001/no-HTTP 계약을 갱신했고 구현에는 재시도/복원 경로의 방어 이유를 둔다.
+- AirflowProperties.toString: 비밀값 비노출 반환 계약 KDoc. 초기화 블록은 활성 상태에서만 검사한다는 클래스 계약/실행 문서와 연결한다.
+- SchedulerConfig.lockProvider는 본문·호출 계약을 변경하지 않은 기존 함수다. 전체 @EnableScheduling 등록 조건만 변경했다.

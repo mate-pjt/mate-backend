@@ -21,9 +21,10 @@ import org.springframework.web.client.RestClient
 class AirflowManualCollectionClient(
     properties: AirflowProperties,
 ) : BidNoticeBaseAmountManualCollectionTriggerPort {
+    private val availability = AirflowAvailabilityAdapter(properties)
     private val manualDagId = properties.manualDagId
     private val authToken = properties.authToken
-    private val restClient =
+    private val restClient by lazy {
         RestClient
             .builder()
             .baseUrl(properties.baseUrl)
@@ -33,6 +34,7 @@ class AirflowManualCollectionClient(
                     setReadTimeout(properties.readTimeout)
                 },
             ).build()
+    }
 
     @Retryable(
         retryFor = [AirflowTemporarilyUnavailableException::class],
@@ -40,6 +42,8 @@ class AirflowManualCollectionClient(
         backoff = Backoff(delayExpression = "\${mate.api.airflow.retry-delay:500}"),
     )
     override fun trigger(requestId: Long) {
+        // commit 후 이벤트나 복원된 기존 작업도 비활성 환경에서는 외부로 전달하지 않는다.
+        availability.requireAvailable()
         try {
             restClient
                 .post()
@@ -80,9 +84,10 @@ class AirflowManualCollectionClient(
 class AirflowPurchaseItemManualCollectionClient(
     properties: AirflowProperties,
 ) : BidNoticePurchaseItemManualCollectionTriggerPort {
+    private val availability = AirflowAvailabilityAdapter(properties)
     private val manualDagId = properties.purchaseItemManualDagId
     private val authToken = properties.authToken
-    private val restClient =
+    private val restClient by lazy {
         RestClient
             .builder()
             .baseUrl(properties.baseUrl)
@@ -92,6 +97,7 @@ class AirflowPurchaseItemManualCollectionClient(
                     setReadTimeout(properties.readTimeout)
                 },
             ).build()
+    }
 
     @Retryable(
         retryFor = [AirflowTemporarilyUnavailableException::class],
@@ -102,6 +108,8 @@ class AirflowPurchaseItemManualCollectionClient(
         requestId: Long,
         triggerGeneration: Long,
     ) {
+        // 서비스 진입 검증을 거치지 않은 재시도 경로에도 동일한 외부 호출 경계를 적용한다.
+        availability.requireAvailable()
         try {
             restClient
                 .post()
