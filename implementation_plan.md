@@ -1,123 +1,174 @@
 ---
 status: approved
 readiness: ready
-active_track: MAT-216-parameter-store-runtime
-linear_issue: MAT-216
+active_track: MAT-231-backend-dev-cicd
+linear_issue: MAT-231
 repository: mate-backend
 parent_issue: none
 ---
 
-# MAT-216 Spring Parameter Store 직접 연동과 테스트 환경 안전 경계
+# MAT-231 Backend dev 검증 이미지와 VM 테스트 배포
 
-## 승인 근거와 경계
+## 승인 근거와 현재 gate
 
-2026-09-08 사용자는 부모 대화에서 설계를 승인하고 “너가 서브에이전트한테 리뷰하고 피드백하면서 진행해”라고 세부 구현 전략·step 리뷰를 총괄에게 위임했다. 총괄은 아래 전체 2-step 전략과 첫 config-data-foundation step을 승인했다. step 2는 step 1 결과 리뷰 후 별도 승인한다. commit/push/PR/merge는 구현 담당 권한 밖이다.
+범위 원천은 [Linear MAT-231](https://linear.app/mate-pjt/issue/MAT-231)이다. 2026-09-14 이슈 본문과 이 구현 작업의 전달 메시지에서 CI/CD 설계 및 별도 구현 작업 생성 승인을 확인했다. 위 metadata는 승인된 설계의 구현 준비 상태이며, 아래 전체 구현 전략과 각 coding step의 편집 승인까지 의미하지 않는다.
 
-전용 worktree mate-backend-mat216, branch codex/MAT-216-parameter-store-runtime, 기준 origin/main cdb16f0. 기본 저장소 MAT-181 변경은 포함하거나 수정하지 않는다. 이 worktree의 MAT-210 계획만 이번 승인 계획으로 대체한다. Linear MAT-216 본문 및 2026-09-08 부모 승인 댓글이 범위 원천이며 최신 사용자 합의가 과거 임시 필수값 목록보다 우선한다.
+- branch: `codex/MAT-231-backend-dev-cicd`
+- 기준 commit: `de13c28` (MAT-216 merge), 최초 사용자 diff 없음.
+- 이전 MAT-216 계획과 승인은 재사용하지 않는다. 이 파일은 MAT-231 계약을 새로 옮긴 것이다.
+- 전체 전략 `verified-image-test-deploy`: 사용자의 “진행해줘”로 승인됨.
+- step 1 `hosted-verification-runtime`: 사용자의 “진행해줘”로 승인, 구현·focused validation 완료.
+- step 2 `publish-digest-deploy`: 사용자의 “다 진행해줘”로 나머지 구현·로컬 검증 승인, 구현 완료.
+- 코드 적용 주체: 현재 MAT-231 구현 에이전트. commit/push/PR/원격 dev 생성/VM 실행/Linear 상태 변경은 승인 범위 밖이다.
 
-## 합의한 동작
+## 확정된 흐름과 책임
 
-- 공유 개발(dev)과 VM 테스트는 /mate/test/backend/, 운영(prod)은 /mate/prod/backend/를 Spring Config Data로 직접 읽는다. local은 독립 개발, test는 자동화 테스트로 보존하고 AWS를 읽지 않는다.
-- Spring dotted 속성명으로 직접 바인딩한다. Mac은 SPRING_DATASOURCE_URL로 VM 테스트 DB 주소만 덮어쓴다. AWS 인증은 SDK 기본 체인(aws login, credential_process)을 사용한다. Python 로더·장기키·동적 reload는 도입하지 않는다.
-- 필수 경로/설정 누락과 접근 거부는 시작 실패다. 값·토큰·자격증명을 오류에 노출하지 않는다. dev는 mate_test/mate_test_app, prod는 mate_prod/mate_prod_app 및 verify-full을 검사하되 이는 물리 DB 격리를 대체하지 않는다.
-- 자동화 테스트는 실제 AWS/RDS 없이 가짜 설정과 격리된 의존 서비스를 사용한다.
-- local/dev/test의 외부 메일 전달과 자동 스케줄러/Airflow 우회를 차단한다. 공유 dev 메일은 VM Mailpit으로만 전달하며 실제 설치는 infra 범위다. 비활성 Airflow와 Mailpit SMTP에는 운영 자격증명을 요구하지 않는다.
-- 전역 스케줄러 스위치와 기존 개별 스위치를 함께 적용한다. Airflow 비활성 요청은 HTTP·DB run/job/event 생성 전에 명확히 거절한다.
+PR은 GitHub-hosted runner에서만 검증한다. dev push는 동일 workflow run의 검증을 통과한 동일 commit bootJar를 GHCR 이미지로 게시하고, 게시 결과의 불변 digest만 VM 테스트 배포에 전달한다. main push 검증은 유지하고 운영 자동 배포는 추가하지 않는다. API, DB schema, Kotlin 제품 동작은 변경하지 않는다.
 
-## step 1: config-data-foundation (승인됨)
+Backend는 검증 workflow와 재현 가능한 최소 이미지 빌드 컨텍스트를 소유한다. 이미지에는 Java 21, AWS RolesAnywhere aws_signing_helper 1.8.5, UID/GID 10001이 필요하다. 인프라의 `ops/runtime/Dockerfile`, `.dockerignore`, `ops/compose/backend.yaml`, `ops/deploy.py`는 읽기 전용 계약이다. Gradle 및 Testcontainers는 hosted 검증 단계에서만 실행한다.
 
-예상 파일: build.gradle.kts, application.yml 및 config/application-{db,mail,api}.yml, global/config/runtime 하위 bootstrap 검증 클래스, META-INF 등록, Backend 실행 문서.
+VM job은 `[self-hosted, Linux, X64, mate-deploy]`를 사용한다. checkout, artifact 다운로드, Gradle, repo script, registry 로그인 없이 고정 digest 검증과 `sudo -n /usr/local/sbin/mate-deploy test "$BACKEND_IMAGE"` 호출로 제한한다. readiness, HAProxy 전환, drain, VM 배포 lock은 root 소유 인프라 도구가 담당한다. 도구의 비정상 종료와 `DRAIN_PENDING` 종료 코드 2를 그대로 실패로 전파한다.
 
-Boot4 호환 Spring Cloud AWS4 BOM/starter를 추가하되 기존 SDK BOM2.49.6은 호환될 경우 유지한다. ConfigData credentials 생성 시점과 일반 AWS Bean 생성 시점 차이를 공식 문서·SDK 코드로 확인한다. dev/prod 중간 placeholder 제거 및 환경변수 우선순위를 검증한다. 필수값은 환경·기능별로 판단하고 DB URL의 중복 query·credential override·multi-host 우회를 검사한다. 금지 bootstrap key는 이미 import한 뒤 막았다고 주장하지 않고 ConfigData 등록 전 방어와 infra 쓰기권한을 구분한다. 만능 설정 엔진은 만들지 않는다.
+## 승인된 전체 구현 전략
 
-검증: .agents/bin/gradle-safe compileKotlin, 기존 설정 focused test, dependencyInsight 및 격리된 진단. 실제 credentials와 원격 AWS 호출은 사용하지 않는다. 설정값을 담을 수 있는 예외 원인을 그대로 연결하지 않는다.
+### step 1: hosted-verification-runtime
 
-## step 2: test-side-effect-boundary (승인됨, 검증 중)
+결과: PR/main/dev의 hosted 검증과 검증된 bootJar의 최소 runtime artifact를 만든다.
 
-2026-09-09 총괄이 step 1 리뷰 후 이 step을 승인했다. 예상 파일: SchedulerConfig, AirflowProperties/클라이언트 및 수동 수집 서비스·port·오류, 메일 안전 설정 클래스, 프로필 YAML. Airflow 서비스 create 진입에서 저장 전에 거부하고 adapter에서도 HTTP 전 방어한다. SchedulerConfig 전체 예약 등록을 조건화하되 일반 요청과 실시간 알림 lifecycle은 유지한다. Mailpit endpoint는 실제 IP를 하드코드하지 않고 신뢰된 배포 입력으로 제한하며 SSM에서 안전정책을 변경하지 못하도록 한다.
+예상 파일:
+- `.github/workflows/ci.yml`
+- `.github/workflows/performance-tests.yml` (동일 Linux Gradle 잠금 경로 정렬 및 사용 action SHA 고정만)
+- `ops/runtime/Dockerfile`
+- `ops/runtime/.dockerignore`
+- `ops/tests/test_ci_contract.py` (이번 CI/이미지 계약의 focused 회귀)
+- `ops/requirements-ci.txt` (정적 YAML 검증 의존성이 필요한 경우, 버전·hash 고정)
+- `implementation_plan.md`
 
-리뷰 보완도 동일 step으로 승인됐다: 예약 키의 Spring relaxed 이름 차단, SSM 원문의 placeholder를 원격 응답에 한정한 공식 escape로 보존, dev/prod Flyway false 및 별도 migration 계약, dev SMTP health 유지, 합법적 보조 프로필 허용, dev/prod 공식 BindHandlerAdvisor와 marker 전용 FailureAnalyzer를 통한 값 없는 오류. 독립 테스트에서 발견한 SDK modeled exception 타입 제약에 따라 오류 subtype을 유지하는 toBuilder 정리도 승인됐다. test 파일은 독립 담당만 수정한다.
+구현 방식:
+- CI의 앱 경로 한정 trigger를 제거해 workflow·runtime 변경도 PR 검증에 포함한다. push는 main/dev만 허용하고 PR 이벤트를 유지한다.
+- hosted runner는 `ubuntu-24.04`, Java 21, 각 action의 공식 저장소 full commit SHA를 사용한다. checkout의 credential 저장을 끄고 작업별 최소권한을 둔다.
+- 모든 Gradle 호출을 repository root의 `.agents/bin/gradle-safe`로 통일한다. Linux에서 존재하는 정규화된 절대 잠금 파일 경로를 지정한다. harness는 수정하지 않는다.
+- 기존 `clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g` 검증 수준을 유지한다. 실제 SSM/RDS·AWS 자격증명을 전달하지 않으며 기존 test profile/Testcontainers 격리 계약을 사용한다.
+- dev push에서만 검증된 bootJar 1개를 선택하고 executable JAR 구조를 확인한 뒤 `app.jar`, Dockerfile, `.dockerignore`, commit/JAR checksum manifest만 별도 staging한다. 같은 run artifact로 다음 job에 넘긴다. 재빌드 및 다른 run/branch artifact 선택을 금지한다.
+- runtime Dockerfile은 infra 계약의 base image digest, helper 버전·아키텍처별 checksum, UID/GID, Java 직접 ENTRYPOINT를 반영한다. 이미지에 설정·인증서·비밀값을 넣지 않는다.
 
-검증: 기존 scheduler/airflow/mail focused test와 compile. 독립 test 담당이 no-HTTP/no-write, 프로필 격리, 잘못된 설정 반례를 검증한다.
+위험과 대안: publish job에서 소스를 다시 빌드하면 검증된 JAR와 게시 JAR가 달라질 수 있어 검증 산출물 전달을 선택한다. PR에 배포 secret과 package write를 주지 않는다. 빌드 컨텍스트 격리는 자격증명 유입을 막지만 외부 apt 저장소까지 byte-for-byte 재현성을 보장하지 않는다.
 
-## step 1 실행 근거 (2026-09-08)
+focused validation: workflow YAML/actionlint 정적 검사, 이벤트·권한·Gradle 경로·artifact/runtime 계약 회귀, `git diff --check`. 실제 Docker build 가능 여부와 local Gradle 의존성을 먼저 확인하며, 실행 시 모든 Gradle은 gradle-safe만 사용한다. 원격 GitHub/VM 실행은 하지 않는다.
 
-- dependencyInsight: Cloud AWS 4.0.2의 SDK 2.42.36 제약보다 기존 AWS SDK 2.49.6이 선택되어 auth/ssm/signin을 같은 버전으로 유지한다. 공식 AWS Java 문서와 2.49.6 ProfileCredentialsUtils 소스에서 login_session→signin 모듈, credential_process 분기를 확인했다.
-- compileKotlin 성공. Hikari driver 속성 우회 검사 추가 뒤 Binder nullable Map 오류 1건을 isNullOrEmpty로 수정하고 동일 집중 검증을 통과했다.
-- PropertiesBindingTest 25, LocalDatabaseConfigurationTest 4, JwtPropertiesTest 2, harness ArchitectureTest 19: 총 50개 실패/오류 0.
-- /private/tmp/mat216-config-probe.Nkiryp의 throwaway fake SsmClient 진단으로 dev/prod SpringApplication ConfigData 로딩, dotted key, 한글/개행 보존, classpath import 유지와 dev 실행 URL 우선순위를 확인했다. 금지 bootstrap 키를 응답 단계에서 거부했다. 실제 AWS/DB 네트워크 client는 사용하지 않았다.
-- ktlintMainSourceSetCheck 성공, git diff --check 성공. 기존 Kotlin/플러그인 deprecated warning은 범위 밖으로 유지했다.
-- 기존 prod profile을 쓰는 HealthProfileConfigurationTest/ForwardedHeaderProfileConfigurationTest는 현재 가짜 env placeholder 방식이다. 원격 호출 없이 독립 test 단계에서 fake SSM fixture로 정렬해야 하므로 수정 없이 실행하지 않았다. 실제 로그인/VM 세션·SSM/RDS 검증은 미수행이다.
+### step 2: publish-digest-deploy
 
-step 1 자체 점검: scope/의존 방향/예외 원문 비노출/단일 JDBC 형태/ConfigData 등록 전 키 제한 PASS. 원격 응답 정책, DB URL 해석, 환경 최종값 검증은 별도 책임 클래스로 분리했다. 공개 callback initialize/beforeExecution/modifyResponse/modifyException/getOrder/postProcessEnvironment 및 validate에는 한국어 입력·반환·실패 계약을 적용했다. private allowedKey/requiredValue/validateKey는 정책·보안 이유 주석, valid는 단순 검사 위임으로 별도 KDoc 생략. 전체 slice 완료/audit는 step 2와 독립 검증 후 수행한다.
+결과: dev 검증 artifact를 GHCR에 게시하고 고정 digest를 root 배포 명령에 전달한다.
 
-## 추가 step: range-runtime-boundary (2026-09-13 승인)
+예상 파일: `.github/workflows/ci.yml`, `ops/tests/test_ci_contract.py`, `ops/README.md`, 필요 시 `ops/requirements-ci.txt`, `implementation_plan.md`.
 
-최신 main `6616a10` 반영 후 사용자는 Admin이 연결한 테스트 백엔드에서는 자동·수동 수집 모두 차단하고 운영 백엔드는 기존 권한·설정에 따라 허용하도록 확정했다. 총괄은 범위 수집 접수 서비스와 Airflow 범위 클라이언트에 기존 공통 정책을 적용하는 단일 step을 승인했다.
+구현 방식:
+- 게시/배포 job 각각 원본 저장소 `mate-pjt/mate-backend`, `push`, `refs/heads/dev`를 검사하고 성공한 upstream job에 의존한다. `pull_request_target`, `workflow_run`, 임의 digest 수동 입력은 추가하지 않는다.
+- hosted 게시 job만 `packages: write`를 받는다. 동일 run의 artifact와 commit/JAR checksum을 확인하고 linux/amd64 이미지를 GHCR에 게시한다. source/revision label과 commit tag를 남기고 배포에는 action이 반환한 digest를 쓴다.
+- digest는 `ghcr.io/mate-pjt/mate-backend@sha256:`와 소문자 16진수 64자리만 허용한다. shell 입력은 환경변수로 넘겨 인용한다.
+- VM 배포 job은 권한 없는 GITHUB_TOKEN, 사전 구성한 test environment, 고정 root 명령만 사용한다. 정상 exit일 때만 성공으로 표시한다.
+- dev workflow 전체와 테스트 배포 concurrency에 `cancel-in-progress: false`를 적용한다. 대기 실행 병합과 순서 보장의 한계, 수동 취소/runner 장애를 문서에 명시한다.
+- repository/branch/environment/runner 접근 정책과 최초 실행 전제조건을 문서화한다. runner label과 workflow if는 악의적으로 변경된 별도 workflow를 막는 독립 보안 경계가 아님을 명시한다.
 
-승인 범위는 `NaraRangeCollectionRequestService`, `AirflowRangeCollectionClient`, 소유 input/output port 계약, 해당 unit/HTTP 회귀 및 기존 범위 수집 DB fixture 6파일이다. 서비스는 기존 요청 조회보다 먼저 거절하고 adapter는 POST/GET 모두 HTTP 전에 RT001을 그대로 전달한다. 허용 환경의 멱등성·예약·시간 제한·응답 판정은 유지한다. DB fixture의 정책 mock은 실제 영속성 검증을 위한 허용 조건이며 별도 회귀에서 real availability adapter의 거절과 저장소 무상호작용·HTTP 0건을 검증한다.
+focused validation: actionlint, 허용/거부 이벤트 및 권한 회귀, 잘못된 digest·주입 입력 거부, mock 명령의 실패/종료 코드 2 전파, `git diff --check`와 최종 implementation self-audit. 코드 검증/이미지 빌드/원격 배포의 실제 수행 여부를 분리 보고한다.
 
-전체 QC session 31344 자연종료 후에만 이 step 편집을 시작했다. 해당 QC에서 확인된 `local,test` 혼합 프로필 fixture 실패는 이 step 범위가 아니며 자동 수정하지 않는다. 집중검증 후 독립 리뷰를 요청하며 전체 재실행·commit·PR은 총괄에 인계한다.
+## 외부 선행 조건과 완료 의미
 
-추가 step 검증 완료: session 79153의 scoped ktlintFormat 및 범위 수집 service/HTTP/PostgreSQL 집중 테스트가 2분 48초에 exit 0으로 끝났다. 실제 XML 202개 중 201개 통과, 기존 opt-in Python HTTP 1개 생략, 실패·오류 0이다. 구조 검사 19개와 서비스 8개, HTTP 6개가 포함된다. 독립 리뷰에서 R1 해결과 기존 assertion 유지가 확인됐고 신규 finding은 없었다. 이번 step self-audit는 승인계약·책임·의존·데이터·실패·프레임워크·주석·검증 무결성 모두 PASS다. 공개 계약을 소유 input/output port에 갱신하고 구현 override 두 개에는 검사 순서의 한국어 이유 주석을 남겼다. 기존 full QC 실패와 전체 slice 최종 검증은 별도 인계하며 PR 준비 완료를 주장하지 않는다.
+첫 실제 배포 전 infra가 GHCR 비공개 root 읽기 인증, 남은 SSM 설정, 테스트 DB migration, proxy/OCR readiness, root 명령·sudoers·runner 접근 경계를 준비하고 확인해야 한다. 런타임 Flyway는 false이며 workflow가 migration을 대신 수행하지 않는다. 사용자 별도 승인 전 첫 원격 실행을 하지 않는다.
 
-## 추가 step: admin-notification-test-profile (2026-09-13 승인)
+GitHub에는 dev branch 보호, CI 필수 check, workflow 변경 검토, test environment의 dev branch 제한 및 필요한 승인 정책, self-hosted runner 접근 제한, GHCR package 접근 설정이 필요하다. 정확한 설정 지원 범위는 저장소 요금제·runner group 기능에 따라 확인한다. 설정이 없어도 보호된 것으로 표시하지 않는다.
 
-전체 QC에서 관리자 알림 HTTP/SQL 경계 검증 두 클래스의 `local,test` 혼합 활성화가 단일 실행 프로필 계약과 충돌했다. 사용자는 이 fixture 충돌의 해결을 승인했다. 두 클래스는 자동화 `test` 프로필 하나만 사용하며 실제 Testcontainers·인증 mock·HTTP/DB assertion을 유지한다. HTTP의 로그 비노출 검증은 기존 production logback 로딩을 보존하고 테스트 속성으로 local과 같은 root INFO/application DEBUG/jOOQ INFO 관찰 레벨을 명시한다. positive control과 비밀 sentinel 검사는 그대로이며 메서드 이름만 실제 local 실행이 아닌 동등한 로그 레벨 검증임을 나타낸다. SQL의 DEBUG 진단·원래 레벨 복원·positive control은 기존대로다. production 프로필 검증·로그 설정·공유 test 자원은 바꾸지 않는다.
+로컬 구현 및 정적/회귀검증 통과는 실제 배포 완료를 의미하지 않는다. 롤백은 workflow revert와 기존 승인 digest의 root 배포 절차를 각각 담당자가 승인하여 수행한다. DB rollback은 본 slice 범위 밖이다.
 
-집중검증은 두 클래스와 자동 포함 구조 검사로 한정하며, 통과 후 독립 리뷰와 최종 전체 QC를 인계한다.
+## 검증과 후속 인계
 
-집중검증 완료: session 17319 exit 0, 1분 34초. 실제 XML HTTP 10개·SQL 9개·구조 검사 19개 총 38개 모두 통과했고 생략·실패·오류는 없다. 기존 로그 관찰 positive control과 비노출 assertion, DB timeout·트랜잭션·예외 경계 assertion은 유지했다. self-audit는 승인범위·검증무결성·로그 관찰 조건 보존 PASS이며 production 함수 변경이 없어 production 책임·주석 변경은 N/A다. 최종 전체 QC는 독립 담당에게 인계한다.
+각 step 완료 후 편집 승인을 만료하고 다음 step 상세 전략 승인을 받는다. 최종 implementation-self-audit는 계약, 범위, 책임, 보안, 실패, 주석, 검증 무결성을 PASS/FAIL/N/A 근거로 닫는다. Full QC 및 장기 문서 갱신 최종 판정은 inspect의 책임이다. 현재 작업에서는 Linear와 원격 상태를 변경하지 않는다.
 
-## 추가 step: source-job-db-fixture (2026-09-14 승인)
 
-최신 전체 QC의 유일 실패는 `NaraSourcePayloadProcessingJobPersistenceAdapterTest`의 DB fixture 접수가 새 범위 수집 정책을 만나 RT001로 거절된 것이다. 사용자와 총괄은 이 클래스의 `ManualCollectionAvailabilityPort`만 허용 mock으로 지정하도록 승인했다. 실제 DB·복구 쿼리·closed/expired row 필터·limit assertion과 production 실행 차단은 그대로 유지한다. 수정 전 실패 XML은 `/private/tmp/mat216-source-job-fixture-failure.xml`에 보존했다. 이 클래스 집중검증과 독립 리뷰 후 소스 동결 및 최종 전체 QC 준비 완료를 독립 검증 담당에 통보한다.
+## step 1 완료 근거 (2026-09-15)
 
-집중검증 완료: session 5656 exit 0, 1분. 실제 XML 대상 15개와 구조 검사 19개 총 34개가 생략·실패·오류 없이 통과했다. 승인한 import/mock/주석 4줄 외 테스트 본문은 무변경이며 production 변경도 없다. step 자체 승인범위·검증무결성·DB 계약 유지 self-audit PASS, production 함수 주석은 변경 없음으로 N/A다.
+실제 변경은 `.github/workflows/ci.yml`, `.github/workflows/performance-tests.yml`, `ops/runtime/Dockerfile`, `ops/runtime/.dockerignore`, `ops/requirements-ci.txt`, `ops/tests/test_ci_contract.py`, 이 계획 파일이다. Kotlin·DB·harness·다른 repository는 수정하지 않았다.
 
-## 추가 step: cleanup-expiry-coverage (2026-09-14 승인)
+- GitHub 공식 tag API에서 확인한 action pin: checkout v7.0.1 `3d3c42e5aac5ba805825da76410c181273ba90b1`, setup-java v6.0.1 `de7274f081f381c8f8158605e0321c36c376e2e6`, gradle/actions v6.3.0 `9c971963bec38e04b3d30dcc455b5382be2fdbfb`, upload-artifact v7.0.1 `043fb46d1a93c77aae656e7c1c64a875d1fc6a0a` (Node 24).
+- Python 경계 회귀 18개 PASS. 실제 YAML 조건으로 PR/비신뢰 이벤트·ref·repository의 runtime artifact 생성을 거부하고, workflow에 들어 있는 실제 준비 명령을 synthetic JAR로 실행했다. JAR 누락/중복/비실행 JAR/symlink/commit 불일치/기존 staging 거부 및 허용된 4개 파일만 전달됨을 확인했다.
+- actionlint 1.7.12로 변경 workflow 두 개 PASS. 공식 release checksum 검증 후 임시 디렉터리에서 실행했다. 로컬 shellcheck는 설치되지 않았으며 actionlint 자체 검사와 실제 staging shell 실행을 수행했다.
+- `.agents/bin/gradle-safe bootJar -Pkotlin.daemon.jvmargs=-Xmx4g` PASS (37초, 6 actionable tasks). 코드 생성은 격리된 Testcontainers PostgreSQL을 사용했다. 실제 SSM/RDS 설정은 읽지 않았다.
+- 실제 bootJar에 workflow의 동일 준비 명령을 실행해 `/private/tmp/mat231-image-6t2kh9vq/backend-runtime` 생성 PASS. JAR SHA256 `e925e58316d3ecde377661cea005ce37a69a08b0f9807d900d0c40fdd6949603`.
+- 위 context로 linux/amd64 최종 이미지 빌드 PASS (`mate-mat231-backend:local`, image ID `sha256:1afc3c4066c970a5c979ec9296769b51e2c38f95e19b929f3d133bcf59cfcdc4`). registry에 게시하지 않았다.
+- 네트워크 차단·read-only·cap-drop ALL 컨테이너에서 Java 21.0.12 및 helper 1.8.5 실행 PASS. 이미지 user `10001:10001`, app.jar SHA256의 staging manifest 일치 PASS. Spring 앱을 시작하거나 VM에 배포하지 않았다.
+- Backend와 infra runtime Dockerfile의 주석을 제외한 모든 명령이 일치한다. infra 파일은 읽기만 했다.
+- `git diff --check`, workflow check PASS. Git의 기존 autocrlf 설정에 따른 LF→CRLF 안내만 있으며 whitespace 오류는 없다.
 
-전체 기능·마이그레이션 검증 통과 뒤 coverage 기준 미달이 확인된 원본 cleanup 저장소와 합치기 만료 서비스의 미실행 계약을 검증한다. 사용자·총괄은 `CompanyDocumentOcrJobPersistenceAdapterTest`의 실제 DB source cleanup identity 조회/불일치 거절/정확한 1회 완료/반복·없음 결과 보강 및 신규 `ProcessCompanyMergeExpiryServiceTest`의 고정 Clock 전달·true/false 보존·예외 전파 검증을 승인했다. production·coverage 기준·제외·스케줄러는 바꾸지 않는다. 원본 전체 XML·migration XML·JaCoCo 보고서를 `/private/tmp/mat216-coverage-before.hl4Lnv`에 보존했다. 집중검증·독립 리뷰 통과 후 소스 동결 및 최종 전체 QC를 인계한다.
+1단계 점검: 승인 범위·hosted 권한·산출물 동일성·runtime 계약·실패 전파 PASS. 레이어/transaction/API/DB 변경 N/A. 새 production 함수 선언은 없으며 inline 산출물 준비 흐름과 Dockerfile에 소유한 검사·격리·종료 신호 이유를 한국어로 설명했다. 테스트 helper와 unittest callback은 검증 코드이며 production KDoc 대상이 아니다.
 
-집중검증 완료: 신규 cleanup의 초기 직접 pending SQL fixture는 lifecycle constraint 때문에 실패하여 실제 OCR claim·완료 경로로 정정했다. 제약은 그대로 유지했다. session 6027 exit 0, 55초, DB 27개·expiry 2개·구조 19개 총 48개가 생략·실패·오류 없이 통과했다. 승인범위·검증무결성·DB 불변식·시각/결과/예외 계약 self-audit PASS, production 함수 변경이 없어 production 주석은 N/A다. 전체 coverage 판정은 최종 QC 담당에게 인계한다.
+계획과의 차이: 없음. setup-java와 setup-gradle의 중복 Gradle cache 설정은 setup-gradle 하나로 모았고 PR에서는 cache-read-only를 사용한다. PyYAML은 별도 임시 venv에서 버전·hash를 검증해 설치한다. Docker image ID는 로컬 검증 결과이며 GHCR 게시 digest가 아니다.
 
-## 비범위·위험·인계
+남은 검증: 새 CI의 실제 GitHub-hosted 실행과 전체 테스트·커버리지 QC는 아직 실행하지 않았다. 로컬에서는 이 단계의 경계 회귀와 bootJar/image 검증만 수행했다. main/dev/PR 원격 이벤트 및 실제 배포 성공을 주장하지 않는다. 최종 slice self-audit는 2단계 완료 후 수행한다.
 
-## 추가 step: discovery-service-coverage (2026-09-14 승인)
+## step 2 상세 전략과 승인
 
-CI 34824064335의 일반·마이그레이션·build 통과 뒤 최신 main에서 추가된 `DiscoverFinalizedCompanyMergeCleanupService` 직접 검증 공백(라인 75%)을 보완한다. 승인 범위는 신규 동일 이름 ServiceTest와 계획이며 production·coverage 기준·제외·기존 assertion은 변경하지 않는다. 고정 Clock의 offset/nanosecond와 limit 정확 전달·호출 1회·등록 건수 0/양수 보존·동일 예외 전파를 검증했다. 첫 집중 실행은 일반 interface를 lambda로 만든 fixture 컴파일 오류로 실패하여 명시 object override로 정정했다. session 85808의 동일 집중 검증이 exit 0, 35초에 끝났고 실제 XML 신규 2개+구조 19개 총 21개 모두 통과했다. 해당 클래스 JaCoCo는 LINE 4/4, INSTRUCTION 20/20, METHOD 2/2이다. 승인범위·시험계약·검증무결성 self-audit PASS, production 변경 없음으로 함수 문서 N/A. 최종 CI와 PR 반영은 총괄 책임이며 focused 통과를 전체 검증 통과로 간주하지 않는다.
+사용자의 “다 진행해줘”로 아래 상세 전략과 남은 로컬 검증을 승인받았다. `.github/workflows/ci.yml`, `ops/tests/test_ci_contract.py`, `ops/README.md`, 이 계획 파일에서 다음을 구현한다.
 
-AWS/VM/infra repo 변경, 비밀값 조회·생성, DB schema/비즈니스 정책 변경, Airflow/AI/Backend 배포는 하지 않는다. MAT-181 추가 scheduler는 이 branch에 없으므로 merge 시 공통 guard 적용을 확인한다. 모든 Gradle은 .agents/bin/gradle-safe 공통 lock을 사용한다. step 완료 후 승인을 만료시키고 총괄에게 결과를 보고한다. 모든 production 함수의 한국어 계약 주석, 책임 응집도와 보안 경계를 self-audit한다. 최종 full test/review/inspect 및 장기 문서 갱신 여부는 독립 단계에 인계한다.
+1. hosted publish job은 `verify` 성공과 원본 저장소의 dev push 조건에서만 실행한다. `verify`가 출력한 immutable artifact ID로 같은 run의 입력을 받고 source SHA/run ID/attempt와 3개 입력 checksum을 검증한다. checkout이나 Gradle 재빌드는 하지 않는다.
+2. publish job에만 `packages: write`를 주고 고정된 Docker action으로 linux/amd64 이미지를 `ghcr.io/mate-pjt/mate-backend`에 게시한다. commit tag와 source/revision label을 남기며 게시 action의 digest를 검증해 다음 job 출력으로 전달한다.
+3. deploy job은 `test` environment와 `[self-hosted, Linux, X64, mate-deploy]`, `permissions: {}`를 사용한다. 고정 repository digest 형식만 허용한 뒤 `exec sudo -n /usr/local/sbin/mate-deploy test "$BACKEND_IMAGE"`를 실행한다. checkout/download/login/repo script를 넣지 않는다.
+4. 전체 workflow와 테스트 배포 concurrency는 `cancel-in-progress: false`다. readiness·전환·drain은 root 도구가 소유하며 종료 코드 2를 포함한 실패가 그대로 CI 실패가 된다. 제한시간은 정상 readiness/drain/shutdown 상한보다 길게 둔다.
+5. `ops/README.md`에 dev 보호, test environment의 dev branch 제한·필요 승인, runner 접근 통제와 label 한계, GHCR root 읽기 인증, SSM/migration/proxy/OCR 선행 조건, 실패·대기·롤백 및 실제 배포 미완료를 문서화한다.
+6. 실제 workflow를 대상으로 권한/이벤트/동일 산출물/digest 거부와 fake 명령 종료 코드 전달을 검사하고 actionlint·diff check와 최종 self-audit를 수행한다. 실제 게시·VM 배포는 실행하지 않는다.
 
-## step 2 self-audit 초안 — 완료 판정 아님
 
-2026-09-09 production 동결 시점의 정적 점검이다. 최종 컴파일·집중 검증 및 독립 리뷰 결과를 받기 전에는 구현 완료로 판정하지 않는다.
+## step 2 완료 근거 (2026-09-15)
 
-현재 독립 검증 전달 근거: 집중 140개 중 139개 통과, 혼합 프로필 fixture 1개는 test 담당이 수정했다. SSM literal/Binder 소비, alias, SDK 오류 타입·로그, Mailpit, scheduler, Airflow 경계가 이 집중 검증에 포함됐다. 전체 clean build는 main lint 5건에서 중단됐고 승인된 두 runtime 파일의 줄바꿈만 수정했다. 이후 우리 client 종료와 공통 실행 상태를 총괄·test 담당이 정리 중이므로 구현 담당은 신규 Gradle을 실행하지 않는다. 전체 build/coverage 통과를 아직 주장하지 않는다.
+- publish는 성공한 verify의 immutable artifact ID와 검증 시도 출력을 사용한다. 같은 run/source SHA, 검증 시도, 파일 allowlist와 checksum을 검사한 뒤 GHCR에 게시한다. `packages: write`는 publish 하나에만 있으며 checkout/Gradle 재빌드가 없다.
+- 실패한 후속 job만 재실행하면 성공한 verify 시도의 artifact를 유지한다. 현재 run attempt와 검증 attempt를 분리했으며, 미래·잘못된 검증 시도와 다른 source/run의 manifest를 거부한다.
+- deploy는 원본 저장소 dev push, `test` environment, 정확한 runner labels, 권한 없는 token, 고정된 단일 sudo 호출을 사용한다. digest가 유효하지 않으면 sudo를 호출하지 않는다.
+- Python 회귀 총 31개 PASS (3.397초). 실제 workflow 명령의 artifact 검증, digest 출력·입력 거부, fake sudo에 전달되는 정확한 인자와 exit 0/1/2/37 전파를 확인했다. 기존 18개 검증도 유지했다.
+- actionlint 1.7.12: 변경 workflow 두 개 PASS. custom runner label을 선언하는 `ops/tests/actionlint.yaml`을 추가했다. 이는 이슈의 배포 계약 테스트 범위이며 runner 접근 권한을 변경하지 않는다.
+- 공식 action pin: download-artifact v8.0.1 `3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c`, setup-buildx v4.3.0 `37fe631027851001ddb9b187196cc803df7f5f0e`, login v4.6.0 `dbcb813823bdd20940b903addbd779551569679f`, build-push v7.3.0 `53b7df96c91f9c12dcc8a07bcb9ccacbed38856a`. 공식 tag API와 action.yml의 입력·출력을 확인했다.
+- Buildx v0.37.1, BuildKit v0.33.0을 고정했다. 공식 registry 조회로 BuildKit index digest `sha256:6c2fa84a6b61ccd72899dde4239f8d5717f05f9a8ca6f3cad185fb1a95a94de3`를 확인했다.
+- `ops/README.md`에 branch/environment/runner/registry 통제, 인프라 선행 조건, 재실행·취소·drain 실패·롤백·실제 배포 완료의 구분을 기록했다. GitHub 공식 문서에서 environment 자동 생성의 보호 규칙 부재와 plan별 가용성, runner 접근 통제, concurrency 대기열 한계를 확인했다.
+- publish/deploy는 원격 실행하지 않았다. 실제 GHCR artifact 전달·인증·게시, GitHub runner 배정·보호 정책 및 VM readiness/drain 동작을 로컬 fake 명령 결과로 대체해 통과했다고 보고하지 않는다.
 
-| 항목 | 현재 근거 / 남은 확인 |
+## 최종 implementation self-audit
+
+최종 Linear MAT-231 본문을 다시 읽고, 승인한 두 단계와 실제 9개 변경 파일을 대조했다. 범위 원천은 이슈 본문이며 아래는 그 계약의 구현 근거다.
+
+| 영역 | 판정 | 최종 근거 |
+| --- | --- | --- |
+| Approved contract | PASS | `.github/workflows/ci.yml:4`의 PR/main/dev 검증, `:67`의 검증 JAR 준비, `:129`의 dev 전용 게시, `:241`의 digest test 배포로 승인 흐름을 구현했다. 운영 배포·VM checkout·실제 설정 로딩 단계는 추가하지 않았다. |
+| Scope | PASS | CI/수동 성능 workflow 2개, runtime 2개, ops 검증 의존성·회귀·lint 설정 3개, ops README와 계획만 변경했다. Kotlin/DB/harness/cross-repo/원격 상태 변경은 없다. 최초 사용자 diff는 없었고 기존 이슈 계획·승인은 재사용하지 않았다. |
+| Responsibilities | PASS | verify는 테스트·산출물 생성, publish는 입력 동일성 검사·이미지 게시, deploy는 고정 root 명령 호출을 소유한다. root 도구의 readiness/HAProxy/drain/lock을 Backend에서 복제하지 않았다. |
+| Dependency direction | N/A | HTTP/application/domain/persistence 및 generated code의 소스 의존성 변경이 없다. 이번 변경은 CI/runtime 실행 경계다. |
+| Data and invariants | PASS | `ci.yml:156`의 manifest 파일 allowlist·source/run/검증 attempt·checksum 검사와 `:230`, `:253`의 anchored digest 검사. 회귀가 변조·다른 source/run·잘못된 digest·주입 입력을 거부했다. 로컬 실제 이미지 안 JAR checksum도 검증 JAR와 일치했다. |
+| Failure and lifecycle | PASS | needs 성공 조건과 오류 전파 유지, workflow/job cancel-in-progress false, root 명령 exit 2 포함 nonzero 전파를 실제 shell+fake sudo로 확인했다. 45분 배포 제한·pending 교체·수동 취소/timeout·미완료 drain·과거 run 재실행 위험은 `ops/README.md:59`에 기록했다. |
+| External and framework contract | PASS | 공식 action SHA/입출력, BuildKit digest, infra Dockerfile/compose/deploy.py를 직접 확인했다. 실제 Linux amd64 이미지에서 Java21/helper1.8.5/UID10001/JAR checksum을 검증했다. 원격 GitHub/GHCR/VM 실행은 미검증이며 아래에서 별도 N/A로 기록한다. |
+| Function documentation | PASS | 새 production 함수 선언은 0개다. 아래 블록별 점검으로 `10_code_comments.md` 전체와 function-contract/rule-ownership/flow/audit 적용을 확인했다. 새 테스트 함수는 production 함수 대상이 아니다. |
+| Maintainability | PASS | Backend ops 아래 runtime/검증/실행 문서를 모으고 실제 실행 코드인 workflow의 shell/Python을 회귀에서 그대로 읽어 검증한다. 단계별 책임이 분리되어 있고 source 재빌드·VM 복제 배포 로직·추가 외부 설정 로더가 없다. |
+| Validation integrity | PASS | 회귀 31개, actionlint, workflow/diff check, 실제 bootJar/로컬 이미지 검증을 수행했다. 기존 full QC 명령과 제품 테스트 기대값을 완화하지 않았다. 실제 배포 도구 대신 fake sudo로 검사했다는 한계를 명시했다. |
+| Residual risk | PASS | 미수행 원격 검증, 인프라의 초기 migration/SSM/GHCR root 인증/proxy/OCR 준비, runner server-side 통제와 환경 보호의 지원·설정 확인, byte-for-byte 이미지 재현성 한계, Full QC 담당을 `ops/README.md`에 명시했다. |
+
+### Production 함수·실행 블록 주석 대조
+
+| 대상 | 판정 | 근거 |
+| --- | --- | --- |
+| 명시적 production 함수/public/protected/interface 목록 | N/A | 이번 diff에는 함수·class·interface 선언이 없다. Kotlin/Java 함수는 변경하지 않았다. |
+| `ci.yml:67` runtime 준비 inline Python | PASS | 검증된 JAR 선택 이유와 빈 디렉터리의 허용 입력만 전달하는 순서를 한국어로 설명한다. 비밀 입력을 포함하지 않는 정책은 이 소유 블록이 집행한다. |
+| `ci.yml:156` 입력 검증 inline Python | PASS | 허용 일반 파일, source/run/검증 시도·checksum 검사 책임과 실패 후 재실행 의미를 소유 블록에서 설명한다. |
+| `ci.yml:230` digest 출력 shell | N/A (함수 KDoc) | 선언된 함수가 없는 짧은 regex 검사·출력이다. step 이름과 고정 오류 메시지로 역할·실패가 명확하다. 별도 함수 계약을 만들지 않는다. |
+| `ci.yml:253` VM 배포 shell | PASS | 소유한 경계(고정 root 명령에 digest만 전달)와 root readiness/drain nonzero 전파 이유를 가까운 한국어 주석으로 기록했다. |
+| `ops/runtime/Dockerfile` | PASS | CI JAR/infra identity 계약, helper version+checksum 결합, Java 직접 ENTRYPOINT의 종료 신호 이유를 설명한다. |
+| `ops/tests/test_ci_contract.py` helper와 unittest callbacks | N/A | 모두 검증 코드이며 production KDoc 대상이 아니다. YAML scalar 처리와 fake-only 명령 실행의 이유를 검증 코드에 설명했다. |
+
+### 검증 상태의 구분
+
+| 검증/작업 | 상태 |
 | --- | --- |
-| 승인 계약 | dev/prod 직접 import, 환경 DB 검사, Airflow no-write/no-HTTP, 전체 scheduling switch, Mailpit trusted 입력을 각각 소유 클래스에 구현했다. 최종 실행 검증 대기. |
-| 범위 | 기본 MAT-181 worktree와 AWS/VM/infra를 변경하지 않았다. spring.factories는 승인 plan에 있고 Linear allowed_files 명시 보완을 총괄에 요청했다. |
-| 책임·의존 방향 | runtime의 ConfigData 응답/최종 환경/DB URL/메일/바인딩 진단을 분리했다. application은 AvailabilityPort만 호출하고 HTTP 구현을 참조하지 않는다. |
-| 데이터 불변식 | create 첫 진입에서 비활성을 거절하여 기존 멱등성·저장·감사·이벤트 흐름 전에 차단한다. 스키마·SQL 변경 없음. |
-| 실패·수명 | 비활성 adapter는 RestClient 지연 생성 전 거절, RT001은 기존 일시실패 재시도 대상이 아니다. 기존 HTTP timeout/retry/transaction은 유지. |
-| 외부·프레임워크 | CloudAWS customizer, SDK modeled exception, Spring placeholder, relaxed key, MailProperties typed bind, Binder advisor/FailureAnalyzer를 실제 의존성 소스로 확인했다. 최종 오류 로그 검증 대기. |
-| 유지보수 | policy 오류 코드와 availability port를 하나씩 추가하고 기존 수집 서비스 변경은 진입 guard로 제한했다. 응답 escape는 SSM 전용이며 전역 resolver를 교체하지 않는다. |
-| 검증 무결성 | 테스트 파일은 독립 담당 소유, production 동결 후 독립 fake SSM 검증 중이다. 초기 subtype 오류를 숨기지 않고 부모 승인 하에 수정했다. |
-| 남은 위험 | 실제 IAM login/VM 세션·인증서 파일·네트워크 및 DB 권한은 배포 검증 전이다. SDK 소스 지원 확인을 실제 운영 인증 성공으로 표현하지 않는다. |
+| 정적 YAML/actionlint·경계 회귀 | PASS — 31개 회귀, 변경 workflow 2개 lint |
+| 실제 bootJar·Linux amd64 로컬 이미지 | PASS — 1단계의 실제 산출물·Java/helper/UID/checksum 검증 |
+| 전체 테스트·커버리지 Full QC | N/A — 이번 implement focused validation 밖이며 inspect 인계 대상 |
+| 새 workflow의 GitHub-hosted 실행·artifact 서비스 전달 | N/A — 원격 실행 미승인, 실행하지 않음 |
+| GHCR 게시·private root pull·VM 배포 | N/A — 실행하지 않음. 인프라 준비와 최초 실행 승인 필요 |
+| GitHub branch/environment/runner 정책의 실제 적용 | N/A — 설정 변경은 이 구현 작업 범위 밖. 문서화했으며 실제 보호 효과를 확인한 것으로 주장하지 않음 |
+| commit/push/PR/원격 dev 생성/Linear 상태 변경 | N/A — 기존 승인 경계에 따라 실행하지 않음 |
 
-함수별 주석 점검 초안:
-
-- ParameterStoreBootstrap.initialize, ParameterStoreBoundaryInterceptor.beforeExecution/modifyResponse/modifyException: framework callback의 입력·출력·경로 실패/비밀값 정책 KDoc 있음. private allowedKey는 정규화 우회 방지 이유 주석.
-- ParameterStoreLiteralValues.escape: 원문·escape 소비 계약 KDoc, private hasClosingBrace는 미완결/중첩 문법 이유 주석.
-- RuntimeConfigurationEnvironmentPostProcessor.getOrder/postProcessEnvironment: 실행 시점·프로필·필수값·실패 계약 KDoc. private requiredValue/validateKey는 오류 원문 제거 이유, final값 검사 단계는 본문 주석. Hikari relaxed 키 누락 후보는 실제 SpringApplication의 ConfigurationPropertySources attach 후 getProperty가 동일 별칭을 검출한다는 독립 재현으로 기각하여, 불필요한 Binder 조회 변경을 복원했다.
-- RuntimeDatabaseBoundary.validate: DB/계정/TLS 및 물리 격리 한계 KDoc. private valid는 고정 키 오류의 단순 check 위임이므로 상세 KDoc 생략.
-- NonProductionRuntimeBoundary.validate: off 정책과 실패값 비노출 KDoc. private validateMail/executionValue는 신뢰된 실행 원천·자동화 포트·SSM 정책 우회 차단 이유 주석.
-- RuntimeConfigurationBindingSafety.runtimeConfigurationBindHandlerAdvisor: 서버 failclosed/성공 위임 KDoc. 익명 onFailure framework callback에도 입력·실패·원인값 미연결 KDoc을 보완했다.
-- RuntimeConfigurationBindingFailureAnalyzer.getOrder/analyze: marker 전용 순서·입력·안전한 결과 KDoc.
-- ManualCollectionAvailabilityPort.requireAvailable: 저장 전 거절 계약 KDoc. AirflowAvailabilityAdapter.requireAvailable은 이 application-defined 계약을 그대로 구현하여 KDoc 반복 생략.
-- 두 수동 수집 service.create: 소유 input port의 비활성 오류·결과·입력 계약을 갱신했고 구현에는 저장 전 검사 순서 이유만 둔다.
-- 두 Airflow client.trigger: 소유 output port의 RT001/no-HTTP 계약을 갱신했고 구현에는 재시도/복원 경로의 방어 이유를 둔다.
-- AirflowProperties.toString: 비밀값 비노출 반환 계약 KDoc. 초기화 블록은 활성 상태에서만 검사한다는 클래스 계약/실행 문서와 연결한다.
-- SchedulerConfig.lockProvider는 본문·호출 계약을 변경하지 않은 기존 함수다. 전체 @EnableScheduling 등록 조건만 변경했다.
+미해결 구현 FAIL은 없다. 구현 결과를 독립 test/review와 inspect에 인계할 수 있으나 이 보고는 PR 준비 완료나 실제 배포 완료를 뜻하지 않는다. 장기 문서 영향 후보: Backend dev 검증 이미지와 root 배포 도구의 책임·신뢰 경계를 inspect에서 판정한다. 이 작업에서는 mate-docs를 변경하지 않았다.
