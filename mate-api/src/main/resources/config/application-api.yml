@@ -287,6 +287,8 @@ mate:
   bid-deadline-reminder:
     scheduler-enabled: false
   company-merge:
+    finalized-cleanup:
+      scheduler-enabled: false
     expiry:
       scheduler-enabled: false
     cleanup:
