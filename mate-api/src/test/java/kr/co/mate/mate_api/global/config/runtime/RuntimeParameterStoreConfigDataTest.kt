@@ -24,18 +24,64 @@ class RuntimeParameterStoreConfigDataTest {
                     .isEqualTo(fixture.values["spring.datasource.password"])
                 assertThat(environment.getProperty("mate.internal-api.ingestion-token")).isEqualTo("operations-token")
                 assertThat(environment.getProperty("spring.mail.properties.mail.smtp.connectiontimeout")).isEqualTo("5000")
+                assertThat(environment.getProperty("spring.mail.port"))
+                    .isEqualTo(if (profile == "prod") "587" else "1025")
                 assertThat(environment.getProperty("spring.jooq.sql-dialect")).isEqualTo("postgres")
-                assertThat(environment.getProperty("spring.flyway.enabled")).isEqualTo("false")
+                assertThat(environment.getProperty("spring.flyway.enabled")).isEqualTo((profile == "prod").toString())
                 assertThat(environment.propertySources.map { it.name })
-                    .anyMatch { it.contains("application-db.yml") }
                     .anyMatch { it.contains("application-api.yml") }
-                    .anyMatch { it.contains("application-mail.yml") }
+                    .anyMatch { it.contains("application-$profile.yml") }
+                assertThat(environment.getProperty("spring.datasource.hikari.maximum-pool-size"))
+                    .isEqualTo(if (profile == "prod") "10" else "5")
+                assertThat(environment.getProperty("spring.datasource.hikari.minimum-idle"))
+                    .isEqualTo(if (profile == "prod") "2" else "1")
+                assertThat(environment.getProperty("spring.mail.properties.mail.smtp.auth"))
+                    .isEqualTo((profile == "prod").toString())
             }
             assertThat(fixture.requests).hasSizeGreaterThanOrEqualTo(3)
             assertThat(fixture.requests.drop(1)).anyMatch { it.contains("\"NextToken\":") }
             assertThat(fixture.requests).allSatisfy { request ->
                 assertThat(request).contains("\"Path\":\"${fixture.path}\"", "\"WithDecryption\":true")
             }
+        }
+    }
+
+    @Test
+    fun `missing remote SMTP port cannot be hidden by execution input`() {
+        SsmConfigDataTestSupport().use { fixture ->
+            fixture.values.remove("spring.mail.port")
+            assertThatThrownBy {
+                fixture.run(environmentVariables = mapOf("SPRING_MAIL_PORT" to "1025")).close()
+            }.hasStackTraceContaining("Parameter Store 필수 설정 누락: spring.mail.port")
+        }
+    }
+
+    @Test
+    fun `Mac execution settings override remote endpoints without copying secrets`() {
+        SsmConfigDataTestSupport().use { fixture ->
+            val origin = "https://local.mate.test.invalid:3000"
+            val callback = "https://local-api.mate.test.invalid/api/v1/auth/oauth/google/callback"
+            fixture.values["spring.mail.host"] = "remote-mailpit.test.invalid"
+            fixture
+                .run(
+                    environmentVariables =
+                        mapOf(
+                            "SPRING_MAIL_HOST" to "mailpit.test.invalid",
+                            "MATE_AUTH_HTTP_FRONTEND_ORIGIN" to origin,
+                            "MATE_AUTH_GOOGLE_REDIRECT_URI" to callback,
+                            "MATE_AUTH_HTTP_FORWARDED_HEADERS_ENABLED" to "false",
+                        ),
+                ).use { context ->
+                    val environment = context.environment
+                    assertThat(environment.getProperty("spring.mail.host")).isEqualTo("mailpit.test.invalid")
+                    assertThat(environment.getProperty("mate.auth.http.frontend-origin")).isEqualTo(origin)
+                    assertThat(environment.getProperty("mate.auth.google.redirect-uri")).isEqualTo(callback)
+                    assertThat(environment.getProperty("mate.auth.http.forwarded-headers-enabled")).isEqualTo("false")
+                    assertThat(environment.getProperty("mate.auth.google.client-secret"))
+                        .isEqualTo(fixture.values["mate.auth.google.client-secret"])
+                    assertThat(environment.getProperty("spring.datasource.password"))
+                        .isEqualTo(fixture.values["spring.datasource.password"])
+                }
         }
     }
 

@@ -136,6 +136,7 @@ class SsmConfigDataTestSupport(
                 "spring.datasource.username" to "mate_${env}_app",
                 "spring.datasource.password" to "합성 암호\nquotes'\"&=!+-",
                 "spring.mail.host" to if (profile == "prod") "smtp.test.invalid" else "mailpit.test.invalid",
+                "spring.mail.port" to if (profile == "prod") "587" else "1025",
                 "mate.notification-email.from" to "notice@example.invalid",
                 "mate.notification-email.verification-key" to key,
                 "mate.company-membership.invitation-mail.from" to "invite@example.invalid",

@@ -1,13 +1,116 @@
 ---
 status: approved
 readiness: ready
-active_track: MAT-231-backend-dev-cicd
-linear_issue: MAT-231
+active_track: MAT-235-dev-parameter-store-yaml
+linear_issue: MAT-235
 repository: mate-backend
 parent_issue: none
 ---
 
-# MAT-231 Backend dev 검증 이미지와 VM 테스트 배포
+# MAT-235 Parameter Store 기반 실행 설정 정리
+
+범위 원천: https://linear.app/mate-pjt/issue/MAT-235
+
+## 현재 승인과 작업 경계
+
+사용자는 Mac dev, VM dev, VM prod 실행에 필요한 Parameter Store 인프라와
+Backend 설정을 설명과 합의를 거쳐 완성하도록 요청했다. 전체 구현을 일괄
+승인한 것은 아니다. 현재 합의된 첫 coding step은 프로필 파일 분리다.
+MAT-234 변경은 stash 7e7bd968453f5c237f3833044867b65025f9dc68에 보존했다.
+사용자가 이 계획을 확인하고 “오케이”로 첫 단계 진행을 승인했다.
+승인은 아래 split-profile-imports에 한정하며 이전 workflow 승인을 재사용하지 않는다.
+
+## 첫 단계: split-profile-imports
+
+- 대상: mate-api/src/main/resources/application.yml,
+  application-dev.yml, application-prod.yml.
+- application.yml의 dev/prod 문서에서 Parameter Store import와 enabled
+  설정을 각 프로필 전용 파일로 옮긴다. 프로필 파일에서는 on-profile을
+  반복하지 않는다. 공통 classpath import와 기본 enabled=false는 유지한다.
+- 경로 /mate/test/backend/, /mate/prod/backend/ 및 필수 로딩 동작을 유지한다.
+- DB·메일·API YAML, Kotlin, local/test 프로필, 원격 Parameter Store,
+  Infra 파일, MAT-234 허용 Origin 기능은 이 단계에서 변경하지 않는다.
+- 검증: git diff --check와 YAML 구조/이동 전후 값 비교. Spring Config Data의
+  실제 로딩·우선순위 보존은 별도 focused 검증 전에는 확인됐다고 보고하지 않는다.
+- Gradle 검증이 필요하면 .agents/bin/gradle-safe만 사용한다.
+- 롤백: 승인된 세 파일의 분리 변경만 역패치한다. stash는 적용/삭제하지 않는다.
+
+## 후속 설계 대상 — 편집 승인 아님
+
+## 추가 승인: prod-startup-flyway
+
+사용자는 운영 백엔드 기동 시 미적용 Flyway migration을 자동 적용하도록 승인했다.
+application-prod.yml에 spring.flyway.enabled=true를 명시하고 기존
+config/application-db.yml의 prod 문서에 있는 false를 제거해 선언을 단일화한다.
+dev/local 설정, 연결 풀 수치와 baseline 설정은 바꾸지 않는다.
+YAML 구조 및 중복 선언 부재를 정적으로 확인한다. 실제 DB 실행은 하지 않는다.
+Infra의 운영 CLI false와 DB 앱 계정 권한/테이블 소유권 조정은 별도 저장소
+변경으로 남으며, 이 YAML 변경만으로 운영 실행이 준비되었다고 판단하지 않는다.
+MAT-235 후속 검증에서 실제 기동 및 migration 실패 시 트래픽 전환 방지를 확인한다.
+
+## 이후 설계 대상 — 편집 승인 아님
+
+## 사용자 위임: consolidate-server-profiles
+
+사용자는 운동 중 추가 질의 없이 합의 범위의 코드 정리와 검증을 진행하고,
+복귀 후 결과를 설명받기로 했다. 실제 AWS/VM/DB 변경과 새 비밀값 선택은 제외한다.
+dev/prod DB 연결 풀과 메일 동작 설정을 각 프로필 파일로 이동한다.
+기존 local/test는 대체 실행 검증 전까지 보존한다. prod Flyway=true 외 기존
+설정값은 유지한다. 실제 Config Data focused test로 원격값 로딩과 import,
+dev/prod 정책을 검증한다. API 동작·OAuth 다중 프론트 구현·SES 전환은 제외한다.
+검증 명령: .agents/bin/gradle-safe test --tests '*global.config.runtime.*Test'
+-Pkotlin.daemon.jvmargs=-Xmx4g. 공유 잠금을 우회하지 않는다.
+추가 운영자 실행 안내는 ops/에 두며 실제 운영 검증과 구분한다.
+
+## 미승인 외부 적용 및 후속 기능
+
+## 추가 승인: remote-mail-port (2026-09-23)
+
+사용자가 SMTP 포트도 Parameter Store에서 관리하도록 승인했다. dev/prod YAML의
+중복 포트를 제거하고 현재 SMTP 구현의 필수 원격 키에 spring.mail.port를 추가한다.
+합성 SSM fixture와 포트 로딩/누락 회귀를 갱신한다. 자동화 local/test 포트는 유지한다.
+SES 전환 후 prod의 SMTP 필수 검사를 제거하는 책임은 MAT-233에 인계한다.
+실제 SSM 값 변경/비밀값 조회는 하지 않으며 runtime focused 테스트로 검증한다.
+
+## 추가 승인: yaml-owned-pool (2026-09-23)
+
+사용자가 dev 최대/최소유휴 5/1, prod 10/2를 프로필 YAML에서 단독 관리하도록
+승인했다. 기존 VM 배포의 유효 수치는 유지하고 Mac dev 기본값은 낮춘다.
+Backend YAML 두 파일과 Config Data 회귀 기대값을 수정한다. 연계 Infra의
+deploy.py 및 공통 Compose에서 pool 덮어쓰기를 제거하고 계약 테스트를 맞춘다.
+실제 설치·배포는 하지 않는다. focused 검증은 Backend runtime 테스트와
+Infra tests/test_deploy.py, tests/test_ops_contract.py로 수행한다.
+
+## 2026-09-22 구현 중간 점검
+
+- PASS (현재 단계): dev/prod SSM import, DB pool, 메일 동작 설정을 프로필 파일로 이동.
+  공통 import와 원격 필수 키 검사를 유지했다. prod Flyway 활성화는 사용자 승인 변경이다.
+- PASS (범위/책임): production Kotlin/API/DB schema와 기존 stash는 변경하지 않았다.
+  YAML 설정 소유 위치만 정리했고 local/test 및 API 정책은 보존했다.
+- PASS (focused validation): 실제 Spring Config Data + 합성 SSM 경계 테스트 98개 통과.
+  Mac 실행 입력이 endpoint만 덮어쓰고 DB/OAuth 비밀값은 원격에 남는 회귀를 추가했다.
+  중간 테스트 입력 중복 실패를 수정한 뒤 전체 focused 테스트를 다시 통과했다.
+- PASS (Infra 별도 확인): 배포/계약 테스트 42개 통과. 실환경 적용은 하지 않았다.
+- N/A (production 함수 주석/계층): 이 Backend 단계는 production 함수 추가/변경이 없다.
+- 미완료 (전체 계약): 실제 Mac/VM/prod 기동 검증 불가. 운영 SSM은 DB 키 3개뿐이며
+  Mac의 VPN DB/SMTP 접속 거절, OCR timeout, VM SSH 비대화형 인증 실패를 확인했다.
+  운영 권한·테이블 소유권, MAT-233/234, local launcher와 HTTPS 결정이 남아 있다.
+- 검증 한계와 복귀 후 점검 순서는 ops/runtime-configuration.md 및 MAT-235에 기록했다.
+  이 기록은 독립 test/review 완료나 전체 이슈 완료를 뜻하지 않는다.
+
+DB·메일·API 설정 출처, 로컬 실행 입력과 원격값 우선순위, 운영 격리,
+불필요한 local 경로와 launcher 정리, 안전한 비밀값 공급, 환경별 기동 검증을
+사용자와 기능별로 합의한다. Infra 변경은 별도 저장소에서 수행하며
+Pulumi 적용/운영 변경은 계획과 영향 확인 후 승인받는다.
+dev/local 프론트 허용 목록의 공급 계약은 MAT-234와 연결하되,
+로그인 복귀 대상 선택 기능은 이 첫 단계에 섞지 않는다.
+
+## 이전 계획 보관 — 현재 작업의 승인 근거가 아님
+
+아래 MAT-231 기록은 이 브랜치의 기준 커밋에 있던 과거 작업 기록이다.
+현재 실행 범위와 승인 상태는 위 MAT-235 계획만 따른다.
+
+# MAT-231 Backend dev 검증 이미지와 VM 테스트 배포 (과거 기록)
 
 ## 승인 근거와 현재 gate
 
