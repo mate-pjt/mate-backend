@@ -32,63 +32,6 @@ mate:
 spring:
   config:
     activate:
-      on-profile: dev
-  mail:
-    port: 1025
-    properties:
-      mail:
-        smtp:
-          auth: false
-          connectiontimeout: 5000
-          timeout: 5000
-          writetimeout: 5000
-          starttls:
-            enable: false
-management:
-  endpoint:
-    health:
-      group:
-        mail:
-          include: smtp
-          show-components: never
-          show-details: never
-  health:
-    mail:
-      enabled: true
-
----
-spring:
-  config:
-    activate:
-      on-profile: prod
-  mail:
-    port: 587
-    properties:
-      mail:
-        smtp:
-          auth: true
-          connectiontimeout: ${MAIL_CONNECTION_TIMEOUT:5000}
-          timeout: ${MAIL_READ_TIMEOUT:5000}
-          writetimeout: ${MAIL_WRITE_TIMEOUT:5000}
-          starttls:
-            enable: true
-            required: true
-management:
-  endpoint:
-    health:
-      group:
-        mail:
-          include: smtp
-          show-components: never
-          show-details: never
-  health:
-    mail:
-      enabled: true
-
----
-spring:
-  config:
-    activate:
       on-profile: test
   mail:
     host: localhost

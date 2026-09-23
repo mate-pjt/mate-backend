@@ -1,0 +1,35 @@
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+  flyway:
+    enabled: false
+  mail:
+    properties:
+      mail:
+        smtp:
+          auth: false
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+          starttls:
+            enable: false
+  config:
+    import: "aws-parameterstore:/mate/test/backend/"
+  cloud:
+    aws:
+      parameterstore:
+        enabled: true
+
+management:
+  endpoint:
+    health:
+      group:
+        mail:
+          include: smtp
+          show-components: never
+          show-details: never
+  health:
+    mail:
+      enabled: true

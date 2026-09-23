@@ -108,6 +108,7 @@ class RuntimeConfigurationEnvironmentPostProcessor :
                 "spring.datasource.username",
                 "spring.datasource.password",
                 "spring.mail.host",
+                "spring.mail.port",
                 "mate.notification-email.from",
                 "mate.notification-email.verification-key",
                 "mate.company-membership.invitation-mail.from",
