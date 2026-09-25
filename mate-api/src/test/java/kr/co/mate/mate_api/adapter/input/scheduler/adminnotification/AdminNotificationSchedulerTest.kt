@@ -38,7 +38,7 @@ class AdminNotificationSchedulerTest {
             val yaml =
                 context.environment.propertySources
                     .filter {
-                        it.name.contains("config/application-api.yml")
+                        it.name.contains("application-test.yml")
                     }.mapNotNull { it.getProperty("mate.admin-notification.scheduler-enabled") }
             // 원본 default 문서도 함께 로드되지만 우선순위가 높은 test 문서의 false가 실제 값이어야 한다.
             assertThat(yaml.first()).isEqualTo(false)

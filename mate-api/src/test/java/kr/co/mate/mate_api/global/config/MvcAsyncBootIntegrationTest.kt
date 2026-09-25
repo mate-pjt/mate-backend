@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @Import(TestcontainersConfiguration::class, MvcAsyncProbeConfiguration::class)
 @SpringBootTest(properties = ["mate.bid-notice.attachment-content.max-concurrent-streams=1"])
 @AutoConfigureMockMvc
-@ActiveProfiles("local")
+@ActiveProfiles("test")
 class MvcAsyncBootIntegrationTest {
     @Autowired
     private lateinit var applicationContext: ApplicationContext

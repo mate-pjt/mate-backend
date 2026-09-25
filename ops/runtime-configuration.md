@@ -19,9 +19,18 @@ AWS 인증/리전/활성 프로필처럼 조회 전에 필요한 정보는 실�
 | application.yml | 공통 설정과 공통 classpath import, 원격 로딩 기본 비활성화 |
 | application-dev.yml | 테스트 SSM import, 개발 DB 연결 풀, Mailpit 동작, Flyway 기본 비활성화 |
 | application-prod.yml | 운영 SSM import, 운영 DB 연결 풀, 현재 SMTP 동작, Flyway 활성화 |
-| config/application-db.yml | 아직 보존 중인 독립 local DB 설정 |
-| config/application-mail.yml | 아직 보존 중인 local 및 자동화 test 메일 설정 |
-| config/application-api.yml | 공통 API 및 기존 프로필별 API 정책; 후속 정리 대상 |
+| src/test/resources/application-test.yml | 자동화 테스트의 합성 API·메일 설정 및 작업 실행 차단. 배포 JAR에서 제외 |
+| config/application-api.yml | 모든 환경에서 사용하는 기능 정책과 기본값만 포함 |
+
+환경별 구간은 공통 파일 안의 `---`로 나누지 않는다. `local` 프로필과 해당 전용 DB·메일
+설정 파일은 제거했다. 환경마다 달라지는 설정은 각 프로필 파일이 소유하며, 실제 접속 정보와
+비밀값은 dev/prod가 필수로 가져오는 Parameter Store에 둔다.
+
+공통 기본값을 프로필에서 의도적으로 덮어쓰는 것은 허용한다. 예를 들어 공통의 보안 쿠키
+정책과 작업 실행 기본값을 자동 테스트에서만 바꾼다. 키 중복 개수보다 최종 적용값과
+원격 필수 키의 존재를 검사한다. DB 접속 정보, Google 인증키, OCR 주소·토큰 등 필수 원격
+설정에는 빈 문자열이나 localhost YAML 대체값을 두지 않는다. 실제 실행 입력은 Spring
+표준 환경변수 이름으로 필요한 주소만 덮어쓸 수 있으며 원격 필수값 검사는 그대로 유지한다.
 
 현재 운영 메일은 SMTP 구현이다. SES API 전환(MAT-233)이 완료되기 전에는
 SMTP 필수 설정을 삭제하거나 SES IAM 권한만으로 메일이 동작한다고 간주하지 않는다.
@@ -32,18 +41,21 @@ SMTP 필수 설정을 삭제하거나 SES IAM 권한만으로 메일이 동작�
 prod는 최대 10/최소 유휴 2이며 배포 도구가 별도로 덮어쓰지 않는다.
 각 백엔드 프로세스마다 적용되므로 동시에 실행하는 프로세스 수를 고려해야 한다.
 
-- Mac과 테스트 VM 모두 dev를 사용할 수 있다. local은 실행 장소명이 아니라 독립 환경이다.
+- Mac과 테스트 VM 모두 dev를 사용한다. 제거된 local 프로필은 실행 시 오류로 거부한다.
 - Mac은 개발자 AWS 프로필, VM은 환경별 Roles Anywhere 실행 역할을 사용한다.
 - 원격 주소가 loopback이면 Mac에서는 VM이 아닌 Mac 자신을 가리킨다.
 - Mac에서는 VPN으로 접근 가능한 DB/SMTP/OCR 주소가 필요하다.
-- `SPRING_DATASOURCE_URL`, `SPRING_MAIL_HOST`, `MATE_AUTH_HTTP_FRONTEND_ORIGIN`,
-  `MATE_AUTH_GOOGLE_REDIRECT_URI` 등 직접 대응하는 실행 입력의 우선순위를 검증한다.
+- `SPRING_DATASOURCE_URL`, `SPRING_MAIL_HOST`, `MATE_AUTH_HTTP_FRONTENDORIGIN`,
+  `MATE_AUTH_GOOGLE_REDIRECTURI` 등 직접 대응하는 실행 입력의 우선순위를 검증한다.
   비밀값은 원격에 유지한다. 원격 필수값 누락은 실행 입력으로 숨길 수 없다.
+- 직접 연결하는 Mac의 인증 프록시 처리는 `MATE_AUTH_HTTP_FORWARDEDHEADERSENABLED=false`로
+  명시할 수 있다. 이 입력들은 실제 AuthenticationHttpProperties 바인딩으로 검증한다.
+  표준 환경변수 이름은 점을 밑줄로 바꾸고 하이픈은 제거한다.
 - dev는 `MATE_RUNTIME_MAILPIT_HOST`를 실행 입력에서 명시해야 한다.
   이 값은 실제 SMTP 호스트와 일치해야 하며 YAML/SSM으로 신뢰 정책을 바꾸지 않는다.
 - 직접 연결하는 로컬 서버는 프록시 신뢰 설정을 별도로 검토해야 한다.
-- `.agents/bin/dev-server`는 현재 local을 고정한다. 거기에 dev를 중복 인자로
-  덧붙이는 방법을 실행 안내로 사용하지 않는다. launcher 정리가 남아 있다.
+- `.agents/bin/dev-server`는 dev로 실행한다. AWS 인증과 VPN 연결,
+  `MATE_RUNTIME_MAILPIT_HOST`를 먼저 준비한다. 실행기는 비밀값이나 인증 계정을 하드코딩하지 않는다.
 - HTTPS local 프론트와 HTTP localhost 백엔드를 섞은 로그인이 정상이라고 가정하지 않는다.
   프론트 origin, 백엔드 HTTPS/인증서, Google callback, 쿠키 정책을 함께 검증한다.
 
@@ -67,4 +79,4 @@ prod는 최대 10/최소 유휴 2이며 배포 도구가 별도로 덮어쓰지 
 
 합성 SSM을 사용하는 설정 로딩 테스트는 실제 AWS→VM→DB 전체 기동 검증이 아니다.
 실제 Mac/VM/prod 기동, 메일·OCR 연결, 운영 schema migration, OAuth 브라우저 흐름이
-검증되기 전에는 MAT-235 전체 완료로 보고하지 않는다. local 경로는 그 전까지 보존한다.
+검증되기 전에는 전체 운영 준비 완료로 보고하지 않는다. local 경로 제거와 실제 운영 검증은 별개다.

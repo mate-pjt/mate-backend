@@ -10,11 +10,8 @@ spring:
       # 나라장터 read timeout과 별개로 StreamingResponseBody를 포함한 MVC 비동기 요청 전체에 적용한다.
       request-timeout: ${MATE_HTTP_ASYNC_REQUEST_TIMEOUT:5m}
 
+# 기능의 공통 기본값이다. 환경별로 달라지는 정책은 프로필 YAML에서 덮어쓴다.
 mate:
-  admin-notification:
-    scheduler-enabled: ${MATE_ADMIN_NOTIFICATION_SCHEDULER_ENABLED:true}
-  runtime:
-    scheduling-enabled: false
   matched-bid-email:
     # 공개 시각 writer와 migration 배포 확인 후 명시적으로 활성화한다.
     scheduler-enabled: ${MATE_MATCHED_BID_EMAIL_SCHEDULER_ENABLED:false}
@@ -33,11 +30,6 @@ mate:
       stale-sending: 2m
       max-mime-bytes: 5242880
       completion-attempts: 3
-  company-merge:
-    expiry:
-      scheduler-enabled: ${MATE_COMPANY_MERGE_EXPIRY_SCHEDULER_ENABLED:true}
-    cleanup:
-      scheduler-enabled: ${MATE_COMPANY_MERGE_CLEANUP_SCHEDULER_ENABLED:true}
   company-profile:
     report-ingestion:
       max-file-bytes: ${MATE_PROCUREMENT_REPORT_MAX_FILE_BYTES:67108864}
@@ -61,15 +53,14 @@ mate:
       lock-at-least-for: ${MATE_COMPANY_PROFILE_REPORT_PROJECTION_LOCK_AT_LEAST_FOR:100ms}
       lock-at-most-for: ${MATE_COMPANY_PROFILE_REPORT_PROJECTION_LOCK_AT_MOST_FOR:1m}
     public-statistics:
+      max-requests-per-second: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_MAX_TPS:10}
       base-url: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_BASE_URL:https://apis.data.go.kr/1230000/at/PubPrcrmntStatInfoService}
-      service-key: ${NARA_SERVICE_KEY:}
       connect-timeout: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_CONNECT_TIMEOUT:3s}
       read-timeout: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_READ_TIMEOUT:10s}
       max-response-bytes: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_MAX_RESPONSE_BYTES:524288}
       page-size: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_PAGE_SIZE:100}
       max-pages: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_MAX_PAGES:2}
       max-rows: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_MAX_ROWS:200}
-      max-requests-per-second: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_MAX_TPS:10}
       parse-margin: ${MATE_PUBLIC_PROCUREMENT_STATISTICS_PARSE_MARGIN:3s}
   account-business-connection:
     enrichment-job:
@@ -87,13 +78,11 @@ mate:
       lock-at-most-for: 6m
     nts:
       base-url: https://api.odcloud.kr/api/nts-businessman/v1
-      service-key: ""
       connect-timeout: 3s
       read-timeout: 10s
       max-response-bytes: 262144
     nara:
       base-url: https://apis.data.go.kr/1230000/ao/UsrInfoService02
-      service-key: ""
       connect-timeout: 3s
       read-timeout: 10s
       max-response-bytes: 524288
@@ -113,18 +102,16 @@ mate:
       fifth-retry-delay: 6h
       retry-delay-cap: 24h
     ocr:
-      base-url: ${MATE_COMPANY_DOCUMENT_OCR_BASE_URL:}
-      internal-token: ${MATE_COMPANY_DOCUMENT_OCR_INTERNAL_TOKEN:}
+      scheduler-enabled: true
       connect-timeout: 3s
       read-timeout: 30s
       lease-duration: 45s
       fixed-delay: 1s
       lock-at-least-for: 100ms
       lock-at-most-for: 1m
-      scheduler-enabled: true
     storage:
+      sse-required: true
       region: ${MATE_COMPANY_DOCUMENT_STORAGE_REGION:ap-northeast-2}
-      bucket: ${MATE_COMPANY_DOCUMENT_BUCKET:}
       path-style-access: false
       presign-duration: 10m
       ocr-presign-duration: 2m
@@ -132,8 +119,10 @@ mate:
       api-call-timeout: 5s
       api-call-attempt-timeout: 3s
       versioning-required: true
-      sse-required: true
   auth:
+    http:
+      refresh-origin-required: true
+      refresh-cookie-secure: true
     refresh-session-validity: 7d
     oauth-session-completion-validity: 5m
     cleanup:
@@ -146,29 +135,19 @@ mate:
       session-retention: ${MATE_AUTH_CLEANUP_SESSION_RETENTION:365d}
       lock-at-least-for: ${MATE_AUTH_CLEANUP_LOCK_AT_LEAST_FOR:5s}
       lock-at-most-for: ${MATE_AUTH_CLEANUP_LOCK_AT_MOST_FOR:30m}
-    http:
-      refresh-cookie-secure: true
-      refresh-origin-required: true
     google:
-      client-id: ${MATE_AUTH_GOOGLE_CLIENT_ID:}
-      client-secret: ${MATE_AUTH_GOOGLE_CLIENT_SECRET:}
-      redirect-uri: ${MATE_AUTH_GOOGLE_REDIRECT_URI:http://localhost:8080/api/v1/auth/oauth/google/callback}
       authorization-uri: https://accounts.google.com/o/oauth2/v2/auth
       token-uri: https://oauth2.googleapis.com/token
       jwk-set-uri: https://www.googleapis.com/oauth2/v3/certs
       authorization-validity: 5m
       connect-timeout: 3s
       read-timeout: 10s
-    oauth-security:
-      encryption-key: ${MATE_AUTH_OAUTH_ENCRYPTION_KEY:}
     social-signup-validity: 15m
   api:
     nara-market:
       base-url: https://apis.data.go.kr/1230000
-      service-key: ${NARA_MARKET_SERVICE_KEY:}
       page-size: 100
     airflow:
-      enabled: false
       base-url: ""
       manual-dag-id: ${MATE_AIRFLOW_MANUAL_DAG_ID:mate-base-amount-manual}
       purchase-item-manual-dag-id: ${MATE_AIRFLOW_PURCHASE_ITEM_MANUAL_DAG_ID:nara_bid_notice_purchase_item_manual}
@@ -183,8 +162,16 @@ mate:
     access-token-validity: 30m
 
   internal-api:
-    ingestion-token: ${MATE_BACKEND_INGESTION_TOKEN:}
     token-required: ${MATE_INTERNAL_API_TOKEN_REQUIRED:false}
+
+  admin-notification:
+    scheduler-enabled: ${MATE_ADMIN_NOTIFICATION_SCHEDULER_ENABLED:true}
+
+  company-merge:
+    cleanup:
+      scheduler-enabled: ${MATE_COMPANY_MERGE_CLEANUP_SCHEDULER_ENABLED:true}
+    expiry:
+      scheduler-enabled: ${MATE_COMPANY_MERGE_EXPIRY_SCHEDULER_ENABLED:true}
 
   source-payload:
     async-concurrency: ${MATE_SOURCE_PAYLOAD_ASYNC_CONCURRENCY:4}
@@ -224,150 +211,3 @@ mate:
       max-redirects: ${MATE_ATTACHMENT_MAX_REDIRECTS:3}
       max-open-attempts: ${MATE_ATTACHMENT_MAX_OPEN_ATTEMPTS:2}
       max-concurrent-streams: ${MATE_ATTACHMENT_MAX_CONCURRENT_STREAMS:8}
-
----
-spring:
-  config:
-    activate:
-      on-profile: "local"
-server:
-  forward-headers-strategy: none
-mate:
-  api:
-    nara-market:
-      service-key: ${NARA_MARKET_SERVICE_KEY:test-key}
-  business-verification:
-    nts:
-      service-key: ${NTS_SERVICE_KEY:${NARA_SERVICE_KEY:}}
-    nara:
-      service-key: ${NARA_SERVICE_KEY:}
-  company-document:
-    ocr:
-      base-url: ${MATE_COMPANY_DOCUMENT_OCR_BASE_URL:http://localhost:8100}
-      internal-token: ${MATE_COMPANY_DOCUMENT_OCR_INTERNAL_TOKEN:mate-local-ocr-internal-token-0001}
-    storage:
-      endpoint: ${MATE_COMPANY_DOCUMENT_STORAGE_ENDPOINT:http://localhost:9000}
-      ocr-endpoint: ${MATE_COMPANY_DOCUMENT_OCR_STORAGE_ENDPOINT:http://localhost:9000}
-      bucket: ${MATE_COMPANY_DOCUMENT_BUCKET:mate-local-company-documents}
-      path-style-access: true
-      sse-required: false
-      access-key: ${MATE_COMPANY_DOCUMENT_ACCESS_KEY:mate-local-access}
-      secret-key: ${MATE_COMPANY_DOCUMENT_SECRET_KEY:mate-local-secret}
-  auth:
-    http:
-      frontend-origin: http://localhost:3000
-      refresh-cookie-secure: false
-      refresh-origin-required: false
-      forwarded-headers-enabled: false
-      trusted-proxy-cidrs: ""
-    google:
-      client-id: ${MATE_AUTH_GOOGLE_CLIENT_ID:mate-local-google-client-not-configured}
-      client-secret: ${MATE_AUTH_GOOGLE_CLIENT_SECRET:mate-local-google-secret-not-configured}
-      redirect-uri: ${MATE_AUTH_GOOGLE_REDIRECT_URI:http://localhost:8080/api/v1/auth/oauth/google/callback}
-    oauth-security:
-      encryption-key: ${MATE_AUTH_OAUTH_ENCRYPTION_KEY:QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=}
-  jwt:
-    current-key:
-      id: local-access-v1
-      base64-key: QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=
-
----
-spring:
-  config:
-    activate:
-      on-profile: "test"
-mate:
-  admin-notification:
-    scheduler-enabled: false
-  matched-bid-email:
-    scheduler-enabled: false
-  api:
-    nara-market:
-      service-key: test-key
-  bid-deadline-reminder:
-    scheduler-enabled: false
-  company-merge:
-    finalized-cleanup:
-      scheduler-enabled: false
-    expiry:
-      scheduler-enabled: false
-    cleanup:
-      scheduler-enabled: false
-  company-profile:
-    enrichment-worker:
-      scheduler-enabled: false
-    report-projection-worker:
-      scheduler-enabled: false
-    public-statistics:
-      service-key: test-key
-      max-requests-per-second: 15
-  account-business-connection:
-    enrichment-job:
-      scheduler-enabled: false
-  business-verification:
-    job:
-      scheduler-enabled: false
-    nts:
-      service-key: test-key
-    nara:
-      service-key: test-key
-  company-document:
-    cleanup:
-      scheduler-enabled: false
-    ocr:
-      base-url: ${MATE_COMPANY_DOCUMENT_OCR_BASE_URL:http://localhost:8100}
-      internal-token: ${MATE_COMPANY_DOCUMENT_OCR_INTERNAL_TOKEN:mate-test-ocr-internal-token-00001}
-      scheduler-enabled: false
-    storage:
-      bucket: mate-test-company-documents
-      sse-required: true
-  auth:
-    http:
-      frontend-origin: http://localhost:3000
-      refresh-cookie-secure: false
-      refresh-origin-required: false
-      forwarded-headers-enabled: false
-      trusted-proxy-cidrs: ""
-    google:
-      client-id: test-google-client
-      client-secret: test-google-secret
-      redirect-uri: http://localhost:8080/api/v1/auth/oauth/google/callback
-    oauth-security:
-      encryption-key: QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=
-  jwt:
-    current-key:
-      id: test-access-v1
-      base64-key: QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=
-
----
-spring:
-  config:
-    activate:
-      on-profile: "dev | prod"
-server:
-  forward-headers-strategy: native
-  tomcat:
-    remoteip:
-      remote-ip-header: X-Forwarded-For
-      protocol-header: X-Forwarded-Proto
-      internal-proxies: ${MATE_TRUSTED_PROXY_CIDRS:}
-mate:
-  company-document:
-    storage:
-      sse-required: true
-  auth:
-    http:
-      forwarded-headers-enabled: true
-      trusted-proxy-cidrs: ${MATE_TRUSTED_PROXY_CIDRS:}
-
----
-spring:
-  config:
-    activate:
-      on-profile: prod
-mate:
-  runtime:
-    scheduling-enabled: true
-  api:
-    airflow:
-      enabled: true

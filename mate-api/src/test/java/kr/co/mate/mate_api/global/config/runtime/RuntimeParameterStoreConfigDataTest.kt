@@ -1,7 +1,9 @@
 package kr.co.mate.mate_api.global.config.runtime
 
+import kr.co.mate.mate_api.global.config.properties.AuthenticationHttpProperties
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
@@ -57,26 +59,32 @@ class RuntimeParameterStoreConfigDataTest {
     }
 
     @Test
-    fun `Mac execution settings override remote endpoints without copying secrets`() {
+    @DisplayName("Mac execution settings override remote endpoints without copying secrets")
+    fun macExecutionSettings_withFrontendOverride_bindsRuntimeProperties() {
         SsmConfigDataTestSupport().use { fixture ->
             val origin = "https://local.mate.test.invalid:3000"
             val callback = "https://local-api.mate.test.invalid/api/v1/auth/oauth/google/callback"
             fixture.values["spring.mail.host"] = "remote-mailpit.test.invalid"
             fixture
                 .run(
+                    AuthenticationHttpBindingConfiguration::class.java,
                     environmentVariables =
                         mapOf(
                             "SPRING_MAIL_HOST" to "mailpit.test.invalid",
-                            "MATE_AUTH_HTTP_FRONTEND_ORIGIN" to origin,
-                            "MATE_AUTH_GOOGLE_REDIRECT_URI" to callback,
-                            "MATE_AUTH_HTTP_FORWARDED_HEADERS_ENABLED" to "false",
+                            "MATE_AUTH_HTTP_FRONTENDORIGIN" to origin,
+                            "MATE_AUTH_GOOGLE_REDIRECTURI" to callback,
+                            "MATE_AUTH_HTTP_FORWARDEDHEADERSENABLED" to "false",
                         ),
                 ).use { context ->
                     val environment = context.environment
+                    val authenticationHttp = context.getBean(AuthenticationHttpProperties::class.java)
                     assertThat(environment.getProperty("spring.mail.host")).isEqualTo("mailpit.test.invalid")
-                    assertThat(environment.getProperty("mate.auth.http.frontend-origin")).isEqualTo(origin)
+                    assertThat(authenticationHttp.frontendOrigin).isEqualTo(origin)
+                    assertThat(authenticationHttp.forwardedHeadersEnabled).isFalse()
+                    assertThat(authenticationHttp.trustedProxyCidrs).isEmpty()
+                    assertThat(authenticationHttp.refreshCookieSecure).isTrue()
+                    assertThat(authenticationHttp.refreshOriginRequired).isTrue()
                     assertThat(environment.getProperty("mate.auth.google.redirect-uri")).isEqualTo(callback)
-                    assertThat(environment.getProperty("mate.auth.http.forwarded-headers-enabled")).isEqualTo("false")
                     assertThat(environment.getProperty("mate.auth.google.client-secret"))
                         .isEqualTo(fixture.values["mate.auth.google.client-secret"])
                     assertThat(environment.getProperty("spring.datasource.password"))
@@ -226,7 +234,7 @@ class RuntimeParameterStoreConfigDataTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["local", "test"])
+    @ValueSource(strings = ["test"])
     fun `non server profiles never request SSM`(profile: String) {
         SsmConfigDataTestSupport().use { fixture ->
             fixture.run(activeProfiles = arrayOf(profile)).use { context ->
@@ -235,6 +243,19 @@ class RuntimeParameterStoreConfigDataTest {
             assertThat(fixture.requests).isEmpty()
         }
     }
+
+    @Test
+    fun `removed local profile fails with dev guidance without requesting SSM`() {
+        SsmConfigDataTestSupport().use { fixture ->
+            assertThatThrownBy { fixture.run(activeProfiles = arrayOf("local")).close() }
+                .hasStackTraceContaining("local 프로필은 제거되었습니다")
+            assertThat(fixture.requests).isEmpty()
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @EnableConfigurationProperties(AuthenticationHttpProperties::class)
+    class AuthenticationHttpBindingConfiguration
 
     @TestConfiguration(proxyBeanMethods = false)
     @EnableConfigurationProperties(LiteralProbeProperties::class)

@@ -32,12 +32,12 @@ import org.springframework.mail.javamail.JavaMailSenderImpl
 
 class HealthProfileConfigurationTest {
     @Test
-    fun `local profile keeps generic SMTP binding without an external health contributor`() {
-        runContext("local").use { context ->
+    fun `test profile keeps generic SMTP binding without an external health contributor`() {
+        runContext("test").use { context ->
             val mail = context.getBean(MailProperties::class.java)
 
             assertThat(mail.host).isEqualTo("localhost")
-            assertThat(mail.port).isEqualTo(1025)
+            assertThat(mail.port).isEqualTo(2525)
             assertThat(context.getBean(JavaMailSenderImpl::class.java).host).isEqualTo("localhost")
             assertThat(context.getBeansOfType(MailHealthIndicator::class.java)).isEmpty()
             assertThat(context.getBean(HealthEndpointGroups::class.java).names)
@@ -47,7 +47,7 @@ class HealthProfileConfigurationTest {
 
     @Test
     fun `DB failure lowers readiness and root while liveness stays up without leaking details`() {
-        runContext("local", "test.db-health=down").use { context ->
+        runContext("test", "test.db-health=down").use { context ->
             assertHealth(context, "liveness", 200, Status.UP)
             assertStatusOnlyHealth(context, "readiness", 503, Status.DOWN)
             assertStatusOnlyHealth(context, null, 503, Status.DOWN)

@@ -28,7 +28,7 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 
 @SpringBootTest
-@ActiveProfiles("local")
+@ActiveProfiles("test")
 @Transactional
 @Import(TestcontainersConfiguration::class)
 class BidNoticeListSourcePayloadPersistenceAdapterTest {
