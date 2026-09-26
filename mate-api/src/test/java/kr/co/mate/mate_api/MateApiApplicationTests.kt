@@ -7,7 +7,7 @@ import org.springframework.test.context.ActiveProfiles
 
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest
-@ActiveProfiles("local")
+@ActiveProfiles("test")
 class MateApiApplicationTests {
     @Test
     fun contextLoads() {

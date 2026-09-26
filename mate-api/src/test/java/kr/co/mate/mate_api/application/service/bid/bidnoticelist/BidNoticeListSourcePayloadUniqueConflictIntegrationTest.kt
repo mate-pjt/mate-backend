@@ -23,7 +23,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 @SpringBootTest
-@ActiveProfiles("local")
+@ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
 class BidNoticeListSourcePayloadUniqueConflictIntegrationTest {
     @Autowired

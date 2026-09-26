@@ -22,8 +22,6 @@ spring:
 
   config:
     import:
-      - classpath:config/application-db.yml
-      - classpath:config/application-mail.yml
       - classpath:config/application-api.yml
 
 server:

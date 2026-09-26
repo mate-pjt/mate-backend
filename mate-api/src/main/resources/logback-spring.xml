@@ -26,14 +26,6 @@
     </appender>
 
     <!-- 프로필별 설정 -->
-    <springProfile name="local">
-        <root level="INFO">
-            <appender-ref ref="CONSOLE"/>
-        </root>
-        <logger name="kr.co.mate" level="DEBUG"/>
-        <logger name="org.jooq.tools.LoggerListener" level="INFO"/>
-    </springProfile>
-
     <springProfile name="dev">
         <root level="INFO">
             <appender-ref ref="CONSOLE"/>

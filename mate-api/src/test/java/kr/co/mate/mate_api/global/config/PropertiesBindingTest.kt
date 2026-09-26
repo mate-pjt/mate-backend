@@ -32,7 +32,15 @@ class PropertiesBindingTest {
 
     private val contextRunner =
         baseContextRunner.withPropertyValues(
-            "spring.profiles.active=local",
+            "spring.profiles.active=test",
+            "mate.company-document.storage.endpoint=http://localhost:9000",
+            "mate.company-document.storage.ocr-endpoint=http://localhost:9000",
+            "mate.company-document.storage.bucket=mate-test-company-documents",
+            "mate.company-document.storage.path-style-access=true",
+            "mate.company-document.storage.sse-required=false",
+            "mate.company-document.storage.access-key=synthetic-access",
+            "mate.company-document.storage.secret-key=synthetic-secret",
+            "mate.company-document.cleanup.scheduler-enabled=true",
             "mate.auth.google.client-id=test-google-client",
             "mate.auth.google.client-secret=test-google-secret",
             "mate.auth.oauth-security.encryption-key=QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=",
@@ -57,13 +65,13 @@ class PropertiesBindingTest {
             assertThat(jwtProperties.issuer).isEqualTo("mate-api")
             assertThat(jwtProperties.audience).isEqualTo("mate-web")
             assertThat(jwtProperties.accessTokenValidity).isEqualTo(Duration.ofMinutes(30))
-            assertThat(jwtProperties.currentSigningKey().id).isEqualTo("local-access-v1")
+            assertThat(jwtProperties.currentSigningKey().id).isEqualTo("test-access-v1")
             assertThat(jwtProperties.previousVerificationKey()).isNull()
         }
     }
 
     @Test
-    @DisplayName("브라우저 인증 HTTP 설정이 local profile 값으로 바인딩된다")
+    @DisplayName("브라우저 인증 HTTP 설정이 test profile 값으로 바인딩된다")
     fun authenticationHttpPropertiesBinding() {
         contextRunner.run { context ->
             val properties = context.getBean(AuthenticationHttpProperties::class.java)
@@ -75,14 +83,14 @@ class PropertiesBindingTest {
     }
 
     @Test
-    @DisplayName("회사 문서 저장소 local 설정은 소비자별 MinIO endpoint와 고정 서명 시간으로 바인딩된다")
+    @DisplayName("회사 문서 저장소 합성 설정은 소비자별 MinIO endpoint와 고정 서명 시간으로 바인딩된다")
     fun companyDocumentStoragePropertiesBinding() {
         contextRunner.run { context ->
             val properties = context.getBean(CompanyDocumentStorageProperties::class.java)
 
             assertThat(properties.endpoint.toString()).isEqualTo("http://localhost:9000")
             assertThat(properties.ocrEndpoint.toString()).isEqualTo("http://localhost:9000")
-            assertThat(properties.bucket).isEqualTo("mate-local-company-documents")
+            assertThat(properties.bucket).isEqualTo("mate-test-company-documents")
             assertThat(properties.pathStyleAccess).isTrue()
             assertThat(properties.sseRequired).isFalse()
             assertThat(properties.presignDuration).isEqualTo(Duration.ofMinutes(10))
@@ -91,12 +99,12 @@ class PropertiesBindingTest {
             assertThat(properties.apiCallTimeout).isEqualTo(Duration.ofSeconds(5))
             assertThat(properties.apiCallAttemptTimeout).isEqualTo(Duration.ofSeconds(3))
             assertThat(properties.versioningRequired).isTrue()
-            assertThat(properties.toString()).doesNotContain("mate-local-access", "mate-local-secret")
+            assertThat(properties.toString()).doesNotContain("synthetic-access", "synthetic-secret")
         }
     }
 
     @Test
-    @DisplayName("회사 문서 OCR local 설정은 30초 호출과 45초 lease를 사용하고 token을 숨긴다")
+    @DisplayName("회사 문서 OCR test 설정은 30초 호출과 45초 lease를 사용하고 token을 숨긴다")
     fun companyDocumentOcrPropertiesBinding() {
         contextRunner.run { context ->
             val properties = context.getBean(CompanyDocumentOcrProperties::class.java)
@@ -110,7 +118,7 @@ class PropertiesBindingTest {
     }
 
     @Test
-    @DisplayName("회사 문서 cleanup local 설정은 enabled이고 무제한 재시도 cap과 lease를 바인딩한다")
+    @DisplayName("회사 문서 cleanup 명시 설정은 enabled이고 무제한 재시도 cap과 lease를 바인딩한다")
     fun companyDocumentCleanupPropertiesBinding() {
         contextRunner.run { context ->
             val properties = context.getBean(CompanyDocumentCleanupProperties::class.java)

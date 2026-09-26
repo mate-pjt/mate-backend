@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.storage.companydocument
 
+import kr.co.mate.mate_api.application.port.input.companydocument.CompanyDocumentUploadTicket
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentAccessStoragePort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentObjectCleanupStoragePort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentObjectInspection
@@ -19,12 +20,16 @@ import kr.co.mate.mate_api.global.exception.CompanyDocumentErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoMoreInteractions
 import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider
@@ -56,6 +61,130 @@ import java.time.OffsetDateTime
 import java.util.UUID
 
 class S3CompanyDocumentStorageAdapterTest {
+    @Test
+    @DisplayName("업로드 위치 adapter는 문서·버전·생성 시각을 그대로 전달하고 gateway 위치를 반환한다")
+    fun resolveUploadLocation_validDocumentVersionAndTime_returnsGatewayLocation() {
+        val gateway = mock(CompanyDocumentS3Gateway::class.java)
+        val location = CompanyDocumentStorageLocation("private-company-documents", "quarantine/test-version")
+        doReturn(location).`when`(gateway).resolveUploadLocation(DOCUMENT_ID, VERSION_ID, CREATED_AT)
+
+        val result = S3CompanyDocumentStorageAdapter(gateway).resolveUploadLocation(DOCUMENT_ID, VERSION_ID, CREATED_AT)
+
+        assertThat(result).isSameAs(location)
+        verify(gateway).resolveUploadLocation(DOCUMENT_ID, VERSION_ID, CREATED_AT)
+        verifyNoMoreInteractions(gateway)
+    }
+
+    @Test
+    @DisplayName("업로드 티켓 adapter는 서명 입력을 그대로 전달하고 URL·헤더·만료 시각을 보존한다")
+    fun createUploadTicket_validCommand_returnsGatewayTicket() {
+        val gateway = mock(CompanyDocumentS3Gateway::class.java)
+        val command =
+            CompanyDocumentPresignCommand(
+                CompanyDocumentStorageLocation("private-company-documents", "quarantine/test-version"),
+                "application/pdf",
+                CHECKSUM_BASE64,
+                Duration.ofMinutes(10),
+                CREATED_AT.plusMinutes(10),
+            )
+        val ticket =
+            CompanyDocumentUploadTicket(
+                "PUT",
+                "https://storage.example.invalid/company-documents/upload",
+                mapOf("Content-Type" to "application/pdf", "x-amz-checksum-sha256" to CHECKSUM_BASE64),
+                command.expiresAt,
+            )
+        doReturn(ticket).`when`(gateway).createUploadTicket(command)
+
+        val result = S3CompanyDocumentStorageAdapter(gateway).createUploadTicket(command)
+
+        assertThat(result).isSameAs(ticket)
+        verify(gateway).createUploadTicket(command)
+        verifyNoMoreInteractions(gateway)
+    }
+
+    @Test
+    @DisplayName("업로드 조회 adapter는 정확한 위치를 전달하고 발견된 object metadata를 그대로 반환한다")
+    fun inspectUploadedObject_found_returnsGatewayInspection() {
+        val gateway = mock(CompanyDocumentS3Gateway::class.java)
+        val location = CompanyDocumentStorageLocation("private-company-documents", "quarantine/test-version")
+        val inspection =
+            CompanyDocumentObjectInspection.Found(
+                "application/pdf",
+                1024L,
+                CHECKSUM_BASE64,
+                requireNotNull(CompanyDocumentStorageVersionId.from("exact-version")),
+                CompanyDocumentStorageEncryption.AES256,
+                CREATED_AT,
+            )
+        doReturn(inspection).`when`(gateway).inspectUploadedObject(location)
+
+        val result = S3CompanyDocumentStorageAdapter(gateway).inspectUploadedObject(location)
+
+        assertThat(result).isSameAs(inspection)
+        verify(gateway).inspectUploadedObject(location)
+        verifyNoMoreInteractions(gateway)
+    }
+
+    @Test
+    @DisplayName("업로드 조회 adapter는 object가 없다는 결과를 오류나 발견 상태로 바꾸지 않는다")
+    fun inspectUploadedObject_missing_returnsMissing() {
+        val gateway = mock(CompanyDocumentS3Gateway::class.java)
+        val location = CompanyDocumentStorageLocation("private-company-documents", "quarantine/missing-version")
+        doReturn(CompanyDocumentObjectInspection.Missing).`when`(gateway).inspectUploadedObject(location)
+
+        val result = S3CompanyDocumentStorageAdapter(gateway).inspectUploadedObject(location)
+
+        assertThat(result).isSameAs(CompanyDocumentObjectInspection.Missing)
+        verify(gateway).inspectUploadedObject(location)
+        verifyNoMoreInteractions(gateway)
+    }
+
+    @Test
+    @DisplayName("거부된 업로드 삭제 adapter는 위치와 정확한 버전을 전달하고 삭제 성공을 반환한다")
+    fun deleteRejectedObjectVersion_deleted_returnsTrue() {
+        val gateway = mock(CompanyDocumentS3Gateway::class.java)
+        val location = CompanyDocumentStorageLocation("private-company-documents", "quarantine/test-version")
+        val versionId = requireNotNull(CompanyDocumentStorageVersionId.from("exact-rejected-version"))
+        doReturn(true).`when`(gateway).deleteRejectedObjectVersion(location, versionId)
+
+        val result = S3CompanyDocumentStorageAdapter(gateway).deleteRejectedObjectVersion(location, versionId)
+
+        assertThat(result).isTrue()
+        verify(gateway).deleteRejectedObjectVersion(location, versionId)
+        verifyNoMoreInteractions(gateway)
+    }
+
+    @Test
+    @DisplayName("거부된 업로드 삭제 adapter는 gateway의 삭제 실패를 성공으로 숨기지 않는다")
+    fun deleteRejectedObjectVersion_notDeleted_returnsFalse() {
+        val gateway = mock(CompanyDocumentS3Gateway::class.java)
+        val location = CompanyDocumentStorageLocation("private-company-documents", "quarantine/test-version")
+        val versionId = requireNotNull(CompanyDocumentStorageVersionId.from("exact-rejected-version"))
+        doReturn(false).`when`(gateway).deleteRejectedObjectVersion(location, versionId)
+
+        val result = S3CompanyDocumentStorageAdapter(gateway).deleteRejectedObjectVersion(location, versionId)
+
+        assertThat(result).isFalse()
+        verify(gateway).deleteRejectedObjectVersion(location, versionId)
+        verifyNoMoreInteractions(gateway)
+    }
+
+    @Test
+    @DisplayName("업로드 조회 adapter는 저장소 장애를 object 없음으로 바꾸지 않고 원래 오류를 전달한다")
+    fun inspectUploadedObject_gatewayFailure_propagatesFailure() {
+        val gateway = mock(CompanyDocumentS3Gateway::class.java)
+        val location = CompanyDocumentStorageLocation("private-company-documents", "quarantine/test-version")
+        val failure = MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
+        doThrow(failure).`when`(gateway).inspectUploadedObject(location)
+
+        assertThatThrownBy {
+            S3CompanyDocumentStorageAdapter(gateway).inspectUploadedObject(location)
+        }.isSameAs(failure)
+        verify(gateway).inspectUploadedObject(location)
+        verifyNoMoreInteractions(gateway)
+    }
+
     @Test
     fun `Spring에는 저장소 책임별 포트 구현이 정확히 하나씩 등록된다`() {
         AnnotationConfigApplicationContext().use { context ->

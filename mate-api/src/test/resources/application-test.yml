@@ -1,0 +1,91 @@
+# 테스트 classpath 전용 합성 설정. 배포 JAR에는 포함하지 않는다.
+spring:
+  mail:
+    host: localhost
+    port: 2525
+    username: test@mate.local
+    password: test
+    properties:
+      mail:
+        smtp:
+          auth: false
+          connectiontimeout: 1000
+          timeout: 1000
+          writetimeout: 1000
+server:
+  forward-headers-strategy: none
+mate:
+  admin-notification:
+    scheduler-enabled: false
+  matched-bid-email:
+    scheduler-enabled: false
+  api:
+    nara-market:
+      service-key: test-key
+    airflow:
+      enabled: false
+  bid-deadline-reminder:
+    scheduler-enabled: false
+  company-merge:
+    finalized-cleanup:
+      scheduler-enabled: false
+    expiry:
+      scheduler-enabled: false
+    cleanup:
+      scheduler-enabled: false
+  company-profile:
+    enrichment-worker:
+      scheduler-enabled: false
+    report-projection-worker:
+      scheduler-enabled: false
+    public-statistics:
+      service-key: test-key
+      max-requests-per-second: 15
+  account-business-connection:
+    enrichment-job:
+      scheduler-enabled: false
+  business-verification:
+    job:
+      scheduler-enabled: false
+    nts:
+      service-key: test-key
+    nara:
+      service-key: test-key
+  company-document:
+    cleanup:
+      scheduler-enabled: false
+    ocr:
+      base-url: ${MATE_COMPANY_DOCUMENT_OCR_BASE_URL:http://localhost:8100}
+      internal-token: ${MATE_COMPANY_DOCUMENT_OCR_INTERNAL_TOKEN:mate-test-ocr-internal-token-00001}
+      scheduler-enabled: false
+    storage:
+      bucket: mate-test-company-documents
+  auth:
+    http:
+      frontend-origin: http://localhost:3000
+      refresh-cookie-secure: false
+      refresh-origin-required: false
+      forwarded-headers-enabled: false
+      trusted-proxy-cidrs: ''
+    google:
+      client-id: test-google-client
+      client-secret: test-google-secret
+      redirect-uri: http://localhost:8080/api/v1/auth/oauth/google/callback
+    oauth-security:
+      encryption-key: QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=
+  jwt:
+    current-key:
+      id: test-access-v1
+      base64-key: QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=
+  notification-email:
+    from: test@mate.local
+    verification-key: ${MATE_NOTIFICATION_EMAIL_VERIFICATION_KEY:bWF0ZS10ZXN0LW5vdGlmaWNhdGlvbi1rZXktLTAwMDE=}
+  company-membership:
+    invitation-mail:
+      from: test@mate.local
+  runtime:
+    scheduling-enabled: false
+management:
+  health:
+    mail:
+      enabled: false
