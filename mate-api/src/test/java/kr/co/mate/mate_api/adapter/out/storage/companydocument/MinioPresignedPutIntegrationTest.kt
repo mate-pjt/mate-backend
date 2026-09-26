@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentS
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentStorageEncryption
 import kr.co.mate.mate_api.global.config.properties.CompanyDocumentStorageProperties
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.junit.jupiter.Container
@@ -38,6 +39,7 @@ import java.time.OffsetDateTime
 import java.util.Base64
 import java.util.UUID
 
+@Disabled("MAT-236: MinIO 이미지 확보 문제 해결 후 통합 테스트 재활성화")
 @Testcontainers(disabledWithoutDocker = true)
 class MinioPresignedPutIntegrationTest {
     @Test
