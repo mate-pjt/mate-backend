@@ -7,7 +7,7 @@ on:
 
 permissions: {}
 
-# dev 검증부터 배포까지 한 실행으로 묶으며 진행 중인 실행을 새 push로 중단하지 않는다.
+# 브랜치별 검증부터 배포까지 묶으며 진행 중인 실행을 새 push로 중단하지 않는다.
 concurrency:
   group: backend-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -66,7 +66,7 @@ jobs:
 
       - name: Prepare verified runtime context
         id: runtime-context
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.repository == 'mate-pjt/mate-backend' }}
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && github.repository == 'mate-pjt/mate-backend' }}
         run: |
           python3 - <<'PY'
           import hashlib
@@ -116,7 +116,7 @@ jobs:
 
       - name: Upload verified runtime context
         id: runtime-artifact
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.repository == 'mate-pjt/mate-backend' }}
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && github.repository == 'mate-pjt/mate-backend' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: backend-runtime-${{ github.sha }}-${{ github.run_attempt }}
@@ -128,7 +128,7 @@ jobs:
 
   publish:
     needs: verify
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.repository == 'mate-pjt/mate-backend' }}
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && github.repository == 'mate-pjt/mate-backend' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -246,7 +246,8 @@ jobs:
     permissions: {}
     timeout-minutes: 45
     concurrency:
-      group: mate-backend-test-deploy
+      # 두 환경이 같은 VM의 HAProxy map을 공유하므로 실행 중 배포는 함께 직렬화한다.
+      group: mate-backend-vm-deploy
       cancel-in-progress: false
     steps:
       # VM에서는 checkout·artifact·로그인·repo script 없이 root 소유 명령에 digest만 전달한다.
@@ -262,3 +263,29 @@ jobs:
           fi
           # root 도구의 readiness 실패와 미완료 drain(exit 2)을 그대로 job 실패로 전달한다.
           exec sudo -n /usr/local/sbin/mate-deploy test "$BACKEND_IMAGE"
+
+  deploy-prod:
+    needs: publish
+    # 저장소 변수는 최초 운영 배포 승인 후 켠다. 미설정이면 배포 job을 시작하지 않는다.
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'mate-pjt/mate-backend' && vars.MATE_PROD_DEPLOY_ENABLED == 'true' }}
+    runs-on: [self-hosted, Linux, X64, mate-deploy-prod]
+    environment: prod
+    permissions: {}
+    timeout-minutes: 45
+    concurrency:
+      group: mate-backend-vm-deploy
+      cancel-in-progress: false
+    steps:
+      # 운영 전용 root 명령이 인자를 재검증하고 prod를 고정한다. 저장소 코드는 VM에서 실행하지 않는다.
+      - name: Deploy immutable image to prod
+        id: deploy-image
+        shell: bash
+        env:
+          BACKEND_IMAGE: ${{ needs.publish.outputs.image }}
+        run: |
+          if [[ ! "$BACKEND_IMAGE" =~ ^ghcr\.io/mate-pjt/mate-backend@sha256:[0-9a-f]{64}$ ]]; then
+            echo '::error::Only the Mate backend repository with an immutable SHA256 digest is allowed.' >&2
+            exit 1
+          fi
+          # test 경로와 같은 실패 계약을 유지하며 자동 재시도나 강제 종료를 하지 않는다.
+          exec sudo -n /usr/local/sbin/mate-deploy-prod "$BACKEND_IMAGE"
