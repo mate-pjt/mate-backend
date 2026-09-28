@@ -48,6 +48,7 @@ import java.util.UUID
 @TestPropertySource(
     properties = [
         "mate.auth.http.frontend-origin=https://mate.example",
+        "mate.auth.http.allowed-frontend-origins[0]=https://mate.example",
         "mate.auth.http.refresh-cookie-secure=true",
         "mate.auth.http.refresh-origin-required=true",
     ],

@@ -48,7 +48,9 @@ prod는 최대 10/최소 유휴 2이며 배포 도구가 별도로 덮어쓰지 
 - `SPRING_DATASOURCE_URL`, `SPRING_MAIL_HOST`, `MATE_AUTH_HTTP_FRONTENDORIGIN`,
   `MATE_AUTH_GOOGLE_REDIRECTURI` 등 직접 대응하는 실행 입력의 우선순위를 검증한다.
   비밀값은 원격에 유지한다. 원격 필수값 누락은 실행 입력으로 숨길 수 없다.
-- 직접 연결하는 Mac의 인증 프록시 처리는 `MATE_AUTH_HTTP_FORWARDEDHEADERSENABLED=false`로
+- 기본 복귀 주소를 바꾸면 허용 목록에도 그 주소가 있어야 한다. 필요하면
+  `MATE_AUTH_HTTP_ALLOWEDFRONTENDORIGINS`에 쉼표로 구분한 허용 origin 목록을 전달한다.
+  직접 연결하는 Mac의 인증 프록시 처리는 `MATE_AUTH_HTTP_FORWARDEDHEADERSENABLED=false`로
   명시할 수 있다. 이 입력들은 실제 AuthenticationHttpProperties 바인딩으로 검증한다.
   표준 환경변수 이름은 점을 밑줄로 바꾸고 하이픈은 제거한다.
 - dev는 `MATE_RUNTIME_MAILPIT_HOST`를 실행 입력에서 명시해야 한다.

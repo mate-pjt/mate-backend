@@ -65,7 +65,7 @@ class AuthCleanupPersistenceAdapter(
             .execute()
     }
 
-    /** 완료·실패 시각이 OAuth retention cutoff를 지난 terminal 요청을 삭제한다. */
+    /** 삭제 대상 행만 잠그고 처리 중인 행은 건너뛰어 로그인 완료와 정리가 서로 기다리지 않게 한다. */
     override fun deleteRetainedOAuth(command: AuthCleanupBatchCommand): Int {
         val terminalAt =
             DSL.coalesce(
@@ -82,7 +82,12 @@ class AuthCleanupPersistenceAdapter(
                         OAuthAuthorizationStatus.FAILED.name,
                     ),
                 ).and(terminalAt.le(command.oauthRetentionCutoff))
-                .orderBy(terminalAt, OAUTH_AUTHORIZATION_TRANSACTIONS.ID)
+                // Google 인증 기록을 아직 유효한 세션 완료 요청이 사용할 수 있도록 보존한다.
+                .and(
+                    OAUTH_AUTHORIZATION_TRANSACTIONS.SESSION_COMPLETION_EXPIRES_AT.isNull
+                        .or(OAUTH_AUTHORIZATION_TRANSACTIONS.SESSION_COMPLETION_EXPIRES_AT.le(command.now))
+                        .or(OAUTH_AUTHORIZATION_TRANSACTIONS.SESSION_COMPLETED_AT.isNotNull),
+                ).orderBy(terminalAt, OAUTH_AUTHORIZATION_TRANSACTIONS.ID)
                 .limit(command.batchSize)
                 .forUpdate()
                 .skipLocked()

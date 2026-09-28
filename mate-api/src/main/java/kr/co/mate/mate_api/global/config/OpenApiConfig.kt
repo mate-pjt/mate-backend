@@ -8,7 +8,6 @@ import io.swagger.v3.oas.models.responses.ApiResponse
 import io.swagger.v3.oas.models.security.SecurityRequirement
 import io.swagger.v3.oas.models.security.SecurityScheme
 import kr.co.mate.mate_api.adapter.input.web.auth.BrowserSessionController
-import kr.co.mate.mate_api.adapter.input.web.auth.oauth.GoogleOAuthSessionCompletionController
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import org.springdoc.core.customizers.OperationCustomizer
 import org.springframework.context.annotation.Bean
@@ -19,6 +18,10 @@ import org.springframework.web.method.HandlerMethod
 
 @Configuration
 class OpenApiConfig {
+    /**
+     * API 기본 정보와 이름이 고정된 인증 수단을 OpenAPI 구성 요소로 등록한다.
+     * @return 내부 Bearer·사용자 JWT·refresh 쿠키 스키마. 시도별 쿠키는 해당 API 설명으로 안내한다.
+     */
     @Bean
     fun mateOpenApi(): OpenAPI =
         OpenAPI()
@@ -47,12 +50,6 @@ class OpenApiConfig {
                             .type(SecurityScheme.Type.APIKEY)
                             .`in`(SecurityScheme.In.COOKIE)
                             .name("mate_refresh_token"),
-                    ).addSecuritySchemes(
-                        OAUTH_COMPLETION_COOKIE_AUTH,
-                        SecurityScheme()
-                            .type(SecurityScheme.Type.APIKEY)
-                            .`in`(SecurityScheme.In.COOKIE)
-                            .name("mate_oauth_session_completion"),
                     ),
             )
 
@@ -71,6 +68,7 @@ class OpenApiConfig {
         return this
     }
 
+    /** 내부·사용자·갱신 API의 인증 수단을 연결한다. 시도별 쿠키 API는 컨트롤러가 동적 이름을 문서화한다. */
     private fun Operation.applyAuthenticationSecurity(handlerMethod: HandlerMethod): Operation {
         if (handlerMethod.isInternalOrAdminApi()) {
             responses.addApiResponse("401", ApiResponse().description("내부 API 인증 실패"))
@@ -94,11 +92,6 @@ class OpenApiConfig {
                     addSecurityItem(SecurityRequirement().addList(REFRESH_COOKIE_AUTH))
                 }
             }
-            return this
-        }
-
-        if (handlerMethod.beanType == GoogleOAuthSessionCompletionController::class.java) {
-            addSecurityItem(SecurityRequirement().addList(OAUTH_COMPLETION_COOKIE_AUTH))
             return this
         }
 
@@ -128,6 +121,5 @@ class OpenApiConfig {
         private const val BEARER_AUTH = "bearerAuth"
         private const val USER_ACCESS_JWT = "userAccessJwt"
         private const val REFRESH_COOKIE_AUTH = "refreshCookieAuth"
-        private const val OAUTH_COMPLETION_COOKIE_AUTH = "oauthCompletionCookieAuth"
     }
 }

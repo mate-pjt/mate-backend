@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.auth
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.auth.AuthCleanupPort
 import kr.co.mate.mate_api.application.port.out.auth.command.AuthCleanupBatchCommand
+import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthenticatedAccountCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationTransactionPort
 import kr.co.mate.mate_api.application.port.out.auth.socialsignup.SocialSignupTransactionInsertCommand
@@ -79,8 +80,8 @@ class AuthCleanupPersistenceAdapterTest {
         assertThat(transaction { cleanupPort.deleteRetainedOAuth(COMMAND) }).isEqualTo(1)
         assertThat(transaction { cleanupPort.failExpiredSocialSignups(COMMAND) }).isEqualTo(1)
 
-        val expiredSignup = signupPort.findByTokenDigest("signup-expired")
-        assertThat(expiredSignup).isNull()
+        val expiredSignup = signupPort.findById(SIGNUP_EXPIRED)
+        assertThat(expiredSignup?.tokenDigest).isNull()
         val failedRow =
             jdbc.queryForMap(
                 "SELECT status, failure_reason, token_digest FROM social_signup_transactions WHERE id = ?",
@@ -119,6 +120,28 @@ class AuthCleanupPersistenceAdapterTest {
             .isEqualTo(1)
         assertThat(jdbc.queryForObject("SELECT count(*) FROM account_login_sessions WHERE id = ?", Int::class.java, DELETABLE_SESSION))
             .isZero()
+    }
+
+    @Test
+    fun `retention preserves ready completion until consumed or expired`() {
+        val command = AuthCleanupBatchCommand(NOW, NOW, NOW, NOW, 10)
+        transaction {
+            oauthPort.insert(oauthCommand(OAUTH_RETAINED, "ready", NOW.minusMinutes(2), NOW.plusMinutes(3)))
+            check(oauthPort.markClaimed(OAUTH_RETAINED, NOW.minusMinutes(1)))
+            check(
+                oauthPort.markAuthenticated(OAuthAuthenticatedAccountCommand(OAUTH_RETAINED, 7L, NOW.minusSeconds(50), NOW.plusMinutes(4))),
+            )
+        }
+        assertThat(transaction { cleanupPort.deleteRetainedOAuth(command) }).isZero()
+        transaction { check(oauthPort.consumeSessionCompletion(OAUTH_RETAINED, NOW)) }
+        assertThat(transaction { cleanupPort.deleteRetainedOAuth(command) }).isEqualTo(1)
+
+        transaction {
+            oauthPort.insert(oauthCommand(OAUTH_RETAINED, "expired-ready", NOW.minusMinutes(10), NOW.minusMinutes(5)))
+            check(oauthPort.markClaimed(OAUTH_RETAINED, NOW.minusMinutes(9)))
+            check(oauthPort.markAuthenticated(OAuthAuthenticatedAccountCommand(OAUTH_RETAINED, 7L, NOW.minusMinutes(8), NOW)))
+        }
+        assertThat(transaction { cleanupPort.deleteRetainedOAuth(command) }).isEqualTo(1)
     }
 
     private fun insertAccount(): Long =
@@ -192,6 +215,7 @@ class AuthCleanupPersistenceAdapterTest {
         "nonce-$state",
         "encrypted-$state",
         "/bids",
+        "https://mate.example",
         issuedAt,
         expiresAt,
     )
@@ -210,6 +234,7 @@ class AuthCleanupPersistenceAdapterTest {
         "가입자",
         null,
         "/bids",
+        "https://local.mate-bid.com:3000",
         issuedAt,
         expiresAt,
     )

@@ -147,6 +147,7 @@ class SsmConfigDataTestSupport(
                 "mate.company-document.ocr.internal-token" to "synthetic-ocr",
                 "mate.company-document.storage.bucket" to "synthetic-bucket",
                 "mate.auth.http.frontend-origin" to "https://frontend.test.invalid",
+                "mate.auth.http.allowed-frontend-origins" to "https://frontend.test.invalid",
                 "mate.auth.google.client-id" to "synthetic-google",
                 "mate.auth.google.client-secret" to "synthetic-oauth-secret",
                 "mate.auth.google.redirect-uri" to "https://frontend.test.invalid/oauth",

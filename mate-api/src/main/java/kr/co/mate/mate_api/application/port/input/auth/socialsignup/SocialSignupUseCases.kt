@@ -5,17 +5,41 @@ import kr.co.mate.mate_api.domain.auth.enums.AgreementCode
 import kr.co.mate.mate_api.domain.common.vo.Email
 import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.util.UUID
 
-/** 현재 브라우저의 일회용 cookie로 진행 중인 Google 가입 정보를 조회한다. */
+/** 같은 로그인 시도 쿠키와 시작 프론트에서 진행 중인 Google 가입 정보를 조회한다. */
 fun interface GetCurrentSocialSignupUseCase {
-    /** 아직 소비되지 않은 가입 profile과 현재 필수 약관을 반환한다. */
-    fun getCurrent(signupToken: String?): SocialSignupCurrentResult
+    /**
+     * Google 인증을 마친 미소비 가입 후보와 현재 필수 약관을 반환한다.
+     * @param command 가입 화면의 flowId, 해당 시도 쿠키, 브라우저가 보낸 Origin
+     * @return Google 확인 이메일·제안 프로필·현재 필수 약관과 가입 만료 시각
+     * @throws SocialSignupTerminalException 후보 부재·시도 또는 쿠키 불일치·교체·소비는 INVALID, 기한 도달은 EXPIRED
+     * @throws kr.co.mate.mate_api.global.exception.MateException 시작 프론트와 다르거나 더 이상 허용되지 않은 Origin
+     */
+    fun getCurrent(command: SocialSignupAttemptCommand): SocialSignupCurrentResult
 }
 
-/** 사용자가 확정한 profile과 약관 동의로 Google 가입을 원자적으로 완료한다. */
+/** 사용자가 확정한 프로필과 약관 동의로 같은 로그인 시도의 Google 가입을 원자적으로 완료한다. */
 fun interface CompleteSocialSignupUseCase {
-    /** Account·identity·agreement·WEB session을 만들고 가입 ticket을 소비한다. */
+    /**
+     * 가입 시도의 쿠키·Origin·상태·기한을 재검증하고 회원·identity·약관·WEB 세션을 함께 저장한다.
+     * 성공한 가입 시도는 한 번만 소비한다. 중복 요청이나 성공 응답 유실 후 재시도는 토큰을 재발급하지 않는다.
+     * @param command 가입 시도 확인 정보와 사용자가 입력한 프로필·약관 동의
+     * @return 새 회원의 access token과 브라우저 refresh 세션
+     * @throws SocialSignupTerminalException 유효하지 않거나 만료·소비·교체된 시도 또는 이미 연결된 Google 계정
+     * @throws kr.co.mate.mate_api.global.exception.MateException Origin·프로필·약관 검증 실패 또는 저장 불변식 위반
+     */
     fun complete(command: CompleteSocialSignupCommand): SignupResult
+}
+
+/** 가입 화면의 시도 ID와, 브라우저가 함께 전송한 해당 시도 쿠키·Origin이다. */
+class SocialSignupAttemptCommand(
+    val flowId: UUID,
+    val browserBinding: String,
+    val requestOrigin: String,
+) {
+    /** @return 브라우저 쿠키 원문을 숨긴 시도 식별 정보 */
+    override fun toString(): String = "SocialSignupAttemptCommand(flowId=$flowId, binding=[REDACTED])"
 }
 
 /** 가입 화면에 보여줄 Google 확인 이메일·제안 profile과 현재 필수 약관이다. */
@@ -38,9 +62,9 @@ data class RequiredAgreementResult(
     val title: String,
 )
 
-/** cookie ticket과 사용자가 확정한 profile·약관 수락 목록이다. */
+/** 가입 시도 확인 정보와 사용자가 확정한 프로필·약관 수락 목록이다. */
 class CompleteSocialSignupCommand(
-    val signupToken: String?,
+    val attempt: SocialSignupAttemptCommand,
     val name: String,
     val birthDate: LocalDate?,
     val mobilePhone: String?,

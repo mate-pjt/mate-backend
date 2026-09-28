@@ -14,6 +14,7 @@ class CompanyMembershipInvitationHandoffCookieWriterTest {
         CompanyMembershipInvitationHandoffCookieWriter(
             AuthenticationHttpProperties(
                 frontendOrigin = "https://app.mate.example",
+                allowedFrontendOrigins = listOf("https://app.mate.example"),
                 refreshCookieSecure = true,
                 refreshOriginRequired = true,
             ),

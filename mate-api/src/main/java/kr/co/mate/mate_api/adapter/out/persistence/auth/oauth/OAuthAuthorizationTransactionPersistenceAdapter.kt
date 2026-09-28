@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.auth.oauth
 
+import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthenticatedAccountCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationTransactionPort
@@ -30,6 +31,7 @@ class OAuthAuthorizationTransactionPersistenceAdapter(
             .set(OAUTH_AUTHORIZATION_TRANSACTIONS.NONCE_DIGEST, command.nonceDigest)
             .set(OAUTH_AUTHORIZATION_TRANSACTIONS.ENCRYPTED_PKCE_VERIFIER, command.encryptedPkceVerifier)
             .set(OAUTH_AUTHORIZATION_TRANSACTIONS.RETURN_TO, command.returnTo)
+            .set(OAUTH_AUTHORIZATION_TRANSACTIONS.RETURN_ORIGIN, command.returnOrigin)
             .set(OAUTH_AUTHORIZATION_TRANSACTIONS.STATUS, OAuthAuthorizationStatus.PENDING.name)
             .set(OAUTH_AUTHORIZATION_TRANSACTIONS.ISSUED_AT, command.issuedAt)
             .set(OAUTH_AUTHORIZATION_TRANSACTIONS.EXPIRES_AT, command.expiresAt)
@@ -90,6 +92,37 @@ class OAuthAuthorizationTransactionPersistenceAdapter(
             .execute()
             .singleRowChanged("OAuth 요청 완료", transactionId)
 
+    /** 인증 결과와 만료를 CLAIMED 조건부 갱신으로 함께 저장해 콜백 재실행을 막는다. */
+    override fun markAuthenticated(command: OAuthAuthenticatedAccountCommand): Boolean =
+        dsl
+            .update(OAUTH_AUTHORIZATION_TRANSACTIONS)
+            .set(OAUTH_AUTHORIZATION_TRANSACTIONS.STATUS, OAuthAuthorizationStatus.COMPLETED.name)
+            .set(OAUTH_AUTHORIZATION_TRANSACTIONS.COMPLETED_AT, command.authenticatedAt)
+            .set(OAUTH_AUTHORIZATION_TRANSACTIONS.AUTHENTICATED_ACCOUNT_ID, command.accountId)
+            .set(OAUTH_AUTHORIZATION_TRANSACTIONS.SESSION_COMPLETION_EXPIRES_AT, command.completionExpiresAt)
+            .set(OAUTH_AUTHORIZATION_TRANSACTIONS.UPDATED_AT, command.authenticatedAt)
+            .where(OAUTH_AUTHORIZATION_TRANSACTIONS.ID.eq(command.transactionId))
+            .and(OAUTH_AUTHORIZATION_TRANSACTIONS.STATUS.eq(OAuthAuthorizationStatus.CLAIMED.name))
+            .execute()
+            .singleRowChanged("OAuth 인증 결과 저장", command.transactionId)
+
+    /** 잠금 아래에서도 조건부 갱신을 적용해 만료·중복 소비를 DB 경계에서 거부한다. */
+    override fun consumeSessionCompletion(
+        transactionId: UUID,
+        completedAt: OffsetDateTime,
+    ): Boolean =
+        dsl
+            .update(OAUTH_AUTHORIZATION_TRANSACTIONS)
+            .set(OAUTH_AUTHORIZATION_TRANSACTIONS.SESSION_COMPLETED_AT, completedAt)
+            .set(OAUTH_AUTHORIZATION_TRANSACTIONS.UPDATED_AT, completedAt)
+            .where(OAUTH_AUTHORIZATION_TRANSACTIONS.ID.eq(transactionId))
+            .and(OAUTH_AUTHORIZATION_TRANSACTIONS.STATUS.eq(OAuthAuthorizationStatus.COMPLETED.name))
+            .and(OAUTH_AUTHORIZATION_TRANSACTIONS.AUTHENTICATED_ACCOUNT_ID.isNotNull)
+            .and(OAUTH_AUTHORIZATION_TRANSACTIONS.SESSION_COMPLETION_EXPIRES_AT.gt(completedAt))
+            .and(OAUTH_AUTHORIZATION_TRANSACTIONS.SESSION_COMPLETED_AT.isNull)
+            .execute()
+            .singleRowChanged("OAuth 세션 발급 완료", transactionId)
+
     /** CLAIMED인 한 행만 실패 terminal 상태로 바꾼다. */
     override fun markFailed(
         transactionId: UUID,
@@ -115,12 +148,16 @@ class OAuthAuthorizationTransactionPersistenceAdapter(
             nonceDigest = required(nonceDigest, "OAuth nonce digest가 없습니다."),
             encryptedPkceVerifier = encryptedPkceVerifier,
             returnTo = required(returnTo, "OAuth returnTo가 없습니다."),
+            returnOrigin = required(returnOrigin, "Oauth returnOrigin이 없습니다."),
             status = required(status, "OAuth 요청 상태가 없습니다.").toStatus(),
             issuedAt = required(issuedAt, "OAuth 요청 발급 시각이 없습니다."),
             expiresAt = required(expiresAt, "OAuth 요청 만료 시각이 없습니다."),
             claimedAt = claimedAt,
             completedAt = completedAt,
             failedAt = failedAt,
+            authenticatedAccountId = authenticatedAccountId,
+            sessionCompletionExpiresAt = sessionCompletionExpiresAt,
+            sessionCompletedAt = sessionCompletedAt,
         )
 
     /** 조건부 갱신이 0행이면 경쟁에서 선점된 것으로, 2행 이상이면 저장 손상으로 구분한다. */

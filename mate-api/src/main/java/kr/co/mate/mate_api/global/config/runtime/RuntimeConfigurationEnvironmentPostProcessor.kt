@@ -120,6 +120,7 @@ class RuntimeConfigurationEnvironmentPostProcessor :
                 "mate.company-document.ocr.internal-token",
                 "mate.company-document.storage.bucket",
                 "mate.auth.http.frontend-origin",
+                "mate.auth.http.allowed-frontend-origins",
                 "mate.auth.google.client-id",
                 "mate.auth.google.client-secret",
                 "mate.auth.google.redirect-uri",
