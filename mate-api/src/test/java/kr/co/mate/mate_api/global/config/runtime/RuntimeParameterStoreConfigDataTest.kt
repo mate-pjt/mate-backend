@@ -60,9 +60,10 @@ class RuntimeParameterStoreConfigDataTest {
 
     @Test
     @DisplayName("Mac execution settings override remote endpoints without copying secrets")
-    fun macExecutionSettings_withFrontendOverride_bindsRuntimeProperties() {
+    fun macExecutionSettings_withAllowedFrontendOverride_bindsRuntimeProperties() {
         SsmConfigDataTestSupport().use { fixture ->
             val origin = "https://local.mate.test.invalid:3000"
+            val adminOrigin = "https://local-admin.mate.test.invalid:3001"
             val callback = "https://local-api.mate.test.invalid/api/v1/auth/oauth/google/callback"
             fixture.values["spring.mail.host"] = "remote-mailpit.test.invalid"
             fixture
@@ -72,6 +73,7 @@ class RuntimeParameterStoreConfigDataTest {
                         mapOf(
                             "SPRING_MAIL_HOST" to "mailpit.test.invalid",
                             "MATE_AUTH_HTTP_FRONTENDORIGIN" to origin,
+                            "MATE_AUTH_HTTP_ALLOWEDFRONTENDORIGINS" to "$origin,$adminOrigin",
                             "MATE_AUTH_GOOGLE_REDIRECTURI" to callback,
                             "MATE_AUTH_HTTP_FORWARDEDHEADERSENABLED" to "false",
                         ),
@@ -80,6 +82,7 @@ class RuntimeParameterStoreConfigDataTest {
                     val authenticationHttp = context.getBean(AuthenticationHttpProperties::class.java)
                     assertThat(environment.getProperty("spring.mail.host")).isEqualTo("mailpit.test.invalid")
                     assertThat(authenticationHttp.frontendOrigin).isEqualTo(origin)
+                    assertThat(authenticationHttp.allowedFrontendOrigins).containsExactly(origin, adminOrigin)
                     assertThat(authenticationHttp.forwardedHeadersEnabled).isFalse()
                     assertThat(authenticationHttp.trustedProxyCidrs).isEmpty()
                     assertThat(authenticationHttp.refreshCookieSecure).isTrue()
@@ -89,6 +92,49 @@ class RuntimeParameterStoreConfigDataTest {
                         .isEqualTo(fixture.values["mate.auth.google.client-secret"])
                     assertThat(environment.getProperty("spring.datasource.password"))
                         .isEqualTo(fixture.values["spring.datasource.password"])
+                }
+        }
+    }
+
+    @Test
+    @DisplayName("Mac frontend origin outside the remote allowlist fails real property binding")
+    fun authenticationHttpProperties_withFrontendOutsideAllowlist_failsBinding() {
+        SsmConfigDataTestSupport().use { fixture ->
+            assertThatThrownBy {
+                fixture
+                    .run(
+                        AuthenticationHttpBindingConfiguration::class.java,
+                        environmentVariables =
+                            mapOf(
+                                "MATE_AUTH_HTTP_FRONTENDORIGIN" to "https://local.mate.test.invalid:3000",
+                                "MATE_AUTH_HTTP_FORWARDEDHEADERSENABLED" to "false",
+                            ),
+                    ).close()
+            }.hasRootCauseMessage("기본 복귀 주소는 허용 프론트 목록에 포함되어야 합니다.")
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["dev", "prod"])
+    @DisplayName("SSM comma-separated frontend origins bind to the real authentication HTTP properties")
+    fun authenticationHttpProperties_withRemoteCsvOrigins_bindsAllowedOrigins(profile: String) {
+        SsmConfigDataTestSupport(profile).use { fixture ->
+            val frontendOrigin = "https://frontend.test.invalid"
+            val adminOrigin = "https://admin.test.invalid"
+            val trustedProxyCidrs = "10.10.0.0/24"
+            fixture.values["mate.auth.http.allowed-frontend-origins"] = "$frontendOrigin,$adminOrigin"
+            fixture
+                .run(
+                    AuthenticationHttpBindingConfiguration::class.java,
+                    environmentVariables = mapOf("MATE_TRUSTED_PROXY_CIDRS" to trustedProxyCidrs),
+                ).use { context ->
+                    val authenticationHttp = context.getBean(AuthenticationHttpProperties::class.java)
+                    assertThat(authenticationHttp.frontendOrigin).isEqualTo(frontendOrigin)
+                    assertThat(authenticationHttp.allowedFrontendOrigins).containsExactly(frontendOrigin, adminOrigin)
+                    assertThat(authenticationHttp.forwardedHeadersEnabled).isTrue()
+                    assertThat(authenticationHttp.trustedProxyCidrs).isEqualTo(trustedProxyCidrs)
+                    assertThat(authenticationHttp.refreshCookieSecure).isTrue()
+                    assertThat(authenticationHttp.refreshOriginRequired).isTrue()
                 }
         }
     }

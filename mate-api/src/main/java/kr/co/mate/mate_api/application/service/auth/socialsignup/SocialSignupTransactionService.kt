@@ -21,7 +21,6 @@ import kr.co.mate.mate_api.application.service.auth.BrowserLoginSessionIssuer
 import kr.co.mate.mate_api.domain.account.entity.Account
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.AgreementCode
-import kr.co.mate.mate_api.domain.auth.enums.SocialSignupStatus
 import kr.co.mate.mate_api.domain.auth.vo.SocialSignupProfile
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -43,19 +42,29 @@ class SocialSignupTransactionService(
     private val browserSessionIssuer: BrowserLoginSessionIssuer,
     private val accessTokenIssuerPort: AccessTokenIssuerPort,
     private val clock: Clock,
+    private val attemptPolicy: SocialSignupAttemptPolicy,
 ) {
-    /** 재검증된 current 약관과 함께 모든 가입 저장을 원자적으로 완료한다. */
+    /**
+     * 가입 행 잠금 뒤 시도·쿠키·Origin과 현재 약관을 다시 확인하고 모든 가입 저장을 확정한다.
+     * @param prepared 가입 시도 확인값·프로필·약관 동의와 아직 저장하지 않은 새 세션
+     * @return 원자적으로 가입을 마친 회원과 access·refresh 인증 정보
+     * @throws SocialSignupTerminalException 잠금 뒤 가입 시도가 유효하지 않거나 Google 계정이 이미 연결된 경우
+     * @throws MateException Origin·약관 검증 실패 또는 저장 불변식 위반. 이 경우 모든 가입 저장을 롤백한다.
+     */
     @Transactional
     fun complete(prepared: PreparedSocialSignup): SignupResult {
-        val transactionNow = OffsetDateTime.now(clock)
-        val ticket = signupPort.findByTokenDigestForUpdate(prepared.tokenDigest) ?: throw invalidTerminal()
-        requireUsable(ticket, transactionNow)
+        // 같은 시도 완료와 같은 Google 계정의 새 콜백이 가입 행 잠금을 공유한다.
+        val ticket = signupPort.findByIdForUpdate(prepared.flowId) ?: throw invalidTerminal()
+        requireAttempt(ticket, prepared, OffsetDateTime.now(clock))
         val currentTerms = agreementTermPort.findCurrentRequiredForShare()
         requireCurrentAgreementAcceptances(currentTerms, prepared.agreementAcceptances)
         if (identityPort.findByProviderAndSubject(ticket.provider, ticket.subject) != null) {
             throw identityConflict()
         }
 
+        // 가입·약관 잠금을 기다리는 동안 만료될 수 있어 저장 직전 시각으로 다시 확인한다.
+        val transactionNow = OffsetDateTime.now(clock)
+        requireAttempt(ticket, prepared, transactionNow)
         val account =
             Account(
                 email = ticket.verifiedEmail,
@@ -98,6 +107,7 @@ class SocialSignupTransactionService(
                 AgreementAcceptanceInsertCommand(saved.id, term.code, term.version, transactionNow)
             },
         )
+        // 회원·Google 연결·약관과 세션·시도 소비를 함께 커밋해 실패 시 부분 가입을 남기지 않는다.
         val session = browserSessionIssuer.issue(saved.id, prepared.sessionId, prepared.refreshToken, transactionNow)
         val accessToken = accessTokenIssuerPort.issue(AccessTokenIssueCommand(saved.id, prepared.sessionId, transactionNow))
         if (!signupPort.markConsumed(ticket.id, transactionNow)) {
@@ -113,18 +123,12 @@ class SocialSignupTransactionService(
         )
     }
 
-    /** 잠근 ticket이 PENDING이며 아직 만료되지 않았는지 다시 검증한다. */
-    private fun requireUsable(
+    /** 잠금 안에서도 조회 때와 동일한 시도·쿠키·Origin·기한 정책을 적용한다. */
+    private fun requireAttempt(
         ticket: SocialSignupTransactionRecord,
+        prepared: PreparedSocialSignup,
         now: OffsetDateTime,
-    ) {
-        if (ticket.status != SocialSignupStatus.PENDING || ticket.tokenDigest.isNullOrBlank() || now.isBefore(ticket.issuedAt)) {
-            throw invalidTerminal()
-        }
-        if (!now.isBefore(ticket.expiresAt)) {
-            throw SocialSignupTerminalException(AuthenticationErrorCode.SOCIAL_SIGNUP_EXPIRED)
-        }
-    }
+    ) = attemptPolicy.requireUsable(ticket, prepared.flowId, prepared.browserBindingDigest, prepared.requestOrigin, now)
 
     /** 제출한 code·version이 DB current required 약관과 중복 없이 정확히 일치하는지 확인한다. */
     private fun requireCurrentAgreementAcceptances(
@@ -154,12 +158,14 @@ class SocialSignupTransactionService(
 
 /** transaction 밖에서 검증·생성한 profile, 약관 입력과 session credential을 비노출 상태로 전달한다. */
 class PreparedSocialSignup(
-    val tokenDigest: String,
+    val flowId: UUID,
+    val requestOrigin: String,
+    val browserBindingDigest: String,
     val profile: SocialSignupProfile,
     val agreementAcceptances: List<AgreementAcceptanceCommand>,
     val sessionId: UUID,
     val refreshToken: GeneratedRefreshToken,
 ) {
-    /** ticket digest, profile과 refresh credential이 문자열 출력에 포함되지 않게 한다. */
+    /** @return 시도 쿠키 검증값·프로필·refresh 원문을 숨긴 세션 식별 정보 */
     override fun toString(): String = "PreparedSocialSignup(sessionId=$sessionId, secrets=[REDACTED], profile=[REDACTED])"
 }

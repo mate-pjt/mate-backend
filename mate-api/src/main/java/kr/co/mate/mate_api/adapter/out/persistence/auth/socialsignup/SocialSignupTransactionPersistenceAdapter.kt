@@ -48,6 +48,7 @@ class SocialSignupTransactionPersistenceAdapter(
             .set(SOCIAL_SIGNUP_TRANSACTIONS.SUGGESTED_NAME, command.suggestedName)
             .set(SOCIAL_SIGNUP_TRANSACTIONS.PROFILE_IMAGE_URL, command.profileImageUrl)
             .set(SOCIAL_SIGNUP_TRANSACTIONS.RETURN_TO, command.returnTo)
+            .set(SOCIAL_SIGNUP_TRANSACTIONS.RETURN_ORIGIN, command.returnOrigin)
             .set(SOCIAL_SIGNUP_TRANSACTIONS.STATUS, SocialSignupStatus.PENDING.name)
             .set(SOCIAL_SIGNUP_TRANSACTIONS.ISSUED_AT, command.issuedAt)
             .set(SOCIAL_SIGNUP_TRANSACTIONS.EXPIRES_AT, command.expiresAt)
@@ -58,13 +59,12 @@ class SocialSignupTransactionPersistenceAdapter(
             .fetchOne()
             ?.toRecord()
 
-    /** cookie digest와 일치하는 거래를 current 화면 조회용으로 읽는다. */
-    override fun findByTokenDigest(tokenDigest: String): SocialSignupTransactionRecord? =
-        SOCIAL_SIGNUP_TRANSACTIONS.selectByTokenDigest(tokenDigest, forUpdate = false)
+    /** 시도 ID와 일치하는 거래를 current 화면 조회용으로 읽는다. */
+    override fun findById(flowId: UUID): SocialSignupTransactionRecord? = SOCIAL_SIGNUP_TRANSACTIONS.selectById(flowId, forUpdate = false)
 
-    /** cookie digest와 일치하는 거래를 가입 완료 transaction 동안 잠근다. */
-    override fun findByTokenDigestForUpdate(tokenDigest: String): SocialSignupTransactionRecord? =
-        SOCIAL_SIGNUP_TRANSACTIONS.selectByTokenDigest(tokenDigest, forUpdate = true)
+    /** 시도 ID와 일치하는 거래를 가입 완료 transaction 동안 잠근다. */
+    override fun findByIdForUpdate(flowId: UUID): SocialSignupTransactionRecord? =
+        SOCIAL_SIGNUP_TRANSACTIONS.selectById(flowId, forUpdate = true)
 
     /** 기존 PENDING 거래를 REPLACED로 바꾸며 token digest를 같은 SQL에서 제거한다. */
     override fun markReplaced(
@@ -100,12 +100,12 @@ class SocialSignupTransactionPersistenceAdapter(
             .execute()
             .singleRowChanged("소셜 가입 거래 소비", transactionId)
 
-    /** 선택적인 잠금 여부에 맞춰 같은 digest 조회 SQL을 한 곳에서 조립한다. */
-    private fun kr.co.mate.mate_api.generated.jooq.tables.SocialSignupTransactions.selectByTokenDigest(
-        tokenDigest: String,
+    /** 선택적인 잠금 여부에 맞춰 같은 시도 ID 조회 SQL을 한 곳에서 조립한다. */
+    private fun kr.co.mate.mate_api.generated.jooq.tables.SocialSignupTransactions.selectById(
+        flowId: UUID,
         forUpdate: Boolean,
     ): SocialSignupTransactionRecord? {
-        val query = dsl.selectFrom(this).where(TOKEN_DIGEST.eq(tokenDigest))
+        val query = dsl.selectFrom(this).where(ID.eq(flowId))
         return if (forUpdate) query.forUpdate().fetchOne()?.toRecord() else query.fetchOne()?.toRecord()
     }
 
@@ -120,6 +120,7 @@ class SocialSignupTransactionPersistenceAdapter(
             suggestedName = suggestedName,
             profileImageUrl = profileImageUrl,
             returnTo = required(returnTo, "소셜 가입 returnTo가 없습니다."),
+            returnOrigin = required(returnOrigin, "소셜 가입 시작 프론트가 없습니다."),
             status = required(status, "소셜 가입 상태가 없습니다.").toStatus(),
             failureReason = failureReason?.toFailureReason(),
             issuedAt = required(issuedAt, "소셜 가입 발급 시각이 없습니다."),

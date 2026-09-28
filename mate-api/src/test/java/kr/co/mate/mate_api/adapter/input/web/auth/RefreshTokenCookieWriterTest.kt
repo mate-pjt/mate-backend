@@ -21,7 +21,16 @@ class RefreshTokenCookieWriterTest {
 
     @Test
     fun `cookie uses remaining absolute lifetime and final host-only security attributes`() {
-        val writer = RefreshTokenCookieWriter(AuthenticationHttpProperties("https://mate.example", true, true), clock)
+        val writer =
+            RefreshTokenCookieWriter(
+                AuthenticationHttpProperties(
+                    frontendOrigin = "https://mate.example",
+                    refreshCookieSecure = true,
+                    refreshOriginRequired = true,
+                    allowedFrontendOrigins = listOf("https://mate.example"),
+                ),
+                clock,
+            )
 
         val cookie = writer.write(token, OffsetDateTime.ofInstant(now.plusSeconds(604_797), ZoneOffset.UTC))
 
@@ -39,7 +48,16 @@ class RefreshTokenCookieWriterTest {
 
     @Test
     fun `expired or zero lifetime does not write a refresh cookie`() {
-        val writer = RefreshTokenCookieWriter(AuthenticationHttpProperties("http://localhost:3000", false, false), clock)
+        val writer =
+            RefreshTokenCookieWriter(
+                AuthenticationHttpProperties(
+                    frontendOrigin = "http://localhost:3000",
+                    refreshCookieSecure = false,
+                    refreshOriginRequired = false,
+                    allowedFrontendOrigins = listOf("http://localhost:3000"),
+                ),
+                clock,
+            )
 
         assertThat(writer.write(token, OffsetDateTime.ofInstant(now, ZoneOffset.UTC))).isNull()
         assertThat(writer.write(token, OffsetDateTime.ofInstant(now.minusSeconds(1), ZoneOffset.UTC))).isNull()
@@ -47,7 +65,16 @@ class RefreshTokenCookieWriterTest {
 
     @Test
     fun `clear cookie expires the same host-only path without exposing credential`() {
-        val writer = RefreshTokenCookieWriter(AuthenticationHttpProperties("https://mate.example", true, true), clock)
+        val writer =
+            RefreshTokenCookieWriter(
+                AuthenticationHttpProperties(
+                    frontendOrigin = "https://mate.example",
+                    refreshCookieSecure = true,
+                    refreshOriginRequired = true,
+                    allowedFrontendOrigins = listOf("https://mate.example"),
+                ),
+                clock,
+            )
 
         val cookie = writer.clear()
 

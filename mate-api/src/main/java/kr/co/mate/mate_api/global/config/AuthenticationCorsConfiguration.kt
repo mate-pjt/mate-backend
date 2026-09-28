@@ -20,11 +20,15 @@ import tools.jackson.databind.ObjectMapper
 @Configuration
 @EnableConfigurationProperties(AuthenticationHttpProperties::class)
 class AuthenticationCorsConfiguration {
-    /** 사용자 API의 표준 메서드와 인증·멱등 header를 허용하고 Retry-After를 노출한다. */
+    /**
+     * 허용된 프론트가 쿠키를 포함해 사용자 API를 호출할 수 있는 CORS 정책을 만든다.
+     * @param properties 브라우저 요청을 허용할 프론트 Origin 목록을 가진 인증 HTTP 설정
+     * @return 사용자 API 경로에 표준 메서드와 인증·멱등 헤더를 허용하고 Retry-After를 노출하는 설정
+     */
     @Bean
     fun corsConfigurationSource(properties: AuthenticationHttpProperties): CorsConfigurationSource {
         val configuration = CorsConfiguration()
-        configuration.allowedOrigins = listOf(properties.frontendOrigin)
+        configuration.allowedOrigins = properties.allowedFrontendOrigins
         configuration.allowedMethods =
             listOf(
                 HttpMethod.GET.name(),

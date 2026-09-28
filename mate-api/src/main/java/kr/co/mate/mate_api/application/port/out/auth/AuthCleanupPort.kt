@@ -10,7 +10,11 @@ interface AuthCleanupPort {
     /** callback 처리 중 만료된 OAuth 요청을 FAILED terminal 상태로 끝낸다. */
     fun failExpiredClaimedOAuth(command: AuthCleanupBatchCommand): Int
 
-    /** retention을 지난 OAuth terminal 요청을 삭제한다. */
+    /**
+     * 보존기간이 지난 인증 종료 기록 중 세션 완료 요청에 더는 쓰이지 않는 기록을 삭제한다.
+     * @param command 삭제 기준 시각·OAuth 보존기간 경계·한 번에 삭제할 최대 건수
+     * @return 삭제한 건수. 기준 시각에도 유효한 미소비 완료 대기는 보존하므로 대상이 없으면 0
+     */
     fun deleteRetainedOAuth(command: AuthCleanupBatchCommand): Int
 
     /** 만료된 소셜 가입 ticket을 FAILED로 끝내고 digest를 제거한다. */

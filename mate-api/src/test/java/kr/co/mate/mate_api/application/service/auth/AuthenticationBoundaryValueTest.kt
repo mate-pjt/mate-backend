@@ -25,7 +25,7 @@ class AuthenticationBoundaryValueTest {
     fun `credential and session boundary values expose identity but redact every secret`() {
         val access = AuthenticationAccessToken("access.secret", NOW.plusMinutes(30))
         val refresh = BrowserRefreshToken(SESSION_ID, "refresh.secret")
-        val completion = InitialBrowserSessionCompletionCommand("completion.secret")
+        val completion = InitialBrowserSessionCompletionCommand(UUID.randomUUID(), "completion.secret", "https://mate.example")
         val logout = PreparedLogout(7L, ParsedRefreshToken(SESSION_ID, "submitted.digest"))
         val record = sessionRecord()
         val insert = sessionInsert()

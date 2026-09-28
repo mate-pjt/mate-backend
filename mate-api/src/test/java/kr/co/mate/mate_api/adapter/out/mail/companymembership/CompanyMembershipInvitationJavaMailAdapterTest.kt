@@ -20,6 +20,7 @@ class CompanyMembershipInvitationJavaMailAdapterTest {
             httpProperties =
                 AuthenticationHttpProperties(
                     frontendOrigin = "http://localhost:3000",
+                    allowedFrontendOrigins = listOf("http://localhost:3000"),
                     refreshCookieSecure = false,
                     refreshOriginRequired = false,
                 ),

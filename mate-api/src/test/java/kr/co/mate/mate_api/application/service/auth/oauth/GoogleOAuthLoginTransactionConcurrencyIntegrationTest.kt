@@ -8,7 +8,6 @@ import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationIns
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationTransactionPort
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityPort
-import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedRefreshToken
 import kr.co.mate.mate_api.application.port.out.auth.socialsignup.SocialSignupTransactionInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.socialsignup.SocialSignupTransactionPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
@@ -85,7 +84,7 @@ class GoogleOAuthLoginTransactionConcurrencyIntegrationTest {
         val signup =
             executor.submit<Long> {
                 transaction {
-                    val ticket = signupPort.findByTokenDigestForUpdate("race-digest")
+                    val ticket = signupPort.findByIdForUpdate(SIGNUP_ID)
                     check(ticket?.status == SocialSignupStatus.PENDING)
                     ticketLocked.countDown()
                     check(releaseSignup.await(5, TimeUnit.SECONDS))
@@ -113,10 +112,6 @@ class GoogleOAuthLoginTransactionConcurrencyIntegrationTest {
                 service.complete(
                     AUTHORIZATION_ID,
                     GoogleOAuthIdentity(SUBJECT, null, null, null),
-                    SESSION_ID,
-                    refreshToken(SESSION_ID),
-                    UNUSED_SIGNUP_ID,
-                    "unused-digest",
                 )
             }
         assertThat(awaitDatabaseLock()).isTrue()
@@ -126,8 +121,8 @@ class GoogleOAuthLoginTransactionConcurrencyIntegrationTest {
         val outcome = callback.get(10, TimeUnit.SECONDS)
         assertThat(outcome).isInstanceOf(GoogleOAuthLoginTransactionOutcome.ExistingAccount::class.java)
         assertThat((outcome as GoogleOAuthLoginTransactionOutcome.ExistingAccount).accountId).isEqualTo(accountId)
-        assertThat(signupPort.findByTokenDigest("race-digest")).isNull()
-        assertThat(signupPort.findByTokenDigest("unused-digest")).isNull()
+        assertThat(signupPort.findById(SIGNUP_ID)?.tokenDigest).isNull()
+        assertThat(signupPort.findById(AUTHORIZATION_ID)).isNull()
     }
 
     @Test
@@ -156,14 +151,10 @@ class GoogleOAuthLoginTransactionConcurrencyIntegrationTest {
             service.complete(
                 AUTHORIZATION_ID,
                 GoogleOAuthIdentity(SUBJECT, null, null, null),
-                SESSION_ID,
-                refreshToken(SESSION_ID),
-                UNUSED_SIGNUP_ID,
-                "unused-digest",
             )
         }.isInstanceOf(RuntimeException::class.java)
 
-        val pending = signupPort.findByTokenDigest("rollback-digest")
+        val pending = signupPort.findById(SIGNUP_ID)
         assertThat(pending?.status).isEqualTo(SocialSignupStatus.PENDING)
         assertThat(pending?.id).isEqualTo(SIGNUP_ID)
     }
@@ -185,6 +176,7 @@ class GoogleOAuthLoginTransactionConcurrencyIntegrationTest {
                         "가입자",
                         null,
                         "/bids",
+                        "https://local.mate-bid.com:3000",
                         now,
                         now.plusMinutes(15),
                     ),
@@ -207,6 +199,7 @@ class GoogleOAuthLoginTransactionConcurrencyIntegrationTest {
                     "nonce-$id",
                     "encrypted-pkce",
                     "/bids",
+                    "https://mate.example",
                     now,
                     now.plusMinutes(5),
                 ),
@@ -229,8 +222,6 @@ class GoogleOAuthLoginTransactionConcurrencyIntegrationTest {
             ),
         )
 
-    private fun refreshToken(sessionId: UUID) = GeneratedRefreshToken(sessionId, "$sessionId.${"R".repeat(43)}", "refresh-$sessionId")
-
     private fun awaitDatabaseLock(): Boolean {
         repeat(100) {
             val waiting =
@@ -251,6 +242,5 @@ class GoogleOAuthLoginTransactionConcurrencyIntegrationTest {
         val SIGNUP_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000001490")
         val UNUSED_SIGNUP_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000001491")
         val AUTHORIZATION_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000001492")
-        val SESSION_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000001493")
     }
 }

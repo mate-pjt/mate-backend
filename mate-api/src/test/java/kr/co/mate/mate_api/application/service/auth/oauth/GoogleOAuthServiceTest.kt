@@ -1,12 +1,10 @@
 package kr.co.mate.mate_api.application.service.auth.oauth
 
-import kr.co.mate.mate_api.application.port.input.auth.BrowserRefreshToken
 import kr.co.mate.mate_api.application.port.input.auth.oauth.GoogleOAuthCallbackCommand
 import kr.co.mate.mate_api.application.port.input.auth.oauth.GoogleOAuthCallbackResult
 import kr.co.mate.mate_api.application.port.input.auth.oauth.GoogleOAuthStartCommand
 import kr.co.mate.mate_api.application.port.out.auth.AuthenticationAuditEvent
 import kr.co.mate.mate_api.application.port.out.auth.AuthenticationAuditPort
-import kr.co.mate.mate_api.application.port.out.auth.AuthenticationSecretPort
 import kr.co.mate.mate_api.application.port.out.auth.oauth.GeneratedOAuthAuthorizationSecrets
 import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleAuthorizationUriCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleCodeExchangeCommand
@@ -14,15 +12,14 @@ import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleOAuthIdentity
 import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleOAuthPort
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthSecretPort
-import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedRefreshToken
-import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedSignupToken
-import kr.co.mate.mate_api.application.service.auth.BrowserLoginSessionIssueResult
 import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
+import kr.co.mate.mate_api.global.config.properties.AuthenticationHttpProperties
 import kr.co.mate.mate_api.global.config.properties.GoogleOAuthProperties
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
@@ -39,7 +36,6 @@ import java.util.UUID
 class GoogleOAuthServiceTest {
     private val oauthPort = mock(GoogleOAuthPort::class.java)
     private val oauthSecrets = mock(OAuthSecretPort::class.java)
-    private val sessionSecrets = mock(AuthenticationSecretPort::class.java)
     private val authorizationTransactions = mock(OAuthAuthorizationTransactionService::class.java)
     private val loginTransactions = mock(GoogleOAuthLoginTransactionService::class.java)
     private val auditPort = mock(AuthenticationAuditPort::class.java)
@@ -47,10 +43,10 @@ class GoogleOAuthServiceTest {
         GoogleOAuthService(
             oauthPort,
             oauthSecrets,
-            sessionSecrets,
             authorizationTransactions,
             loginTransactions,
             InternalReturnToPolicy(),
+            OAuthFrontendOriginPolicy(AuthenticationHttpProperties(ORIGIN, true, true, allowedFrontendOrigins = listOf(ORIGIN))),
             properties(),
             Clock.fixed(Instant.parse("2026-08-24T03:00:00Z"), ZoneOffset.UTC),
             auditPort,
@@ -61,7 +57,7 @@ class GoogleOAuthServiceTest {
         `when`(oauthSecrets.generateAuthorizationSecrets(anyUuid())).thenReturn(GENERATED)
         `when`(oauthPort.buildAuthorizationUri(anyAuthorizationCommand())).thenReturn(GOOGLE_URI)
 
-        val result = service.start(GoogleOAuthStartCommand("https://evil.example/path"))
+        val result = service.start(GoogleOAuthStartCommand("https://evil.example/path", ORIGIN))
 
         val insert = captureAuthorizationInsert()
         assertThat(insert.returnTo).isEqualTo("/bids")
@@ -76,37 +72,22 @@ class GoogleOAuthServiceTest {
         stubClaim()
         val identity = GoogleOAuthIdentity(SocialSubject.of("google-subject"), null, "Mate User", null)
         `when`(oauthPort.exchangeAndVerify(anyExchangeCommand())).thenReturn(identity)
-        `when`(sessionSecrets.generateRefreshToken(anyUuid())).thenAnswer { invocation ->
-            val sessionId = invocation.getArgument<UUID>(0)
-            GeneratedRefreshToken(sessionId, "$sessionId.${"R".repeat(43)}", "refresh-digest")
-        }
         `when`(
             loginTransactions.complete(
                 anyUuid(),
                 anyIdentity(),
-                anyUuid(),
-                anyRefreshToken(),
-                anyUuid(),
-                anyStringValue(),
             ),
-        ).thenAnswer { invocation ->
-            val sessionId = invocation.getArgument<UUID>(2)
-            val token = invocation.getArgument<GeneratedRefreshToken>(3)
-            GoogleOAuthLoginTransactionOutcome.ExistingAccount(
-                7L,
-                BrowserLoginSessionIssueResult(sessionId, token, NOW.plusDays(7), null),
-            )
-        }
+        ).thenReturn(GoogleOAuthLoginTransactionOutcome.ExistingAccount(7L, NOW.plusMinutes(5)))
 
         val result = service.complete(callback()) as GoogleOAuthCallbackResult.ExistingAccount
 
         assertThat(result.accountId).isEqualTo(7L)
         assertThat(result.returnTo).isEqualTo("/bids?tab=overview")
-        assertThat(result.refreshToken).isInstanceOf(BrowserRefreshToken::class.java)
+        assertThat(result.completionExpiresAt).isEqualTo(NOW.plusMinutes(5))
         inOrder(authorizationTransactions, oauthPort, loginTransactions).apply {
-            verify(authorizationTransactions).claim(STATE_DIGEST, BROWSER_DIGEST)
+            verify(authorizationTransactions).claim(STATE_DIGEST, mapOf(TRANSACTION_ID to BROWSER))
             verify(oauthPort).exchangeAndVerify(anyExchangeCommand())
-            verify(loginTransactions).complete(anyUuid(), anyIdentity(), anyUuid(), anyRefreshToken(), anyUuid(), anyStringValue())
+            verify(loginTransactions).complete(anyUuid(), anyIdentity())
         }
     }
 
@@ -122,16 +103,13 @@ class GoogleOAuthServiceTest {
                 null,
             )
         `when`(oauthPort.exchangeAndVerify(anyExchangeCommand())).thenReturn(identity)
-        `when`(sessionSecrets.generateRefreshToken(anyUuid())).thenAnswer { invocation ->
-            val sessionId = invocation.getArgument<UUID>(0)
-            GeneratedRefreshToken(sessionId, "$sessionId.${"R".repeat(43)}", "refresh-digest")
-        }
-        `when`(loginTransactions.complete(anyUuid(), anyIdentity(), anyUuid(), anyRefreshToken(), anyUuid(), anyStringValue()))
+        `when`(loginTransactions.complete(anyUuid(), anyIdentity()))
             .thenReturn(GoogleOAuthLoginTransactionOutcome.NewAccount(NOW.plusMinutes(15)))
 
         val result = service.complete(callback()) as GoogleOAuthCallbackResult.NewAccount
 
-        assertThat(result.signupToken).isNotBlank()
+        assertThat(result.flowId).isEqualTo(TRANSACTION_ID)
+        assertThat(result.signupExpiresAt).isEqualTo(NOW.plusMinutes(15))
         assertThat(result.returnTo).isEqualTo("/bids?tab=overview")
     }
 
@@ -139,21 +117,28 @@ class GoogleOAuthServiceTest {
     fun `provider cancellation claims and terminates request without exchanging code`() {
         stubClaim()
 
-        val result = service.complete(GoogleOAuthCallbackCommand(null, STATE, BROWSER, "access_denied"))
+        val result = service.complete(GoogleOAuthCallbackCommand(null, STATE, mapOf(TRANSACTION_ID to BROWSER), "access_denied"))
 
-        assertThat(result).isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.OAUTH_AUTHORIZATION_DECLINED))
+        assertThat(
+            result,
+        ).isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.OAUTH_AUTHORIZATION_DECLINED, ORIGIN, TRANSACTION_ID))
         verify(authorizationTransactions).fail(TRANSACTION_ID)
-        verifyNoInteractions(oauthPort, loginTransactions, sessionSecrets)
+        verifyNoInteractions(oauthPort, loginTransactions)
     }
 
     @Test
     fun `missing callback binding and blank authorization code return stable request errors`() {
-        val missingBinding = service.complete(GoogleOAuthCallbackCommand("code", null, BROWSER, null))
-        assertThat(missingBinding).isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.OAUTH_REQUEST_INVALID))
+        val error =
+            assertThrows<MateException> {
+                service.complete(GoogleOAuthCallbackCommand("code", null, mapOf(TRANSACTION_ID to BROWSER), null))
+            }
+        assertThat(error.errorCode).isEqualTo(AuthenticationErrorCode.OAUTH_REQUEST_INVALID)
 
         stubClaim()
-        val blankCode = service.complete(GoogleOAuthCallbackCommand("  ", STATE, BROWSER, null))
-        assertThat(blankCode).isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.OAUTH_REQUEST_INVALID))
+        val blankCode = service.complete(GoogleOAuthCallbackCommand("  ", STATE, mapOf(TRANSACTION_ID to BROWSER), null))
+        assertThat(
+            blankCode,
+        ).isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.OAUTH_REQUEST_INVALID, ORIGIN, TRANSACTION_ID))
         verify(authorizationTransactions).fail(TRANSACTION_ID)
         verifyNoInteractions(oauthPort, loginTransactions)
     }
@@ -169,9 +154,9 @@ class GoogleOAuthServiceTest {
         val unexpectedFailure = service.complete(callback())
 
         assertThat(providerFailure)
-            .isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.OAUTH_PROVIDER_UNAVAILABLE))
+            .isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.OAUTH_PROVIDER_UNAVAILABLE, ORIGIN, TRANSACTION_ID))
         assertThat(unexpectedFailure)
-            .isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.OAUTH_CALLBACK_FAILED))
+            .isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.OAUTH_CALLBACK_FAILED, ORIGIN, TRANSACTION_ID))
         verify(authorizationTransactions, org.mockito.Mockito.times(2)).fail(TRANSACTION_ID)
         verify(auditPort).record(AuthenticationAuditEvent.OAuthCallbackFailed(TRANSACTION_ID, "IllegalStateException"))
     }
@@ -181,11 +166,7 @@ class GoogleOAuthServiceTest {
         stubClaim()
         val identity = GoogleOAuthIdentity(SocialSubject.of("new-google-subject"), null, null, null)
         `when`(oauthPort.exchangeAndVerify(anyExchangeCommand())).thenReturn(identity)
-        `when`(sessionSecrets.generateRefreshToken(anyUuid())).thenAnswer { invocation ->
-            val sessionId = invocation.getArgument<UUID>(0)
-            GeneratedRefreshToken(sessionId, "$sessionId.${"R".repeat(43)}", "refresh-digest")
-        }
-        `when`(loginTransactions.complete(anyUuid(), anyIdentity(), anyUuid(), anyRefreshToken(), anyUuid(), anyStringValue()))
+        `when`(loginTransactions.complete(anyUuid(), anyIdentity()))
             .thenReturn(
                 GoogleOAuthLoginTransactionOutcome.VerifiedEmailRequired,
                 GoogleOAuthLoginTransactionOutcome.SignupTicketConflict,
@@ -193,42 +174,36 @@ class GoogleOAuthServiceTest {
             )
 
         assertThat(service.complete(callback()))
-            .isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.SOCIAL_SIGNUP_VERIFIED_EMAIL_REQUIRED))
+            .isEqualTo(
+                GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.SOCIAL_SIGNUP_VERIFIED_EMAIL_REQUIRED, ORIGIN, TRANSACTION_ID),
+            )
         assertThat(service.complete(callback()))
-            .isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.OAUTH_CALLBACK_FAILED))
+            .isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.OAUTH_CALLBACK_FAILED, ORIGIN, TRANSACTION_ID))
         assertThat(service.complete(callback()))
-            .isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE))
+            .isEqualTo(GoogleOAuthCallbackResult.Failed(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE, ORIGIN, TRANSACTION_ID))
     }
 
     @Test
-    fun `existing login replacement emits both login and replacement audit facts`() {
+    fun `callback stores authentication without issuing refresh token or login audit`() {
         stubClaim()
         val identity = GoogleOAuthIdentity(SocialSubject.of("google-subject"), null, null, null)
         `when`(oauthPort.exchangeAndVerify(anyExchangeCommand())).thenReturn(identity)
-        `when`(sessionSecrets.generateRefreshToken(anyUuid())).thenAnswer { invocation ->
-            val sessionId = invocation.getArgument<UUID>(0)
-            GeneratedRefreshToken(sessionId, "$sessionId.${"R".repeat(43)}", "refresh-digest")
-        }
-        `when`(loginTransactions.complete(anyUuid(), anyIdentity(), anyUuid(), anyRefreshToken(), anyUuid(), anyStringValue()))
-            .thenAnswer { invocation ->
-                val sessionId = invocation.getArgument<UUID>(2)
-                val token = invocation.getArgument<GeneratedRefreshToken>(3)
-                GoogleOAuthLoginTransactionOutcome.ExistingAccount(
-                    7L,
-                    BrowserLoginSessionIssueResult(sessionId, token, NOW.plusDays(7), PREVIOUS_SESSION_ID),
-                )
-            }
+        `when`(loginTransactions.complete(anyUuid(), anyIdentity()))
+            .thenReturn(GoogleOAuthLoginTransactionOutcome.ExistingAccount(7L, NOW.plusMinutes(5)))
 
         service.complete(callback())
 
-        val auditEvents =
-            org.mockito.Mockito
-                .mockingDetails(auditPort)
-                .invocations
-                .filter { it.method.name == "record" }
-                .map { it.getArgument<AuthenticationAuditEvent>(0) }
-        assertThat(auditEvents).anyMatch { it is AuthenticationAuditEvent.LoginSucceeded }
-        assertThat(auditEvents).anyMatch { it is AuthenticationAuditEvent.WebSessionReplaced }
+        verifyNoInteractions(auditPort)
+    }
+
+    @Test
+    fun `unapproved return origin fails before secrets Google or persistence`() {
+        val error =
+            assertThrows<MateException> {
+                service.start(GoogleOAuthStartCommand("/bids", "https://evil.example"))
+            }
+        assertThat(error.errorCode).isEqualTo(AuthenticationErrorCode.OAUTH_REQUEST_INVALID)
+        verifyNoInteractions(oauthPort, oauthSecrets, authorizationTransactions)
     }
 
     @Test
@@ -249,12 +224,11 @@ class GoogleOAuthServiceTest {
     private fun stubClaim() {
         `when`(oauthSecrets.digestState(STATE)).thenReturn(STATE_DIGEST)
         `when`(oauthSecrets.digestBrowserBinding(BROWSER)).thenReturn(BROWSER_DIGEST)
-        `when`(authorizationTransactions.claim(STATE_DIGEST, BROWSER_DIGEST)).thenReturn(CLAIMED)
+        `when`(authorizationTransactions.claim(STATE_DIGEST, mapOf(TRANSACTION_ID to BROWSER))).thenReturn(CLAIMED)
         `when`(oauthSecrets.decryptPkceVerifier(TRANSACTION_ID, "encrypted-verifier")).thenReturn("P".repeat(43))
-        `when`(sessionSecrets.generateSocialSignupToken()).thenReturn(GeneratedSignupToken("S".repeat(43), "signup-digest"))
     }
 
-    private fun callback() = GoogleOAuthCallbackCommand("code", STATE, BROWSER, null)
+    private fun callback() = GoogleOAuthCallbackCommand("code", STATE, mapOf(TRANSACTION_ID to BROWSER), null)
 
     private fun captureAuthorizationInsert(): OAuthAuthorizationInsertCommand {
         val invocation =
@@ -292,17 +266,6 @@ class GoogleOAuthServiceTest {
         return GoogleOAuthIdentity(SocialSubject.of("fallback"), null, null, null)
     }
 
-    private fun anyRefreshToken(): GeneratedRefreshToken {
-        any<GeneratedRefreshToken>()
-        val id = UUID.randomUUID()
-        return GeneratedRefreshToken(id, "$id.${"R".repeat(43)}", "digest")
-    }
-
-    private fun anyStringValue(): String {
-        any<String>()
-        return "digest"
-    }
-
     @Suppress("UNCHECKED_CAST")
     private fun <T> companionValue(
         owner: Class<*>,
@@ -314,8 +277,8 @@ class GoogleOAuthServiceTest {
     }
 
     private companion object {
+        const val ORIGIN = "https://mate.example"
         val TRANSACTION_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000149")
-        val PREVIOUS_SESSION_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000148")
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-24T03:00:00Z")
         const val STATE = "S000000000000000000000000000000000000000000"
         const val BROWSER = "B000000000000000000000000000000000000000000"
@@ -339,6 +302,7 @@ class GoogleOAuthServiceTest {
                 "nonce-digest",
                 "encrypted-verifier",
                 "/bids?tab=overview",
+                ORIGIN,
             )
     }
 }

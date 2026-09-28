@@ -63,6 +63,8 @@ mate:
   auth:
     http:
       frontend-origin: http://localhost:3000
+      allowed-frontend-origins:
+        - http://localhost:3000
       refresh-cookie-secure: false
       refresh-origin-required: false
       forwarded-headers-enabled: false

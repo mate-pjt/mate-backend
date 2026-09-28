@@ -1,32 +1,11 @@
 package kr.co.mate.mate_api.adapter.out.security.auth
 
 import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import java.security.SecureRandom
 import java.util.UUID
 
 class JcaAuthenticationSecretAdapterTest {
-    @Test
-    fun `social signup token is a 32 byte URL safe secret and invalid formats are rejected before digesting`() {
-        val adapter = JcaAuthenticationSecretAdapter(FixedSecureRandom())
-
-        val generated = adapter.generateSocialSignupToken()
-
-        assertThat(generated.value).hasSize(43).matches("[A-Za-z0-9_-]{43}")
-        assertThat(adapter.digestSocialSignupToken(generated.value)).isEqualTo(generated.digest)
-        assertThat(generated.toString()).doesNotContain(generated.value, generated.digest)
-        listOf(
-            "A".repeat(42),
-            "A".repeat(44),
-            "A".repeat(42) + "=",
-            "A".repeat(42) + "+",
-            "가".repeat(43),
-        ).forEach { invalid ->
-            assertThatThrownBy { adapter.digestSocialSignupToken(invalid) }.hasMessageNotContaining(invalid)
-        }
-    }
-
     @Test
     fun `refresh token combines session id with a 32 byte secret and uses the approved digest vector`() {
         val adapter = JcaAuthenticationSecretAdapter(FixedSecureRandom())

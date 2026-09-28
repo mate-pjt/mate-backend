@@ -32,6 +32,11 @@ class OAuthAuthorizationTransactionServiceTest {
             Clock.fixed(Instant.parse("2026-08-24T03:00:00Z"), ZoneOffset.UTC),
         )
 
+    init {
+        `when`(secrets.digestBrowserBinding("browser-secret")).thenReturn(BROWSER_DIGEST)
+        `when`(secrets.digestBrowserBinding("other-browser")).thenReturn("other-browser-digest")
+    }
+
     @Test
     fun `matching pending request is claimed exactly once and returns encrypted verifier`() {
         val record = authorization()
@@ -39,7 +44,7 @@ class OAuthAuthorizationTransactionServiceTest {
         `when`(secrets.matchesDigest(BROWSER_DIGEST, record.browserBindingDigest)).thenReturn(true)
         `when`(port.markClaimed(TRANSACTION_ID, NOW)).thenReturn(true)
 
-        val claimed = service.claim(STATE_DIGEST, BROWSER_DIGEST)
+        val claimed = service.claim(STATE_DIGEST, mapOf(TRANSACTION_ID to "browser-secret"))
 
         assertThat(claimed.transactionId).isEqualTo(TRANSACTION_ID)
         assertThat(claimed.expectedNonceDigest).isEqualTo(NONCE_DIGEST)
@@ -54,7 +59,7 @@ class OAuthAuthorizationTransactionServiceTest {
         `when`(secrets.matchesDigest("other-browser-digest", record.browserBindingDigest)).thenReturn(false)
 
         assertAuthenticationError(AuthenticationErrorCode.OAUTH_REQUEST_INVALID) {
-            service.claim(STATE_DIGEST, "other-browser-digest")
+            service.claim(STATE_DIGEST, mapOf(TRANSACTION_ID to "other-browser"))
         }
 
         verify(port, never()).markClaimed(TRANSACTION_ID, NOW)
@@ -65,7 +70,7 @@ class OAuthAuthorizationTransactionServiceTest {
         `when`(port.findByStateDigestForUpdate(STATE_DIGEST)).thenReturn(authorization(expiresAt = NOW))
 
         assertAuthenticationError(AuthenticationErrorCode.OAUTH_REQUEST_EXPIRED) {
-            service.claim(STATE_DIGEST, BROWSER_DIGEST)
+            service.claim(STATE_DIGEST, mapOf(TRANSACTION_ID to "browser-secret"))
         }
 
         verify(port, never()).markClaimed(TRANSACTION_ID, NOW)
@@ -77,7 +82,7 @@ class OAuthAuthorizationTransactionServiceTest {
             .thenReturn(authorization(status = OAuthAuthorizationStatus.CLAIMED, encryptedVerifier = null))
 
         assertAuthenticationError(AuthenticationErrorCode.OAUTH_REQUEST_INVALID) {
-            service.claim(STATE_DIGEST, BROWSER_DIGEST)
+            service.claim(STATE_DIGEST, mapOf(TRANSACTION_ID to "browser-secret"))
         }
 
         verify(port, never()).markClaimed(TRANSACTION_ID, NOW)
@@ -94,6 +99,7 @@ class OAuthAuthorizationTransactionServiceTest {
                 NONCE_DIGEST,
                 ENCRYPTED_VERIFIER,
                 "/bids",
+                "https://mate.example",
                 NOW,
                 NOW.plusMinutes(5),
             )
@@ -110,7 +116,7 @@ class OAuthAuthorizationTransactionServiceTest {
         `when`(secrets.matchesDigest(BROWSER_DIGEST, missingVerifier.browserBindingDigest)).thenReturn(true)
 
         assertAuthenticationError(AuthenticationErrorCode.OAUTH_REQUEST_INVALID) {
-            service.claim(STATE_DIGEST, BROWSER_DIGEST)
+            service.claim(STATE_DIGEST, mapOf(TRANSACTION_ID to "browser-secret"))
         }
 
         val claimRace = authorization()
@@ -118,7 +124,7 @@ class OAuthAuthorizationTransactionServiceTest {
         `when`(secrets.matchesDigest(BROWSER_DIGEST, claimRace.browserBindingDigest)).thenReturn(true)
         `when`(port.markClaimed(TRANSACTION_ID, NOW)).thenReturn(false)
         assertAuthenticationError(AuthenticationErrorCode.OAUTH_REQUEST_INVALID) {
-            service.claim(STATE_DIGEST, BROWSER_DIGEST)
+            service.claim(STATE_DIGEST, mapOf(TRANSACTION_ID to "browser-secret"))
         }
     }
 
@@ -160,6 +166,7 @@ class OAuthAuthorizationTransactionServiceTest {
         nonceDigest = NONCE_DIGEST,
         encryptedPkceVerifier = encryptedVerifier,
         returnTo = "/bids",
+        returnOrigin = "https://mate.example",
         status = status,
         issuedAt = NOW.minusMinutes(1),
         expiresAt = expiresAt,

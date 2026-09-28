@@ -64,6 +64,7 @@ import java.util.concurrent.TimeUnit
         "mate.internal-api.ingestion-token=operations-token",
         "mate.internal-api.token-required=true",
         "mate.auth.http.frontend-origin=https://app.mate.example",
+        "mate.auth.http.allowed-frontend-origins[0]=https://app.mate.example",
         "mate.auth.http.refresh-cookie-secure=true",
         "mate.auth.http.refresh-origin-required=true",
     ],

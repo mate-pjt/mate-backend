@@ -1,36 +1,41 @@
 package kr.co.mate.mate_api.application.service.auth
 
-import kr.co.mate.mate_api.application.port.input.auth.BrowserRefreshToken
 import kr.co.mate.mate_api.application.port.input.auth.InitialBrowserSessionCompletionCommand
 import kr.co.mate.mate_api.application.port.input.auth.InitialBrowserSessionCompletionUseCase
 import kr.co.mate.mate_api.application.port.input.auth.LoginResult
-import kr.co.mate.mate_api.application.port.out.auth.AccountLoginSessionPort
+import kr.co.mate.mate_api.application.port.out.auth.AuthenticationAuditEvent
+import kr.co.mate.mate_api.application.port.out.auth.AuthenticationAuditPort
 import kr.co.mate.mate_api.application.port.out.auth.AuthenticationSecretPort
+import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthSecretPort
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
+import java.util.UUID
 
-/** completion cookie 형식과 session 조회 키를 transaction 밖에서 확인해 초기 session 완성을 조율한다. */
+/** 시도 쿠키의 검증값과 새 토큰을 준비하고, 원자적인 로그인 완료 결과를 반환한다. */
 @Service
 class InitialBrowserSessionCompletionService(
     private val secrets: AuthenticationSecretPort,
-    private val sessions: AccountLoginSessionPort,
+    private val oauthSecrets: OAuthSecretPort,
     private val transactions: InitialBrowserSessionCompletionTransactionService,
+    private val auditPort: AuthenticationAuditPort = AuthenticationAuditPort.NO_OP,
 ) : InitialBrowserSessionCompletionUseCase {
-    /** 같은 credential 재요청도 회전 없이 검증할 수 있도록 원문과 digest를 분리해 transaction에 전달한다. */
     override fun complete(command: InitialBrowserSessionCompletionCommand): LoginResult {
-        val raw = command.completionToken ?: invalidSession()
-        val submitted = secrets.parseRefreshToken(raw) ?: invalidSession()
-        val preview = sessions.findById(submitted.sessionId) ?: invalidSession()
-        return transactions.complete(
-            PreparedInitialBrowserSessionCompletion(
-                preview.accountId,
-                submitted,
-                BrowserRefreshToken(submitted.sessionId, raw),
-            ),
-        )
-    }
+        // 쿠키 원문은 저장하지 않고, 로그인 시도에 보관한 해시와 비교할 값으로 바꾼다.
+        val raw = command.browserBinding ?: throw MateException(AuthenticationErrorCode.SESSION_INVALID)
+        val bindingDigest = oauthSecrets.digestBrowserBinding(raw)
+        val refreshToken = secrets.generateRefreshToken(UUID.randomUUID())
 
-    /** completion credential을 외부에는 기존 session invalid 계약으로만 노출한다. */
-    private fun invalidSession(): Nothing = throw MateException(AuthenticationErrorCode.SESSION_INVALID)
+        // 유효한 시도의 소비와 세션 발급을 하나의 트랜잭션으로 확정한다.
+        val outcome =
+            transactions.complete(
+                PreparedInitialBrowserSessionCompletion(command.flowId, command.requestOrigin, bindingDigest, refreshToken),
+            )
+        val result = outcome.authentication
+        auditPort.record(AuthenticationAuditEvent.LoginSucceeded(result.accountId, result.loginSessionId))
+        outcome.replacedSessionId?.let { previous ->
+            auditPort.record(AuthenticationAuditEvent.WebSessionReplaced(result.accountId, previous, result.loginSessionId))
+        }
+        return result
+    }
 }

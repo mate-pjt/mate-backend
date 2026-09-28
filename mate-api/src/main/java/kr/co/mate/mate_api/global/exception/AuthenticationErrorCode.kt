@@ -19,6 +19,11 @@ enum class AuthenticationErrorCode(
     ),
     OAUTH_REQUEST_INVALID(HttpStatus.BAD_REQUEST, "OAUTH_REQUEST_INVALID", "유효하지 않은 소셜 로그인 요청입니다."),
     OAUTH_REQUEST_EXPIRED(HttpStatus.GONE, "OAUTH_REQUEST_EXPIRED", "소셜 로그인 요청이 만료되었습니다."),
+    OAUTH_TOO_MANY_ATTEMPTS(
+        HttpStatus.TOO_MANY_REQUESTS,
+        "OAUTH_TOO_MANY_ATTEMPTS",
+        "진행 중인 소셜 로그인 요청이 많습니다. 잠시 후 다시 시도해 주세요.",
+    ),
     OAUTH_AUTHORIZATION_DECLINED(
         HttpStatus.UNAUTHORIZED,
         "OAUTH_AUTHORIZATION_DECLINED",
