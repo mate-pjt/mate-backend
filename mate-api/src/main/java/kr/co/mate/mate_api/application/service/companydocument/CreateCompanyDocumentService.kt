@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import java.util.Base64
 import java.util.HexFormat
 import java.util.UUID
@@ -28,11 +29,13 @@ class CreateCompanyDocumentService(
     private val storagePort: CompanyDocumentStoragePort,
     private val clock: Clock,
 ) : CreateCompanyDocumentUseCase {
-    /** 정규화 payload 멱등성을 확인하고 PUT 10분·session 30분 수명주기를 반환한다. */
+    /** 최초 업로드의 저장 결과를 확인하고 같은 기준 시각으로 티켓 발급을 조율한다. */
     override fun create(command: CreateCompanyDocumentCommand): CreateCompanyDocumentResult {
-        val now = OffsetDateTime.now(clock)
+        // DB 왕복 전후 기준을 마이크로초로 맞춰 만료 시각 반올림이 서명 상한을 넘기지 않게 한다.
+        val now = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS)
         val documentId = UUID.randomUUID()
         val versionId = UUID.randomUUID()
+        // 새 업로드 위치와 수명을 준비하고, 같은 멱등 요청이면 저장된 문서 버전을 사용한다.
         val storageLocation = storagePort.resolveUploadLocation(documentId, versionId, now)
         val record =
             try {
@@ -60,6 +63,7 @@ class CreateCompanyDocumentService(
         if (record.status != CompanyDocumentVersionStatus.UPLOAD_READY) {
             throw MateException(CompanyDocumentErrorCode.VERSION_CONFLICT)
         }
+        // 저장된 업로드 상태와 남은 세션을 확인한 뒤 유효한 URL 창에 대해서만 서명한다.
         val ticketRecord = ensureActiveUploadWindow(record, now)
 
         val checksumBase64 = Base64.getEncoder().encodeToString(HexFormat.of().parseHex(ticketRecord.upload.sha256))
