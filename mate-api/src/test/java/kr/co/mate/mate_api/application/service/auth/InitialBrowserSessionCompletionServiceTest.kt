@@ -1,107 +1,92 @@
 package kr.co.mate.mate_api.application.service.auth
 
-import kr.co.mate.mate_api.application.port.input.auth.BrowserRefreshToken
 import kr.co.mate.mate_api.application.port.input.auth.InitialBrowserSessionCompletionCommand
 import kr.co.mate.mate_api.application.port.input.auth.LoginResult
-import kr.co.mate.mate_api.application.port.out.auth.AccountLoginSessionPort
+import kr.co.mate.mate_api.application.port.out.auth.AuthenticationAuditEvent
+import kr.co.mate.mate_api.application.port.out.auth.AuthenticationAuditPort
 import kr.co.mate.mate_api.application.port.out.auth.AuthenticationSecretPort
-import kr.co.mate.mate_api.application.port.out.auth.result.AccountLoginSessionRecord
-import kr.co.mate.mate_api.application.port.out.auth.result.ParsedRefreshToken
-import kr.co.mate.mate_api.domain.auth.enums.AuthClientType
+import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthSecretPort
+import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedRefreshToken
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.mockito.ArgumentMatchers.any
+import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockingDetails
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
-import java.time.OffsetDateTime
 import java.util.UUID
 
 class InitialBrowserSessionCompletionServiceTest {
     private val secrets = mock(AuthenticationSecretPort::class.java)
-    private val sessions = mock(AccountLoginSessionPort::class.java)
+    private val oauthSecrets = mock(OAuthSecretPort::class.java)
     private val transactions = mock(InitialBrowserSessionCompletionTransactionService::class.java)
-    private val service = InitialBrowserSessionCompletionService(secrets, sessions, transactions)
+    private val audits = mock(AuthenticationAuditPort::class.java)
+    private val service = InitialBrowserSessionCompletionService(secrets, oauthSecrets, transactions, audits)
 
     @Test
-    fun `missing or malformed completion credential is rejected before database transaction`() {
-        `when`(secrets.parseRefreshToken("malformed")).thenReturn(null)
-
-        listOf(null, "malformed").forEach { token ->
-            val exception = assertThrows<MateException> { service.complete(InitialBrowserSessionCompletionCommand(token)) }
-            assertThat(exception.errorCode).isEqualTo(AuthenticationErrorCode.SESSION_INVALID)
-        }
-        verifyNoInteractions(sessions, transactions)
-    }
-
-    @Test
-    fun `valid completion credential delegates the preview account and unchanged credential to the transaction`() {
-        val parsed = ParsedRefreshToken(SESSION_ID, "submitted-digest")
-        val preview = sessionRecord()
-        val expected = mock(LoginResult::class.java)
-        `when`(secrets.parseRefreshToken(RAW_TOKEN)).thenReturn(parsed)
-        `when`(sessions.findById(SESSION_ID)).thenReturn(preview)
-        `when`(transactions.complete(anyPrepared())).thenReturn(expected)
-
-        val result = service.complete(InitialBrowserSessionCompletionCommand(RAW_TOKEN))
-
-        assertThat(result).isSameAs(expected)
-        val prepared = capturePrepared()
-        assertThat(prepared.accountId).isEqualTo(7L)
-        assertThat(prepared.submitted).isSameAs(parsed)
-        assertThat(prepared.credential.sessionId).isEqualTo(SESSION_ID)
-        assertThat(prepared.credential.value).isEqualTo(RAW_TOKEN)
-    }
-
-    @Test
-    fun `well formed credential without a persisted session is rejected before the transaction`() {
-        `when`(secrets.parseRefreshToken(RAW_TOKEN)).thenReturn(ParsedRefreshToken(SESSION_ID, "submitted-digest"))
-        `when`(sessions.findById(SESSION_ID)).thenReturn(null)
-
-        val error = assertThrows<MateException> { service.complete(InitialBrowserSessionCompletionCommand(RAW_TOKEN)) }
-
+    fun `missing binding fails before generating token or opening transaction`() {
+        val error = assertThrows<MateException> { service.complete(InitialBrowserSessionCompletionCommand(FLOW_ID, null, ORIGIN)) }
         assertThat(error.errorCode).isEqualTo(AuthenticationErrorCode.SESSION_INVALID)
-        verifyNoInteractions(transactions)
+        verifyNoInteractions(secrets, oauthSecrets, transactions, audits)
     }
 
-    private fun sessionRecord() =
-        AccountLoginSessionRecord(
-            SESSION_ID,
-            7L,
-            AuthClientType.WEB,
-            "stored-digest",
-            NOW.plusDays(7),
-            NOW,
-            null,
-            null,
-            null,
-            NOW,
-            NOW,
-        )
+    @Test
+    fun `binding digest and fresh token reach transaction and audit follows success`() {
+        val result = mock(LoginResult::class.java)
+        `when`(result.accountId).thenReturn(7L)
+        `when`(result.loginSessionId).thenReturn(SESSION_ID)
+        `when`(oauthSecrets.digestBrowserBinding(BINDING)).thenReturn("binding-digest")
+        `when`(secrets.generateRefreshToken(anyUuid())).thenReturn(TOKEN)
+        `when`(transactions.complete(anyPrepared())).thenReturn(InitialBrowserSessionCompletionOutcome(result, PREVIOUS_ID))
 
-    private fun anyPrepared(): PreparedInitialBrowserSessionCompletion {
-        org.mockito.ArgumentMatchers.any<PreparedInitialBrowserSessionCompletion>()
-        return PreparedInitialBrowserSessionCompletion(
-            7L,
-            ParsedRefreshToken(SESSION_ID, "fallback"),
-            BrowserRefreshToken(SESSION_ID, RAW_TOKEN),
-        )
-    }
-
-    private fun capturePrepared(): PreparedInitialBrowserSessionCompletion {
-        val invocation =
-            org.mockito.Mockito
-                .mockingDetails(transactions)
+        assertThat(service.complete(InitialBrowserSessionCompletionCommand(FLOW_ID, BINDING, ORIGIN))).isSameAs(result)
+        val submitted =
+            mockingDetails(transactions)
                 .invocations
                 .single { it.method.name == "complete" }
-        return invocation.getArgument(0)
+                .getArgument<PreparedInitialBrowserSessionCompletion>(0)
+        assertThat(submitted.flowId).isEqualTo(FLOW_ID)
+        assertThat(submitted.requestOrigin).isEqualTo(ORIGIN)
+        assertThat(submitted.browserBindingDigest).isEqualTo("binding-digest")
+        assertThat(submitted.refreshToken).isSameAs(TOKEN)
+        inOrder(transactions, audits).apply {
+            verify(transactions).complete(submitted)
+            verify(audits).record(AuthenticationAuditEvent.LoginSucceeded(7L, SESSION_ID))
+            verify(audits).record(AuthenticationAuditEvent.WebSessionReplaced(7L, PREVIOUS_ID, SESSION_ID))
+        }
+        assertThat(submitted.toString()).doesNotContain(TOKEN.value, TOKEN.digest, "binding-digest")
+    }
+
+    @Test
+    fun `failed completion does not record successful login`() {
+        `when`(oauthSecrets.digestBrowserBinding(BINDING)).thenReturn("binding-digest")
+        `when`(secrets.generateRefreshToken(anyUuid())).thenReturn(TOKEN)
+        `when`(transactions.complete(anyPrepared())).thenThrow(MateException(AuthenticationErrorCode.SESSION_INVALID))
+        assertThrows<MateException> { service.complete(InitialBrowserSessionCompletionCommand(FLOW_ID, BINDING, ORIGIN)) }
+        verifyNoInteractions(audits)
+    }
+
+    private fun anyUuid(): UUID {
+        any<UUID>()
+        return SESSION_ID
+    }
+
+    private fun anyPrepared(): PreparedInitialBrowserSessionCompletion {
+        any<PreparedInitialBrowserSessionCompletion>()
+        return PreparedInitialBrowserSessionCompletion(FLOW_ID, ORIGIN, "digest", TOKEN)
     }
 
     private companion object {
+        const val ORIGIN = "https://mate.example"
+        val FLOW_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000234")
         val SESSION_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000149")
-        val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-24T03:00:00Z")
-        const val RAW_TOKEN = "00000000-0000-0000-0000-000000000149.RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR"
+        val PREVIOUS_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000148")
+        val BINDING = "B".repeat(43)
+        val TOKEN = GeneratedRefreshToken(SESSION_ID, "$SESSION_ID.${"R".repeat(43)}", "refresh-digest")
     }
 }

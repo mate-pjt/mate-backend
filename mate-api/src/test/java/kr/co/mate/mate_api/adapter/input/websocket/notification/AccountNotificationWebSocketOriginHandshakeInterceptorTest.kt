@@ -19,7 +19,12 @@ import java.net.URI
 class AccountNotificationWebSocketOriginHandshakeInterceptorTest {
     private val interceptor =
         AccountNotificationWebSocketOriginHandshakeInterceptor(
-            AuthenticationHttpProperties(FRONTEND_ORIGIN, false, false),
+            AuthenticationHttpProperties(
+                frontendOrigin = FRONTEND_ORIGIN,
+                refreshCookieSecure = false,
+                refreshOriginRequired = false,
+                allowedFrontendOrigins = listOf(FRONTEND_ORIGIN),
+            ),
         )
     private val handler = mock(WebSocketHandler::class.java)
 

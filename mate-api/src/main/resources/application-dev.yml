@@ -1,0 +1,55 @@
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+  flyway:
+    enabled: false
+  mail:
+    properties:
+      mail:
+        smtp:
+          auth: false
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+          starttls:
+            enable: false
+  # 접속 정보·인증키는 이 경로에서 필수로 읽으며 YAML 대체값을 두지 않는다.
+  config:
+    import: aws-parameterstore:/mate/test/backend/
+  cloud:
+    aws:
+      parameterstore:
+        enabled: true
+management:
+  endpoint:
+    health:
+      group:
+        mail:
+          include: smtp
+          show-components: never
+          show-details: never
+  health:
+    mail:
+      enabled: true
+server:
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      remote-ip-header: X-Forwarded-For
+      protocol-header: X-Forwarded-Proto
+      internal-proxies: ${MATE_TRUSTED_PROXY_CIDRS:}
+mate:
+  auth:
+    http:
+      forwarded-headers-enabled: true
+      trusted-proxy-cidrs: ${MATE_TRUSTED_PROXY_CIDRS:}
+  company-profile:
+    public-statistics:
+      service-key: ${NARA_SERVICE_KEY:}
+  api:
+    airflow:
+      enabled: false
+  runtime:
+    scheduling-enabled: false

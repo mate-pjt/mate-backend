@@ -393,6 +393,6 @@ MATE_BACKEND_DEV_TEST_LOCK="$DEV_SERVER_TEST_LOCK" \
   "$DEV_SERVER" --server.port=18080 >/dev/null
 
 expect_file_contains "$DEV_SERVER_TEST_LOG" "gradle:clean bootJar"
-expect_file_contains "$DEV_SERVER_TEST_LOG" "java:-jar $DEV_SERVER_TEST_JARS/mate-api-test.jar --spring.profiles.active=local --server.port=18080"
+expect_file_contains "$DEV_SERVER_TEST_LOG" "java:-jar $DEV_SERVER_TEST_JARS/mate-api-test.jar --spring.profiles.active=dev --server.port=18080"
 
 echo "Workflow self-test passed."

@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.auth.socialsignup
 
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.AgreementAcceptanceCommand
+import kr.co.mate.mate_api.application.port.input.auth.socialsignup.SocialSignupTerminalException
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.command.AccountInsertCommand
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
@@ -29,6 +30,7 @@ import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
@@ -36,6 +38,7 @@ import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import java.time.Clock
 import java.time.Instant
@@ -51,7 +54,25 @@ class SocialSignupTransactionServiceTest {
     private val identityPort = mock(SocialIdentityPort::class.java)
     private val sessionIssuer = mock(BrowserLoginSessionIssuer::class.java)
     private val tokenIssuer = mock(AccessTokenIssuerPort::class.java)
-    private val service =
+    private val oauthSecrets =
+        mock(kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthSecretPort::class.java).apply {
+            `when`(matchesDigest("digest", "digest")).thenReturn(true)
+        }
+    private val policy =
+        SocialSignupAttemptPolicy(
+            oauthSecrets,
+            kr.co.mate.mate_api.application.service.auth.oauth.OAuthFrontendOriginPolicy(
+                kr.co.mate.mate_api.global.config.properties.AuthenticationHttpProperties(
+                    ORIGIN,
+                    true,
+                    true,
+                    allowedFrontendOrigins = listOf(ORIGIN),
+                ),
+            ),
+        )
+    private val service = createService(FIXED_CLOCK)
+
+    private fun createService(clock: Clock) =
         SocialSignupTransactionService(
             signupPort,
             termPort,
@@ -60,12 +81,13 @@ class SocialSignupTransactionServiceTest {
             identityPort,
             sessionIssuer,
             tokenIssuer,
-            FIXED_CLOCK,
+            clock,
+            policy,
         )
 
     @Test
     fun `complete locks ticket and writes account identity agreements session then consumes`() {
-        `when`(signupPort.findByTokenDigestForUpdate("digest")).thenReturn(ticket())
+        `when`(signupPort.findByIdForUpdate(TICKET_ID)).thenReturn(ticket())
         `when`(termPort.findCurrentRequiredForShare()).thenReturn(TERMS)
         `when`(identityPort.findByProviderAndSubject(SocialAuthProvider.GOOGLE, SUBJECT)).thenReturn(null)
         `when`(accountPort.insert(anyAccountInsert())).thenReturn(account())
@@ -78,7 +100,7 @@ class SocialSignupTransactionServiceTest {
 
         assertThat(result.accountId).isEqualTo(1L)
         inOrder(signupPort, termPort, identityPort, accountPort, acceptancePort, sessionIssuer, tokenIssuer).apply {
-            verify(signupPort).findByTokenDigestForUpdate("digest")
+            verify(signupPort).findByIdForUpdate(TICKET_ID)
             verify(termPort).findCurrentRequiredForShare()
             verify(identityPort).findByProviderAndSubject(SocialAuthProvider.GOOGLE, SUBJECT)
             verify(accountPort).insert(anyAccountInsert())
@@ -96,7 +118,7 @@ class SocialSignupTransactionServiceTest {
 
     @Test
     fun `stale agreement version rejects before any account write`() {
-        `when`(signupPort.findByTokenDigestForUpdate("digest")).thenReturn(ticket())
+        `when`(signupPort.findByIdForUpdate(TICKET_ID)).thenReturn(ticket())
         `when`(termPort.findCurrentRequiredForShare()).thenReturn(TERMS)
         val stale = prepared(listOf(AgreementAcceptanceCommand(AgreementCode.TERMS_OF_SERVICE, "old")))
 
@@ -107,8 +129,47 @@ class SocialSignupTransactionServiceTest {
         verify(accountPort, never()).insert(anyAccountInsert())
     }
 
+    @Test
+    @DisplayName("가입 행 잠금을 얻을 때 기한에 도달했으면 약관 조회와 저장 전에 거절한다")
+    fun complete_expiresWhileWaitingForSignupLock_rejectsBeforeWrites() {
+        val clock = mock(Clock::class.java)
+        `when`(clock.zone).thenReturn(ZoneOffset.UTC)
+        `when`(clock.instant()).thenReturn(NOW.toInstant())
+        `when`(signupPort.findByIdForUpdate(TICKET_ID)).thenAnswer {
+            `when`(clock.instant()).thenReturn(NOW.plusMinutes(15).toInstant())
+            ticket()
+        }
+
+        assertThatThrownBy { createService(clock).complete(prepared()) }
+            .isInstanceOfSatisfying(SocialSignupTerminalException::class.java) {
+                assertThat(it.errorCode).isEqualTo(AuthenticationErrorCode.SOCIAL_SIGNUP_EXPIRED)
+            }
+        verifyNoInteractions(termPort, accountPort, identityPort, acceptancePort, sessionIssuer, tokenIssuer)
+    }
+
+    @Test
+    @DisplayName("약관 잠금을 기다리는 동안 기한에 도달하면 가입 저장 전에 다시 거절한다")
+    fun complete_expiresWhileWaitingForAgreementLock_rechecksBeforeWrites() {
+        val clock = mock(Clock::class.java)
+        `when`(clock.zone).thenReturn(ZoneOffset.UTC)
+        `when`(clock.instant()).thenReturn(NOW.toInstant())
+        `when`(signupPort.findByIdForUpdate(TICKET_ID)).thenReturn(ticket())
+        `when`(termPort.findCurrentRequiredForShare()).thenAnswer {
+            `when`(clock.instant()).thenReturn(NOW.plusMinutes(15).toInstant())
+            TERMS
+        }
+
+        assertThatThrownBy { createService(clock).complete(prepared()) }
+            .isInstanceOfSatisfying(SocialSignupTerminalException::class.java) {
+                assertThat(it.errorCode).isEqualTo(AuthenticationErrorCode.SOCIAL_SIGNUP_EXPIRED)
+            }
+        verifyNoInteractions(accountPort, acceptancePort, sessionIssuer, tokenIssuer)
+    }
+
     private fun prepared(agreements: List<AgreementAcceptanceCommand> = TERMS.map { AgreementAcceptanceCommand(it.code, it.version) }) =
         PreparedSocialSignup(
+            TICKET_ID,
+            ORIGIN,
             "digest",
             SocialSignupProfile.of("가입자", null, null, NOW.toLocalDate()),
             agreements,
@@ -126,6 +187,7 @@ class SocialSignupTransactionServiceTest {
             "가입자",
             null,
             "/bids",
+            "https://local.mate-bid.com:3000",
             SocialSignupStatus.PENDING,
             null,
             NOW.minusMinutes(1),
@@ -180,6 +242,7 @@ class SocialSignupTransactionServiceTest {
     }
 
     private companion object {
+        const val ORIGIN = "https://local.mate-bid.com:3000"
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-24T03:00:00Z")
         val FIXED_CLOCK: Clock = Clock.fixed(Instant.parse("2026-08-24T03:00:00Z"), ZoneOffset.UTC)
         val TICKET_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000149")

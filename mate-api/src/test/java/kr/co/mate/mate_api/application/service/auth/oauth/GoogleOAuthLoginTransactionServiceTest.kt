@@ -3,17 +3,15 @@ package kr.co.mate.mate_api.application.service.auth.oauth
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleOAuthIdentity
+import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthenticatedAccountCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationTransactionPort
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityAuthenticationCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityPort
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityRecord
-import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedRefreshToken
 import kr.co.mate.mate_api.application.port.out.auth.socialsignup.SocialSignupTransactionInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.socialsignup.SocialSignupTransactionPort
 import kr.co.mate.mate_api.application.port.out.auth.socialsignup.SocialSignupTransactionRecord
-import kr.co.mate.mate_api.application.service.auth.BrowserLoginSessionIssueResult
-import kr.co.mate.mate_api.application.service.auth.BrowserLoginSessionIssuer
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationStatus
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
@@ -43,7 +41,6 @@ class GoogleOAuthLoginTransactionServiceTest {
     private val authorizationPort = mock(OAuthAuthorizationTransactionPort::class.java)
     private val identityPort = mock(SocialIdentityPort::class.java)
     private val accountPort = mock(AccountPort::class.java)
-    private val sessionIssuer = mock(BrowserLoginSessionIssuer::class.java)
     private val socialSignupPort = mock(SocialSignupTransactionPort::class.java)
     private val properties = mock(kr.co.mate.mate_api.global.config.properties.AuthenticationProperties::class.java)
     private val service =
@@ -51,18 +48,18 @@ class GoogleOAuthLoginTransactionServiceTest {
             authorizationPort,
             identityPort,
             accountPort,
-            sessionIssuer,
             socialSignupPort,
             properties,
             Clock.fixed(Instant.parse("2026-08-24T03:00:00Z"), ZoneOffset.UTC),
         )
 
     init {
+        `when`(properties.oauthSessionCompletionValidity).thenReturn(Duration.ofMinutes(5))
         `when`(properties.socialSignupValidity).thenReturn(Duration.ofMinutes(15))
     }
 
     @Test
-    fun `existing provider subject locks active account and atomically completes session and identity timestamp`() {
+    fun `existing provider subject locks active account and stores authenticated member without issuing a session`() {
         val identity = identity()
         val stalePending = signupRecord()
         `when`(authorizationPort.findByIdForUpdate(TRANSACTION_ID)).thenReturn(authorization())
@@ -76,15 +73,16 @@ class GoogleOAuthLoginTransactionServiceTest {
         ).thenReturn(true)
         `when`(identityPort.findByProviderAndSubject(SocialAuthProvider.GOOGLE, SUBJECT)).thenReturn(identity)
         `when`(accountPort.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
-        `when`(sessionIssuer.issue(ACCOUNT_ID, SESSION_ID, REFRESH_TOKEN, NOW)).thenReturn(SESSION_RESULT)
         `when`(identityPort.updateAfterAuthentication(SocialIdentityAuthenticationCommand(identity.id, NOW, null))).thenReturn(true)
-        `when`(authorizationPort.markCompleted(TRANSACTION_ID, NOW)).thenReturn(true)
+        `when`(
+            authorizationPort.markAuthenticated(OAuthAuthenticatedAccountCommand(TRANSACTION_ID, ACCOUNT_ID, NOW, NOW.plusMinutes(5))),
+        ).thenReturn(true)
 
         val outcome =
-            service.complete(TRANSACTION_ID, googleIdentity(verifiedEmail = null), SESSION_ID, REFRESH_TOKEN, SIGNUP_ID, "signup-digest")
+            service.complete(TRANSACTION_ID, googleIdentity(verifiedEmail = null))
 
-        assertThat(outcome).isEqualTo(GoogleOAuthLoginTransactionOutcome.ExistingAccount(ACCOUNT_ID, SESSION_RESULT))
-        inOrder(authorizationPort, socialSignupPort, identityPort, accountPort, sessionIssuer).apply {
+        assertThat(outcome).isEqualTo(GoogleOAuthLoginTransactionOutcome.ExistingAccount(ACCOUNT_ID, NOW.plusMinutes(5)))
+        inOrder(authorizationPort, socialSignupPort, identityPort, accountPort).apply {
             verify(authorizationPort).findByIdForUpdate(TRANSACTION_ID)
             verify(socialSignupPort).findPendingByProviderAndSubjectForUpdate(SocialAuthProvider.GOOGLE, SUBJECT)
             verify(socialSignupPort).markReplaced(
@@ -94,9 +92,10 @@ class GoogleOAuthLoginTransactionServiceTest {
             )
             verify(identityPort).findByProviderAndSubject(SocialAuthProvider.GOOGLE, SUBJECT)
             verify(accountPort).findByIdForUpdate(ACCOUNT_ID)
-            verify(sessionIssuer).issue(ACCOUNT_ID, SESSION_ID, REFRESH_TOKEN, NOW)
             verify(identityPort).updateAfterAuthentication(SocialIdentityAuthenticationCommand(identity.id, NOW, null))
-            verify(authorizationPort).markCompleted(TRANSACTION_ID, NOW)
+            verify(
+                authorizationPort,
+            ).markAuthenticated(OAuthAuthenticatedAccountCommand(TRANSACTION_ID, ACCOUNT_ID, NOW, NOW.plusMinutes(5)))
         }
     }
 
@@ -107,10 +106,14 @@ class GoogleOAuthLoginTransactionServiceTest {
         `when`(socialSignupPort.insertIfAbsent(anySignupInsert())).thenReturn(signupRecord())
         `when`(authorizationPort.markCompleted(TRANSACTION_ID, NOW)).thenReturn(true)
 
-        val outcome = service.complete(TRANSACTION_ID, googleIdentity(), SESSION_ID, REFRESH_TOKEN, SIGNUP_ID, "signup-digest")
+        val outcome = service.complete(TRANSACTION_ID, googleIdentity())
 
         assertThat(outcome).isEqualTo(GoogleOAuthLoginTransactionOutcome.NewAccount(NOW.plusMinutes(15)))
-        verifyNoInteractions(accountPort, sessionIssuer)
+        val stored = capturedSignupInsert()
+        assertThat(stored.id).isEqualTo(TRANSACTION_ID)
+        assertThat(stored.tokenDigest).isEqualTo("browser-digest")
+        assertThat(stored.returnOrigin).isEqualTo("https://mate.example")
+        verifyNoInteractions(accountPort)
         verify(identityPort, never()).updateAfterAuthentication(anyIdentityAuthentication())
     }
 
@@ -121,10 +124,9 @@ class GoogleOAuthLoginTransactionServiceTest {
         `when`(accountPort.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account(AccountStatus.SUSPENDED))
         `when`(authorizationPort.markFailed(TRANSACTION_ID, NOW)).thenReturn(true)
 
-        val outcome = service.complete(TRANSACTION_ID, googleIdentity(), SESSION_ID, REFRESH_TOKEN, SIGNUP_ID, "signup-digest")
+        val outcome = service.complete(TRANSACTION_ID, googleIdentity())
 
         assertThat(outcome).isEqualTo(GoogleOAuthLoginTransactionOutcome.AccountNotActive)
-        verifyNoInteractions(sessionIssuer)
         verify(identityPort, never()).updateAfterAuthentication(anyIdentityAuthentication())
     }
 
@@ -134,7 +136,7 @@ class GoogleOAuthLoginTransactionServiceTest {
         `when`(identityPort.findByProviderAndSubject(SocialAuthProvider.GOOGLE, SUBJECT)).thenReturn(null)
         `when`(authorizationPort.markFailed(TRANSACTION_ID, NOW)).thenReturn(true)
 
-        val outcome = service.complete(TRANSACTION_ID, googleIdentity(null), SESSION_ID, REFRESH_TOKEN, SIGNUP_ID, "signup-digest")
+        val outcome = service.complete(TRANSACTION_ID, googleIdentity(null))
 
         assertThat(outcome).isEqualTo(GoogleOAuthLoginTransactionOutcome.VerifiedEmailRequired)
         verify(socialSignupPort, never()).insertIfAbsent(anySignupInsert())
@@ -154,7 +156,7 @@ class GoogleOAuthLoginTransactionServiceTest {
                 "https://images.example/avatar.png",
             )
 
-        val outcome = service.complete(TRANSACTION_ID, identity, SESSION_ID, REFRESH_TOKEN, SIGNUP_ID, "signup-digest")
+        val outcome = service.complete(TRANSACTION_ID, identity)
 
         assertThat(outcome).isEqualTo(GoogleOAuthLoginTransactionOutcome.SignupTicketConflict)
         val inserted = capturedSignupInsert()
@@ -176,7 +178,7 @@ class GoogleOAuthLoginTransactionServiceTest {
                 "http://images.example/avatar.png",
             )
 
-        service.complete(TRANSACTION_ID, identity, SESSION_ID, REFRESH_TOKEN, SIGNUP_ID, "signup-digest")
+        service.complete(TRANSACTION_ID, identity)
 
         val inserted = capturedSignupInsert()
         assertThat(inserted.suggestedName).isNull()
@@ -197,7 +199,7 @@ class GoogleOAuthLoginTransactionServiceTest {
         ).thenReturn(false)
 
         assertInternalError {
-            service.complete(TRANSACTION_ID, googleIdentity(), SESSION_ID, REFRESH_TOKEN, SIGNUP_ID, "signup-digest")
+            service.complete(TRANSACTION_ID, googleIdentity())
         }
         verifyNoInteractions(identityPort)
     }
@@ -207,7 +209,6 @@ class GoogleOAuthLoginTransactionServiceTest {
         `when`(authorizationPort.findByIdForUpdate(TRANSACTION_ID)).thenReturn(authorization())
         `when`(identityPort.findByProviderAndSubject(SocialAuthProvider.GOOGLE, SUBJECT)).thenReturn(identity())
         `when`(accountPort.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
-        `when`(sessionIssuer.issue(ACCOUNT_ID, SESSION_ID, REFRESH_TOKEN, NOW)).thenReturn(SESSION_RESULT)
         `when`(
             identityPort.updateAfterAuthentication(
                 SocialIdentityAuthenticationCommand(1L, NOW, Email.of("snapshot@example.com")),
@@ -215,7 +216,7 @@ class GoogleOAuthLoginTransactionServiceTest {
         ).thenReturn(false)
 
         assertInternalError {
-            service.complete(TRANSACTION_ID, googleIdentity(), SESSION_ID, REFRESH_TOKEN, SIGNUP_ID, "signup-digest")
+            service.complete(TRANSACTION_ID, googleIdentity())
         }
         verify(authorizationPort, never()).markCompleted(TRANSACTION_ID, NOW)
     }
@@ -241,6 +242,7 @@ class GoogleOAuthLoginTransactionServiceTest {
             nonceDigest = "nonce-digest",
             encryptedPkceVerifier = null,
             returnTo = "/bids",
+            returnOrigin = "https://mate.example",
             status = OAuthAuthorizationStatus.CLAIMED,
             issuedAt = NOW.minusMinutes(1),
             expiresAt = NOW.plusMinutes(4),
@@ -274,6 +276,7 @@ class GoogleOAuthLoginTransactionServiceTest {
             "Mate User",
             null,
             "/bids",
+            "https://local.mate-bid.com:3000",
             SocialSignupStatus.PENDING,
             null,
             NOW,
@@ -313,6 +316,7 @@ class GoogleOAuthLoginTransactionServiceTest {
             null,
             null,
             "/bids",
+            "https://local.mate-bid.com:3000",
             NOW,
             NOW.plusMinutes(15),
         )
@@ -321,11 +325,8 @@ class GoogleOAuthLoginTransactionServiceTest {
     private companion object {
         const val ACCOUNT_ID = 7L
         val TRANSACTION_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000149")
-        val SESSION_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000150")
         val SIGNUP_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000151")
         val SUBJECT: SocialSubject = SocialSubject.of("google-subject")
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-24T03:00:00Z")
-        val REFRESH_TOKEN = GeneratedRefreshToken(SESSION_ID, "$SESSION_ID.${"R".repeat(43)}", "refresh-digest")
-        val SESSION_RESULT = BrowserLoginSessionIssueResult(SESSION_ID, REFRESH_TOKEN, NOW.plusDays(7), null)
     }
 }

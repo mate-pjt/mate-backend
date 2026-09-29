@@ -1,0 +1,37 @@
+spring:
+  autoconfigure:
+    # 운영은 SES만 사용하며 SMTP 설정이 남아 있어도 발송기를 자동 생성하지 않는다.
+    exclude: org.springframework.boot.mail.autoconfigure.MailSenderAutoConfiguration
+  datasource:
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+  flyway:
+    enabled: true
+  # 접속 정보·인증키는 이 경로에서 필수로 읽으며 YAML 대체값을 두지 않는다.
+  config:
+    import: aws-parameterstore:/mate/prod/backend/
+  cloud:
+    aws:
+      parameterstore:
+        enabled: true
+server:
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      remote-ip-header: X-Forwarded-For
+      protocol-header: X-Forwarded-Proto
+      internal-proxies: ${MATE_TRUSTED_PROXY_CIDRS:}
+mate:
+  auth:
+    http:
+      forwarded-headers-enabled: true
+      trusted-proxy-cidrs: ${MATE_TRUSTED_PROXY_CIDRS:}
+  company-profile:
+    public-statistics:
+      service-key: ${NARA_SERVICE_KEY:}
+  api:
+    airflow:
+      enabled: true
+  runtime:
+    scheduling-enabled: true

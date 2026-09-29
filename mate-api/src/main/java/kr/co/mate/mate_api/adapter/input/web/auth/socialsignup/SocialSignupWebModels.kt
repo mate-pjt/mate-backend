@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.input.web.auth.socialsignup
 
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.AgreementAcceptanceCommand
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.CompleteSocialSignupCommand
+import kr.co.mate.mate_api.application.port.input.auth.socialsignup.SocialSignupAttemptCommand
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.SocialSignupCurrentResult
 import kr.co.mate.mate_api.domain.auth.enums.AgreementCode
 import java.time.LocalDate
@@ -14,10 +15,14 @@ class CompleteSocialSignupRequest(
     val mobilePhone: String?,
     val agreementAcceptances: List<AgreementAcceptanceRequest>,
 ) {
-    /** ticket은 body가 아니라 HttpOnly cookie에서만 받아 application command에 결합한다. */
-    fun toCommand(signupToken: String?): CompleteSocialSignupCommand =
+    /**
+     * body의 프로필·약관과 HTTP 경계에서 추출한 시도 확인 정보를 결합한다.
+     * @param attempt query의 flowId, HttpOnly 쿠키와 Origin 헤더에서 읽은 확인 정보
+     * @return application에 전달할 가입 완료 입력
+     */
+    fun toCommand(attempt: SocialSignupAttemptCommand): CompleteSocialSignupCommand =
         CompleteSocialSignupCommand(
-            signupToken = signupToken,
+            attempt = attempt,
             name = name,
             birthDate = birthDate,
             mobilePhone = mobilePhone,

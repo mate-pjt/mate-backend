@@ -22,8 +22,6 @@ spring:
 
   config:
     import:
-      - classpath:config/application-db.yml
-      - classpath:config/application-mail.yml
       - classpath:config/application-api.yml
 
 server:
@@ -54,25 +52,3 @@ logging:
     org.springframework.messaging.simp.stomp.StompDecoder: OFF
     org.springframework.web.SimpLogging: OFF
     org.springframework.web.socket.messaging.StompSubProtocolHandler: OFF
-
----
-spring:
-  config:
-    activate:
-      on-profile: dev
-    import: "aws-parameterstore:/mate/test/backend/"
-  cloud:
-    aws:
-      parameterstore:
-        enabled: true
-
----
-spring:
-  config:
-    activate:
-      on-profile: prod
-    import: "aws-parameterstore:/mate/prod/backend/"
-  cloud:
-    aws:
-      parameterstore:
-        enabled: true

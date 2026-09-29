@@ -16,7 +16,7 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 
 /** MAT-77 web API의 path·status·security와 위험 필드 schema를 실제 springdoc 문서에서 고정한다. */
 @SpringBootTest
-@ActiveProfiles("local")
+@ActiveProfiles("test")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration::class)
 @TestPropertySource(

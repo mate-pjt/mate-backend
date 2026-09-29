@@ -19,7 +19,13 @@ import org.springframework.web.socket.config.annotation.StompWebSocketEndpointRe
 import java.util.UUID
 
 class AccountNotificationStompConfigurationTest {
-    private val httpProperties = AuthenticationHttpProperties(FRONTEND_ORIGIN, false, false)
+    private val httpProperties =
+        AuthenticationHttpProperties(
+            frontendOrigin = FRONTEND_ORIGIN,
+            refreshCookieSecure = false,
+            refreshOriginRequired = false,
+            allowedFrontendOrigins = listOf(FRONTEND_ORIGIN),
+        )
     private val interceptor =
         AccountNotificationStompInboundInterceptor(
             AccessAuthenticationUseCase { AccountPrincipal(42L, UUID.randomUUID()) },

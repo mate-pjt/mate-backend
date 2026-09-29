@@ -19,7 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 
 @SpringBootTest
-@ActiveProfiles("local")
+@ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
 class BidNoticeResultSourcePayloadReceivedEventListenerTest {
     @Autowired

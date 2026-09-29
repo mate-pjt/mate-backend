@@ -29,7 +29,7 @@ import org.springframework.web.method.HandlerMethod
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping
 
 @SpringBootTest
-@ActiveProfiles("local")
+@ActiveProfiles("test")
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration::class)
 @TestPropertySource(
@@ -228,15 +228,16 @@ class OpenApiConfigTest {
             .andExpect(jsonPath("$.components.securitySchemes.refreshCookieAuth.type").value("apiKey"))
             .andExpect(jsonPath("$.components.securitySchemes.refreshCookieAuth.in").value("cookie"))
             .andExpect(jsonPath("$.components.securitySchemes.refreshCookieAuth.name").value("mate_refresh_token"))
-            .andExpect(jsonPath("$.components.securitySchemes.oauthCompletionCookieAuth.type").value("apiKey"))
-            .andExpect(jsonPath("$.components.securitySchemes.oauthCompletionCookieAuth.in").value("cookie"))
+            .andExpect(jsonPath("$.components.securitySchemes.oauthCompletionCookieAuth").doesNotExist())
             .andExpect(
-                jsonPath("$.components.securitySchemes.oauthCompletionCookieAuth.name")
-                    .value("mate_oauth_session_completion"),
+                jsonPath("$.paths['/api/v1/auth/oauth/google/session-completions'].post.description")
+                    .value(org.hamcrest.Matchers.containsString("mate_oauth_attempt_{flowId}")),
             ).andExpect(
-                jsonPath(
-                    "$.paths['/api/v1/auth/oauth/google/session-completions'].post.security[0].oauthCompletionCookieAuth",
-                ).exists(),
+                jsonPath("$.paths['/api/v1/auth/oauth/google/session-completions'].post.parameters[?(@.name == 'flowId')].required")
+                    .value(org.hamcrest.Matchers.contains(true)),
+            ).andExpect(
+                jsonPath("$.paths['/api/v1/auth/oauth/google/session-completions'].post.parameters[?(@.name == 'Origin')].required")
+                    .value(org.hamcrest.Matchers.contains(true)),
             ).andExpect(jsonPath("$.paths['/api/v1/auth/token/refresh'].post.security[0].refreshCookieAuth").exists())
             .andExpect(jsonPath("$.paths['/api/v1/auth/logout'].post.security[0]").isEmpty())
             .andExpect(jsonPath("$.paths['/api/v1/auth/logout'].post.security[1].refreshCookieAuth").exists())

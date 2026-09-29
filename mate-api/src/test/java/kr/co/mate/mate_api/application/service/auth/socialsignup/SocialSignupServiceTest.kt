@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.auth.BrowserRefreshToken
 import kr.co.mate.mate_api.application.port.input.auth.SignupResult
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.AgreementAcceptanceCommand
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.CompleteSocialSignupCommand
+import kr.co.mate.mate_api.application.port.input.auth.socialsignup.SocialSignupAttemptCommand
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.SocialSignupTerminalException
 import kr.co.mate.mate_api.application.port.out.auth.AuthenticationSecretPort
 import kr.co.mate.mate_api.application.port.out.auth.agreement.AgreementTermPort
@@ -42,16 +43,28 @@ class SocialSignupServiceTest {
                     .answer(invocation)
             }
         }
+    private val oauthSecrets = mock(kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthSecretPort::class.java)
+    private val originPolicy =
+        kr.co.mate.mate_api.application.service.auth.oauth.OAuthFrontendOriginPolicy(
+            kr.co.mate.mate_api.global.config.properties.AuthenticationHttpProperties(
+                ORIGIN,
+                true,
+                true,
+                allowedFrontendOrigins = listOf(ORIGIN),
+            ),
+        )
+    private val policy = SocialSignupAttemptPolicy(oauthSecrets, originPolicy)
     private val service =
-        SocialSignupService(signupPort, agreementPort, secrets, transactions, FIXED_CLOCK)
+        SocialSignupService(signupPort, agreementPort, secrets, transactions, policy, FIXED_CLOCK)
 
     @Test
     fun `current returns only verified profile snapshot and DB current agreements`() {
-        `when`(secrets.digestSocialSignupToken("raw-ticket")).thenReturn("ticket-digest")
-        `when`(signupPort.findByTokenDigest("ticket-digest")).thenReturn(ticket())
+        `when`(oauthSecrets.digestBrowserBinding("raw-ticket")).thenReturn("ticket-digest")
+        `when`(oauthSecrets.matchesDigest("ticket-digest", "ticket-digest")).thenReturn(true)
+        `when`(signupPort.findById(FLOW_ID)).thenReturn(ticket())
         `when`(agreementPort.findCurrentRequired()).thenReturn(terms())
 
-        val result = service.getCurrent("raw-ticket")
+        val result = service.getCurrent(attempt("raw-ticket"))
 
         assertThat(result.verifiedEmail).isEqualTo(Email.of("verified@example.com"))
         assertThat(result.suggestedName).isEqualTo("제안 이름")
@@ -61,10 +74,11 @@ class SocialSignupServiceTest {
 
     @Test
     fun `expired ticket is terminal and cannot reach agreement catalog`() {
-        `when`(secrets.digestSocialSignupToken("expired-ticket")).thenReturn("ticket-digest")
-        `when`(signupPort.findByTokenDigest("ticket-digest")).thenReturn(ticket(expiresAt = NOW))
+        `when`(oauthSecrets.digestBrowserBinding("expired-ticket")).thenReturn("ticket-digest")
+        `when`(oauthSecrets.matchesDigest("ticket-digest", "ticket-digest")).thenReturn(true)
+        `when`(signupPort.findById(FLOW_ID)).thenReturn(ticket(expiresAt = NOW))
 
-        assertThatThrownBy { service.getCurrent("expired-ticket") }
+        assertThatThrownBy { service.getCurrent(attempt("expired-ticket")) }
             .isInstanceOfSatisfying(SocialSignupTerminalException::class.java) {
                 assertThat(it.errorCode).isEqualTo(AuthenticationErrorCode.SOCIAL_SIGNUP_EXPIRED)
             }
@@ -72,13 +86,14 @@ class SocialSignupServiceTest {
 
     @Test
     fun `complete normalizes existing phone contract and delegates redacted prepared input`() {
-        `when`(secrets.digestSocialSignupToken("raw-ticket")).thenReturn("ticket-digest")
-        `when`(signupPort.findByTokenDigest("ticket-digest")).thenReturn(ticket())
+        `when`(oauthSecrets.digestBrowserBinding("raw-ticket")).thenReturn("ticket-digest")
+        `when`(oauthSecrets.matchesDigest("ticket-digest", "ticket-digest")).thenReturn(true)
+        `when`(signupPort.findById(FLOW_ID)).thenReturn(ticket())
         `when`(secrets.generateRefreshToken(anyUuid())).thenReturn(REFRESH)
 
         service.complete(
             CompleteSocialSignupCommand(
-                "raw-ticket",
+                attempt("raw-ticket"),
                 "  가입자  ",
                 null,
                 "02-123-4567",
@@ -107,6 +122,7 @@ class SocialSignupServiceTest {
             "제안 이름",
             "https://example.com/profile.png",
             "/bids",
+            "https://local.mate-bid.com:3000",
             SocialSignupStatus.PENDING,
             null,
             NOW.minusMinutes(1),
@@ -122,7 +138,11 @@ class SocialSignupServiceTest {
         return SESSION_ID
     }
 
+    private fun attempt(raw: String) = SocialSignupAttemptCommand(FLOW_ID, raw, ORIGIN)
+
     private companion object {
+        const val ORIGIN = "https://local.mate-bid.com:3000"
+        val FLOW_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000149")
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-24T03:00:00Z")
         val FIXED_CLOCK: Clock = Clock.fixed(Instant.parse("2026-08-24T03:00:00Z"), ZoneOffset.UTC)
         val SESSION_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000150")

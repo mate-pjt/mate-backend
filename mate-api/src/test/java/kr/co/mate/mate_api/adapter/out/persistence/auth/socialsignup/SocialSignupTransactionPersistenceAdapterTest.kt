@@ -43,7 +43,7 @@ class SocialSignupTransactionPersistenceAdapterTest {
     fun `replacement and consumption remove digest while allowing only one pending transaction per subject`() {
         val first = transaction { port.insertIfAbsent(command(FIRST_ID, "first-digest")) }
         assertThat(first?.status).isEqualTo(SocialSignupStatus.PENDING)
-        assertThat(port.findByTokenDigest("first-digest")?.id).isEqualTo(FIRST_ID)
+        assertThat(port.findById(FIRST_ID)?.id).isEqualTo(FIRST_ID)
         assertThat(transaction { port.insertIfAbsent(command(CONFLICT_ID, "conflict-digest")) }).isNull()
 
         assertThat(
@@ -51,12 +51,12 @@ class SocialSignupTransactionPersistenceAdapterTest {
                 port.markReplaced(FIRST_ID, SocialSignupFailureReason.REPLACED_BY_NEW_AUTHORIZATION, NOW.plusSeconds(1))
             },
         ).isTrue()
-        assertThat(port.findByTokenDigest("first-digest")).isNull()
+        assertThat(port.findById(FIRST_ID)?.tokenDigest).isNull()
 
         val second = transaction { port.insertIfAbsent(command(SECOND_ID, "second-digest")) }
         assertThat(second?.id).isEqualTo(SECOND_ID)
         assertThat(transaction { port.markConsumed(SECOND_ID, NOW.plusSeconds(2)) }).isTrue()
-        assertThat(port.findByTokenDigest("second-digest")).isNull()
+        assertThat(port.findById(SECOND_ID)?.tokenDigest).isNull()
 
         val terminalRows =
             jdbc.queryForList(
@@ -78,6 +78,7 @@ class SocialSignupTransactionPersistenceAdapterTest {
         "가입자",
         null,
         "/bids",
+        "https://local.mate-bid.com:3000",
         NOW,
         NOW.plusMinutes(15),
     )

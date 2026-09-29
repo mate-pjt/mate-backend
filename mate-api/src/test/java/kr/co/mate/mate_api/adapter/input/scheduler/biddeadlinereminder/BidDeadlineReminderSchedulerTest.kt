@@ -62,7 +62,7 @@ class BidDeadlineReminderSchedulerTest {
                 // 실제 import된 YAML의 값을 확인해 테스트 속성 주입으로 회귀가 가려지지 않게 한다.
                 val yamlValues =
                     context.environment.propertySources
-                        .filter { it.name.contains("config/application-api.yml") }
+                        .filter { it.name.contains("application-test.yml") }
                         .mapNotNull { it.getProperty("mate.bid-deadline-reminder.scheduler-enabled") }
                 assertThat(yamlValues).containsExactly(false)
                 assertThat(context.environment.getProperty("mate.bid-deadline-reminder.scheduler-enabled", Boolean::class.java))
@@ -75,13 +75,12 @@ class BidDeadlineReminderSchedulerTest {
     }
 
     @Test
-    fun `local profile loads repository YAML and keeps scheduler enabled`() {
+    fun `common YAML keeps scheduler enabled without test overrides`() {
         runner
             .withInitializer(ConfigDataApplicationContextInitializer())
-            .withPropertyValues("spring.profiles.active=local")
             .run { context ->
                 assertThat(context).hasNotFailed()
-                assertThat(context.environment.activeProfiles).contains("local").doesNotContain("test")
+                assertThat(context.environment.activeProfiles).doesNotContain("test")
                 assertThat(context.environment.propertySources.map { it.name })
                     .anyMatch { it.contains("config/application-api.yml") }
                 assertThat(context.getBean(BidDeadlineReminderProperties::class.java).schedulerEnabled).isTrue()
@@ -100,7 +99,7 @@ class BidDeadlineReminderSchedulerTest {
                 assertThat(context.environment.activeProfiles).contains("test")
                 val yamlValues =
                     context.environment.propertySources
-                        .filter { it.name.contains("config/application-api.yml") }
+                        .filter { it.name.contains("application-test.yml") }
                         .mapNotNull { it.getProperty("mate.bid-deadline-reminder.scheduler-enabled") }
                 assertThat(yamlValues).containsExactly(false)
                 assertThat(context.environment.getProperty("mate.bid-deadline-reminder.scheduler-enabled", Boolean::class.java))

@@ -19,6 +19,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import java.util.Base64
 import java.util.HexFormat
 import java.util.UUID
@@ -31,9 +32,12 @@ class CreateCompanyDocumentVersionService(
     private val storagePort: CompanyDocumentStoragePort,
     private val clock: Clock,
 ) : CreateCompanyDocumentVersionUseCase {
+    /** DB에서 다시 읽은 교체 후보와 같은 시간 정밀도로 업로드 티켓 발급을 조율한다. */
     override fun create(command: CreateCompanyDocumentVersionCommand): CreateCompanyDocumentResult {
-        val now = OffsetDateTime.now(clock)
+        // DB 왕복 전후 기준을 마이크로초로 맞춰 만료 시각 반올림이 서명 상한을 넘기지 않게 한다.
+        val now = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS)
         val versionId = UUID.randomUUID()
+        // 새 업로드 위치와 수명을 준비하고, 같은 멱등 요청이면 저장된 문서 버전을 사용한다.
         val storageLocation = storagePort.resolveUploadLocation(command.documentId, versionId, now)
         val outcome =
             replacementPersistencePort.createOrFindCandidate(
@@ -72,6 +76,7 @@ class CreateCompanyDocumentVersionService(
         if (record.status != CompanyDocumentVersionStatus.UPLOAD_READY) {
             throw MateException(CompanyDocumentErrorCode.VERSION_CONFLICT)
         }
+        // 저장된 업로드 상태와 남은 세션을 확인한 뒤 유효한 URL 창에 대해서만 서명한다.
         val ticketRecord = ensureActiveUploadWindow(record, now)
         val checksumBase64 = Base64.getEncoder().encodeToString(HexFormat.of().parseHex(ticketRecord.upload.sha256))
         val signatureDuration = java.time.Duration.between(now, ticketRecord.uploadUrlExpiresAt)
@@ -95,6 +100,7 @@ class CreateCompanyDocumentVersionService(
         )
     }
 
+    /** 마이크로초 기준 now로 세션 잔여를 확인하고, 부족한 URL 창만 원래 세션 종료 이내에서 갱신한다. */
     private fun ensureActiveUploadWindow(
         record: CompanyDocumentUploadRecord,
         now: OffsetDateTime,

@@ -13,7 +13,11 @@ interface OAuthAuthorizationTransactionPort {
     /** callback claim transaction에서 state 검증값으로 OAuth 요청을 잠금 조회한다. */
     fun findByStateDigestForUpdate(stateDigest: String): OAuthAuthorizationRecord?
 
-    /** 외부 검증 뒤 terminal 상태 확정 transaction에서 OAuth 요청을 잠금 조회한다. */
+    /**
+     * Google 인증 결과 저장 또는 세션 완료 트랜잭션 동안 로그인 시도를 잠금 조회한다.
+     * @param transactionId 콜백 또는 완료 요청이 처리할 로그인 시도 ID
+     * @return 잠근 시도 기록. 저장 기록이 없으면 null
+     */
     fun findByIdForUpdate(transactionId: UUID): OAuthAuthorizationRecord?
 
     /** 잠근 PENDING 요청을 CLAIMED로 바꾸면서 암호화 verifier를 즉시 제거한다. */
@@ -22,8 +26,31 @@ interface OAuthAuthorizationTransactionPort {
         claimedAt: OffsetDateTime,
     ): Boolean
 
-    /** 잠근 CLAIMED 요청을 성공 완료한다. */
+    /**
+     * 잠근 CLAIMED 요청을 신규 가입 결과로 완료한다. 기존 회원 세션 발급 권한은 만들지 않는다.
+     * @param transactionId Google 인증 처리 중인 로그인 시도 ID
+     * @param completedAt 신규 가입 후보 저장이 끝난 시각
+     * @return CLAIMED인 한 시도를 완료했으면 true, 이미 다른 상태이면 false
+     */
     fun markCompleted(
+        transactionId: UUID,
+        completedAt: OffsetDateTime,
+    ): Boolean
+
+    /**
+     * Google 인증으로 확인한 기존 회원을 기록하고 브라우저의 완료 요청을 기다린다.
+     * @param command 인증된 회원과 완료 요청의 절대 만료를 포함한 결과
+     * @return CLAIMED 시도에 결과를 한 번 저장했으면 true, 다른 상태이면 false
+     */
+    fun markAuthenticated(command: OAuthAuthenticatedAccountCommand): Boolean
+
+    /**
+     * 같은 트랜잭션의 세션 발급과 함께 기존 회원의 완료 권한을 한 번 소비한다.
+     * @param transactionId 세션 발급을 요청한 로그인 시도 ID
+     * @param completedAt 세션을 발급하는 기준 시각. 완료 만료 시각 미만이어야 한다.
+     * @return 인증된 기존 회원의 유효한 미소비 시도였으면 true, 아니면 false
+     */
+    fun consumeSessionCompletion(
         transactionId: UUID,
         completedAt: OffsetDateTime,
     ): Boolean
@@ -44,6 +71,7 @@ class OAuthAuthorizationInsertCommand(
     val nonceDigest: String,
     val encryptedPkceVerifier: String,
     val returnTo: String,
+    val returnOrigin: String,
     val issuedAt: OffsetDateTime,
     val expiresAt: OffsetDateTime,
 ) {
@@ -60,14 +88,29 @@ class OAuthAuthorizationRecord(
     val nonceDigest: String,
     val encryptedPkceVerifier: String?,
     val returnTo: String,
+    val returnOrigin: String,
     val status: OAuthAuthorizationStatus,
     val issuedAt: OffsetDateTime,
     val expiresAt: OffsetDateTime,
     val claimedAt: OffsetDateTime?,
     val completedAt: OffsetDateTime?,
     val failedAt: OffsetDateTime?,
+    /** 기존 회원으로 Google 인증을 마쳤을 때만 존재하는 회원 ID다. */
+    val authenticatedAccountId: Long? = null,
+    /** 기존 회원 완료 대기의 만료 시각. 해당 시각부터 완료 요청을 거절한다. */
+    val sessionCompletionExpiresAt: OffsetDateTime? = null,
+    /** 세션 발급까지 소비한 시각. null이면 아직 세션 완료 요청을 소비하지 않았다. */
+    val sessionCompletedAt: OffsetDateTime? = null,
 ) {
     /** 검증값과 PKCE 암호문이 record logging에 포함되지 않게 한다. */
     override fun toString(): String =
         "OAuthAuthorizationRecord(id=$id, provider=$provider, status=$status, returnTo=$returnTo, secrets=[REDACTED])"
 }
+
+/** Google 인증 완료 시 저장할 회원과, 같은 브라우저가 세션 발급을 요청할 수 있는 기한이다. */
+data class OAuthAuthenticatedAccountCommand(
+    val transactionId: UUID,
+    val accountId: Long,
+    val authenticatedAt: OffsetDateTime,
+    val completionExpiresAt: OffsetDateTime,
+)

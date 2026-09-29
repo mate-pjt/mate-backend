@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("local")
+@ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
 class LocalHealthEndpointIntegrationTest {
     @Autowired

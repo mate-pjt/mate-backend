@@ -18,7 +18,7 @@ import javax.sql.DataSource
 
 class RuntimeSideEffectBoundaryTest {
     @ParameterizedTest
-    @ValueSource(strings = ["dev", "local", "test"])
+    @ValueSource(strings = ["dev", "test"])
     fun `non production creates no scheduled tasks and needs no Airflow credentials`(profile: String) {
         SsmConfigDataTestSupport(profile).use { fixture ->
             fixture.run(SchedulerProbeConfiguration::class.java).use { context ->

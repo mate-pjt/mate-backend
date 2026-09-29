@@ -135,7 +135,6 @@ class SsmConfigDataTestSupport(
                     }",
                 "spring.datasource.username" to "mate_${env}_app",
                 "spring.datasource.password" to "합성 암호\nquotes'\"&=!+-",
-                "spring.mail.host" to if (profile == "prod") "smtp.test.invalid" else "mailpit.test.invalid",
                 "mate.notification-email.from" to "notice@example.invalid",
                 "mate.notification-email.verification-key" to key,
                 "mate.company-membership.invitation-mail.from" to "invite@example.invalid",
@@ -146,6 +145,7 @@ class SsmConfigDataTestSupport(
                 "mate.company-document.ocr.internal-token" to "synthetic-ocr",
                 "mate.company-document.storage.bucket" to "synthetic-bucket",
                 "mate.auth.http.frontend-origin" to "https://frontend.test.invalid",
+                "mate.auth.http.allowed-frontend-origins" to "https://frontend.test.invalid",
                 "mate.auth.google.client-id" to "synthetic-google",
                 "mate.auth.google.client-secret" to "synthetic-oauth-secret",
                 "mate.auth.google.redirect-uri" to "https://frontend.test.invalid/oauth",
@@ -155,8 +155,11 @@ class SsmConfigDataTestSupport(
                 "mate.internal-api.ingestion-token" to "operations-token",
             ).apply {
                 if (profile == "prod") {
-                    put("spring.mail.username", "synthetic-mail-user")
-                    put("spring.mail.password", "synthetic-mail-password")
+                    put("mate.mail.ses.region", "ap-northeast-2")
+                    put("mate.mail.ses.configuration-set-name", "synthetic-mail")
+                } else {
+                    put("spring.mail.host", "mailpit.test.invalid")
+                    put("spring.mail.port", "1025")
                 }
             }
         }

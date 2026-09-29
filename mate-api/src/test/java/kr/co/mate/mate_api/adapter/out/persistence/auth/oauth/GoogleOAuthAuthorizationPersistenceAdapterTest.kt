@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.auth.oauth
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthenticatedAccountCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationTransactionPort
 import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationStatus
@@ -59,6 +60,26 @@ class GoogleOAuthAuthorizationPersistenceAdapterTest {
         assertThat(port.markFailed(TRANSACTION_ID, NOW.plusSeconds(3))).isFalse()
     }
 
+    @Test
+    fun `authenticated result persists once and completion consumption respects expiry boundary`() {
+        port.insert(command())
+        val authenticated = OAuthAuthenticatedAccountCommand(TRANSACTION_ID, 7L, NOW.plusSeconds(2), NOW.plusMinutes(5))
+        assertThat(port.markAuthenticated(authenticated)).isFalse()
+        assertThat(port.markClaimed(TRANSACTION_ID, NOW.plusSeconds(1))).isTrue()
+        assertThat(port.markAuthenticated(authenticated)).isTrue()
+        assertThat(port.markAuthenticated(authenticated)).isFalse()
+        TransactionTemplate(transactionManager).executeWithoutResult {
+            val stored = requireNotNull(port.findByIdForUpdate(TRANSACTION_ID))
+            assertThat(stored.authenticatedAccountId).isEqualTo(7L)
+            assertThat(stored.sessionCompletionExpiresAt).isEqualTo(NOW.plusMinutes(5))
+            assertThat(stored.sessionCompletedAt).isNull()
+            assertThat(stored.encryptedPkceVerifier).isNull()
+            assertThat(port.consumeSessionCompletion(TRANSACTION_ID, NOW.plusMinutes(5))).isFalse()
+            assertThat(port.consumeSessionCompletion(TRANSACTION_ID, NOW.plusMinutes(4))).isTrue()
+            assertThat(port.consumeSessionCompletion(TRANSACTION_ID, NOW.plusMinutes(4))).isFalse()
+        }
+    }
+
     private fun command() =
         OAuthAuthorizationInsertCommand(
             id = TRANSACTION_ID,
@@ -68,6 +89,7 @@ class GoogleOAuthAuthorizationPersistenceAdapterTest {
             nonceDigest = "nonce-digest",
             encryptedPkceVerifier = "encrypted-verifier",
             returnTo = "/bids?tab=overview",
+            returnOrigin = "https://mate.example",
             issuedAt = NOW,
             expiresAt = NOW.plusMinutes(5),
         )

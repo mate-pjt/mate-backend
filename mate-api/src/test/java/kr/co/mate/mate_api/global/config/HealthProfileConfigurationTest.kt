@@ -1,9 +1,12 @@
 package kr.co.mate.mate_api.global.config
 
+import jakarta.mail.MessagingException
 import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
 import kr.co.mate.mate_api.global.config.runtime.SsmConfigDataTestSupport
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.WebApplicationType
 import org.springframework.boot.actuate.endpoint.ApiVersion
 import org.springframework.boot.actuate.endpoint.SecurityContext
@@ -28,16 +31,18 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.event.ContextClosedEvent
 import org.springframework.core.env.Environment
+import org.springframework.mail.javamail.JavaMailSender
 import org.springframework.mail.javamail.JavaMailSenderImpl
+import java.security.Principal
 
 class HealthProfileConfigurationTest {
     @Test
-    fun `local profile keeps generic SMTP binding without an external health contributor`() {
-        runContext("local").use { context ->
+    fun `test profile keeps generic SMTP binding without an external health contributor`() {
+        runContext("test").use { context ->
             val mail = context.getBean(MailProperties::class.java)
 
             assertThat(mail.host).isEqualTo("localhost")
-            assertThat(mail.port).isEqualTo(1025)
+            assertThat(mail.port).isEqualTo(2525)
             assertThat(context.getBean(JavaMailSenderImpl::class.java).host).isEqualTo("localhost")
             assertThat(context.getBeansOfType(MailHealthIndicator::class.java)).isEmpty()
             assertThat(context.getBean(HealthEndpointGroups::class.java).names)
@@ -45,9 +50,10 @@ class HealthProfileConfigurationTest {
         }
     }
 
-    @Test
-    fun `DB failure lowers readiness and root while liveness stays up without leaking details`() {
-        runContext("local", "test.db-health=down").use { context ->
+    @ParameterizedTest
+    @ValueSource(strings = ["test", "prod"])
+    fun `DB failure lowers readiness and root while liveness stays up without leaking details`(profile: String) {
+        runContext(profile, "test.db-health=down").use { context ->
             assertHealth(context, "liveness", 200, Status.UP)
             assertStatusOnlyHealth(context, "readiness", 503, Status.DOWN)
             assertStatusOnlyHealth(context, null, 503, Status.DOWN)
@@ -55,11 +61,14 @@ class HealthProfileConfigurationTest {
     }
 
     @Test
-    fun `prod binds internal token and protected generic SMTP health group`() {
+    fun `prod keeps internal token and core health without SMTP even when old settings remain`() {
         runContext(
             "prod",
             "MATE_INTERNAL_API_TOKEN_REQUIRED=true",
+            "spring.mail.host=smtp.test.invalid",
             "spring.mail.port=2465",
+            "spring.mail.username=synthetic-user",
+            "spring.mail.password=synthetic-password",
         ).use { context ->
             val properties =
                 org.springframework.boot.context.properties.bind.Binder
@@ -69,10 +78,21 @@ class HealthProfileConfigurationTest {
 
             assertThat(properties.ingestionToken).isEqualTo("operations-token")
             assertThat(properties.tokenRequired).isTrue()
-            assertThat(context.getBean(MailProperties::class.java).host).isEqualTo("smtp.test.invalid")
-            assertThat(context.getBeansOfType(MailHealthIndicator::class.java)).hasSize(1)
+            assertThat(context.getBeansOfType(JavaMailSender::class.java)).isEmpty()
+            assertThat(context.getBeansOfType(MailHealthIndicator::class.java)).isEmpty()
             assertThat(context.getBean(HealthEndpointGroups::class.java).names)
-                .containsExactlyInAnyOrder("liveness", "readiness", "mail")
+                .containsExactlyInAnyOrder("liveness", "readiness")
+            assertHealth(context, "liveness", 200, Status.UP)
+            assertHealth(context, "readiness", 200, Status.UP)
+            val authenticated =
+                object : SecurityContext {
+                    override fun getPrincipal(): Principal = Principal { "operations" }
+
+                    override fun isUserInRole(role: String): Boolean = true
+                }
+            val response = healthExtension(context).health(ApiVersion.V3, null, authenticated, true, "mail")
+            assertThat(response.status).isEqualTo(404)
+            assertThat(response.body).isNull()
         }
     }
 
@@ -149,6 +169,27 @@ class HealthProfileConfigurationTest {
                 .containsExactlyInAnyOrder("liveness", "readiness", "mail")
         }
     }
+
+    @Test
+    fun `dev SMTP failure leaves liveness and readiness healthy`() {
+        SsmConfigDataTestSupport("dev").use { fixture ->
+            fixture.run(FailingSmtpHealthTestConfiguration::class.java).use { context ->
+                assertHealth(context, "mail", 503, Status.DOWN)
+                assertHealth(context, "liveness", 200, Status.UP)
+                assertHealth(context, "readiness", 200, Status.UP)
+            }
+        }
+    }
+}
+
+@TestConfiguration(proxyBeanMethods = false)
+@Import(ProfileHealthTestConfiguration::class)
+class FailingSmtpHealthTestConfiguration {
+    @Bean
+    fun mailSender(): JavaMailSenderImpl =
+        object : JavaMailSenderImpl() {
+            override fun testConnection(): Unit = throw MessagingException("synthetic SMTP unavailable")
+        }
 }
 
 @TestConfiguration(proxyBeanMethods = false)

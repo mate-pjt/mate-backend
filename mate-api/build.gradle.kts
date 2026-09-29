@@ -51,6 +51,8 @@ dependencies {
     implementation("software.amazon.awssdk:signin")
     implementation("software.amazon.awssdk:s3")
     implementation("software.amazon.awssdk:auth")
+    implementation("software.amazon.awssdk:sesv2")
+    implementation("software.amazon.awssdk:apache5-client")
     implementation("org.springframework.boot:spring-boot-micrometer-tracing-brave")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-jooq")

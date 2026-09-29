@@ -13,8 +13,8 @@ import org.springframework.context.annotation.Configuration
 
 class ForwardedHeaderProfileConfigurationTest {
     @Test
-    fun `local profile ignores forwarded headers`() {
-        SsmConfigDataTestSupport("local").use { fixture ->
+    fun `test profile ignores forwarded headers`() {
+        SsmConfigDataTestSupport("test").use { fixture ->
             fixture.run(ForwardedHeaderTestConfiguration::class.java).use { context ->
                 assertThat(context.getBean(ServerProperties::class.java).forwardHeadersStrategy).isEqualTo(ForwardHeadersStrategy.NONE)
                 assertThat(context.getBean(AuthenticationHttpProperties::class.java).forwardedHeadersEnabled).isFalse()

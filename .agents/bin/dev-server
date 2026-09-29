@@ -29,4 +29,4 @@ if [[ "$jar_count" -ne 1 ]]; then
 fi
 
 echo "Gradle lock released. Starting the Backend server outside Gradle..."
-exec "$JAVA_BIN" -jar "${jars[0]}" --spring.profiles.active=local "$@"
+exec "$JAVA_BIN" -jar "${jars[0]}" --spring.profiles.active=dev "$@"

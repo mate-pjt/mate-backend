@@ -1,174 +1,139 @@
 ---
 status: approved
 readiness: ready
-active_track: MAT-231-backend-dev-cicd
-linear_issue: MAT-231
+active_track: MAT-239-backend-prod-cicd
+linear_issue: MAT-239
 repository: mate-backend
-parent_issue: none
+parent_issue: MAT-237
 ---
 
-# MAT-231 Backend dev 검증 이미지와 VM 테스트 배포
+# MAT-239 — main 검증 이미지 기반 운영 CI/CD
 
-## 승인 근거와 현재 gate
+## 범위 원천과 승인 상태
 
-범위 원천은 [Linear MAT-231](https://linear.app/mate-pjt/issue/MAT-231)이다. 2026-09-14 이슈 본문과 이 구현 작업의 전달 메시지에서 CI/CD 설계 및 별도 구현 작업 생성 승인을 확인했다. 위 metadata는 승인된 설계의 구현 준비 상태이며, 아래 전체 구현 전략과 각 coding step의 편집 승인까지 의미하지 않는다.
+- 필수 범위 계약은 [Linear MAT-239](https://linear.app/mate-pjt/issue/MAT-239)에 있다. goal/done_when/non_goals/allowed_files/risk_checks/validation_commands를 그 이슈에서 확인한다.
+- 상위 결과: [MAT-237](https://linear.app/mate-pjt/issue/MAT-237). VM 설치·권한은 별도 Infra [MAT-238](https://linear.app/mate-pjt/issue/MAT-238) 소유다.
+- 2026-09-26 사용자 승인: 별도 브랜치, main 병합 → 검사 → 이미지 게시 → 운영 자동 배포, dev 보존, main 보호·prod 환경 제한·VM 권한 정리. 첫 실제 prod 배포와 PR 병합은 별도 승인.
+- 최종 결정: 사용자는 브랜치 보호가 CI/CD 필수 조건이 아님을 확인하고 이를 범위에서 제외한 구현 진행을 지시했다. 비공개 저장소/요금제는 유지하며 main 직접 push도 배포 대상임을 명시한다.
+- 승인된 구현은 아래 backend-prod-pipeline 한 step이다. 기존 검사·이미지 검증·동시 배포 방지와 별도 첫 실배포 승인을 유지한다.
+- 실제 운영 배포 스위치는 이번에 켜지 않는다. VM 권한/환경 준비와 첫 실배포 승인은 별도로 확인한다.
+- 2026-09-27 추가 승인: VM의 sudo-rs 인자 패턴 제약을 해결하기 위해 `prod-dedicated-entrypoint` 한 단계로 운영 전용 `mate-deploy-prod` 계약과 CI 호출을 맞춘다. 사용자가 전용 명령 방식에 동의했으며 현재 총괄이 적용한다. 기존 test 호출과 공유 배포 엔진은 유지한다.
 
-- branch: `codex/MAT-231-backend-dev-cicd`
-- 기준 commit: `de13c28` (MAT-216 merge), 최초 사용자 diff 없음.
-- 이전 MAT-216 계획과 승인은 재사용하지 않는다. 이 파일은 MAT-231 계약을 새로 옮긴 것이다.
-- 전체 전략 `verified-image-test-deploy`: 사용자의 “진행해줘”로 승인됨.
-- step 1 `hosted-verification-runtime`: 사용자의 “진행해줘”로 승인, 구현·focused validation 완료.
-- step 2 `publish-digest-deploy`: 사용자의 “다 진행해줘”로 나머지 구현·로컬 검증 승인, 구현 완료.
-- 코드 적용 주체: 현재 MAT-231 구현 에이전트. commit/push/PR/원격 dev 생성/VM 실행/Linear 상태 변경은 승인 범위 밖이다.
+## 작업 격리
 
-## 확정된 흐름과 책임
+- 기반: origin/dev 6ae42b53e1aad3c8c2cd66a2ac0d8b0f2c713894.
+- 브랜치: codex/MAT-239-backend-prod-cicd.
+- 작업 폴더: /Users/sanghoon/Desktop/shoon/project/mate/.worktrees/mate-backend-prod-cicd.
+- 기본 Backend 폴더의 MAT-234 OAuth dirty 작업은 사용자가 별도로 소유한다. checkout/stash/reset/파일 편집을 하지 않는다.
+- 기존 Infra 폴더의 origin YAML 두 줄도 이 slice에 포함하지 않는다.
 
-PR은 GitHub-hosted runner에서만 검증한다. dev push는 동일 workflow run의 검증을 통과한 동일 commit bootJar를 GHCR 이미지로 게시하고, 게시 결과의 불변 digest만 VM 테스트 배포에 전달한다. main push 검증은 유지하고 운영 자동 배포는 추가하지 않는다. API, DB schema, Kotlin 제품 동작은 변경하지 않는다.
+## 구조와 책임
 
-Backend는 검증 workflow와 재현 가능한 최소 이미지 빌드 컨텍스트를 소유한다. 이미지에는 Java 21, AWS RolesAnywhere aws_signing_helper 1.8.5, UID/GID 10001이 필요하다. 인프라의 `ops/runtime/Dockerfile`, `.dockerignore`, `ops/compose/backend.yaml`, `ops/deploy.py`는 읽기 전용 계약이다. Gradle 및 Testcontainers는 hosted 검증 단계에서만 실행한다.
+1. 기존 CI/verify/publish/deploy 식별자를 유지한다. PR 검증, 전체 QC, dev 테스트 배포 계약을 보존한다.
+2. 검증된 runtime context 준비·업로드와 게시를 원본 저장소의 dev 또는 main push에 한정한다.
+3. main은 해당 main 실행에서 검증한 JAR를 게시한다. dev 이미지 태그를 조회하거나 게시 job에서 재빌드하지 않는다.
+4. 기존 deploy는 dev/test 고정, 새 deploy-prod는 main/prod 고정으로 둔다. 서로를 needs로 묶지 않고 각각 publish 성공을 요구한다.
+5. 두 배포 job은 공통 VM concurrency 그룹과 cancel-in-progress:false를 사용한다. 실행 중 취소 방지는 보장하되 모든 pending push의 FIFO 배포를 약속하지 않는다.
+6. VM에는 검증한 ghcr.io/mate-pjt/mate-backend@sha256 digest만 전달한다. 환경 문자열은 각 job의 고정 명령이 소유한다.
+7. readiness, 슬롯 전환, drain/SIGTERM, 공용 flock은 root 소유 Infra 도구가 담당한다. CI에서 복제하지 않는다.
+8. 운영 활성화는 저장소 변수 MATE_PROD_DEPLOY_ENABLED == 'true'일 때만 허용한다. 비어 있거나 다른 값이면 prod job은 실행하지 않는다. 지금은 변수를 변경하지 않는다.
+9. prod runner label은 mate-deploy-prod로 분리하고 실제 계정/권한은 MAT-238의 계약을 따른다. labels를 보안 경계로 취급하지 않으며 test Unix 계정의 prod 권한 확대를 무단 도입하지 않는다.
 
-VM job은 `[self-hosted, Linux, X64, mate-deploy]`를 사용한다. checkout, artifact 다운로드, Gradle, repo script, registry 로그인 없이 고정 digest 검증과 `sudo -n /usr/local/sbin/mate-deploy test "$BACKEND_IMAGE"` 호출로 제한한다. readiness, HAProxy 전환, drain, VM 배포 lock은 root 소유 인프라 도구가 담당한다. 도구의 비정상 종료와 `DRAIN_PENDING` 종료 코드 2를 그대로 실패로 전파한다.
+## 보안·실패·동시성·복구
 
-## 승인된 전체 구현 전략
+- HTTP/DTO/DB/domain 계약 변경은 없음: api-design-principles 적용 N/A. 앱 Kotlin·프로필 YAML·Flyway는 건드리지 않는다.
+- source SHA, artifact ID, run/검증 attempt, 허용 파일 목록과 checksum, immutable image digest 검증을 유지한다.
+- PR/fork/tag/feature/dispatch/workflow_run은 이미지 게시·VM 접근을 허용하지 않는다. 임의 shell 입력·환경 입력은 받지 않는다.
+- verify 실패 시 publish가 실행되지 않고 publish 실패 시 배포가 실행되지 않는다. 실패·미완료 drain은 성공으로 바꾸지 않는다.
+- main push 조건만으로 merge를 입증할 수 없다. 브랜치 보호는 사용자 결정으로 이번 범위에서 제외하며 직접 push도 허용되는 동작을 숨기지 않는다.
+- 첫 실배포 승인 또는 prod 활성화 전제조건 미충족 시 스위치를 켜지 않는다. 저장소 공개/요금제 변경은 하지 않는다. 스위치/label/환경 이름은 악의적 workflow 변경을 차단하는 보안 경계가 아니다.
+- 앱 rollback은 기존 Infra 명령의 승인된 digest 재배포이며 DB migration 자동 rollback이 아니다.
+- 취소 중간 상태, 살아 있는 반대 슬롯, 메모리 부족, runtime 필수 설정 미완료 시 자동 강제 종료·데이터 초기화로 우회하지 않는다.
 
-### step 1: hosted-verification-runtime
+## Coding steps — backend-prod-pipeline 구현 진행 승인
 
-결과: PR/main/dev의 hosted 검증과 검증된 bootJar의 최소 runtime artifact를 만든다.
+### backend-prod-pipeline
 
-예상 파일:
-- `.github/workflows/ci.yml`
-- `.github/workflows/performance-tests.yml` (동일 Linux Gradle 잠금 경로 정렬 및 사용 action SHA 고정만)
-- `ops/runtime/Dockerfile`
-- `ops/runtime/.dockerignore`
-- `ops/tests/test_ci_contract.py` (이번 CI/이미지 계약의 focused 회귀)
-- `ops/requirements-ci.txt` (정적 YAML 검증 의존성이 필요한 경우, 버전·hash 고정)
-- `implementation_plan.md`
+- 결과: dev 계약을 보존한 main 이미지 게시와 분리된 prod 배포 경로.
+- 예상 경로: .github/workflows/ci.yml, ops/tests/test_ci_contract.py, ops/tests/actionlint.yaml, ops/README.md.
+- 방식: 기존 provenance 흐름 재사용, branch 조건만 좁게 확장, prod 고정 job 추가, 공용 concurrency, 기본 닫힌 운영 활성화 조건.
+- 대안: 별도 prod workflow 전체 복제는 검증·게시 로직 중복 때문에 선택하지 않음. dev digest promotion은 Git flow merge SHA와 검증 provenance 계약 변경이 필요하므로 본 slice에서 선택하지 않음.
+- focused validation: 격리 Python unittest 계약, actionlint CI/performance workflow, git diff --check. 기존 실제 AWS·VM·registry 접근 없는 fixture 검증을 유지한다.
+- 작업 주체: 사용자가 총괄에게 구현을 요청했다. OAuth 기능 코드는 별도 사용자 작업이다.
 
-구현 방식:
-- CI의 앱 경로 한정 trigger를 제거해 workflow·runtime 변경도 PR 검증에 포함한다. push는 main/dev만 허용하고 PR 이벤트를 유지한다.
-- hosted runner는 `ubuntu-24.04`, Java 21, 각 action의 공식 저장소 full commit SHA를 사용한다. checkout의 credential 저장을 끄고 작업별 최소권한을 둔다.
-- 모든 Gradle 호출을 repository root의 `.agents/bin/gradle-safe`로 통일한다. Linux에서 존재하는 정규화된 절대 잠금 파일 경로를 지정한다. harness는 수정하지 않는다.
-- 기존 `clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g` 검증 수준을 유지한다. 실제 SSM/RDS·AWS 자격증명을 전달하지 않으며 기존 test profile/Testcontainers 격리 계약을 사용한다.
-- dev push에서만 검증된 bootJar 1개를 선택하고 executable JAR 구조를 확인한 뒤 `app.jar`, Dockerfile, `.dockerignore`, commit/JAR checksum manifest만 별도 staging한다. 같은 run artifact로 다음 job에 넘긴다. 재빌드 및 다른 run/branch artifact 선택을 금지한다.
-- runtime Dockerfile은 infra 계약의 base image digest, helper 버전·아키텍처별 checksum, UID/GID, Java 직접 ENTRYPOINT를 반영한다. 이미지에 설정·인증서·비밀값을 넣지 않는다.
+### operational-readiness-handoff
 
-위험과 대안: publish job에서 소스를 다시 빌드하면 검증된 JAR와 게시 JAR가 달라질 수 있어 검증 산출물 전달을 선택한다. PR에 배포 secret과 package write를 주지 않는다. 빌드 컨텍스트 격리는 자격증명 유입을 막지만 외부 apt 저장소까지 byte-for-byte 재현성을 보장하지 않는다.
+- 결과: MAT-238과 GitHub 설정의 실제 준비 상태를 확인한 활성화 체크리스트.
+- Backend 코드의 추가 임의 변경 단계가 아니다. 외부 설정 적용 전 변경 범위·롤백을 확인하고 첫 실제 prod 배포 승인과 구분한다.
+- GitHub 브랜치 보호는 활성화 전제조건에서 제외한다. SMTP→SES 구현·VM prod 권한 및 첫 배포 승인은 여전히 별도 확인한다.
+- 운영 SMTP 필수 검증을 느슨하게 하거나 가짜 값을 넣어서 배포 성공을 만들지 않는다. MAT-233의 기능 완료를 기다린다.
 
-focused validation: workflow YAML/actionlint 정적 검사, 이벤트·권한·Gradle 경로·artifact/runtime 계약 회귀, `git diff --check`. 실제 Docker build 가능 여부와 local Gradle 의존성을 먼저 확인하며, 실행 시 모든 Gradle은 gradle-safe만 사용한다. 원격 GitHub/VM 실행은 하지 않는다.
+### prod-dedicated-entrypoint — 2026-09-27 승인
 
-### step 2: publish-digest-deploy
+- 결과: 운영 job은 `sudo -n /usr/local/sbin/mate-deploy-prod "$BACKEND_IMAGE"`를 호출한다. test job은 기존 명령을 그대로 유지한다.
+- 파일: .github/workflows/ci.yml, ops/tests/test_ci_contract.py, ops/README.md, implementation_plan.md.
+- 방식: CI의 digest 검증 후 운영 전용 root 명령에 이미지 하나만 전달한다. Infra 명령이 입력을 다시 검증하고 환경을 prod로 고정하며, 기존 엔진의 readiness·전환·drain·종료 코드를 유지한다.
+- 대안: sudoers 인자 glob만으로 검증하는 기존 방식은 실제 VM의 sudo-rs 0.2.13과 호환되지 않아 채택하지 않는다. runner에 공용 명령의 임의 인자 권한이나 Docker 권한을 주지 않는다.
+- 검증: 기존 33개 계약 unittest의 명령·인자 검사를 새 계약에 맞추고, 기존 invalid digest 및 nonzero 종료 코드 검사를 재실행한다. actionlint와 git diff --check도 실행한다.
+- 경계: VM root 설치와 runner 등록, 운영 활성화, 첫 배포, commit/push/PR은 수행하지 않는다. OAuth·앱 설정·Gradle 제품 코드를 바꾸지 않는다.
 
-결과: dev 검증 artifact를 GHCR에 게시하고 고정 digest를 root 배포 명령에 전달한다.
+## 검증·리뷰·Inspect 인계
 
-예상 파일: `.github/workflows/ci.yml`, `ops/tests/test_ci_contract.py`, `ops/README.md`, 필요 시 `ops/requirements-ci.txt`, `implementation_plan.md`.
+- 구현 중에는 승인된 step의 focused 검증만 수행한다. Backend Gradle이 필요하면 .agents/bin/gradle-safe만 사용한다.
+- 공용 Gradle lock을 점유한 기존 프로세스/컨테이너를 종료하지 않는다.
+- 독립 test/review에서 이벤트 경계, artifact provenance, 고정 명령, 권한, concurrency, false-success 가능성을 실제 diff로 판단한다.
+- Inspect full QC: .agents/bin/gradle-safe clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g.
+- 코드·로컬 검증 완료, GitHub PR CI 완료, VM 설치 완료, 첫 prod 배포 완료를 구분해 보고한다.
+- Inspect 문서 영향 후보: 기존 dev-only 배포 설명이 달라지므로 Backend ops/README.md와 Infra 배포 문서 정합성을 확인한다.
+- commit/push/PR 단계는 Inspect 승인 gate를 따른다. PR 병합과 첫 운영 배포는 사용자 별도 승인 전 수행하지 않는다.
 
-구현 방식:
-- 게시/배포 job 각각 원본 저장소 `mate-pjt/mate-backend`, `push`, `refs/heads/dev`를 검사하고 성공한 upstream job에 의존한다. `pull_request_target`, `workflow_run`, 임의 digest 수동 입력은 추가하지 않는다.
-- hosted 게시 job만 `packages: write`를 받는다. 동일 run의 artifact와 commit/JAR checksum을 확인하고 linux/amd64 이미지를 GHCR에 게시한다. source/revision label과 commit tag를 남기고 배포에는 action이 반환한 digest를 쓴다.
-- digest는 `ghcr.io/mate-pjt/mate-backend@sha256:`와 소문자 16진수 64자리만 허용한다. shell 입력은 환경변수로 넘겨 인용한다.
-- VM 배포 job은 권한 없는 GITHUB_TOKEN, 사전 구성한 test environment, 고정 root 명령만 사용한다. 정상 exit일 때만 성공으로 표시한다.
-- dev workflow 전체와 테스트 배포 concurrency에 `cancel-in-progress: false`를 적용한다. 대기 실행 병합과 순서 보장의 한계, 수동 취소/runner 장애를 문서에 명시한다.
-- repository/branch/environment/runner 접근 정책과 최초 실행 전제조건을 문서화한다. runner label과 workflow if는 악의적으로 변경된 별도 workflow를 막는 독립 보안 경계가 아님을 명시한다.
+## 구현 자체 점검 — 2026-09-26
 
-focused validation: actionlint, 허용/거부 이벤트 및 권한 회귀, 잘못된 digest·주입 입력 거부, mock 명령의 실패/종료 코드 2 전파, `git diff --check`와 최종 implementation self-audit. 코드 검증/이미지 빌드/원격 배포의 실제 수행 여부를 분리 보고한다.
+아래 판정은 MAT-239의 코드 구현과 focused 검증에 한정한다. 정식 test/review/inspect, 원격 CI, VM 설치, 첫 운영 배포 완료 판정이 아니다.
 
-## 외부 선행 조건과 완료 의미
-
-첫 실제 배포 전 infra가 GHCR 비공개 root 읽기 인증, 남은 SSM 설정, 테스트 DB migration, proxy/OCR readiness, root 명령·sudoers·runner 접근 경계를 준비하고 확인해야 한다. 런타임 Flyway는 false이며 workflow가 migration을 대신 수행하지 않는다. 사용자 별도 승인 전 첫 원격 실행을 하지 않는다.
-
-GitHub에는 dev branch 보호, CI 필수 check, workflow 변경 검토, test environment의 dev branch 제한 및 필요한 승인 정책, self-hosted runner 접근 제한, GHCR package 접근 설정이 필요하다. 정확한 설정 지원 범위는 저장소 요금제·runner group 기능에 따라 확인한다. 설정이 없어도 보호된 것으로 표시하지 않는다.
-
-로컬 구현 및 정적/회귀검증 통과는 실제 배포 완료를 의미하지 않는다. 롤백은 workflow revert와 기존 승인 digest의 root 배포 절차를 각각 담당자가 승인하여 수행한다. DB rollback은 본 slice 범위 밖이다.
-
-## 검증과 후속 인계
-
-각 step 완료 후 편집 승인을 만료하고 다음 step 상세 전략 승인을 받는다. 최종 implementation-self-audit는 계약, 범위, 책임, 보안, 실패, 주석, 검증 무결성을 PASS/FAIL/N/A 근거로 닫는다. Full QC 및 장기 문서 갱신 최종 판정은 inspect의 책임이다. 현재 작업에서는 Linear와 원격 상태를 변경하지 않는다.
-
-
-## step 1 완료 근거 (2026-09-15)
-
-실제 변경은 `.github/workflows/ci.yml`, `.github/workflows/performance-tests.yml`, `ops/runtime/Dockerfile`, `ops/runtime/.dockerignore`, `ops/requirements-ci.txt`, `ops/tests/test_ci_contract.py`, 이 계획 파일이다. Kotlin·DB·harness·다른 repository는 수정하지 않았다.
-
-- GitHub 공식 tag API에서 확인한 action pin: checkout v7.0.1 `3d3c42e5aac5ba805825da76410c181273ba90b1`, setup-java v6.0.1 `de7274f081f381c8f8158605e0321c36c376e2e6`, gradle/actions v6.3.0 `9c971963bec38e04b3d30dcc455b5382be2fdbfb`, upload-artifact v7.0.1 `043fb46d1a93c77aae656e7c1c64a875d1fc6a0a` (Node 24).
-- Python 경계 회귀 18개 PASS. 실제 YAML 조건으로 PR/비신뢰 이벤트·ref·repository의 runtime artifact 생성을 거부하고, workflow에 들어 있는 실제 준비 명령을 synthetic JAR로 실행했다. JAR 누락/중복/비실행 JAR/symlink/commit 불일치/기존 staging 거부 및 허용된 4개 파일만 전달됨을 확인했다.
-- actionlint 1.7.12로 변경 workflow 두 개 PASS. 공식 release checksum 검증 후 임시 디렉터리에서 실행했다. 로컬 shellcheck는 설치되지 않았으며 actionlint 자체 검사와 실제 staging shell 실행을 수행했다.
-- `.agents/bin/gradle-safe bootJar -Pkotlin.daemon.jvmargs=-Xmx4g` PASS (37초, 6 actionable tasks). 코드 생성은 격리된 Testcontainers PostgreSQL을 사용했다. 실제 SSM/RDS 설정은 읽지 않았다.
-- 실제 bootJar에 workflow의 동일 준비 명령을 실행해 `/private/tmp/mat231-image-6t2kh9vq/backend-runtime` 생성 PASS. JAR SHA256 `e925e58316d3ecde377661cea005ce37a69a08b0f9807d900d0c40fdd6949603`.
-- 위 context로 linux/amd64 최종 이미지 빌드 PASS (`mate-mat231-backend:local`, image ID `sha256:1afc3c4066c970a5c979ec9296769b51e2c38f95e19b929f3d133bcf59cfcdc4`). registry에 게시하지 않았다.
-- 네트워크 차단·read-only·cap-drop ALL 컨테이너에서 Java 21.0.12 및 helper 1.8.5 실행 PASS. 이미지 user `10001:10001`, app.jar SHA256의 staging manifest 일치 PASS. Spring 앱을 시작하거나 VM에 배포하지 않았다.
-- Backend와 infra runtime Dockerfile의 주석을 제외한 모든 명령이 일치한다. infra 파일은 읽기만 했다.
-- `git diff --check`, workflow check PASS. Git의 기존 autocrlf 설정에 따른 LF→CRLF 안내만 있으며 whitespace 오류는 없다.
-
-1단계 점검: 승인 범위·hosted 권한·산출물 동일성·runtime 계약·실패 전파 PASS. 레이어/transaction/API/DB 변경 N/A. 새 production 함수 선언은 없으며 inline 산출물 준비 흐름과 Dockerfile에 소유한 검사·격리·종료 신호 이유를 한국어로 설명했다. 테스트 helper와 unittest callback은 검증 코드이며 production KDoc 대상이 아니다.
-
-계획과의 차이: 없음. setup-java와 setup-gradle의 중복 Gradle cache 설정은 setup-gradle 하나로 모았고 PR에서는 cache-read-only를 사용한다. PyYAML은 별도 임시 venv에서 버전·hash를 검증해 설치한다. Docker image ID는 로컬 검증 결과이며 GHCR 게시 digest가 아니다.
-
-남은 검증: 새 CI의 실제 GitHub-hosted 실행과 전체 테스트·커버리지 QC는 아직 실행하지 않았다. 로컬에서는 이 단계의 경계 회귀와 bootJar/image 검증만 수행했다. main/dev/PR 원격 이벤트 및 실제 배포 성공을 주장하지 않는다. 최종 slice self-audit는 2단계 완료 후 수행한다.
-
-## step 2 상세 전략과 승인
-
-사용자의 “다 진행해줘”로 아래 상세 전략과 남은 로컬 검증을 승인받았다. `.github/workflows/ci.yml`, `ops/tests/test_ci_contract.py`, `ops/README.md`, 이 계획 파일에서 다음을 구현한다.
-
-1. hosted publish job은 `verify` 성공과 원본 저장소의 dev push 조건에서만 실행한다. `verify`가 출력한 immutable artifact ID로 같은 run의 입력을 받고 source SHA/run ID/attempt와 3개 입력 checksum을 검증한다. checkout이나 Gradle 재빌드는 하지 않는다.
-2. publish job에만 `packages: write`를 주고 고정된 Docker action으로 linux/amd64 이미지를 `ghcr.io/mate-pjt/mate-backend`에 게시한다. commit tag와 source/revision label을 남기며 게시 action의 digest를 검증해 다음 job 출력으로 전달한다.
-3. deploy job은 `test` environment와 `[self-hosted, Linux, X64, mate-deploy]`, `permissions: {}`를 사용한다. 고정 repository digest 형식만 허용한 뒤 `exec sudo -n /usr/local/sbin/mate-deploy test "$BACKEND_IMAGE"`를 실행한다. checkout/download/login/repo script를 넣지 않는다.
-4. 전체 workflow와 테스트 배포 concurrency는 `cancel-in-progress: false`다. readiness·전환·drain은 root 도구가 소유하며 종료 코드 2를 포함한 실패가 그대로 CI 실패가 된다. 제한시간은 정상 readiness/drain/shutdown 상한보다 길게 둔다.
-5. `ops/README.md`에 dev 보호, test environment의 dev branch 제한·필요 승인, runner 접근 통제와 label 한계, GHCR root 읽기 인증, SSM/migration/proxy/OCR 선행 조건, 실패·대기·롤백 및 실제 배포 미완료를 문서화한다.
-6. 실제 workflow를 대상으로 권한/이벤트/동일 산출물/digest 거부와 fake 명령 종료 코드 전달을 검사하고 actionlint·diff check와 최종 self-audit를 수행한다. 실제 게시·VM 배포는 실행하지 않는다.
-
-
-## step 2 완료 근거 (2026-09-15)
-
-- publish는 성공한 verify의 immutable artifact ID와 검증 시도 출력을 사용한다. 같은 run/source SHA, 검증 시도, 파일 allowlist와 checksum을 검사한 뒤 GHCR에 게시한다. `packages: write`는 publish 하나에만 있으며 checkout/Gradle 재빌드가 없다.
-- 실패한 후속 job만 재실행하면 성공한 verify 시도의 artifact를 유지한다. 현재 run attempt와 검증 attempt를 분리했으며, 미래·잘못된 검증 시도와 다른 source/run의 manifest를 거부한다.
-- deploy는 원본 저장소 dev push, `test` environment, 정확한 runner labels, 권한 없는 token, 고정된 단일 sudo 호출을 사용한다. digest가 유효하지 않으면 sudo를 호출하지 않는다.
-- Python 회귀 총 31개 PASS (3.397초). 실제 workflow 명령의 artifact 검증, digest 출력·입력 거부, fake sudo에 전달되는 정확한 인자와 exit 0/1/2/37 전파를 확인했다. 기존 18개 검증도 유지했다.
-- actionlint 1.7.12: 변경 workflow 두 개 PASS. custom runner label을 선언하는 `ops/tests/actionlint.yaml`을 추가했다. 이는 이슈의 배포 계약 테스트 범위이며 runner 접근 권한을 변경하지 않는다.
-- 공식 action pin: download-artifact v8.0.1 `3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c`, setup-buildx v4.3.0 `37fe631027851001ddb9b187196cc803df7f5f0e`, login v4.6.0 `dbcb813823bdd20940b903addbd779551569679f`, build-push v7.3.0 `53b7df96c91f9c12dcc8a07bcb9ccacbed38856a`. 공식 tag API와 action.yml의 입력·출력을 확인했다.
-- Buildx v0.37.1, BuildKit v0.33.0을 고정했다. 공식 registry 조회로 BuildKit index digest `sha256:6c2fa84a6b61ccd72899dde4239f8d5717f05f9a8ca6f3cad185fb1a95a94de3`를 확인했다.
-- `ops/README.md`에 branch/environment/runner/registry 통제, 인프라 선행 조건, 재실행·취소·drain 실패·롤백·실제 배포 완료의 구분을 기록했다. GitHub 공식 문서에서 environment 자동 생성의 보호 규칙 부재와 plan별 가용성, runner 접근 통제, concurrency 대기열 한계를 확인했다.
-- publish/deploy는 원격 실행하지 않았다. 실제 GHCR artifact 전달·인증·게시, GitHub runner 배정·보호 정책 및 VM readiness/drain 동작을 로컬 fake 명령 결과로 대체해 통과했다고 보고하지 않는다.
-
-## 최종 implementation self-audit
-
-최종 Linear MAT-231 본문을 다시 읽고, 승인한 두 단계와 실제 9개 변경 파일을 대조했다. 범위 원천은 이슈 본문이며 아래는 그 계약의 구현 근거다.
-
-| 영역 | 판정 | 최종 근거 |
+| 영역 | 판정 | 실제 근거 |
 | --- | --- | --- |
-| Approved contract | PASS | `.github/workflows/ci.yml:4`의 PR/main/dev 검증, `:67`의 검증 JAR 준비, `:129`의 dev 전용 게시, `:241`의 digest test 배포로 승인 흐름을 구현했다. 운영 배포·VM checkout·실제 설정 로딩 단계는 추가하지 않았다. |
-| Scope | PASS | CI/수동 성능 workflow 2개, runtime 2개, ops 검증 의존성·회귀·lint 설정 3개, ops README와 계획만 변경했다. Kotlin/DB/harness/cross-repo/원격 상태 변경은 없다. 최초 사용자 diff는 없었고 기존 이슈 계획·승인은 재사용하지 않았다. |
-| Responsibilities | PASS | verify는 테스트·산출물 생성, publish는 입력 동일성 검사·이미지 게시, deploy는 고정 root 명령 호출을 소유한다. root 도구의 readiness/HAProxy/drain/lock을 Backend에서 복제하지 않았다. |
-| Dependency direction | N/A | HTTP/application/domain/persistence 및 generated code의 소스 의존성 변경이 없다. 이번 변경은 CI/runtime 실행 경계다. |
-| Data and invariants | PASS | `ci.yml:156`의 manifest 파일 allowlist·source/run/검증 attempt·checksum 검사와 `:230`, `:253`의 anchored digest 검사. 회귀가 변조·다른 source/run·잘못된 digest·주입 입력을 거부했다. 로컬 실제 이미지 안 JAR checksum도 검증 JAR와 일치했다. |
-| Failure and lifecycle | PASS | needs 성공 조건과 오류 전파 유지, workflow/job cancel-in-progress false, root 명령 exit 2 포함 nonzero 전파를 실제 shell+fake sudo로 확인했다. 45분 배포 제한·pending 교체·수동 취소/timeout·미완료 drain·과거 run 재실행 위험은 `ops/README.md:59`에 기록했다. |
-| External and framework contract | PASS | 공식 action SHA/입출력, BuildKit digest, infra Dockerfile/compose/deploy.py를 직접 확인했다. 실제 Linux amd64 이미지에서 Java21/helper1.8.5/UID10001/JAR checksum을 검증했다. 원격 GitHub/GHCR/VM 실행은 미검증이며 아래에서 별도 N/A로 기록한다. |
-| Function documentation | PASS | 새 production 함수 선언은 0개다. 아래 블록별 점검으로 `10_code_comments.md` 전체와 function-contract/rule-ownership/flow/audit 적용을 확인했다. 새 테스트 함수는 production 함수 대상이 아니다. |
-| Maintainability | PASS | Backend ops 아래 runtime/검증/실행 문서를 모으고 실제 실행 코드인 workflow의 shell/Python을 회귀에서 그대로 읽어 검증한다. 단계별 책임이 분리되어 있고 source 재빌드·VM 복제 배포 로직·추가 외부 설정 로더가 없다. |
-| Validation integrity | PASS | 회귀 31개, actionlint, workflow/diff check, 실제 bootJar/로컬 이미지 검증을 수행했다. 기존 full QC 명령과 제품 테스트 기대값을 완화하지 않았다. 실제 배포 도구 대신 fake sudo로 검사했다는 한계를 명시했다. |
-| Residual risk | PASS | 미수행 원격 검증, 인프라의 초기 migration/SSM/GHCR root 인증/proxy/OCR 준비, runner server-side 통제와 환경 보호의 지원·설정 확인, byte-for-byte 이미지 재현성 한계, Full QC 담당을 `ops/README.md`에 명시했다. |
+| 승인 계약 | PASS | ci.yml의 dev/main 게시 조건, 고정 deploy-prod, 저장소 변수 활성화 조건, 공통 배포 concurrency가 승인 범위와 일치한다. 기존 verify/publish/deploy 식별자와 dev 고정 명령을 보존했다. |
+| 범위 | PASS | 변경은 ci.yml, ops/tests/test_ci_contract.py, ops/tests/actionlint.yaml, ops/README.md, 이 계획의 5개 파일뿐이다. OAuth worktree, 앱 설정, Infra 파일은 편집하지 않았다. |
+| 책임 | PASS | CI는 검증·게시·고정 명령 전달만 담당하고 VM root 도구가 readiness·전환·drain·lock을 계속 소유한다. 앱 계층 변경은 없다. |
+| 의존 방향 | N/A | HTTP/application/domain/persistence/external client production 코드를 변경하지 않았다. |
+| 데이터·불변식 | PASS | 해당 run의 artifact ID, source SHA, 검증 attempt, 허용 파일·checksum, 게시 digest 전달이 유지된다. test/prod의 고정 환경·명령과 job 집합을 계약 검사한다. |
+| 실패·수명 | PASS | 두 배포는 각각 publish 성공에 의존한다. 단일 공용 concurrency, cancel-in-progress:false, 45분 제한을 둔다. fake sudo 실행에서 0/1/2/37/124/143/255 종료 코드가 보존된다. 실제 timeout 후 VM 상태는 자동 복구됐다고 가정하지 않는다. |
+| 외부·프레임워크 | PASS | actionlint 1.7.12 통과. GitHub 공식 expressions/contexts/concurrency 문서로 기본 success 조건, job if의 vars, 문자열 대소문자 비교, pending FIFO 미보장을 확인했다. 원격 job 실행 결과를 대신하지는 않는다. |
+| 함수 문서 | N/A | 신규·의미 변경 production 함수 목록은 비어 있다. 변경 production 경계는 YAML 조건·job과 inline shell이다. comment-function-contract의 KDoc 대상은 없으며 comment-rule-ownership/comment-flow/comment-audit에 따라 활성화·공용 concurrency·root 명령·실패 보존 이유 주석을 해당 경계에 확인했다. |
+| 유지보수성 | PASS | 기존 검증·게시 흐름을 재사용하고 운영 고정 job만 추가했다. 운영 전용 runner label은 정적 검사 목록에 추가했으며 접근 권한으로 오인하지 않도록 문서화했다. |
+| 검증 무결성 | PASS | 실제 YAML을 읽고 inline shell/Python 경계를 synthetic fixture로 실행하는 33개 unittest와 CI/performance actionlint가 통과했다. 기존 artifact 검증·전체 QC 명령을 약화하지 않았다. 추가 읽기 전용 diff 점검에서도 수정 필요 발견이 없었다. |
+| 잔여 위험 명시 | PASS | 원격 CI·전체 Gradle QC·이미지 게시·VM 운영 배포는 미실행이다. prod runner/권한, 메일 기능, 첫 배포 승인과 활성화는 별도 선행 조건이다. |
 
-### Production 함수·실행 블록 주석 대조
+### 실제 환경 읽기 전용 확인
 
-| 대상 | 판정 | 근거 |
+- GitHub: MATE_PROD_DEPLOY_ENABLED 저장소 변수 미등록. 현재 runner는 online/idle인 mate-service-test-deploy 한 개이며 mate-deploy label을 사용한다. prod runner는 아직 없다.
+- VM: VPN 목적지 경로는 utun4에 있고 10.60.0.2:8025 연결은 성공했다. 같은 주소의 SSH 22번 포트는 시간초과였다. 인증 단계까지 도달하지 않았으므로 비밀번호나 SSH key 문제로 단정하지 않는다.
+- GitHub/VM 설정, 배포 스위치, 실제 서비스는 변경하지 않았다. 위 사실을 MAT-238의 live 설치·권한 확인에 인계한다.
+
+### 검증 기록
+
+- 격리 Python 3.14 + 저장소 hash-pinned PyYAML: `python -B -m unittest discover -s ops/tests -p 'test_*.py' -v` — 33개 통과.
+- 공식 release checksum을 검증한 actionlint 1.7.12: CI/performance workflow 정적 검사 통과.
+- `git diff --check` 및 workflow check 통과.
+- 전체 Gradle QC, 실제 GitHub run, Docker 이미지 게시, VM 배포: 미실행. Inspect 및 운영 인계에서 별도로 확인한다.
+
+## 운영 전용 호출 자체 점검 — 2026-09-27
+
+이번 점검은 `prod-dedicated-entrypoint`의 변경과 기존 파이프라인 불변식에 한정한다. 전날 전체 Gradle QC는 5,390개 통과·기존 skip 4로 끝났고, 이번에는 앱/Gradle 입력 변경이 없어 재실행하지 않았다. 원격 CI와 운영 설치 성공을 의미하지 않는다.
+
+| 영역 | 판정 | 근거 |
 | --- | --- | --- |
-| 명시적 production 함수/public/protected/interface 목록 | N/A | 이번 diff에는 함수·class·interface 선언이 없다. Kotlin/Java 함수는 변경하지 않았다. |
-| `ci.yml:67` runtime 준비 inline Python | PASS | 검증된 JAR 선택 이유와 빈 디렉터리의 허용 입력만 전달하는 순서를 한국어로 설명한다. 비밀 입력을 포함하지 않는 정책은 이 소유 블록이 집행한다. |
-| `ci.yml:156` 입력 검증 inline Python | PASS | 허용 일반 파일, source/run/검증 시도·checksum 검사 책임과 실패 후 재실행 의미를 소유 블록에서 설명한다. |
-| `ci.yml:230` digest 출력 shell | N/A (함수 KDoc) | 선언된 함수가 없는 짧은 regex 검사·출력이다. step 이름과 고정 오류 메시지로 역할·실패가 명확하다. 별도 함수 계약을 만들지 않는다. |
-| `ci.yml:253` VM 배포 shell | PASS | 소유한 경계(고정 root 명령에 digest만 전달)와 root readiness/drain nonzero 전파 이유를 가까운 한국어 주석으로 기록했다. |
-| `ops/runtime/Dockerfile` | PASS | CI JAR/infra identity 계약, helper version+checksum 결합, Java 직접 ENTRYPOINT의 종료 신호 이유를 설명한다. |
-| `ops/tests/test_ci_contract.py` helper와 unittest callbacks | N/A | 모두 검증 코드이며 production KDoc 대상이 아니다. YAML scalar 처리와 fake-only 명령 실행의 이유를 검증 코드에 설명했다. |
+| 승인 계약 | PASS | 사용자 승인대로 prod job만 `/usr/local/sbin/mate-deploy-prod`에 검증된 이미지 하나를 전달한다. test 명령은 유지한다. |
+| 범위 | PASS | 이번 편집은 ci.yml, test_ci_contract.py, ops/README.md, 이 계획에 한정한다. 기존 actionlint label 편집은 보존했으며 앱·OAuth·harness를 변경하지 않았다. |
+| 책임 | PASS | CI는 검증·게시·고정 명령 호출, Infra 전용 명령은 입력 검증·prod 고정, 기존 배포 엔진은 lock·readiness·전환·drain을 소유한다. |
+| 의존 방향 | N/A | Kotlin HTTP/application/domain/persistence 계층 변경이 없다. |
+| 데이터·불변식 | PASS | 원본 저장소·main·운영 변수 조건, 해당 run의 provenance·digest, dev/test 경로와 공통 배포 concurrency를 유지했다. |
+| 실패·수명 | PASS | invalid digest는 sudo 호출 전에 거절한다. 운영 전용 명령의 0/1/2/37/124/143/255 종료 코드를 그대로 보존하는 실제 shell fixture가 통과했다. |
+| 외부 계약 | PASS | 실제 VM `sudo-rs 0.2.13-0ubuntu1.2`와 인자 glob 제약을 확인했다. 새 CI는 glob에 의존하지 않는 고정 명령을 호출하며 actionlint 1.7.12도 통과했다. 실제 권한 설치 검증은 미완료로 구분한다. |
+| 함수 문서 | N/A | 신규·변경 production 함수는 없다. YAML inline shell 호출과 이유 주석만 변경했으며 comment-rule-ownership/comment-flow/comment-audit에 따라 prod 고정 책임을 root 명령 경계에 명시했다. Kotlin KDoc 대상이 없다. |
+| 유지보수성 | PASS | 공유 엔진을 복제하지 않고 전용 입력 경계만 추가했다. Backend README와 CI의 명령을 같은 계약으로 맞췄다. |
+| 검증 무결성 | PASS | 33개 계약 unittest 및 actionlint(CI/performance) 통과. synthetic fixture와 fake sudo만 사용했으며 실제 배포를 실행하지 않았다. 기존 provenance 검사를 약화하지 않았다. |
+| 잔여 위험 | PASS | VM 설치·권한 조회·runner 등록, 기존 VM deploy.py 정합성 확인, SES 기능, 첫 prod 승인·운영 활성화·PR은 남아 있다. 이전 두 회귀 보강 제안은 별도 승인 범위로 남긴다. |
 
-### 검증 상태의 구분
-
-| 검증/작업 | 상태 |
-| --- | --- |
-| 정적 YAML/actionlint·경계 회귀 | PASS — 31개 회귀, 변경 workflow 2개 lint |
-| 실제 bootJar·Linux amd64 로컬 이미지 | PASS — 1단계의 실제 산출물·Java/helper/UID/checksum 검증 |
-| 전체 테스트·커버리지 Full QC | N/A — 이번 implement focused validation 밖이며 inspect 인계 대상 |
-| 새 workflow의 GitHub-hosted 실행·artifact 서비스 전달 | N/A — 원격 실행 미승인, 실행하지 않음 |
-| GHCR 게시·private root pull·VM 배포 | N/A — 실행하지 않음. 인프라 준비와 최초 실행 승인 필요 |
-| GitHub branch/environment/runner 정책의 실제 적용 | N/A — 설정 변경은 이 구현 작업 범위 밖. 문서화했으며 실제 보호 효과를 확인한 것으로 주장하지 않음 |
-| commit/push/PR/원격 dev 생성/Linear 상태 변경 | N/A — 기존 승인 경계에 따라 실행하지 않음 |
-
-미해결 구현 FAIL은 없다. 구현 결과를 독립 test/review와 inspect에 인계할 수 있으나 이 보고는 PR 준비 완료나 실제 배포 완료를 뜻하지 않는다. 장기 문서 영향 후보: Backend dev 검증 이미지와 root 배포 도구의 책임·신뢰 경계를 inspect에서 판정한다. 이 작업에서는 mate-docs를 변경하지 않았다.
+VM SSH는 VPN 두 자원 교체 후 정상화됐다. 운영 설치에는 사용자 터미널의 관리자 인증이 필요하며 비밀번호나 Docker 권한 우회로 대체하지 않는다. 정식 test/review/inspect 및 실제 운영 기동 완료로 보고하지 않는다.
