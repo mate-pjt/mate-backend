@@ -1,19 +1,11 @@
 spring:
+  autoconfigure:
+    # 운영은 SES만 사용하며 SMTP 설정이 남아 있어도 발송기를 자동 생성하지 않는다.
+    exclude: org.springframework.boot.mail.autoconfigure.MailSenderAutoConfiguration
   datasource:
     hikari:
       maximum-pool-size: 10
       minimum-idle: 2
-  mail:
-    properties:
-      mail:
-        smtp:
-          auth: true
-          connectiontimeout: ${MAIL_CONNECTION_TIMEOUT:5000}
-          timeout: ${MAIL_READ_TIMEOUT:5000}
-          writetimeout: ${MAIL_WRITE_TIMEOUT:5000}
-          starttls:
-            enable: true
-            required: true
   flyway:
     enabled: true
   # 접속 정보·인증키는 이 경로에서 필수로 읽으며 YAML 대체값을 두지 않는다.
@@ -23,17 +15,6 @@ spring:
     aws:
       parameterstore:
         enabled: true
-management:
-  endpoint:
-    health:
-      group:
-        mail:
-          include: smtp
-          show-components: never
-          show-details: never
-  health:
-    mail:
-      enabled: true
 server:
   forward-headers-strategy: native
   tomcat:

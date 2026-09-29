@@ -29,6 +29,13 @@ enum class MatchedBidEmailMailReason(
     SMTP_TEMPORARY_REJECTION(MatchedBidEmailSendOutcome.TEMPORARY_NOT_ACCEPTED),
     SMTP_PERMANENT_REJECTION(MatchedBidEmailSendOutcome.PERMANENT_NOT_ACCEPTED),
     SMTP_RESULT_UNKNOWN(MatchedBidEmailSendOutcome.UNKNOWN),
+    SES_THROTTLED(MatchedBidEmailSendOutcome.TEMPORARY_NOT_ACCEPTED),
+    SES_INPUT_REJECTED(MatchedBidEmailSendOutcome.PERMANENT_NOT_ACCEPTED),
+    SES_ACCESS_DENIED(MatchedBidEmailSendOutcome.PERMANENT_NOT_ACCEPTED),
+    SES_CONFIGURATION_REJECTED(MatchedBidEmailSendOutcome.PERMANENT_NOT_ACCEPTED),
+    SES_SENDING_DISABLED(MatchedBidEmailSendOutcome.PERMANENT_NOT_ACCEPTED),
+    SES_LIMIT_EXCEEDED(MatchedBidEmailSendOutcome.PERMANENT_NOT_ACCEPTED),
+    SES_RESULT_UNKNOWN(MatchedBidEmailSendOutcome.UNKNOWN),
 }
 
 /** 접수 판단과 안전한 원인 기록을 분리한다. 성공의 reason은 null이며 실패 사유와 outcome 불일치는 생성 시 거부한다. */

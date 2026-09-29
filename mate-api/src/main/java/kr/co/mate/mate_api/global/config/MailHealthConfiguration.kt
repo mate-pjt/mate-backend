@@ -7,11 +7,14 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
 import org.springframework.mail.javamail.JavaMailSenderImpl
 
-/** dev/prod SMTP 연결 상태를 별도 `mail` health group에서 검사하는 공통 메일 운영 설정이다. */
+/** dev의 Mailpit SMTP 연결 상태를 별도 `mail` health group에서 검사한다. */
 @Configuration(proxyBeanMethods = false)
-@Profile("dev", "prod")
+@Profile("dev")
 class MailHealthConfiguration {
-    /** 기존 JavaMailSender의 실제 SMTP 연결 검사를 `smtp` contributor로 제공한다. */
+    /**
+     * @param mailSender dev에서 허용된 Mailpit 연결 설정을 가진 발송기
+     * @return 실제 SMTP 연결 검사. 메일 전송 없이 검사하며 liveness/readiness에는 포함하지 않는다.
+     */
     @Bean(name = ["smtpHealthIndicator", "mailHealthIndicator"])
     @ConditionalOnEnabledHealthIndicator("mail")
     fun smtpHealthIndicator(mailSender: JavaMailSenderImpl): MailHealthIndicator = MailHealthIndicator(mailSender)
