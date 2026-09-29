@@ -25,9 +25,16 @@ class RuntimeParameterStoreConfigDataTest {
                 assertThat(environment.getProperty("spring.datasource.password"))
                     .isEqualTo(fixture.values["spring.datasource.password"])
                 assertThat(environment.getProperty("mate.internal-api.ingestion-token")).isEqualTo("operations-token")
-                assertThat(environment.getProperty("spring.mail.properties.mail.smtp.connectiontimeout")).isEqualTo("5000")
-                assertThat(environment.getProperty("spring.mail.port"))
-                    .isEqualTo(if (profile == "prod") "587" else "1025")
+                if (profile == "prod") {
+                    listOf("host", "port", "username", "password", "properties.mail.smtp.connectiontimeout", "properties.mail.smtp.auth")
+                        .forEach { assertThat(environment.getProperty("spring.mail.$it")).isNull() }
+                    assertThat(environment.getProperty("mate.mail.ses.region")).isEqualTo("ap-northeast-2")
+                    assertThat(environment.getProperty("mate.mail.ses.configuration-set-name")).isEqualTo("synthetic-mail")
+                } else {
+                    assertThat(environment.getProperty("spring.mail.properties.mail.smtp.connectiontimeout")).isEqualTo("5000")
+                    assertThat(environment.getProperty("spring.mail.port")).isEqualTo("1025")
+                    assertThat(environment.getProperty("spring.mail.properties.mail.smtp.auth")).isEqualTo("false")
+                }
                 assertThat(environment.getProperty("spring.jooq.sql-dialect")).isEqualTo("postgres")
                 assertThat(environment.getProperty("spring.flyway.enabled")).isEqualTo((profile == "prod").toString())
                 assertThat(environment.propertySources.map { it.name })
@@ -37,8 +44,6 @@ class RuntimeParameterStoreConfigDataTest {
                     .isEqualTo(if (profile == "prod") "10" else "5")
                 assertThat(environment.getProperty("spring.datasource.hikari.minimum-idle"))
                     .isEqualTo(if (profile == "prod") "2" else "1")
-                assertThat(environment.getProperty("spring.mail.properties.mail.smtp.auth"))
-                    .isEqualTo((profile == "prod").toString())
             }
             assertThat(fixture.requests).hasSizeGreaterThanOrEqualTo(3)
             assertThat(fixture.requests.drop(1)).anyMatch { it.contains("\"NextToken\":") }
@@ -48,13 +53,60 @@ class RuntimeParameterStoreConfigDataTest {
         }
     }
 
-    @Test
-    fun `missing remote SMTP port cannot be hidden by execution input`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["host", "port"])
+    fun `missing dev SMTP key cannot be hidden by execution input`(suffix: String) {
         SsmConfigDataTestSupport().use { fixture ->
-            fixture.values.remove("spring.mail.port")
+            val key = "spring.mail.$suffix"
+            val fallback = requireNotNull(fixture.values.remove(key))
             assertThatThrownBy {
-                fixture.run(environmentVariables = mapOf("SPRING_MAIL_PORT" to "1025")).close()
-            }.hasStackTraceContaining("Parameter Store 필수 설정 누락: spring.mail.port")
+                fixture.run(properties = listOf("$key=$fallback")).close()
+            }.hasStackTraceContaining("Parameter Store 필수 설정 누락: $key")
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["region", "configuration-set-name"])
+    fun `missing prod SES key cannot be hidden by execution input`(suffix: String) {
+        SsmConfigDataTestSupport("prod").use { fixture ->
+            val key = "mate.mail.ses.$suffix"
+            val fallback = requireNotNull(fixture.values.remove(key))
+            assertThatThrownBy { fixture.run(properties = listOf("$key=$fallback")).close() }
+                .hasStackTraceContaining("Parameter Store 필수 설정 누락: $key")
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["region", "configuration-set-name"])
+    fun `blank remote SES key fails even with a valid execution override`(suffix: String) {
+        SsmConfigDataTestSupport("prod").use { fixture ->
+            val key = "mate.mail.ses.$suffix"
+            val fallback = requireNotNull(fixture.values.put(key, " "))
+            assertThatThrownBy { fixture.run(properties = listOf("$key=$fallback")).close() }
+                .hasStackTraceContaining("Parameter Store 필수 설정 누락: $key")
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["region", "configuration-set-name"])
+    fun `blank effective SES key fails despite a valid remote value`(suffix: String) {
+        SsmConfigDataTestSupport("prod").use { fixture ->
+            val key = "mate.mail.ses.$suffix"
+            assertThatThrownBy { fixture.run(properties = listOf("$key= ")).close() }
+                .hasStackTraceContaining("런타임 필수 설정 누락 또는 오류: $key")
+        }
+    }
+
+    @Test
+    fun `unresolved SES execution value is not exposed in failures or logs`(output: CapturedOutput) {
+        SsmConfigDataTestSupport("prod").use { fixture ->
+            assertThatThrownBy {
+                fixture.run(properties = listOf("mate.mail.ses.configuration-set-name=\${SECRET-SES-PLACEHOLDER}")).close()
+            }.hasStackTraceContaining("런타임 필수 설정 누락 또는 오류: mate.mail.ses.configuration-set-name")
+                .isInstanceOfSatisfying(Throwable::class.java) {
+                    assertThat(it.stackTraceToString()).doesNotContain("SECRET-SES-PLACEHOLDER")
+                }
+            assertThat(output.all).doesNotContain("SECRET-SES-PLACEHOLDER")
         }
     }
 

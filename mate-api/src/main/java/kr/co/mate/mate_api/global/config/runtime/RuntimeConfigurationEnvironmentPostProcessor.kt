@@ -51,7 +51,7 @@ class RuntimeConfigurationEnvironmentPostProcessor :
         check(source != null) { "Parameter Store 설정 키 목록이 필요합니다." }
 
         // 원격 필수 키의 존재와 최종 값을 모두 확인하여 YAML의 개발용 기본값으로 누락을 숨기지 않는다.
-        val required = commonRequired + if (profile == "prod") productionMailRequired else emptySet()
+        val required = commonRequired + if (profile == "prod") productionMailRequired else developmentMailRequired
         required.forEach { key ->
             check(key in source.propertyNames && !source.getProperty(key)?.toString().isNullOrBlank()) {
                 "Parameter Store 필수 설정 누락: $key"
@@ -108,8 +108,6 @@ class RuntimeConfigurationEnvironmentPostProcessor :
                 "spring.datasource.url",
                 "spring.datasource.username",
                 "spring.datasource.password",
-                "spring.mail.host",
-                "spring.mail.port",
                 "mate.notification-email.from",
                 "mate.notification-email.verification-key",
                 "mate.company-membership.invitation-mail.from",
@@ -129,7 +127,8 @@ class RuntimeConfigurationEnvironmentPostProcessor :
                 "mate.jwt.current-key.base64-key",
                 "mate.internal-api.ingestion-token",
             )
-        val productionMailRequired = setOf("spring.mail.username", "spring.mail.password")
+        val developmentMailRequired = setOf("spring.mail.host", "spring.mail.port")
+        val productionMailRequired = setOf("mate.mail.ses.region", "mate.mail.ses.configuration-set-name")
         val forbiddenDatasourceOverrides =
             setOf(
                 "spring.datasource.jndi-name",

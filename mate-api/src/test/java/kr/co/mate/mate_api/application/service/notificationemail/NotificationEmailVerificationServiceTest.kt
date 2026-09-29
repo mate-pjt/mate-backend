@@ -1,25 +1,42 @@
 package kr.co.mate.mate_api.application.service.notificationemail
 
+import kr.co.mate.mate_api.adapter.out.mail.notificationemail.NotificationEmailVerificationMailAdapter
+import kr.co.mate.mate_api.adapter.out.mail.transport.MailSubmissionReason
+import kr.co.mate.mate_api.adapter.out.mail.transport.MailSubmissionResult
+import kr.co.mate.mate_api.adapter.out.mail.transport.MailTransport
+import kr.co.mate.mate_api.adapter.out.mail.transport.MimeMailComposer
 import kr.co.mate.mate_api.application.port.input.notificationemail.ConfirmNotificationEmailVerificationCommand
 import kr.co.mate.mate_api.application.port.input.notificationemail.StartNotificationEmailVerificationCommand
 import kr.co.mate.mate_api.application.port.out.notificationemail.NotificationEmailVerificationMailPort
 import kr.co.mate.mate_api.application.port.out.notificationemail.SendNotificationEmailVerificationMailCommand
 import kr.co.mate.mate_api.domain.common.vo.Email
+import kr.co.mate.mate_api.global.config.properties.NotificationEmailProperties
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.exception.NotificationEmailErrorCode
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoMoreInteractions
 import org.mockito.Mockito.`when`
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
+import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.util.Base64
 import java.util.UUID
 
+@ExtendWith(OutputCaptureExtension::class)
 class NotificationEmailVerificationServiceTest {
     private val transactions = mock(NotificationEmailVerificationTransactionService::class.java)
     private val mail = mock(NotificationEmailVerificationMailPort::class.java)
@@ -101,6 +118,44 @@ class NotificationEmailVerificationServiceTest {
             EXPIRES_AT,
             RESEND_AVAILABLE_AT,
         )
+
+    @ParameterizedTest
+    @EnumSource(value = MailSubmissionReason::class, names = ["SES_.*"], mode = EnumSource.Mode.MATCH_ALL)
+    @DisplayName("실제 인증 Adapter의 SES 비접수·UNKNOWN은 한 번 제출한 뒤 해당 challenge만 정리한다")
+    fun start_sesFailure_discardsOnlyPreparedChallenge(
+        reason: MailSubmissionReason,
+        output: CapturedOutput,
+    ) {
+        val sequence = mutableListOf<String>()
+        `when`(transactions.prepareStart(ACCOUNT_ID, TARGET_EMAIL)).thenAnswer {
+            sequence.add("prepared")
+            prepared()
+        }
+        val adapter =
+            NotificationEmailVerificationMailAdapter(
+                MailTransport {
+                    sequence.add("submitted")
+                    MailSubmissionResult(reason.outcome, reason)
+                },
+                MimeMailComposer(Clock.fixed(EXPIRES_AT.toInstant().minusSeconds(180), ZoneOffset.UTC)),
+                NotificationEmailProperties("sender@example.invalid", Base64.getEncoder().encodeToString(ByteArray(32) { 7 })),
+            )
+
+        val failure =
+            assertThrows<MateException> {
+                NotificationEmailVerificationService(transactions, adapter).start(
+                    StartNotificationEmailVerificationCommand(ACCOUNT_ID, TARGET_EMAIL),
+                )
+            }
+
+        assertThat(sequence).containsExactly("prepared", "submitted")
+        assertThat(failure.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+        assertThat(failure.cause).isNull()
+        verify(transactions).prepareStart(ACCOUNT_ID, TARGET_EMAIL)
+        verify(transactions).discardUndelivered(ACCOUNT_ID, VERIFICATION_ID)
+        verifyNoMoreInteractions(transactions)
+        assertThat(output.all).doesNotContain(TARGET_EMAIL.value, CODE)
+    }
 
     private companion object {
         const val ACCOUNT_ID = 172L

@@ -1,5 +1,8 @@
 package kr.co.mate.mate_api.adapter.out.mail.matchedbidemail
 
+import kr.co.mate.mate_api.adapter.out.mail.transport.MimeMailComposer
+import kr.co.mate.mate_api.adapter.out.mail.transport.SmtpMailTransport
+import kr.co.mate.mate_api.adapter.out.mail.transport.SmtpOutcomeClassifier
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailPayload
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.common.vo.Email
@@ -72,11 +75,10 @@ class MatchedBidEmailSmtpIntegrationTest {
             setProperty("mail.smtp.auth", "false")
             setProperty("mail.smtp.starttls.enable", "false")
         }
-        return MatchedBidEmailJavaMailAdapter(
-            sender,
+        return MatchedBidEmailMailAdapter(
+            SmtpMailTransport(sender, SmtpOutcomeClassifier()),
             MatchedBidEmailRenderer(),
-            MatchedBidEmailSmtpOutcomeClassifier(),
-            Clock.fixed(Instant.parse("2026-09-06T00:00:00Z"), ZoneOffset.UTC),
+            MimeMailComposer(Clock.fixed(Instant.parse("2026-09-06T00:00:00Z"), ZoneOffset.UTC)),
         ).send(
             MatchedBidEmailPayload(
                 Email.of("receiver@example.com"),
