@@ -1,2 +1,2 @@
 self-hosted-runner:
-  labels: [mate-deploy]
+  labels: [mate-deploy, mate-deploy-prod]

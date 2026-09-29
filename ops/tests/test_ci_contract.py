@@ -29,20 +29,34 @@ PREPARE = next(step for step in VERIFY["steps"] if step.get("id") == "runtime-co
 UPLOAD = next(step for step in VERIFY["steps"] if step.get("id") == "runtime-artifact")
 PUBLISH = CI["jobs"]["publish"]
 DEPLOY = CI["jobs"]["deploy"]
+DEPLOY_PROD = CI["jobs"]["deploy-prod"]
 VALIDATE = next(step for step in PUBLISH["steps"] if step.get("id") == "validate-context")
 EXPORT = next(step for step in PUBLISH["steps"] if step.get("id") == "image-reference")
 
 
-def trusted_dev(condition, *, event="push", ref="refs/heads/dev", repository="mate-pjt/mate-backend"):
-    # 허용한 단순 equality/AND 식만 해석한다. 새 연산자는 테스트가 조용히 허용하지 않는다.
-    values = {"event_name": event, "ref": ref, "repository": repository}
+def trusted_event(condition, *, event="push", ref="refs/heads/dev", repository="mate-pjt/mate-backend",
+                  prod_enabled=None):
+    # 실제 조건에 필요한 equality/AND와 괄호 안 ref OR만 허용하며 임의 표현식은 실행하지 않는다.
+    values = {"github.event_name": event, "github.ref": ref, "github.repository": repository}
+    if prod_enabled is not None:
+        values["vars.MATE_PROD_DEPLOY_ENABLED"] = prod_enabled
     expression = condition.removeprefix("${{").removesuffix("}}").strip()
-    checks = []
-    for clause in expression.split(" && "):
-        match = re.fullmatch(r"github\.(event_name|ref|repository) == '([^']+)'", clause)
+
+    def equality(clause, *, refs_only=False):
+        allowed = r"github\.ref" if refs_only else r"(?:github\.(?:event_name|ref|repository)|vars\.MATE_PROD_DEPLOY_ENABLED)"
+        match = re.fullmatch(rf"({allowed}) == '([^']+)'", clause)
         if match is None:
             raise AssertionError("Review the new event condition before extending this evaluator.")
-        checks.append(values[match[1]] == match[2])
+        # GitHub 문자열 equality는 대소문자를 구분하지 않으며 없는 repository variable은 빈 값이다.
+        return values.get(match[1], "").casefold() == match[2].casefold()
+
+    checks = []
+    for clause in expression.split(" && "):
+        if clause.startswith("(") and clause.endswith(")"):
+            # 모든 항을 검사하므로 앞의 true가 뒤의 미지원 문법을 숨길 수 없다.
+            checks.append(any([equality(item, refs_only=True) for item in clause[1:-1].split(" || ")]))
+        else:
+            checks.append(equality(clause))
     return all(checks)
 
 
@@ -96,19 +110,61 @@ class HostedWorkflowTests(unittest.TestCase):
         self.assertIn("github.ref", CI["concurrency"]["group"])
         self.assertNotIn("github.sha", CI["concurrency"]["group"])
 
-    def test_runtime_artifact_only_exists_for_trusted_dev_push(self):
+    def test_runtime_artifact_and_publication_only_exist_for_trusted_dev_or_main_push(self):
         denied = [
             {"event": "pull_request"}, {"event": "pull_request_target"},
             {"event": "workflow_run"}, {"event": "workflow_dispatch"},
-            {"ref": "refs/heads/main"}, {"ref": "refs/heads/feature"},
-            {"ref": "refs/tags/dev"}, {"repository": "untrusted/mate-backend"},
+            {"event": "schedule"}, {"ref": "refs/heads/feature"},
+            {"ref": "refs/tags/dev"}, {"ref": "refs/tags/main"},
+            {"repository": "untrusted/mate-backend"},
         ]
-        for step in (PREPARE, UPLOAD, PUBLISH, DEPLOY):
-            self.assertTrue(trusted_dev(step["if"]))
-            for event in denied:
-                with self.subTest(step=step.get("id", "job"), event=event):
-                    self.assertFalse(trusted_dev(step["if"], **event))
+        for step in (PREPARE, UPLOAD, PUBLISH):
+            for branch in ("dev", "main"):
+                context = {"ref": "refs/heads/" + branch}
+                with self.subTest(step=step.get("id", "publish"), branch=branch):
+                    self.assertTrue(trusted_event(step["if"], **context))
+                for event in denied:
+                    with self.subTest(step=step.get("id", "publish"), branch=branch, event=event):
+                        self.assertFalse(trusted_event(step["if"], **(context | event)))
             self.assertNotIn("continue-on-error", step)
+
+    def test_vm_jobs_only_accept_their_trusted_branch_and_prod_requires_activation(self):
+        denied = [
+            {"event": "pull_request"}, {"event": "pull_request_target"},
+            {"event": "workflow_run"}, {"event": "workflow_dispatch"}, {"event": "schedule"},
+            {"ref": "refs/heads/feature"}, {"ref": "refs/tags/dev"}, {"ref": "refs/tags/main"},
+            {"repository": "untrusted/mate-backend"},
+        ]
+        for name, job, branch, other_branch in (("deploy", DEPLOY, "dev", "main"),
+                                               ("deploy-prod", DEPLOY_PROD, "main", "dev")):
+            context = {"ref": "refs/heads/" + branch, "prod_enabled": "true"}
+            with self.subTest(job=name):
+                self.assertTrue(trusted_event(job["if"], **context))
+                self.assertFalse(trusted_event(job["if"], **(context | {"ref": "refs/heads/" + other_branch})))
+            for event in denied:
+                with self.subTest(job=name, event=event):
+                    self.assertFalse(trusted_event(job["if"], **(context | event)))
+        self.assertFalse(trusted_event(DEPLOY_PROD["if"], ref="refs/heads/main"))
+        for value in ("", "false", "1", "yes", " true", "true ", "true\n"):
+            with self.subTest(prod_enabled=value):
+                self.assertFalse(trusted_event(DEPLOY_PROD["if"], ref="refs/heads/main", prod_enabled=value))
+                self.assertTrue(trusted_event(DEPLOY["if"], prod_enabled=value))
+        self.assertTrue(trusted_event(DEPLOY["if"]))
+        for value in ("true", "TRUE", "True"):
+            with self.subTest(prod_enabled=value):
+                self.assertTrue(trusted_event(DEPLOY_PROD["if"], ref="refs/heads/main", prod_enabled=value))
+
+    def test_condition_evaluator_rejects_unreviewed_syntax_including_short_circuited_terms(self):
+        for condition in (
+            "", "true", "github.ref != 'refs/heads/main'", "contains(github.ref, 'main')",
+            "github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'",
+            "(github.ref == 'refs/heads/dev' || true)",
+            "github.event_name == 'pull_request' && vars.UNKNOWN == 'true'",
+            "(github.ref == 'refs/heads/dev' || github.repository == 'mate-pjt/mate-backend')",
+            "github.ref == 'refs/heads/dev' }} || true",
+        ):
+            with self.subTest(condition=condition), self.assertRaises(AssertionError):
+                trusted_event(condition)
 
     def test_artifact_is_scoped_and_identified_by_immutable_id(self):
         self.assertEqual(UPLOAD["with"]["path"], "${{ runner.temp }}/backend-runtime/")
@@ -213,11 +269,13 @@ class RuntimeContextTests(RuntimeFixture):
 
 class PublishWorkflowTests(unittest.TestCase):
     def test_only_successful_verification_can_publish_and_only_publication_can_deploy(self):
+        self.assertEqual(set(CI["jobs"]), {"verify", "publish", "deploy", "deploy-prod"})
         self.assertEqual(PUBLISH["needs"], "verify")
-        self.assertEqual(DEPLOY["needs"], "publish")
+        for job in (DEPLOY, DEPLOY_PROD):
+            self.assertEqual(job["needs"], "publish")
+            self.assertEqual(job["permissions"], {})
         self.assertEqual(PUBLISH["runs-on"], "ubuntu-24.04")
         self.assertEqual(PUBLISH["permissions"], {"packages": "write"})
-        self.assertEqual(DEPLOY["permissions"], {})
         for job in CI["jobs"].values():
             self.assertNotIn("continue-on-error", job)
             for step in job["steps"]:
@@ -252,18 +310,26 @@ class PublishWorkflowTests(unittest.TestCase):
         self.assertEqual(EXPORT["env"]["IMAGE_DIGEST"], "${{ steps.build-image.outputs.digest }}")
         self.assertEqual(PUBLISH["outputs"]["image"], "${{ steps.image-reference.outputs.image }}")
 
-    def test_vm_job_has_one_fixed_command_and_serializes_without_cancelling(self):
-        self.assertEqual(DEPLOY["runs-on"], ["self-hosted", "Linux", "X64", "mate-deploy"])
-        self.assertEqual(DEPLOY["environment"], "test")
-        self.assertEqual(DEPLOY["concurrency"], {"group": "mate-backend-test-deploy", "cancel-in-progress": "false"})
-        self.assertGreater(int(DEPLOY["timeout-minutes"]) * 60, 180 + 300 + 900)
-        self.assertEqual(len(DEPLOY["steps"]), 1)
-        step = DEPLOY["steps"][0]
-        self.assertNotIn("uses", step)
-        self.assertEqual(step["env"], {"BACKEND_IMAGE": "${{ needs.publish.outputs.image }}"})
-        self.assertEqual(step["run"].splitlines()[-1],
-                         'exec sudo -n /usr/local/sbin/mate-deploy test "$BACKEND_IMAGE"')
-        self.assertNotRegex(step["run"], r"\b(?:curl|wget|docker|git|python3|eval|source)\b")
+    def test_vm_jobs_have_fixed_environments_and_serialize_on_the_shared_vm_without_cancelling(self):
+        for job, environment, runner, command in (
+                (DEPLOY, "test", "mate-deploy", "/usr/local/sbin/mate-deploy test"),
+                (DEPLOY_PROD, "prod", "mate-deploy-prod", "/usr/local/sbin/mate-deploy-prod")):
+            with self.subTest(environment=environment):
+                self.assertEqual(job["runs-on"], ["self-hosted", "Linux", "X64", runner])
+                self.assertEqual(job["environment"], environment)
+                self.assertEqual(job["concurrency"], {"group": "mate-backend-vm-deploy", "cancel-in-progress": "false"})
+                self.assertEqual(job["timeout-minutes"], "45")
+                self.assertGreater(int(job["timeout-minutes"]) * 60, 180 + 300 + 900)
+                self.assertNotIn("env", job)
+                self.assertEqual(len(job["steps"]), 1)
+                step = job["steps"][0]
+                self.assertNotIn("uses", step)
+                self.assertNotIn("if", step)
+                self.assertEqual(step["shell"], "bash")
+                self.assertEqual(step["env"], {"BACKEND_IMAGE": "${{ needs.publish.outputs.image }}"})
+                self.assertEqual(step["run"].splitlines()[-1],
+                                 f'exec sudo -n {command} "$BACKEND_IMAGE"')
+                self.assertNotRegex(step["run"], r"\b(?:curl|wget|docker|git|python3|eval|source)\b")
 
 
 class ValidateContextTests(RuntimeFixture):
@@ -361,21 +427,31 @@ class DigestCommandTests(unittest.TestCase):
         self.assertFalse((self.root / "injected").exists())
 
     def test_invalid_repository_tags_digest_and_injection_never_call_sudo(self):
-        for value in ("", "ghcr.io/mate-pjt/mate-backend:latest", "ghcr.io/other/backend@" + self.digest,
-                      self.image + "\n", self.image + " --finish-drain", self.image + "; true",
-                      self.image.replace("a" * 64, "A" * 64), self.image[:-1], "$(touch injected)"):
-            with self.subTest(value=value):
-                result = self.run_script(DEPLOY["steps"][0]["run"], BACKEND_IMAGE=value)
+        for job in (DEPLOY, DEPLOY_PROD):
+            for value in ("", "ghcr.io/mate-pjt/mate-backend:latest", "ghcr.io/other/backend@" + self.digest,
+                          self.image + "\n", self.image + " --finish-drain", self.image + "; true",
+                          self.image.replace("a" * 64, "A" * 64), self.image[:-1], "$(touch injected)"):
+                with self.subTest(environment=job["environment"], value=value):
+                    result = self.run_script(job["steps"][0]["run"], BACKEND_IMAGE=value)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(self.called.exists())
+            with self.subTest(environment=job["environment"], missing_image=True):
+                result = self.run_script(job["steps"][0]["run"])
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(self.called.exists())
+        self.assertFalse((self.root / "injected").exists())
 
     def test_fixed_arguments_and_every_exit_status_are_preserved(self):
-        for code in (0, 1, 2, 37):
-            with self.subTest(code=code):
-                result = self.run_script(DEPLOY["steps"][0]["run"], BACKEND_IMAGE=self.image, EXIT_CODE=str(code))
-                self.assertEqual(result.returncode, code, result.stderr)
-                self.assertEqual(json.loads(self.called.read_text()),
-                                 ["-n", "/usr/local/sbin/mate-deploy", "test", self.image])
+        for job, environment, command in (
+                (DEPLOY, "test", ["/usr/local/sbin/mate-deploy", "test"]),
+                (DEPLOY_PROD, "prod", ["/usr/local/sbin/mate-deploy-prod"])):
+            for code in (0, 1, 2, 37, 124, 143, 255):
+                with self.subTest(environment=environment, code=code):
+                    self.called.unlink(missing_ok=True)
+                    result = self.run_script(job["steps"][0]["run"], BACKEND_IMAGE=self.image, EXIT_CODE=str(code))
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertEqual(json.loads(self.called.read_text()),
+                                     ["-n", *command, self.image])
 
     def test_missing_or_multiple_artifact_ids_are_rejected_before_download(self):
         script = PUBLISH["steps"][0]["run"]
