@@ -16,6 +16,27 @@ import org.springframework.context.annotation.Import
 
 @ExtendWith(OutputCaptureExtension::class)
 class RuntimeBindingSafetyTest {
+    @ParameterizedTest
+    @ValueSource(strings = ["base-url", "username", "password"])
+    fun `missing active Airflow setting never exposes account or password in failure or logs`(
+        missing: String,
+        output: CapturedOutput,
+    ) {
+        SsmConfigDataTestSupport("prod").use { fixture ->
+            fixture.values["mate.api.airflow.base-url"] = "https://airflow.test.invalid"
+            fixture.values["mate.api.airflow.username"] = "SECRET-AIRFLOW-USER"
+            fixture.values["mate.api.airflow.password"] = "SECRET-AIRFLOW-PASSWORD"
+            fixture.values.remove("mate.api.airflow.$missing")
+            assertThatThrownBy { fixture.run(BindingProbeConfiguration::class.java).close() }
+                .isInstanceOfSatisfying(Throwable::class.java) {
+                    assertThat(
+                        it.stackTraceToString(),
+                    ).doesNotContain("SECRET-AIRFLOW-USER", "SECRET-AIRFLOW-PASSWORD", "https://airflow.test.invalid")
+                }
+            assertThat(output.all).doesNotContain("SECRET-AIRFLOW-USER", "SECRET-AIRFLOW-PASSWORD", "https://airflow.test.invalid")
+        }
+    }
+
     @Test
     fun `invalid real Airflow duration does not leak value through Binder cause or FailureAnalyzer`(output: CapturedOutput) {
         SsmConfigDataTestSupport().use { fixture ->

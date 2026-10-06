@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.global.config.runtime
 
+import kr.co.mate.mate_api.global.config.properties.AirflowProperties
 import kr.co.mate.mate_api.global.config.properties.AuthenticationHttpProperties
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -16,6 +17,22 @@ import org.springframework.boot.test.system.OutputCaptureExtension
 
 @ExtendWith(OutputCaptureExtension::class)
 class RuntimeParameterStoreConfigDataTest {
+    @Test
+    fun `generic SSM bootstrap binds Airflow service account without fixed token setting`() {
+        SsmConfigDataTestSupport("prod").use { fixture ->
+            fixture.values["mate.api.airflow.base-url"] = "https://airflow.test.invalid"
+            fixture.values["mate.api.airflow.username"] = "synthetic-airflow-user"
+            fixture.values["mate.api.airflow.password"] = "synthetic-airflow-password"
+            fixture.run(RuntimeBindingSafetyTest.BindingProbeConfiguration::class.java).use { context ->
+                val properties = context.getBean(AirflowProperties::class.java)
+                assertThat(properties.enabled).isTrue()
+                assertThat(properties.username).isEqualTo("synthetic-airflow-user")
+                assertThat(properties.password).isEqualTo("synthetic-airflow-password")
+                assertThat(context.environment.getProperty("mate.api.airflow.auth-token")).isNull()
+            }
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["dev", "prod"])
     fun `server config loads every SSM page without dropping classpath imports`(profile: String) {

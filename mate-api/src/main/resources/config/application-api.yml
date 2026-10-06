@@ -151,7 +151,8 @@ mate:
       base-url: ""
       manual-dag-id: ${MATE_AIRFLOW_MANUAL_DAG_ID:mate-base-amount-manual}
       purchase-item-manual-dag-id: ${MATE_AIRFLOW_PURCHASE_ITEM_MANUAL_DAG_ID:nara_bid_notice_purchase_item_manual}
-      auth-token: ""
+      username: ""
+      password: ""
       connect-timeout: ${MATE_AIRFLOW_CONNECT_TIMEOUT:3s}
       read-timeout: ${MATE_AIRFLOW_READ_TIMEOUT:10s}
       retry-delay: ${MATE_AIRFLOW_RETRY_DELAY:500}

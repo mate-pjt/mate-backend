@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeDis
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeDispatchAction
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeDispatchOutcome
 import kr.co.mate.mate_api.global.config.properties.AirflowProperties
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
 import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayOutputStream
@@ -21,16 +22,22 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Flow
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-/** 결정적 DAG identity만 전송한다. HTTP body 완료까지 취소 가능한 제한을 두고 내부 재시도는 하지 않는다. */
+/** 결정적 DAG identity만 전송한다. 인증 복구 한 번을 포함해 body 완료까지 단일 15초 제한을 적용한다. */
 @Component
-class AirflowRangeCollectionClient(
+class AirflowRangeCollectionClient internal constructor(
     properties: AirflowProperties,
+    private val tokens: AirflowAccessTokenProvider,
+    private val nanoTime: () -> Long,
 ) : NaraRangeDispatchPort {
+    /** 인증 공유 빈을 주입하며 실제 경과 시간 제한에는 벽시계와 독립적인 시간을 사용한다. */
+    @Autowired
+    constructor(properties: AirflowProperties, tokens: AirflowAccessTokenProvider) : this(properties, tokens, System::nanoTime)
+
     private val availability = AirflowAvailabilityAdapter(properties)
     private val baseUrl = properties.baseUrl.trimEnd('/')
-    private val authToken = properties.authToken
     private val mapper = JsonMapper.builder().build()
     private val http =
         HttpClient
@@ -47,6 +54,7 @@ class AirflowRangeCollectionClient(
         }
 
     override fun execute(work: NaraRangeDispatchWork): NaraRangeDispatchOutcome {
+        val deadline = AirflowRequestDeadline.after(Duration.ofSeconds(15), nanoTime)
         // 복구·재확인 경로도 HTTP 요청을 만들기 전에 실행 환경의 외부 호출 제한을 적용한다.
         availability.requireAvailable()
         val expected =
@@ -56,6 +64,41 @@ class AirflowRangeCollectionClient(
                 "attemptId" to work.attemptId.toString(),
             )
         require(work.requestId > 0 && work.targetId > 0 && work.attemptId > 0 && work.dagRunId == "mate_range_attempt_${work.attemptId}")
+        return try {
+            // 발급 대기부터 401 복구까지 동일한 마감을 전달하여 HTTP 재전송이 시간을 새로 받지 않게 한다.
+            var token = tokens.get(deadline)
+            var received = send(work, expected, token, deadline)
+            if (received.statusCode() == 401) {
+                tokens.reject(token)
+                token = tokens.get(deadline)
+                received = send(work, expected, token, deadline)
+                if (received.statusCode() == 401) tokens.reject(token, terminal = true)
+            }
+            deadline.remainingDuration()
+            when {
+                received.statusCode() == 404 -> NaraRangeDispatchOutcome.NOT_FOUND
+                received.statusCode() in setOf(401, 403) -> NaraRangeDispatchOutcome.REJECTED
+                received.statusCode() in setOf(408, 409, 429) || received.statusCode() >= 500 -> NaraRangeDispatchOutcome.UNKNOWN
+                received.statusCode() !in 200..299 -> NaraRangeDispatchOutcome.REJECTED
+                else -> matchOutcome(received.body(), work.dagRunId, expected)
+            }
+        } catch (exception: AirflowAuthException) {
+            if (exception.failure == AirflowAuthFailure.REJECTED) NaraRangeDispatchOutcome.REJECTED else NaraRangeDispatchOutcome.UNKNOWN
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            NaraRangeDispatchOutcome.UNKNOWN
+        } catch (_: Exception) {
+            NaraRangeDispatchOutcome.UNKNOWN
+        }
+    }
+
+    /** 남은 시간 안에서만 동일 DAG identity를 전송하고, body까지 완료하지 못하면 실제 I/O를 취소한다. */
+    private fun send(
+        work: NaraRangeDispatchWork,
+        expected: Map<String, String>,
+        token: AirflowAccessToken,
+        deadline: AirflowRequestDeadline,
+    ): HttpResponse<ByteArray> {
         val path = "/api/v2/dags/nara_bid_backfill_sync/dagRuns"
         val builder =
             HttpRequest
@@ -63,9 +106,9 @@ class AirflowRangeCollectionClient(
                     URI.create(
                         baseUrl + path + if (work.action == NaraRangeDispatchAction.GET) "/${work.dagRunId}" else "",
                     ),
-                ).timeout(Duration.ofSeconds(15))
+                ).timeout(deadline.remainingDuration())
                 .header("Accept", "application/json")
-        if (authToken.isNotBlank()) builder.header("Authorization", "Bearer $authToken")
+        builder.header("Authorization", "Bearer ${token.value}")
         if (work.action == NaraRangeDispatchAction.POST) {
             builder.header("Content-Type", "application/json").POST(
                 HttpRequest.BodyPublishers.ofByteArray(
@@ -78,24 +121,24 @@ class AirflowRangeCollectionClient(
             builder.GET()
         }
         val body = AtomicReference<LimitedBody?>()
-        val response = http.sendAsync(builder.build(), HttpResponse.BodyHandler { LimitedBody().also(body::set) })
+        val finished = AtomicBoolean()
+        deadline.remainingDuration()
+        val response =
+            http.sendAsync(
+                builder.build(),
+                HttpResponse.BodyHandler {
+                    LimitedBody().also {
+                        body.set(it)
+                        if (finished.get()) it.cancel()
+                    }
+                },
+            )
         return try {
             // sendAsync 완료는 이 subscriber가 body 전체를 받았을 때다. 헤더 수신만으로 timeout을 해제하지 않는다.
-            val received = response.get(15, TimeUnit.SECONDS)
-            when {
-                received.statusCode() == 404 -> NaraRangeDispatchOutcome.NOT_FOUND
-                received.statusCode() in setOf(401, 403) -> NaraRangeDispatchOutcome.REJECTED
-                received.statusCode() in setOf(408, 409, 429) || received.statusCode() >= 500 -> NaraRangeDispatchOutcome.UNKNOWN
-                received.statusCode() !in 200..299 -> NaraRangeDispatchOutcome.REJECTED
-                else -> matchOutcome(received.body(), work.dagRunId, expected)
-            }
-        } catch (exception: InterruptedException) {
-            Thread.currentThread().interrupt()
-            NaraRangeDispatchOutcome.UNKNOWN
-        } catch (_: Exception) {
-            NaraRangeDispatchOutcome.UNKNOWN
+            response.get(deadline.remainingDuration().toNanos(), TimeUnit.NANOSECONDS)
         } finally {
             // HTTP future와 실제 body subscription을 함께 취소해 느린 서버가 scheduler 밖에서 계속 읽히지 않게 한다.
+            finished.set(true)
             body.get()?.cancel()
             response.cancel(true)
         }
@@ -189,7 +232,7 @@ class AirflowRangeCollectionClient(
         @Synchronized
         override fun onError(error: Throwable) {
             idle?.cancel(false)
-            result.completeExceptionally(error)
+            result.completeExceptionally(IllegalStateException("Range HTTP response incomplete"))
         }
 
         /** 정상 body 완료 때만 bounded bytes를 반환한다. */
