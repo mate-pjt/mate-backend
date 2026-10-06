@@ -1,5 +1,8 @@
 package kr.co.mate.mate_api.adapter.out.airflow
 
+import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeDispatchWork
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeDispatchAction
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeDispatchOutcome
 import kr.co.mate.mate_api.global.config.properties.AirflowProperties
 import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.exception.RuntimeFeatureErrorCode
@@ -12,6 +15,7 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.annotation.Bean
@@ -20,7 +24,12 @@ import org.springframework.retry.annotation.EnableRetry
 import org.springframework.test.context.ContextConfiguration
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.junit.jupiter.SpringExtension
+import java.time.Clock
 import java.time.Duration
+import java.time.Instant
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 @ExtendWith(SpringExtension::class)
@@ -31,6 +40,13 @@ class AirflowManualCollectionClientTest {
     @EnableRetry(proxyTargetClass = true)
     class TestConfig {
         @Bean
+        fun tokens(): AirflowAccessTokenProvider =
+            AirflowAccessTokenProvider(
+                { CompletableFuture.completedFuture(AirflowIssuedToken("airflow-token", Instant.MAX)) },
+                Clock.systemUTC(),
+            )
+
+        @Bean
         fun client(): AirflowManualCollectionClient =
             AirflowManualCollectionClient(
                 AirflowProperties(
@@ -38,11 +54,13 @@ class AirflowManualCollectionClientTest {
                     baseUrl = server.url("/").toString().removeSuffix("/"),
                     manualDagId = "manual-base-amount",
                     purchaseItemManualDagId = "manual-purchase-item",
-                    authToken = "airflow-token",
+                    username = "synthetic-user",
+                    password = "synthetic-password",
                     connectTimeout = Duration.ofSeconds(1),
                     readTimeout = Duration.ofSeconds(1),
                     retryDelay = 0,
                 ),
+                tokens(),
             )
 
         @Bean
@@ -53,16 +71,21 @@ class AirflowManualCollectionClientTest {
                     baseUrl = server.url("/").toString().removeSuffix("/"),
                     manualDagId = "manual-base-amount",
                     purchaseItemManualDagId = "manual-purchase-item",
-                    authToken = "airflow-token",
+                    username = "synthetic-user",
+                    password = "synthetic-password",
                     connectTimeout = Duration.ofSeconds(1),
                     readTimeout = Duration.ofSeconds(1),
                     retryDelay = 0,
                 ),
+                tokens(),
             )
     }
 
     @Autowired
     private lateinit var client: AirflowManualCollectionClient
+
+    @Autowired
+    private lateinit var tokens: AirflowAccessTokenProvider
 
     @Autowired
     private lateinit var purchaseItemClient: AirflowPurchaseItemManualCollectionClient
@@ -194,11 +217,13 @@ class AirflowManualCollectionClientTest {
                     baseUrl = "http://127.0.0.1:1",
                     manualDagId = "manual-base-amount",
                     purchaseItemManualDagId = "manual-purchase-item",
-                    authToken = "synthetic-token",
+                    username = "synthetic-user",
+                    password = "synthetic-password",
                     connectTimeout = Duration.ofMillis(100),
                     readTimeout = Duration.ofMillis(100),
                     retryDelay = 0,
                 ),
+                tokens,
             )
 
         assertThatThrownBy { unavailable.trigger(66L, 1L) }
@@ -208,9 +233,116 @@ class AirflowManualCollectionClientTest {
     private fun requestsMade(): Int = server.requestCount - requestCountBefore
 
     @Test
+    fun `three clients share lazy real token issuance`() {
+        AirflowAuthFixture().use { fixture ->
+            assertThat(fixture.server.requestCount).isZero()
+            val token = fixture.enqueueToken()
+            fixture.server.enqueue(MockResponse().setResponseCode(200))
+            fixture.server.enqueue(MockResponse().setResponseCode(409))
+            fixture.server.enqueue(MockResponse().setBody(fixture.rangeBody))
+            fixture.manual.trigger(1)
+            fixture.purchase.trigger(2, 3)
+            assertThat(fixture.range.execute(fixture.work)).isEqualTo(NaraRangeDispatchOutcome.MATCHED)
+            assertThat(fixture.server.takeRequest().path).isEqualTo("/auth/token")
+            repeat(3) { assertThat(fixture.server.takeRequest().getHeader("Authorization")).isEqualTo("Bearer $token") }
+            assertThat(fixture.server.requestCount).isEqualTo(4)
+        }
+    }
+
+    @Test
+    fun `both manual clients recover one 401 with exact same idempotent body`() {
+        listOf(false, true).forEach { purchase ->
+            AirflowAuthFixture().use { fixture ->
+                val first = fixture.enqueueToken()
+                fixture.server.enqueue(MockResponse().setResponseCode(401).setBody("SECRET_SENTINEL"))
+                val second = fixture.enqueueToken()
+                fixture.server.enqueue(MockResponse().setResponseCode(200))
+                if (purchase) fixture.purchase.trigger(21, 4) else fixture.manual.trigger(21)
+                assertThat(fixture.server.takeRequest().path).isEqualTo("/auth/token")
+                val original = fixture.server.takeRequest()
+                assertThat(fixture.server.takeRequest().path).isEqualTo("/auth/token")
+                val retry = fixture.server.takeRequest()
+                assertThat(retry.path).isEqualTo(original.path)
+                assertThat(retry.method).isEqualTo(original.method)
+                assertThat(retry.body.readUtf8()).isEqualTo(original.body.readUtf8())
+                assertThat(original.getHeader("Authorization")).isEqualTo("Bearer $first")
+                assertThat(retry.getHeader("Authorization")).isEqualTo("Bearer $second")
+                assertThat(fixture.server.requestCount).isEqualTo(4)
+            }
+        }
+    }
+
+    @Test
+    fun `second 401 rejects and suppresses future login without exposing response or exception chain`() {
+        AirflowAuthFixture().use { fixture ->
+            repeat(2) {
+                fixture.enqueueToken()
+                fixture.server.enqueue(MockResponse().setResponseCode(401).setBody("SECRET_SENTINEL"))
+            }
+            val error = assertThrows<AirflowTriggerRejectedException> { fixture.manual.trigger(1) }
+            assertThat(error.statusCode).isEqualTo(401)
+            assertThat(error.stackTraceToString()).doesNotContain("SECRET_SENTINEL", "synthetic-password", fixture.properties.baseUrl)
+            assertThat(error.suppressed).isEmpty()
+            assertThat(error.cause?.cause).isNull()
+            assertThrows<AirflowTriggerRejectedException> { fixture.purchase.trigger(2, 1) }
+            assertThat(fixture.server.requestCount).isEqualTo(4)
+        }
+    }
+
+    @Test
+    fun `403 and redirect reject without replacing token or following location`() {
+        listOf(403, 307).forEach { status ->
+            AirflowAuthFixture().use { fixture ->
+                val token = fixture.enqueueToken()
+                fixture.server.enqueue(MockResponse().setResponseCode(status).setHeader("Location", fixture.server.url("/stolen")))
+                fixture.server.enqueue(MockResponse().setResponseCode(200))
+                assertThat(assertThrows<AirflowTriggerRejectedException> { fixture.manual.trigger(1) }.statusCode).isEqualTo(status)
+                fixture.purchase.trigger(2, 1)
+                fixture.server.takeRequest()
+                repeat(2) { assertThat(fixture.server.takeRequest().getHeader("Authorization")).isEqualTo("Bearer $token") }
+                assertThat(fixture.server.requestCount).isEqualTo(3)
+            }
+        }
+    }
+
+    @Test
+    fun `token endpoint failures preserve auth classification and suppress logins across clients`() {
+        listOf(400, 401, 403, 404, 302, 408, 429, 503, 201).forEach { status ->
+            AirflowAuthFixture().use { fixture ->
+                fixture.server.enqueue(MockResponse().setResponseCode(status).setBody("SECRET_SENTINEL"))
+                val expected =
+                    if (status in
+                        setOf(408, 429, 503, 201)
+                    ) {
+                        AirflowTemporarilyUnavailableException::class.java
+                    } else {
+                        AirflowTriggerRejectedException::class.java
+                    }
+                assertThatThrownBy { fixture.manual.trigger(1) }
+                    .isInstanceOf(expected)
+                    .hasStackTraceContaining("Airflow")
+                    .isInstanceOfSatisfying(Throwable::class.java) {
+                        assertThat(it.stackTraceToString()).doesNotContain("SECRET_SENTINEL", fixture.properties.baseUrl)
+                    }
+                assertThatThrownBy { fixture.purchase.trigger(2, 1) }.isInstanceOf(expected)
+                assertThat(fixture.server.requestCount).isEqualTo(1)
+            }
+        }
+    }
+
+    @Test
+    fun `existing 408 classification differs by manual DAG`() {
+        server.enqueue(MockResponse().setResponseCode(408))
+        assertThatThrownBy { client.trigger(1) }.isInstanceOf(AirflowTriggerRejectedException::class.java)
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(408)) }
+        assertThatThrownBy { purchaseItemClient.trigger(2, 1) }.isInstanceOf(AirflowTemporarilyUnavailableException::class.java)
+        assertThat(requestsMade()).isEqualTo(4)
+    }
+
+    @Test
     fun trigger_disabledWithoutCredentials_rejectsWithoutHttp() {
         val properties = disabledProperties()
-        val disabled = AirflowManualCollectionClient(properties)
+        val disabled = AirflowManualCollectionClient(properties, tokens)
         assertThatThrownBy { disabled.trigger(1L) }
             .isInstanceOfSatisfying(MateException::class.java) {
                 assertThat(it.errorCode).isEqualTo(RuntimeFeatureErrorCode.MANUAL_COLLECTION_DISABLED)
@@ -221,7 +353,7 @@ class AirflowManualCollectionClientTest {
     @Test
     fun purchaseItemTrigger_disabledWithoutCredentials_rejectsWithoutHttp() {
         val properties = disabledProperties()
-        val disabled = AirflowPurchaseItemManualCollectionClient(properties)
+        val disabled = AirflowPurchaseItemManualCollectionClient(properties, tokens)
         assertThatThrownBy { disabled.trigger(1L, 1L) }
             .isInstanceOfSatisfying(MateException::class.java) {
                 assertThat(it.errorCode).isEqualTo(RuntimeFeatureErrorCode.MANUAL_COLLECTION_DISABLED)
@@ -233,7 +365,8 @@ class AirflowManualCollectionClientTest {
         AirflowProperties(
             enabled = false,
             baseUrl = server.url("/").toString(),
-            authToken = "",
+            username = "",
+            password = "",
             manualDagId = "manual-base-amount",
             purchaseItemManualDagId = "manual-purchase-item",
             connectTimeout = Duration.ofSeconds(1),
@@ -249,5 +382,61 @@ class AirflowManualCollectionClientTest {
         fun shutdown() {
             server.shutdown()
         }
+    }
+}
+
+/** 실제 토큰 HTTP와 세 클라이언트의 연동만 검증하는 합성 계정 fixture다. */
+internal class AirflowAuthFixture : AutoCloseable {
+    val server = MockWebServer().apply { start() }
+    val properties =
+        AirflowProperties(
+            baseUrl = server.url("/").toString(),
+            username = "synthetic-user",
+            password = "synthetic-password",
+            manualDagId = "manual-base-amount",
+            purchaseItemManualDagId = "manual-purchase-item",
+            connectTimeout = Duration.ofSeconds(1),
+            readTimeout = Duration.ofSeconds(1),
+            retryDelay = 0,
+            enabled = true,
+        )
+    val clock: Clock = Clock.systemUTC()
+    val tokenClient = AirflowTokenClient(properties, clock)
+    val tokens = AirflowAccessTokenProvider(tokenClient, clock)
+    val manual = AirflowManualCollectionClient(properties, tokens)
+    val purchase = AirflowPurchaseItemManualCollectionClient(properties, tokens)
+    val range = AirflowRangeCollectionClient(properties, tokens)
+    val work =
+        NaraRangeDispatchWork(
+            1,
+            2,
+            3,
+            "mate_range_attempt_3",
+            UUID.randomUUID(),
+            NaraRangeDispatchAction.POST,
+            clock.instant().plusSeconds(60),
+        )
+    val rangeBody =
+        """{"dag_id":"nara_bid_backfill_sync","dag_run_id":"mate_range_attempt_3",
+            "conf":{"requestId":"1","targetId":"2","attemptId":"3"}}"""
+    private var sequence = 0
+
+    fun enqueueToken(delayMillis: Long = 0): String {
+        fun encoded(value: String) = Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray())
+        val header = encoded("{\"alg\":\"HS256\"}")
+        val payload = encoded("{\"exp\":${clock.instant().plusSeconds(600).epochSecond},\"jti\":${++sequence}}")
+        val signature = encoded("synthetic-signature")
+        val token = "$header.$payload.$signature"
+        server.enqueue(
+            MockResponse().setResponseCode(201).setBody("{\"access_token\":\"$token\"}").setBodyDelay(delayMillis, TimeUnit.MILLISECONDS),
+        )
+        return token
+    }
+
+    override fun close() {
+        range.close()
+        tokens.close()
+        tokenClient.close()
+        server.shutdown()
     }
 }

@@ -19,11 +19,64 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.autoconfigure.context.ConfigurationPropertiesAutoConfiguration
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import java.time.Duration
 
 class PropertiesBindingTest {
+    @EnableConfigurationProperties(AirflowProperties::class)
+    class AirflowBindingConfiguration
+
+    private val airflowRunner =
+        ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(ConfigurationPropertiesAutoConfiguration::class.java))
+            .withUserConfiguration(AirflowBindingConfiguration::class.java)
+            .withPropertyValues(
+                "mate.api.airflow.enabled=true",
+                "mate.api.airflow.base-url=https://airflow.test.invalid",
+                "mate.api.airflow.username=SYNTHETIC_USER",
+                "mate.api.airflow.password=SECRET_SENTINEL",
+                "mate.api.airflow.manual-dag-id=base",
+                "mate.api.airflow.purchase-item-manual-dag-id=items",
+                "mate.api.airflow.connect-timeout=3s",
+                "mate.api.airflow.read-timeout=10s",
+                "mate.api.airflow.retry-delay=0",
+            )
+
+    @Test
+    fun `service credentials bind and invalid origins or missing credentials fail without exposing values`() {
+        airflowRunner.run { context ->
+            assertThat(context).hasNotFailed()
+            val properties = context.getBean(AirflowProperties::class.java)
+            assertThat(properties.username).isEqualTo("SYNTHETIC_USER")
+            assertThat(properties.password).isEqualTo("SECRET_SENTINEL")
+            assertThat(properties.toString()).doesNotContain("SYNTHETIC_USER", "SECRET_SENTINEL", properties.baseUrl)
+        }
+        listOf("base-url", "username", "password").forEach { field ->
+            airflowRunner.withPropertyValues("mate.api.airflow.$field= ").run { context ->
+                assertThat(context).hasFailed()
+                assertThat(context.startupFailure?.stackTraceToString()).doesNotContain("SECRET_SENTINEL", "SYNTHETIC_USER")
+            }
+        }
+        listOf(
+            "http://airflow.test.invalid",
+            "https://SECRET_SENTINEL@airflow.test.invalid",
+            "https://airflow.test.invalid/path",
+            "https://airflow.test.invalid?secret=SECRET_SENTINEL",
+            "https://airflow.test.invalid#SECRET_SENTINEL",
+            "https://airflow.test.invalid:0",
+        ).forEach { origin ->
+            airflowRunner.withPropertyValues("mate.api.airflow.base-url=$origin").run { context ->
+                assertThat(context).hasFailed()
+                assertThat(context.startupFailure?.stackTraceToString()).doesNotContain("SECRET_SENTINEL", "SYNTHETIC_USER")
+            }
+        }
+        listOf("http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080").forEach { origin ->
+            airflowRunner.withPropertyValues("mate.api.airflow.base-url=$origin").run { assertThat(it).hasNotFailed() }
+        }
+    }
+
     private val baseContextRunner =
         ApplicationContextRunner()
             .withInitializer(ConfigDataApplicationContextInitializer())
