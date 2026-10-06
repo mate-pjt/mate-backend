@@ -1,7 +1,16 @@
 package kr.co.mate.mate_api.global.config.runtime
 
+import kr.co.mate.mate_api.adapter.out.airflow.AirflowAccessTokenProvider
+import kr.co.mate.mate_api.adapter.out.airflow.AirflowManualCollectionClient
+import kr.co.mate.mate_api.adapter.out.airflow.AirflowPurchaseItemManualCollectionClient
+import kr.co.mate.mate_api.adapter.out.airflow.AirflowRangeCollectionClient
+import kr.co.mate.mate_api.adapter.out.airflow.AirflowTokenClient
+import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeDispatchWork
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeDispatchAction
 import kr.co.mate.mate_api.global.config.SchedulerConfig
 import kr.co.mate.mate_api.global.config.properties.AirflowProperties
+import kr.co.mate.mate_api.global.exception.MateException
+import okhttp3.mockwebserver.MockWebServer
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -14,9 +23,45 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor
+import java.time.Clock
+import java.time.Instant
+import java.util.UUID
 import javax.sql.DataSource
 
 class RuntimeSideEffectBoundaryTest {
+    @ParameterizedTest
+    @ValueSource(strings = ["dev", "test"])
+    fun `real Airflow beans are lazy and non production blocks both authentication and DAG requests`(profile: String) {
+        MockWebServer().use { server ->
+            server.start()
+            SsmConfigDataTestSupport(profile).use { fixture ->
+                fixture.values["mate.api.airflow.base-url"] = server.url("/").toString()
+                fixture.values["mate.api.airflow.username"] = "synthetic-user"
+                fixture.values["mate.api.airflow.password"] = "synthetic-password"
+                fixture.run(SchedulerProbeConfiguration::class.java).use { context ->
+                    assertThat(context.getBeansOfType(AirflowAccessTokenProvider::class.java)).hasSize(1)
+                    assertThat(server.requestCount).isZero()
+                    assertThatThrownBy {
+                        context
+                            .getBean(
+                                AirflowManualCollectionClient::class.java,
+                            ).trigger(1)
+                    }.isInstanceOf(MateException::class.java)
+                    assertThatThrownBy {
+                        context.getBean(AirflowPurchaseItemManualCollectionClient::class.java).trigger(1, 1)
+                    }.isInstanceOf(MateException::class.java)
+                    val work =
+                        NaraRangeDispatchWork(1, 2, 3, "mate_range_attempt_3", UUID.randomUUID(), NaraRangeDispatchAction.POST, Instant.MAX)
+                    NaraRangeDispatchAction.entries.forEach { action ->
+                        assertThatThrownBy { context.getBean(AirflowRangeCollectionClient::class.java).execute(work.copy(action = action)) }
+                            .isInstanceOf(MateException::class.java)
+                    }
+                    assertThat(server.requestCount).isZero()
+                }
+            }
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["dev", "test"])
     fun `non production creates no scheduled tasks and needs no Airflow credentials`(profile: String) {
@@ -26,7 +71,8 @@ class RuntimeSideEffectBoundaryTest {
                 assertThat(context.getBeansOfType(SchedulerConfig::class.java)).isEmpty()
                 assertThat(context.getBean(AirflowProperties::class.java).enabled).isFalse()
                 if (profile == "dev") {
-                    assertThat(context.getBean(AirflowProperties::class.java).authToken).isBlank()
+                    assertThat(context.getBean(AirflowProperties::class.java).username).isBlank()
+                    assertThat(context.getBean(AirflowProperties::class.java).password).isBlank()
                 }
             }
         }
@@ -35,8 +81,9 @@ class RuntimeSideEffectBoundaryTest {
     @Test
     fun `prod schedules tasks with auxiliary profile and preserves operational mail`() {
         SsmConfigDataTestSupport("prod").use { fixture ->
-            fixture.values["mate.api.airflow.base-url"] = "http://airflow.test.invalid"
-            fixture.values["mate.api.airflow.auth-token"] = "synthetic-token"
+            fixture.values["mate.api.airflow.base-url"] = "https://airflow.test.invalid"
+            fixture.values["mate.api.airflow.username"] = "synthetic-user"
+            fixture.values["mate.api.airflow.password"] = "synthetic-password"
             fixture.run(SchedulerProbeConfiguration::class.java, activeProfiles = arrayOf("prod", "observability")).use { context ->
                 val processors = context.getBeansOfType(ScheduledAnnotationBeanPostProcessor::class.java).values
                 assertThat(processors).hasSize(1)
@@ -84,9 +131,20 @@ class RuntimeSideEffectBoundaryTest {
     }
 
     @TestConfiguration(proxyBeanMethods = false)
-    @Import(SchedulerConfig::class, ScheduledProbe::class)
+    @Import(
+        SchedulerConfig::class,
+        ScheduledProbe::class,
+        AirflowTokenClient::class,
+        AirflowAccessTokenProvider::class,
+        AirflowManualCollectionClient::class,
+        AirflowPurchaseItemManualCollectionClient::class,
+        AirflowRangeCollectionClient::class,
+    )
     @EnableConfigurationProperties(AirflowProperties::class)
     class SchedulerProbeConfiguration {
+        @Bean
+        fun clock(): Clock = Clock.systemUTC()
+
         @Bean
         fun dataSource(): DataSource = mock(DataSource::class.java)
     }
