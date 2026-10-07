@@ -56,7 +56,8 @@ class IndustryMasterPersistenceAdapter(
             )
         }
 
-        val uniqueCommands = commands.associateBy { it.code }.values.toList()
+        // 관계 정규화와 공고 보강이 사용하는 코드순 잠금 순서에 맞춰 upsert도 정렬한다.
+        val uniqueCommands = commands.associateBy { it.code }.values.sortedBy { it.code }
         val existingRows = findExistingRowsIncludingDeleted(uniqueCommands.map { it.code })
         val deletedCodes = existingRows.filterValues { it.deletedAt != null }.keys
         val activeExistingCodes = existingRows.filterValues { it.deletedAt == null }.keys
@@ -178,11 +179,14 @@ class IndustryMasterPersistenceAdapter(
         )
     }
 
+    /** 삭제 상태 확인과 저장 사이의 경합을 막고 업종 코드순으로 잠근다. */
     private fun findExistingRowsIncludingDeleted(codes: List<String>): Map<String, ExistingIndustryRow> =
         dsl
             .select(INDUSTRIES.CODE, INDUSTRIES.ID, INDUSTRIES.DELETED_AT)
             .from(INDUSTRIES)
             .where(INDUSTRIES.CODE.`in`(codes))
+            .orderBy(INDUSTRIES.CODE.asc())
+            .forUpdate()
             .fetch { record ->
                 ExistingIndustryRow(
                     code = required(record[INDUSTRIES.CODE], "저장된 업종 코드가 없습니다."),

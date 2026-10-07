@@ -50,11 +50,19 @@ fun NaraIndustryMasterParsedItem.toUpsertCommand(): IndustryMasterUpsertCommand 
     )
 
 /**
- * 검증된 업종 item 전체를 원문 근거가 포함된 원자적 정규화 command로 변환한다.
+ * 검증된 업종 item 전체에 저장된 원문의 식별자와 수집 순간을 연결한다.
+ * @receiver 파서 검증이 끝난 한 원문의 item 목록
+ * @param sourcePayloadId 먼저 저장한 원문 ID
+ * @param sourceFetchedAt 저장 결과에 기록된 원래 수집 시각. 재전송 요청의 시각을 사용하지 않는다.
+ * @return 기본 업종과 관계를 한 transaction에서 반영할 요청. 빈 목록은 처리할 item 없음이다.
  */
-fun List<NaraIndustryMasterParsedItem>.toNormalizationCommand(sourcePayloadId: Long): IndustryMasterSourcePayloadNormalizationCommand =
+fun List<NaraIndustryMasterParsedItem>.toNormalizationCommand(
+    sourcePayloadId: Long,
+    sourceFetchedAt: OffsetDateTime,
+): IndustryMasterSourcePayloadNormalizationCommand =
     IndustryMasterSourcePayloadNormalizationCommand(
         sourcePayloadId = sourcePayloadId,
+        sourceFetchedAt = sourceFetchedAt,
         items =
             map { item ->
                 IndustryMasterSourcePayloadNormalizationItem(
@@ -63,6 +71,8 @@ fun List<NaraIndustryMasterParsedItem>.toNormalizationCommand(sourcePayloadId: L
                         item.inclusionRelations.map { relation ->
                             IndustryInclusionRelationUpsertCommand(
                                 sequenceNo = relation.sequenceNo,
+                                sourceIndustryCode = relation.sourceIndustryCode,
+                                sourceIndustryName = relation.sourceIndustryName,
                                 includedIndustryCode = relation.includedIndustryCode,
                                 includedIndustryName = relation.includedIndustryName,
                             )

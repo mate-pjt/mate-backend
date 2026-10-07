@@ -42,11 +42,13 @@ class IndustrySourcePayloadIngestionService(
         return processSavedPayload(saved, payloadJson, duplicate = saved.duplicate)
     }
 
+    /** 저장된 원문을 TX 밖에서 파싱하고 정규화 결과를 기록한다. duplicate여도 최초 수집 시각을 사용한다. */
     private fun processSavedPayload(
         saved: IndustrySourcePayloadResult,
         payloadJson: JsonNode,
         duplicate: Boolean,
     ): IndustrySourcePayloadIngestResult {
+        // 원문 문법을 먼저 검증해 관계 일부만 저장되는 것을 막는다.
         val parseResult = payloadParser.parse(payloadJson)
         if (parseResult.batchFailure != null) {
             return sourcePayloadPort
@@ -63,7 +65,8 @@ class IndustrySourcePayloadIngestionService(
         }
 
         return try {
-            val upsertResult = normalizationUseCase.normalize(parseResult.parsedItems.toNormalizationCommand(saved.id))
+            // 저장된 수집 근거로 마스터와 관계를 함께 확정한 뒤 원문 처리 결과를 기록한다.
+            val upsertResult = normalizationUseCase.normalize(parseResult.parsedItems.toNormalizationCommand(saved.id, saved.fetchedAt))
             sourcePayloadPort
                 .markProcessed(
                     IndustrySourcePayloadMarkProcessedCommand(

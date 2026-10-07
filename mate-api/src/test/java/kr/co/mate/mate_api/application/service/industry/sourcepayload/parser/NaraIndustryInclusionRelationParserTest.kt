@@ -25,7 +25,7 @@ class NaraIndustryInclusionRelationParserTest {
     fun parse_validGroups_returnsNormalizedRelations() {
         val result =
             parser.parse(
-                "[1^4013^축산물판매업^5246^식품판매업], [2^5211^식품소분업^5246^식품판매업]",
+                "[1^5246^식품판매업^4013^축산물판매업], [2^5246^식품판매업^5211^식품소분업]",
                 SOURCE_CODE,
             )
 
@@ -43,10 +43,10 @@ class NaraIndustryInclusionRelationParserTest {
 
     @Test
     @DisplayName("완전히 동일한 전체 관계가 다른 순번으로 반복되면 한 건으로 정규화한다")
-    fun parse_sameRelationWithDifferentSequence_deduplicatesByIncludedIndustryMeaning() {
+    fun parse_sameRelationWithDifferentSequence_deduplicatesByPairMeaning() {
         val result =
             parser.parse(
-                "[1^4013^축산물판매업^5246^식품판매업],[2^4013^축산물판매업^5246^식품판매업]",
+                "[9^5246^식품판매업^4013^축산물판매업],[1^5246^식품판매업^4013^축산물판매업]",
                 SOURCE_CODE,
             )
 
@@ -68,13 +68,13 @@ class NaraIndustryInclusionRelationParserTest {
     fun parse_sameRelationWithDifferentSequenceAndSourceName_returnsFailure() {
         val result =
             parser.parse(
-                "[1^4013^축산물판매업^5246^식품판매업],[2^4013^축산물판매업^5246^다른기준업종명]",
+                "[1^5246^식품판매업^4013^축산물판매업],[2^5246^다른기준업종명^4013^축산물판매업]",
                 SOURCE_CODE,
             )
 
         assertThat(result.isSuccess).isFalse()
         assertThat(result.relations).isEmpty()
-        assertThat(result.errorMessage).contains("허용 업종 코드")
+        assertThat(result.errorMessage).contains("제한·허용 쌍")
     }
 
     @Test
@@ -82,7 +82,7 @@ class NaraIndustryInclusionRelationParserTest {
     fun parse_sameSequenceWithSameRelation_returnsFailure() {
         val result =
             parser.parse(
-                "[1^4013^축산물판매업^5246^식품판매업],[1^4013^축산물판매업^5246^식품판매업]",
+                "[1^5246^식품판매업^4013^축산물판매업],[1^5246^식품판매업^4013^축산물판매업]",
                 SOURCE_CODE,
             )
 
@@ -92,17 +92,17 @@ class NaraIndustryInclusionRelationParserTest {
     }
 
     @Test
-    @DisplayName("같은 허용 업종 코드가 다른 이름으로 반복되면 원천 모순으로 실패한다")
+    @DisplayName("같은 제한·허용 쌍가 다른 이름으로 반복되면 원천 모순으로 실패한다")
     fun parse_sameCodeWithDifferentName_returnsFailure() {
         val result =
             parser.parse(
-                "[1^4013^축산물판매업^5246^식품판매업],[2^4013^다른업종명^5246^식품판매업]",
+                "[1^5246^식품판매업^4013^축산물판매업],[2^5246^식품판매업^4013^다른업종명]",
                 SOURCE_CODE,
             )
 
         assertThat(result.isSuccess).isFalse()
         assertThat(result.relations).isEmpty()
-        assertThat(result.errorMessage).contains("허용 업종 코드")
+        assertThat(result.errorMessage).contains("제한·허용 쌍")
     }
 
     @Test
@@ -110,7 +110,7 @@ class NaraIndustryInclusionRelationParserTest {
     fun parse_sameSequenceWithDifferentRelation_returnsFailure() {
         val result =
             parser.parse(
-                "[1^4013^축산물판매업^5246^식품판매업],[1^5211^식품소분업^5246^식품판매업]",
+                "[1^5246^식품판매업^4013^축산물판매업],[1^5246^식품판매업^5211^식품소분업]",
                 SOURCE_CODE,
             )
 
@@ -121,7 +121,7 @@ class NaraIndustryInclusionRelationParserTest {
     @Test
     @DisplayName("group 기준 업종 코드가 현재 item과 다르면 실패한다")
     fun parse_mismatchedSourceIndustryCode_returnsFailure() {
-        val result = parser.parse("[1^4013^축산물판매업^9999^다른기준업종]", SOURCE_CODE)
+        val result = parser.parse("[1^9999^다른기준업종^4013^축산물판매업]", SOURCE_CODE)
 
         assertThat(result.isSuccess).isFalse()
         assertThat(result.errorMessage).contains("현재 item과 다릅니다")
@@ -134,9 +134,9 @@ class NaraIndustryInclusionRelationParserTest {
             "1^4013^축산물판매업^5246^식품판매업",
             "[1^4013^축산물판매업^5246^식품판매업",
             "[1^4013^축산물판매업^5246]",
-            "[0^4013^축산물판매업^5246^식품판매업]",
-            "[1^^축산물판매업^5246^식품판매업]",
-            "[1^4013^축산물판매업^5246^식품판매업],",
+            "[0^5246^식품판매업^4013^축산물판매업]",
+            "[1^5246^식품판매업^^축산물판매업]",
+            "[1^5246^식품판매업^4013^축산물판매업],",
         ).forEach { value ->
             val result = parser.parse(value, SOURCE_CODE)
 
@@ -144,6 +144,40 @@ class NaraIndustryInclusionRelationParserTest {
             assertThat(result.relations).describedAs(value).isEmpty()
             assertThat(result.errorMessage).describedAs(value).isNotBlank()
         }
+    }
+
+    @Test
+    fun parse_officialExample_keepsDirectionAtEitherEndpoint() {
+        listOf("0001", "0003").forEach { outer ->
+            val result = parser.parse("[1^0001^토목공사업^0003^토목건축공사업]", outer)
+            assertThat(result.isSuccess).isTrue()
+            assertThat(result.relations).containsExactly(
+                NaraIndustryInclusionRelation(1, "0001", "토목공사업", "0003", "토목건축공사업"),
+            )
+        }
+    }
+
+    @Test
+    fun parse_manySourcesToOneIncluded_preservesAllFourPairs() {
+        val result =
+            parser.parse(
+                "[1^5529^업종A^7477^업종B],[2^5530^업종C^5529^업종A]," +
+                    "[3^5532^업종D^5529^업종A],[4^7468^업종E^5529^업종A]",
+                "5529",
+            )
+        assertThat(result.isSuccess).isTrue()
+        assertThat(result.relations.map { it.sourceIndustryCode to it.includedIndustryCode })
+            .containsExactly("5529" to "7477", "5530" to "5529", "5532" to "5529", "7468" to "5529")
+    }
+
+    @Test
+    fun parse_selfRelationAndEmptyNames_rejectsWholeInput() {
+        listOf("[1^0001^업종A^0001^업종A]", "[1^0001^^0003^업종B]", "[1^0001^업종A^0003^]")
+            .forEach { raw ->
+                val result = parser.parse(raw, "0001")
+                assertThat(result.isSuccess).isFalse()
+                assertThat(result.relations).isEmpty()
+            }
     }
 
     private companion object {

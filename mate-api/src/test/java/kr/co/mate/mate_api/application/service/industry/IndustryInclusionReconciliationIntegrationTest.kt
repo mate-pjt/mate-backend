@@ -4,6 +4,8 @@ import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.adapter.input.scheduler.nara.NaraSourcePayloadJobRecoveryScheduler
 import kr.co.mate.mate_api.application.port.input.industry.IndustryInclusionReconciliationUseCase
 import kr.co.mate.mate_api.application.port.input.industry.command.IndustryInclusionReconciliationCommand
+import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestCommand
+import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestionUseCase
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
@@ -17,8 +19,13 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -42,6 +49,8 @@ class IndustryInclusionReconciliationIntegrationTest {
 
     @Autowired
     private lateinit var assembly: kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitFinalIndustryAssemblyPort
+
+    @Autowired private lateinit var industryIngestion: IndustrySourcePayloadIngestionUseCase
 
     @BeforeEach
     fun setUp() {
@@ -518,26 +527,132 @@ class IndustryInclusionReconciliationIntegrationTest {
         assertThat(activeIndexCodes()).containsExactly("5246")
     }
 
+    @Test
+    fun reconcile_newRelationVersionPreservesOldSnapshotUntilExplicitReconciliation() {
+        val fixture = insertPublishedLicenseRequirementWithInclusionRelations()
+        useCase.reconcile(IndustryInclusionReconciliationCommand(null, 10))
+        val snapshots = jdbcTemplate.queryForList("SELECT * FROM bid_notice_license_limit_inclusion_snapshots ORDER BY id")
+        val fingerprint = finalFingerprint(fixture.bidNoticeId)
+        insertIndustry("7777", "추가 업종")
+        ingestRelations("[1^5246^식품판매업^4013^바뀐 허용명],[3^5246^식품판매업^7777^추가 업종]", OffsetDateTime.parse("2026-01-02T00:00:00Z"))
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM bid_notice_license_limit_inclusion_snapshots ORDER BY id")).isEqualTo(snapshots)
+        assertThat(finalFingerprint(fixture.bidNoticeId)).isEqualTo(fingerprint)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                """SELECT COUNT(*) FROM bid_notice_license_limit_inclusion_snapshots s
+               LEFT JOIN industry_inclusion_relations r ON r.id=s.industry_inclusion_relation_id AND r.source_payload_id=s.industry_source_payload_id
+               WHERE r.id IS NULL""",
+                Int::class.java,
+            ),
+        ).isZero()
+        useCase.reconcile(IndustryInclusionReconciliationCommand(null, 10))
+        assertThat(currentIndustryCodes(fixture.bidNoticeId)).containsExactly("5246", "4013", "5211", "7777")
+        assertThat(activeIndexCodes()).containsExactly("5211", "5246", "7777")
+        assertThat(finalFingerprint(fixture.bidNoticeId)).isNotEqualTo(fingerprint)
+        val unchanged = currentIndustryUpdatedAt(fixture.bidNoticeId)
+        assertThat(useCase.reconcile(IndustryInclusionReconciliationCommand(null, 10)).updatedSnapshotCount).isZero()
+        assertThat(currentIndustryUpdatedAt(fixture.bidNoticeId)).isEqualTo(unchanged)
+        assertPublicationIdentityUnchanged(fixture)
+    }
+
+    @Test
+    fun reconcile_snapshotLocksSerializeCrossSourceNormalizationWithoutMixedEvidence() {
+        val fixture = insertPublishedLicenseRequirementWithInclusionRelations()
+        val locked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val writerStarted = CountDownLatch(1)
+        val writerPid = AtomicInteger()
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val reader =
+                executor.submit<Unit> {
+                    TransactionTemplate(transactionManager).executeWithoutResult {
+                        useCase.reconcile(IndustryInclusionReconciliationCommand(null, 10))
+                        locked.countDown()
+                        check(release.await(15, TimeUnit.SECONDS))
+                    }
+                }
+            check(locked.await(15, TimeUnit.SECONDS))
+            val writer =
+                executor.submit<Unit> {
+                    TransactionTemplate(transactionManager).executeWithoutResult {
+                        writerPid.set(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Int::class.java)!!)
+                        writerStarted.countDown()
+                        ingestRelations(
+                            "[1^5246^식품판매업^4013^새 허용명],[2^5211^식품소분업^5246^식품판매업]",
+                            OffsetDateTime.parse("2026-01-02T00:00:00Z"),
+                        )
+                    }
+                }
+            check(writerStarted.await(15, TimeUnit.SECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            var blocked = false
+            while (!blocked && System.nanoTime() < deadline) {
+                blocked =
+                    jdbcTemplate.queryForObject("SELECT cardinality(pg_blocking_pids(?)) > 0", Boolean::class.java, writerPid.get()) == true
+                if (!blocked) Thread.sleep(10)
+            }
+            assertThat(blocked).isTrue()
+            release.countDown()
+            reader.get(20, TimeUnit.SECONDS)
+            writer.get(20, TimeUnit.SECONDS)
+            assertThat(
+                jdbcTemplate.queryForList(
+                    "SELECT DISTINCT industry_name FROM bid_notice_license_limit_inclusion_snapshots WHERE industry_code='4013' AND deleted_at IS NULL",
+                    String::class.java,
+                ),
+            ).containsExactly("축산물판매업")
+            assertThat(
+                jdbcTemplate.queryForObject(
+                    """SELECT COUNT(*) FROM bid_notice_license_limit_inclusion_snapshots s
+                   JOIN industry_inclusion_relations r ON r.id=s.industry_inclusion_relation_id
+                       AND r.source_payload_id=s.industry_source_payload_id
+                   WHERE s.deleted_at IS NULL""",
+                    Int::class.java,
+                ),
+            ).isEqualTo(4)
+            useCase.reconcile(IndustryInclusionReconciliationCommand(null, 10))
+            assertThat(
+                jdbcTemplate.queryForList(
+                    "SELECT DISTINCT industry_name FROM bid_notice_license_limit_inclusion_snapshots WHERE industry_code='4013' AND deleted_at IS NULL",
+                    String::class.java,
+                ),
+            ).containsExactly("새 허용명")
+            assertThat(useCase.reconcile(IndustryInclusionReconciliationCommand(null, 10)).updatedSnapshotCount).isZero()
+            assertPublicationIdentityUnchanged(fixture)
+        } finally {
+            release.countDown()
+            executor.shutdown()
+            check(executor.awaitTermination(30, TimeUnit.SECONDS))
+        }
+    }
+
+    private fun ingestRelations(
+        raw: String,
+        fetchedAt: OffsetDateTime = OffsetDateTime.parse("2026-01-01T00:00:00Z"),
+    ) {
+        val mapper = JsonMapper.builder().build()
+        industryIngestion.ingest(
+            IndustrySourcePayloadIngestCommand(
+                source = "NARA",
+                operation = "getIndstrytyBaseLawrgltInfoList",
+                requestKey = "mat259-reconcile-${UUID.randomUUID()}",
+                requestParams = mapper.readTree("{}"),
+                fetchedAt = fetchedAt,
+                payloadJson =
+                    mapper.readTree(
+                        """{"response":{"header":{"resultCode":"00"},"body":{"items":{"item":
+                {"indstrytyCd":"5246","indstrytyNm":"식품판매업","inclsnLcns":"$raw"}
+            }}}}""",
+                    ),
+            ),
+        )
+    }
+
     private fun insertPublishedLicenseRequirementWithInclusionRelations(): Fixture {
         val sourceIndustryId = insertIndustry("5246", "식품판매업")
         insertIndustry("5211", "식품소분업")
-        val industryPayloadId =
-            requireNotNull(
-                jdbcTemplate.queryForObject(
-                    """
-                    INSERT INTO industry_source_payloads (
-                        source, operation, request_key, request_params, payload_json, fetched_at, status
-                    ) VALUES ('NARA', 'getIndstrytyBaseLawrgltInfoList', ?, '{}'::jsonb, '{}'::jsonb,
-                              CURRENT_TIMESTAMP, 'PROCESSED')
-                    RETURNING id
-                    """.trimIndent(),
-                    Long::class.java,
-                    "reconciliation-industry-${UUID.randomUUID()}",
-                ),
-            )
-        listOf("4013" to "축산물판매업", "5211" to "식품소분업").forEachIndexed { index, (code, name) ->
-            insertInclusionRelation(sourceIndustryId, code, name, index + 1, industryPayloadId)
-        }
+        ingestRelations("[1^5246^식품판매업^4013^축산물판매업],[2^5246^식품판매업^5211^식품소분업]")
 
         val bidNoticeId =
             requireNotNull(

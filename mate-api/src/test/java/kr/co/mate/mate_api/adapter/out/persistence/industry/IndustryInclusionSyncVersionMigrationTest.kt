@@ -98,7 +98,7 @@ class IndustryInclusionSyncVersionMigrationTest {
         assertThat(beforeMarkers).containsExactly(SyncVersionBackfill(nonEmptyPayloadId, 1))
 
         assertThatThrownBy {
-            relationAdapter().synchronize(
+            synchronize(
                 sourcePayloadId = emptyPayloadId,
                 commands = listOf(IndustryInclusionRelationSyncCommand("5246", emptyList())),
                 synchronizedAt = OffsetDateTime.parse("2026-07-06T00:00:00+09:00"),
@@ -126,7 +126,7 @@ class IndustryInclusionSyncVersionMigrationTest {
         assertThat(nonEmptyPayloadId).isEqualTo(findSyncState().preMarkerPayloadIdCutoff)
 
         val result =
-            relationAdapter().synchronize(
+            synchronize(
                 sourcePayloadId = nonEmptyPayloadId,
                 commands =
                     listOf(
@@ -212,8 +212,20 @@ class IndustryInclusionSyncVersionMigrationTest {
         assertThat(findSyncState()).isEqualTo(expectedState)
     }
 
-    private fun relationAdapter(): IndustryInclusionRelationPersistenceAdapter =
-        IndustryInclusionRelationPersistenceAdapter(DSL.using(dataSource, SQLDialect.POSTGRES))
+    private fun synchronize(
+        sourcePayloadId: Long,
+        commands: List<IndustryInclusionRelationSyncCommand>,
+        synchronizedAt: OffsetDateTime,
+    ) = DSL.using(dataSource, SQLDialect.POSTGRES).transactionResult { configuration ->
+        val dsl = DSL.using(configuration)
+        val fetchedAt =
+            jdbcTemplate.queryForObject(
+                "SELECT fetched_at FROM industry_source_payloads WHERE id = ?",
+                OffsetDateTime::class.java,
+                sourcePayloadId,
+            )!!
+        IndustryInclusionRelationPersistenceAdapter(dsl).synchronize(sourcePayloadId, fetchedAt, commands, synchronizedAt)
+    }
 
     private fun findSyncState(): SyncState =
         requireNotNull(

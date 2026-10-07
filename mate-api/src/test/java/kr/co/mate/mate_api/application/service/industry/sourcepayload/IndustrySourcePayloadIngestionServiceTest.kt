@@ -110,6 +110,7 @@ class IndustrySourcePayloadIngestionServiceTest {
                         status = IndustrySourcePayloadStatus.RECEIVED,
                         itemCount = 2,
                         payloadJson = validPayload(),
+                        fetchedAt = OffsetDateTime.parse("2026-01-01T00:00:00Z"),
                         duplicate = true,
                     ),
             )
@@ -133,6 +134,7 @@ class IndustrySourcePayloadIngestionServiceTest {
         assertThat(result.status).isEqualTo(IndustrySourcePayloadStatus.PROCESSED)
         assertThat(result.processedItemCount).isEqualTo(2)
         assertThat(result.updatedCount).isEqualTo(2)
+        assertThat(industryUseCase.normalizationCommands.single().sourceFetchedAt).isEqualTo(OffsetDateTime.parse("2026-01-01T00:00:00Z"))
         assertThat(result.duplicate).isTrue()
     }
 
@@ -251,7 +253,10 @@ class IndustrySourcePayloadIngestionServiceTest {
     ) : IndustryMasterSourcePayloadNormalizationUseCase {
         val upsertCommands = mutableListOf<IndustryMasterUpsertCommand>()
 
+        val normalizationCommands = mutableListOf<IndustryMasterSourcePayloadNormalizationCommand>()
+
         override fun normalize(command: IndustryMasterSourcePayloadNormalizationCommand): IndustryMasterUpsertResult {
+            normalizationCommands += command
             upsertCommands += command.items.map { it.industry }
             exception?.let { throw it }
             return upsertResult

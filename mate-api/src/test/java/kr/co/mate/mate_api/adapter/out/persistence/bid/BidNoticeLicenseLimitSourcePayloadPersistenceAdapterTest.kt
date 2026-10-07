@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestCommand
+import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestionUseCase
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.BidNoticeLicenseLimitSourcePayloadPort
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitIndustryCandidate
 import kr.co.mate.mate_api.application.port.out.bid.licenselimit.command.BidNoticeLicenseLimitNormalizeCommand
@@ -16,11 +18,14 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.transaction.annotation.Transactional
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
@@ -45,6 +50,8 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
+
+    @Autowired private lateinit var industryIngestion: IndustrySourcePayloadIngestionUseCase
 
     @BeforeEach
     fun setUp() {
@@ -549,6 +556,113 @@ class BidNoticeLicenseLimitSourcePayloadPersistenceAdapterTest {
             bidNtceNo,
             bidNtceOrd,
             "테스트 공고",
+        )
+    }
+
+    @Test
+    @Transactional
+    fun normalize_realOfficialIngestionExpandsAtoBButNeverBtoA() {
+        ingestOfficialRelation()
+        val sourcePayload = insertPayload(insertCommand(requestKey = "$REQUEST_KEY:official-forward", itemCount = 2))
+        insertBidNotice("R25BK00937461", "000")
+        directNormalizationPort.normalize(
+            normalizeCommand(
+                sourcePayloadId = sourcePayload.id,
+                items =
+                    listOf(
+                        normalizeItem(
+                            itemIndex = 0,
+                            sequenceNo = 1,
+                            requiredLicense = industryCandidate("토목공사업/0001", "토목공사업", "0001"),
+                            allowedIndustries = emptyList(),
+                        ),
+                        normalizeItem(
+                            itemIndex = 1,
+                            sequenceNo = 2,
+                            requiredLicense = industryCandidate("토목건축공사업/0003", "토목건축공사업", "0003"),
+                            allowedIndustries = emptyList(),
+                        ),
+                    ),
+                itemCount = 2,
+            ),
+        )
+        val rows =
+            jdbcTemplate.queryForList(
+                """SELECT r.parsed_license_code, s.industry_code FROM bid_notice_license_limit_inclusion_snapshots s
+               JOIN bid_notice_license_limit_requirements r ON r.id=s.requirement_id
+               WHERE r.source_payload_id=? AND s.deleted_at IS NULL ORDER BY r.id""",
+                sourcePayload.id,
+            )
+        assertThat(rows).containsExactly(mapOf("parsed_license_code" to "0001", "industry_code" to "0003"))
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM industry_inclusion_relations r JOIN industries i ON i.id=r.source_industry_id WHERE i.code='0003'",
+                Int::class.java,
+            ),
+        ).isZero()
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["MISSING", "INACTIVE", "DELETED"])
+    @Transactional
+    fun normalize_realIngestionKeepsLegacyCodeAndNameWhenIncludedMasterUnavailable(state: String) {
+        ingestOfficialRelation(includeAllowedMaster = state != "MISSING")
+        when (state) {
+            "INACTIVE" -> jdbcTemplate.update("UPDATE industries SET is_active=FALSE WHERE code='0003'")
+            "DELETED" -> jdbcTemplate.update("UPDATE industries SET deleted_at=CURRENT_TIMESTAMP WHERE code='0003'")
+        }
+        val sourcePayload = insertPayload(insertCommand(requestKey = "$REQUEST_KEY:official-legacy", itemCount = 1))
+        insertBidNotice("R25BK00937461", "000")
+        directNormalizationPort.normalize(
+            normalizeCommand(
+                sourcePayloadId = sourcePayload.id,
+                items =
+                    listOf(
+                        normalizeItem(
+                            itemIndex = 0,
+                            requiredLicense = industryCandidate("토목공사업/0001", "토목공사업", "0001"),
+                            allowedIndustries = emptyList(),
+                        ),
+                    ),
+                itemCount = 1,
+            ),
+        )
+        val row =
+            jdbcTemplate.queryForMap(
+                """SELECT s.industry_code, s.industry_name, s.industry_id, s.reference_status
+               FROM bid_notice_license_limit_inclusion_snapshots s JOIN bid_notice_license_limit_requirements r ON r.id=s.requirement_id
+               WHERE r.source_payload_id=? AND s.deleted_at IS NULL""",
+                sourcePayload.id,
+            )
+        assertThat(row)
+            .containsEntry("industry_code", "0003")
+            .containsEntry("industry_name", "토목건축공사업")
+            .containsEntry("reference_status", "LEGACY_COMPATIBLE")
+            .containsEntry("industry_id", null)
+    }
+
+    private fun ingestOfficialRelation(includeAllowedMaster: Boolean = true) {
+        val allowed =
+            if (includeAllowedMaster) {
+                "," +
+                    """{"indstrytyCd":"0003","indstrytyNm":"토목건축공사업","inclsnLcns":"[1^0001^토목공사업^0003^토목건축공사업]"}"""
+            } else {
+                ""
+            }
+        industryIngestion.ingest(
+            IndustrySourcePayloadIngestCommand(
+                source = "NARA",
+                operation = "getIndstrytyBaseLawrgltInfoList",
+                requestKey = "mat259-bid-${UUID.randomUUID()}",
+                requestParams = jsonMapper.readTree("{}"),
+                fetchedAt = OffsetDateTime.parse("2026-01-01T00:00:00Z"),
+                payloadJson =
+                    jsonMapper.readTree(
+                        """{"response":{"header":{"resultCode":"00"},"body":{"items":{"item":[
+                {"indstrytyCd":"0001","indstrytyNm":"토목공사업","inclsnLcns":"[1^0001^토목공사업^0003^토목건축공사업]"}$allowed
+            ]}}}}""",
+                    ),
+            ),
         )
     }
 

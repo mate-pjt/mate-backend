@@ -9,6 +9,13 @@ import org.springframework.stereotype.Component
  */
 @Component
 class NaraIndustryInclusionRelationParser {
+    /**
+     * 공식 토큰의 제한→허용 방향을 보존하고 같은 쌍의 반복을 최소 순번으로 합친다.
+     *
+     * @param includedLicenseText 해당 item의 관계 원문. null/blank는 정상 빈 관측이다.
+     * @param currentIndustryCode 바깥 item의 코드. 관계 양끝 중 하나여야 하며 방향은 정하지 않는다.
+     * @return 검증된 관계 목록. 문법·순번·이름 충돌 또는 자기 관계이면 빈 목록과 안전한 오류를 반환한다.
+     */
     fun parse(
         includedLicenseText: String?,
         currentIndustryCode: String,
@@ -23,7 +30,7 @@ class NaraIndustryInclusionRelationParser {
         }
 
         val bySequence = linkedMapOf<Int, NaraIndustryInclusionRelation>()
-        val byIncludedCode = linkedMapOf<String, NaraIndustryInclusionRelation>()
+        val byPair = linkedMapOf<Pair<String, String>, NaraIndustryInclusionRelation>()
 
         groups.values.forEachIndexed { index, group ->
             val parsedGroup = parseGroup(group, currentIndustryCode, index + 1)
@@ -38,26 +45,31 @@ class NaraIndustryInclusionRelationParser {
                 )
             }
 
-            val codeRelation = byIncludedCode[relation.includedIndustryCode]
+            val pair = relation.sourceIndustryCode to relation.includedIndustryCode
+            val codeRelation = byPair[pair]
             if (codeRelation != null && !codeRelation.hasSameRelationMeaning(relation)) {
                 return NaraIndustryInclusionRelationParseResult.failure(
-                    "inclsnLcns 허용 업종 코드가 서로 다른 의미로 중복됐습니다. includedIndustryCode=${relation.includedIndustryCode}",
+                    "inclsnLcns 같은 제한·허용 쌍의 이름이 충돌합니다. groupIndex=${index + 1}",
                 )
             }
 
             bySequence.putIfAbsent(relation.sequenceNo, relation)
-            byIncludedCode.putIfAbsent(relation.includedIndustryCode, relation)
+            if (codeRelation == null || relation.sequenceNo < codeRelation.sequenceNo) {
+                byPair[pair] = relation
+            }
         }
 
-        return NaraIndustryInclusionRelationParseResult.success(byIncludedCode.values.toList())
+        return NaraIndustryInclusionRelationParseResult.success(byPair.values.toList())
     }
 
+    /** 순번은 위치일 뿐이며 두 코드와 두 이름이 같으면 같은 관계 의미다. */
     private fun NaraIndustryInclusionRelation.hasSameRelationMeaning(other: NaraIndustryInclusionRelation): Boolean =
         sourceIndustryCode == other.sourceIndustryCode &&
             sourceIndustryName == other.sourceIndustryName &&
             includedIndustryCode == other.includedIndustryCode &&
             includedIndustryName == other.includedIndustryName
 
+    /** 대괄호와 쉼표 구조를 전부 검증해 불완전 원문의 일부만 채택하지 않는다. */
     private fun parseGroups(value: String): ParsedGroups {
         val groups = mutableListOf<String>()
         var cursor = 0
@@ -89,6 +101,7 @@ class NaraIndustryInclusionRelationParser {
         return ParsedGroups(values = groups, errorMessage = null)
     }
 
+    /** [순번^제한코드^제한명^허용코드^허용명]을 읽고 바깥 코드의 양끝 소속만 확인한다. */
     private fun parseGroup(
         group: String,
         currentIndustryCode: String,
@@ -103,21 +116,24 @@ class NaraIndustryInclusionRelationParser {
             tokens[0].toIntOrNull()?.takeIf { it > 0 }
                 ?: return ParsedGroup.failure("inclsnLcns 순번이 양의 정수가 아닙니다. groupIndex=$groupIndex")
         val includedIndustryCode =
-            tokens[1].takeIf(String::isNotBlank)
+            tokens[3].takeIf(String::isNotBlank)
                 ?: return ParsedGroup.failure("inclsnLcns 허용 업종 코드가 비어 있습니다. groupIndex=$groupIndex")
         val includedIndustryName =
-            tokens[2].takeIf(String::isNotBlank)
+            tokens[4].takeIf(String::isNotBlank)
                 ?: return ParsedGroup.failure("inclsnLcns 허용 업종명이 비어 있습니다. groupIndex=$groupIndex")
         val sourceIndustryCode =
-            tokens[3].takeIf(String::isNotBlank)
+            tokens[1].takeIf(String::isNotBlank)
                 ?: return ParsedGroup.failure("inclsnLcns 기준 업종 코드가 비어 있습니다. groupIndex=$groupIndex")
         val sourceIndustryName =
-            tokens[4].takeIf(String::isNotBlank)
+            tokens[2].takeIf(String::isNotBlank)
                 ?: return ParsedGroup.failure("inclsnLcns 기준 업종명이 비어 있습니다. groupIndex=$groupIndex")
 
-        if (sourceIndustryCode != currentIndustryCode) {
+        if (sourceIndustryCode == includedIndustryCode) {
+            return ParsedGroup.failure("inclsnLcns 자기 관계는 허용하지 않습니다. groupIndex=$groupIndex")
+        }
+        if (currentIndustryCode != sourceIndustryCode && currentIndustryCode != includedIndustryCode) {
             return ParsedGroup.failure(
-                "inclsnLcns 기준 업종 코드가 현재 item과 다릅니다. " +
+                "inclsnLcns 양끝 코드가 현재 item과 다릅니다. " +
                     "groupIndex=$groupIndex, itemCode=$currentIndustryCode, sourceIndustryCode=$sourceIndustryCode",
             )
         }
