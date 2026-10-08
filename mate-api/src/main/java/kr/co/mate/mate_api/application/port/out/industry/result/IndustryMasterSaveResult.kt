@@ -12,6 +12,7 @@ data class IndustryMasterSaveResult(
     val skippedDeletedCount: Int,
     /** 관계 동기화를 이어갈 수 있도록 실제 저장·갱신된 active 업종 코드만 제공한다. */
     val savedIndustryCodes: List<String> = emptyList(),
+    val skippedStaleCount: Int = 0,
 ) {
     companion object {
         fun empty(): IndustryMasterSaveResult =

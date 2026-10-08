@@ -14,6 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.context.ActiveProfiles
 import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
@@ -21,6 +22,8 @@ import java.time.OffsetDateTime
 @SpringBootTest
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
+// TRUNCATE CASCADE가 업종 seed까지 지우므로 다음 클래스가 이 DB를 재사용하지 않게 한다.
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class BidNoticeListSourcePayloadFailurePersistenceAdapterTest {
     @Autowired
     private lateinit var failurePort: BidNoticeListSourcePayloadFailurePort

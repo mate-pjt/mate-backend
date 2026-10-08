@@ -24,4 +24,8 @@ data class NaraIndustryMasterParsedItem(
     val registeredAt: LocalDateTime?,
     val changedAt: LocalDateTime?,
     val categoryCodes: List<String>,
+    val relationDeferred: Boolean = false,
+    val includedLicenseTextValid: Boolean = true,
+    val resolvedNameCount: Int = 0,
+    val relationGroupIndexes: Map<Pair<String, String>, Int> = emptyMap(),
 )

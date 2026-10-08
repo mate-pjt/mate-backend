@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.industry.response
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestResult
 import kr.co.mate.mate_api.domain.industry.entity.enums.IndustrySourcePayloadStatus
@@ -8,6 +9,7 @@ import kr.co.mate.mate_api.domain.industry.entity.enums.IndustrySourcePayloadSta
  * 업종 마스터 원문 ingest 처리 결과를 Airflow에 돌려주는 response DTO다.
  */
 @Schema(description = "업종 마스터 원문 ingest 처리 결과")
+@JsonInclude(JsonInclude.Include.ALWAYS)
 data class IndustrySourcePayloadIngestResponse(
     @field:Schema(description = "저장된 업종 원문 snapshot ID", example = "12")
     val sourcePayloadId: Long,
@@ -29,8 +31,17 @@ data class IndustrySourcePayloadIngestResponse(
     val skippedCount: Int,
     @field:Schema(description = "같은 requestKey가 이미 저장되어 있었는지 여부", example = "false")
     val duplicate: Boolean,
+    val processingJobId: Long,
+    val syncRunId: Long?,
+    val pageNo: Int?,
+    val relationPublicationStatus: String,
 )
 
+/**
+ * 내부 처리 집계를 업종 접수 HTTP 응답 필드로 옮긴다.
+ * @receiver 최초 접수 또는 현재 시도의 저장된 집계
+ * @return 원문·token·오류 자유문을 제외한 직렬화 값
+ */
 fun IndustrySourcePayloadIngestResult.toResponse(): IndustrySourcePayloadIngestResponse =
     IndustrySourcePayloadIngestResponse(
         sourcePayloadId = sourcePayloadId,
@@ -43,4 +54,8 @@ fun IndustrySourcePayloadIngestResult.toResponse(): IndustrySourcePayloadIngestR
         updatedCount = updatedCount,
         skippedCount = skippedCount,
         duplicate = duplicate,
+        processingJobId = processingJobId,
+        syncRunId = syncRunId,
+        pageNo = pageNo,
+        relationPublicationStatus = relationPublicationStatus,
     )

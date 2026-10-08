@@ -19,4 +19,13 @@ data class IndustrySourcePayloadResult(
     val failedItemCount: Int,
     val errorMessage: String?,
     val duplicate: Boolean,
+    val processingJobId: Long,
+    val source: String,
+    val operation: String,
+    val jobStatus: kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus,
+    val syncRunId: Long? = null,
+    val pageNo: Int? = null,
+    val contentHash: String? = null,
+    val publishedProcessingJobId: Long? = null,
+    val savedCounts: kr.co.mate.mate_api.application.port.out.industry.sourcepayload.IndustrySourcePayloadSavedCounts? = null,
 )

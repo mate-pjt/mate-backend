@@ -20,6 +20,10 @@ interface IndustryMasterPort {
      *
      * savedAt은 use case가 시작되며 결정한 저장 시각이다.
      * persistence adapter는 현재 시각을 직접 만들지 않고 전달받은 시각을 DB audit 값으로 사용한다.
+     * 원문을 가진 요청은 수집 시각·원문 ID 최신 guard와 삭제 보존을 적용하며 카테고리도 실제 저장된 코드만 변경한다.
+     * @param commands 기본 정보 목록. source 근거가 없는 일반 쓰기는 기존 근거 컬럼을 지우지 않는다.
+     * @param savedAt 주입 Clock의 저장 시각이며 원천 최신성 비교에는 사용하지 않는다.
+     * @return 실제 삽입·수정 및 삭제/최신성 skip 수
      */
     fun saveAll(
         commands: List<IndustryMasterSaveCommand>,

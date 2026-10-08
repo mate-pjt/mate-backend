@@ -6,9 +6,12 @@ import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestCommand
+import kr.co.mate.mate_api.global.exception.IndustryErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.validation.JsonObject
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
 
 /**
  * Airflow가 업종 마스터 원문 ingest API에 전달하는 request DTO다.
@@ -69,8 +72,82 @@ data class IndustrySourcePayloadIngestRequest(
         requiredMode = Schema.RequiredMode.REQUIRED,
     )
     val fetchedAt: OffsetDateTime,
-)
+    val syncRunId: Long? = null,
+    val pageNo: Int? = null,
+) {
+    companion object {
+        /**
+         * 이 업종 endpoint에서만 JSON key·타입을 엄격하게 검사한다.
+         * @param node 인증을 통과한 요청 body
+         * @return 원문을 변환하지 않은 접수 DTO
+         * @throws MateException 알 수 없는 필드·묵시 변환·부분 회차 귀속은 I004
+         */
+        fun fromJson(node: JsonNode): IndustrySourcePayloadIngestRequest {
+            val required = setOf("source", "operation", "requestKey", "requestParams", "payloadJson", "fetchedAt")
+            val keys = node.properties().map { it.key }.toSet()
+            if (!node.isObject || !keys.containsAll(required) || (keys - required - setOf("syncRunId", "pageNo")).isNotEmpty()) invalid()
 
+            fun text(key: String): String {
+                val value = node.path(key)
+                if (!value.isString) invalid()
+                return value.stringValue()
+            }
+            val source = text("source")
+            val operation = text("operation")
+            val key = text("requestKey")
+            if (source != "NARA" ||
+                operation != "getIndstrytyBaseLawrgltInfoList" ||
+                key.isBlank() ||
+                key.length > 200 ||
+                !node.path("requestParams").isObject ||
+                !node.path("payloadJson").isObject
+            ) {
+                invalid()
+            }
+            val at =
+                try {
+                    OffsetDateTime.parse(text("fetchedAt"))
+                } catch (_: DateTimeParseException) {
+                    invalid()
+                }
+            val run = node.path("syncRunId")
+            val page = node.path("pageNo")
+            val hasRun = keys.contains("syncRunId") && !run.isNull
+            val hasPage = keys.contains("pageNo") && !page.isNull
+            if (hasRun != hasPage ||
+                hasRun &&
+                (
+                    !run.isIntegralNumber ||
+                        !run.canConvertToLong() ||
+                        run.longValue() <= 0 ||
+                        !page.isIntegralNumber ||
+                        !page.canConvertToInt() ||
+                        page.intValue() <= 0
+                )
+            ) {
+                invalid()
+            }
+            return IndustrySourcePayloadIngestRequest(
+                source,
+                operation,
+                key,
+                node.path("requestParams"),
+                node.path("payloadJson"),
+                at,
+                if (hasRun) run.longValue() else null,
+                if (hasPage) page.intValue() else null,
+            )
+        }
+
+        private fun invalid(): Nothing = throw MateException(IndustryErrorCode.INVALID_INDUSTRY_SYNC_CONTRACT)
+    }
+}
+
+/**
+ * 검증된 web 요청을 원문·최초 회차 귀속을 보존하는 application command로 옮긴다.
+ * @receiver 이 endpoint의 타입·필드 검증을 통과한 요청
+ * @return 최초 원문 및 nullable FULL 귀속을 유지한 command
+ */
 fun IndustrySourcePayloadIngestRequest.toCommand(): IndustrySourcePayloadIngestCommand =
     IndustrySourcePayloadIngestCommand(
         source = source,
@@ -79,4 +156,6 @@ fun IndustrySourcePayloadIngestRequest.toCommand(): IndustrySourcePayloadIngestC
         requestParams = requestParams,
         payloadJson = payloadJson,
         fetchedAt = fetchedAt,
+        syncRunId = syncRunId,
+        pageNo = pageNo,
     )

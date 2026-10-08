@@ -86,7 +86,7 @@ class IndustrySourcePayloadControllerTest {
                     .content(validRequestJson(source = "OTHER")),
             ).andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.isSuccess").value(false))
-            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.code").value("I004"))
 
         verifyNoInteractions(useCase)
     }
@@ -101,7 +101,7 @@ class IndustrySourcePayloadControllerTest {
                     .content(validRequestJson(operation = "unknownOperation")),
             ).andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.isSuccess").value(false))
-            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.code").value("I004"))
 
         verifyNoInteractions(useCase)
     }
@@ -116,7 +116,7 @@ class IndustrySourcePayloadControllerTest {
                     .content(validRequestJson(requestParams = "[]")),
             ).andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.isSuccess").value(false))
-            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.code").value("I004"))
 
         verifyNoInteractions(useCase)
     }
@@ -132,7 +132,7 @@ class IndustrySourcePayloadControllerTest {
                     .content(validRequestJson(payloadJson = payloadJson)),
             ).andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.isSuccess").value(false))
-            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.code").value("I004"))
 
         verifyNoInteractions(useCase)
     }
@@ -147,7 +147,7 @@ class IndustrySourcePayloadControllerTest {
                     .content(validRequestJson(fetchedAt = null)),
             ).andExpect(status().isBadRequest)
             .andExpect(jsonPath("$.isSuccess").value(false))
-            .andExpect(jsonPath("$.code").value("C001"))
+            .andExpect(jsonPath("$.code").value("I004"))
 
         verifyNoInteractions(useCase)
     }
@@ -179,6 +179,7 @@ class IndustrySourcePayloadControllerTest {
             updatedCount = 1,
             skippedCount = 0,
             duplicate = false,
+            processingJobId = 201L,
         )
 
     private fun anyCommand(): IndustrySourcePayloadIngestCommand =

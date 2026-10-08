@@ -2,165 +2,120 @@ package kr.co.mate.mate_api.application.service.industry.sourcepayload.parser
 
 import org.springframework.stereotype.Component
 
-/**
- * 나라장터 inclsnLcns 문자열을 업종 간 허용 관계로 해석하는 순수 parser다.
- *
- * JSON envelope와 DB를 알지 않으며 bracket group 문법과 group 내부 불변식만 검증한다.
- */
+/** 관계 문자열의 문법·방향을 확인하며 원문이나 외부 이름을 오류에 노출하지 않는다. */
 @Component
 class NaraIndustryInclusionRelationParser {
+    /**
+     * 공식 제한→허용 방향과 양끝 소속을 검증하고 같은 의미의 쌍을 합친다.
+     * @param includedLicenseText null/blank는 정상 빈 관측이다.
+     * @param currentIndustryCode 바깥 항목 코드. 관계 양끝 중 하나여야 한다.
+     * @param sameRunNames 완결성을 검산한 같은 회차의 기본 코드별 이름. 페이지 처리에서는 빈 사전이다.
+     * @return 오류가 있으면 관계 전체를 보류하고 위치를 반환한다. 보완 수는 중복 합치기 전 이름 토큰 수다.
+     */
     fun parse(
         includedLicenseText: String?,
         currentIndustryCode: String,
+        sameRunNames: Map<String, String> = emptyMap(),
     ): NaraIndustryInclusionRelationParseResult {
-        if (includedLicenseText.isNullOrBlank()) {
-            return NaraIndustryInclusionRelationParseResult.success(emptyList())
+        if (includedLicenseText.isNullOrBlank()) return NaraIndustryInclusionRelationParseResult.success(emptyList())
+        val groups =
+            groups(includedLicenseText)
+                ?: return failure("inclsnLcns 대괄호와 구분자 구조가 올바르지 않습니다.", null)
+        val bySequence = mutableSetOf<Int>()
+        val byPair = linkedMapOf<Pair<String, String>, NaraIndustryInclusionRelation>()
+        val positions = linkedMapOf<Pair<String, String>, Int>()
+        val failures = mutableListOf<NaraIndustryRelationFailure>()
+        var resolved = 0
+        for ((index, group) in groups.withIndex()) {
+            val position = index + 1
+            val tokens = group.split('^').map(String::trim)
+            if (tokens.size != 5) return failure("inclsnLcns token 수가 올바르지 않습니다.", position, resolved)
+            val sequence =
+                tokens[0].toIntOrNull()?.takeIf { it > 0 }
+                    ?: return failure("inclsnLcns 순번이 양의 정수가 아닙니다.", position, resolved)
+            if (!bySequence.add(sequence)) return failure("inclsnLcns 순번이 중복됩니다.", position, resolved)
+            val source = tokens[1]
+            val included = tokens[3]
+            if (source.isBlank() || included.isBlank() || source.length > 20 || included.length > 20) {
+                return failure("inclsnLcns 코드가 유효하지 않습니다.", position, resolved)
+            }
+            if (source == included) return failure("inclsnLcns 자기 관계는 허용하지 않습니다.", position, resolved)
+            if (currentIndustryCode != source && currentIndustryCode != included) {
+                return failure("inclsnLcns 양끝 코드가 현재 item과 다릅니다.", position, resolved)
+            }
+
+            // 빈 이름만 같은 회차의 기본 항목으로 보완한다. 명시된 이름을 임의로 덮어쓰지 않는다.
+            fun name(
+                token: String,
+                code: String,
+                field: String,
+            ): String {
+                if (token.isNotBlank()) return token
+                val replacement = sameRunNames[code]?.takeIf { it.isNotBlank() }
+                if (replacement != null) {
+                    resolved++
+                    return replacement
+                }
+                failures += NaraIndustryRelationFailure(position, NaraIndustryMasterParseErrorCode.MISSING_RELATION_NAME, field)
+                return ""
+            }
+            val sourceName = name(tokens[2], source, "sourceIndustryName")
+            val includedName = name(tokens[4], included, "includedIndustryName")
+            if (sourceName.length > 200 || includedName.length > 200) {
+                return failure("inclsnLcns 이름 길이가 허용 범위를 넘습니다.", position, resolved)
+            }
+            val relation = NaraIndustryInclusionRelation(sequence, source, sourceName, included, includedName)
+            val pair = source to included
+            val previous = byPair[pair]
+            if (previous != null &&
+                (previous.sourceIndustryName != sourceName || previous.includedIndustryName != includedName)
+            ) {
+                return failure("inclsnLcns 같은 제한·허용 쌍의 이름이 충돌합니다.", position, resolved)
+            }
+            if (previous == null || sequence < previous.sequenceNo) byPair[pair] = relation
+            positions.putIfAbsent(pair, position)
         }
-
-        val groups = parseGroups(includedLicenseText)
-        if (groups.errorMessage != null) {
-            return NaraIndustryInclusionRelationParseResult.failure(groups.errorMessage)
+        if (failures.isNotEmpty()) {
+            return NaraIndustryInclusionRelationParseResult(emptyList(), "inclsnLcns 관계 이름이 없습니다.", failures, resolvedNameCount = resolved)
         }
-
-        val bySequence = linkedMapOf<Int, NaraIndustryInclusionRelation>()
-        val byIncludedCode = linkedMapOf<String, NaraIndustryInclusionRelation>()
-
-        groups.values.forEachIndexed { index, group ->
-            val parsedGroup = parseGroup(group, currentIndustryCode, index + 1)
-            if (parsedGroup.errorMessage != null) {
-                return NaraIndustryInclusionRelationParseResult.failure(parsedGroup.errorMessage)
-            }
-            val relation = parsedGroup.relation ?: error("성공한 inclsnLcns group 결과에 관계가 없습니다.")
-
-            if (relation.sequenceNo in bySequence) {
-                return NaraIndustryInclusionRelationParseResult.failure(
-                    "inclsnLcns 순번이 다른 관계에 중복 사용됐습니다. sequenceNo=${relation.sequenceNo}",
-                )
-            }
-
-            val codeRelation = byIncludedCode[relation.includedIndustryCode]
-            if (codeRelation != null && !codeRelation.hasSameRelationMeaning(relation)) {
-                return NaraIndustryInclusionRelationParseResult.failure(
-                    "inclsnLcns 허용 업종 코드가 서로 다른 의미로 중복됐습니다. includedIndustryCode=${relation.includedIndustryCode}",
-                )
-            }
-
-            bySequence.putIfAbsent(relation.sequenceNo, relation)
-            byIncludedCode.putIfAbsent(relation.includedIndustryCode, relation)
-        }
-
-        return NaraIndustryInclusionRelationParseResult.success(byIncludedCode.values.toList())
-    }
-
-    private fun NaraIndustryInclusionRelation.hasSameRelationMeaning(other: NaraIndustryInclusionRelation): Boolean =
-        sourceIndustryCode == other.sourceIndustryCode &&
-            sourceIndustryName == other.sourceIndustryName &&
-            includedIndustryCode == other.includedIndustryCode &&
-            includedIndustryName == other.includedIndustryName
-
-    private fun parseGroups(value: String): ParsedGroups {
-        val groups = mutableListOf<String>()
-        var cursor = 0
-
-        while (cursor < value.length) {
-            cursor = value.skipWhitespace(cursor)
-            if (cursor >= value.length || value[cursor] != '[') {
-                return ParsedGroups.failure("inclsnLcns group 시작 문자가 '['가 아닙니다. offset=$cursor")
-            }
-
-            val end = value.indexOf(']', startIndex = cursor + 1)
-            if (end < 0 || value.substring(cursor + 1, end).contains('[')) {
-                return ParsedGroups.failure("inclsnLcns group 닫힘 문자가 올바르지 않습니다. offset=$cursor")
-            }
-
-            groups += value.substring(cursor + 1, end)
-            cursor = value.skipWhitespace(end + 1)
-            if (cursor >= value.length) break
-            if (value[cursor] != ',') {
-                return ParsedGroups.failure("inclsnLcns group 구분자가 ','가 아닙니다. offset=$cursor")
-            }
-
-            cursor = value.skipWhitespace(cursor + 1)
-            if (cursor >= value.length) {
-                return ParsedGroups.failure("inclsnLcns 마지막 group 뒤에 빈 값이 있습니다.")
-            }
-        }
-
-        return ParsedGroups(values = groups, errorMessage = null)
-    }
-
-    private fun parseGroup(
-        group: String,
-        currentIndustryCode: String,
-        groupIndex: Int,
-    ): ParsedGroup {
-        val tokens = group.split(TOKEN_DELIMITER).map(String::trim)
-        if (tokens.size != GROUP_TOKEN_COUNT) {
-            return ParsedGroup.failure("inclsnLcns group token 수가 올바르지 않습니다. groupIndex=$groupIndex")
-        }
-
-        val sequenceNo =
-            tokens[0].toIntOrNull()?.takeIf { it > 0 }
-                ?: return ParsedGroup.failure("inclsnLcns 순번이 양의 정수가 아닙니다. groupIndex=$groupIndex")
-        val includedIndustryCode =
-            tokens[1].takeIf(String::isNotBlank)
-                ?: return ParsedGroup.failure("inclsnLcns 허용 업종 코드가 비어 있습니다. groupIndex=$groupIndex")
-        val includedIndustryName =
-            tokens[2].takeIf(String::isNotBlank)
-                ?: return ParsedGroup.failure("inclsnLcns 허용 업종명이 비어 있습니다. groupIndex=$groupIndex")
-        val sourceIndustryCode =
-            tokens[3].takeIf(String::isNotBlank)
-                ?: return ParsedGroup.failure("inclsnLcns 기준 업종 코드가 비어 있습니다. groupIndex=$groupIndex")
-        val sourceIndustryName =
-            tokens[4].takeIf(String::isNotBlank)
-                ?: return ParsedGroup.failure("inclsnLcns 기준 업종명이 비어 있습니다. groupIndex=$groupIndex")
-
-        if (sourceIndustryCode != currentIndustryCode) {
-            return ParsedGroup.failure(
-                "inclsnLcns 기준 업종 코드가 현재 item과 다릅니다. " +
-                    "groupIndex=$groupIndex, itemCode=$currentIndustryCode, sourceIndustryCode=$sourceIndustryCode",
-            )
-        }
-
-        return ParsedGroup.success(
-            NaraIndustryInclusionRelation(
-                sequenceNo = sequenceNo,
-                sourceIndustryCode = sourceIndustryCode,
-                sourceIndustryName = sourceIndustryName,
-                includedIndustryCode = includedIndustryCode,
-                includedIndustryName = includedIndustryName,
-            ),
+        return NaraIndustryInclusionRelationParseResult(
+            byPair.values.toList(),
+            null,
+            resolvedNameCount = resolved,
+            groupIndexes = positions,
         )
     }
 
-    private fun String.skipWhitespace(startIndex: Int): Int {
-        var index = startIndex
-        while (index < length && this[index].isWhitespace()) index++
-        return index
-    }
-
-    private data class ParsedGroups(
-        val values: List<String>,
-        val errorMessage: String?,
-    ) {
-        companion object {
-            fun failure(message: String): ParsedGroups = ParsedGroups(emptyList(), message)
+    /** 대괄호와 쉼표를 끝까지 검증한다. null은 전체 문자열의 문법 오류이며 빈 관계와 다르다. */
+    private fun groups(value: String): List<String>? {
+        val result = mutableListOf<String>()
+        var cursor = 0
+        while (cursor < value.length) {
+            while (cursor < value.length && value[cursor].isWhitespace()) cursor++
+            if (cursor >= value.length || value[cursor] != '[') return null
+            val end = value.indexOf(']', cursor + 1)
+            if (end < 0 || value.substring(cursor + 1, end).contains('[')) return null
+            result += value.substring(cursor + 1, end)
+            cursor = end + 1
+            while (cursor < value.length && value[cursor].isWhitespace()) cursor++
+            if (cursor == value.length) break
+            if (value[cursor++] != ',') return null
+            while (cursor < value.length && value[cursor].isWhitespace()) cursor++
+            if (cursor == value.length) return null
         }
+        return result
     }
 
-    private data class ParsedGroup(
-        val relation: NaraIndustryInclusionRelation?,
-        val errorMessage: String?,
-    ) {
-        companion object {
-            fun success(relation: NaraIndustryInclusionRelation): ParsedGroup = ParsedGroup(relation, null)
-
-            fun failure(message: String): ParsedGroup = ParsedGroup(null, message)
-        }
-    }
-
-    private companion object {
-        private const val TOKEN_DELIMITER = '^'
-        private const val GROUP_TOKEN_COUNT = 5
-    }
+    /** 분류 가능한 그룹 위치와 이미 보완한 이름 수를 보존한다. 원문은 복제하지 않는다. */
+    private fun failure(
+        message: String,
+        group: Int?,
+        resolved: Int = 0,
+    ): NaraIndustryInclusionRelationParseResult =
+        NaraIndustryInclusionRelationParseResult(
+            emptyList(),
+            message,
+            listOf(NaraIndustryRelationFailure(group, NaraIndustryMasterParseErrorCode.INVALID_INCLUDED_LICENSE_RELATION, "inclsnLcns")),
+            resolvedNameCount = resolved,
+        )
 }

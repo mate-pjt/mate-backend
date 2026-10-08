@@ -11,6 +11,7 @@ data class IndustryMasterUpsertResult(
     val insertedCount: Int,
     val updatedCount: Int,
     val skippedDeletedCount: Int,
+    val skippedStaleCount: Int = 0,
 ) {
     companion object {
         /**

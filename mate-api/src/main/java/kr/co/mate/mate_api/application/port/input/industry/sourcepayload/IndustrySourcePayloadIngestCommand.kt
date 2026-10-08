@@ -15,4 +15,6 @@ data class IndustrySourcePayloadIngestCommand(
     val requestParams: JsonNode,
     val payloadJson: JsonNode,
     val fetchedAt: OffsetDateTime,
+    val syncRunId: Long? = null,
+    val pageNo: Int? = null,
 )

@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.application.service.industry.sourcepayload.parser
 
+import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParseErrorCode.DUPLICATE_INDUSTRY_CODE
 import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParseErrorCode.INVALID_ENVELOPE
+import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParseErrorCode.INVALID_FIELD
 import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParseErrorCode.INVALID_INCLUDED_LICENSE_RELATION
 import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParseErrorCode.ITEM_NOT_OBJECT
 import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParseErrorCode.MISSING_INDUSTRY_CODE
@@ -23,9 +25,15 @@ class NaraIndustryMasterPayloadParser(
     private val inclusionRelationParser: NaraIndustryInclusionRelationParser,
 ) {
     /**
-     * 나라장터 응답 envelope를 확인하고 업종 item 목록을 추출한다.
+     * 원문 구조 오류는 페이지 실패로, 기본 정보와 관계 오류는 해당 항목의 실패로 나눈다.
+     * @param payloadJson 저장된 불변 원문. 외부 메시지는 오류에 복사하지 않는다.
+     * @param sameRunNames 같은 회차의 기본 항목으로 만든 유일 코드 이름 사전. 기본 처리에서는 비워 둔다.
+     * @return 기본 정보가 유효한 항목과 위치별 오류. 관계 보류 항목도 기본 정보 후보에 포함된다.
      */
-    fun parse(payloadJson: JsonNode): NaraIndustryMasterParseResult {
+    fun parse(
+        payloadJson: JsonNode,
+        sameRunNames: Map<String, String> = emptyMap(),
+    ): NaraIndustryMasterParseResult {
         val response = payloadJson.path(RESPONSE)
         if (!response.isObject) {
             return batchFailure(INVALID_ENVELOPE, RESPONSE, "나라장터 업종 응답 envelope.response가 없습니다.")
@@ -37,12 +45,11 @@ class NaraIndustryMasterPayloadParser(
         }
 
         val resultCode = header.path(RESULT_CODE).textOrNull()
-        val resultMsg = header.path(RESULT_MSG).textOrNull()
         if (resultCode !in SUCCESS_RESULT_CODES) {
             return batchFailure(
                 NARA_RESULT_ERROR,
                 "$RESPONSE.$HEADER.$RESULT_CODE",
-                "나라장터 업종 응답 resultCode가 정상 코드가 아닙니다. resultCode=${resultCode ?: "null"}, resultMsg=${resultMsg ?: ""}",
+                "나라장터 업종 응답 resultCode가 정상 코드가 아닙니다.",
             )
         }
 
@@ -55,46 +62,87 @@ class NaraIndustryMasterPayloadParser(
             extractItems(body)
                 ?: return batchFailure(INVALID_ENVELOPE, "$RESPONSE.$BODY.$ITEMS", "나라장터 업종 응답 items 구조가 올바르지 않습니다.")
 
-        return parseItems(items)
+        if (resultCode == "03" && (items.isNotEmpty() || body.path("totalCount").asText() != "0")) {
+            return batchFailure(INVALID_ENVELOPE, "response.body.totalCount", "데이터 없음 응답과 항목 수가 다릅니다.", items.size)
+        }
+        return parseItems(items, sameRunNames)
     }
 
-    private fun parseItems(items: List<JsonNode>): NaraIndustryMasterParseResult {
-        val parsedItems = mutableListOf<NaraIndustryMasterParsedItem>()
-
+    /** 중복 코드는 양쪽 위치 모두 거절해 마지막 항목이 앞선 근거를 조용히 덮어쓰지 못하게 한다. */
+    private fun parseItems(
+        items: List<JsonNode>,
+        sameRunNames: Map<String, String>,
+    ): NaraIndustryMasterParseResult {
+        val parsed = mutableListOf<NaraIndustryMasterParsedItem>()
+        val failures = mutableListOf<NaraIndustryMasterItemFailure>()
+        val duplicateCodes =
+            items
+                .mapNotNull { it.fieldText(INDUSTRY_CODE)?.trim()?.takeIf(String::isNotEmpty) }
+                .groupingBy { it }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
         items.forEachIndexed { index, item ->
+            fun fail(
+                code: NaraIndustryMasterParseErrorCode,
+                field: String,
+            ) {
+                failures += NaraIndustryMasterItemFailure(index, "ITEM", code, field)
+            }
             if (!item.isObject) {
-                return batchFailure(ITEM_NOT_OBJECT, "$ITEMS[$index]", "나라장터 업종 item이 JSON 객체가 아닙니다.", items.size)
+                fail(ITEM_NOT_OBJECT, "items")
+                return@forEachIndexed
             }
-
-            val code = item.fieldText(INDUSTRY_CODE)
+            val code = item.fieldText(INDUSTRY_CODE)?.trim()
+            val name = item.fieldText(INDUSTRY_NAME)?.trim()
             if (code.isNullOrBlank()) {
-                return batchFailure(MISSING_INDUSTRY_CODE, INDUSTRY_CODE, "업종 코드 indstrytyCd가 없습니다. itemIndex=$index", items.size)
+                fail(MISSING_INDUSTRY_CODE, INDUSTRY_CODE)
+                return@forEachIndexed
             }
-
-            val name = item.fieldText(INDUSTRY_NAME)
             if (name.isNullOrBlank()) {
-                return batchFailure(MISSING_INDUSTRY_NAME, INDUSTRY_NAME, "업종명 indstrytyNm이 없습니다. itemIndex=$index", items.size)
+                fail(MISSING_INDUSTRY_NAME, INDUSTRY_NAME)
+                return@forEachIndexed
             }
-
-            val includedLicenseText = item.fieldText(INCLUDED_LICENSE_TEXT)
-            val relationResult = inclusionRelationParser.parse(includedLicenseText, code)
-            if (!relationResult.isSuccess) {
-                return batchFailure(
-                    INVALID_INCLUDED_LICENSE_RELATION,
-                    INCLUDED_LICENSE_TEXT,
-                    "${relationResult.errorMessage} itemIndex=$index",
-                    items.size,
+            if (code in duplicateCodes) {
+                fail(DUPLICATE_INDUSTRY_CODE, INDUSTRY_CODE)
+                return@forEachIndexed
+            }
+            // DB 길이 초과도 해당 항목에서 격리해 정상 이웃 항목의 저장을 막지 않는다.
+            val invalidField =
+                FIELD_LIMITS.entries
+                    .firstOrNull { (field, limit) ->
+                        val node = item.path(field)
+                        !node.isMissingNode &&
+                            !node.isNull &&
+                            (!node.isString || node.stringValue().length > limit)
+                    }?.key
+            if (invalidField != null) {
+                fail(INVALID_FIELD, invalidField)
+                return@forEachIndexed
+            }
+            val relationNode = item.path(INCLUDED_LICENSE_TEXT)
+            val relationTextValid = relationNode.isMissingNode || relationNode.isNull || relationNode.isString
+            val text = if (relationTextValid) item.fieldText(INCLUDED_LICENSE_TEXT) else null
+            val relation =
+                if (relationTextValid) {
+                    inclusionRelationParser.parse(text, code, sameRunNames)
+                } else {
+                    NaraIndustryInclusionRelationParseResult(
+                        emptyList(),
+                        "관계 필드가 문자열이 아닙니다.",
+                        listOf(NaraIndustryRelationFailure(null, INVALID_INCLUDED_LICENSE_RELATION, INCLUDED_LICENSE_TEXT)),
+                    )
+                }
+            failures += relation.failures.map { NaraIndustryMasterItemFailure(index, "RELATION", it.code, it.field, it.groupIndex) }
+            parsed +=
+                item.toParsedItem(index, code, name, text, relation.relations).copy(
+                    relationDeferred = !relation.isSuccess,
+                    includedLicenseTextValid = relationTextValid,
+                    resolvedNameCount = relation.resolvedNameCount,
+                    relationGroupIndexes = relation.groupIndexes,
                 )
-            }
-
-            parsedItems += item.toParsedItem(index, code, name, includedLicenseText, relationResult.relations)
         }
-
-        return NaraIndustryMasterParseResult(
-            parsedItems = parsedItems,
-            batchFailure = null,
-            itemCount = parsedItems.size,
-        )
+        return NaraIndustryMasterParseResult(parsed, null, items.size, failures)
     }
 
     private fun JsonNode.toParsedItem(
@@ -122,22 +170,15 @@ class NaraIndustryMasterPayloadParser(
             categoryCodes = listOf(DEFAULT_CATEGORY_CODE),
         )
 
+    /** 명시 배열과 단일 item 객체만 수락한다. missing/null/빈 object는 정상 0건 근거가 아니다. */
     private fun extractItems(body: JsonNode): List<JsonNode>? {
         val items = body.path(ITEMS)
-        if (items.isMissingNode || items.isNull) return emptyList()
-
+        if (items.isArray) return items.toList()
+        if (!items.isObject) return null
         val item = items.path(ITEM)
-        if (!item.isMissingNode && !item.isNull) {
-            return when {
-                item.isArray -> item.toList()
-                item.isObject -> listOf(item)
-                else -> null
-            }
-        }
-
         return when {
-            items.isArray -> items.toList()
-            items.isObject -> emptyList()
+            item.isArray -> item.toList()
+            item.isObject -> listOf(item)
             else -> null
         }
     }
@@ -148,10 +189,10 @@ class NaraIndustryMasterPayloadParser(
         when {
             isMissingNode || isNull -> null
             isString -> stringValue()
-            isNumber -> numberValue().toString()
             else -> null
         }
 
+    /** 나라장터 날짜 표현만 해석한다. 누락·알 수 없는 시각은 추정하지 않고 null로 남긴다. */
     private fun String?.toNaraDateTimeOrNull(): LocalDateTime? {
         if (isNullOrBlank()) return null
 
@@ -192,7 +233,6 @@ class NaraIndustryMasterPayloadParser(
         private const val ITEMS = "items"
         private const val ITEM = "item"
         private const val RESULT_CODE = "resultCode"
-        private const val RESULT_MSG = "resultMsg"
         private const val INDUSTRY_CODE = "indstrytyCd"
         private const val INDUSTRY_NAME = "indstrytyNm"
         private const val INDUSTRY_CLASSIFICATION_CODE = "indstrytyClsfcCd"
@@ -211,6 +251,20 @@ class NaraIndustryMasterPayloadParser(
         private const val INDUSTRY_CHANGED_AT = "indstrytyChgDt"
         private const val DEFAULT_CATEGORY_CODE = "ETC"
 
+        private val FIELD_LIMITS =
+            mapOf(
+                INDUSTRY_CODE to 20,
+                INDUSTRY_NAME to 200,
+                INDUSTRY_CLASSIFICATION_CODE to 20,
+                INDUSTRY_CLASSIFICATION_CODE_ALT to 20,
+                INDUSTRY_CLASSIFICATION_NAME to 100,
+                INDUSTRY_CLASSIFICATION_NAME_ALT to 100,
+                BASE_LAW_NAME to 200,
+                BASE_LAW_NAME_ALT to 200,
+                BASE_LAW_ARTICLE to 200,
+                BASE_LAW_ARTICLE_ALT to 200,
+                BASE_LAW_URL to 1000,
+            )
         private val SUCCESS_RESULT_CODES = setOf("00", "03")
         private val DATE_TIME_FORMATTERS =
             listOf(
