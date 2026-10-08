@@ -34,8 +34,10 @@ import java.time.OffsetDateTime
  */
 @Repository
 class IndustryMasterPersistenceAdapter(
-    private val dsl: DSLContext,
+    dsl: DSLContext,
 ) : IndustryMasterPort {
+    private val dsl = dsl.privateIndustryContext()
+
     /**
      * 업종 마스터 목록을 code 기준으로 저장하거나 갱신한다.
      *
@@ -58,6 +60,9 @@ class IndustryMasterPersistenceAdapter(
 
         // 관계 정규화와 공고 보강이 사용하는 코드순 잠금 순서에 맞춰 upsert도 정렬한다.
         val uniqueCommands = commands.associateBy { it.code }.values.sortedBy { it.code }
+        if (uniqueCommands.any { it.sourcePayloadId != null }) {
+            return saveSourceCommands(uniqueCommands, commands.size, savedAt)
+        }
         val existingRows = findExistingRowsIncludingDeleted(uniqueCommands.map { it.code })
         val deletedCodes = existingRows.filterValues { it.deletedAt != null }.keys
         val activeExistingCodes = existingRows.filterValues { it.deletedAt == null }.keys
@@ -176,6 +181,82 @@ class IndustryMasterPersistenceAdapter(
         return IndustrySearchReadModel(
             items = items,
             totalCount = items.size,
+        )
+    }
+
+    /** 기존 행은 코드순으로 잠그고 신규 코드 경합은 조건부 upsert로 최신 입력만 반영한다. */
+    private fun saveSourceCommands(
+        commands: List<IndustryMasterSaveCommand>,
+        requestedCount: Int,
+        savedAt: OffsetDateTime,
+    ): IndustryMasterSaveResult {
+        check(commands.all { it.sourcePayloadId != null && it.sourceFetchedAt != null })
+        check(commands.size == requestedCount)
+        findExistingRowsIncludingDeleted(commands.map { it.code })
+        val tuples =
+            commands.joinToString(",") {
+                "(?::text,?::text,?::text,?::text,?::text,?::text,?::text,?::text,?::text,?::boolean,?::timestamptz,?::timestamptz,?::bigint,?::timestamptz,?::boolean)"
+            }
+        val bindings: List<Any?> =
+            commands.flatMap {
+                listOf<Any?>(
+                    it.code,
+                    it.name,
+                    it.classificationCode,
+                    it.classificationName,
+                    it.baseLawName,
+                    it.baseLawArticle,
+                    it.baseLawUrl,
+                    it.relatedRegulation,
+                    it.includedLicenseText,
+                    it.isActive,
+                    it.registeredAt,
+                    it.changedAt,
+                    it.sourcePayloadId,
+                    it.sourceFetchedAt,
+                    it.includedLicenseTextValid,
+                )
+            } + listOf(savedAt, savedAt)
+        // 실제 RETURNING으로 삽입/수정을 구분해 새 코드 동시 삽입도 저장 성과로 과장하지 않는다.
+        val applied =
+            dsl.fetch(
+                """
+                WITH incoming(code,name,classification_code,classification_name,base_law_name,base_law_article,base_law_url,
+                    related_regulation,included_license_text,is_active,registered_at,changed_at,last_source_payload_id,source_fetched_at,text_valid)
+                AS (VALUES $tuples)
+                INSERT INTO industries (code,name,classification_code,classification_name,base_law_name,base_law_article,base_law_url,
+                    related_regulation,included_license_text,is_active,registered_at,changed_at,last_source_payload_id,source_fetched_at,created_at,updated_at)
+                SELECT code,name,classification_code,classification_name,base_law_name,base_law_article,base_law_url,
+                    related_regulation,included_license_text,is_active,registered_at,changed_at,last_source_payload_id,source_fetched_at,?::timestamptz,?::timestamptz
+                FROM incoming ORDER BY code
+                ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name,classification_code=EXCLUDED.classification_code,
+                    classification_name=EXCLUDED.classification_name,base_law_name=EXCLUDED.base_law_name,
+                    base_law_article=EXCLUDED.base_law_article,base_law_url=EXCLUDED.base_law_url,related_regulation=EXCLUDED.related_regulation,
+                    included_license_text=CASE WHEN (SELECT text_valid FROM incoming WHERE incoming.code=EXCLUDED.code)
+                        THEN EXCLUDED.included_license_text ELSE industries.included_license_text END,
+                    is_active=EXCLUDED.is_active,registered_at=EXCLUDED.registered_at,changed_at=EXCLUDED.changed_at,
+                    last_source_payload_id=EXCLUDED.last_source_payload_id,source_fetched_at=EXCLUDED.source_fetched_at,updated_at=EXCLUDED.updated_at
+                WHERE industries.deleted_at IS NULL AND (
+                    EXCLUDED.source_fetched_at > COALESCE(industries.source_fetched_at,industries.updated_at)
+                    OR (industries.last_source_payload_id IS NOT NULL AND EXCLUDED.source_fetched_at=industries.source_fetched_at
+                        AND EXCLUDED.last_source_payload_id>industries.last_source_payload_id)
+                )
+                RETURNING code,(xmax=0) AS inserted
+                """.trimIndent(),
+                *bindings.toTypedArray(),
+            )
+        val codes = applied.map { it.get("code", String::class.java)!! }.toSet()
+        val after = findExistingRowsIncludingDeleted(commands.map { it.code })
+        val deleted = commands.count { it.code !in codes && after[it.code]?.deletedAt != null }
+        if (codes.isNotEmpty()) syncCategoryMappings(commands.filter { it.code in codes }, savedAt)
+        val inserted = applied.count { it.get("inserted", Boolean::class.javaObjectType) == true }
+        return IndustryMasterSaveResult(
+            requestedCount,
+            inserted,
+            codes.size - inserted,
+            deleted,
+            codes.toList(),
+            commands.size - codes.size - deleted,
         )
     }
 

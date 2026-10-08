@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.application.service.bid.bidresult.job.BidNoticeResult
 import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.participationregion.job.BidNoticeParticipationRegionSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.purchaseitem.job.BidNoticePurchaseItemSourcePayloadJobPolicy
+import kr.co.mate.mate_api.application.service.industry.sourcepayload.job.IndustrySourcePayloadJobPolicy
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.config.properties.SourcePayloadProperties
 import org.assertj.core.api.Assertions.assertThat
@@ -37,6 +38,7 @@ class NaraSourcePayloadJobClaimServiceTest {
     private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(properties)
     private val baseAmountPolicy = BidNoticeBaseAmountSourcePayloadJobPolicy(properties)
     private val purchaseItemPolicy = BidNoticePurchaseItemSourcePayloadJobPolicy(properties)
+    private val industryPolicy = IndustrySourcePayloadJobPolicy(SourcePayloadProperties())
     private val bidResultPolicy = BidNoticeResultSourcePayloadJobPolicy(properties)
     private val policyRegistry =
         NaraSourcePayloadJobPolicyRegistry(
@@ -47,6 +49,7 @@ class NaraSourcePayloadJobClaimServiceTest {
                 baseAmountPolicy,
                 purchaseItemPolicy,
                 bidResultPolicy,
+                industryPolicy,
             ),
         )
     private val clock = Clock.fixed(Instant.parse("2026-07-13T01:00:00Z"), ZoneOffset.ofHours(9))
@@ -102,6 +105,7 @@ class NaraSourcePayloadJobClaimServiceTest {
                     baseAmountPolicy,
                     purchaseItemPolicy,
                     bidResultPolicy,
+                    industryPolicy,
                 ),
             )
         }.isInstanceOf(IllegalArgumentException::class.java)

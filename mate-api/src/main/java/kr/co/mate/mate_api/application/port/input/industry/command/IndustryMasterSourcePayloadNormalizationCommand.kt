@@ -3,7 +3,8 @@ package kr.co.mate.mate_api.application.port.input.industry.command
 import java.time.OffsetDateTime
 
 /**
- * 업종 원문 한 건에서 검증된 업종 마스터와 허용 관계를 함께 확정하는 요청이다.
+ * 업종 원문 한 건의 검증된 기본 정보를 원래 수집 시각과 연결해 저장하는 요청이다.
+ * 포함된 관계 관측은 이 기본 정보 처리에서 게시하지 않으며, 관계 반영은 FULL 회차 완료 검산이 담당한다.
  */
 data class IndustryMasterSourcePayloadNormalizationCommand(
     val sourcePayloadId: Long,
@@ -18,6 +19,7 @@ data class IndustryMasterSourcePayloadNormalizationCommand(
 data class IndustryMasterSourcePayloadNormalizationItem(
     val industry: IndustryMasterUpsertCommand,
     val inclusionRelations: List<IndustryInclusionRelationUpsertCommand>,
+    val includedLicenseTextValid: Boolean = true,
 )
 
 /**

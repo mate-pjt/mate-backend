@@ -202,13 +202,14 @@ class AdminBidNoticeSourceTracePersistenceAdapterTest {
     @DisplayName("각 source trace operation은 실제 원문과 Job의 operation 불일치를 C006으로 거부한다")
     fun findPage_eachActualOperationWithOperationMismatch_throwsInternalError(operation: NaraCollectionRunOperation) {
         val noticeId = insertNotice("TRACE-TEST-O-${operation.ordinal}")
-        val fixture = insertOperationTrace(operation, noticeId, "OP-MISMATCH")
         if (operation == NaraCollectionRunOperation.PURCHASE_ITEM || operation == NaraCollectionRunOperation.BID_RESULT) {
+            // Job INSERT가 지연 trigger event를 만들기 전에 불일치 fixture용 제약을 해제한다.
             jdbcTemplate.execute(
                 "ALTER TABLE nara_source_payload_processing_jobs " +
                     "DROP CONSTRAINT chk_nara_source_payload_jobs_payload_operation_pair",
             )
         }
+        val fixture = insertOperationTrace(operation, noticeId, "OP-MISMATCH")
         jdbcTemplate.update(
             "UPDATE nara_source_payload_processing_jobs SET collection_operation = ? WHERE id = ?",
             differentOperation(operation).name,

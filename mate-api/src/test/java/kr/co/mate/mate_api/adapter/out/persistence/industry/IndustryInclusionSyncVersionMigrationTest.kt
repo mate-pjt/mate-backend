@@ -357,7 +357,7 @@ class IndustryInclusionSyncVersionMigrationTest {
             ),
         )
 
-    private fun flyway(target: String? = null): Flyway {
+    private fun flyway(target: String? = "59"): Flyway {
         val configuration =
             Flyway
                 .configure()

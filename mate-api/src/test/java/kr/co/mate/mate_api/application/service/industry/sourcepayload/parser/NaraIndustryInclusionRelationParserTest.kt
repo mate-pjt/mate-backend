@@ -9,6 +9,22 @@ class NaraIndustryInclusionRelationParserTest {
     private val parser = NaraIndustryInclusionRelationParser()
 
     @Test
+    @DisplayName("공개 실패 결과 factory는 정상 빈 관계와 실패 보류를 구분한다")
+    fun publicFailureFactory_keepsFailedEmptyObservationDistinctFromSuccessfulEmpty() {
+        // 현재 production 호출자가 없는 공개 factory 계약이며 실제 parser 오류 위치 검증을 대신하지 않는다.
+        val reason = "관계 문법 검증 실패"
+        val failed = NaraIndustryInclusionRelationParseResult.failure(reason)
+        val successfulEmpty = parser.parse(null, SOURCE_CODE)
+
+        assertThat(failed.relations).isEmpty()
+        assertThat(successfulEmpty.relations).isEmpty()
+        assertThat(failed.isSuccess).isFalse()
+        assertThat(failed.errorMessage).isEqualTo(reason)
+        assertThat(successfulEmpty.isSuccess).isTrue()
+        assertThat(successfulEmpty.errorMessage).isNull()
+    }
+
+    @Test
     @DisplayName("null 또는 blank 원문은 관계가 없는 정상 결과다")
     fun parse_nullOrBlank_returnsEmptyRelations() {
         listOf<String?>(null, "", "   ").forEach { value ->
@@ -178,6 +194,33 @@ class NaraIndustryInclusionRelationParserTest {
                 assertThat(result.isSuccess).isFalse()
                 assertThat(result.relations).isEmpty()
             }
+    }
+
+    @Test
+    fun missingNames_useOnlySameRunBasicNamesAndCountEveryToken() {
+        val text = "[1^0001^^0003^],[2^0001^^0003^]"
+        val deferred = parser.parse(text, "0001")
+        assertThat(deferred.failures).hasSize(4)
+        assertThat(deferred.failures.map { it.groupIndex }).containsExactly(1, 1, 2, 2)
+        val resolved = parser.parse(text, "0001", mapOf("0001" to "업종A", "0003" to "업종B"))
+        assertThat(resolved.isSuccess).isTrue()
+        assertThat(resolved.resolvedNameCount).isEqualTo(4)
+        assertThat(resolved.relations).hasSize(1)
+        assertThat(resolved.relations.single().includedIndustryName).isEqualTo("업종B")
+        val partiallyResolved = parser.parse(text, "0001", mapOf("0001" to "업종A"))
+        assertThat(partiallyResolved.isSuccess).isFalse()
+        assertThat(partiallyResolved.resolvedNameCount).isEqualTo(2)
+        val laterMalformed = parser.parse("[1^0001^^0003^],[bad]", "0001", mapOf("0001" to "업종A", "0003" to "업종B"))
+        assertThat(laterMalformed.isSuccess).isFalse()
+        assertThat(laterMalformed.resolvedNameCount).isEqualTo(2)
+    }
+
+    @Test
+    fun explicitNames_areNotReplacedAndErrorsDoNotLeakCodes() {
+        val result = parser.parse("[1^0001^명시A^0003^명시B]", "0001", mapOf("0001" to "새A", "0003" to "새B"))
+        assertThat(result.relations.single().includedIndustryName).isEqualTo("명시B")
+        assertThat(result.resolvedNameCount).isZero()
+        assertThat(parser.parse("[1^SECRET^A^PRIVATE^B]", "0001").errorMessage).doesNotContain("SECRET", "PRIVATE")
     }
 
     private companion object {

@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.job.BidNoticeLi
 import kr.co.mate.mate_api.application.service.bid.bidresult.job.BidNoticeResultSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.purchaseitem.job.BidNoticePurchaseItemSourcePayloadJobPolicy
+import kr.co.mate.mate_api.application.service.industry.sourcepayload.job.IndustrySourcePayloadJobPolicy
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.config.properties.SourcePayloadProperties
 import org.assertj.core.api.Assertions.assertThat
@@ -39,6 +40,7 @@ class NaraSourcePayloadJobRecoveryServiceTest {
     private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(SourcePayloadProperties())
     private val baseAmountPolicy = BidNoticeBaseAmountSourcePayloadJobPolicy(SourcePayloadProperties())
     private val purchaseItemPolicy = BidNoticePurchaseItemSourcePayloadJobPolicy(SourcePayloadProperties())
+    private val industryPolicy = IndustrySourcePayloadJobPolicy(SourcePayloadProperties())
     private val bidResultPolicy = BidNoticeResultSourcePayloadJobPolicy(SourcePayloadProperties())
     private val policy =
         object : NaraSourcePayloadJobPolicy {
@@ -112,7 +114,15 @@ class NaraSourcePayloadJobRecoveryServiceTest {
             processingJobPort = port,
             policyRegistry =
                 NaraSourcePayloadJobPolicyRegistry(
-                    listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy, purchaseItemPolicy, bidResultPolicy),
+                    listOf(
+                        policy,
+                        bidNoticeListPolicy,
+                        licenseLimitPolicy,
+                        baseAmountPolicy,
+                        purchaseItemPolicy,
+                        bidResultPolicy,
+                        industryPolicy,
+                    ),
                 ),
             dispatcher = dispatcher,
             exhaustedFailureService =

@@ -16,9 +16,17 @@ import java.time.ZoneId
 /**
  * 업종 원문 ingest 흐름에서 사용하는 값 변환 확장 함수 모음이다.
  *
- * service는 처리 순서를 읽기 쉽게 유지하고, DTO/command/result 사이의 값 이동은 이 파일에서 담당한다.
+ * @receiver 검증된 접수 요청이며 body와 최초 수집 시각을 보존한다.
+ * @param zoneId 원래 순간을 보존할 표준 시간대
+ * @param jobId 같은 transaction에서 만든 공통 Job ID
+ * @param savedAt Clock이 공급한 접수 기록 시각
+ * @return 현재 Job과 연결할 불변 원문 저장 요청
  */
-fun IndustrySourcePayloadIngestCommand.toInsertCommand(zoneId: ZoneId): IndustrySourcePayloadInsertCommand =
+fun IndustrySourcePayloadIngestCommand.toInsertCommand(
+    zoneId: ZoneId,
+    jobId: Long,
+    savedAt: OffsetDateTime,
+): IndustrySourcePayloadInsertCommand =
     IndustrySourcePayloadInsertCommand(
         source = source,
         operation = operation,
@@ -27,10 +35,16 @@ fun IndustrySourcePayloadIngestCommand.toInsertCommand(zoneId: ZoneId): Industry
         payloadJson = payloadJson,
         fetchedAt = fetchedAt.toApplicationOffsetDateTime(zoneId),
         itemCount = payloadJson.calculateIndustryItemCount(),
+        processingJobId = jobId,
+        savedAt = savedAt,
+        syncRunId = syncRunId,
+        pageNo = pageNo,
     )
 
 /**
  * parser가 읽은 업종 item을 업종 마스터 저장 command로 변환한다.
+ * @receiver 기본 필드 검증을 통과한 한 항목
+ * @return 기본 업종 필드와 분류 목록. 관계 게시는 포함하지 않는다.
  */
 fun NaraIndustryMasterParsedItem.toUpsertCommand(): IndustryMasterUpsertCommand =
     IndustryMasterUpsertCommand(
@@ -54,7 +68,7 @@ fun NaraIndustryMasterParsedItem.toUpsertCommand(): IndustryMasterUpsertCommand 
  * @receiver 파서 검증이 끝난 한 원문의 item 목록
  * @param sourcePayloadId 먼저 저장한 원문 ID
  * @param sourceFetchedAt 저장 결과에 기록된 원래 수집 시각. 재전송 요청의 시각을 사용하지 않는다.
- * @return 기본 업종과 관계를 한 transaction에서 반영할 요청. 빈 목록은 처리할 item 없음이다.
+ * @return 원문 최신성을 확인해 기본 업종만 반영할 요청. 빈 목록은 저장 후보 없음이다.
  */
 fun List<NaraIndustryMasterParsedItem>.toNormalizationCommand(
     sourcePayloadId: Long,
@@ -67,6 +81,7 @@ fun List<NaraIndustryMasterParsedItem>.toNormalizationCommand(
             map { item ->
                 IndustryMasterSourcePayloadNormalizationItem(
                     industry = item.toUpsertCommand(),
+                    includedLicenseTextValid = item.includedLicenseTextValid,
                     inclusionRelations =
                         item.inclusionRelations.map { relation ->
                             IndustryInclusionRelationUpsertCommand(
@@ -83,6 +98,12 @@ fun List<NaraIndustryMasterParsedItem>.toNormalizationCommand(
 
 /**
  * 저장된 source payload 결과를 controller로 반환할 application result로 변환한다.
+ * @receiver 현재 Job 상태를 연결한 원문 조회 결과
+ * @param insertedCount 현재 시도에서 실제 삽입한 수. 과거 미상 중복 응답만 호환용 0이다.
+ * @param updatedCount 현재 시도에서 실제 갱신한 수
+ * @param skippedCount 현재 시도에서 삭제·최신성 보호로 저장하지 않은 수
+ * @param duplicate 같은 불변 원문을 이미 접수했는지 여부
+ * @return 처리 중 상태는 RECEIVED로 표현하는 접수 응답
  */
 fun IndustrySourcePayloadResult.toIngestResult(
     insertedCount: Int = 0,
@@ -101,6 +122,9 @@ fun IndustrySourcePayloadResult.toIngestResult(
         updatedCount = updatedCount,
         skippedCount = skippedCount,
         duplicate = duplicate,
+        processingJobId = processingJobId,
+        syncRunId = syncRunId,
+        pageNo = pageNo,
     )
 
 /**
@@ -108,7 +132,7 @@ fun IndustrySourcePayloadResult.toIngestResult(
  *
  * 실제 item 의미 해석은 parser가 담당하고, 이 함수는 snapshot metadata용 count만 계산한다.
  */
-private fun JsonNode.calculateIndustryItemCount(): Int {
+internal fun JsonNode.calculateIndustryItemCount(): Int {
     val items =
         path("response")
             .path("body")

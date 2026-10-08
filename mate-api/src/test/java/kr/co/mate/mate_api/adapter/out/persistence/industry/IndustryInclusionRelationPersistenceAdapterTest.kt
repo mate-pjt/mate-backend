@@ -213,8 +213,17 @@ class IndustryInclusionRelationPersistenceAdapterTest {
 
     private fun payload(time: OffsetDateTime): Long =
         jdbc.queryForObject(
-            """INSERT INTO industry_source_payloads (source, operation, request_key, request_params, payload_json, fetched_at, status)
-            VALUES ('NARA', 'getIndstrytyBaseLawrgltInfoList', ?, '{}'::jsonb, '{}'::jsonb, ?, 'PROCESSED') RETURNING id""",
+            """WITH j AS (
+                INSERT INTO nara_source_payload_processing_jobs(payload_type,request_key,status,processing_attempt_count,processed_at)
+                VALUES ('INDUSTRY_MASTER',gen_random_uuid()::text,'PROCESSED',1,CURRENT_TIMESTAMP) RETURNING id
+            ), r AS (
+                INSERT INTO industry_source_payloads(source,operation,request_key,request_params,payload_json,fetched_at,current_processing_job_id)
+                SELECT 'NARA','getIndstrytyBaseLawrgltInfoList',?,'{}'::jsonb,'{}'::jsonb,?,j.id FROM j RETURNING id,current_processing_job_id
+            ), l AS (
+                INSERT INTO industry_source_payload_job_links(processing_job_id,source_payload_id,origin,parser_contract_version,created_at,
+                    saved_master_item_count,deferred_relation_item_count,inserted_master_count,updated_master_count,skipped_deleted_master_count,skipped_stale_master_count)
+                SELECT current_processing_job_id,id,'INITIAL','industry-master-v2',CURRENT_TIMESTAMP,0,0,0,0,0,0 FROM r RETURNING source_payload_id
+            ) SELECT source_payload_id FROM l""",
             Long::class.java,
             "mat259-${UUID.randomUUID()}",
             time,

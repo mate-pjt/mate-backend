@@ -24,4 +24,8 @@ data class IndustryMasterSaveCommand(
     val changedAt: OffsetDateTime?,
     /** 업종과 연결할 Mate 화면용 대분류 코드 목록이다. */
     val categoryCodes: List<String>,
+    val sourcePayloadId: Long? = null,
+    val sourceFetchedAt: OffsetDateTime? = null,
+    /** 비문자 관계 필드면 기존 문자열 근거를 지우지 않는다. */
+    val includedLicenseTextValid: Boolean = true,
 )
