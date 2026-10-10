@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.industry
 
+import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterSourcePayloadNormalizationCommand
 import kr.co.mate.mate_api.application.port.input.industry.command.IndustryMasterUpsertCommand
 import kr.co.mate.mate_api.application.port.out.industry.IndustryMasterPort
 import kr.co.mate.mate_api.application.port.out.industry.result.IndustryMasterSaveResult
@@ -17,6 +18,27 @@ class IndustryMasterWriter(
     private val industryMasterPort: IndustryMasterPort,
     private val clock: Clock,
 ) {
+    /**
+     * 검증된 원문의 기본 정보에 원래 수집 시각과 근거 ID를 연결한다.
+     * @param command 기본 정보 후보. 관계 관측은 여기서 저장하지 않는다.
+     * @return 실제 저장·최신성/삭제 skip 집계
+     * @throws MateException 원문 ID 또는 기본 항목이 유효하지 않으면 저장하지 않는다.
+     */
+    fun saveSource(command: IndustryMasterSourcePayloadNormalizationCommand): IndustryMasterSaveResult {
+        if (command.sourcePayloadId <= 0) throw MateException(IndustryErrorCode.INDUSTRY_PROCESSING_HISTORY_INVALID)
+        command.items.forEach { validate(it.industry) }
+        return industryMasterPort.saveAll(
+            command.items.map {
+                it.industry.toSaveCommand(clock.zone).copy(
+                    sourcePayloadId = command.sourcePayloadId,
+                    sourceFetchedAt = command.sourceFetchedAt,
+                    includedLicenseTextValid = it.includedLicenseTextValid,
+                )
+            },
+            OffsetDateTime.now(clock),
+        )
+    }
+
     fun saveAll(commands: List<IndustryMasterUpsertCommand>): IndustryMasterSaveResult {
         if (commands.isEmpty()) return IndustryMasterSaveResult.empty()
 

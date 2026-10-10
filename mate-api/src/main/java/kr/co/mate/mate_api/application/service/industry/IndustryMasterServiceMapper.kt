@@ -45,6 +45,8 @@ fun IndustryMasterUpsertCommand.toSaveCommand(zoneId: ZoneId): IndustryMasterSav
 
 /**
  * persistence 저장 결과를 use case 호출자에게 반환할 결과로 변환한다.
+ * @receiver 실제 DB 저장과 삭제·최신성 제외 집계
+ * @return requested 수와 실제 성과를 구분한 기본 업종 처리 결과
  */
 fun IndustryMasterSaveResult.toUpsertResult(): IndustryMasterUpsertResult =
     IndustryMasterUpsertResult(
@@ -52,6 +54,7 @@ fun IndustryMasterSaveResult.toUpsertResult(): IndustryMasterUpsertResult =
         insertedCount = insertedCount,
         updatedCount = updatedCount,
         skippedDeletedCount = skippedDeletedCount,
+        skippedStaleCount = skippedStaleCount,
     )
 
 /**

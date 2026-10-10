@@ -17,6 +17,13 @@ import java.time.OffsetDateTime
 class BidNoticeLicenseLimitInclusionSnapshotWriter(
     private val dsl: DSLContext,
 ) {
+    /**
+     * 호출자 transaction에서 공고의 요구 업종을 제한 코드로 조회해 명시된 허용 업종 근거만 고정한다.
+     * @param requirementIds 현재 반영할 공고 요구 행. empty는 변경할 요구 없음이다.
+     * @param synchronizedAt snapshot 저장·비활성화에 사용하는 처리 시각
+     * @return 처리 요구 수와 활성 마스터/구 업종 호환 근거 수, 변경된 snapshot 수
+     * @throws MateException 요구 행이 누락되거나 저장 결과가 일치하지 않을 때
+     */
     fun synchronize(
         requirementIds: Collection<Long>,
         synchronizedAt: OffsetDateTime,
@@ -32,6 +39,7 @@ class BidNoticeLicenseLimitInclusionSnapshotWriter(
             )
         }
 
+        // 요구 A를 제한 코드로 조회해 A→B만 보강한다. B를 요구한다고 A를 역으로 추가하지 않는다.
         val sourceIndustryIds = lockSourceIndustries(requirements.mapNotNull(Requirement::sourceIndustryCode).distinct())
         val relations = findActiveRelations(sourceIndustryIds)
         val includedIndustries =
@@ -41,6 +49,7 @@ class BidNoticeLicenseLimitInclusionSnapshotWriter(
                     .map(Relation::industryCode)
                     .distinct(),
             )
+        // 현재 마스터가 없는 허용 코드도 원문 코드·이름으로 남기고 처리 당시 근거를 고정한다.
         val existing = lockExistingSnapshots(distinctRequirementIds)
         val activeByKey = existing.filter { it.deletedAt == null }.associateBy(Snapshot::key)
         val latestDeletedByKey =
@@ -111,7 +120,7 @@ class BidNoticeLicenseLimitInclusionSnapshotWriter(
                 )
             }
 
-    /** Slice 1과 동일한 코드 오름차순으로 기준 업종을 잠가 관계 버전 혼합을 막는다. */
+    /** 업종 정규화와 같은 코드 오름차순으로 제한 업종을 잠가 관계 버전 혼합과 역순 잠금 경합을 막는다. */
     private fun lockSourceIndustries(codes: List<String>): Map<String, Long> {
         if (codes.isEmpty()) return emptyMap()
         return dsl

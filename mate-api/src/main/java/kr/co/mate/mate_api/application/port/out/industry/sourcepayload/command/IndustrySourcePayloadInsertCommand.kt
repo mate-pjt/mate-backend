@@ -16,4 +16,9 @@ data class IndustrySourcePayloadInsertCommand(
     val payloadJson: JsonNode,
     val fetchedAt: OffsetDateTime,
     val itemCount: Int,
+    val processingJobId: Long,
+    val savedAt: OffsetDateTime,
+    val syncRunId: Long? = null,
+    val pageNo: Int? = null,
+    val contentHash: String? = null,
 )

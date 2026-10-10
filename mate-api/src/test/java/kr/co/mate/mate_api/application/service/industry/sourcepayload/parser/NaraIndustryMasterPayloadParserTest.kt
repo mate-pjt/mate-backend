@@ -63,11 +63,11 @@ class NaraIndustryMasterPayloadParserTest {
     }
 
     @Test
-    @DisplayName("items가 없으면 빈 성공 batch로 파싱된다")
-    fun parse_missingItems_returnsEmptySuccess() {
+    @DisplayName("null items는 정상 빈 페이지로 처리하지 않는다")
+    fun parse_missingItems_returnsBatchFailure() {
         val result = parser.parse(validPayload(itemsJson = "null"))
 
-        assertThat(result.isSuccess).isTrue()
+        assertThat(result.isSuccess).isFalse()
         assertThat(result.parsedItems).isEmpty()
         assertThat(result.itemCount).isZero()
     }
@@ -92,8 +92,8 @@ class NaraIndustryMasterPayloadParserTest {
         assertThat(result.parsedItems).isEmpty()
         assertThat(result.batchFailure?.errorCode).isEqualTo(NaraIndustryMasterParseErrorCode.NARA_RESULT_ERROR)
         assertThat(result.batchFailure?.errorField).isEqualTo("response.header.resultCode")
-        assertThat(result.batchFailure?.errorMessage).contains("resultCode=99")
-        assertThat(result.batchFailure?.errorMessage).contains("SERVICE ERROR")
+        assertThat(result.batchFailure?.errorMessage).doesNotContain("99")
+        assertThat(result.batchFailure?.errorMessage).doesNotContain("SERVICE ERROR")
     }
 
     @Test
@@ -103,8 +103,9 @@ class NaraIndustryMasterPayloadParserTest {
 
         assertThat(result.isSuccess).isFalse()
         assertThat(result.parsedItems).isEmpty()
-        assertThat(result.batchFailure?.errorCode).isEqualTo(NaraIndustryMasterParseErrorCode.ITEM_NOT_OBJECT)
-        assertThat(result.batchFailure?.errorField).isEqualTo("items[0]")
+        assertThat(result.batchFailure).isNull()
+        assertThat(result.itemFailures.single().errorCode).isEqualTo(NaraIndustryMasterParseErrorCode.ITEM_NOT_OBJECT)
+        assertThat(result.itemFailures.single().errorField).isEqualTo("items")
     }
 
     @Test
@@ -114,8 +115,9 @@ class NaraIndustryMasterPayloadParserTest {
 
         assertThat(result.isSuccess).isFalse()
         assertThat(result.parsedItems).isEmpty()
-        assertThat(result.batchFailure?.errorCode).isEqualTo(NaraIndustryMasterParseErrorCode.MISSING_INDUSTRY_CODE)
-        assertThat(result.batchFailure?.errorField).isEqualTo("indstrytyCd")
+        assertThat(result.batchFailure).isNull()
+        assertThat(result.itemFailures.single().errorCode).isEqualTo(NaraIndustryMasterParseErrorCode.MISSING_INDUSTRY_CODE)
+        assertThat(result.itemFailures.single().errorField).isEqualTo("indstrytyCd")
     }
 
     @Test
@@ -138,7 +140,8 @@ class NaraIndustryMasterPayloadParserTest {
 
         assertThat(result.isSuccess).isFalse()
         assertThat(result.itemCount).isEqualTo(2)
-        assertThat(result.batchFailure?.errorCode).isEqualTo(NaraIndustryMasterParseErrorCode.MISSING_INDUSTRY_CODE)
+        assertThat(result.batchFailure).isNull()
+        assertThat(result.itemFailures.single().errorCode).isEqualTo(NaraIndustryMasterParseErrorCode.MISSING_INDUSTRY_CODE)
     }
 
     @Test
@@ -148,8 +151,83 @@ class NaraIndustryMasterPayloadParserTest {
 
         assertThat(result.isSuccess).isFalse()
         assertThat(result.parsedItems).isEmpty()
-        assertThat(result.batchFailure?.errorCode).isEqualTo(NaraIndustryMasterParseErrorCode.MISSING_INDUSTRY_NAME)
-        assertThat(result.batchFailure?.errorField).isEqualTo("indstrytyNm")
+        assertThat(result.batchFailure).isNull()
+        assertThat(result.itemFailures.single().errorCode).isEqualTo(NaraIndustryMasterParseErrorCode.MISSING_INDUSTRY_NAME)
+        assertThat(result.itemFailures.single().errorField).isEqualTo("indstrytyNm")
+    }
+
+    @Test
+    fun mixedItems_keepValidBasicInfoAndRelationFailurePositions() {
+        val result =
+            parser.parse(
+                validPayload(
+                    itemsJson = """[
+            {"indstrytyCd":"0001","indstrytyNm":"업종A"},
+            {"indstrytyNm":"누락"},
+            {"indstrytyCd":"0003","indstrytyNm":"업종B","inclsnLcns":"[1^0001^^0003^]"},
+            false
+        ]""",
+                ),
+            )
+        assertThat(result.itemCount).isEqualTo(4)
+        assertThat(result.parsedItems.map { it.code }).containsExactly("0001", "0003")
+        assertThat(result.failedItemCount).isEqualTo(3)
+        assertThat(result.deferredRelationItemCount).isEqualTo(1)
+        assertThat(result.itemFailures.filter { it.scope == "RELATION" }.map { it.groupIndex }).containsExactly(1, 1)
+        assertThat(result.parsedItems.last().relationDeferred).isTrue()
+        assertThat(result.parsedItems.last().inclusionRelations).isEmpty()
+    }
+
+    @Test
+    fun duplicateCodes_failBothPositionsAndPreserveUnrelatedItem() {
+        val result =
+            parser.parse(
+                validPayload(
+                    itemsJson = """[
+            {"indstrytyCd":"0001","indstrytyNm":"A"},
+            {"indstrytyCd":"0001","indstrytyNm":"A"},
+            {"indstrytyCd":"0002","indstrytyNm":"B"}
+        ]""",
+                ),
+            )
+        assertThat(result.parsedItems.map { it.code }).containsExactly("0002")
+        assertThat(result.itemFailures.map { it.itemIndex }).containsExactly(0, 1)
+        assertThat(result.itemFailures.map { it.errorCode }).containsOnly(NaraIndustryMasterParseErrorCode.DUPLICATE_INDUSTRY_CODE)
+    }
+
+    @Test
+    fun nonStringRelations_areDeferredAndCannotClearStoredText() {
+        listOf("[]", "{}", "1", "true").forEach { relation ->
+            val result = parser.parse(validPayload(itemsJson = """[{"indstrytyCd":"0001","indstrytyNm":"A","inclsnLcns":$relation}]"""))
+            assertThat(result.parsedItems.single().includedLicenseTextValid).isFalse()
+            assertThat(result.parsedItems.single().relationDeferred).isTrue()
+            assertThat(result.failedItemCount).isEqualTo(1)
+        }
+    }
+
+    @Test
+    fun malformedItems_areNotEmptySuccess() {
+        listOf("null", "{}", "\"bad\"", """{"item":null}""").forEach { items ->
+            assertThat(parser.parse(validPayload(itemsJson = items)).batchFailure).isNotNull()
+        }
+        listOf("[]", """{"item":[]}""").forEach { items ->
+            assertThat(parser.parse(validPayload(itemsJson = items)).isSuccess).isTrue()
+        }
+    }
+
+    @Test
+    fun fieldLength_isIsolatedBeforeDatabaseWrite() {
+        val result =
+            parser.parse(
+                validPayload(
+                    itemsJson = """[
+            {"indstrytyCd":"${"x".repeat(21)}","indstrytyNm":"A"},
+            {"indstrytyCd":"0002","indstrytyNm":"B"}
+        ]""",
+                ),
+            )
+        assertThat(result.parsedItems.map { it.code }).containsExactly("0002")
+        assertThat(result.itemFailures.single().errorCode).isEqualTo(NaraIndustryMasterParseErrorCode.INVALID_FIELD)
     }
 
     private fun validPayload(

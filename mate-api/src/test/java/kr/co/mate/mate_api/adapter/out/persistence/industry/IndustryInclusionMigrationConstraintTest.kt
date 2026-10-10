@@ -11,12 +11,15 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.context.ActiveProfiles
 import java.util.UUID
 
 @SpringBootTest
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
+// TRUNCATE CASCADE가 업종 seed까지 지우므로 다음 클래스가 이 DB를 재사용하지 않게 한다.
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IndustryInclusionMigrationConstraintTest {
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
@@ -209,11 +212,17 @@ class IndustryInclusionMigrationConstraintTest {
         requireNotNull(
             jdbcTemplate.queryForObject(
                 """
-                INSERT INTO industry_source_payloads (
-                    source, operation, request_key, request_params, payload_json, fetched_at, status
-                ) VALUES ('NARA', 'getIndstrytyBaseLawrgltInfoList', ?, '{}'::jsonb, '{}'::jsonb,
-                          CURRENT_TIMESTAMP, 'PROCESSED')
-                RETURNING id
+                    WITH j AS (
+                    INSERT INTO nara_source_payload_processing_jobs(payload_type,request_key,status,processing_attempt_count,processed_at)
+                    VALUES ('INDUSTRY_MASTER',gen_random_uuid()::text,'PROCESSED',1,CURRENT_TIMESTAMP) RETURNING id
+                ), r AS (
+                    INSERT INTO industry_source_payloads(source,operation,request_key,request_params,payload_json,fetched_at,current_processing_job_id)
+                    SELECT 'NARA','getIndstrytyBaseLawrgltInfoList',?,'{}'::jsonb,'{}'::jsonb,CURRENT_TIMESTAMP,j.id FROM j RETURNING id,current_processing_job_id
+                ), l AS (
+                    INSERT INTO industry_source_payload_job_links(processing_job_id,source_payload_id,origin,parser_contract_version,created_at,
+                        saved_master_item_count,deferred_relation_item_count,inserted_master_count,updated_master_count,skipped_deleted_master_count,skipped_stale_master_count)
+                    SELECT current_processing_job_id,id,'INITIAL','industry-master-v2',CURRENT_TIMESTAMP,0,0,0,0,0,0 FROM r RETURNING source_payload_id
+                ) SELECT source_payload_id FROM l
                 """.trimIndent(),
                 Long::class.java,
                 "migration-industry-${UUID.randomUUID()}",

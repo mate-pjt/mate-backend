@@ -12,4 +12,5 @@ enum class NaraSourcePayloadType {
     BASE_AMOUNT,
     PURCHASE_ITEM,
     BID_RESULT,
+    INDUSTRY_MASTER,
 }

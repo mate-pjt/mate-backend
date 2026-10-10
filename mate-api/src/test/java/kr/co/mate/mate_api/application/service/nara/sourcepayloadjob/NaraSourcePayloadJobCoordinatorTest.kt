@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.application.service.bid.bidresult.job.BidNoticeResult
 import kr.co.mate.mate_api.application.service.bid.licenselimit.job.BidNoticeLicenseLimitSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.participationregion.job.BidNoticeParticipationRegionSourcePayloadJobPolicy
 import kr.co.mate.mate_api.application.service.bid.purchaseitem.job.BidNoticePurchaseItemSourcePayloadJobPolicy
+import kr.co.mate.mate_api.application.service.industry.sourcepayload.job.IndustrySourcePayloadJobPolicy
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
 import kr.co.mate.mate_api.global.config.properties.SourcePayloadProperties
@@ -52,10 +53,11 @@ class NaraSourcePayloadJobCoordinatorTest {
     private val licenseLimitPolicy = BidNoticeLicenseLimitSourcePayloadJobPolicy(properties)
     private val baseAmountPolicy = BidNoticeBaseAmountSourcePayloadJobPolicy(properties)
     private val purchaseItemPolicy = BidNoticePurchaseItemSourcePayloadJobPolicy(properties)
+    private val industryPolicy = IndustrySourcePayloadJobPolicy(SourcePayloadProperties())
     private val bidResultPolicy = BidNoticeResultSourcePayloadJobPolicy(properties)
     private val policyRegistry =
         NaraSourcePayloadJobPolicyRegistry(
-            listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy, purchaseItemPolicy, bidResultPolicy),
+            listOf(policy, bidNoticeListPolicy, licenseLimitPolicy, baseAmountPolicy, purchaseItemPolicy, bidResultPolicy, industryPolicy),
         )
 
     @Test
@@ -214,6 +216,7 @@ class NaraSourcePayloadJobCoordinatorTest {
                     BaseAmountNoopHandler,
                     PurchaseItemNoopHandler,
                     BidResultNoopHandler,
+                    IndustryNoopHandler,
                 ),
                 policyRegistry,
             )
@@ -296,6 +299,17 @@ class NaraSourcePayloadJobCoordinatorTest {
 
     private data object BidResultNoopHandler : NaraSourcePayloadJobHandler {
         override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.BID_RESULT
+
+        override fun prepare(claim: NaraSourcePayloadJobClaimResult): NaraSourcePayloadJobPreparedResult = error("호출되지 않습니다.")
+
+        override fun finalize(
+            claim: NaraSourcePayloadJobClaimResult,
+            preparedResult: NaraSourcePayloadJobPreparedResult,
+        ): Boolean = error("호출되지 않습니다.")
+    }
+
+    private data object IndustryNoopHandler : NaraSourcePayloadJobHandler {
+        override val payloadType: NaraSourcePayloadType = NaraSourcePayloadType.INDUSTRY_MASTER
 
         override fun prepare(claim: NaraSourcePayloadJobClaimResult): NaraSourcePayloadJobPreparedResult = error("호출되지 않습니다.")
 

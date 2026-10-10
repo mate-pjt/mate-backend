@@ -42,6 +42,7 @@ class NaraRangeWriteLinkagePersistenceAdapter(
                 .where(j.ID.eq(jobId))
                 .fetchOne(j.PAYLOAD_TYPE) ?: return null
         val type = storedEnum<NaraSourcePayloadType>(typeName)
+        if (type == NaraSourcePayloadType.INDUSTRY_MASTER) return industryRouting(jobId)
         if (type != NaraSourcePayloadType.BID_NOTICE_LIST) return detailRouting(jobId, type)
         val r = BID_NOTICE_SOURCE_PAYLOADS
         val rows =
@@ -137,6 +138,21 @@ class NaraRangeWriteLinkagePersistenceAdapter(
                 .where(j.ID.eq(jobId))
                 .fetchOne(j.PAYLOAD_TYPE) ?: return null
         val typeSelected = storedEnum<NaraSourcePayloadType>(typeName)
+        if (typeSelected == NaraSourcePayloadType.INDUSTRY_MASTER) {
+            val route = industryRouting(jobId) ?: return null
+            val row = dsl.selectFrom(j).where(j.ID.eq(jobId)).fetchOne() ?: invalid()
+            return NaraRangeJobWriteLink(
+                jobId,
+                null,
+                typeSelected,
+                null,
+                route.sourcePayloadId,
+                null,
+                null,
+                row.pageNo,
+                row.itemCount ?: invalid(),
+            )
+        }
         if (typeSelected != NaraSourcePayloadType.BID_NOTICE_LIST) return detailJob(jobId, typeSelected)
         val r = BID_NOTICE_SOURCE_PAYLOADS
         val rows =
@@ -198,6 +214,37 @@ class NaraRangeWriteLinkagePersistenceAdapter(
         )
     }
 
+    /** 업종은 공고 run으로 가장하지 않고 전용 link와 current 원문 소속을 직접 대조한다. */
+    private fun industryRouting(jobId: Long): NaraRangeJobRoutingFacts? {
+        val row =
+            dsl.fetchOne(
+                """SELECT j.payload_type,j.collection_run_id,j.collection_operation,j.business_type,j.query_type,j.deleted_at,j.item_count,
+                r.id AS payload_id,r.current_processing_job_id,r.item_count AS raw_count
+                FROM nara_source_payload_processing_jobs j
+                LEFT JOIN industry_source_payload_job_links l ON l.processing_job_id=j.id
+                LEFT JOIN industry_source_payloads r ON r.id=l.source_payload_id WHERE j.id=?""",
+                jobId,
+            ) ?: return null
+        if (row.get("payload_type", String::class.java) != "INDUSTRY_MASTER" ||
+            listOf("collection_run_id", "collection_operation", "business_type", "query_type", "deleted_at").any { row.get(it) != null } ||
+            row.get("payload_id") == null ||
+            row.get("current_processing_job_id", Long::class.javaObjectType) != jobId ||
+            row.get("item_count", Int::class.javaObjectType) != row.get("raw_count", Int::class.javaObjectType)
+        ) {
+            invalid()
+        }
+        return NaraRangeJobRoutingFacts(
+            jobId,
+            null,
+            NaraSourcePayloadType.INDUSTRY_MASTER,
+            null,
+            row.get("payload_id", Long::class.javaObjectType),
+            null,
+            null,
+            false,
+        )
+    }
+
     /** 상세 전용 물리 원문을 읽으며 요청 문자열로 테이블을 선택하지 않는다. null 숫자는 boxed 형식 그대로 보존한다. */
     private fun detailRaw(
         jobId: Long,
@@ -210,7 +257,7 @@ class NaraRangeWriteLinkagePersistenceAdapter(
                 NaraSourcePayloadType.BASE_AMOUNT -> "bid_notice_base_amount_source_payloads"
                 NaraSourcePayloadType.PURCHASE_ITEM -> "bid_notice_purchase_item_source_payloads"
                 NaraSourcePayloadType.BID_RESULT -> "bid_notice_result_source_payloads"
-                NaraSourcePayloadType.BID_NOTICE_LIST -> invalid()
+                NaraSourcePayloadType.BID_NOTICE_LIST, NaraSourcePayloadType.INDUSTRY_MASTER -> invalid()
             }
         val id = DSL.field(DSL.name(name, "id"), Long::class.javaObjectType)
         val job = DSL.field(DSL.name(name, "processing_job_id"), Long::class.javaObjectType)
