@@ -33,6 +33,8 @@ data class IndustryMasterSyncRunResponse(
     val addedRelationCount: Int?,
     val updatedRelationCount: Int?,
     val deactivatedRelationCount: Int?,
+    /** 채택한 방향 관계 수. 미검산/구이력도 키를 생략하지 않고 null로 직렬화한다. */
+    val acceptedRelationPairCount: Int?,
 )
 
 /**
@@ -61,4 +63,5 @@ fun IndustryMasterSyncRunResult.toResponse(): IndustryMasterSyncRunResponse =
         addedRelationCount = addedRelationCount,
         updatedRelationCount = updatedRelationCount,
         deactivatedRelationCount = deactivatedRelationCount,
+        acceptedRelationPairCount = acceptedRelationPairCount,
     )

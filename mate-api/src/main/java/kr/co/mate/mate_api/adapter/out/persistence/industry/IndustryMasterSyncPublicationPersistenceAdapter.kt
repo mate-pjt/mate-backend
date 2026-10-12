@@ -66,9 +66,9 @@ class IndustryMasterSyncPublicationPersistenceAdapter(
             dsl
                 .fetch(
                     """WITH RECURSIVE applied_chain AS (
-            SELECT id,previous_applied_run_id FROM industry_master_sync_runs WHERE id=? AND status='APPLIED'
+            SELECT id,previous_applied_run_id FROM industry_master_sync_runs WHERE id=? AND status IN ('APPLIED','PARTIALLY_APPLIED')
             UNION ALL SELECT r.id,r.previous_applied_run_id FROM industry_master_sync_runs r
-            JOIN applied_chain p ON r.id=p.previous_applied_run_id WHERE r.status='APPLIED'
+            JOIN applied_chain p ON r.id=p.previous_applied_run_id WHERE r.status IN ('APPLIED','PARTIALLY_APPLIED')
             ) SELECT id FROM applied_chain""",
                     baseline,
                 ).map { it.get("id", Long::class.javaObjectType)!! }

@@ -179,6 +179,36 @@ class IndustrySourcePayloadProcessingSecurityTest {
         verifyNoInteractions(query, recovery)
     }
 
+    @Test fun validationRevisionForwardsExactLongAndRejectsCoercionBeforeUseCase() {
+        for (revision in listOf(0L, Long.MAX_VALUE)) {
+            Mockito
+                .doReturn(IndustrySourcePayloadFailuresResult(emptyList(), null))
+                .`when`(query)
+                .failures(17, 90, null, 50, revision)
+            mvc
+                .perform(
+                    get("$BASE/17/processing-attempts/90/failures")
+                        .header("Authorization", "Bearer synthetic-internal-token")
+                        .param("validationRevision", revision.toString()),
+                ).andExpect(status().isOk)
+            Mockito.verify(query).failures(17, 90, null, 50, revision)
+        }
+        Mockito.clearInvocations(query)
+        for (invalid in listOf("", "-1", "+1", "1.0", "true", "1e2", "9223372036854775808", " 1", "١")) {
+            val response =
+                mvc
+                    .perform(
+                        get("$BASE/17/processing-attempts/90/failures")
+                            .header("Authorization", "Bearer synthetic-internal-token")
+                            .param("validationRevision", invalid),
+                    ).andExpect(status().isBadRequest)
+                    .andReturn()
+                    .response
+            assertThat(mapper.readTree(response.contentAsString).path("code").stringValue()).isEqualTo("I004")
+        }
+        verifyNoInteractions(query, recovery)
+    }
+
     private companion object {
         const val BASE = "/internal/v1/nara/industry-master/source-payloads"
     }

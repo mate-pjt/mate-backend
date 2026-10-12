@@ -111,10 +111,12 @@ class IndustryMasterSyncRunControllerTest {
             "addedRelationCount",
             "updatedRelationCount",
             "deactivatedRelationCount",
+            "acceptedRelationPairCount",
         )
         assertThat(result.path("totalCount").isNull).isTrue()
         assertThat(result.path("missingPageCount").isNull).isTrue()
         assertThat(result.path("finalUnresolvedItemCount").isNull).isTrue()
+        assertThat(result.path("acceptedRelationPairCount").isNull).isTrue()
         assertThat(result.path("sourcePayloadCount").intValue()).isZero()
     }
 

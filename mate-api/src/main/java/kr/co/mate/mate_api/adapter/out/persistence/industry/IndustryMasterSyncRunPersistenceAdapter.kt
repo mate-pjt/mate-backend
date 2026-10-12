@@ -35,8 +35,8 @@ class IndustryMasterSyncRunPersistenceAdapter(
     override fun latestAppliedRunId(): Long? {
         val rows =
             dsl.fetch(
-                """SELECT r.id FROM industry_master_sync_runs r WHERE r.status='APPLIED'
-            AND NOT EXISTS (SELECT 1 FROM industry_master_sync_runs n WHERE n.previous_applied_run_id=r.id AND n.status='APPLIED') LIMIT 2""",
+                """SELECT r.id FROM industry_master_sync_runs r WHERE r.status IN ('APPLIED','PARTIALLY_APPLIED')
+            AND NOT EXISTS (SELECT 1 FROM industry_master_sync_runs n WHERE n.previous_applied_run_id=r.id AND n.status IN ('APPLIED','PARTIALLY_APPLIED')) LIMIT 2""",
             )
         if (rows.size > 1) invalid()
         return rows.singleOrNull()?.get("id", Long::class.javaObjectType)
@@ -176,10 +176,10 @@ class IndustryMasterSyncRunPersistenceAdapter(
         val changed =
             dsl.execute(
                 """UPDATE industry_master_sync_runs SET status=?,validation_revision=?,
-            parser_contract_version='industry-master-v2',manifest_digest=?,final_unresolved_item_count=?,
+            parser_contract_version='industry-master-v3',manifest_digest=?,final_unresolved_item_count=?,
             final_deferred_relation_item_count=?,resolved_name_count=?,added_relation_count=?,updated_relation_count=?,
-            deactivated_relation_count=?,updated_at=?::timestamptz,validated_at=?::timestamptz,applied_at=?::timestamptz
-            WHERE id=? AND status<>'APPLIED'""",
+            deactivated_relation_count=?,accepted_relation_pair_count=?,updated_at=?::timestamptz,validated_at=?::timestamptz,applied_at=?::timestamptz
+            WHERE id=? AND status NOT IN ('APPLIED','PARTIALLY_APPLIED')""",
                 validation.status,
                 validation.revision,
                 validation.manifestDigest,
@@ -189,9 +189,10 @@ class IndustryMasterSyncRunPersistenceAdapter(
                 validation.added,
                 validation.updated,
                 validation.deactivated,
+                validation.accepted,
                 at,
                 at,
-                at.takeIf { validation.status == "APPLIED" },
+                at.takeIf { validation.status == "APPLIED" || validation.status == "PARTIALLY_APPLIED" },
                 id,
             )
         if (changed != 1) invalid()
@@ -235,6 +236,7 @@ class IndustryMasterSyncRunPersistenceAdapter(
             get("added_relation_count", Int::class.javaObjectType),
             get("updated_relation_count", Int::class.javaObjectType),
             get("deactivated_relation_count", Int::class.javaObjectType),
+            get("accepted_relation_pair_count", Int::class.javaObjectType),
         )
 
     private fun invalid(): Nothing = throw MateException(IndustryErrorCode.INDUSTRY_PROCESSING_HISTORY_INVALID)

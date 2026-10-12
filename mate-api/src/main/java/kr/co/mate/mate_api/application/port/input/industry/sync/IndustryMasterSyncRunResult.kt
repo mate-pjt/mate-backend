@@ -1,6 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.industry.sync
 
-/** 같은 등록 key는 최초 회차와 당시 적용 baseline을 반환한다. null baseline은 첫 FULL 게시 이전이다. */
+/** 같은 등록 key는 최초 회차와 당시 적용 baseline을 반환한다. null baseline은 첫 전체·부분 게시 이전이다. */
 data class IndustryMasterSyncRunRegistrationResult(
     val syncRunId: Long,
     val producerRunKey: String,
@@ -28,4 +28,6 @@ data class IndustryMasterSyncRunResult(
     val addedRelationCount: Int?,
     val updatedRelationCount: Int?,
     val deactivatedRelationCount: Int?,
+    /** 채택한 고유 방향 관계 수. 미검산·기본/DB 차단·과거 v2 결과는 미상이므로 null이다. */
+    val acceptedRelationPairCount: Int? = null,
 )

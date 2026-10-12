@@ -10,10 +10,10 @@ interface IndustryMasterSyncPublicationPort {
     /**
      * 관측 source와 모든 기존 활성 source를 코드순으로 조회하고 관계 이력을 읽는다.
      * @param observations 한 회차의 검증된 관측. empty도 기존 전체 관계와 대조한다.
-     * @param baseline 등록 당시 APPLIED 회차. null이면 입증된 이전 삭제 회차가 없다.
+     * @param baseline 등록 당시 전체·부분 게시 회차. null이면 입증된 이전 삭제 회차가 없다.
      * @param lock true이면 V59/run/Job/raw를 잠근 호출자 TX에서 source→관계 순으로 잠근다.
      * false는 TX 밖 준비 조회이며 게시 직전 다시 확인해야 한다.
-     * @return 현재 활성 행, 없는/삭제된 source, 현재 baseline의 APPLIED 선행 이력으로 입증되지 않은 deleted-only 쌍
+     * @return 현재 활성 행, 없는/삭제된 source, 현재 baseline의 전체·부분 게시 선행 이력으로 입증되지 않은 deleted-only 쌍
      */
     fun inspect(
         observations: List<IndustryRelationObservation>,

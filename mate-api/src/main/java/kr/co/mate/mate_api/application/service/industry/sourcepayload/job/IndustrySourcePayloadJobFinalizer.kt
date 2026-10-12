@@ -71,12 +71,13 @@ class IndustrySourcePayloadJobFinalizer(
             }
         val failed = if (batchFailed) 0 else parsed.failedItemCount
         val succeeded = if (batchFailed) 0 else raw.itemCount - failed
-        val savedMaster = saved.insertedCount + saved.updatedCount
+        val savedMaster = Math.addExact(saved.insertedCount, saved.updatedCount)
+        // 최신 기본 정보 때문에 생략된 항목도 유효한 기본 저장 근거다. 삭제된 업종의 생략은 회복 근거로 쓰지 않는다.
         val state =
             when {
                 batchFailed -> NaraSourcePayloadJobStatus.FAILED
                 failed == 0 -> NaraSourcePayloadJobStatus.PROCESSED
-                succeeded > 0 || savedMaster > 0 -> NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED
+                succeeded > 0 || savedMaster > 0 || saved.skippedStaleCount > 0 -> NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED
                 else -> NaraSourcePayloadJobStatus.FAILED
             }
         if (!batchFailed) {

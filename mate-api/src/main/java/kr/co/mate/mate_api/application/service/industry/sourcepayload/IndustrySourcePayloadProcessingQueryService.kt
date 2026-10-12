@@ -56,17 +56,38 @@ class IndustrySourcePayloadProcessingQueryService(
         processingJobId: Long,
         afterFailureId: Long?,
         size: Int,
+        validationRevision: Long?,
     ): IndustrySourcePayloadFailuresResult {
-        if (sourcePayloadId <= 0 || processingJobId <= 0 || size !in 1..200 || (afterFailureId != null && afterFailureId <= 0)) {
+        if (sourcePayloadId <= 0 ||
+            processingJobId <= 0 ||
+            size !in 1..200 ||
+            (afterFailureId != null && afterFailureId <= 0) ||
+            (validationRevision != null && validationRevision < 0)
+        ) {
             throw MateException(IndustryErrorCode.INVALID_INDUSTRY_SYNC_CONTRACT)
         }
-        if (raws.findById(sourcePayloadId) == null) throw MateException(IndustryErrorCode.INDUSTRY_SOURCE_PAYLOAD_NOT_FOUND)
+        val raw = raws.findById(sourcePayloadId) ?: throw MateException(IndustryErrorCode.INDUSTRY_SOURCE_PAYLOAD_NOT_FOUND)
         if (links.findByJobId(processingJobId)?.sourcePayloadId !=
             sourcePayloadId
         ) {
             throw MateException(IndustryErrorCode.INDUSTRY_PROCESSING_ATTEMPT_NOT_FOUND)
         }
-        val found = failurePort.find(sourcePayloadId, processingJobId, afterFailureId, size + 1)
+        // 원문/Job 귀속을 먼저 확인한 뒤 같은 읽기 snapshot의 현재 검산만 선택한다.
+        if (validationRevision != null) {
+            val runId = raw.syncRunId ?: throw MateException(IndustryErrorCode.INVALID_INDUSTRY_SYNC_CONTRACT)
+            val current = runs.snapshot(runId) ?: throw MateException(IndustryErrorCode.INVALID_INDUSTRY_SYNC_CONTRACT)
+            if (current.run.parserContractVersion == "industry-master-v2") {
+                throw MateException(IndustryErrorCode.INVALID_INDUSTRY_SYNC_CONTRACT)
+            }
+            if (current.run.parserContractVersion != "industry-master-v3" ||
+                current.run.validationRevision != validationRevision ||
+                current.revision != validationRevision ||
+                raw.processingJobId != processingJobId
+            ) {
+                throw MateException(IndustryErrorCode.INDUSTRY_SYNC_REVISION_CONFLICT)
+            }
+        }
+        val found = failurePort.find(sourcePayloadId, processingJobId, afterFailureId, size + 1, validationRevision)
         val items =
             found.take(size).map {
                 IndustryProcessingFailureResult(it.failureId, it.itemIndex, it.groupIndex, it.scope, it.errorCode, it.errorField)

@@ -68,7 +68,7 @@ class NaraIndustryMasterPayloadParser(
         return parseItems(items, sameRunNames)
     }
 
-    /** 중복 코드는 양쪽 위치 모두 거절해 마지막 항목이 앞선 근거를 조용히 덮어쓰지 못하게 한다. */
+    /** 중복 기본 코드는 모든 위치를 거절한다. 관계는 정상 그룹의 모든 위치와 실패 pair를 함께 보존한다. */
     private fun parseItems(
         items: List<JsonNode>,
         sameRunNames: Map<String, String>,
@@ -133,18 +133,20 @@ class NaraIndustryMasterPayloadParser(
                         listOf(NaraIndustryRelationFailure(null, INVALID_INCLUDED_LICENSE_RELATION, INCLUDED_LICENSE_TEXT)),
                     )
                 }
-            failures += relation.failures.map { NaraIndustryMasterItemFailure(index, "RELATION", it.code, it.field, it.groupIndex) }
+            failures +=
+                relation.failures.map { NaraIndustryMasterItemFailure(index, "RELATION", it.code, it.field, it.groupIndex, it.pair) }
             parsed +=
                 item.toParsedItem(index, code, name, text, relation.relations).copy(
                     relationDeferred = !relation.isSuccess,
                     includedLicenseTextValid = relationTextValid,
                     resolvedNameCount = relation.resolvedNameCount,
-                    relationGroupIndexes = relation.groupIndexes,
+                    relationObservations = relation.observations,
                 )
         }
         return NaraIndustryMasterParseResult(parsed, null, items.size, failures)
     }
 
+    /** 기본 필드를 정규화 후보로 옮긴다. 원천이 명시한 N만 비활성이며, 분류 기본값은 ETC를 사용한다. */
     private fun JsonNode.toParsedItem(
         index: Int,
         code: String,

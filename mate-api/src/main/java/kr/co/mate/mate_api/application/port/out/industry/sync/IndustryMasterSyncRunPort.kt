@@ -8,7 +8,7 @@ interface IndustryMasterSyncRunPort {
     fun lockPublicationGuard()
 
     /**
-     * 적용 chain의 현재 leaf를 찾는다. Clock/ID 정렬로 현재를 추측하지 않는다.
+     * 전체·부분 게시 chain의 현재 leaf를 찾는다. Clock/ID 정렬로 현재를 추측하지 않는다.
      * @return 아직 적용이 없으면 null
      * @throws kr.co.mate.mate_api.global.exception.MateException leaf가 여러 개면 I014
      */
@@ -82,7 +82,7 @@ interface IndustryMasterSyncRunPort {
     ): List<IndustryMasterSyncPageRecord>
 
     /**
-     * 잠근 회차의 최종 검산을 저장한다. APPLIED 결과는 이후 갱신할 수 없다.
+     * 잠근 회차의 최종 검산을 저장한다. 전체·부분 게시와 같은 revision의 v3 검산은 이후 갱신할 수 없다.
      * @param id 대상 회차
      * @param validation 입력 revision/manifest와 실제 검산·반영 수. BLOCKED 차이 수는 null이다.
      * @param at Clock의 검산/반영 시각
@@ -95,7 +95,7 @@ interface IndustryMasterSyncRunPort {
     )
 
     /**
-     * 게시에 사용한 current Job을 모든 페이지에 고정한다. 회차 APPLIED 저장과 같은 TX여야 한다.
+     * 게시에 사용한 current Job을 모든 페이지에 고정한다. 회차 전체·부분 게시 저장과 같은 TX여야 한다.
      * @param id 잠근 완료 회차
      * @param pages 준비와 잠근 재조회가 일치한 페이지 선택
      * @throws kr.co.mate.mate_api.global.exception.MateException current가 달라지거나 이미 선택됐으면 I014
@@ -124,7 +124,7 @@ data class IndustryMasterSyncPageRecord(
     val fetchedAt: OffsetDateTime,
 )
 
-/** BLOCKED는 검산 3개만 기록하고 APPLIED는 검산과 반영 6개를 모두 기록한다. */
+/** BLOCKED의 차이 수는 null이며 전체·부분 게시에는 검산/반영 수를 모두 기록한다. accepted는 채택한 고유 방향 pair 수다. */
 data class IndustryMasterSyncValidation(
     val status: String,
     val revision: Long,
@@ -135,6 +135,7 @@ data class IndustryMasterSyncValidation(
     val added: Int? = null,
     val updated: Int? = null,
     val deactivated: Int? = null,
+    val accepted: Int? = null,
 )
 
 /** 저장된 회차 검산 결과. status=BLOCKED라도 revision이 달라졌는지는 snapshot과 함께 판정한다. */
@@ -155,7 +156,11 @@ data class IndustryMasterSyncRunRecord(
     val addedRelationCount: Int?,
     val updatedRelationCount: Int?,
     val deactivatedRelationCount: Int?,
-)
+    val acceptedRelationPairCount: Int? = null,
+) {
+    /** 전체·부분 게시 모두 회차와 선택 Job이 동결된 최종 상태다. */
+    val isPublished: Boolean get() = status == "APPLIED" || status == "PARTIALLY_APPLIED"
+}
 
 /** 페이지는 현재 Job만 세며 revision만 모든 명시 시도 이력을 포함한다. */
 data class IndustryMasterSyncRunSnapshot(

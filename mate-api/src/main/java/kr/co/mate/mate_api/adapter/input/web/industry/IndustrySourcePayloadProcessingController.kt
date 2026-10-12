@@ -9,6 +9,8 @@ import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.Industr
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadReprocessCommand
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadReprocessingUseCase
 import kr.co.mate.mate_api.global.common.CommonResponse
+import kr.co.mate.mate_api.global.exception.IndustryErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -89,7 +91,9 @@ class IndustrySourcePayloadProcessingController(
      * @param processingJobId 경로의 시도 ID
      * @param afterFailureId 이전 페이지의 cursor
      * @param size 최대 200, 기본 50
+     * @param validationRevision 생략 가능하며 지정하면 비음수 Long 범위의 10진 정수만 수락한다.
      * @return 위치 목록과 nullable 다음 cursor를 가진 공통 envelope
+     * @throws MateException validationRevision의 형식·범위 오류는 I004/HTTP 400으로 노출한다.
      */
     @GetMapping("/{sourcePayloadId}/processing-attempts/{processingJobId}/failures")
     fun failures(
@@ -97,8 +101,17 @@ class IndustrySourcePayloadProcessingController(
         @PathVariable processingJobId: Long,
         @RequestParam(required = false) afterFailureId: Long?,
         @RequestParam(defaultValue = "50") size: Int,
+        @RequestParam(required = false) validationRevision: String?,
     ): CommonResponse<IndustrySourcePayloadFailuresResponse> {
-        val r = query.failures(sourcePayloadId, processingJobId, afterFailureId, size)
+        // HTTP 문자열 coercion으로 부호·실수·boolean·overflow를 검산 번호로 받아들이지 않는다.
+        val revision =
+            validationRevision?.let {
+                if (it.isEmpty() || it.any { digit -> digit !in '0'..'9' }) {
+                    throw MateException(IndustryErrorCode.INVALID_INDUSTRY_SYNC_CONTRACT)
+                }
+                it.toLongOrNull() ?: throw MateException(IndustryErrorCode.INVALID_INDUSTRY_SYNC_CONTRACT)
+            }
+        val r = query.failures(sourcePayloadId, processingJobId, afterFailureId, size, revision)
         return CommonResponse.success(
             IndustrySourcePayloadFailuresResponse(
                 r.items.map {

@@ -371,6 +371,8 @@ tasks.jacocoTestReport {
                         // Every consumer branch is covered; only Kotlin's private companion property getters remain.
                         "**/AdminBidNoticeFilterConditionFactory\$Companion.class",
                         "**/AdminBidNoticeCoreCollectionFactsReader\$Companion.class",
+                        // MAT-267: 비공개 Companion의 두 자동 getter는 미사용이며 서비스가 고정 필드를 직접 읽는다.
+                        "kr/co/mate/mate_api/application/service/industry/sync/IndustryMasterSyncPreparationService\$Companion.class",
                         // MAT-185의 비공개 보조 클래스는 실행 코드 없이 조회문·고정값·필수 수집 종류만 보관한다.
                         // 이 값을 사용하는 코드와 공고 공개 규칙은 PostgreSQL 연동 테스트에서 확인한다.
                         "**/BidNoticeUserPublicationEvidencePersistenceAdapter\$Companion.class",
@@ -484,6 +486,8 @@ tasks.jacocoTestCoverageVerification {
                         "AdminBidNoticeFilterConditionFactory.Companion",
                     "kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts." +
                         "AdminBidNoticeCoreCollectionFactsReader.Companion",
+                    // 위 보고서와 같은 MAT-267 자동 getter 클래스 하나만 제외한다. 서비스 분기와 80% 기준은 유지한다.
+                    "kr.co.mate.mate_api.application.service.industry.sync.IndustryMasterSyncPreparationService.Companion",
                     // 위 보고서에서 제외한 MAT-185 비공개 보조 클래스를 검사 대상에서도 동일하게 제외한다.
                     "kr.co.mate.mate_api.adapter.out.persistence.bid." +
                         "BidNoticeUserPublicationEvidencePersistenceAdapter.Companion",
