@@ -16,13 +16,17 @@ interface IndustrySourcePayloadProcessingQueryUseCase {
      * @param processingJobId 과거 또는 현재 시도 ID
      * @param afterFailureId 양수 cursor. null이면 처음부터다.
      * @param size 1..200 조회 수
+     * @param validationRevision null은 지정 시도의 worker 실패만 조회한다.
+     * 비음수 값은 현재 회차 v3 최종 검산 및 현재 선택 Job에 일치해야 한다.
      * @return id 순 목록과 다음 cursor
-     * @throws kr.co.mate.mate_api.global.exception.MateException 다른 원문의 시도는 I008, 범위 오류는 I004
+     * @throws kr.co.mate.mate_api.global.exception.MateException 원문 없음 I007, 다른 원문의 시도 I008,
+     * 형식·범위·run 없음·v2 검산 I004, 이전/다른 검산 번호 또는 과거 Job 선택 I011.
      */
     fun failures(
         sourcePayloadId: Long,
         processingJobId: Long,
         afterFailureId: Long?,
         size: Int,
+        validationRevision: Long? = null,
     ): IndustrySourcePayloadFailuresResult
 }

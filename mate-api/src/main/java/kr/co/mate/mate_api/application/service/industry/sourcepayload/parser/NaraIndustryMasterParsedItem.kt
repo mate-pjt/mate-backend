@@ -27,5 +27,5 @@ data class NaraIndustryMasterParsedItem(
     val relationDeferred: Boolean = false,
     val includedLicenseTextValid: Boolean = true,
     val resolvedNameCount: Int = 0,
-    val relationGroupIndexes: Map<Pair<String, String>, Int> = emptyMap(),
+    val relationObservations: List<NaraIndustryRelationObservation> = emptyList(),
 )

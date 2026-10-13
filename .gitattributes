@@ -3,3 +3,4 @@
 gradlew text eol=lf
 # Backend와 Pipelines가 공유하는 검증 자료의 bytes와 SHA256을 보존한다.
 mate-api/src/test/resources/industry-sync/mat262-wire-contract.json -text
+mate-api/src/test/resources/industry-sync/mat267-wire-contract.json -text

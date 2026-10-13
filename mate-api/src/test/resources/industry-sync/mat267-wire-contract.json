@@ -1,0 +1,1729 @@
+{
+  "schemaVersion" : 1,
+  "syntheticDataOnly" : true,
+  "backendBaseCommit" : "3362b72962a2d8757fafd7565aad48bc3cfcfee6",
+  "verificationTest" : "IndustryMasterSyncWireContractTest.actualPartialHttpSerializationMatchesMat267Fixture",
+  "provenance" : "cases are actual MockMvc responses; compatibilityCases and rejectionCases are explicitly derived examples",
+  "cases" : [ {
+    "id" : "full_register",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs",
+    "auth" : "internal",
+    "requestJson" : {
+      "producerRunKey" : "synthetic-mat267-full",
+      "scope" : "FULL",
+      "firstPageNo" : 1,
+      "numOfRows" : 1,
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestParams" : {
+        "type" : "json"
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 1,
+          "producerRunKey" : "synthetic-mat267-full",
+          "previousAppliedRunId" : null
+        }
+      }
+    }
+  }, {
+    "id" : "v3_initial",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/1",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 1,
+          "producerRunKey" : "synthetic-mat267-full",
+          "runRevision" : 0,
+          "runStatus" : "INCOMPLETE",
+          "relationPublicationStatus" : "WAITING_FOR_RUN",
+          "totalCount" : null,
+          "expectedPageCount" : null,
+          "sourcePayloadCount" : 0,
+          "missingPageCount" : null,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 0,
+          "partiallyProcessedPayloadCount" : 0,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : null,
+          "finalDeferredRelationItemCount" : null,
+          "resolvedNameCount" : null,
+          "addedRelationCount" : null,
+          "updatedRelationCount" : null,
+          "deactivatedRelationCount" : null,
+          "acceptedRelationPairCount" : null
+        }
+      }
+    }
+  }, {
+    "id" : "v3_full",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/1/completion",
+    "auth" : "internal",
+    "requestJson" : {
+      "expectedRunRevision" : 8
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 1,
+          "producerRunKey" : "synthetic-mat267-full",
+          "runRevision" : 8,
+          "runStatus" : "APPLIED",
+          "relationPublicationStatus" : "COMMITTED",
+          "totalCount" : 1,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 1,
+          "partiallyProcessedPayloadCount" : 0,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : 0,
+          "finalDeferredRelationItemCount" : 0,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : 1,
+          "updatedRelationCount" : 0,
+          "deactivatedRelationCount" : 0,
+          "acceptedRelationPairCount" : 1
+        }
+      }
+    }
+  }, {
+    "id" : "zero_register",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs",
+    "auth" : "internal",
+    "requestJson" : {
+      "producerRunKey" : "synthetic-mat267-zero",
+      "scope" : "FULL",
+      "firstPageNo" : 1,
+      "numOfRows" : 1,
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestParams" : {
+        "type" : "json"
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 2,
+          "producerRunKey" : "synthetic-mat267-zero",
+          "previousAppliedRunId" : 1
+        }
+      }
+    }
+  }, {
+    "id" : "v3_zero_relation_full",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/2/completion",
+    "auth" : "internal",
+    "requestJson" : {
+      "expectedRunRevision" : 8
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 2,
+          "producerRunKey" : "synthetic-mat267-zero",
+          "runRevision" : 8,
+          "runStatus" : "APPLIED",
+          "relationPublicationStatus" : "COMMITTED",
+          "totalCount" : 1,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 1,
+          "partiallyProcessedPayloadCount" : 0,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : 0,
+          "finalDeferredRelationItemCount" : 0,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : 0,
+          "updatedRelationCount" : 0,
+          "deactivatedRelationCount" : 1,
+          "acceptedRelationPairCount" : 0
+        }
+      }
+    }
+  }, {
+    "id" : "pending_register",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs",
+    "auth" : "internal",
+    "requestJson" : {
+      "producerRunKey" : "synthetic-mat267-pending",
+      "scope" : "FULL",
+      "firstPageNo" : 1,
+      "numOfRows" : 1,
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestParams" : {
+        "type" : "json"
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 3,
+          "producerRunKey" : "synthetic-mat267-pending",
+          "previousAppliedRunId" : 2
+        }
+      }
+    }
+  }, {
+    "id" : "v3_pending",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/3/completion",
+    "auth" : "internal",
+    "requestJson" : {
+      "expectedRunRevision" : 1
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 3,
+          "producerRunKey" : "synthetic-mat267-pending",
+          "runRevision" : 1,
+          "runStatus" : "INCOMPLETE",
+          "relationPublicationStatus" : "WAITING_FOR_RUN",
+          "totalCount" : 1,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 1,
+          "processedPayloadCount" : 0,
+          "partiallyProcessedPayloadCount" : 0,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : null,
+          "finalDeferredRelationItemCount" : null,
+          "resolvedNameCount" : null,
+          "addedRelationCount" : null,
+          "updatedRelationCount" : null,
+          "deactivatedRelationCount" : null,
+          "acceptedRelationPairCount" : null
+        }
+      }
+    }
+  }, {
+    "id" : "basic_register",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs",
+    "auth" : "internal",
+    "requestJson" : {
+      "producerRunKey" : "synthetic-mat267-basic",
+      "scope" : "FULL",
+      "firstPageNo" : 1,
+      "numOfRows" : 1,
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestParams" : {
+        "type" : "json"
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 4,
+          "producerRunKey" : "synthetic-mat267-basic",
+          "previousAppliedRunId" : 2
+        }
+      }
+    }
+  }, {
+    "id" : "v3_basic_blocked",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/4/completion",
+    "auth" : "internal",
+    "requestJson" : {
+      "expectedRunRevision" : 8
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 4,
+          "producerRunKey" : "synthetic-mat267-basic",
+          "runRevision" : 8,
+          "runStatus" : "BLOCKED",
+          "relationPublicationStatus" : "BLOCKED",
+          "totalCount" : 1,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 0,
+          "partiallyProcessedPayloadCount" : 0,
+          "failedPayloadCount" : 1,
+          "finalUnresolvedItemCount" : 1,
+          "finalDeferredRelationItemCount" : 0,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : null,
+          "updatedRelationCount" : null,
+          "deactivatedRelationCount" : null,
+          "acceptedRelationPairCount" : null
+        }
+      }
+    }
+  }, {
+    "id" : "partial_register",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs",
+    "auth" : "internal",
+    "requestJson" : {
+      "producerRunKey" : "synthetic-mat267-partial",
+      "scope" : "FULL",
+      "firstPageNo" : 1,
+      "numOfRows" : 1,
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestParams" : {
+        "type" : "json"
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 5,
+          "producerRunKey" : "synthetic-mat267-partial",
+          "previousAppliedRunId" : 2
+        }
+      }
+    }
+  }, {
+    "id" : "partial_ingest",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/ingest",
+    "auth" : "internal",
+    "requestJson" : {
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestKey" : "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=5:page=1",
+      "fetchedAt" : "2030-01-01T00:00Z",
+      "syncRunId" : 5,
+      "pageNo" : 1,
+      "requestParams" : {
+        "pageNo" : 1,
+        "numOfRows" : 1,
+        "type" : "json",
+        "snapshotDate" : "2030-01-01"
+      },
+      "payloadJson" : {
+        "response" : {
+          "header" : {
+            "resultCode" : "00"
+          },
+          "body" : {
+            "pageNo" : 1,
+            "numOfRows" : 1,
+            "totalCount" : 1,
+            "items" : [ {
+              "indstrytyCd" : "M260A",
+              "indstrytyNm" : "A",
+              "inclsnLcns" : "[1^M260A^A^M260B^B],[2^M260A^A^M260X^]"
+            } ]
+          }
+        }
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "sourcePayloadId" : 5,
+          "requestKey" : "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=5:page=1",
+          "status" : "RECEIVED",
+          "receivedItemCount" : 1,
+          "processedItemCount" : 0,
+          "failedItemCount" : 0,
+          "insertedCount" : 0,
+          "updatedCount" : 0,
+          "skippedCount" : 0,
+          "duplicate" : false,
+          "processingJobId" : 5,
+          "syncRunId" : 5,
+          "pageNo" : 1,
+          "relationPublicationStatus" : "WAITING_FOR_RUN"
+        }
+      }
+    }
+  }, {
+    "id" : "v3_partial",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/5/completion",
+    "auth" : "internal",
+    "requestJson" : {
+      "expectedRunRevision" : 8
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 5,
+          "producerRunKey" : "synthetic-mat267-partial",
+          "runRevision" : 8,
+          "runStatus" : "PARTIALLY_APPLIED",
+          "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+          "totalCount" : 1,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 0,
+          "partiallyProcessedPayloadCount" : 1,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : 0,
+          "finalDeferredRelationItemCount" : 1,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : 1,
+          "updatedRelationCount" : 0,
+          "deactivatedRelationCount" : 0,
+          "acceptedRelationPairCount" : 1
+        }
+      }
+    }
+  }, {
+    "id" : "partial_get",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/5",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 5,
+          "producerRunKey" : "synthetic-mat267-partial",
+          "runRevision" : 8,
+          "runStatus" : "PARTIALLY_APPLIED",
+          "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+          "totalCount" : 1,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 0,
+          "partiallyProcessedPayloadCount" : 1,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : 0,
+          "finalDeferredRelationItemCount" : 1,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : 1,
+          "updatedRelationCount" : 0,
+          "deactivatedRelationCount" : 0,
+          "acceptedRelationPairCount" : 1
+        }
+      }
+    }
+  }, {
+    "id" : "partial_replay",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/5/completion",
+    "auth" : "internal",
+    "requestJson" : {
+      "expectedRunRevision" : 0
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 5,
+          "producerRunKey" : "synthetic-mat267-partial",
+          "runRevision" : 8,
+          "runStatus" : "PARTIALLY_APPLIED",
+          "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+          "totalCount" : 1,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 0,
+          "partiallyProcessedPayloadCount" : 1,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : 0,
+          "finalDeferredRelationItemCount" : 1,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : 1,
+          "updatedRelationCount" : 0,
+          "deactivatedRelationCount" : 0,
+          "acceptedRelationPairCount" : 1
+        }
+      }
+    }
+  }, {
+    "id" : "partial_duplicate_ingest",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/ingest",
+    "auth" : "internal",
+    "requestJson" : {
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestKey" : "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=5:page=1",
+      "fetchedAt" : "2030-01-01T00:00Z",
+      "syncRunId" : 5,
+      "pageNo" : 1,
+      "requestParams" : {
+        "pageNo" : 1,
+        "numOfRows" : 1,
+        "type" : "json",
+        "snapshotDate" : "2030-01-01"
+      },
+      "payloadJson" : {
+        "response" : {
+          "header" : {
+            "resultCode" : "00"
+          },
+          "body" : {
+            "pageNo" : 1,
+            "numOfRows" : 1,
+            "totalCount" : 1,
+            "items" : [ {
+              "indstrytyCd" : "M260A",
+              "indstrytyNm" : "A",
+              "inclsnLcns" : "[1^M260A^A^M260B^B],[2^M260A^A^M260X^]"
+            } ]
+          }
+        }
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "sourcePayloadId" : 5,
+          "requestKey" : "NARA:getIndstrytyBaseLawrgltInfoList:syncRunId=5:page=1",
+          "status" : "PARTIALLY_PROCESSED",
+          "receivedItemCount" : 1,
+          "processedItemCount" : 0,
+          "failedItemCount" : 1,
+          "insertedCount" : 0,
+          "updatedCount" : 1,
+          "skippedCount" : 0,
+          "duplicate" : true,
+          "processingJobId" : 5,
+          "syncRunId" : 5,
+          "pageNo" : 1,
+          "relationPublicationStatus" : "PARTIALLY_COMMITTED"
+        }
+      }
+    }
+  }, {
+    "id" : "worker_failures",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/5/processing-attempts/5/failures",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "items" : [ {
+            "failureId" : 2,
+            "itemIndex" : 0,
+            "groupIndex" : 2,
+            "scope" : "RELATION",
+            "errorCode" : "MISSING_RELATION_NAME",
+            "errorField" : "includedIndustryName"
+          } ],
+          "nextCursor" : null
+        }
+      }
+    }
+  }, {
+    "id" : "validation_failures",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/5/processing-attempts/5/failures?validationRevision=8",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "items" : [ {
+            "failureId" : 3,
+            "itemIndex" : 0,
+            "groupIndex" : 2,
+            "scope" : "RELATION",
+            "errorCode" : "MISSING_RELATION_NAME",
+            "errorField" : "includedIndustryName"
+          } ],
+          "nextCursor" : null
+        }
+      }
+    }
+  }, {
+    "id" : "wrong_validation_revision",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/5/processing-attempts/5/failures?validationRevision=0",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 409,
+      "envelope" : {
+        "isSuccess" : false,
+        "code" : "I011",
+        "message" : "업종 수집 검산 입력이 변경되었습니다."
+      }
+    }
+  }, {
+    "id" : "invalid_validation_revision",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/5/processing-attempts/5/failures?validationRevision=true",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 400,
+      "envelope" : {
+        "isSuccess" : false,
+        "code" : "I004",
+        "message" : "업종 수집 요청 형식이 올바르지 않습니다."
+      }
+    }
+  }, {
+    "id" : "failure_size_limit",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/5/processing-attempts/5/failures?validationRevision=8&size=201",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 400,
+      "envelope" : {
+        "isSuccess" : false,
+        "code" : "I004",
+        "message" : "업종 수집 요청 형식이 올바르지 않습니다."
+      }
+    }
+  }, {
+    "id" : "invalid_failure_cursor",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/5/processing-attempts/5/failures?validationRevision=8&afterFailureId=0",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 400,
+      "envelope" : {
+        "isSuccess" : false,
+        "code" : "I004",
+        "message" : "업종 수집 요청 형식이 올바르지 않습니다."
+      }
+    }
+  }, {
+    "id" : "validation_requires_internal_auth",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/5/processing-attempts/5/failures?validationRevision=8",
+    "auth" : "none",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 401,
+      "envelope" : {
+        "isSuccess" : false,
+        "code" : "C004",
+        "message" : "인증이 필요합니다."
+      }
+    }
+  }, {
+    "id" : "unchanged_register",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs",
+    "auth" : "internal",
+    "requestJson" : {
+      "producerRunKey" : "synthetic-mat267-unchanged",
+      "scope" : "FULL",
+      "firstPageNo" : 1,
+      "numOfRows" : 1,
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestParams" : {
+        "type" : "json"
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 6,
+          "producerRunKey" : "synthetic-mat267-unchanged",
+          "previousAppliedRunId" : 5
+        }
+      }
+    }
+  }, {
+    "id" : "v3_unchanged_partial",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/6/completion",
+    "auth" : "internal",
+    "requestJson" : {
+      "expectedRunRevision" : 8
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 6,
+          "producerRunKey" : "synthetic-mat267-unchanged",
+          "runRevision" : 8,
+          "runStatus" : "PARTIALLY_APPLIED",
+          "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+          "totalCount" : 1,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 0,
+          "partiallyProcessedPayloadCount" : 1,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : 0,
+          "finalDeferredRelationItemCount" : 1,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : 0,
+          "updatedRelationCount" : 0,
+          "deactivatedRelationCount" : 0,
+          "acceptedRelationPairCount" : 1
+        }
+      }
+    }
+  }, {
+    "id" : "relations_blocked_register",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs",
+    "auth" : "internal",
+    "requestJson" : {
+      "producerRunKey" : "synthetic-mat267-relations_blocked",
+      "scope" : "FULL",
+      "firstPageNo" : 1,
+      "numOfRows" : 1,
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestParams" : {
+        "type" : "json"
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 7,
+          "producerRunKey" : "synthetic-mat267-relations_blocked",
+          "previousAppliedRunId" : 6
+        }
+      }
+    }
+  }, {
+    "id" : "v3_zero_accepted_blocked",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/7/completion",
+    "auth" : "internal",
+    "requestJson" : {
+      "expectedRunRevision" : 8
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 7,
+          "producerRunKey" : "synthetic-mat267-relations_blocked",
+          "runRevision" : 8,
+          "runStatus" : "BLOCKED",
+          "relationPublicationStatus" : "BLOCKED",
+          "totalCount" : 1,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 0,
+          "partiallyProcessedPayloadCount" : 1,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : 0,
+          "finalDeferredRelationItemCount" : 1,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : null,
+          "updatedRelationCount" : null,
+          "deactivatedRelationCount" : null,
+          "acceptedRelationPairCount" : 0
+        }
+      }
+    }
+  }, {
+    "id" : "blocked_revision_replay",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/7/completion",
+    "auth" : "internal",
+    "requestJson" : {
+      "expectedRunRevision" : 8
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 7,
+          "producerRunKey" : "synthetic-mat267-relations_blocked",
+          "runRevision" : 8,
+          "runStatus" : "BLOCKED",
+          "relationPublicationStatus" : "BLOCKED",
+          "totalCount" : 1,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 0,
+          "partiallyProcessedPayloadCount" : 1,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : 0,
+          "finalDeferredRelationItemCount" : 1,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : null,
+          "updatedRelationCount" : null,
+          "deactivatedRelationCount" : null,
+          "acceptedRelationPairCount" : 0
+        }
+      }
+    }
+  }, {
+    "id" : "conflict_register",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs",
+    "auth" : "internal",
+    "requestJson" : {
+      "producerRunKey" : "synthetic-mat267-conflict",
+      "scope" : "FULL",
+      "firstPageNo" : 1,
+      "numOfRows" : 1,
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestParams" : {
+        "type" : "json"
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 8,
+          "producerRunKey" : "synthetic-mat267-conflict",
+          "previousAppliedRunId" : 6
+        }
+      }
+    }
+  }, {
+    "id" : "all_workers_processed_cross_page_conflict",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/8/completion",
+    "auth" : "internal",
+    "requestJson" : {
+      "expectedRunRevision" : 16
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 8,
+          "producerRunKey" : "synthetic-mat267-conflict",
+          "runRevision" : 16,
+          "runStatus" : "PARTIALLY_APPLIED",
+          "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+          "totalCount" : 2,
+          "expectedPageCount" : 2,
+          "sourcePayloadCount" : 2,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 2,
+          "partiallyProcessedPayloadCount" : 0,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : 0,
+          "finalDeferredRelationItemCount" : 2,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : 1,
+          "updatedRelationCount" : 0,
+          "deactivatedRelationCount" : 0,
+          "acceptedRelationPairCount" : 1
+        }
+      }
+    }
+  }, {
+    "id" : "conflict_failures_first",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/8/processing-attempts/8/failures?validationRevision=16&size=1",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "items" : [ {
+            "failureId" : 8,
+            "itemIndex" : 0,
+            "groupIndex" : 1,
+            "scope" : "RELATION",
+            "errorCode" : "RELATION_PAIR_NAME_CONFLICT",
+            "errorField" : "inclsnLcns"
+          } ],
+          "nextCursor" : 8
+        }
+      }
+    }
+  }, {
+    "id" : "conflict_failures_next",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/8/processing-attempts/8/failures?validationRevision=16&size=1&afterFailureId=8",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "items" : [ {
+            "failureId" : 9,
+            "itemIndex" : 0,
+            "groupIndex" : 2,
+            "scope" : "RELATION",
+            "errorCode" : "RELATION_PAIR_NAME_CONFLICT",
+            "errorField" : "inclsnLcns"
+          } ],
+          "nextCursor" : null
+        }
+      }
+    }
+  }, {
+    "id" : "foreign_job_failure_error",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/8/processing-attempts/9/failures?validationRevision=16",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 404,
+      "envelope" : {
+        "isSuccess" : false,
+        "code" : "I008",
+        "message" : "해당 원문의 처리 시도가 없습니다."
+      }
+    }
+  }, {
+    "id" : "next_partial_baseline_register",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs",
+    "auth" : "internal",
+    "requestJson" : {
+      "producerRunKey" : "synthetic-mat267-next_partial_baseline",
+      "scope" : "FULL",
+      "firstPageNo" : 1,
+      "numOfRows" : 1,
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestParams" : {
+        "type" : "json"
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 9,
+          "producerRunKey" : "synthetic-mat267-next_partial_baseline",
+          "previousAppliedRunId" : 8
+        }
+      }
+    }
+  }, {
+    "id" : "legacy_blocked_register",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs",
+    "auth" : "internal",
+    "requestJson" : {
+      "producerRunKey" : "synthetic-mat267-legacy_blocked",
+      "scope" : "FULL",
+      "firstPageNo" : 1,
+      "numOfRows" : 1,
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestParams" : {
+        "type" : "json"
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 10,
+          "producerRunKey" : "synthetic-mat267-legacy_blocked",
+          "previousAppliedRunId" : 8
+        }
+      }
+    }
+  }, {
+    "id" : "legacy_v2_blocked_null",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/10",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 10,
+          "producerRunKey" : "synthetic-mat267-legacy_blocked",
+          "runRevision" : 8,
+          "runStatus" : "BLOCKED",
+          "relationPublicationStatus" : "BLOCKED",
+          "totalCount" : 0,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 1,
+          "partiallyProcessedPayloadCount" : 0,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : 0,
+          "finalDeferredRelationItemCount" : 0,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : null,
+          "updatedRelationCount" : null,
+          "deactivatedRelationCount" : null,
+          "acceptedRelationPairCount" : null
+        }
+      }
+    }
+  }, {
+    "id" : "legacy_v2_validation_query_error",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/10/processing-attempts/10/failures?validationRevision=8",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 400,
+      "envelope" : {
+        "isSuccess" : false,
+        "code" : "I004",
+        "message" : "업종 수집 요청 형식이 올바르지 않습니다."
+      }
+    }
+  }, {
+    "id" : "legacy_full_register",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs",
+    "auth" : "internal",
+    "requestJson" : {
+      "producerRunKey" : "synthetic-mat267-legacy_full",
+      "scope" : "FULL",
+      "firstPageNo" : 1,
+      "numOfRows" : 1,
+      "source" : "NARA",
+      "operation" : "getIndstrytyBaseLawrgltInfoList",
+      "requestParams" : {
+        "type" : "json"
+      }
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 11,
+          "producerRunKey" : "synthetic-mat267-legacy_full",
+          "previousAppliedRunId" : 8
+        }
+      }
+    }
+  }, {
+    "id" : "legacy_v2_applied_null",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/11",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 11,
+          "producerRunKey" : "synthetic-mat267-legacy_full",
+          "runRevision" : 8,
+          "runStatus" : "APPLIED",
+          "relationPublicationStatus" : "COMMITTED",
+          "totalCount" : 1,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 1,
+          "partiallyProcessedPayloadCount" : 0,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : 0,
+          "finalDeferredRelationItemCount" : 0,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : 0,
+          "updatedRelationCount" : 0,
+          "deactivatedRelationCount" : 0,
+          "acceptedRelationPairCount" : null
+        }
+      }
+    }
+  }, {
+    "id" : "legacy_v2_applied_replay",
+    "evidence" : "actual_backend_http",
+    "method" : "POST",
+    "path" : "/internal/v1/nara/industry-master/sync-runs/11/completion",
+    "auth" : "internal",
+    "requestJson" : {
+      "expectedRunRevision" : 0
+    },
+    "response" : {
+      "httpStatus" : 200,
+      "envelope" : {
+        "isSuccess" : true,
+        "data" : {
+          "syncRunId" : 11,
+          "producerRunKey" : "synthetic-mat267-legacy_full",
+          "runRevision" : 8,
+          "runStatus" : "APPLIED",
+          "relationPublicationStatus" : "COMMITTED",
+          "totalCount" : 1,
+          "expectedPageCount" : 1,
+          "sourcePayloadCount" : 1,
+          "missingPageCount" : 0,
+          "pendingPayloadCount" : 0,
+          "processedPayloadCount" : 1,
+          "partiallyProcessedPayloadCount" : 0,
+          "failedPayloadCount" : 0,
+          "finalUnresolvedItemCount" : 0,
+          "finalDeferredRelationItemCount" : 0,
+          "resolvedNameCount" : 0,
+          "addedRelationCount" : 0,
+          "updatedRelationCount" : 0,
+          "deactivatedRelationCount" : 0,
+          "acceptedRelationPairCount" : null
+        }
+      }
+    }
+  }, {
+    "id" : "unlinked_validation_query_error",
+    "evidence" : "actual_backend_http",
+    "method" : "GET",
+    "path" : "/internal/v1/nara/industry-master/source-payloads/12/processing-attempts/12/failures?validationRevision=8",
+    "auth" : "internal",
+    "requestJson" : null,
+    "response" : {
+      "httpStatus" : 400,
+      "envelope" : {
+        "isSuccess" : false,
+        "code" : "I004",
+        "message" : "업종 수집 요청 형식이 올바르지 않습니다."
+      }
+    }
+  } ],
+  "compatibilityCases" : [ {
+    "id" : "legacy_incomplete_absent",
+    "evidence" : "derived_legacy_compatibility",
+    "consumerAccept" : true,
+    "data" : {
+      "syncRunId" : 1,
+      "producerRunKey" : "synthetic-mat267-full",
+      "runRevision" : 0,
+      "runStatus" : "INCOMPLETE",
+      "relationPublicationStatus" : "WAITING_FOR_RUN",
+      "totalCount" : null,
+      "expectedPageCount" : null,
+      "sourcePayloadCount" : 0,
+      "missingPageCount" : null,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 0,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : null,
+      "finalDeferredRelationItemCount" : null,
+      "resolvedNameCount" : null,
+      "addedRelationCount" : null,
+      "updatedRelationCount" : null,
+      "deactivatedRelationCount" : null
+    }
+  }, {
+    "id" : "legacy_incomplete_null",
+    "evidence" : "derived_legacy_compatibility",
+    "consumerAccept" : true,
+    "data" : {
+      "syncRunId" : 1,
+      "producerRunKey" : "synthetic-mat267-full",
+      "runRevision" : 0,
+      "runStatus" : "INCOMPLETE",
+      "relationPublicationStatus" : "WAITING_FOR_RUN",
+      "totalCount" : null,
+      "expectedPageCount" : null,
+      "sourcePayloadCount" : 0,
+      "missingPageCount" : null,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 0,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : null,
+      "finalDeferredRelationItemCount" : null,
+      "resolvedNameCount" : null,
+      "addedRelationCount" : null,
+      "updatedRelationCount" : null,
+      "deactivatedRelationCount" : null,
+      "acceptedRelationPairCount" : null
+    }
+  }, {
+    "id" : "legacy_blocked_absent",
+    "evidence" : "derived_legacy_compatibility",
+    "consumerAccept" : true,
+    "data" : {
+      "syncRunId" : 10,
+      "producerRunKey" : "synthetic-mat267-legacy_blocked",
+      "runRevision" : 8,
+      "runStatus" : "BLOCKED",
+      "relationPublicationStatus" : "BLOCKED",
+      "totalCount" : 0,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 1,
+      "partiallyProcessedPayloadCount" : 0,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 0,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : null,
+      "updatedRelationCount" : null,
+      "deactivatedRelationCount" : null
+    }
+  }, {
+    "id" : "legacy_blocked_null",
+    "evidence" : "derived_legacy_compatibility",
+    "consumerAccept" : true,
+    "data" : {
+      "syncRunId" : 10,
+      "producerRunKey" : "synthetic-mat267-legacy_blocked",
+      "runRevision" : 8,
+      "runStatus" : "BLOCKED",
+      "relationPublicationStatus" : "BLOCKED",
+      "totalCount" : 0,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 1,
+      "partiallyProcessedPayloadCount" : 0,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 0,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : null,
+      "updatedRelationCount" : null,
+      "deactivatedRelationCount" : null,
+      "acceptedRelationPairCount" : null
+    }
+  }, {
+    "id" : "legacy_applied_absent",
+    "evidence" : "derived_legacy_compatibility",
+    "consumerAccept" : true,
+    "data" : {
+      "syncRunId" : 11,
+      "producerRunKey" : "synthetic-mat267-legacy_full",
+      "runRevision" : 8,
+      "runStatus" : "APPLIED",
+      "relationPublicationStatus" : "COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 1,
+      "partiallyProcessedPayloadCount" : 0,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 0,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 0,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0
+    }
+  }, {
+    "id" : "legacy_applied_null",
+    "evidence" : "derived_legacy_compatibility",
+    "consumerAccept" : true,
+    "data" : {
+      "syncRunId" : 11,
+      "producerRunKey" : "synthetic-mat267-legacy_full",
+      "runRevision" : 8,
+      "runStatus" : "APPLIED",
+      "relationPublicationStatus" : "COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 1,
+      "partiallyProcessedPayloadCount" : 0,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 0,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 0,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : null
+    }
+  } ],
+  "rejectionCases" : [ {
+    "id" : "accepted_absent",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0
+    }
+  }, {
+    "id" : "accepted_null",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : null
+    }
+  }, {
+    "id" : "accepted_zero",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : 0
+    }
+  }, {
+    "id" : "accepted_negative",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : -1
+    }
+  }, {
+    "id" : "accepted_boolean",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : true
+    }
+  }, {
+    "id" : "accepted_string",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : "1"
+    }
+  }, {
+    "id" : "accepted_fraction",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : 1.5
+    }
+  }, {
+    "id" : "partial_absence_deletion",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 1,
+      "acceptedRelationPairCount" : 1
+    }
+  }, {
+    "id" : "partial_no_deferred_item",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 0,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : 1
+    }
+  }, {
+    "id" : "partial_missing_page",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 1,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : 1
+    }
+  }, {
+    "id" : "partial_failed_page",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 1,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : 1
+    }
+  }, {
+    "id" : "partial_unknown_status",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "UNKNOWN",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : 1
+    }
+  }, {
+    "id" : "partial_mismatched_publication",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 1,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : 1
+    }
+  }, {
+    "id" : "partial_changes_exceed_accepted",
+    "evidence" : "derived_invalid_consumer_input",
+    "consumerAccept" : false,
+    "derivedFrom" : "v3_partial",
+    "data" : {
+      "syncRunId" : 5,
+      "producerRunKey" : "synthetic-mat267-partial",
+      "runRevision" : 8,
+      "runStatus" : "PARTIALLY_APPLIED",
+      "relationPublicationStatus" : "PARTIALLY_COMMITTED",
+      "totalCount" : 1,
+      "expectedPageCount" : 1,
+      "sourcePayloadCount" : 1,
+      "missingPageCount" : 0,
+      "pendingPayloadCount" : 0,
+      "processedPayloadCount" : 0,
+      "partiallyProcessedPayloadCount" : 1,
+      "failedPayloadCount" : 0,
+      "finalUnresolvedItemCount" : 0,
+      "finalDeferredRelationItemCount" : 1,
+      "resolvedNameCount" : 0,
+      "addedRelationCount" : 2,
+      "updatedRelationCount" : 0,
+      "deactivatedRelationCount" : 0,
+      "acceptedRelationPairCount" : 1
+    }
+  } ]
+}

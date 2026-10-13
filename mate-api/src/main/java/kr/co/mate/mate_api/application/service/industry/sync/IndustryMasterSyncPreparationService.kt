@@ -1,16 +1,20 @@
 package kr.co.mate.mate_api.application.service.industry.sync
 
 import kr.co.mate.mate_api.application.port.input.industry.sourcepayload.IndustrySourcePayloadIngestCommand
+import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.IndustrySourcePayloadFailureItem
 import kr.co.mate.mate_api.application.port.out.industry.sync.IndustryMasterSyncPageRecord
 import kr.co.mate.mate_api.application.port.out.industry.sync.IndustryMasterSyncPublicationPort
 import kr.co.mate.mate_api.application.port.out.industry.sync.IndustryMasterSyncPublicationState
 import kr.co.mate.mate_api.application.port.out.industry.sync.IndustryMasterSyncRunPort
 import kr.co.mate.mate_api.application.port.out.industry.sync.IndustryMasterSyncRunSnapshot
+import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterParseErrorCode
 import kr.co.mate.mate_api.application.service.industry.sourcepayload.parser.NaraIndustryMasterPayloadParser
 import kr.co.mate.mate_api.domain.industry.IndustryInclusionRelationSetPolicy
 import kr.co.mate.mate_api.domain.industry.IndustryMasterSyncCompletenessPolicy
+import kr.co.mate.mate_api.domain.industry.IndustryRelationDeferralReason
 import kr.co.mate.mate_api.domain.industry.IndustryRelationItemPosition
 import kr.co.mate.mate_api.domain.industry.IndustryRelationObservation
+import kr.co.mate.mate_api.domain.industry.IndustryRelationSetChange
 import kr.co.mate.mate_api.domain.industry.IndustrySyncPageEvidence
 import kr.co.mate.mate_api.global.exception.IndustryErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -20,7 +24,7 @@ import org.springframework.transaction.annotation.Transactional
 import java.security.MessageDigest
 import java.util.HexFormat
 
-/** 긴 원문 해석과 이름 보완을 쓰기 TX 밖에서 수행한다. 준비 결과는 최종 잠금 뒤 같은 선택인지 다시 확인한다. */
+/** 원문 해석·이름 보완·pair 격리를 쓰기 TX 밖에서 준비하며 최종 잠금 뒤 동일 선택과 live 상태인지 대조한다. */
 @Service
 class IndustryMasterSyncPreparationService(
     private val runs: IndustryMasterSyncRunPort,
@@ -29,21 +33,22 @@ class IndustryMasterSyncPreparationService(
     private val pageContract: IndustryMasterSyncPageContract,
 ) {
     /**
-     * 정확히 한 회차의 현재 원문을 두 번 해석해 기본 이름 사전과 최종 관측을 만든다.
+     * 현재 회차의 기본/페이지 완결성을 먼저 검산한 뒤 정상 관계와 최종 오류를 함께 만든다.
      * @param snapshot 요청한 변경 번호에서 읽은 회차와 현재 집계
-     * @return 원문 manifest·기본/관계 위치 집계·현재 관계 대조. 미완결은 해석하지 않고 INCOMPLETE다.
-     * @throws MateException 조회 사이 페이지 선택·파서 버전·원문 hash가 달라지면 I011, 저장 계약 모순은 I014
+     * @return 고정 manifest·관측·최종 오류·관계 차이. 미완결은 INCOMPLETE이며 최종 집계는 null이다.
+     * @throws MateException 조회 사이 선택/지원 버전/hash 변경은 I011이다.
+     * 고정 페이지 형식은 I004, 귀속·총수 불일치는 I006으로 거절한다.
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     fun prepare(snapshot: IndustryMasterSyncRunSnapshot): IndustryMasterSyncPrepared {
         val run = snapshot.run
         val pages = runs.pages(run.id)
-        if (pages.size != snapshot.sourcePayloadCount || pages.any { it.parserContractVersion != PARSER_VERSION }) conflict()
+        if (pages.size != snapshot.sourcePayloadCount || pages.any { it.parserContractVersion !in SUPPORTED_WORKER_VERSIONS }) conflict()
         val digest = pages.industryManifestDigest()
         if (run.totalCount == null || pages.size != run.expectedPageCount || pages.any { it.status in PENDING }) {
             return IndustryMasterSyncPrepared(snapshot, pages, digest, "INCOMPLETE")
         }
-        // 최초 귀속의 고정 조건과 저장된 본문 hash를 직접 검산한다. 날짜는 표시 정보로만 검사한다.
+        // 귀속·원문 hash를 먼저 확인한다. 표시 날짜는 회차 identity나 관계 이름의 근거가 아니다.
         val metadata =
             pages.associate { page ->
                 if (page.source != "NARA" ||
@@ -67,19 +72,12 @@ class IndustryMasterSyncPreparationService(
                 page.id to pageContract.metadata(command, run)
             }
         val initial = pages.associate { it.id to parser.parse(it.payloadJson) }
-        val uniqueBasics =
-            initial.values
-                .flatMap { it.parsedItems }
-                .groupBy { it.code }
-                .filterValues { it.size == 1 }
-        val names = uniqueBasics.mapValues { it.value.single().name }
-        val parsed = pages.associate { it.id to parser.parse(it.payloadJson, names) }
         val completeness =
             IndustryMasterSyncCompletenessPolicy.evaluate(
                 run.totalCount,
                 run.numOfRows,
                 pages.map { page ->
-                    val result = parsed.getValue(page.id)
+                    val result = initial.getValue(page.id)
                     IndustrySyncPageEvidence(
                         page.pageNo,
                         run.numOfRows,
@@ -97,20 +95,37 @@ class IndustryMasterSyncPreparationService(
                     )
                 },
             )
-        val deferred =
-            pages
-                .flatMap { page ->
+        // 전체 기본 정보가 검산된 경우에만 같은 회차 이름을 보완 근거로 사용한다.
+        val parsed =
+            if (completeness.status == "READY") {
+                val names = initial.values.flatMap { it.parsedItems }.associate { it.code to it.name }
+                pages.associate { it.id to parser.parse(it.payloadJson, names) }
+            } else {
+                initial
+            }
+        val failures =
+            pages.associate { page ->
+                page.id to
                     parsed
                         .getValue(page.id)
                         .itemFailures
                         .filter { it.scope == "RELATION" }
-                        .map { IndustryRelationItemPosition(page.id, it.itemIndex) }
-                }.toMutableSet()
+                        .map {
+                            IndustrySourcePayloadFailureItem(it.itemIndex, it.groupIndex, it.scope, it.errorCode.name, it.errorField)
+                        }.toMutableList()
+            }
+        val deferredItems = failures.flatMap { (raw, items) -> items.map { IndustryRelationItemPosition(raw, it.itemIndex) } }.toSet()
+        val deferredPairs =
+            parsed.values
+                .flatMap { it.itemFailures }
+                .mapNotNull { it.relationPair }
+                .toSet()
         val resolved = parsed.values.flatMap { it.parsedItems }.fold(0) { sum, item -> Math.addExact(sum, item.resolvedNameCount) }
         val observations =
             pages.flatMap { page ->
                 parsed.getValue(page.id).parsedItems.flatMap { item ->
-                    item.inclusionRelations.map { relation ->
+                    item.relationObservations.map { observation ->
+                        val relation = observation.relation
                         IndustryRelationObservation(
                             relation.sourceIndustryCode,
                             relation.sourceIndustryName,
@@ -119,26 +134,26 @@ class IndustryMasterSyncPreparationService(
                             page.id,
                             page.pageNo,
                             item.itemIndex,
-                            item.relationGroupIndexes[relation.sourceIndustryCode to relation.includedIndustryCode]
-                                ?: throw MateException(IndustryErrorCode.INDUSTRY_PROCESSING_HISTORY_INVALID),
+                            observation.groupIndex,
                             relation.sequenceNo,
                         )
                     }
                 }
             }
-        if (completeness.status != "READY" || deferred.isNotEmpty()) {
+        if (completeness.status != "READY") {
             return IndustryMasterSyncPrepared(
                 snapshot,
                 pages,
                 digest,
                 "BLOCKED",
                 completeness.unresolvedItemCount ?: 0,
-                deferred.size,
+                deferredItems.size,
                 resolved,
                 observations,
+                failures = failures,
             )
         }
-        // 원문 전체가 완결된 뒤에만 live history를 대조한다. 이 조회는 최종 잠금 검사를 대신하지 않는다.
+        // 완결된 회차에 한해 live와 비교한다. 정상 pair만 채택하고 부분 게시에서는 부재 삭제를 만들지 않는다.
         val state = publication.inspect(observations, run.previousAppliedRunId, false)
         val change =
             IndustryInclusionRelationSetPolicy.compare(
@@ -146,30 +161,56 @@ class IndustryMasterSyncPreparationService(
                 state.active,
                 state.unavailableSources,
                 state.unverifiedDeletedPairs,
+                deferredPairs,
+                deferredItems,
             )
-        deferred += change.deferredItems
+        change.deferrals.forEach { deferral ->
+            val observation = deferral.observation
+            val code =
+                when (deferral.reason) {
+                    IndustryRelationDeferralReason.RELATION_PAIR_NAME_CONFLICT ->
+                        NaraIndustryMasterParseErrorCode.RELATION_PAIR_NAME_CONFLICT
+                    IndustryRelationDeferralReason.RELATION_PAIR_DEFERRED -> NaraIndustryMasterParseErrorCode.RELATION_PAIR_DEFERRED
+                    IndustryRelationDeferralReason.SOURCE_INDUSTRY_UNAVAILABLE ->
+                        NaraIndustryMasterParseErrorCode.SOURCE_INDUSTRY_UNAVAILABLE
+                    IndustryRelationDeferralReason.UNVERIFIED_RELATION_DELETION ->
+                        NaraIndustryMasterParseErrorCode.UNVERIFIED_RELATION_DELETION
+                }
+            failures.getValue(observation.sourcePayloadId) +=
+                IndustrySourcePayloadFailureItem(
+                    observation.itemIndex,
+                    observation.groupIndex,
+                    "RELATION",
+                    code.name,
+                    "inclsnLcns",
+                )
+        }
+        val uniqueFailures = failures.mapValues { it.value.distinct() }
+        val deferred = uniqueFailures.flatMap { (raw, items) -> items.map { IndustryRelationItemPosition(raw, it.itemIndex) } }.toSet().size
         return IndustryMasterSyncPrepared(
             snapshot,
             pages,
             digest,
             if (change.blocked) "BLOCKED" else "READY",
             completeness.unresolvedItemCount ?: 0,
-            deferred.size,
+            deferred,
             resolved,
             observations,
             state,
+            uniqueFailures,
+            change,
         )
     }
 
     private fun conflict(): Nothing = throw MateException(IndustryErrorCode.INDUSTRY_SYNC_REVISION_CONFLICT)
 
     private companion object {
-        const val PARSER_VERSION = "industry-master-v2"
-        private val PENDING = setOf("RECEIVED", "PROCESSING", "RETRY_WAIT")
+        val SUPPORTED_WORKER_VERSIONS = setOf("industry-master-v2", "industry-master-v3")
+        val PENDING = setOf("RECEIVED", "PROCESSING", "RETRY_WAIT")
     }
 }
 
-/** 미검산이면 최종 수는 null이다. raw body를 manifest 문자열로 복제하지 않고 선택 목록만 hash한다. */
+/** 최종 검산 실패는 worker 이력과 분리해 현재 revision에 추가한다. 미검산/기본 차단은 acceptedPairCount가 null이다. */
 data class IndustryMasterSyncPrepared(
     val snapshot: IndustryMasterSyncRunSnapshot,
     val pages: List<IndustryMasterSyncPageRecord>,
@@ -180,12 +221,14 @@ data class IndustryMasterSyncPrepared(
     val resolvedNames: Int? = null,
     val observations: List<IndustryRelationObservation> = emptyList(),
     val publicationState: IndustryMasterSyncPublicationState? = null,
+    val failures: Map<Long, List<IndustrySourcePayloadFailureItem>> = emptyMap(),
+    val change: IndustryRelationSetChange? = null,
 )
 
-/** 숫자/hex/고정 파서 버전의 구분자 목록으로 같은 원문·시도 선택을 재현하며 배열은 page 순서를 고정한다. */
+/** v3 검산 버전과 각 page의 worker 버전을 함께 hash한다. 원문이나 이름은 manifest에 복제하지 않는다. */
 internal fun List<IndustryMasterSyncPageRecord>.industryManifestDigest(): String {
     val manifest =
-        sortedBy { it.pageNo }.joinToString("\n", prefix = "industry-master-v2\n") {
+        sortedBy { it.pageNo }.joinToString("\n", prefix = "industry-master-v3\n") {
             "${it.pageNo}:${it.id}:${it.contentHash}:${it.processingJobId}:${it.parserContractVersion}"
         }
     return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(manifest.toByteArray(Charsets.UTF_8)))

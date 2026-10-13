@@ -62,6 +62,7 @@ internal fun IndustryMasterSyncRunSnapshot.toSyncRunResult(): IndustryMasterSync
             "INCOMPLETE" -> "WAITING_FOR_RUN"
             "BLOCKED" -> "BLOCKED"
             "APPLIED" -> "COMMITTED"
+            "PARTIALLY_APPLIED" -> "PARTIALLY_COMMITTED"
             else -> throw MateException(IndustryErrorCode.INDUSTRY_PROCESSING_HISTORY_INVALID)
         }
     val finalKnown = status != "INCOMPLETE"
@@ -93,5 +94,6 @@ internal fun IndustryMasterSyncRunSnapshot.toSyncRunResult(): IndustryMasterSync
         run.addedRelationCount.takeIf { finalKnown },
         run.updatedRelationCount.takeIf { finalKnown },
         run.deactivatedRelationCount.takeIf { finalKnown },
+        run.acceptedRelationPairCount.takeIf { finalKnown },
     )
 }

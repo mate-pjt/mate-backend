@@ -19,8 +19,14 @@ class IndustryMasterSyncCompletionService(
         if (command.syncRunId <= 0 || command.expectedRunRevision < 0) throw MateException(IndustryErrorCode.INVALID_INDUSTRY_SYNC_CONTRACT)
         val snapshot = runs.snapshot(command.syncRunId) ?: throw MateException(IndustryErrorCode.INDUSTRY_SYNC_RUN_NOT_FOUND)
         // 응답 유실 뒤 재요청은 이미 저장된 결과를 먼저 돌려준다. 성공한 회차에 새 검산을 적용하지 않는다.
-        if (snapshot.run.status == "APPLIED") return snapshot.toSyncRunResult()
+        if (snapshot.run.isPublished) return snapshot.toSyncRunResult()
         if (snapshot.revision != command.expectedRunRevision) throw MateException(IndustryErrorCode.INDUSTRY_SYNC_REVISION_CONFLICT)
+        if (snapshot.run.status == "BLOCKED" &&
+            snapshot.run.parserContractVersion == "industry-master-v3" &&
+            snapshot.run.validationRevision == snapshot.revision
+        ) {
+            return snapshot.toSyncRunResult()
+        }
         val prepared = preparation.prepare(snapshot)
         return finalizer.finalize(command, prepared)
     }

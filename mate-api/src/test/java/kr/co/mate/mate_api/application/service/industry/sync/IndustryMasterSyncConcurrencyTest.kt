@@ -114,6 +114,57 @@ class IndustryMasterSyncConcurrencyTest : IndustryMasterSyncIntegrationFixture()
         }
     }
 
+    @Test fun fullAndPartialSiblingRaceHasOnePublicationAndOneBaselineConflict() {
+        val full = processedRun(ITEMS, 2)
+        val partial = processedRun(PARTIAL_ITEMS, 1)
+        val result = race(listOf(full, partial).map { preparation.prepare(runPort.snapshot(it)!!) })
+        assertThat(result.count { it.isSuccess }).isEqualTo(1)
+        assertThat(result.mapNotNull { it.exceptionOrNull() as? MateException }.map { it.errorCode.code }).containsExactly("I012")
+        assertThat(count("SELECT count(*) FROM industry_master_sync_runs WHERE status IN ('APPLIED','PARTIALLY_APPLIED')")).isEqualTo(1)
+        assertThat(count("SELECT count(*) FROM industry_source_payloads WHERE published_processing_job_id IS NOT NULL")).isEqualTo(1)
+        assertThat(count("SELECT count(*) FROM industry_inclusion_relations WHERE deleted_at IS NULL")).isEqualTo(1)
+    }
+
+    @Test fun concurrentPartialCompletionWritesOneImmutableValidationAndIdenticalResults() {
+        val run = processedRun(PARTIAL_ITEMS, 1)
+        val prepared = preparation.prepare(runPort.snapshot(run)!!)
+        val results = race(listOf(prepared, prepared)).map { it.getOrThrow() }
+        assertThat(results[0]).isEqualTo(results[1])
+        assertThat(results[0].runStatus).isEqualTo("PARTIALLY_APPLIED")
+        assertThat(count("SELECT count(*) FROM industry_source_payload_item_failures WHERE validation_revision IS NOT NULL")).isEqualTo(1)
+        assertThat(count("SELECT count(*) FROM industry_inclusion_relations")).isEqualTo(1)
+    }
+
+    @Test fun sourceOrLiveChangeAfterPreparationFailsWithoutSavingPartialValidation() {
+        val run = processedRun(PARTIAL_ITEMS, 1)
+        val prepared = preparation.prepare(runPort.snapshot(run)!!)
+        jdbc.update("UPDATE industries SET deleted_at=now() WHERE code='M260A'")
+        assertCode("I011") { finalizer.finalize(IndustryMasterSyncCompletionCommand(run, prepared.snapshot.revision), prepared) }
+        assertThat(runs.get(run).runStatus).isEqualTo("INCOMPLETE")
+        assertThat(count("SELECT count(*) FROM industry_source_payload_item_failures WHERE validation_revision IS NOT NULL")).isZero()
+        assertThat(count("SELECT count(*) FROM industry_inclusion_relations")).isZero()
+    }
+
+    @Test fun finalize_liveNameChangedAfterPreparation_rejectsWithoutOverwritingConcurrentEvidence() {
+        completeRun(processedRun(ITEMS, 2))
+        val run = processedRun(PARTIAL_ITEMS, 1)
+        val prepared = preparation.prepare(runPort.snapshot(run)!!)
+        assertThat(prepared.status).isEqualTo("READY")
+        assertThat(prepared.change!!.acceptedPairCount).isEqualTo(1)
+        jdbc.update("UPDATE industry_inclusion_relations SET included_industry_name='Concurrent name' WHERE deleted_at IS NULL")
+        val changed = jdbc.queryForList("SELECT * FROM industry_inclusion_relations ORDER BY id")
+
+        assertCode("I011") { finalizer.finalize(IndustryMasterSyncCompletionCommand(run, prepared.snapshot.revision), prepared) }
+
+        assertThat(jdbc.queryForList("SELECT * FROM industry_inclusion_relations ORDER BY id")).isEqualTo(changed)
+        assertThat(runs.get(run).runStatus).isEqualTo("INCOMPLETE")
+        assertThat(runs.get(run).acceptedRelationPairCount).isNull()
+        assertThat(count("SELECT count(*) FROM industry_source_payload_item_failures WHERE validation_revision IS NOT NULL")).isZero()
+        assertThat(
+            count("SELECT count(*) FROM industry_source_payloads WHERE sync_run_id=? AND published_processing_job_id IS NOT NULL", run),
+        ).isZero()
+    }
+
     private fun race(
         prepared: List<IndustryMasterSyncPrepared>,
     ): List<Result<kr.co.mate.mate_api.application.port.input.industry.sync.IndustryMasterSyncRunResult>> {
@@ -138,6 +189,7 @@ class IndustryMasterSyncConcurrencyTest : IndustryMasterSyncIntegrationFixture()
     }
 
     private companion object {
+        const val PARTIAL_ITEMS = """[{"indstrytyCd":"M260A","indstrytyNm":"A","inclsnLcns":"[1^M260A^A^M260B^B],[2^M260A^A^M260X^]"}]"""
         const val ITEMS = """[{"indstrytyCd":"M260A","indstrytyNm":"A","inclsnLcns":"[1^M260A^A^M260B^B]"},
             {"indstrytyCd":"M260B","indstrytyNm":"B"}]"""
     }

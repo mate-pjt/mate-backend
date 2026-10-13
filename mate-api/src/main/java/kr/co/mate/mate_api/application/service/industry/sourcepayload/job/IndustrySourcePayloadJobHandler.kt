@@ -67,6 +67,6 @@ class IndustrySourcePayloadJobHandler(
     private fun invalid(): Nothing = throw MateException(NaraRangeCollectionErrorCode.INVALID_HISTORY)
 
     private companion object {
-        const val VERSION = "industry-master-v2"
+        const val VERSION = "industry-master-v3"
     }
 }

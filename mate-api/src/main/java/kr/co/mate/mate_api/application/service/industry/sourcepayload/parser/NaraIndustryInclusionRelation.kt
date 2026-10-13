@@ -9,20 +9,20 @@ data class NaraIndustryInclusionRelation(
     val includedIndustryName: String,
 )
 
-/** 관계가 보류되면 relations는 비어 있고 failures로 정상 빈 관측과 구분한다. */
+/** relations는 정상 pair의 대표값, observations는 중복 제거 전 모든 정상 위치다. 오류와 정상 관계가 함께 존재할 수 있다. */
 data class NaraIndustryInclusionRelationParseResult(
     val relations: List<NaraIndustryInclusionRelation>,
     val errorMessage: String?,
     val failures: List<NaraIndustryRelationFailure> = emptyList(),
     val resolvedNameCount: Int = 0,
-    val groupIndexes: Map<Pair<String, String>, Int> = emptyMap(),
+    val observations: List<NaraIndustryRelationObservation> = emptyList(),
 ) {
     val isSuccess: Boolean = errorMessage == null
 
     companion object {
         /**
          * 검증된 관계를 반환한다.
-         * @param relations 중복을 합친 관측. empty는 정상 관계 없음이다.
+         * @param relations 검증된 대표 관측. empty는 정상 관계 없음이다.
          * @return 오류 없는 관계 해석 결과
          */
         fun success(relations: List<NaraIndustryInclusionRelation>): NaraIndustryInclusionRelationParseResult =
@@ -43,4 +43,13 @@ data class NaraIndustryRelationFailure(
     val groupIndex: Int?,
     val code: NaraIndustryMasterParseErrorCode,
     val field: String,
+    val pair: Pair<String, String>? = null,
 )
+
+/** 하나의 정상 그룹 위치와 방향 관계. 반복 pair도 각 그룹의 실제 순번과 위치를 유지한다. */
+data class NaraIndustryRelationObservation(
+    val groupIndex: Int,
+    val relation: NaraIndustryInclusionRelation,
+) {
+    val pair: Pair<String, String> = relation.sourceIndustryCode to relation.includedIndustryCode
+}

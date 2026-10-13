@@ -18,6 +18,7 @@ class IndustrySourcePayloadFailurePersistenceAdapter(
         jobId: Long,
         failures: List<IndustrySourcePayloadFailureItem>,
         at: OffsetDateTime,
+        validationRevision: Long?,
     ) {
         if (failures.isEmpty()) return
         dsl
@@ -25,8 +26,8 @@ class IndustrySourcePayloadFailurePersistenceAdapter(
                 failures.map {
                     dsl.query(
                         """INSERT INTO industry_source_payload_item_failures
-                    (source_payload_id,processing_job_id,item_index,group_index,scope,error_code,error_field,created_at)
-                    VALUES (?,?,?,?,?,?,?,?::timestamptz) ON CONFLICT DO NOTHING""",
+                    (source_payload_id,processing_job_id,item_index,group_index,scope,error_code,error_field,created_at,validation_revision)
+                    VALUES (?,?,?,?,?,?,?,?::timestamptz,?) ON CONFLICT DO NOTHING""",
                         payloadId,
                         jobId,
                         it.itemIndex,
@@ -35,6 +36,7 @@ class IndustrySourcePayloadFailurePersistenceAdapter(
                         it.errorCode,
                         it.errorField,
                         at,
+                        validationRevision,
                     )
                 },
             ).execute()
@@ -45,13 +47,16 @@ class IndustrySourcePayloadFailurePersistenceAdapter(
         jobId: Long,
         afterFailureId: Long?,
         limit: Int,
+        validationRevision: Long?,
     ): List<IndustrySourcePayloadFailureItem> =
         dsl
             .fetch(
                 """SELECT * FROM industry_source_payload_item_failures
-                WHERE source_payload_id=? AND processing_job_id=? AND id>? ORDER BY id LIMIT ?""",
+                WHERE source_payload_id=? AND processing_job_id=? AND validation_revision IS NOT DISTINCT FROM ?::bigint
+                AND id>? ORDER BY id LIMIT ?""",
                 payloadId,
                 jobId,
+                validationRevision,
                 afterFailureId ?: 0L,
                 limit,
             ).map {

@@ -53,7 +53,7 @@ class IndustryMasterSyncRunController(
      * 완료 요청을 검증하고 GET과 같은 모든 필드를 HTTP 200 공통 envelope로 직렬화한다.
      * @param syncRunId 대상 회차의 경로 ID
      * @param body expectedRunRevision 하나만 포함한 객체
-     * @return INCOMPLETE/BLOCKED/APPLIED 상태 응답. 실패 상태도 성공적으로 검산했으면 HTTP 200이다.
+     * @return INCOMPLETE/BLOCKED/APPLIED/PARTIALLY_APPLIED 상태 응답. 검산 결과의 전달은 HTTP 200이다.
      */
     @PostMapping("/{syncRunId}/completion")
     fun complete(
