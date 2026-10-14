@@ -1,5 +1,7 @@
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import org.jlleitschuh.gradle.ktlint.tasks.KtLintCheckTask
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 plugins {
     java
@@ -209,7 +211,6 @@ tasks.test {
     }
     exclude("**/*MigrationTest.class")
     maxParallelForks = 2
-    finalizedBy(tasks.jacocoTestReport)
 }
 
 val performanceTest by tasks.registering(Test::class) {
@@ -236,7 +237,7 @@ val performanceTest by tasks.registering(Test::class) {
 }
 
 tasks.check {
-    dependsOn(migrationTest, verifyTestInfrastructureConventions)
+    dependsOn(migrationTest, verifyTestInfrastructureConventions, tasks.jacocoTestReport)
 }
 
 // Exact compiler artifacts and behavior-free carriers excluded from both JaCoCo report and verification.
@@ -318,8 +319,29 @@ val verifyMat77CoverageArtifactPolicy by tasks.registering {
     }
 }
 
+// 현재 build의 두 검증 작업이 생산한 자료만 합산한다. 과거/성능/subprocess exec는 입력이 아니다.
+val coverageExecutionData =
+    files(
+        listOf(tasks.test, migrationTest).map { producer ->
+            producer.map { task ->
+                requireNotNull(task.extensions.getByType<JacocoTaskExtension>().destinationFile)
+            }
+        },
+    )
+
+// JaCoCo의 기본 "자료가 하나도 없으면 skip"을 대신하여 어느 producer가 빠져도 gate를 거절한다.
+val requireCoverageExecutionData: (Task) -> Boolean = {
+    val inputs = coverageExecutionData.files
+    check(inputs.size == 2 && inputs.all { file -> file.isFile && file.length() > 0 }) {
+        "Both test and migrationTest coverage data are required"
+    }
+    true
+}
+
 tasks.jacocoTestReport {
-    dependsOn(tasks.test)
+    dependsOn(tasks.test, migrationTest, tasks.classes)
+    executionData.setFrom(coverageExecutionData)
+    setOnlyIf(requireCoverageExecutionData)
     reports {
         xml.required.set(true)
         html.required.set(true)
@@ -429,7 +451,9 @@ tasks.jacocoTestReport {
 }
 
 tasks.jacocoTestCoverageVerification {
-    dependsOn(verifyMat77CoverageArtifactPolicy)
+    dependsOn(verifyMat77CoverageArtifactPolicy, tasks.jacocoTestReport)
+    executionData.setFrom(coverageExecutionData)
+    setOnlyIf(requireCoverageExecutionData)
     violationRules {
         rule {
             element = "CLASS"
@@ -546,6 +570,17 @@ tasks.jacocoTestCoverageVerification {
                     "kr.co.mate.mate_api.adapter.out.storage.companydocument.CompanyDocumentS3Gateway.PaginationMarker",
                     "kr.co.mate.mate_api.adapter.out.storage.companydocument.CompanyDocumentS3Gateway.StoredObjectVersion",
                 ) + mat77CoverageArtifactVerificationExclusions + mat145CoverageArtifactVerificationExclusions
+        }
+    }
+}
+
+// 같은 소스 정책의 원본 바이트를 JAR에 넣어 CI의 이미지 metadata와 대조한다.
+tasks.processResources {
+    val deploymentPolicy = rootProject.file("../ops/runtime/deployment-policy.json")
+    from(deploymentPolicy) { into("META-INF/mate") }
+    doFirst {
+        check(Files.isRegularFile(deploymentPolicy.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "Deployment policy must be a regular file"
         }
     }
 }
