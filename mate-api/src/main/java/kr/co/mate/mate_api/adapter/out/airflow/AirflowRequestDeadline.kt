@@ -18,13 +18,6 @@ internal class AirflowRequestDeadline private constructor(
         return Duration.ofNanos(remaining)
     }
 
-    /** 부모의 마감은 연장하지 않고 이번 발급에 허용할 최대 시간만 추가로 제한한다. */
-    internal fun limitedTo(maximum: Duration): AirflowRequestDeadline {
-        val now = nanoTime()
-        val remaining = (budgetNanos - (now - startedAt)).coerceAtLeast(0)
-        return AirflowRequestDeadline(now, minOf(remaining, maximum.toNanos()), nanoTime)
-    }
-
     internal companion object {
         /** 지정된 경과 시간만 허용한다. 테스트는 단조 증가 시간 원천을 교체할 수 있다. */
         internal fun after(

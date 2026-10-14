@@ -17,6 +17,8 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -361,6 +363,34 @@ class AirflowManualCollectionClientTest {
         assertThat(requestsMade()).isZero()
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `initial and refreshed manual tokens may each take more than three seconds`(purchase: Boolean) {
+        AirflowAuthFixture(readTimeout = Duration.ofSeconds(5)).use { fixture ->
+            val first = fixture.enqueueToken(delayMillis = 3300)
+            fixture.server.enqueue(MockResponse().setResponseCode(401))
+            val second = fixture.enqueueToken(delayMillis = 3300)
+            fixture.server.enqueue(MockResponse().setResponseCode(409))
+            val start = System.nanoTime()
+            if (purchase) fixture.purchase.trigger(72, 3) else fixture.manual.trigger(72)
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isGreaterThan(Duration.ofSeconds(6))
+            val requests = List(4) { fixture.server.takeRequest(1, TimeUnit.SECONDS)!! }
+            assertThat(requests[0].path).isEqualTo("/auth/token")
+            assertThat(requests[2].path).isEqualTo("/auth/token")
+            val original = requests[1]
+            val retried = requests[3]
+            assertThat(original.method).isEqualTo("POST")
+            assertThat(retried.method).isEqualTo(original.method)
+            assertThat(retried.path).isEqualTo(original.path)
+            val body = original.body.readUtf8()
+            assertThat(retried.body.readUtf8()).isEqualTo(body)
+            assertThat(body).contains(if (purchase) "mate-purchase-item-manual-72-g3" else "mate-base-amount-manual-72")
+            assertThat(original.getHeader("Authorization")).isEqualTo("Bearer $first")
+            assertThat(retried.getHeader("Authorization")).isEqualTo("Bearer $second")
+            assertThat(fixture.server.requestCount).isEqualTo(4)
+        }
+    }
+
     private fun disabledProperties() =
         AirflowProperties(
             enabled = false,
@@ -386,7 +416,9 @@ class AirflowManualCollectionClientTest {
 }
 
 /** 실제 토큰 HTTP와 세 클라이언트의 연동만 검증하는 합성 계정 fixture다. */
-internal class AirflowAuthFixture : AutoCloseable {
+internal class AirflowAuthFixture(
+    readTimeout: Duration = Duration.ofSeconds(1),
+) : AutoCloseable {
     val server = MockWebServer().apply { start() }
     val properties =
         AirflowProperties(
@@ -396,7 +428,7 @@ internal class AirflowAuthFixture : AutoCloseable {
             manualDagId = "manual-base-amount",
             purchaseItemManualDagId = "manual-purchase-item",
             connectTimeout = Duration.ofSeconds(1),
-            readTimeout = Duration.ofSeconds(1),
+            readTimeout = readTimeout,
             retryDelay = 0,
             enabled = true,
         )

@@ -191,7 +191,7 @@ class AirflowRangeCollectionClientTest {
 
     @Test
     fun `authentication and 401 recovery consume one total fifteen second deadline`() {
-        AirflowAuthFixture().use { fixture ->
+        AirflowAuthFixture(readTimeout = Duration.ofSeconds(3)).use { fixture ->
             val first = fixture.enqueueToken(delayMillis = 1000)
             fixture.server.enqueue(MockResponse().setResponseCode(401).setBody("rejected!").setBodyDelay(4, TimeUnit.SECONDS))
             val second = fixture.enqueueToken(delayMillis = 1000)
@@ -212,6 +212,32 @@ class AirflowRangeCollectionClientTest {
             assertThat(original.getHeader("Authorization")).isEqualTo("Bearer $first")
             assertThat(retried.getHeader("Authorization")).isEqualTo("Bearer $second")
             assertThat(fixture.server.takeRequest(200, TimeUnit.MILLISECONDS)).isNull()
+        }
+    }
+
+    @Test
+    fun `range stops at fifteen seconds while shared issuance still serves manual caller`() {
+        AirflowAuthFixture(readTimeout = Duration.ofSeconds(20)).use { fixture ->
+            val token = fixture.enqueueToken(delayMillis = 16500)
+            fixture.server.enqueue(MockResponse().setResponseCode(409))
+            val callers =
+                java.util.concurrent.Executors
+                    .newFixedThreadPool(2)
+            try {
+                val start = System.nanoTime()
+                val range = callers.submit<NaraRangeDispatchOutcome> { fixture.range.execute(fixture.work) }
+                assertThat(fixture.server.takeRequest(2, TimeUnit.SECONDS)!!.path).isEqualTo("/auth/token")
+                val manual = callers.submit { fixture.manual.trigger(91) }
+                assertThat(range.get(16, TimeUnit.SECONDS)).isEqualTo(NaraRangeDispatchOutcome.UNKNOWN)
+                assertThat(Duration.ofNanos(System.nanoTime() - start)).isBetween(Duration.ofSeconds(14), Duration.ofSeconds(16))
+                manual.get(4, TimeUnit.SECONDS)
+                val dag = fixture.server.takeRequest(1, TimeUnit.SECONDS)!!
+                assertThat(dag.path).isEqualTo("/api/v2/dags/manual-base-amount/dagRuns")
+                assertThat(dag.getHeader("Authorization")).isEqualTo("Bearer $token")
+                assertThat(fixture.server.requestCount).isEqualTo(2)
+            } finally {
+                callers.shutdownNow()
+            }
         }
     }
 

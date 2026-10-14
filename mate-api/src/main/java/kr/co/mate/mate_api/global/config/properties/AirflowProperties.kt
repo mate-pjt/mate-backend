@@ -18,6 +18,10 @@ data class AirflowProperties(
     val enabled: Boolean = false,
 ) {
     init {
+        // 0ms는 무제한이므로 변환 전에 범위를 확인한다. 큰 Duration도 toMillis overflow 없이 거절한다.
+        val milliseconds = Duration.ofMillis(1)..Duration.ofMillis(Int.MAX_VALUE.toLong())
+        require(connectTimeout in milliseconds) { "Airflow connect-timeout은 1ms 이상 Int.MAX_VALUE ms 이하여야 합니다." }
+        require(readTimeout in milliseconds) { "Airflow read-timeout은 1ms 이상 Int.MAX_VALUE ms 이하여야 합니다." }
         if (enabled) {
             val uri = runCatching { URI(baseUrl) }.getOrNull()
             // 자격증명은 하나의 origin에만 전송한다. 평문 HTTP는 DNS 해석 없이 확인 가능한 loopback만 허용한다.

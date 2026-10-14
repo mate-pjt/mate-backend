@@ -2,133 +2,152 @@ package kr.co.mate.mate_api.adapter.out.airflow
 
 import jakarta.annotation.PreDestroy
 import kr.co.mate.mate_api.global.config.properties.AirflowProperties
-import org.springframework.beans.factory.annotation.Autowired
+import org.apache.hc.client5.http.classic.methods.HttpPost
+import org.apache.hc.client5.http.config.ConnectionConfig
+import org.apache.hc.client5.http.config.RequestConfig
+import org.apache.hc.client5.http.config.TlsConfig
+import org.apache.hc.client5.http.impl.classic.HttpClients
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder
+import org.apache.hc.core5.http.ClassicHttpResponse
+import org.apache.hc.core5.http.ContentType
+import org.apache.hc.core5.http.io.SocketConfig
+import org.apache.hc.core5.http.io.entity.ByteArrayEntity
+import org.apache.hc.core5.io.CloseMode
+import org.apache.hc.core5.util.Timeout
 import org.springframework.stereotype.Component
 import tools.jackson.databind.json.JsonMapper
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.nio.ByteBuffer
 import java.time.Clock
-import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.Flow
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
-/** Airflow 서비스 계정으로 짧은 JWT를 발급받는다. 원문과 자격증명은 이 HTTP 경계를 벗어나지 않는다. */
+/**
+ * Airflow 서비스 계정으로 JWT를 발급받는다. 원문과 자격증명은 이 HTTP 경계를 벗어나지 않는다.
+ * @param properties 검증된 origin·서비스 계정과 유한한 연결·읽기 제한이다.
+ * @param clock 수신한 JWT를 캐시에 보관할 수 있는 시각을 계산하는 기준이다.
+ */
 @Component
-class AirflowTokenClient internal constructor(
-    private val origin: URI,
-    private val username: String,
-    private val password: String,
+class AirflowTokenClient(
+    private val properties: AirflowProperties,
     private val clock: Clock,
-    private val enabled: Boolean = true,
 ) : AutoCloseable {
-    /** 비활성 설정도 빈을 만들 수 있지만 첫 호출 전까지 인증 I/O를 하지 않는다. */
-    @Autowired
-    constructor(properties: AirflowProperties, clock: Clock) : this(
-        if (properties.enabled) URI(properties.baseUrl) else URI("http://localhost"),
-        properties.username,
-        properties.password,
-        clock,
-        properties.enabled,
-    )
-
     private val mapper = JsonMapper.builder().build()
+    private val connectTimeout = Timeout.ofMilliseconds(properties.connectTimeout.toMillis())
+    private val readTimeout = Timeout.ofMilliseconds(properties.readTimeout.toMillis())
     private val http =
-        HttpClient
-            .newBuilder()
-            .connectTimeout(Duration.ofSeconds(3))
-            .followRedirects(HttpClient.Redirect.NEVER)
+        HttpClients
+            .custom()
+            .setConnectionManager(
+                PoolingHttpClientConnectionManagerBuilder
+                    .create()
+                    .setDefaultConnectionConfig(
+                        ConnectionConfig
+                            .custom()
+                            .setConnectTimeout(connectTimeout)
+                            .setSocketTimeout(readTimeout)
+                            .build(),
+                    ).setDefaultSocketConfig(SocketConfig.custom().setSoTimeout(readTimeout).build())
+                    .setDefaultTlsConfig(TlsConfig.custom().setHandshakeTimeout(connectTimeout).build())
+                    .build(),
+            ).setDefaultRequestConfig(
+                RequestConfig
+                    .custom()
+                    .setConnectionRequestTimeout(connectTimeout)
+                    .setResponseTimeout(readTimeout)
+                    .setAuthenticationEnabled(false)
+                    .setProtocolUpgradeEnabled(false)
+                    .build(),
+            ).disableRedirectHandling()
+            .disableAutomaticRetries()
+            .disableCookieManagement()
+            .disableContentCompression()
             .build()
-    private val timer =
-        Executors.newSingleThreadScheduledExecutor { task ->
-            Thread(task, "airflow-token-timeout").apply { isDaemon = true }
-        }
+    private val workers = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("airflow-token-", 0).factory())
     private val closed = AtomicBoolean()
-    private val requests = ConcurrentHashMap.newKeySet<CompletableFuture<AirflowIssuedToken>>()
+    private val requests = ConcurrentHashMap.newKeySet<Issuance>()
 
     /**
-     * 남은 요청 시간과 3초 중 짧은 제한 안에서 한 번만 발급한다. 전체 body는 16KiB 이하다.
-     * 반환 future의 취소·실패·완료 때 실제 HTTP future와 body 구독도 함께 정리한다.
+     * 전체 경과시간 대신 연결·소켓 읽기의 정체를 제한해 한 번 발급한다. 성공 body는 최대 16KiB다.
+     * 반환 future를 취소하면 이 발급의 request/socket과 worker까지 취소하며 다른 발급에는 영향을 주지 않는다.
      */
-    internal fun issue(callerDeadline: AirflowRequestDeadline): CompletableFuture<AirflowIssuedToken> {
-        val deadline = callerDeadline.limitedTo(Duration.ofSeconds(3))
-        val result = CompletableFuture<AirflowIssuedToken>()
-        val response = AtomicReference<CompletableFuture<HttpResponse<ByteArray>>?>()
-        val body = AtomicReference<TokenBody?>()
-        requests.add(result)
-        result.whenComplete { _, _ ->
-            body.get()?.cancel()
-            response.get()?.cancel(true)
-            requests.remove(result)
+    internal fun issue(): CompletableFuture<AirflowIssuedToken> {
+        if (!properties.enabled) return CompletableFuture.failedFuture(AirflowAuthException(AirflowAuthFailure.REJECTED))
+        if (closed.get()) return CompletableFuture.failedFuture(AirflowAuthException(AirflowAuthFailure.TRANSIENT))
+        val issuance = Issuance(HttpPost(URI(properties.baseUrl).resolve("/auth/token")))
+        requests.add(issuance)
+        issuance.result.whenComplete { _, _ ->
+            if (issuance.result.isCancelled) issuance.cancel()
+            requests.remove(issuance)
         }
-        try {
-            if (!enabled) throw AirflowAuthException(AirflowAuthFailure.REJECTED)
-            if (closed.get()) throw AirflowAuthException(AirflowAuthFailure.TRANSIENT)
-            // 헤더만 받은 뒤 끝나지 않도록 발급 전체의 경과 시간에 취소를 건다.
-            val timeout =
-                timer.schedule(
-                    { result.completeExceptionally(AirflowAuthException(AirflowAuthFailure.TRANSIENT)) },
-                    deadline.remainingDuration().toNanos(),
-                    TimeUnit.NANOSECONDS,
-                )
-            result.whenComplete { _, _ -> timeout.cancel(false) }
-            val request =
-                HttpRequest
-                    .newBuilder(origin.resolve("/auth/token"))
-                    .timeout(deadline.remainingDuration())
-                    .header("Content-Type", "application/json")
-                    .header("Accept", "application/json")
-                    .POST(
-                        HttpRequest.BodyPublishers.ofByteArray(
-                            mapper.writeValueAsBytes(mapOf("username" to username, "password" to password)),
-                        ),
-                    ).build()
-            deadline.remainingDuration()
-            if (result.isDone) return result
-            val received =
-                http.sendAsync(
-                    request,
-                    HttpResponse.BodyHandler { info ->
-                        TokenBody(discard = info.statusCode() != 201).also {
-                            body.set(it)
-                            if (result.isDone) it.cancel()
-                        }
-                    },
-                )
-            response.set(received)
-            if (result.isDone) received.cancel(true)
-            received.whenComplete { value, failure ->
-                try {
-                    if (failure != null) throw AirflowAuthException(AirflowAuthFailure.TRANSIENT)
-                    deadline.remainingDuration()
-                    // 실패 응답은 body를 해석하거나 보관하지 않고 상태 코드만 분류한다.
-                    if (value.statusCode() != 201) throw AirflowAuthException(classify(value.statusCode()))
-                    result.complete(parse(value.body()))
-                } catch (exception: Exception) {
-                    result.completeExceptionally(
-                        AirflowAuthException(
-                            (exception as? AirflowAuthException)?.failure ?: AirflowAuthFailure.TRANSIENT,
-                        ),
-                    )
-                }
+        // 작업 handle은 제출 전에 만들어 취소와 worker 시작 순서가 뒤집혀도 같은 자원을 닫는다.
+        if (closed.get()) {
+            issuance.result.cancel(true)
+        } else {
+            try {
+                workers.execute(issuance.worker)
+            } catch (_: Exception) {
+                issuance.cancel()
+                issuance.result.completeExceptionally(AirflowAuthException(AirflowAuthFailure.TRANSIENT))
             }
-        } catch (exception: Exception) {
-            result.completeExceptionally(
-                AirflowAuthException((exception as? AirflowAuthException)?.failure ?: AirflowAuthFailure.TRANSIENT),
-            )
         }
-        return result
+        return issuance.result
+    }
+
+    /** 발급 하나의 HTTP 수신과 정리를 끝낸 다음에만 안전한 결과를 공유한다. */
+    private fun execute(issuance: Issuance) {
+        var response: ClassicHttpResponse? = null
+        var token: AirflowIssuedToken? = null
+        var failure: AirflowAuthFailure? = null
+        try {
+            if (closed.get() || issuance.result.isDone) throw AirflowAuthException(AirflowAuthFailure.TRANSIENT)
+            val request = issuance.request
+            request.setHeader("Accept", "application/json")
+            request.entity =
+                ByteArrayEntity(
+                    mapper.writeValueAsBytes(mapOf("username" to properties.username, "password" to properties.password)),
+                    ContentType.APPLICATION_JSON,
+                )
+            // 자동 response handler의 실패 body drain을 피하고 헤더 상태를 먼저 확정한다.
+            response = http.executeOpen(null, request, null)
+            if (response.code != 201) throw AirflowAuthException(classify(response.code))
+            token = parse(readBody(response.entity.content))
+        } catch (exception: Exception) {
+            failure = (exception as? AirflowAuthException)?.failure ?: AirflowAuthFailure.TRANSIENT
+            // 불완전 body의 close는 나머지를 읽을 수 있어 먼저 연결을 끊는다.
+            issuance.request.cancel()
+        } finally {
+            try {
+                response?.close()
+            } catch (_: Exception) {
+                issuance.request.cancel()
+                if (failure == null) failure = AirflowAuthFailure.TRANSIENT
+            }
+        }
+        if (failure != null) {
+            issuance.result.completeExceptionally(AirflowAuthException(failure))
+        } else {
+            issuance.result.complete(token!!)
+        }
+    }
+
+    /** 수신한 bytes만 세며 한도 다음 1byte는 저장하지 않는다. 종료되지 않는 초과 body도 즉시 거절한다. */
+    private fun readBody(input: InputStream): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(4096)
+        while (output.size() < 16384) {
+            val count = input.read(buffer, 0, minOf(buffer.size, 16384 - output.size()))
+            if (count < 0) return output.toByteArray()
+            output.write(buffer, 0, count)
+        }
+        if (input.read() != -1) throw AirflowAuthException(AirflowAuthFailure.TRANSIENT)
+        return output.toByteArray()
     }
 
     /** 잘못된 성공 응답은 일시 실패, redirect와 일반 4xx는 재시도로 고칠 수 없는 인증 거절이다. */
@@ -157,79 +176,31 @@ class AirflowTokenClient internal constructor(
         return AirflowIssuedToken(value, cacheUntil)
     }
 
-    /** 애플리케이션 종료 시 진행 중인 발급과 이 클라이언트가 소유한 연결·타이머를 해제한다. */
+    /** 진행 발급을 취소하고 이 빈만 소유한 HTTP pool과 virtual worker를 기다림 없이 종료한다. */
     @PreDestroy
     override fun close() {
-        closed.set(true)
-        requests.toList().forEach { it.cancel(true) }
-        http.shutdownNow()
-        timer.shutdownNow()
+        if (!closed.compareAndSet(false, true)) return
+        requests.toList().forEach { it.result.cancel(true) }
+        try {
+            http.close(CloseMode.IMMEDIATE)
+        } catch (_: Exception) {
+            // 종료 실패의 원문도 상위 Spring 종료 로그로 넘기지 않는다.
+        } finally {
+            workers.shutdownNow()
+        }
     }
 
-    /** 성공 body만 최대 16KiB까지 보관하며 실패 body는 수신 즉시 버린다. */
-    private class TokenBody(
-        private val discard: Boolean,
-    ) : HttpResponse.BodySubscriber<ByteArray> {
-        private val result = CompletableFuture<ByteArray>()
-        private val output = ByteArrayOutputStream()
-        private var subscription: Flow.Subscription? = null
+    /** request와 실행 전부터 존재하는 worker handle을 묶어 취소 등록 경쟁을 없앤다. */
+    private inner class Issuance(
+        val request: HttpPost,
+    ) {
+        val result = CompletableFuture<AirflowIssuedToken>()
+        val worker = FutureTask<Unit> { execute(this) }
 
-        /** @return 전체 bounded body가 끝나야 완료되는 발급 응답이다. */
-        override fun getBody(): CompletionStage<ByteArray> = result
-
-        /**
-         * 실패 body는 보관하지 않고 취소하며 성공 응답만 한 조각씩 요청한다.
-         * @param value 실제 HTTP 수신의 소유 구독이다.
-         */
-        @Synchronized
-        override fun onSubscribe(value: Flow.Subscription) {
-            if (result.isDone || discard) {
-                value.cancel()
-                if (discard) result.complete(byteArrayOf())
-                return
-            }
-            subscription = value
-            value.request(1)
-        }
-
-        /**
-         * 한도를 넘는 조각은 복사하기 전에 수신을 끊는다.
-         * @param items 다음 응답 조각들로, 합계 16KiB까지만 보관한다.
-         */
-        @Synchronized
-        override fun onNext(items: List<ByteBuffer>) {
-            if (result.isDone) return
-            if (items.sumOf { it.remaining().toLong() } > 16384L - output.size()) {
-                cancel()
-                return
-            }
-            items.forEach { buffer ->
-                val bytes = ByteArray(buffer.remaining())
-                buffer.get(bytes)
-                output.write(bytes)
-            }
-            subscription?.request(1)
-        }
-
-        /**
-         * 네트워크 원문 오류는 저장하지 않는다.
-         * @param error 버릴 원본 I/O 오류다.
-         */
-        override fun onError(error: Throwable) {
-            cancel()
-        }
-
-        /** 크기 제한 안에서 완료한 경우에만 응답 bytes를 내준다. */
-        @Synchronized
-        override fun onComplete() {
-            result.complete(output.toByteArray())
-        }
-
-        /** 실제 구독을 종료하고 원문 없는 실패로 닫는다. */
-        @Synchronized
+        /** 취소는 실제 소켓을 먼저 끊고 대기 중이거나 실행 중인 worker도 중단한다. 정상 완료에는 호출하지 않는다. */
         fun cancel() {
-            subscription?.cancel()
-            result.completeExceptionally(AirflowAuthException(AirflowAuthFailure.TRANSIENT))
+            request.cancel()
+            worker.cancel(true)
         }
     }
 }

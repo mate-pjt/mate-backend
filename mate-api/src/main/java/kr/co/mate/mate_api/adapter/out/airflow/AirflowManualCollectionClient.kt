@@ -11,7 +11,6 @@ import org.springframework.retry.annotation.Retryable
 import org.springframework.stereotype.Component
 import org.springframework.web.client.RestClient
 import java.net.HttpURLConnection
-import java.time.Duration
 
 /** Airflow stable REST API로 수동 기초금액 DAG Run을 멱등 제출한다. */
 @Component
@@ -107,7 +106,7 @@ private class AirflowManualRequest(
     }
 
     /**
-     * 같은 DAG·본문으로 401만 한 번 복구한다. 각 토큰 발급은 3초 이내이며 기존 수동 HTTP timeout은 유지한다.
+     * 같은 DAG·본문으로 401만 한 번 복구한다. 토큰은 HTTP 연결·읽기 제한으로 기다리며 기존 수동 DAG timeout은 유지한다.
      * @param dagId 호출 클라이언트가 소유한 고정 DAG 이름이다.
      * @param body 재전송에도 바뀌지 않는 DAG run ID와 conf다.
      * @param transientStatuses 기존 DAG별 재시도 대상인 4xx 상태들이다.
@@ -120,7 +119,8 @@ private class AirflowManualRequest(
         transientStatuses: Set<Int>,
     ) {
         try {
-            var token = tokens.get(AirflowRequestDeadline.after(Duration.ofSeconds(3)))
+            // 공유 토큰을 확보한 뒤 고정된 DAG 요청에 붙이며, 갱신 때도 같은 본문을 사용한다.
+            var token = tokens.get()
             repeat(2) { attempt ->
                 val status =
                     restClient
@@ -133,7 +133,7 @@ private class AirflowManualRequest(
                 if (status == 401) {
                     tokens.reject(token, terminal = attempt == 1)
                     if (attempt == 1) throw AirflowTriggerRejectedException(401)
-                    token = tokens.get(AirflowRequestDeadline.after(Duration.ofSeconds(3)))
+                    token = tokens.get()
                 } else {
                     when {
                         status in 200..299 || status == 409 -> return

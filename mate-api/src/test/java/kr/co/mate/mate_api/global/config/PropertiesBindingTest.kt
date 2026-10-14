@@ -77,6 +77,21 @@ class PropertiesBindingTest {
         }
     }
 
+    @Test
+    fun `airflow timeouts reject unbounded and unrepresentable values even while disabled`() {
+        listOf("connect-timeout", "read-timeout").forEach { field ->
+            listOf("0ms", "-1ms", "999999ns", "2147483648ms", "PT9223372036854775807S").forEach { value ->
+                airflowRunner.withPropertyValues("mate.api.airflow.enabled=false", "mate.api.airflow.$field=$value").run { context ->
+                    assertThat(context).hasFailed()
+                    assertThat(context.startupFailure?.stackTraceToString()).doesNotContain("SECRET_SENTINEL", "SYNTHETIC_USER")
+                }
+            }
+            listOf("1ms", "1500000ns", "2147483647ms").forEach { value ->
+                airflowRunner.withPropertyValues("mate.api.airflow.$field=$value").run { assertThat(it).hasNotFailed() }
+            }
+        }
+    }
+
     private val baseContextRunner =
         ApplicationContextRunner()
             .withInitializer(ConfigDataApplicationContextInitializer())

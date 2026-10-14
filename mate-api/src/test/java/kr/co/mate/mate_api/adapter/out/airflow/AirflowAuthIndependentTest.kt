@@ -9,6 +9,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.assertj.core.api.Assertions.assertThat
+import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -32,11 +33,15 @@ import java.time.ZoneOffset
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Supplier
 
 @ExtendWith(OutputCaptureExtension::class)
@@ -88,13 +93,14 @@ class AirflowAuthIndependentTest {
             assertThat(server.requestCount).isEqualTo(4)
         }
         assertThat(assertThrows<AirflowAuthException> { provider.get(deadline()) }.failure).isEqualTo(AirflowAuthFailure.TRANSIENT)
-        val error = assertThrows<ExecutionException> { tokenClient.issue(deadline()).get(1, TimeUnit.SECONDS) }
+        val error = assertThrows<ExecutionException> { tokenClient.issue().get(1, TimeUnit.SECONDS) }
         assertThat((error.cause as AirflowAuthException).failure).isEqualTo(AirflowAuthFailure.TRANSIENT)
-        listOf(tokenClient, range).forEach { owner ->
-            assertThat((ReflectionTestUtils.getField(owner, "timer") as ScheduledExecutorService).isShutdown).isTrue()
-            val http = ReflectionTestUtils.getField(owner, "http") as HttpClient
-            assertThat(http.awaitTermination(Duration.ofSeconds(2))).isTrue()
-        }
+        val workers = ReflectionTestUtils.getField(tokenClient, "workers") as ExecutorService
+        assertThat(workers.isShutdown).isTrue()
+        assertThat(workers.awaitTermination(2, TimeUnit.SECONDS)).isTrue()
+        assertThat((ReflectionTestUtils.getField(tokenClient, "requests") as Set<*>)).isEmpty()
+        assertThat((ReflectionTestUtils.getField(range, "timer") as ScheduledExecutorService).isShutdown).isTrue()
+        assertThat((ReflectionTestUtils.getField(range, "http") as HttpClient).awaitTermination(Duration.ofSeconds(2))).isTrue()
         assertThat(server.requestCount).isEqualTo(4)
     }
 
@@ -162,9 +168,8 @@ class AirflowAuthIndependentTest {
                     return MockResponse().setResponseCode(401)
                 }
             }
-        AirflowAccessTokenProvider({ remaining ->
+        AirflowAccessTokenProvider({
             if (issued.incrementAndGet() == 2) {
-                assertThat(remaining.remainingDuration()).isEqualTo(Duration.ofSeconds(1))
                 nanos.addAndGet(Duration.ofSeconds(1).toNanos())
             }
             CompletableFuture.completedFuture(AirflowIssuedToken("synthetic-${issued.get()}", Instant.MAX))
@@ -234,13 +239,60 @@ class AirflowAuthIndependentTest {
 
     private fun deadline() = AirflowRequestDeadline.after(Duration.ofSeconds(3))
 
+    @Test
+    fun get_allEarlierWaitersTimedOut_lateCallerJoinsRealHttpAndReusesCache() {
+        val received = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val token = syntheticToken(17)
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    received.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    return MockResponse().setResponseCode(201).setBody("{\"access_token\":\"$token\"}")
+                }
+            }
+        AirflowTokenClient(properties.copy(readTimeout = Duration.ofSeconds(5)), clock).use { client ->
+            AirflowAccessTokenProvider(client, clock).use { provider ->
+                val callers = Executors.newSingleThreadExecutor()
+                try {
+                    val expired = assertThrows<AirflowAuthException> { provider.get(AirflowRequestDeadline.after(Duration.ofMillis(300))) }
+                    assertThat(expired.failure).isEqualTo(AirflowAuthFailure.TRANSIENT)
+                    assertThat(received.await(2, TimeUnit.SECONDS)).isTrue()
+                    val waitingThread = AtomicReference<Thread>()
+                    val late =
+                        callers.submit<AirflowAccessToken> {
+                            waitingThread.set(Thread.currentThread())
+                            provider.get()
+                        }
+                    // 늦은 caller가 아직 끝나지 않은 공유 future에서 기다리는 것을 확인한 뒤 HTTP를 완료한다.
+                    await().atMost(Duration.ofSeconds(2)).until { waitingThread.get()?.state == Thread.State.WAITING }
+                    assertThat(late.isDone).isFalse()
+                    release.countDown()
+                    val access = late.get(2, TimeUnit.SECONDS)
+                    assertThat(access.value).isEqualTo(token)
+                    assertThat(provider.get()).isSameAs(access)
+                    assertThat(server.takeRequest(1, TimeUnit.SECONDS)!!.path).isEqualTo("/auth/token")
+                    assertThat(server.requestCount).isEqualTo(1)
+                } finally {
+                    release.countDown()
+                    callers.shutdownNow()
+                }
+            }
+        }
+    }
+
     private fun enqueueToken(sequence: Int): String {
+        val token = syntheticToken(sequence)
+        server.enqueue(MockResponse().setResponseCode(201).setBody("{\"access_token\":\"$token\"}"))
+        return token
+    }
+
+    private fun syntheticToken(sequence: Int): String {
         fun encode(value: String) = Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray())
         val header = encode("{\"alg\":\"HS256\"}")
         val payload = encode("{\"exp\":${clock.instant().plusSeconds(600).epochSecond},\"jti\":$sequence}")
-        val token = "$header.$payload.c2ln"
-        server.enqueue(MockResponse().setResponseCode(201).setBody("{\"access_token\":\"$token\"}"))
-        return token
+        return "$header.$payload.c2ln"
     }
 
     private fun contextRunner() =

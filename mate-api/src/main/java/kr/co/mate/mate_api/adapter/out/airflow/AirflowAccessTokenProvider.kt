@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 /** 한 JVM의 Airflow 발급을 공유하고 늦은 401이 새 토큰을 지우지 못하게 발급 세대를 관리한다. */
 @Component
 class AirflowAccessTokenProvider internal constructor(
-    private val issue: (AirflowRequestDeadline) -> CompletableFuture<AirflowIssuedToken>,
+    private val issue: () -> CompletableFuture<AirflowIssuedToken>,
     private val clock: Clock,
     private val nanoTime: () -> Long = System::nanoTime,
 ) : AutoCloseable {
@@ -27,17 +27,19 @@ class AirflowAccessTokenProvider internal constructor(
     private var blocked: Blocked? = null
     private var closed = false
 
-    /** 각 caller는 자기 마감까지만 기다린다. 대기자 하나의 중단으로 다른 caller의 발급을 취소하지 않는다. */
-    internal fun get(deadline: AirflowRequestDeadline): AirflowAccessToken {
-        deadline.remainingDuration()
+    /** 마감이 없는 수동 caller는 HTTP 완료까지, range caller는 자기 마감까지만 기다린다. 대기 중단은 공유 발급을 취소하지 않는다. */
+    internal fun get(deadline: AirflowRequestDeadline? = null): AirflowAccessToken {
+        deadline?.remainingDuration()
         var owner = false
         val flight =
             synchronized(monitor) {
+                // monitor를 기다리는 사이 마감이 지나면 캐시 반환과 새 발급도 시작하지 않는다.
+                deadline?.remainingDuration()
                 if (closed) throw AirflowAuthException(AirflowAuthFailure.TRANSIENT)
                 cached?.takeIf { clock.instant().isBefore(it.token.cacheUntil) }?.let { return it }
                 cached = null
                 blocked?.takeIf { it.deadline.remainingNanos() > 0 }?.let { throw AirflowAuthException(it.failure) }
-                pending ?: Pending(++generation, deadline.limitedTo(Duration.ofSeconds(3))).also {
+                pending ?: Pending(++generation).also {
                     pending = it
                     owner = true
                 }
@@ -45,8 +47,13 @@ class AirflowAccessTokenProvider internal constructor(
         // 발급 I/O는 lock 밖에서 시작하므로 짧은 마감의 다른 대기자도 제때 빠져나갈 수 있다.
         if (owner) start(flight)
         return try {
-            val token = flight.result.get(deadline.remainingDuration().toNanos(), TimeUnit.NANOSECONDS)
-            deadline.remainingDuration()
+            val token =
+                if (deadline == null) {
+                    flight.result.get()
+                } else {
+                    flight.result.get(deadline.remainingDuration().toNanos(), TimeUnit.NANOSECONDS)
+                }
+            deadline?.remainingDuration()
             if (!clock.instant().isBefore(token.token.cacheUntil)) throw AirflowAuthException(AirflowAuthFailure.TRANSIENT)
             token
         } catch (_: InterruptedException) {
@@ -72,10 +79,10 @@ class AirflowAccessTokenProvider internal constructor(
 
     /** 먼저 등록한 발급만 시작하며 종료와 경쟁하면 새 I/O를 취소한다. */
     private fun start(flight: Pending) {
+        if (synchronized(monitor) { closed || pending !== flight }) return
         val issued =
             try {
-                flight.deadline.remainingDuration()
-                issue(flight.deadline)
+                issue()
             } catch (_: Exception) {
                 CompletableFuture.failedFuture(AirflowAuthException(AirflowAuthFailure.TRANSIENT))
             }
@@ -96,7 +103,7 @@ class AirflowAccessTokenProvider internal constructor(
         synchronized(monitor) {
             if (closed || pending !== flight) return
             pending = null
-            if (error == null && token != null && flight.deadline.remainingNanos() > 0 && clock.instant().isBefore(token.cacheUntil)) {
+            if (error == null && token != null && clock.instant().isBefore(token.cacheUntil)) {
                 val access = AirflowAccessToken(flight.generation, token)
                 cached = access
                 blocked = null
@@ -122,10 +129,9 @@ class AirflowAccessTokenProvider internal constructor(
         flight?.issuance?.cancel(true)
     }
 
-    /** 아직 완료하지 않은 발급과 그 시작자가 정한 마감이다. I/O는 monitor 밖에서 연결한다. */
+    /** 아직 완료하지 않은 공유 발급이다. caller의 대기 마감과 독립된 수명을 가지며 I/O는 monitor 밖에서 연결한다. */
     private class Pending(
         val generation: Long,
-        val deadline: AirflowRequestDeadline,
     ) {
         val result = CompletableFuture<AirflowAccessToken>()
 

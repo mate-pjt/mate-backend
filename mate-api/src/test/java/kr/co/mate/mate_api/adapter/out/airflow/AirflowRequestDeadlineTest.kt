@@ -7,15 +7,14 @@ import java.time.Duration
 
 class AirflowRequestDeadlineTest {
     @Test
-    fun `remaining budget includes exact boundary and nested issuance cannot extend parent`() {
+    fun `range budget expires at exactly fifteen seconds`() {
         var nanos = 10L
         val deadline = AirflowRequestDeadline.after(Duration.ofSeconds(15)) { nanos }
         nanos += Duration.ofSeconds(14).toNanos()
-        val issuance = deadline.limitedTo(Duration.ofSeconds(3))
-        assertThat(issuance.remainingDuration()).isEqualTo(Duration.ofSeconds(1))
+        assertThat(deadline.remainingDuration()).isEqualTo(Duration.ofSeconds(1))
         nanos += Duration.ofSeconds(1).toNanos()
         assertThat(deadline.remainingNanos()).isZero()
-        assertThat(assertThrows<AirflowAuthException> { issuance.remainingDuration() }.failure).isEqualTo(AirflowAuthFailure.TRANSIENT)
+        assertThat(assertThrows<AirflowAuthException> { deadline.remainingDuration() }.failure).isEqualTo(AirflowAuthFailure.TRANSIENT)
     }
 
     @Test

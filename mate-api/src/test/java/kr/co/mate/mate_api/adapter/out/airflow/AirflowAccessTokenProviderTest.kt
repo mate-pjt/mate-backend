@@ -3,6 +3,9 @@ package kr.co.mate.mate_api.adapter.out.airflow
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.test.util.ReflectionTestUtils
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -13,6 +16,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 class AirflowAccessTokenProviderTest {
     private var now = Instant.parse("2026-01-01T00:00:00Z")
@@ -110,7 +114,7 @@ class AirflowAccessTokenProviderTest {
     }
 
     @Test
-    fun `expired issuance cannot populate cache and closed provider releases waiters`() {
+    fun `caller expiry does not prevent late valid issuance from populating cache`() {
         val started = CountDownLatch(1)
         val issuance = CompletableFuture<AirflowIssuedToken>()
         val provider =
@@ -125,7 +129,7 @@ class AirflowAccessTokenProviderTest {
             nanos = Duration.ofSeconds(3).toNanos()
             issuance.complete(token("late"))
             assertThrows<java.util.concurrent.ExecutionException> { owner.get(1, TimeUnit.SECONDS) }
-            assertThrows<AirflowAuthException> { provider.get(deadline()) }
+            assertThat(provider.get().value).isEqualTo("late")
             provider.close()
             assertThrows<AirflowAuthException> { provider.get(deadline()) }
         } finally {
@@ -278,6 +282,141 @@ class AirflowAccessTokenProviderTest {
                 assertThat(provider.get(deadline()).value).isEqualTo("recovered")
                 assertThat(count.get()).isEqualTo(2)
             } finally {
+                callers.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun `short first caller expires while later waiter receives the same issuance`() {
+        val started = CountDownLatch(1)
+        val issuance = CompletableFuture<AirflowIssuedToken>()
+        val count = AtomicInteger()
+        val callers = Executors.newFixedThreadPool(2)
+        AirflowAccessTokenProvider({
+            count.incrementAndGet()
+            started.countDown()
+            issuance
+        }, clock).use { provider ->
+            try {
+                val owner =
+                    callers.submit<AirflowAuthFailure> {
+                        assertThrows<AirflowAuthException> { provider.get(AirflowRequestDeadline.after(Duration.ofMillis(100))) }.failure
+                    }
+                assertThat(started.await(1, TimeUnit.SECONDS)).isTrue()
+                val waiter = callers.submit<AirflowAccessToken> { provider.get() }
+                assertThat(owner.get(1, TimeUnit.SECONDS)).isEqualTo(AirflowAuthFailure.TRANSIENT)
+                assertThat(issuance.isCancelled).isFalse()
+                issuance.complete(token("shared"))
+                assertThat(waiter.get(1, TimeUnit.SECONDS).value).isEqualTo("shared")
+                assertThat(provider.get()).isSameAs(waiter.get())
+                assertThat(count.get()).isEqualTo(1)
+            } finally {
+                callers.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun `expired issued token cannot populate cache`() {
+        AirflowAccessTokenProvider({ CompletableFuture.completedFuture(AirflowIssuedToken("expired", now)) }, clock).use { provider ->
+            assertThat(assertThrows<AirflowAuthException> { provider.get() }.failure).isEqualTo(AirflowAuthFailure.TRANSIENT)
+            assertThrows<AirflowAuthException> { provider.get() }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `caller expiring while waiting for monitor starts no issuance or failure suppression`(warmCache: Boolean) {
+        val time = AtomicLong()
+        val reads = AtomicInteger()
+        val firstCheck = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val deadline =
+            AirflowRequestDeadline.after(Duration.ofSeconds(1)) {
+                val sampled = time.get()
+                if (reads.incrementAndGet() == 2) firstCheck.countDown()
+                sampled
+            }
+        AirflowAccessTokenProvider({
+            calls.incrementAndGet()
+            CompletableFuture.completedFuture(token("fresh"))
+        }, clock).use { provider ->
+            val cached = if (warmCache) provider.get() else null
+            val callers = Executors.newSingleThreadExecutor()
+            try {
+                val waiting =
+                    synchronized(ReflectionTestUtils.getField(provider, "monitor")!!) {
+                        val future =
+                            callers.submit<AirflowAuthFailure> {
+                                assertThrows<AirflowAuthException> {
+                                    provider.get(
+                                        deadline,
+                                    )
+                                }.failure
+                            }
+                        assertThat(firstCheck.await(1, TimeUnit.SECONDS)).isTrue()
+                        time.set(Duration.ofSeconds(1).toNanos())
+                        future
+                    }
+                assertThat(waiting.get(1, TimeUnit.SECONDS)).isEqualTo(AirflowAuthFailure.TRANSIENT)
+                assertThat(calls.get()).isEqualTo(if (warmCache) 1 else 0)
+                val next = provider.get()
+                assertThat(next.value).isEqualTo("fresh")
+                if (warmCache) assertThat(next).isSameAs(cached)
+                assertThat(calls.get()).isEqualTo(1)
+            } finally {
+                callers.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun get_lateFailureAfterAllWaitersLeave_suppressesForFiveSecondsFromCompletion() {
+        val issuance = CompletableFuture<AirflowIssuedToken>()
+        val calls = AtomicInteger()
+        AirflowAccessTokenProvider({
+            if (calls.incrementAndGet() == 1) issuance else CompletableFuture.completedFuture(token("recovered"))
+        }, clock) { nanos }.use { provider ->
+            val timedOut = assertThrows<AirflowAuthException> { provider.get(AirflowRequestDeadline.after(Duration.ofMillis(20))) }
+            assertThat(timedOut.failure).isEqualTo(AirflowAuthFailure.TRANSIENT)
+            assertThat(issuance.isCancelled).isFalse()
+            assertThat(calls.get()).isEqualTo(1)
+            nanos = Duration.ofSeconds(4).toNanos()
+            issuance.completeExceptionally(AirflowAuthException(AirflowAuthFailure.TRANSIENT))
+            now = now.plusSeconds(86400)
+            nanos = Duration.ofSeconds(9).toNanos() - 1
+            assertThat(assertThrows<AirflowAuthException> { provider.get() }.failure).isEqualTo(AirflowAuthFailure.TRANSIENT)
+            assertThat(calls.get()).isEqualTo(1)
+            nanos += 1
+            assertThat(provider.get().value).isEqualTo("recovered")
+            assertThat(calls.get()).isEqualTo(2)
+        }
+    }
+
+    @Test
+    fun `close during issuer registration cancels the late handle and never caches it`() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val issuance = CompletableFuture<AirflowIssuedToken>()
+        AirflowAccessTokenProvider({
+            started.countDown()
+            check(release.await(2, TimeUnit.SECONDS))
+            issuance
+        }, clock).use { provider ->
+            val callers = Executors.newSingleThreadExecutor()
+            try {
+                val waiting = callers.submit<AirflowAuthFailure> { assertThrows<AirflowAuthException> { provider.get() }.failure }
+                assertThat(started.await(1, TimeUnit.SECONDS)).isTrue()
+                provider.close()
+                release.countDown()
+                assertThat(waiting.get(1, TimeUnit.SECONDS)).isEqualTo(AirflowAuthFailure.TRANSIENT)
+                assertThat(issuance.isCancelled).isTrue()
+                assertThat(issuance.complete(token("late"))).isFalse()
+                assertThat(ReflectionTestUtils.getField(provider, "cached")).isNull()
+                assertThrows<AirflowAuthException> { provider.get() }
+            } finally {
+                release.countDown()
                 callers.shutdownNow()
             }
         }
