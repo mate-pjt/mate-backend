@@ -64,6 +64,9 @@ jobs:
       - name: Full QC
         run: .agents/bin/gradle-safe clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g
 
+      - name: Check cutover runtime boundary
+        run: python3 ops/verify-cutover-runtime.py
+
       - name: Prepare verified runtime context
         id: runtime-context
         if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && github.repository == 'mate-pjt/mate-backend' }}
@@ -77,6 +80,30 @@ jobs:
           import shutil
           import subprocess
           import zipfile
+
+          def strict_object(pairs):
+              result = {}
+              for key, value in pairs:
+                  if key in result:
+                      raise ValueError("Duplicate JSON key.")
+                  result[key] = value
+              return result
+
+          def read_policy(raw):
+              policy = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
+              if (not isinstance(policy, dict) or set(policy) != {"schema", "mode", "writer_epoch"}
+                      or type(policy["schema"]) is not int or policy["schema"] != 1
+                      or policy["mode"] not in ("rolling", "maintenance")
+                      or type(policy["writer_epoch"]) is not int or not 0 <= policy["writer_epoch"] <= 65535):
+                  raise ValueError("Invalid deployment policy.")
+              return policy
+
+          def jar_policy(path):
+              with zipfile.ZipFile(path) as jar:
+                  entry = "META-INF/mate/deployment-policy.json"
+                  if jar.namelist().count(entry) != 1:
+                      raise ValueError("Missing or duplicate JAR deployment policy.")
+                  return jar.read(entry)
 
           # 게시 job의 재빌드 없이 이 checkout에서 검증한 실행 JAR만 넘긴다.
           commit = os.environ["GITHUB_SHA"]
@@ -95,22 +122,34 @@ jobs:
                       or not any(name.startswith("BOOT-INF/classes/") for name in jar.namelist())):
                   raise SystemExit("The artifact is not a Spring Boot executable JAR.")
 
+          policy_path = Path("ops/runtime/deployment-policy.json")
+          if policy_path.is_symlink() or not policy_path.is_file():
+              raise SystemExit("Deployment policy must be a regular file.")
+          policy_bytes = policy_path.read_bytes()
+          policy = read_policy(policy_bytes)
+          if jar_policy(jars[0]) != policy_bytes:
+              raise SystemExit("Source and JAR deployment policy differ.")
+
           # 설정 파일이 섞이지 않게 빈 디렉터리에 허용된 입력만 복사한다.
           context = Path(os.environ["RUNNER_TEMP"]) / "backend-runtime"
           context.mkdir(mode=0o700)
           shutil.copyfile(jars[0], context / "app.jar")
-          for name in ("Dockerfile", ".dockerignore"):
+          for name in ("Dockerfile", ".dockerignore", "deployment-policy.json"):
               source = Path("ops/runtime") / name
               if source.is_symlink() or not source.is_file():
                   raise SystemExit("Runtime inputs must be regular files.")
               shutil.copyfile(source, context / name)
+          if ((context / "deployment-policy.json").read_bytes() != policy_bytes
+                  or jar_policy(context / "app.jar") != policy_bytes):
+              raise SystemExit("Copied runtime policies differ from verified source.")
           checksums = {name: hashlib.sha256((context / name).read_bytes()).hexdigest()
-                       for name in ("app.jar", "Dockerfile", ".dockerignore")}
+                       for name in ("app.jar", "Dockerfile", ".dockerignore", "deployment-policy.json")}
           (context / "manifest.json").write_text(json.dumps({
               "source_sha": commit,
               "run_id": os.environ["GITHUB_RUN_ID"],
               "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
               "sha256": checksums,
+              "deployment_policy": policy,
           }, sort_keys=True) + "\n", encoding="utf-8")
           PY
 
@@ -165,17 +204,43 @@ jobs:
           from pathlib import Path
           import re
 
+          import zipfile
+
+          def strict_object(pairs):
+              result = {}
+              for key, value in pairs:
+                  if key in result:
+                      raise ValueError("Duplicate JSON key.")
+                  result[key] = value
+              return result
+
+          def read_policy(raw):
+              policy = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
+              if (not isinstance(policy, dict) or set(policy) != {"schema", "mode", "writer_epoch"}
+                      or type(policy["schema"]) is not int or policy["schema"] != 1
+                      or policy["mode"] not in ("rolling", "maintenance")
+                      or type(policy["writer_epoch"]) is not int or not 0 <= policy["writer_epoch"] <= 65535):
+                  raise ValueError("Invalid deployment policy.")
+              return policy
+
+          def jar_policy(path):
+              with zipfile.ZipFile(path) as jar:
+                  entry = "META-INF/mate/deployment-policy.json"
+                  if jar.namelist().count(entry) != 1:
+                      raise ValueError("Missing or duplicate JAR deployment policy.")
+                  return jar.read(entry)
+
           # 허용된 일반 파일만 읽어 archive의 추가 파일·링크를 빌드 입력에서 거부한다.
           context = Path(os.environ["RUNNER_TEMP"]) / "backend-runtime"
-          inputs = {"app.jar", "Dockerfile", ".dockerignore"}
+          inputs = {"app.jar", "Dockerfile", ".dockerignore", "deployment-policy.json"}
           if not context.is_dir() or context.is_symlink():
               raise SystemExit("Runtime context is missing or invalid.")
           if {path.name for path in context.iterdir()} != inputs | {"manifest.json"}:
               raise SystemExit("Unexpected runtime context files.")
           if any(path.is_symlink() or not path.is_file() for path in context.iterdir()):
               raise SystemExit("Runtime context must contain only regular files.")
-          manifest = json.loads((context / "manifest.json").read_text(encoding="utf-8"))
-          if not isinstance(manifest, dict) or set(manifest) != {"source_sha", "run_id", "run_attempt", "sha256"}:
+          manifest = json.loads((context / "manifest.json").read_text(encoding="utf-8"), object_pairs_hook=strict_object)
+          if not isinstance(manifest, dict) or set(manifest) != {"source_sha", "run_id", "run_attempt", "sha256", "deployment_policy"}:
               raise SystemExit("Invalid runtime manifest.")
 
           # 후속 job만 재실행하면 검증 시도는 유지되므로 성공한 verify의 출력과 대조한다.
@@ -189,6 +254,9 @@ jobs:
                   or manifest["run_id"] != os.environ["GITHUB_RUN_ID"]
                   or manifest["run_attempt"] != attempt):
               raise SystemExit("Runtime artifact does not belong to this verified source and run.")
+          if (re.fullmatch(r"[0-9a-f]{40}", manifest["source_sha"]) is None
+                  or re.fullmatch(r"[1-9][0-9]*", manifest["run_id"]) is None):
+              raise SystemExit("Invalid verified source or run ID.")
           checksums = manifest["sha256"]
           if not isinstance(checksums, dict) or set(checksums) != inputs:
               raise SystemExit("Runtime input checksums are incomplete.")
@@ -197,6 +265,18 @@ jobs:
               if (not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{64}", expected) is None
                       or hashlib.sha256((context / name).read_bytes()).hexdigest() != expected):
                   raise SystemExit("Runtime input checksum mismatch.")
+          policy_bytes = (context / "deployment-policy.json").read_bytes()
+          policy = read_policy(policy_bytes)
+          manifest_policy = read_policy(json.dumps(manifest["deployment_policy"]).encode("utf-8"))
+          if policy != manifest_policy or jar_policy(context / "app.jar") != policy_bytes:
+              raise SystemExit("Runtime deployment policies differ.")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"deploy-schema={policy['schema']}\n")
+              output.write(f"deploy-mode={policy['mode']}\n")
+              output.write(f"writer-epoch={policy['writer_epoch']}\n")
+              output.write(f"source-sha={manifest['source_sha']}\n")
+              output.write(f"run-id={manifest['run_id']}\n")
+              output.write(f"verify-attempt={attempt}\n")
           PY
 
       - name: Set up image builder
@@ -224,7 +304,12 @@ jobs:
           tags: ghcr.io/mate-pjt/mate-backend:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/mate-pjt/mate-backend
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ steps.validate-context.outputs.source-sha }}
+            io.mate.deploy.schema=${{ steps.validate-context.outputs.deploy-schema }}
+            io.mate.deploy.mode=${{ steps.validate-context.outputs.deploy-mode }}
+            io.mate.deploy.writer-epoch=${{ steps.validate-context.outputs.writer-epoch }}
+            io.mate.deploy.run-id=${{ steps.validate-context.outputs.run-id }}
+            io.mate.deploy.verify-attempt=${{ steps.validate-context.outputs.verify-attempt }}
           provenance: mode=min
 
       - name: Export immutable image reference
@@ -271,7 +356,7 @@ jobs:
     runs-on: [self-hosted, Linux, X64, mate-deploy-prod]
     environment: prod
     permissions: {}
-    timeout-minutes: 45
+    timeout-minutes: 75
     concurrency:
       group: mate-backend-vm-deploy
       cancel-in-progress: false
