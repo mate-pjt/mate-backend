@@ -56,7 +56,7 @@ class IndustrySourcePayloadIngestionService(
         sourcePayloadPort.findByRequestKey(command.requestKey)?.let { return existing(it, command) }
         val at = OffsetDateTime.now(clock)
         run?.let {
-            if (it.status == "APPLIED") throw MateException(IndustryErrorCode.INDUSTRY_SYNC_IDEMPOTENCY_CONFLICT)
+            if (it.isPublished) throw MateException(IndustryErrorCode.INDUSTRY_SYNC_IDEMPOTENCY_CONFLICT)
             val metadata = pageContract.metadata(command, it)
             if (it.totalCount == null) runs.setMetadata(it.id, metadata.totalCount, metadata.expectedPageCount, at)
         }
@@ -89,7 +89,7 @@ class IndustrySourcePayloadIngestionService(
                 ),
             )
         if (raw.duplicate) throw MateException(IndustryErrorCode.INDUSTRY_SYNC_IDEMPOTENCY_CONFLICT)
-        linkPort.insert(IndustrySourcePayloadJobLinkResult(job.jobId, raw.id, null, "INITIAL", null, "industry-master-v2", at))
+        linkPort.insert(IndustrySourcePayloadJobLinkResult(job.jobId, raw.id, null, "INITIAL", null, "industry-master-v3", at))
         events.publishEvent(MateEvent.create(IndustrySourcePayloadReceivedPayload(job.jobId), clock))
         return raw.toIngestResult(duplicate = false).copy(relationPublicationStatus = publicationStatus(raw.syncRunId))
     }

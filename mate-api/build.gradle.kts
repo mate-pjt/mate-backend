@@ -1,5 +1,7 @@
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import org.jlleitschuh.gradle.ktlint.tasks.KtLintCheckTask
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 plugins {
     java
@@ -209,7 +211,6 @@ tasks.test {
     }
     exclude("**/*MigrationTest.class")
     maxParallelForks = 2
-    finalizedBy(tasks.jacocoTestReport)
 }
 
 val performanceTest by tasks.registering(Test::class) {
@@ -236,7 +237,7 @@ val performanceTest by tasks.registering(Test::class) {
 }
 
 tasks.check {
-    dependsOn(migrationTest, verifyTestInfrastructureConventions)
+    dependsOn(migrationTest, verifyTestInfrastructureConventions, tasks.jacocoTestReport)
 }
 
 // Exact compiler artifacts and behavior-free carriers excluded from both JaCoCo report and verification.
@@ -318,8 +319,29 @@ val verifyMat77CoverageArtifactPolicy by tasks.registering {
     }
 }
 
+// 현재 build의 두 검증 작업이 생산한 자료만 합산한다. 과거/성능/subprocess exec는 입력이 아니다.
+val coverageExecutionData =
+    files(
+        listOf(tasks.test, migrationTest).map { producer ->
+            producer.map { task ->
+                requireNotNull(task.extensions.getByType<JacocoTaskExtension>().destinationFile)
+            }
+        },
+    )
+
+// JaCoCo의 기본 "자료가 하나도 없으면 skip"을 대신하여 어느 producer가 빠져도 gate를 거절한다.
+val requireCoverageExecutionData: (Task) -> Boolean = {
+    val inputs = coverageExecutionData.files
+    check(inputs.size == 2 && inputs.all { file -> file.isFile && file.length() > 0 }) {
+        "Both test and migrationTest coverage data are required"
+    }
+    true
+}
+
 tasks.jacocoTestReport {
-    dependsOn(tasks.test)
+    dependsOn(tasks.test, migrationTest, tasks.classes)
+    executionData.setFrom(coverageExecutionData)
+    setOnlyIf(requireCoverageExecutionData)
     reports {
         xml.required.set(true)
         html.required.set(true)
@@ -371,6 +393,8 @@ tasks.jacocoTestReport {
                         // Every consumer branch is covered; only Kotlin's private companion property getters remain.
                         "**/AdminBidNoticeFilterConditionFactory\$Companion.class",
                         "**/AdminBidNoticeCoreCollectionFactsReader\$Companion.class",
+                        // MAT-267: 비공개 Companion의 두 자동 getter는 미사용이며 서비스가 고정 필드를 직접 읽는다.
+                        "kr/co/mate/mate_api/application/service/industry/sync/IndustryMasterSyncPreparationService\$Companion.class",
                         // MAT-185의 비공개 보조 클래스는 실행 코드 없이 조회문·고정값·필수 수집 종류만 보관한다.
                         // 이 값을 사용하는 코드와 공고 공개 규칙은 PostgreSQL 연동 테스트에서 확인한다.
                         "**/BidNoticeUserPublicationEvidencePersistenceAdapter\$Companion.class",
@@ -427,7 +451,9 @@ tasks.jacocoTestReport {
 }
 
 tasks.jacocoTestCoverageVerification {
-    dependsOn(verifyMat77CoverageArtifactPolicy)
+    dependsOn(verifyMat77CoverageArtifactPolicy, tasks.jacocoTestReport)
+    executionData.setFrom(coverageExecutionData)
+    setOnlyIf(requireCoverageExecutionData)
     violationRules {
         rule {
             element = "CLASS"
@@ -484,6 +510,8 @@ tasks.jacocoTestCoverageVerification {
                         "AdminBidNoticeFilterConditionFactory.Companion",
                     "kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts." +
                         "AdminBidNoticeCoreCollectionFactsReader.Companion",
+                    // 위 보고서와 같은 MAT-267 자동 getter 클래스 하나만 제외한다. 서비스 분기와 80% 기준은 유지한다.
+                    "kr.co.mate.mate_api.application.service.industry.sync.IndustryMasterSyncPreparationService.Companion",
                     // 위 보고서에서 제외한 MAT-185 비공개 보조 클래스를 검사 대상에서도 동일하게 제외한다.
                     "kr.co.mate.mate_api.adapter.out.persistence.bid." +
                         "BidNoticeUserPublicationEvidencePersistenceAdapter.Companion",
@@ -542,6 +570,17 @@ tasks.jacocoTestCoverageVerification {
                     "kr.co.mate.mate_api.adapter.out.storage.companydocument.CompanyDocumentS3Gateway.PaginationMarker",
                     "kr.co.mate.mate_api.adapter.out.storage.companydocument.CompanyDocumentS3Gateway.StoredObjectVersion",
                 ) + mat77CoverageArtifactVerificationExclusions + mat145CoverageArtifactVerificationExclusions
+        }
+    }
+}
+
+// 같은 소스 정책의 원본 바이트를 JAR에 넣어 CI의 이미지 metadata와 대조한다.
+tasks.processResources {
+    val deploymentPolicy = rootProject.file("../ops/runtime/deployment-policy.json")
+    from(deploymentPolicy) { into("META-INF/mate") }
+    doFirst {
+        check(Files.isRegularFile(deploymentPolicy.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            "Deployment policy must be a regular file"
         }
     }
 }

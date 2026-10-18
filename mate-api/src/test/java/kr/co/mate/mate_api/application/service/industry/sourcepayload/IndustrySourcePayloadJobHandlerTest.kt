@@ -56,6 +56,38 @@ class IndustrySourcePayloadJobHandlerTest {
         assertThat(actual.cause).isNull()
     }
 
+    @Test
+    fun unsupportedV2WorkerCannotSilentlyUseV3Parser() {
+        val links = mock(IndustrySourcePayloadJobLinkPort::class.java)
+        val raws = mock(IndustrySourcePayloadPort::class.java)
+        val parser = mock(NaraIndustryMasterPayloadParser::class.java)
+        val finalizer = mock(IndustrySourcePayloadJobFinalizer::class.java)
+        val claim = mock(NaraSourcePayloadJobClaimResult::class.java)
+        val raw = mock(kr.co.mate.mate_api.application.port.out.industry.sourcepayload.result.IndustrySourcePayloadResult::class.java)
+        `when`(claim.jobId).thenReturn(1L)
+        `when`(claim.payloadType).thenReturn(NaraSourcePayloadType.INDUSTRY_MASTER)
+        `when`(raw.processingJobId).thenReturn(1L)
+        `when`(raws.findById(10L)).thenReturn(raw)
+        `when`(links.findByJobId(1L)).thenReturn(
+            kr.co.mate.mate_api.application.port.out.industry.sourcepayload.IndustrySourcePayloadJobLinkResult(
+                1L,
+                10L,
+                null,
+                "INITIAL",
+                null,
+                "industry-master-v2",
+                OffsetDateTime.parse("2030-01-01T00:00:00Z"),
+            ),
+        )
+        val handler = IndustrySourcePayloadJobHandler(raws, links, parser, finalizer)
+        val error =
+            assertThrows<kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException> {
+                handler.prepare(claim)
+            }
+        assertThat(error.message).isEqualTo("INDUSTRY_PROCESSING_PERMANENT_FAILURE")
+        org.mockito.Mockito.verifyNoInteractions(parser, finalizer)
+    }
+
     private fun propagated(original: MateException): MateException {
         val links = mock(IndustrySourcePayloadJobLinkPort::class.java)
         `when`(links.findByJobId(1L)).thenThrow(original)

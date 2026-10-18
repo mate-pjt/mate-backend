@@ -190,7 +190,8 @@ class RuntimeFixture(unittest.TestCase):
         # 실제 저장소는 HEAD 조회에만 사용한다. fixture 작성 중 commit이나 원격 요청은 없다.
         self.env = {"PATH": str(Path(sys.executable).parent) + os.pathsep + os.defpath,
                     "GIT_DIR": git_dir, "GITHUB_SHA": self.commit, "RUNNER_TEMP": str(self.temp),
-                    "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}
+                    "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2",
+                    "GITHUB_OUTPUT": str(self.root / "github-output")}
 
     def jar(self, name="mate-api.jar", *, boot=True):
         path = self.libs / name
@@ -199,6 +200,8 @@ class RuntimeFixture(unittest.TestCase):
                          + ("org.springframework.boot.loader.launch.JarLauncher" if boot else "example.Main") + "\r\n")
             if boot:
                 jar.writestr("BOOT-INF/classes/example.txt", "synthetic content")
+                jar.writestr("META-INF/mate/deployment-policy.json",
+                             (self.root / "ops/runtime/deployment-policy.json").read_bytes())
         return path
 
     def prepare(self):
@@ -215,12 +218,12 @@ class RuntimeContextTests(RuntimeFixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         context = self.temp / "backend-runtime"
         self.assertEqual({path.name for path in context.iterdir()},
-                         {"app.jar", "Dockerfile", ".dockerignore", "manifest.json"})
+                         {"app.jar", "Dockerfile", ".dockerignore", "deployment-policy.json", "manifest.json"})
         self.assertEqual((context / "app.jar").read_bytes(), jar.read_bytes())
         manifest = json.loads((context / "manifest.json").read_text())
         self.assertEqual(manifest["source_sha"], self.commit)
         self.assertEqual((manifest["run_id"], manifest["run_attempt"]), ("123", "2"))
-        self.assertEqual(set(manifest["sha256"]), {"app.jar", "Dockerfile", ".dockerignore"})
+        self.assertEqual(set(manifest["sha256"]), {"app.jar", "Dockerfile", ".dockerignore", "deployment-policy.json"})
         for name, checksum in manifest["sha256"].items():
             self.assertEqual(checksum, hashlib.sha256((context / name).read_bytes()).hexdigest())
 
@@ -306,7 +309,7 @@ class PublishWorkflowTests(unittest.TestCase):
         self.assertEqual(build["with"]["platforms"], "linux/amd64")
         self.assertEqual(build["with"]["push"], "true")
         self.assertEqual(build["with"]["tags"], "ghcr.io/mate-pjt/mate-backend:sha-${{ github.sha }}")
-        self.assertIn("org.opencontainers.image.revision=${{ github.sha }}", build["with"]["labels"])
+        self.assertIn("org.opencontainers.image.revision=${{ steps.validate-context.outputs.source-sha }}", build["with"]["labels"])
         self.assertEqual(EXPORT["env"]["IMAGE_DIGEST"], "${{ steps.build-image.outputs.digest }}")
         self.assertEqual(PUBLISH["outputs"]["image"], "${{ steps.image-reference.outputs.image }}")
 
@@ -318,7 +321,7 @@ class PublishWorkflowTests(unittest.TestCase):
                 self.assertEqual(job["runs-on"], ["self-hosted", "Linux", "X64", runner])
                 self.assertEqual(job["environment"], environment)
                 self.assertEqual(job["concurrency"], {"group": "mate-backend-vm-deploy", "cancel-in-progress": "false"})
-                self.assertEqual(job["timeout-minutes"], "45")
+                self.assertEqual(job["timeout-minutes"], "75" if environment == "prod" else "45")
                 self.assertGreater(int(job["timeout-minutes"]) * 60, 180 + 300 + 900)
                 self.assertNotIn("env", job)
                 self.assertEqual(len(job["steps"]), 1)
@@ -388,6 +391,132 @@ class ValidateContextTests(RuntimeFixture):
             with self.subTest(attempt=attempt):
                 self.env["VERIFIED_RUN_ATTEMPT"] = attempt
                 self.assertNotEqual(self.validate().returncode, 0)
+
+
+class DeploymentPolicyTests(RuntimeFixture):
+    def test_valid_modes_and_epoch_boundaries_survive_prepare_and_publish(self):
+        for mode, epoch in (("rolling", 0), ("rolling", 65535), ("maintenance", 1)):
+            with self.subTest(mode=mode, epoch=epoch):
+                policy = {"schema": 1, "mode": mode, "writer_epoch": epoch}
+                (self.root / "ops/runtime/deployment-policy.json").write_text(json.dumps(policy))
+                self.jar()
+                result = self.prepare()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.env["VERIFIED_RUN_ATTEMPT"] = "2"
+                result = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", VALIDATE["run"]],
+                    cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((self.root / "github-output").read_text().splitlines(), [
+                    "deploy-schema=1", "deploy-mode=" + mode, "writer-epoch=" + str(epoch),
+                    "source-sha=" + self.commit, "run-id=123", "verify-attempt=2"])
+                (self.root / "github-output").unlink()
+                shutil.rmtree(self.temp / "backend-runtime")
+
+    def test_invalid_source_policy_is_rejected_even_when_jar_matches(self):
+        invalid = [b'\xef\xbb\xbf{"schema":1,"mode":"maintenance","writer_epoch":1}',
+                   b'{"schema":1,"schema":1,"mode":"maintenance","writer_epoch":1}',
+                   b'\xff']
+        base = {"schema": 1, "mode": "maintenance", "writer_epoch": 1}
+        for key, value in [("schema", True), ("schema", 2), ("schema", 1.0), ("mode", "unknown"),
+                           ("writer_epoch", True), ("writer_epoch", -1), ("writer_epoch", 65536),
+                           ("writer_epoch", "1"), ("writer_epoch", 1.0), ("extra", 1)]:
+            invalid.append(json.dumps(base | {key: value}).encode())
+        for value in invalid:
+            with self.subTest(value=value):
+                (self.root / "ops/runtime/deployment-policy.json").write_bytes(value)
+                self.jar()
+                self.assertNotEqual(self.prepare().returncode, 0)
+                shutil.rmtree(self.temp / "backend-runtime", ignore_errors=True)
+
+    def test_source_jar_difference_and_duplicate_jar_entry_are_rejected(self):
+        path = self.jar()
+        (self.root / "ops/runtime/deployment-policy.json").write_text(
+            '{"schema":1,"mode":"rolling","writer_epoch":1}')
+        self.assertNotEqual(self.prepare().returncode, 0)
+        path = self.jar()
+        with zipfile.ZipFile(path, "a") as jar:
+            jar.writestr("META-INF/mate/deployment-policy.json", b'{}')
+        self.assertNotEqual(self.prepare().returncode, 0)
+
+
+class PublishPolicyTests(ValidateContextTests):
+    def test_rehashed_duplicate_jar_policy_is_rejected_before_outputs(self):
+        path = self.context / "app.jar"
+        with zipfile.ZipFile(path, "a") as jar:
+            jar.writestr("META-INF/mate/deployment-policy.json",
+                         (self.context / "deployment-policy.json").read_bytes())
+        manifest = json.loads(self.manifest_path.read_text())
+        manifest["sha256"]["app.jar"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.manifest_path.write_text(json.dumps(manifest))
+        self.assertNotEqual(self.validate().returncode, 0)
+        self.assertFalse((self.root / "github-output").exists())
+
+    def test_rehashed_malformed_policy_is_rejected_even_when_all_copies_match(self):
+        base = {"schema": 1, "mode": "maintenance", "writer_epoch": 1}
+        for key, value in (("schema", True), ("mode", None), ("writer_epoch", 65536),
+                           ("writer_epoch", 1.0), ("extra", "canary")):
+            with self.subTest(key=key, value=value):
+                raw = json.dumps(base | {key: value}).encode()
+                (self.context / "deployment-policy.json").write_bytes(raw)
+                # 각 사본과 hash를 모두 맞춰도 strict policy validator를 우회할 수 없다.
+                (self.root / "ops/runtime/deployment-policy.json").write_bytes(raw)
+                shutil.copyfile(self.jar(), self.context / "app.jar")
+                manifest = json.loads(self.manifest_path.read_text())
+                manifest["deployment_policy"] = json.loads(raw)
+                for name in ("app.jar", "deployment-policy.json"):
+                    manifest["sha256"][name] = hashlib.sha256((self.context / name).read_bytes()).hexdigest()
+                self.manifest_path.write_text(json.dumps(manifest))
+                self.assertNotEqual(self.validate().returncode, 0)
+                self.assertFalse((self.root / "github-output").exists())
+
+    def test_missing_policy_entry_is_rejected_after_jar_hash_is_updated(self):
+        path = self.context / "app.jar"
+        with zipfile.ZipFile(path, "w") as jar:
+            jar.writestr("BOOT-INF/classes/example.txt", "synthetic content")
+        manifest = json.loads(self.manifest_path.read_text())
+        manifest["sha256"]["app.jar"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.manifest_path.write_text(json.dumps(manifest))
+        self.assertNotEqual(self.validate().returncode, 0)
+        self.assertFalse((self.root / "github-output").exists())
+
+    def test_verified_policy_drives_all_labels_and_retry_attempt(self):
+        self.env["GITHUB_RUN_ATTEMPT"] = "3"
+        result = self.validate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "github-output").read_text().splitlines(), [
+            "deploy-schema=1", "deploy-mode=maintenance", "writer-epoch=1", "source-sha=" + self.commit,
+            "run-id=123", "verify-attempt=2"])
+        labels = next(s for s in PUBLISH["steps"] if s.get("id") == "build-image")["with"]["labels"]
+        for label, output in [("schema", "deploy-schema"), ("mode", "deploy-mode"),
+                              ("writer-epoch", "writer-epoch"), ("run-id", "run-id"),
+                              ("verify-attempt", "verify-attempt")]:
+            self.assertIn("io.mate.deploy." + label + "=${{ steps.validate-context.outputs." + output + " }}", labels)
+        smoke = next(s for s in VERIFY["steps"] if s["name"] == "Check cutover runtime boundary")
+        self.assertNotIn("if", smoke)
+
+    def test_rehashed_context_cannot_change_jar_or_manifest_policy(self):
+        policy_path = self.context / "deployment-policy.json"
+        policy_path.write_text('{"schema":1,"mode":"rolling","writer_epoch":1}')
+        manifest = json.loads(self.manifest_path.read_text())
+        manifest["sha256"]["deployment-policy.json"] = hashlib.sha256(policy_path.read_bytes()).hexdigest()
+        manifest["deployment_policy"] = json.loads(policy_path.read_text())
+        self.manifest_path.write_text(json.dumps(manifest))
+        self.assertNotEqual(self.validate().returncode, 0)
+
+    def test_manifest_boolean_is_rejected_before_outputs(self):
+        manifest = json.loads(self.manifest_path.read_text())
+        manifest["deployment_policy"]["writer_epoch"] = True
+        self.manifest_path.write_text(json.dumps(manifest))
+        self.assertNotEqual(self.validate().returncode, 0)
+        self.assertFalse((self.root / "github-output").exists())
+
+    def test_manifest_duplicate_key_alone_is_rejected_before_outputs(self):
+        # 다른 오류가 duplicate-key 검증의 회귀를 가리지 않도록 정상 manifest에서 시작한다.
+        raw = self.manifest_path.read_text().replace('"source_sha":', '"source_sha":"duplicate","source_sha":')
+        self.manifest_path.write_text(raw)
+        self.assertNotEqual(self.validate().returncode, 0)
+        self.assertFalse((self.root / "github-output").exists())
 
 
 class DigestCommandTests(unittest.TestCase):

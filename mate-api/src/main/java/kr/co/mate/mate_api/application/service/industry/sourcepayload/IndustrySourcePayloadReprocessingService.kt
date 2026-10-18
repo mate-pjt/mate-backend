@@ -85,7 +85,7 @@ class IndustrySourcePayloadReprocessingService(
                 previous.jobId,
                 "REPROCESS",
                 command.reprocessKey,
-                "industry-master-v2",
+                "industry-master-v3",
                 at,
             ),
         )

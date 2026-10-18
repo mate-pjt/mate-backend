@@ -62,7 +62,7 @@ class IndustrySourcePayloadLegacyRecoveryIntegrationTest : IndustrySourcePayload
                 String::class.java,
                 id,
             ),
-        ).containsExactly("legacy-unversioned", "industry-master-v2")
+        ).containsExactly("legacy-unversioned", "industry-master-v3")
         assertThat(
             jdbc.queryForObject("SELECT source_fetched_at FROM industries WHERE code='M260LEGACY'", java.time.OffsetDateTime::class.java),
         ).isEqualTo(java.time.OffsetDateTime.parse("2020-01-02T03:04:05Z"))

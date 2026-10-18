@@ -124,6 +124,19 @@ class IndustrySourcePayloadJobFinalizerIntegrationTest : IndustrySourcePayloadIn
     }
 
     @Test
+    fun allDeferredDeletedMasterDoesNotBecomePartialWithoutUsableBasicEvidence() {
+        process(command("""[{"indstrytyCd":"M260A","indstrytyNm":"A"}]"""))
+        jdbc.update("UPDATE industries SET deleted_at=now() WHERE code='M260A'")
+        val raw = process(command("""[{"indstrytyCd":"M260A","indstrytyNm":"A","inclsnLcns":"[1^M260A^A^M260X^]"}]"""))
+        val result = query.get(raw)
+        assertThat(result.status).isEqualTo("FAILED")
+        assertThat(result.savedMasterItemCount).isZero()
+        assertThat(result.skippedDeletedMasterCount).isEqualTo(1)
+        assertThat(result.skippedStaleMasterCount).isZero()
+        assertThat(query.failures(raw, result.processingJobId, null, 50).items).hasSize(1)
+    }
+
+    @Test
     fun batchStructureFailure_hasNoInventedItemEvidence() {
         val id = process(command("null"))
         val result = query.get(id)

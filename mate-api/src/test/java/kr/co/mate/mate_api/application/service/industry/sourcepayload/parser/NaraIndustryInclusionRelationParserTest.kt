@@ -70,7 +70,7 @@ class NaraIndustryInclusionRelationParserTest {
         assertThat(result.errorMessage).isNull()
         assertThat(result.relations).containsExactly(
             NaraIndustryInclusionRelation(
-                sequenceNo = 1,
+                sequenceNo = 9,
                 sourceIndustryCode = SOURCE_CODE,
                 sourceIndustryName = "식품판매업",
                 includedIndustryCode = "4013",
@@ -221,6 +221,64 @@ class NaraIndustryInclusionRelationParserTest {
         assertThat(result.relations.single().includedIndustryName).isEqualTo("명시B")
         assertThat(result.resolvedNameCount).isZero()
         assertThat(parser.parse("[1^SECRET^A^PRIVATE^B]", "0001").errorMessage).doesNotContain("SECRET", "PRIVATE")
+    }
+
+    @Test
+    fun malformedGroup_preservesValidNeighborsAtEveryPosition() {
+        for (badIndex in 0..2) {
+            val groups = mutableListOf("[1^A^A^B^B]", "[2^A^A^C^C]", "[3^A^A^D^D]")
+            groups[badIndex] = "[bad]"
+            val parsed = parser.parse(groups.joinToString(","), "A")
+            assertThat(parsed.relations).hasSize(2)
+            assertThat(parsed.observations.map { it.groupIndex }).containsExactlyElementsOf((1..3).filter { it != badIndex + 1 })
+            assertThat(parsed.failures.single().groupIndex).isEqualTo(badIndex + 1)
+            assertThat(parsed.failures.single().pair).isNull()
+        }
+    }
+
+    @Test
+    fun damagedBoundary_defersWholeItemWithoutGuessingAnyGroup() {
+        val parsed = parser.parse("[1^A^A^B^B],broken,[3^A^A^D^D]", "A")
+        assertThat(parsed.relations).isEmpty()
+        assertThat(parsed.observations).isEmpty()
+        assertThat(parsed.failures.single().groupIndex).isNull()
+    }
+
+    @Test
+    fun duplicateSequence_defersEverySharedSequenceAndPreservesOtherGroups() {
+        val parsed = parser.parse("[1^A^A^B^B],[1^A^A^C^C],[2^A^A^D^D]", "A")
+        assertThat(parsed.relations.single().includedIndustryCode).isEqualTo("D")
+        assertThat(parsed.failures.map { it.groupIndex }).containsExactly(1, 2)
+        assertThat(parsed.failures.map { it.code }).containsOnly(NaraIndustryMasterParseErrorCode.DUPLICATE_RELATION_SEQUENCE)
+    }
+
+    @Test
+    fun knownFailedPair_cannotBeRecoveredByNormalDuplicateAndKeepsTrueReason() {
+        val parsed = parser.parse("[1^A^A^B^],[2^A^A^B^B],[3^A^A^C^C]", "A")
+        assertThat(parsed.relations.single().includedIndustryCode).isEqualTo("C")
+        assertThat(parsed.failures.map { it.groupIndex to it.code }).containsExactly(
+            1 to NaraIndustryMasterParseErrorCode.MISSING_RELATION_NAME,
+            2 to NaraIndustryMasterParseErrorCode.RELATION_PAIR_DEFERRED,
+        )
+        assertThat(parsed.failures.map { it.pair }).containsOnly("A" to "B")
+    }
+
+    @Test
+    fun pairConflict_keepsAllLocationsAndUnrelatedNormalPair() {
+        val parsed = parser.parse("[9^A^A^B^B],[1^A^A^B^other],[3^A^A^C^C]", "A")
+        assertThat(parsed.relations.single().includedIndustryCode).isEqualTo("C")
+        assertThat(parsed.failures.map { it.groupIndex }).containsExactly(1, 2)
+        val repeated = parser.parse("[9^A^A^B^B],[1^A^A^B^B]", "A")
+        assertThat(repeated.relations.single().sequenceNo).isEqualTo(9)
+        assertThat(repeated.observations.map { it.groupIndex to it.relation.sequenceNo }).containsExactly(1 to 9, 2 to 1)
+    }
+
+    @Test
+    fun nameResolution_countsTokensEvenWhenAnotherRuleDefersGroup() {
+        val parsed = parser.parse("[0^A^^B^],[1^A^A^C^C]", "A", mapOf("A" to "A", "B" to "B"))
+        assertThat(parsed.resolvedNameCount).isEqualTo(2)
+        assertThat(parsed.relations.single().includedIndustryCode).isEqualTo("C")
+        assertThat(parsed.failures.single().pair).isEqualTo("A" to "B")
     }
 
     private companion object {

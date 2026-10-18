@@ -7,4 +7,6 @@ data class NaraIndustryMasterItemFailure(
     val errorCode: NaraIndustryMasterParseErrorCode,
     val errorField: String?,
     val groupIndex: Int? = null,
+    /** 확실히 해석한 제한/허용 코드만 보존한다. 구조 손상 등으로 식별할 수 없으면 null이다. */
+    val relationPair: Pair<String, String>? = null,
 )

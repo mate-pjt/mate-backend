@@ -24,7 +24,7 @@ class IndustrySourcePayloadReprocessingIntegrationTest : IndustrySourcePayloadIn
         assertThat(first.processingJobId).isEqualTo(duplicate.processingJobId).isNotEqualTo(previous.processingJobId)
         assertThat(first.priorProcessingJobId).isEqualTo(previous.processingJobId)
         coordinator.process(first.processingJobId)
-        assertThat(query.get(id).status).isEqualTo("FAILED")
+        assertThat(query.get(id).status).isEqualTo("PARTIALLY_PROCESSED")
         assertThat(query.get(id).savedMasterItemCount).isZero()
         assertThat(query.get(id).skippedStaleMasterCount).isEqualTo(1)
         assertThat(query.failures(id, previous.processingJobId, null, 50).items).hasSize(1)
