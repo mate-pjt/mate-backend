@@ -54,6 +54,10 @@ data class BidNoticeUpsertCommand(
     val isDetailedBid: Boolean = false,
     val bidMethod: String? = null,
     val noticeUrl: String? = null,
+    /** 제한경쟁의 명시적 1~7등급. null은 갱신 시 기존 등급을 제거한다. */
+    val contractMethodGrade: Int? = null,
+    /** 공백 제거 전 계약방법 원문. 기존 호출자가 제공하지 않으면 null이다. */
+    val contractMethodRaw: String? = null,
 ) {
     val key: BidNoticeSourceKey
         get() = BidNoticeSourceKey(bidNtceNo, bidNtceOrd)

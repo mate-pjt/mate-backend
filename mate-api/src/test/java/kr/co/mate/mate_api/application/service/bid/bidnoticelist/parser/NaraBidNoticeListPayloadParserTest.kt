@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidN
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_NO
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.MISSING_BID_NOTICE_ORDER
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser.NaraBidNoticeListParseErrorCode.NARA_RESULT_ERROR
+import kr.co.mate.mate_api.application.service.bid.toUpsertCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.assertj.core.api.Assertions.assertThat
@@ -40,6 +41,24 @@ class NaraBidNoticeListPayloadParserTest {
     private val jsonMapper = JsonMapper.builder().build()
 
     private fun parseConstruction(payload: JsonNode): NaraBidNoticeListParseResult = parser.parse(payload, BidType.CONSTRUCTION)
+
+    @Test
+    @DisplayName("계약방법 등급과 trim 전 원문은 parser에서 저장 요청까지 그대로 전달된다")
+    fun parse_gradedContractMethod_passesDetailsToCommand() {
+        val raw = "  제한경쟁(5등급)  "
+        val item = validItem("GRADE-001", "00").replace("\"제한경쟁\"", "\"$raw\"")
+        val result = parseConstruction(successPayload(""""items":[$item]"""))
+
+        assertThat(result.itemFailures).isEmpty()
+        val parsed = result.parsedItems.single()
+        assertThat(parsed.contractMethodGrade).isEqualTo(5)
+        assertThat(parsed.contractMethodRaw).isEqualTo(raw)
+        assertThat(parsed.rawItemJson.path("cntrctCnclsMthdNm").stringValue()).isEqualTo(raw)
+        val command = parsed.toUpsertCommand()
+        assertThat(command.contractMethod).isEqualTo(kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod.LIMITED)
+        assertThat(command.contractMethodGrade).isEqualTo(5)
+        assertThat(command.contractMethodRaw).isEqualTo(raw)
+    }
 
     @Test
     @DisplayName("response가 없으면 INVALID_ENVELOPE batch failure를 반환한다")

@@ -337,6 +337,7 @@ class BidNoticePersistenceAdapter internal constructor(
      * 공고 본문과 재공고 이력을 같은 행에 쓰는 INSERT를 만든다.
      * savedAt은 INSERT 실행 전에 Clock에서 읽은 시각이며 생성·수정 시각과 마감 기준 열의 값 바인딩에 사용한다.
      * 마감 기준의 초기화 의미는 [BidNoticePersistencePort.upsertAll] 계약을 따른다.
+     * 등급은 DB에서 SMALLINT로 변환해 범위를 벗어난 Int가 축소 변환으로 정상 등급이 되는 것을 막는다.
      */
     private fun BidNoticeUpsertCommand.toInsertQuery(savedAt: OffsetDateTime): Query =
         dsl
@@ -374,6 +375,8 @@ class BidNoticePersistenceAdapter internal constructor(
             .set(BID_NOTICES.REBID_ALLOWED, procedureMetadata.rebidAllowed)
             .set(BID_NOTICES.BID_SECURITY_CREDITOR_NAME, procedureMetadata.bidSecurityCreditorName)
             .set(BID_NOTICES.CONTRACT_METHOD, contractMethod?.name)
+            .set(BID_NOTICES.CONTRACT_METHOD_GRADE, DSL.`val`(contractMethodGrade).cast(SQLDataType.SMALLINT))
+            .set(BID_NOTICES.CONTRACT_METHOD_RAW, contractMethodRaw)
             .set(BID_NOTICES.SUCCESSFUL_BID_METHOD, successfulBidMethod)
             .set(BID_NOTICES.LOWER_BOUND_RATE, lowerBoundRate)
             .set(BID_NOTICES.IS_SITE_EXPLANATION_REQUIRED, isSiteExplanationRequired)
@@ -399,6 +402,7 @@ class BidNoticePersistenceAdapter internal constructor(
      * 잠근 기존 이력과 합친 공고 값에 원문 버전 WHERE와 마감 기준 CASE를 적용한 UPDATE를 만든다.
      * savedAt은 충돌 행 잠금 전에 Clock에서 읽어 수정 시각에 쓰는 값이고, deadlineChangedAt은 잠금 후 별도로 읽은 시각이다.
      * 마감 기준 CASE는 SET 절의 나열 순서와 무관하게 변경 전 행 값을 읽는다.
+     * 등급의 null도 SET에 포함하며, SMALLINT 변환은 INSERT와 동일하게 DB 범위 검사를 거친다.
      */
     private fun BidNoticeUpsertCommand.toUpdateQuery(
         savedAt: OffsetDateTime,
@@ -437,6 +441,8 @@ class BidNoticePersistenceAdapter internal constructor(
             .set(BID_NOTICES.REBID_ALLOWED, procedureMetadata.rebidAllowed)
             .set(BID_NOTICES.BID_SECURITY_CREDITOR_NAME, procedureMetadata.bidSecurityCreditorName)
             .set(BID_NOTICES.CONTRACT_METHOD, contractMethod?.name)
+            .set(BID_NOTICES.CONTRACT_METHOD_GRADE, DSL.`val`(contractMethodGrade).cast(SQLDataType.SMALLINT))
+            .set(BID_NOTICES.CONTRACT_METHOD_RAW, contractMethodRaw)
             .set(BID_NOTICES.SUCCESSFUL_BID_METHOD, successfulBidMethod)
             .set(BID_NOTICES.LOWER_BOUND_RATE, lowerBoundRate)
             .set(BID_NOTICES.IS_SITE_EXPLANATION_REQUIRED, isSiteExplanationRequired)
@@ -535,6 +541,8 @@ class BidNoticePersistenceAdapter internal constructor(
                         ),
                 ),
             contractMethod = contractMethod.toNullableEnum<ContractMethod>("저장된 계약방법이 올바르지 않습니다."),
+            contractMethodGrade = contractMethodGrade?.toInt(),
+            contractMethodRaw = contractMethodRaw,
             successfulBidMethod = successfulBidMethod,
             lowerBoundRate = lowerBoundRate,
             isLocalRestricted = isLocalRestricted ?: false,

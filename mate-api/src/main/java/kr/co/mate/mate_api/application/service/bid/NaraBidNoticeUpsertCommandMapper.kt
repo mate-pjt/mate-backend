@@ -45,6 +45,8 @@ fun NaraBidNoticeListParsedItem.toUpsertCommand(): BidNoticeUpsertCommand {
         eligibilityMetadata = eligibilityMetadata,
         jointSupplyMetadata = jointSupplyMetadata,
         contractMethod = contractMethod,
+        contractMethodGrade = contractMethodGrade,
+        contractMethodRaw = contractMethodRaw,
         successfulBidMethod = successfulBidMethod,
         lowerBoundRate = lowerBoundRate,
         isPqRequired = rawItem.fieldText(PQ_EVAL_YN).isYes(),

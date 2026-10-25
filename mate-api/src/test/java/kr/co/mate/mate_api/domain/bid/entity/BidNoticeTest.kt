@@ -12,6 +12,30 @@ import java.math.BigDecimal
 import java.time.LocalDateTime
 
 class BidNoticeTest {
+    @Test
+    @DisplayName("최신 공고로 교체할 때 등급과 원문을 함께 바꾸고 무등급이면 이전 등급을 제거한다")
+    fun update_contractDetails_replacesAndClearsGrade() {
+        val notice = BidNotice("GRADE-001", "00", "등급 검증 공고")
+        notice.update(
+            BidNotice(
+                "GRADE-001",
+                "00",
+                "등급 검증 공고",
+                contractMethod = ContractMethod.LIMITED,
+                contractMethodGrade = 5,
+                contractMethodRaw = " 제한경쟁(5등급) ",
+            ),
+        )
+        assertThat(notice.contractMethodGrade).isEqualTo(5)
+        assertThat(notice.contractMethodRaw).isEqualTo(" 제한경쟁(5등급) ")
+
+        notice.update(BidNotice("GRADE-001", "00", "등급 검증 공고", contractMethod = ContractMethod.LIMITED, contractMethodRaw = "제한경쟁"))
+
+        assertThat(notice.contractMethod).isEqualTo(ContractMethod.LIMITED)
+        assertThat(notice.contractMethodGrade).isNull()
+        assertThat(notice.contractMethodRaw).isEqualTo("제한경쟁")
+    }
+
     @Nested
     @DisplayName("수정")
     inner class Update {

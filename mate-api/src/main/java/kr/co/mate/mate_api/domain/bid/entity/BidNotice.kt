@@ -41,6 +41,8 @@ class BidNotice(
     isDetailedBid: Boolean = false,
     bidMethod: String? = null,
     noticeUrl: String? = null,
+    contractMethodGrade: Int? = null,
+    contractMethodRaw: String? = null,
 ) {
     var bidNtceOrd: String = bidNtceOrd
         protected set
@@ -116,6 +118,14 @@ class BidNotice(
     var contractMethod: ContractMethod? = contractMethod
         protected set
 
+    /** 제한경쟁의 명시적 1~7등급이며, 등급이 없는 공고와 기존 행은 null이다. */
+    var contractMethodGrade: Int? = contractMethodGrade
+        protected set
+
+    /** 공백을 제거하기 전 계약방법 원문이며, 기존 행은 null이다. */
+    var contractMethodRaw: String? = contractMethodRaw
+        protected set
+
     var successfulBidMethod: String? = successfulBidMethod
         protected set
 
@@ -143,6 +153,10 @@ class BidNotice(
     var noticeUrl: String? = noticeUrl
         protected set
 
+    /**
+     * 최신 공고 값으로 현재 공고를 교체하며 빠진 상세값도 제거한다.
+     * @param updated 저장 최신성 판단을 마친 공고 값
+     */
     fun update(updated: BidNotice) {
         // Kotlin의 run/apply 활용보다는 명시적 할당이 명확함
         this.bidNtceOrd = updated.bidNtceOrd
@@ -168,6 +182,8 @@ class BidNotice(
         this.eligibilityMetadata = updated.eligibilityMetadata
         this.jointSupplyMetadata = updated.jointSupplyMetadata
         this.contractMethod = updated.contractMethod
+        this.contractMethodGrade = updated.contractMethodGrade
+        this.contractMethodRaw = updated.contractMethodRaw
         this.successfulBidMethod = updated.successfulBidMethod
         this.lowerBoundRate = updated.lowerBoundRate
         this.isLocalRestricted = updated.isLocalRestricted
