@@ -3,10 +3,13 @@ package kr.co.mate.mate_api.adapter.input.web.notification
 import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationCommand
 import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationUseCase
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
+import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationDeletionResult
+import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationDeletionScope
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationPageResult
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationResult
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationUnreadCountResult
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationUseCase
+import kr.co.mate.mate_api.application.port.input.notification.DeleteAccountNotificationsCommand
 import kr.co.mate.mate_api.application.port.input.notification.MarkAccountNotificationReadCommand
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationPageQuery
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationUnreadCountQuery
@@ -16,6 +19,8 @@ import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
 import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.verify
@@ -24,11 +29,13 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -188,6 +195,75 @@ class AccountNotificationControllerTest {
             .andExpect(jsonPath("$.data.body").value("도로 보수 공사"))
             .andExpect(jsonPath("$.data.actionPath").value("/bid-notices/702"))
             .andExpect(jsonPath("$.data.readAt").value("2026-08-26T00:00:00Z"))
+    }
+
+    private fun anyDeleteCommand(): DeleteAccountNotificationsCommand =
+        any(DeleteAccountNotificationsCommand::class.java)
+            ?: DeleteAccountNotificationsCommand(PRINCIPAL.accountId, AccountNotificationDeletionScope.ALL)
+
+    @Test
+    fun `deletion uses authenticated actor and returns actual counts without cache`() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+        doAnswer { AccountNotificationDeletionResult(42L, 3L) }.`when`(useCase).delete(anyDeleteCommand())
+        mockMvc
+            .perform(
+                post("/api/v1/me/notification-deletions")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer token")
+                    .queryParam("accountId", "999")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"scope":"ALL"}"""),
+            ).andExpect(status().isOk)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.isSuccess").value(true))
+            .andExpect(jsonPath("$.data.deletedCount").value(42))
+            .andExpect(jsonPath("$.data.unreadCount").value(3))
+        verify(useCase).delete(DeleteAccountNotificationsCommand(PRINCIPAL.accountId, AccountNotificationDeletionScope.ALL))
+    }
+
+    @Test
+    fun `selected deletion binds explicit integer ids`() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+        doAnswer { AccountNotificationDeletionResult(2L, 0L) }.`when`(useCase).delete(anyDeleteCommand())
+        mockMvc
+            .perform(
+                post("/api/v1/me/notification-deletions")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer token")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"scope":"SELECTED","notificationIds":[11,11,12]}"""),
+            ).andExpect(status().isOk)
+        verify(
+            useCase,
+        ).delete(DeleteAccountNotificationsCommand(PRINCIPAL.accountId, AccountNotificationDeletionScope.SELECTED, listOf(11L, 11L, 12L)))
+    }
+
+    @Test
+    fun `unauthenticated deletion is unauthorized`() {
+        mockMvc
+            .perform(post("/api/v1/me/notification-deletions").contentType(MediaType.APPLICATION_JSON).content("""{"scope":"ALL"}"""))
+            .andExpect(status().isUnauthorized)
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "{}", "null", "[]", "{\"scope\":null}", "{\"scope\":0}", "{\"scope\":\"UNKNOWN\"}",
+            "{\"scope\":\"ALL\",\"notificationIds\":[1]}", "{\"scope\":\"ALL\",\"accountId\":999}",
+            "{\"scope\":\"SELECTED\"}", "{\"scope\":\"SELECTED\",\"notificationIds\":[]}",
+            "{\"scope\":\"SELECTED\",\"notificationIds\":[0]}", "{\"scope\":\"SELECTED\",\"notificationIds\":[-1]}",
+            "{\"scope\":\"SELECTED\",\"notificationIds\":[1.9]}", "{\"scope\":\"SELECTED\",\"notificationIds\":[\"1\"]}",
+            "{\"scope\":\"SELECTED\",\"notificationIds\":[true]}", "{\"scope\":\"SELECTED\",\"notificationIds\":[null]}",
+            "{\"scope\":\"SELECTED\",\"notificationIds\":[9223372036854775808]}",
+        ],
+    )
+    fun `invalid deletion JSON is rejected without coercion`(body: String) {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+        mockMvc
+            .perform(
+                post("/api/v1/me/notification-deletions")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer token")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(body),
+            ).andExpect(status().isBadRequest)
     }
 
     private fun notification(

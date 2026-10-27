@@ -14,7 +14,7 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import java.sql.Connection
 import java.time.OffsetDateTime
 
-/** V101이 확정된 계정 알림 변경만 계정 식별자 신호로 전달하는지 검증한다. */
+/** V133이 기존 신호와 최초 삭제 전이를 commit 이후에만 전달하는지 검증한다. */
 @Testcontainers
 class AccountNotificationRealtimeSignalMigrationTest {
     private lateinit var dataSource: DriverManagerDataSource
@@ -25,11 +25,11 @@ class AccountNotificationRealtimeSignalMigrationTest {
     @BeforeEach
     fun setUp() {
         val server = SharedPostgresTestServers.migration
-        server.resetMigrationDatabase(100)
+        server.resetMigrationDatabase(129)
         val postgres = server.container
         dataSource = DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password)
         jdbc = JdbcTemplate(dataSource)
-        migrateToV101()
+        migrateToV133()
 
         listenerConnection = dataSource.connection
         postgresListener = listenerConnection.unwrap(PGConnection::class.java)
@@ -187,6 +187,170 @@ class AccountNotificationRealtimeSignalMigrationTest {
         assertNoNotification()
     }
 
+    @Test
+    fun `first deletion emits only after commit and repeated deletion emits nothing`() {
+        val accountId = insertAccount("delete-commit@example.com")
+        val id = insertNotification(accountId, "delete:commit", 1)
+        assertSingleNotification(accountId)
+        dataSource.connection.use { connection ->
+            connection.autoCommit = false
+            connection.prepareStatement("UPDATE account_notifications SET deleted_at=? WHERE id=? AND deleted_at IS NULL").use {
+                it.setObject(1, READ_AT)
+                it.setLong(2, id)
+                assertThat(it.executeUpdate()).isEqualTo(1)
+            }
+            assertNoNotification()
+            connection.commit()
+        }
+        assertSingleNotification(accountId)
+        assertThat(jdbc.update("UPDATE account_notifications SET deleted_at=? WHERE id=? AND deleted_at IS NULL", READ_AT, id)).isZero()
+        assertNoNotification()
+        jdbc.update("UPDATE account_notifications SET read_at=? WHERE id=?", READ_AT, id)
+        assertNoNotification()
+    }
+
+    @Test
+    fun `rolled back deletion leaves visible row and emits no signal`() {
+        val accountId = insertAccount("delete-rollback@example.com")
+        val id = insertNotification(accountId, "delete:rollback", 1)
+        assertSingleNotification(accountId)
+        dataSource.connection.use { connection ->
+            connection.autoCommit = false
+            connection.prepareStatement("UPDATE account_notifications SET deleted_at=? WHERE id=?").use {
+                it.setObject(1, READ_AT)
+                it.setLong(2, id)
+                it.executeUpdate()
+            }
+            connection.rollback()
+        }
+        assertNoNotification()
+        assertThat(
+            jdbc.queryForObject("SELECT count(*) FROM account_notifications WHERE id=? AND deleted_at IS NULL", Long::class.java, id),
+        ).isEqualTo(1L)
+    }
+
+    @Test
+    fun `deletion tombstone prevents duplicate event from being inserted again`() {
+        val accountId = insertAccount("delete-replay@example.com")
+        val id = insertNotification(accountId, "delete:replay", 1)
+        assertSingleNotification(accountId)
+        jdbc.update("UPDATE account_notifications SET deleted_at=? WHERE id=?", READ_AT, id)
+        assertSingleNotification(accountId)
+        assertThat(
+            jdbc.update(
+                "INSERT INTO account_notifications(account_id,type,resource_id,deduplication_key,created_at) " +
+                    "VALUES (?,'COMPANY_MEMBERSHIP_REQUEST_RECEIVED',1,'delete:replay',?) ON CONFLICT DO NOTHING",
+                accountId,
+                NOW,
+            ),
+        ).isZero()
+        assertNoNotification()
+    }
+
+    @Test
+    fun `upgrade from 132 preserves existing data and supports old SQL alongside deletion`() {
+        listenerConnection.close()
+        SharedPostgresTestServers.migration.resetMigrationDatabase(129)
+        migrateTo(132)
+        val accountId = insertAccount("upgrade@example.com")
+        val id = insertNotification(accountId, "upgrade:existing", 41)
+        jdbc.update("UPDATE account_notifications SET read_at=? WHERE id=?", READ_AT, id)
+        val dispatchId =
+            requireNotNull(
+                jdbc.queryForObject(
+                    "INSERT INTO admin_notification_dispatches(request_key,request_hash,target_type,account_id,target_summary,title,body," +
+                        "created_principal,confirmed_at,recipient_count,next_process_at) " +
+                        "VALUES (gen_random_uuid(),repeat('a',64),'ACCOUNT',?,'target','title','body','test',?,1,?) RETURNING id",
+                    Long::class.java,
+                    accountId,
+                    NOW,
+                    NOW,
+                ),
+            )
+        jdbc.update(
+            "INSERT INTO admin_notification_recipients(dispatch_id,account_id,status,attempt_count,total_attempt_count," +
+                "notification_id,delivered_at,updated_at) VALUES (?,?,'DELIVERED',1,1,?,?,?)",
+            dispatchId,
+            accountId,
+            id,
+            NOW,
+            NOW,
+        )
+        migrateTo(133)
+        listenerConnection = dataSource.connection
+        postgresListener = listenerConnection.unwrap(PGConnection::class.java)
+        listenerConnection.createStatement().use { it.execute("LISTEN $CHANNEL") }
+
+        assertThat(jdbc.queryForObject("SELECT read_at FROM account_notifications WHERE id=?", OffsetDateTime::class.java, id))
+            .isEqualTo(READ_AT)
+        assertThat(
+            jdbc.queryForObject(
+                "SELECT notification_id FROM admin_notification_recipients WHERE dispatch_id=?",
+                Long::class.java,
+                dispatchId,
+            ),
+        ).isEqualTo(id)
+        assertThat(
+            jdbc.queryForObject("SELECT count(*) FROM account_notifications WHERE id=? AND deleted_at IS NULL", Long::class.java, id),
+        ).isEqualTo(1L)
+        assertThat(
+            jdbc.update(
+                "INSERT INTO account_notifications(account_id,type,resource_id,deduplication_key,created_at) " +
+                    "VALUES (?,'COMPANY_MEMBERSHIP_REQUEST_RECEIVED',41,'upgrade:existing',?) ON CONFLICT DO NOTHING",
+                accountId,
+                NOW,
+            ),
+        ).isZero()
+        val oldId = insertNotification(accountId, "upgrade:old-sql", 42)
+        assertSingleNotification(accountId)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM account_notifications WHERE account_id=?", Long::class.java, accountId))
+            .isEqualTo(2L)
+        assertThat(
+            jdbc.update(
+                "UPDATE account_notifications SET read_at=? WHERE id=? AND account_id=? AND read_at IS NULL",
+                READ_AT,
+                oldId,
+                accountId,
+            ),
+        ).isEqualTo(1)
+        assertSingleNotification(accountId)
+        assertThat(
+            jdbc.update(
+                "UPDATE account_notifications SET deleted_at=? WHERE id=? AND account_id=? AND deleted_at IS NULL",
+                READ_AT,
+                id,
+                accountId,
+            ),
+        ).isEqualTo(1)
+        assertSingleNotification(accountId)
+        assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM account_notifications WHERE account_id=? AND deleted_at IS NULL",
+                Long::class.java,
+                accountId,
+            ),
+        ).isEqualTo(1L)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM account_notifications WHERE account_id=?", Long::class.java, accountId))
+            .isEqualTo(2L)
+        assertThat(
+            jdbc.queryForObject(
+                "SELECT notification_id FROM admin_notification_recipients WHERE dispatch_id=?",
+                Long::class.java,
+                dispatchId,
+            ),
+        ).isEqualTo(id)
+    }
+
+    private fun migrateTo(version: Int) {
+        Flyway
+            .configure()
+            .dataSource(dataSource)
+            .locations("classpath:db/migration")
+            .target(MigrationVersion.fromVersion(version.toString()))
+            .load()
+            .migrate()
+    }
+
     private fun insertAccount(email: String): Long =
         requireNotNull(
             jdbc.queryForObject(
@@ -225,12 +389,12 @@ class AccountNotificationRealtimeSignalMigrationTest {
         assertThat(postgresListener.getNotifications(NO_NOTIFICATION_TIMEOUT_MILLIS).orEmpty()).isEmpty()
     }
 
-    private fun migrateToV101() {
+    private fun migrateToV133() {
         Flyway
             .configure()
             .dataSource(dataSource)
             .locations("classpath:db/migration")
-            .target(MigrationVersion.fromVersion("101"))
+            .target(MigrationVersion.fromVersion("133"))
             .load()
             .migrate()
     }

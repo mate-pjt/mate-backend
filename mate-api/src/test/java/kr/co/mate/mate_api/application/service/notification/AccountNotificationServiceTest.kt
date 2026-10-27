@@ -1,10 +1,14 @@
 package kr.co.mate.mate_api.application.service.notification
 
+import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationDeletionScope
+import kr.co.mate.mate_api.application.port.input.notification.DeleteAccountNotificationsCommand
 import kr.co.mate.mate_api.application.port.input.notification.MarkAccountNotificationReadCommand
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationPageQuery
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationUnreadCountQuery
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationDeleteAllCommand
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationDeleteSelectedCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationMarkReadCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPageReadModel
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPageReadQuery
@@ -191,6 +195,55 @@ class AccountNotificationServiceTest {
         assertThat(result.bodySnapshot).isEqualTo("도로 보수 공사")
         assertThat(result.actionPathSnapshot).isEqualTo("/bid-notices/901")
         assertThat(result.readAt).isEqualTo(NOW)
+    }
+
+    @Test
+    fun `selected delete normalizes ids uses server clock and returns actual counts`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        val stored = AccountNotificationDeleteSelectedCommand(ACCOUNT_ID, setOf(11L, 12L), NOW)
+        `when`(notifications.deleteSelected(stored)).thenReturn(2L)
+        `when`(notifications.countUnread(ACCOUNT_ID)).thenReturn(7L)
+        val result =
+            service.delete(
+                DeleteAccountNotificationsCommand(ACCOUNT_ID, AccountNotificationDeletionScope.SELECTED, listOf(11L, 11L, 12L)),
+            )
+        assertThat(result.deletedCount).isEqualTo(2L)
+        assertThat(result.unreadCount).isEqualTo(7L)
+        verify(notifications).deleteSelected(stored)
+    }
+
+    @Test
+    fun `all delete does not derive scope from loaded ids`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        val stored = AccountNotificationDeleteAllCommand(ACCOUNT_ID, NOW)
+        `when`(notifications.deleteAll(stored)).thenReturn(45L)
+        val result = service.delete(DeleteAccountNotificationsCommand(ACCOUNT_ID, AccountNotificationDeletionScope.ALL))
+        assertThat(result.deletedCount).isEqualTo(45L)
+        assertThat(result.unreadCount).isZero()
+        verify(notifications).deleteAll(stored)
+    }
+
+    @Test
+    fun `invalid delete combinations never reach persistence including oversized duplicate input`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        val commands =
+            listOf(
+                DeleteAccountNotificationsCommand(ACCOUNT_ID, AccountNotificationDeletionScope.SELECTED),
+                DeleteAccountNotificationsCommand(ACCOUNT_ID, AccountNotificationDeletionScope.SELECTED, listOf(0L)),
+                DeleteAccountNotificationsCommand(ACCOUNT_ID, AccountNotificationDeletionScope.SELECTED, listOf(-1L)),
+                DeleteAccountNotificationsCommand(ACCOUNT_ID, AccountNotificationDeletionScope.SELECTED, List(1001) { 1L }),
+                DeleteAccountNotificationsCommand(ACCOUNT_ID, AccountNotificationDeletionScope.ALL, listOf(1L)),
+            )
+        commands.forEach { command -> assertThatThrownBy { service.delete(command) }.isInstanceOf(MateException::class.java) }
+        verifyNoInteractions(notifications)
+    }
+
+    @Test
+    fun `inactive account cannot delete notifications`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account().copy(status = AccountStatus.SUSPENDED))
+        assertThatThrownBy { service.delete(DeleteAccountNotificationsCommand(ACCOUNT_ID, AccountNotificationDeletionScope.ALL)) }
+            .isInstanceOfSatisfying(MateException::class.java) { assertThat(it.errorCode).isEqualTo(AccountErrorCode.ACCOUNT_NOT_ACTIVE) }
+        verifyNoInteractions(notifications)
     }
 
     private fun account() =

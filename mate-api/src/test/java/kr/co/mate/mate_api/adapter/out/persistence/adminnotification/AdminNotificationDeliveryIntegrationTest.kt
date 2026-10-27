@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.adapter.out.persistence.adminnotification
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.adminnotification.AdminNotificationDispatchUseCase
 import kr.co.mate.mate_api.application.port.out.adminnotification.AdminNotificationDbBudget
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationDeleteAllCommand
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
 import kr.co.mate.mate_api.application.service.adminnotification.AdminNotificationClaimService
 import kr.co.mate.mate_api.application.service.adminnotification.AdminNotificationDeliveryService
 import org.assertj.core.api.Assertions.assertThat
@@ -27,6 +29,8 @@ import java.time.OffsetDateTime
 @Import(TestcontainersConfiguration::class, AdminNotificationTestClockConfiguration::class)
 class AdminNotificationDeliveryIntegrationTest {
     @Autowired private lateinit var jdbc: JdbcTemplate
+
+    @Autowired private lateinit var inbox: AccountNotificationPort
 
     @Autowired private lateinit var dispatches: AdminNotificationDispatchUseCase
 
@@ -278,6 +282,28 @@ class AdminNotificationDeliveryIntegrationTest {
         }
         assertThat(delivery.fail(claim)).isEqualTo(2)
         assertThat(jdbc.queryForList("SELECT status FROM admin_notification_recipients", String::class.java)).containsOnly("RETRY_WAIT")
+    }
+
+    @Test
+    fun deliver_deletedEvent_preservesTombstoneAndRecipientForeignKey() {
+        data.account(1)
+        val id =
+            dispatches
+                .confirm(data.command())
+                .dispatch.summary.dispatchId
+        existingNotification(id)
+        assertThat(inbox.deleteAll(AccountNotificationDeleteAllCommand(1, data.now))).isEqualTo(1)
+        val before = data.rows("account_notifications")
+        val claim = claims.claim(id, 20000)
+        assertThat(delivery.deliver(claim)).isEqualTo(1)
+        assertThat(data.rows("account_notifications")).isEqualTo(before)
+        assertThat(inbox.countUnread(1)).isZero()
+        assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM admin_notification_recipients r JOIN account_notifications n ON r.notification_id=n.id WHERE r.status='DELIVERED' AND n.deleted_at IS NOT NULL",
+                Long::class.java,
+            ),
+        ).isEqualTo(1)
     }
 
     private fun existingNotification(dispatch: Long) {

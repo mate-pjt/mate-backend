@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationPageResult
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationResult
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationUseCase
+import kr.co.mate.mate_api.application.port.input.notification.DeleteAccountNotificationsCommand
 import kr.co.mate.mate_api.application.port.input.notification.MarkAccountNotificationReadCommand
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationPageQuery
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationUnreadCountQuery
@@ -18,8 +19,11 @@ import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 
 /** 인증 계정의 알림 목록·미확인 수·읽음 API를 제공하며 개인 알림 응답을 캐시하지 않는다. */
@@ -76,6 +80,22 @@ class AccountNotificationController(
     ): ResponseEntity<CommonResponse<AccountNotificationResponse>> =
         ok(useCase.markRead(MarkAccountNotificationReadCommand(principal.accountId, notificationId)).toResponse())
 
+    /**
+     * 인증 계정의 받은 알림을 선택 또는 전체 삭제하고 개인 응답의 캐시 저장을 금지한다.
+     * @param principal 삭제 대상을 소유한 인증 주체. 본문의 계정 ID는 허용하지 않는다.
+     * @param body scope와 선택 ID만 허용하는 JSON 객체. 문자열 숫자·실수·enum 순번은 거절한다.
+     * @return 실제 삭제 수와 현재 미확인 수의 no-store CommonResponse
+     */
+    @PostMapping("/api/v1/me/notification-deletions", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun delete(
+        @AuthenticationPrincipal principal: AccountPrincipal,
+        @RequestBody body: JsonNode,
+    ): ResponseEntity<CommonResponse<AccountNotificationDeletionResponse>> {
+        val request = AccountNotificationDeletionRequest.fromJson(body)
+        val result = useCase.delete(DeleteAccountNotificationsCommand(principal.accountId, request.scope, request.notificationIds))
+        return ok(AccountNotificationDeletionResponse(result.deletedCount, result.unreadCount))
+    }
+
     private fun <T> ok(body: T): ResponseEntity<CommonResponse<T>> =
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(CommonResponse.success(body))
 }
@@ -83,7 +103,7 @@ class AccountNotificationController(
 /**
  * 인증 계정의 현재 미확인 알림 집계를 반환하는 HTTP 응답이다.
  *
- * @property unreadCount 응답 시점에 DB에서 readAt이 null인 해당 계정 알림 행의 개수
+ * @property unreadCount 응답 시점에 DB에서 삭제되지 않고 readAt이 null인 해당 계정 알림 행의 개수
  */
 data class AccountNotificationUnreadCountResponse(
     val unreadCount: Long,
