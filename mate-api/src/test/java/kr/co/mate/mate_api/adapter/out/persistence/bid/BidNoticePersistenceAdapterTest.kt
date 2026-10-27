@@ -30,6 +30,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.NullSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.aop.framework.Advised
 import org.springframework.aop.support.AopUtils
@@ -92,6 +93,38 @@ class BidNoticePersistenceAdapterTest {
         )
         jdbcTemplate.update("UPDATE bid_notices SET previous_bid_notice_id = NULL")
         jdbcTemplate.update("DELETE FROM bid_notices")
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = ["0", "99.999", "100", "100.0", "100.000", "100.0000", "87.745000"])
+    @DisplayName("하한율 경계값은 실제 insert와 최신 update 뒤 DB와 조회 도메인에 그대로 남는다")
+    fun upsertAll_lowerBoundRate_roundTripsInsertAndUpdate(raw: String?) {
+        val expected = raw?.toBigDecimal()
+        val inserted = command(bidNtceNo = "MAT278-INSERT").copy(lowerBoundRate = expected)
+        assertThat(bidNoticePersistencePort.upsertAll(listOf(inserted)).insertedCount).isEqualTo(1)
+        assertLowerBoundRate(inserted, expected)
+
+        val original = command(bidNtceNo = "MAT278-UPDATE").copy(lowerBoundRate = BigDecimal("42.123"))
+        assertThat(bidNoticePersistencePort.upsertAll(listOf(original)).insertedCount).isEqualTo(1)
+        val updated = original.copy(sourceVersionAt = original.sourceVersionAt.plusHours(1), lowerBoundRate = expected)
+        assertThat(bidNoticePersistencePort.upsertAll(listOf(updated)).updatedCount).isEqualTo(1)
+        assertLowerBoundRate(updated, expected)
+    }
+
+    private fun assertLowerBoundRate(
+        input: BidNoticeUpsertCommand,
+        expected: BigDecimal?,
+    ) {
+        val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd(input.bidNtceNo, input.bidNtceOrd)!!
+        val stored = findRow(input.bidNtceNo, input.bidNtceOrd)["lower_bound_rate"] as BigDecimal?
+        if (expected == null) {
+            assertThat(found.lowerBoundRate).isNull()
+            assertThat(stored).isNull()
+        } else {
+            assertThat(found.lowerBoundRate).isEqualByComparingTo(expected)
+            assertThat(stored).isEqualByComparingTo(expected)
+        }
     }
 
     @ParameterizedTest
