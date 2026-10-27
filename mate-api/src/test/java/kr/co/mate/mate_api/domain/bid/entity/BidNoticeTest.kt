@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 
 class BidNoticeTest {
     @Test
@@ -22,18 +23,74 @@ class BidNoticeTest {
                 "00",
                 "등급 검증 공고",
                 contractMethod = ContractMethod.LIMITED,
-                contractMethodGrade = 5,
-                contractMethodRaw = " 제한경쟁(5등급) ",
+                sourceVersionAt = OffsetDateTime.parse("2026-10-27T00:00:00Z"),
+                contractMethodDetailSnapshot =
+                    ContractMethodDetailSnapshot(
+                        OffsetDateTime.parse("2026-10-27T00:00:00Z"),
+                        1L,
+                        ContractMethod.LIMITED,
+                        5,
+                        " 제한경쟁(5등급) ",
+                    ),
             ),
         )
         assertThat(notice.contractMethodGrade).isEqualTo(5)
         assertThat(notice.contractMethodRaw).isEqualTo(" 제한경쟁(5등급) ")
 
-        notice.update(BidNotice("GRADE-001", "00", "등급 검증 공고", contractMethod = ContractMethod.LIMITED, contractMethodRaw = "제한경쟁"))
+        notice.update(
+            BidNotice(
+                "GRADE-001",
+                "00",
+                "등급 검증 공고",
+                contractMethod = ContractMethod.LIMITED,
+                sourceVersionAt = OffsetDateTime.parse("2026-10-27T01:00:00Z"),
+                contractMethodDetailSnapshot =
+                    ContractMethodDetailSnapshot(
+                        OffsetDateTime.parse("2026-10-27T01:00:00Z"),
+                        2L,
+                        ContractMethod.LIMITED,
+                        null,
+                        "제한경쟁",
+                    ),
+            ),
+        )
 
         assertThat(notice.contractMethod).isEqualTo(ContractMethod.LIMITED)
         assertThat(notice.contractMethodGrade).isNull()
         assertThat(notice.contractMethodRaw).isEqualTo("제한경쟁")
+    }
+
+    @Test
+    fun detailSnapshot_staleAndLegacy_preservesEvidenceWithoutCurrentDetails() {
+        val time = OffsetDateTime.parse("2026-10-27T00:00:00Z")
+        val snapshot = ContractMethodDetailSnapshot(time, 1L, ContractMethod.LIMITED, 5, " 제한경쟁(5등급) ")
+        val stale =
+            BidNotice(
+                "TEST",
+                "00",
+                "synthetic",
+                contractMethod = ContractMethod.GENERAL,
+                sourceVersionAt = time.plusHours(1),
+                contractMethodDetailSnapshot = snapshot,
+            )
+        assertThat(stale.contractMethodDetailStatus).isEqualTo(ContractMethodDetailStatus.STALE)
+        assertThat(stale.contractMethodGrade).isNull()
+        assertThat(stale.contractMethodRaw).isNull()
+        assertThat(stale.contractMethodDetailSnapshot).isEqualTo(snapshot)
+        val legacy = BidNotice("TEST", "00", "synthetic", contractMethodGrade = 5, contractMethodRaw = "legacy")
+        assertThat(legacy.contractMethodDetailStatus).isEqualTo(ContractMethodDetailStatus.UNAVAILABLE)
+        assertThat(legacy.contractMethodRaw).isNull()
+        assertThat(legacy.contractMethodDetailSnapshot.raw).isEqualTo("legacy")
+    }
+
+    @Test
+    fun detailSnapshot_sameDatabaseInstant_comparesOffsetAndMicrosecondRounding() {
+        val time = OffsetDateTime.parse("2026-10-27T00:00:00.123456600Z")
+        val snapshot = ContractMethodDetailSnapshot(time, 1L, ContractMethod.LIMITED, null, "제한경쟁")
+        assertThat(snapshot.statusFor(OffsetDateTime.parse("2026-10-27T09:00:00.123457+09:00"), ContractMethod.LIMITED))
+            .isEqualTo(ContractMethodDetailStatus.CURRENT)
+        assertThat(snapshot.statusFor(time, ContractMethod.GENERAL)).isEqualTo(ContractMethodDetailStatus.UNAVAILABLE)
+        assertThat(snapshot.statusFor(time.minusSeconds(1), ContractMethod.LIMITED)).isEqualTo(ContractMethodDetailStatus.UNAVAILABLE)
     }
 
     @Nested

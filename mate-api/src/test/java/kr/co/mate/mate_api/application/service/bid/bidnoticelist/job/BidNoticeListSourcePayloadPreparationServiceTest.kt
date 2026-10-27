@@ -102,6 +102,8 @@ class BidNoticeListSourcePayloadPreparationServiceTest {
         assertThat(result).isInstanceOf(BidNoticeListSourcePayloadPreparedResult.Page::class.java)
         val page = result as BidNoticeListSourcePayloadPreparedResult.Page
         assertThat(page.upsertCommands).hasSize(1)
+        assertThat(page.upsertCommands.single().contractMethodDetailSourcePayloadId).isEqualTo(11L)
+        assertThat(page.upsertCommands.single().contractMethodRaw).isEqualTo("제한경쟁")
         assertThat(page.attachmentReplacements).hasSize(1)
         assertThat(page.attachmentReplacements.single().noticeKey).isEqualTo(page.upsertCommands.single().key)
         val attachment =
@@ -213,6 +215,20 @@ class BidNoticeListSourcePayloadPreparationServiceTest {
             """.trimIndent()
 
         assertThatThrownBy { service.prepare(sourcePayload(payload = payload, itemCount = 2), BidType.CONSTRUCTION) }
+            .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
+            .hasMessageContaining("같은 버전")
+    }
+
+    @Test
+    fun prepare_sameVersionDifferentContractRaw_rejectsConflictBeforeAddingProvenance() {
+        val first = validItemJson("\"cnstrtnAbltyEvlAmtList\":null")
+        val second = first.replace("제한경쟁", "  제한경쟁  ")
+        val payload =
+            """
+            {"response":{"header":{"resultCode":"00","resultMsg":"OK"},
+            "body":{"items":{"item":[$first,$second]}}}}
+            """.trimIndent()
+        assertThatThrownBy { service.prepare(sourcePayload(payload, 2), BidType.CONSTRUCTION) }
             .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
             .hasMessageContaining("같은 버전")
     }

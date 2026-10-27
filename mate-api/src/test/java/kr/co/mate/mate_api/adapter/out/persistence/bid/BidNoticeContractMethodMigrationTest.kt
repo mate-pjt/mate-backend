@@ -1,13 +1,70 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.SharedPostgresTestServers
+import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
+import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import org.assertj.core.api.Assertions.assertThat
 import org.flywaydb.core.Flyway
+import org.jooq.SQLDialect
+import org.jooq.impl.DSL
 import org.junit.jupiter.api.Test
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
+import java.time.Clock
+import java.time.OffsetDateTime
 
 class BidNoticeContractMethodMigrationTest {
+    @Test
+    fun migrate_v130Details_preservesChecksumAndLegacyValuesAndAllowsOldWriter() {
+        val server = SharedPostgresTestServers.migration.container
+        SharedPostgresTestServers.migration.resetMigrationDatabase(129)
+        val dataSource = DriverManagerDataSource(server.jdbcUrl, server.username, server.password)
+        val jdbc = JdbcTemplate(dataSource)
+        val config = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
+        assertThat(
+            config
+                .target("130")
+                .load()
+                .migrate()
+                .migrationsExecuted,
+        ).isEqualTo(1)
+        jdbc.update(
+            """
+            INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status, source_version_at,
+                contract_method, contract_method_grade, contract_method_raw)
+            VALUES ('LEGACY-130', '00', 'synthetic', 'CONSTRUCTION', 'NORMAL', '2026-10-27T00:00:00Z',
+                'LIMITED', 5, '  제한경쟁(5등급)  ')
+            """.trimIndent(),
+        )
+        val before = jdbc.queryForMap("SELECT * FROM bid_notices WHERE bid_ntce_no = 'LEGACY-130'")
+        val checksum = jdbc.queryForObject("SELECT checksum FROM flyway_schema_history WHERE version = '130'", Int::class.java)
+        val flyway = config.target("130.1").load()
+        assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1)
+        val after = jdbc.queryForMap("SELECT * FROM bid_notices WHERE bid_ntce_no = 'LEGACY-130'")
+        assertThat(after.filterKeys { it in before.keys }).isEqualTo(before)
+        assertThat(after.filterKeys { it !in before.keys }.values).containsOnlyNulls()
+        assertThat(
+            jdbc.queryForObject("SELECT checksum FROM flyway_schema_history WHERE version = '130'", Int::class.java),
+        ).isEqualTo(checksum)
+        assertThat(flyway.migrate().migrationsExecuted).isZero()
+        dataSource.connection.use { connection ->
+            val old = LegacyBidNoticeWriterFixture(DSL.using(connection, SQLDialect.POSTGRES), Clock.systemUTC())
+            assertThat(
+                old.update(
+                    BidNoticeUpsertCommand(
+                        "LEGACY-130",
+                        "00",
+                        OffsetDateTime.parse("2026-10-27T01:00:00Z"),
+                        "old newer",
+                        contractMethod = ContractMethod.GENERAL,
+                    ),
+                ),
+            ).isEqualTo(1)
+        }
+        assertThat(jdbc.queryForMap("SELECT contract_method_grade, contract_method_raw FROM bid_notices WHERE bid_ntce_no = 'LEGACY-130'"))
+            .isEqualTo(before.filterKeys { it == "contract_method_grade" || it == "contract_method_raw" })
+    }
+
     @Test
     fun migrate_existingRows_preservesEveryOldColumnAndLeavesDetailsNull() {
         val server = SharedPostgresTestServers.migration.container

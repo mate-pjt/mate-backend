@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.domain.bid.entity.BidNoticeAmountMetadata
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeEligibilityMetadata
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeJointSupplyMetadata
 import kr.co.mate.mate_api.domain.bid.entity.BidNoticeProcedureMetadata
+import kr.co.mate.mate_api.domain.bid.entity.ContractMethodDetailSnapshot
 import kr.co.mate.mate_api.domain.bid.entity.RegionalMandatoryJointContractRule
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueCalculationStatus
@@ -88,6 +89,7 @@ class BidNoticePersistenceAdapter internal constructor(
         }
 
         val uniqueCommands = commands.sortedWith(compareBy({ it.bidNtceNo }, { it.bidNtceOrd }))
+        uniqueCommands.forEach { it.validateDetailProvenance() }
         val savedAt = OffsetDateTime.now(clock)
         val insertResults = executeExactBatch(uniqueCommands.map { it.toInsertQuery(savedAt) }, "공고 insert")
         val conflictedCommands =
@@ -106,6 +108,13 @@ class BidNoticePersistenceAdapter internal constructor(
                 )
             }
         val updateResults = executeExactBatch(effectiveUpdateCommands.map { it.toUpdateQuery(savedAt, deadlineChangedAt) }, "공고 update")
+
+        // 본문 미갱신 행의 상세만 보완한다. 기존 행 잠금과 transaction 안에서 WHERE를 다시 확인한다.
+        val detailOnlyCommands =
+            effectiveUpdateCommands.zip(updateResults.toList()).mapNotNull { (command, count) ->
+                command.takeIf { count == 0 && command.contractMethodDetailSourcePayloadId != null }
+            }
+        executeExactBatch(detailOnlyCommands.map { it.toDetailCompletionQuery() }, "공고 상세 보완")
 
         initializeDefaultStates(uniqueCommands)
 
@@ -129,6 +138,37 @@ class BidNoticePersistenceAdapter internal constructor(
             appliedNoticeKeys = (insertedKeys + updatedKeys).toSet(),
         )
     }
+
+    /** 원문 상세가 있으면 출처·기본 방법을 함께 요구하여 provenance 없는 신규 쓰기를 차단한다. */
+    private fun BidNoticeUpsertCommand.validateDetailProvenance() {
+        if (contractMethodGrade == null && contractMethodRaw == null && contractMethodDetailSourcePayloadId == null) return
+        if (contractMethodRaw == null || contractMethodDetailSourcePayloadId == null || contractMethod == null) {
+            persistenceError("계약방법 상세의 원문 또는 출처가 없습니다.")
+        }
+    }
+
+    /**
+     * 잠긴 행에 같은 버전·방법의 상세만 보완하는 UPDATE다. 현재 상세가 이미 있으면 첫 관측을 보존한다.
+     * DB timestamp(6) 정밀도로 비교하며 본문/updated_at/알림 기준과 적용 key에는 영향을 주지 않는다.
+     */
+    private fun BidNoticeUpsertCommand.toDetailCompletionQuery(): Query =
+        dsl
+            .update(BID_NOTICES)
+            .set(BID_NOTICES.CONTRACT_METHOD_GRADE, DSL.`val`(contractMethodGrade).cast(SQLDataType.SMALLINT))
+            .set(BID_NOTICES.CONTRACT_METHOD_RAW, contractMethodRaw)
+            .set(BID_NOTICES.CONTRACT_METHOD_DETAIL_SOURCE_VERSION_AT, sourceVersionAt)
+            .set(BID_NOTICES.CONTRACT_METHOD_DETAIL_SOURCE_PAYLOAD_ID, contractMethodDetailSourcePayloadId)
+            .set(BID_NOTICES.CONTRACT_METHOD_DETAIL_METHOD, contractMethod?.name)
+            .where(BID_NOTICES.BID_NTCE_NO.eq(bidNtceNo))
+            .and(BID_NOTICES.BID_NTCE_ORD.eq(bidNtceOrd))
+            .and(activeCondition())
+            .and(BID_NOTICES.BID_TYPE.eq(bidType.name))
+            .and(BID_NOTICES.SOURCE_VERSION_AT.eq(DSL.`val`(sourceVersionAt).cast(SQLDataType.TIMESTAMPWITHTIMEZONE(6))))
+            .and(BID_NOTICES.CONTRACT_METHOD.isNotDistinctFrom(contractMethod?.name))
+            .and(
+                BID_NOTICES.CONTRACT_METHOD_DETAIL_SOURCE_VERSION_AT.isNull
+                    .or(BID_NOTICES.CONTRACT_METHOD_DETAIL_SOURCE_VERSION_AT.ne(BID_NOTICES.SOURCE_VERSION_AT)),
+            )
 
     private fun executeExactBatch(
         queries: List<Query>,
@@ -338,6 +378,7 @@ class BidNoticePersistenceAdapter internal constructor(
      * savedAt은 INSERT 실행 전에 Clock에서 읽은 시각이며 생성·수정 시각과 마감 기준 열의 값 바인딩에 사용한다.
      * 마감 기준의 초기화 의미는 [BidNoticePersistencePort.upsertAll] 계약을 따른다.
      * 등급은 DB에서 SMALLINT로 변환해 범위를 벗어난 Int가 축소 변환으로 정상 등급이 되는 것을 막는다.
+     * 원문 출처가 있으면 상세 5개를 함께 쓰고, 본문 전용 입력에는 상세 버전·방법을 만들어 넣지 않는다.
      */
     private fun BidNoticeUpsertCommand.toInsertQuery(savedAt: OffsetDateTime): Query =
         dsl
@@ -377,6 +418,11 @@ class BidNoticePersistenceAdapter internal constructor(
             .set(BID_NOTICES.CONTRACT_METHOD, contractMethod?.name)
             .set(BID_NOTICES.CONTRACT_METHOD_GRADE, DSL.`val`(contractMethodGrade).cast(SQLDataType.SMALLINT))
             .set(BID_NOTICES.CONTRACT_METHOD_RAW, contractMethodRaw)
+            .set(
+                BID_NOTICES.CONTRACT_METHOD_DETAIL_SOURCE_VERSION_AT,
+                sourceVersionAt.takeIf { contractMethodDetailSourcePayloadId != null },
+            ).set(BID_NOTICES.CONTRACT_METHOD_DETAIL_SOURCE_PAYLOAD_ID, contractMethodDetailSourcePayloadId)
+            .set(BID_NOTICES.CONTRACT_METHOD_DETAIL_METHOD, contractMethod?.name.takeIf { contractMethodDetailSourcePayloadId != null })
             .set(BID_NOTICES.SUCCESSFUL_BID_METHOD, successfulBidMethod)
             .set(BID_NOTICES.LOWER_BOUND_RATE, lowerBoundRate)
             .set(BID_NOTICES.IS_SITE_EXPLANATION_REQUIRED, isSiteExplanationRequired)
@@ -402,7 +448,7 @@ class BidNoticePersistenceAdapter internal constructor(
      * 잠근 기존 이력과 합친 공고 값에 원문 버전 WHERE와 마감 기준 CASE를 적용한 UPDATE를 만든다.
      * savedAt은 충돌 행 잠금 전에 Clock에서 읽어 수정 시각에 쓰는 값이고, deadlineChangedAt은 잠금 후 별도로 읽은 시각이다.
      * 마감 기준 CASE는 SET 절의 나열 순서와 무관하게 변경 전 행 값을 읽는다.
-     * 등급의 null도 SET에 포함하며, SMALLINT 변환은 INSERT와 동일하게 DB 범위 검사를 거친다.
+     * 출처 있는 상세의 null 등급도 SET에 포함한다. 본문 전용 입력은 기존 상세를 보존하고 조회에서 현재성을 판단한다.
      */
     private fun BidNoticeUpsertCommand.toUpdateQuery(
         savedAt: OffsetDateTime,
@@ -441,9 +487,15 @@ class BidNoticePersistenceAdapter internal constructor(
             .set(BID_NOTICES.REBID_ALLOWED, procedureMetadata.rebidAllowed)
             .set(BID_NOTICES.BID_SECURITY_CREDITOR_NAME, procedureMetadata.bidSecurityCreditorName)
             .set(BID_NOTICES.CONTRACT_METHOD, contractMethod?.name)
-            .set(BID_NOTICES.CONTRACT_METHOD_GRADE, DSL.`val`(contractMethodGrade).cast(SQLDataType.SMALLINT))
-            .set(BID_NOTICES.CONTRACT_METHOD_RAW, contractMethodRaw)
-            .set(BID_NOTICES.SUCCESSFUL_BID_METHOD, successfulBidMethod)
+            .apply {
+                if (contractMethodDetailSourcePayloadId != null) {
+                    set(BID_NOTICES.CONTRACT_METHOD_GRADE, DSL.`val`(contractMethodGrade).cast(SQLDataType.SMALLINT))
+                    set(BID_NOTICES.CONTRACT_METHOD_RAW, contractMethodRaw)
+                    set(BID_NOTICES.CONTRACT_METHOD_DETAIL_SOURCE_VERSION_AT, sourceVersionAt)
+                    set(BID_NOTICES.CONTRACT_METHOD_DETAIL_SOURCE_PAYLOAD_ID, contractMethodDetailSourcePayloadId)
+                    set(BID_NOTICES.CONTRACT_METHOD_DETAIL_METHOD, contractMethod?.name)
+                }
+            }.set(BID_NOTICES.SUCCESSFUL_BID_METHOD, successfulBidMethod)
             .set(BID_NOTICES.LOWER_BOUND_RATE, lowerBoundRate)
             .set(BID_NOTICES.IS_SITE_EXPLANATION_REQUIRED, isSiteExplanationRequired)
             .set(BID_NOTICES.IS_PQ_REQUIRED, isPqRequired)
@@ -487,6 +539,7 @@ class BidNoticePersistenceAdapter internal constructor(
             .otherwise(BID_NOTICES.DEADLINE_REMINDER_ELIGIBLE_FROM)
     }
 
+    /** 출처 없는 기존 값과 과거 상세도 snapshot에 보존하며, 현재 값 여부는 domain이 판단한다. */
     private fun BidNoticesRecord.toDomain(): BidNotice =
         BidNotice(
             bidNtceNo = required(bidNtceNo, "저장된 공고번호가 없습니다."),
@@ -541,8 +594,15 @@ class BidNoticePersistenceAdapter internal constructor(
                         ),
                 ),
             contractMethod = contractMethod.toNullableEnum<ContractMethod>("저장된 계약방법이 올바르지 않습니다."),
-            contractMethodGrade = contractMethodGrade?.toInt(),
-            contractMethodRaw = contractMethodRaw,
+            sourceVersionAt = sourceVersionAt,
+            contractMethodDetailSnapshot =
+                ContractMethodDetailSnapshot(
+                    sourceVersionAt = contractMethodDetailSourceVersionAt,
+                    sourcePayloadId = contractMethodDetailSourcePayloadId,
+                    contractMethod = contractMethodDetailMethod.toNullableEnum<ContractMethod>("저장된 상세 계약방법이 올바르지 않습니다."),
+                    grade = contractMethodGrade?.toInt(),
+                    raw = contractMethodRaw,
+                ),
             successfulBidMethod = successfulBidMethod,
             lowerBoundRate = lowerBoundRate,
             isLocalRestricted = isLocalRestricted ?: false,

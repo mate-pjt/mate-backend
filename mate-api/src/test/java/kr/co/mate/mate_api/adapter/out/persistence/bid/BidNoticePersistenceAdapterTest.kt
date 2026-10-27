@@ -99,7 +99,7 @@ class BidNoticePersistenceAdapterTest {
     @DisplayName("제한경쟁 등급과 공백 포함 원문을 DB에 저장하고 도메인으로 읽는다")
     fun upsertAll_gradedContract_roundTrips(grade: Int) {
         val raw = "  제한경쟁(${grade}등급)  "
-        val input = command().copy(contractMethod = ContractMethod.LIMITED, contractMethodGrade = grade, contractMethodRaw = raw)
+        val input = detailCommand(grade, raw)
         val result = bidNoticePersistencePort.upsertAll(listOf(input))
         val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd(input.bidNtceNo, input.bidNtceOrd)!!
 
@@ -128,7 +128,7 @@ class BidNoticePersistenceAdapterTest {
         val parsed = payloadParser.parse(payload, BidType.CONSTRUCTION)
         assertThat(parsed.itemFailures).isEmpty()
         val item = parsed.parsedItems.single()
-        val input = item.toUpsertCommand()
+        val input = item.toUpsertCommand().copy(contractMethodDetailSourcePayloadId = insertDetailPayload(payload.toString()))
         assertThat(bidNoticePersistencePort.upsertAll(listOf(input)).insertedCount).isEqualTo(1)
         val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd(input.bidNtceNo, input.bidNtceOrd)!!
         assertThat(found.contractMethod).isEqualTo(ContractMethod.LIMITED)
@@ -142,7 +142,7 @@ class BidNoticePersistenceAdapterTest {
     @ValueSource(ints = [0, 8, 65537])
     @DisplayName("잘못된 최신 등급 갱신이 실패하면 이전 행 전체를 보존한다")
     fun upsertAll_invalidNewerGrade_preservesOriginalRow(grade: Int) {
-        val original = command().copy(contractMethod = ContractMethod.LIMITED, contractMethodGrade = 3, contractMethodRaw = " 제한경쟁(3등급) ")
+        val original = detailCommand(3, " 제한경쟁(3등급) ")
         bidNoticePersistencePort.upsertAll(listOf(original))
         val before = findRow(original.bidNtceNo, original.bidNtceOrd)
         assertThatThrownBy {
@@ -156,7 +156,7 @@ class BidNoticePersistenceAdapterTest {
     @Test
     @DisplayName("더 최신 무등급 입력은 기존 등급을 지우고 원문을 교체한다")
     fun upsertAll_newerUngradedContract_clearsGrade() {
-        val original = command().copy(contractMethod = ContractMethod.LIMITED, contractMethodGrade = 5, contractMethodRaw = "제한경쟁(5등급)")
+        val original = detailCommand(5, "제한경쟁(5등급)")
         bidNoticePersistencePort.upsertAll(listOf(original))
         val result =
             bidNoticePersistencePort.upsertAll(
@@ -180,7 +180,7 @@ class BidNoticePersistenceAdapterTest {
     @ValueSource(longs = [-1, 0])
     @DisplayName("과거 또는 동일 버전은 저장된 등급과 원문을 덮어쓰지 않는다")
     fun upsertAll_staleContract_preservesDetails(hours: Long) {
-        val original = command().copy(contractMethod = ContractMethod.LIMITED, contractMethodGrade = 7, contractMethodRaw = " 제한경쟁(7등급) ")
+        val original = detailCommand(7, " 제한경쟁(7등급) ")
         bidNoticePersistencePort.upsertAll(listOf(original))
         val result =
             bidNoticePersistencePort.upsertAll(
@@ -203,7 +203,7 @@ class BidNoticePersistenceAdapterTest {
     @ValueSource(ints = [0, 8, -1, 65537])
     @DisplayName("잘못된 등급은 SQL 제약 또는 SMALLINT 범위 검사로 거절되고 행을 남기지 않는다")
     fun upsertAll_invalidGrade_rejectsWithoutNarrowing(grade: Int) {
-        val input = command().copy(contractMethod = ContractMethod.LIMITED, contractMethodGrade = grade)
+        val input = detailCommand(grade, "synthetic invalid grade")
         assertThatThrownBy { bidNoticePersistencePort.upsertAll(listOf(input)) }
             .isInstanceOf(DataIntegrityViolationException::class.java)
         assertThat(countRows()).isZero()
@@ -212,15 +212,15 @@ class BidNoticePersistenceAdapterTest {
     @Test
     @DisplayName("DB 제약은 계약방법 NULL 또는 다른 방법에 연결된 등급을 거절한다")
     fun database_gradeWithNullOrOtherMethod_rejects() {
-        bidNoticePersistencePort.upsertAll(listOf(command()))
+        bidNoticePersistencePort.upsertAll(listOf(detailCommand(null, "제한경쟁")))
         listOf(null, "GENERAL").forEach { method ->
             assertThatThrownBy {
-                jdbcTemplate.update("UPDATE bid_notices SET contract_method = ?, contract_method_grade = 1", method)
+                jdbcTemplate.update("UPDATE bid_notices SET contract_method_detail_method = ?, contract_method_grade = 1", method)
             }.isInstanceOf(DataIntegrityViolationException::class.java)
         }
         val row = findRow("2024001", "00")
         assertThat(row["contract_method_grade"]).isNull()
-        assertThat(row["contract_method_raw"]).isNull()
+        assertThat(row["contract_method_raw"]).isEqualTo("제한경쟁")
     }
 
     @Test
@@ -1545,6 +1545,35 @@ class BidNoticePersistenceAdapterTest {
 
         override fun instant(): Instant = now.get().also { reads.add(it) }
     }
+
+    private fun detailCommand(
+        grade: Int?,
+        raw: String,
+    ): BidNoticeUpsertCommand =
+        command().copy(
+            contractMethod = ContractMethod.LIMITED,
+            contractMethodGrade = grade,
+            contractMethodRaw = raw,
+            contractMethodDetailSourcePayloadId = insertDetailPayload(),
+        )
+
+    private fun insertDetailPayload(payload: String = "{}"): Long =
+        jdbcTemplate.queryForObject(
+            """
+            WITH job AS (
+                INSERT INTO nara_source_payload_processing_jobs
+                    (payload_type, request_key, business_type, query_type, status, item_count)
+                VALUES ('BID_NOTICE_LIST', ?, 'CONSTRUCTION', 'REGISTERED_AT', 'RECEIVED', 1) RETURNING id
+            )
+            INSERT INTO bid_notice_source_payloads
+                (source, operation, collection_mode, request_key, request_params, payload_json, fetched_at, item_count, processing_job_id)
+            SELECT 'NARA', 'GET_BID_PBLANC_LIST_INFO_CNSTWK', 'REALTIME', ?, '{}'::jsonb, ?::jsonb, now(), 1, id FROM job RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+            "detail-job-${java.util.UUID.randomUUID()}",
+            "detail-raw-${java.util.UUID.randomUUID()}",
+            payload,
+        )!!
 
     private fun command(
         bidNtceNo: String = "2024001",
