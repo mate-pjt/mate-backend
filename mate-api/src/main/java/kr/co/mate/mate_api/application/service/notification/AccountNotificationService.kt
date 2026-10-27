@@ -1,13 +1,18 @@
 package kr.co.mate.mate_api.application.service.notification
 
+import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationDeletionResult
+import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationDeletionScope
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationPageResult
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationResult
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationUnreadCountResult
 import kr.co.mate.mate_api.application.port.input.notification.AccountNotificationUseCase
+import kr.co.mate.mate_api.application.port.input.notification.DeleteAccountNotificationsCommand
 import kr.co.mate.mate_api.application.port.input.notification.MarkAccountNotificationReadCommand
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationPageQuery
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationUnreadCountQuery
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationDeleteAllCommand
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationDeleteSelectedCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationMarkReadCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPageReadQuery
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
@@ -56,6 +61,31 @@ class AccountNotificationService(
         val readAt = OffsetDateTime.now(clock)
         notifications.markRead(AccountNotificationMarkReadCommand(current.id, command.accountId, readAt))
         return (notifications.findById(current.id)?.takeIf { it.accountId == command.accountId } ?: notFound()).toResult()
+    }
+
+    @Transactional
+    override fun delete(command: DeleteAccountNotificationsCommand): AccountNotificationDeletionResult {
+        // 활성 계정과 명시한 범위를 먼저 확인해 잘못된 선택이 전체 삭제로 해석되지 않게 한다.
+        requireActiveAccount(command.accountId)
+        when (command.scope) {
+            AccountNotificationDeletionScope.SELECTED ->
+                if (command.notificationIds.size !in 1..1000 || command.notificationIds.any { it <= 0L }) invalidInput()
+            AccountNotificationDeletionScope.ALL -> if (command.notificationIds.isNotEmpty()) invalidInput()
+        }
+        // 한 서버 시각으로 상태를 바꾸고 같은 transaction 안에서 현재 미확인 수를 조회한다.
+        val deletedAt = OffsetDateTime.now(clock)
+        val count =
+            when (command.scope) {
+                AccountNotificationDeletionScope.SELECTED ->
+                    notifications.deleteSelected(
+                        AccountNotificationDeleteSelectedCommand(command.accountId, command.notificationIds.toSet(), deletedAt),
+                    )
+                AccountNotificationDeletionScope.ALL ->
+                    notifications.deleteAll(
+                        AccountNotificationDeleteAllCommand(command.accountId, deletedAt),
+                    )
+            }
+        return AccountNotificationDeletionResult(count, notifications.countUnread(command.accountId))
     }
 
     private fun requireActiveAccount(accountId: Long) {

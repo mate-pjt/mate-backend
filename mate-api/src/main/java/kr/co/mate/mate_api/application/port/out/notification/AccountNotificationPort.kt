@@ -9,7 +9,7 @@ interface AccountNotificationPort {
      * 한 계정에 현재 저장된 미확인 알림 행의 개수를 조회한다.
      *
      * @param accountId 미확인 알림을 소유한 계정 ID
-     * @return readAt이 null인 알림 행의 정확한 현재 개수
+     * @return 삭제되지 않고 readAt이 null인 알림 행의 정확한 현재 개수
      */
     fun countUnread(accountId: Long): Long
 
@@ -23,7 +23,7 @@ interface AccountNotificationPort {
     fun insert(command: AccountNotificationInsertCommand)
 
     /**
-     * 한 계정의 알림을 최신순으로 조회한다.
+     * 한 계정의 삭제되지 않은 알림을 최신순으로 조회한다.
      *
      * @param query 계정, 0 기반 페이지 정보와 미확인 알림 한정 여부
      * @return 요청 조건의 페이지, 조건에 맞는 전체 수와 필터와 무관한 미확인 수
@@ -34,7 +34,7 @@ interface AccountNotificationPort {
      * 알림 ID로 저장된 사건을 조회한다.
      *
      * @param notificationId 조회할 알림 ID
-     * @return 저장된 알림. 존재하지 않으면 null이다.
+     * @return 삭제되지 않은 알림. 존재하지 않거나 삭제됐으면 null이다.
      *
      * 이 경계는 계정 소유권을 판정하지 않으므로 호출자가 반환 행의 accountId를 확인해야 한다.
      */
@@ -44,9 +44,25 @@ interface AccountNotificationPort {
      * 아직 읽지 않은 소유 계정의 알림에 최초 읽음 시각을 기록한다.
      *
      * @param command 알림·계정 ID와 서버에서 확정한 읽음 시각
-     * @return 이번 호출이 읽음 상태를 변경했으면 true, 대상이 없거나 이미 읽었으면 false
+     * @return 이번 호출이 읽음 상태를 변경했으면 true, 대상이 없거나 삭제됐거나 이미 읽었으면 false
      */
     fun markRead(command: AccountNotificationMarkReadCommand): Boolean
+
+    /**
+     * 명시한 ID 중 본인 소유의 미삭제 알림에 최초 삭제 시각을 기록한다.
+     *
+     * @param command 소유 계정, 선택한 ID 집합과 서버의 삭제 시각. 빈 집합은 변경하지 않는다.
+     * @return 실제 변경된 행 수. 타인·없는·기삭제 ID는 포함하지 않으며 재요청은 0일 수 있다.
+     */
+    fun deleteSelected(command: AccountNotificationDeleteSelectedCommand): Long
+
+    /**
+     * 삭제 SQL 실행 시 보이는 본인 미삭제 알림 전부에 삭제 시각을 기록한다.
+     *
+     * @param command 소유 계정과 서버의 삭제 시각
+     * @return 실제 변경된 행 수. 그 SQL snapshot 이후 새로 저장된 알림은 대상에 포함하지 않는다.
+     */
+    fun deleteAll(command: AccountNotificationDeleteAllCommand): Long
 }
 
 /**
@@ -109,4 +125,17 @@ data class AccountNotificationMarkReadCommand(
     val notificationId: Long,
     val accountId: Long,
     val readAt: OffsetDateTime,
+)
+
+/** 선택 삭제 저장 요청. 삭제 행은 사건 중복 제거와 발송 수신 이력을 위해 보존한다. */
+data class AccountNotificationDeleteSelectedCommand(
+    val accountId: Long,
+    val notificationIds: Set<Long>,
+    val deletedAt: OffsetDateTime,
+)
+
+/** 계정 전체의 미삭제 알림에 적용할 삭제 시각이다. */
+data class AccountNotificationDeleteAllCommand(
+    val accountId: Long,
+    val deletedAt: OffsetDateTime,
 )
