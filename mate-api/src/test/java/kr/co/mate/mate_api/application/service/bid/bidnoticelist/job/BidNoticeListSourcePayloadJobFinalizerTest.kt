@@ -4,6 +4,8 @@ import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.adapter.input.scheduler.nara.NaraSourcePayloadJobRecoveryScheduler
 import kr.co.mate.mate_api.application.port.out.bid.attachment.BidNoticeAttachmentPersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.attachment.command.BidNoticeAttachmentReplaceCommand
+import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.BidNoticeListSourcePayloadFailurePort
+import kr.co.mate.mate_api.application.port.out.bid.bidnoticelist.result.BidNoticeListSourcePayloadResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.BidNoticePersistencePort
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.constructioncapability.BidNoticeConstructionCapabilityLimitReplacement
@@ -27,12 +29,14 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
 import java.time.OffsetDateTime
@@ -57,11 +61,112 @@ class BidNoticeListSourcePayloadJobFinalizerTest {
     @Autowired
     private lateinit var attachmentPort: BidNoticeAttachmentPersistencePort
 
+    @Autowired private lateinit var preparation: BidNoticeListSourcePayloadPreparationService
+
+    @MockitoSpyBean private lateinit var failurePort: BidNoticeListSourcePayloadFailurePort
+
     private val jsonMapper = JsonMapper.builder().build()
 
     @BeforeEach
     fun setUp() {
+        Mockito.reset(failurePort)
         jdbcTemplate.execute("TRUNCATE TABLE nara_source_payload_processing_jobs RESTART IDENTITY CASCADE")
+    }
+
+    @Test
+    fun finalize_equalDetailOnly_keepsBodyAttachmentsAndReminderBasis() {
+        val claim = insertProcessingJob(1)
+        val page = detailCompletionPage(claim)
+        val before = jdbcTemplate.queryForMap("SELECT * FROM bid_notices WHERE bid_ntce_no = 'DETAIL-COMPLETION'")
+        assertThat(finalizer.finalize(claim, page)).isTrue()
+        val after = jdbcTemplate.queryForMap("SELECT * FROM bid_notices WHERE bid_ntce_no = 'DETAIL-COMPLETION'")
+        val detailColumns =
+            setOf(
+                "contract_method_grade",
+                "contract_method_raw",
+                "contract_method_detail_source_version_at",
+                "contract_method_detail_source_payload_id",
+                "contract_method_detail_method",
+            )
+        assertThat(after.filterKeys { it !in detailColumns }).isEqualTo(before.filterKeys { it !in detailColumns })
+        assertThat(after["contract_method_raw"]).isEqualTo(" 일반경쟁 ")
+        assertThat(jdbcTemplate.queryForList("SELECT file_name FROM bid_notice_attachments WHERE deleted_at IS NULL", String::class.java))
+            .containsExactly("old.pdf")
+    }
+
+    @Test
+    fun finalize_equalDetailThenSubsequentFailure_rollsBackSnapshotBodyAndJob() {
+        val claim = insertProcessingJob(1)
+        val page = detailCompletionPage(claim)
+        val before = jdbcTemplate.queryForMap("SELECT * FROM bid_notices WHERE bid_ntce_no = 'DETAIL-COMPLETION'")
+        val jobBefore = jdbcTemplate.queryForMap("SELECT * FROM nara_source_payload_processing_jobs WHERE id = ?", claim.jobId)
+        Mockito
+            .doAnswer {
+                assertThat(
+                    jdbcTemplate.queryForObject(
+                        "SELECT contract_method_raw FROM bid_notices WHERE bid_ntce_no = 'DETAIL-COMPLETION'",
+                        String::class.java,
+                    ),
+                ).isEqualTo(" 일반경쟁 ")
+                throw IllegalStateException("synthetic subsequent failure")
+            }.`when`(failurePort)
+            .saveFailures(Mockito.anyList())
+        try {
+            assertThatThrownBy { finalizer.finalize(claim, page) }.isInstanceOf(IllegalStateException::class.java)
+        } finally {
+            Mockito.reset(failurePort)
+        }
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM bid_notices WHERE bid_ntce_no = 'DETAIL-COMPLETION'")).isEqualTo(before)
+        assertThat(
+            jdbcTemplate.queryForMap("SELECT * FROM nara_source_payload_processing_jobs WHERE id = ?", claim.jobId),
+        ).isEqualTo(jobBefore)
+    }
+
+    @Test
+    fun finalize_equalDetailWithStaleClaim_doesNotWriteSnapshot() {
+        val claim = insertProcessingJob(1)
+        val page = detailCompletionPage(claim)
+        val before = jdbcTemplate.queryForMap("SELECT * FROM bid_notices WHERE bid_ntce_no = 'DETAIL-COMPLETION'")
+        assertThat(finalizer.finalize(claim.copy(processingToken = UUID.randomUUID()), page)).isFalse()
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM bid_notices WHERE bid_ntce_no = 'DETAIL-COMPLETION'")).isEqualTo(before)
+    }
+
+    private fun detailCompletionPage(claim: NaraSourcePayloadJobClaimResult): BidNoticeListSourcePayloadPreparedResult.Page {
+        val key = BidNoticeSourceKey("DETAIL-COMPLETION", "00")
+        val time = OffsetDateTime.parse("2026-10-27T00:00:00Z")
+        bidNoticePort.upsertAll(
+            listOf(BidNoticeUpsertCommand(key.bidNtceNo, key.bidNtceOrd, time, "old body", contractMethod = ContractMethod.GENERAL)),
+        )
+        attachmentPort.replaceAll(
+            listOf(
+                BidNoticeAttachmentReplaceCommand(
+                    key,
+                    listOf(BidNoticeAttachmentReplaceCommand.Item(1, "old.pdf", "https://www.g2b.go.kr/old")),
+                ),
+            ),
+        )
+        val json =
+            """
+            {"response":{"header":{"resultCode":"00","resultMsg":"OK"},"body":{"items":[{
+              "bidNtceNo":"DETAIL-COMPLETION","bidNtceOrd":"00","bidNtceNm":"must not replace body",
+              "bidNtceDt":"2026-10-27 09:00:00","rgstDt":"2026-10-27 09:00:00",
+              "cntrctCnclsMthdNm":" 일반경쟁 ","ntceKindNm":"등록공고"
+            }]}}}
+            """.trimIndent()
+        jdbcTemplate.update("UPDATE bid_notice_source_payloads SET payload_json = ?::jsonb WHERE id = 11", json)
+        return preparation.prepare(
+            BidNoticeListSourcePayloadResult(
+                11L,
+                claim.jobId,
+                "synthetic",
+                jsonMapper.readTree(json),
+                1,
+                null,
+                null,
+                false,
+            ),
+            BidType.CONSTRUCTION,
+        ) as BidNoticeListSourcePayloadPreparedResult.Page
     }
 
     @Test

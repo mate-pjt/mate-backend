@@ -14,6 +14,11 @@ import java.time.temporal.ChronoField
 /** 공개 공고 화면에 사용할 나라장터 표시 필드를 저장 모델로 정규화한다. */
 @Component
 class NaraBidNoticeListDisplayMetadataNormalizer {
+    /**
+     * 표시 필드의 형식을 검사하고 계약방법의 기본값·등급·원문을 분리한다.
+     * @param item 나라장터 공고 한 건의 원문 JSON
+     * @return 필수값과 허용 형식을 만족하면 저장 값, 그렇지 않으면 필드명과 오류코드를 담은 실패
+     */
     fun normalize(item: JsonNode): Result {
         val noticeName =
             when (val value = item.requiredText(NOTICE_NAME, MAX_NOTICE_NAME_LENGTH)) {
@@ -37,20 +42,31 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
                 is DateTimeResult.Failure -> return value.toFailure(NaraBidNoticeListParseErrorCode.INVALID_QUALIFICATION_DEADLINE)
                 is DateTimeResult.Success -> value.value
             }
-        val contractMethod =
+        // 기존 길이·제어문자 검사를 통과한 문자열에만 계약방법 해석을 적용한다.
+        val contractMethodText =
             when (val value = item.requiredText(CONTRACT_METHOD, MAX_CONTRACT_METHOD_LENGTH)) {
                 is TextResult.Failure -> return value.toFailure(NaraBidNoticeListParseErrorCode.INVALID_CONTRACT_METHOD)
                 is TextResult.Success -> {
                     val sourceValue =
                         value.value ?: return missingRequiredText(NaraBidNoticeListParseErrorCode.INVALID_CONTRACT_METHOD, CONTRACT_METHOD)
-                    ContractMethod.entries.firstOrNull { it.description == sourceValue }
-                        ?: return Result.Failure(
-                            NaraBidNoticeListParseErrorCode.INVALID_CONTRACT_METHOD,
-                            CONTRACT_METHOD,
-                            "지원하지 않는 계약방법입니다. value=$sourceValue",
-                        )
+                    sourceValue
                 }
             }
+        // 기본 enum과 정확한 등급 표기만 허용해 미지 표기를 제한경쟁으로 오인하지 않는다.
+        val contractMethodGrade =
+            LIMITED_GRADE_PATTERN
+                .matchEntire(contractMethodText)
+                ?.groupValues
+                ?.get(1)
+                ?.toInt()
+        val contractMethod =
+            ContractMethod.entries.firstOrNull { it.description == contractMethodText }
+                ?: ContractMethod.LIMITED.takeIf { contractMethodGrade != null }
+                ?: return Result.Failure(
+                    NaraBidNoticeListParseErrorCode.INVALID_CONTRACT_METHOD,
+                    CONTRACT_METHOD,
+                    "지원하지 않는 계약방법입니다. field=$CONTRACT_METHOD",
+                )
         val successfulBidMethod =
             when (val value = item.optionalText(SUCCESSFUL_BID_METHOD, MAX_SUCCESSFUL_BID_METHOD_LENGTH)) {
                 is TextResult.Failure -> return value.toFailure(NaraBidNoticeListParseErrorCode.INVALID_SUCCESSFUL_BID_METHOD)
@@ -67,6 +83,8 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
             noticePublishedAt = noticePublishedAt,
             qualificationRegistrationDeadlineAt = qualificationDeadlineAt,
             contractMethod = contractMethod,
+            contractMethodGrade = contractMethodGrade,
+            contractMethodRaw = item.path(CONTRACT_METHOD).stringValue(),
             successfulBidMethod = successfulBidMethod,
             lowerBoundRate = lowerBoundRate,
         )
@@ -144,6 +162,7 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
         }
 
     sealed interface Result {
+        /** 검증된 표시 값. 계약방법 원문은 trim 이전 값이며 등급이 없는 표기는 grade가 null이다. */
         data class Success(
             val noticeName: String,
             val noticePublishedAt: OffsetDateTime,
@@ -151,6 +170,8 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
             val contractMethod: ContractMethod,
             val successfulBidMethod: String?,
             val lowerBoundRate: BigDecimal?,
+            val contractMethodGrade: Int? = null,
+            val contractMethodRaw: String? = null,
         ) : Result
 
         data class Failure(
@@ -217,6 +238,7 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
         private const val LOWER_BOUND_RATE = "sucsfbidLwltRate"
         private const val MAX_NOTICE_NAME_LENGTH = 500
         private const val MAX_CONTRACT_METHOD_LENGTH = 30
+        private val LIMITED_GRADE_PATTERN = Regex("제한경쟁\\(([1-7])등급\\)")
         private const val MAX_SUCCESSFUL_BID_METHOD_LENGTH = 100
         private const val MAX_DATE_TIME_LENGTH = 19
         private const val MAX_RATE_SCALE = 3

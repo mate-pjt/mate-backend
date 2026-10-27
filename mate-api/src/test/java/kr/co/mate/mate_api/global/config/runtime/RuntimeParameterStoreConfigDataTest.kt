@@ -348,6 +348,27 @@ class RuntimeParameterStoreConfigDataTest {
         }
     }
 
+    @Test
+    fun `fixed internal autosave policy does not permit external driver options`() {
+        SsmConfigDataTestSupport().use { fixture ->
+            assertThatThrownBy {
+                fixture.run(properties = listOf("spring.datasource.hikari.data-source-properties.autosave=conservative")).close()
+            }.hasStackTraceContaining("별도 DB driver 속성은 허용하지 않습니다")
+            assertThatThrownBy {
+                fixture
+                    .run(
+                        environmentVariables = mapOf("SPRING_DATASOURCE_HIKARI_DATASOURCEPROPERTIES_AUTOSAVE" to "conservative"),
+                    ).close()
+            }.hasStackTraceContaining("별도 DB driver 속성은 허용하지 않습니다")
+            fixture.values["spring.datasource.hikari.data-source-properties.autosave"] = "conservative"
+            assertThatThrownBy { fixture.run().close() }.hasStackTraceContaining("Parameter Store 설정 조회 실패")
+        }
+        SsmConfigDataTestSupport().use { fixture ->
+            fixture.values["spring.datasource.url"] = fixture.values.getValue("spring.datasource.url") + "?autosave=conservative"
+            assertThatThrownBy { fixture.run().close() }.isInstanceOf(IllegalStateException::class.java)
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["test"])
     fun `non server profiles never request SSM`(profile: String) {

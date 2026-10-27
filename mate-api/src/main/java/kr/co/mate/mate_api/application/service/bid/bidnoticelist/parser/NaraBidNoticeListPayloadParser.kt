@@ -186,6 +186,7 @@ class NaraBidNoticeListPayloadParser(
         metadata: NaraBidNoticeListMetadataNormalizer.Result.Success,
         attachments: List<NaraBidNoticeListParsedAttachment>,
     ): ParsedItemResult {
+        // 화면 표시와 계약방법을 검증하고 저장할 기본값·등급·원문을 준비한다.
         val displayMetadata =
             when (val result = displayMetadataNormalizer.normalize(item)) {
                 is NaraBidNoticeListDisplayMetadataNormalizer.Result.Failure ->
@@ -201,6 +202,7 @@ class NaraBidNoticeListPayloadParser(
                     )
                 is NaraBidNoticeListDisplayMetadataNormalizer.Result.Success -> result
             }
+        // 금액·참가 조건과 재공고 정보도 검증해 이 공고를 저장해도 되는지 확인한다.
         val officialMetadata =
             when (val result = officialMetadataNormalizer.normalize(item, expectedBusinessType)) {
                 is NaraBidNoticeOfficialMetadataNormalizer.Result.Failure ->
@@ -243,6 +245,7 @@ class NaraBidNoticeListPayloadParser(
                 is NaraBidNoticeReannouncementMetadataNormalizer.Result.Success -> result
             }
 
+        // 저장 최신성 기준과 변경 상태가 유효할 때만 검증된 값들을 한 공고로 조합한다.
         return when (
             val sourceVersion =
                 selectNaraBidNoticeSourceVersion(
@@ -272,6 +275,8 @@ class NaraBidNoticeListPayloadParser(
                                 noticePublishedAt = displayMetadata.noticePublishedAt,
                                 qualificationRegistrationDeadlineAt = displayMetadata.qualificationRegistrationDeadlineAt,
                                 contractMethod = displayMetadata.contractMethod,
+                                contractMethodGrade = displayMetadata.contractMethodGrade,
+                                contractMethodRaw = displayMetadata.contractMethodRaw,
                                 successfulBidMethod = displayMetadata.successfulBidMethod,
                                 lowerBoundRate = displayMetadata.lowerBoundRate,
                                 amountMetadata = officialMetadata.amount,

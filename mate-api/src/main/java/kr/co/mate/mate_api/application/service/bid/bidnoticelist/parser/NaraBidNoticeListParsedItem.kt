@@ -48,6 +48,10 @@ data class NaraBidNoticeListParsedItem(
     val noticeAgencyOfficerEmail: String? = null,
     val demandAgencyOfficerEmail: String? = null,
     val noticeUrl: String? = null,
+    /** 제한경쟁의 명시적 1~7등급. 등급이 없는 표기는 null이다. */
+    val contractMethodGrade: Int? = null,
+    /** 공백 제거 전 계약방법 원문이며 기존 생성자가 생략하면 null이다. */
+    val contractMethodRaw: String? = null,
 )
 
 data class NaraBidNoticeListParsedAttachment(
