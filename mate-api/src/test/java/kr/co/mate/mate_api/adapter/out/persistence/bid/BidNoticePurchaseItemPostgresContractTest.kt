@@ -1281,6 +1281,7 @@ class BidNoticePurchaseItemPostgresContractTest {
             ).containsExactlyElementsOf(expected)
             complete(target.runId)
             complete(target.runId)
+            assertThat(sourcePort.findByProcessingJobId(jobId)?.payloadJson).isEqualTo(payload)
             val section = queryPort.find(BidNoticePurchaseItemSectionReadQuery(noticeId, BidType.GOODS, null, 0, 10))!!
             assertThat(section.totalElements).isEqualTo(4)
             assertThat(section.items.map { it.specification }).containsExactlyElementsOf(expected)
