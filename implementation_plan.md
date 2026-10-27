@@ -1,23 +1,24 @@
 ---
 status: approved
 readiness: ready
-active_track: MAT-278-lower-bound-rate-100
-linear_issue: MAT-278
+active_track: MAT-279-purchase-item-spec-text
+linear_issue: MAT-279
 repository: mate-backend
 parent_issue: MAT-276
 ---
 
-# MAT-278 — backend: 하한율 100 저장 범위 정합성 수정
+# MAT-279 — backend: 긴 구매품목 규격 무손실 저장
 
 ## 승인과 실행 경계
 2026-10-26 사용자 승인(MAT-276 및 총괄 전달): 세 수정의 설계 확정→구현→독립 테스트·리뷰→commit·PR·dev 병합까지 단계별 재승인 없이 진행한다. dev 테스트환경 자동 배포 포함, main·운영 배포 제외. 범위 밖 변경은 이 승인에 포함하지 않는다. 이 채팅은 design만 수행했다. 제품 코드/테스트/commit/push/PR/병합은 수행하지 않았다.
 이 계획은 위 승인 안의 세부 설계로 approved/ready다. 구현 채팅은 workflow implement 시작 후 전략·step 기록을 승인 근거와 연결하고 각 step 검증/완료 및 self-audit를 생략하지 않는다.
 
-- worktree: /Users/sanghoon/Desktop/shoon/project/mate/.worktrees/mate-backend-mat278
-- branch: codex/MAT-278-lower-bound-rate-100
+- worktree: /Users/sanghoon/Desktop/shoon/project/mate/.worktrees/mate-backend-mat279
+- branch: codex/MAT-279-purchase-item-spec-text
 - 최초 설계 조사 base: f3e8f8d55a4827230269d5a0e5f6da195deebd2d (origin/dev)
 - 병렬 구현 시작 HEAD/base: 98314a1ba31c0086a31b2cf44ddf2148b070afdd (MAT-277 PR123, 아직 dev 미병합)
-- migration 예약: V131__widen_bid_notice_lower_bound_rate.sql; V130 및 V130.1(MAT-277)→V131(MAT-278)→V132(MAT-279) 순서로 dev 병합.
+- 이전 로컬 통합 HEAD/base 기록 (2026-10-27, 최종 MAT-277 통합 전): `26944637e911247d782327c42dbe46472ccf5d01` (MAT-278). V130+V131 포함을 확인했다. 실제 dev 병합은 아직이며 순서는 MAT-277→278→279다. 아래 2026-10-26 검증 기록은 통합 전 V130→V132 결과이고, 현재 기반의 V131→V132 집중 검증과 inspect full QC는 미실행이다.
+- migration 예약: V132__purchase_item_specification_text.sql; V130 및 V130.1(MAT-277)→V131(MAT-278)→V132(MAT-279) 순서로 dev 병합.
 - 기능 dependency 없음. 2026-10-26 총괄의 승인 범위 내 실행순서 조정에 따라, MAT-278과 MAT-279는 MAT-277 코드 기반의 별도 worktree에서 병행 구현·독립 검증할 수 있다. 실제 미병합 branch 동시 작업을 위한 분리다.
 - 배포 순서는 MAT-277 실제 테스트 배포 완료 → MAT-278 dev 병합 및 실제 테스트 배포 완료 → MAT-279 dev 병합 및 실제 테스트 배포다. PR도 MAT-277→278→279 순서를 유지한다. 구현 READY는 PR/병합/배포 gate 통과를 의미하지 않는다.
 - 각 child PR 전에 앞 child가 반영된 최신 dev를 통합하고 실제 base SHA, 해당 child만의 diff 범위와 필요한 회귀 검증을 다시 확인한다. MAT-279는 MAT-278의 V131도 통합한 상태에서 migration 및 필요한 회귀를 재검증해야 한다.
@@ -29,7 +30,7 @@ parent_issue: MAT-276
 ## 최종 통합 및 배포 검증 계약 (2026-10-27 갱신)
 이 절이 이전 base 및 검증 인계 기록보다 우선한다. 과거 TEST/REVIEW PASS는 해당 당시 코드와 실행 범위의 증거이며 최종 통합본의 배포 호환성 PASS를 뜻하지 않는다.
 
-- 최종 통합 base SHA는 아직 미확정이다. 실제 dev 통합 시 SHA와 child-only diff를 기록한다. 초기 `98314a1` 및 이전 로컬 통합 SHA를 최종 MAT-277 기준으로 간주하지 않는다.
+- 현재 집중 검증의 최종 부모 base는 `fb433958179e23083e70b5c3c96ecaea7a14d833`, child HEAD는 `e3e367edf5b3c654a799a5fb8b841aba424986d7`이다. 실제 dev 배포 완료를 뜻하지 않는다. 실제 dev 통합 시 SHA와 child-only diff를 기록한다. 초기 `98314a1` 및 이전 로컬 통합 SHA를 최종 MAT-277 기준으로 간주하지 않는다.
 - 실제 배포 비교쌍은 `f3e8f8d55a4827230269d5a0e5f6da195deebd2d` → 최종 MAT-277, 최종 MAT-277 → MAT-278, MAT-278 → MAT-279다.
 - 최종 MAT-277의 V130.1 provenance snapshot 및 코드 소유 Hikari `autosave=conservative`를 포함해야 한다. MAT-278은 이를 통합한 상태에서 V131을, MAT-279는 MAT-278까지 통합한 상태에서 V132를 검증한다. V131/MAT-278, V132/MAT-279, V133/MAT-254 예약은 변경하지 않는다.
 - 로컬 JDBC 후보 주입 테스트는 정책 후보의 효과를 확인한 증거다. 실제 애플리케이션 DataSource의 최초 연결 및 교체 연결에 정책이 적용되는지, 동일 물리 연결의 warmed prepared SQL이 실제 후속 migration 이후에도 동작하는지는 최종 MAT-277 통합본에서 별도로 입증해야 한다. 후보 주입 결과로 제품 정책 적용을 추정하지 않는다.
@@ -37,10 +38,10 @@ parent_issue: MAT-276
 - 추가 회귀는 기존 allowlist의 migration/persistence/parser 테스트 클래스 안에서 수행한다. 새 제품 코드·전역 설정·공용 테스트 인프라 경로로 범위를 넓히지 않는다. 전역 정책의 구현 및 최초/교체 연결 자체 검증은 MAT-277 책임이며 후속 child는 통합 증거를 확인하고 자기 migration 회귀를 검증한다.
 - 기존 done_when과 non_goals는 유지한다. MAT-278의 100 무손실 저장 및 기존 parser 경계, MAT-279의 정규화 이후 긴 규격 전체 저장과 무잘림, 과거 재처리·대량 재수집·삭제·운영 배포·권한 변경 제외 및 업종보류 18개 정책 유지에 변화가 없다.
 
-- 전달받은 독립 테스트 근거: V131 이전 warmed old SQL 두 projection의 기본 NEVER/readOnly transaction은 `0A000` → `25P02`로 실패했다. `conservative` 후보는 READ COMMITTED/REPEATABLE READ 및 일반 `23505` 전파·전체 rollback 검증을 포함해 6건 PASS다. 이는 로컬 JDBC 후보 주입 결과이며 최종 제품 DataSource 검증은 미완료다.
+- 전달받은 독립 테스트 근거: V132 이전 warmed SQL의 staging READ COMMITTED, active READ COMMITTED, page readOnly REPEATABLE READ 경로는 기본 NEVER에서 `0A000` → `25P02`로 실패했다. `conservative` 후보는 세 경로 PASS 및 긴 규격 보존을 확인했다. 이는 로컬 JDBC 후보 주입 결과이며 최종 제품 DataSource 검증은 미완료다.
 
 ## 실제 Linear 계약과 대조
-범위 원천은 [MAT-278](https://linear.app/mate-pjt/issue/MAT-278) 및 parent다. 이 문서는 내부 파일·명령 세부사항을 위임받은 실행 계약이다. 외부 이슈에는 기능·진행 요약만 남기라는 사용자 지침에 따라 내부 상세 정보는 여기만 기록한다.
+범위 원천은 [MAT-279](https://linear.app/mate-pjt/issue/MAT-279) 및 parent다. 이 문서는 내부 파일·명령 세부사항을 위임받은 실행 계약이다. 외부 이슈에는 기능·진행 요약만 남기라는 사용자 지침에 따라 내부 상세 정보는 여기만 기록한다.
 
 | 실제 이슈 항목 | 로컬 구체화 |
 | --- | --- |
@@ -52,16 +53,16 @@ parent_issue: MAT-276
 | dependency | 기능상 독립, migration 및 dev 병합은 MAT-277→278→279 |
 
 ## 저장 계약과 책임
-새 migration에서 bid_notices.lower_bound_rate NUMERIC(5,3)를 NUMERIC(6,3)으로 확장. 기존 parser 범위와 stripTrailingZeros scale<=3 계약 유지. 기존 값/null 보존. V2와 V56은 checksum 불변이며 새 backfill 없음. V56 내부 numeric(5,3) cast는 후속 migration으로 고칠 수 없으므로 V56 미적용 populated DB의 100 입력 업그레이드는 지원하지 않는다. 현재 V129 적용 DB와 빈 DB부터 전체 migration을 지원/검증한다.
+새 migration 하나에서 bid_notice_purchase_item_staging_rows.specification과 bid_notice_purchase_items.specification을 VARCHAR(2000)에서 TEXT로 원자적 변경. parser의 기존 trim/빈값→null, 표시 요약 정책은 유지한다. 무손실은 기존 정규화 이후 문자열 전체 저장을 뜻하며 원래 JSON은 source payload에 보존된다. String mapper는 변경 필요 없음.
 
-정규화 책임은 기존 optionalPercentage에 남긴다. 확대는 PostgreSQL 저장 폭에만 적용하고 parser나 공개 API 범위를 완화하지 않는다. 새 DB CHECK나 과거 데이터 재검증 정책은 추가하지 않는다.
+기존 parser와 staging/final persistence String mapping은 그대로 사용할 수 있다. application transaction/target publication/동일 내용 비교 및 조회 표시 정책은 변경하지 않는다.
 
 ## 허용 파일
 - `implementation_plan.md`
-- `mate-api/src/main/resources/db/migration/V131__widen_bid_notice_lower_bound_rate.sql`
-- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/bidnoticelist/parser/NaraBidNoticeListDisplayMetadataNormalizerTest.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticePersistenceAdapterTest.kt`
-- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeLowerBoundRateMigrationTest.kt`
+- `mate-api/src/main/resources/db/migration/V132__purchase_item_specification_text.sql`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/purchaseitem/parser/NaraBidNoticePurchaseItemPayloadParserTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticePurchaseItemPostgresContractTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticePurchaseItemSpecificationMigrationTest.kt`
 
 해당 이슈 계획 파일 자체의 수정은 허용한다. jOOQ 생성물은 기존 build 경로에서만 생성하고 수동 편집/별도 커밋하지 않는다. 테스트 supporting fixture가 반드시 필요하면 위 경로의 테스트 안에 synthetic 데이터로 작성한다. 광범위 format이나 주변 코드 정리는 제외한다.
 
@@ -72,12 +73,12 @@ parent_issue: MAT-276
 각 step의 상세 전략·focused validation·완료 기록을 남긴 뒤 다음 step으로 간다. 테스트 채팅은 구현자의 설명과 별개로 diff를 분석하여 자체 matrix를 작성한다.
 
 ## 위험과 검증
-0/99.999/100/100.0/100.000/후행0/null 성공. 음수/100.001/유효4자리 거절. 실제 insert/update/read 값 비교로 반올림 손실 없음. V129→최신 업그레이드 기존 값 보존 및 빈 DB migration.
+synthetic 2000/2001/2791 및 긴 다국어 문자열 parser→staging→final→query 전체 내용 일치. update/재처리 동일성, 기존 값/null 보존, 두 테이블 변경 누락 방지. 실제 외부 원문 fixture 금지. TEXT는 무한 크기 보장이 아니며 기존 payload 제한 유지.
 
 집중 명령(repository root에서 실행):
 ```bash
-.agents/bin/gradle-safe test --tests '*NaraBidNoticeListDisplayMetadataNormalizerTest' --tests '*BidNoticePersistenceAdapterTest'
-.agents/bin/gradle-safe migrationTest --tests '*BidNoticeLowerBoundRateMigrationTest'
+.agents/bin/gradle-safe test --tests '*NaraBidNoticePurchaseItemPayloadParserTest' --tests '*BidNoticePurchaseItemPostgresContractTest'
+.agents/bin/gradle-safe migrationTest --tests '*BidNoticePurchaseItemSpecificationMigrationTest'
 git diff --check
 ```
 신규 migration 테스트 클래스는 step에서 실제 생성한 뒤 실행하며 다른 이름을 선택하면 계획/명령을 같이 맞춘다. 계획에 테스트 이름이 있다고 실행/통과했다고 간주하지 않는다.
@@ -102,246 +103,393 @@ DDL lock과 table rewrite 가능성은 test 환경 검증 및 inspect에서 확�
 - 검증 상태: 설계 계약 대조 PASS, 제품 구현/실행 테스트/독립 review/inspect는 미실행.
 - 총괄이 사용자에게 보이는 별도 implement→test→review 채팅을 생성한다. 이 채팅에서 다른 채팅에 메시지를 보내지 않는다.
 
-## Implement 실행 기록 (2026-10-26)
-- 실행자: MAT-278 implement 채팅. 일괄 승인(위 승인과 실행 경계 및 총괄 전달)을 전체 전략과 각 coding step의 승인 근거로 적용한다. 별도 재승인을 요청하지 않는다.
-- 전략 승인 label: `mat278-storage-width`. Step labels: `widen-storage` → `verify-rate-boundaries` → `audit-storage-contract`.
-- 최초 상태: 지정 branch/HEAD 일치, 기존 사용자 변경은 이 child의 승인 계획뿐. Linear In Progress 전환 완료. Linear shared notes 조회는 tool not found로 사용할 수 없어 승인 계획과 실제 코드를 근거로 진행.
-- Step 1: V131 SQL만 추가, NUMERIC(6,3)로 precision 확대. 기존 이력/parser/adapter는 변경하지 않음. 기존 parser/persistence 집중 테스트 실행으로 빈 DB migration과 generated mapping compile을 함께 확인.
-- 검증 명령 보정: build.gradle.kts의 `test`가 `*MigrationTest`를 제외하므로 migration 검증은 `.agents/bin/gradle-safe migrationTest --tests '*BidNoticeLowerBoundRateMigrationTest'`로 별도 실행한다. 기존 계획의 단일 test 명령만으로 migration 통과를 주장하지 않는다.
-- 총괄 진행 조정: 첫 단계는 기존 migration 바이트 불변/DDL 범위·타입·원자성/매핑 호환 정적 검증으로 완료하고 테스트 작성을 진행하도록 승인. 실행 대기 중인 wrapper는 그대로 보존한다.
-- Step 1 정적 검증 PASS: V2/V56 HEAD 대비 diff 없음, V131은 단일 ALTER COLUMN TYPE NUMERIC(6,3) 문장(별도 backfill/transaction 해제 없음), 기존 port/domain BigDecimal 및 adapter insert/update 직접 binding 유지, diff whitespace 검사 통과. 실제 DB 검증은 아직 대기 중으로 최종 단계에서 확인.
+## Implement 실행 기록
+- 전체 전략 mat279-spec-text 및 step widen-specification: 2026-10-26 전달된 사용자 일괄 승인에 근거해 승인 기록. 코드 적용 주체는 이 implement 채팅이다.
+- Step 1: V132의 두 ALTER로 타입만 확장한다. VARCHAR 상한 증가는 또 다른 길이 실패를 남기므로 승인된 TEXT를 사용한다. 기존 parser/mapper/transaction 및 표시 정책은 변경하지 않는다. 집중 검증은 기존 PurchaseItemPostgresContractTest다.
 
-- Step 2 전략/구현: 승인된 세 테스트 경로만 사용. normalizer 문자열·숫자 입력의 경계/후행0/null/범위·scale 거절, adapter insert/update에서 JDBC 값과 조회 domain 비교, V129 기존 행·이력 보존과 빈 DB migration을 검증한다. synthetic fixture와 기존 shared PostgreSQL 수명 모델을 사용한다. 실행 결과는 아직 대기 중이다.
-- 환경 진단: 최초 sandbox 실행은 Gradle cache lock 접근 거부로 wrapper bootstrap에서 종료. 권한 보완 뒤 실행은 jooqCodegen의 Docker 자동탐지에서 종료. 두 번 모두 제품 테스트 실행 전 환경 실패이며 제품 검증 결과로 계산하지 않는다. 실제 Docker context(OrbStack)의 정상 응답을 확인하고 해당 wrapper 호출에만 DOCKER_HOST를 지정해 재실행했다. 전역 설정/다른 process/container/lock을 변경하지 않았다.
-- Step 2 집중 검증 PASS: OrbStack 소켓을 호출 단위로 지정하고 `gradle-safe test --tests '*NaraBidNoticeListDisplayMetadataNormalizerTest' --tests '*BidNoticePersistenceAdapterTest' migrationTest --tests '*BidNoticeLowerBoundRateMigrationTest' -Pkotlin.daemon.jvmargs=-Xmx4g` 실행. BUILD SUCCESSFUL (8m12s, 실제 Gradle 실행 시간; 앞선 공통 lock 대기 제외).
-- XML 결과: normalizer 44건, persistence 68건, selector에 함께 포함된 related persistence 5건과 architecture 19건, migration 2건. 합계 138건, failures/errors/skipped 모두 0. 신규 경계 입력과 DB insert/update/read, V129 기존 행/이력 보존, 빈 DB V131 완료 모두 실행됨.
-- 비차단 관찰: 기존 Spring 종료 시 ACCOUNT_NOTIFICATION_LISTENER_STOP_TIMEOUT warning 1건. 테스트 실패는 없었으며 이 slice의 제품 변경 범위 밖이라 수정하지 않음.
-- Step 2 범위/규칙 검산: 승인한 테스트 세 파일만 수정. 기존 assertion/production 입력 정책을 약화하지 않음. 공용 PostgreSQL migration snapshot과 Spring Testcontainers 수명 재사용, 임의 container 생성 없음. 계획 대비 차이는 migrationTest task 분리와 호출 단위 Docker socket 지정뿐.
+- 총괄 조정 승인: 공통 잠금 대기 중 step 1을 정적 검증으로 완료하고 step 2 테스트 구현을 진행한다. 기존 migration의 tracked diff 없음, V132 두 ALTER 외 변경 없음, 기존 staging/final/query String 매핑 호환을 확인했다. 실제 DB 실행은 아직 대기 중이며 통과로 간주하지 않는다. 대기 wrapper/process는 보존한다.
+- Step 2 specification-contract-tests: 승인된 테스트 3개 파일에서 parser 경계/정규화, DB 저장·재처리·갱신·조회, 기존 행/null migration 보존을 검증한다. 사용자 일괄 승인과 총괄 실행 조정에 근거해 진행한다.
 
-## Implementation self-audit — PASS (2026-10-26)
-이 판정은 구현과 집중 검증의 완료 판정이다. Linear done_when의 독립 TEST/REVIEW 및 inspect full QC는 후속 별도 채팅의 책임이며 아직 완료로 주장하지 않는다.
+- Step 2 완료: parser 5건, PurchaseItemPostgresContractTest 24건, SpecificationMigrationTest 1건 모두 PASS(실패/오류/skip 0). 변경 테스트 3개 파일 ktlint PASS. 실제 Gradle BUILD SUCCESSFUL 5m 57s.
+- 환경 복구: 처음 두 sandbox 실행은 Gradle 배포 캐시 접근 거절로 JVM 진입 전 종료. escalated 첫 실행은 Docker 자동 탐지 실패로 jOOQ 생성 전 종료. Docker context/server read-only 점검 결과 OrbStack 정상 응답을 확인해 DOCKER_HOST를 현 context socket으로 지정했고 같은 gradle-safe 집중 검증이 통과했다. 코드 실패 회차는 없으며 다른 owner/process/container는 조작하지 않았다.
+- 실제 성공 명령: `DOCKER_HOST=unix:///Users/sanghoon/.orbstack/run/docker.sock .agents/bin/gradle-safe --init-script /private/tmp/mat279-focused-format.gradle runKtlintCheckOverTestSourceSet test --tests '*NaraBidNoticePurchaseItemPayloadParserTest' --tests '*BidNoticePurchaseItemPostgresContractTest' migrationTest --tests '*BidNoticePurchaseItemSpecificationMigrationTest' -Pkotlin.daemon.jvmargs=-Xmx4g`. 임시 init script는 허용된 테스트 3개 파일만 ktlint 대상으로 한정하며 테스트 task/filter/기대값은 변경하지 않는다. 사전 format 실행도 같은 3개 파일에만 적용했다.
+- Step 3 final-self-audit: 일괄 승인 근거로 최종 diff/생성 매핑/주석과 승인 계약을 대조하고 이 계획에 기록한다. 제품 추가 변경 없음. 집중 검증은 위 성공 결과와 generated String? 필드 확인, git diff --check를 근거로 사용한다.
 
-| Area | 판정과 구체적 근거 |
-| --- | --- |
-| Approved contract | PASS — V131 단일 ALTER로 lower_bound_rate NUMERIC(6,3). 입력 코드 불변, normalizer 경계/scale 검증과 실제 PostgreSQL 왕복 통과. 기능 추가 없이 기존 100 입력의 저장 불일치 해소. |
-| Scope | PASS — 제품 변경은 V131 1개, 테스트는 승인 세 파일, 기록은 implementation_plan.md. git status의 untracked V131/신규 migration test까지 포함해 5개 허용 경로 대조. V2/V56 HEAD diff 없음. MAT-277 기반 변경은 이 child의 고유 변경이 아님. |
-| Responsibilities | PASS — 정규화 정책은 optionalPercentage에 그대로 남고 저장 폭만 SQL이 소유. application/service/domain 타입 변경 없음. |
-| Dependency direction | PASS — 계층 import/호출/port/generated mapping 경계 변경 없음. 테스트는 기존 parser와 persistence 및 shared PostgreSQL 패턴 사용. |
-| Data and invariants | PASS — 허용값 0/99.999/100/후행0/null 보존, 음수/100 초과/유효 소수4자리 거절을 실행 확인. V129 행의 기존 모든 컬럼과 checksum 보존 및 재실행 no-op 확인. 새 CHECK/backfill/재처리 없음. |
-| Failure and lifecycle | PASS — SQL은 Flyway의 단일 transactional DDL이며 transaction 해제 없음. 기존 upsert/rollback/freshness 테스트 포함 통과. 공용 container/lock 수명 유지. 새로운 retry/claim/권한/timeout 정책은 없음. |
-| External and framework contract | PASS — 빈 DB V131 migration 및 V129→131 실행, 실제 JDBC와 domain BigDecimal 수치 비교. build/generated-sources/jooq/.../tables/BidNotices.kt:252에서 BigDecimal? + SQLDataType.NUMERIC(6,3) 생성 확인. compileKotlin/compileTestKotlin 통과. |
-| Function documentation | N/A (production 함수) — 새로 만들거나 의미를 바꾼 production 함수 목록은 공집합. 10_code_comments 전체와 comment-function-contract/rule-ownership/flow/audit 검토. SQL 주석은 PASS: 100 저장에 필요한 폭/정밀도 의미를 소유 migration에 설명했고 입력 정책을 재정의하지 않음. |
-| Maintainability | PASS — 단일 ALTER만으로 해결, 주변 refactor/추상화 없음. 기존 공용 fixture 패턴과 한 테스트 helper 사용. 제품 타입 전체 검토 대상은 없음(SQL만 변경). |
-| Validation integrity | PASS — Gradle 공식 lock wrapper만 사용. 138건 XML failure/error/skipped 0, BUILD SUCCESSFUL. migrationTest 별도 task 실행을 확인했고 assertion/기존 기대값 약화 없음. 환경 시작 실패와 제품 실행 결과 구분. |
-| Residual risk | PASS (명시 완료) — V56 미적용 populated DB의 100 backfill 업그레이드는 승인 설계상 미지원. DDL의 실제 test 서버 대용량 lock/rewrite 비용은 미측정, 운영 적용 범위 밖. 독립 TEST/REVIEW/inspect 및 최신 dev 통합 뒤 검증은 총괄 책임. application revert 시 widened schema 유지. 기존 종료 listener warning은 관찰 사항으로 인계. |
+## Implementation self-audit (2026-10-26)
 
-- Step 3 focused verification: 최종 path-scoped diff/신규 파일 직접 확인, git diff --check PASS, V2/V56 byte diff 없음, generated mapping NUMERIC(6,3)/BigDecimal? 확인. Step 2 이후 제품/테스트 변경 없음으로 성공한 집중 검증 결과를 재사용한다.
-- 인계 상태: implement READY, 미해결 audit FAIL 없음. Linear In Progress 유지. commit/push/PR/merge/server 작업 없음. 총괄이 별도 TEST/REVIEW에 전달한다.
-- 장기 문서 영향 후보: 입력 정규화와 PostgreSQL 저장 폭의 정합성. Wiki Update Check 최종 판정은 inspect에 위임한다.
+이 2026-10-26 판정 범위는 당시 MAT-277 기반의 MAT-279 제품 구현과 집중 검증이다. Linear done_when의 독립 TEST/REVIEW, inspect full QC 및 앞 child 통합은 후속 workflow gate이며 완료로 주장하지 않는다.
+
+| Area | 판정 | 실제 근거 |
+| --- | --- | --- |
+| Approved contract | PASS | V132가 staging/final specification을 모두 TEXT로 변경한다. parser 5건, 실제 저장·조회 계약 24건, migration 보존 1건 통과. 정규화 이후 전체 내용과 갱신·재처리 보존을 확인했다. |
+| Scope | PASS | 변경은 승인 allowlist의 계획, V132, 테스트 3개뿐. 기존 migration 130개 내용 변경 0개. 다른 child/worktree/권한/API/화면/과거 실패 재처리 변경 없음. root 계획은 design에서 이미 활성화된 MAT-279 계획을 유지하고 실행 근거만 추가했다. |
+| Responsibilities | PASS | 제품 변경은 SQL 저장 타입 확장만이다. parser의 정규화, adapter의 저장, query 표시 책임을 기존 소유 위치에 유지한다. |
+| Dependency direction | PASS | 제품 Kotlin/import/dependency 변경 없음. 생성 jOOQ는 build 경로에만 존재한다. |
+| Data and invariants | PASS | 두 열의 nullable 유지. migration 전후 null/빈 문자열/일반/2000자 행 전체 일치. 신규 2000/2001/2791자·다국어의 staging 및 final query 전체 일치, 두 번 finalize/complete 및 최신 값 갱신 후 중복 없음. |
+| Failure and lifecycle | PASS | 단일 Flyway transactional migration에 두 ALTER만 존재. 애플리케이션 transaction/claim/token/retry/lifecycle 변경 없음. 기존 24건 PostgreSQL 계약 통과. DDL lock 실서비스 부하 평가는 후속 inspect 범위로 남긴다. |
+| External and framework contract | PASS | 실제 PostgreSQL에서 VARCHAR→TEXT, 재실행 0 migrations 및 데이터 보존 확인. jOOQ 재생성의 두 SPECIFICATION 필드는 String? / SQLDataType.CLOB이며 제품·테스트 컴파일과 실제 adapter 왕복 통과. |
+| Function documentation | PASS / N/A | V132 SQL 주석은 타입 확장의 이유와 두 저장 열의 범위를 설명한다. 새로 만들거나 의미를 바꾼 production 함수 목록은 공집합: 제품 Kotlin 함수 무변경. comment-function-contract, comment-rule-ownership, comment-flow, comment-audit 전체를 확인했으며 함수별 KDoc 추가 대상은 N/A다. |
+| Maintainability | PASS | 표준 Flyway 파일과 기존 parser/DB 테스트 클래스 및 공용 migration snapshot 패턴을 사용했다. 임의 컨테이너/새 추상화/생성물 수동 편집 없음. |
+| Validation integrity | PASS | 실 DB 및 실제 parser·sourcePort·collection completion·queryPort 사용. 기존 기대값/검증 설정은 약화하지 않았다. XML 결과 30 tests, 0 failures/errors/skipped; BUILD SUCCESSFUL, scoped ktlint 및 git diff --check PASS. |
+| Residual risk | PASS (명시) | 이번 실제 upgrade 경로는 V130→V132. V131 통합 후 V131→V132 재검증 필수. 독립 TEST/REVIEW와 inspect full QC 미실행. 운영 적용 승인 없음. TEXT는 무한 크기 보장이 아니며 기존 payload 제한 유지. rollback은 확장 schema를 남기는 application revert로 제한한다. |
+
+- 미해결 구현 FAIL 없음. 구현 채팅의 집중 검증과 self-audit 완료; 총괄의 독립 TEST/REVIEW 인계 가능. PR/병합/배포 readiness와는 구분한다.
+- 검증 산출물: `mate-api/build/test-results/test/` 두 클래스 XML, `mate-api/build/test-results/migrationTest/TEST-kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticePurchaseItemSpecificationMigrationTest.xml`; 성공 로컬 로그 `/private/tmp/mat279-focused-docker.log`.
+- inspect 문서 영향 후보: 기존 입력 정규화 이후 저장 계약 설명. 최종 Wiki Update Check는 inspect가 수행한다.
+- commit/push/PR/병합/서버 작업 및 다른 채팅 생성·메시지 발송은 수행하지 않았다. Linear는 In Progress 유지.
 
 ## Independent TEST matrix (2026-10-26)
-- 승인 근거: 총괄이 전달한 사용자 일괄 승인. label `mat278-independent-boundaries`; test workflow/check/approve/guard 완료. 지정 worktree의 HEAD 98314a1에서 실제 tracked/untracked diff와 Linear 계약을 독립 대조했다.
-- P1 입력 허용: 문자열/숫자 0, 99.999, 100, 100.0, 100.000, 100.0000, 87.745000을 수치 손실 없이 허용. null/빈 문자열/공백은 null.
-- P1 입력 거절: 문자열/숫자 -0.001, 100.001, 99.9999, 0.0001은 INVALID_LOWER_BOUND_RATE와 원인 필드를 확인. 기존 parser 정책 코드는 변경 없음.
-- P1 저장 왕복: null 및 위 허용 숫자를 실제 PostgreSQL insert와 최신 sourceVersion update 후 JDBC와 port domain 양쪽에서 비교. null 갱신은 기존 42.123 제거까지 검증.
-- P1 migration: V129의 null/0/87.745/99.999 행 전체 컬럼과 기존 history version/checksum 보존, 기존 타입의 100 실패, V130/V131 적용 뒤 100 저장, precision6/scale3/nullable 유지. 재실행 0건 및 전체 행 불변.
-- P1 초기 구축: 빈 DB부터 V131까지 migrate/validate 및 100 저장. V2/V56은 base 대비 diff 없음.
-- N/A: HTTP/권한/외부 retry/새 동시성 정책은 제품 변경 없음. V56 이전 populated100 복구는 승인 범위 밖.
-- QA 검산: 실제 normalizer/port/JDBC/Flyway를 사용하고 mock 없음. 성공만 보지 않고 도메인 값/오류 코드/전체 행/이력 assertion 확인. 기존 테스트로 matrix를 충족하므로 불필요한 테스트 중복 추가 없음.
-- 실행 명령: `DOCKER_HOST=unix:///Users/sanghoon/.orbstack/run/docker.sock .agents/bin/gradle-safe test --rerun --tests '*NaraBidNoticeListDisplayMetadataNormalizerTest' --tests '*BidNoticePersistenceAdapterTest' migrationTest --rerun --tests '*BidNoticeLowerBoundRateMigrationTest' -Pkotlin.daemon.jvmargs=-Xmx4g`. 두 테스트 task는 강제 재실행하고 dependency는 정상 증분 빌드 허용. 공통 lock 대기 중, 결과는 아직 미확정.
-- Linear shared field notes API는 Tool not found로 조회 불가. 실제 이슈/계획/코드를 근거로 판단했다.
 
-### Independent TEST 결과 및 self-audit — PASS
-- 최초 sandbox 시도는 공통 lock 대기 후 Gradle wrapper cache 파일 접근 거부로 테스트 시작 전 종료했다. 제품 실패가 아닌 환경 실패로 분류하고 같은 공식 명령에 실행 권한을 보완했다. 코드/전역 Docker 설정/다른 프로세스/lock 변경 없음.
-- 독립 재실행 BUILD SUCCESSFUL in 3m15s, test/migrationTest 2 task 실제 실행, dependency 7 task up-to-date. 새 XML timestamp는 2026-10-26T12:19:58Z~12:22:32Z로 구현 실행 결과와 구분했다.
-- 실제 결과: normalizer 44건 + persistence 68건 + 함께 선택된 related persistence 5건 + architecture 19건 = test 136건, migrationTest 2건. 총 138건, failures/errors/skipped 전부 0. 주요 대상은 114건이며 추가 회귀 24건을 합계에 명시했다.
-- PASS 계약/위험: matrix의 허용·거절/insert-update-read/null 제거/기존 전체 행과 history 보존/V129→V131/빈 DB/재실행 no-op를 실제 assertion과 실행 결과로 확인. V2/V56 및 parser production base diff 없음.
-- PASS 테스트 무결성: SUT 실제 구현과 PostgreSQL16/Flyway 사용. JDBC와 domain 이중 수치 비교, 오류 코드·필드 비교, 행 전체 비교. 테스트 기대값 약화/skip/선택 누락 없음. 기존 테스트가 matrix를 충족하여 추가 테스트 변경 없음.
-- PASS 범위: 이 TEST 채팅은 implementation_plan.md에 matrix/결과만 추가. 제품/테스트 파일은 구현 인계 상태 유지. primary checkout/다른 worktree/commit/push/PR/server/외부 상태 변경 없음. Linear In Progress 확인.
-- PASS 실행 규칙: 지정 worktree/branch/base, test launcher/check/approval/edit guard, 공통 gradle-safe 잠금만 사용. git diff --check 성공(계획 파일의 기존 CRLF 저장 정책 안내만 있음).
-- N/A HTTP/권한/신규 concurrency/retry: 해당 제품 변경 없음. 별도 테스트를 추가하지 않았다.
-- 남은 공백: V56 이전 populated100 경로는 승인상 제외. 실제 대용량 DDL lock/rewrite 시간과 배포 검증은 미실행. 최신 dev 통합 후 회귀 및 전체 QC는 총괄 inspect 책임. 독립 REVIEW는 별도 채팅에서 수행해야 한다.
-- inspect 명령: `.agents/bin/gradle-safe clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g` (필요 시 호출 단위 DOCKER_HOST 지정).
-- Production finding 없음. 미해결 TEST FAIL 없음. 독립 TEST READY, REVIEW 인계 가능.
+- 실제 Linear MAT-279 계약과 branch/HEAD 98314a1, 실제 diff를 독립 확인했다. 사용자 일괄 승인으로 matrix `mat279-independent-specification` 승인 및 edit guard 통과.
+- P1 경계/정규화: 2000/2001/2791, 다국어·개행·emoji, trim/null/empty를 parser에서 확인.
+- P1 왕복/재처리: 실제 parser→source/staging→final→query의 전체 문자열, 두 번 finalize/complete, 변경된 문자열과 행 수를 확인.
+- P1 migration 보존: 실제 이전 schema의 두 열에서 2001자 입력 실패와 기존 전열 보존을 보강. V132 후 TEXT/nullable, 기존 null/빈값/한글/2000자 전열 보존 및 긴 다국어 UPDATE 성공을 확인.
+- P1 재실행: 같은 Flyway 재실행 시 0 migration, 두 테이블 전열 유지.
+- P2 기존 lifecycle: 기존 PostgreSQL 계약 클래스 전체를 함께 실행.
+- N/A: HTTP/권한/외부 API retry 변경 없음. 제품 코드 변경 없이 migration 테스트만 보강.
+- V131 통합 전 현재 독립 slice 검증이다. PR 전 V131 통합 후 migration 영향 재검증 필수. inspect full QC는 이 채팅에서 실행하지 않는다.
 
-## Independent REVIEW — PASS (2026-10-26)
+## Independent TEST 결과 / self-audit (2026-10-26)
 
-- 근거: Linear MAT-278 실제 계약, 승인 계획, base `98314a1ba31c0086a31b2cf44ddf2148b070afdd` 대비 tracked/untracked diff, 관련 production 경로, 독립 TEST assertion 및 XML을 직접 대조했다. 구현자의 self-audit를 독립 결론의 대체 근거로 사용하지 않았다.
-- 결론: P0/P1 0건, 기타 actionable finding 0건. finding 처리표는 N/A(반영/거절 대상 없음). REVIEW PASS이며 inspect 인계 가능하다.
+- 판정: 현재 독립 slice TEST PASS. 제품 finding 없음. 이번 채팅의 변경은 migration 테스트의 이전 2001자 실패·실패 후 전열 보존·nullable 유지 assertion과 이 계획의 기록뿐이다.
+- 실제 성공 명령(repository root):
+```bash
+DOCKER_HOST=unix:///Users/sanghoon/.orbstack/run/docker.sock .agents/bin/gradle-safe --init-script /private/tmp/mat279-focused-format.gradle runKtlintCheckOverTestSourceSet test --tests '*NaraBidNoticePurchaseItemPayloadParserTest' --tests '*BidNoticePurchaseItemPostgresContractTest' migrationTest --tests '*BidNoticePurchaseItemSpecificationMigrationTest' -Pkotlin.daemon.jvmargs=-Xmx4g
+```
+- 실행 결과: BUILD SUCCESSFUL in 2m 46s, 4 tasks executed / 7 up-to-date. 대상 parser 5 + PostgreSQL 계약 24 + migration 1 = 30 tests, failures/errors/skipped 모두 0. test와 migrationTest는 UP-TO-DATE가 아닌 실제 실행. XML에는 별도 ArchitectureTest도 있으나 본 집중 matrix 30건에 합산하지 않는다.
+- 추가 명령: `git diff --check` PASS, `.agents/bin/workflow check` PASS. scoped ktlint는 승인된 테스트 3개 파일만 확인하며 test filter/기대값/제품 경로는 변경하지 않는다.
+- 실행 로그: `/private/tmp/mat279-independent-test.log`. JUnit 근거: `mate-api/build/test-results/test/TEST-kr.co.mate.mate_api.application.service.bid.purchaseitem.parser.NaraBidNoticePurchaseItemPayloadParserTest.xml`, `mate-api/build/test-results/test/TEST-kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticePurchaseItemPostgresContractTest.xml`, `mate-api/build/test-results/migrationTest/TEST-kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticePurchaseItemSpecificationMigrationTest.xml`.
+- 환경 분류: 첫 sandbox 실행은 Gradle cache zip lock 접근 거절로 테스트 진입 전 종료. 같은 공식 명령의 escalated 실행 성공. 제품/테스트 오류에 의한 재시도는 0회. 공용 lock/타 작업 process/container 조작 없음.
 
-| 필수 관점 | 판정 및 검토 근거 |
+| 검산 | 판정 / 근거 |
 | --- | --- |
-| code-review-ai-ai-review | PASS — `V131__widen_bid_notice_lower_bound_rate.sql:1-3`의 단일 ALTER가 NUMERIC(5,3)을 (6,3)으로 확대한다. parser의 `optionalPercentage` 범위/유효 scale 검사는 불변이고 adapter insert/update는 BigDecimal을 직접 전달한다. 생성 `BidNotices.kt:252`도 BigDecimal? / NUMERIC(6,3)이다. |
-| code-refactoring-refactor-clean | PASS — 변경된 production Kotlin 타입/함수는 없으며 전체 타입 책임 재분류 대상은 N/A. 변경 SQL의 책임은 저장 폭 확대 하나이고, 정규화 정책은 기존 parser에 남는다. 주변 refactor나 새 결합 없음. |
-| mate-conventions-check | PASS — 새 migration, jOOQ 경계, shared PostgreSQL fixture 및 migrationTest 순차 실행 규칙을 따른다. 10_code_comments 전체 검토: production 함수 계약/흐름 변경은 N/A, SQL 주석은 저장 폭의 이유를 소유 위치에서 설명한다. |
-| api-design-principles | N/A — HTTP URI/DTO/오류/페이지 계약 변경 없음. |
-| security-auditor | PASS — 권한/외부 호출/로그/비밀 노출 변화 없음. V2/V56 불변, backfill/이력 수정 없음. DB에는 0..100 CHECK가 없으며 NUMERIC(6,3) 자체가 입력 범위를 강제하지 않는다. 기존 parser 검증을 유지하고 새 CHECK를 추가하지 않는 승인 계약과 일치한다. |
-| qa-test-reviewer | PASS — parser 허용/거절과 오류 필드, 실제 insert/update/read의 JDBC·domain 수치 비교, null 갱신, migration 전후 기존 컬럼 및 history version/checksum 비교, 빈 DB·재실행 assertion 확인. mock/skip/기대값 약화/coverage 설정 변경 없음. |
+| 계약·경계 | PASS — 2000/2001/2791·다국어 전체 문자열, trim/null/empty assertion 실행 |
+| 실제 저장 경계 | PASS — parser 및 실제 source/staging/final/query adapter 왕복, 갱신 및 반복 finalize/complete 후 4행 유지 |
+| migration 검출력 | PASS — 양쪽 기존 VARCHAR에서 2001자 UPDATE 실패 확인, V132 후 TEXT·nullable·긴 값 성공. 전후 SELECT * 비교로 전체 열 보존 |
+| 재실행 | PASS — Flyway 0 migrations 및 전열 동일 |
+| assertion·mock·격리 | PASS — 길이만 아닌 전체 내용 일치, 실제 PostgreSQL 사용, shared migration snapshot, synthetic fixture, 고정 시각; DB/adapter mock 없음 |
+| scope | PASS — 테스트/계획만 보강. primary checkout, 제품 코드, 과거 migration, 권한, 서버, commit/push/PR 변경 없음 |
+| HTTP/권한/외부 retry 신규 검증 | N/A — 이번 변경은 두 저장 열 타입 확장뿐 |
+| 미해결 TEST FAIL | 없음 |
 
-- done_when/risk_checks PASS: 0/99.999/100/후행0/null 저장 및 잘못된 범위·유효 소수4자리 거절을 보호한다. `BidNoticePersistenceAdapterTest.kt:98-131`, `NaraBidNoticeListDisplayMetadataNormalizerTest.kt:198-238`, `BidNoticeLowerBoundRateMigrationTest.kt:15-73`에서 경계값/왕복/정밀도/보존을 확인했다. 보존 검증은 synthetic fixture의 기존 모든 컬럼 비교이며, 실제 운영 데이터 전체를 조사했다는 뜻은 아니다.
-- 독립 TEST 증거 재확인: XML timestamp 2026-10-26T12:19:58Z~12:22:32Z, normalizer44 + persistence68 + related5 + architecture19 + migration2 = 138건, failures/errors/skipped 모두 0. REVIEW에서 Gradle을 추가 실행하지 않았다. finding 수정이 없어 재실행할 focused validation도 없다.
-- non_goals PASS: 과거 실패 재처리, 운영 배포, 권한 변경, 과거 migration 변경 없음. V56 이전 populated100 업그레이드는 명시적 지원 제외다. 이는 아래 성능 미측정과 다른 경계다.
-- residual risk / inspect 인계: 실제 규모의 DDL lock/rewrite 비용과 배포 검증은 미측정이다. ALTER TYPE은 ACCESS EXCLUSIVE 잠금 영향을 고려해야 하며 무중단/무잠금으로 간주하지 않는다([PostgreSQL16 ALTER TABLE](https://www.postgresql.org/docs/16/sql-altertable.html)). application revert 시 widened schema를 남기고 100 저장 후 축소 migration은 하지 않는다. 최신 dev 통합과 child-only diff 확인, 전체 QC 및 Wiki Update Check는 총괄 inspect 책임이다.
-- 실행/기록 경계: 최초 기록 시 총괄의 inspect 전환으로 guard가 거절하여 파일을 수정하지 않았다. 총괄의 명시적 재개 요청 후 review launcher/refresh-rules/check를 다시 실행하고 `mat278-review-record` 승인 label 및 edit guard를 통과했다. 이 후속 작업은 완료한 결론을 본 계획에 기록하는 데 한정했으며 코드 검토/Gradle을 반복하지 않았다. 제품·테스트 수정, commit/push/PR/서버접근/Linear 변경 없음. 총괄은 기록 완료 후 inspect를 재개한다.
+남은 gate: V131 미통합이므로 이번 migration 실행 경로는 V130→V132다. **최종 PR 전 V131 통합 후 이 집중 명령으로 migration 및 필요한 회귀를 재검증해야 한다.** 독립 REVIEW와 inspect full QC는 별도 소유이며 이 결과로 대체하지 않는다. 실제 운영 크기의 DDL lock/부하·강제 중단 복구는 이번 집중 검증에서 다루지 않았다. inspect 명령은 위 계획의 `clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g`이며 이 채팅은 실행하지 않았다.
 
 
-## Inspect 후 좁은 ktlint 수정 시도 (2026-10-26)
-- 총괄 지시 및 기존 일괄 승인 근거로 implement 재진입, strategy `mat278-approved-chain-format`, step `migration-chain-newlines`, guard edit 수행.
-- 허용 범위: 신규 migration test의 52행 한 문장 줄바꿈과 이 기록만. 제품/기대값/전체 포맷 변경 금지, 주석/문자열 제외 Kotlin 토큰 동일성 요구.
-- 1차: 체인과 괄호를 여러 줄로 분리. Kotlin token 및 비공백 byte 동일 PASS. 공식 `gradle-safe ktlintTestSourceSetCheck -Pkotlin.daemon.jvmargs=-Xmx4g` 실패: `standard:trailing-comma-on-call-site`가 마지막 인자 뒤 쉼표를 요구.
-- 2차: 원래 괄호 위치를 유지하고 지적된 세 체인 위치만 줄바꿈. 비공백 byte 동일 PASS. 같은 공식 검사 실패: `multiline-expression-wrapping`과 `wrapping`이 여는 괄호 뒤/닫는 괄호 앞 줄바꿈을 요구.
-- 결론: 현재 ktlint 규칙을 함께 만족하려면 줄바꿈 외에 후행 쉼표 1개가 필요하므로 엄격한 token 동일성 조건과 충돌. 재시도/제품 테스트 실행 중단, migration test는 시도 전 snapshot과 byte 단위 동일하게 복원. 제품/테스트 의미 변경 없음.
-- 인계: 후행 쉼표 1개만 token 동일성의 예외로 허용할지 총괄 판단 필요. 이 fix는 미완료이고 ktlint PASS/step 완료/self-audit PASS로 보고하지 않음. commit/push/PR/외부 DB 작업 없음.
+## Independent REVIEW (2026-10-26)
 
+- 범위: HEAD/base `98314a1ba31c0086a31b2cf44ddf2148b070afdd`, MAT-279 실제 Linear 계약, working-tree diff 및 untracked V132/신규 migration 테스트. V131 미통합 확인.
+- 결론: 현재 독립 slice REVIEW PASS. P0/P1 0건, P2/P3 actionable finding 0건. finding 처리표: 대상 없음(반영/거절 없음). PR/병합 readiness는 아래 inspect gate 완료 전까지 미충족.
+- 변경: 명시적으로 허용된 리뷰 기록만 `mat279-review-record` 승인/guard 후 이 계획에 추가. 제품·테스트 수정, Gradle 재실행, commit/push/PR/서버 작업, 다른 채팅 메시지 전송 없음. Linear In Progress 확인.
 
-### 좁은 ktlint 수정 최종 완료
-- 총괄 명시 지시로 ktlint가 요구하는 후행 쉼표 1개를 형식상 예외로 허용. 기존 토큰 동일성 조건의 형식 정규화 방식만 구체화했으며 제품/테스트 의미 범위는 동일하다.
-- BidNoticeLowerBoundRateMigrationTest.kt 기존 52행 assertion을 52~57행으로 줄바꿈하고 마지막 인자 뒤 후행 쉼표 1개만 추가. 문자열/호출/순서/기대값/조건 동일.
-- 검증 PASS: 추가된 쉼표가 정확히 1개임을 확인하고 그 위치의 쉼표만 제거한 뒤 기존 snapshot과 Kotlin token 목록 및 전체 비공백 byte가 동일함을 확인. 원문 문자열까지 동일하게 비교하는 더 강한 조건으로 통과.
-- 공식 `.agents/bin/gradle-safe ktlintTestSourceSetCheck -Pkotlin.daemon.jvmargs=-Xmx4g` 최종 BUILD SUCCESSFUL (33s), exit 0. 전체 formatter 및 full test 재실행 없음. 결과 로그: /private/tmp/mat278-chain-ktlint.log.
-- Self-audit: 승인 범위/유지보수/검증 무결성 PASS. 실제 동작·데이터 불변식·실패·의존·책임은 token 대조상 변화 없음으로 기존 audit 유지. production 함수/주석 변경 N/A. 미해결 FAIL 없음, 앞 절의 형식 제약 충돌은 해소됨. 부모의 독립 review 및 최종 검사에 인계 가능. commit/push/PR/외부 DB 실행 없음.
-
-
-## V131 실제 production 정책 acceptance 준비 (2026-10-27)
-- 최신 사용자 승인 및 총괄 명시 지시 적용: MAT-277 신구 동시 실행 호환 수정 후 독립 TEST/REVIEW와 277→278→279 dev 순서. 중단 배포 스크립트 설치와 main/운영 배포 금지. 위 2026-10-27 통합 계약이 이전 cutover prerequisite/과거 READY 기록보다 우선한다.
-- 시작 시 dirty 두 파일(plan, BidNoticeLowerBoundRateMigrationTest.kt)을 보존해 이어 수정했다. 부모 RuntimeJdbcPreparedStatementPolicy/JdbcSchemaCompatibilityMigrationTest는 지정된 부모 worktree에서 읽기만 했고 복사하지 않았다.
-- workflow implement/refresh/check, strategy `mat278-runtime-policy-acceptance`, step `finalize-baseline-policy-acceptance`, guard edit 수행. 이번 승인 단계의 결과는 테스트 소스 준비 및 정적 검산이며 Gradle 실행 단계가 아니다.
-- baseline: NEVER + 실제 old MAT-277 두 projection을 각각 RC/RR에서 server prepare(기본 threshold 5, 6회 실행)까지 예열하고 실제 V131을 적용한다. 0A000과 cached-plan 메시지, 이어지는 25P02를 무조건 요구한다. 의도적 no-exception 최종 assertion 및 실패 시에만 검사하던 분기는 제거했다. 동일 PID/rollback 후 재조회/autocommit/새 연결 대조는 유지했다. baseline PASS는 재현 성공일 뿐 호환성 PASS가 아니다.
-- 성공 경로: 단일 연결 HikariDataSource를 Spring AnnotationConfigApplicationContext Bean으로 등록하고 실제 부모 RuntimeJdbcPreparedStatementPolicy BeanPostProcessor가 초기화 전에 정책을 적용한다. 테스트의 driver.autosave setter/테스트 전용 autosave property는 없다. DataSourceTransactionManager + TransactionTemplate + DataSourceUtils로 Spring-bound connection을 사용하고 context/use와 releaseConnection으로 수명을 닫는다.
-- 실제 이전 schema: reset V129 후 Flyway target 130.1을 적용·확인하고 그 시점 컬럼 순서로 old MAT-277 projection 2개를 고정한다. 후속 migrate target131은 정확히 1개를 요구한다. 보존 테스트의 V129→131 총 migration 기대는 V130/V130.1/V131의 3개로 갱신했고 history 버전 비교는 decimal 130.1에 안전한 numeric cast로 변경했다. 원래 행/값/checksum/빈DB assertion은 보존했다.
-- 성공 acceptance: 두 projection × RC/RR readOnly에서 동일 physical PID·실제 server-prepared 예열·V131 후 100 조회·두 Spring transaction 정상 반환(commit)을 확인하도록 구성했다. RC/RR 일반 23505는 먼저 쓴 synthetic 업무 행을 가진 transaction 안에서 DDL 복구 후 발생시키고, 25P02 및 Spring 경계의 원인 SQLState 전파/전체 rollback/동일 PID 재사용을 요구한다.
-
-### 준비 단계 정적 self-audit
-| 항목 | 판정/근거 |
+| 필수 관점 | 판정과 독립 근거 |
 | --- | --- |
-| 승인 계약 | PASS(정적) — baseline 실패와 실제 production 정책 성공을 서로 다른 assertion으로 분리. 기존 실패를 성공으로 숨기지 않음. |
-| 범위 | PASS — 이번 편집은 두 허용 파일뿐. V131 SQL/parser/rate boundary/다른 worktree/부모 정책 소스 불변. |
-| 책임 | PASS — 전역 autosave 설정은 부모 production Bean 소유, 이 테스트는 해당 Bean을 등록할 뿐 재구현하지 않음. |
-| 의존 방향 | PASS(정적) — 테스트→production 정책 참조. 부모 통합 전 unresolved 의존을 테스트 내 복사로 우회하지 않음. |
-| 데이터/불변식 | PASS(정적) — SQLState, 동일 PID, prepared 증거, 100 비교, 전체 rollback assertion 유지·명시. 원래 빈DB 테스트 동일 및 기존 보존 테스트의 count/cast 두 변경 외 동일성을 snapshot으로 확인. |
-| 실패/수명 | PASS(정적) — Spring transaction이 checked SQLException을 감싼 원인까지 검사, 23505 후 정상 재사용 확인. pool/context와 연결 release 보유자 명확. |
-| 실제 framework 계약 | 실행 보류 — 부모 소스의 Hikari BeanPostProcessor 및 Spring transaction 경로와 대조. 실제 compile/runtime 결과는 부모 최종 commit 통합 후 확인 필요. |
-| 함수 주석 | N/A — production 함수 변경 없음. 테스트에 policy 초기화/DDL 잠금/old projection 소유 이유 주석 유지. |
-| 유지보수 | PASS(정적) — schema 준비/old query/정책 context/transaction helper 분리, 공용 테스트 인프라 변경 없음. |
-| 검증 무결성 | PASS(정적) — autosave 직접 주입 부재와 실제 policy 등록, SQLState/130.1 target을 검사. git diff --check 통과. Gradle/compile/ktlint는 명시 지시로 미실행. |
-| 잔여 위험 | 명시 — 부모 최종 commit 및 V130.1/generated mapping 미통합 상태. 신규 acceptance compile/실행/ktlint PASS를 주장하지 않음. 기존 실행 결과는 현재 소스 결과가 아님. |
+| code-review-ai-ai-review | PASS — V132:2–6의 두 ALTER만 제품 변경. 기존 parser:105,148–156의 trim/null 및 source adapter:146 → collection adapter:896,924 → query adapter:99의 String 전달에 절단 없음. sameValues:670도 전체 문자열 비교 유지. |
+| code-refactoring-refactor-clean | PASS — 변경된 production Kotlin 타입/함수는 공집합. SQL은 두 저장 열의 타입 확장이라는 하나의 변경 이유를 소유한다. parser 정규화, adapter 저장, query 표시 책임의 이동/중복/새 결합 없음. |
+| mate-conventions-check | PASS — 새 Flyway migration, 기존 이력 불변, 생성물 수동 수정 없음. 애플리케이션 transaction/claim/token/retry 변경 없음. comment-function-contract/comment-rule-ownership/comment-flow/comment-audit 전체 검토: 새/의미 변경 production 함수 없음, SQL:1에 변경 이유와 대상 저장 경계 기재. |
+| api-design-principles | N/A — HTTP URI/DTO/페이지/오류 계약 변경 없음. |
+| security-auditor | PASS — 테스트 합성 문자열, 외부 원문/비밀/개인정보 복제 없음. 기존 jOOQ 바인딩 유지, 권한/로그/공개 필드 추가 없음. TEXT 확장 외 입력 수용/외부 호출 정책 변경 없음. |
+| qa-test-reviewer | PASS — parser 전체 내용 및 null/empty/trim, PostgreSQL 실제 adapter 왕복·갱신·반복 finalize/complete 후 4행 유지. migration 테스트:54–85는 양쪽 기존 2001자 저장 실패, SELECT * 전열 보존, TEXT/nullable, 긴 다국어 갱신, 재실행 0건 및 전열 보존을 확인. mock DB/축소 assertion/검증 설정 변경 없음. |
 
-- 인계: 소스 준비 완료, 실행 gate 미완료. 부모 최종 commit 통합 후 총괄의 focused 실행 지시를 기다린다. 전역 정책의 최초/보충 연결 검증은 부모 책임이며 이 child의 한 연결 검증으로 대체하지 않는다.
-- 금지 작업 준수: 이번 턴 Gradle/compile/stash/merge/commit/push/PR/서버/외부 DB/다른 채팅 메시지/Linear 변경 없음.
+### 검증 증거와 한계
+- 독립 TEST 산출물을 직접 읽었다: parser XML 5, PostgreSQL 계약 XML 24, migration XML 1; failures/errors/skipped 모두 0. XML 시각 2026-10-26T12:16:43Z~12:18:29Z. `/private/tmp/mat279-independent-test.log`의 test/migrationTest 실제 실행과 BUILD SUCCESSFUL(2m 46s) 확인. scoped ktlint init script는 세 테스트 파일의 lint 입력만 한정한다.
+- build/generated-sources/jooq의 BidNoticePurchaseItems.kt:139, BidNoticePurchaseItemStagingRows.kt:150은 모두 `TableField<..., String?>`/`SQLDataType.CLOB`; record도 String? 유지. 실제 DB 왕복 테스트와 함께 호환 근거로 사용했다.
+- DDL 원자성은 단일 V132 SQL 및 비트랜잭션 설정/sidecar 없음, PostgreSQL transactional DDL과 Flyway 기본 transaction 계약으로 정적 검토했다. 두 번째 ALTER 실패를 주입하거나 프로세스를 강제 중단하는 실험은 수행하지 않았다. 재실행 테스트는 성공 후 재실행을 검증하며 강제 중단 복구 증거로 확대하지 않는다.
+- Flyway 기본 transaction 근거: https://documentation.red-gate.com/fd/flyway-execute-in-transaction-setting-277578997.html
+- DDL lock/rewrite 근거: https://www.postgresql.org/docs/17/sql-altertable.html — 내용/정렬 규칙 변경 없는 varchar→text는 rewrite 예외에 해당하지만 ALTER의 ACCESS EXCLUSIVE 잠금 획득 대기는 남는다. 실제 데이터량·경합 하의 대기 시간은 측정하지 않았다.
+- rollback은 확장 schema 유지 + application revert다. VARCHAR(2000)로 축소하거나 긴 값을 삭제/절단하는 down migration은 허용하지 않는다. 신규 타입은 애플리케이션 String 매핑과 호환되며 과거 실패를 자동 재처리하지 않는다.
 
+### 계약 대조와 inspect 인계
+- done_when/risk_checks: 현재 V130→V132 범위의 양쪽 저장·조회 전체 보존, 기존 데이터/null 보존, 2000/2001/2791/다국어, 갱신/재처리, 독립 TEST/REVIEW PASS. 표시·정규화 정책 불변.
+- non_goals/allowed_files: PASS — 허용된 SQL/테스트/계획만 변경. 과거 재처리/운영 배포/권한/API/화면 변경 없음.
+- validation_commands: 집중 검증 PASS, 최종 전체 검증 미실행. 새 finding이 없어 REVIEW에서 동일 테스트를 반복하지 않았다.
+- 남은 필수 gate: MAT-278을 포함한 최신 dev 통합 후 실제 base와 MAT-279 전용 diff 재확인 → V131→V132 집중 명령 재실행 → 총괄 inspect full QC와 Wiki Update Check → 기존 승인 범위 내 PR/병합 판단. 예약 V132를 임의 변경하지 않는다.
+- 잔여 위험: V131 통합 영향 미검증, 실제 적용 환경 DDL 잠금 대기/부하 미측정, 강제 중단 복구 미실험. 운영 배포는 승인 범위 밖이다. 현재 REVIEW PASS로 이 gate들을 대체하지 않는다.
 
-## Old NUMERIC(5,3) writer acceptance 준비 (2026-10-27)
-- 총괄 추가 지시 및 기존 일괄 승인에 따라 허용 두 파일만 편집. strategy `mat278-old-typed-writer-evidence`, step `prepare-old-typed-dml-acceptance`, implement/refresh/check/guard 수행. 기존 dirty baseline/production policy acceptance를 보존했다.
-- 공백 발견: 기존 V131 후 100 쓰기는 JdbcTemplate SQL 또는 새 generated field를 쓰는 경로였다. 구버전 NUMERIC(5,3) jOOQ field로 생성된 DML의 100 저장 증거로 간주할 수 없다.
-- 소스 대조(현재 worktree만): BidNoticePersistenceAdapter.toInsertQuery는 insertInto/set(lowerBoundRate)/onConflict-doNothing, toUpdateQuery는 update/set(lowerBoundRate)/identity·active·bidType·sourceVersion freshness 조건을 사용한다. 하한율에 명시 cast는 없다. 실제 실행은 executeExactBatch의 `dsl.batch(List<Query>).execute()`이며 단일 Query.execute와 다른 overload다. 로컬 jOOQ 3.21.7 source의 BatchMultiple은 쿼리별 SQL render 뒤 addBatch(String) 경로를 사용하고 DefaultBigDecimalBinding은 setBigDecimal을 사용한다. 다중 쿼리 batch를 server-prepared DML이라고 주장하지 않는다. 최종 부모 통합 runtime 버전·설정은 후속 실행에서 확인해야 한다.
-- 신규 최소 사례(INSERT/UPDATE × RC/RR): V130.1 실제 DB metadata에서 precision5/scale3을 읽고 검증, 그 DataType으로 기존 field를 coerce하여 SQL 명시 CAST 없이 옛 qualified name/BigDecimal 타입을 고정한다. INSERT와 UPDATE 각각의 Query parameter precision/scale도 5/3임을 검사하여 새 generated (6,3) param으로 대체되는 것을 차단한다.
-- 같은 production policy Spring/Hikari 연결에서 옛 typed DML을 6회 실행해 server prepare 증거 확보 → commit → 실제 V131 → 같은 PID에서 같은 old typed Query.execute로 100.000 저장 → Spring commit 후 별도 JDBC 연결로 실제 값 비교. 별도로 production과 같은 List<Query> batch에서 100과 99.999를 쓰고 commit 후 각각의 실제 값을 비교한다. SQL 문자열 대소문자/공백 일치로 호환성을 판정하지 않는다.
-- INSERT/UPDATE를 분리한 이유: jOOQ가 DML 문맥에 따라 bind/cast를 다르게 렌더링할 가능성을 DB 실행으로 잡는다. 수동 SQL/preparedStatement.setBigDecimal로 생성 쿼리를 대체하지 않으며, cast 결과가 100을 거절하면 이 acceptance는 실패해야 한다.
-- 정확한 범위 한계: 전체 구버전 binary/adapter를 로드한 테스트가 아니다. 현재 worktree production DML의 하한율 관련 생성·충돌·갱신 형태와 실제 V130.1 metadata를 보존한 최소 fixture다. 주변 수십 컬럼, application orchestration, provenance 및 전체 구버전 바이너리 호환성까지 증명했다고 주장하지 않는다. 부모 최종 소스/설정 통합 및 독립 검토·실행이 필요하다.
-- 정적 self-audit: 승인 범위 PASS(두 파일); 책임/의존 PASS(실제 부모 정책 사용, 제품 변경 없음); 데이터 PASS(정적: old field/param 고정 및 commit 뒤 값 assertion); 검증 무결성 PASS(기존 baseline·read·23505 기대 유지); 함수 주석 N/A(production 함수 변경 없음); 수명 PASS(기존 context/transaction/connection helper 사용). framework/runtime 결과는 미검증으로 보류, 전체 self-audit 실행 PASS를 주장하지 않는다.
-- 이번 턴 Gradle/compile/Git 명령/서버/다른 worktree 접근/다른 채팅 메시지/외부 상태 변경 없음. 부모 통합 후 focused 실행 예정이며 이 기록은 테스트 준비의 근거다.
+## 로컬 기반 통합 후 계획 동기화 (2026-10-27)
 
-## 최종 MAT-277 통합 실행 재개 (2026-10-27)
-- 실제 HEAD 082cb4ed297d577840b2ca30fd4dfcc035c305c8, parent/base 484c78d8fc315eef4db22f7ba204aa3bc6b57332 확인. 총괄이 rebase/복원한 두 파일은 manifest SHA256과 일치했다. 이 채팅은 stash/rebase/commit/push를 수행하지 않는다.
-- 사용자 일괄 승인과 총괄 실행 지시를 근거로 strategy `mat278-final-parent-integration`, step `validate-integrated-acceptance` 승인 기록. 실제 부모 정책과 V130.1을 사용하여 기존 parser/persistence, baseline/정책 적용 read, 23505 rollback, old typed INSERT/UPDATE/batch를 집중 검증하고 self-audit를 갱신한다.
-- Gradle은 호출 단위 DOCKER_HOST와 공식 gradle-safe, --max-workers=1 및 Kotlin heap 옵션만 사용한다. 실패 시 테스트 의미/기대 약화 없이 원인을 분류하고 승인된 5파일 안에서 수정한다. 전체 QC/독립 TEST/REVIEW/dev 배포 gate는 총괄 책임이다.
+- 승인·범위: 기존 사용자 일괄 승인과 총괄의 후속 지시에 따라 implement workflow 재진입, strategy `mat279-integration-plan-sync` 및 step `integration-plan-sync`를 등록했다. 이번 편집은 `implementation_plan.md`만 대상으로 한다.
+- 실제 확인: branch `codex/MAT-279-purchase-item-spec-text`, HEAD `26944637e911247d782327c42dbe46472ccf5d01`, HEAD tree에 V130/V131 존재, 기존 기반 `98314a1ba31c0086a31b2cf44ddf2148b070afdd`가 현재 HEAD의 ancestor임을 확인했다. 총괄이 수행한 fast-forward와 MAT-279 변경 복원 이후 상태를 기준으로 기록한다.
+- 현재 상태: 로컬 V131 통합 완료. 과거 독립 TEST/REVIEW PASS는 V130→V132 범위의 이력으로 보존한다. 현재 통합 기반의 migration·회귀 재검증은 아직 실행하지 않았으므로 통합 검증 PASS로 간주하지 않는다.
+- 남은 gate: 현 기반의 V131→V132 집중 검증 → 실제 PR 시점 최신 dev/base 및 MAT-279 전용 diff 재확인 → inspect full QC/Wiki Update Check. 로컬 fast-forward는 dev 병합이 아니며 MAT-277→278→279 병합 순서는 유지한다.
+- 이번 단계 검증: 제품·테스트 4개 파일의 편집 전후 SHA-256 일치, `git diff --check` 및 workflow check로 계획 동기화만 검증한다. Gradle·제품/테스트 수정·commit/push/PR/merge·운영 조치·다른 worktree/shared stash 조작은 수행하지 않는다.
 
+## V131 통합 후 Independent TEST (2026-10-27)
 
-### 최종 통합 집중 실행 결과 — PASS (2026-10-27)
-- 실제 기준은 HEAD `082cb4ed297d577840b2ca30fd4dfcc035c305c8`, parent `484c78d8fc315eef4db22f7ba204aa3bc6b57332`다. 이전 정적 준비/미통합 보류 기록을 본 실행 결과로 갱신한다. 이후 별도 코드 변경 시 재검증 필요.
-- 최초 실행: compileKotlin/compileTestKotlin 성공. 일반 test 136건 PASS. migration 16건 중 old writer 4건은 fixture 공고번호가 VARCHAR(20)을 넘는 오류(22001)로 실패했다. V2 컬럼 정의와 실패 위치를 대조해 공고번호만 MAT278-PREP/BATCH/CONTROL/UPD-CONTROL로 축약했다. 하한율 값·타입·DML·assertion·schema는 변경하지 않았다.
-- 두 번째 실행: migration 16건 모두 PASS. ktlint가 신규 migration test의 expression/chain 줄바꿈 세 곳을 지적했다. 비공백 byte 동일성 검사로 동작 토큰/문자열이 동일한 줄바꿈만 수정한 뒤 ktlint만 재검사했다.
-- 최종 ktlintTestSourceSetCheck BUILD SUCCESSFUL (29s, exit0). 실제 test/migration 실행 후 마지막 변경은 위 공백 변경뿐이므로 불필요하게 전체 테스트를 반복하지 않았다. 실패한 build 명령 전체를 성공했다고 기록하지 않으며, 일반 test 성공 + migration 재실행 성공 + 최종 ktlint 성공을 각각 근거로 사용한다.
-- 실행 명령 공통 prefix: `DOCKER_HOST=unix:///Users/sanghoon/.orbstack/run/docker.sock .agents/bin/gradle-safe`; 옵션 `--max-workers=1 -Pkotlin.daemon.jvmargs=-Xmx4g`.
-  - 최초 task: `test --tests '*NaraBidNoticeListDisplayMetadataNormalizerTest' --tests '*BidNoticePersistenceAdapterTest' migrationTest --tests '*BidNoticeLowerBoundRateMigrationTest' ktlintTestSourceSetCheck`.
-  - fixture 수정 후: `migrationTest --tests '*BidNoticeLowerBoundRateMigrationTest' ktlintTestSourceSetCheck`.
-  - 공백 수정 후: `ktlintTestSourceSetCheck`.
-- 최종 XML: normalizer44 + persistence68 + related5 + architecture19 = test136 (2026-10-27T10:38:57Z~10:39:36Z); migration16 (2026-10-27T10:41:10.675Z). 합계152, failures/errors/skipped 모두0. migration 구성은 보존/빈DB2 + NEVER baseline4 + production-policy read4 + 일반23505 rollback2 + old typed writer4.
-- 실제 엔진: PostgreSQL16/pgJDBC42.7.10 assertion 통과, 실제 jOOQ runtime `3.19.32`(실행 stack/version 증거). 이전 준비 단계의 3.21.7 캐시 source 참조는 runtime 증거가 아니며 최종 판정은 이번 3.19.32 실행에 근거한다.
-- 실제 입증: V130.1에서 예열한 두 old MAT-277 projection의 NEVER는 0A000→25P02 대조군을 재현. 실제 부모 BeanPostProcessor가 적용된 Hikari/Spring DataSource는 같은 PID/prepareThreshold5/server-prepared 상태에서 V131 이후 RC/RR readOnly 조회 및 commit 성공. 일반23505를 숨기지 않고 25P02와 Spring 경계의 원인 오류 전파/선행 쓰기 전체 rollback/동일 PID 재사용 확인.
-- old writer 실제 입증: V130.1 metadata precision5/scale3 및 Query parameter5/3 확인 후 같은 field와 PID의 prepared INSERT/UPDATE에서 V131 이후100.000 저장·commit·별도 연결 조회 성공. production과 같은 List<Query> batch에서100/99.999 각각 commit 뒤 수치 보존. 이 테스트는 SQL 공백/대소문자 assertion을 사용하지 않는다.
-- 로그: /private/tmp/mat278-integrated-focused.log (최초 fixture 실패 포함), /private/tmp/mat278-integrated-recheck.log (migration 성공/ktlint 실패 포함), /private/tmp/mat278-integrated-ktlint.log (최종 ktlint 성공).
+- 현재 branch: `codex/MAT-279-purchase-item-spec-text`; 실제 HEAD/base: `26944637e911247d782327c42dbe46472ccf5d01` (MAT-278 검증 완료 commit). V130/V131이 포함된 로컬 기반이며 dev 병합 완료를 의미하지 않는다.
+- 기존 승인 범위로 test workflow 재진입/refresh/check, matrix `mat279-v131-integrated` 승인 및 guard 완료. 기존 P1 경계·정규화/왕복·갱신·멱등성/migration 전열 보존·nullable·재실행, P2 lifecycle matrix를 그대로 재검증했다.
+- scoped init script가 없어 `/private/tmp/mat279-focused-format.gradle`에 복원했다. 허용된 테스트 3개 파일의 lint 입력만 한정하며 테스트 task/filter/기대값 변경 없음.
 
-### 최종 통합 implementation self-audit
-| Area | 결과 및 근거 |
+실제 실행 명령(repository root):
+```bash
+DOCKER_HOST=unix:///Users/sanghoon/.orbstack/run/docker.sock .agents/bin/gradle-safe --init-script /private/tmp/mat279-focused-format.gradle runKtlintCheckOverTestSourceSet
+DOCKER_HOST=unix:///Users/sanghoon/.orbstack/run/docker.sock .agents/bin/gradle-safe test --tests '*NaraBidNoticePurchaseItemPayloadParserTest' --tests '*BidNoticePurchaseItemPostgresContractTest' migrationTest --tests '*BidNoticePurchaseItemSpecificationMigrationTest' -Pkotlin.daemon.jvmargs=-Xmx4g
+```
+
+- lint를 먼저 단독 실행: BUILD SUCCESSFUL in 3s. format 오류 없음, 파일 format 변경 없음.
+- 집중 검증: BUILD SUCCESSFUL in 1m 16s; 7 tasks executed, 2 up-to-date. test/migrationTest 모두 실제 실행. parser 5 + PostgreSQL 계약 24 + migration 1 = 30건, failures/errors/skipped 모두 0.
+- 로그: `/private/tmp/mat279-v131-lint.log`, `/private/tmp/mat279-v131-test.log`.
+- V131→V132 근거: 현재 migration의 마지막 버전 목록은 130/131/132이며 테스트의 `version < 132` 중 최댓값은 131이다. 실제 `resetMigrationDatabase(previousVersion)` 이후 기존 2001자 UPDATE 실패·전열 보존을 확인하고, target 132 migrate 결과 1건 및 TEXT/nullable/전열 보존/긴 값 갱신을 검증했다. 재실행은 0건으로 통과했다. migration XML의 system-out/system-err는 비어 있으므로 Flyway 상세 실행 로그가 있다는 주장은 하지 않는다. 코드 선택 경로와 현재 목록 및 실제 JUnit 성공 결과를 결합한 근거다.
+- 제품·테스트 4개 파일 SHA-256의 검증 전후 일치 확인. 이번 턴의 repository 편집은 계획 기록뿐이다. 제품 결함·테스트 결함·format 오류 없음, 실패 재시도 없음. 공통 lock 및 다른 JVM/container에 개입하지 않았다.
+
+| 통합 self-audit | 결과 |
 | --- | --- |
-| Approved contract | PASS — V131 저장 폭 확대와 입력 정책 유지, 최신 승인 신구 호환성 acceptance152건 통과. 중단 배포 설치/운영 변경 없음. |
-| Scope | PASS — parent 대비 child-only 경로는 plan/V131/승인 테스트3개로 5개 allowlist에 일치. 이번 실행 수정은 plan과 migration test뿐. 부모 정책과 V2/V56/V130/V130.1 이력 변경 없음. |
-| Responsibilities | PASS — autosave는 통합된 부모 production BeanPostProcessor 소유. 테스트에서 setter/property로 성공을 주입하지 않음. |
-| Dependency direction | PASS — 테스트가 production policy를 사용하며 새 제품 의존/계층 변경 없음. 컴파일로 통합 dependency 확인. |
-| Data and invariants | PASS — 기존 parser 범위·null·소수점, 실제 rate 왕복/이력 보존과 old field5/3의 INSERT/UPDATE/batch100 무손실 commit 확인. |
-| Failure and lifecycle | PASS — baseline SQLState 및 실제 정책의 cached-plan 복구와 일반23505 전파/전체 rollback을 분리. Spring/context/connection 수명 종료, 동일 PID 증거로 연결 교체 은폐 없음. |
-| External/framework contract | PASS — 실제 PostgreSQL/pgJDBC/jOOQ 및 Hikari/Spring BPP/transaction 경로로 실행. 단일 prepared와 production List<Query> batch를 별도로 검증. |
-| Function documentation | N/A(production 함수) — 이번 child의 production 함수 추가/변경 없음. V131 SQL 이유 주석 PASS, 테스트 정책·old projection·최소 DML 한계 주석 유지. |
-| Maintainability | PASS — 데이터 준비/old query/old DML/policy context/transaction helper 분리. fixture 길이와 공백만 복구 수정, 주변 제품 refactor 없음. |
-| Validation integrity | PASS — test136/migration16 0fail/error/skip, 최종 ktlint PASS. 기대 완화/엔진 변경/테스트 생략 없음. baseline 예상 실패는 재현 증거로만 분류. |
-| Residual risk | PASS(명시) — 전체 old binary/adapter를 실행한 것은 아니다. current final-parent 쿼리 형태+V130.1 metadata 기반 최소 old typed DML 검증이며 주변 모든 컬럼/orchestration까지 증명하지 않는다. 대용량 DDL lock 시간, 배포/전체 QC, 독립 TEST/REVIEW는 총괄 gate에 남는다. V56 이전 populated100 업그레이드는 기존 승인상 제외. |
+| 2000/2001/2791·다국어·trim/null/empty | PASS — parser 전체 내용 assertion |
+| parser→staging→final→query·갱신·재처리 | PASS — 실제 adapter/DB 및 반복 finalize/complete/행 수 검증 |
+| V131→V132·기존 전열 보존·nullable·재실행 | PASS — 현재 predecessor 131, migration 1건/재실행 0건 및 전체 행 비교 |
+| 검증 무결성·scope | PASS — assertion/filter 약화 없음, synthetic fixture, 제품/테스트 불변, primary checkout 미변경 |
+| 신규 HTTP/권한/운영 부하 검증 | N/A — 변경 계약 밖. 실제 운영 규모 DDL 잠금/강제 중단 복구는 미검증 |
+| 미해결 TEST FAIL | 없음 |
 
-- 최종 SHA256: migration test `e8ed42463fd5b83cc84a1889ed0783de881c3351a5604a141b079b5bac0a9396`; V131 `6328e68e8372947d70988a7e99c5d3d5d7af0d36b921bcda885d54477a9ffc1b`; inherited policy `15869dec26df534629545bb8765fb4b87efd20c80c8e4a73819585d01fd81d63`.
-- implement 인계 READY, 미해결 FAIL 없음. 독립 TEST/REVIEW 및 full QC/배포 완료를 의미하지 않는다. own stash 보존, commit/push/PR/서버/다른worktree/state/외부 상태 변경 없음.
+잔여 gate: 현 기반 독립 REVIEW 판단, 실제 PR 시점 최신 dev/base 및 MAT-279 전용 diff 재확인, 총괄 inspect clean build/coverage 및 Wiki Update Check. dev 병합 순서는 MAT-277→278→279 유지. 이번 재검증으로 V131 미통합 테스트 공백은 해소됐으나 inspect full QC와 PR/병합 gate는 대체하지 않는다. commit/push/PR/merge/서버 조치는 수행하지 않았다.
+
+실제 XML 확인 내역:
+- `mate-api/build/test-results/test/TEST-k-K20TH36STN8UU.mate_api.application.service.bid.purchaseitem.parser.NaraBidNoticePurchaseItemPayloadParserTest.xml`: tests=5, failures=0, errors=0, skipped=0, timestamp=2026-10-27T01:11:43.354Z (UTC).
+- `mate-api/build/test-results/test/TEST-kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticePurchaseItemPostgresContractTest.xml`: tests=24, failures=0, errors=0, skipped=0, timestamp=2026-10-27T01:11:12.745Z (UTC).
+- `mate-api/build/test-results/migrationTest/TEST-kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticePurchaseItemSpecificationMigrationTest.xml`: tests=1, failures=0, errors=0, skipped=0, timestamp=2026-10-27T01:11:46.149Z (UTC).
 
 
-## 최종 부모 통합본 독립 TEST matrix (2026-10-27)
-- 기준 HEAD `082cb4ed297d577840b2ca30fd4dfcc035c305c8`, 실제 parent `484c78d8fc315eef4db22f7ba204aa3bc6b57332`. 현재 작업 사본의 migration test를 포함한 child-only 5경로를 조사했다. 시작 시 plan/migration test dirty는 인계 변경으로 보존한다.
-- 최신 사용자 승인/총괄 지시로 matrix `mat278-final-parent-independent` 승인. test launcher/refresh/check/guard 완료. unit-testing-test-generate 및 qa-test-reviewer로 실제 테스트와 부모 제품 경계를 직접 대조했다.
+## V131 로컬 통합 후 Independent REVIEW (2026-10-27)
 
-| 위험 | 독립 matrix 및 evidence 요구 |
+- 독립 결론: 현 로컬 기반 REVIEW PASS. P0/P1 0건, P2/P3 actionable finding 0건. finding 처리표는 대상 없음(반영/거절 없음). 실제 dev 통합·inspect full QC·Infra 설치 완료를 의미하지 않는다.
+- 검토 기준: 실제 HEAD `26944637e911247d782327c42dbe46472ccf5d01`, 이전 검토 base `98314a1ba31c0086a31b2cf44ddf2148b070afdd`, 현재 tracked diff 및 untracked V132/신규 migration 테스트를 직접 읽었다. 현재 MAT-279 변경은 계획과 제품/테스트 4파일로 한정된다.
+- workflow review 재등록, refresh-rules/check 완료. 이전에 읽은 필수 6개 Skill을 적용했으며 두 base 사이 `.agents`, Gradle 설정, SharedPostgresTestServers 변경이 없음을 확인했다. 허용된 계획 기록만 `mat279-v131-review-record` 승인/guard 후 추가했다.
+
+| 필수 관점 | 통합 후 판단과 근거 |
 | --- | --- |
-| P1 입력/왕복 | 문자열·숫자 0/99.999/100/후행0/null 허용, 음수/100초과/유효4자리 거절과 코드·필드 확인. 실제 adapter insert/update 뒤 JDBC와 domain 값 비교. |
-| P1 이전 행/이력 | V129 모든 기존 행/컬럼/null 및 checksum 보존, V130/V130.1/V131 3개 적용, 빈DB/validate/재실행0건 확인. |
-| P1 cached plan control | V130.1 projection2 × RC/RR, NEVER/threshold5/서버 준비문 예열, V131 후 0A000→25P02 및 rollback/새연결/autocommit 대조. 이 4건의 PASS는 실패 재현 성공이며 호환 성공이 아니다. |
-| P1 실제 정책 read | 부모 RuntimeJdbcPreparedStatementPolicy를 실제 Spring BPP로 등록한 Hikari, Spring transaction/connection binding, 동일 PID/prepare 증거, actual130.1→131 후100 조회 및 commit. projection2 × RC/RR 4건. |
-| P1 업무 원자성 | 선행 쓰기→DDL→읽기 복구→원래23505/25P02→Spring 경계23505 원인 전파→전체 rollback/동일 PID 재사용. RC/RR 2건. |
-| P1 old typed write | 실제 V130.1 metadata/field/parameter NUMERIC5,3 고정. INSERT/UPDATE × RC/RR에서 prepared 직접 실행과 production List<Query> batch를 별도 검증,100/99.999 commit 후 별도 연결 값 확인. |
-| N/A | 신규 HTTP/권한/retry 변경 없음. 전체 old binary/adapter 또는 보충 pool 연결 검증으로 확대 해석하지 않는다. |
+| code-review-ai-ai-review | PASS — 두 base 사이 제품 변경은 V131:2–3의 bid_notices.lower_bound_rate NUMERIC(6,3) 확장뿐. V132:2–6은 별도 두 purchase-item 테이블의 specification만 확장한다. parser/저장/조회/동일값 비교 Kotlin은 통합으로 변경되지 않았다. |
+| code-refactoring-refactor-clean | PASS — MAT-279의 변경된 production Kotlin 타입/함수는 여전히 공집합. V131의 하한율과 V132의 규격 저장 책임은 별도 migration에 유지되고 신규 결합/중복 책임 없음. |
+| mate-conventions-check | PASS — V131 다음 V132 순서, 기존 migration/nullable/생성물 수동 수정 없음. 기존 transaction·resource ownership 유지. 주석 정책 네 항목의 기존 판단 유지: V132 이유 주석 적합, production 함수 신규/의미 변경 없음. |
+| api-design-principles | N/A — HTTP/DTO/페이지/오류 계약 무변경. |
+| security-auditor | PASS — 합성 fixture와 기존 바인딩 유지. 권한·로그·외부 원문·공개 필드·재처리 변경 없음. V131 통합으로 새 입력/노출 경계가 생기지 않는다. |
+| qa-test-reviewer | PASS — 현재 실제 테스트 코드를 재검토했다. parser 전체 값, 실제 staging/final/query 왕복·갱신·반복 완료, 기존 2001자 실패와 전열 보존, nullable, 긴 값 및 재실행 0건 assertion 유지. scoped lint script는 세 테스트 파일 입력만 제한하고 테스트 filter/기대값을 바꾸지 않는다. |
 
-- QA 정적 검산: readRate는 매회 prepared statement를 닫고 server-prepared count를 검사. policy 직접 주입 없음. warm transaction 종료 후 별도 Flyway migration 및 같은 PID 재사용, commit 뒤 별도 JDBC 조회, 기본 실패의 무조건 assertion을 확인했다. old typed DML은 실제 최소 생성/binding 경계이며 provenance/전체 orchestration 검증을 대체하지 않는다. 추가 테스트 보강을 요구하는 결함은 정적 검토에서 발견하지 못했다.
-- 실행 전 migration test SHA256 `e8ed42463fd5b83cc84a1889ed0783de881c3351a5604a141b079b5bac0a9396`로 인계 해시 일치. V131 `6328e68e8372947d70988a7e99c5d3d5d7af0d36b921bcda885d54477a9ffc1b`, 부모 정책 `15869dec26df534629545bb8765fb4b87efd20c80c8e4a73819585d01fd81d63`.
-- 부모 정책/V130/V130.1은 git clean-filter를 적용한 repository blob 비교로 parent와 동일. raw checkout CRLF와 git LF 차이는 제품 변경이 아니다.
-- 독립 실행 명령: `DOCKER_HOST=unix:///Users/sanghoon/.orbstack/run/docker.sock .agents/bin/gradle-safe test --rerun --tests '*NaraBidNoticeListDisplayMetadataNormalizerTest' --tests '*BidNoticePersistenceAdapterTest' migrationTest --rerun --tests '*BidNoticeLowerBoundRateMigrationTest' --max-workers=1 -Pkotlin.daemon.jvmargs=-Xmx4g`.
-- 두 test task를 강제 실행해 기존 XML/UP-TO-DATE를 새 성공으로 재사용하지 않는다. 현재 실행 중이며 최종 결과는 다음 기록에서 확정한다.
+### 직접 확인한 실행 증거
+- `/private/tmp/mat279-v131-lint.log`: scoped ktlint 실제 실행, BUILD SUCCESSFUL 3s.
+- `/private/tmp/mat279-v131-test.log`: jooqCodegen/compileKotlin/compileTestKotlin/test/migrationTest 실행, BUILD SUCCESSFUL 1m 16s(7 executed, 2 up-to-date). codegen의 빈 DB에 1~132 적용 로그가 있으며 이는 upgrade 테스트 로그와 구분한다.
+- 현 XML: PostgreSQL 계약 24건(2026-10-27T01:11:12.745Z), parser 5건(01:11:43.354Z), migration 1건(01:11:46.149Z). 모두 failures/errors/skipped 0, failure/error node 없음. 한국 시각 10:11 실행 결과다.
+- V131→V132 근거: 실제 마지막 migration 목록 127/128/129/130/131/132, `<132` 최댓값 131. migration 테스트:21–29의 선택/reset 후 :64의 1건 migrate 및 :83의 재실행 0건 assertion이 통과했다. V131/V132 source와 build/resources/main의 SQL bytes도 일치한다. migration XML의 상세 Flyway 로그에 의존한 주장은 하지 않는다.
+- 생성된 jOOQ의 양쪽 SPECIFICATION은 String?/SQLDataType.CLOB 유지(BidNoticePurchaseItems.kt:139, BidNoticePurchaseItemStagingRows.kt:150). 실제 adapter 왕복 PASS와 함께 호환 확인.
+- 새 실패/새 검증 의문 없음: REVIEW에서 Gradle을 반복 실행하지 않았다. 제품/테스트 편집 및 Git/서버 mutation 없음.
 
+### 계약 대조 및 총괄 inspect 인계
+- done_when/risk_checks PASS(현 로컬 기반): 정규화 뒤 2000/2001/2791/다국어 전체 내용의 중간·최종 저장/조회, 갱신·재처리, 기존 데이터·nullable 보존. non_goals/allowed_files PASS: 타입 확장과 관련 테스트/계획 범위, 과거 재처리·권한·운영 배포·API/화면 변경 없음.
+- 이전 기록의 V131 미통합 검증 공백은 이번 로컬 통합 TEST/REVIEW로 해소했다. 과거 V130→V132 기록은 이력으로 보존한다.
+- 남은 gate: 실제 최신 dev 통합 및 base/MAT-279 전용 diff 재확인, 총괄 inspect full QC/coverage와 Wiki Update Check, Infra 실제 설치 대기 해소 및 MAT-277→278→279 순서의 PR/병합 판단. 현재 HEAD는 MAT-278 로컬 커밋이며 실제 dev 완료로 표현하지 않는다. 최종 base 변경 시 영향에 따라 재검증한다.
+- 잔여 위험: 실제 적용 환경의 DDL 잠금 대기/부하와 강제 중단 복구 미실험. 단일 migration의 원자성 정적 판단과 성공 후 재실행 검증을 강제 중단 복구 검증으로 확대하지 않는다. rollback은 확장 schema를 유지하는 application revert이며 축소/절단은 허용하지 않는다.
 
-### 최종 부모 통합본 독립 TEST 결과 — PASS (2026-10-27)
-- 위 독립 명령 BUILD SUCCESSFUL in 1m25s, exit0. 실제 test/migrationTest 실행 완료. 3 executed task는 compileTestKotlin/test/migrationTest이며 dependency 6개는 증분 결과를 사용했다.
-- 새 XML: test136 = normalizer44 + persistence68 + related5 + architecture19 (2026-10-27T10:46:10Z~10:46:39Z), migration16 (2026-10-27T10:46:58.304Z). 합계152, failures/errors/skipped 모두0. 이전 구현 XML과 생성 시각을 구분했다.
-- migration16 = 보존/빈DB2 + NEVER 재현 control4 + 실제 production policy Spring read4 + 일반23505 rollback2 + old typed writer4. NEVER의0A000→25P02 assertion PASS를 정책 호환 성공으로 합산 해석하지 않는다.
-- PASS 입력/데이터: 기존 parser 허용·거절 및 최신 update/null 왕복, V129 기존 전체 행과 이력, 실제130.1→131/빈DB/재실행 검증. old5,3 typed field/parameter를 쓰는 prepared INSERT/UPDATE 및 실제 List<Query> batch에서100/99.999를 commit 뒤 별도 연결로 확인.
-- PASS 정책/transaction: 실제 부모 BPP가 적용한 Hikari/Spring transaction에서 threshold5/server prepare/동일PID와 RC/RR/readOnly를 확인. DDL 뒤 조회/commit 정상. 일반23505는 Spring 경계까지 원인 유지,25P02와 선행 쓰기 전체 rollback 및 동일연결 재사용 확인.
-- PASS 원래 source 동일성: 이 독립 TEST는 테스트/제품 소스를 한 바이트도 편집하지 않았다. migration test 실행 전후 SHA256 `e8ed42463fd5b83cc84a1889ed0783de881c3351a5604a141b079b5bac0a9396` 동일. V131 `6328e68e8372947d70988a7e99c5d3d5d7af0d36b921bcda885d54477a9ffc1b`, inherited policy `15869dec26df534629545bb8765fb4b87efd20c80c8e4a73819585d01fd81d63`도 동일. 부모V130/V130.1/policy repository blob 동일 유지.
-- QA/self-audit PASS: 승인 matrix/범위/실제 DB와 framework/오류 전파/소스 동일성/실행 무결성 대조 완료. 추가 actionable finding 없음, 테스트 보강이나 제품 결함수정 없음. git diff --check 및 workflow check PASS. 이번 채팅 변경은 이 계획의 독립 matrix/결과 기록뿐이다.
-- 한계: 전체 old binary/전체 adapter orchestration/provenance 검증 아님. old typed DML은 하한율 관련 최소 fixture이며 단일 prepared와 batch 실행을 구분한다. 부모 pool 보충 연결 정책 검증을 이 child로 대체하지 않는다. 대용량 DDL lock 시간/실제 배포/운영 검증은 수행하지 않았다. V56 이전 populated100 경로는 승인상 제외.
-- ktlint는 이 독립 TEST에서 재실행하지 않았다(테스트 소스 변경 없음); 구현자의 ktlint PASS를 독립 실행 결과로 주장하지 않는다. 전체 QC는 총괄의 `.agents/bin/gradle-safe clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g`와 별도 REVIEW/CI/순차dev gate에 남긴다.
-- TEST READY. 미해결 FAIL 없음. 다른worktree/외부DB/서버 접근, commit/push/PR/merge, Linear 외부 변경 없음.
+## 실제 production DataSource 기반 V132 검증 준비 (2026-10-27)
 
+- 최신 사용자 승인에 따라 신구 동시 실행 호환을 검증한다. 중단 배포 스크립트/Infra 설치 prerequisite는 폐기됐으며 main/운영 배포는 금지한다. 기존 2026-10-27 최종 통합 계약이 과거 인계 기록보다 우선한다.
+- 이번 시작 HEAD는 `6450c397d50b643a4f5147431df1ccb2b9c64c37`이며 dirty 두 파일(이 계획, SpecificationMigrationTest)을 보존하며 편집했다. 부모 MAT-277/278 최종 통합본이 아니다. 이전 실행 PASS 및 기존 NEVER/candidate 증거를 이번 최종 기반 PASS로 승격하지 않는다.
+- 승인 기록: implement 재진입/refresh/check, strategy `mat279-production-datasource-preparation`, step `production-datasource-test`. 사용자 지시에 따라 이번 단계는 테스트/계획 편집과 정적 검토만 수행한다. Gradle/compile/format 실행은 하지 않는다.
+- 부모 worktree의 RuntimeJdbcPreparedStatementPolicy와 JdbcSchemaCompatibilityMigrationTest를 read-only 확인했다. 부모 파일을 복사하지 않았으며 테스트는 최종 통합 뒤 제공될 production 클래스에 직접 의존한다. 현재 worktree에 그 클래스가 없으므로 지금 컴파일 가능/통과를 주장하지 않는다.
+- baseline: 기존 NEVER에서 실제 V131→V132 뒤 staging READ COMMITTED / active READ COMMITTED / page readOnly REPEATABLE READ의 `0A000`→`25P02`, rollback 회복, 동일 PID, fresh/autocommit 및 긴 값 확인을 유지했다. 세 projection SQL을 공통 helper로 추출했다.
+- success 경로: PGConnection.autosave setter 후보 주입을 제거했다. AnnotationConfigApplicationContext가 실제 production BeanPostProcessor와 HikariDataSource를 관리하며, policy 적용 전 pool을 시작하지 않는다. pool 최대/최소 1로 두고 Spring DataSourceTransactionManager/TransactionTemplate/DataSourceUtils를 사용한다. 전체 application context 자동 설정 검증과 최초/교체 연결 정책 자체 검증은 부모 책임이다.
+- 실제 V131에서 6회 warming 및 정확한 SQL의 server prepare 존재를 확인하고, 다른 연결로 실제 V132를 적용한다. Flyway current 131→132와 실행 1건, 전후 같은 physical PID, prepareThreshold=5, CONSERVATIVE, 세 projection의 isolation/readOnly, 조회 성공 및 transaction 반환(실제 commit)을 assertion한다. connection 교체나 prepare 비활성화로 회피하지 않는다.
+- 긴 다국어 규격은 policy DataSource transaction으로 staging/final 두 열에 UPDATE·commit하고, 별도 연결의 전체 문자열 비교 및 같은 PID의 prepared 조회로 비절단 보존을 확인하도록 했다.
+- 일반 업무 오류: 같은 물리 연결의 writable RC/RR transaction에서 선행 audit INSERT → 실제 V132 → warmed query 복구 → 중복 PK `23505` → `25P02`를 확인하고 runtime 예외를 전파한다. transaction 밖에서 선행 INSERT 부재와 기존 행 보존을 확인한다. page projection의 성공 경로는 readOnly RR, 쓰기 rollback 검증만 writable RR로 분리한다.
 
-## 최종 부모 통합본 독립 REVIEW — PASS (2026-10-27)
-
-- 기준: HEAD `082cb4ed297d577840b2ca30fd4dfcc035c305c8`, parent `484c78d8fc315eef4db22f7ba204aa3bc6b57332`와 인계된 미커밋 migration test. Linear MAT-278 실제 계약/In Progress, 최신 승인 계획, 부모 대비 실제 diff, 관련 부모 코드, 실행 XML/로그를 직접 읽고 독립 판단했다. 과거 138건 리뷰를 현재 통합본의 검증으로 대체하지 않았다.
-- P0=0 / P1=0 / P2=0 / P3=0. actionable finding 없음. 반영/거절 처리표 N/A(수정 권고 대상 없음). REVIEW PASS, 총괄 inspect 인계 가능.
-
-| 필수 Skill 관점 | 독립 결론과 근거 |
+| 정적 self-audit | 판정 / 근거 |
 | --- | --- |
-| code-review-ai-ai-review | PASS — child 제품 diff는 V131 단일 NUMERIC(6,3) 확대뿐. 생성 BidNotices.kt:254의 BigDecimal?/NUMERIC(6,3), parser optionalPercentage의 0..100 및 stripTrailingZeros scale<=3, adapter 직접 binding 유지 확인. 부모의 실제 RuntimeJdbcPreparedStatementPolicy가 초기 Hikari 설정에 conservative를 넣고 child fixture가 이 BPP를 직접 등록함을 확인. |
-| code-refactoring-refactor-clean | PASS — child에서 변경된 production Kotlin 타입/함수는 공집합이므로 타입 전체 책임 재분류 N/A. SQL은 저장 폭, 부모 BPP는 연결 정책, parser는 입력 정책을 각각 소유한다. 테스트의 schema 준비/old read projection/old typed DML/policy context/transaction/관측 assertion 경계가 분리되어 있다. |
-| mate-conventions-check | PASS — 기존 migration 불변 및 새 V131, shared migration PostgreSQL·순차 migrationTest, Spring DataSourceUtils get/release와 context/statement/connection 종료를 확인. 10_code_comments 기준 새 production 함수 계약/흐름 N/A, SQL 이유 주석 PASS. 테스트 수명/정책을 제품에 복제하지 않음. |
-| api-design-principles | N/A — HTTP URI/DTO/오류 계약 변경 없음. |
-| security-auditor | PASS — 입력 정책/권한/비밀/외부 호출 변경 없음, synthetic fixture와 bind 사용. DB 자체의 0..100 CHECK는 추가하지 않는 승인 계약 유지. 23505를 복구 성공으로 삼키지 않으며 원인 전파 및 선행 쓰기 전체 rollback을 검증. V2/V56/V130/V130.1/부모 정책 blob이 parent와 동일함을 직접 비교. |
-| qa-test-reviewer | PASS — 실제 PostgreSQL16/pgJDBC42.7.10, 부모 BPP/Hikari/Spring transaction과 jOOQ DML을 사용. 숫자·오류·PID·server prepare·commit 이후 별도 연결 관측을 확인. control 실패와 호환 성공 분리, 모의 성공/skip/기대 완화 없음. |
+| 승인 계약·범위 | PASS(정적) — 테스트/계획 두 파일만 편집, SQL/parser/trim/null/제품 정책 무변경 |
+| 책임·의존 방향 | PASS(정적) — 부모 production BeanPostProcessor를 참조하고 테스트에서 정책 재구현/직접 autosave 주입 없음 |
+| 데이터·불변식 | PASS(정적) — 기존 migration 보존 assertion 유지, baseline 및 세 projection·양쪽 전체 문자열 비교 유지/추가 |
+| 실패·transaction·자원 | PASS(정적) — Spring transaction commit/rollback, 업무 오류 전파 및 선행 쓰기 rollback assertion, DataSourceUtils release와 context/pool close 범위 |
+| framework 계약 | 실행 대기 — 실제 부모 class API와 Spring 예시를 대조했으나 최종 부모 통합 및 실행 전 |
+| 함수 주석·유지보수 | N/A / PASS(정적) — production 함수 변경 없음; 테스트 helper로 projection 공유, 연결·DDL 역할 분리 |
+| 검증 무결성 | 실행 대기 — 이전 baseline/candidate 결과는 역사적 증거로 보존. 새 test/compile/ktlint 실행 PASS 없음 |
+| 잔여 gate | 부모 최종 통합 후 총괄 지시에 따라 focused 실행·독립 TEST/REVIEW·inspect 수행. 현재 상태는 편집 준비 완료이며 최종 구현/배포 PASS가 아니다. |
 
-### 호환성과 검증 무결성 근거
-- `BidNoticeLowerBoundRateMigrationTest.kt:96`: NEVER control은 projection2 × RC/RR 4건. V130.1에서 6회 예열, prepareThreshold5 및 pg_prepared_statements 증거, V131 뒤 0A000과 25P02, rollback/새 연결/autocommit 비교를 요구한다. 이 PASS는 실패 재현 성공이며 구버전 호환 성공이 아니다.
-- 같은 파일 `:148`, `:384`, `:425`, `:521`: production 정책 read4건은 실제 BPP를 적용한 pool의 같은 PID, 실제 server prepare, RC/RR/readOnly를 확인하고 V131 뒤 100 조회와 Spring transaction 정상 반환을 요구한다. 예열 transaction을 종료한 후 DDL을 적용하며, 새 연결로 교체해 실패를 숨기지 않는다. projection/join/bind 형태는 현재 부모의 findByBidNtceNoAndBidNtceOrd 및 findDetail/readFields와 대조했다.
-- 같은 파일 `:174`: 일반23505 rollback2건은 별도 synthetic 업무 테이블의 선행 쓰기 후 DDL/조회 복구를 수행하고, 중복 오류23505와 이후25P02, Spring 경계의 원인23505, 전체 rollback 및 같은 PID 재사용을 확인한다. DDL 대상 테이블의 잠금과 선행 쓰기가 충돌하지 않도록 분리한 이유도 타당하다.
-- 같은 파일 `:224`, `:300`, `:333`, `:339`: 실제 V130.1 metadata5,3과 old field/Query parameter5,3을 고정한다. INSERT/UPDATE × RC/RR에서 prepared 예열 후 같은 PID로 100.000 쓰기, commit 후 독립 JDBC 조회를 요구한다. production executeExactBatch와 동일한 List<Query> batch overload로 100/99.999를 별도 검증한다. 단일 prepared DML과 다중 쿼리 batch를 동일한 서버 준비문 경로라고 주장하지 않는다. 실제 adapter의 insert/onConflict 및 update identity/active/type/freshness 조건과 대조했다.
-- 같은 파일 `:42`, `:75`: V129→V130/V130.1/V131 3개 적용, 기존 행의 모든 기존 컬럼과 version/checksum 비교, 빈DB 및 재실행0건 확인. history의 numeric cast는 130.1을 안전하게 다루며 보존 assertion을 약화하지 않는다. 보존 검증 범위는 synthetic fixture이며 운영 데이터 전수 검증은 아니다.
-- 기존 parser/persistence 테스트 diff의 허용·거절·null 제거·JDBC/domain 수치 비교를 재확인했다. child 고유 경로는 plan/V131/테스트3개로 허용5파일에 일치한다.
-- 최신 독립 XML 직접 집계: normalizer44 + persistence68 + related5 + architecture19 = test136, migration16, 합계152; failures/errors/skipped 전부0. XML 시각 2026-10-27T10:46:10Z~10:46:58Z. `/private/tmp/mat278-final-independent-test.log`에서 test와 migrationTest 실제 실행 및 BUILD SUCCESSFUL in 1m25s 확인. `/private/tmp/mat278-integrated-ktlint.log`의 최종 ktlint BUILD SUCCESSFUL in 29s도 확인했다. 이 REVIEW는 Gradle을 재실행하지 않았다.
-- migration test SHA256 `e8ed42463fd5b83cc84a1889ed0783de881c3351a5604a141b079b5bac0a9396` 인계/실행본과 일치. generated mapping을 수동 편집하지 않았으며 부모 policy/V2/V56/V130/V130.1은 clean-filter 적용 blob으로 parent와 동일했다.
+Git stash/merge/commit/push/PR, 서버·운영 조치, 다른 worktree 변경 및 다른 채팅 메시지 발송은 수행하지 않았다.
 
-### 잔여 제약과 inspect 인계
-- READ/WRITE 호환성 결론은 정책을 배포한 최종 MAT-277 기반과 V130.1→V131에 한정한다. **277 정책 배포 → 278 → 279 순차 조건을 유지한다.** 어떤 old version이든 최종279를 한 번 배포하면 안전하다는 결론은 내리지 않는다.
-- 전체 old binary/전체 adapter/orchestration/provenance를 실행한 테스트가 아니다. old typed DML은 하한율 관련 최소 fixture이고 read는 부모 projection 재현이다. pool 보충 연결 검증은 부모 소유이며 이 child의 단일 연결 사례로 대체하지 않는다.
-- V56 이전 populated100 업그레이드는 승인상 지원 제외. 실제 대용량 DDL lock/rewrite 비용·배포 검증은 미측정이다. application revert 시 확대 스키마를 유지한다. 중단 배포 스크립트 설치/main·운영 배포는 금지 범위다.
-- 총괄은 최종 전체 QC/CI 및 순차 dev 배포 gate를 수행한다. 현재 REVIEW PASS를 full QC/배포 완료로 해석하지 않는다. 장기 문서 최종 판정은 inspect가 소유한다.
-- 실행 범위: review launcher/refresh/check 및 기존 승인에 따른 `mat278-final-parent-review-record` label/guard를 통과해 이 계획만 기록했다. 제품·테스트·부모정책·기존이력·다른worktree·서버·Git 상태·Linear 외부 변경 없음. 새로운 finding 수정 단계는 필요하지 않다.
+- 정적 확인 결과: 직접 autosave setter 없음, production policy 등록·세 SQLState·V131 snapshot·단일 pool 제한 확인. V132 SQL은 HEAD와 내용 일치. `git diff --check` PASS 및 변경 경로 두 파일 확인. 이 결과는 컴파일/실행/lint PASS가 아니다. 준비 단계만 완료하며 실제 검증은 총괄의 통합 후 지시를 기다린다.
+
+## 구버전 VARCHAR(2000) jOOQ 쓰기 경계 검증 준비 (2026-10-27)
+
+- 기존 근거의 한계: 이전 실제 adapter 검증은 V132 이후 생성된 String?/CLOB 필드 경로이며, 직전 production-policy 준비의 긴 값 쓰기는 JDBC setString이다. 따라서 둘 모두 구버전 VARCHAR(2000) jOOQ bind의 무절단 증거로 계산하지 않는다. 기존 baseline/candidate 및 정책 테스트 내용은 보존했다.
+- 소스 대조: 현재 로컬 source adapter staging INSERT는 모든 업무 필드를 set하고 onDuplicateKeyIgnore, active itemInsertQuery는 set 기반 INSERT, itemUpdateQuery는 id 및 deleted_at IS NULL 기반 UPDATE이며 실행은 dsl.batch(queries)다. 현재 build generated SPECIFICATION은 양쪽 모두 SQLDataType.CLOB이므로 옛 generated 필드를 직접 쓴 것으로 주장하지 않는다.
+- 신규 최소 사례 `migrate_oldVarcharFields_preservesLongInsertAndUpdateValues`: 실제 V131 snapshot의 JDBC/jOOQ Meta에서 public 두 테이블을 읽고 specification이 character varying/길이2000인지 assertion한다. 그 옛 Field.dataType으로 named Param과 Query를 구성하고 V132 후에도 객체를 유지한다. 최신 CLOB 필드를 대신 쓰거나 직접 VARCHAR cast SQL을 흉내 내지 않는다.
+- staging INSERT의 충돌 무시, active INSERT의 source/target 및 created/updated 컬럼, active UPDATE의 id/deleted_at 조건과 공통 업무 set 컬럼을 보존한다. staging UPDATE는 제품에 해당 writer가 없으므로 타입 경계 보충 검증이며 실제 제품 경로라고 주장하지 않는다. 필드 순서·생성 클래스 자체·전체 구버전 binary를 재현한 테스트는 아니다.
+- production 정책을 사용하는 기존 Spring/Hikari helper를 공유한다. V131에서 6회 DML 실행 후 정확한 SQL의 server-prepared 존재와 prepareThreshold5를 확인하고 commit한다. 실제 V132 1건 적용 후 동일 PID에서 기존 Query의 VARCHAR2000 Param을 2791자 한글 및 긴 다국어/개행/emoji로 다시 bind한다.
+- 각 값에 대해 직접 Query.execute(옛 타입의 prepared bind 경계) 및 제품과 같은 batch(queries).execute를 별도 transaction으로 실행한다. batch 구현이 JDBC bind를 쓴다는 추정은 하지 않는다. 두 실행 모두 각 테이블의 신규 INSERT 행과 기존 UPDATE 행을 별도 연결에서 조회해 전체 문자열 2개가 기대값과 일치하도록 확인한다. 이는 commit 후 값 보존 assertion이며 SQL 모양 일치만으로 통과하지 않는다.
+- 승인: strategy `mat279-old-varchar-dml-preparation`, step `old-varchar-dml`; 기존 승인된 두 파일만 편집. 부모 QC5와 독립된 준비 단계로 Gradle/compile/format/Git 명령·서버·다른 worktree·다른 채팅 메시지는 실행하지 않았다.
+
+| 정적 검토 | 결과 |
+| --- | --- |
+| 기존 증거 보존 | PASS(정적) — NEVER 읽기 baseline, production 정책 세 projection/rollback 준비 유지 |
+| 옛 타입 검출력 | PASS(설계 확인) — 실제 V131 메타데이터 길이2000 확인 및 같은 Query Param 유지; 현재 generated CLOB와 구분 |
+| DML/값/commit | PASS(설계 확인) — 원래 set/onConflict/active where 경계 대조, prepared execute와 제품 batch를 구분, 두 저장소 INSERT/UPDATE 전체 값 외부 조회 |
+| scope/책임 | PASS(정적) — 테스트/계획만 변경. production policy 구현·V132·parser/trim/null 불변 |
+| 실행·컴파일·lint | 미실행 — 부모 최종 통합과 총괄 실행 지시 후 확인 필요 |
+| 증명 한계 | metadata 기반 old datatype/DML 경계 회귀이며 whole old binary/old generated source 빌드 실행 증거가 아니다. 실행 전 호환성 PASS를 주장하지 않는다. |
+
+## 최종 부모 통합 IMPLEMENT 집중 검증 시작 (2026-10-27)
+
+- 총괄 전달 기반: parent `fb433958179e23083e70b5c3c96ecaea7a14d833` (최종277/130.1/JDBC정책 및 최종278/V131), child HEAD `e3e367edf5b3c654a799a5fb8b841aba424986d7`. RuntimeJdbcPreparedStatementPolicy가 현재 제품 소스에 존재함을 직접 확인했다.
+- 복원된 plan/migration test SHA256을 `/private/tmp/mat276-latest-parent-integration-20261027/manifest.json`의 279 두 항목과 비교해 모두 일치했다. shared stash는 읽거나 변경하지 않는다.
+- 기존 승인으로 strategy `mat279-final-parent-focused`, step `final-parent-focused`를 등록했다. 범위는 승인 5파일 내 최소 수정, scoped ktlint 후 소스 고정·컴파일·실제 집중 검증·self-audit다. 정책/기존 migration/다른 worktree/서버/Git 변경 없음.
+- 검증은 실제 V131→V132, NEVER 재현 control, production 정책의 세 warmed projection/동일 PID/server prepare/commit, 업무 오류 rollback, 옛 VARCHAR2000 metadata DML와 batch/긴 값 보존 및 기존 parser/adapter 계약을 포함한다. 이전 성공을 이번 결과로 간주하지 않는다.
+
+## 최종 부모 기반 IMPLEMENT 실행 결과 / self-audit (2026-10-27)
+
+현재 결과는 HEAD `e3e367edf5b3c654a799a5fb8b841aba424986d7`, parent `fb433958179e23083e70b5c3c96ecaea7a14d833` 기준이다. HEAD는 worktree의 Git 메타데이터 파일을 read-only로 직접 확인했다. Git 명령·stash·서버·다른 채팅 메시지 없이 현재 worktree의 공식 wrapper만 실행했다.
+
+### 실행과 최소 수정
+1. 허용된 세 테스트 파일에 scoped format(3s) 후 scoped lint를 실행했다. 별도 대용량 검증 사본은 만들지 않았다.
+2. 첫 집중 실행은 테스트 컴파일 실패(1m22s). 현재 jOOQ에 `DSL.param(name, value, dataType)` overload가 없어 타입 Param 생성 후 Query.bind로 초기값을 넣도록 수정했다. 제품·기대값 변경 없음.
+3. 복구 1회: compile/lint 통과, 실제 일반 test48 PASS. migration5 중 old datatype 1건은 입력 전 길이 assertion에서 2000 대신0으로 실패했다. `table.field(name, String.class)`가 metadata field를 coerce하면서 길이를 잃는 문제로 분류했다. 나머지 migration4(기존 데이터 보존, NEVER control, production 정책 조회, 업무 오류 rollback)는 통과했다.
+4. 복구 2회: 원래 metadata Field 자체를 반환하고 실제 Java String 타입을 assertion하는 `legacySpecification` helper로 수정했다. 길이2000 및 SQLState/내용 assertion은 유지했다. scoped lint·compileTestKotlin·migrationTest 실제 실행 **BUILD SUCCESSFUL 54s**, migration5 모두 PASS. 이후 테스트/제품 소스 추가 편집 없음.
+5. 일반 test는 migration helper만 수정한 뒤 중복 재실행하지 않았다. 통과한 parser/DB/Architecture 소스와 제품은 그대로이며, 마지막 변경의 영향 경계인 migration5 전체를 재실행했다.
+
+실제 명령(각 줄 앞 `DOCKER_HOST=unix:///Users/sanghoon/.orbstack/run/docker.sock`):
+```bash
+.agents/bin/gradle-safe --init-script /private/tmp/mat279-final-focused.gradle runKtlintFormatOverTestSourceSet --max-workers=1
+.agents/bin/gradle-safe --init-script /private/tmp/mat279-final-focused.gradle runKtlintCheckOverTestSourceSet test --rerun --tests '*NaraBidNoticePurchaseItemPayloadParserTest' --tests '*BidNoticePurchaseItemPostgresContractTest' migrationTest --rerun --tests '*BidNoticePurchaseItemSpecificationMigrationTest' -Pkotlin.daemon.jvmargs=-Xmx4g --max-workers=1
+.agents/bin/gradle-safe --init-script /private/tmp/mat279-final-focused.gradle runKtlintCheckOverTestSourceSet migrationTest --rerun --tests '*BidNoticePurchaseItemSpecificationMigrationTest' -Pkotlin.daemon.jvmargs=-Xmx4g --max-workers=1
+```
+
+- 일반 test XML: parser5 + PostgreSQL 계약24 + Architecture19 = **48건**, failure/error/skip0. 시각 2026-10-27T11:39:57Z~11:40:36Z(한국20:39~20:40). `/private/tmp/mat279-final-retry1.log`의 test 실제 실행 결과다. 같은 명령의 migration 실패와 구분한다.
+- 최종 migration XML: **5건**, failure/error/skip0, 2026-10-27T11:42:55.821Z(한국20:42). `/private/tmp/mat279-final-retry2.log`의 migrationTest 실제 실행/BUILD SUCCESSFUL 확인. focused 계약34건과 추가 Architecture19건으로 총53건이며, 서로 다른 재시도 결과를 중복 합산하지 않았다.
+- migration 실행 증거: 세 projection의 NEVER control은 실제 `0A000`→`25P02` 및 rollback 회복. production 정책 success3/업무오류3 경로는 같은 PID/server prepare/조회·commit 및 양쪽 긴 값 비교를 통과했다. 업무 오류는23505 전파,25P02, 선행 audit 쓰기 rollback과 기존 행 보존을 assertion한다. NEVER 자체의 업무 호환성을 PASS로 판정하지 않는다.
+- old datatype DML: actual V131 Meta의 VARCHAR2000 Field와 Param/Query를 그대로 보존하고 V132 이후 재bind했다. 양쪽 INSERT/UPDATE 직접 실행과 제품 batch 경로의2791자/다국어 전체 문자열을 commit 후 별도 연결에서 비교해 통과했다. staging UPDATE는 보충 검증, metadata 기반 회귀는 whole old binary 실행과 구분한다.
+- source hashes: `/private/tmp/mat279-final-test-hashes.json`의 테스트3/3 일치. `/private/tmp/mat279-final-parent-production-hashes.json`의 제품5/5(V130/V130.1/V131/V132/RuntimeJdbcPreparedStatementPolicy) 전후 일치. 부모 정책/기존 이력/이번 V132는 수정하지 않았다. 원문·비밀 fixture 추가 없음.
+
+| Self-audit area | 판정 / 근거 |
+| --- | --- |
+| Approved contract | PASS — V132 양쪽 TEXT 확장, 기존 parser 정규화/항목 계약, 실제 왕복/업그레이드/구버전 타입 쓰기 및 실제 정책 호환 검증 통과 |
+| Scope | PASS — 승인5파일 안의 계획·테스트 작업만 수행. 제품 추가 변경 없음, 부모 정책/이력 SHA256 유지 |
+| Responsibilities | PASS — 타입 확장 SQL, 정규화 parser, 부모 정책 BeanPostProcessor의 책임 유지; 테스트에서 정책 setter 재구현 없음 |
+| Dependency direction | PASS — 테스트가 통합된 production policy를 참조; 제품 의존성·계층/API 변경 없음 |
+| Data and invariants | PASS — nullable/기존 값/전열 보존, 긴 규격 전체 일치, 갱신/재처리, INSERT/UPDATE·batch commit 후 보존 검증 |
+| Failure and lifecycle | PASS — 실제 Spring transaction의 cached-plan 복구와 일반 업무 오류23505 전체 rollback을 구분. DataSourceUtils release 및 context/pool close. baseline 실패는 control |
+| External/framework contract | PASS — V131→V132 actual migration1건/current version, PgJDBC/실제 PostgreSQL, 실제 정책 Hikari와 동일PID/server prepare. metadata 길이2000 소실 테스트 오류를 고치고 원 필드 기반으로 실행 검증 |
+| Function documentation | N/A / PASS — 변경된 production 함수 목록은 공집합. 기존 comment-function-contract/rule-ownership/flow/audit 검토 유지, V132 이유 주석 불변. 테스트에는 metadata coerce 위험과 보충범위 이유를 기록 |
+| Maintainability | PASS — 공통 policy DataSource/조회/메타데이터 helper 사용. 실제 SQL/DML 형태를 확인한 좁은 회귀이며 외부 설정/제품 추상화 추가 없음 |
+| Validation integrity | PASS — scoped lint, 실제 test48/migration5, 기대값/engine 약화 없음. API/metadata 테스트 코드 오류 두 건을 최소 수정하고 해당 경계 전체 재실행. 소스 고정 후 hash 확인 |
+| Residual risk | 명시 — whole old binary 실행/실제 운영 규모 DDL 대기·부하·강제중단 복구는 증거 밖. 신규 부모 기반 독립 TEST/REVIEW 및 전체 QC/순차 dev 전달은 총괄 책임. 이번 구현 PASS가 PR·배포 승인은 아님 |
+
+미해결 구현 FAIL 없음. 최종 부모 기반 구현 집중 검증/self-audit 완료, 총괄의 독립 TEST/REVIEW 인계 가능. 부모277 실제 테스트 배포 확인 및278 dev/배포를 거친 뒤279 전달 순서를 유지하며 main/운영 배포·중단 배포 도구 설치는 수행하지 않는다.
+
+최종 테스트 SHA-256:
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticePurchaseItemSpecificationMigrationTest.kt`: `81a8bfb709847e2887e95eb6faf24401a1f09c31cec82f00543315735065e4f6`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticePurchaseItemPostgresContractTest.kt`: `91cf806f9948fd3f1ae6c721e5126881a6ca05292e05f601ab6bea21e19ce083`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/purchaseitem/parser/NaraBidNoticePurchaseItemPayloadParserTest.kt`: `6a012c17f176bb146add06be868b4f4156e206ca5a64831df9ca61ff830fb8f4`
+
+## 최종 부모 통합 Independent TEST matrix (2026-10-27)
+
+- 독립 기준: HEAD `e3e367edf5b3c654a799a5fb8b841aba424986d7`, parent `fb433958179e23083e70b5c3c96ecaea7a14d833`. 실제 Linear MAT-279 goal/done_when/risk_checks/범위를 다시 조회했고 In Progress 확인. child diff는 허용된 5파일, 고유 제품 변경은 V132 두 ALTER뿐이다.
+- test launcher/refresh/check 및 matrix `mat279-final-parent-independent`는 기존 사용자 일괄 승인에 근거해 기록했다. unit-testing-test-generate/spring-test-implementer/qa-test-reviewer를 직접 읽고 적용했다.
+
+| 위험 / 우선순위 | 독립 matrix와 실제 검증 경계 |
+| --- | --- |
+| P1 길이·정규화 | parser 2000/2001/2791/다국어·개행·emoji, trim/null/blank; 실제 adapter staging→final→query 전체 일치·갱신·반복 처리 |
+| P1 원본과 정규화 구분 | 기존 테스트는 normalized 값만 전체 비교. 합성 원본 JSON의 공백·내용 보존 assertion 부재를 QA 보강 대상으로 판정하여 같은 왕복 테스트에 전체 JSON 비교 추가 예정 |
+| P1 upgrade·보존 | 실제 V131 current 확인→V132 1건→132 current, nullable/전열/null/empty 보존 및 성공 후 재실행0. 기본 NEVER 0A000→25P02는 실패 재현 control |
+| P1 부모 정책·transaction | 실제 RuntimeJdbcPreparedStatementPolicy BeanPostProcessor + Spring 관리 Hikari + DataSourceTransactionManager. 6회 예열/매번 statement close/정확한 서버 준비문 확인, DDL 뒤 동일PID의 staging RC·active RC·page readOnly RR 조회/후속query/commit |
+| P1 일반 오류 전파 | RC 및 쓰기 RR에서 선행 audit INSERT→DDL→warm query 복구→23505→25P02→Spring rollback, 별도 연결로 선행 쓰기 부재·기존 행 유지 |
+| P1 old VARCHAR2000 | V131 실제 MetaField/String/length2000 검사→동일 Field 타입의 Param/Query 유지→V132 후2791자 한글·다국어 rebinding/direct execute/실제 batch(queries), 두 저장소 INSERT/UPDATE의 commit 후 전체 문자열 검사 |
+| P2 lifecycle·계층 | 기존 PostgreSQL 계약24 및 Architecture19 함께 확인 |
+| N/A | 새 HTTP/권한/외부 retry 계약 없음. whole old binary, 실제 부하/강제중단 복구는 이번 증거 범위 밖 |
+
+- API 수정 검산: 없는 DSL.param(name,value,dataType) 대신 DSL.param(name,dataType)+Query.bind 사용. 구버전 타입 assertion 유지.
+- MetaField 수정 검산: table.field(name,String.class)의 coerce를 제거하고 원본 field(name)를 반환한다. 실제 String 타입 및 길이2000/typeName assertion, migration 뒤 Param 길이2000 assertion을 유지하므로 oracle 약화가 아니다.
+- 소스 대조: staging INSERT onDuplicateKeyIgnore, final INSERT 및 id/deleted_at 조건 UPDATE, 업무 set 필드와 제품 dsl.batch(queries) 경계를 확인했다. staging UPDATE는 보충검증이며 old generated source/whole binary 실행을 주장하지 않는다.
+- 시작 시 전달된 제품5/5 및 테스트3/3 SHA-256 직접 재계산 일치. 기준 JSON은 기존 `/private/tmp/mat279-final-parent-production-hashes.json`, `/private/tmp/mat279-final-test-hashes.json`을 사용했다. 새 대용량 사본 없음.
+
+## 최종 부모 통합 Independent TEST 결과 / QA 검산 (2026-10-27)
+
+**판정: 승인된 현재 slice TEST PASS. 미해결 제품 finding 및 테스트 FAIL 없음.** 현재 HEAD는 `e3e367edf5b3c654a799a5fb8b841aba424986d7`, parent는 `fb433958179e23083e70b5c3c96ecaea7a14d833`이며 새 Git 변경은 수행하지 않았다.
+
+실제 repository-root 실행 명령:
+```bash
+DOCKER_HOST=unix:///Users/sanghoon/.orbstack/run/docker.sock .agents/bin/gradle-safe --init-script /private/tmp/mat279-final-focused.gradle runKtlintCheckOverTestSourceSet test --rerun --tests '*NaraBidNoticePurchaseItemPayloadParserTest' --tests '*BidNoticePurchaseItemPostgresContractTest' migrationTest --rerun --tests '*BidNoticePurchaseItemSpecificationMigrationTest' -Pkotlin.daemon.jvmargs=-Xmx4g --max-workers=1
+DOCKER_HOST=unix:///Users/sanghoon/.orbstack/run/docker.sock .agents/bin/gradle-safe --init-script /private/tmp/mat279-final-focused.gradle runKtlintCheckOverTestSourceSet test --rerun --tests '*BidNoticePurchaseItemPostgresContractTest' -Pkotlin.daemon.jvmargs=-Xmx4g --max-workers=1
+```
+
+- 첫 명령: `/private/tmp/mat279-final-independent-test.log`, BUILD SUCCESSFUL **1m34s**. test/migrationTest 실제 재실행. parser5 + PostgreSQL계약24 + migration5 + Architecture19 = **53건**, 실패/오류/skip0.
+- 첫 실행 JUnit XML 시각(UTC): PG계약 11:46:53.300, parser 11:47:32.004, Architecture 11:47:32.017, migration 11:47:55.887. migration5에는 전열보존, NEVER control, 부모 실제 정책 조회, 일반 업무오류 rollback, 옛 VARCHAR2000 DML/batch가 포함된다.
+- QA finding 해결: 기존 긴 규격 왕복 테스트는 normalized 내용만 비교하여 합성 원본 JSON의 공백 포함 전체 보존을 직접 입증하지 않았다. `BidNoticePurchaseItemPostgresContractTest.kt:1284`에 `sourcePort.findByProcessingJobId(jobId)?.payloadJson == payload` assertion **한 줄만** 추가했다. 반복 finalize/complete 이후 두 수집 라운드 모두 원본 전체 비교한다. 제품/API/설정 변경 없음.
+- 두 번째 명령은 이 assertion 보강의 영향 클래스만 재실행: `/private/tmp/mat279-final-independent-payload.log`, BUILD SUCCESSFUL **1m50s**. PostgreSQL24 + 자동 포함 Architecture19 =43건, 실패/오류/skip0. XML UTC 시각 PG11:49:46.667 / Architecture11:50:20.988. parser/migration은 그 사이 소스 변경이 없어 첫 실행 결과를 유지하며 중복 합산하지 않는다. test task 재실행으로 이전 parser XML은 현재 결과 디렉터리에서 대체됐지만 첫 실행에서 직접 읽은5건/0실패 근거를 여기에 보존한다.
+- scoped ktlint PASS(3파일 입력 한정, 두 번째는 변경으로 실제 실행), `git diff --check` PASS. 초기 compile/runtime 실패 없음. 모든 Gradle은 공용 wrapper/동일 OrbStack 주소 및 max-workers1 사용. 잠금/다른 JVM/container/서버에 개입하지 않았다.
+
+| 독립 검산 | 결과와 근거 |
+| --- | --- |
+| 계약·정규화·원본 | PASS — 2000/2001/2791·다국어 전체 내용, trim/blank/null, 실제 왕복/갱신/멱등성 및 합성 JSON 원본 전체 비교 |
+| V131→V132 | PASS — actual current131→migrate1→current132, nullable/기존 전열 보존/재실행0. child 제품 diff는 V132만 |
+| 실제 부모 Spring/Hikari 정책 | PASS(해당 경계) — 실제 BeanPostProcessor를 등록한 Spring context, single Hikari pool, DataSourceTransactionManager 사용. stagingRC/activeRC/page readOnlyRR에서6회 예열 및 정확한 서버준비 SQL 확인, 별도DDL 이후 동일PID 조회/후속query/commit |
+| 실패 전파와 rollback | PASS — 선행 audit 쓰기 뒤 cached-plan 회복, 일반23505 전파 및25P02 확인, Spring rollback 후 별도 연결에서 선행 행 부재·기존행 유지. RR 업무오류 실험은 쓰기RR이며 읽기전용RR 성공 실험과 구분 |
+| NEVER baseline | 재현 control — 3경로 모두0A000→25P02 유지. rollback 후 회복을 NEVER의 무중단 호환성PASS로 해석하지 않음 |
+| 옛 VARCHAR2000 oracle | PASS — 실제 V131 원본 MetaField/String/길이2000/typeName 검증, 그 타입 Param·Query 유지 및 V132 후 Param길이2000 검증. Param 생성 API·MetaField coerce 수정은 기대값 약화가 아님 |
+| 옛 타입 쓰기 | PASS — 같은PID/예열 Query로2791한글·다국어 direct execute 및 실제 batch(queries), 양쪽 INSERT/UPDATE commit 후 별도조회 전체 문자열2개씩 일치. stagingUPDATE는 보충경계이며 제품writer라고 주장하지 않음 |
+| 스킬 QA/검증 무결성 | PASS — 실제DB·정책·transaction 사용, expected값 축소/engine/filter 우회 없음. 새 finding1건은 assertion 한 줄과 영향클래스 재실행으로 해소 |
+| 범위·동일성 | PASS — 이 TEST 턴 편집은 계획과 PostgreSQL 테스트 assertion 한 줄. 기존 implement의 migration테스트 변경 보존. 제품5/5 및 migration/parser SHA 유지 |
+
+검증 범위의 한계: Spring 관리 production policy/Hikari와 실제 JDBC transaction의 좁은 통합 검증이며 전체 서비스 진입부터의 E2E는 아니다. old datatype 검증은 실제 V131 MetaField/Param/Query 및 batch 경계이며 whole old binary/old generated source 빌드 실행은 아니다. 실제 운영 규모 DDL 잠금·부하·강제중단 복구는 미검증이다. 이 한계는 기존 승인 matrix와 일치한다.
+
+잔여 gate: 별도 독립 REVIEW, 총괄 inspect full QC/coverage·Wiki Update Check·CI·최신dev/base 확인, MAT-277→278→279 순차dev 전달 및 선행 정책 배포 확인. 중단배포도구 설치/main·운영배포/과거재처리 금지 유지. 이 채팅은 commit/push/PR/merge/서버/외부 상태 변경을 수행하지 않았다.
+
+최종 파일 SHA-256 (직접 재계산):
+- `mate-api/src/main/resources/db/migration/V132__purchase_item_specification_text.sql`: `3ba28c9d8f9129adc6b74bb65d3f0738493702dd4ac19ab28220f37c65931ab5` — 기존 구현 검증과 동일.
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/runtime/RuntimeJdbcPreparedStatementPolicy.kt`: `15869dec26df534629545bb8765fb4b87efd20c80c8e4a73819585d01fd81d63` — 기존 구현 검증과 동일.
+- `mate-api/src/main/resources/db/migration/V130_1__bid_notice_contract_method_detail_provenance.sql`: `95b9904b1114ea2e0c3028aa67e9233a86ba2181b947ab8df8d3704e857ed343` — 기존 구현 검증과 동일.
+- `mate-api/src/main/resources/db/migration/V130__bid_notice_contract_method_details.sql`: `59b32c88188b60abdb481525e865b5740d060d65de4232fbe8cdb74755931890` — 기존 구현 검증과 동일.
+- `mate-api/src/main/resources/db/migration/V131__widen_bid_notice_lower_bound_rate.sql`: `6328e68e8372947d70988a7e99c5d3d5d7af0d36b921bcda885d54477a9ffc1b` — 기존 구현 검증과 동일.
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticePurchaseItemSpecificationMigrationTest.kt`: `81a8bfb709847e2887e95eb6faf24401a1f09c31cec82f00543315735065e4f6` — 기존 구현 검증과 동일.
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticePurchaseItemPostgresContractTest.kt`: `1ba369e2fcb5bdc0b911ea4931dc954de0787290e8630f6853562cb2409117d9` — TEST의 원본 JSON assertion 한 줄 보강 후 새 값.
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/purchaseitem/parser/NaraBidNoticePurchaseItemPayloadParserTest.kt`: `6a012c17f176bb146add06be868b4f4156e206ca5a64831df9ca61ff830fb8f4` — 기존 구현 검증과 동일.
+
+
+## 최종 부모 통합 Independent REVIEW (2026-10-27)
+
+**제품/테스트 REVIEW PASS. P0/P1/P2/P3 actionable 제품 finding 0건. 임시 QC supervisor는 별도 P2 1건 미해결이며 제품 PASS와 분리한다.**
+
+- 실제 HEAD `e3e367edf5b3c654a799a5fb8b841aba424986d7`, parent `fb433958179e23083e70b5c3c96ecaea7a14d833`. parent 대비 working tree 전체 child diff는 승인5파일(계획/V132/테스트3)이다. HEAD 이후 migration 테스트와 원본 JSON assertion 보강까지 검토 대상에 포함했다.
+- review launcher/refresh/check 및 필수6 Skill을 직접 재확인했다. 기록 label `mat279-final-parent-review-record` 승인/guard 후 계획만 추가한다. 제품/테스트/부모정책/이력/Git/서버/임시 launcher 수정·실행 없음. Gradle 재실행 및 대용량 사본 생성 없음.
+- 계약은 이 채팅에서 앞서 직접 조회한 Linear MAT-279 goal/done_when/non_goals/risk_checks와 현재 승인 계획을 대조했다. 이번 Linear 재조회는 connector의 link_id 요구 오류로 실패했으므로 최신 외부 상태를 확인했다고 주장하지 않는다.
+
+| 필수 관점 | 독립 판단 / 실제 코드 근거 |
+| --- | --- |
+| code-review-ai-ai-review | PASS — 고유 제품 변경 V132:2–6 두 ALTER뿐. V130/130.1/V131/production policy는 parent 소유이며 child 변경 없음. migration 테스트:575–596에서 actual131→132/1건 확인. 같은 PID/서버 준비문/후속 query/commit, 업무 오류23505 전파와 rollback 검증을 아래 근거로 확인. |
+| code-refactoring-refactor-clean | PASS — 변경된 production Kotlin 타입/함수 공집합. 두 저장 열의 타입 확장은 SQL, 정규화는 parser, writer/query는 adapter, cached-plan 복구 설정은 부모 policy가 소유. 테스트 helper는 pool/transaction 수명, SQL projection, 옛 metadata DML, 결과 비교로 구분되며 제품 책임 이동 없음. |
+| mate-conventions-check | PASS — 새 migration만 추가, nullable/기존 이력 불변. Spring 관리 실제 policy/Hikari 및 DataSourceTransactionManager, DataSourceUtils release(:563–572), context close(:540–560), shared migration snapshot 사용. comment-function-contract/rule-ownership/flow/audit의 기존 검토 유지: 신규 production 함수 없음, V132 이유 주석 적합. |
+| api-design-principles | N/A — URI/DTO/페이지/오류 HTTP 계약 무변경. |
+| security-auditor | PASS — synthetic fixture만 사용, 원본/비밀 신규 노출 및 권한/외부 호출 변경 없음. 실제 jOOQ 바인딩·기존 저장 소유권 유지. 업무 오류를 삼키지 않는 assertion 확인. |
+| qa-test-reviewer | PASS — 값 길이만이 아닌 전체 문자열/원본 JSON 비교. 현실 DB/정책/transaction과 반례 control 사용. Param API 및 MetaField 수정은 타입/길이/내용 기대값 약화가 아니다. 실행 증거 범위와 한계는 아래처럼 제한한다. |
+
+### 검출력과 실행 증거
+- parser 테스트:100–124는 2000/2001/2791/다국어·개행·emoji와 trim/null/blank 전체 값 검사. PostgresContractTest:1211 이후 실제 source→staging→final→query 두 수집 라운드/갱신/반복 finalize·complete 및 4행 검증; :1284는 원본 JSON 전체 비교로 앞뒤 공백까지 보존한다.
+- migration:36–108은 이전 VARCHAR2000 실패 반례, 기존 SELECT * 전열 보존·nullable·긴 값·재실행0을 확인한다. V130.1/V131/V132의 소스와 build/resources/main bytes 일치 확인.
+- warmed projection: staging/active/page SQL(:301–341)을 실제 adapter의 findStagingByTarget/findActiveItemsByNotice/page select와 대조했다. :599–624는 매번 PreparedStatement를 닫고 정확한 SQL의 pg_prepared_statements 존재를 확인한다. :450–462는 6회 예열/prepareThreshold5/autosave CONSERVATIVE/동일PID를 확인한다. staging·active RC 및 page readOnly RR 성공 후 query/commit 검증이며 whole service E2E는 아니다.
+- 업무 오류(:463–489): 별도 audit 선행 쓰기→DDL→cached query 회복→23505→25P02→Spring rollback, 별도 연결에서 선행 쓰기 부재/기존 audit 보존. page 오류 실험은 쓰기 RR이고 성공 실험의 readOnly RR과 구분한다.
+- NEVER(:344–420)는 0A000→25P02 재현/rollback 후 회복 control이다. 로그의 queryAndCommit=PASS는 명시적 rollback 이후 성공이며 NEVER 무중단 호환성을 뜻하지 않는다.
+- 옛 타입(:130–298): V131 실제 MetaField의 String/typeName/length2000 및 migration 뒤 동일 Query Param 길이2000 유지. DSL.param(name,dataType)+Query.bind는 현재 API로 동일 타입에 값을 넣는 수정이다. legacySpecification(:202–207)는 coerce로 길이 소실을 막고 원본 metadata Field를 반환하며 String assertion을 추가한다. 2000 assertion을 제거하거나 현재 CLOB로 바꾸지 않았다.
+- 옛 DML은 실제 writer의 set/onDuplicateKeyIgnore/active id+deleted_at 조건을 대조했다. 동일 Query의 직접 execute와 실제 batch(queries).execute를 각각 실행해 두 테이블 INSERT/UPDATE 후 별도 연결에서 2791한글·다국어 전체 값을 비교(:285–298). staging UPDATE는 보충 경계이고 whole old binary/old generated source 실행은 아니다.
+- 현재 XML 직접 확인: PG24(11:49:46.667Z), Architecture19(11:50:20.988Z), migration5(11:47:55.887Z), 모두 failure/error/skip0. migration XML에서 세 success/세 businessFailure 및 NEVER control 로그도 직접 확인했다.
+- 첫 `/private/tmp/mat279-final-independent-test.log`는 test/migrationTest 실제 실행 및 BUILD SUCCESSFUL 1m34s, 영향 재실행 `/private/tmp/mat279-final-independent-payload.log`는 test 실행 및 BUILD SUCCESSFUL 1m50s 확인. 첫 실행 parser5 XML은 후속 test task가 대체했으므로 이번 REVIEW가 그 XML을 직접 읽었다고 주장하지 않는다. parser5/총53은 독립 TEST의 당시 직접 확인 기록과 첫 성공 로그·불변 parser hash에 근거하며, 현재 직접 읽은48건 XML과 구분한다. 53과43은 중복 실행 집계이며 합산 unique 건수가 아니다.
+- scoped lint init script는 승인된 세 파일 lint 입력만 제한. assertion/filter/engine 약화 없음. 새 제품 실패/검증 의문이 없어 Gradle 반복 실행하지 않았다.
+
+### 별도 임시 supervisor 읽기 전용 검토
+제품5파일 diff에 포함되지 않는 `/private/tmp/mat279-full-qc-supervisor.py`만 읽었다. 실행/수정하지 않았다.
+
+| ID / severity | 위치 / 영향·근거 / 권고 / 처리 |
+| --- | --- |
+| QC-SUP-1 / P2 | :38–40 및 :47–50. Popen 성공 후 save('running')에서 파일 생성/쓰기/fsync/replace 오류가 발생하면 child.wait에 도달하지 않고 외부 except로 빠져 감독자가 종료된다. 자식은 자동 종료되지 않아 감독자만 사라지고 최종 종료 코드가 누락될 수 있다. error 상태도 gatePid를 보존하지 않는다. 자식을 얻은 뒤 상태 기록 실패와 무관하게 wait를 수행하도록 try/finally 또는 독립 오류 처리를 두고, gatePid/최종 종료 코드를 보존하도록 권고한다. kill·lock 우회·자동 재시도는 추가하지 않는다. 미수정/총괄 처리 판단 대기. |
+
+- 정상 경로 확인: ROOT/명령/DOCKER_HOST 고정, shell=False argv, O_EXCL+O_NOFOLLOW 영구 claim으로 중복 실행 거절, LOG 'x' 생성, 공식 gradle-safe 1회 호출, child.wait, 작은 JSON 상태 atomic replace. global gate override/unlock/kill/실패 자동 재시도 없음. claim은 실패에도 남으므로 실패 뒤 자동 재실행하지 않는다.
+- detached session 생성은 이 파일 안에 없고 호출자의 launch 책임이다. 이 리뷰는 실제 detached 실행 생존성 검증이 아니다. 완료 상태의 exitCode를 확인해야 하며 supervisor 프로세스 종료0만 QC 성공으로 해석하면 안 된다.
+
+### 계약 / 인계 / 남은 제한
+- done_when/risk_checks: 현재 좁은 계약의 긴 규격 전체 저장·조회/원본·정규화/기존값·nullable/갱신·멱등성과 부모 policy 경계 TEST/REVIEW PASS. allowed_files/non_goals PASS. 제품 finding 처리표 없음; QA 원본 assertion 보강은 이미 반영 및 영향 검증 완료. 임시 QC-SUP-1은 별도 미해결이다.
+- 전체 QC/coverage/Wiki Update Check/CI 및 실제 최신 dev 기준 child diff 확인은 총괄 inspect 소유다. MAT-277 선행 policy 실제 테스트 배포 완료/readiness200UP/Flyway130.1, MAT-278 PR124 CI 진행 중은 총괄 전달 상태이며 이번 REVIEW가 서버/CI를 재조회한 결과가 아니다. 278 완료 전 279 병합 불가 및 277→278→279 순서 유지.
+- whole old binary, 실제 운영 규모 DDL 잠금·부하·강제중단 복구, 279 일괄 배포 안전성은 주장하지 않는다. rollback은 확장 schema를 유지하는 application revert다. 중단배포도구 설치/main·운영배포/과거재처리 제외. 이전 기록의 Infra 설치 대기는 최신 지시의 선행 policy 배포 순서로 대체하며 중단배포도구 설치를 새 gate로 요구하지 않는다.
+
+직접 재계산한 검토 대상 SHA-256:
+- `mate-api/src/main/resources/db/migration/V130__bid_notice_contract_method_details.sql`: `59b32c88188b60abdb481525e865b5740d060d65de4232fbe8cdb74755931890`
+- `mate-api/src/main/resources/db/migration/V130_1__bid_notice_contract_method_detail_provenance.sql`: `95b9904b1114ea2e0c3028aa67e9233a86ba2181b947ab8df8d3704e857ed343`
+- `mate-api/src/main/resources/db/migration/V131__widen_bid_notice_lower_bound_rate.sql`: `6328e68e8372947d70988a7e99c5d3d5d7af0d36b921bcda885d54477a9ffc1b`
+- `mate-api/src/main/resources/db/migration/V132__purchase_item_specification_text.sql`: `3ba28c9d8f9129adc6b74bb65d3f0738493702dd4ac19ab28220f37c65931ab5`
+- `mate-api/src/main/java/kr/co/mate/mate_api/global/config/runtime/RuntimeJdbcPreparedStatementPolicy.kt`: `15869dec26df534629545bb8765fb4b87efd20c80c8e4a73819585d01fd81d63`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticePurchaseItemSpecificationMigrationTest.kt`: `81a8bfb709847e2887e95eb6faf24401a1f09c31cec82f00543315735065e4f6`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticePurchaseItemPostgresContractTest.kt`: `1ba369e2fcb5bdc0b911ea4931dc954de0787290e8630f6853562cb2409117d9`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/purchaseitem/parser/NaraBidNoticePurchaseItemPayloadParserTest.kt`: `6a012c17f176bb146add06be868b4f4156e206ca5a64831df9ca61ff830fb8f4`
+- `/private/tmp/mat279-full-qc-supervisor.py`: `b98d559f725d4e00b91d2f6c513277e30be0a774721af46cc88c656bc3d6f219`
