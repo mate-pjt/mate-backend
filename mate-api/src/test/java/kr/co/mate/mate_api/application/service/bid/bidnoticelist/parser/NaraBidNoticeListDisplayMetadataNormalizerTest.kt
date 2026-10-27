@@ -5,7 +5,9 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EmptySource
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.NullSource
 import org.junit.jupiter.params.provider.ValueSource
 import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
@@ -191,6 +193,49 @@ class NaraBidNoticeListDisplayMetadataNormalizerTest {
         result as NaraBidNoticeListDisplayMetadataNormalizer.Result.Failure
         assertThat(result.errorCode).isEqualTo(NaraBidNoticeListParseErrorCode.INVALID_NOTICE_NAME)
         assertThat(result.field).isEqualTo("bidNtceNm")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["0", "99.999", "100", "100.0", "100.000", "100.0000", "87.745000"])
+    @DisplayName("하한율 경계값과 후행 0은 숫자와 문자열 입력 모두 값 손실 없이 허용한다")
+    fun normalize_validLowerBoundRate_preservesValue(raw: String) {
+        val items =
+            listOf(
+                contractItem("일반경쟁").put("sucsfbidLwltRate", raw),
+                contractItem("일반경쟁").put("sucsfbidLwltRate", raw.toBigDecimal()),
+            )
+        items.forEach { item ->
+            val result = normalizer.normalize(item) as NaraBidNoticeListDisplayMetadataNormalizer.Result.Success
+            assertThat(result.lowerBoundRate).isEqualByComparingTo(raw)
+        }
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @EmptySource
+    @ValueSource(strings = ["   "])
+    @DisplayName("하한율 null과 빈 문자열은 값 없음으로 유지한다")
+    fun normalize_absentLowerBoundRate_returnsNull(raw: String?) {
+        val result =
+            normalizer.normalize(contractItem("일반경쟁").put("sucsfbidLwltRate", raw))
+                as NaraBidNoticeListDisplayMetadataNormalizer.Result.Success
+        assertThat(result.lowerBoundRate).isNull()
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["-0.001", "100.001", "99.9999", "0.0001"])
+    @DisplayName("저장 폭 확대 뒤에도 음수와 100 초과 및 유효 소수 네 자리는 거절한다")
+    fun normalize_outOfRangeOrScaleLowerBoundRate_rejects(raw: String) {
+        val items =
+            listOf(
+                contractItem("일반경쟁").put("sucsfbidLwltRate", raw),
+                contractItem("일반경쟁").put("sucsfbidLwltRate", raw.toBigDecimal()),
+            )
+        items.forEach { item ->
+            val result = normalizer.normalize(item) as NaraBidNoticeListDisplayMetadataNormalizer.Result.Failure
+            assertThat(result.errorCode).isEqualTo(NaraBidNoticeListParseErrorCode.INVALID_LOWER_BOUND_RATE)
+            assertThat(result.field).isEqualTo("sucsfbidLwltRate")
+        }
     }
 
     @Test
