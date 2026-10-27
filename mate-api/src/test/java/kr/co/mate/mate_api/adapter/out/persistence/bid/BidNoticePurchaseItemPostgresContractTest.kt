@@ -40,6 +40,7 @@ import kr.co.mate.mate_api.application.port.out.bid.purchaseitem.command.Purchas
 import kr.co.mate.mate_api.application.service.bid.purchaseitem.BidNoticePurchaseItemManualTriggerCoordinator
 import kr.co.mate.mate_api.application.service.bid.purchaseitem.BidNoticePurchaseItemManualTriggerTransaction
 import kr.co.mate.mate_api.application.service.bid.purchaseitem.BidNoticePurchaseItemRequestKey
+import kr.co.mate.mate_api.application.service.bid.purchaseitem.parser.NaraBidNoticePurchaseItemPayloadParser
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticePurchaseItemManualTriggerStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
@@ -1204,6 +1205,89 @@ class BidNoticePurchaseItemPostgresContractTest {
         } finally {
             jdbc.execute("DROP TRIGGER IF EXISTS reject_purchase_item_section_for_test ON bid_notice_purchase_item_section_states")
             jdbc.execute("DROP FUNCTION IF EXISTS reject_purchase_item_section_for_test()")
+        }
+    }
+
+    @Test
+    @DisplayName("긴 규격은 파싱부터 중간 저장과 최종 조회까지 보존되고 갱신·재처리해도 중복되지 않는다")
+    fun complete_longSpecifications_preservesRoundTripAndUpdates() {
+        val noticeId = insertNotice("MAT279-SPEC", AT)
+        val specifications = listOf("x".repeat(2000), "y".repeat(2001), "z".repeat(2791), "규격 日本語 café 🔧\n".repeat(300).trim())
+        val rounds = listOf(specifications, specifications.map { "$it 변경" })
+        rounds.forEachIndexed { round, expected ->
+            val target = createManualTarget("specification-$round", noticeId)
+            val record = collectionPort.findTargetForUpdate(target.targetId)!!
+            val requestKey = BidNoticePurchaseItemRequestKey.page(record.directRequestKey, 1)
+            collectionPort.acceptDirectPage(
+                PurchaseItemDirectPageCommand(target.runId, target.targetId, BidType.GOODS, requestKey, 1, 1, AT),
+            )
+            val mapper = JsonMapper.builder().build()
+            val items = mapper.createArrayNode()
+            expected.forEachIndexed { index, specification ->
+                items.add(
+                    mapper
+                        .createObjectNode()
+                        .put("bidNtceNo", record.bidNtceNo)
+                        .put("bidNtceOrd", record.bidNtceOrd)
+                        .put("bidClsfcNo", "A")
+                        .put("prdctSno", index + 1)
+                        .put("prdctSpecNm", "  $specification  "),
+                )
+            }
+            val payload = mapper.readTree("""{"response":{"body":{"items":{"item":$items}}}}""")
+            val parsed =
+                NaraBidNoticePurchaseItemPayloadParser().parse(
+                    payload,
+                    BidType.GOODS,
+                    NaraBidNoticeQueryType.BID_NOTICE_NO,
+                    listOf(record),
+                    target.targetId,
+                )
+            assertThat(parsed.failures).isEmpty()
+            assertThat(parsed.rows.map { it.specification }).containsExactlyElementsOf(expected)
+            val jobId = insertJob(target.runId, requestKey, "PURCHASE_ITEM", "PURCHASE_ITEM", "GOODS", "BID_NOTICE_NO", 4, 4, 0)
+            val saved =
+                sourcePort.insert(
+                    PurchaseItemSourcePayloadInsertCommand(
+                        jobId,
+                        requestKey,
+                        "NARA",
+                        "getBidPblancListInfoThngPurchsObjPrdct",
+                        "MANUAL_REPAIR",
+                        mapper.readTree("{}"),
+                        payload,
+                        AT,
+                        target.runId,
+                        BidType.GOODS,
+                        NaraBidNoticeQueryType.BID_NOTICE_NO,
+                        1,
+                        target.targetId,
+                        1,
+                        4,
+                        AT,
+                        null,
+                    ),
+                )
+            val command = PurchaseItemFinalizeCommand(saved.id, AT.plusMinutes(1), parsed.rows, emptyList(), 0, target.targetId)
+            repeat(2) {
+                assertThat(sourcePort.finalize(command).succeededCount).isEqualTo(4)
+            }
+            assertThat(
+                jdbc.queryForList(
+                    "SELECT specification FROM bid_notice_purchase_item_staging_rows WHERE source_payload_id=? ORDER BY source_item_index",
+                    String::class.java,
+                    saved.id,
+                ),
+            ).containsExactlyElementsOf(expected)
+            complete(target.runId)
+            complete(target.runId)
+            val section = queryPort.find(BidNoticePurchaseItemSectionReadQuery(noticeId, BidType.GOODS, null, 0, 10))!!
+            assertThat(section.totalElements).isEqualTo(4)
+            assertThat(section.items.map { it.specification }).containsExactlyElementsOf(expected)
+            assertThat(
+                jdbc.queryForObject("SELECT count(*) FROM bid_notice_purchase_items WHERE bid_notice_id=?", Int::class.java, noticeId),
+            ).isEqualTo(4)
+            jdbc.update("UPDATE bid_notices SET source_version_at=source_version_at + interval '1 hour' WHERE id=?", noticeId)
         }
     }
 

@@ -97,5 +97,29 @@ class NaraBidNoticePurchaseItemPayloadParserTest {
         }.isInstanceOf(PurchaseItemEnvelopeException::class.java)
     }
 
+    @Test
+    @DisplayName("규격의 길이와 다국어 내용은 보존하고 기존 앞뒤 공백과 빈값 정규화만 적용한다")
+    fun parse_specificationBoundaries_preservesNormalizedContents() {
+        val values = listOf("x".repeat(2000), "x".repeat(2001), "x".repeat(2791), "규격 日本語 café 🔧\n".repeat(300))
+        (values.map { "  $it  " } + listOf(null, "", " \t\n ")).forEach { input ->
+            val item =
+                mapper
+                    .createObjectNode()
+                    .put("bidNtceNo", target.bidNtceNo)
+                    .put("bidNtceOrd", target.bidNtceOrd)
+                    .put("bidClsfcNo", "1")
+                    .put("prdctSno", "1")
+            if (input == null) item.putNull("prdctSpecNm") else item.put("prdctSpecNm", input)
+            val payload = json("""{"response":{"body":{"items":{"item":$item}}}}""")
+
+            val result = parser.parse(payload, BidType.GOODS, NaraBidNoticeQueryType.BID_NOTICE_NO, listOf(target), target.id)
+
+            assertThat(result.failures).isEmpty()
+            assertThat(result.excludedCount).isZero()
+            assertThat(result.itemCount).isEqualTo(1)
+            assertThat(result.rows.single().specification).isEqualTo(input?.trim()?.takeIf { it.isNotEmpty() })
+        }
+    }
+
     private fun json(value: String) = mapper.readTree(value)
 }
