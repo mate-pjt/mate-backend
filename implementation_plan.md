@@ -42,6 +42,8 @@ parent_issue: MAT-109
 - `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/nara/BidNoticeBaseAmountContractMigrationTest.kt`
 - `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/classification/BidNoticeClassificationCanonicalPersistenceTest.kt`
 - `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bid/BidNoticeQueryPersistenceAdapterTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/adapter/out/persistence/bidresult/BidNoticeResultPublicQueryPersistenceAdapterTest.kt`
+- `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/adminnotice/AdminBidNoticeListRowProjectorTest.kt`
 - `mate-api/src/test/java/kr/co/mate/mate_api/application/service/bid/baseamount/BidNoticeBaseAmountSourcePayloadIntegrationTest.kt`
 - `implementation_plan.md`
 
@@ -66,5 +68,6 @@ DOCKER_HOST=unix:///Users/sanghoon/.orbstack/run/docker.sock .agents/bin/gradle-
 - 독립 리뷰에서 선행 수신 회복 테스트의 run 시작 시각이 공고 생성보다 앞선 fixture 오류를 지적했다. 새 시나리오는 WINDOW 수신 → 실제 공고 upsert → 첫 재확인 실행·정상 0건 수신 → 다음 재확인 실행·금액 수신 순서로 시각을 맞췄다. 기존 테스트의 run 기본 시각은 보존했다. 수정 후 `BidNoticeBaseAmountSourcePayloadIntegrationTest.process_amountBeforeNotice_recoversThroughRecheck`는 1건 통과, 실패·skip 0건이다.
 - parser, identity, selection 핵심 단위 테스트 및 물품·용역 `0` 저장과 선행 수신 회복 focused 테스트가 통과했다. 관련 공고 요청, OpenAPI, 분류 catalog, 목록 테스트도 통과했고, 실제 목록의 `0` 금액과 상세 기초금액 선택 경계도 통과했다. 재실행에 따라 기존 test XML은 덮어써진다.
 - `BidNoticeBaseAmountContractMigrationTest`는 전용 `migrationTest`에서 6건 통과, 실패·skip 0건이다. 일반 `test`는 migration 클래스를 제외한다. `ktlintTestSourceSetCheck`도 통과했다.
-- 최종 보존 XML: `mate-api/build/test-results/test/TEST-kr.co-2BCJQ9BGA31TM.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountSourcePayloadIntegrationTest.xml`, `mate-api/build/test-results/migrationTest/TEST-kr.co.mate.mate_api.adapter.out.persistence.nara.BidNoticeBaseAmountContractMigrationTest.xml`. 마지막 시각 수정 이후 테스트 전체 class 재실행은 하지 않았다.
+- 최종 보존 XML은 `mate-api/build/reports/mat114-base-fixes/implementation-rerun/`에 source 통합 전체 36건, `mate-api/build/reports/mat114-base-fixes/normal-test/`에 기존 나머지 187건, `mate-api/build/reports/mat114-base-fixes/pre-run/`에 migration 6건, `mate-api/build/reports/mat114-ci-zero-tests/`에 추가 두 클래스 36건이다. 여러 실행 결과를 중복 없이 합산하면 265건 통과, 실패·오류·skip 0건이다.
 - 총괄이 MAT-114에 공통 결과 분류 정책 주석 경로를 보완했다. 이 파일은 물품·용역이 `0`도 허용한다는 주석 한 줄만 수정하며 함수 동작은 변경하지 않았다.
+- PR128 Full QC에서 실패한 3건은 물품·용역 공개 결과 조회 2건과 관리자 행 투영 1건이 유효해진 분류 `0`을 오류로 기대한 테스트였다. 두 테스트의 `0` 성공과 비정규 분류 거절 검증을 수정한 뒤 두 클래스 전체 36건이 통과했고 실패·skip은 0건이다.
