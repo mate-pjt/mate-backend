@@ -101,6 +101,36 @@ class NaraBidNoticeBaseAmountPayloadParserTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["00", "03"])
+    @DisplayName("정상 코드의 0건 응답은 유효한 pagination과 빈 item으로 파싱한다")
+    fun parse_zeroSuccess_preservesEnvelope(code: String) {
+        val result =
+            parse(
+                jsonMapper.readTree(
+                    """
+                    {"response":{"header":{"resultCode":"$code"},
+                    "body":{"pageNo":1,"numOfRows":100,"totalCount":0,"items":{"item":[]}}}}
+                    """.trimIndent(),
+                ),
+            )
+        assertThat(result.batchFailure).isNull()
+        assertThat(result.items).isEmpty()
+        assertThat(result.envelope?.paginationValid).isTrue()
+        assertThat(result.envelope?.explicitNoData).isEqualTo(code == "03")
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["{}", "{\"pageNo\":1,\"numOfRows\":100,\"totalCount\":false}"])
+    @DisplayName("pagination 누락 또는 잘못된 타입은 불완전으로 표시한다")
+    fun parse_invalidPagination_marksIncomplete(pagination: String) {
+        val body = jsonMapper.readTree(pagination).toString().removeSuffix("}")
+        val payload = """{"response":{"header":{"resultCode":"00"},"body":${body}${if (body == "{") "" else ","}"items":{"item":[]}}}}"""
+        val result = parse(jsonMapper.readTree(payload))
+        assertThat(result.batchFailure).isNull()
+        assertThat(result.envelope?.paginationValid).isFalse()
+    }
+
+    @ParameterizedTest
     @ValueSource(
         strings = [
             "{}",
