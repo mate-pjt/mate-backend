@@ -259,15 +259,15 @@ class NaraBidNoticeBaseAmountPayloadParser(
         }
     }
 
-    /** 물품·용역 분류번호를 선행 0 없는 양의 ASCII 10진 문자열로 정규화한다. */
+    /** 물품·용역 분류번호를 선행 0 없는 ASCII 10진 문자열 (모든 자리가 0이면 0)로 정규화한다. */
     private fun canonicalClassificationNo(rawValue: String?): String {
         val value = rawValue?.trim()
         if (value.isNullOrEmpty() || !value.all { it in '0'..'9' }) {
-            invalid("INVALID_BID_CLASSIFICATION_NO", BID_CLASSIFICATION_NO, "입찰분류번호는 양의 10진 정수여야 합니다.")
+            invalid("INVALID_BID_CLASSIFICATION_NO", BID_CLASSIFICATION_NO, "입찰분류번호는 0 이상의 10진 정수여야 합니다.")
         }
-        val canonical = value.trimStart('0')
-        if (canonical.isEmpty() || canonical.length > MAX_CLASSIFICATION_LENGTH) {
-            invalid("INVALID_BID_CLASSIFICATION_NO", BID_CLASSIFICATION_NO, "입찰분류번호는 허용 범위의 양의 정수여야 합니다.")
+        val canonical = value.trimStart('0').ifEmpty { "0" }
+        if (canonical.length > MAX_CLASSIFICATION_LENGTH) {
+            invalid("INVALID_BID_CLASSIFICATION_NO", BID_CLASSIFICATION_NO, "입찰분류번호는 허용 범위의 0 이상 정수여야 합니다.")
         }
         return canonical
     }

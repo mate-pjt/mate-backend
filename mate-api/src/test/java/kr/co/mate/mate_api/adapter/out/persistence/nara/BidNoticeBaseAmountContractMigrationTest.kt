@@ -270,6 +270,39 @@ class BidNoticeBaseAmountContractMigrationTest {
             .hasMessageContaining("기초금액 원문과 연결된 Job의 유형 또는 업무 유형이 올바르지 않습니다")
     }
 
+    @Test
+    @DisplayName("V134는 분류 0과 양의 번호를 허용하고 잘못된 identity를 거부한다")
+    fun migrate_v134_acceptsCanonicalZeroAndPositiveOnly() {
+        migrateTo(133)
+        val at = OffsetDateTime.parse("2026-08-18T10:00:00+09:00")
+        val noticeId = insertCurrentBidNotice("R26BK-V134", "GOODS", at)
+        val payloadId = insertCurrentBaseAmountPayload(noticeId, at, currentSchema = true)
+        migrateTo(134)
+
+        fun insert(
+            scope: String,
+            number: String?,
+        ) = jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_base_amounts
+            (bid_notice_id, scope, bid_classification_no, base_amount, source_input_at, source_payload_id)
+            VALUES (?, ?, ?, 1, ?, ?)
+            """.trimIndent(),
+            noticeId,
+            scope,
+            number,
+            at,
+            payloadId,
+        )
+        insert("NOTICE", null)
+        insert("CLASSIFICATION", "0")
+        insert("CLASSIFICATION", "1")
+        listOf(null, "00", "01", "-1").forEach { invalid ->
+            assertThatThrownBy { insert("CLASSIFICATION", invalid) }.isInstanceOf(RuntimeException::class.java)
+        }
+        assertThatThrownBy { insert("NOTICE", "0") }.isInstanceOf(RuntimeException::class.java)
+    }
+
     private fun insertCurrentBidNotice(
         bidNtceNo: String,
         bidType: String,
@@ -294,6 +327,7 @@ class BidNoticeBaseAmountContractMigrationTest {
     private fun insertCurrentBaseAmountPayload(
         bidNoticeId: Long,
         fetchedAt: OffsetDateTime,
+        currentSchema: Boolean = false,
     ): Long {
         val requestKey = "base-amount:v72:migration"
         val runId =
@@ -323,7 +357,9 @@ class BidNoticeBaseAmountContractMigrationTest {
                     INSERT INTO nara_source_payload_processing_jobs (
                         payload_type, request_key, collection_run_id, collection_operation,
                         status, item_count, succeeded_item_count, failed_item_count, excluded_item_count
-                    ) VALUES ('BASE_AMOUNT', ?, ?, 'BASE_AMOUNT', 'PROCESSED', 1, 1, 0, 0)
+                        ${if (currentSchema) ", business_type" else ""}
+                    ) VALUES ('BASE_AMOUNT', ?, ?, 'BASE_AMOUNT', 'PROCESSED', 1, 1, 0, 0
+                        ${if (currentSchema) ", 'GOODS'" else ""})
                     RETURNING id
                     """.trimIndent(),
                     Long::class.java,
@@ -338,8 +374,10 @@ class BidNoticeBaseAmountContractMigrationTest {
                     processing_job_id, collection_run_id, collection_operation, source_operation,
                     request_scope, request_key, request_params, target_bid_notice_id,
                     requested_bid_ntce_no, requested_bid_ntce_ord, item_count, payload_json, fetched_at
+                    ${if (currentSchema) ", business_type" else ""}
                 ) SELECT ?, ?, 'BASE_AMOUNT', 'BASE_AMOUNT', 'BID_NOTICE', ?, '{}'::jsonb, id,
                          bid_ntce_no, bid_ntce_ord, 1, '{}'::jsonb, ?
+                         ${if (currentSchema) ", 'GOODS'" else ""}
                   FROM bid_notices
                  WHERE id = ?
                 RETURNING id
