@@ -206,6 +206,38 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     }
 
     @Test
+    @DisplayName("단건 기초금액 00 정상 0건은 확인 시각과 다음 10분 일정을 같은 finalizer transaction에서 갱신한다")
+    fun process_targetedNormalZeroBaseAmount_updatesRecheckLifecycle() {
+        val collectionRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice()
+        insertInitialStates(bidNoticeId)
+        val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
+        insertAutomaticSnapshot(collectionRunId, bidNoticeId, requestKey)
+
+        val ingestionResult =
+            ingestionService.ingest(
+                command(
+                    requestKey = requestKey,
+                    collectionRunId = collectionRunId,
+                    requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                    pageNo = null,
+                    targetBidNoticeId = bidNoticeId,
+                    requestedBidNtceNo = "R26BK000001",
+                    requestedBidNtceOrd = "000",
+                    fetchedAt = SAVED_AT,
+                    payloadJson = normalZeroPayload(),
+                ),
+            )
+        coordinator.process(findJobId(requestKey))
+
+        assertThat(findBaseStatus(bidNoticeId)).isEqualTo("UNCHECKED")
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_checked_at")).isEqualTo(SAVED_AT)
+        assertThat(findBaseLifecycleAt(bidNoticeId, "next_check_at")).isEqualTo(SAVED_AT.plusMinutes(10))
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isEqualTo(SAVED_AT)
+        assertThat(findCompleteSnapshotPayloadId(bidNoticeId)).isEqualTo(ingestionResult.sourcePayloadId)
+    }
+
+    @Test
     @DisplayName("완전 단건 snapshot 시각은 item 입력시각이 아니라 payload fetchedAt을 사용한다")
     fun process_targetedSingle_recordsPayloadFetchedAtAsCompleteSnapshot() {
         val collectionRunId = insertCollectionRun()
@@ -582,6 +614,48 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         coordinator.process(findJobId(requestKey))
 
         assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1", "2")
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isEqualTo(SAVED_AT.plusMinutes(10))
+        assertThat(findCompleteSnapshotPayloadId(bidNoticeId)).isEqualTo(result.sourcePayloadId)
+    }
+
+    @Test
+    @DisplayName("물품 00 정상 0건 단건 응답은 기존 분류를 보존하고 complete evidence만 갱신한다")
+    fun process_normalZeroGoodsBidNotice_preservesValuesAndRecordsEvidence() {
+        val seedRunId = insertCollectionRun()
+        val targetRunId = insertCollectionRun()
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+        ingestAndProcessGoodsWindow(
+            seedRunId,
+            goodsPayload(classifiedItem("1", 1_000_000L), classifiedItem("2", 2_000_000L)),
+        )
+        val requestKey = automaticRequestKey(targetRunId, bidNoticeId)
+        insertAutomaticSnapshot(targetRunId, bidNoticeId, requestKey, BidType.GOODS)
+
+        val result =
+            ingestionService.ingest(
+                command(
+                    requestKey = requestKey,
+                    collectionRunId = targetRunId,
+                    requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                    pageNo = null,
+                    targetBidNoticeId = bidNoticeId,
+                    requestedBidNtceNo = "R26BK000001",
+                    requestedBidNtceOrd = "000",
+                    fetchedAt = SAVED_AT.plusMinutes(10),
+                    businessType = BidType.GOODS,
+                    payloadJson = normalZeroPayload(),
+                ),
+            )
+        coordinator.process(findJobId(requestKey))
+
+        assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1", "2")
+        assertThat(findClassificationAmount(bidNoticeId, "1")).isEqualTo(1_000_000L)
+        assertThat(findClassificationAmount(bidNoticeId, "2")).isEqualTo(2_000_000L)
+        assertThat(findClassificationDeletedAt(bidNoticeId, "1")).isNull()
+        assertThat(findClassificationDeletedAt(bidNoticeId, "2")).isNull()
+        assertThat(findBaseLifecycleAt(bidNoticeId, "last_checked_at")).isEqualTo(SAVED_AT.plusMinutes(10))
+        assertThat(findBaseLifecycleAt(bidNoticeId, "next_check_at")).isNull()
         assertThat(findBaseLifecycleAt(bidNoticeId, "last_complete_snapshot_at")).isEqualTo(SAVED_AT.plusMinutes(10))
         assertThat(findCompleteSnapshotPayloadId(bidNoticeId)).isEqualTo(result.sourcePayloadId)
     }
@@ -1254,6 +1328,9 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
                 .toString()
                 .replace("\"smkpAmt\":\"\"", "\"smkpAmt\":\"\",\"futureCost\":\"900\""),
         )
+
+    private fun normalZeroPayload(): JsonNode =
+        jsonMapper.readTree(emptyPayload().toString().replace("\"resultCode\":\"03\"", "\"resultCode\":\"00\""))
 
     private fun emptyPayload(): JsonNode =
         jsonMapper.readTree(
