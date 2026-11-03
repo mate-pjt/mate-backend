@@ -19,7 +19,13 @@ data class BidNoticeBaseAmountIdentity private constructor(
                 bidClassificationNo = null,
             )
 
-        /** 정규화된 양의 decimal 분류번호로 CLASSIFICATION identity를 생성한다. */
+        /**
+         * 정규화된 분류번호로 분류별 기초금액 식별자를 만든다.
+         *
+         * @param bidClassificationNo 0 또는 선행 0 없는 20자 이하의 양의 ASCII 정수
+         * @return 해당 분류에 속하는 기초금액 식별자
+         * @throws MateException 분류번호가 정규화 형식이나 길이를 벗어난 경우
+         */
         fun classification(bidClassificationNo: String): BidNoticeBaseAmountIdentity {
             if (
                 !BidNoticeClassificationIdentityPolicy.isCanonical(bidClassificationNo) ||
@@ -27,7 +33,7 @@ data class BidNoticeBaseAmountIdentity private constructor(
             ) {
                 throw MateException(
                     GlobalErrorCode.INTERNAL_SERVER_ERROR,
-                    "기초금액 분류번호는 정규화된 양의 decimal 문자열이어야 합니다.",
+                    "기초금액 분류번호는 정규화된 0 또는 양의 decimal 문자열이어야 합니다.",
                 )
             }
             return BidNoticeBaseAmountIdentity(

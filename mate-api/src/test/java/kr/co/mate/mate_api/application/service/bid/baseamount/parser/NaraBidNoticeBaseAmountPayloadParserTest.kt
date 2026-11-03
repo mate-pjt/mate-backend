@@ -214,8 +214,41 @@ class NaraBidNoticeBaseAmountPayloadParserTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["\"\"", "\"0\"", "\"-1\"", "\"1.5\"", "true", "\"not-a-number\""])
-    @DisplayName("물품 분류번호가 양의 정수가 아니면 해당 item을 실패로 격리한다")
+    @EnumSource(value = BidType::class, names = ["GOODS", "SERVICE"])
+    @DisplayName("물품과 용역의 모든 자리가 0인 분류번호는 CLASSIFICATION 0으로 보존한다")
+    fun parse_classifiedBusinessType_zeroClassification(businessType: BidType) {
+        for (raw in listOf("0", "000")) {
+            val item =
+                baseAmountItem("R26BK000001", "000")
+                    .replace("\"bidClsfcNo\":\"0\"", "\"bidClsfcNo\":\"$raw\"")
+            val result =
+                parser.parse(
+                    payloadJson = successPayload(item),
+                    sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+                    businessType = businessType,
+                    requestScope = BidNoticeBaseAmountRequestScope.WINDOW,
+                    requestedBidNtceNo = null,
+                    requestedBidNtceOrd = null,
+                    fetchedAt = FETCHED_AT,
+                    definitions = definitions(),
+                )
+            assertThat(result.failures).isEmpty()
+            assertThat(
+                result.items
+                    .single()
+                    .identity.scope.name,
+            ).isEqualTo("CLASSIFICATION")
+            assertThat(
+                result.items
+                    .single()
+                    .identity.bidClassificationNo,
+            ).isEqualTo("0")
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["\"\"", "\"-1\"", "\"1.5\"", "true", "\"not-a-number\"", "\"100000000000000000000\""])
+    @DisplayName("물품 분류번호가 0 이상의 정수가 아니면 해당 item을 실패로 격리한다")
     fun parse_goodsInvalidClassificationNo_returnsItemFailure(rawClassificationNo: String) {
         val item =
             baseAmountItem("R26BK000001", "000")

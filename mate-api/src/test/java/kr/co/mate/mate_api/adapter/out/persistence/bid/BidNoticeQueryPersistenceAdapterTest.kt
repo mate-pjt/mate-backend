@@ -10,6 +10,8 @@ import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidN
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListSort
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeQuickFilter
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeScheduleStatus
+import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSectionQuery
+import kr.co.mate.mate_api.application.port.input.bid.baseamount.BidNoticeBaseAmountSectionQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.notice.BidNoticeQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListQuery
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
@@ -76,6 +78,9 @@ class BidNoticeQueryPersistenceAdapterTest {
 
     @Autowired
     private lateinit var bidNoticeQueryUseCase: BidNoticeQueryUseCase
+
+    @Autowired
+    private lateinit var baseAmountSectionQuery: BidNoticeBaseAmountSectionQueryUseCase
 
     @Autowired
     private lateinit var baseAmountSummaryPort: AdminBidNoticeBaseAmountSummaryPort
@@ -221,6 +226,15 @@ class BidNoticeQueryPersistenceAdapterTest {
             status = BidNoticeResultStatus.NOT_PUBLISHED,
             actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"),
         )
+        insertClassificationBaseAmountsByIdentity(2L, "PUBLIC-GOODS-ZERO", "00", "0" to 500L)
+        jdbcTemplate.update(
+            """
+            UPDATE bid_notice_base_amount_collection_states state
+               SET last_complete_snapshot_at = payload.fetched_at
+              FROM bid_notice_base_amount_source_payloads payload
+             WHERE state.bid_notice_id = 2 AND payload.id = state.last_complete_source_payload_id
+            """.trimIndent(),
+        )
         insertClassificationBaseAmountsByIdentity(3L, "PUBLIC-SERVICE-ONE", "00", "7" to 700L)
         insertClassificationBaseAmountsByIdentity(
             4L,
@@ -244,16 +258,20 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(legacy.totalElements).isEqualTo(4)
         assertThat(legacy.items.map { it.id }).containsExactly(4L, 3L, 2L, 1L)
         assertThat(first.items.map { it.notice.id to it.bidClsfcNo })
-            .containsExactly(1L to null, 2L to null, 3L to "7", 4L to "1")
+            .containsExactly(1L to null, 2L to "0", 3L to "7", 4L to "1")
         assertThat(second.items.map { it.notice.id to it.bidClsfcNo })
             .containsExactly(4L to "2", 4L to "10")
-        assertThat(first.items.map { it.knownClassificationCount }).containsExactly(0, 0, 1, 3)
+        assertThat(first.items.map { it.knownClassificationCount }).containsExactly(0, 1, 1, 3)
+        assertThat(first.items[1].baseAmount).isEqualTo(500L)
+        val selected = baseAmountSectionQuery.get(BidNoticeBaseAmountSectionQuery(2L, "0"))
+        assertThat(selected.items.single().bidClsfcNo).isEqualTo("0")
+        assertThat(selected.items.single().baseAmount).isEqualTo(500L)
         assertThat(second.items.map { it.baseAmount }).containsExactly(200L, 1_000L)
         assertThat(listOf(first.totalElements, second.totalElements, empty.totalElements)).containsOnly(6L)
         assertThat(empty.items).isEmpty()
         assertThat(admin.totalElements).isEqualTo(7)
         assertThat(admin.items.map { it.notice.id to it.bidClsfcNo })
-            .containsExactly(1L to null, 2L to null, 3L to "7", 4L to "1", 4L to "2", 4L to "10", 5L to null)
+            .containsExactly(1L to null, 2L to "0", 3L to "7", 4L to "1", 4L to "2", 4L to "10", 5L to null)
         assertThat(adminLegacy.totalElements).isEqualTo(5)
         assertThat(adminLegacy.items.map { it.id }).contains(5L)
         assertThat(adminBidNoticeFactsPort.findByBidNoticeId(5L)).isNotNull

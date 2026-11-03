@@ -141,7 +141,7 @@ class OpenApiConfigTest {
             .andExpect(jsonPath("$operationPath.security").doesNotExist())
             .andExpect(
                 jsonPath("$operationPath.parameters[?(@.name == 'bidClsfcNo')].schema.pattern")
-                    .value(hasItem("^[1-9][0-9]{0,49}$")),
+                    .value(hasItem("^(0|[1-9][0-9]{0,49})$")),
             ).andExpect(
                 jsonPath("$operationPath.parameters[?(@.name == 'page')].schema.minimum").value(hasItem(0)),
             ).andExpect(

@@ -20,8 +20,8 @@ import java.time.OffsetDateTime
 
 class BidNoticeClassificationSelectionPolicyTest {
     @ParameterizedTest
-    @ValueSource(strings = ["", "0", "01", "-1", "1.0", "true", " 1"])
-    @DisplayName("분류 query는 정규화된 양의 10진 문자열이 아니면 C001로 거부한다")
+    @ValueSource(strings = ["", "00", "01", "-1", "1.0", "true", " 1"])
+    @DisplayName("분류 query는 정규화된 0 또는 양의 10진 문자열이 아니면 C001로 거부한다")
     fun select_invalidRequestedClassification_throwsInvalidInput(value: String) {
         val resolver = resolver(catalog(BidType.GOODS, "1"))
 
@@ -53,14 +53,14 @@ class BidNoticeClassificationSelectionPolicyTest {
     @Test
     @DisplayName("전체 분류는 overflow 없이 숫자 의미 순서로 정렬된다")
     fun select_allClassifications_sortsByNumericMeaning() {
-        val resolver = resolver(catalog(BidType.GOODS, MAX_LENGTH_VALUE, "10", "2", "1"))
+        val resolver = resolver(catalog(BidType.GOODS, MAX_LENGTH_VALUE, "10", "2", "1", "0"))
 
         val selection =
             resolver.resolve(BidNoticeClassificationSelectionQuery(1L, null))
                 as BidNoticeClassificationSelection.AllClassifications
 
         assertThat(selection.classifications.map { it.bidClsfcNo })
-            .containsExactly("1", "2", "10", MAX_LENGTH_VALUE)
+            .containsExactly("0", "1", "2", "10", MAX_LENGTH_VALUE)
     }
 
     @Test
@@ -78,6 +78,16 @@ class BidNoticeClassificationSelectionPolicyTest {
         assertThatThrownBy {
             (selection.classifications as MutableList).add(selection.classification)
         }.isInstanceOf(UnsupportedOperationException::class.java)
+    }
+
+    @Test
+    @DisplayName("공개 catalog의 분류 0을 선택할 수 있다")
+    fun select_zeroClassification() {
+        val selection =
+            resolver(catalog(BidType.SERVICE, "0", "1"))
+                .resolve(BidNoticeClassificationSelectionQuery(1L, "0"))
+                as BidNoticeClassificationSelection.SelectedClassification
+        assertThat(selection.classification.bidClsfcNo).isEqualTo("0")
     }
 
     @Test
@@ -116,10 +126,10 @@ class BidNoticeClassificationSelectionPolicyTest {
         "2, true",
         "10, true",
         "01, false",
-        "0, false",
+        "0, true",
         "가, false",
     )
-    @DisplayName("canonical identity는 ASCII 양의 10진 문자열만 허용한다")
+    @DisplayName("canonical identity는 ASCII 0 또는 양의 10진 문자열만 허용한다")
     fun identityPolicy_asciiPositiveDecimalBoundary(
         value: String,
         expected: Boolean,
@@ -138,13 +148,13 @@ class BidNoticeClassificationSelectionPolicyTest {
     @Test
     @DisplayName("공통 comparator는 길이 다음 문자열 순서로 숫자 의미를 정렬한다")
     fun identityPolicy_comparator_ordersByLengthThenString() {
-        val values = listOf(MAX_LENGTH_VALUE, "10", "2", "1").sortedWith(BidNoticeClassificationIdentityPolicy.comparator)
+        val values = listOf(MAX_LENGTH_VALUE, "10", "2", "1", "0").sortedWith(BidNoticeClassificationIdentityPolicy.comparator)
 
-        assertThat(values).containsExactly("1", "2", "10", MAX_LENGTH_VALUE)
+        assertThat(values).containsExactly("0", "1", "2", "10", MAX_LENGTH_VALUE)
     }
 
     @Test
-    @DisplayName("공사 결과 key는 trim된 1..5자이고 물품 용역 결과는 positive canonical이다")
+    @DisplayName("공사 결과 key는 trim된 1..5자이고 물품 용역 결과는 0 또는 positive canonical이다")
     fun resultIdentityPolicy_preservesBusinessTypeBoundaries() {
         listOf("0", "1", "ABCDE").forEach { value ->
             assertThat(BidNoticeResultClassificationIdentityPolicy.isValid(BidType.CONSTRUCTION, value)).isTrue()
@@ -154,7 +164,7 @@ class BidNoticeClassificationSelectionPolicyTest {
         }
         listOf(BidType.GOODS, BidType.SERVICE).forEach { bidType ->
             assertThat(BidNoticeResultClassificationIdentityPolicy.isValid(bidType, "2")).isTrue()
-            assertThat(BidNoticeResultClassificationIdentityPolicy.isValid(bidType, "0")).isFalse()
+            assertThat(BidNoticeResultClassificationIdentityPolicy.isValid(bidType, "0")).isTrue()
         }
     }
 

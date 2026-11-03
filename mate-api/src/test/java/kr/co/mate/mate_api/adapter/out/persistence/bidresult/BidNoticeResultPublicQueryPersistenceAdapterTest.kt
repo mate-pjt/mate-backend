@@ -108,9 +108,27 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
 
     @ParameterizedTest
     @EnumSource(value = BidType::class, names = ["GOODS", "SERVICE"])
-    fun `물품 용역 결과 0 identity는 C006이다`(bidType: BidType) {
+    fun `물품 용역 결과 0은 section과 participant page에서 정상 반환한다`(bidType: BidType) {
         val noticeId = insertNotice("${bidType.name}-ZERO", bidType)
         val resultId = insertResult(noticeId, "0", "001", "OPENED")
+        val evidence = insertParticipantEvidence(noticeId, resultId, bidType)
+        insertParticipant(resultId, evidence, "1", 1, "분류 0 참여업체")
+
+        val condition = BidNoticeResultSectionCondition(noticeId, bidType, listOf("0"), BidNoticeResultSectionScope.ALL_CLASSIFICATIONS)
+        val section = requireNotNull(port.findSection(condition))
+        val participants = requireNotNull(port.findParticipants(participantCondition(noticeId, resultId, 0, 10)))
+
+        assertThat(section.results.single().bidClassificationNo).isEqualTo("0")
+        assertThat(section.results.single().bidResultId).isEqualTo(resultId)
+        assertThat(participants.bidClassificationNo).isEqualTo("0")
+        assertThat(participants.participants.single().companyName).isEqualTo("분류 0 참여업체")
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BidType::class, names = ["GOODS", "SERVICE"])
+    fun `물품 용역 결과의 선행 0 identity는 C006이다`(bidType: BidType) {
+        val noticeId = insertNotice("${bidType.name}-INVALID", bidType)
+        val resultId = insertResult(noticeId, "01", "001", "OPENED")
 
         val sectionException = assertThrows<MateException> { port.findSection(sectionCondition(noticeId, bidType)) }
         val participantException =

@@ -102,6 +102,16 @@ class RelatedBidNoticeQueryControllerTest {
     }
 
     @Test
+    @DisplayName("관련 공고 요청은 분류 0을 use case에 전달한다")
+    fun get_zeroClassification_passesValidation() {
+        doReturn(RelatedBidNoticeResult(null, emptyList(), 0, 20, false)).`when`(useCase).get(anyQuery())
+        mockMvc
+            .perform(get("/api/v1/bid-notices/42/related-notices").queryParam("bidClsfcNo", "0"))
+            .andExpect(status().isOk)
+        verify(useCase).get(RelatedBidNoticeQuery(42L, "0", 0, 20))
+    }
+
+    @Test
     @DisplayName("없는 source는 기존 공고 오류 계약대로 404를 반환한다")
     fun get_missingSource_returnsNotFound() {
         doThrow(MateException(GlobalErrorCode.RESOURCE_NOT_FOUND, "입찰공고를 찾을 수 없습니다."))
