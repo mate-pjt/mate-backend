@@ -21,8 +21,8 @@ class BidNoticeBaseAmountIdentityTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["1", "99999999999999999999"])
-    @DisplayName("CLASSIFICATION identity는 20자리 이하의 양의 decimal 문자열을 보존한다")
+    @ValueSource(strings = ["0", "1", "99999999999999999999"])
+    @DisplayName("CLASSIFICATION identity는 20자리 이하의 0 또는 양의 decimal 문자열을 보존한다")
     fun classification_validPositiveDecimal_preserved(value: String) {
         val identity = BidNoticeBaseAmountIdentity.classification(value)
 
@@ -31,7 +31,7 @@ class BidNoticeBaseAmountIdentityTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["", "0", "01", "-1", "1.0", "A", "100000000000000000000"])
+    @ValueSource(strings = ["", "00", "01", "-1", "1.0", "A", "100000000000000000000"])
     @DisplayName("CLASSIFICATION identity는 정규화되지 않은 분류번호를 C006으로 거부한다")
     fun classification_invalidValue_throwsInternalInvariantError(value: String) {
         assertThatThrownBy { BidNoticeBaseAmountIdentity.classification(value) }

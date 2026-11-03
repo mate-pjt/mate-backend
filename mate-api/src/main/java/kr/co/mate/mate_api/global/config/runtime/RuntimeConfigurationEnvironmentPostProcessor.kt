@@ -69,6 +69,7 @@ class RuntimeConfigurationEnvironmentPostProcessor :
                     .getOrElse { throw IllegalStateException("DB 설정 해석 오류: $key") }
             check(value.isNullOrBlank()) { "별도 DB 접속 덮어쓰기는 허용하지 않습니다: $key" }
         }
+        // 외부 driver 옵션은 계속 금지한다. Backend 고정 정책은 환경을 우회 허용하지 않고 Bean 초기화 때 적용한다.
         val dataSourceProperties =
             runCatching {
                 Binder

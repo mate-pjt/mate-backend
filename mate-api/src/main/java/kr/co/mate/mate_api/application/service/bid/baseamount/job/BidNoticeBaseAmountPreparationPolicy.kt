@@ -75,7 +75,7 @@ class BidNoticeBaseAmountPreparationPolicy {
         )
     }
 
-    /** 저장 요청과 응답 pagination·target을 구조적으로 대조해 complete 여부를 판정한다. */
+    /** 요청과 응답의 페이지·건수·대상을 대조한다. 성공 응답의 0건도 재확인 증거로 인정한다. */
     private fun isStructurallyComplete(
         saved: BidNoticeBaseAmountSourcePayloadResult,
         parsed: NaraBidNoticeBaseAmountParseResult,
@@ -94,7 +94,7 @@ class BidNoticeBaseAmountPreparationPolicy {
             return false
         }
         if (parsed.items.any { it.bidNtceNo != saved.requestedBidNtceNo || it.bidNtceOrd != saved.requestedBidNtceOrd }) return false
-        if (totalCount == 0) return envelope.explicitNoData
+        if (totalCount == 0) return true
         return when (saved.businessType) {
             BidType.CONSTRUCTION -> parsed.items.size == 1 && parsed.items.single().identity == BidNoticeBaseAmountIdentity.notice()
             BidType.GOODS,

@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.adapter.out.persistence.notification
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationDeleteAllCommand
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationDeleteSelectedCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationInsertCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationMarkReadCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPageReadQuery
@@ -247,6 +249,103 @@ class AccountNotificationPersistenceAdapterTest {
         assertThat(port.markRead(AccountNotificationMarkReadCommand(corrected.id, accountId, NOW.plusMinutes(1)))).isTrue()
         assertThat(port.countUnread(accountId)).isEqualTo(2L)
         assertThat(port.findById(corrected.id)?.type).isEqualTo(AccountNotificationType.BID_NOTICE_CORRECTED)
+    }
+
+    @Test
+    fun `selected deletion hides only own selected rows and keeps event tombstone`() {
+        val other =
+            requireNotNull(
+                jdbc.queryForObject(
+                    "INSERT INTO accounts(email,status) VALUES ('delete-other@example.com','ACTIVE') RETURNING id",
+                    Long::class.java,
+                ),
+            )
+        val event =
+            AccountNotificationInsertCommand(
+                setOf(accountId, other),
+                AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_RECEIVED,
+                900L,
+                NOW,
+            )
+        port.insert(event)
+        port.insert(event.copy(resourceId = 901L, deduplicationKey = "keep"))
+        val own = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false)).content
+        val target = own.single { it.resourceId == 900L }
+        val foreign =
+            port
+                .findPage(AccountNotificationPageReadQuery(other, 0, 20, false))
+                .content
+                .first()
+                .id
+        val command = AccountNotificationDeleteSelectedCommand(accountId, setOf(target.id, foreign, Long.MAX_VALUE), NOW.plusMinutes(2))
+
+        assertThat(port.deleteSelected(command)).isEqualTo(1L)
+        assertThat(port.deleteSelected(command.copy(deletedAt = NOW.plusMinutes(3)))).isZero()
+        assertThat(port.findById(target.id)).isNull()
+        assertThat(port.markRead(AccountNotificationMarkReadCommand(target.id, accountId, NOW.plusMinutes(4)))).isFalse()
+        port.insert(event)
+
+        val remaining = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false))
+        assertThat(remaining.totalElements).isEqualTo(1L)
+        assertThat(remaining.unreadCount).isEqualTo(1L)
+        assertThat(remaining.content.single().resourceId).isEqualTo(901L)
+        assertThat(port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, true)).totalElements).isEqualTo(1L)
+        assertThat(port.countUnread(other)).isEqualTo(2L)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM account_notifications", Long::class.java)).isEqualTo(4L)
+        assertThat(jdbc.queryForObject("SELECT deleted_at FROM account_notifications WHERE id=?", OffsetDateTime::class.java, target.id))
+            .isEqualTo(command.deletedAt)
+    }
+
+    @Test
+    fun `all deletion includes unloaded pages and leaves later arrivals and other account alone`() {
+        val other =
+            requireNotNull(
+                jdbc.queryForObject(
+                    "INSERT INTO accounts(email,status) VALUES ('delete-all-other@example.com','ACTIVE') RETURNING id",
+                    Long::class.java,
+                ),
+            )
+        repeat(45) { index ->
+            port.insert(
+                AccountNotificationInsertCommand(
+                    setOf(accountId, other),
+                    AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_RECEIVED,
+                    index + 1L,
+                    NOW,
+                ),
+            )
+        }
+        val firstPage = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false))
+        port.markRead(AccountNotificationMarkReadCommand(firstPage.content.first().id, accountId, NOW.plusMinutes(1)))
+
+        assertThat(port.deleteAll(AccountNotificationDeleteAllCommand(accountId, NOW.plusMinutes(2)))).isEqualTo(45L)
+        assertThat(port.deleteAll(AccountNotificationDeleteAllCommand(accountId, NOW.plusMinutes(3)))).isZero()
+        assertThat(port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false)).totalElements).isZero()
+        assertThat(port.countUnread(accountId)).isZero()
+        assertThat(port.countUnread(other)).isEqualTo(45L)
+        port.insert(
+            AccountNotificationInsertCommand(
+                setOf(accountId),
+                AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_RECEIVED,
+                999L,
+                NOW.plusMinutes(4),
+            ),
+        )
+        assertThat(port.countUnread(accountId)).isEqualTo(1L)
+    }
+
+    @Test
+    fun `empty selection cannot become an all deletion`() {
+        port.insert(
+            AccountNotificationInsertCommand(
+                setOf(accountId),
+                AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_RECEIVED,
+                1L,
+                NOW,
+            ),
+        )
+        assertThat(port.deleteSelected(AccountNotificationDeleteSelectedCommand(accountId, emptySet(), NOW.plusMinutes(1)))).isZero()
+        assertThat(port.countUnread(accountId)).isEqualTo(1L)
     }
 
     private companion object {

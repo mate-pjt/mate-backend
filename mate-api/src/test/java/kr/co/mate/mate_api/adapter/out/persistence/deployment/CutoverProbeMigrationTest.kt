@@ -12,6 +12,7 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import software.amazon.awssdk.services.ssm.model.GetParametersResponse
@@ -32,6 +33,8 @@ class CutoverProbeMigrationTest {
 
     @Test
     fun syntheticSdkAndRealSnapshotReturnSafeAndBusyForBothApprovedPairsWithoutChangingHistory() {
+        assertThat(PathMatchingResourcePatternResolver().getResources("classpath*:db/migration/V*__*.sql").map { it.filename })
+            .contains("V130_1__bid_notice_contract_method_detail_provenance.sql")
         for (version in listOf(128, 129)) {
             server.resetMigrationDatabase(version)
             assertThat(runCommand(version).stdout).contains("\"status\":\"safe\"", "\"incompatible_nonterminal\":0")
@@ -105,6 +108,33 @@ class CutoverProbeMigrationTest {
         assertFailure(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED) { adapter().countIncompatibleNonterminal(129) }
         server.resetMigrationDatabase(129)
         assertFailure(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED) { adapter().countIncompatibleNonterminal(128) }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [128, 129])
+    fun actualFutureHistoryIsRejectedWithoutFilteringOrChangingDatabase(version: Int) {
+        server.resetMigrationDatabase(version)
+        jdbc.update(
+            """
+            INSERT INTO flyway_schema_history
+                (installed_rank,version,description,type,script,installed_by,execution_time,success)
+            SELECT COALESCE(MAX(installed_rank),0)+1,'130.1','synthetic future','SQL',?,'synthetic',0,true
+            FROM flyway_schema_history
+            """.trimIndent(),
+            "V130_1__bid_notice_contract_method_detail_provenance.sql",
+        )
+        val before = databaseEvidence()
+        assertFailure(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED) { adapter().countIncompatibleNonterminal(version) }
+        assertThat(databaseEvidence()).isEqualTo(before)
+    }
+
+    @Test
+    fun rawHistoryVersionAliasIsRejectedWithoutNormalizingOrChangingDatabase() {
+        server.resetMigrationDatabase(129)
+        jdbc.update("UPDATE flyway_schema_history SET version='129.0' WHERE version='129'")
+        val before = databaseEvidence()
+        assertFailure(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED) { adapter().countIncompatibleNonterminal(129) }
+        assertThat(databaseEvidence()).isEqualTo(before)
     }
 
     @Test

@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.notification
 
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationDeleteAllCommand
+import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationDeleteSelectedCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationInsertCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationMarkReadCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPageReadModel
@@ -20,8 +22,7 @@ class AccountNotificationPersistenceAdapter(
     private val dsl: DSLContext,
 ) : AccountNotificationPort {
     /** accountId와 미확인 조건을 함께 사용하고 PostgreSQL count를 Long으로 직접 받아 현재 DB 행을 정확히 집계한다. */
-    override fun countUnread(accountId: Long): Long =
-        countRows(ACCOUNT_NOTIFICATIONS.ACCOUNT_ID.eq(accountId).and(ACCOUNT_NOTIFICATIONS.READ_AT.isNull))
+    override fun countUnread(accountId: Long): Long = countRows(visibleForAccount(accountId).and(ACCOUNT_NOTIFICATIONS.READ_AT.isNull))
 
     /** 같은 계정·사건 key의 중복 요청은 무시해 최초 저장된 표시 snapshot과 생성 시각을 보존한다. */
     override fun insert(command: AccountNotificationInsertCommand) {
@@ -45,7 +46,7 @@ class AccountNotificationPersistenceAdapter(
     }
 
     override fun findPage(query: AccountNotificationPageReadQuery): AccountNotificationPageReadModel {
-        var condition = ACCOUNT_NOTIFICATIONS.ACCOUNT_ID.eq(query.accountId)
+        var condition = visibleForAccount(query.accountId)
         if (query.unreadOnly) condition = condition.and(ACCOUNT_NOTIFICATIONS.READ_AT.isNull)
         val total = countRows(condition)
         val unreadCount = countUnread(query.accountId)
@@ -76,6 +77,7 @@ class AccountNotificationPersistenceAdapter(
         dsl
             .selectFrom(ACCOUNT_NOTIFICATIONS)
             .where(ACCOUNT_NOTIFICATIONS.ID.eq(notificationId))
+            .and(ACCOUNT_NOTIFICATIONS.DELETED_AT.isNull)
             .fetchOne(::toRecord)
 
     override fun markRead(command: AccountNotificationMarkReadCommand): Boolean =
@@ -85,7 +87,31 @@ class AccountNotificationPersistenceAdapter(
             .where(ACCOUNT_NOTIFICATIONS.ID.eq(command.notificationId))
             .and(ACCOUNT_NOTIFICATIONS.ACCOUNT_ID.eq(command.accountId))
             .and(ACCOUNT_NOTIFICATIONS.READ_AT.isNull)
+            .and(ACCOUNT_NOTIFICATIONS.DELETED_AT.isNull)
             .execute() == 1
+
+    override fun deleteSelected(command: AccountNotificationDeleteSelectedCommand): Long {
+        if (command.notificationIds.isEmpty()) return 0L
+        return dsl
+            .update(ACCOUNT_NOTIFICATIONS)
+            .set(ACCOUNT_NOTIFICATIONS.DELETED_AT, command.deletedAt)
+            .where(visibleForAccount(command.accountId))
+            .and(ACCOUNT_NOTIFICATIONS.ID.`in`(command.notificationIds))
+            .execute()
+            .toLong()
+    }
+
+    override fun deleteAll(command: AccountNotificationDeleteAllCommand): Long =
+        dsl
+            .update(ACCOUNT_NOTIFICATIONS)
+            .set(ACCOUNT_NOTIFICATIONS.DELETED_AT, command.deletedAt)
+            .where(visibleForAccount(command.accountId))
+            .execute()
+            .toLong()
+
+    /** 소유 계정과 미삭제 조건을 같은 SQL에 묶어 조회·읽음·삭제 경합에서 삭제 행의 재변경을 막는다. */
+    private fun visibleForAccount(accountId: Long): Condition =
+        ACCOUNT_NOTIFICATIONS.ACCOUNT_ID.eq(accountId).and(ACCOUNT_NOTIFICATIONS.DELETED_AT.isNull)
 
     private fun toRecord(record: AccountNotificationsRecord) =
         AccountNotificationRecord(

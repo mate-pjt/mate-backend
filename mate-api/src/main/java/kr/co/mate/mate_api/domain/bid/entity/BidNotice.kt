@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import java.math.BigDecimal
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 
 class BidNotice(
     val bidNtceNo: String,
@@ -41,6 +42,11 @@ class BidNotice(
     isDetailedBid: Boolean = false,
     bidMethod: String? = null,
     noticeUrl: String? = null,
+    contractMethodGrade: Int? = null,
+    contractMethodRaw: String? = null,
+    sourceVersionAt: OffsetDateTime? = null,
+    contractMethodDetailSnapshot: ContractMethodDetailSnapshot =
+        ContractMethodDetailSnapshot(grade = contractMethodGrade, raw = contractMethodRaw),
 ) {
     var bidNtceOrd: String = bidNtceOrd
         protected set
@@ -116,6 +122,25 @@ class BidNotice(
     var contractMethod: ContractMethod? = contractMethod
         protected set
 
+    /** 현재 공고 본문이 실제로 저장한 원문 버전이다. */
+    var sourceVersionAt: OffsetDateTime? = sourceVersionAt
+        protected set
+
+    /** 마지막 상세 관측을 현재성 여부와 무관하게 보존한다. */
+    var contractMethodDetailSnapshot: ContractMethodDetailSnapshot = contractMethodDetailSnapshot
+        protected set
+
+    val contractMethodDetailStatus: ContractMethodDetailStatus
+        get() = contractMethodDetailSnapshot.statusFor(sourceVersionAt, contractMethod)
+
+    /** 현재성이 확인된 등급만 반환한다. null의 의미는 contractMethodDetailStatus로 구분한다. */
+    val contractMethodGrade: Int?
+        get() = contractMethodDetailSnapshot.grade.takeIf { contractMethodDetailStatus == ContractMethodDetailStatus.CURRENT }
+
+    /** 과거 또는 출처 미확인 원문은 snapshot에만 보존하고 현재 원문으로 반환하지 않는다. */
+    val contractMethodRaw: String?
+        get() = contractMethodDetailSnapshot.raw.takeIf { contractMethodDetailStatus == ContractMethodDetailStatus.CURRENT }
+
     var successfulBidMethod: String? = successfulBidMethod
         protected set
 
@@ -143,6 +168,10 @@ class BidNotice(
     var noticeUrl: String? = noticeUrl
         protected set
 
+    /**
+     * 최신 공고 값과 마지막 상세 관측을 함께 교체하고 현재성을 다시 판단한다.
+     * @param updated 저장 최신성 판단을 마친 공고 값
+     */
     fun update(updated: BidNotice) {
         // Kotlin의 run/apply 활용보다는 명시적 할당이 명확함
         this.bidNtceOrd = updated.bidNtceOrd
@@ -168,6 +197,8 @@ class BidNotice(
         this.eligibilityMetadata = updated.eligibilityMetadata
         this.jointSupplyMetadata = updated.jointSupplyMetadata
         this.contractMethod = updated.contractMethod
+        this.sourceVersionAt = updated.sourceVersionAt
+        this.contractMethodDetailSnapshot = updated.contractMethodDetailSnapshot
         this.successfulBidMethod = updated.successfulBidMethod
         this.lowerBoundRate = updated.lowerBoundRate
         this.isLocalRestricted = updated.isLocalRestricted

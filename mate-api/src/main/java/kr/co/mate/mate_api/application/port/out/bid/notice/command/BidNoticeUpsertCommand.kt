@@ -54,6 +54,12 @@ data class BidNoticeUpsertCommand(
     val isDetailedBid: Boolean = false,
     val bidMethod: String? = null,
     val noticeUrl: String? = null,
+    /** 제한경쟁의 명시적 1~7등급. 출처가 있는 원문에서 null이면 확인된 무등급이다. */
+    val contractMethodGrade: Int? = null,
+    /** 공백 제거 전 계약방법 원문. 기존 호출자가 제공하지 않으면 null이다. */
+    val contractMethodRaw: String? = null,
+    /** 실제 파싱한 원문의 ID. raw와 함께 있을 때 sourceVersionAt/contractMethod가 상세 관측의 버전/방법이다. */
+    val contractMethodDetailSourcePayloadId: Long? = null,
 ) {
     val key: BidNoticeSourceKey
         get() = BidNoticeSourceKey(bidNtceNo, bidNtceOrd)

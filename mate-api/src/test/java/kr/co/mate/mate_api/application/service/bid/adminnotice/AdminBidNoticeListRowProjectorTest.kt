@@ -122,11 +122,24 @@ class AdminBidNoticeListRowProjectorTest {
     }
 
     @Test
+    fun `물품 용역 분류 0은 별도 분류 행과 기초금액으로 투영한다`() {
+        val summary = classificationSummary(count = 1, providedCount = 1, snapshotAt = SNAPSHOT_AT)
+
+        listOf(BidType.GOODS, BidType.SERVICE).forEach { bidType ->
+            val result = projector.project(row("0", OBSERVED_AT, 1, 100L, bidType), bidType, summary)
+            assertThat(result.kind).isEqualTo(AdminBidNoticeListRowKind.CLASSIFICATION)
+            assertThat(result.bidClsfcNo).isEqualTo("0")
+            assertThat(result.baseAmountAvailability).isEqualTo(BidNoticeValueAvailability.PROVIDED)
+            assertThat(result.baseAmount).isEqualTo(100L)
+        }
+    }
+
+    @Test
     fun `row identity count scope와 금액 모순은 C006이다`() {
         val classification = classificationSummary(count = 1, providedCount = 0, snapshotAt = SNAPSHOT_AT)
         val notice = row(null, null, 0, null)
 
-        listOf("", " 7", "0", "01", "1 ", "0007", "9".repeat(51)).forEach { identity ->
+        listOf("", " 7", "01", "abc", "1 ", "0007", "9".repeat(51)).forEach { identity ->
             assertC006 { projector.project(row(identity, OBSERVED_AT, 1, null), BidType.GOODS, classification) }
         }
         assertC006 { projector.project(row("7", null, 1, null), BidType.GOODS, classification) }

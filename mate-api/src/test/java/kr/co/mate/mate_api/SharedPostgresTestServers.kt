@@ -26,8 +26,8 @@ class SharedPostgresTestServer(
     private val sequence = AtomicLong()
     private var schemaTemplateReady = false
     private var migrationBuilderReady = false
-    private val migrationSnapshots = mutableMapOf<Int, String>()
-    private var availableMigrationVersions: List<Int>? = null
+    private val migrationSnapshots = mutableMapOf<MigrationVersion, String>()
+    private var availableMigrationVersions: List<MigrationVersion>? = null
 
     val container: PostgreSQLContainer by lazy {
         JvmSharedPostgreSQLContainer(DockerImageName.parse(POSTGRES_IMAGE)).apply { start() }
@@ -49,14 +49,15 @@ class SharedPostgresTestServer(
     /**
      * Migration 계약 테스트가 공유하는 기본 database를 요청 버전의 immutable snapshot으로 교체합니다.
      * 각 migration은 builder database에서 JVM당 한 번만 실행되고 테스트별 초기화는 database 복제로 끝납니다.
+     * @param version 기존 정수 migration 경계. 0은 빈 schema, null은 소수점 버전을 포함한 실제 최신 버전입니다.
      */
     @Synchronized
     fun resetMigrationDatabase(version: Int? = null) {
         check(!prepareSchemaTemplate) { "Migration database reset is unavailable on the application test server" }
         prepareMigrationBuilderIfNecessary()
         val versions = requireNotNull(availableMigrationVersions)
-        val targetVersion = version ?: versions.last()
-        check(targetVersion == 0 || targetVersion in versions) { "Unknown Flyway migration version: $targetVersion" }
+        val targetVersion = version?.let { MigrationVersion.fromVersion(it.toString()) } ?: versions.last()
+        check(targetVersion == ZERO_MIGRATION_VERSION || targetVersion in versions) { "Unknown Flyway migration version: $targetVersion" }
         prepareMigrationSnapshot(targetVersion)
         replaceDatabase(container.databaseName, requireNotNull(migrationSnapshots[targetVersion]))
     }
@@ -77,13 +78,13 @@ class SharedPostgresTestServer(
     private fun prepareMigrationBuilderIfNecessary() {
         if (migrationBuilderReady) return
         createDatabaseFromTemplate(MIGRATION_BUILDER_DATABASE, "template0")
-        createDatabaseFromTemplate(migrationSnapshotName(0), MIGRATION_BUILDER_DATABASE)
-        migrationSnapshots[0] = migrationSnapshotName(0)
+        createDatabaseFromTemplate(migrationSnapshotName(ZERO_MIGRATION_VERSION), MIGRATION_BUILDER_DATABASE)
+        migrationSnapshots[ZERO_MIGRATION_VERSION] = migrationSnapshotName(ZERO_MIGRATION_VERSION)
         availableMigrationVersions =
             migrationFlyway(MIGRATION_BUILDER_DATABASE)
                 .info()
                 .all()
-                .mapNotNull { it.version?.version?.toIntOrNull() }
+                .mapNotNull { it.version }
                 .distinct()
                 .sorted()
                 .also { versions ->
@@ -94,10 +95,10 @@ class SharedPostgresTestServer(
     }
 
     /** 요청 버전을 가장 가까운 하위 snapshot에서 자동 생성해 새 migration에도 별도 등록 없이 대응합니다. */
-    private fun prepareMigrationSnapshot(targetVersion: Int) {
+    private fun prepareMigrationSnapshot(targetVersion: MigrationVersion) {
         if (targetVersion in migrationSnapshots) return
 
-        val sourceVersion = migrationSnapshots.keys.filter { it < targetVersion }.maxOrNull() ?: 0
+        val sourceVersion = migrationSnapshots.keys.filter { it < targetVersion }.maxOrNull() ?: ZERO_MIGRATION_VERSION
         replaceDatabase(MIGRATION_BUILDER_DATABASE, requireNotNull(migrationSnapshots[sourceVersion]))
         migrationFlyway(MIGRATION_BUILDER_DATABASE, targetVersion).migrate()
 
@@ -152,7 +153,7 @@ class SharedPostgresTestServer(
     /** 지정한 builder database와 target version을 사용하는 Flyway를 만듭니다. */
     private fun migrationFlyway(
         databaseName: String,
-        targetVersion: Int? = null,
+        targetVersion: MigrationVersion? = null,
     ): Flyway {
         val configuration =
             Flyway
@@ -160,7 +161,7 @@ class SharedPostgresTestServer(
                 .dataSource(databaseJdbcUrl(databaseName), container.username, container.password)
                 .locations(MIGRATION_LOCATION)
         if (targetVersion != null) {
-            configuration.target(MigrationVersion.fromVersion(targetVersion.toString()))
+            configuration.target(targetVersion)
         }
         return configuration.load()
     }
@@ -169,7 +170,8 @@ class SharedPostgresTestServer(
     private fun databaseJdbcUrl(databaseName: String): String =
         "jdbc:postgresql://${container.host}:${container.getMappedPort(POSTGRES_PORT)}/$databaseName"
 
-    private fun migrationSnapshotName(version: Int): String = "mate_migration_snapshot_v$version"
+    /** 소수점 버전 전체를 이름에 포함하고 사용 지점에서 identifier를 quote해 서로 다른 snapshot을 구분한다. */
+    private fun migrationSnapshotName(version: MigrationVersion): String = "mate_migration_snapshot_v$version"
 
     private fun quoteIdentifier(value: String): String = "\"${value.replace("\"", "\"\"")}\""
 
@@ -177,6 +179,7 @@ class SharedPostgresTestServer(
     private fun adminJdbcUrl(): String = "jdbc:postgresql://${container.host}:${container.getMappedPort(POSTGRES_PORT)}/postgres"
 
     private companion object {
+        private val ZERO_MIGRATION_VERSION = MigrationVersion.fromVersion("0")
         private const val POSTGRES_IMAGE = "postgres:16"
         private const val POSTGRES_PORT = 5432
         private const val MIGRATION_LOCATION = "classpath:db/migration"

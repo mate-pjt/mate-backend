@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.adapter.out.deployment.CutoverDatabaseCredentials
 import kr.co.mate.mate_api.application.port.input.deployment.CutoverProbeError
 import kr.co.mate.mate_api.application.port.input.deployment.CutoverProbeFailure
 import kr.co.mate.mate_api.application.port.out.deployment.CutoverProbeSnapshotPort
+import org.flywaydb.core.api.MigrationVersion
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver
 import java.sql.Connection
 import java.sql.DriverManager
@@ -87,16 +88,12 @@ internal class CutoverProbePersistenceAdapter(
         connection: Connection,
         version: Int,
     ) {
-        val expected = mutableMapOf<String, String>()
-        PathMatchingResourcePatternResolver().getResources("classpath*:db/migration/V*__*.sql").forEach { resource ->
-            val name = resource.filename ?: fail(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED)
-            val migration =
-                Regex("V([1-9][0-9]*)__.+\\.sql").matchEntire(name)
-                    ?: fail(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED)
-            val number = migration.groupValues[1].toIntOrNull() ?: fail(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED)
-            if (number <= version && expected.put(number.toString(), name) != null) fail(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED)
-        }
-        if (expected.isEmpty() || version.toString() !in expected) fail(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED)
+        val expected =
+            CutoverProbeMigrationCatalog.expected(
+                PathMatchingResourcePatternResolver().getResources("classpath*:db/migration/V*__*.sql").map { it.filename },
+                MigrationVersion.fromVersion(version.toString()),
+            )
+        // DB 이력은 별칭 정규화나 미래 버전 필터 없이 원문 집합 그대로 비교한다.
         val actual = mutableMapOf<String, String>()
         connection.prepareStatement("SELECT version,type,script,success FROM public.flyway_schema_history").use { query ->
             query.queryTimeout = 5
@@ -244,6 +241,41 @@ internal class CutoverProbePersistenceAdapter(
               )) AS inconsistent
             """.trimIndent()
     }
+}
+
+/** 발견된 migration 파일 전체의 무결성을 먼저 확인하고 probe 경계 이하의 기대 이력만 만든다. */
+internal object CutoverProbeMigrationCatalog {
+    private val filenamePattern = Regex("V([1-9][0-9]*(?:[._][0-9]+)*)__.+\\.sql")
+
+    /**
+     * 미래 파일도 문법·정규화 중복을 검사한 뒤 경계로 자른다. 지원 schema의 선택은 호출 adapter가 소유한다.
+     * @param filenames classpath에서 발견한 전체 파일명. null 또는 잘못된 이름을 생략하지 않는다
+     * @param boundary probe가 읽는 schema의 migration 경계이며 해당 버전 파일이 반드시 존재해야 한다
+     * @return Flyway version 표현과 원본 script 파일명의 비어 있지 않은 기대 집합
+     * @throws CutoverProbeFailure 파일 문법·버전 파싱·정규화 중복 또는 경계 파일 존재 검증 실패 시 SCHEMA_UNSUPPORTED
+     */
+    fun expected(
+        filenames: List<String?>,
+        boundary: MigrationVersion,
+    ): Map<String, String> {
+        val catalog = sortedMapOf<MigrationVersion, String>()
+        // Flyway 비교 의미로 별칭 중복을 잡는다. 미래 파일을 먼저 제외하면 손상을 놓칠 수 있다.
+        filenames.forEach { name ->
+            val filename = name ?: unsupported()
+            val match = filenamePattern.matchEntire(filename) ?: unsupported()
+            val version =
+                try {
+                    MigrationVersion.fromVersion(match.groupValues[1])
+                } catch (_: Exception) {
+                    unsupported()
+                }
+            if (catalog.put(version, filename) != null) unsupported()
+        }
+        if (catalog.isEmpty() || boundary !in catalog) unsupported()
+        return catalog.filterKeys { it <= boundary }.mapKeys { (version, _) -> version.version }
+    }
+
+    private fun unsupported(): Nothing = throw CutoverProbeFailure(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED)
 }
 
 /** 접속 시작부터 읽기 전용인 JDBC 연결만 열고, snapshot 격리 및 각 조회의 상한을 고정한다. */

@@ -43,7 +43,7 @@ class BidNoticeClassificationCanonicalPersistenceTest {
     private lateinit var jdbcTemplate: JdbcTemplate
 
     @ParameterizedTest(name = "비canonical identity={0}")
-    @ValueSource(strings = ["0", "01", "", "분류"])
+    @ValueSource(strings = ["00", "01", "", "분류"])
     @DisplayName("DB가 허용한 비canonical observation은 관리자 summary와 단건 catalog에서 C006이다")
     fun nonCanonicalPurchaseItemObservation_throwsConsistencyError(identity: String) {
         val noticeId = insertNotice()
@@ -51,6 +51,15 @@ class BidNoticeClassificationCanonicalPersistenceTest {
 
         assertConsistencyError { summaryPort.findByBidNoticeIds(setOf(noticeId)) }
         assertConsistencyError { catalogPort.findByBidNoticeId(noticeId) }
+    }
+
+    @Test
+    @DisplayName("물품 분류 0은 공개 catalog에 포함된다")
+    fun zeroObservation_isIncludedInCatalog() {
+        val noticeId = insertNotice()
+        insertPurchaseItemObservation(noticeId, "0")
+        assertThat(requireNotNull(catalogPort.findByBidNoticeId(noticeId)).items.map { it.bidClsfcNo })
+            .containsExactly("0")
     }
 
     @Test

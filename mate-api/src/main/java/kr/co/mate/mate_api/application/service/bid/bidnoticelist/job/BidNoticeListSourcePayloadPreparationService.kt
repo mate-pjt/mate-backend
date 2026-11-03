@@ -22,10 +22,18 @@ class BidNoticeListSourcePayloadPreparationService(
     private val constructionCapabilityPreparationService: BidNoticeConstructionCapabilityLimitPreparationService,
     private val clock: Clock,
 ) {
+    /**
+     * 원문을 검증·중복 통합한 뒤 상세 관측에 실제 원문 출처를 연결한다.
+     * @param sourcePayload 저장된 공고 목록 원문과 그 원문 ID
+     * @param expectedBusinessType 수집 작업이 지정한 공고 업무 유형
+     * @return 저장 후보와 하위 자료 교체 요청, 또는 응답 전체 실패
+     * @throws NaraSourcePayloadJobPermanentException 건수 불일치나 같은 버전의 모순된 공고가 있을 때
+     */
     fun prepare(
         sourcePayload: BidNoticeListSourcePayloadResult,
         expectedBusinessType: BidType,
     ): BidNoticeListSourcePayloadPreparedResult {
+        // 원문을 검증하고 공고별 저장 가능 여부를 먼저 결정한다.
         val parseResult = parser.parse(sourcePayload.payloadJson, expectedBusinessType)
         val processedAt = OffsetDateTime.now(clock)
         val batchFailure = parseResult.batchFailure
@@ -50,6 +58,7 @@ class BidNoticeListSourcePayloadPreparationService(
                     "sourcePayloadId=${sourcePayload.id}, itemCount=${sourcePayload.itemCount}, preparedItemCount=$preparedItemCount",
             )
         }
+        // 출처 ID를 넣기 전에 내용만으로 중복과 모순을 판단한다.
         val preparedNotices =
             try {
                 preparedParseResult.preparedNotices.consolidatePreparedNotices()
@@ -67,7 +76,12 @@ class BidNoticeListSourcePayloadPreparationService(
             collectionRunId = sourcePayload.collectionRunId,
             collectionOperation = sourcePayload.collectionOperation,
             parseResult = preparedParseResult.parseResult,
-            upsertCommands = preparedNotices.map { it.upsertCommand },
+            upsertCommands =
+                preparedNotices.map {
+                    it.upsertCommand.copy(
+                        contractMethodDetailSourcePayloadId = sourcePayload.id.takeIf { _ -> it.upsertCommand.contractMethodRaw != null },
+                    )
+                },
             attachmentReplacements = preparedNotices.map { it.attachmentReplacement },
             constructionCapabilityLimitReplacements =
                 preparedNotices.map { it.constructionCapabilityLimitReplacement },

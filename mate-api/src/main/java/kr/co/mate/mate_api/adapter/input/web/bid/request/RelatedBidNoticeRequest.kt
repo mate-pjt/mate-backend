@@ -52,4 +52,4 @@ fun RelatedBidNoticeRequest.toQuery(bidNoticeId: Long): RelatedBidNoticeQuery {
     )
 }
 
-private const val BID_CLSFC_NO_PATTERN = "^[1-9][0-9]{0,49}$"
+private const val BID_CLSFC_NO_PATTERN = "^(0|[1-9][0-9]{0,49})$"

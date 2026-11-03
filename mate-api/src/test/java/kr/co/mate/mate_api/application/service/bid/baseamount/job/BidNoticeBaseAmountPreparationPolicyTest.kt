@@ -1,10 +1,18 @@
 package kr.co.mate.mate_api.application.service.bid.baseamount.job
 
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeAValueSnapshot
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountNormalizeFailure
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountNormalizeItem
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountSnapshot
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountSourcePayloadResult
+import kr.co.mate.mate_api.application.service.bid.baseamount.parser.NaraBidNoticeBaseAmountEnvelope
+import kr.co.mate.mate_api.application.service.bid.baseamount.parser.NaraBidNoticeBaseAmountParseResult
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
 import kr.co.mate.mate_api.domain.bid.entity.baseamount.BidNoticeBaseAmountIdentity
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
@@ -96,6 +104,78 @@ class BidNoticeBaseAmountPreparationPolicyTest {
         assertThatThrownBy { policy.selectValueCandidates(items) }
             .isInstanceOf(NaraSourcePayloadJobPermanentException::class.java)
     }
+
+    @Test
+    @DisplayName("공사·물품·용역의 정상 및 명시적 0건은 완전 단건 후보가 된다")
+    fun completeSnapshot_zeroSuccess_acceptsAllBusinessTypes() {
+        for (type in listOf(BidType.CONSTRUCTION, BidType.GOODS, BidType.SERVICE)) {
+            for (explicitNoData in listOf(false, true)) {
+                val candidate = policy.completeSnapshot(saved().copy(businessType = type), parsed(explicitNoData))
+                assertThat(candidate).isNotNull
+                assertThat(candidate!!.normalItemCount).isZero()
+                assertThat(candidate.observedIdentities).isEmpty()
+                assertThat(candidate.fetchedAt).isEqualTo(SOURCE_AT)
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("실패·제외나 불완전 요청 및 pagination 불일치는 0건이어도 후보가 아니다")
+    fun completeSnapshot_incompleteZero_rejectsCandidate() {
+        val saved = saved()
+        val parsed = parsed(false)
+        val envelope = requireNotNull(parsed.envelope)
+        val failure = BidNoticeBaseAmountNormalizeFailure(0, null, null, "ERROR", null, "error", json("{}"))
+        val cases =
+            listOf(
+                saved to parsed.copy(failures = listOf(failure)),
+                saved to parsed.copy(excludedItemCount = 1),
+                saved to parsed.copy(envelope = envelope.copy(paginationValid = false)),
+                saved to parsed.copy(envelope = envelope.copy(pageNo = 2)),
+                saved to parsed.copy(envelope = envelope.copy(numOfRows = 99)),
+                saved to parsed.copy(envelope = envelope.copy(totalCount = 1)),
+                saved.copy(itemCount = 1) to parsed,
+                saved.copy(requestParams = json("{\"pageNo\":2,\"numOfRows\":100}")) to parsed,
+                saved.copy(requestParams = json("{\"pageNo\":1}")) to parsed,
+                saved.copy(targetBidNoticeId = null) to parsed,
+                saved.copy(requestedBidNtceNo = null) to parsed,
+                saved.copy(requestedBidNtceOrd = "") to parsed,
+                saved.copy(requestScope = BidNoticeBaseAmountRequestScope.WINDOW) to parsed,
+                saved.copy(sourceOperation = BidNoticeBaseAmountSourceOperation.A_VALUE) to parsed,
+            )
+        cases.forEach { (source, result) -> assertThat(policy.completeSnapshot(source, result)).isNull() }
+    }
+
+    private fun json(value: String) = JsonMapper.builder().build().readTree(value)
+
+    private fun saved() =
+        BidNoticeBaseAmountSourcePayloadResult(
+            id = 1,
+            processingJobId = 1,
+            collectionRunId = 1,
+            collectionOperation = NaraCollectionRunOperation.BASE_AMOUNT,
+            sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+            businessType = BidType.CONSTRUCTION,
+            requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+            requestKey = "key",
+            requestParams = json("{\"pageNo\":1,\"numOfRows\":100}"),
+            targetBidNoticeId = 1,
+            requestedBidNtceNo = "R26BK000001",
+            requestedBidNtceOrd = "00",
+            itemCount = 0,
+            payloadJson = json("{}"),
+            fetchedAt = SOURCE_AT,
+        )
+
+    private fun parsed(explicitNoData: Boolean) =
+        NaraBidNoticeBaseAmountParseResult(
+            items = emptyList(),
+            failures = emptyList(),
+            candidates = emptyList(),
+            excludedItemCount = 0,
+            batchFailure = null,
+            envelope = NaraBidNoticeBaseAmountEnvelope(1, 100, 0, true, explicitNoData),
+        )
 
     private fun item(
         index: Int,
