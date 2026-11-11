@@ -230,6 +230,7 @@ class IndustryMasterServiceTest {
                         items =
                             listOf(
                                 IndustrySearchItemReadModel(
+                                    industryId = 42L,
                                     code = "0037",
                                     name = "전기공사업",
                                     classificationCode = "61",
@@ -258,6 +259,7 @@ class IndustryMasterServiceTest {
                 ),
             )
         assertThat(result.totalCount).isEqualTo(1)
+        assertThat(result.items.single().industryId).isEqualTo(42L)
         assertThat(result.items.single().code).isEqualTo("0037")
         assertThat(result.items.single().name).isEqualTo("전기공사업")
         assertThat(result.items.single().classificationCode).isEqualTo("61")
