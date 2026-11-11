@@ -161,7 +161,8 @@ class AirflowTokenClient internal constructor(
     @PreDestroy
     override fun close() {
         closed.set(true)
-        requests.toList().forEach { it.cancel(true) }
+        // 완료 콜백이 요청을 동시에 제거할 수 있으므로 동시성 안전 집합을 직접 순회한다.
+        requests.forEach { it.cancel(true) }
         http.shutdownNow()
         timer.shutdownNow()
     }
