@@ -20,6 +20,8 @@ data class IndustrySearchResponse(
  */
 @Schema(description = "업종 필터 옵션")
 data class IndustryResponse(
+    @field:Schema(description = "선택한 업종의 Mate 식별자", example = "42")
+    val industryId: Long,
     @field:Schema(description = "나라장터 업종 코드", example = "0037")
     val code: String,
     @field:Schema(description = "업종명", example = "전기공사업")

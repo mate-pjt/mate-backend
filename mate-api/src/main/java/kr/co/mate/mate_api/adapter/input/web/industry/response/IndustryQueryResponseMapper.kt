@@ -38,9 +38,13 @@ fun IndustrySearchResult.toResponse(): IndustrySearchResponse =
 
 /**
  * application 업종 검색 item을 HTTP response DTO로 변환한다.
+ *
+ * @receiver 조회된 업종의 식별자와 표시 정보
+ * @return 업종 선택에 사용할 식별자와 기존 표시 정보를 포함한 응답
  */
 fun IndustrySearchItemResult.toResponse(): IndustryResponse =
     IndustryResponse(
+        industryId = industryId,
         code = code,
         name = name,
         classificationCode = classificationCode,

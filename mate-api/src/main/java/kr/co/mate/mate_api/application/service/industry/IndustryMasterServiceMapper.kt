@@ -133,9 +133,13 @@ fun IndustrySearchReadModel.toResult(): IndustrySearchResult =
 
 /**
  * persistence 업종 검색 item을 application result item으로 변환한다.
+ *
+ * @receiver 저장소가 조회한 업종 ID와 표시 정보
+ * @return 선택한 업종을 식별할 ID와 표시 정보를 포함한 결과
  */
 fun IndustrySearchItemReadModel.toResult(): IndustrySearchItemResult =
     IndustrySearchItemResult(
+        industryId = industryId,
         code = code,
         name = name,
         classificationCode = classificationCode,

@@ -31,6 +31,15 @@ class CutoverProbeMigrationCatalogTest {
     }
 
     @Test
+    fun catalogSeparatesRequiredBoundaryFromAllKnownOriginalScripts() {
+        val catalog = CutoverProbeMigrationCatalog.create(base + "V130_1__future.sql", MigrationVersion.fromVersion("129"))
+        assertThat(catalog.required).containsExactlyEntriesOf(mapOf("128" to base[0], "129" to base[1]))
+        assertThat(catalog.known).containsExactlyEntriesOf(
+            mapOf("128" to base[0], "129" to base[1], "130.1" to "V130_1__future.sql"),
+        )
+    }
+
+    @Test
     fun numericSegments_determineBoundariesAndOrderIndependentlyOfInputOrder() {
         val names = base + listOf("V128.1__within.sql", "V129.1__future.sql")
         assertThat(expected(names, "128")).isEqualTo(mapOf("128" to base[0]))
@@ -101,14 +110,14 @@ class CutoverProbeMigrationCatalogTest {
             parser
                 .`when`<MigrationVersion> { MigrationVersion.fromVersion("130_1") }
                 .thenThrow(IllegalArgumentException("synthetic-parser-canary"))
-            assertUnsupported { CutoverProbeMigrationCatalog.expected(base + "V130_1__future.sql", boundary) }
+            assertUnsupported { CutoverProbeMigrationCatalog.create(base + "V130_1__future.sql", boundary) }
         }
     }
 
     private fun expected(
         names: List<String?>,
         boundary: String,
-    ) = CutoverProbeMigrationCatalog.expected(names, MigrationVersion.fromVersion(boundary))
+    ) = CutoverProbeMigrationCatalog.create(names, MigrationVersion.fromVersion(boundary)).required
 
     private fun assertUnsupported(action: () -> Unit) {
         assertThatThrownBy { action() }.isInstanceOfSatisfying(CutoverProbeFailure::class.java) {

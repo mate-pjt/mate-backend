@@ -112,7 +112,7 @@ class CutoverProbeMigrationTest {
 
     @ParameterizedTest
     @ValueSource(ints = [128, 129])
-    fun actualFutureHistoryIsRejectedWithoutFilteringOrChangingDatabase(version: Int) {
+    fun knownFutureHistoryIsAcceptedWithoutChangingDatabase(version: Int) {
         server.resetMigrationDatabase(version)
         jdbc.update(
             """
@@ -124,7 +124,25 @@ class CutoverProbeMigrationTest {
             "V130_1__bid_notice_contract_method_detail_provenance.sql",
         )
         val before = databaseEvidence()
-        assertFailure(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED) { adapter().countIncompatibleNonterminal(version) }
+        assertThat(adapter().countIncompatibleNonterminal(version)).isZero()
+        assertThat(databaseEvidence()).isEqualTo(before)
+    }
+
+    @Test
+    fun migrated134PassesBoundary129WithoutChangingDatabase() {
+        server.resetMigrationDatabase(134)
+        val before = databaseEvidence()
+        assertThat(adapter().countIncompatibleNonterminal(129)).isZero()
+        assertThat(databaseEvidence()).isEqualTo(before)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["version='999'", "version='130.10'", "script='V130__wrong.sql'", "type='JDBC'", "success=false"])
+    fun unknownOrInvalidFutureHistoryIsRejectedWithoutChangingDatabase(assignment: String) {
+        server.resetMigrationDatabase(134)
+        jdbc.update("UPDATE flyway_schema_history SET $assignment WHERE version='130'")
+        val before = databaseEvidence()
+        assertFailure(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED) { adapter().countIncompatibleNonterminal(129) }
         assertThat(databaseEvidence()).isEqualTo(before)
     }
 
