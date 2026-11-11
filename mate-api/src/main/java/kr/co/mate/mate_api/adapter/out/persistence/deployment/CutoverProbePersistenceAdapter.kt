@@ -88,12 +88,12 @@ internal class CutoverProbePersistenceAdapter(
         connection: Connection,
         version: Int,
     ) {
-        val expected =
-            CutoverProbeMigrationCatalog.expected(
+        val catalog =
+            CutoverProbeMigrationCatalog.create(
                 PathMatchingResourcePatternResolver().getResources("classpath*:db/migration/V*__*.sql").map { it.filename },
                 MigrationVersion.fromVersion(version.toString()),
             )
-        // DB 이력은 별칭 정규화나 미래 버전 필터 없이 원문 집합 그대로 비교한다.
+        // DB 이력은 별칭 정규화 없이 원문 그대로 읽어 필수 경계와 JAR 전체 파일에 각각 대조한다.
         val actual = mutableMapOf<String, String>()
         connection.prepareStatement("SELECT version,type,script,success FROM public.flyway_schema_history").use { query ->
             query.queryTimeout = 5
@@ -110,7 +110,11 @@ internal class CutoverProbePersistenceAdapter(
                 }
             }
         }
-        if (actual != expected) fail(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED)
+        if (catalog.required.any { (number, script) -> actual[number] != script } ||
+            actual.any { (number, script) -> catalog.known[number] != script }
+        ) {
+            fail(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED)
+        }
     }
 
     /** 집계는 모든 업종 Job을 대상으로 한다. 재시도 시각·삭제·run·현재 선택 여부는 실행 가능성의 제외 근거가 아니다. */
@@ -248,16 +252,16 @@ internal object CutoverProbeMigrationCatalog {
     private val filenamePattern = Regex("V([1-9][0-9]*(?:[._][0-9]+)*)__.+\\.sql")
 
     /**
-     * 미래 파일도 문법·정규화 중복을 검사한 뒤 경계로 자른다. 지원 schema의 선택은 호출 adapter가 소유한다.
+     * 모든 파일의 문법과 중복을 확인한 뒤 필수 경계와 알려진 전체 이력을 분리한다.
      * @param filenames classpath에서 발견한 전체 파일명. null 또는 잘못된 이름을 생략하지 않는다
      * @param boundary probe가 읽는 schema의 migration 경계이며 해당 버전 파일이 반드시 존재해야 한다
-     * @return Flyway version 표현과 원본 script 파일명의 비어 있지 않은 기대 집합
+     * @return 경계 이하 필수 이력과 전체 알려진 이력의 원문 버전·파일명
      * @throws CutoverProbeFailure 파일 문법·버전 파싱·정규화 중복 또는 경계 파일 존재 검증 실패 시 SCHEMA_UNSUPPORTED
      */
-    fun expected(
+    fun create(
         filenames: List<String?>,
         boundary: MigrationVersion,
-    ): Map<String, String> {
+    ): Catalog {
         val catalog = sortedMapOf<MigrationVersion, String>()
         // Flyway 비교 의미로 별칭 중복을 잡는다. 미래 파일을 먼저 제외하면 손상을 놓칠 수 있다.
         filenames.forEach { name ->
@@ -272,8 +276,17 @@ internal object CutoverProbeMigrationCatalog {
             if (catalog.put(version, filename) != null) unsupported()
         }
         if (catalog.isEmpty() || boundary !in catalog) unsupported()
-        return catalog.filterKeys { it <= boundary }.mapKeys { (version, _) -> version.version }
+        return Catalog(
+            required = catalog.filterKeys { it <= boundary }.mapKeys { (version, _) -> version.version },
+            known = catalog.mapKeys { (version, _) -> version.version },
+        )
     }
+
+    /** 현재 writer 경계에서 필수인 이력과 후보 JAR이 아는 전체 이력이다. */
+    data class Catalog(
+        val required: Map<String, String>,
+        val known: Map<String, String>,
+    )
 
     private fun unsupported(): Nothing = throw CutoverProbeFailure(CutoverProbeError.CUTOVER_PROBE_SCHEMA_UNSUPPORTED)
 }
