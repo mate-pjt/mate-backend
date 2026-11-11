@@ -52,6 +52,12 @@ data class BidNoticeListRequest(
     val estimatedPriceMin: Long? = null,
     @field:Min(0)
     val estimatedPriceMax: Long? = null,
+    @field:Min(0)
+    @field:Schema(description = "RESULT 최종 낙찰금액 하한. 경계 포함")
+    val successfulBidAmountMin: Long? = null,
+    @field:Min(0)
+    @field:Schema(description = "RESULT 최종 낙찰금액 상한. 경계 포함")
+    val successfulBidAmountMax: Long? = null,
     val dateType: PersonalBidNoticeDateType? = null,
     @field:DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
     val dateFrom: LocalDate? = null,
@@ -83,6 +89,9 @@ data class BidNoticeListRequest(
  * Web request DTO를 목록 조회 use case query로 바꾼다.
  *
  * Controller가 use case를 호출하기 직전에 사용하며, blank keyword는 검색 조건 없음으로 정규화한다.
+ *
+ * @return 검증과 정규화를 마친 목록 조회 조건
+ * @throws MateException 지원하지 않는 view·조건 조합 또는 잘못된 범위인 경우
  */
 fun BidNoticeListRequest.toQuery(): BidNoticeListQuery {
     validate()
@@ -102,6 +111,8 @@ fun BidNoticeListRequest.toQuery(): BidNoticeListQuery {
         bidCloseTo = bidCloseTo,
         estimatedPriceMin = estimatedPriceMin,
         estimatedPriceMax = estimatedPriceMax,
+        successfulBidAmountMin = successfulBidAmountMin,
+        successfulBidAmountMax = successfulBidAmountMax,
         dateType = dateType,
         dateFrom = dateFrom,
         dateTo = dateTo,
@@ -116,6 +127,7 @@ fun BidNoticeListRequest.toQuery(): BidNoticeListQuery {
     )
 }
 
+/** 목록 종류에 맞는 조건과 날짜·금액 범위를 확인한다. */
 private fun BidNoticeListRequest.validate() {
     if (keyword != null && keyword.length > MAX_KEYWORD_LENGTH) {
         invalidInput("keyword는 ${MAX_KEYWORD_LENGTH}자 이하여야 합니다.")
@@ -134,6 +146,13 @@ private fun BidNoticeListRequest.validate() {
     }
     if (estimatedPriceMin != null && estimatedPriceMax != null && estimatedPriceMin > estimatedPriceMax) {
         invalidInput("estimatedPriceMin은 estimatedPriceMax보다 클 수 없습니다.")
+    }
+    if (successfulBidAmountMin != null || successfulBidAmountMax != null) {
+        if (view != BidNoticeListView.RESULT) invalidInput("낙찰금액 조건은 RESULT에서만 사용할 수 있습니다.")
+        if ((successfulBidAmountMin ?: 0) < 0 || (successfulBidAmountMax ?: 0) < 0) invalidInput("낙찰금액은 0 이상이어야 합니다.")
+        if (successfulBidAmountMin != null && successfulBidAmountMax != null && successfulBidAmountMin > successfulBidAmountMax) {
+            invalidInput("successfulBidAmountMin은 successfulBidAmountMax보다 클 수 없습니다.")
+        }
     }
     if (view == BidNoticeListView.RESULT) {
         if (dateType != null) invalidInput("결과 목록의 기간은 개찰일 기준이므로 dateType을 함께 사용할 수 없습니다.")

@@ -27,6 +27,8 @@ data class PublicBidNoticeListRowPageQuery(
     val amountMax: Long?,
     val regionOnly: Boolean,
     val jointContract: PersonalBidNoticeJointContract,
+    val successfulBidAmountMin: Long? = null,
+    val successfulBidAmountMax: Long? = null,
 )
 
 /** 분류별 공개 목록의 현재 페이지 항목과 전체 행 수를 전달한다. */

@@ -14,6 +14,7 @@ data class IndustrySearchResult(
  * 사용자 업종 필터 화면에서 선택 가능한 업종 한 건이다.
  */
 data class IndustrySearchItemResult(
+    val industryId: Long,
     val code: String,
     val name: String,
     val classificationCode: String?,

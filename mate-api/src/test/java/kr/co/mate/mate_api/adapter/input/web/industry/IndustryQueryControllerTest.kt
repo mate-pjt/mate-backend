@@ -71,6 +71,7 @@ class IndustryQueryControllerTest {
                 items =
                     listOf(
                         IndustrySearchItemResult(
+                            industryId = 42L,
                             code = "0037",
                             name = "전기공사업",
                             classificationCode = "61",
@@ -89,6 +90,7 @@ class IndustryQueryControllerTest {
                     .param("keyword", " 전기 "),
             ).andExpect(status().isOk)
             .andExpect(jsonPath("$.isSuccess").value(true))
+            .andExpect(jsonPath("$.data.items[0].industryId").value(42))
             .andExpect(jsonPath("$.data.items[0].code").value("0037"))
             .andExpect(jsonPath("$.data.items[0].name").value("전기공사업"))
             .andExpect(jsonPath("$.data.items[0].classificationCode").value("61"))

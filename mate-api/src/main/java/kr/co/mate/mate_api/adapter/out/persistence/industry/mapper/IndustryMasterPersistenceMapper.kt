@@ -62,11 +62,17 @@ fun Record.toIndustryFilterCategoryReadModel(): IndustryFilterCategoryReadModel 
 
 /**
  * 업종 필터 조회 record를 application read model로 변환한다.
+ *
+ * @receiver 조회된 활성 업종의 마스터 ID와 표시 정보
+ * @param categoryCodesByIndustryId 업종 ID별로 연결된 활성 대분류 코드
+ * @return 마스터 ID와 표시 정보를 보존한 업종 검색 항목
+ * @throws MateException 업종 ID, 코드 또는 이름이 저장되어 있지 않은 경우
  */
 fun Record.toIndustrySearchItemReadModel(categoryCodesByIndustryId: Map<Long, List<String>>): IndustrySearchItemReadModel {
     val industryId = required(this[INDUSTRIES.ID], "저장된 업종 id가 없습니다.")
 
     return IndustrySearchItemReadModel(
+        industryId = industryId,
         code = required(this[INDUSTRIES.CODE], "저장된 업종 코드가 없습니다."),
         name = required(this[INDUSTRIES.NAME], "저장된 업종명이 없습니다."),
         classificationCode = this[INDUSTRIES.CLASSIFICATION_CODE],

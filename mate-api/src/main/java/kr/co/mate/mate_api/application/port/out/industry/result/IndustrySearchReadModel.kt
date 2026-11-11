@@ -12,6 +12,7 @@ data class IndustrySearchReadModel(
  * DB에서 조회한 사용자 필터용 업종 한 건이다.
  */
 data class IndustrySearchItemReadModel(
+    val industryId: Long,
     val code: String,
     val name: String,
     val classificationCode: String?,
