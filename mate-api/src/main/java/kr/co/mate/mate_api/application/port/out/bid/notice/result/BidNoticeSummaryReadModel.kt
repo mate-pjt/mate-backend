@@ -66,7 +66,10 @@ data class BidNoticeResultSummaryReadModel(
 )
 
 /** 최신 개찰 회차의 실제 1순위 참여업체와 투찰률이다. */
-data class BidNoticeOpeningFirstPlaceReadModel(val companyName: String?, val bidRate: BigDecimal?)
+data class BidNoticeOpeningFirstPlaceReadModel(
+    val companyName: String?,
+    val bidRate: BigDecimal?,
+)
 
 /** 면허제한 정규화 결과에서 공개 공고 화면에 표시할 업종이다. */
 data class BidNoticeIndustryReadModel(

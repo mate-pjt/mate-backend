@@ -32,12 +32,14 @@ class PublicBidNoticeLatestResultRowSource internal constructor(
             )
         // 상세 조회와 동일하게 원천 순서와 ID로 동점 1순위를 한 행으로 접는다.
         val participants = BID_NOTICE_RESULT_PARTICIPANTS
-        val firstPlace = dsl.select(participants.BID_RESULT_ID, participants.ID, participants.PARTICIPANT_NAME, participants.BID_RATE)
-            .distinctOn(participants.BID_RESULT_ID)
-            .from(participants)
-            .where(participants.DELETED_AT.isNull.and(participants.OPENING_RANK.eq("1")))
-            .orderBy(participants.BID_RESULT_ID, participants.SOURCE_ROW_ORDER, participants.ID)
-            .asTable("opening_first_place")
+        val firstPlace =
+            dsl
+                .select(participants.BID_RESULT_ID, participants.ID, participants.PARTICIPANT_NAME, participants.BID_RATE)
+                .distinctOn(participants.BID_RESULT_ID)
+                .from(participants)
+                .where(participants.DELETED_AT.isNull.and(participants.OPENING_RANK.eq("1")))
+                .orderBy(participants.BID_RESULT_ID, participants.SOURCE_ROW_ORDER, participants.ID)
+                .asTable("opening_first_place")
         val firstResultId = requireNotNull(firstPlace.field(participants.BID_RESULT_ID))
         val firstId = requireNotNull(firstPlace.field(participants.ID))
         val firstName = requireNotNull(firstPlace.field(participants.PARTICIPANT_NAME))
@@ -63,7 +65,8 @@ class PublicBidNoticeLatestResultRowSource internal constructor(
                 .from(BID_NOTICE_RESULTS)
                 .join(BID_NOTICES)
                 .on(BID_NOTICES.ID.eq(BID_NOTICE_RESULTS.BID_NOTICE_ID))
-                .leftJoin(firstPlace).on(firstResultId.eq(BID_NOTICE_RESULTS.ID))
+                .leftJoin(firstPlace)
+                .on(firstResultId.eq(BID_NOTICE_RESULTS.ID))
                 .where(BID_NOTICE_RESULTS.DELETED_AT.isNull)
                 .and(BID_NOTICES.DELETED_AT.isNull)
                 // 가장 최근 회차가 아직 미발표이면 과거 결과를 대신 노출하지 않도록 상태 필터는 바깥 query에서 적용한다.

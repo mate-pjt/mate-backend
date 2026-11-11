@@ -331,11 +331,13 @@ class BidNoticeQueryPersistenceAdapter(
             successfulBidAmount = this[result.successfulBidAmount],
             successfulBidRate = this[result.successfulBidRate],
             participantCount = this[result.participantCount],
-            openingFirstPlace = this[result.firstPlaceId]?.let {
-                kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeOpeningFirstPlaceReadModel(
-                    this[result.firstPlaceName], this[result.firstPlaceRate],
-                )
-            },
+            openingFirstPlace =
+                this[result.firstPlaceId]?.let {
+                    kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeOpeningFirstPlaceReadModel(
+                        this[result.firstPlaceName],
+                        this[result.firstPlaceRate],
+                    )
+                },
         )
 
     /** 한 page의 중복 공고 행을 묶어 기존 batch reader로 summary를 한 번씩 보강한다. */

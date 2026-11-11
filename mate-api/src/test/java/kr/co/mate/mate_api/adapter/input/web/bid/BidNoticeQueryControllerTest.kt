@@ -249,7 +249,12 @@ class BidNoticeQueryControllerTest {
                                     successfulBidAmount = BigDecimal("1234.56"),
                                     successfulBidRate = BigDecimal("87.654321"),
                                     participantCount = 7,
-                                    openingFirstPlace = kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeOpeningFirstPlaceResult("개찰업체", BigDecimal("86.25")),
+                                    openingFirstPlace =
+                                        kr.co.mate.mate_api.application.port.input.bid.notice.result
+                                            .BidNoticeOpeningFirstPlaceResult(
+                                                "개찰업체",
+                                                BigDecimal("86.25"),
+                                            ),
                                 ),
                             participationRegionStatus = BidNoticeEnrichmentStatus.NO_ROWS,
                             participationRegionCount = 0,

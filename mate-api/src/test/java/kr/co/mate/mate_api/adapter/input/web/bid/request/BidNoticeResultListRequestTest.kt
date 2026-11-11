@@ -9,7 +9,12 @@ import org.junit.jupiter.api.Test
 class BidNoticeResultListRequestTest {
     @Test
     fun `RESULT accepts inclusive final award amount bounds`() {
-        val query = BidNoticeListRequest(view = BidNoticeListView.RESULT, successfulBidAmountMin = 100, successfulBidAmountMax = 100).toQuery()
+        val query =
+            BidNoticeListRequest(
+                view = BidNoticeListView.RESULT,
+                successfulBidAmountMin = 100,
+                successfulBidAmountMax = 100,
+            ).toQuery()
         assertThat(query.successfulBidAmountMin).isEqualTo(100)
         assertThat(query.successfulBidAmountMax).isEqualTo(100)
     }

@@ -109,7 +109,10 @@ data class BidNoticeResultSummaryResult(
 )
 
 /** 최신 개찰 회차의 실제 1순위 참여업체와 투찰률이다. */
-data class BidNoticeOpeningFirstPlaceResult(val companyName: String?, val bidRate: BigDecimal?)
+data class BidNoticeOpeningFirstPlaceResult(
+    val companyName: String?,
+    val bidRate: BigDecimal?,
+)
 
 /** 목록 한 행에 표시할 대표 업종이다. */
 data class IndustrySummaryResult(

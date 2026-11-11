@@ -509,10 +509,27 @@ class BidNoticeQueryPersistenceAdapterTest {
         val matched = publicBidNoticeListRowQueryPort.findPage(search.copy(noticeQuery = search.noticeQuery.copy(keyword = "화면 1순위")))
         val notSelected = publicBidNoticeListRowQueryPort.findPage(search.copy(noticeQuery = search.noticeQuery.copy(keyword = "나중 동점")))
         assertThat(matched.totalElements).isEqualTo(1)
-        assertThat(matched.items.single().resultSummary?.openingFirstPlace?.companyName).isEqualTo("화면 1순위 업체")
+        assertThat(
+            matched.items
+                .single()
+                .resultSummary
+                ?.openingFirstPlace
+                ?.companyName,
+        ).isEqualTo("화면 1순위 업체")
         assertThat(notSelected.totalElements).isEqualTo(0)
-        assertThat(matched.items.single().resultSummary?.openingFirstPlace?.bidRate).isEqualByComparingTo("86.25")
-        assertThat(matched.items.single().resultSummary?.successfulBidRate).isEqualByComparingTo("87.654321")
+        assertThat(
+            matched.items
+                .single()
+                .resultSummary
+                ?.openingFirstPlace
+                ?.bidRate,
+        ).isEqualByComparingTo("86.25")
+        assertThat(
+            matched.items
+                .single()
+                .resultSummary
+                ?.successfulBidRate,
+        ).isEqualByComparingTo("87.654321")
         val previous = publicBidNoticeListRowQueryPort.findPage(search.copy(noticeQuery = search.noticeQuery.copy(keyword = "이전 회차 업체")))
         assertThat(previous.totalElements).isEqualTo(0)
 
@@ -525,14 +542,21 @@ class BidNoticeQueryPersistenceAdapterTest {
                 publicRowPageQuery(view = BidNoticeListView.RESULT, page = 1, size = 3),
             )
 
-        val bounded = publicBidNoticeListRowQueryPort.findPage(
-            publicRowPageQuery(view = BidNoticeListView.RESULT).copy(successfulBidAmountMin = 1234, successfulBidAmountMax = 1235),
-        )
-        val excluded = publicBidNoticeListRowQueryPort.findPage(
-            publicRowPageQuery(view = BidNoticeListView.RESULT).copy(successfulBidAmountMin = 1235),
-        )
+        val bounded =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(view = BidNoticeListView.RESULT).copy(successfulBidAmountMin = 1234, successfulBidAmountMax = 1235),
+            )
+        val excluded =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(view = BidNoticeListView.RESULT).copy(successfulBidAmountMin = 1235),
+            )
         assertThat(bounded.totalElements).isEqualTo(1)
-        assertThat(bounded.items.single().resultSummary?.bidResultId).isEqualTo(201L)
+        assertThat(
+            bounded.items
+                .single()
+                .resultSummary
+                ?.bidResultId,
+        ).isEqualTo(201L)
         assertThat(excluded.totalElements).isEqualTo(0)
 
         assertThat(first.totalElements).isEqualTo(4)
@@ -562,17 +586,34 @@ class BidNoticeQueryPersistenceAdapterTest {
     fun findPublicResultRowPage_companyAndExactAwardAmountPaginateMatchingRows() {
         insertNotice(id = 1L, bidNtceNo = "MATCH-1", bidType = BidType.GOODS)
         insertNotice(id = 2L, bidNtceNo = "MATCH-2", bidType = BidType.GOODS)
-        insertResult(1L, 1101L, "1", status = BidNoticeResultStatus.AWARDED, actualOpenAt = closeAt("2026-07-02T11:00:00+09:00"), winnerName = "최종 낙찰자 A", successfulBidAmount = BigDecimal("500"))
-        insertResult(2L, 1201L, "2", status = BidNoticeResultStatus.AWARDED, actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"), winnerName = "최종 낙찰자 B", successfulBidAmount = BigDecimal("500"))
+        insertResult(
+            1L,
+            1101L,
+            "1",
+            status = BidNoticeResultStatus.AWARDED,
+            actualOpenAt = closeAt("2026-07-02T11:00:00+09:00"),
+            winnerName = "최종 낙찰자 A",
+            successfulBidAmount = BigDecimal("500"),
+        )
+        insertResult(
+            2L,
+            1201L,
+            "2",
+            status = BidNoticeResultStatus.AWARDED,
+            actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"),
+            winnerName = "최종 낙찰자 B",
+            successfulBidAmount = BigDecimal("500"),
+        )
         insertParticipant(1101L, insertParticipantEvidence(1L, 1101L), "1", 1, "공통검색 업체 A")
         insertParticipant(1201L, insertParticipantEvidence(2L, 1201L), "1", 1, "공통검색 업체 B")
 
         val base = publicRowPageQuery(view = BidNoticeListView.RESULT, size = 1)
-        val query = base.copy(
-            noticeQuery = base.noticeQuery.copy(keyword = "공통검색"),
-            successfulBidAmountMin = 500,
-            successfulBidAmountMax = 500,
-        )
+        val query =
+            base.copy(
+                noticeQuery = base.noticeQuery.copy(keyword = "공통검색"),
+                successfulBidAmountMin = 500,
+                successfulBidAmountMax = 500,
+            )
         val first = publicBidNoticeListRowQueryPort.findPage(query)
         val second = publicBidNoticeListRowQueryPort.findPage(query.copy(noticeQuery = query.noticeQuery.copy(page = 1)))
 
@@ -580,22 +621,55 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(second.totalElements).isEqualTo(2)
         assertThat(first.items.map { it.notice.id to it.bidClsfcNo }).containsExactly(1L to "1")
         assertThat(second.items.map { it.notice.id to it.bidClsfcNo }).containsExactly(2L to "2")
-        assertThat(first.items.single().resultSummary?.openingFirstPlace?.companyName).isEqualTo("공통검색 업체 A")
-        assertThat(first.items.single().resultSummary?.winnerName).isEqualTo("최종 낙찰자 A")
-        assertThat(second.items.single().resultSummary?.openingFirstPlace?.companyName).isEqualTo("공통검색 업체 B")
-        assertThat(second.items.single().resultSummary?.winnerName).isEqualTo("최종 낙찰자 B")
+        assertThat(
+            first.items
+                .single()
+                .resultSummary
+                ?.openingFirstPlace
+                ?.companyName,
+        ).isEqualTo("공통검색 업체 A")
+        assertThat(
+            first.items
+                .single()
+                .resultSummary
+                ?.winnerName,
+        ).isEqualTo("최종 낙찰자 A")
+        assertThat(
+            second.items
+                .single()
+                .resultSummary
+                ?.openingFirstPlace
+                ?.companyName,
+        ).isEqualTo("공통검색 업체 B")
+        assertThat(
+            second.items
+                .single()
+                .resultSummary
+                ?.winnerName,
+        ).isEqualTo("최종 낙찰자 B")
     }
 
     @Test
     fun findPublicResultRowPage_zeroAmountIsDistinctFromMissingAmount() {
         insertNotice(id = 1L, bidNtceNo = "ZERO", bidType = BidType.GOODS)
         insertNotice(id = 2L, bidNtceNo = "NULL", bidType = BidType.GOODS)
-        insertResult(1L, 101L, "1", status = BidNoticeResultStatus.AWARDED, actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"), successfulBidAmount = BigDecimal.ZERO)
+        insertResult(
+            1L,
+            101L,
+            "1",
+            status = BidNoticeResultStatus.AWARDED,
+            actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"),
+            successfulBidAmount = BigDecimal.ZERO,
+        )
         insertResult(2L, 201L, "1", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"))
         val query = publicRowPageQuery(view = BidNoticeListView.RESULT).copy(successfulBidAmountMin = 0, successfulBidAmountMax = 0)
         val result = publicBidNoticeListRowQueryPort.findPage(query)
         assertThat(result.totalElements).isEqualTo(1)
-        assertThat(result.items.single().notice.id).isEqualTo(1L)
+        assertThat(
+            result.items
+                .single()
+                .notice.id,
+        ).isEqualTo(1L)
     }
 
     @Test
@@ -4035,7 +4109,6 @@ class BidNoticeQueryPersistenceAdapterTest {
         val targetId: Long,
         val payloadId: Long,
     )
-
 
     private fun closeAt(value: String): OffsetDateTime = OffsetDateTime.parse(value)
 }

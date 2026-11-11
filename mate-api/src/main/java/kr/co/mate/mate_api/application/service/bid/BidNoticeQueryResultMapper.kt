@@ -366,9 +366,11 @@ private fun BidNoticeResultSummaryReadModel.toSummaryResult(): BidNoticeResultSu
         successfulBidAmount = successfulBidAmount,
         successfulBidRate = successfulBidRate,
         participantCount = participantCount,
-        openingFirstPlace = openingFirstPlace?.let {
-            kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeOpeningFirstPlaceResult(it.companyName, it.bidRate)
-        },
+        openingFirstPlace =
+            openingFirstPlace?.let {
+                kr.co.mate.mate_api.application.port.input.bid.notice.result
+                    .BidNoticeOpeningFirstPlaceResult(it.companyName, it.bidRate)
+            },
     )
 
 private fun BidNoticeIndustryReadModel.toDetailResult(): BidNoticeDetailResult.Industry =

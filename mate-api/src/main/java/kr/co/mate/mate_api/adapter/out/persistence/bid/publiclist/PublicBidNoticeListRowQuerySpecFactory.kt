@@ -49,16 +49,24 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
                 BidNoticeListView.RESULT -> {
                     val result = requireNotNull(latestResult) { "결과 목록에는 최신 결과 행이 필요합니다." }
                     val keyword = noticeQuery.keyword?.trim()?.takeIf { it.isNotEmpty() }
-                    val keywordCondition = keyword?.let {
-                        BID_NOTICES.NOTICE_NAME.containsIgnoreCase(it)
-                            .or(BID_NOTICES.ORDER_AGENCY_NAME.containsIgnoreCase(it))
-                            .or(BID_NOTICES.DEMAND_AGENCY_NAME.containsIgnoreCase(it))
-                            .or(BID_NOTICES.BID_NTCE_NO.containsIgnoreCase(it))
-                            .or(result.firstPlaceName.containsIgnoreCase(it))
-                    } ?: DSL.noCondition()
+                    val keywordCondition =
+                        keyword?.let {
+                            BID_NOTICES.NOTICE_NAME
+                                .containsIgnoreCase(it)
+                                .or(BID_NOTICES.ORDER_AGENCY_NAME.containsIgnoreCase(it))
+                                .or(BID_NOTICES.DEMAND_AGENCY_NAME.containsIgnoreCase(it))
+                                .or(BID_NOTICES.BID_NTCE_NO.containsIgnoreCase(it))
+                                .or(result.firstPlaceName.containsIgnoreCase(it))
+                        } ?: DSL.noCondition()
                     var resultCondition = condition.and(keywordCondition)
-                    query.successfulBidAmountMin?.let { resultCondition = resultCondition.and(result.successfulBidAmount.ge(java.math.BigDecimal.valueOf(it))) }
-                    query.successfulBidAmountMax?.let { resultCondition = resultCondition.and(result.successfulBidAmount.le(java.math.BigDecimal.valueOf(it))) }
+                    query.successfulBidAmountMin?.let {
+                        resultCondition =
+                            resultCondition.and(result.successfulBidAmount.ge(java.math.BigDecimal.valueOf(it)))
+                    }
+                    query.successfulBidAmountMax?.let {
+                        resultCondition =
+                            resultCondition.and(result.successfulBidAmount.le(java.math.BigDecimal.valueOf(it)))
+                    }
                     resultCondition
                         .and(result.status.ne(NOT_PUBLISHED))
                         .and(resultDateCondition(query, result.openAt, noticeQuery.requestedAt))

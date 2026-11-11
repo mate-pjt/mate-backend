@@ -203,9 +203,10 @@ internal fun BidNoticeSummaryResult.toResponse(): BidNoticeSummaryResponse =
                     successfulBidAmount = it.successfulBidAmount,
                     successfulBidRate = it.successfulBidRate,
                     participantCount = it.participantCount,
-                    openingFirstPlace = it.openingFirstPlace?.let { first ->
-                        BidNoticeOpeningFirstPlaceResponse(first.companyName, first.bidRate)
-                    },
+                    openingFirstPlace =
+                        it.openingFirstPlace?.let { first ->
+                            BidNoticeOpeningFirstPlaceResponse(first.companyName, first.bidRate)
+                        },
                 )
             },
         row =
