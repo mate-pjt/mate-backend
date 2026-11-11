@@ -41,14 +41,33 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
         val noticeQuery = query.noticeQuery
         var condition =
             commonConditionFactory
-                .condition(noticeQuery.keyword, noticeQuery.bidTypes, noticeQuery.contractMethods)
+                .condition(if (latestResult == null) noticeQuery.keyword else null, noticeQuery.bidTypes, noticeQuery.contractMethods)
                 .and(publicationConditionFactory.existsFor(BID_NOTICES.ID))
 
         condition =
             when (query.view) {
                 BidNoticeListView.RESULT -> {
                     val result = requireNotNull(latestResult) { "결과 목록에는 최신 결과 행이 필요합니다." }
-                    condition
+                    val keyword = noticeQuery.keyword?.trim()?.takeIf { it.isNotEmpty() }
+                    val keywordCondition =
+                        keyword?.let {
+                            BID_NOTICES.NOTICE_NAME
+                                .containsIgnoreCase(it)
+                                .or(BID_NOTICES.ORDER_AGENCY_NAME.containsIgnoreCase(it))
+                                .or(BID_NOTICES.DEMAND_AGENCY_NAME.containsIgnoreCase(it))
+                                .or(BID_NOTICES.BID_NTCE_NO.containsIgnoreCase(it))
+                                .or(result.firstPlaceName.containsIgnoreCase(it))
+                        } ?: DSL.noCondition()
+                    var resultCondition = condition.and(keywordCondition)
+                    query.successfulBidAmountMin?.let {
+                        resultCondition =
+                            resultCondition.and(result.successfulBidAmount.ge(java.math.BigDecimal.valueOf(it)))
+                    }
+                    query.successfulBidAmountMax?.let {
+                        resultCondition =
+                            resultCondition.and(result.successfulBidAmount.le(java.math.BigDecimal.valueOf(it)))
+                    }
+                    resultCondition
                         .and(result.status.ne(NOT_PUBLISHED))
                         .and(resultDateCondition(query, result.openAt, noticeQuery.requestedAt))
                 }
