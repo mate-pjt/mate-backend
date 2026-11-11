@@ -34,6 +34,8 @@ private val ALLOWED_BID_NOTICE_LIST_PARAMETERS =
         "bidCloseTo",
         "estimatedPriceMin",
         "estimatedPriceMax",
+        "successfulBidAmountMin",
+        "successfulBidAmountMax",
         "dateType",
         "dateFrom",
         "dateTo",

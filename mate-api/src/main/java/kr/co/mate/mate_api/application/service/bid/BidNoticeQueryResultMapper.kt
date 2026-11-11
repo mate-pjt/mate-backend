@@ -65,6 +65,8 @@ internal fun BidNoticeListQuery.toPublicRowPageQuery(requestedAt: OffsetDateTime
         amountMax = amountMax,
         regionOnly = regionOnly,
         jointContract = jointContract,
+        successfulBidAmountMin = successfulBidAmountMin,
+        successfulBidAmountMax = successfulBidAmountMax,
     )
 
 /**
@@ -364,6 +366,9 @@ private fun BidNoticeResultSummaryReadModel.toSummaryResult(): BidNoticeResultSu
         successfulBidAmount = successfulBidAmount,
         successfulBidRate = successfulBidRate,
         participantCount = participantCount,
+        openingFirstPlace = openingFirstPlace?.let {
+            kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeOpeningFirstPlaceResult(it.companyName, it.bidRate)
+        },
     )
 
 private fun BidNoticeIndustryReadModel.toDetailResult(): BidNoticeDetailResult.Industry =

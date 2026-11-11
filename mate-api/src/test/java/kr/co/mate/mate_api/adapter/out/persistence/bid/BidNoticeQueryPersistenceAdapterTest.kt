@@ -498,6 +498,24 @@ class BidNoticeQueryPersistenceAdapterTest {
             actualOpenAt = closeAt("2026-07-02T10:00:00+09:00"),
         )
 
+        val evidence = insertParticipantEvidence(2L, 201L)
+        insertParticipant(201L, evidence, "1", 2, "나중 동점 업체")
+        insertParticipant(201L, evidence, "1", 1, "화면 1순위 업체")
+        insertParticipant(201L, evidence, "2", 3, "다른 업체")
+        jdbcTemplate.update("UPDATE bid_notice_result_participants SET bid_rate = 86.25 WHERE bid_result_id = 201 AND source_row_order = 1")
+        val previousEvidence = insertParticipantEvidence(2L, 202L)
+        insertParticipant(202L, previousEvidence, "1", 1, "이전 회차 업체")
+        val search = publicRowPageQuery(view = BidNoticeListView.RESULT, size = 1)
+        val matched = publicBidNoticeListRowQueryPort.findPage(search.copy(noticeQuery = search.noticeQuery.copy(keyword = "화면 1순위")))
+        val notSelected = publicBidNoticeListRowQueryPort.findPage(search.copy(noticeQuery = search.noticeQuery.copy(keyword = "나중 동점")))
+        assertThat(matched.totalElements).isEqualTo(1)
+        assertThat(matched.items.single().resultSummary?.openingFirstPlace?.companyName).isEqualTo("화면 1순위 업체")
+        assertThat(notSelected.totalElements).isEqualTo(0)
+        assertThat(matched.items.single().resultSummary?.openingFirstPlace?.bidRate).isEqualByComparingTo("86.25")
+        assertThat(matched.items.single().resultSummary?.successfulBidRate).isEqualByComparingTo("87.654321")
+        val previous = publicBidNoticeListRowQueryPort.findPage(search.copy(noticeQuery = search.noticeQuery.copy(keyword = "이전 회차 업체")))
+        assertThat(previous.totalElements).isEqualTo(0)
+
         val first =
             publicBidNoticeListRowQueryPort.findPage(
                 publicRowPageQuery(view = BidNoticeListView.RESULT, page = 0, size = 3),
@@ -506,6 +524,16 @@ class BidNoticeQueryPersistenceAdapterTest {
             publicBidNoticeListRowQueryPort.findPage(
                 publicRowPageQuery(view = BidNoticeListView.RESULT, page = 1, size = 3),
             )
+
+        val bounded = publicBidNoticeListRowQueryPort.findPage(
+            publicRowPageQuery(view = BidNoticeListView.RESULT).copy(successfulBidAmountMin = 1234, successfulBidAmountMax = 1235),
+        )
+        val excluded = publicBidNoticeListRowQueryPort.findPage(
+            publicRowPageQuery(view = BidNoticeListView.RESULT).copy(successfulBidAmountMin = 1235),
+        )
+        assertThat(bounded.totalElements).isEqualTo(1)
+        assertThat(bounded.items.single().resultSummary?.bidResultId).isEqualTo(201L)
+        assertThat(excluded.totalElements).isEqualTo(0)
 
         assertThat(first.totalElements).isEqualTo(4)
         assertThat(first.items.map { it.notice.id to it.bidClsfcNo })
@@ -528,6 +556,46 @@ class BidNoticeQueryPersistenceAdapterTest {
                 .resultSummary
                 ?.bidResultId,
         ).isEqualTo(302L)
+    }
+
+    @Test
+    fun findPublicResultRowPage_companyAndExactAwardAmountPaginateMatchingRows() {
+        insertNotice(id = 1L, bidNtceNo = "MATCH-1", bidType = BidType.GOODS)
+        insertNotice(id = 2L, bidNtceNo = "MATCH-2", bidType = BidType.GOODS)
+        insertResult(1L, 1101L, "1", status = BidNoticeResultStatus.AWARDED, actualOpenAt = closeAt("2026-07-02T11:00:00+09:00"), winnerName = "최종 낙찰자 A", successfulBidAmount = BigDecimal("500"))
+        insertResult(2L, 1201L, "2", status = BidNoticeResultStatus.AWARDED, actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"), winnerName = "최종 낙찰자 B", successfulBidAmount = BigDecimal("500"))
+        insertParticipant(1101L, insertParticipantEvidence(1L, 1101L), "1", 1, "공통검색 업체 A")
+        insertParticipant(1201L, insertParticipantEvidence(2L, 1201L), "1", 1, "공통검색 업체 B")
+
+        val base = publicRowPageQuery(view = BidNoticeListView.RESULT, size = 1)
+        val query = base.copy(
+            noticeQuery = base.noticeQuery.copy(keyword = "공통검색"),
+            successfulBidAmountMin = 500,
+            successfulBidAmountMax = 500,
+        )
+        val first = publicBidNoticeListRowQueryPort.findPage(query)
+        val second = publicBidNoticeListRowQueryPort.findPage(query.copy(noticeQuery = query.noticeQuery.copy(page = 1)))
+
+        assertThat(first.totalElements).isEqualTo(2)
+        assertThat(second.totalElements).isEqualTo(2)
+        assertThat(first.items.map { it.notice.id to it.bidClsfcNo }).containsExactly(1L to "1")
+        assertThat(second.items.map { it.notice.id to it.bidClsfcNo }).containsExactly(2L to "2")
+        assertThat(first.items.single().resultSummary?.openingFirstPlace?.companyName).isEqualTo("공통검색 업체 A")
+        assertThat(first.items.single().resultSummary?.winnerName).isEqualTo("최종 낙찰자 A")
+        assertThat(second.items.single().resultSummary?.openingFirstPlace?.companyName).isEqualTo("공통검색 업체 B")
+        assertThat(second.items.single().resultSummary?.winnerName).isEqualTo("최종 낙찰자 B")
+    }
+
+    @Test
+    fun findPublicResultRowPage_zeroAmountIsDistinctFromMissingAmount() {
+        insertNotice(id = 1L, bidNtceNo = "ZERO", bidType = BidType.GOODS)
+        insertNotice(id = 2L, bidNtceNo = "NULL", bidType = BidType.GOODS)
+        insertResult(1L, 101L, "1", status = BidNoticeResultStatus.AWARDED, actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"), successfulBidAmount = BigDecimal.ZERO)
+        insertResult(2L, 201L, "1", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-07-01T11:00:00+09:00"))
+        val query = publicRowPageQuery(view = BidNoticeListView.RESULT).copy(successfulBidAmountMin = 0, successfulBidAmountMax = 0)
+        val result = publicBidNoticeListRowQueryPort.findPage(query)
+        assertThat(result.totalElements).isEqualTo(1)
+        assertThat(result.items.single().notice.id).isEqualTo(1L)
     }
 
     @Test
@@ -3874,6 +3942,100 @@ class BidNoticeQueryPersistenceAdapterTest {
             createdAt,
         )
     }
+
+    private fun insertParticipantEvidence(
+        noticeId: Long,
+        resultId: Long,
+        bidType: BidType = BidType.GOODS,
+    ): Evidence {
+        val runId =
+            id(
+                "INSERT INTO nara_collection_runs (collection_run_key, collection_mode, window_start, window_end, status) VALUES (?, 'BACKFILL', ?, ?, 'RUNNING') RETURNING id",
+                "PUBLIC-$noticeId-$resultId",
+                closeAt("2026-06-22T09:00:00+09:00"),
+                closeAt("2026-06-22T09:00:00+09:00"),
+            )
+        jdbcTemplate.update(
+            "INSERT INTO nara_collection_run_operations (collection_run_id, operation, status) VALUES (?, 'BID_RESULT', 'PENDING')",
+            runId,
+        )
+        val targetId =
+            id(
+                """
+                INSERT INTO bid_notice_result_collection_targets
+                    (collection_run_id, target_stage, source_operation, bid_notice_id, bid_result_id,
+                     business_type, direct_request_key, expected_payload_count, outcome, resolved_at)
+                VALUES (?, 'DETAIL', ?, ?, ?, ?, ?, 1, 'SOURCE_RECEIVED', ?) RETURNING id
+                """.trimIndent(),
+                runId,
+                "GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT",
+                noticeId,
+                resultId,
+                bidType.name,
+                "PUBLIC-TARGET-$noticeId-$resultId",
+                closeAt("2026-06-22T09:00:00+09:00"),
+            )
+        val jobId =
+            id(
+                "INSERT INTO nara_source_payload_processing_jobs (payload_type, request_key, collection_run_id, collection_operation, page_no, status) VALUES ('BID_RESULT', ?, ?, 'BID_RESULT', 1, 'PROCESSED') RETURNING id",
+                "PUBLIC-JOB-$noticeId-$resultId",
+                runId,
+            )
+        val payloadId =
+            id(
+                """
+                INSERT INTO bid_notice_result_source_payloads
+                    (processing_job_id, request_key, source, source_operation, request_scope, business_type,
+                     request_params, payload_json, fetched_at, collection_run_id, collection_operation,
+                     page_no, collection_target_id, target_page_count, item_count)
+                VALUES (?, ?, 'NARA', ?, 'BID_NOTICE', ?, '{}'::jsonb, '{}'::jsonb,
+                        ?, ?, 'BID_RESULT', 1, ?, 1, 3) RETURNING id
+                """.trimIndent(),
+                jobId,
+                "PUBLIC-PAYLOAD-$noticeId-$resultId",
+                "GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT",
+                bidType.name,
+                closeAt("2026-06-22T09:00:00+09:00"),
+                runId,
+                targetId,
+            )
+        return Evidence(targetId, payloadId)
+    }
+
+    private fun insertParticipant(
+        resultId: Long,
+        evidence: Evidence,
+        rank: String,
+        order: Int,
+        name: String,
+    ) {
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_result_participants
+                (bid_result_id, opening_rank, participant_name, source_row_order,
+                 last_source_payload_id, last_target_id, source_operation)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """.trimIndent(),
+            resultId,
+            rank,
+            name,
+            order,
+            evidence.payloadId,
+            evidence.targetId,
+            "GET_OPENG_RESULT_LIST_INFO_OPENG_COMPT",
+        )
+    }
+
+    private fun id(
+        sql: String,
+        vararg args: Any?,
+    ): Long = requireNotNull(jdbcTemplate.queryForObject(sql, Long::class.java, *args))
+
+    private data class Evidence(
+        val targetId: Long,
+        val payloadId: Long,
+    )
+
 
     private fun closeAt(value: String): OffsetDateTime = OffsetDateTime.parse(value)
 }

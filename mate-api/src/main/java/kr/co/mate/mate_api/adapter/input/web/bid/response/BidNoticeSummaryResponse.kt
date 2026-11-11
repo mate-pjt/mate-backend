@@ -113,7 +113,11 @@ data class BidNoticeResultSummaryResponse(
     val successfulBidAmount: BigDecimal?,
     val successfulBidRate: BigDecimal?,
     val participantCount: Int?,
+    val openingFirstPlace: BidNoticeOpeningFirstPlaceResponse? = null,
 )
+
+/** 최신 개찰 회차의 실제 1순위 참여업체와 투찰률이다. */
+data class BidNoticeOpeningFirstPlaceResponse(val companyName: String?, val bidRate: BigDecimal?)
 
 data class IndustrySummaryResponse(
     val code: String?,

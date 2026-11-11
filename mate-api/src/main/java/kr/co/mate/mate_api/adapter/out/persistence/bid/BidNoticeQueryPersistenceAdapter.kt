@@ -314,6 +314,9 @@ class BidNoticeQueryPersistenceAdapter(
             winnerName,
             successfulBidAmount,
             successfulBidRate,
+            firstPlaceId,
+            firstPlaceName,
+            firstPlaceRate,
         )
 
     /** 선택된 최신 결과의 저장값만 목록 결과로 옮긴다. */
@@ -328,6 +331,11 @@ class BidNoticeQueryPersistenceAdapter(
             successfulBidAmount = this[result.successfulBidAmount],
             successfulBidRate = this[result.successfulBidRate],
             participantCount = this[result.participantCount],
+            openingFirstPlace = this[result.firstPlaceId]?.let {
+                kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeOpeningFirstPlaceReadModel(
+                    this[result.firstPlaceName], this[result.firstPlaceRate],
+                )
+            },
         )
 
     /** 한 page의 중복 공고 행을 묶어 기존 batch reader로 summary를 한 번씩 보강한다. */

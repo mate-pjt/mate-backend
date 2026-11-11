@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_PARTICIPANTS
 import org.jooq.DSLContext
 import org.jooq.Field
 import org.jooq.Record
@@ -29,6 +30,18 @@ class PublicBidNoticeLatestResultRowSource internal constructor(
                     ).otherwise(BID_NOTICE_RESULTS.BID_CLSFC_NO),
                 DSL.inline(NOTICE_ROW_KEY),
             )
+        // 상세 조회와 동일하게 원천 순서와 ID로 동점 1순위를 한 행으로 접는다.
+        val participants = BID_NOTICE_RESULT_PARTICIPANTS
+        val firstPlace = dsl.select(participants.BID_RESULT_ID, participants.ID, participants.PARTICIPANT_NAME, participants.BID_RATE)
+            .distinctOn(participants.BID_RESULT_ID)
+            .from(participants)
+            .where(participants.DELETED_AT.isNull.and(participants.OPENING_RANK.eq("1")))
+            .orderBy(participants.BID_RESULT_ID, participants.SOURCE_ROW_ORDER, participants.ID)
+            .asTable("opening_first_place")
+        val firstResultId = requireNotNull(firstPlace.field(participants.BID_RESULT_ID))
+        val firstId = requireNotNull(firstPlace.field(participants.ID))
+        val firstName = requireNotNull(firstPlace.field(participants.PARTICIPANT_NAME))
+        val firstRate = requireNotNull(firstPlace.field(participants.BID_RATE))
         val table =
             dsl
                 .select(
@@ -43,10 +56,14 @@ class PublicBidNoticeLatestResultRowSource internal constructor(
                     BID_NOTICE_RESULTS.WINNER_NAME.`as`(WINNER_NAME),
                     BID_NOTICE_RESULTS.SUCCESSFUL_BID_AMOUNT.`as`(SUCCESSFUL_BID_AMOUNT),
                     BID_NOTICE_RESULTS.SUCCESSFUL_BID_RATE.`as`(SUCCESSFUL_BID_RATE),
+                    firstId.`as`("first_place_id"),
+                    firstName.`as`("first_place_name"),
+                    firstRate.`as`("first_place_rate"),
                 ).distinctOn(BID_NOTICE_RESULTS.BID_NOTICE_ID, displayRowKey)
                 .from(BID_NOTICE_RESULTS)
                 .join(BID_NOTICES)
                 .on(BID_NOTICES.ID.eq(BID_NOTICE_RESULTS.BID_NOTICE_ID))
+                .leftJoin(firstPlace).on(firstResultId.eq(BID_NOTICE_RESULTS.ID))
                 .where(BID_NOTICE_RESULTS.DELETED_AT.isNull)
                 .and(BID_NOTICES.DELETED_AT.isNull)
                 // 가장 최근 회차가 아직 미발표이면 과거 결과를 대신 노출하지 않도록 상태 필터는 바깥 query에서 적용한다.
@@ -69,6 +86,9 @@ class PublicBidNoticeLatestResultRowSource internal constructor(
             winnerName = nullableField(table, WINNER_NAME, String::class.java),
             successfulBidAmount = nullableField(table, SUCCESSFUL_BID_AMOUNT, BigDecimal::class.java),
             successfulBidRate = nullableField(table, SUCCESSFUL_BID_RATE, BigDecimal::class.java),
+            firstPlaceId = nullableField(table, "first_place_id", Long::class.java),
+            firstPlaceName = nullableField(table, "first_place_name", String::class.java),
+            firstPlaceRate = nullableField(table, "first_place_rate", BigDecimal::class.java),
         )
     }
 
@@ -115,6 +135,9 @@ internal data class PublicBidNoticeLatestResultRows(
     val winnerName: Field<String?>,
     val successfulBidAmount: Field<BigDecimal?>,
     val successfulBidRate: Field<BigDecimal?>,
+    val firstPlaceId: Field<Long?>,
+    val firstPlaceName: Field<String?>,
+    val firstPlaceRate: Field<BigDecimal?>,
 ) {
     val openAt: Field<OffsetDateTime?> = DSL.coalesce(actualOpenAt, plannedOpenAt, BID_NOTICES.OPEN_DATE)
 }

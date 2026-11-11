@@ -249,6 +249,7 @@ class BidNoticeQueryControllerTest {
                                     successfulBidAmount = BigDecimal("1234.56"),
                                     successfulBidRate = BigDecimal("87.654321"),
                                     participantCount = 7,
+                                    openingFirstPlace = kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeOpeningFirstPlaceResult("개찰업체", BigDecimal("86.25")),
                                 ),
                             participationRegionStatus = BidNoticeEnrichmentStatus.NO_ROWS,
                             participationRegionCount = 0,
@@ -274,6 +275,9 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.items[0].resultSummary.rebidNo").value("001"))
             .andExpect(jsonPath("$.data.items[0].resultSummary.winnerName").value("메이트"))
             .andExpect(jsonPath("$.data.items[0].resultSummary.successfulBidAmount").value(1234.56))
+            .andExpect(jsonPath("$.data.items[0].resultSummary.successfulBidRate").value(87.654321))
+            .andExpect(jsonPath("$.data.items[0].resultSummary.openingFirstPlace.companyName").value("개찰업체"))
+            .andExpect(jsonPath("$.data.items[0].resultSummary.openingFirstPlace.bidRate").value(86.25))
             .andExpect(jsonPath("$.data.items[0].participationRegionStatus").value("NO_ROWS"))
             .andExpect(jsonPath("$.data.items[0].participationRegionCollectionState.status").value("SUCCEEDED"))
             .andExpect(jsonPath("$.data.items[0].baseAmountCollectionState.status").value("PROCESSING"))

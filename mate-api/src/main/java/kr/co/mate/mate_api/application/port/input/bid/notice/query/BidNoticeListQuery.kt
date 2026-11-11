@@ -29,6 +29,8 @@ data class BidNoticeListQuery(
     val bidCloseTo: LocalDate? = null,
     val estimatedPriceMin: Long? = null,
     val estimatedPriceMax: Long? = null,
+    val successfulBidAmountMin: Long? = null,
+    val successfulBidAmountMax: Long? = null,
     val dateType: PersonalBidNoticeDateType? = null,
     val dateFrom: LocalDate? = null,
     val dateTo: LocalDate? = null,
