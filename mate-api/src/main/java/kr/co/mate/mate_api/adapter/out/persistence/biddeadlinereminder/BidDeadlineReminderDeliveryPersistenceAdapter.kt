@@ -111,6 +111,7 @@ class BidDeadlineReminderDeliveryPersistenceAdapter(
                   AND n.deadline_reminder_eligible_from <= n.bid_end_date - r.offset_minutes * interval '1 minute'
                   AND r.effective_from <= n.bid_end_date - r.offset_minutes * interval '1 minute'
                   AND a.registered_at <= n.bid_end_date - r.offset_minutes * interval '1 minute'
+                  AND NOT EXISTS (SELECT 1 FROM account_notification_settings s WHERE s.account_id = a.account_id AND s.detail_alerts_enabled = false)
                   AND a.account_id = ANY(?::bigint[])
                 ORDER BY a.account_id
                 """.trimIndent(),

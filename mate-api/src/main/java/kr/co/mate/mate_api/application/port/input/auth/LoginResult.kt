@@ -14,6 +14,7 @@ class LoginResult(
     val refreshToken: BrowserRefreshToken,
     val refreshExpiresAt: OffsetDateTime,
     val companyMembership: AuthenticationCompanyMembership?,
+    val nickname: String? = null,
 ) {
     /** access·refresh credential 원문이 결과 문자열 출력에 포함되지 않게 한다. */
     override fun toString(): String =

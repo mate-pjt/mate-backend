@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ALERT_EVENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_USER_PUBLICATIONS
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 
 /** 공개된 공고의 미전달 사건을 현재 유효한 등록 계정의 알림으로 저장하고 전달 완료 시각을 기록한다. */
@@ -98,6 +99,12 @@ class BidNoticeAlertEventDispatchPersistenceAdapter(
             .where(ACCOUNTS.ID.`in`(accountIds))
             .and(ACCOUNTS.STATUS.eq("ACTIVE"))
             .and(ACCOUNTS.DELETED_AT.isNull)
+            .and(
+                DSL.condition(
+                    "NOT EXISTS (SELECT 1 FROM account_notification_settings s WHERE s.account_id = {0} AND s.detail_alerts_enabled = false)",
+                    ACCOUNTS.ID,
+                ),
+            )
             .fetch(ACCOUNTS.ID)
             .filterNotNull()
             .toSet()
