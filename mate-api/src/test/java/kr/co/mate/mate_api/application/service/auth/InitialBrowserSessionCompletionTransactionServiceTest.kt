@@ -77,6 +77,7 @@ class InitialBrowserSessionCompletionTransactionServiceTest {
     @Test
     fun `valid attempt is consumed with fresh session after OAuth then account locks`() {
         val outcome = service.complete(prepared())
+        assertThat(outcome.authentication.nickname).isEqualTo("사용자")
         assertThat(outcome.authentication.loginSessionId).isEqualTo(SESSION_ID)
         assertThat(outcome.authentication.refreshToken.value).isEqualTo(TOKEN.value)
         inOrder(authorizations, accounts, issuer).apply {

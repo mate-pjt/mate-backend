@@ -87,6 +87,7 @@ class InitialBrowserSessionCompletionTransactionService(
                 BrowserRefreshToken(session.sessionId, session.refreshToken.value),
                 session.refreshExpiresAt,
                 membership?.let { AuthenticationCompanyMembership(it.companyId, roleResolver.resolve(it.permissions)) },
+                nickname = account.name,
             )
         return InitialBrowserSessionCompletionOutcome(authentication, session.replacedSessionId)
     }

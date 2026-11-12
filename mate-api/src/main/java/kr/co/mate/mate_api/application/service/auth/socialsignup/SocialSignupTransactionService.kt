@@ -116,6 +116,7 @@ class SocialSignupTransactionService(
         return SignupResult(
             accountId = saved.id,
             email = saved.email,
+            nickname = saved.name,
             loginSessionId = session.sessionId,
             accessToken = AuthenticationAccessToken(accessToken.value, accessToken.expiresAt),
             refreshToken = BrowserRefreshToken(session.refreshToken.sessionId, session.refreshToken.value),
