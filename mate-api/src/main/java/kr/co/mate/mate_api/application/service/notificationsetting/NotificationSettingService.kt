@@ -22,9 +22,11 @@ class NotificationSettingService(
     private val settings: NotificationSettingPort,
     private val clock: Clock,
 ) : NotificationSettingUseCase {
+    private val defaultSetting = NotificationSetting(detailAlertsEnabled = true, nightAlertsEnabled = false)
+
     override fun get(accountId: Long): NotificationSetting {
         requireActive(accounts.findById(accountId))
-        return settings.find(accountId) ?: DEFAULT
+        return settings.find(accountId) ?: defaultSetting
     }
 
     @Transactional
@@ -35,7 +37,7 @@ class NotificationSettingService(
     ): NotificationSetting {
         if (detail == null && night == null) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "변경할 설정이 필요합니다.")
         requireActive(accounts.findByIdForUpdate(accountId))
-        val current = settings.find(accountId) ?: DEFAULT
+        val current = settings.find(accountId) ?: defaultSetting
         val updated = NotificationSetting(detail ?: current.detailAlertsEnabled, night ?: current.nightAlertsEnabled)
         if (updated != current) settings.save(accountId, updated, OffsetDateTime.now(clock))
         return updated
@@ -45,9 +47,5 @@ class NotificationSettingService(
     private fun requireActive(account: AccountRecord?) {
         val found = account ?: throw MateException(AccountErrorCode.ACCOUNT_NOT_FOUND)
         if (found.status != AccountStatus.ACTIVE || found.deletedAt != null) throw MateException(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
-    }
-
-    private companion object {
-        val DEFAULT = NotificationSetting(detailAlertsEnabled = true, nightAlertsEnabled = false)
     }
 }
