@@ -2,6 +2,8 @@ package kr.co.mate.mate_api.adapter.out.persistence.biddeadlinereminder
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.biddeadlinereminder.ProcessBidDeadlineRemindersUseCase
+import kr.co.mate.mate_api.application.port.input.notificationsetting.NotificationSetting
+import kr.co.mate.mate_api.application.port.input.notificationsetting.NotificationSettingUseCase
 import kr.co.mate.mate_api.application.service.biddeadlinereminder.BidDeadlineReminderCandidateQueryService
 import kr.co.mate.mate_api.application.service.biddeadlinereminder.BidDeadlineReminderDeliveryService
 import kr.co.mate.mate_api.application.service.biddeadlinereminder.BidDeadlineReminderTransactions
@@ -35,6 +37,8 @@ class BidDeadlineReminderDeliveryIntegrationTest {
     @Autowired private lateinit var jdbc: JdbcTemplate
 
     @Autowired private lateinit var process: ProcessBidDeadlineRemindersUseCase
+
+    @Autowired private lateinit var settings: NotificationSettingUseCase
 
     @Autowired private lateinit var queries: BidDeadlineReminderCandidateQueryService
 
@@ -78,6 +82,49 @@ class BidDeadlineReminderDeliveryIntegrationTest {
         assertThat(process.processDue().createdNotifications).isZero()
         val body = jdbc.queryForObject("SELECT body_snapshot FROM account_notifications LIMIT 1", String::class.java)!!
         assertThat(body).contains("2026-09-05T21:10:00+09:00", "알림 기준:").doesNotContain("남음")
+    }
+
+    @Test
+    fun `계정별 설정은 기본값과 부분 변경을 실제 저장에서 보존한다`() {
+        rule(30)
+        val notice = notice(1)
+        recipients(notice, 2)
+        val candidate = requireNotNull(queries.next(null, 10000))
+        val accounts = queries.recipients(candidate, null, 10000).map { it.accountId }
+        val first = accounts.first()
+        val second = accounts.last()
+        assertThat(settings.get(first)).isEqualTo(NotificationSetting(true, false))
+        assertThat(settings.get(second)).isEqualTo(NotificationSetting(true, false))
+        settings.change(first, false, null)
+        settings.change(first, null, true)
+        assertThat(settings.get(first)).isEqualTo(NotificationSetting(false, true))
+        assertThat(settings.get(second)).isEqualTo(NotificationSetting(true, false))
+        settings.change(first, true, null)
+        assertThat(settings.get(first)).isEqualTo(NotificationSetting(true, true))
+    }
+
+    @Test
+    fun `상세 알림 설정은 후보와 최종 전달에서 현재 값을 확인한다`() {
+        rule(30)
+        val notice = notice(1)
+        recipients(notice, 2)
+        val candidate = requireNotNull(queries.next(null, 10000))
+        val page = queries.recipients(candidate, null, 10000)
+        assertThat(page).hasSize(2)
+        jdbc.update(
+            "INSERT INTO account_notification_settings(account_id, detail_alerts_enabled) VALUES (?, false)",
+            page
+                .first()
+                .accountId,
+        )
+        assertThat(queries.recipients(candidate, null, 10000)).hasSize(1)
+        val delivered = delivery.deliver(candidate, page, 10000)
+        assertThat(delivered.inserted).isEqualTo(1)
+        assertThat(delivered.excluded).isEqualTo(1)
+        assertThat(count("account_notifications")).isEqualTo(1)
+        assertThat(count("bid_deadline_reminder_deliveries")).isEqualTo(1)
+        jdbc.update("INSERT INTO account_notification_settings(account_id, detail_alerts_enabled) VALUES (?, false)", page.last().accountId)
+        assertThat(queries.next(null, 10000)).isNull()
     }
 
     @Test

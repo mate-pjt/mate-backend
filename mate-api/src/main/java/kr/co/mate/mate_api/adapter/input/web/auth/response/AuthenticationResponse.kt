@@ -23,6 +23,7 @@ class AuthenticationResponse(
 class AuthenticatedAccountResponse(
     val id: Long,
     val email: String,
+    val nickname: String?,
 )
 
 /** 활성 회사 membership이 있을 때만 채워질 회사·역할 문맥이다. */
@@ -54,7 +55,7 @@ fun SignupResult.toAuthenticationResponse(accessTokenExpiresInSeconds: Long): Au
         accessToken = accessToken.value,
         tokenType = "Bearer",
         expiresInSeconds = accessTokenExpiresInSeconds,
-        account = AuthenticatedAccountResponse(accountId, email.value),
+        account = AuthenticatedAccountResponse(accountId, email.value, nickname),
         companyContext = null,
         companyOnboarding =
             CompanyOnboardingResponse(
@@ -75,7 +76,7 @@ fun LoginResult.toAuthenticationResponse(accessTokenExpiresInSeconds: Long): Aut
         accessToken = accessToken.value,
         tokenType = "Bearer",
         expiresInSeconds = accessTokenExpiresInSeconds,
-        account = AuthenticatedAccountResponse(accountId, email.value),
+        account = AuthenticatedAccountResponse(accountId, email.value, nickname),
         companyContext = membership?.let { CompanyContextResponse(it.companyId, it.role.name) },
         companyOnboarding = membership.toOnboardingResponse(),
     )
@@ -88,7 +89,7 @@ fun RefreshResult.toAuthenticationResponse(accessTokenExpiresInSeconds: Long): A
         accessToken = accessToken.value,
         tokenType = "Bearer",
         expiresInSeconds = accessTokenExpiresInSeconds,
-        account = AuthenticatedAccountResponse(accountId, email.value),
+        account = AuthenticatedAccountResponse(accountId, email.value, nickname),
         companyContext = membership?.let { CompanyContextResponse(it.companyId, it.role.name) },
         companyOnboarding = membership.toOnboardingResponse(),
     )

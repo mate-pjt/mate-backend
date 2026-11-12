@@ -84,6 +84,7 @@ class BrowserSessionControllerTest {
             .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString(ROTATED_REFRESH_TOKEN)))
             .andExpect(jsonPath("$.data.accessToken").value(ACCESS_TOKEN))
             .andExpect(jsonPath("$.data.account.id").value(ACCOUNT_ID))
+            .andExpect(jsonPath("$.data.account.nickname").value("사용자"))
             .andExpect(content().string(not(containsString(ORIGINAL_REFRESH_TOKEN))))
             .andExpect(content().string(not(containsString(ROTATED_REFRESH_TOKEN))))
     }
@@ -186,6 +187,7 @@ class BrowserSessionControllerTest {
                 refreshToken = BrowserRefreshToken(SESSION_ID, ROTATED_REFRESH_TOKEN),
                 refreshExpiresAt = REFRESH_EXPIRES_AT,
                 companyMembership = null,
+                nickname = "사용자",
             )
         val ROTATED_COOKIE: ResponseCookie =
             ResponseCookie

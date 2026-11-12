@@ -98,6 +98,7 @@ class SocialSignupTransactionServiceTest {
 
         val result = service.complete(prepared())
 
+        assertThat(result.nickname).isEqualTo("가입자")
         assertThat(result.accountId).isEqualTo(1L)
         inOrder(signupPort, termPort, identityPort, accountPort, acceptancePort, sessionIssuer, tokenIssuer).apply {
             verify(signupPort).findByIdForUpdate(TICKET_ID)

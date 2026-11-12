@@ -63,6 +63,7 @@ class BrowserSessionTransactionServiceTest {
 
         assertThat(outcome).isInstanceOf(BrowserRefreshOutcome.Succeeded::class.java)
         val result = (outcome as BrowserRefreshOutcome.Succeeded).result
+        assertThat(result.nickname).isNull()
         assertThat(result.refreshExpiresAt).isEqualTo(ABSOLUTE_EXPIRY)
         assertThat(result.loginSessionId).isEqualTo(SESSION_ID)
         assertThat(result.toString()).doesNotContain(ACCESS_TOKEN, RAW_REPLACEMENT, REPLACEMENT_DIGEST)

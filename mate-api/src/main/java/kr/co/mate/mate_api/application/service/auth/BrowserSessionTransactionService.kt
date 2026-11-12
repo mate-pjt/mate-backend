@@ -82,6 +82,7 @@ class BrowserSessionTransactionService(
             RefreshResult(
                 accountId = account.id,
                 email = account.email,
+                nickname = account.name,
                 loginSessionId = stored.id,
                 accessToken = AuthenticationAccessToken(issued.value, issued.expiresAt),
                 refreshToken = BrowserRefreshToken(prepared.replacement.sessionId, prepared.replacement.value),

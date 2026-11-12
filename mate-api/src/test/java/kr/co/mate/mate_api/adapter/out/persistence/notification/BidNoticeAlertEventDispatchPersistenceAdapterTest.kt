@@ -27,6 +27,8 @@ import org.jooq.SQLDialect
 import org.jooq.impl.DSL
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DriverManagerDataSource
@@ -207,6 +209,36 @@ class BidNoticeAlertEventDispatchPersistenceAdapterTest {
             .containsEntry("body_snapshot", "본문 CORRECTED")
             .containsEntry("action_path_snapshot", "/bid-notices/$noticeId")
         assertThat((notification["created_at"] as java.sql.Timestamp).toInstant()).isEqualTo(DISPATCHED_AT.toInstant())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["CORRECTED", "REANNOUNCED", "RESULT_COMPLETED"])
+    fun `상세 알림 OFF 계정은 제외하고 다른 구독자는 사건을 받는다`(type: String) {
+        val noticeId = insertNotice("DETAIL-SETTING")
+        val targetId = if (type == "REANNOUNCED") insertNotice("DETAIL-REANNOUNCED") else noticeId
+        insertPublication(targetId)
+        val enabled = insertAccount("detail-on@example.com")
+        val disabled = insertAccount("detail-off@example.com")
+        insertAlert(enabled, noticeId, DETECTED_AT.minusMinutes(1))
+        insertAlert(disabled, noticeId, DETECTED_AT.minusMinutes(1))
+        jdbc.update("INSERT INTO account_notification_settings(account_id, detail_alerts_enabled) VALUES (?, false)", disabled)
+        val eventId =
+            insertEvent(
+                type,
+                noticeId,
+                targetId,
+                "setting:$noticeId",
+                resultId =
+                    if (type == "RESULT_COMPLETED") {
+                        insertResult(noticeId)
+                    } else {
+                        null
+                    },
+            )
+        transaction.executeWithoutResult { service.dispatchPublishedNotices(setOf(targetId)) }
+        assertThat(notificationCount()).isEqualTo(1)
+        assertThat(notification(enabled)).containsEntry("type", "BID_NOTICE_$type")
+        assertThat(dispatchedAt(eventId)).isEqualTo(DISPATCHED_AT)
     }
 
     @Test
