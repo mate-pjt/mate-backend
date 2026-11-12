@@ -40,7 +40,7 @@ class BidDeadlineReminderCandidatePersistenceAdapter(
                               JOIN accounts u ON u.id = a.account_id AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
                               WHERE a.bid_notice_id = n.id AND a.disabled_at IS NULL
                                 AND a.registered_at <= n.bid_end_date - r.offset_minutes * interval '1 minute'
-                  AND NOT EXISTS (SELECT 1 FROM account_notification_settings s WHERE s.account_id = a.account_id AND s.detail_alerts_enabled = false)
+                                AND NOT EXISTS (SELECT 1 FROM account_notification_settings s WHERE s.account_id = a.account_id AND s.detail_alerts_enabled = false)
                                 AND NOT EXISTS (SELECT 1 FROM bid_deadline_reminder_deliveries d
                                     WHERE d.account_id = a.account_id AND d.bid_notice_id = n.id
                                       AND d.deadline_at = n.bid_end_date AND d.offset_minutes = r.offset_minutes)

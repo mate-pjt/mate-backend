@@ -111,7 +111,12 @@ class BidDeadlineReminderDeliveryIntegrationTest {
         val candidate = requireNotNull(queries.next(null, 10000))
         val page = queries.recipients(candidate, null, 10000)
         assertThat(page).hasSize(2)
-        jdbc.update("INSERT INTO account_notification_settings(account_id, detail_alerts_enabled) VALUES (?, false)", page.first().accountId)
+        jdbc.update(
+            "INSERT INTO account_notification_settings(account_id, detail_alerts_enabled) VALUES (?, false)",
+            page
+                .first()
+                .accountId,
+        )
         assertThat(queries.recipients(candidate, null, 10000)).hasSize(1)
         val delivered = delivery.deliver(candidate, page, 10000)
         assertThat(delivered.inserted).isEqualTo(1)

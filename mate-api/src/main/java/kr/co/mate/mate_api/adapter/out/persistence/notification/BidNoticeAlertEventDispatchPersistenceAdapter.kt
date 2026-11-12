@@ -104,8 +104,7 @@ class BidNoticeAlertEventDispatchPersistenceAdapter(
                     "NOT EXISTS (SELECT 1 FROM account_notification_settings s WHERE s.account_id = {0} AND s.detail_alerts_enabled = false)",
                     ACCOUNTS.ID,
                 ),
-            )
-            .fetch(ACCOUNTS.ID)
+            ).fetch(ACCOUNTS.ID)
             .filterNotNull()
             .toSet()
 

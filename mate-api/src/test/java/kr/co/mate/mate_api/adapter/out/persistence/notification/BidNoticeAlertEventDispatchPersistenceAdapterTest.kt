@@ -222,7 +222,19 @@ class BidNoticeAlertEventDispatchPersistenceAdapterTest {
         insertAlert(enabled, noticeId, DETECTED_AT.minusMinutes(1))
         insertAlert(disabled, noticeId, DETECTED_AT.minusMinutes(1))
         jdbc.update("INSERT INTO account_notification_settings(account_id, detail_alerts_enabled) VALUES (?, false)", disabled)
-        val eventId = insertEvent(type, noticeId, targetId, "setting:$noticeId", resultId = if (type == "RESULT_COMPLETED") insertResult(noticeId) else null)
+        val eventId =
+            insertEvent(
+                type,
+                noticeId,
+                targetId,
+                "setting:$noticeId",
+                resultId =
+                    if (type == "RESULT_COMPLETED") {
+                        insertResult(noticeId)
+                    } else {
+                        null
+                    },
+            )
         transaction.executeWithoutResult { service.dispatchPublishedNotices(setOf(targetId)) }
         assertThat(notificationCount()).isEqualTo(1)
         assertThat(notification(enabled)).containsEntry("type", "BID_NOTICE_$type")
