@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import kr.co.mate.mate_api.domain.common.vo.Money
 import java.math.BigDecimal
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 
 /**
  * `bid_notices` 상세 row를 화면 섹션 구조로 변환하기 전 단계의 read model이다.
@@ -63,4 +64,9 @@ data class BidNoticeDetailReadModel(
     val participationRegionDisplayName: String? = null,
     val participationRegions: List<BidNoticeParticipationRegionReadModel> = emptyList(),
     val industries: List<BidNoticeIndustryReadModel> = emptyList(),
+    val noticeSourceVersionAt: OffsetDateTime? = null,
+    val noticeLastFetchedAt: OffsetDateTime? = null,
+    val siteExplanationAt: OffsetDateTime? = null,
+    val siteExplanationSourceYn: Boolean? = null,
+    val siteExplanationObserved: Boolean = false,
 )

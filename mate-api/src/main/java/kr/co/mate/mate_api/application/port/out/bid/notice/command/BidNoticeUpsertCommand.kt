@@ -60,6 +60,9 @@ data class BidNoticeUpsertCommand(
     val contractMethodRaw: String? = null,
     /** 실제 파싱한 원문의 ID. raw와 함께 있을 때 sourceVersionAt/contractMethod가 상세 관측의 버전/방법이다. */
     val contractMethodDetailSourcePayloadId: Long? = null,
+    val siteExplanationAt: OffsetDateTime? = null,
+    val siteExplanationSourceYn: Boolean? = null,
+    val siteExplanationObserved: Boolean = false,
 ) {
     val key: BidNoticeSourceKey
         get() = BidNoticeSourceKey(bidNtceNo, bidNtceOrd)

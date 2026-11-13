@@ -508,6 +508,24 @@ class BidNoticeQueryServiceTest {
     }
 
     @Test
+    fun getBidNotice_siteExplanationSeparatesSourceNoFromUnknown() {
+        val unknown =
+            service(FakeBidNoticeQueryPort(detailResult = detailReadModel(100L)), factsReadModel(100L))
+                .getBidNotice(BidNoticeDetailQuery(id = 100L))
+        assertThat(unknown.eligibility.siteExplanationRequirement.value).isNull()
+        assertThat(unknown.eligibility.siteExplanationRequirement.availability.name).isEqualTo("UNKNOWN")
+        assertThat(unknown.schedule.siteExplanationAvailability.name).isEqualTo("UNKNOWN")
+
+        val no = detailReadModel(100L).copy(siteExplanationSourceYn = false, siteExplanationObserved = true)
+        val result =
+            service(FakeBidNoticeQueryPort(detailResult = no), factsReadModel(100L))
+                .getBidNotice(BidNoticeDetailQuery(id = 100L))
+        assertThat(result.eligibility.siteExplanationRequirement.value).isFalse()
+        assertThat(result.eligibility.siteExplanationRequirement.availability.name).isEqualTo("PROVIDED")
+        assertThat(result.schedule.siteExplanationAvailability.name).isEqualTo("NOT_PROVIDED")
+    }
+
+    @Test
     @DisplayName("미공개 상세는 catalog와 상세 facts를 읽기 전에 C003으로 거부한다")
     fun getBidNotice_unpublished_rejectsBeforeDetailReads() {
         val port = FakeBidNoticeQueryPort(detailResult = detailReadModel(id = 100L))

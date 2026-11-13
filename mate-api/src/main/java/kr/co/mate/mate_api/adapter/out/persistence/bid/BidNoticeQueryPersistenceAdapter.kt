@@ -38,6 +38,8 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOU
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_ENRICHMENT_STATUSES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_SOURCE_PAYLOADS
+import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_NOTICES
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
@@ -414,8 +416,21 @@ class BidNoticeQueryPersistenceAdapter(
                     participationRegionDisplayName = regionPublication.toParticipationRegionDisplayName(),
                     participationRegions = regions,
                     industries = industries,
+                    noticeLastFetchedAt = findLastNoticeFetchedAt(query.id),
                 )
             }
+
+    /** 공고와 연결된 삭제되지 않은 기본 목록 원문의 최신 수집 시각을 읽는다. */
+    private fun findLastNoticeFetchedAt(bidNoticeId: Long): OffsetDateTime? =
+        dsl
+            .select(DSL.max(BID_NOTICE_SOURCE_PAYLOADS.FETCHED_AT))
+            .from(NARA_COLLECTION_RUN_NOTICES)
+            .join(BID_NOTICE_SOURCE_PAYLOADS)
+            .on(BID_NOTICE_SOURCE_PAYLOADS.ID.eq(NARA_COLLECTION_RUN_NOTICES.SOURCE_PAYLOAD_ID))
+            .where(NARA_COLLECTION_RUN_NOTICES.BID_NOTICE_ID.eq(bidNoticeId))
+            .and(NARA_COLLECTION_RUN_NOTICES.DELETED_AT.isNull)
+            .and(BID_NOTICE_SOURCE_PAYLOADS.DELETED_AT.isNull)
+            .fetchOne(0, OffsetDateTime::class.java)
 
     private fun findIndustries(bidNoticeIds: List<Long>): Map<Long, List<BidNoticeIndustryReadModel>> =
         finalIndustryReader.findByBidNoticeIds(bidNoticeIds)

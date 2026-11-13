@@ -154,7 +154,8 @@ class BidNoticePersistenceAdapterTest {
                   "bidNtceDt":"2026-06-24 08:00:00", "rgstDt":"2026-06-24 08:00:00",
                   "cntrctCnclsMthdNm":"  제한경쟁(7등급)  ", "ntceKindNm":"등록공고",
                   "bidBeginDt":"2026-06-24 09:00:00", "bidClseDt":"2026-06-25 10:00:00",
-                  "opengDt":"2026-06-26 11:00:00", "asignBdgtAmt":"1000", "presmptPrce":"2000"
+                  "opengDt":"2026-06-26 11:00:00", "asignBdgtAmt":"1000", "presmptPrce":"2000",
+                  "dcmtgOprtnDt":"2026-06-25 09:30:00", "ntceDscrptYn":"Y"
                 }],"totalCount":1}}}
                 """.trimIndent(),
             )
@@ -169,6 +170,54 @@ class BidNoticePersistenceAdapterTest {
         assertThat(found.contractMethodRaw).isEqualTo("  제한경쟁(7등급)  ")
         assertThat(item.rawItemJson.path("cntrctCnclsMthdNm").stringValue()).isEqualTo(found.contractMethodRaw)
         assertThat(findRow(input.bidNtceNo, input.bidNtceOrd)["contract_method_raw"]).isEqualTo(found.contractMethodRaw)
+        assertThat(input.siteExplanationAt).isEqualTo(OffsetDateTime.parse("2026-06-25T09:30:00+09:00"))
+        assertThat(input.siteExplanationSourceYn).isTrue()
+        assertThat(input.isSiteExplanationRequired).isTrue()
+        assertThat(findRow(input.bidNtceNo, input.bidNtceOrd)["site_explanation_source_yn"]).isEqualTo(true)
+        assertThat(findRow(input.bidNtceNo, input.bidNtceOrd)["site_explanation_observed"]).isEqualTo(true)
+
+        val before = findRow(input.bidNtceNo, input.bidNtceOrd)
+        val malformed =
+            JsonMapper.builder().build().readTree(
+                payload
+                    .toString()
+                    .replace("2026-06-25 09:30:00", "2026-02-30 09:30:00")
+                    .replace("2026-06-24 08:00:00", "2026-06-27 08:00:00"),
+            )
+        val rejected = payloadParser.parse(malformed, BidType.CONSTRUCTION)
+        assertThat(rejected.itemFailures).hasSize(1)
+        assertThat(rejected.parsedItems).isEmpty()
+        bidNoticePersistencePort.upsertAll(rejected.parsedItems.map { it.toUpsertCommand() })
+        assertThat(findRow(input.bidNtceNo, input.bidNtceOrd)).isEqualTo(before)
+    }
+
+    @Test
+    fun upsertAll_siteExplanation_obeysSourceVersionAndPreservesLegacyUnknown() {
+        val initial =
+            command(bidNtceNo = "SITE-VERSION").copy(
+                siteExplanationAt = OffsetDateTime.parse("2026-07-30T09:00:00+09:00"),
+                siteExplanationSourceYn = true,
+                siteExplanationObserved = true,
+                isSiteExplanationRequired = true,
+            )
+        bidNoticePersistencePort.upsertAll(listOf(initial))
+        val before = findRow(initial.bidNtceNo, initial.bidNtceOrd)
+        bidNoticePersistencePort.upsertAll(listOf(initial.copy(siteExplanationSourceYn = false, isSiteExplanationRequired = false)))
+        assertThat(findRow(initial.bidNtceNo, initial.bidNtceOrd)).isEqualTo(before)
+        bidNoticePersistencePort.upsertAll(
+            listOf(
+                initial.copy(
+                    sourceVersionAt = initial.sourceVersionAt.plusHours(1),
+                    siteExplanationSourceYn = false,
+                    isSiteExplanationRequired = false,
+                ),
+            ),
+        )
+        assertThat(findRow(initial.bidNtceNo, initial.bidNtceOrd)["site_explanation_source_yn"]).isEqualTo(false)
+        val legacy = command(bidNtceNo = "SITE-LEGACY")
+        bidNoticePersistencePort.upsertAll(listOf(legacy))
+        assertThat(findRow(legacy.bidNtceNo, legacy.bidNtceOrd)["site_explanation_source_yn"]).isNull()
+        assertThat(findRow(legacy.bidNtceNo, legacy.bidNtceOrd)["site_explanation_observed"]).isEqualTo(false)
     }
 
     @ParameterizedTest

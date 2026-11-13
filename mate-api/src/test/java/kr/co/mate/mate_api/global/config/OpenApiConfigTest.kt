@@ -51,6 +51,22 @@ class OpenApiConfigTest {
     @Autowired
     private lateinit var requestMappingHandlerMapping: RequestMappingHandlerMapping
 
+    @Test
+    fun apiDocs_bidDetail_siteExplanationPropertyMatchesWireName() {
+        mockMvc
+            .perform(get("/v3/api-docs"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.components.schemas.EligibilityResponse.properties.isSiteExplanationRequired").exists())
+            .andExpect(jsonPath("$.components.schemas.EligibilityResponse.properties.siteExplanationRequired").doesNotExist())
+            .andExpect(
+                jsonPath("$.components.schemas.EligibilityResponse.properties.siteExplanationRequirement.description")
+                    .value(containsString("참가자격 판정이 아니다")),
+            ).andExpect(
+                jsonPath("$.components.schemas.ScheduleResponse.properties.siteExplanationAvailability.description")
+                    .value(containsString("null을 불필요 또는 일시 미정으로 추정할 수 없다")),
+            )
+    }
+
     @DisplayName("회사 등록 OpenAPI는 증명서 법적 입력을 받지 않고 nullable 출처와 비교 결과를 노출한다")
     @Test
     fun apiDocs_companyRegistration_containsCertificateSourceContract() {

@@ -49,6 +49,8 @@ data class BidNoticeDetailResponse(
     val schedule: ScheduleResponse,
     @field:Schema(description = "나라장터 원문 정보")
     val originalNotice: OriginalNoticeResponse,
+    @field:Schema(description = "공고 기본 원천 기준·수집 시각")
+    val dataInfo: DataInfoResponse,
 ) {
     /** 상세 화면이 공고 전체인지 분류별인지와 현재 알려진 전체 분류를 표현한다. */
     data class ClassificationContextResponse(
@@ -61,6 +63,14 @@ data class BidNoticeDetailResponse(
     /** HTTP 응답에 포함되는 실제 입찰분류번호 하나다. */
     data class ClassificationResponse(
         val bidClsfcNo: String,
+    )
+
+    /** 공고 기본 목록 원천의 버전과 수집 시각이다. */
+    data class DataInfoResponse(
+        @field:Schema(description = "공고 기본 원천 기준 시각. 변경일 우선, 없으면 등록일. 저장값 없으면 null")
+        val noticeSourceVersionAt: OffsetDateTime?,
+        @field:Schema(description = "연결된 기본 목록 원문의 마지막 수집 시각. 모든 보강 수집 완료 시각은 아님")
+        val noticeLastFetchedAt: OffsetDateTime?,
     )
 
     data class SourceKeyResponse(
@@ -175,8 +185,19 @@ data class BidNoticeDetailResponse(
             requiredMode = Schema.RequiredMode.REQUIRED,
         )
         val isIndustryRestricted: Boolean,
-        @field:Schema(description = "현장설명 필요 여부", example = "false")
+        @get:JsonProperty("isSiteExplanationRequired")
+        @get:Schema(
+            name = "isSiteExplanationRequired",
+            description = "원천 공고설명여부의 호환값이며 필수 참석 또는 참가자격 판정이 아님. 미확인 시 false일 수 있음",
+            example = "false",
+        )
         val isSiteExplanationRequired: Boolean,
+        @field:Schema(
+            description =
+                "원천 공고설명 여부. PROVIDED는 Y=true 또는 N=false, UNKNOWN은 value=null인 미확인 상태다. " +
+                    "필수 참석 또는 참가자격 판정이 아니다.",
+        )
+        val siteExplanationRequirement: BooleanMetadataResponse,
         @field:Schema(description = "PQ 필요 여부", example = "false")
         val isPqRequired: Boolean,
         val performanceCompetition: BooleanMetadataResponse,
@@ -224,6 +245,15 @@ data class BidNoticeDetailResponse(
         val bidCloseAt: OffsetDateTime?,
         @field:Schema(description = "개찰일시", example = "2026-07-01T11:00:00+09:00")
         val openAt: OffsetDateTime?,
+        @field:Schema(description = "공사·용역 원천 설명회 실시일시. null은 불필요를 뜻하지 않음")
+        val siteExplanationAt: OffsetDateTime?,
+        @field:Schema(
+            description =
+                "PROVIDED는 원천 일시 제공, NOT_PROVIDED는 공사·용역 기본 원천에 일시가 없음, " +
+                    "UNKNOWN은 과거 미수집이나 물품 원천 미제공 등 미확인 상태다. " +
+                    "null을 불필요 또는 일시 미정으로 추정할 수 없다.",
+        )
+        val siteExplanationAvailability: BidNoticeMetadataAvailability,
     )
 
     data class IndustryResponse(

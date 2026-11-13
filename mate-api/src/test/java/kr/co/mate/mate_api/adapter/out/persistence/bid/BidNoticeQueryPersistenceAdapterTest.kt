@@ -2248,6 +2248,33 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    fun findDetail_sourceDatesUseOnlyActiveLinkedListPayloads() {
+        insertNotice(id = 1L, bidNtceNo = "DETAIL-SOURCE")
+        insertNotice(id = 2L, bidNtceNo = "DETAIL-OTHER")
+        jdbcTemplate.update("UPDATE bid_notices SET source_version_at = ? WHERE id = 1", closeAt("2026-07-01T01:00:00Z"))
+        assertThat(requireNotNull(bidNoticeQueryPort.findDetail(BidNoticeDetailQuery(1L))).noticeLastFetchedAt).isNull()
+        val first = insertLatestCollectionRun(1L, "DETAIL-FIRST", "COMPLETED")
+        val second = insertLatestCollectionRun(1L, "DETAIL-SECOND", "COMPLETED")
+        val deleted = insertLatestCollectionRun(1L, "DETAIL-DELETED", "COMPLETED")
+        val other = insertLatestCollectionRun(2L, "DETAIL-OTHER", "COMPLETED")
+        listOf(
+            first to "2026-07-02T01:00:00Z",
+            second to "2026-07-03T01:00:00Z",
+            deleted to "2026-07-04T01:00:00Z",
+            other to "2026-07-05T01:00:00Z",
+        ).forEach { (run, time) ->
+            jdbcTemplate.update("UPDATE bid_notice_source_payloads SET fetched_at = ? WHERE collection_run_id = ?", closeAt(time), run)
+        }
+        jdbcTemplate.update("UPDATE nara_collection_run_notices SET deleted_at = CURRENT_TIMESTAMP WHERE collection_run_id = ?", deleted)
+        val detail = requireNotNull(bidNoticeQueryPort.findDetail(BidNoticeDetailQuery(1L)))
+        assertThat(detail.noticeSourceVersionAt?.toInstant()).isEqualTo(closeAt("2026-07-01T01:00:00Z").toInstant())
+        assertThat(detail.noticeLastFetchedAt?.toInstant()).isEqualTo(closeAt("2026-07-03T01:00:00Z").toInstant())
+        jdbcTemplate.update("UPDATE bid_notice_source_payloads SET deleted_at = CURRENT_TIMESTAMP WHERE collection_run_id = ?", second)
+        assertThat(requireNotNull(bidNoticeQueryPort.findDetail(BidNoticeDetailQuery(1L))).noticeLastFetchedAt?.toInstant())
+            .isEqualTo(closeAt("2026-07-02T01:00:00Z").toInstant())
+    }
+
+    @Test
     @DisplayName("상세 조회는 soft-deleted 공고를 반환하지 않는다")
     fun findDetail_softDeletedNotice_returnsNull() {
         insertNotice(id = 1L, bidNtceNo = "DELETED-DETAIL", deleted = true)
