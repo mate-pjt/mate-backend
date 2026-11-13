@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import org.springframework.stereotype.Component
 import tools.jackson.databind.JsonNode
@@ -9,6 +10,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatterBuilder
 import java.time.format.DateTimeParseException
+import java.time.format.ResolverStyle
 import java.time.temporal.ChronoField
 
 /** 공개 공고 화면에 사용할 나라장터 표시 필드를 저장 모델로 정규화한다. */
@@ -17,9 +19,13 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
     /**
      * 표시 필드의 형식을 검사하고 계약방법의 기본값·등급·원문을 분리한다.
      * @param item 나라장터 공고 한 건의 원문 JSON
+     * @param bidType 목록 원천의 공사·용역·물품 구분. 물품에는 설명회 필드가 없다
      * @return 필수값과 허용 형식을 만족하면 저장 값, 그렇지 않으면 필드명과 오류코드를 담은 실패
      */
-    fun normalize(item: JsonNode): Result {
+    fun normalize(
+        item: JsonNode,
+        bidType: BidType = BidType.CONSTRUCTION,
+    ): Result {
         val noticeName =
             when (val value = item.requiredText(NOTICE_NAME, MAX_NOTICE_NAME_LENGTH)) {
                 is TextResult.Failure -> return value.toFailure(NaraBidNoticeListParseErrorCode.INVALID_NOTICE_NAME)
@@ -41,6 +47,36 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
             when (val value = item.optionalDateTime(QUALIFICATION_DEADLINE_AT)) {
                 is DateTimeResult.Failure -> return value.toFailure(NaraBidNoticeListParseErrorCode.INVALID_QUALIFICATION_DEADLINE)
                 is DateTimeResult.Success -> value.value
+            }
+        // 물품 목록에는 이 필드가 없으므로 불필요로 추정하지 않는다.
+        val siteObserved = bidType != BidType.GOODS
+        val siteAt =
+            if (siteObserved) {
+                when (val value = item.optionalSiteExplanationDateTime()) {
+                    is DateTimeResult.Failure -> return value.toFailure(NaraBidNoticeListParseErrorCode.INVALID_DATE_TIME)
+                    is DateTimeResult.Success -> value.value
+                }
+            } else {
+                null
+            }
+        val siteRequired =
+            if (siteObserved) {
+                when (val value = item.optionalText(SITE_EXPLANATION_YN, 1)) {
+                    is TextResult.Failure -> return value.toFailure(NaraBidNoticeListParseErrorCode.INVALID_OFFICIAL_DISPLAY_METADATA)
+                    is TextResult.Success ->
+                        when (value.value) {
+                            null -> null
+                            "Y" -> true
+                            "N" -> false
+                            else -> return Result.Failure(
+                                NaraBidNoticeListParseErrorCode.INVALID_OFFICIAL_DISPLAY_METADATA,
+                                SITE_EXPLANATION_YN,
+                                "지원하지 않는 공고설명 여부입니다.",
+                            )
+                        }
+                }
+            } else {
+                null
             }
         // 기존 길이·제어문자 검사를 통과한 문자열에만 계약방법 해석을 적용한다.
         val contractMethodText =
@@ -79,6 +115,9 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
             }
 
         return Result.Success(
+            siteExplanationAt = siteAt,
+            siteExplanationSourceYn = siteRequired,
+            siteExplanationObserved = siteObserved,
             noticeName = noticeName,
             noticePublishedAt = noticePublishedAt,
             qualificationRegistrationDeadlineAt = qualificationDeadlineAt,
@@ -137,6 +176,20 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
         return text.toDateTime(field)
     }
 
+    /** 공사·용역 설명회 일시는 KST의 분 또는 초 단위 형식만 허용한다. */
+    private fun JsonNode.optionalSiteExplanationDateTime(): DateTimeResult {
+        val text =
+            when (val value = optionalText(SITE_EXPLANATION_AT, MAX_DATE_TIME_LENGTH)) {
+                is TextResult.Failure -> return DateTimeResult.Failure(value.field, value.message)
+                is TextResult.Success -> value.value ?: return DateTimeResult.Success(null)
+            }
+        return try {
+            DateTimeResult.Success(LocalDateTime.parse(text, SITE_DATE_TIME_FORMATTER).atZone(NARA_ZONE).toOffsetDateTime())
+        } catch (_: DateTimeParseException) {
+            DateTimeResult.Failure(SITE_EXPLANATION_AT, "설명회 날짜시간 형식이 올바르지 않습니다.")
+        }
+    }
+
     private fun JsonNode.optionalPercentage(field: String): PercentageResult {
         val node = path(field)
         if (node.isMissingNode || node.isNull) return PercentageResult.Success(null)
@@ -172,6 +225,9 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
             val lowerBoundRate: BigDecimal?,
             val contractMethodGrade: Int? = null,
             val contractMethodRaw: String? = null,
+            val siteExplanationAt: OffsetDateTime? = null,
+            val siteExplanationSourceYn: Boolean? = null,
+            val siteExplanationObserved: Boolean = false,
         ) : Result
 
         data class Failure(
@@ -230,6 +286,8 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
     )
 
     private companion object {
+        private const val SITE_EXPLANATION_AT = "dcmtgOprtnDt"
+        private const val SITE_EXPLANATION_YN = "ntceDscrptYn"
         private const val NOTICE_NAME = "bidNtceNm"
         private const val NOTICE_PUBLISHED_AT = "bidNtceDt"
         private const val QUALIFICATION_DEADLINE_AT = "bidQlfctRgstDt"
@@ -251,6 +309,14 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
                 .optionalEnd()
                 .parseDefaulting(ChronoField.SECOND_OF_MINUTE, 0)
                 .toFormatter()
+        private val SITE_DATE_TIME_FORMATTER =
+            DateTimeFormatterBuilder()
+                .appendPattern("uuuu-MM-dd HH:mm")
+                .optionalStart()
+                .appendPattern(":ss")
+                .optionalEnd()
+                .toFormatter()
+                .withResolverStyle(ResolverStyle.STRICT)
         private val NARA_ZONE = ZoneId.of("Asia/Seoul")
     }
 }

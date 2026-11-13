@@ -6,8 +6,10 @@ import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDet
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListRowKind
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListRowResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeMetadataAvailability
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeResultSummaryResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BooleanMetadata
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.IndustrySummaryResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.ParticipationRegionSummaryResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowPageQuery
@@ -164,6 +166,7 @@ internal fun BidNoticeDetailReadModel.toDetailResult(
     return BidNoticeDetailResult(
         id = id,
         classificationContext = selection.toDetailClassificationContext(),
+        dataInfo = BidNoticeDetailResult.DataInfo(noticeSourceVersionAt, noticeLastFetchedAt),
         sourceKey =
             BidNoticeDetailResult.SourceKey(
                 bidNtceNo = bidNtceNo,
@@ -248,6 +251,17 @@ internal fun BidNoticeDetailReadModel.toDetailResult(
                 isLocalRestricted = isLocalRestricted,
                 isIndustryRestricted = isIndustryRestricted,
                 isSiteExplanationRequired = isSiteExplanationRequired,
+                siteExplanationRequirement =
+                    BooleanMetadata(
+                        siteExplanationSourceYn,
+                        if (siteExplanationSourceYn ==
+                            null
+                        ) {
+                            BidNoticeMetadataAvailability.UNKNOWN
+                        } else {
+                            BidNoticeMetadataAvailability.PROVIDED
+                        },
+                    ),
                 isPqRequired = isPqRequired,
                 performanceCompetition =
                     BidNoticeDisplayMetadataPolicy.booleanMetadata(
@@ -298,6 +312,13 @@ internal fun BidNoticeDetailReadModel.toDetailResult(
                 bidBeginAt = bidBeginAt,
                 bidCloseAt = bidCloseAt,
                 openAt = openAt,
+                siteExplanationAt = siteExplanationAt,
+                siteExplanationAvailability =
+                    when {
+                        siteExplanationAt != null -> BidNoticeMetadataAvailability.PROVIDED
+                        siteExplanationObserved -> BidNoticeMetadataAvailability.NOT_PROVIDED
+                        else -> BidNoticeMetadataAvailability.UNKNOWN
+                    },
             ),
         originalNotice =
             BidNoticeDetailResult.OriginalNotice(

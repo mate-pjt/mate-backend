@@ -36,6 +36,11 @@ fun BidNoticeListResult.toResponse(): BidNoticeListResponse =
 fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
     BidNoticeDetailResponse(
         id = id,
+        dataInfo =
+            BidNoticeDetailResponse.DataInfoResponse(
+                noticeSourceVersionAt = dataInfo.noticeSourceVersionAt?.atZoneSameInstant(RESPONSE_ZONE)?.toOffsetDateTime(),
+                noticeLastFetchedAt = dataInfo.noticeLastFetchedAt?.atZoneSameInstant(RESPONSE_ZONE)?.toOffsetDateTime(),
+            ),
         classificationContext =
             BidNoticeDetailResponse.ClassificationContextResponse(
                 scope = BidNoticeClassificationScopeResponse.valueOf(classificationContext.scope.name),
@@ -110,6 +115,7 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
                 isLocalRestricted = eligibility.isLocalRestricted,
                 isIndustryRestricted = eligibility.isIndustryRestricted,
                 isSiteExplanationRequired = eligibility.isSiteExplanationRequired,
+                siteExplanationRequirement = eligibility.siteExplanationRequirement.toResponse(),
                 isPqRequired = eligibility.isPqRequired,
                 performanceCompetition = eligibility.performanceCompetition.toResponse(),
                 manufacturingRestriction = eligibility.manufacturingRestriction.toResponse(),
@@ -141,6 +147,8 @@ fun BidNoticeDetailResult.toResponse(): BidNoticeDetailResponse =
                 bidBeginAt = schedule.bidBeginAt.toResponseOffsetDateTime(),
                 bidCloseAt = schedule.bidCloseAt.toResponseOffsetDateTime(),
                 openAt = schedule.openAt.toResponseOffsetDateTime(),
+                siteExplanationAt = schedule.siteExplanationAt?.atZoneSameInstant(RESPONSE_ZONE)?.toOffsetDateTime(),
+                siteExplanationAvailability = schedule.siteExplanationAvailability,
             ),
         originalNotice =
             BidNoticeDetailResponse.OriginalNoticeResponse(

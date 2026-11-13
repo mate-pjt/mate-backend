@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid.bidnoticelist.parser
 
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
@@ -15,6 +16,46 @@ import java.time.OffsetDateTime
 class NaraBidNoticeListDisplayMetadataNormalizerTest {
     private val normalizer = NaraBidNoticeListDisplayMetadataNormalizer()
     private val jsonMapper = JsonMapper.builder().build()
+
+    @Test
+    fun normalize_siteExplanation_acceptsOfficialValuesAndKeepsUnknown() {
+        for (type in listOf(BidType.CONSTRUCTION, BidType.SERVICE)) {
+            for (time in listOf("2026-08-13 09:30", "2026-08-13 09:30:00")) {
+                for ((raw, expected) in listOf("Y" to true, "N" to false)) {
+                    val item = contractItem("일반경쟁").put("dcmtgOprtnDt", time).put("ntceDscrptYn", raw)
+                    val result = normalizer.normalize(item, type) as NaraBidNoticeListDisplayMetadataNormalizer.Result.Success
+                    assertThat(result.siteExplanationAt).isEqualTo(OffsetDateTime.parse("2026-08-13T09:30:00+09:00"))
+                    assertThat(result.siteExplanationSourceYn).isEqualTo(expected)
+                    assertThat(result.siteExplanationObserved).isTrue()
+                }
+            }
+        }
+        val absent =
+            normalizer.normalize(
+                contractItem("일반경쟁"),
+                BidType.CONSTRUCTION,
+            ) as NaraBidNoticeListDisplayMetadataNormalizer.Result.Success
+        assertThat(absent.siteExplanationAt).isNull()
+        assertThat(absent.siteExplanationSourceYn).isNull()
+        assertThat(absent.siteExplanationObserved).isTrue()
+        val goods = normalizer.normalize(contractItem("일반경쟁"), BidType.GOODS) as NaraBidNoticeListDisplayMetadataNormalizer.Result.Success
+        assertThat(goods.siteExplanationAt).isNull()
+        assertThat(goods.siteExplanationSourceYn).isNull()
+        assertThat(goods.siteExplanationObserved).isFalse()
+    }
+
+    @Test
+    fun normalize_siteExplanation_rejectsMalformedDateAndUnknownFlag() {
+        listOf(
+            contractItem("일반경쟁").put("dcmtgOprtnDt", "2026-02-30 09:30:00"),
+            contractItem("일반경쟁").put("dcmtgOprtnDt", "2026-08-13 09:30:61"),
+            contractItem("일반경쟁").put("ntceDscrptYn", "X"),
+        ).forEach { item ->
+            assertThat(
+                normalizer.normalize(item, BidType.SERVICE),
+            ).isInstanceOf(NaraBidNoticeListDisplayMetadataNormalizer.Result.Failure::class.java)
+        }
+    }
 
     @ParameterizedTest
     @ValueSource(ints = [1, 2, 3, 4, 5, 6, 7])

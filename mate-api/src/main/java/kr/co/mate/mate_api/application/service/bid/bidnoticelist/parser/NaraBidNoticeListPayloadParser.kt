@@ -188,7 +188,7 @@ class NaraBidNoticeListPayloadParser(
     ): ParsedItemResult {
         // 화면 표시와 계약방법을 검증하고 저장할 기본값·등급·원문을 준비한다.
         val displayMetadata =
-            when (val result = displayMetadataNormalizer.normalize(item)) {
+            when (val result = displayMetadataNormalizer.normalize(item, expectedBusinessType)) {
                 is NaraBidNoticeListDisplayMetadataNormalizer.Result.Failure ->
                     return ParsedItemResult.Failure(
                         itemFailure(
@@ -271,6 +271,9 @@ class NaraBidNoticeListPayloadParser(
                                 bidNtceOrd = bidNtceOrd,
                                 bidType = expectedBusinessType,
                                 sourceVersionAt = sourceVersion.sourceVersionAt,
+                                siteExplanationAt = displayMetadata.siteExplanationAt,
+                                siteExplanationSourceYn = displayMetadata.siteExplanationSourceYn,
+                                siteExplanationObserved = displayMetadata.siteExplanationObserved,
                                 noticeName = displayMetadata.noticeName,
                                 noticePublishedAt = displayMetadata.noticePublishedAt,
                                 qualificationRegistrationDeadlineAt = displayMetadata.qualificationRegistrationDeadlineAt,
