@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import java.math.BigDecimal
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 
 /**
  * 공고 상세 조회 use case 결과다.
@@ -34,6 +35,7 @@ data class BidNoticeDetailResult(
     val jointSupply: JointSupply,
     val schedule: Schedule,
     val originalNotice: OriginalNotice,
+    val dataInfo: DataInfo = DataInfo(null, null),
 ) {
     /** 공고 상세가 사용하는 분류 범위와 선택값, 현재 알려진 전체 분류를 함께 전달한다. */
     class ClassificationContext(
@@ -61,6 +63,12 @@ data class BidNoticeDetailResult(
     /** 물품·용역 공고의 실제 입찰분류번호 하나다. */
     data class Classification(
         val bidClsfcNo: String,
+    )
+
+    /** 공고 기본 원천의 버전 시각과 연결된 목록 원문의 최종 수집 시각이다. */
+    data class DataInfo(
+        val noticeSourceVersionAt: OffsetDateTime?,
+        val noticeLastFetchedAt: OffsetDateTime?,
     )
 
     data class SourceKey(
@@ -127,6 +135,7 @@ data class BidNoticeDetailResult(
         val isLocalRestricted: Boolean,
         val isIndustryRestricted: Boolean,
         val isSiteExplanationRequired: Boolean,
+        val siteExplanationRequirement: BooleanMetadata = BooleanMetadata(null, BidNoticeMetadataAvailability.UNKNOWN),
         val isPqRequired: Boolean,
         val performanceCompetition: BooleanMetadata,
         val manufacturingRestriction: BooleanMetadata,
@@ -157,6 +166,8 @@ data class BidNoticeDetailResult(
         val bidBeginAt: LocalDateTime?,
         val bidCloseAt: LocalDateTime?,
         val openAt: LocalDateTime?,
+        val siteExplanationAt: OffsetDateTime? = null,
+        val siteExplanationAvailability: BidNoticeMetadataAvailability = BidNoticeMetadataAvailability.UNKNOWN,
     )
 
     data class Industry(
@@ -198,6 +209,7 @@ data class BooleanMetadata(
 }
 
 enum class BidNoticeMetadataAvailability {
+    UNKNOWN,
     PROVIDED,
     NOT_PROVIDED,
     NOT_APPLICABLE,

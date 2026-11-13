@@ -489,6 +489,14 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.amount.hasAValue").doesNotExist())
             .andExpect(jsonPath("$.data.agencies.noticeAgency.name").value("대전보건대학교"))
             .andExpect(jsonPath("$.data.eligibility.isLocalRestricted").value(true))
+            .andExpect(jsonPath("$.data.eligibility.isSiteExplanationRequired").value(false))
+            .andExpect(jsonPath("$.data.eligibility.siteExplanationRequired").doesNotExist())
+            .andExpect(jsonPath("$.data.eligibility.siteExplanationRequirement.value").value(nullValue()))
+            .andExpect(jsonPath("$.data.eligibility.siteExplanationRequirement.availability").value("UNKNOWN"))
+            .andExpect(jsonPath("$.data.schedule.siteExplanationAt").value(nullValue()))
+            .andExpect(jsonPath("$.data.schedule.siteExplanationAvailability").value("UNKNOWN"))
+            .andExpect(jsonPath("$.data.dataInfo.noticeSourceVersionAt").value("2026-08-11T14:30:00+09:00"))
+            .andExpect(jsonPath("$.data.dataInfo.noticeLastFetchedAt").value("2026-08-12T10:00:00+09:00"))
             .andExpect(jsonPath("$.data.procedure.contractMethod").value("LIMITED"))
             .andExpect(jsonPath("$.data.eligibility.industries").isEmpty)
             .andExpect(jsonPath("$.data.eligibility.participationRegions").isEmpty)
@@ -499,6 +507,33 @@ class BidNoticeQueryControllerTest {
 
         assertThat(requireNotNull(capturedQuery).id).isEqualTo(101L)
         assertThat(requireNotNull(capturedQuery).bidClsfcNo).isNull()
+    }
+
+    @Test
+    fun getBidNotice_siteExplanationShowsSourceValuesWithoutClaimingAttendance() {
+        val base = detailResult()
+        doAnswer {
+            base.copy(
+                eligibility =
+                    base.eligibility.copy(
+                        isSiteExplanationRequired = true,
+                        siteExplanationRequirement = BooleanMetadata(true, BidNoticeMetadataAvailability.PROVIDED),
+                    ),
+                schedule =
+                    base.schedule.copy(
+                        siteExplanationAt = OffsetDateTime.parse("2026-08-13T00:30:00Z"),
+                        siteExplanationAvailability = BidNoticeMetadataAvailability.PROVIDED,
+                    ),
+            )
+        }.`when`(useCase).getBidNotice(anyDetailQuery())
+        mockMvc
+            .perform(get("/api/v1/bid-notices/101"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.eligibility.isSiteExplanationRequired").value(true))
+            .andExpect(jsonPath("$.data.eligibility.siteExplanationRequirement.value").value(true))
+            .andExpect(jsonPath("$.data.eligibility.siteExplanationRequirement.availability").value("PROVIDED"))
+            .andExpect(jsonPath("$.data.schedule.siteExplanationAt").value("2026-08-13T09:30:00+09:00"))
+            .andExpect(jsonPath("$.data.schedule.siteExplanationAvailability").value("PROVIDED"))
     }
 
     @Test
@@ -552,6 +587,8 @@ class BidNoticeQueryControllerTest {
         mockMvc
             .perform(get("/api/v1/bid-notices/101"))
             .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.dataInfo.noticeSourceVersionAt").value(nullValue()))
+            .andExpect(jsonPath("$.data.dataInfo.noticeLastFetchedAt").value(nullValue()))
             .andExpect(jsonPath("$.data.header.noticeChangedAt").value(nullValue()))
             .andExpect(jsonPath("$.data.header.changeReason").value(nullValue()))
             .andExpect(jsonPath("$.data.header.noticeUrl").value(nullValue()))
@@ -863,12 +900,18 @@ class BidNoticeQueryControllerTest {
                     available = false,
                     noticeUrl = "https://example.com/notice",
                 ),
+            dataInfo =
+                BidNoticeDetailResult.DataInfo(
+                    OffsetDateTime.parse("2026-08-11T05:30:00Z"),
+                    OffsetDateTime.parse("2026-08-12T01:00:00Z"),
+                ),
         )
 
     private fun nullableDetailResult(): BidNoticeDetailResult {
         val result = detailResult()
 
         return result.copy(
+            dataInfo = BidNoticeDetailResult.DataInfo(null, null),
             header =
                 result.header.copy(
                     noticeChangedAt = null,

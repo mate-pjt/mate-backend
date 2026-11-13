@@ -52,6 +52,9 @@ data class NaraBidNoticeListParsedItem(
     val contractMethodGrade: Int? = null,
     /** 공백 제거 전 계약방법 원문이며 기존 생성자가 생략하면 null이다. */
     val contractMethodRaw: String? = null,
+    val siteExplanationAt: OffsetDateTime? = null,
+    val siteExplanationSourceYn: Boolean? = null,
+    val siteExplanationObserved: Boolean = false,
 )
 
 data class NaraBidNoticeListParsedAttachment(

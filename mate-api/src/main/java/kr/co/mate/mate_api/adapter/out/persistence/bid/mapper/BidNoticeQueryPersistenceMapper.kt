@@ -74,6 +74,10 @@ fun Record.toDetailReadModel(zoneId: ZoneId): BidNoticeDetailReadModel {
         noticePublishedAt = this[BID_NOTICES.NOTICE_PUBLISHED_AT].toApplicationLocalDateTime(zoneId),
         bidQualificationRegistrationDeadlineAt =
             this[BID_NOTICES.BID_QUALIFICATION_REGISTRATION_DEADLINE_AT].toApplicationLocalDateTime(zoneId),
+        noticeSourceVersionAt = this[BID_NOTICES.SOURCE_VERSION_AT],
+        siteExplanationAt = this[BID_NOTICES.SITE_EXPLANATION_AT],
+        siteExplanationSourceYn = this[BID_NOTICES.SITE_EXPLANATION_SOURCE_YN],
+        siteExplanationObserved = this[BID_NOTICES.SITE_EXPLANATION_OBSERVED] ?: false,
         noticeChangedAt = this[BID_NOTICES.NOTICE_CHANGED_AT].toApplicationLocalDateTime(zoneId),
         changeReason = this[BID_NOTICES.CHANGE_REASON],
         bidBeginAt = this[BID_NOTICES.BID_BEGIN_DATE].toApplicationLocalDateTime(zoneId),
