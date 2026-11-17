@@ -22,7 +22,7 @@ description: Risk-based pre-PR backend QC and PR preparation
 하네스 전용 slice:
 
 ```bash
-bash .agents/bin/workflow-self-test
+python3 -B .agents/bin/pr-evidence-workflow-test.py
 bash -n .agents/bin/workflow .agents/bin/workflow-self-test
 ```
 
@@ -53,3 +53,32 @@ bash -n .agents/bin/workflow .agents/bin/workflow-self-test
 12. 승인 label로 `.agents/bin/workflow approve commit <label>`과 `guard commit <label>`을 실행한 뒤 선택된 파일만 stage하고 commit·push·PR을 수행한다.
 13. PR 생성 시 Linear를 `In Review`로 바꾼다.
 14. Clean CI와 사용자 final diff 확인 완료 시 `Ready to Merge`, merge 확인 시 `Done`으로 바꾼다.
+
+## PR 결과 증거와 캡처 불가 처리
+
+- PR 검토 요청 전 해당 변경의 실제 화면 녹화 또는 캡처를 제공한다. 기존 디자인 이미지를 실제 검증 화면으로 대체하지 않는다. 테스트 데이터만 사용하고 개인정보·토큰은 캡처에서 제외한다.
+- `build/reports/pr-evidence/MAT-숫자.json` manifest에 issue, head(현재 git HEAD), environment, captured_at, scenario, limitations, artifacts를 기록한다. 각 artifact는 path(로컬 절대경로), sha256, url(사용자가 열 수 있는 HTTPS 링크)을 가진다. GitHub attachment 또는 승인된 결과물 공유 링크를 PR 본문에 넣고 실제 열림을 확인한다.
+- `mode: ui`이면 해당 페이지 캡처/영상이 필요하다. 화면 없는 백엔드·하네스 변경은 `mode: backend-only`로 실제 합성 API 응답·테스트 결과 화면을 캡처하고, limitations에 UI 미검증 이유를 적는다. 이를 제품 화면 검증 완료라고 부르지 않는다.
+- 캡처를 못 하면 `mode: unavailable`로 실제 사유·제한과 대체 검증을 기록하고 commit/draft PR 준비를 계속한다. 화면 검증은 미완료로 명시한다. 로컬 파일 경로만으로 공유 완료라 하지 않는다. PR 본문에는 시나리오, 기대→관찰, 환경/버전, 증거 링크, 미검증 범위를 함께 넣는다.
+- `guard commit`은 manifest의 이슈/HEAD, 필수 설명, 파일 존재와 해시/이미지·영상 형식, 공유 링크를 검사한다. 링크 실제 접근 가능성과 이미지 내용/개인정보는 사람이 아닌 독립 리뷰 에이전트도 확인해야 한다. 이 구조 검사는 내용 진실성이나 외부 링크 접근을 보증하지 않는다.
+- commit으로 HEAD가 바뀌면 push/PR guard 전에 동일 증거가 최종 변경을 보여 주는지 확인하고 head를 갱신한다. 코드가 달라졌으면 다시 캡처한다. 증거는 승인·CI·독립 리뷰를 대체하지 않는다.
+- 승인 주체/출처 처리와 worktree 정합성은 `.agents/docs/delegated-approval.md`를 따른다.
+
+### 증거 검증 보완
+- 제품 inspect와 harness-maintenance 양쪽 commit guard에서 같은 증거 검사를 실행한다. 하네스 검증 entrypoint는 `python3 -B .agents/bin/pr-evidence-workflow-test.py`이며 기존 workflow-self-test는 수정 없이 이 진입점 안에서 합성 증거와 함께 실행한다.
+- `subject_sha256`는 `.agents/bin/pr-evidence.py`의 `subject_digest(repository_root)` 결과를 기록한다. HEAD 외에 tracked diff와 untracked 경로/크기/수정시각을 묶는다. untracked 파일 내용 자체는 비밀값 보호를 위해 읽지 않으므로 동일 metadata의 변조까지 보장하지 않는다. 최종 diff 독립 리뷰는 필수다.
+- manifest의 정확한 현재 이슈 경로만 inspect guard가 허용하며 다른 이슈/경로 우회/symlink는 차단한다. 캡처 파일은 승인된 capture 도구 결과를 참조한다.
+- PNG는 CRC·IHDR·IDAT·IEND 및 zlib pixel data와 row filter를 실제 해석한다. 지원 포맷은 non-interlaced 8-bit grayscale/RGB/RGBA PNG다. JPEG/녹화는 ffprobe와 ffmpeg로 frame decoding을 검증하며 도구가 없으면 통과시키지 않는다.
+- `backend-only`는 작업 분류자의 선언이다. 자동으로 UI 영향 없음이 증명되는 것은 아니며 독립 리뷰가 실제 변경을 보고 확인한다. 링크 접근, UI 적합성, 개인정보 마스킹은 구조 검사와 별개로 확인한다.
+
+## 최신 PR 결정권 (2026-11-17)
+
+사용자의 최신 지시에 따라 이전 자율 PR 승인·merge·운영 배포 위임보다 이 절을 우선한다. 승인된 범위의 구현·테스트·독립 리뷰와 검증된 결과 정리는 자율 진행한다. PR은 기본 draft로 준비하고 실제 결과 캡처/녹화, 테스트 결과, 미검증 범위를 제공하여 상훈님의 리뷰를 기다린다. PR 승인과 merge는 기본적으로 상훈님의 명시적 검토·승인 후 진행하며, 만두가 자신을 사용자 대신 PR 승인자로 취급하거나 자동 merge하지 않는다. 이 최신 지시로 기다리는 PR을 운영 배포로 우회하지 않는다. 별도 구체 지시가 없으면 해당 변경의 배포도 승인·merge 이후에만 검토한다. 로컬 `workflow approve commit` 기록은 commit/push/PR 준비 범위의 승인이지 GitHub PR 승인·merge 허가가 아니다.
+
+- subject fingerprint는 staged diff와 unstaged diff를 구분하여 hashing하므로 index 변경을 worktree 원복으로 숨길 수 없다. 비PNG decoder는 JPEG/MP4/WebM signature와 file/pipe protocol 및 허용 demuxer whitelist를 적용하며 playlist 입력은 decoder 전에 거절한다.
+
+### 캡처 없이 진행하는 기록
+
+캡처를 구할 수 없을 때만 manifest에 `mode: unavailable`, `unavailable_reason`, `limitations`, `environment`, `issue` 또는 로컬 task key, `head`, `subject_sha256`을 기록한다. `alternative_validation` 배열에는 실제 command, result(PASS/FAIL/NOT_RUN), log_path와 sha256을 넣는다. 도구는 로그 존재/해시와 현재 변경 연결을 확인하지만 실패한 테스트를 성공으로 바꾸지 않는다. 테스트 실패·미실행은 PR에 그대로 공개한다. PR은 draft로 작성하고 사용자 승인·merge를 기다린다. 임의 이미지나 합성 테스트 fixture를 캡처 대용으로 제시하지 않는다.
+
+Linear 한도 때문에 새 이슈를 만들 수 없으면 plan에 `task_key: TASK-20261117-harness-evidence`처럼 작업 key를 쓰고 branch에도 같은 key를 포함한다. 증거 파일 이름도 해당 key를 사용한다. 기존 Linear issue의 Done 기록은 보존하며 이후 Plane/Linear 이슈에 연결한다.
