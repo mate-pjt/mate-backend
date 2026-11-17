@@ -3,7 +3,9 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ROOT_KEY="$(printf '%s' "$ROOT_DIR" | cksum | awk '{print $1}')"
-STATE_DIR="${MATE_WORKFLOW_STATE_DIR:-/private/tmp/mate-backend-codex-state-$ROOT_KEY}"
+STATE_BASE="/tmp"
+[[ "$(uname -s)" != "Darwin" ]] || STATE_BASE="/private/tmp"
+STATE_DIR="${MATE_WORKFLOW_STATE_DIR:-$STATE_BASE/mate-backend-codex-state-$ROOT_KEY}"
 STATE_FILE="$STATE_DIR/current-workflow.json"
 APPROVAL_FILE="$STATE_DIR/approvals.env"
 PLAN_FILE="${MATE_IMPLEMENTATION_PLAN_FILE:-$ROOT_DIR/implementation_plan.md}"
@@ -47,6 +49,13 @@ branch_name() {
 }
 
 branch_issue_key() {
+  local task branch
+  task="$(metadata_value task_key)"
+  if [[ -n "$task" ]]; then
+    branch="$(branch_name)"
+    [[ "$task" =~ ^TASK-[0-9]{8}-[A-Za-z0-9_-]+$ ]] && [[ "${branch##*/}" == "$task" ]] && printf '%s\n' "$task"
+    return 0
+  fi
   local key
   key="$(branch_name | grep -Eio 'MAT-?[0-9]+' | head -n 1 || true)"
   [[ -n "$key" ]] || return 0
@@ -54,6 +63,12 @@ branch_issue_key() {
 }
 
 plan_issue_key() {
+  local task
+  task="$(metadata_value task_key)"
+  if [[ -n "$task" ]]; then
+    [[ "$task" =~ ^TASK-[0-9]{8}-[A-Za-z0-9_-]+$ ]] && printf '%s\n' "$task"
+    return 0
+  fi
   local key
   key="$(metadata_value "linear_issue")"
   [[ -n "$key" ]] || return 0
@@ -67,11 +82,11 @@ validate_branch_track() {
   branch_key="$(branch_issue_key)"
   plan_key="$(plan_issue_key)"
   [[ -n "$plan_key" ]] || {
-    echo "ERROR: implementation_plan.md requires linear_issue metadata." >&2
+    echo "ERROR: implementation_plan.md requires linear_issue or valid task_key metadata." >&2
     exit 1
   }
   [[ -n "$branch_key" ]] || {
-    echo "ERROR: product workflow branch must include its Linear issue key." >&2
+    echo "ERROR: product workflow branch must include its issue/task key." >&2
     exit 1
   }
   if [[ "$branch_key" != "$plan_key" ]]; then
@@ -224,7 +239,7 @@ workflow_contract() {
       PHASE="maintenance"
       SKILLS=""
       GATES="AGENTS.md, .agents/**, harness CI만 변경하며 제품 코드가 섞이면 중단한다."
-      VALIDATION="bash .agents/bin/workflow-self-test && bash -n .agents/bin/workflow .agents/bin/workflow-self-test"
+      VALIDATION="python3 -B .agents/bin/pr-evidence-workflow-test.py && bash -n .agents/bin/workflow .agents/bin/workflow-self-test"
       ;;
     *)
       usage
@@ -296,6 +311,8 @@ active track: ${track:-set-after-design}
 read: ${FILE:-AGENTS.md and changed harness files}
 first action: .agents/bin/refresh-rules
 skills: $SKILLS
+pstack: read .agents/docs/pstack-adapter.md, then execute the installed original skill for this phase; report unsupported tools explicitly
+user-facing delivery: read .agents/docs/user-explanation.md; execute explain-like-my-blog when available and disclose fallback when unavailable
 gate: $GATES
 validation: $VALIDATION
 
@@ -394,20 +411,25 @@ long_term_doc_path_allowed() {
 
 # 현재 이슈의 단일 로컬 보고서만 허용한다. 경로 별칭과 symlink를 따라 제품 파일로 빠져나가지 않는다.
 inspect_artifact_path_allowed() {
-  local path="$1" issue expected component current
-  issue="$(metadata_value linear_issue)"
-  [[ "$issue" =~ ^MAT-[0-9]+$ ]] || return 1
-  expected="build/reports/eli5/$issue.html"
+  local path="$1" issue expected component current directory filename
+  issue="$(metadata_value task_key)"
+  [[ -n "$issue" ]] || issue="$(metadata_value linear_issue)"
+  [[ "$issue" =~ ^MAT-[0-9]+$ || "$issue" =~ ^TASK-[0-9]{8}-[A-Za-z0-9_-]+$ ]] || return 1
+  directory="eli5"; filename="$issue.html"
+  case "$path" in
+    "build/reports/pr-evidence/$issue.json"|"./build/reports/pr-evidence/$issue.json"|"$ROOT_DIR/build/reports/pr-evidence/$issue.json") directory="pr-evidence"; filename="$issue.json" ;;
+  esac
+  expected="build/reports/$directory/$filename"
   case "$path" in
     "$expected"|"./$expected"|"$ROOT_DIR/$expected") ;;
     *) return 1 ;;
   esac
   current="$ROOT_DIR"
-  for component in build reports eli5 "$issue.html"; do
+  for component in build reports "$directory" "$filename"; do
     current="$current/$component"
     [[ ! -L "$current" ]] || return 1
     if [[ -e "$current" ]]; then
-      if [[ "$component" == "$issue.html" ]]; then
+      if [[ "$component" == "$filename" ]]; then
         [[ -f "$current" ]] || return 1
       else
         [[ -d "$current" ]] || return 1
@@ -494,12 +516,17 @@ guard_edit() {
   echo "Edit guard passed: workflow=$workflow track=$(active_track)"
 }
 
+validate_pr_evidence() {
+  python3 "$ROOT_DIR/.agents/bin/pr-evidence.py" --manifest "${MATE_PR_EVIDENCE_FILE:-$ROOT_DIR/build/reports/pr-evidence/$(plan_issue_key).json}" --issue "$(plan_issue_key)" --head "$(git -C "$ROOT_DIR" rev-parse HEAD)" --root "$ROOT_DIR"
+}
+
 guard_commit() {
   local label="${1:-}"
   ensure_state_dir
   check_workflow >/dev/null
   if [[ "$(current_workflow)" == "harness-maintenance" ]]; then
     validate_harness_diff
+    validate_pr_evidence
     echo "Commit guard passed for harness maintenance."
     return
   fi
@@ -511,6 +538,7 @@ guard_commit() {
     echo "ERROR: commit/push/PR requires the current track's approved commit label." >&2
     exit 1
   }
+  validate_pr_evidence
   echo "Commit guard passed: track=$(active_track) label=$label"
 }
 
