@@ -312,6 +312,7 @@ read: ${FILE:-AGENTS.md and changed harness files}
 first action: .agents/bin/refresh-rules
 skills: $SKILLS
 pstack: read .agents/docs/pstack-adapter.md, then execute the installed original skill for this phase; report unsupported tools explicitly
+user-facing delivery: read .agents/docs/user-explanation.md; execute explain-like-my-blog when available and disclose fallback when unavailable
 gate: $GATES
 validation: $VALIDATION
 

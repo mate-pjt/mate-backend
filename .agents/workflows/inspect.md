@@ -82,3 +82,7 @@ bash -n .agents/bin/workflow .agents/bin/workflow-self-test
 캡처를 구할 수 없을 때만 manifest에 `mode: unavailable`, `unavailable_reason`, `limitations`, `environment`, `issue` 또는 로컬 task key, `head`, `subject_sha256`을 기록한다. `alternative_validation` 배열에는 실제 command, result(PASS/FAIL/NOT_RUN), log_path와 sha256을 넣는다. 도구는 로그 존재/해시와 현재 변경 연결을 확인하지만 실패한 테스트를 성공으로 바꾸지 않는다. 테스트 실패·미실행은 PR에 그대로 공개한다. PR은 draft로 작성하고 사용자 승인·merge를 기다린다. 임의 이미지나 합성 테스트 fixture를 캡처 대용으로 제시하지 않는다.
 
 Linear 한도 때문에 새 이슈를 만들 수 없으면 plan에 `task_key: TASK-20261117-harness-evidence`처럼 작업 key를 쓰고 branch에도 같은 key를 포함한다. 증거 파일 이름도 해당 key를 사용한다. 기존 Linear issue의 Done 기록은 보존하며 이후 Plane/Linear 이슈에 연결한다.
+
+## 사용자 설명 적용
+
+이 단계에서 작성하거나 갱신하는 사용자 대상 PR·Linear/Plane 이슈·보고서는 `.agents/docs/user-explanation.md`에 따라 `explain-like-my-blog`를 실제 적용한다. 결과·전후 변화, 왜 필요한지, 실제 동작, 검증과 미검증, 가능한 캡처/영상 순서로 설명한다. 기술 계약·완료 조건·출처를 쉬운 설명으로 대체하거나 생략하지 않는다. 이관 원문은 수정하지 않고 별도 설명을 붙인다.

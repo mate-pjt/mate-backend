@@ -28,3 +28,7 @@ description: Merge-safe backend PR slice design and approval
 9. 승인된 plan은 `status: approved`, `readiness: ready`로 갱신하고 `.agents/bin/workflow approve plan`을 기록한다.
 10. 장기 문서 영향 후보가 있으면 inspect 인계에 한 줄로 남기고 Linear child를 실행 가능 상태로 정렬한다.
 11. 설계 결과와 implement workflow 시작 정보를 전달한다.
+
+## 사용자 설명 적용
+
+이 단계에서 작성하거나 갱신하는 사용자 대상 PR·Linear/Plane 이슈·보고서는 `.agents/docs/user-explanation.md`에 따라 `explain-like-my-blog`를 실제 적용한다. 결과·전후 변화, 왜 필요한지, 실제 동작, 검증과 미검증, 가능한 캡처/영상 순서로 설명한다. 기술 계약·완료 조건·출처를 쉬운 설명으로 대체하거나 생략하지 않는다. 이관 원문은 수정하지 않고 별도 설명을 붙인다.
