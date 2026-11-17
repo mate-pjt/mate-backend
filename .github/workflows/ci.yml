@@ -25,6 +25,7 @@ jobs:
       AWS_CONFIG_FILE: /dev/null
       AWS_SHARED_CREDENTIALS_FILE: /dev/null
     outputs:
+      full-qc: ${{ steps.scope.outputs.full-qc }}
       runtime-artifact-id: ${{ steps.runtime-artifact.outputs.artifact-id }}
       # 실패한 후속 job만 재실행해도 성공한 검증 시도의 산출물을 식별한다.
       runtime-run-attempt: ${{ github.run_attempt }}
@@ -33,6 +34,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Classify complete change range
+        id: scope
+        run: python3 ops/classify-ci-scope.py
+
+      - name: Harness-only verification
+        if: ${{ steps.scope.outputs.full-qc == 'false' }}
+        run: |
+          bash .agents/bin/gradle-safe-self-test
+          python3 -B .agents/bin/pr-evidence-workflow-test.py
+          bash -n .agents/bin/workflow .agents/bin/workflow-self-test
 
       - name: Check CI contracts
         run: |
@@ -51,25 +64,29 @@ jobs:
           "$RUNNER_TEMP/actionlint" -config-file ops/tests/actionlint.yaml .github/workflows/ci.yml .github/workflows/performance-tests.yml
 
       - name: Set up Java
+        if: ${{ steps.scope.outputs.full-qc != 'false' }}
         uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Gradle
+        if: ${{ steps.scope.outputs.full-qc != 'false' }}
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Full QC
+        if: ${{ steps.scope.outputs.full-qc != 'false' }}
         run: .agents/bin/gradle-safe clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g
 
       - name: Check cutover runtime boundary
+        if: ${{ steps.scope.outputs.full-qc != 'false' }}
         run: python3 ops/verify-cutover-runtime.py
 
       - name: Prepare verified runtime context
         id: runtime-context
-        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && github.repository == 'mate-pjt/mate-backend' }}
+        if: ${{ steps.scope.outputs.full-qc == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && github.repository == 'mate-pjt/mate-backend' }}
         run: |
           python3 - <<'PY'
           import hashlib
@@ -155,7 +172,7 @@ jobs:
 
       - name: Upload verified runtime context
         id: runtime-artifact
-        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && github.repository == 'mate-pjt/mate-backend' }}
+        if: ${{ steps.scope.outputs.full-qc == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && github.repository == 'mate-pjt/mate-backend' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: backend-runtime-${{ github.sha }}-${{ github.run_attempt }}
@@ -167,7 +184,7 @@ jobs:
 
   publish:
     needs: verify
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && github.repository == 'mate-pjt/mate-backend' }}
+    if: ${{ needs.verify.outputs.full-qc == 'true' && github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && github.repository == 'mate-pjt/mate-backend' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

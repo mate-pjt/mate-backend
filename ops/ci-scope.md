@@ -1,0 +1,13 @@
+# Harness-only CI
+
+A harness-only PR or dev/main push keeps the existing `CI / verify` check but runs lightweight harness and CI-contract checks instead of Java/Gradle product QC. No runtime JAR artifact, image publication, test deployment or production deployment is produced for that range. This changes execution selection, not branch protection or approval authority.
+
+`classify-ci-scope.py` owns the allowlist. Documentation under `.agents/{docs,workflows,rules,skills,review-score}/` and explicitly named harness tools, `AGENTS.md`, the PR template and `harness-ci.yml` qualify. It deliberately does not allow arbitrary `.agents/bin/**`: Gradle/runtime wrappers must still get product QC. Product, build, ops, general CI changes and mixed ranges run Full QC. Unknown paths, missing comparison history, empty/rewritten push ranges or classifier input failures run Full QC. Failure to run/publish classifier output fails verification rather than authorizing deployment.
+
+PRs compare the merge base of the event base/head commits with the head. Pushes compare the event `before` and `after`, covering every commit in the push. Rename detection is disabled so old and new paths are both checked. Symlinks and submodules never qualify as harness-only. A full fetch supplies the comparison history; an absent history falls back to Full QC.
+
+The workflow itself always runs. It does not use workflow-level `paths-ignore`, which could leave required checks pending. Product verification retains `.agents/bin/gradle-safe`, read-only hosted permissions, existing CI contracts and runtime-boundary checks. Publication still requires a successful verify plus explicit `full-qc=true`, trusted repository and main/dev push. Deployment still depends on successful publication and existing branch/environment conditions. No stale artifact is reused when QC is skipped.
+
+This change modifies `ci.yml` and `ops/**`, so its own PR intentionally receives Full QC. Future harness-only changes receive the lightweight route. An existing in-flight run is not cancelled. Actual GitHub scheduling and repository required-check settings need remote confirmation; local tests do not prove a deployment or remote CI passed.
+
+Focused validation: `python3 -m unittest discover -s ops/tests -p 'test_*.py'`. Fixtures cover PR/push, mixed/product changes, deletion/rename, multiple commits, divergent PR bases, force/unknown pushes and malformed events. Contract tests keep the verify identity and prove harness-only/unknown outputs cannot publish. Original runtime artifact provenance, deployment authorization and lock checks remain in the suite.

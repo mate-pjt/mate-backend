@@ -35,15 +35,16 @@ EXPORT = next(step for step in PUBLISH["steps"] if step.get("id") == "image-refe
 
 
 def trusted_event(condition, *, event="push", ref="refs/heads/dev", repository="mate-pjt/mate-backend",
-                  prod_enabled=None):
+                  prod_enabled=None, full_qc="true"):
     # 실제 조건에 필요한 equality/AND와 괄호 안 ref OR만 허용하며 임의 표현식은 실행하지 않는다.
-    values = {"github.event_name": event, "github.ref": ref, "github.repository": repository}
+    values = {"github.event_name": event, "github.ref": ref, "github.repository": repository,
+              "steps.scope.outputs.full-qc": full_qc, "needs.verify.outputs.full-qc": full_qc}
     if prod_enabled is not None:
         values["vars.MATE_PROD_DEPLOY_ENABLED"] = prod_enabled
     expression = condition.removeprefix("${{").removesuffix("}}").strip()
 
     def equality(clause, *, refs_only=False):
-        allowed = r"github\.ref" if refs_only else r"(?:github\.(?:event_name|ref|repository)|vars\.MATE_PROD_DEPLOY_ENABLED)"
+        allowed = r"github\.ref" if refs_only else r"(?:github\.(?:event_name|ref|repository)|vars\.MATE_PROD_DEPLOY_ENABLED|steps\.scope\.outputs\.full-qc|needs\.verify\.outputs\.full-qc)"
         match = re.fullmatch(rf"({allowed}) == '([^']+)'", clause)
         if match is None:
             raise AssertionError("Review the new event condition before extending this evaluator.")
@@ -102,8 +103,30 @@ class HostedWorkflowTests(unittest.TestCase):
         qc = next(step for step in VERIFY["steps"] if step["name"] == "Full QC")
         self.assertEqual(qc["run"], ".agents/bin/gradle-safe clean build "
                          "jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g")
-        self.assertNotIn("if", qc)
+        self.assertEqual(qc["if"], "${{ steps.scope.outputs.full-qc != 'false' }}")
         self.assertLess(VERIFY["steps"].index(qc), VERIFY["steps"].index(PREPARE))
+
+    def test_harness_skip_preserves_check_and_cannot_publish(self):
+        self.assertNotIn("if", VERIFY)  # required check is always produced
+        self.assertEqual(VERIFY["outputs"]["full-qc"], "${{ steps.scope.outputs.full-qc }}")
+        scope = next(s for s in VERIFY["steps"] if s.get("id") == "scope")
+        self.assertEqual(scope["run"], "python3 ops/classify-ci-scope.py")
+        checkout = next(s for s in VERIFY["steps"] if s["name"] == "Checkout")
+        self.assertEqual(checkout["with"]["fetch-depth"], "0")
+        harness = next(s for s in VERIFY["steps"] if s["name"] == "Harness-only verification")
+        self.assertEqual(harness["if"], "${{ steps.scope.outputs.full-qc == 'false' }}")
+        self.assertIn("pr-evidence-workflow-test.py", harness["run"])
+        for name in ("Set up Java", "Set up Gradle", "Full QC", "Check cutover runtime boundary"):
+            step = next(s for s in VERIFY["steps"] if s["name"] == name)
+            self.assertEqual(step["if"], "${{ steps.scope.outputs.full-qc != 'false' }}")
+        for state in ("false", "", "unknown"):
+            for step in (PREPARE, UPLOAD, PUBLISH):
+                for branch in ("dev", "main"):
+                    self.assertFalse(trusted_event(step["if"], ref="refs/heads/"+branch, full_qc=state))
+        # Deploy still requires publish success, whose gate requires full QC.
+        for job in (DEPLOY, DEPLOY_PROD):
+            self.assertEqual(job["needs"], "publish")
+            self.assertNotIn("always()", job["if"])
 
     def test_new_push_cannot_cancel_running_verification_or_deployment(self):
         self.assertEqual(CI["concurrency"]["cancel-in-progress"], "false")
@@ -493,7 +516,7 @@ class PublishPolicyTests(ValidateContextTests):
                               ("verify-attempt", "verify-attempt")]:
             self.assertIn("io.mate.deploy." + label + "=${{ steps.validate-context.outputs." + output + " }}", labels)
         smoke = next(s for s in VERIFY["steps"] if s["name"] == "Check cutover runtime boundary")
-        self.assertNotIn("if", smoke)
+        self.assertEqual(smoke["if"], "${{ steps.scope.outputs.full-qc != 'false' }}")
 
     def test_rehashed_context_cannot_change_jar_or_manifest_policy(self):
         policy_path = self.context / "deployment-policy.json"
