@@ -26,6 +26,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
 class CompanyTeamMemberQueryServiceTest {
@@ -59,6 +60,29 @@ class CompanyTeamMemberQueryServiceTest {
         assertThat(member.capabilities.canRequestPermissionChange).isTrue()
         assertThat(member.capabilities.canRequestPositionChange).isTrue()
         assertThat(member.capabilities.canRequestRemoval).isFalse()
+    }
+
+    @ParameterizedTest
+    @CsvSource("1992-02-29,01000000000", "1992-02-29,NULL", "NULL,01000000000", "NULL,NULL", nullValues = ["NULL"])
+    fun `page and detail preserve independent optional account values`(
+        date: String?,
+        phone: String?,
+    ) {
+        val birthDate = date?.let(LocalDate::parse)
+        val stored = member().copy(birthDate = birthDate, mobilePhone = phone)
+        `when`(actors.loadActiveForRead(ACTOR_ACCOUNT_ID, COMPANY_ID))
+            .thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL))
+        `when`(queries.findPage(CompanyTeamMemberPageReadQuery(COMPANY_ID, 0, 20)))
+            .thenReturn(CompanyTeamMemberPageReadModel(listOf(stored), 1L))
+        `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(stored)
+
+        val page = service.findPage(CompanyTeamMemberPageQuery(ACTOR_ACCOUNT_ID, COMPANY_ID, 0, 20)).content.single()
+        val detail = service.get(CompanyTeamMemberDetailQuery(ACTOR_ACCOUNT_ID, COMPANY_ID, MEMBERSHIP_ID))
+        assertThat(page.birthDate).isEqualTo(birthDate)
+        assertThat(page.mobilePhone).isEqualTo(phone)
+        assertThat(detail).isEqualTo(page)
+        assertThat(stored.toString()).contains("profile=[REDACTED]").doesNotContain("1992-02-29", "01000000000")
+        assertThat(detail.toString()).contains("profile=[REDACTED]").doesNotContain("1992-02-29", "01000000000")
     }
 
     @Test
@@ -161,6 +185,8 @@ class CompanyTeamMemberQueryServiceTest {
             displayName = "팀원",
             contactEmail = "contact@example.com",
             profileImageUrl = "https://example.com/profile.png",
+            birthDate = LocalDate.parse("1992-02-29"),
+            mobilePhone = "01000000000",
             positionId = 11L,
             positionName = "사원",
             positionType = CompanyPositionType.CUSTOM,

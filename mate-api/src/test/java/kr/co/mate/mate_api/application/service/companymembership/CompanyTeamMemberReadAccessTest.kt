@@ -34,6 +34,7 @@ import org.junit.jupiter.params.provider.EnumSource
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
 class CompanyTeamMemberReadAccessTest {
@@ -69,6 +70,20 @@ class CompanyTeamMemberReadAccessTest {
         `when`(queries.findPage(CompanyTeamMemberPageReadQuery(COMPANY_ID, 0, 20)))
             .thenReturn(CompanyTeamMemberPageReadModel(listOf(member()), 1L))
         `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(member())
+    }
+
+    @ParameterizedTest
+    @CsvSource("NORMAL", "READ_ONLY_MEMBER")
+    fun `viewer can read optional account values in both company read states`(state: CompanyMergeAccessState) {
+        val viewer = actor().copy(permissions = CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.VIEWER))
+        `when`(membershipQueries.findActiveByAccountId(ACTOR_ACCOUNT_ID)).thenReturn(viewer)
+        `when`(mergeAccess.findAccessState(ACTOR_ACCOUNT_ID, COMPANY_ID)).thenReturn(state)
+
+        val page = service.findPage(CompanyTeamMemberPageQuery(ACTOR_ACCOUNT_ID, COMPANY_ID, 0, 20)).content.single()
+        val detail = service.get(CompanyTeamMemberDetailQuery(ACTOR_ACCOUNT_ID, COMPANY_ID, MEMBERSHIP_ID))
+        assertThat(page.birthDate).isEqualTo(LocalDate.parse("1992-02-29"))
+        assertThat(page.mobilePhone).isEqualTo("01000000000")
+        assertThat(detail).isEqualTo(page)
     }
 
     @Test
@@ -245,6 +260,8 @@ class CompanyTeamMemberReadAccessTest {
             displayName = "팀원",
             contactEmail = "contact@example.com",
             profileImageUrl = "https://example.com/profile.png",
+            birthDate = LocalDate.parse("1992-02-29"),
+            mobilePhone = "01000000000",
             positionId = 11L,
             positionName = "사원",
             positionType = CompanyPositionType.CUSTOM,

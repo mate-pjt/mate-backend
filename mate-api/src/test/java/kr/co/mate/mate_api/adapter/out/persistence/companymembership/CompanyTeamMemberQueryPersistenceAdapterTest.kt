@@ -17,11 +17,14 @@ import org.jooq.impl.DefaultExecuteListener
 import org.jooq.impl.DefaultExecuteListenerProvider
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -50,6 +53,30 @@ class CompanyTeamMemberQueryPersistenceAdapterTest {
             "TRUNCATE TABLE account_notifications, company_membership_permissions, company_memberships, " +
                 "account_social_identities, accounts, company_positions, companies RESTART IDENTITY CASCADE",
         )
+    }
+
+    @ParameterizedTest
+    @CsvSource("1992-02-29,01000000000", "1992-02-29,NULL", "NULL,01000000000", "NULL,NULL", nullValues = ["NULL"])
+    fun `list and detail read independent account values within the requested company`(
+        date: String?,
+        phone: String?,
+    ) {
+        val companyId = insertCompany()
+        val positionId = insertPosition(companyId)
+        val accountId = insertAccount("optional@example.com", "선택 정보 팀원")
+        val birthDate = date?.let(LocalDate::parse)
+        jdbc.update("UPDATE accounts SET birth_date = ?, mobile_phone = ? WHERE id = ?", birthDate, phone, accountId)
+        val viewer = CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.VIEWER)
+        val membership = memberships.insert(CompanyMembershipInsertCommand(accountId, companyId, positionId, viewer, NOW, NOW))
+
+        val page = queries.findPage(CompanyTeamMemberPageReadQuery(companyId, 0, 20))
+        val row = page.content.single()
+        assertThat(page.totalElements).isEqualTo(1L)
+        assertThat(row.birthDate).isEqualTo(birthDate)
+        assertThat(row.mobilePhone).isEqualTo(phone)
+        assertThat(queries.findById(companyId, membership.id)).isEqualTo(row)
+        assertThat(queries.findById(companyId + 100, membership.id)).isNull()
+        assertThat(queries.findPage(CompanyTeamMemberPageReadQuery(companyId + 100, 0, 20)).content).isEmpty()
     }
 
     @Test
