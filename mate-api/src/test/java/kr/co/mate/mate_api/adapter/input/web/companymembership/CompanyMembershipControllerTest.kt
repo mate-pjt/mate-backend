@@ -27,7 +27,10 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
+import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
 import org.springframework.beans.factory.annotation.Autowired
@@ -46,6 +49,8 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import tools.jackson.databind.ObjectMapper
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -65,6 +70,9 @@ import java.util.UUID
 class CompanyMembershipControllerTest {
     @Autowired
     private lateinit var mockMvc: MockMvc
+
+    @Autowired
+    private lateinit var objectMapper: ObjectMapper
 
     @MockitoBean
     private lateinit var authentication: AccessAuthenticationUseCase
@@ -127,6 +135,55 @@ class CompanyMembershipControllerTest {
             .perform(get("/api/v1/companies/2/members/3").header(HttpHeaders.AUTHORIZATION, "Bearer token"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.membershipId").value(3))
+    }
+
+    @ParameterizedTest
+    @CsvSource("1992-02-29,01000000000", "1992-02-29,NULL", "NULL,01000000000", "NULL,NULL", nullValues = ["NULL"])
+    fun `list and detail serialize both optional keys including null`(
+        date: String?,
+        phone: String?,
+    ) {
+        givenAuthentication()
+        val result = member().copy(birthDate = date?.let(LocalDate::parse), mobilePhone = phone)
+        doAnswer { CompanyTeamMemberPageResult(listOf(result), 0, 20, 1L, CompanyTeamCapabilities(false, false, false)) }
+            .`when`(teamQuery)
+            .findPage(anyPageQuery())
+        doAnswer { result }.`when`(teamQuery).get(anyDetailQuery())
+
+        val listJson =
+            mockMvc
+                .perform(get("/api/v1/companies/2/members").header(HttpHeaders.AUTHORIZATION, "Bearer token"))
+                .andExpect(status().isOk)
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn()
+                .response.contentAsString
+        val detailJson =
+            mockMvc
+                .perform(get("/api/v1/companies/2/members/3").header(HttpHeaders.AUTHORIZATION, "Bearer token"))
+                .andExpect(status().isOk)
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andReturn()
+                .response.contentAsString
+        val listRow =
+            objectMapper
+                .readTree(listJson)
+                .path("data")
+                .path("content")
+                .get(0)
+        val detailRow = objectMapper.readTree(detailJson).path("data")
+        assertThat(detailRow).isEqualTo(listRow)
+        assertThat(listRow.has("birthDate")).isTrue()
+        assertThat(listRow.has("mobilePhone")).isTrue()
+        if (date == null) {
+            assertThat(listRow.path("birthDate").isNull).isTrue()
+        } else {
+            assertThat(listRow.path("birthDate").asText()).isEqualTo(date)
+        }
+        if (phone == null) {
+            assertThat(listRow.path("mobilePhone").isNull).isTrue()
+        } else {
+            assertThat(listRow.path("mobilePhone").asText()).isEqualTo(phone)
+        }
     }
 
     @Test
@@ -223,6 +280,8 @@ class CompanyMembershipControllerTest {
             "팀원",
             "contact@example.com",
             null,
+            LocalDate.parse("1992-02-29"),
+            "01000000000",
             5L,
             "사원",
             CompanyPositionType.CUSTOM,
