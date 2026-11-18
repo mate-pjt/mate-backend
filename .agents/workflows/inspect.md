@@ -49,7 +49,7 @@ bash -n .agents/bin/workflow .agents/bin/workflow-self-test
    - `검증 결과와 남은 위험`: 핵심 규칙이 어떤 test·review evidence로 확인됐는지 연결하고, 아직 보장하지 못한 실제 제약만 남긴다.
    - 승인 계약, 최종 diff, test evidence, review finding 처리 결과에 추적 가능한 내용만 사용한다.
    - 기본 분량은 5분 안에 읽을 수 있는 한 화면으로 제한하고, 전체 파일 목록·테스트 로그·workflow 진행 기록은 넣지 않는다.
-11. `git-commit-formatter`로 실제 diff에 맞는 Conventional Commit 메시지를 만들고 PR 제목과 함께 사용자에게 commit·push·PR 승인을 요청한다.
+11. `git-commit-formatter`로 실제 diff에 맞는 Conventional Commit 메시지를 만들고 PR 제목과 함께 승인된 commit·push·draft PR 준비 범위를 대조한다. 위임 범위 안이면 만두가 판단하며 PR 최종 승인은 사용자에게 남긴다.
 12. 승인 label로 `.agents/bin/workflow approve commit <label>`과 `guard commit <label>`을 실행한 뒤 선택된 파일만 stage하고 commit·push·PR을 수행한다.
 13. PR 생성 시 Linear를 `In Review`로 바꾼다.
 14. Clean CI와 사용자 final diff 확인 완료 시 `Ready to Merge`, merge 확인 시 `Done`으로 바꾼다.
@@ -65,7 +65,7 @@ bash -n .agents/bin/workflow .agents/bin/workflow-self-test
 - 승인 주체/출처 처리와 worktree 정합성은 `.agents/docs/delegated-approval.md`를 따른다.
 
 ### 증거 검증 보완
-- 제품 inspect와 harness-maintenance 양쪽 commit guard에서 같은 증거 검사를 실행한다. 하네스 검증 entrypoint는 `python3 -B .agents/bin/pr-evidence-workflow-test.py`이며 기존 workflow-self-test는 수정 없이 이 진입점 안에서 합성 증거와 함께 실행한다.
+- 제품 inspect와 harness-maintenance 양쪽 commit guard에서 같은 증거 검사를 실행한다. 하네스 검증 entrypoint는 `python3 -B .agents/bin/pr-evidence-workflow-test.py`이며 기존 workflow-self-test의 검증 항목은 유지하고 합성 승인 출처 fixture를 함께 제공한다. 이 진입점에서 승인 출처 회귀 테스트도 실행한다.
 - `subject_sha256`는 `.agents/bin/pr-evidence.py`의 `subject_digest(repository_root)` 결과를 기록한다. HEAD 외에 tracked diff와 untracked 경로/크기/수정시각을 묶는다. untracked 파일 내용 자체는 비밀값 보호를 위해 읽지 않으므로 동일 metadata의 변조까지 보장하지 않는다. 최종 diff 독립 리뷰는 필수다.
 - manifest의 정확한 현재 이슈 경로만 inspect guard가 허용하며 다른 이슈/경로 우회/symlink는 차단한다. 캡처 파일은 승인된 capture 도구 결과를 참조한다.
 - PNG는 CRC·IHDR·IDAT·IEND 및 zlib pixel data와 row filter를 실제 해석한다. 지원 포맷은 non-interlaced 8-bit grayscale/RGB/RGBA PNG다. JPEG/녹화는 ffprobe와 ffmpeg로 frame decoding을 검증하며 도구가 없으면 통과시키지 않는다.
@@ -73,7 +73,7 @@ bash -n .agents/bin/workflow .agents/bin/workflow-self-test
 
 ## 최신 PR 결정권 (2026-11-17)
 
-사용자의 최신 지시에 따라 이전 자율 PR 승인·merge·운영 배포 위임보다 이 절을 우선한다. 승인된 범위의 구현·테스트·독립 리뷰와 검증된 결과 정리는 자율 진행한다. PR은 기본 draft로 준비하고 실제 결과 캡처/녹화, 테스트 결과, 미검증 범위를 제공하여 상훈님의 리뷰를 기다린다. PR 승인과 merge는 기본적으로 상훈님의 명시적 검토·승인 후 진행하며, 만두가 자신을 사용자 대신 PR 승인자로 취급하거나 자동 merge하지 않는다. 이 최신 지시로 기다리는 PR을 운영 배포로 우회하지 않는다. 별도 구체 지시가 없으면 해당 변경의 배포도 승인·merge 이후에만 검토한다. 로컬 `workflow approve commit` 기록은 commit/push/PR 준비 범위의 승인이지 GitHub PR 승인·merge 허가가 아니다.
+승인 주체, 내부 단계 위임, 사용자 PR 최종 결정 및 플랫폼 경계는 [승인 위임 계약](../docs/delegated-approval.md)을 단일 원본으로 따른다. 이 계약은 기존 workflow·skill의 반복 사용자 승인 문구보다 우선하며 기술적 guard와 검증 기준을 바꾸지 않는다.
 
 - subject fingerprint는 staged diff와 unstaged diff를 구분하여 hashing하므로 index 변경을 worktree 원복으로 숨길 수 없다. 비PNG decoder는 JPEG/MP4/WebM signature와 file/pipe protocol 및 허용 demuxer whitelist를 적용하며 playlist 입력은 decoder 전에 거절한다.
 
@@ -86,3 +86,7 @@ Linear 한도 때문에 새 이슈를 만들 수 없으면 plan에 `task_key: TA
 ## 사용자 설명 적용
 
 이 단계에서 작성하거나 갱신하는 사용자 대상 PR·Linear/Plane 이슈·보고서는 `.agents/docs/user-explanation.md`에 따라 `explain-like-my-blog`를 실제 적용한다. 결과·전후 변화, 왜 필요한지, 실제 동작, 검증과 미검증, 가능한 캡처/영상 순서로 설명한다. 기술 계약·완료 조건·출처를 쉬운 설명으로 대체하거나 생략하지 않는다. 이관 원문은 수정하지 않고 별도 설명을 붙인다.
+
+## 승인 기록
+
+승인 주체와 CLI 기록은 [승인 위임 계약](../docs/delegated-approval.md)을 따른다. 이 문서의 `workflow approve` 명령에는 현재 단계의 `--record <JSON 파일>`을 함께 전달한다. 원 사용자 범위 승인과 내부 위임 판단을 분리하며, 위임된 단계에서 사용자 재승인을 반복하지 않는다.

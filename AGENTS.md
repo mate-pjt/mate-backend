@@ -39,8 +39,8 @@ Launcher가 출력한 workflow file, state, approval gate, validation 책임을 
 
 ## Workflow map
 
-- `design`: parent 설계를 merge-safe child PR slice로 나누고 issue-specific plan 승인을 받는다.
-- `implement`: 전체 구현 전략을 먼저 승인받고, 각 coding step의 상세 전략을 다시 승인받은 뒤 해당 step만 구현한다. Step마다 focused validation과 완료 보고를 끝내고 다음 step 전략에서 다시 대기하며, 마지막에 근거 기반 implementation self-audit을 완료한다.
+- `design`: parent 설계를 merge-safe child PR slice로 나누고 issue-specific plan을 기록한다. 사용자 착수·범위 결정과 위임된 내부 plan 판단을 구분한다.
+- `implement`: 승인된 범위 안의 strategy와 coding step을 만두가 판단하고 출처·actor를 기록한다. 각 step의 guard, focused validation, 완료 시 승인 만료와 최종 implementation self-audit은 유지한다. 같은 범위의 내부 단계마다 사용자 재승인을 기다리지 않는다.
 - `test`: 실제 diff와 위험을 독립적으로 분석해 PR-slice test matrix를 작성·실행한다.
 - `review`: 코드 정확성, 책임 응집도·분리, Mate 계층 규칙, 보안, 테스트 검증 무결성을 필수 Skill로 독립 검토한다.
 - `inspect`: 변경 경로와 위험에 맞는 pre-PR final QC를 수행한다. 장기 문서 갱신이 필요하면 QC 통과 뒤 같은 Linear issue 안에서 `mate-docs`를 바로 갱신하고, 최종 diff를 비개발자도 확인할 수 있는 ELI5 HTML과 개발자 인수 요약으로 제공한 뒤 PR decision document와 commit·push·PR 승인 gate를 담당한다.
@@ -72,16 +72,16 @@ Ready
 - 구현 완료 보고 전 승인 계약과 최종 diff를 `PASS`, `FAIL`, `N/A + 근거`로 대조하며, 미해결 `FAIL`이 있으면 test workflow로 인계하지 않는다.
 - 브랜치와 PR 제목은 Linear child key를 포함한다.
 - PR은 child에 `Fixes MAT-child`, parent에 `Refs MAT-parent`를 사용한다.
-- 사용자 승인 전에는 commit, push, PR 생성과 외부 상태 변경을 수행하지 않는다.
+- 승인된 범위의 commit·push·draft PR 준비는 위임 근거를 기록하고 진행한다. PR 최종 승인·merge는 사용자가 결정하며, 다른 외부 상태 변경을 이 위임으로 허용하지 않는다.
 - 사용자 설명은 실제 데이터 흐름과 한국어 의미를 먼저 전달한다.
 
 ## 2026-11-17 workflow evidence
 
 승인 위임의 적용·승인 출처·거절 대응은 `.agents/docs/delegated-approval.md`를 따른다. PR 결과 시각 증거는 목표다. 캡처 수단이 없으면 `unavailable` 사유와 실제 대체 검증을 기록하고 개발·commit·draft PR을 계속한다. 화면을 검증했다고 표현하지 않는다. 기존 worktree의 하네스가 다르면 승인 명령을 재시도하지 말고 차이를 먼저 보고한다.
 
-## 최신 PR 결정권 (2026-11-17)
+## 승인 주체의 단일 계약
 
-사용자의 최신 지시에 따라 이전 자율 PR 승인·merge·운영 배포 위임보다 이 절을 우선한다. 승인된 범위의 구현·테스트·독립 리뷰와 검증된 결과 정리는 자율 진행한다. PR은 기본 draft로 준비하고 실제 결과 캡처/녹화, 테스트 결과, 미검증 범위를 제공하여 상훈님의 리뷰를 기다린다. PR 승인과 merge는 기본적으로 상훈님의 명시적 검토·승인 후 진행하며, 만두가 자신을 사용자 대신 PR 승인자로 취급하거나 자동 merge하지 않는다. 이 최신 지시로 기다리는 PR을 운영 배포로 우회하지 않는다. 별도 구체 지시가 없으면 해당 변경의 배포도 승인·merge 이후에만 검토한다. 로컬 `workflow approve commit` 기록은 commit/push/PR 준비 범위의 승인이지 GitHub PR 승인·merge 허가가 아니다.
+승인 주체, 내부 단계 위임, 사용자 PR 최종 결정 및 플랫폼 경계는 [승인 위임 계약](.agents/docs/delegated-approval.md)을 단일 원본으로 따른다. 이 계약은 기존 workflow·skill의 반복 사용자 승인 문구보다 우선하며 기술적 guard와 검증 기준을 바꾸지 않는다.
 
 ## 작업 지속과 추적 도구 장애 (2026-11-17 최신)
 

@@ -28,7 +28,19 @@ cleanup() {
 trap cleanup EXIT
 
 run_workflow() {
-  MATE_WORKFLOW_STATE_DIR="$STATE_DIR" MATE_IMPLEMENTATION_PLAN_FILE="$PLAN_FILE" MATE_WORKFLOW_BRANCH_NAME="$TEST_BRANCH_NAME" "$WORKFLOW" "$@"
+  if [[ "${1:-}" == "approve" ]]; then
+    python3 - "$PLAN_FILE" "$TMP_DIR/approval.json" "${2:-}" "${3:-}" <<'FIXTURE'
+import json, sys
+from pathlib import Path
+plan, destination, target, label = sys.argv[1:]
+metadata = dict(line.split(":", 1) for line in Path(plan).read_text().splitlines() if ":" in line)
+track = metadata.get("active_track", "").strip()
+workflows = dict(plan="design", strategy="implement", step="implement", matrix="test", **{"review-fixes":"review", "commit":"inspect"})
+record = dict(authority="owner", actor="synthetic-test-runner", owner_scope_ref="synthetic:owner-scope", scope="isolated regression fixture", non_goals="real user authorization", source_ref="synthetic:direct-decision", reason="exercise existing workflow behavior", validation="synthetic regression", track=track, workflow=workflows.get(target, "invalid"), target=target, label=label or track)
+Path(destination).write_text(json.dumps(record))
+FIXTURE
+  fi
+  MATE_WORKFLOW_APPROVAL_RECORD="$TMP_DIR/approval.json" MATE_WORKFLOW_STATE_DIR="$STATE_DIR" MATE_IMPLEMENTATION_PLAN_FILE="$PLAN_FILE" MATE_WORKFLOW_BRANCH_NAME="$TEST_BRANCH_NAME" "$WORKFLOW" "$@"
 }
 
 expect_output_contains() {
@@ -62,7 +74,7 @@ expect_file_not_contains() {
 expect_failure() {
   local status
   set +e
-  MATE_WORKFLOW_STATE_DIR="$STATE_DIR" MATE_IMPLEMENTATION_PLAN_FILE="$PLAN_FILE" MATE_WORKFLOW_BRANCH_NAME="$TEST_BRANCH_NAME" "$WORKFLOW" "$@" >/dev/null 2>&1
+  run_workflow "$@" >/dev/null 2>&1
   status=$?
   set -e
   if [[ $status -eq 0 ]]; then
@@ -210,7 +222,7 @@ expect_file_contains "$REFRESH_RULES" "fail the implementation gate"
 expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "approve strategy"
 expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "approve step"
 expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "complete step"
-expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "다시 사용자 피드백을 기다린다"
+expect_file_contains "$ROOT_DIR/.agents/workflows/implement.md" "사용자 재승인은 반복하지 않지만 이전 step label로 계속 편집하지 않는다"
 TEST_BRANCH_NAME="codex/MAT-106-mismatched-plan"
 expect_failure inspect
 TEST_BRANCH_NAME="codex/MAT-105-matched-plan"

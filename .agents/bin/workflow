@@ -18,7 +18,7 @@ Usage:
   .agents/bin/workflow check
   .agents/bin/workflow guard edit <approval-label|allowed-path> [...]
   .agents/bin/workflow guard commit <approval-label>
-  .agents/bin/workflow approve {plan|strategy|step|matrix|review-fixes|commit} [label]
+  .agents/bin/workflow approve {plan|strategy|step|matrix|review-fixes|commit} [label] --record <json>
   .agents/bin/workflow complete step <label>
 
 Approvals are valid only for the current track, workflow, and label.
@@ -147,7 +147,8 @@ approval_matches() {
   [[ "$(approval_value "${prefix}_APPROVED")" == "true" ]] || return 1
   [[ "$(approval_value "${prefix}_TRACK")" == "$track" ]] || return 1
   [[ "$(approval_value "${prefix}_WORKFLOW")" == "$expected_workflow" ]] || return 1
-  [[ "$(approval_value "${prefix}_LABEL")" == "$expected_label" ]]
+  [[ "$(approval_value "${prefix}_LABEL")" == "$expected_label" ]] || return 1
+  verify_approval_record "$prefix" "$expected_workflow" "$expected_label"
 }
 
 approval_is_current() {
@@ -159,7 +160,16 @@ approval_is_current() {
   [[ -n "$track" ]] || return 1
   [[ "$(approval_value "${prefix}_APPROVED")" == "true" ]] || return 1
   [[ "$(approval_value "${prefix}_TRACK")" == "$track" ]] || return 1
-  [[ "$(approval_value "${prefix}_WORKFLOW")" == "$expected_workflow" ]]
+  [[ "$(approval_value "${prefix}_WORKFLOW")" == "$expected_workflow" ]] || return 1
+  verify_approval_record "$prefix" "$expected_workflow" "$(approval_value "${prefix}_LABEL")"
+}
+
+verify_approval_record() {
+  local prefix="$1" workflow="$2" label="$3" target
+  target="$(printf '%s' "$prefix" | tr 'A-Z_' 'a-z-')"
+  python3 "$ROOT_DIR/.agents/bin/approval-record.py" verify \
+    --plan "$PLAN_FILE" --audit "$STATE_DIR/approval-audit.jsonl" --sha "$(approval_value "${prefix}_RECORD_SHA256")" \
+    --track "$(active_track)" --workflow "$workflow" --target "$target" --label "$label"
 }
 
 has_scoped_plan_approval() {
@@ -167,7 +177,8 @@ has_scoped_plan_approval() {
   track="$(active_track)"
   [[ -n "$track" ]] || return 1
   [[ "$(approval_value PLAN_APPROVED)" == "true" ]] || return 1
-  [[ "$(approval_value PLAN_TRACK)" == "$track" ]]
+  [[ "$(approval_value PLAN_TRACK)" == "$track" ]] || return 1
+  verify_approval_record PLAN design "$(approval_value PLAN_LABEL)"
 }
 
 plan_is_approved() {
@@ -206,7 +217,7 @@ workflow_contract() {
       FILE=".agents/workflows/implement.md"
       PHASE="slice-planning"
       SKILLS="agile-task-slicer, mate-conventions-check, code-refactoring-refactor-clean, implementation-self-audit, diagnose, error-recovery"
-      GATES="전체 coding step과 구현 전략을 먼저 승인받는다. 각 coding step은 상세 전략과 피드백을 다시 승인받아 해당 step label로만 편집하고, focused validation·완료 보고 뒤 승인을 만료한 다음 step에서 다시 대기한다. 완료 전 self-audit의 모든 항목을 근거와 함께 닫는다."
+      GATES="승인된 업무 범위와 명시적 위임 안에서 만두가 strategy와 각 step 결정을 출처·actor와 함께 기록한다. 현재 step label로만 편집하고 focused validation·완료 보고 뒤 승인을 만료한다. 범위 변경 또는 위임 밖 결정만 사용자에게 확인한다. 완료 전 self-audit의 모든 항목을 근거와 함께 닫는다."
       VALIDATION="각 coding step의 focused test 또는 compile check와 최종 implementation self-audit을 실행한다."
       ;;
     test)
@@ -313,6 +324,7 @@ first action: .agents/bin/refresh-rules
 skills: $SKILLS
 pstack: read .agents/docs/pstack-adapter.md, then execute the installed original skill for this phase; report unsupported tools explicitly
 user-facing delivery: read .agents/docs/user-explanation.md; execute explain-like-my-blog when available and disclose fallback when unavailable
+approval provenance: read .agents/docs/delegated-approval.md; approve requires explicit --record JSON
 gate: $GATES
 validation: $VALIDATION
 
@@ -544,8 +556,18 @@ guard_commit() {
 
 approve() {
   local target="${1:-}"
-  local label="${2:-}"
-  local workflow prefix expected track
+  local label=""
+  local workflow prefix expected track record digest
+  record="${MATE_WORKFLOW_APPROVAL_RECORD:-}"
+  [[ $# -gt 0 ]] && shift
+  if [[ $# -gt 0 && "$1" != "--record" ]]; then
+    label="$1"
+    shift
+  fi
+  if [[ $# -gt 0 ]]; then
+    [[ $# -eq 2 && "$1" == "--record" ]] || { usage; exit 2; }
+    record="$2"
+  fi
   ensure_state_dir
   workflow="$(current_workflow)"
   track="$(active_track)"
@@ -580,10 +602,14 @@ approve() {
     echo "ERROR: coding-step approval requires the current track's approved overall strategy." >&2
     exit 1
   fi
+  digest="$(python3 "$ROOT_DIR/.agents/bin/approval-record.py" record \
+    --file "$record" --plan "$PLAN_FILE" --audit "$STATE_DIR/approval-audit.jsonl" \
+    --track "$track" --workflow "$expected" --target "$target" --label "$label")" || return 1
   if [[ "$target" == "strategy" ]]; then
     set_approval STEP_APPROVED false
   fi
 
+  set_approval "${prefix}_RECORD_SHA256" "$digest"
   set_approval "${prefix}_APPROVED" true
   set_approval "${prefix}_TRACK" "$track"
   set_approval "${prefix}_WORKFLOW" "$expected"
