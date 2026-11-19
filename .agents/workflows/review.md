@@ -18,6 +18,10 @@ Finding 검증에 Gradle이 필요하면 repository root의 `.agents/bin/gradle-
 4. Finding은 severity, path:line, 영향, 근거, 추천 수정으로 작성한다.
 5. 최종 검증 단계에서 중복 finding과 추측을 정리하고 `done_when`, `non_goals`, `risk_checks`별 결론을 요약한다.
 6. 작성자는 각 finding을 반영 또는 거절로 분류하고 근거를 PR decision document에 남긴다.
-7. 수정 승인을 받으면 finding label로 `.agents/bin/workflow approve review-fixes <label>`과 `guard edit <label>`을 실행한다.
+7. 승인된 범위의 finding 수정은 만두가 판단하고 위임 근거를 기록한 뒤 finding label로 `.agents/bin/workflow approve review-fixes <label>`과 `guard edit <label>`을 실행한다.
 8. 수정 후 영향받은 focused validation과 해당 Skill 관점을 갱신한다.
 9. P0/P1 상태, finding 처리표, residual risk, inspect 인계 정보를 보고한다.
+
+## 승인 기록
+
+승인 주체와 CLI 기록은 [승인 위임 계약](../docs/delegated-approval.md)을 따른다. 이 문서의 `workflow approve` 명령에는 현재 단계의 `--record <JSON 파일>`을 함께 전달한다. 원 사용자 범위 승인과 내부 위임 판단을 분리하며, 위임된 단계에서 사용자 재승인을 반복하지 않는다.
