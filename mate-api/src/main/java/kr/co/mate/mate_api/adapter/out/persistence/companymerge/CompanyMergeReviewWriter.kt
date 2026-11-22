@@ -53,9 +53,10 @@ class CompanyMergeReviewWriter(
      * @return 저장된 revision 또는 쓰기 전 접근·상태 충돌. 동일 요청의 기존 처리 계약은 유지한다
      */
     fun request(command: RequestCompanyMergePersistenceCommand): CompanyMergePersistenceOutcome {
-        // 원본 회사와 case를 잠근 뒤 요청자가 아직 이 회사의 활성 구성원인지 확인한다.
-        if (!lockCompany(command.sourceCompanyId)) return CompanyMergePersistenceOutcome.NotFound
-        val case = lockCase(command.caseId) ?: return CompanyMergePersistenceOutcome.NotFound
+        // 최초 신청도 두 회사와 사건을 같은 순서로 잠근 뒤 현재 원본 회사 소속을 확인한다.
+        val case =
+            lockCrossCompanyRoundCase(dsl, command.caseId, command.sourceCompanyId, sourceSide = true)
+                ?: return CompanyMergePersistenceOutcome.NotFound
         // 잠금 뒤 읽은 선행 시각보다 이른 변경 기록을 만들지 않는다.
         val now = case.writeTime(command.now)
         if (case.sourceCompanyId != command.sourceCompanyId || case.type != CompanyMergeCaseType.CROSS_COMPANY.name) {
@@ -67,6 +68,7 @@ class CompanyMergeReviewWriter(
         if (CompanyPermission.COMPANY_MERGE_REQUEST !in actor.permissions) return CompanyMergePersistenceOutcome.Forbidden
         // 같은 메시지의 재전송은 기존 성공으로 돌려주고 다른 내용의 두 번째 신청은 막는다.
         if (case.reviewRequestedAt != null) {
+            if (case.requestRoundState != null && case.requestRoundState != "ACTIVE") return CompanyMergePersistenceOutcome.StateConflict
             return if (case.reviewRequestMessage == command.message) case.success() else CompanyMergePersistenceOutcome.StateConflict
         }
         if (case.reviewOpening() != null) return CompanyMergePersistenceOutcome.StateConflict
@@ -99,6 +101,22 @@ class CompanyMergeReviewWriter(
                 .and(COMPANY_MERGE_CASES.STATUS.eq(CompanyMergeCaseStatus.REVIEW_PENDING.name))
                 .execute()
         if (updated != 1) return CompanyMergePersistenceOutcome.RevisionConflict
+        // 최초 발송 이력을 남기고 이전 제안은 직접 신청으로 종료해 철회 뒤 되살아나지 않게 한다.
+        val rounds = CompanyMergeRoundRecords(dsl)
+        rounds.insert(
+            command.caseId,
+            kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind.REQUEST,
+            command.actorAccountId,
+            actor.membershipId,
+            command.message,
+            now,
+        )
+        rounds.close(
+            case,
+            kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind.PROPOSAL,
+            kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendState.SUPERSEDED,
+            now,
+        )
         // 신청 저장이 성공한 뒤에만 인증 회사의 검토 권한 보유자에게 알림을 만든다.
         notificationWriter.notifyReviewers(
             command.caseId,

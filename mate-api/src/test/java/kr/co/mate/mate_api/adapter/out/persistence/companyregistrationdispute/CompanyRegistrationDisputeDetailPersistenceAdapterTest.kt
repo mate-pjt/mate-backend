@@ -1,13 +1,22 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistrationdispute
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.companymerge.CompanyMergeSendCommand
 import kr.co.mate.mate_api.application.port.input.companyregistrationdispute.CompanyRegistrationDisputeEvidenceType
+import kr.co.mate.mate_api.application.port.input.companyregistrationdispute.CompanyRegistrationDisputeListScope
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipInsertCommand
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergePersistenceOutcome
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeSendPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistrationdispute.CompanyRegistrationDisputeDetailQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistrationdispute.CompanyRegistrationDisputeListQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistrationdispute.CompanyRegistrationDisputePageQuery
+import kr.co.mate.mate_api.application.service.companyregistrationdispute.CompanyRegistrationDisputeDetailService
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeDecision
+import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeReviewReason
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -18,8 +27,10 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Clock
 import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 @SpringBootTest
@@ -27,6 +38,10 @@ import java.util.UUID
 @Import(TestcontainersConfiguration::class)
 class CompanyRegistrationDisputeDetailPersistenceAdapterTest {
     @Autowired private lateinit var detailQueryPort: CompanyRegistrationDisputeDetailQueryPort
+
+    @Autowired private lateinit var listQueryPort: CompanyRegistrationDisputeListQueryPort
+
+    @Autowired private lateinit var sends: CompanyMergeSendPersistencePort
 
     @Autowired private lateinit var memberships: CompanyMembershipPort
 
@@ -152,6 +167,74 @@ class CompanyRegistrationDisputeDetailPersistenceAdapterTest {
         assertThat(cleanup.lastStartedAt).isNull()
         assertThat(cleanup.completedAt).isNull()
         assertThat(cleanup.nextAttemptAt).isNotEqualTo(CLEANUP_STARTED_AT.minusHours(1))
+    }
+
+    @Test
+    fun `철회한 검토 신청은 이력을 보존하되 원래 기한이 지나도 상세와 목록에서 지연으로 보이지 않는다`() {
+        val fixture = baseFixture(5)
+        val requestedAt = NOW.minusDays(6)
+        val dueAt = NOW.minusMinutes(30)
+        val caseId = insertCase(fixture, "REVIEW_PENDING", 1, dueAt, reviewRequestedAt = requestedAt)
+        val query =
+            CompanyRegistrationDisputePageQuery(
+                CompanyRegistrationDisputeListScope.ACTION_REQUIRED,
+                CompanyRegistrationDisputeReviewReason.VERIFIED_COMPANY_RESPONSE_OVERDUE,
+                page = 0,
+                size = 20,
+                asOf = NOW,
+            )
+        val service =
+            CompanyRegistrationDisputeDetailService(detailQueryPort, Clock.fixed(NOW.toInstant(), ZoneOffset.UTC))
+
+        assertThat(service.get(caseId).case.currentReviewReason)
+            .isEqualTo(CompanyRegistrationDisputeReviewReason.VERIFIED_COMPANY_RESPONSE_OVERDUE)
+        assertThat(listQueryPort.findPage(query).items.map { it.caseId }).containsExactly(caseId)
+
+        val roundId =
+            requireNotNull(
+                jdbc.queryForObject(
+                    """
+                    INSERT INTO company_merge_send_rounds(
+                        case_id,kind,state,sent_by_account_id,sent_by_membership_id,message,sent_at
+                    ) VALUES (?,'REQUEST','ACTIVE',?,?,'검토 요청',?) RETURNING id
+                    """.trimIndent(),
+                    Long::class.java,
+                    caseId,
+                    fixture.sourceAccountId,
+                    fixture.sourceMembershipId,
+                    requestedAt,
+                ),
+            )
+        jdbc.update(
+            """
+            UPDATE company_merge_cases SET request_round_id=?,request_round_state='ACTIVE',
+                review_opened_at=?,review_open_origin='SOURCE_REQUEST',manual_settings_decision='PENDING'
+            WHERE id=?
+            """.trimIndent(),
+            roundId,
+            requestedAt,
+            caseId,
+        )
+        val command =
+            CompanyMergeSendCommand(
+                actorAccountId = fixture.sourceAccountId,
+                companyId = fixture.sourceCompanyId,
+                caseId = caseId,
+                roundId = roundId,
+                expectedRevision = 1,
+                kind = CompanyMergeSendKind.REQUEST,
+            )
+
+        assertThat(sends.change(command, resend = false, now = dueAt.minusMinutes(1)))
+            .isEqualTo(CompanyMergePersistenceOutcome.Success(caseId, 2))
+
+        val detail = service.get(caseId).case
+        assertThat(detail.reviewOpening).isNull()
+        assertThat(detail.currentReviewReason).isNull()
+        val history = requireNotNull(detail.reviewRequest)
+        assertThat(history.requestedAt.toInstant()).isEqualTo(requestedAt.toInstant())
+        assertThat(history.message).isEqualTo("검토 요청")
+        assertThat(listQueryPort.findPage(query).items).isEmpty()
     }
 
     private fun attachDocumentEvidence(

@@ -126,6 +126,7 @@ class CompanyMergeController(
                     request.expectedRevision,
                     request.decision,
                     request.reason,
+                    request.roundId,
                 ),
             ).toResponse(),
     )

@@ -84,6 +84,9 @@ data class CompanyMergeCaseReadModel(
     val proposalResponse: CompanyMergeProposalResponse? = null,
     val reviewOpening: CompanyMergeReviewOpening? = null,
     val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
+    val requestRound: kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound? = null,
+    val proposalRound: kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound? = null,
+    val reviewProgress: Boolean = false,
 )
 
 /** 검토자의 현재 권한과 최종화 가능 여부를 계산할 저장 사실이다. */

@@ -43,4 +43,5 @@ data class RespondToCompanyMergeProposalCommand(
     val expectedRevision: Long,
     val decision: CompanyMergeProposalResponseDecision,
     val reason: String?,
+    val roundId: Long? = null,
 )

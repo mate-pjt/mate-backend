@@ -45,4 +45,5 @@ data class RespondToCompanyMergeProposalPersistenceCommand(
     val decision: CompanyMergeProposalResponseDecision,
     val reason: String?,
     val now: OffsetDateTime,
+    val roundId: Long? = null,
 )

@@ -35,6 +35,7 @@ class CompanyMergeProposalNotificationWriter {
         sourceCompanyId: Long,
         responseDueAt: OffsetDateTime,
         now: OffsetDateTime,
+        roundId: Long? = null,
     ) {
         val responseDeadlineLabel = responseDeadlineFormatter.format(responseDueAt)
         insert(
@@ -42,12 +43,13 @@ class CompanyMergeProposalNotificationWriter {
             AccountNotificationInsertCommand(
                 accountIds = recipients(tx, sourceCompanyId, CompanyPermission.COMPANY_MERGE_REQUEST),
                 type = AccountNotificationType.COMPANY_MERGE_PROPOSAL_RECEIVED,
+                deduplicationKey = "COMPANY_MERGE_PROPOSAL_RECEIVED:$caseId" + (roundId?.let { ":round:$it" } ?: ""),
                 resourceId = caseId,
                 createdAt = now,
                 titleSnapshot = "회사 합치기 제안이 도착했습니다",
                 bodySnapshot =
                     "$responseDeadlineLabel 전까지 수락하거나 거절할 수 있습니다. " +
-                        "제안 후 7일 동안 응답하지 않으면 검토만 자동으로 시작되며, 가입이나 자료 이전은 자동으로 진행되지 않습니다.",
+                        "이 기한까지 응답하지 않으면 검토만 자동으로 시작되며, 재발송으로 기한이 연장되지 않습니다. 가입이나 자료 이전은 자동으로 진행되지 않습니다.",
                 actionPathSnapshot = "/my/company-merge/$caseId?companyId=$sourceCompanyId",
             ),
         )
