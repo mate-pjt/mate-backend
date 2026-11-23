@@ -19,6 +19,8 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponse
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRepresentativeDecision
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRepresentativeSelection
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
@@ -83,6 +85,9 @@ class CompanyMergeQueryPersistenceAdapter(
                 .from(COMPANIES)
                 .where(COMPANIES.ID.`in`(requireNotNull(case.verifiedCompanyId), requireNotNull(case.sourceCompanyId)))
                 .fetchMap(COMPANIES.ID, COMPANIES.COMPANY_NAME)
+        val rounds = CompanyMergeRoundRecords(dsl)
+        val requestRound = case.requestRoundId?.let { rounds.find(caseId, CompanyMergeSendKind.REQUEST, it) ?: return null }
+        val proposalRound = case.proposalRoundId?.let { rounds.find(caseId, CompanyMergeSendKind.PROPOSAL, it) ?: return null }
         val common =
             CompanyMergeCaseReadModel(
                 caseId = requireNotNull(case.id),
@@ -93,8 +98,8 @@ class CompanyMergeQueryPersistenceAdapter(
                 sourceCompanyId = requireNotNull(case.sourceCompanyId),
                 sourceCompanyName = requireNotNull(companyNames[case.sourceCompanyId]),
                 revision = requireNotNull(case.revision),
-                reviewRequested = case.reviewRequestedAt != null,
-                requestMessage = case.reviewRequestMessage,
+                reviewRequested = case.hasActiveRequest(),
+                requestMessage = if (requestRound == null) case.reviewRequestMessage else requestRound.message,
                 manualSettingsDecision = enumValueOf(requireNotNull(case.manualSettingsDecision)),
                 decisionDueAt = case.decisionDueAt,
                 rejectedAt = case.rejectedAt,
@@ -107,7 +112,7 @@ class CompanyMergeQueryPersistenceAdapter(
                 proposal =
                     case.proposedAt?.let {
                         CompanyMergeProposal(
-                            case.proposalMessage,
+                            if (proposalRound == null) case.proposalMessage else proposalRound.message,
                             it,
                             requireNotNull(case.proposalResponseDueAt),
                         )
@@ -121,6 +126,9 @@ class CompanyMergeQueryPersistenceAdapter(
                         )
                     },
                 reviewOpening = case.reviewOpening(),
+                requestRound = requestRound?.let { CompanyMergeSendRound(it.id!!, enumValueOf(it.state!!), it.sentAt!!, it.message) },
+                proposalRound = proposalRound?.let { CompanyMergeSendRound(it.id!!, enumValueOf(it.state!!), it.sentAt!!, it.message) },
+                reviewProgress = rounds.progressed(case),
                 rejectionOrigin =
                     case.rejectedAt?.let {
                         case.rejectionOrigin?.let { value -> enumValueOf<CompanyMergeRejectionOrigin>(value) }
@@ -171,7 +179,12 @@ class CompanyMergeQueryPersistenceAdapter(
                     .filterNotNull()
                     .mapTo(linkedSetOf()) { CompanyPermission.valueOf(it) }
             }
-        val sourceCase = common.copy(requestMessage = common.requestMessage.takeIf { case.reviewRequestedByAccountId == actorAccountId })
+        val requestSender = requestRound?.sentByAccountId ?: case.reviewRequestedByAccountId
+        val sourceCase =
+            common.copy(
+                requestMessage = common.requestMessage.takeIf { requestSender == actorAccountId },
+                requestRound = common.requestRound?.let { it.copy(message = it.message.takeIf { requestSender == actorAccountId }) },
+            )
         return CompanyMergeCaseView.Source(sourceCase, ownMember, actorPermissions)
     }
 

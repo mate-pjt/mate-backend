@@ -120,6 +120,115 @@ class CompanyMergeProposalMigrationTest {
             .containsEntry("review_open_origin", "ADMIN_REVIEW_REQUIRED")
     }
 
+    @Test
+    fun `V137 기존 신청과 제안의 회차를 복원하면서 기한과 기존 검토를 보존한다`() {
+        migrate("136")
+        val request = fixture("7100000137", requested = true)
+        val activeProposal = fixture("7100000138")
+        val supersededProposal = fixture("7100000139", requested = true)
+        val inPlace = fixture("7100000140", requested = true, inPlace = true)
+        val noAttempt = fixture("7100000141")
+        proposal(activeProposal)
+        proposal(supersededProposal)
+        jdbc.update(
+            """
+            UPDATE company_merge_cases
+            SET review_opened_at=review_requested_at, review_open_origin='SOURCE_REQUEST'
+            WHERE id IN (?, ?)
+            """.trimIndent(),
+            request,
+            supersededProposal,
+        )
+        val cases = listOf(request, activeProposal, supersededProposal, inPlace, noAttempt)
+        val before = cases.associateWith(::preRoundCase)
+        val notifications = jdbc.queryForObject("SELECT count(*) FROM account_notifications", Long::class.java)
+
+        migrate("137")
+
+        assertThat(cases.associateWith(::preRoundCase)).isEqualTo(before)
+        assertThat(attachedRound(request, "REQUEST"))
+            .containsEntry("state", "ACTIVE")
+            .containsEntry("sent_by_account_id", before.getValue(request)["review_requested_by_account_id"])
+            .containsEntry("sent_by_membership_id", before.getValue(request)["review_requested_by_membership_id"])
+        assertThat(attachedRound(activeProposal, "PROPOSAL"))
+            .containsEntry("state", "ACTIVE")
+            .containsEntry("sent_by_account_id", before.getValue(activeProposal)["proposed_by_account_id"])
+            .containsEntry("sent_by_membership_id", before.getValue(activeProposal)["proposed_by_membership_id"])
+        assertThat(attachedRound(supersededProposal, "REQUEST")).containsEntry("state", "ACTIVE")
+        assertThat(attachedRound(supersededProposal, "PROPOSAL"))
+            .containsEntry("state", "SUPERSEDED")
+            .containsEntry("closed_at", before.getValue(supersededProposal)["review_opened_at"])
+        assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM company_merge_send_rounds WHERE case_id IN (?, ?)",
+                Long::class.java,
+                inPlace,
+                noAttempt,
+            ),
+        ).isZero()
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM company_merge_send_rounds", Long::class.java)).isEqualTo(4L)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM account_notifications", Long::class.java)).isEqualTo(notifications)
+    }
+
+    private fun preRoundCase(id: Long) =
+        jdbc.queryForMap(
+            """
+            SELECT id, revision, status, decision_due_at, proposal_response_due_at, review_opened_at, review_open_origin,
+                   review_requested_at, review_requested_by_account_id, review_requested_by_membership_id,
+                   proposed_at, proposed_by_account_id, proposed_by_membership_id
+            FROM company_merge_cases WHERE id=?
+            """.trimIndent(),
+            id,
+        )
+
+    private fun attachedRound(
+        caseId: Long,
+        kind: String,
+    ) = jdbc.queryForMap(
+        """
+        SELECT r.state, r.sent_by_account_id, r.sent_by_membership_id, r.closed_at
+        FROM company_merge_send_rounds r JOIN company_merge_cases c ON c.id=r.case_id
+        WHERE c.id=? AND r.kind=? AND
+          ((r.kind='REQUEST' AND r.id=c.request_round_id AND r.state=c.request_round_state) OR
+           (r.kind='PROPOSAL' AND r.id=c.proposal_round_id AND r.state=c.proposal_round_state))
+        """.trimIndent(),
+        caseId,
+        kind,
+    )
+
+    @Test
+    fun `V137은 다른 사건이나 종류의 회차 연결과 부분 종료 기록을 거절한다`() {
+        migrate("136")
+        val first = fixture("7100000035", requested = true)
+        val second = fixture("7100000036", requested = true)
+        proposal(first)
+        migrate("137")
+        val firstRound =
+            requireNotNull(
+                jdbc.queryForObject("SELECT request_round_id FROM company_merge_cases WHERE id=?", Long::class.java, first),
+            )
+        val proposalRound =
+            requireNotNull(
+                jdbc.queryForObject("SELECT proposal_round_id FROM company_merge_cases WHERE id=?", Long::class.java, first),
+            )
+        fails("UPDATE company_merge_cases SET request_round_id=? WHERE id=?", firstRound, second)
+        fails("UPDATE company_merge_cases SET request_round_state=NULL WHERE id=?", first)
+        fails("UPDATE company_merge_send_rounds SET state='EXPIRED' WHERE id=?", firstRound)
+        fails(
+            "UPDATE company_merge_send_rounds SET withdrawn_by_account_id=sent_by_account_id WHERE id=?",
+            firstRound,
+        )
+        val setPrior =
+            "UPDATE company_merge_send_rounds SET previous_round_id=?, command_id=?, command_revision=? WHERE id=?"
+        fails(setPrior, proposalRound, UUID.randomUUID(), 1L, firstRound)
+        fails(
+            "UPDATE company_merge_send_rounds SET previous_round_id=?, command_id=? WHERE id=?",
+            firstRound,
+            UUID.randomUUID(),
+            firstRound,
+        )
+    }
+
     private fun fails(
         sql: String,
         vararg args: Any,
@@ -227,12 +336,12 @@ class CompanyMergeProposalMigrationTest {
         )
     }
 
-    private fun migrate() {
+    private fun migrate(version: String = "107") {
         Flyway
             .configure()
             .dataSource(server.jdbcUrl, server.username, server.password)
             .locations("classpath:db/migration")
-            .target(MigrationVersion.fromVersion("107"))
+            .target(MigrationVersion.fromVersion(version))
             .load()
             .migrate()
     }

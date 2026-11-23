@@ -195,6 +195,8 @@ data class CompanyMergeCaseResult(
     val proposalResponse: CompanyMergeProposalResponse? = null,
     val reviewOpening: CompanyMergeReviewOpening? = null,
     val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
+    val requestRound: kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound? = null,
+    val proposalRound: kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound? = null,
 )
 
 /** 현재 조회 시점의 행동 가능성이다. null은 해당 역할의 행동이 아니며 true가 저장 시점의 권한을 보장하지 않는다. */
@@ -213,6 +215,10 @@ data class CompanyMergeActionAvailabilityResult(
     val representativeApprovalState: CompanyMergeRepresentativeApprovalState?,
     val canPropose: Boolean? = null,
     val canRespondToProposal: Boolean? = null,
+    val canWithdrawRequest: Boolean? = null,
+    val canResendRequest: Boolean? = null,
+    val canWithdrawProposal: Boolean? = null,
+    val canResendProposal: Boolean? = null,
 )
 
 enum class CompanyMergeRepresentativeApprovalState {

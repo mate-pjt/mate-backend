@@ -380,6 +380,8 @@ internal fun CompanyMergeCaseView.toResult(now: OffsetDateTime): CompanyMergeCas
         proposalResponse = case.proposalResponse,
         reviewOpening = case.reviewOpening,
         rejectionOrigin = case.rejectionOrigin,
+        requestRound = case.requestRound,
+        proposalRound = case.proposalRound,
     )
 }
 
@@ -389,10 +391,22 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
     val reviewPolicy = CompanyMergeReviewAvailabilityPolicy()
     val proposalPolicy = CompanyMergeProposalPolicy()
     val reviewOpened = case.reviewOpening != null || case.reviewRequested
+    val sendPolicy =
+        kr.co.mate.mate_api.domain.companymerge
+            .CompanyMergeSendPolicy()
+    val pendingRound = case.type == CompanyMergeCaseType.CROSS_COMPANY && case.status == CompanyMergeCaseStatus.REVIEW_PENDING
+    val due = case.proposal?.responseDueAt ?: case.decisionDueAt
     if (this is CompanyMergeCaseView.Source) {
         return CompanyMergeActionAvailabilityResult(
             canRequest =
-                reviewPolicy.canRequest(case.type, case.status, reviewOpened, case.proposal?.responseDueAt ?: case.decisionDueAt, now) &&
+                case.requestRound == null &&
+                    reviewPolicy.canRequest(
+                        case.type,
+                        case.status,
+                        reviewOpened,
+                        case.proposal?.responseDueAt ?: case.decisionDueAt,
+                        now,
+                    ) &&
                     CompanyPermission.COMPANY_MERGE_REQUEST in actorPermissions,
             canReview = null,
             canEditPosition = null,
@@ -415,8 +429,27 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
                     now,
                 ),
             representativeApprovalState = null,
+            canWithdrawRequest =
+                CompanyPermission.COMPANY_MERGE_REQUEST in actorPermissions &&
+                    sendPolicy.canWithdraw(
+                        kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind.REQUEST,
+                        case.requestRound?.status,
+                        pendingRound,
+                        case.reviewProgress ||
+                            case.reviewOpening?.origin !=
+                            kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin.SOURCE_REQUEST,
+                        due,
+                        now,
+                    ),
+            canResendRequest =
+                CompanyPermission.COMPANY_MERGE_REQUEST in actorPermissions &&
+                    sendPolicy.canResend(case.requestRound?.status, pendingRound, reviewOpened, due, now),
             canRespondToProposal =
                 CompanyPermission.COMPANY_MERGE_REQUEST in actorPermissions &&
+                    (
+                        case.proposalRound == null ||
+                            case.proposalRound.status == kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendState.ACTIVE
+                    ) &&
                     proposalPolicy.canRespond(
                         case.type,
                         case.status,
@@ -472,6 +505,19 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
         canAppeal = null,
         canSubmitInquiry = null,
         representativeApprovalState = approvalState,
+        canWithdrawProposal =
+            CompanyPermission.COMPANY_MERGE_REVIEW in facts.actorPermissions &&
+                sendPolicy.canWithdraw(
+                    kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind.PROPOSAL,
+                    case.proposalRound?.status,
+                    pendingRound,
+                    reviewOpened || case.proposalResponse != null,
+                    due,
+                    now,
+                ),
+        canResendProposal =
+            CompanyPermission.COMPANY_MERGE_REVIEW in facts.actorPermissions &&
+                sendPolicy.canResend(case.proposalRound?.status, pendingRound, reviewOpened, due, now),
         canPropose =
             facts.actorCaseReviewer &&
                 proposalPolicy.canPropose(

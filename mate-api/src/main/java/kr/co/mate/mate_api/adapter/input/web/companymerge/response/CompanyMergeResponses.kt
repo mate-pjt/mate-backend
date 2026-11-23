@@ -45,6 +45,8 @@ data class CompanyMergeCaseResponse(
     val proposalResponse: CompanyMergeProposalDecisionResponse? = null,
     val reviewOpening: CompanyMergeReviewOpeningResponse? = null,
     val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
+    val requestRound: kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound? = null,
+    val proposalRound: kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound? = null,
 )
 
 /** 현재 actor에게 해당되는 행동만 표시한다. null은 해당 actor 역할의 행동이 아님을 뜻하며 저장 시 권한을 다시 확인한다. */
@@ -63,6 +65,10 @@ data class CompanyMergeActionAvailabilityResponse(
     val representativeApprovalState: CompanyMergeRepresentativeApprovalState?,
     val canPropose: Boolean? = null,
     val canRespondToProposal: Boolean? = null,
+    val canWithdrawRequest: Boolean? = null,
+    val canResendRequest: Boolean? = null,
+    val canWithdrawProposal: Boolean? = null,
+    val canResendProposal: Boolean? = null,
 )
 
 data class CompanyMergeMemberDecisionResponse(
@@ -121,6 +127,8 @@ fun CompanyMergeCaseResult.toResponse(): CompanyMergeCaseResponse =
         proposalResponse = proposalResponse?.let { CompanyMergeProposalDecisionResponse(it.decision, it.respondedAt, it.reason) },
         reviewOpening = reviewOpening?.let { CompanyMergeReviewOpeningResponse(it.openedAt, it.origin) },
         rejectionOrigin = rejectionOrigin,
+        requestRound = requestRound,
+        proposalRound = proposalRound,
     )
 
 private fun CompanyMergeActionAvailabilityResult.toResponse() =
@@ -139,6 +147,10 @@ private fun CompanyMergeActionAvailabilityResult.toResponse() =
         representativeApprovalState,
         canPropose,
         canRespondToProposal,
+        canWithdrawRequest,
+        canResendRequest,
+        canWithdrawProposal,
+        canResendProposal,
     )
 
 private fun CompanyMergeMemberDecisionResult.toResponse(): CompanyMergeMemberDecisionResponse =

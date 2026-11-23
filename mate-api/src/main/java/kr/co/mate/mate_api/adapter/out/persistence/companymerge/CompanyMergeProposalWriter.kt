@@ -11,6 +11,8 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalPolicy
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponseDecision
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendState
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import kr.co.mate.mate_api.generated.jooq.tables.records.CompanyMergeCasesRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
@@ -40,8 +42,20 @@ class CompanyMergeProposalWriter(
         tx: DSLContext,
         command: ProposeCompanyMergePersistenceCommand,
     ): CompanyMergePersistenceOutcome {
-        if (!lockCompany(tx, command.verifiedCompanyId)) return CompanyMergePersistenceOutcome.NotFound
-        val case = lockCase(tx, command.caseId) ?: return CompanyMergePersistenceOutcome.NotFound
+        val type =
+            tx
+                .select(COMPANY_MERGE_CASES.TYPE)
+                .from(COMPANY_MERGE_CASES)
+                .where(COMPANY_MERGE_CASES.ID.eq(command.caseId))
+                .fetchOne(COMPANY_MERGE_CASES.TYPE)
+        val case =
+            if (type == CompanyMergeCaseType.CROSS_COMPANY.name) {
+                lockCrossCompanyRoundCase(tx, command.caseId, command.verifiedCompanyId, sourceSide = false)
+            } else {
+                // 회차를 만들지 않는 기존 사건의 접근 및 정책 결과는 그대로 유지한다.
+                if (!lockCompany(tx, command.verifiedCompanyId)) return CompanyMergePersistenceOutcome.NotFound
+                lockCase(tx, command.caseId)
+            } ?: return CompanyMergePersistenceOutcome.NotFound
         // 잠금 뒤 읽은 선행 시각으로 정책 판정과 저장에 쓸 시각을 일치시킨다.
         val now = case.writeTime(command.now)
         if (case.verifiedCompanyId != command.verifiedCompanyId) return CompanyMergePersistenceOutcome.NotFound
@@ -96,8 +110,9 @@ class CompanyMergeProposalWriter(
         tx: DSLContext,
         command: RespondToCompanyMergeProposalPersistenceCommand,
     ): CompanyMergePersistenceOutcome {
-        if (!lockCompany(tx, command.sourceCompanyId)) return CompanyMergePersistenceOutcome.NotFound
-        val case = lockCase(tx, command.caseId) ?: return CompanyMergePersistenceOutcome.NotFound
+        val case =
+            lockCrossCompanyRoundCase(tx, command.caseId, command.sourceCompanyId, sourceSide = true)
+                ?: return CompanyMergePersistenceOutcome.NotFound
         // 잠금 뒤 읽은 선행 시각으로 정책 판정과 저장에 쓸 시각을 일치시킨다.
         val now = case.writeTime(command.now)
         if (case.sourceCompanyId != command.sourceCompanyId || case.type != CompanyMergeCaseType.CROSS_COMPANY.name) {
@@ -107,6 +122,20 @@ class CompanyMergeProposalWriter(
             activeActor(tx, command.actorAccountId, command.sourceCompanyId, CompanyPermission.COMPANY_MERGE_REQUEST)
                 ?: return CompanyMergePersistenceOutcome.Forbidden
         if (case.revision != command.expectedRevision) return CompanyMergePersistenceOutcome.RevisionConflict
+        if (!case.hasActiveProposal()) return CompanyMergePersistenceOutcome.StateConflict
+        val round =
+            case.proposalRoundId?.let {
+                CompanyMergeRoundRecords(tx).find(command.caseId, CompanyMergeSendKind.PROPOSAL, it)
+                    ?: return CompanyMergePersistenceOutcome.StateConflict
+            }
+        if (round != null && round.state != CompanyMergeSendState.ACTIVE.name) return CompanyMergePersistenceOutcome.StateConflict
+        if (command.roundId != null &&
+            command.roundId != case.proposalRoundId ||
+            command.roundId == null &&
+            round?.previousRoundId != null
+        ) {
+            return CompanyMergePersistenceOutcome.StateConflict
+        }
         if (!proposalPolicy.canRespond(
                 enumValueOf(requireNotNull(case.type)),
                 enumValueOf(requireNotNull(case.status)),
@@ -153,6 +182,14 @@ class CompanyMergeProposalWriter(
                 .and(COMPANY_MERGE_CASES.REVISION.eq(command.expectedRevision))
                 .execute()
         check(updated == 1) { "합치기 제안 응답 revision이 변경되었습니다." }
+        CompanyMergeRoundRecords(
+            tx,
+        ).close(
+            case,
+            CompanyMergeSendKind.PROPOSAL,
+            CompanyMergeSendState.RESPONDED,
+            now,
+        )
         notifications.notifyTarget(
             tx,
             command.caseId,
@@ -188,6 +225,16 @@ class CompanyMergeProposalWriter(
                 .and(COMPANY_MERGE_CASES.REVISION.eq(revision))
                 .execute()
         check(updated == 1) { "합치기 제안 revision이 변경되었습니다." }
+        CompanyMergeRoundRecords(
+            tx,
+        ).insert(
+            requireNotNull(case.id),
+            CompanyMergeSendKind.PROPOSAL,
+            accountId,
+            membershipId,
+            message,
+            now,
+        )
         notifications.notifySource(tx, requireNotNull(case.id), requireNotNull(case.sourceCompanyId), dueAt, now)
         return CompanyMergePersistenceOutcome.Success(requireNotNull(case.id), revision + 1L)
     }

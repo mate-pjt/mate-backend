@@ -49,7 +49,7 @@ class CompanyRegistrationDisputeDetailService(
                 .actionRequired(
                     overview.type,
                     overview.status,
-                    overview.reviewOpening?.openedAt ?: overview.reviewRequestedAt,
+                    overview.reviewOpening?.openedAt,
                     overview.decisionDueAt,
                     overview.appealSubmittedAt,
                     OffsetDateTime.now(clock),

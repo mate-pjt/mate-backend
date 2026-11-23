@@ -30,15 +30,17 @@ class CompanyMergeExpiryPersistenceAdapter(
 
     @Transactional
     override fun expireNext(now: OffsetDateTime): Boolean {
-        // 기존 mutation 경로와 같은 company -> case 순서로 잠근 뒤 공용 cleanup-start 경계에 전이를 위임한다.
+        // 회차를 닫는 사용자 요청과 같은 순서로 잠근 뒤 후보가 아직 유효한지 확인한다.
         val candidate = findCandidate(CompanyMergeWriteTime.resolve(now)) ?: return false
         val sourceCompanyId = requireNotNull(candidate.sourceCompanyId)
-        if (!lockActiveSourceCompany(sourceCompanyId)) return false
-        val case = lockCase(requireNotNull(candidate.id)) ?: return false
+        val case =
+            lockCrossCompanyRoundCase(dsl, requireNotNull(candidate.id), sourceCompanyId, sourceSide = true)
+                ?: return false
         if (case.sourceCompanyId != sourceCompanyId) return false
         val effectiveAt = case.writeTime(now)
         // 응답과 같은 행 잠금 아래 무응답을 재확인한다. 이 분기는 검토 개시와 알림만 저장한다.
-        if (proposalPolicy.canOpenAfterTimeout(
+        if (case.hasActiveProposal() &&
+            proposalPolicy.canOpenAfterTimeout(
                 enumValueOf(requireNotNull(case.type)),
                 enumValueOf(requireNotNull(case.status)),
                 case.reviewOpening() != null,
@@ -71,21 +73,23 @@ class CompanyMergeExpiryPersistenceAdapter(
             .and(
                 COMPANY_MERGE_CASES.STATUS
                     .eq(CompanyMergeCaseStatus.REVIEW_PENDING.name)
-                    .and(COMPANY_MERGE_CASES.REVIEW_REQUESTED_AT.isNull)
-                    .and(COMPANY_MERGE_CASES.REVIEW_OPENED_AT.isNull)
                     .and(
-                        COMPANY_MERGE_CASES.PROPOSED_AT.isNull
-                            .and(COMPANY_MERGE_CASES.DECISION_DUE_AT.le(now))
+                        COMPANY_MERGE_CASES.REVIEW_OPENED_AT.isNull
+                            .and(COMPANY_MERGE_CASES.REVIEW_REQUESTED_AT.isNull)
                             .or(
-                                COMPANY_MERGE_CASES.PROPOSED_AT.isNotNull
-                                    .and(COMPANY_MERGE_CASES.PROPOSAL_RESPONSE_DECISION.isNull)
-                                    .and(COMPANY_MERGE_CASES.PROPOSAL_RESPONSE_DUE_AT.le(now)),
+                                COMPANY_MERGE_CASES.REVIEW_OPEN_ORIGIN
+                                    .eq(
+                                        "SOURCE_REQUEST",
+                                    ).and(COMPANY_MERGE_CASES.REQUEST_ROUND_STATE.eq("WITHDRAWN")),
                             ),
-                    ).or(
-                        COMPANY_MERGE_CASES.STATUS
-                            .eq(CompanyMergeCaseStatus.REJECTED.name)
-                            .and(COMPANY_MERGE_CASES.APPEAL_DUE_AT.le(now)),
-                    ),
+                    ).and(
+                        org.jooq.impl.DSL
+                            .coalesce(
+                                COMPANY_MERGE_CASES.PROPOSAL_RESPONSE_DUE_AT,
+                                COMPANY_MERGE_CASES.DECISION_DUE_AT,
+                            ).le(now),
+                    ).and(COMPANY_MERGE_CASES.PROPOSAL_RESPONSE_DECISION.isNull)
+                    .or(COMPANY_MERGE_CASES.STATUS.eq(CompanyMergeCaseStatus.REJECTED.name).and(COMPANY_MERGE_CASES.APPEAL_DUE_AT.le(now))),
             ).andExists(
                 dsl
                     .selectOne()
@@ -108,6 +112,14 @@ class CompanyMergeExpiryPersistenceAdapter(
         case: CompanyMergeCasesRecord,
         now: OffsetDateTime,
     ) {
+        CompanyMergeRoundRecords(
+            dsl,
+        ).close(
+            case,
+            kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind.PROPOSAL,
+            kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendState.EXPIRED,
+            now,
+        )
         val updated =
             dsl
                 .update(COMPANY_MERGE_CASES)
@@ -128,24 +140,6 @@ class CompanyMergeExpiryPersistenceAdapter(
         )
     }
 
-    /** 회사 다음에 사건을 잠가 응답·신청·worker의 동시 전이를 직렬화한다. 없는 사건은 null이다. */
-    private fun lockCase(caseId: Long): CompanyMergeCasesRecord? =
-        dsl
-            .selectFrom(COMPANY_MERGE_CASES)
-            .where(COMPANY_MERGE_CASES.ID.eq(caseId))
-            .forUpdate()
-            .fetchOne()
-
-    /** 삭제되지 않은 원본 회사를 잠근 경우만 true를 반환해 정리와 가입 변경을 직렬화한다. */
-    private fun lockActiveSourceCompany(sourceCompanyId: Long): Boolean =
-        dsl
-            .select(COMPANIES.ID)
-            .from(COMPANIES)
-            .where(COMPANIES.ID.eq(sourceCompanyId))
-            .and(COMPANIES.DELETED_AT.isNull)
-            .forUpdate()
-            .fetchOne() != null
-
     /** 잠금 이후의 현재 개시·제안 사실로 실제 삭제 보호 만료를 다시 판정한다. */
     private fun isDue(
         case: CompanyMergeCasesRecord,
@@ -155,9 +149,9 @@ class CompanyMergeExpiryPersistenceAdapter(
             enumValueOf(requireNotNull(case.type)),
             enumValueOf(requireNotNull(case.status)),
             case.reviewOpening() != null,
-            case.decisionDueAt,
+            case.proposalResponseDueAt ?: case.decisionDueAt,
             case.appealDueAt,
             now,
-            hasProposal = case.proposedAt != null,
+            hasProposal = case.hasActiveProposal(),
         )
 }
