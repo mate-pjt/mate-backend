@@ -1,0 +1,55 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><title>Mate API 문서</title><style>@@SWAGGER_CSS@@
+@@MATE_CSS@@
+:root{color-scheme:light}body{margin:0}.reader{box-sizing:border-box;max-width:1460px;margin:auto;padding:24px clamp(16px,3vw,48px);font:16px/1.55 system-ui,sans-serif;color:#192f42;background:#f6f9fc}.reader h1{font-size:28px;margin:0 0 12px}.reader h2{font-size:20px;margin:16px 0 3px}.reader p{margin:4px 0 8px}.reader ol{padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}.reader li{padding:12px;background:white;border:1px solid #c4d4e0;border-radius:7px}.reader button{cursor:pointer;font:700 16px system-ui;color:#064fa4;background:#edf5ff;border:1px solid #aac7eb;padding:7px 12px;border-radius:5px}.reader code{display:block;overflow-wrap:anywhere;color:#415a70;margin:7px 0}.reader .step-text{white-space:pre-line}.reader .filters{display:flex;flex-wrap:wrap;gap:12px}.filters label{display:grid;gap:3px;font-weight:600}.filters input,.filters select{min-width:220px;padding:8px;font:inherit;background:white;color:#172a3d;border:1px solid #99adbc;border-radius:4px}#results{max-height:300px;overflow:auto}#results button{display:block;text-align:left;margin:5px 0}.swagger-ui .auth-wrapper,.swagger-ui .authorization__btn,.swagger-ui .servers,.swagger-ui .servers-title{display:none!important}
+</style></head><body><main class="reader"><h1 id="title"></h1><nav id="flows" aria-label="API 호출 흐름"></nav><section><h2>업무 메뉴와 전체 검색</h2><div class="filters"><label>업무 메뉴<select id="menu"><option value="">전체 업무</option></select></label><label>API 검색<input id="search" type="search" placeholder="업무명, 경로, 필드 또는 오류 코드"></label></div><div id="results" aria-live="polite"></div></section></main><div id="swagger-ui"></div><script type="application/json" id="app-spec">@@SPEC@@</script><script>@@SWAGGER_JS@@
+</script><script>
+const spec=JSON.parse(document.getElementById('app-spec').textContent);
+const el=(tag,text)=>{const node=document.createElement(tag);if(text!=null)node.textContent=text;return node};
+const byId=id=>document.getElementById(id);
+byId('title').textContent=document.title=spec.info.title;
+const operations=Object.entries(spec.paths).flatMap(([path,methods])=>Object.entries(methods).map(([method,op])=>({path,method,...op})));
+// file:// 문서에서 Swagger의 원격 URI resolver가 실행되지 않도록 표시용 스키마만 로컬에서 해석한다.
+const cache=new Map();
+function expand(node){
+ if(Array.isArray(node))return node.map(expand);
+ if(!node||typeof node!=='object')return node;
+ if(node.$ref){
+  const ref=node.$ref;
+  if(!ref.startsWith('#/components/'))throw Error('로컬 명세 참조만 지원합니다.');
+  if(!cache.has(ref)){
+   const target=ref.slice(2).split('/').reduce((v,k)=>v[k.replace(/~1/g,'/').replace(/~0/g,'~')],spec);
+   cache.set(ref,expand(target));
+  }
+  const rest={...node};delete rest.$ref;
+  return {...cache.get(ref),...expand(rest)};
+ }
+ return Object.fromEntries(Object.entries(node).map(([k,v])=>[k,expand(v)]));
+}
+window.ui=SwaggerUIBundle({dom_id:'#swagger-ui',spec:expand(spec),supportedSubmitMethods:[],tryItOutEnabled:false,validatorUrl:null,queryConfigEnabled:false,deepLinking:true,docExpansion:'list',defaultModelsExpandDepth:-1,persistAuthorization:false,requestInterceptor:()=>{throw Error('읽기 전용 문서입니다.')}});
+function openOperation(op){
+ const tag=op.tags[0], id=op.operationId;
+ ui.layoutActions.show(['operations-tag',tag],true);ui.layoutActions.show(['operations',tag,id],true);
+ function locate(tries){
+  const card=[...document.querySelectorAll('.opblock.is-open')].find(c=>c.querySelector('.opblock-summary-path')?.dataset.path===op.path&&c.querySelector('.opblock-summary-method')?.textContent===op.method.toUpperCase());
+  if(!card&&tries<90)return requestAnimationFrame(()=>locate(tries+1));
+  if(card){card.scrollIntoView({block:'start'});card.querySelector('button.opblock-summary-control')?.focus({preventScroll:true});}
+ }requestAnimationFrame(()=>locate(0));
+}
+function button(label,op){const b=el('button',label);b.type='button';b.onclick=()=>openOperation(op);return b}
+for(const flow of spec['x-mate-flows']){
+ const section=el('section'),list=el('ol');section.append(el('h2',flow.title),el('p',flow.intro),list);
+ flow.steps.forEach(([method,path,title,detail],i)=>{
+  const op=operations.find(o=>o.method===method&&o.path===path),li=el('li'),route=el('code',path),text=el('p',detail);
+  route.className='route';text.className='step-text';li.append(button((i+1)+'. '+title+' · '+method.toUpperCase()+' ↗',op),route,text);list.append(li);
+ });byId('flows').append(section);
+}
+const menu=byId('menu'),query=byId('search'),results=byId('results');
+for(const t of spec.tags)menu.add(new Option(t.name,t.name));
+const haystacks=operations.map(o=>JSON.stringify(o).toLocaleLowerCase());
+function search(){
+ results.replaceChildren();const q=query.value.trim().toLocaleLowerCase();if(!menu.value&&!q)return;
+ const hits=operations.filter((o,i)=>(!menu.value||o.tags.includes(menu.value))&&haystacks[i].includes(q));
+ results.append(el('p','검색 결과 '+hits.length+'개'));
+ for(const o of hits)results.append(button(o.summary+' · '+o.method.toUpperCase()+' '+o.path,o));
+}menu.onchange=search;query.oninput=search;
+</script></body></html>
