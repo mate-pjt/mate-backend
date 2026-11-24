@@ -53,3 +53,7 @@ mate:
       enabled: false
   runtime:
     scheduling-enabled: false
+
+# dev serves the certified app contract instead of the unrestricted generated document.
+springdoc:
+  enable-default-api-docs: false

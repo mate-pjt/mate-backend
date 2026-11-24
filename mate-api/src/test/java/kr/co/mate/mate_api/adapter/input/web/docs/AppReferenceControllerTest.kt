@@ -1,22 +1,48 @@
 package kr.co.mate.mate_api.adapter.input.web.docs
 
+import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
-import java.security.MessageDigest
-import java.util.HexFormat
+import tools.jackson.databind.ObjectMapper
 
 class AppReferenceControllerTest {
-    private val context = ApplicationContextRunner().withUserConfiguration(AppReferenceController::class.java)
+    private val context =
+        ApplicationContextRunner()
+            .withBean(InternalApiProperties::class.java, { InternalApiProperties() })
+            .withUserConfiguration(AppReferenceController::class.java)
 
     @Test
-    fun servesCertifiedDocumentOnTestServer() {
+    fun servesOnlyAppOperationsFromThePublicDocument() {
         context.withPropertyValues("spring.profiles.active=dev").run { app ->
-            val response = app.getBean(AppReferenceController::class.java).reference()
-            val bytes = requireNotNull(response.body).inputStream.use { it.readAllBytes() }
-            val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
-            assertThat(hash).isEqualTo("55359a385115b28bfcff538ff057ffec7dc3db3f1995afe80e01c01e5e1f0a93")
+            val docs = app.getBean(AppReferenceController::class.java)
+            verify(docs.contract().body!!, docs.reference().body!!, 127, false)
+            assertThat(docs.adminReference().statusCode.value()).isEqualTo(404)
+            assertThat(docs.adminContract().statusCode.value()).isEqualTo(404)
         }
+    }
+
+    @Test
+    fun administratorDocumentHasOnlyAdministrativeOperations() {
+        val docs = AppReferenceController(InternalApiProperties(ingestionToken = "synthetic-test"))
+        verify(docs.adminContract().body!!, docs.adminReference().body!!, 41, true)
+    }
+
+    private fun verify(
+        json: String,
+        html: String,
+        count: Int,
+        admin: Boolean,
+    ) {
+        val spec = ObjectMapper().readTree(json)
+        val paths = spec.path("paths")
+        assertThat(paths.properties().sumOf { it.value.size() }).isEqualTo(count)
+        for (path in paths.propertyNames()) {
+            assertThat(path.startsWith("/api/v1/")).isTrue()
+            assertThat(path.startsWith("/api/v1/admin/")).isEqualTo(admin)
+        }
+        assertThat(html).contains(json, "connect-src 'none'", "supportedSubmitMethods:[]", "업무 메뉴와 전체 검색")
+        assertThat(html).doesNotContain("@@SPEC@@", "@@SWAGGER_JS@@", "@@SWAGGER_CSS@@")
     }
 
     @Test
