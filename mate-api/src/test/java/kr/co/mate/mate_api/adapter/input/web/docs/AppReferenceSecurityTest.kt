@@ -20,7 +20,12 @@ import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 
 @WebMvcTest(AppReferenceController::class)
 @AutoConfigureMockMvc
-@Import(SecurityConfig::class, UserApiSecurityConfiguration::class, HealthSecurityTestConfiguration::class, ReferenceTestConfiguration::class)
+@Import(
+    SecurityConfig::class,
+    UserApiSecurityConfiguration::class,
+    HealthSecurityTestConfiguration::class,
+    ReferenceTestConfiguration::class,
+)
 @TestPropertySource(properties = ["mate.internal-api.ingestion-token=synthetic-test", "mate.internal-api.token-required=true"])
 class AppReferenceSecurityTest {
     @Autowired
@@ -50,7 +55,10 @@ class AppReferenceSecurityTest {
             mvc.perform(get(route)).andExpect(status().isUnauthorized)
             mvc.perform(get(route).with(user("reader").roles("USER"))).andExpect(status().isUnauthorized)
             mvc.perform(get(route).header("Authorization", "Bearer synthetic-user")).andExpect(status().isUnauthorized)
-            mvc.perform(get(route).header("Authorization", "Bearer synthetic-test")).andExpect(status().isOk).andExpect(content().string(response.body!!))
+            mvc
+                .perform(get(route).header("Authorization", "Bearer synthetic-test"))
+                .andExpect(status().isOk)
+                .andExpect(content().string(response.body!!))
         }
     }
 }
