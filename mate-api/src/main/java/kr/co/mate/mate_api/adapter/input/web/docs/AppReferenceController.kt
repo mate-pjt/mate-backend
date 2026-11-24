@@ -53,8 +53,7 @@ class AppReferenceController(
     private fun adminDocument(
         type: MediaType,
         body: () -> String,
-    ): ResponseEntity<String> =
-        if (internalApi.ingestionToken.isBlank()) ResponseEntity.notFound().build() else document(body(), type)
+    ): ResponseEntity<String> = if (internalApi.ingestionToken.isBlank()) ResponseEntity.notFound().build() else document(body(), type)
 
     private fun document(
         content: String,
