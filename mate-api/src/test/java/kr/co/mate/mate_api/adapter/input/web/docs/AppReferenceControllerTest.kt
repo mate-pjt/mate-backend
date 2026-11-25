@@ -41,8 +41,22 @@ class AppReferenceControllerTest {
             assertThat(path.startsWith("/api/v1/")).isTrue()
             assertThat(path.startsWith("/api/v1/admin/")).isEqualTo(admin)
         }
-        assertThat(html).contains(json, "connect-src 'none'", "supportedSubmitMethods:[]", "업무 메뉴와 전체 검색")
-        assertThat(html).doesNotContain("@@SPEC@@", "@@SWAGGER_JS@@", "@@SWAGGER_CSS@@")
+        val embedded = html.substringAfter("<script id=\"app-spec\" type=\"application/json\">").substringBefore("</script>")
+        assertThat(ObjectMapper().readTree(embedded)).isEqualTo(spec)
+        val guides = html.substringAfter("<script id=\"page-guides\" type=\"application/json\">").substringBefore("</script>")
+        val guideRows = ObjectMapper().readTree(guides).path("rows")
+        assertThat(guideRows.size()).isEqualTo(if (admin) 0 else 31)
+        for (guide in guideRows) {
+            for (stage in guide.path("stages")) {
+                for (call in stage.path("calls")) {
+                    val method = call.path(0).asText()
+                    val path = call.path(1).asText()
+                    assertThat(paths.path(path).has(method)).isTrue()
+                }
+            }
+        }
+        assertThat(html).contains("connect-src 'none'", "id=\"sidebar\"", "API 레퍼런스", "응답 예시")
+        assertThat(html).doesNotContain("@@SPEC@@", "@@GUIDES@@", "SwaggerUIBundle", "Try it out", "fetch(")
     }
 
     @Test

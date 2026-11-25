@@ -27,15 +27,18 @@ class AppReferenceController(
     private val htmlContentType = MediaType("text", "html", Charsets.UTF_8)
     private val appContract by lazy { resource("swagger-readonly/app.json") }
     private val adminContract by lazy { resource("swagger-readonly/admin.json") }
-    private val template by lazy {
-        val webjar = "META-INF/resources/webjars/swagger-ui/5.32.2"
-        resource("swagger-readonly/reader.html")
-            .replace("@@SWAGGER_CSS@@", resource("$webjar/swagger-ui.css"))
-            .replace("@@MATE_CSS@@", resource("swagger-readonly/readability.css"))
-            .replace("@@SWAGGER_JS@@", resource("$webjar/swagger-ui-bundle.js"))
-    }
-    private val appPage by lazy { template.replace("@@SPEC@@", appContract) }
-    private val adminPage by lazy { template.replace("@@SPEC@@", adminContract) }
+    private val template by lazy { resource("swagger-readonly/reader.html") }
+    private val screenGuides by lazy { resource("swagger-readonly/screen-guides.json") }
+    private val appPage by lazy { render(appContract, screenGuides) }
+    private val adminPage by lazy { render(adminContract, "null") }
+
+    private fun render(
+        contract: String,
+        guides: String,
+    ): String =
+        template
+            .replace("@@GUIDES@@", guides.replace("<", "\\u003c"))
+            .replace("@@SPEC@@", contract.replace("<", "\\u003c"))
 
     @GetMapping("/swagger-ui/app-reference.html", "/swagger-ui/index.html", produces = [MediaType.TEXT_HTML_VALUE])
     fun reference(): ResponseEntity<String> = document(appPage, htmlContentType)
