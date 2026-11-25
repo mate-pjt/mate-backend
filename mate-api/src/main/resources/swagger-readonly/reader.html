@@ -188,9 +188,33 @@ function drawScreen(main,idx){
 function drawGroup(main,t){
  if(!t)return drawHome(main);crumb(main,t);main.append(e('h1',t));const list=e('div',null,'contents-list');for(const o of ops.filter(o=>o.tags?.includes(t))){const a=href(o.key,o.summary||o.path,'tile');a.append(route(o));list.append(a)}main.append(list);
 }
+function drawAuth(o){
+ const security=o.security??spec.security;
+ if(!Array.isArray(security)||!security.length)return null;
+ const schemes=spec.components?.securitySchemes||{}, box=e('section',null,'notice request-auth'),alternatives=e('ul');
+ box.append(e('h3','요청 인증'));
+ for(const choice of security){
+  const li=e('li'), names=Object.keys(choice);
+  if(!names.length)li.textContent=o.path==='/api/v1/auth/logout'?'갱신 쿠키 없이 로그아웃할 수 있습니다. Origin 조건은 적용됩니다.':'인증 없이 호출할 수도 있어요.';
+  for(const [i,name] of names.entries()){
+   if(i)li.append(document.createTextNode(' + '));
+   const s=resolve(schemes[name]);
+   if(s.type==='http'&&s.scheme?.toLowerCase()==='bearer'){
+    const user=s.bearerFormat?.toUpperCase()==='JWT';
+    li.append(document.createTextNode(user?'로그인 필요 · ':'Bearer 인증 필요 · '),e('code',user?'Authorization: Bearer <access_token>':'Authorization: Bearer <token>'));
+   }else if(s.type==='apiKey'){
+    const label={cookie:'브라우저 쿠키',header:'요청 헤더',query:'쿼리 값'}[s.in]||'인증 값';
+    li.append(document.createTextNode(label+' · '),e('code',s.name||name));
+   }else li.append(e('code',name));
+  }
+  alternatives.append(li);
+ }
+ box.append(alternatives);return box;
+}
 function drawOp(main,o){
  crumb(main,o.tags?.[0]);main.append(e('h1',o.summary||o.path),route(o));
  const cols=e('div',null,'columns'),docs=e('div'),rail=e('div',null,'examples');cols.append(docs,rail);main.append(cols);
+ const auth=drawAuth(o);if(auth)docs.append(auth);
  docs.append(rich(o.description));
  const related=flows.map((f,i)=>[f,i]).filter(([f])=>f.steps.some(([verb,path])=>verb===o.verb&&path===o.path));
  if(related.length){const box=e('div','호출 순서: ','notice');related.forEach(([f,i],n)=>{if(n)box.append(document.createTextNode(' · '));box.append(href('flow/'+i,f.title))});docs.append(box)}
@@ -213,8 +237,23 @@ function drawOp(main,o){
    const {status,response}=entry,mediaList=content(response);mount.replaceChildren();
    if(response.description)mount.append(e('p',response.description,'response-desc'));
    if(mediaList.length)mount.append(e('h3','응답 필드'));
-   for(const [media,v] of mediaList){mount.append(e('p',media,'hint'));const s=shape(v.schema);if(s)mount.append(s)}
-   for(const [n,v] of Object.entries(response.headers||{})){const h=resolve(v);mount.append(field(n,h.schema,h.required,h.description))}
+   for(const [media,v] of mediaList){
+     mount.append(e('p',media,'hint'));const s=shape(v.schema);
+     if(s){
+       if(o.path==='/api/v1/account-business-connections/current'&&o.verb==='get'&&status==='200')s.querySelector('details.nested')?.setAttribute('open','');
+       mount.append(s);
+     }
+   }
+   const headers=Object.entries(response.headers||{});
+   if(headers.length){
+     const section=e('section',null,'response-headers');section.append(e('h3','HTTP 응답 헤더'));
+     for(const [n,v] of headers){
+       const h=resolve(v),row=field(n,h.schema,h.required,h.description);
+       if(Object.hasOwn(h.schema||{},'example'))row.append(e('code',n+': '+h.schema.example));
+       section.append(row);
+     }
+     mount.append(section);
+   }
    if(!mediaList.length)mount.append(e('p','응답 본문 없음','hint'));
    const options=choices(response);
    responseExample.replaceChildren(sample(status+' 응답 예시',options,mediaList.length?'문서에 등록된 응답 예시가 없습니다.':'응답 본문 없음'));
