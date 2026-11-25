@@ -10,17 +10,21 @@ import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.application.port.input.news.ProcessNewsNotificationsUseCase
 import kr.co.mate.mate_api.application.port.out.news.NewsNotificationOutboxPort
 import kr.co.mate.mate_api.application.port.out.news.NewsNotificationOutcome
+import kr.co.mate.mate_api.application.service.news.ProcessNewsNotificationsService
 import kr.co.mate.mate_api.domain.adminnotification.AdminNotificationActor
 import kr.co.mate.mate_api.domain.adminnotification.AdminNotificationContent
 import kr.co.mate.mate_api.domain.adminnotification.AdminNotificationTarget
 import kr.co.mate.mate_api.domain.adminnotification.AdminNotificationTargetType
 import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
+import kr.co.mate.mate_api.global.exception.AdminNotificationErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.mock
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.TestConfiguration
@@ -366,6 +370,32 @@ class NewsHttpIntegrationTest {
         assertThat(countDispatches()).isZero()
         mvc.perform(get("$base/$id")).andExpect(status().isOk)
         assertThat(newsAlerts.processNext()).isFalse()
+    }
+
+    @Test
+    fun transientDispatchFailureWaitsTenSecondsAndConflictingReplayStopsProcessing() {
+        val id = draft("NOTICE", "재시도 검증")
+        publish(id)
+        var attempts = 0
+        val failingDispatch =
+            mock(AdminNotificationDispatchUseCase::class.java) {
+                attempts++
+                if (attempts == 1) throw IllegalStateException("synthetic outage")
+                throw MateException(AdminNotificationErrorCode.REQUEST_KEY_CONFLICT)
+            }
+        val worker = ProcessNewsNotificationsService(outbox, failingDispatch, clock)
+        val stateSql = "SELECT state FROM mate_news_notification_outbox WHERE article_id = ?"
+
+        assertThat(worker.processNext()).isTrue()
+        assertThat(jdbc.queryForObject(stateSql, String::class.java, id)).isEqualTo("WAITING")
+        clock.current.set(clock.instant().plusSeconds(9))
+        assertThat(worker.processNext()).isFalse()
+        clock.current.set(clock.instant().plusSeconds(1))
+        assertThat(worker.processNext()).isTrue()
+        assertThat(jdbc.queryForObject(stateSql, String::class.java, id)).isEqualTo("FAILED")
+        assertThat(worker.processNext()).isFalse()
+        assertThat(attempts).isEqualTo(2)
+        assertThat(countDispatches()).isZero()
     }
 
     @Test
