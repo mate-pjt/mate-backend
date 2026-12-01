@@ -38,10 +38,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Gradle lock self-test (fake Gradle only)
+      # 검사 목록은 .agents/bin/harness-check에 둔다. 하네스 스크립트가 바뀌어도 이 파일은 바꾸지 않는다.
+      - name: Harness checks
         env:
           TMPDIR: ${{ runner.temp }}
-        run: bash .agents/bin/gradle-safe-self-test
+        run: bash .agents/bin/harness-check
 
       - name: Preserve lock test evidence
         if: always()
@@ -51,22 +52,3 @@ jobs:
           path: ${{ runner.temp }}/test-gradle-lock-*
           retention-days: 7
           if-no-files-found: warn
-
-      - name: Python syntax
-        run: |
-          python3 -B -c 'import ast, pathlib; p = pathlib.Path(".agents/bin/gradle-safe-lock.py"); ast.parse(p.read_text(), filename=str(p))'
-          python3 -B -c 'import ast, pathlib; p = pathlib.Path(".agents/bin/gradle-safe-lock-test.py"); ast.parse(p.read_text(), filename=str(p))'
-
-      - name: Workflow self-test
-        run: python3 -B .agents/bin/pr-evidence-workflow-test.py
-
-      - name: Shell syntax
-        run: |
-          bash -n .agents/bin/workflow
-          bash -n .agents/bin/evidence-upload
-          bash -n .agents/bin/evidence-server
-          bash -n .agents/bin/evidence-capture
-          node --check .agents/bin/evidence-capture.mjs
-          bash -n .agents/bin/dev-server
-          bash -n .agents/bin/gradle-safe
-          bash -n .agents/bin/gradle-safe-self-test
