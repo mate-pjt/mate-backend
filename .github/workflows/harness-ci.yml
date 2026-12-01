@@ -64,6 +64,9 @@ jobs:
         run: |
           bash -n .agents/bin/workflow
           bash -n .agents/bin/evidence-upload
+          bash -n .agents/bin/evidence-server
+          bash -n .agents/bin/evidence-capture
+          node --check .agents/bin/evidence-capture.mjs
           bash -n .agents/bin/dev-server
           bash -n .agents/bin/gradle-safe
           bash -n .agents/bin/gradle-safe-self-test

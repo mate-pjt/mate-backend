@@ -4,14 +4,36 @@
 
 ## 흐름
 
-1. **증빙 서버.** 변경된 백엔드를 테스트 코드의 증빙용 서버로 띄운다. 합성 로그인(고정 토큰 → 합성 계정), 격리 PostgreSQL, 시나리오 시드 데이터를 쓴다. 실제 계정·토큰·운영 데이터는 쓰지 않는다.
-2. **화면.** `mate-web-reference`의 해당 화면을 증빙 서버에 연결하고 plan의 시나리오를 실행한다. 캡처(PNG) 또는 녹화(MP4·WebM)한다. 화면이 없으면 web-reference에 최소 연결을 그 저장소의 별도 branch·PR로 추가한다.
-3. **업로드.** `.agents/bin/evidence-upload <key> <파일...>`로 공유 Drive 폴더에 올린다. 출력되는 `경로, sha256, 링크`를 manifest와 댓글에 쓴다. 폴더는 링크가 있는 누구나 볼 수 있으므로 합성 데이터 화면만 올린다.
-4. **설명.** 해당 Plane 이슈에 댓글로 남긴다. 시나리오, 기대 → 실제 결과, 근거(요청·응답 요약, 관련 테스트 결과), Drive 링크. Plane에는 파일을 첨부하지 않고 링크만 둔다.
-5. **manifest.** `build/reports/pr-evidence/<key>.json`을 쓴다. commit 직전 상태로 만들고, commit 뒤 코드가 바뀌면 다시 만든다. `.agents/bin/workflow guard commit`이 검사한다.
-6. **PR.** 본문 `## Evidence`에 Plane 댓글 링크와 Drive 링크를 넣는다.
+1. **시드와 시나리오.** 시나리오에 필요한 합성 데이터를 SQL로 만든다(예: `build/reports/evidence/<key>/seed.sql`). 계정 이메일은 `@example.invalid`처럼 실제가 아닌 값을 쓴다.
+2. **증빙 서버.** `.agents/bin/evidence-server start <seed.sql> [port=18080] [origin=http://localhost:3000]`. 테스트 코드의 `EvidenceServerTest`가 실제 HTTP·서비스·jOOQ·격리 PostgreSQL로 뜨고, 인증만 합성이다(`Bearer evidence-<accountId>`). 서버가 떠 있는 동안 Gradle 잠금을 잡으므로 캡처가 끝나면 바로 `stop`한다.
+3. **임시 프론트.** `mate-web-reference`에서 `NEXT_PUBLIC_MATE_API_BASE_URL=http://127.0.0.1:18080 pnpm exec next dev --port 3000`. 화면이 없으면 web-reference에 최소 연결을 그 저장소의 별도 branch·PR로 추가한다. `mate-frontend`는 쓰지 않는다.
+4. **캡처.** `.agents/bin/evidence-capture <scenario.json>`. 로그인은 refresh 응답만 합성 세션으로 바꾸고, 나머지 API는 증빙 서버가 실제로 처리한다. PNG, WebM 녹화, API 요청·응답 기록(`requests.json`)이 나온다.
 
-증빙 서버와 캡처 스크립트는 별도 PR로 추가한다. 그 전이거나 화면으로 보여 줄 수 없는 변경이면 `mode: unavailable`로 사유와 대체 검증을 남기고 PR 본문에 화면 미검증을 밝힌다. 하네스·문서 변경은 `unavailable`이 기본이다.
+```json
+{
+  "baseUrl": "http://localhost:3000", "outDir": "out", "video": true, "videoName": "flow.webm",
+  "session": { "accountId": 42, "companyContext": { "companyId": 7, "role": "OWNER" } },
+  "steps": [
+    { "goto": "/alarms" }, { "waitFor": "text=증빙 알림 1" }, { "screenshot": "01-list.png" },
+    { "click": "text=편집" }, { "fill": "input[name=q]", "value": "..." }, { "press": "Enter" }, { "wait": 500 }
+  ]
+}
+```
+
+5. **확인.** 캡처를 직접 열어 시나리오대로 보이는지, `requests.json`에 기대한 요청과 상태 코드가 있는지 본다.
+6. **업로드.** `.agents/bin/evidence-upload <key> <파일...>`. 출력되는 `경로, sha256, 링크`를 manifest와 댓글에 쓴다. 폴더는 링크가 있는 누구나 볼 수 있으므로 합성 데이터 화면만 올린다.
+7. **설명.** 해당 Plane 이슈에 댓글로 시나리오, 기대 → 실제 결과, 근거(요청·응답 요약, 관련 테스트), Drive 링크를 남긴다. 파일은 첨부하지 않는다.
+8. **manifest.** `build/reports/pr-evidence/<key>.json`을 commit 직전 상태로 만든다. `.agents/bin/workflow guard commit`이 검사한다.
+9. **PR.** 본문 `## Evidence`에 Plane 댓글 링크와 Drive 링크를 넣는다.
+
+화면으로 보여 줄 수 없는 변경이면 `mode: unavailable`로 사유와 대체 검증을 남기고 PR 본문에 화면 미검증을 밝힌다. 하네스·문서 변경은 `unavailable`이 기본이다.
+
+## 도구 준비 (mate-dev에 한 번)
+
+- `rclone`(`~/.local/bin`)과 Drive remote `mate-evidence:`(scope `drive.file`).
+- `playwright-core`: `npm install --prefix ~/.local/share/mate-evidence-tools playwright-core`. 브라우저는 설치된 `/usr/bin/google-chrome`을 쓴다(`MATE_EVIDENCE_CHROME`로 변경).
+- `mate-web-reference` 의존성: `pnpm install --frozen-lockfile`.
+- Gradle 잠금 경로: `MATE_BACKEND_GRADLE_LOCK_DIR=/tmp/mate-backend-gradle-testcontainers.lock`(`~/.profile`).
 
 ## manifest
 

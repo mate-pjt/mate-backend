@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# 화면 증거용 백엔드 서버(EvidenceServerTest: 합성 로그인 + 격리 PostgreSQL + 시드)를 gradle-safe로 띄우고 내린다.
+# 서버가 떠 있는 동안 Gradle 공통 잠금을 잡고 있으므로 캡처가 끝나면 바로 stop한다.
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+STATE_DIR="$ROOT_DIR/build/reports/evidence-server"
+TEST_CLASS="kr.co.mate.mate_api.evidence.EvidenceServerTest"
+
+usage() { echo "Usage: .agents/bin/evidence-server start <seed.sql> [port] [origin] | stop | status" >&2; exit 2; }
+
+running() { [[ -f "$STATE_DIR/pid" ]] && kill -0 "$(cat "$STATE_DIR/pid")" 2>/dev/null; }
+
+start() {
+  local seed="${1:-}" port="${2:-18080}" origin="${3:-http://localhost:3000}" waited=0
+  [[ -f "$seed" ]] || { echo "ERROR: seed SQL not found: $seed" >&2; exit 1; }
+  running && { echo "ERROR: evidence server already running (pid $(cat "$STATE_DIR/pid"))" >&2; exit 1; }
+  mkdir -p "$STATE_DIR"
+  rm -f "$STATE_DIR/ready" "$STATE_DIR/stop"
+  (
+    cd "$ROOT_DIR"
+    MATE_EVIDENCE_SEED="$(cd "$(dirname "$seed")" && pwd)/$(basename "$seed")" MATE_EVIDENCE_PORT="$port" \
+      MATE_EVIDENCE_ORIGIN="$origin" MATE_EVIDENCE_READY_FILE="$STATE_DIR/ready" MATE_EVIDENCE_STOP_FILE="$STATE_DIR/stop" \
+      nohup "$ROOT_DIR/.agents/bin/gradle-safe" test --tests "$TEST_CLASS" --rerun > "$STATE_DIR/server.log" 2>&1 &
+    echo $! > "$STATE_DIR/pid"
+  )
+  # Gradle 잠금 대기와 컴파일까지 고려해 기본 15분까지 기다린다.
+  while [[ ! -f "$STATE_DIR/ready" ]]; do
+    running || { echo "ERROR: evidence server exited before ready. See $STATE_DIR/server.log" >&2; tail -20 "$STATE_DIR/server.log" >&2; exit 1; }
+    (( waited < ${MATE_EVIDENCE_START_TIMEOUT:-900} )) || { echo "ERROR: not ready after ${waited}s. See $STATE_DIR/server.log" >&2; exit 1; }
+    sleep 2; waited=$((waited + 2))
+  done
+  echo "ready: http://127.0.0.1:$(cat "$STATE_DIR/ready") (origin $origin, token: Bearer evidence-<accountId>)"
+}
+
+stop() {
+  local waited=0
+  running || { echo "evidence server is not running"; return 0; }
+  touch "$STATE_DIR/stop"
+  while running && (( waited < 180 )); do sleep 2; waited=$((waited + 2)); done
+  running && { echo "ERROR: still running after ${waited}s (pid $(cat "$STATE_DIR/pid"))" >&2; exit 1; }
+  echo "stopped"
+}
+
+case "${1:-}" in
+  start) shift; start "$@" ;;
+  stop) stop ;;
+  status) running && echo "running: http://127.0.0.1:$(cat "$STATE_DIR/ready" 2>/dev/null || echo '?')" || echo "not running" ;;
+  *) usage ;;
+esac

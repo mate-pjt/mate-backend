@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# 시나리오 JSON대로 mate-web-reference 화면을 headless Chrome으로 조작하고 캡처·녹화·API 요청 기록을 남긴다.
+set -euo pipefail
+exec node "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/evidence-capture.mjs" "$@"
