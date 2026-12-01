@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.personalfilter
 
+import kr.co.mate.mate_api.adapter.input.web.bid.personalfilter.request.ImportCompanyPersonalBidNoticeFilterRequest
 import kr.co.mate.mate_api.adapter.input.web.bid.personalfilter.request.PersonalBidNoticeFilterVersionRequest
 import kr.co.mate.mate_api.adapter.input.web.bid.personalfilter.request.SavePersonalBidNoticeFilterRequest
 import kr.co.mate.mate_api.adapter.input.web.bid.personalfilter.response.PersonalBidNoticeFilterResponse
@@ -45,11 +46,11 @@ class PersonalBidNoticeFilterController(
         @RequestBody request: PersonalBidNoticeFilterVersionRequest,
     ): ResponseEntity<CommonResponse<PersonalBidNoticeFilterResponse>> = respond(useCase.reset(request.toResetCommand(principal.accountId)))
 
-    /** 현재 회사 정보로 만든 기본 조건을 개인 필터에 저장한다. */
+    /** 현재 회사 정보로 만든 기본 조건을 개인 필터에 저장한다. 조건이 비면 기존 값을 유지하고, 확인한 회사가 다르면 409로 거절한다. */
     @PostMapping("/import-company", consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
     fun importCompany(
         @AuthenticationPrincipal principal: AccountPrincipal,
-        @RequestBody request: PersonalBidNoticeFilterVersionRequest,
+        @RequestBody request: ImportCompanyPersonalBidNoticeFilterRequest,
     ): ResponseEntity<CommonResponse<PersonalBidNoticeFilterResponse>> =
         respond(useCase.importCompany(request.toImportCommand(principal.accountId)))
 

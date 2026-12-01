@@ -162,6 +162,31 @@ class PersonalBidNoticeFilterControllerTest {
     }
 
     @Test
+    fun `import는 확인한 회사 ID를 command로 전달하고 없으면 null로 전달한다`() {
+        givenAuthentication()
+        val imported = mutableListOf<ImportCompanyPersonalBidNoticeFilterCommand>()
+        doAnswer { invocation ->
+            imported += invocation.getArgument<ImportCompanyPersonalBidNoticeFilterCommand>(0)
+            result(PersonalBidNoticeFilterSource.SAVED, 4L, true)
+        }.`when`(useCase).importCompany(anyImportCommand())
+
+        listOf("""{"expectedVersion":2,"confirmedCompanyId":77}""", VERSION_REQUEST).forEach { body ->
+            mockMvc
+                .perform(
+                    post("$PATH/import-company")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer $TOKEN")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body),
+                ).andExpect(status().isOk)
+        }
+
+        assertThat(imported).containsExactly(
+            ImportCompanyPersonalBidNoticeFilterCommand(ACCOUNT_ID, 2L, 77L),
+            ImportCompanyPersonalBidNoticeFilterCommand(ACCOUNT_ID, 2L, null),
+        )
+    }
+
+    @Test
     fun `PUT은 unknown enum과 모순된 날짜 금액 지역 조건을 400으로 거절한다`() {
         givenAuthentication()
         val invalidFilters =
