@@ -28,6 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.copy2(SRC / ".agents/bin" / name, repo / ".agents/bin" / name)
     (repo / "src").mkdir()
     (repo / "src/App.kt").write_text("fun main() {}\n")
+    (repo / "src/Legacy.kt").write_text("val old = 0\n" * 600)
     git(repo, "init", "-q", "-b", "base")
     git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "add", ".")
     git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "base")
@@ -92,6 +93,11 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "src/Feature.kt").write_text("val x = 1\n" * 399)
     write_evidence()
     call("guard", "commit")
+    # 삭제 줄은 세지 않는다: 600줄 중 599줄을 지워도 추가 1줄만 더해져 400줄 상한 안이다.
+    (repo / "src/Legacy.kt").write_text("val old = 1\n")
+    write_evidence()
+    call("guard", "commit")
+    git(repo, "checkout", "-q", "--", "src/Legacy.kt")
 
     # pr_type을 생략하면 플레이북 기준 상한을 쓴다(refactoring → 400줄).
     call("refactoring")

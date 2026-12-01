@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PR 하나의 변경량(추가+삭제 줄)이 pr_type별 상한을 넘는지 검사한다."""
+"""PR 하나의 변경량(추가한 줄)이 pr_type별 상한을 넘는지 검사한다. 삭제 줄은 읽기 부담이 작아 세지 않는다."""
 import argparse
 import re
 import subprocess
@@ -15,7 +15,7 @@ def git(root, *args):
 
 
 def changed_lines(root, base):
-    """base 대비 working tree 변경(staged 포함)과 untracked 파일의 줄 수를 센다. 통째로 삭제한 파일은 제외한다."""
+    """base 대비 working tree 변경(staged 포함)의 추가 줄과 untracked 파일의 줄 수를 센다. 삭제 줄과 통째로 삭제한 파일은 세지 않는다."""
     deleted = {line.split("\t", 1)[1] for line in git(root, "diff", "--name-status", "--no-renames", base).splitlines()
                if line.startswith("D\t")}
     total, counted = 0, []
@@ -23,7 +23,7 @@ def changed_lines(root, base):
         added, removed, path = line.split("\t", 2)
         if path in deleted or EXCLUDED.search(path) or added == "-":
             continue
-        n = int(added) + int(removed)
+        n = int(added)
         total += n
         counted.append((path, n))
     for path in filter(None, git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")):

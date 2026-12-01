@@ -12,12 +12,12 @@ PR은 독립적으로 merge, test, review, revert 가능한 최소 단위다. �
 
 사용자가 PR 코드를 직접 읽을 수 있도록 PR 하나의 변경량을 제한한다.
 
-| `pr_type` | 상한(추가+삭제 줄) |
+| `pr_type` | 상한(추가한 줄) |
 | --- | --- |
 | `feature`, `fix` | 약 1,000줄 |
 | `refactor`, `harness`, `docs` | 약 400줄 |
 
-- 생성 파일(`swagger-readonly/*.json`, lock 파일)과 통째로 삭제한 파일은 세지 않는다.
+- 삭제 줄, 생성 파일(`swagger-readonly/*.json`, lock 파일), 통째로 삭제한 파일은 세지 않는다.
 - 넘으면 각각 단독 merge 가능한 PR로 나눈다. 앞 PR이 merge된 뒤 다음 PR을 origin/dev에서 시작한다.
 - 나눌 수 없으면 plan에 `size_exception: <이유>`를 적고 PR 본문 첫 줄에 같은 이유를 밝힌다.
 - `.agents/bin/workflow guard commit`이 이 상한을 검사한다.
