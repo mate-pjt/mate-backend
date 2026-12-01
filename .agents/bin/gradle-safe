@@ -8,13 +8,16 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 APP_DIR="$ROOT_DIR/mate-api"
 LOCK_FILE="${MATE_BACKEND_GRADLE_LOCK_DIR:-/tmp/mate-backend-gradle-testcontainers.lock}"
 WAIT_SECONDS="${MATE_BACKEND_GRADLE_LOCK_TIMEOUT:-3600}"
+# 이 저장소가 띄운 Kotlin 컴파일 데몬만 정리하려고 쓰는 표식(데몬 명령줄에 들어간다).
+KOTLIN_MARKER="${MATE_KOTLIN_DAEMON_MARKER:-kotlin-compiler-in-mateapi}"
 
 die() { echo "gradle-safe: $*" >&2; exit 1; }
 command -v flock >/dev/null 2>&1 || die "flock 명령이 필요합니다 (Ubuntu: util-linux 기본 포함, macOS: brew install flock)."
 [[ -d "$LOCK_FILE" ]] && die "잠금 경로가 디렉터리입니다: $LOCK_FILE"
 [[ -x "$APP_DIR/gradlew" ]] || die "gradlew가 없습니다: $APP_DIR/gradlew"
 
-# 잠금 파일 내용은 지우지 않는다(이전 하네스가 같은 파일을 쓴다).
+# 잠금 파일 내용은 지우지 않는다(이전 하네스가 같은 파일을 쓴다). 새로 만들 때는 소유자만 읽고 쓰게(0600) 한다.
+(umask 077; : >>"$LOCK_FILE") 2>/dev/null || die "잠금 파일을 만들 수 없습니다: $LOCK_FILE"
 exec 9>>"$LOCK_FILE" || die "잠금 파일을 열 수 없습니다: $LOCK_FILE"
 if ! flock -n 9; then
   echo "gradle-safe: 다른 Gradle 실행이 끝나기를 기다립니다 ($(cat "$LOCK_FILE.owner" 2>/dev/null || echo "사용 중"))" >&2
@@ -22,15 +25,18 @@ if ! flock -n 9; then
 fi
 printf 'pid=%s since=%s repo=%s\n' "$$" "$(date '+%F %T')" "$ROOT_DIR" > "$LOCK_FILE.owner" 2>/dev/null || true
 
-# 메모리가 작은 머신(12GB 미만, 예: mate-dev)에서는 테스트 JVM을 하나만 띄우고 끝나면 데몬을 정리한다.
+# 메모리가 작은 개발 머신(12GB 미만, 예: mate-dev)에서는 테스트 JVM을 하나만 띄우고, Gradle 데몬을 남기지 않고,
+# 끝나면 이 저장소가 띄운 Kotlin 데몬만 끈다. CI(CI=true)에서는 자동으로 켜지지 않는다.
 low_memory="${MATE_GRADLE_LOW_MEMORY:-auto}"
 if [[ "$low_memory" == auto ]]; then
-  mem_kb="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)"
   low_memory=0
-  [[ -n "$mem_kb" && "$mem_kb" -lt $((12 * 1024 * 1024)) ]] && low_memory=1
+  if [[ "${CI:-}" != true ]]; then
+    mem_kb="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)"
+    [[ -n "$mem_kb" && "$mem_kb" -lt $((12 * 1024 * 1024)) ]] && low_memory=1
+  fi
 fi
 extra=()
-[[ "$low_memory" == 1 ]] && extra+=(--init-script "$ROOT_DIR/.agents/bin/gradle-low-memory.init.gradle.kts")
+[[ "$low_memory" == 1 ]] && extra+=(--no-daemon --init-script "$ROOT_DIR/.agents/bin/gradle-low-memory.init.gradle.kts")
 
 cd "$APP_DIR" || die "mate-api로 이동하지 못했습니다."
 ./gradlew ${extra[@]+"${extra[@]}"} "$@" &
@@ -44,8 +50,7 @@ done
 trap - INT TERM HUP
 
 if [[ "$low_memory" == 1 ]]; then
-  ./gradlew --stop >/dev/null 2>&1 || true
-  pkill -u "$(id -u)" -f 'org.jetbrains.kotlin.daemon.KotlinCompileDaemon' 2>/dev/null || true
+  pkill -u "$(id -u)" -f "${KOTLIN_MARKER}.*KotlinCompileDaemon" 2>/dev/null || true
 fi
 rm -f "$LOCK_FILE.owner" 2>/dev/null || true
 exit "$status"

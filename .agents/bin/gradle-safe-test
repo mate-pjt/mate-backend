@@ -15,8 +15,8 @@ cat > "$T/repo/mate-api/gradlew" <<'FAKE'
 #!/usr/bin/env bash
 # 가짜 Gradle: "이름 [sleep=N] [exit=N]". 시작·끝을 기록한다. sleep은 잠금 FD를 닫고 기다린다.
 [[ "${1:-}" == --stop ]] && exit 0
-name="$*"; for a in "$@"; do case "$a" in --init-script) echo "lowmem" >> "$LOG";; esac; done
-first=""; for a in "$@"; do case "$a" in --init-script|*.kts) ;; *) first="$a"; break;; esac; done
+for a in "$@"; do case "$a" in --init-script) echo "lowmem" >> "$LOG";; --no-daemon) echo "nodaemon" >> "$LOG";; esac; done
+first=""; for a in "$@"; do case "$a" in --init-script|--no-daemon|*.kts) ;; *) first="$a"; break;; esac; done
 echo "start $first" >> "$LOG"
 for a in "$@"; do case "$a" in sleep=*) sleep "${a#sleep=}" 9>&-;; esac; done
 echo "end $first" >> "$LOG"
@@ -25,13 +25,22 @@ exit 0
 FAKE
 chmod +x "$T/repo/mate-api/gradlew"
 export MATE_BACKEND_GRADLE_LOCK_DIR="$T/lock" MATE_GRADLE_LOW_MEMORY=0 LOG="$T/log"
+# 실제 Kotlin 데몬을 건드리지 않게 테스트 전용 표식을 쓴다.
+export MATE_KOTLIN_DAEMON_MARKER="kotlin-compiler-in-gstest$$"
+wait_for() { for _ in $(seq 1 50); do grep -q "$1" "$LOG" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
 G="$T/repo/.agents/bin/gradle-safe"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 events() { tr '\n' ' ' < "$LOG"; }
 
+# 0. 새로 만든 잠금 파일은 소유자만 읽고 쓴다(0600).
+"$G" z
+perm="$(stat -c %a "$T/lock" 2>/dev/null || stat -f %Lp "$T/lock")"
+[[ "$perm" == 600 ]] || fail "잠금 파일 권한이 0600이 아님: $perm"
+: > "$LOG"
+
 # 1. 동시에 두 번 실행하면 두 번째는 첫 번째가 끝난 뒤 시작한다.
 "$G" a sleep=1 & p1=$!
-sleep 0.3
+wait_for "start a" || fail "첫 실행이 시작되지 않음"
 "$G" b 2>/dev/null & p2=$!
 wait "$p1" "$p2"
 [[ "$(events)" == "start a end a start b end b " ]] || fail "직렬 실행이 아님: $(events)"
@@ -39,7 +48,7 @@ wait "$p1" "$p2"
 # 2. 잠금을 쥔 실행이 강제로 죽으면 잠금이 바로 풀린다(수동 복구 없음).
 : > "$LOG"
 "$G" c sleep=30 2>/dev/null & p3=$!
-sleep 0.5
+wait_for "start c" || fail "잠금을 쥘 실행이 시작되지 않음"
 pkill -9 -P "$p3" || true
 kill -9 "$p3" 2>/dev/null || true
 wait "$p3" 2>/dev/null || true
@@ -63,12 +72,25 @@ set +e; "$G" f exit=7; code=$?; set -e
 if MATE_BACKEND_GRADLE_LOCK_DIR="$T" "$G" g 2>/dev/null; then fail "디렉터리 잠금 경로를 거절하지 않음"; fi
 [[ ! -s "$LOG" ]] || fail "거절했는데 Gradle이 시작됨"
 
-# 6. 저메모리 모드에서는 init script를 붙이고, 아니면 붙이지 않는다.
+# 6. 저메모리 모드: init script·--no-daemon을 붙이고, 끝나면 이 저장소 표식의 Kotlin 데몬만 끈다.
 : > "$LOG"
+bash -c "exec -a 'java -Dx=/tmp/${MATE_KOTLIN_DAEMON_MARKER}-1.alive org.jetbrains.kotlin.daemon.KotlinCompileDaemon' sleep 30" & mine=$!
+bash -c "exec -a 'java -Dx=/tmp/kotlin-compiler-in-otherproj$$-1.alive org.jetbrains.kotlin.daemon.KotlinCompileDaemon' sleep 30" & other=$!
+sleep 0.3
 MATE_GRADLE_LOW_MEMORY=1 "$G" h
-grep -q lowmem "$LOG" || fail "저메모리 옵션이 붙지 않음"
+grep -q lowmem "$LOG" || fail "저메모리 init script가 붙지 않음"
+grep -q nodaemon "$LOG" || fail "저메모리에서 --no-daemon이 붙지 않음"
+sleep 0.3
+kill -0 "$mine" 2>/dev/null && fail "이 저장소 Kotlin 데몬이 정리되지 않음"
+kill -0 "$other" 2>/dev/null || fail "다른 프로젝트 Kotlin 데몬까지 꺼짐"
+kill "$other" 2>/dev/null; wait "$mine" "$other" 2>/dev/null || true
 : > "$LOG"
 MATE_GRADLE_LOW_MEMORY=0 "$G" i
 grep -q lowmem "$LOG" && fail "저메모리가 아닌데 옵션이 붙음"
 
-echo "gradle-safe tests passed: 직렬 실행, 죽은 실행 잠금 해제, 대기 초과, 종료 코드, 잘못된 경로, 저메모리 옵션"
+# 7. CI(CI=true)에서는 자동 판단으로 저메모리 모드가 켜지지 않는다(비공개 저장소 러너는 7GB).
+: > "$LOG"
+CI=true MATE_GRADLE_LOW_MEMORY=auto "$G" j
+grep -q lowmem "$LOG" && fail "CI에서 저메모리 모드가 켜짐"
+
+echo "gradle-safe tests passed: 잠금 파일 0600, 직렬 실행, 죽은 실행 잠금 해제, 대기 초과, 종료 코드, 잘못된 경로, 저메모리(데몬 정리 범위), CI 자동 제외"
