@@ -23,11 +23,9 @@
 ## 실행 책임
 
 ```text
-implement  coding-step focused test
-test       PR-slice approved matrix
-review     finding-scoped validation
-inspect    Linear validation_commands와 변경 경로에 맞는 final QC
-PR CI      mate-api 변경은 full Gradle QC, harness 변경은 workflow self-test와 shell QC
+build      구현 단계마다 관련 테스트 클래스
+deliver    변경·추가한 테스트 클래스 + ArchitectureTest + ktlintCheck
+PR CI      mate-api 변경은 full Gradle QC, harness 변경은 workflow 회귀 테스트와 shell QC
 ```
 
 Backend Gradle command는 repository root에서 `.agents/bin/gradle-safe <tasks...>`로 실행한다. `maxParallelForks=1`은 한 Gradle JVM 내부만 직렬화하므로, 다른 대화창이나 worktree의 Testcontainers 실행과 겹치는 문제는 공통 wrapper lock으로 막는다.
@@ -52,4 +50,4 @@ Kotlin compile OOM을 진단할 때는 Gradle JVM과 Kotlin compiler daemon을 �
 - 핵심 위험은 반례, 경계값, 실패 경로와 연결한다.
 - 외부 재처리, 권한, 데이터 손상, 조용한 실패를 변경 범위에 맞게 확인한다.
 - 커버리지는 검증 공백을 찾는 진단 신호로 사용한다.
-- coverage 설정 변경은 숨겨지는 code와 근거를 review·inspect에서 확인한다.
+- coverage 설정 변경은 숨겨지는 code와 근거를 deliver 리뷰에서 확인한다.

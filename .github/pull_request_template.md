@@ -1,65 +1,37 @@
-## 문제와 목표
+<!-- PR 크기 상한(AGENTS.md)을 넘겼다면 이 줄을 size_exception 이유로 바꾼다. -->
 
-- 왜 지금 필요한가:
-- 사용자·도메인 결과:
+## 결과
 
-## PR slice 계약
+- 무엇이 달라지나:
+- Plane: <MATEP-n 링크>
 
-- Linear child:
-- Parent:
-- `done_when`:
-- 단독 merge가 안전한 이유:
+## 화면 증거
 
-## 결정
+- 증거 댓글: <Plane 이슈 댓글 링크>
+- 시나리오와 기대 → 실제:
+- 보여 주지 못한 범위:
 
-- 도메인 불변식:
-- 구현 선택:
-- 대안과 tradeoff:
-
-## 범위
+## 변경
 
 - 주요 변경:
-- `non_goals` / 후속 child:
+- API·DB 계약 변경:
+- 제외 범위:
 
-## 위험과 영향
+## 검증
 
-| 영역                    | 영향과 확인 근거 |
-| ----------------------- | ---------------- |
-| API·repo 간 계약        |                  |
-| DB·migration·rollback   |                  |
-| 권한·보안·개인정보      |                  |
-| 외부 API·재처리·멱등성  |                  |
-| 데이터 손상·조용한 실패 |                  |
+| 단계 | 명령 또는 시나리오 | 결과 |
+| --- | --- | --- |
+| 변경 범위 테스트 |  |  |
+| 리뷰 |  |  |
+| PR CI | 이 PR에서 확인 |  |
 
-## Review findings
+## 리뷰 처리
 
-| Finding | 반영 / 거절 | 근거 | 검증 evidence |
-| ------- | ----------- | ---- | ------------- |
-|         |             |      |               |
+| Finding | 반영 / 거절 | 근거 |
+| --- | --- | --- |
+|  |  |  |
 
-## Validation evidence
+## 위험과 rollback
 
-| 단계              | 명령 또는 시나리오 | 결과 |
-| ----------------- | ------------------ | ---- |
-| Implement focused |                    |      |
-| Test matrix       |                    |      |
-| Review            |                    |      |
-| Inspect full QC   |                    |      |
-| PR CI             |                    |      |
-
-## Execution signals
-
-- `test_pass`:
-- `scope_violation`:
-- `human_intervention_count`:
-- `time_to_pass`:
-
-## Rollback
-
--
-
-## Linear
-
-Fixes MAT-child
-
-Refs MAT-parent
+- 남은 위험:
+- rollback:

@@ -15,7 +15,7 @@ Generate a commit message only. Do not commit by default.
 4. Write a Korean Conventional Commit subject.
 5. Include a concise Korean body explaining why and what changed.
 6. Ask for explicit approval before any commit action.
-7. If approved, ensure the active workflow recorded `.agents/bin/workflow approve commit`.
+7. If approved, run `.agents/bin/workflow guard commit` before committing.
 8. Read `references/original-guidance.md` only if the original commit-format rules are needed.
 
 ## Format

@@ -63,7 +63,6 @@ jobs:
       - name: Shell syntax
         run: |
           bash -n .agents/bin/workflow
-          bash -n .agents/bin/workflow-self-test
           bash -n .agents/bin/dev-server
           bash -n .agents/bin/gradle-safe
           bash -n .agents/bin/gradle-safe-self-test

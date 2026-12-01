@@ -1,13 +1,26 @@
-# Mate Backend Codex Harness
+# Mate Backend Harness
 
-이 저장소는 PR slice를 하나의 Linear child issue로 전달한다.
+이 저장소의 작업 단위는 다음과 같다.
 
 ```text
-1 child issue = 1 branch = 1 issue-specific plan = 1 PR
+1 Plane issue(MATEP-n) 또는 task key = 1 branch = 1 PR
 ```
 
-PR slice는 독립적으로 merge, test, review, revert 가능한 최소 기능 완성 단위다.
-Worktree는 서로 다른 미병합 branch를 실제로 동시에 작업할 때만 추가한다. 순차 작업은 기본 repository에서 branch를 전환한다.
+PR은 독립적으로 merge, test, review, revert 가능한 최소 단위다. 작업은 origin/dev 기준 worktree에서 한다.
+
+## PR 크기
+
+사용자가 PR 코드를 직접 읽을 수 있도록 PR 하나의 변경량을 제한한다.
+
+| `pr_type` | 상한(추가+삭제 줄) |
+| --- | --- |
+| `feature`, `fix` | 약 1,000줄 |
+| `refactor`, `harness`, `docs` | 약 400줄 |
+
+- 생성 파일(`swagger-readonly/*.json`, lock 파일)과 통째로 삭제한 파일은 세지 않는다.
+- 넘으면 각각 단독 merge 가능한 PR로 나눈다. 앞 PR이 merge된 뒤 다음 PR을 origin/dev에서 시작한다.
+- 나눌 수 없으면 plan에 `size_exception: <이유>`를 적고 PR 본문 첫 줄에 같은 이유를 밝힌다.
+- `.agents/bin/workflow guard commit`이 이 상한을 검사한다.
 
 ## Machine-wide Gradle gate
 
@@ -22,71 +35,39 @@ Worktree는 서로 다른 미병합 branch를 실제로 동시에 작업할 때�
 - 잠금 FD는 자식에 상속되고 명시적으로 unlock하지 않는다. 강제 종료 후 자식이 남는 경우와 실제 Gradle daemon의 보장 한계, 구버전 혼용·용량 제한은 [Gradle 잠금 운영 안내](.agents/docs/gradle-lock.md)를 따른다.
 - Admin·Frontend 개발을 위한 장기 실행 Backend 서버는 `gradle-safe bootRun`으로 띄우지 않는다. `.agents/bin/dev-server`로 lock 안에서 executable JAR만 빌드한 뒤, lock 밖의 Java process로 실행한다.
 
-## Entry point
-
-요청의 단계에 맞는 launcher를 계획과 편집보다 먼저 실행한다.
+## 단계
 
 ```bash
-.agents/bin/workflow design
-.agents/bin/workflow implement
-.agents/bin/workflow test
-.agents/bin/workflow review
-.agents/bin/workflow inspect
+.agents/bin/workflow plan      # 범위·계약 확인, plan 작성
+.agents/bin/workflow build     # 구현과 변경 범위 테스트
+.agents/bin/workflow deliver   # 리뷰, 화면 증거, commit·push·PR
 .agents/bin/workflow harness-maintenance
 ```
 
-Launcher가 출력한 workflow file, state, approval gate, validation 책임을 현재 실행 계약으로 사용한다. Workflow 시작과 재개 시 `.agents/bin/workflow check`, 편집 직전 `guard edit`, commit·push·PR 직전 `guard commit`을 실행한다.
+각 단계 문서(`.agents/workflows/<단계>.md`)를 시작할 때 읽는다. plan은 `.agents/local/plan.md`(git 추적 안 함)에 둔다.
 
-## Workflow map
+## 승인
 
-- `design`: parent 설계를 merge-safe child PR slice로 나누고 issue-specific plan을 기록한다. 사용자 착수·범위 결정과 위임된 내부 plan 판단을 구분한다.
-- `implement`: 승인된 범위 안의 strategy와 coding step을 만두가 판단하고 출처·actor를 기록한다. 각 step의 guard, focused validation, 완료 시 승인 만료와 최종 implementation self-audit은 유지한다. 같은 범위의 내부 단계마다 사용자 재승인을 기다리지 않는다.
-- `test`: 실제 diff와 위험을 독립적으로 분석해 PR-slice test matrix를 작성·실행한다.
-- `review`: 코드 정확성, 책임 응집도·분리, Mate 계층 규칙, 보안, 테스트 검증 무결성을 필수 Skill로 독립 검토한다.
-- `inspect`: 변경 경로와 위험에 맞는 pre-PR final QC를 수행한다. 장기 문서 갱신이 필요하면 QC 통과 뒤 같은 Linear issue 안에서 `mate-docs`를 바로 갱신하고, 최종 diff를 비개발자도 확인할 수 있는 ELI5 HTML과 개발자 인수 요약으로 제공한 뒤 PR decision document와 commit·push·PR 승인 gate를 담당한다.
-- `harness-maintenance`: 사용자 승인 아래 `AGENTS.md`, `.agents/**`, `.github/workflows/harness-ci.yml`만 변경하며 제품 경로가 섞이면 실패한다.
+- 사용자는 착수 범위(Plane 이슈·작업 지시서)와 merge를 결정한다.
+- 승인된 범위 안의 설계 세부, 구현 단계, 테스트, 리뷰 반영, commit·push·PR은 단계별 승인 없이 진행한다.
+- 범위·요구사항이 바뀌거나 코드로 답할 수 없는 결정이 생기면 그 결정만 모아 사용자에게 묻는다.
+- merge, 배포, 실제 데이터 변경, 비밀정보·권한·보안 설정은 사용자 승인 없이 하지 않는다.
 
-## Delivery state
+## 화면 증거
 
-```text
-Ready
-→ In Progress: implement / test / review / inspect
-→ In Review: PR created
-→ Ready to Merge: clean CI + user final diff check
-→ Done: merge confirmed
-```
+백엔드 변경도 사용자가 눈으로 확인할 수 있는 증거를 PR마다 남긴다.
 
-## Project rules
+- 임시 프론트(`mate-web-reference`) 화면을 변경된 백엔드에 연결해 캡처하거나 녹화한다. 증빙용 로그인은 테스트 코드의 합성 로그인을 쓰고 실제 계정·토큰은 쓰지 않는다.
+- 캡처는 해당 Plane 이슈에 첨부하고, 같은 이슈에 댓글로 시나리오, 기대 → 실제 결과, 근거(요청·응답, 테스트 결과)를 남긴다. PR 본문에는 그 이슈 링크를 넣는다.
+- 증거 manifest는 `build/reports/pr-evidence/<key>.json`이며 `guard commit`이 검사한다. 형식은 `.agents/workflows/deliver.md`를 따른다.
+- 화면으로 보여 줄 수 없으면 `mode: unavailable`과 실제 사유, 대체 검증을 남기고 PR 본문에 화면 미검증을 밝힌다. 하네스·문서 변경은 `unavailable`이 기본이다.
 
-- 현재 상태와 범위는 Linear child issue의 `goal`, `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 기준으로 판단한다.
-- Mate workspace의 다른 repository는 API·DTO·데이터 흐름 확인에 필요한 파일만 cross-repo read-only로 참조할 수 있다.
-- 파일 수정·생성·삭제·포맷은 현재 repository/worktree의 승인된 범위에서만 수행하고, 제품 cross-repo 변경은 해당 repository의 별도 Linear slice로 분리한다. 단, inspect의 Wiki Update Check가 `UPDATE_REQUIRED`이고 final QC가 통과했다면 별도 문서 issue를 만들지 않고 현재 Linear issue를 근거로 `../mate-docs/llms.md` 또는 `../mate-docs/docs/**`만 직접 갱신한다. 문서 commit과 PR은 `mate-docs` 저장소에 분리한다.
-- 연동 검증에 필요한 로컬 의존 서비스는 해당 repository의 공식 launcher로 실행할 수 있다. Backend는 `.agents/bin/dev-server`를 사용하며, launcher가 만드는 build artifact와 local 개발 DB 변경만 실행 부수효과로 허용한다.
-- 참조 repository에서 임의 build·test·dependency 설치·format 명령은 실행하지 않는다. 기존 로컬 서비스를 우선 사용하고, 현재 작업이 직접 시작한 process만 종료하며 사용자가 시작한 process는 종료하지 않는다.
-- 공유 장기 맥락은 `../mate-docs/llms.md`에서 필요한 문서 하나를 골라 읽는다.
-- 컨텍스트는 branch/issue key, plan metadata, diff stat, path-scoped diff 순서로 펼친다.
-- Backend 코드는 `mate-api` 아래에 있으며 Gradle 검증도 해당 디렉터리에서 수행한다.
-- 현재 child issue 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
-- 비밀값, 실제 환경값, access token, private payload를 읽거나 출력하거나 파일·로그·commit에 기록하지 않는다.
-- 장기 문서 갱신 여부는 inspect만 최종 판정한다. `../mate-docs/llms.md`와 `../mate-docs/docs/engineering/documentation.md`의 Wiki Update Check를 적용하며 기본값은 `NOT_REQUIRED`다.
-- 구현 완료 보고 전 승인 계약과 최종 diff를 `PASS`, `FAIL`, `N/A + 근거`로 대조하며, 미해결 `FAIL`이 있으면 test workflow로 인계하지 않는다.
-- 브랜치와 PR 제목은 Linear child key를 포함한다.
-- PR은 child에 `Fixes MAT-child`, parent에 `Refs MAT-parent`를 사용한다.
-- 승인된 범위의 commit·push·draft PR 준비는 위임 근거를 기록하고 진행한다. PR 최종 승인·merge는 사용자가 결정하며, 다른 외부 상태 변경을 이 위임으로 허용하지 않는다.
-- 사용자 설명은 실제 데이터 흐름과 한국어 의미를 먼저 전달한다.
+## 프로젝트 규칙
 
-## 2026-11-17 workflow evidence
-
-승인 위임의 적용·승인 출처·거절 대응은 `.agents/docs/delegated-approval.md`를 따른다. PR 결과 시각 증거는 목표다. 캡처 수단이 없으면 `unavailable` 사유와 실제 대체 검증을 기록하고 개발·commit·draft PR을 계속한다. 화면을 검증했다고 표현하지 않는다. 기존 worktree의 하네스가 다르면 승인 명령을 재시도하지 말고 차이를 먼저 보고한다.
-
-## 승인 주체의 단일 계약
-
-승인 주체, 내부 단계 위임, 사용자 PR 최종 결정 및 플랫폼 경계는 [승인 위임 계약](.agents/docs/delegated-approval.md)을 단일 원본으로 따른다. 이 계약은 기존 workflow·skill의 반복 사용자 승인 문구보다 우선하며 기술적 guard와 검증 기준을 바꾸지 않는다.
-
-## 작업 지속과 추적 도구 장애 (2026-11-17 최신)
-
-사용자가 승인한 범위의 작업은 내부 절차나 도구 가용성 때문에 불필요하게 멈추지 않는다. Linear 생성 한도/장애 시 plan의 `task_key: TASK-YYYYMMDD-slug`와 해당 key를 포함한 branch로 추적하고, tracker가 복구되면 연결한다. 기존 이슈를 완료/재개하거나 가짜 issue key를 발급하지 않는다. 캡처 불가는 대체 검증과 한계 보고로 처리한다. 필요한 업무 범위 결정·실제 플랫폼 필수 승인·보안/개인정보 보호와 사용자 PR 리뷰는 유지한다. 플랫폼이 명시 거절한 MAT-290 승인 명령을 이 변경으로 우회하거나 재시도하지 않는다.
-
-## 사용자에게 설명하는 산출물
-
-상훈님이 읽는 PR, Linear/Plane 이슈, 보고서는 `.agents/docs/user-explanation.md`를 따른다. `explain-like-my-blog` 원본과 필요한 reference를 실제로 읽고 적용하며, 미설치·접근 불가라면 실행했다고 표현하지 않는다. 결과와 전후 변화부터 설명하고 이유·동작·검증/미검증 및 가능한 실제 캡처를 연결한다. 이관하는 제3자 원문은 보존하고 설명은 별도 구획에 둔다. 기존 ELI5 HTML은 별도 산출물이며 해당 스킬과 동일한 것으로 취급하지 않는다.
+- 코드 규칙은 `.agents/rules/`를 따른다. Backend 코드는 `mate-api` 아래에 있다.
+- 다른 Mate 저장소는 API·DTO·데이터 흐름 확인에 필요한 파일만 읽는다. 단, 화면 증거를 위한 `mate-web-reference` 변경은 그 저장소의 별도 branch·PR로 한다. `mate-frontend`는 수정하지 않는다.
+- 현재 작업 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
+- 비밀값, 실제 환경값, access token, private payload를 읽거나 출력하거나 기록하지 않는다.
+- 장기 문서 갱신이 필요하면 `../mate-docs/llms.md`에서 관련 문서를 찾아 `mate-docs` 저장소의 별도 PR로 갱신한다. 기본은 갱신하지 않음이다.
+- branch와 PR 제목에는 Plane key(`MATEP-n`) 또는 task key를 넣는다. PR 본문에는 Plane 이슈 링크를 넣는다.
+- 사용자에게 하는 설명은 결과와 전후 변화를 먼저, 실제 데이터 흐름과 근거를 그다음에 쓴다(`.agents/docs/user-explanation.md`).
