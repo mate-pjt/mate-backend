@@ -137,6 +137,24 @@ class AccountBidNoticeAlertControllerTest {
     }
 
     @Test
+    fun `managed list without category requests every category and returns item categories`() {
+        authenticate()
+        doAnswer { pageResult().copy(category = null) }.`when`(useCase).getPage(anyPageQuery())
+
+        mockMvc
+            .perform(get("/api/v1/me/bid-notice-alerts").authorized())
+            .andExpect(status().isOk)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.data.category").value(org.hamcrest.Matchers.nullValue()))
+            .andExpect(jsonPath("$.data.content[0].category").value("RESULT_COMPLETED"))
+            .andExpect(jsonPath("$.data.counts.total").value(4))
+
+        val captor = ArgumentCaptor.forClass(AccountBidNoticeAlertPageQuery::class.java)
+        verify(useCase).getPage(captor.capture() ?: pageQueryPlaceholder())
+        assertThat(captor.value).isEqualTo(AccountBidNoticeAlertPageQuery(PRINCIPAL.accountId, null, 0, 20))
+    }
+
+    @Test
     fun `only activate returns not found while status and deactivate converge unavailable notice to inactive`() {
         authenticate()
         doAnswer { throw MateException(GlobalErrorCode.RESOURCE_NOT_FOUND) }

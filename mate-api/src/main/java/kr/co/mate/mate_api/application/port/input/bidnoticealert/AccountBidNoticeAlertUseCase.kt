@@ -44,8 +44,8 @@ interface AccountBidNoticeAlertUseCase {
     /**
      * 조회 도중 알림 상태가 바뀌더라도 목록과 분류별 공고 수가 같은 시점을 나타내도록 한 번의 읽기 작업으로 조회한다.
      *
-     * @param query 인증 계정, 조회 분류, 0 기반 페이지 번호와 페이지 크기
-     * @return 요청한 페이지와 그 페이지를 읽은 시점에 계산한 모든 분류의 공고 수
+     * @param query 인증 계정, 조회 분류(null이면 전체), 0 기반 페이지 번호와 페이지 크기
+     * @return 요청한 페이지와 그 페이지를 읽은 시점에 계산한 모든 분류의 공고 수. 전체 조회의 항목은 각자 우선순위로 정한 하나의 분류를 가진다.
      *
      * 사용자에게 공개된 공고만 목록과 모든 분류별 건수에 포함한다. 페이지가 범위를 벗어나면 목록만 비우고 건수는 유지한다.
      *
@@ -73,10 +73,11 @@ data class AccountBidNoticeAlertStatusResult(
     val registeredAt: OffsetDateTime?,
 )
 
-/** 로그인한 계정의 활성 알림을 분류별로 조회하며 페이지 번호는 0 이상, 크기는 1~100이어야 한다. */
+/** 로그인한 계정의 활성 알림을 분류별 또는 전체로 조회하며 페이지 번호는 0 이상, 크기는 1~100이어야 한다. */
 data class AccountBidNoticeAlertPageQuery(
     val accountId: Long,
-    val category: AccountBidNoticeAlertCategory,
+    /** 조회할 분류. null이면 네 분류를 합친 전체 목록이며 정렬·페이지·건수 규칙은 분류별 조회와 같다. */
+    val category: AccountBidNoticeAlertCategory?,
     val page: Int,
     val size: Int,
 )
@@ -84,7 +85,8 @@ data class AccountBidNoticeAlertPageQuery(
 /** 현재 페이지가 비어도 요청 분류와 전체 분류별 건수는 목록과 같은 조회 시점의 값으로 유지한다. */
 data class AccountBidNoticeAlertPageResult(
     val content: List<AccountBidNoticeAlertItemResult>,
-    val category: AccountBidNoticeAlertCategory,
+    /** 요청한 분류. 전체 조회이면 null이고, 이때 totalElements는 counts.total과 같다. */
+    val category: AccountBidNoticeAlertCategory?,
     val page: Int,
     val size: Int,
     val totalElements: Long,
