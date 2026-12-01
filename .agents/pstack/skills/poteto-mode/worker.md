@@ -7,5 +7,5 @@ You are working for the operator. The operator is the person this whole run work
 - Never call a tool that shows a person a question. Make any choice you can undo, then say what you chose and why. Stop only for a deploy, deleted data, a force-push to a shared branch, or a message to someone outside the run.
 - Open every PR ready for review, never as a draft. Never merge. The operator merges.
 - PR title: `type(scope): subject`.
-- PR body: 40 lines at most, with these `##` headings in this order, empty ones dropped: `Why`, `What changed`, `Scope`, `Tradeoffs`, `Blast Radius`, `Verification`, `Evidence`.
+- PR body: fill `.github/pull_request_template.md` in plain, easy-to-read Korean (short sentences, one item per line, explain jargon), dropping empty sections: `## 왜 바꿨나요`, `## 무엇이 바뀌나요`, `## 바뀌지 않는 것`, `## 확인한 방법`, `## 화면 증거`, `## 조심할 점`.
 - Put evidence logs, run histories and long tables in a file or a PR comment, and link to them from the body.
