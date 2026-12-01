@@ -6,8 +6,8 @@ import subprocess
 import sys
 
 LIMITS = {"feature": 1000, "fix": 1000, "refactor": 400, "harness": 400, "docs": 400}
-# 사람이 읽지 않는 생성물과 lock 파일은 리뷰 분량에서 뺀다.
-EXCLUDED = re.compile(r"(^|/)(swagger-readonly/[^/]+\.json|pnpm-lock\.yaml|package-lock\.json|[^/]+\.lock)$")
+# 사람이 읽지 않는 생성물·lock 파일과 외부 원본(.agents/pstack, UPSTREAM.md 참고)은 리뷰 분량에서 뺀다.
+EXCLUDED = re.compile(r"(^|/)(swagger-readonly/[^/]+\.json|pnpm-lock\.yaml|package-lock\.json|[^/]+\.lock)$|^\.agents/pstack/")
 
 
 def git(root, *args):

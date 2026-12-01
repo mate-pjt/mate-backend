@@ -23,8 +23,8 @@
 ## 실행 책임
 
 ```text
-build      구현 단계마다 관련 테스트 클래스
-deliver    변경·추가한 테스트 클래스 + ArchitectureTest + ktlintCheck
+구현 중    단계마다 관련 테스트 클래스
+PR 전      변경·추가한 테스트 클래스 + ArchitectureTest + ktlintCheck
 PR CI      mate-api 변경은 full Gradle QC, harness 변경은 workflow 회귀 테스트와 shell QC
 ```
 
@@ -50,4 +50,4 @@ Kotlin compile OOM을 진단할 때는 Gradle JVM과 Kotlin compiler daemon을 �
 - 핵심 위험은 반례, 경계값, 실패 경로와 연결한다.
 - 외부 재처리, 권한, 데이터 손상, 조용한 실패를 변경 범위에 맞게 확인한다.
 - 커버리지는 검증 공백을 찾는 진단 신호로 사용한다.
-- coverage 설정 변경은 숨겨지는 code와 근거를 deliver 리뷰에서 확인한다.
+- coverage 설정 변경은 숨겨지는 code와 근거를 PR 전 리뷰에서 확인한다.

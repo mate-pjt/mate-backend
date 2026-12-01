@@ -4,13 +4,13 @@
 
 - Plane 이슈(또는 task key) 하나는 repository 하나, branch 하나, PR 하나다.
 - PR은 단독 merge, test, review, revert 가능한 최소 단위이며 `AGENTS.md`의 PR 크기 상한을 지킨다.
-- 단계는 plan → build → deliver이며 각 문서는 `.agents/workflows/`에 있다.
+- 작업 방식은 pstack 플레이북(`.agents/pstack/skills/poteto-mode/`)이다.
 
-## 단계 책임
+## 책임
 
-- Plan: 이미 있는 기능인지, 요청이 코드와 맞는지 확인하고 범위·계약·PR 분할·증거 시나리오를 정한다.
-- Build: plan대로 작게 구현하고 관련 테스트를 통과시킨다.
-- Deliver: 실제 diff 리뷰, 변경 범위 로컬 검사, 화면 증거, commit·push·PR을 한다.
+- 시작 전: 이미 있는 기능인지, 요청이 코드와 맞는지 확인한다. 맞지 않으면 근거와 함께 보고한다.
+- 구현: 플레이북대로 작게 구현하고 관련 테스트를 통과시킨다.
+- PR 전: 실제 diff 리뷰(구현 맥락 없는 서브에이전트), 변경 범위 로컬 검사, 화면 증거(`.agents/docs/evidence.md`).
 - PR CI는 전체 검증, 사용자는 최종 diff 확인과 merge를 담당한다.
 
 ## 복구

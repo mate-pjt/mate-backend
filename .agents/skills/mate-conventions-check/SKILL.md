@@ -9,12 +9,12 @@ Use this skill as the local constitution gate for Mate backend work.
 
 ## Workflow
 
-1. Confirm the active workflow ran `.agents/bin/refresh-rules`; run it again at a workflow or session transition.
+1. Run `.agents/bin/refresh-rules` once per session if you have not.
 2. Identify which layers were touched.
 3. Check the relevant rules first, then broaden when the change crosses boundaries.
 4. Use the current `.agents/rules` files as the project authority.
 5. Report pass/fail by layer with concrete file references.
-6. If a violation needs code changes, follow the active workflow's edit approval gate.
+6. Fix violations inside the current PR's scope; report the rest.
 
 ## Core Checks
 

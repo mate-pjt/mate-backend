@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""workflow 단계 기록, branch·plan key 대조, PR 크기 상한, 증거 manifest 검사를 격리된 임시 저장소에서 확인한다."""
+"""workflow 플레이북 기록, branch·plan key 대조, PR 크기 상한, 증거 manifest, Drive 업로드 스크립트를 격리된 임시 저장소에서 확인한다."""
 import hashlib
 import importlib.util
 import json
@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)
     repo = tmp / "repo"
     (repo / ".agents/bin").mkdir(parents=True)
-    for name in ("workflow", "pr-size.py", "pr-evidence.py"):
+    for name in ("workflow", "pr-size.py", "pr-evidence.py", "evidence-upload"):
         shutil.copy2(SRC / ".agents/bin" / name, repo / ".agents/bin" / name)
     (repo / "src").mkdir()
     (repo / "src/App.kt").write_text("fun main() {}\n")
@@ -54,22 +54,24 @@ with tempfile.TemporaryDirectory() as tmp:
             alternative_validation=[dict(command="unit", result="PASS", log_path=str(log),
                                          sha256=hashlib.sha256(log.read_bytes()).hexdigest())])))
 
-    # 단계 없이 check하면 실패하고, plan 단계는 plan 파일 없이도 시작된다.
+    # 플레이북 없이 check하면 실패하고, 읽기 전용 플레이북은 plan 파일 없이도 시작된다.
     call("check", ok=False)
-    call("plan")
+    call("investigation")
     call("check")
+    call("guard", "commit", ok=False)  # commit guard는 코드 플레이북에서만 쓴다.
+    call("multi-phase-plan")
+    call("check")
+    call("deliver", ok=False)  # 없는 플레이북 이름은 거절한다.
 
-    # build는 plan key와 branch key가 같아야 한다.
-    call("build")
+    # 코드 플레이북은 plan key와 branch key가 같아야 한다.
+    call("feature")
     call("check", ok=False)
     plan.write_text("task_key: TASK-20261201-other\npr_type: feature\n")
     call("check", ok=False)
     plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\n")
     call("check")
-    call("guard", "commit", ok=False)  # deliver 단계에서만 commit guard를 쓴다.
 
-    # deliver: 증거가 없으면 실패, 변경과 맞는 증거가 있으면 통과, 변경 후 옛 증거는 실패.
-    call("deliver")
+    # 증거가 없으면 실패, 변경과 맞는 증거가 있으면 통과, 변경 후 옛 증거는 실패.
     (repo / "src/Feature.kt").write_text("val x = 1\n" * 50)
     call("guard", "commit", ok=False)
     write_evidence()
@@ -91,6 +93,23 @@ with tempfile.TemporaryDirectory() as tmp:
     write_evidence()
     call("guard", "commit")
 
+    # pr_type을 생략하면 플레이북 기준 상한을 쓴다(refactoring → 400줄).
+    call("refactoring")
+    plan.write_text("task_key: TASK-20261201-sample\n")
+    (repo / "src/Feature.kt").write_text("val x = 1\n" * 401)
+    write_evidence()
+    call("guard", "commit", ok=False)
+    call("feature")
+    call("guard", "commit")
+
+    # 외부 원본(.agents/pstack)은 세지 않는다.
+    (repo / "src/Feature.kt").write_text("val x = 1\n" * 10)
+    (repo / ".agents/pstack").mkdir()
+    (repo / ".agents/pstack/SKILL.md").write_text("upstream\n" * 3000)
+    write_evidence()
+    call("guard", "commit")
+    shutil.rmtree(repo / ".agents/pstack")
+
     # 생성 파일과 lock 파일은 세지 않는다.
     (repo / "src/swagger-readonly").mkdir()
     (repo / "src/swagger-readonly/app.json").write_text("{}\n" * 5000)
@@ -106,12 +125,37 @@ with tempfile.TemporaryDirectory() as tmp:
     call("check")
 
     # Plane key도 plan 식별자로 쓸 수 있다.
-    call("build")
+    call("bug-fix")
     plan.write_text("plane_issue: MATEP-290\npr_type: fix\n")
     env["MATE_WORKFLOW_BRANCH_NAME"] = "codex/MATEP-290-import-company"
     call("check")
     env["MATE_WORKFLOW_BRANCH_NAME"] = "codex/MATEP-291-other"
     call("check", ok=False)
 
+    # evidence-upload: 가짜 rclone으로 key 폴더에 올리고 파일별 경로·sha256·Drive 링크를 출력한다.
+    fake = tmp / "fake-rclone"
+    store = tmp / "drive"
+    fake.write_text(f'''#!/usr/bin/env python3
+import json, os, shutil, sys
+store = {str(store)!r}
+cmd, args = sys.argv[1], sys.argv[2:]
+def local(remote): return os.path.join(store, remote.split(":", 1)[1])
+if cmd == "copyto":
+    os.makedirs(os.path.dirname(local(args[1])), exist_ok=True); shutil.copyfile(args[0], local(args[1]))
+elif cmd == "lsjson":
+    print(json.dumps([dict(Name=n, ID="id-" + n) for n in sorted(os.listdir(local(args[0])))]))
+''')
+    fake.chmod(0o755)
+    shot = tmp / "shot.png"
+    shot.write_bytes(b"png-bytes")
+    up_env = dict(env, MATE_EVIDENCE_RCLONE=str(fake), MATE_EVIDENCE_REMOTE="fake:mate-evidence")
+    out = subprocess.run([str(repo / ".agents/bin/evidence-upload"), "MATEP-290", str(shot)], env=up_env, capture_output=True, text=True, check=True).stdout
+    path, digest, url = out.strip().split("\t")
+    assert path == str(shot) and digest == hashlib.sha256(b"png-bytes").hexdigest(), out
+    assert url == "https://drive.google.com/file/d/id-shot.png/view", out
+    assert len(list(store.glob("mate-evidence/MATEP-290/*/shot.png"))) == 1
+    bad = subprocess.run([str(repo / ".agents/bin/evidence-upload"), "not-a-key", str(shot)], env=up_env, capture_output=True, text=True)
+    assert bad.returncode != 0
+
 subprocess.run([sys.executable, "-B", str(SRC / ".agents/bin/pr-evidence-test.py")], check=True)
-print("Workflow regressions passed: stages, plan/branch key, PR size limits and evidence checks.")
+print("Workflow regressions passed: playbooks, plan/branch key, PR size limits, evidence checks and Drive upload.")

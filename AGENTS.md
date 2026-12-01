@@ -35,16 +35,34 @@ PR은 독립적으로 merge, test, review, revert 가능한 최소 단위다. �
 - 잠금 FD는 자식에 상속되고 명시적으로 unlock하지 않는다. 강제 종료 후 자식이 남는 경우와 실제 Gradle daemon의 보장 한계, 구버전 혼용·용량 제한은 [Gradle 잠금 운영 안내](.agents/docs/gradle-lock.md)를 따른다.
 - Admin·Frontend 개발을 위한 장기 실행 Backend 서버는 `gradle-safe bootRun`으로 띄우지 않는다. `.agents/bin/dev-server`로 lock 안에서 executable JAR만 빌드한 뒤, lock 밖의 Java process로 실행한다.
 
-## 단계
+## 작업 방식: pstack
+
+작업은 pstack(`.agents/pstack/`, Claude Code용으로 수정한 원본 일부)을 따른다.
+
+1. `.agents/pstack/skills/poteto-mode/SKILL.md`를 먼저 읽는다.
+2. 작업에 맞는 플레이북을 고르고 기록한다.
 
 ```bash
-.agents/bin/workflow plan      # 범위·계약 확인, plan 작성
-.agents/bin/workflow build     # 구현과 변경 범위 테스트
-.agents/bin/workflow deliver   # 리뷰, 화면 증거, commit·push·PR
+.agents/bin/workflow feature            # 새 기능
+.agents/bin/workflow bug-fix            # 버그 수정
+.agents/bin/workflow refactoring        # 동작을 바꾸지 않는 구조 변경
+.agents/bin/workflow perf-issue         # 성능
+.agents/bin/workflow investigation      # 읽기 전용 조사
+.agents/bin/workflow multi-phase-plan   # 여러 PR로 나눌 큰 작업의 계획
 .agents/bin/workflow harness-maintenance
 ```
 
-각 단계 문서(`.agents/workflows/<단계>.md`)를 시작할 때 읽는다. plan은 `.agents/local/plan.md`(git 추적 안 함)에 둔다.
+3. 플레이북 단계를 따른다. 코드 플레이북은 `.agents/local/plan.md`(git 추적 안 함)에 key와 `pr_type`을 둔다.
+
+```text
+plane_issue: MATEP-n            # 또는 task_key: TASK-YYYYMMDD-slug
+pr_type: feature                # feature | fix | refactor | harness | docs (생략하면 플레이북 기준)
+size_exception:                 # 상한을 넘길 때만 이유
+```
+
+4. 마지막은 pstack의 Opening a PR이다. commit 전 `.agents/bin/workflow guard commit`을 통과한다.
+
+Mate 전용 스킬은 `.agents/skills/`에 있다(API 설계, Mate 규칙 점검, 보안, Spring 테스트). pstack과 이 문서가 충돌하면 이 문서를 따른다.
 
 ## 승인
 
@@ -58,8 +76,8 @@ PR은 독립적으로 merge, test, review, revert 가능한 최소 단위다. �
 백엔드 변경도 사용자가 눈으로 확인할 수 있는 증거를 PR마다 남긴다.
 
 - 임시 프론트(`mate-web-reference`) 화면을 변경된 백엔드에 연결해 캡처하거나 녹화한다. 증빙용 로그인은 테스트 코드의 합성 로그인을 쓰고 실제 계정·토큰은 쓰지 않는다.
-- 캡처는 해당 Plane 이슈에 첨부하고, 같은 이슈에 댓글로 시나리오, 기대 → 실제 결과, 근거(요청·응답, 테스트 결과)를 남긴다. PR 본문에는 그 이슈 링크를 넣는다.
-- 증거 manifest는 `build/reports/pr-evidence/<key>.json`이며 `guard commit`이 검사한다. 형식은 `.agents/workflows/deliver.md`를 따른다.
+- 캡처는 공유 Google Drive 폴더에 올리고(`.agents/bin/evidence-upload`), Plane 이슈 댓글과 PR 본문에는 링크만 둔다. 댓글에는 시나리오, 기대 → 실제 결과, 근거(요청·응답, 테스트 결과)를 쓴다.
+- 흐름과 manifest 형식은 `.agents/docs/evidence.md`를 따른다. `guard commit`이 manifest를 검사한다.
 - 화면으로 보여 줄 수 없으면 `mode: unavailable`과 실제 사유, 대체 검증을 남기고 PR 본문에 화면 미검증을 밝힌다. 하네스·문서 변경은 `unavailable`이 기본이다.
 
 ## 프로젝트 규칙
