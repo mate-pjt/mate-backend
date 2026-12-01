@@ -98,6 +98,15 @@ with tempfile.TemporaryDirectory() as tmp:
     write_evidence()
     call("guard", "commit")
     git(repo, "checkout", "-q", "--", "src/Legacy.kt")
+    # plan 주석: 템플릿 그대로의 size_exception('# ...')은 예외가 아니고, '#149'처럼 붙은 '#'은 사유로 보존한다.
+    (repo / "src/Feature.kt").write_text("val x = 1\n" * 401)
+    write_evidence()
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: refactor  # 주석\nsize_exception:   # 상한을 넘길 때만 이유\n")
+    call("guard", "commit", ok=False)
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: refactor  # 주석\nsize_exception: #149와 겹치는 작업\n")
+    call("guard", "commit")
+    (repo / "src/Feature.kt").write_text("val x = 1\n" * 399)
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: refactor\n")
 
     # pr_type을 생략하면 플레이북 기준 상한을 쓴다(refactoring → 400줄).
     call("refactoring")

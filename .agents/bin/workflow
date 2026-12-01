@@ -25,11 +25,9 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 plan_value() {
   [[ -f "$PLAN_FILE" ]] || return 0
-  local value
-  value="$(sed -n "s/^$1:[[:space:]]*//p" "$PLAN_FILE" | head -n 1 | tr -d '\r')"
-  # size_exception은 자유 서술이라 '#'(예: PR 번호)을 보존한다. 나머지 필드만 공백 뒤 주석을 지운다.
-  [[ "$1" == size_exception ]] || value="$(printf '%s' "$value" | sed 's/[[:space:]]#.*$//')"
-  printf '%s\n' "$value" | sed 's/[[:space:]]*$//'
+  # 주석은 값 맨 앞이나 공백 뒤의 '# '(# 다음 공백)부터다. '#149'처럼 붙은 '#'은 값으로 보존한다.
+  sed -n "s/^$1:[[:space:]]*//p" "$PLAN_FILE" | head -n 1 | tr -d '\r' \
+    | sed -E 's/(^|[[:space:]])#[[:space:]].*$//; s/[[:space:]]+$//'
 }
 
 # plan의 Plane key(MATEP-n) 또는 task key(TASK-YYYYMMDD-slug)를 작업 식별자로 쓴다.
