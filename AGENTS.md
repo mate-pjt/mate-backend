@@ -56,7 +56,7 @@ pr_type: feature                # feature | fix | refactor | harness | docs (생
 size_exception:                 # 상한을 넘길 때만 이유
 ```
 
-4. 마지막은 pstack의 Opening a PR이다. commit 전 `.agents/bin/workflow guard commit`을 통과한다. PR 본문은 pstack의 영문 제목 대신 `.github/pull_request_template.md` 틀(왜 바꿨나요 / 무엇이 바뀌나요 / 바뀌지 않는 것 / 확인한 방법 / 화면 증거 / 조심할 점)을 쉬운 해요체로 채운다.
+4. 마지막은 pstack의 Opening a PR이다. commit 전 `.agents/bin/workflow guard commit`을 통과한다. PR 본문은 pstack의 영문 제목 대신 `.github/pull_request_template.md` 틀(왜 바꿨나요 / 무엇이 바뀌나요 / 바뀌지 않는 것 / 확인한 방법 / 화면 증거 / 조심할 점)로, 짧은 문장과 항목으로 나눠 읽기 쉽게 채운다.
 
 Mate 전용 스킬은 `.agents/skills/`에 있다(API 설계, Mate 규칙 점검, 보안, Spring 테스트). pstack과 이 문서가 충돌하면 이 문서를 따른다.
 
