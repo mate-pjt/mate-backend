@@ -268,6 +268,53 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
     }
 
     @Test
+    fun `managed list without category returns every category once in registration order with total counts`() {
+        val general = insertBidNotice("ALL-GENERAL", "NORMAL", NOW.minusDays(1), NOW.plusDays(1))
+        val corrected = insertBidNotice("ALL-CORRECTED", "MODIFIED", NOW.minusDays(1), NOW.plusDays(1))
+        val correctedButClosed = insertBidNotice("ALL-CORRECTED-CLOSED", "REBID", NOW.minusDays(2), NOW.minusMinutes(1))
+        val cancelledWithResult = insertBidNotice("ALL-RESULT", "CANCELLED", NOW.minusDays(2), NOW.minusDays(1))
+        jdbc.update(
+            "INSERT INTO bid_notice_results(bid_notice_id,bid_clsfc_no,rbid_no,result_status) VALUES (?,'1','001','OPENED')",
+            cancelledWithResult,
+        )
+        listOf(general, corrected, correctedButClosed, cancelledWithResult).forEachIndexed { index, id ->
+            alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, id, NOW.plusSeconds(index.toLong())))
+        }
+        val disabled = insertBidNotice("ALL-DISABLED", "NORMAL", NOW.minusHours(1), NOW.plusHours(1))
+        alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, disabled, NOW.plusMinutes(1)))
+        alerts.deactivate(DisableAccountBidNoticeAlertCommand(accountId, disabled, NOW.plusMinutes(2)))
+        val otherOwned = insertBidNotice("ALL-OTHER", "NORMAL", NOW.minusHours(1), NOW.plusHours(1))
+        alerts.activate(SaveAccountBidNoticeAlertCommand(otherAccountId, otherOwned, NOW.plusMinutes(3)))
+
+        val all = page(null)
+
+        assertThat(all.content.map { it.bidNoticeId }).containsExactly(cancelledWithResult, correctedButClosed, corrected, general)
+        assertThat(all.content.map { it.category }).containsExactly(
+            AccountBidNoticeAlertCategory.RESULT_COMPLETED,
+            AccountBidNoticeAlertCategory.CLOSED,
+            AccountBidNoticeAlertCategory.CORRECTED,
+            AccountBidNoticeAlertCategory.GENERAL,
+        )
+        assertThat(all.totalElements).isEqualTo(4)
+        assertThat(all.counts.total).isEqualTo(4)
+        assertThat(all.counts).isEqualTo(page(AccountBidNoticeAlertCategory.GENERAL).counts)
+        assertThat(page(null, page = 1, size = 3).content.map { it.bidNoticeId }).containsExactly(general)
+        assertThat(page(null, page = 2, size = 3).content).isEmpty()
+        assertThat(page(null, page = 2, size = 3).totalElements).isEqualTo(4)
+        assertThat(page(null, page = 2, size = 3).counts).isEqualTo(all.counts)
+        assertThat(page(AccountBidNoticeAlertCategory.CLOSED).content.single().category).isEqualTo(AccountBidNoticeAlertCategory.CLOSED)
+    }
+
+    @Test
+    fun `managed list without category orders same registration time by bid notice id descending`() {
+        val first = insertBidNotice("TIE-FIRST", "NORMAL", NOW.minusDays(1), NOW.plusDays(1))
+        val second = insertBidNotice("TIE-SECOND", "MODIFIED", NOW.minusDays(1), NOW.plusDays(1))
+        listOf(first, second).forEach { id -> alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, id, NOW)) }
+
+        assertThat(page(null).content.map { it.bidNoticeId }).containsExactly(second, first)
+    }
+
+    @Test
     fun `very large page and size never overflow into a negative database offset`() {
         alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, bidNoticeId, NOW))
 
@@ -278,7 +325,7 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
     }
 
     private fun page(
-        category: AccountBidNoticeAlertCategory,
+        category: AccountBidNoticeAlertCategory?,
         page: Int = 0,
         size: Int = 20,
     ) = managedList.findPage(AccountBidNoticeAlertPageReadQuery(accountId, category, page, size, NOW))

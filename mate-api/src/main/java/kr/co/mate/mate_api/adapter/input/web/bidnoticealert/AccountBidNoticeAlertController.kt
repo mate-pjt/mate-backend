@@ -83,10 +83,10 @@ class AccountBidNoticeAlertController(
         ok(useCase.getStatus(AccountBidNoticeAlertStatusQuery(principal.accountId, bidNoticeId)).toResponse())
 
     /**
-     * 인증 계정의 활성 공고 알림을 분류별로 조회한다.
+     * 인증 계정의 활성 공고 알림을 분류별 또는 전체로 조회한다.
      *
      * @param principal 알림을 소유한 인증 계정
-     * @param category 조회할 배타적 공고 분류
+     * @param category 조회할 배타적 공고 분류. 생략하면 네 분류를 합친 전체 목록이며 각 항목의 분류는 항목에 담긴다.
      * @param page 0부터 시작하는 페이지 번호
      * @param size 페이지당 항목 수. 1 이상 100 이하여야 한다.
      * @return 요청한 페이지와 동일한 조회 시점·DB snapshot에서 계산한 전체 분류별 공고 수
@@ -96,7 +96,7 @@ class AccountBidNoticeAlertController(
     @GetMapping("/api/v1/me/bid-notice-alerts", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getPage(
         @AuthenticationPrincipal principal: AccountPrincipal,
-        @RequestParam category: AccountBidNoticeAlertCategory,
+        @RequestParam(required = false) category: AccountBidNoticeAlertCategory?,
         @RequestParam(defaultValue = "0") @Min(0) page: Int,
         @RequestParam(defaultValue = "20") @Min(1) @Max(100) size: Int,
     ): ResponseEntity<CommonResponse<AccountBidNoticeAlertPageResponse>> =
@@ -115,7 +115,8 @@ data class AccountBidNoticeAlertStatusResponse(
 /** 요청 분류의 page와 고유 공고 수, 모든 분류 count를 같은 요청 시각과 DB snapshot 기준으로 제공한다. */
 data class AccountBidNoticeAlertPageResponse(
     val content: List<AccountBidNoticeAlertItemResponse>,
-    val category: AccountBidNoticeAlertCategory,
+    /** 요청한 분류. 분류를 생략한 전체 조회이면 null이다. */
+    val category: AccountBidNoticeAlertCategory?,
     val page: Int,
     val size: Int,
     val totalElements: Long,

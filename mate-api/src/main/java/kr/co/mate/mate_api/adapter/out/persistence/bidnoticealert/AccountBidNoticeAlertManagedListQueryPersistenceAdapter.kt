@@ -31,8 +31,10 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
     /**
      * 분류별 공고 수와 현재 페이지의 공고를 같은 조회 시점의 데이터로 계산한다.
      *
-     * @param query 계정, 분류, 페이지 정보와 공고 상태를 판정할 기준 시각
-     * @return 요청 분류의 페이지와 모든 분류의 고유 공고 수
+     * @param query 계정, 분류(null이면 전체), 페이지 정보와 공고 상태를 판정할 기준 시각
+     * @return 요청 분류(또는 전체)의 페이지와 모든 분류의 고유 공고 수
+     *
+     * 전체 조회는 분류 조건 없이 같은 정렬·페이지로 읽고, 항목 분류는 건수와 같은 배타 조건으로 계산해 한 공고가 한 번만 나온다.
      *
      * 페이지 시작 위치는 큰 정수로 계산해 숫자 범위를 넘지 않게 한다. 시작 위치가 전체 건수보다 크면 건수만 조회해
      * PostgreSQL이 처리할 수 없는 큰 페이지 번호도 빈 목록과 정확한 건수로 반환한다.
@@ -40,24 +42,27 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
     override fun findPage(query: AccountBidNoticeAlertPageReadQuery): AccountBidNoticeAlertPageReadModel {
         val categories = categoryConditions.conditions(query.requestedAt)
         val counts = countByCategory(query.accountId, categories)
-        val totalElements = counts.count(query.category)
+        val totalElements = query.category?.let { counts.count(it) } ?: counts.total
         val offset = query.page.toLong() * query.size.toLong()
         // 결과 범위를 벗어난 페이지는 시작 위치를 데이터베이스에 전달하지 않고 건수와 빈 목록만 반환한다.
         val content =
             if (offset >= totalElements) {
                 emptyList()
             } else {
-                findContent(query, requireNotNull(categories[query.category]), offset)
+                findContent(query, categories, offset)
             }
         return AccountBidNoticeAlertPageReadModel(content, totalElements, counts)
     }
 
+    /** 요청 분류가 있으면 그 조건으로, 없으면 분류 조건 없이 읽고 각 행의 분류를 배타 조건으로 계산한다. */
     private fun findContent(
         query: AccountBidNoticeAlertPageReadQuery,
-        category: Condition,
+        categories: Map<AccountBidNoticeAlertCategory, Condition>,
         offset: Long,
     ): List<AccountBidNoticeAlertItemReadModel> {
         val progressState = progressStateField(query.requestedAt)
+        val categoryField = categoryField(categories)
+        val categoryFilter = query.category?.let { requireNotNull(categories[it]) } ?: DSL.noCondition()
         return dsl
             .select(
                 BID_NOTICES.ID,
@@ -70,16 +75,32 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
                 BID_NOTICES.BID_END_DATE,
                 BID_NOTICES.OPEN_DATE,
                 ACCOUNT_BID_NOTICE_ALERTS.REGISTERED_AT,
+                categoryField,
             ).from(ACCOUNT_BID_NOTICE_ALERTS)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(ACCOUNT_BID_NOTICE_ALERTS.BID_NOTICE_ID))
             .where(activeListCondition(query.accountId))
-            .and(category)
+            .and(categoryFilter)
             .orderBy(ACCOUNT_BID_NOTICE_ALERTS.REGISTERED_AT.desc(), BID_NOTICES.ID.desc())
             .limit(query.size)
             .offset(offset)
-            .fetch { row -> row.toItem(query.category, progressState) }
+            .fetch { row -> row.toItem(categoryField, progressState) }
     }
+
+    /**
+     * 건수 계산과 같은 배타 조건으로 각 행의 분류 이름을 만든다.
+     * 조건이 서로 겹치지 않지만 도메인 우선순위(개찰 완료 > 마감·취소 > 정정·재입찰 > 일반) 순서로 비교해 의미를 드러낸다.
+     */
+    private fun categoryField(categories: Map<AccountBidNoticeAlertCategory, Condition>): Field<String> =
+        DSL
+            .case_()
+            .`when`(
+                requireNotNull(categories[AccountBidNoticeAlertCategory.RESULT_COMPLETED]),
+                AccountBidNoticeAlertCategory.RESULT_COMPLETED.name,
+            ).`when`(requireNotNull(categories[AccountBidNoticeAlertCategory.CLOSED]), AccountBidNoticeAlertCategory.CLOSED.name)
+            .`when`(requireNotNull(categories[AccountBidNoticeAlertCategory.CORRECTED]), AccountBidNoticeAlertCategory.CORRECTED.name)
+            .otherwise(AccountBidNoticeAlertCategory.GENERAL.name)
+            .`as`("alert_category")
 
     /** 네 분류의 공고 수를 한 번에 계산해 전체 합계와 현재 분류의 건수가 같은 시점을 가리키게 한다. */
     private fun countByCategory(
@@ -133,7 +154,7 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
             .and(publicationConditions.existsFor(BID_NOTICES.ID))
 
     private fun Record.toItem(
-        category: AccountBidNoticeAlertCategory,
+        category: Field<String>,
         progressState: Field<String>,
     ) = AccountBidNoticeAlertItemReadModel(
         bidNoticeId = requireNotNull(this[BID_NOTICES.ID]),
@@ -142,7 +163,7 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
         noticeName = requireNotNull(this[BID_NOTICES.NOTICE_NAME]),
         status = BidNoticeStatus.valueOf(requireNotNull(this[BID_NOTICES.STATUS])),
         progressState = BidNoticeProgressState.valueOf(requireNotNull(this[progressState])),
-        category = category,
+        category = AccountBidNoticeAlertCategory.valueOf(requireNotNull(this[category])),
         bidBeginAt = this[BID_NOTICES.BID_BEGIN_DATE],
         bidCloseAt = this[BID_NOTICES.BID_END_DATE],
         openAt = this[BID_NOTICES.OPEN_DATE],

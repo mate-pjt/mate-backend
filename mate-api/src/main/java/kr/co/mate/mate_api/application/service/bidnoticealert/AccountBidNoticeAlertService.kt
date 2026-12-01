@@ -98,8 +98,8 @@ class AccountBidNoticeAlertService(
      * 요청 시각을 한 번 확정하고 현재 페이지와 모든 분류별 건수를 같은 데이터베이스 조회 시점에서 조합한다.
      * 이렇게 해야 조회 도중 등록 상태가 바뀌어도 목록과 건수가 서로 다른 시점을 나타내지 않는다.
      *
-     * @param query 인증 계정, 조회 분류, 페이지 번호와 페이지 크기
-     * @return 요청 분류의 페이지와 같은 조회 시점에서 계산한 모든 분류의 공고 수
+     * @param query 인증 계정, 조회 분류(null이면 전체), 페이지 번호와 페이지 크기
+     * @return 요청 분류(또는 전체)의 페이지와 같은 조회 시점에서 계산한 모든 분류의 공고 수
      * @throws MateException 페이지·크기 또는 계정이 유효하지 않은 경우
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

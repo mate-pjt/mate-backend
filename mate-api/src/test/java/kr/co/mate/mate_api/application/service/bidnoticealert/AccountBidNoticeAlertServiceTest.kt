@@ -177,6 +177,21 @@ class AccountBidNoticeAlertServiceTest {
     }
 
     @Test
+    fun `page without category passes a null category and keeps it null in the result`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        val readQuery = AccountBidNoticeAlertPageReadQuery(ACCOUNT_ID, null, 0, 20, NOW)
+        `when`(managedList.findPage(readQuery)).thenReturn(
+            AccountBidNoticeAlertPageReadModel(emptyList(), 3, AccountBidNoticeAlertCategoryCountsReadModel(3, 1, 1, 1, 0)),
+        )
+
+        val result = service.getPage(AccountBidNoticeAlertPageQuery(ACCOUNT_ID, null, 0, 20))
+
+        assertThat(result.category).isNull()
+        assertThat(result.totalElements).isEqualTo(3)
+        verify(managedList).findPage(readQuery)
+    }
+
+    @Test
     fun `page keeps content and counts in a repeatable read transaction`() {
         val annotation =
             AccountBidNoticeAlertService::class.java
