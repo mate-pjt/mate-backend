@@ -232,6 +232,21 @@ class PersonalBidNoticeFilterServiceTest {
     }
 
     @Test
+    fun `확인한 회사 ID가 0 이하이면 회사를 잠그기 전에 잘못된 입력으로 거절한다`() {
+        val fixture = fixture(company = companySource(industryCodes = setOf("OWN")))
+
+        listOf(0L, -1L).forEach { confirmedCompanyId ->
+            val error =
+                assertThrows<MateException> {
+                    fixture.service.importCompany(ImportCompanyPersonalBidNoticeFilterCommand(ACCOUNT_ID, null, confirmedCompanyId))
+                }
+            assertThat(error.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
+        }
+        assertThat(fixture.lock.calls).isZero()
+        assertThat(fixture.snapshots.replaceCalls).isZero()
+    }
+
+    @Test
     fun `회사 없는 import는 snapshot을 변경하지 않고 CO001을 반환한다`() {
         val fixture = fixture()
 

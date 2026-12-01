@@ -73,6 +73,9 @@ class PersonalBidNoticeFilterService(
     @Transactional
     override fun importCompany(command: ImportCompanyPersonalBidNoticeFilterCommand): PersonalBidNoticeFilterResult {
         validateCommand(command.accountId, command.expectedVersion)
+        if (command.confirmedCompanyId != null && command.confirmedCompanyId <= 0L) {
+            invalidInput("confirmedCompanyId는 양수여야 합니다.")
+        }
         val hint = memberships.findActiveByAccountId(command.accountId) ?: companyNotFound()
         if (!companyLocks.lockCompany(hint.companyId)) companyNotFound()
 
