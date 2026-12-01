@@ -129,6 +129,12 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "src/Feature.kt").unlink()
     (repo / ".agents/bin/note.md").write_text("harness note\n")
     call("check")
+    # base가 앞서가도(다른 PR merge) 이 branch가 건드리지 않은 제품 파일 때문에 실패하지 않는다.
+    git(repo, "checkout", "-q", "base")
+    (repo / "src/App.kt").write_text("fun main() { println(1) }\n")
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-am", "dev moved")
+    git(repo, "checkout", "-q", "codex/TASK-20261201-sample")
+    call("check")
 
     # Plane key도 plan 식별자로 쓸 수 있다.
     call("bug-fix")
@@ -137,6 +143,17 @@ with tempfile.TemporaryDirectory() as tmp:
     call("check")
     env["MATE_WORKFLOW_BRANCH_NAME"] = "codex/MATEP-291-other"
     call("check", ok=False)
+    plan.write_text("plane_issue: MATEP-29\npr_type: fix\n")
+    env["MATE_WORKFLOW_BRANCH_NAME"] = "codex/MATEP-290-import-company"
+    call("check", ok=False)  # MATEP-29는 MATEP-290 branch와 다르다.
+    plan.write_text("plane_issue: MATEP-290   \npr_type: fix  # 주석\nsize_exception: #149와 겹치는 작업\n")
+    env["MATE_WORKFLOW_BRANCH_NAME"] = "codex/TASK-20261201-MATEP-290-import"
+    call("check")
+    # task key는 branch 마지막 경로와 정확히 같아야 한다.
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: fix\n")
+    env["MATE_WORKFLOW_BRANCH_NAME"] = "codex/TASK-20261201-sample-extra"
+    call("check", ok=False)
+    del env["MATE_WORKFLOW_BRANCH_NAME"]
 
     # evidence-upload: 가짜 rclone으로 key 폴더에 올리고 파일별 경로·sha256·Drive 링크를 출력한다.
     fake = tmp / "fake-rclone"

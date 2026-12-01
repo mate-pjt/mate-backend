@@ -25,7 +25,11 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 
 plan_value() {
   [[ -f "$PLAN_FILE" ]] || return 0
-  sed -n "s/^$1:[[:space:]]*//p" "$PLAN_FILE" | head -n 1 | sed 's/[[:space:]]*#.*$//' | tr -d '\r'
+  local value
+  value="$(sed -n "s/^$1:[[:space:]]*//p" "$PLAN_FILE" | head -n 1 | tr -d '\r')"
+  # size_exception은 자유 서술이라 '#'(예: PR 번호)을 보존한다. 나머지 필드만 공백 뒤 주석을 지운다.
+  [[ "$1" == size_exception ]] || value="$(printf '%s' "$value" | sed 's/[[:space:]]#.*$//')"
+  printf '%s\n' "$value" | sed 's/[[:space:]]*$//'
 }
 
 # plan의 Plane key(MATEP-n) 또는 task key(TASK-YYYYMMDD-slug)를 작업 식별자로 쓴다.
@@ -59,20 +63,28 @@ harness_path_allowed() {
 }
 
 validate_harness_diff() {
-  local path
+  local base changed untracked path
+  base="$(git -C "$ROOT_DIR" merge-base HEAD "$BASE_REF")" || die "base ref not found: $BASE_REF (git fetch origin)"
+  changed="$(git -C "$ROOT_DIR" diff --name-only "$base")" || die "git diff failed against $base"
+  untracked="$(git -C "$ROOT_DIR" ls-files --others --exclude-standard)" || die "git ls-files failed"
   while IFS= read -r path; do
     [[ -z "$path" ]] || harness_path_allowed "$path" || die "harness maintenance cannot change product path: $path"
-  done < <({ git -C "$ROOT_DIR" diff --name-only "$BASE_REF"; git -C "$ROOT_DIR" ls-files --others --exclude-standard; } | sort -u)
+  done < <(printf '%s\n%s\n' "$changed" "$untracked" | sort -u)
 }
 
 # plan이 key를 갖고 branch 이름이 같은 key를 포함하는지 확인한다.
 validate_plan_and_branch() {
   local key branch
-  [[ -f "$PLAN_FILE" ]] || die "plan not found: $PLAN_FILE (see .agents/workflows/plan.md)"
+  [[ -f "$PLAN_FILE" ]] || die "plan not found: $PLAN_FILE (형식은 AGENTS.md '작업 방식' 3번)"
   key="$(plan_key)"
   [[ -n "$key" ]] || die "plan requires plane_issue: MATEP-n or task_key: TASK-YYYYMMDD-slug"
   branch="$(branch_name)"
-  [[ "$branch" == *"$key"* ]] || die "branch '$branch' must include plan key '$key'"
+  # task key는 branch 마지막 경로와 정확히 같아야 하고, Plane key는 앞뒤가 경계(/, _, -, 끝)인 토큰이어야 한다.
+  if [[ "$key" == TASK-* ]]; then
+    [[ "${branch##*/}" == "$key" ]] || die "branch '$branch' must end with task key '$key'"
+  else
+    [[ "$branch" =~ (^|[/_-])$key($|[/_-]) ]] || die "branch '$branch' must include plan key '$key' as a whole token"
+  fi
 }
 
 check_workflow() {

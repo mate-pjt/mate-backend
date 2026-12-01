@@ -5,9 +5,9 @@
 ## 흐름
 
 1. **시드와 시나리오.** 시나리오에 필요한 합성 데이터를 SQL로 만든다(예: `build/reports/evidence/<key>/seed.sql`). 계정 이메일은 `@example.invalid`처럼 실제가 아닌 값을 쓴다.
-2. **증빙 서버.** `.agents/bin/evidence-server start <seed.sql> [port=18080] [origin=http://localhost:3000]`. 테스트 코드의 `EvidenceServerTest`가 실제 HTTP·서비스·jOOQ·격리 PostgreSQL로 뜨고, 인증만 합성이다(`Bearer evidence-<accountId>`). 서버가 떠 있는 동안 Gradle 잠금을 잡으므로 캡처가 끝나면 바로 `stop`한다.
+2. **증빙 서버.** (도구는 증빙 서버 PR에서 추가) `.agents/bin/evidence-server start <seed.sql> [port=18080] [origin=http://localhost:3000]`. 테스트 코드의 `EvidenceServerTest`가 실제 HTTP·서비스·jOOQ·격리 PostgreSQL로 뜨고, 인증만 합성이다(`Bearer evidence-<accountId>`). 서버가 떠 있는 동안 Gradle 잠금을 잡으므로 캡처가 끝나면 바로 `stop`한다.
 3. **임시 프론트.** `mate-web-reference`에서 `NEXT_PUBLIC_MATE_API_BASE_URL=http://127.0.0.1:18080 pnpm exec next dev --port 3000`. 화면이 없으면 web-reference에 최소 연결을 그 저장소의 별도 branch·PR로 추가한다. `mate-frontend`는 쓰지 않는다.
-4. **캡처.** `.agents/bin/evidence-capture <scenario.json>`. 로그인은 refresh 응답만 합성 세션으로 바꾸고, 나머지 API는 증빙 서버가 실제로 처리한다. PNG, WebM 녹화, API 요청·응답 기록(`requests.json`)이 나온다.
+4. **캡처.** (도구는 증빙 서버 PR에서 추가) `.agents/bin/evidence-capture <scenario.json>`. 로그인은 refresh 응답만 합성 세션으로 바꾸고, 나머지 API는 증빙 서버가 실제로 처리한다. PNG, WebM 녹화, API 요청·응답 기록(`requests.json`)이 나온다.
 
 ```json
 {
