@@ -18,8 +18,8 @@ for f in "$bin"/*; do
   echo "ok $f"
 done
 
-echo "== Gradle 잠금 self-test (가짜 Gradle만 사용)"
-bash "$bin/gradle-safe-self-test"
+echo "== Gradle 잠금 테스트 (가짜 Gradle만 사용)"
+bash "$bin/gradle-safe-test"
 
 echo "== workflow 회귀 테스트"
 python3 -B "$bin/pr-evidence-workflow-test.py"

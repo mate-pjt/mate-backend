@@ -24,16 +24,12 @@ PR은 독립적으로 merge, test, review, revert 가능한 최소 단위다. �
 
 ## Machine-wide Gradle gate
 
-- 모든 Backend Gradle 명령은 workflow 종류와 성공·실패 여부에 관계없이 repository root의 `.agents/bin/gradle-safe <args...>`로 실행한다.
-- `mate-api`에서 `./gradlew`를 직접 실행하거나 다른 wrapper로 우회하지 않는다. compile과 code generation도 Testcontainers를 시작할 수 있어 예외가 아니다.
-- 공통 lock이 사용 중이면 두 번째 Gradle JVM을 시작하지 않고 기다린다. 살아 있는 owner의 lock, Gradle worker, Ryuk, PostgreSQL container를 임의로 제거하지 않는다.
-- 현재 worktree에 wrapper가 없으면 직접 Gradle로 fallback하지 않고 harness를 최신화한다.
-- wrapper는 Python 3 표준 `fcntl.flock`과 영구 일반 파일을 사용한다. 잠금·권한·기록 검증에 실패하면 실행하지 않으며, Python 3가 없을 때도 우회하지 않는다.
-- macOS에서는 열린 파일·부모 FD의 ACL도 검사하여 비소유자의 위험 allow를 거절한다. deny-only·읽기-only는 허용하며 ACL을 자동 수정하지 않는다. Linux는 POSIX mode/ACL mask 계약을 적용하고 그 외 OS는 지원하지 않는다.
-- 잠금 override는 정규화된 절대 파일 경로여야 하고 부모 symlink를 허용하지 않는다. 상대 경로·`..`·`/tmp` 별칭 대신 `/private/tmp` 같은 실제 경로를 사용한다.
-- 기존 공통 경로가 디렉터리면 보존하고 실행을 거절한다. 영구 잠금 파일은 삭제·교체하지 않으며 PID 생존 여부로 자동 복구하지 않는다. 미완료·손상·빈 기존 기록은 실제 작업 종료 확인과 명시적 복구 승인 전까지 재실행하지 않는다.
-- 잠금 FD는 자식에 상속되고 명시적으로 unlock하지 않는다. 강제 종료 후 자식이 남는 경우와 실제 Gradle daemon의 보장 한계, 구버전 혼용·용량 제한은 [Gradle 잠금 운영 안내](.agents/docs/gradle-lock.md)를 따른다.
-- Admin·Frontend 개발을 위한 장기 실행 Backend 서버는 `gradle-safe bootRun`으로 띄우지 않는다. `.agents/bin/dev-server`로 lock 안에서 executable JAR만 빌드한 뒤, lock 밖의 Java process로 실행한다.
+- 모든 Backend Gradle 명령은 repository root의 `.agents/bin/gradle-safe <args...>`로 실행한다. `mate-api/gradlew`를 직접 실행하지 않는다. compile과 code generation도 Testcontainers를 띄울 수 있어 예외가 아니다.
+- gradle-safe는 머신 공통 잠금 파일(`MATE_BACKEND_GRADLE_LOCK_DIR`, 기본 `/tmp/mate-backend-gradle-testcontainers.lock`)에 `flock`을 걸어 Gradle을 한 번에 하나만 실행한다. 다른 실행이 있으면 기다린다(기본 1시간, `MATE_BACKEND_GRADLE_LOCK_TIMEOUT`).
+- 잠금은 실행하던 프로세스가 끝나거나 죽으면 운영체제가 자동으로 푼다. 잠금 파일·Gradle worker·Ryuk·PostgreSQL 컨테이너를 손으로 지우거나 종료하지 않는다.
+- 메모리가 12GB 미만인 머신(mate-dev)에서는 저메모리 모드가 자동으로 켜진다: 테스트 JVM 1개, 실행 뒤 Gradle·Kotlin 데몬 정리. `MATE_GRADLE_LOW_MEMORY=0|1`로 강제할 수 있다. CI에는 영향이 없다.
+- `flock`이 필요하다(Ubuntu 기본 포함, macOS는 `brew install flock`). 없으면 실행을 거절하며 직접 Gradle로 우회하지 않는다.
+- Admin·Frontend 개발용 장기 실행 Backend 서버는 `gradle-safe bootRun`으로 띄우지 않는다. `.agents/bin/dev-server`로 잠금 안에서 JAR만 빌드한 뒤 잠금 밖에서 실행한다.
 
 ## 작업 방식: pstack
 

@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# gradle-safe 회귀 테스트: 동시 실행 대기, 죽은 실행의 잠금 자동 해제, 대기 시간 초과,
+# 종료 코드 전달, 잘못된 잠금 경로 거절, 저메모리 옵션. 가짜 gradlew만 쓴다.
+set -euo pipefail
+SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if ! command -v flock >/dev/null 2>&1; then
+  echo "skip: flock이 없어 gradle-safe 테스트를 건너뜁니다."
+  exit 0
+fi
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/repo/.agents/bin" "$T/repo/mate-api"
+cp "$SRC/.agents/bin/gradle-safe" "$SRC/.agents/bin/gradle-low-memory.init.gradle.kts" "$T/repo/.agents/bin/"
+cat > "$T/repo/mate-api/gradlew" <<'FAKE'
+#!/usr/bin/env bash
+# 가짜 Gradle: "이름 [sleep=N] [exit=N]". 시작·끝을 기록한다. sleep은 잠금 FD를 닫고 기다린다.
+[[ "${1:-}" == --stop ]] && exit 0
+name="$*"; for a in "$@"; do case "$a" in --init-script) echo "lowmem" >> "$LOG";; esac; done
+first=""; for a in "$@"; do case "$a" in --init-script|*.kts) ;; *) first="$a"; break;; esac; done
+echo "start $first" >> "$LOG"
+for a in "$@"; do case "$a" in sleep=*) sleep "${a#sleep=}" 9>&-;; esac; done
+echo "end $first" >> "$LOG"
+for a in "$@"; do case "$a" in exit=*) exit "${a#exit=}";; esac; done
+exit 0
+FAKE
+chmod +x "$T/repo/mate-api/gradlew"
+export MATE_BACKEND_GRADLE_LOCK_DIR="$T/lock" MATE_GRADLE_LOW_MEMORY=0 LOG="$T/log"
+G="$T/repo/.agents/bin/gradle-safe"
+fail() { echo "FAIL: $*" >&2; exit 1; }
+events() { tr '\n' ' ' < "$LOG"; }
+
+# 1. 동시에 두 번 실행하면 두 번째는 첫 번째가 끝난 뒤 시작한다.
+"$G" a sleep=1 & p1=$!
+sleep 0.3
+"$G" b 2>/dev/null & p2=$!
+wait "$p1" "$p2"
+[[ "$(events)" == "start a end a start b end b " ]] || fail "직렬 실행이 아님: $(events)"
+
+# 2. 잠금을 쥔 실행이 강제로 죽으면 잠금이 바로 풀린다(수동 복구 없음).
+: > "$LOG"
+"$G" c sleep=30 2>/dev/null & p3=$!
+sleep 0.5
+pkill -9 -P "$p3" || true
+kill -9 "$p3" 2>/dev/null || true
+wait "$p3" 2>/dev/null || true
+MATE_BACKEND_GRADLE_LOCK_TIMEOUT=5 "$G" d || fail "죽은 실행 뒤에도 잠금이 풀리지 않음"
+grep -q "start d" "$LOG" || fail "죽은 실행 뒤 다음 실행이 시작되지 않음"
+
+# 3. 잠금을 계속 쥐고 있으면 대기 시간 초과로 실패하고 Gradle을 시작하지 않는다.
+: > "$LOG"
+flock "$T/lock" sleep 3 & holder=$!
+sleep 0.3
+if MATE_BACKEND_GRADLE_LOCK_TIMEOUT=1 "$G" e 2>/dev/null; then fail "대기 시간 초과인데 실행됨"; fi
+grep -q "start e" "$LOG" && fail "잠금 없이 Gradle이 시작됨"
+wait "$holder"
+
+# 4. Gradle 종료 코드를 그대로 돌려준다.
+set +e; "$G" f exit=7; code=$?; set -e
+[[ "$code" == 7 ]] || fail "종료 코드 전달 안 됨: $code"
+
+# 5. 잠금 경로가 디렉터리면 실행을 거절한다.
+: > "$LOG"
+if MATE_BACKEND_GRADLE_LOCK_DIR="$T" "$G" g 2>/dev/null; then fail "디렉터리 잠금 경로를 거절하지 않음"; fi
+[[ ! -s "$LOG" ]] || fail "거절했는데 Gradle이 시작됨"
+
+# 6. 저메모리 모드에서는 init script를 붙이고, 아니면 붙이지 않는다.
+: > "$LOG"
+MATE_GRADLE_LOW_MEMORY=1 "$G" h
+grep -q lowmem "$LOG" || fail "저메모리 옵션이 붙지 않음"
+: > "$LOG"
+MATE_GRADLE_LOW_MEMORY=0 "$G" i
+grep -q lowmem "$LOG" && fail "저메모리가 아닌데 옵션이 붙음"
+
+echo "gradle-safe tests passed: 직렬 실행, 죽은 실행 잠금 해제, 대기 초과, 종료 코드, 잘못된 경로, 저메모리 옵션"

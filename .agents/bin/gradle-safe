@@ -1,10 +1,51 @@
 #!/usr/bin/env bash
-set -euo pipefail
+# Backend Gradle은 이 스크립트로만 실행한다.
+# 머신 공통 잠금(flock)으로 Gradle·Testcontainers 실행을 한 번에 하나로 묶는다.
+# 잠금은 실행하던 프로세스가 끝나거나 죽으면 운영체제가 자동으로 푼다. 손으로 복구할 기록이 남지 않는다.
+set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# 실행 인자는 출력하지 않고 그대로 넘긴다. Python이 없거나 실패해도 우회 실행하지 않는다.
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "Backend Gradle gate requires Python 3; execution refused." >&2
-  exit 1
+APP_DIR="$ROOT_DIR/mate-api"
+LOCK_FILE="${MATE_BACKEND_GRADLE_LOCK_DIR:-/tmp/mate-backend-gradle-testcontainers.lock}"
+WAIT_SECONDS="${MATE_BACKEND_GRADLE_LOCK_TIMEOUT:-3600}"
+
+die() { echo "gradle-safe: $*" >&2; exit 1; }
+command -v flock >/dev/null 2>&1 || die "flock 명령이 필요합니다 (Ubuntu: util-linux 기본 포함, macOS: brew install flock)."
+[[ -d "$LOCK_FILE" ]] && die "잠금 경로가 디렉터리입니다: $LOCK_FILE"
+[[ -x "$APP_DIR/gradlew" ]] || die "gradlew가 없습니다: $APP_DIR/gradlew"
+
+# 잠금 파일 내용은 지우지 않는다(이전 하네스가 같은 파일을 쓴다).
+exec 9>>"$LOCK_FILE" || die "잠금 파일을 열 수 없습니다: $LOCK_FILE"
+if ! flock -n 9; then
+  echo "gradle-safe: 다른 Gradle 실행이 끝나기를 기다립니다 ($(cat "$LOCK_FILE.owner" 2>/dev/null || echo "사용 중"))" >&2
+  flock -w "$WAIT_SECONDS" 9 || die "${WAIT_SECONDS}초 동안 잠금을 얻지 못했습니다."
 fi
-exec python3 "$ROOT_DIR/.agents/bin/gradle-safe-lock.py" "$@"
+printf 'pid=%s since=%s repo=%s\n' "$$" "$(date '+%F %T')" "$ROOT_DIR" > "$LOCK_FILE.owner" 2>/dev/null || true
+
+# 메모리가 작은 머신(12GB 미만, 예: mate-dev)에서는 테스트 JVM을 하나만 띄우고 끝나면 데몬을 정리한다.
+low_memory="${MATE_GRADLE_LOW_MEMORY:-auto}"
+if [[ "$low_memory" == auto ]]; then
+  mem_kb="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null)"
+  low_memory=0
+  [[ -n "$mem_kb" && "$mem_kb" -lt $((12 * 1024 * 1024)) ]] && low_memory=1
+fi
+extra=()
+[[ "$low_memory" == 1 ]] && extra+=(--init-script "$ROOT_DIR/.agents/bin/gradle-low-memory.init.gradle.kts")
+
+cd "$APP_DIR" || die "mate-api로 이동하지 못했습니다."
+./gradlew ${extra[@]+"${extra[@]}"} "$@" &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null' INT TERM HUP
+while true; do
+  wait "$child"
+  status=$?
+  kill -0 "$child" 2>/dev/null || break
+done
+trap - INT TERM HUP
+
+if [[ "$low_memory" == 1 ]]; then
+  ./gradlew --stop >/dev/null 2>&1 || true
+  pkill -u "$(id -u)" -f 'org.jetbrains.kotlin.daemon.KotlinCompileDaemon' 2>/dev/null || true
+fi
+rm -f "$LOCK_FILE.owner" 2>/dev/null || true
+exit "$status"
