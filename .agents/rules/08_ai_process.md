@@ -15,7 +15,7 @@
 - Self-audit에 미해결 `FAIL`이 있으면 구현 완료로 보고하거나 Test로 인계하지 않는다.
 - Test는 실제 diff에서 PR-slice matrix를 독립적으로 만든다.
 - Review는 언어·프레임워크, 아키텍처·인프라·책임, 도메인·보안, 검증 무결성을 순서대로 판단한다.
-- Inspect는 local full QC와 PR decision document를 준비한다.
+- Inspect는 변경 범위 focused QC와 PR decision document를 준비한다. 전체 Gradle QC는 PR CI가 수행한다.
 - PR CI는 clean environment full validation, 사용자는 final diff와 merge를 담당한다.
 
 ## 복구와 학습

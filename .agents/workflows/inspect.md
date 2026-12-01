@@ -13,11 +13,13 @@ description: Risk-based pre-PR backend QC and PR preparation
    - 가이드의 `UPDATE_REQUIRED` 또는 `NOT_REQUIRED` 근거 형식으로 결과를 남긴다. 현재 상태·담당자·issue·PR·일회성 검증 기록은 장기 문서에 넣지 않는다.
 5. Linear `validation_commands`, 실제 변경 경로, risk checks에 맞는 final QC를 한 번 실행하고 `test_pass`를 기록한다.
 
-제품 코드가 포함된 slice:
+제품 코드가 포함된 slice는 변경 범위만 로컬에서 검사한다:
 
 ```bash
-.agents/bin/gradle-safe clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g
+.agents/bin/gradle-safe ktlintCheck test --tests "<변경·추가한 테스트 클래스>" --tests "*ArchitectureTest"
 ```
+
+`--tests`에는 이번 diff가 직접 바꾼 production 클래스의 테스트와 새로 추가·수정한 테스트 클래스를 넣고 `*ArchitectureTest`는 항상 포함한다. 로컬에서 `clean build jacocoTestCoverageVerification`은 실행하지 않는다. 전체 테스트는 개발 VM 메모리를 소진하고, 같은 전체 QC를 PR CI(`clean build jacocoTestCoverageVerification`)가 수행한다. PR CI가 실패하면 원인을 고쳐 같은 PR에 push한다.
 
 하네스 전용 slice:
 
