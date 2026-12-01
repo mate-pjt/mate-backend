@@ -5,12 +5,12 @@ description: Use when implementing one approved Spring Boot test slice with JUni
 
 # Spring Test Implementer
 
-Implement exactly one approved test slice at a time.
+Implement one test slice at a time.
 
 ## Workflow
 
-1. Confirm the active workflow ran `.agents/bin/refresh-rules`; run it again at a workflow or session transition.
-2. Use the user-approved test slice from the current conversation or test matrix.
+1. Run `.agents/bin/refresh-rules` once per session if you have not.
+2. Take the test slice from the plan or the current task.
 3. Choose the narrowest Spring test scope that proves the behavior.
    - Domain/application logic: plain JUnit with focused fakes or mocks.
    - jOOQ persistence and PostgreSQL constraints: Testcontainers PostgreSQL with the focused adapter.
@@ -19,7 +19,7 @@ Implement exactly one approved test slice at a time.
 4. Write tests only for that slice.
 5. Run `.agents/bin/gradle-safe test --tests *ClassName*` from the repository root.
 6. A failing signal enters the `diagnose` loop before scope expansion.
-7. Report changed files, validation result, remaining gaps, and the next workflow handoff.
+7. Report changed files, validation result, and remaining gaps.
 
 ## Naming
 

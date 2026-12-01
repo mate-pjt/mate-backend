@@ -1,65 +1,23 @@
-## 문제와 목표
+<!-- 40줄 이내. 빈 섹션은 지운다. PR 크기 상한을 넘겼다면 첫 줄에 size_exception 이유를 쓴다. -->
 
-- 왜 지금 필요한가:
-- 사용자·도메인 결과:
+## Why
 
-## PR slice 계약
+<!-- 목표와 Plane 이슈 링크(MATEP-n) -->
 
-- Linear child:
-- Parent:
-- `done_when`:
-- 단독 merge가 안전한 이유:
+## What changed
 
-## 결정
+## Scope
 
-- 도메인 불변식:
-- 구현 선택:
-- 대안과 tradeoff:
+<!-- 포함·제외 범위, API·DB 계약 변경 -->
 
-## 범위
+## Tradeoffs
 
-- 주요 변경:
-- `non_goals` / 후속 child:
+## Blast Radius
 
-## 위험과 영향
+## Verification
 
-| 영역                    | 영향과 확인 근거 |
-| ----------------------- | ---------------- |
-| API·repo 간 계약        |                  |
-| DB·migration·rollback   |                  |
-| 권한·보안·개인정보      |                  |
-| 외부 API·재처리·멱등성  |                  |
-| 데이터 손상·조용한 실패 |                  |
+<!-- 실행한 테스트와 결과, 리뷰 반영·거절 -->
 
-## Review findings
+## Evidence
 
-| Finding | 반영 / 거절 | 근거 | 검증 evidence |
-| ------- | ----------- | ---- | ------------- |
-|         |             |      |               |
-
-## Validation evidence
-
-| 단계              | 명령 또는 시나리오 | 결과 |
-| ----------------- | ------------------ | ---- |
-| Implement focused |                    |      |
-| Test matrix       |                    |      |
-| Review            |                    |      |
-| Inspect full QC   |                    |      |
-| PR CI             |                    |      |
-
-## Execution signals
-
-- `test_pass`:
-- `scope_violation`:
-- `human_intervention_count`:
-- `time_to_pass`:
-
-## Rollback
-
--
-
-## Linear
-
-Fixes MAT-child
-
-Refs MAT-parent
+<!-- Plane 증거 댓글 링크, Drive 캡처·영상 링크, 보여 주지 못한 범위 -->

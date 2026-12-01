@@ -14,7 +14,7 @@
 
 ## Keep the diff surgical
 
-- Every changed line traces to the Linear child, an approved finding, or generated cleanup from those edits.
+- Every changed line traces to the Plane issue, a review finding, or generated cleanup from those edits.
 - Preserve existing user changes and report adjacent observations as follow-up candidates.
 - Remove imports, variables, and functions made obsolete by the current edit.
 
