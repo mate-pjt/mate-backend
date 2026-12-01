@@ -23,7 +23,7 @@ description: Merge-safe backend PR slice design and approval
    - 책임과 의존 방향
    - 실패·재시도·동시성·보안·rollback
    - PR slice 내부 coding steps
-   - focused implementation validation, inspect full QC
+   - focused implementation validation, inspect focused QC
 8. 사용자 착수·업무 범위 승인 근거를 확인한다. 그 범위의 내부 plan 판단이 명시 위임되었으면 만두가 결정한다. 착수/범위가 불명확하거나 확장되면 그 결정만 사용자에게 확인한다.
 9. 승인된 plan은 `status: approved`, `readiness: ready`로 갱신하고 `.agents/bin/workflow approve plan`을 기록한다.
 10. 장기 문서 영향 후보가 있으면 inspect 인계에 한 줄로 남기고 Linear child를 실행 가능 상태로 정렬한다.

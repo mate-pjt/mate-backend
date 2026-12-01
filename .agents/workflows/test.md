@@ -19,7 +19,7 @@ description: Independent backend PR-slice test workflow
    - lock이 사용 중이면 새 Gradle JVM을 시작하지 않고 기존 실행이 끝날 때까지 기다린다.
    - 각 논리 그룹 완료 후 `qa-test-reviewer`로 assertion 강도, 실제 경계, mock 현실성, false confidence를 검산하고 발견된 테스트 결함을 수정한다.
 7. 실패는 `diagnose`와 `error-recovery`로 production 결함, 테스트 결함, 계약 불명확, 환경 문제를 분류하고 계약에 맞는 다음 행동을 수행한다.
-8. 승인된 matrix 결과, production finding, 위험별 evidence, inspect full QC command, 남은 공백을 보고한다.
+8. 승인된 matrix 결과, production finding, 위험별 evidence, inspect focused QC command, 남은 공백을 보고한다.
 9. Linear는 `In Progress`를 유지한다.
 
 ## 승인 기록

@@ -241,8 +241,8 @@ workflow_contract() {
       FILE=".agents/workflows/inspect.md"
       PHASE="qc"
       SKILLS="diagnose, error-recovery, eli5, git-commit-formatter"
-      GATES="Pre-PR full QC, ELI5 HTML과 PR decision document를 준비하고 승인 label로 commit/push/PR을 수행한다."
-      VALIDATION=".agents/bin/gradle-safe clean build jacocoTestCoverageVerification -Pkotlin.daemon.jvmargs=-Xmx4g"
+      GATES="Pre-PR focused QC(전체 QC는 PR CI), ELI5 HTML과 PR decision document를 준비하고 승인 label로 commit/push/PR을 수행한다."
+      VALIDATION=".agents/bin/gradle-safe ktlintCheck test --tests <변경 테스트 클래스> --tests *ArchitectureTest"
       ;;
     harness-maintenance)
       TITLE="하네스 유지보수"

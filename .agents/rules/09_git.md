@@ -17,5 +17,5 @@
 - PR 제목은 child key를 포함한다.
 - 본문은 공통 template으로 결정, 위험, finding 처리, validation evidence, rollback을 기록한다.
 - 완료 child는 `Fixes MAT-xx`, 관련 parent는 `Refs MAT-yy`로 연결한다.
-- Inspect full QC와 사용자 승인을 거쳐 commit, push, PR을 수행한다.
+- Inspect focused QC와 사용자 승인을 거쳐 commit, push, PR을 수행한다.
 - PR 생성은 `In Review`, CI와 사용자 final check 완료는 `Ready to Merge`, merge 확인은 `Done`에 대응한다.
