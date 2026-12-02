@@ -55,7 +55,7 @@ current_workflow() { [[ -s "$STATE_FILE" ]] && head -n 1 "$STATE_FILE" || true; 
 
 harness_path_allowed() {
   case "${1#./}" in
-    AGENTS.md|.agents/*|.github/workflows/harness-ci.yml|.github/pull_request_template.md|implementation_plan.md) return 0 ;;
+    AGENTS.md|CLAUDE.md|.agents/*|.github/workflows/harness-ci.yml|.github/pull_request_template.md|implementation_plan.md) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -129,7 +129,7 @@ start_workflow() {
   mkdir -p "$STATE_DIR"
   printf '%s\n' "$workflow" > "$STATE_FILE"
   local file=".agents/pstack/skills/poteto-mode/SKILL.md, then .agents/pstack/skills/poteto-mode/playbooks/$workflow.md"
-  [[ "$workflow" != "harness-maintenance" ]] || file="AGENTS.md (harness paths only: AGENTS.md, .agents/**, .github/workflows/harness-ci.yml, .github/pull_request_template.md)"
+  [[ "$workflow" != "harness-maintenance" ]] || file="AGENTS.md (harness paths only: AGENTS.md, CLAUDE.md, .agents/**, .github/workflows/harness-ci.yml, .github/pull_request_template.md)"
   echo "workflow: $workflow"
   echo "read: $file"
   echo "plan: $PLAN_FILE"

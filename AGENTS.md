@@ -8,6 +8,8 @@
 
 PR은 독립적으로 merge, test, review, revert 가능한 최소 단위다. 작업은 origin/dev 기준 worktree에서 한다.
 
+규칙은 이 파일에만 쓴다. `CLAUDE.md`는 Claude Code가 이 파일을 읽도록 `@AGENTS.md` 한 줄만 둔다.
+
 ## PR 크기
 
 사용자가 PR 코드를 직접 읽을 수 있도록 PR 하나의 변경량을 제한한다.
