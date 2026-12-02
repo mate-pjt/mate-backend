@@ -18,6 +18,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
+import java.util.UUID
 
 /** 번호 정정 뒤 확인된 나라장터 업종만 현재 회사의 자동 영역에 다시 반영한다. */
 @Component
@@ -87,8 +88,8 @@ class CorrectionTargetIndustryReconciliationWriter(
     private fun reconcileMembership(
         tx: DSLContext,
         companyId: Long,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         source: CompanyIndustryObservation,
         industryId: Long,
         primary: Boolean,
@@ -141,8 +142,8 @@ class CorrectionTargetIndustryReconciliationWriter(
     private fun restore(
         tx: DSLContext,
         current: CompanyIndustriesRecord,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         observationId: Long,
         primary: Boolean,
         now: OffsetDateTime,
@@ -184,8 +185,8 @@ class CorrectionTargetIndustryReconciliationWriter(
     private fun insert(
         tx: DSLContext,
         companyId: Long,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         observationId: Long,
         industryId: Long,
         primary: Boolean,
@@ -234,8 +235,8 @@ class CorrectionTargetIndustryReconciliationWriter(
         industryId: Long,
         version: Long,
         primary: Boolean,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         observationId: Long,
         now: OffsetDateTime,
     ) {
@@ -265,8 +266,8 @@ class CorrectionTargetIndustryReconciliationWriter(
         tx: DSLContext,
         membershipId: Long,
         companyId: Long,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         source: CompanyIndustryObservation,
         now: OffsetDateTime,
     ) {
@@ -321,8 +322,8 @@ class CorrectionTargetIndustryReconciliationWriter(
     private fun saveCursor(
         tx: DSLContext,
         companyId: Long,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         observedAt: OffsetDateTime,
         now: OffsetDateTime,
     ) {

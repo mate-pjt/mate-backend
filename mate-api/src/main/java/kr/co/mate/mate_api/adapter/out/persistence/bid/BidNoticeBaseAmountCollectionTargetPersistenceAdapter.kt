@@ -27,6 +27,7 @@ import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.time.ZoneId
 
 /** 만료 상태 전환과 기초금액/A 단건 재확인 대상 조회를 같은 transaction에서 수행한다. */
 @Repository
@@ -514,7 +515,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
     private fun persistenceError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
 
     private companion object {
-        private val SEOUL_ZONE = java.time.ZoneId.of("Asia/Seoul")
+        private val SEOUL_ZONE = ZoneId.of("Asia/Seoul")
         private const val RECHECK_GRACE_DAYS = 30L
         private const val EXHAUSTED_REASON = "DEADLINE_GRACE_PERIOD_EXPIRED"
     }

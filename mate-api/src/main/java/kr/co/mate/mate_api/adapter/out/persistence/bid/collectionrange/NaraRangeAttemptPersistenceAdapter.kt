@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeAtt
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.command.NaraRangeAttemptBindSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.command.NaraRangeAttemptPrepareSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.command.NaraRangeLeaseRenewSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrange.command.NaraRangeNextAttemptSaveCommand
 import kr.co.mate.mate_api.domain.bid.collectioncoverage.NaraCollectionCoverageGroup
 import kr.co.mate.mate_api.domain.bid.collectioncoverage.NaraCollectionCoveragePlan
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeAttemptBinding
@@ -14,6 +15,7 @@ import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeClaimBinding
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeCollectionProfile
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeLeaseRenewalState
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeRequestStatus
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeReservationStatus
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeTargetStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraSourceOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraBidNoticeQueryType
@@ -42,9 +44,7 @@ import java.time.ZoneOffset
 class NaraRangeAttemptPersistenceAdapter(
     private val dsl: DSLContext,
 ) : NaraRangeAttemptPort {
-    override fun insertNextPrepared(
-        command: kr.co.mate.mate_api.application.port.out.bid.collectionrange.command.NaraRangeNextAttemptSaveCommand,
-    ): Long {
+    override fun insertNextPrepared(command: NaraRangeNextAttemptSaveCommand): Long {
         val previous = command.previous
         if (previous.attemptNumber == Int.MAX_VALUE) invalid()
         val identity = previous.targetIdentity
@@ -471,7 +471,7 @@ class NaraRangeAttemptPersistenceAdapter(
 
     override fun hasReservationState(
         binding: NaraRangeAttemptBinding,
-        status: kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeReservationStatus,
+        status: NaraRangeReservationStatus,
     ): Boolean {
         val g = NARA_RANGE_COLLECTION_TARGET_GROUPS
         val rows =

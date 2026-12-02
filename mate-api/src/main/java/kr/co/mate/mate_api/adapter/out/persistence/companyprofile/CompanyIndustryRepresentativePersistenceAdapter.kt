@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
+import java.util.UUID
 
 /** legacy primary를 읽기 상태로만 반영하고 NARA same-value 대표 provenance를 append하는 adapter다. */
 @Repository
@@ -168,8 +169,8 @@ class CompanyIndustryRepresentativePersistenceAdapter(
     fun initializeFromSignupSource(
         tx: DSLContext,
         companyId: Long,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         candidate: CompanyIndustryRepresentativeCandidate,
         selectedMembershipId: Long?,
         now: OffsetDateTime,
@@ -218,8 +219,8 @@ class CompanyIndustryRepresentativePersistenceAdapter(
     fun reconcileAutomaticCorrectionTarget(
         tx: DSLContext,
         companyId: Long,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         candidate: CompanyIndustryRepresentativeCandidate,
         selectedMembershipId: Long?,
         now: OffsetDateTime,

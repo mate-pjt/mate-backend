@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultDet
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultDetailTargetInsertItem
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultDetailTargetSnapshotPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultSummaryTargetState
+import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultDetailRequestKey
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultSemanticGroup
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultSourceOperation
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultTargetBinding
@@ -289,7 +290,7 @@ class BidNoticeResultDetailTargetSnapshotPersistenceAdapter(
         }
         targets.forEach { item ->
             val expectedKey =
-                kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultDetailRequestKey.create(
+                BidNoticeResultDetailRequestKey.create(
                     runId,
                     item.sourceOperation,
                     item.bidNoticeId,

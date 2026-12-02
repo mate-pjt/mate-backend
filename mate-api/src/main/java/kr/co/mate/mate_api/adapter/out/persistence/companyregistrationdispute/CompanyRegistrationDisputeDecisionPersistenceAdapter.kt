@@ -23,6 +23,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_REGISTRATION
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
+import java.time.OffsetDateTime
 
 /** 중복 판정을 확인하고 회사와 사건을 잠근 뒤 선택한 판정에 맞는 저장 작업을 호출한다. */
 @Repository
@@ -210,7 +211,7 @@ internal class CompanyRegistrationDisputeDecisionPersistenceAdapter(
         revision: Long,
         status: CompanyMergeCaseStatus,
         replayed: Boolean,
-        decidedAt: java.time.OffsetDateTime = command.decidedAt,
+        decidedAt: OffsetDateTime = command.decidedAt,
     ) = CompanyRegistrationDisputeDecisionPersistenceOutcome.Success(
         command.caseId,
         reviewReason,

@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_CASES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_REGISTRATION_DISPUTE_DECISIONS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.springframework.stereotype.Repository
@@ -72,7 +73,7 @@ internal class CompanyRegistrationDisputeListPersistenceAdapter(
         return CompanyRegistrationDisputePageReadModel(items, query.page, query.size, total)
     }
 
-    private fun countCases(condition: org.jooq.Condition): Long =
+    private fun countCases(condition: Condition): Long =
         dsl
             .selectCount()
             .from(COMPANY_MERGE_CASES)

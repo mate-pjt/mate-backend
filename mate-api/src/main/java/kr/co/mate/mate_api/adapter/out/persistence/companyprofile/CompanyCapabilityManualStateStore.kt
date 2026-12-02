@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
 import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
+import kr.co.mate.mate_api.global.exception.ErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
@@ -118,5 +119,5 @@ class CompanyCapabilityManualStateStore(
 
     private fun persistenceError(): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "capability 수기 저장 상태가 올바르지 않습니다.")
 
-    private fun fail(errorCode: kr.co.mate.mate_api.global.exception.ErrorCode): Nothing = throw MateException(errorCode)
+    private fun fail(errorCode: ErrorCode): Nothing = throw MateException(errorCode)
 }

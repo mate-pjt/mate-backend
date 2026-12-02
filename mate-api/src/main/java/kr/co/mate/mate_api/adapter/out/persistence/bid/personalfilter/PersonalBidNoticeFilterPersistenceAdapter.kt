@@ -16,7 +16,10 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.Condition
 import org.jooq.DSLContext
+import org.jooq.InsertSetMoreStep
+import org.jooq.UpdateSetMoreStep
 import org.springframework.stereotype.Repository
+import java.time.LocalDate
 
 /** 계정별 개인 공고 필터를 읽고, 버전 충돌과 같은 값 재시도를 구분해 저장한다. */
 @Repository
@@ -102,9 +105,9 @@ class PersonalBidNoticeFilterPersistenceAdapter(
             .fetchOne()
             ?.toSnapshot()
 
-    private fun org.jooq.InsertSetMoreStep<AccountBidNoticeFiltersRecord>.setValues(
+    private fun InsertSetMoreStep<AccountBidNoticeFiltersRecord>.setValues(
         values: StoredFilterValues,
-    ): org.jooq.InsertSetMoreStep<AccountBidNoticeFiltersRecord> =
+    ): InsertSetMoreStep<AccountBidNoticeFiltersRecord> =
         set(ACCOUNT_BID_NOTICE_FILTERS.BID_TYPES, values.bidTypes)
             .set(ACCOUNT_BID_NOTICE_FILTERS.REGION_CODES, values.regionCodes)
             .set(ACCOUNT_BID_NOTICE_FILTERS.INDUSTRY_CODES, values.industryCodes)
@@ -118,9 +121,9 @@ class PersonalBidNoticeFilterPersistenceAdapter(
             .set(ACCOUNT_BID_NOTICE_FILTERS.REGION_ONLY, values.regionOnly)
             .set(ACCOUNT_BID_NOTICE_FILTERS.JOINT_CONTRACT, values.jointContract)
 
-    private fun org.jooq.UpdateSetMoreStep<AccountBidNoticeFiltersRecord>.setValues(
+    private fun UpdateSetMoreStep<AccountBidNoticeFiltersRecord>.setValues(
         values: StoredFilterValues,
-    ): org.jooq.UpdateSetMoreStep<AccountBidNoticeFiltersRecord> =
+    ): UpdateSetMoreStep<AccountBidNoticeFiltersRecord> =
         set(ACCOUNT_BID_NOTICE_FILTERS.BID_TYPES, values.bidTypes)
             .set(ACCOUNT_BID_NOTICE_FILTERS.REGION_CODES, values.regionCodes)
             .set(ACCOUNT_BID_NOTICE_FILTERS.INDUSTRY_CODES, values.industryCodes)
@@ -225,8 +228,8 @@ class PersonalBidNoticeFilterPersistenceAdapter(
         val industryCodes: Array<String?>,
         val contractMethods: Array<String?>,
         val dateType: String?,
-        val dateFrom: java.time.LocalDate?,
-        val dateTo: java.time.LocalDate?,
+        val dateFrom: LocalDate?,
+        val dateTo: LocalDate?,
         val amountType: String?,
         val amountMin: Long?,
         val amountMax: Long?,

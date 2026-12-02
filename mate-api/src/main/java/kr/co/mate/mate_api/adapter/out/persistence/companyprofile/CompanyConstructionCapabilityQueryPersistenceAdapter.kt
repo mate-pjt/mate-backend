@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.springframework.stereotype.Repository
+import java.lang.Short
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.util.UUID
@@ -146,7 +147,7 @@ class CompanyConstructionCapabilityQueryPersistenceAdapter(
             industryName = required(record.get("industry_name", String::class.java), "capability 업종명이 없습니다."),
             assessmentSubjectName = required(record.get("assessment_subject_name", String::class.java), "capability 표시명이 없습니다."),
             amountKrw = required(record.get("amount_krw", BigDecimal::class.java), "capability 금액이 없습니다."),
-            assessmentYear = record.get("assessment_year", java.lang.Short::class.java)?.toInt(),
+            assessmentYear = record.get("assessment_year", Short::class.java)?.toInt(),
             representativeLicense = record.get("representative_license", Boolean::class.java),
             snapshotDate = record.get("snapshot_date", LocalDate::class.java),
             provenanceType = enumValue(record.get("provenance_type", String::class.java), "capability 출처가 올바르지 않습니다."),

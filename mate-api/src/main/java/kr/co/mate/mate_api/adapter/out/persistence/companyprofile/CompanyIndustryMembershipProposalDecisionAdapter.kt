@@ -15,6 +15,7 @@ import org.jooq.DSLContext
 import org.jooq.Record
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
+import java.util.UUID
 
 /** NARA membership ACCEPT를 current/history/provenance에 적용하고 is_primary는 변경하지 않는다. */
 @Repository
@@ -86,8 +87,8 @@ class CompanyIndustryMembershipProposalDecisionAdapter(
     }
 
     private fun verifyRunCompany(
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         companyId: Long,
     ) {
         val found =
@@ -107,8 +108,8 @@ class CompanyIndustryMembershipProposalDecisionAdapter(
 
     private fun verifyObservation(
         item: LockedCompanyProfileProposalItem,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         industryId: Long,
     ): Record? {
         if (item.action == CompanyProfileChangeAction.REMOVE) {

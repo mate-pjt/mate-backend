@@ -13,6 +13,7 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 
 /** 제한 수집의 필요한 요청 필드와 저장된 관측 기준만 읽는다. 응답 본문이나 성공 판단은 다루지 않는다. */
 @Repository
@@ -170,7 +171,7 @@ class BidNoticeRestrictionObservationPersistenceReader(
             LocalDateTime
                 .parse(
                     it,
-                    DateTimeFormatter.ofPattern("uuuuMMddHHmm").withResolverStyle(java.time.format.ResolverStyle.STRICT),
+                    DateTimeFormatter.ofPattern("uuuuMMddHHmm").withResolverStyle(ResolverStyle.STRICT),
                 ).toInstant(ZoneOffset.ofHours(9))
         }
 }

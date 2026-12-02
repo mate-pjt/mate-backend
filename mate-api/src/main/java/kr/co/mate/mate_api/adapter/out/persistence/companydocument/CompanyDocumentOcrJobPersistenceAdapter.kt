@@ -31,6 +31,8 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Record
+import org.jooq.SelectWhereStep
+import org.jooq.UpdateSetMoreStep
 import org.jooq.impl.DSL
 import org.springframework.dao.DataAccessException
 import org.springframework.stereotype.Repository
@@ -640,7 +642,7 @@ class CompanyDocumentOcrJobPersistenceAdapter(
         )
 
     /** PROCESSING 결과 반영은 job·version·checksum·lease owner·attempt와 lease 유효시간을 모두 fence한다. */
-    private fun org.jooq.UpdateSetMoreStep<CompanyDocumentOcrJobsRecord>.whereProcessingOwner(
+    private fun UpdateSetMoreStep<CompanyDocumentOcrJobsRecord>.whereProcessingOwner(
         identity: CompanyDocumentOcrJobIdentity,
         leaseOwner: UUID,
         attemptCount: Int,
@@ -650,12 +652,12 @@ class CompanyDocumentOcrJobPersistenceAdapter(
         .and(COMPANY_DOCUMENT_OCR_JOBS.LEASE_OWNER.eq(leaseOwner))
         .and(COMPANY_DOCUMENT_OCR_JOBS.LEASE_UNTIL.gt(DSL.currentOffsetDateTime()))
 
-    private fun org.jooq.UpdateSetMoreStep<CompanyDocumentOcrJobsRecord>.whereIdentity(identity: CompanyDocumentOcrJobIdentity) =
+    private fun UpdateSetMoreStep<CompanyDocumentOcrJobsRecord>.whereIdentity(identity: CompanyDocumentOcrJobIdentity) =
         where(COMPANY_DOCUMENT_OCR_JOBS.ID.eq(identity.jobId))
             .and(COMPANY_DOCUMENT_OCR_JOBS.VERSION_ID.eq(identity.versionId))
             .and(COMPANY_DOCUMENT_OCR_JOBS.SHA256.eq(identity.sha256))
 
-    private fun <R : Record> org.jooq.SelectWhereStep<R>.whereIdentity(identity: CompanyDocumentOcrJobIdentity) =
+    private fun <R : Record> SelectWhereStep<R>.whereIdentity(identity: CompanyDocumentOcrJobIdentity) =
         where(COMPANY_DOCUMENT_OCR_JOBS.ID.eq(identity.jobId))
             .and(COMPANY_DOCUMENT_OCR_JOBS.VERSION_ID.eq(identity.versionId))
             .and(COMPANY_DOCUMENT_OCR_JOBS.SHA256.eq(identity.sha256))

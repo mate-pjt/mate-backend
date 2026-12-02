@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.Field
 import org.jooq.Record
+import org.jooq.Table
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
@@ -72,7 +73,7 @@ internal class BidNoticeClassificationCatalogQueryPersistenceAdapter(
 
     /** derived table의 필수 field를 타입과 함께 확인한다. */
     private fun <T : Any> requiredField(
-        table: org.jooq.Table<out Record>,
+        table: Table<out Record>,
         name: String,
         type: Class<T>,
     ): Field<T> = table.field(name, type) ?: consistencyError("분류 catalog query 필드가 없습니다. field=$name")

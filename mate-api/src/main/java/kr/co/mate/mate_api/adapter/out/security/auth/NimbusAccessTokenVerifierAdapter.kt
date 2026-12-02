@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.security.auth
 import com.nimbusds.jose.JOSEException
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.crypto.MACVerifier
+import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
 import kr.co.mate.mate_api.application.port.out.auth.AccessTokenVerifierPort
 import kr.co.mate.mate_api.application.port.out.auth.command.AccessTokenVerifyCommand
@@ -94,7 +95,7 @@ class NimbusAccessTokenVerifierAdapter(
         }
 
     /** 문자열 claim의 타입·누락 오류를 JWT 원문 없는 인증 오류로 바꾼다. */
-    private fun com.nimbusds.jwt.JWTClaimsSet.getStringClaimStrict(name: String): String {
+    private fun JWTClaimsSet.getStringClaimStrict(name: String): String {
         val value =
             try {
                 getStringClaim(name)

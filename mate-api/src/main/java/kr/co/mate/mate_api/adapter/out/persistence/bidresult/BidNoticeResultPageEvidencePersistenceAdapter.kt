@@ -17,6 +17,7 @@ import org.jooq.DSLContext
 import org.jooq.JSONB
 import org.jooq.Query
 import org.springframework.stereotype.Repository
+import java.time.OffsetDateTime
 
 /** 정규화된 page observation, failure와 whole-set staging 증거를 저장한다. */
 @Repository
@@ -61,7 +62,7 @@ class BidNoticeResultPageEvidencePersistenceAdapter(
             dsl
                 .update(BID_NOTICE_RESULT_SOURCE_STATES)
                 .set(BID_NOTICE_RESULT_SOURCE_STATES.OBSERVATION_STATUS, FETCH_FAILED)
-                .set(BID_NOTICE_RESULT_SOURCE_STATES.SOURCE_VERSION_AT, null as java.time.OffsetDateTime?)
+                .set(BID_NOTICE_RESULT_SOURCE_STATES.SOURCE_VERSION_AT, null as OffsetDateTime?)
                 .set(BID_NOTICE_RESULT_SOURCE_STATES.CONTENT_FINGERPRINT, null as String?)
                 .set(BID_NOTICE_RESULT_SOURCE_STATES.OBSERVED_AT, command.failedAt)
                 .set(BID_NOTICE_RESULT_SOURCE_STATES.COLLECTION_TARGET_ID, targetId)

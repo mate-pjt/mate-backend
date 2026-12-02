@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_PARTICIPA
 import kr.co.mate.mate_api.generated.jooq.tables.references.REGIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.REGION_SEARCH_MAPPINGS
 import org.jooq.Condition
+import org.jooq.Field
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
@@ -85,8 +86,8 @@ class BidNoticeRegionEligibilityConditionBuilder {
     /** 현재 승인되어 자동 적용되는 지역 이력만 선택 지역의 검색 범위에 포함한다. */
     private fun approvedMappedRegionMatches(
         regionCodes: Set<String>,
-        noticeRegionId: org.jooq.Field<Long?>,
-        noticeParentId: org.jooq.Field<Long?>,
+        noticeRegionId: Field<Long?>,
+        noticeParentId: Field<Long?>,
         requestedAt: OffsetDateTime,
     ): Condition {
         val selectedRegion = REGIONS.`as`("mapped_selected_region")

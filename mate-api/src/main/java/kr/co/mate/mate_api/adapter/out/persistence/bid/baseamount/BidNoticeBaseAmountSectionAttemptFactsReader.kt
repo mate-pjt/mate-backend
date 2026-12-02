@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.Record
+import org.jooq.SelectLimitPercentStep
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 
@@ -174,7 +175,7 @@ internal class BidNoticeBaseAmountSectionAttemptFactsReader(
     }
 
     private fun <R : Record> baseAttemptQuery(
-        query: org.jooq.SelectLimitPercentStep<R>,
+        query: SelectLimitPercentStep<R>,
         mapper: (R) -> BidNoticeBaseAmountAttemptFacts,
     ): BidNoticeBaseAmountAttemptFacts? = query.fetchOne(mapper)
 

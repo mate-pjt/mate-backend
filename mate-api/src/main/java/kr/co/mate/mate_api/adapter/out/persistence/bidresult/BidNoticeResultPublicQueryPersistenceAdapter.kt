@@ -20,6 +20,7 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.Field
+import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.math.BigDecimal
@@ -472,7 +473,7 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
             openAt = openAt ?: persistenceError("REBID 결과에 다음 개찰시각이 없습니다. resultId=$resultId"),
         )
 
-    private fun org.jooq.Record.toRecheck(): BidNoticeResultSectionReadModel.Recheck {
+    private fun Record.toRecheck(): BidNoticeResultSectionReadModel.Recheck {
         val phase = enumValue<BidNoticeResultRecheckPhase>(this[BID_NOTICE_RESULT_RECHECK_STATES.PHASE], "재확인 phase")
         val status = enumValue<BidNoticeResultRecheckStatus>(this[BID_NOTICE_RESULT_RECHECK_STATES.RECHECK_STATUS], "재확인 상태")
         val nextCheckAt = this[BID_NOTICE_RESULT_RECHECK_STATES.NEXT_CHECK_AT]

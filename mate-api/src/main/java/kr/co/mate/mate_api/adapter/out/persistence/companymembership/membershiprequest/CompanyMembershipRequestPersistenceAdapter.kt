@@ -164,7 +164,7 @@ class CompanyMembershipRequestPersistenceAdapter(
     override fun cancelOtherPending(
         accountId: Long,
         excludedRequestId: Long,
-        canceledAt: java.time.OffsetDateTime,
+        canceledAt: OffsetDateTime,
     ): Int =
         dsl
             .update(COMPANY_MEMBERSHIP_REQUESTS)

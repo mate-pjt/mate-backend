@@ -18,6 +18,7 @@ import kr.co.mate.mate_api.domain.companyprofile.IndustryReferenceMatchMethod
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryObservation
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryObservationCandidate
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativePolicy
+import kr.co.mate.mate_api.generated.jooq.tables.Industries
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_IDENTITIES
@@ -207,7 +208,7 @@ class AccountBusinessConnectionProfileQuery {
     private fun selectedPrimary(
         records: List<Record>,
         observations: List<CompanyIndustryObservation>,
-        activeIndustry: kr.co.mate.mate_api.generated.jooq.tables.Industries,
+        activeIndustry: Industries,
     ): AccountBusinessConnectionPrimaryIndustryRecord? {
         val selected = CompanyIndustryRepresentativePolicy.derive(observations).sourceObservation ?: return null
         val record = records.singleOrNull { it[COMPANY_INDUSTRY_OBSERVATIONS.ID] == selected.id } ?: return null

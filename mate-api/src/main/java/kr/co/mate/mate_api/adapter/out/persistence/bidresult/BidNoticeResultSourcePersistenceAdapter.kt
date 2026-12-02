@@ -20,6 +20,7 @@ import org.springframework.stereotype.Repository
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.time.OffsetDateTime
 
 /** BID_RESULT 원문과 finalization 잠금 context를 조회한다. */
 @Repository
@@ -142,7 +143,7 @@ class BidNoticeResultSourcePersistenceAdapter(
 
     override fun markTargetNoData(
         targetId: Long,
-        resolvedAt: java.time.OffsetDateTime,
+        resolvedAt: OffsetDateTime,
     ): Boolean =
         dsl
             .update(BID_NOTICE_RESULT_COLLECTION_TARGETS)

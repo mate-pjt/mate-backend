@@ -19,6 +19,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.JSONB
 import org.jooq.Query
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
@@ -186,14 +187,14 @@ class BidNoticePurchaseItemSourcePayloadPersistenceAdapter(
                 dsl
                     .select(
                         BID_NOTICE_PURCHASE_ITEM_TARGET_PAYLOADS.TARGET_ID,
-                        org.jooq.impl.DSL
+                        DSL
                             .count(),
                     ).from(BID_NOTICE_PURCHASE_ITEM_TARGET_PAYLOADS)
                     .where(BID_NOTICE_PURCHASE_ITEM_TARGET_PAYLOADS.TARGET_ID.`in`(targetIds))
                     .groupBy(BID_NOTICE_PURCHASE_ITEM_TARGET_PAYLOADS.TARGET_ID)
                     .fetchMap(
                         BID_NOTICE_PURCHASE_ITEM_TARGET_PAYLOADS.TARGET_ID,
-                        org.jooq.impl.DSL
+                        DSL
                             .count(),
                     )
             }

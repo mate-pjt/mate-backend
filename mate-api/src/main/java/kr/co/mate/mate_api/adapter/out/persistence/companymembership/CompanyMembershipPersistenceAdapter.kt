@@ -24,6 +24,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_MEMBER
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_POSITIONS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.jooq.impl.DSL
@@ -32,6 +33,7 @@ import org.springframework.dao.DataAccessException
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
+import java.time.OffsetDateTime
 
 /** Membership row와 실제 position·permission snapshot만 읽고 원자 저장 primitive를 제공한다. */
 @Repository
@@ -248,7 +250,7 @@ class CompanyMembershipPersistenceAdapter(
         return updated.toChangeResult("회사 소속 종료", command.membershipId)
     }
 
-    private fun findOne(condition: org.jooq.Condition): CompanyMembershipRecord? {
+    private fun findOne(condition: Condition): CompanyMembershipRecord? {
         val record =
             dsl
                 .select(COMPANY_MEMBERSHIPS.asterisk(), COMPANY_POSITIONS.asterisk(), permissionCodes)
@@ -344,7 +346,7 @@ class CompanyMembershipPersistenceAdapter(
     private fun insertPermissions(
         membershipId: Long,
         permissions: CompanyPermissionSet,
-        createdAt: java.time.OffsetDateTime,
+        createdAt: OffsetDateTime,
     ) {
         val queries =
             permissions.toSet().sortedBy { it.name }.map { permission ->

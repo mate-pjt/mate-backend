@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_C
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_CHANGE_REQUEST_PERMISSIONS
 import org.jooq.DSLContext
 import org.jooq.Record
+import org.jooq.SelectFieldOrAsterisk
 import org.jooq.impl.DSL
 
 /** 요청 row와 전체 권한을 하나의 SELECT로 복원하는 내부 SQL 구성 요소다. */
@@ -35,7 +36,7 @@ internal class CompanyMembershipChangeRequestRowReader(
      * @param extra 현재 전제·권한 판정을 함께 읽을 추가 SQL projection
      * @return 아직 권한·ID·페이지 조건을 적용하지 않은 요청 SELECT
      */
-    fun selectRequest(extra: List<org.jooq.SelectFieldOrAsterisk> = emptyList()) =
+    fun selectRequest(extra: List<SelectFieldOrAsterisk> = emptyList()) =
         dsl.select(requests.fields().toList() + permissionSnapshots + extra).from(requests)
 
     /**

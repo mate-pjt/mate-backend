@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.LockedSignupPr
 import kr.co.mate.mate_api.application.port.out.companyprofile.AddCompanyIndustryRepresentativeProvenanceCommand
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepType
+import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryObservation
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativePolicy
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeStatus
 import kr.co.mate.mate_api.domain.companyprofile.industry.SignupSourceBackedIndustryPromotionPolicy
@@ -19,6 +20,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
+import java.util.UUID
 
 /** Onboarding primary를 보존하면서 resolved active NARA 업종만 초기 membership으로 승격한다. */
 @Component
@@ -145,9 +147,9 @@ class SignupIndustryPromotionWriter(
         tx: DSLContext,
         membershipId: Long,
         companyId: Long,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
-        source: kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryObservation,
+        runId: UUID,
+        stepId: UUID,
+        source: CompanyIndustryObservation,
         now: OffsetDateTime,
     ) {
         val inserted =
@@ -169,8 +171,8 @@ class SignupIndustryPromotionWriter(
     private fun insertProjectionCursor(
         tx: DSLContext,
         companyId: Long,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         observedAt: OffsetDateTime,
         now: OffsetDateTime,
     ) {
@@ -217,8 +219,8 @@ class SignupIndustryPromotionWriter(
 
     private fun insertSecondary(
         tx: DSLContext,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         observationId: Long,
         companyId: Long,
         industryId: Long,
@@ -227,8 +229,8 @@ class SignupIndustryPromotionWriter(
 
     private fun insertAutomatic(
         tx: DSLContext,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         observationId: Long,
         companyId: Long,
         industryId: Long,
@@ -263,8 +265,8 @@ class SignupIndustryPromotionWriter(
         industryId: Long,
         primary: Boolean,
         source: String,
-        runId: java.util.UUID?,
-        stepId: java.util.UUID?,
+        runId: UUID?,
+        stepId: UUID?,
         observationId: Long?,
         confirmerId: Long?,
         now: OffsetDateTime,

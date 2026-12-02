@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNoticeBaseAmountAggregateRelation
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminlist.AdminBidNoticeListRowQuerySpecFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRowSource
+import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toDetailReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toSummaryReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeLatestResultRowSource
@@ -10,6 +11,7 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNotic
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeListRowQuerySpecFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentPublicationReader
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.toParticipationRegionDisplayName
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowPageQuery
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowPageReadModel
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.list.AdminBidNoticeListRowQueryPort
@@ -23,6 +25,7 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticeDetail
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeDetailReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeIndustryReadModel
+import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeOpeningFirstPlaceReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticePageResult
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeResultSummaryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
@@ -214,7 +217,7 @@ class BidNoticeQueryPersistenceAdapter(
     override fun findPage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel {
         val classificationRows = classificationRowSource.create()
         val latestResultRows =
-            if (query.view == kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView.RESULT) {
+            if (query.view == BidNoticeListView.RESULT) {
                 publicLatestResultRowSource.create()
             } else {
                 null
@@ -285,7 +288,7 @@ class BidNoticeQueryPersistenceAdapter(
 
     /** RESULT일 때만 분류 행과 최신 결과 행을 먼저 결합해 count와 page가 같은 집합을 보게 한다. */
     private fun publicDisplayRows(
-        classificationRows: kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRows,
+        classificationRows: BidNoticeClassificationRows,
         latestResultRows: PublicBidNoticeLatestResultRows?,
     ): Table<out Record> =
         latestResultRows?.let { result ->
@@ -335,7 +338,7 @@ class BidNoticeQueryPersistenceAdapter(
             participantCount = this[result.participantCount],
             openingFirstPlace =
                 this[result.firstPlaceId]?.let {
-                    kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeOpeningFirstPlaceReadModel(
+                    BidNoticeOpeningFirstPlaceReadModel(
                         this[result.firstPlaceName],
                         this[result.firstPlaceRate],
                     )
