@@ -64,7 +64,9 @@ class NewsController(
      */
     @Operation(
         summary = "메이트 소식 상세 읽기",
-        description = "로그인 없이 공개 본문을 읽습니다. publishedAt은 다시 발행해도 최초 발행 날짜입니다. body는 CommonMark 마크다운 원문이며 화면이 마크다운을 그립니다. HTML 태그는 그리지 않습니다(raw HTML 미허용).",
+        description =
+            "로그인 없이 공개 본문을 읽습니다. publishedAt은 다시 발행해도 최초 발행 날짜입니다. " +
+                "body는 CommonMark 마크다운 원문이며 화면이 마크다운을 그립니다. HTML 태그는 그리지 않습니다(raw HTML 미허용).",
     )
     @ApiResponse(responseCode = "200", description = "발행 중인 소식")
     @ApiResponse(responseCode = "404", description = "미발행, 게시 중단 또는 존재하지 않는 글")

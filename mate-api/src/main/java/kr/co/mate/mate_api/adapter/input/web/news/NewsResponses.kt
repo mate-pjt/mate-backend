@@ -61,7 +61,8 @@ data class AdminNewsResponse(
 )
 
 /** 공개 상세는 공개 시각이 있는 행만 변환한다. */
-internal fun NewsArticle.toDetail(): NewsDetailResponse = NewsDetailResponse(id, category, title, summary, body, requireNotNull(firstPublishedAt))
+internal fun NewsArticle.toDetail(): NewsDetailResponse =
+    NewsDetailResponse(id, category, title, summary, body, requireNotNull(firstPublishedAt))
 
 /** 관리자에게 저장된 글 상태를 전달하고 서버 처리 주체는 응답에 싣지 않는다. */
 internal fun NewsArticle.toAdmin(): AdminNewsResponse =

@@ -75,14 +75,22 @@ class AdminNewsController(
      * @param authentication 내부 관리자 경계가 확인한 인증 주체
      * @return 새 초안 201과 관리자 상세 위치
      */
-    @Operation(summary = "메이트 소식 초안 작성", description = "비공개 초안을 만듭니다. summary는 필수 한 줄(1~200자), body는 마크다운 원문입니다. raw HTML은 허용하지 않습니다. 발행이나 알림은 시작하지 않습니다.")
+    @Operation(
+        summary = "메이트 소식 초안 작성",
+        description = "비공개 초안을 만듭니다. summary는 필수 한 줄(1~200자), body는 마크다운 원문입니다. raw HTML은 허용하지 않습니다. 발행이나 알림은 시작하지 않습니다.",
+    )
     @ApiResponse(responseCode = "201", description = "저장한 초안과 수정에 사용할 Location")
     @PostMapping
     fun create(
         @RequestBody request: NewsDraftRequest,
         authentication: Authentication,
     ): ResponseEntity<CommonResponse<AdminNewsResponse>> {
-        val created = news.create(NewsDraft(request.category, NewsContent(request.title, request.summary, request.body)), actor(authentication)).toAdmin()
+        val created =
+            news
+                .create(
+                    NewsDraft(request.category, NewsContent(request.title, request.summary, request.body)),
+                    actor(authentication),
+                ).toAdmin()
         return ResponseEntity
             .created(
                 URI.create("/api/v1/admin/news/${created.id}"),

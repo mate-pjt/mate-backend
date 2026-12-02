@@ -236,7 +236,10 @@ class NewsHttpIntegrationTest {
         mvc.perform(get(base)).andExpect(status().isOk)
         mvc.perform(get(base).header("Authorization", user)).andExpect(status().isOk)
         for (token in listOf(null, user)) {
-            val request = post(admin).contentType("application/json").content("""{"category":"NOTICE","title":"미승인","summary":"요약","body":"본문"}""")
+            val request =
+                post(
+                    admin,
+                ).contentType("application/json").content("""{"category":"NOTICE","title":"미승인","summary":"요약","body":"본문"}""")
             if (token != null) request.header("Authorization", token)
             mvc.perform(request).andExpect(status().isUnauthorized)
         }
@@ -500,7 +503,10 @@ class NewsHttpIntegrationTest {
             .andExpect(jsonPath("$.data.items[0].body").doesNotExist())
     }
 
-    private fun jsonString(value: String): String = com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value)
+    private fun jsonString(value: String): String =
+        com.fasterxml.jackson.databind
+            .ObjectMapper()
+            .writeValueAsString(value)
 
     private fun countJobs(): Long =
         requireNotNull(jdbc.queryForObject("SELECT count(*) FROM mate_news_notification_outbox", Long::class.java))
