@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposal
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponse
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpening
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound
 import java.time.OffsetDateTime
 
 /** actor가 source인지 reviewer인지 구분한 조회 모델만 반환한다. */
@@ -84,8 +85,8 @@ data class CompanyMergeCaseReadModel(
     val proposalResponse: CompanyMergeProposalResponse? = null,
     val reviewOpening: CompanyMergeReviewOpening? = null,
     val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
-    val requestRound: kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound? = null,
-    val proposalRound: kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound? = null,
+    val requestRound: CompanyMergeSendRound? = null,
+    val proposalRound: CompanyMergeSendRound? = null,
     val reviewProgress: Boolean = false,
 )
 

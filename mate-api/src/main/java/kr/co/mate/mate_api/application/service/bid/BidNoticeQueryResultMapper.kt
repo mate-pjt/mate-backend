@@ -23,6 +23,7 @@ import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeParti
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeResultSummaryReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelection
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.common.vo.Money
 import java.time.OffsetDateTime
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeDetailQuery as BidNoticeDetailInputQuery
@@ -266,17 +267,17 @@ internal fun BidNoticeDetailReadModel.toDetailResult(
                 performanceCompetition =
                     BidNoticeDisplayMetadataPolicy.booleanMetadata(
                         eligibilityMetadata.performanceCompetition,
-                        applicable = bidType != kr.co.mate.mate_api.domain.bid.entity.enums.BidType.GOODS,
+                        applicable = bidType != BidType.GOODS,
                     ),
                 manufacturingRestriction =
                     BidNoticeDisplayMetadataPolicy.booleanMetadata(
                         eligibilityMetadata.manufacturingRestrictionRequired,
-                        applicable = bidType != kr.co.mate.mate_api.domain.bid.entity.enums.BidType.CONSTRUCTION,
+                        applicable = bidType != BidType.CONSTRUCTION,
                     ),
                 mutualMarketEntry =
                     BidNoticeDisplayMetadataPolicy.booleanMetadata(
                         eligibilityMetadata.mutualMarketEntryAllowed,
-                        applicable = bidType == kr.co.mate.mate_api.domain.bid.entity.enums.BidType.CONSTRUCTION,
+                        applicable = bidType == BidType.CONSTRUCTION,
                     ),
                 isDetailedBid = isDetailedBid,
                 industries = industries.map { it.toDetailResult() },

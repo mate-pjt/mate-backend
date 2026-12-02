@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid.purchaseitem
 
+import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemQuery
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.purchaseitem.BidNoticePurchaseItemSectionResult
@@ -10,6 +11,7 @@ import kr.co.mate.mate_api.application.service.bid.BidNoticeSectionCollectionPol
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelection
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionQuery
 import kr.co.mate.mate_api.application.service.bid.classification.BidNoticeClassificationSelectionResolver
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -68,8 +70,8 @@ class BidNoticePurchaseItemQueryService(
         }
 
     private fun BidNoticePurchaseItemSectionReadModel.Summary.toResult(
-        collectionStatus: kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionStatus,
-        contentStatus: kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus,
+        collectionStatus: BidNoticeSectionCollectionStatus,
+        contentStatus: BidNoticeEnrichmentStatus,
     ) = BidNoticePurchaseItemSectionResult.Summary(
         itemCount = itemCount,
         totalQuantity = totalQuantity,

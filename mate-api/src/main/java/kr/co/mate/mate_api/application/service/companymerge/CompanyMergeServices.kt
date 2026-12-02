@@ -49,6 +49,9 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDecisionStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDraft
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalPolicy
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewAvailabilityPolicy
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendState
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -432,12 +435,12 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
             canWithdrawRequest =
                 CompanyPermission.COMPANY_MERGE_REQUEST in actorPermissions &&
                     sendPolicy.canWithdraw(
-                        kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind.REQUEST,
+                        CompanyMergeSendKind.REQUEST,
                         case.requestRound?.status,
                         pendingRound,
                         case.reviewProgress ||
                             case.reviewOpening?.origin !=
-                            kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin.SOURCE_REQUEST,
+                            CompanyMergeReviewOpenOrigin.SOURCE_REQUEST,
                         due,
                         now,
                     ),
@@ -448,7 +451,7 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
                 CompanyPermission.COMPANY_MERGE_REQUEST in actorPermissions &&
                     (
                         case.proposalRound == null ||
-                            case.proposalRound.status == kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendState.ACTIVE
+                            case.proposalRound.status == CompanyMergeSendState.ACTIVE
                     ) &&
                     proposalPolicy.canRespond(
                         case.type,
@@ -508,7 +511,7 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
         canWithdrawProposal =
             CompanyPermission.COMPANY_MERGE_REVIEW in facts.actorPermissions &&
                 sendPolicy.canWithdraw(
-                    kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind.PROPOSAL,
+                    CompanyMergeSendKind.PROPOSAL,
                     case.proposalRound?.status,
                     pendingRound,
                     reviewOpened || case.proposalResponse != null,

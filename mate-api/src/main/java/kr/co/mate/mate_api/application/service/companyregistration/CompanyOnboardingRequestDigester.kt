@@ -49,8 +49,8 @@ class CompanyOnboardingRequestDigester {
     fun digestRegistration(
         proposalId: CompanyRegistrationProposalId,
         proposalRevision: CompanyRegistrationProposalRevision,
-        documentId: java.util.UUID,
-        versionId: java.util.UUID,
+        documentId: UUID,
+        versionId: UUID,
         telephoneNumber: String?,
         primaryIndustryCode: CompanyRegistrationPrimaryIndustryCode,
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,

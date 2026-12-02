@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.port.input.companyregistration
 
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationReuseMode
 import java.util.UUID
 
 /** 인증 Account가 현재 회사 등록 제안 snapshot을 조회하는 사용자 application 경계다. */
@@ -73,7 +74,7 @@ data class CompanyRegistrationConflictResult(
     val existingCompanyName: String,
     val decisionRequired: Boolean,
     val allowedChoices: Set<CompanyRegistrationConflictChoice>,
-    val reuseMode: kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationReuseMode? = null,
+    val reuseMode: CompanyRegistrationReuseMode? = null,
 )
 
 /** 가입 화면에 기본 표시할 현재 active 주력 업종 한 건이다. */

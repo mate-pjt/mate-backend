@@ -21,6 +21,7 @@ import kr.co.mate.mate_api.application.port.out.companyregistrationdispute.Compa
 import kr.co.mate.mate_api.application.port.out.companyregistrationdispute.CompanyRegistrationDisputeDetailReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistrationdispute.CompanyRegistrationDisputeVerificationEvidenceReadModel
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeReviewPolicy
+import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeReviewReason
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -65,7 +66,7 @@ class CompanyRegistrationDisputeDetailService(
 
 /** 실제 신청·거절과 별도 제안 응답·개시를 합치지 않고 운영 화면의 각 이력으로 보낸다. */
 private fun CompanyRegistrationDisputeDetailReadModel.toResult(
-    currentReason: kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeReviewReason?,
+    currentReason: CompanyRegistrationDisputeReviewReason?,
 ): CompanyRegistrationDisputeDetailResult {
     val o = overview
     return CompanyRegistrationDisputeDetailResult(

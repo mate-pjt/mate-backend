@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import java.math.BigDecimal
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.util.Collections
 
 /**
  * 공고 상세 조회 use case 결과다.
@@ -43,7 +44,7 @@ data class BidNoticeDetailResult(
         val selectedBidClsfcNo: String?,
         classifications: List<Classification>,
     ) {
-        val classifications: List<Classification> = java.util.Collections.unmodifiableList(ArrayList(classifications))
+        val classifications: List<Classification> = Collections.unmodifiableList(ArrayList(classifications))
         val knownClassificationCount: Int = classifications.size
 
         init {

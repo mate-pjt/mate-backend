@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.application.port.out.industry.sourcepayload.result
 
+import kr.co.mate.mate_api.application.port.out.industry.sourcepayload.IndustrySourcePayloadSavedCounts
 import kr.co.mate.mate_api.domain.industry.entity.enums.IndustrySourcePayloadStatus
+import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 
@@ -22,10 +24,10 @@ data class IndustrySourcePayloadResult(
     val processingJobId: Long,
     val source: String,
     val operation: String,
-    val jobStatus: kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus,
+    val jobStatus: NaraSourcePayloadJobStatus,
     val syncRunId: Long? = null,
     val pageNo: Int? = null,
     val contentHash: String? = null,
     val publishedProcessingJobId: Long? = null,
-    val savedCounts: kr.co.mate.mate_api.application.port.out.industry.sourcepayload.IndustrySourcePayloadSavedCounts? = null,
+    val savedCounts: IndustrySourcePayloadSavedCounts? = null,
 )

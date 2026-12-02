@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfilePropos
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -115,8 +116,8 @@ class ProjectCompanyProfileFromReportTransactionService(
     }
 
     private fun compareSourceOrder(
-        left: Triple<java.time.LocalDate, OffsetDateTime, String>,
-        right: Triple<java.time.LocalDate, OffsetDateTime, String>,
+        left: Triple<LocalDate, OffsetDateTime, String>,
+        right: Triple<LocalDate, OffsetDateTime, String>,
     ): Int = compareValuesBy(left, right, { it.first }, { it.second }, { it.third })
 
     private fun result(outcome: CompanyProfileReportProjectionOutcome) = ProjectCompanyProfileFromReportResult(outcome, 0, 0, 0)

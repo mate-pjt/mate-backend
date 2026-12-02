@@ -22,10 +22,12 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollection
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountManualCollectionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTargetObservation
+import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import java.time.OffsetDateTime
 
 /** 기초금액·A값 결과와 원문 처리 상태를 짧은 하나의 데이터베이스 작업으로 확정한다. */
 @Service
@@ -163,7 +165,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
         claim: NaraSourcePayloadJobClaimResult,
         manual: BidNoticeBaseAmountManualCollectionRecord,
         status: BidNoticeBaseAmountManualCollectionStatus,
-        completedAt: java.time.OffsetDateTime,
+        completedAt: OffsetDateTime,
     ) {
         check(
             manualCollectionPort.complete(
@@ -181,7 +183,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
         operationPublicationCoordinator.completeAndProject(
             NaraCollectionRunOperationCompleteSaveCommand(
                 collectionRunId = manual.collectionRunId,
-                operation = kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation.BASE_AMOUNT,
+                operation = NaraCollectionRunOperation.BASE_AMOUNT,
                 completedAt = completedAt,
             ),
         )
@@ -192,7 +194,7 @@ class BidNoticeBaseAmountSourcePayloadJobFinalizer(
         claim: NaraSourcePayloadJobClaimResult,
         errorCode: String,
         errorMessage: String,
-        failedAt: java.time.OffsetDateTime,
+        failedAt: OffsetDateTime,
     ) {
         terminalFailureHandlerRegistry.handleIfPresent(
             NaraSourcePayloadJobTerminalFailureContext(

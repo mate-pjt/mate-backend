@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationStatus
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.auth.enums.SocialSignupFailureReason
+import kr.co.mate.mate_api.global.config.properties.AuthenticationProperties
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -28,7 +29,7 @@ class GoogleOAuthLoginTransactionService(
     private val identityPort: SocialIdentityPort,
     private val accountPort: AccountPort,
     private val socialSignupPort: SocialSignupTransactionPort,
-    private val properties: kr.co.mate.mate_api.global.config.properties.AuthenticationProperties,
+    private val properties: AuthenticationProperties,
     private val clock: Clock,
 ) {
     /**

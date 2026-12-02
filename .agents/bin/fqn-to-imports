@@ -3,7 +3,6 @@
 
   .agents/bin/fqn-to-imports --check [경로...]     위치만 출력한다(수정 안 함).
   .agents/bin/fqn-to-imports [경로...]             파일을 고친다. import 정렬은 `.agents/bin/gradle-safe ktlintFormat`에 맡긴다.
-  .agents/bin/fqn-to-imports --baseline            `경로 개수` 목록을 출력한다(fqn-baseline.txt 형식).
   .agents/bin/fqn-to-imports --self-test           내장 예제로 변환 규칙을 확인한다.
 
 탐지 정의는 SourceConventionTest와 같다: import·package 줄, 주석, 문자열(템플릿 포함), 백틱 이름을 뺀 코드에서
@@ -301,7 +300,6 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*", help="고칠 파일·폴더(기본: mate-api/src/main)")
     ap.add_argument("--check", action="store_true", help="위치만 출력하고 수정하지 않는다")
-    ap.add_argument("--baseline", action="store_true", help="`경로 개수` 목록을 출력한다")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
@@ -309,20 +307,16 @@ def main():
     main_root = API / "src/main"
     targets = list(kotlin_files(a.paths or [main_root]))
     total = 0
-    if a.baseline or a.check:
+    if a.check:
         for p in targets:
             found = find_fqns(p.read_text())
             if not found:
                 continue
             rel = p.resolve().relative_to(API).as_posix()
             total += len(found)
-            if a.baseline:
-                print(f"{rel} {len(found)}")
-            else:
-                for _, _, line, fqn in found:
-                    print(f"{rel}:{line}: {fqn}")
-        if a.check:
-            print(f"합계 {total}", file=sys.stderr)
+            for _, _, line, fqn in found:
+                print(f"{rel}:{line}: {fqn}")
+        print(f"합계 {total}", file=sys.stderr)
         return 0
     index = declared_index(main_root)
     changed = 0

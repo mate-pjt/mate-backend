@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.service.bid.bidresult
 
 import kr.co.mate.mate_api.global.config.properties.BidNoticeResultRecheckProperties
 import org.springframework.stereotype.Component
+import java.time.Duration
 import java.time.OffsetDateTime
 
 /** 기준 개찰시각에 고정된 재확인 slot을 계산해 실행 지연에 따른 일정 drift를 막는다. */
@@ -74,7 +75,7 @@ class BidNoticeResultRecheckPolicy(
     private fun MutableList<OffsetDateTime>.addRange(
         first: OffsetDateTime,
         last: OffsetDateTime,
-        interval: java.time.Duration,
+        interval: Duration,
     ) {
         var current = first
         while (!current.isAfter(last)) {

@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultP
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultParticipantQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultPublicQuery
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultPublicQueryUseCase
+import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionCompleteness
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionResult
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultParticipantPageCondition
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultParticipantPageReadModel
@@ -72,7 +73,7 @@ class BidNoticeResultPublicQueryService(
             completeness = display.completeness,
             noticeLevelState =
                 if (display.completeness ==
-                    kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultSectionCompleteness.NOT_PUBLISHED &&
+                    BidNoticeResultSectionCompleteness.NOT_PUBLISHED &&
                     !readModel.hasAnyNoticeResults
                 ) {
                     BidNoticeResultSectionResult.NoticeLevelState(

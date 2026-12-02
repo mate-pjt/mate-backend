@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.bid.collectionrun
 
+import kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoverageResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 
 /** Airflow가 완료 요청 여부를 판단할 수 있도록 원문 처리 Job을 집계한 결과다. */
@@ -16,7 +17,7 @@ data class NaraCollectionRunOperationReadinessResult(
     val targetSummary: NaraCollectionRunTargetSummary?,
     val bidResultStage: NaraCollectionRunBidResultStage?,
     val readyToComplete: Boolean,
-    val coverage: kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoverageResult? = null,
+    val coverage: NaraCollectionCoverageResult? = null,
 )
 
 /** BID_RESULT의 summary/detail 실행 단계를 명시적으로 전달한다. */

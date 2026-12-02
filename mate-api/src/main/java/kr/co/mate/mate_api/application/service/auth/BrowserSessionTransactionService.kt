@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
+import java.util.UUID
 
 /** Account 다음 session 순서로 잠가 refresh 회전과 logout 폐기를 deadlock 없이 직렬화한다. */
 @Service
@@ -115,7 +116,7 @@ class BrowserSessionTransactionService(
     /** 검증된 session 전이 결과가 정확히 한 DB 행에 반영됐는지 확인한다. */
     private fun persist(
         session: AccountLoginSession,
-        sessionId: java.util.UUID,
+        sessionId: UUID,
         updatedAt: OffsetDateTime,
     ) {
         if (!loginSessionPort.update(session.toUpdateCommand(sessionId, updatedAt))) {
@@ -139,7 +140,7 @@ class BrowserSessionTransactionService(
 
     /** 회전·폐기한 session 도메인 값을 persistence update command로 변환한다. */
     private fun AccountLoginSession.toUpdateCommand(
-        id: java.util.UUID,
+        id: UUID,
         updatedAt: OffsetDateTime,
     ): AccountLoginSessionUpdateCommand =
         AccountLoginSessionUpdateCommand(

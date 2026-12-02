@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.bid.collectionrun
 
+import kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoveragePlanCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionMode
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import java.time.OffsetDateTime
@@ -13,5 +14,5 @@ data class NaraCollectionRunCreateCommand(
     val windowStart: OffsetDateTime,
     val windowEnd: OffsetDateTime,
     val operations: List<NaraCollectionRunOperation>,
-    val coverage: kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoveragePlanCommand? = null,
+    val coverage: NaraCollectionCoveragePlanCommand? = null,
 )
