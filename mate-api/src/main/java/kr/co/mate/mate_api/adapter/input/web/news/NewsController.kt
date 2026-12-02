@@ -37,7 +37,8 @@ class NewsController(
         summary = "메이트 소식 목록 읽기",
         description =
             "최초 발행 최신순으로 최대 10건을 반환합니다. 분류를 바꾸면 커서를 빼고 다시 조회하세요. " +
-                "다음 페이지는 응답의 nextCursor.publishedAt과 nextCursor.id를 두 after 쿼리로 함께 전달합니다.",
+                "다음 페이지는 응답의 nextCursor.publishedAt과 nextCursor.id를 두 after 쿼리로 함께 전달합니다. " +
+                "각 항목에는 카드에 보여 줄 한 줄 요약(summary)만 있고 본문은 없습니다.",
     )
     @ApiResponse(responseCode = "200", description = "공개 글 목록. 표시할 글이 없으면 items가 빈 배열입니다.")
     @GetMapping
@@ -63,7 +64,7 @@ class NewsController(
      */
     @Operation(
         summary = "메이트 소식 상세 읽기",
-        description = "로그인 없이 공개 본문을 읽습니다. publishedAt은 다시 발행해도 최초 발행 날짜입니다. 본문은 원본 HTML이 아닙니다.",
+        description = "로그인 없이 공개 본문을 읽습니다. publishedAt은 다시 발행해도 최초 발행 날짜입니다. body는 CommonMark 마크다운 원문이며 화면이 마크다운을 그립니다. HTML 태그는 그리지 않습니다(raw HTML 미허용).",
     )
     @ApiResponse(responseCode = "200", description = "발행 중인 소식")
     @ApiResponse(responseCode = "404", description = "미발행, 게시 중단 또는 존재하지 않는 글")

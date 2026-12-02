@@ -10,15 +10,20 @@ enum class NewsCategory { UPDATE, NOTICE }
 /** 글의 공개 여부와 작성 단계를 표현한다. */
 enum class NewsStatus { DRAFT, PUBLISHED, UNPUBLISHED }
 
-/** 제목과 화면에 표시할 평문이다. 제목은 기존 인앱 알림이 저장할 수 있는 한 줄 범위를 사용한다. */
+/**
+ * 제목, 목록 카드에 보여 줄 한 줄 요약, 마크다운 본문이다. 제목은 기존 인앱 알림이 저장할 수 있는 한 줄 범위를 사용한다.
+ * 본문은 CommonMark 마크다운 원문이며 서버는 HTML로 바꾸지 않는다. 화면은 마크다운을 그리고 HTML 태그는 그리지 않는다(raw HTML 미허용).
+ */
 class NewsContent(
     rawTitle: String,
+    rawSummary: String,
     rawBody: String,
 ) {
     val title: String = normalize(rawTitle, 300, false)
+    val summary: String = normalize(rawSummary, 200, false)
     val body: String = normalize(rawBody, 20000, true)
 
-    /** DB와 이후 알림에서 동일하게 처리할 수 있는 Unicode 평문만 받는다. 제목의 멀티라인은 금지한다. */
+    /** DB와 이후 알림에서 동일하게 처리할 수 있는 Unicode 문자만 받는다. 제목과 요약의 멀티라인은 금지한다. */
     private fun normalize(
         raw: String,
         max: Int,
@@ -45,6 +50,8 @@ data class NewsArticle(
     val id: Long,
     val category: NewsCategory,
     val title: String,
+    val summary: String,
+    /** CommonMark 마크다운 원문. */
     val body: String,
     val status: NewsStatus,
     val revision: Long,
@@ -60,6 +67,7 @@ data class NewsListItem(
     val id: Long,
     val category: NewsCategory,
     val title: String,
+    val summary: String,
     val publishedAt: OffsetDateTime,
 )
 

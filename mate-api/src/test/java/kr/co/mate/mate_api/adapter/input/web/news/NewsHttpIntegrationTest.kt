@@ -54,6 +54,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
+private const val MARKDOWN_BODY = "## 이번에 달라진 점\n\n입찰 공고 검색이 더 빨라졌어요.\n\n> 알아두세요: 기존 저장 조건은 그대로 유지돼요."
+
 @SpringBootTest(
     properties = [
         "mate.internal-api.ingestion-token=news-integration-synthetic-internal",
@@ -127,6 +129,7 @@ class NewsHttpIntegrationTest {
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.items.length()").value(1))
             .andExpect(jsonPath("$.data.items[0].id").value(notice.toInt()))
+            .andExpect(jsonPath("$.data.items[0].summary").value("요약 첫 공지"))
             .andExpect(jsonPath("$.data.items[0].body").doesNotExist())
         val cursor =
             mvc
@@ -156,7 +159,8 @@ class NewsHttpIntegrationTest {
             .perform(get("$base/$notice"))
             .andExpect(status().isOk)
             .andExpect(header().string("Cache-Control", "no-store"))
-            .andExpect(jsonPath("$.data.body").value("검증 본문"))
+            .andExpect(jsonPath("$.data.summary").value("요약 첫 공지"))
+            .andExpect(jsonPath("$.data.body").value(MARKDOWN_BODY))
         mvc
             .perform(
                 post(
@@ -180,7 +184,7 @@ class NewsHttpIntegrationTest {
                 patch("$admin/$id")
                     .header("Authorization", internal)
                     .contentType("application/json")
-                    .content("""{"expectedRevision":1,"category":"UPDATE","title":"오래된 편집","body":"본문"}"""),
+                    .content("""{"expectedRevision":1,"category":"UPDATE","title":"오래된 편집","summary":"요약","body":"본문"}"""),
             ).andExpect(status().isConflict)
             .andExpect(jsonPath("$.code").value("NEWS003"))
         mvc
@@ -232,7 +236,7 @@ class NewsHttpIntegrationTest {
         mvc.perform(get(base)).andExpect(status().isOk)
         mvc.perform(get(base).header("Authorization", user)).andExpect(status().isOk)
         for (token in listOf(null, user)) {
-            val request = post(admin).contentType("application/json").content("""{"category":"NOTICE","title":"미승인","body":"본문"}""")
+            val request = post(admin).contentType("application/json").content("""{"category":"NOTICE","title":"미승인","summary":"요약","body":"본문"}""")
             if (token != null) request.header("Authorization", token)
             mvc.perform(request).andExpect(status().isUnauthorized)
         }
@@ -248,7 +252,7 @@ class NewsHttpIntegrationTest {
             .perform(
                 post(admin)
                     .contentType("application/json")
-                    .content("""{"category":"NOTICE","title":"검증 전용","body":"본문"}"""),
+                    .content("""{"category":"NOTICE","title":"검증 전용","summary":"요약","body":"본문"}"""),
             ).andExpect(status().isUnauthorized)
         assertThat(jdbc.queryForObject("SELECT count(*) FROM mate_news_articles", Long::class.java)).isZero()
     }
@@ -278,7 +282,7 @@ class NewsHttpIntegrationTest {
                 patch("$admin/$id")
                     .header("Authorization", internal)
                     .contentType("application/json")
-                    .content("""{"expectedRevision":2,"category":"NOTICE","title":"수정한 제목","body":"수정 본문"}"""),
+                    .content("""{"expectedRevision":2,"category":"NOTICE","title":"수정한 제목","summary":"수정 요약","body":"수정 본문"}"""),
             ).andExpect(status().isOk)
 
         // 실제 발송 접수는 완료됐지만 호출자가 작업 상태를 저장하기 전 끊긴 상황을 남긴다.
@@ -437,7 +441,66 @@ class NewsHttpIntegrationTest {
             .andExpect(jsonPath("$.paths['/api/v1/admin/news/{id}/unpublish'].post.responses['404']").exists())
             .andExpect(jsonPath("$.components.schemas.NewsPageResponse.properties.nextCursor").exists())
             .andExpect(jsonPath("$.components.schemas.NewsItemResponse.properties.body").doesNotExist())
+            .andExpect(jsonPath("$.components.schemas.NewsItemResponse.properties.summary").exists())
+            .andExpect(jsonPath("$.components.schemas.NewsDetailResponse.properties.summary").exists())
+            .andExpect(jsonPath("$.components.schemas.NewsDraftRequest.properties.summary").exists())
+            .andExpect(jsonPath("$.components.schemas.AdminNewsResponse.properties.summary").exists())
     }
+
+    @Test
+    fun summaryIsRequiredSingleLineAndLimitedTo200CodePoints() {
+        fun create(summary: String?): org.springframework.test.web.servlet.ResultActions {
+            val field = summary?.let { ""","summary":${jsonString(it)}""" } ?: ""
+            return mvc.perform(
+                post(admin)
+                    .header("Authorization", internal)
+                    .contentType("application/json")
+                    .content("""{"category":"NOTICE","title":"제목"$field,"body":"본문"}"""),
+            )
+        }
+        create(null).andExpect(status().is4xxClientError)
+        create("   ").andExpect(status().isBadRequest)
+        create("첫 줄\n둘째 줄").andExpect(status().isBadRequest)
+        create("a".repeat(201)).andExpect(status().isBadRequest)
+        // 이모지는 UTF-16으로 2칸이지만 문자 1개로 센다.
+        create("😀".repeat(200)).andExpect(status().isCreated)
+        create("a".repeat(200)).andExpect(status().isCreated)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM mate_news_articles", Long::class.java)).isEqualTo(2)
+    }
+
+    @Test
+    fun adminResponsesAndEditKeepSummaryAndMarkdownBodyExactly() {
+        val id = draft("UPDATE", "마크다운 글")
+        mvc
+            .perform(get("$admin/$id").header("Authorization", internal))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.summary").value("요약 마크다운 글"))
+            .andExpect(jsonPath("$.data.body").value(MARKDOWN_BODY))
+        publish(id)
+        val html = "## 제목\n\n<script>alert(1)</script>\n\n- 항목"
+        mvc
+            .perform(
+                patch("$admin/$id")
+                    .header("Authorization", internal)
+                    .contentType("application/json")
+                    .content(
+                        """{"expectedRevision":2,"category":"UPDATE","title":"수정","summary":"수정 요약","body":${jsonString(html)}}""",
+                    ),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.summary").value("수정 요약"))
+            .andExpect(jsonPath("$.data.body").value(html))
+        // 서버는 마크다운을 HTML로 바꾸거나 태그를 지우지 않고 원문을 그대로 돌려준다.
+        mvc
+            .perform(get("$base/$id"))
+            .andExpect(jsonPath("$.data.summary").value("수정 요약"))
+            .andExpect(jsonPath("$.data.body").value(html))
+        mvc
+            .perform(get(base))
+            .andExpect(jsonPath("$.data.items[0].summary").value("수정 요약"))
+            .andExpect(jsonPath("$.data.items[0].body").doesNotExist())
+    }
+
+    private fun jsonString(value: String): String = com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(value)
 
     private fun countJobs(): Long =
         requireNotNull(jdbc.queryForObject("SELECT count(*) FROM mate_news_notification_outbox", Long::class.java))
@@ -454,7 +517,9 @@ class NewsHttpIntegrationTest {
                 post(admin)
                     .header("Authorization", internal)
                     .contentType("application/json")
-                    .content("""{"category":"$category","title":"$title","body":"검증 본문"}"""),
+                    .content(
+                        """{"category":"$category","title":"$title","summary":"요약 $title","body":${jsonString(MARKDOWN_BODY)}}""",
+                    ),
             ).andExpect(status().isCreated)
             .andExpect(jsonPath("$.data.status").value("DRAFT"))
             .andReturn()

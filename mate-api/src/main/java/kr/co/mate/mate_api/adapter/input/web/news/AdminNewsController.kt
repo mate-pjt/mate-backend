@@ -26,10 +26,11 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import java.net.URI
 
-/** 새 글의 분류와 제목·본문 평문을 받는다. 작성자를 받지 않는다. */
+/** 새 글의 분류, 제목, 한 줄 요약, 마크다운 본문을 받는다. body는 CommonMark 원문이며 raw HTML은 허용하지 않는다. 작성자를 받지 않는다. */
 data class NewsDraftRequest(
     val category: NewsCategory,
     val title: String,
+    val summary: String,
     val body: String,
 )
 
@@ -38,6 +39,7 @@ data class NewsEditRequest(
     val expectedRevision: Long,
     val category: NewsCategory,
     val title: String,
+    val summary: String,
     val body: String,
 )
 
@@ -73,14 +75,14 @@ class AdminNewsController(
      * @param authentication 내부 관리자 경계가 확인한 인증 주체
      * @return 새 초안 201과 관리자 상세 위치
      */
-    @Operation(summary = "메이트 소식 초안 작성", description = "비공개 초안을 만듭니다. 발행이나 알림은 시작하지 않습니다.")
+    @Operation(summary = "메이트 소식 초안 작성", description = "비공개 초안을 만듭니다. summary는 필수 한 줄(1~200자), body는 마크다운 원문입니다. raw HTML은 허용하지 않습니다. 발행이나 알림은 시작하지 않습니다.")
     @ApiResponse(responseCode = "201", description = "저장한 초안과 수정에 사용할 Location")
     @PostMapping
     fun create(
         @RequestBody request: NewsDraftRequest,
         authentication: Authentication,
     ): ResponseEntity<CommonResponse<AdminNewsResponse>> {
-        val created = news.create(NewsDraft(request.category, NewsContent(request.title, request.body)), actor(authentication)).toAdmin()
+        val created = news.create(NewsDraft(request.category, NewsContent(request.title, request.summary, request.body)), actor(authentication)).toAdmin()
         return ResponseEntity
             .created(
                 URI.create("/api/v1/admin/news/${created.id}"),
@@ -108,7 +110,7 @@ class AdminNewsController(
      * @param authentication 인증으로 확인된 변경 주체
      * @return 편집 후 글 상태
      */
-    @Operation(summary = "메이트 소식 수정", description = "현재 revision을 사용해 내용만 수정합니다. 사용자에게 새 알림을 보내지 않습니다.")
+    @Operation(summary = "메이트 소식 수정", description = "현재 revision을 사용해 제목·요약·마크다운 본문을 수정합니다. 사용자에게 새 알림을 보내지 않습니다.")
     @ApiResponse(responseCode = "200", description = "수정 후 글과 새 revision")
     @ApiResponse(responseCode = "404", description = "존재하지 않는 글")
     @ApiResponse(responseCode = "409", description = "다른 관리자가 먼저 변경함. 다시 읽고 수정하세요.")
@@ -123,7 +125,7 @@ class AdminNewsController(
                 .update(
                     id,
                     request.expectedRevision,
-                    NewsDraft(request.category, NewsContent(request.title, request.body)),
+                    NewsDraft(request.category, NewsContent(request.title, request.summary, request.body)),
                     actor(authentication),
                 ).toAdmin(),
         )

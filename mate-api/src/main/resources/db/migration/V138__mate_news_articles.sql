@@ -1,8 +1,9 @@
--- 사용자에게 보여 줄 게시글과 관리자의 작성/변경 이력을 저장한다.
+-- 사용자에게 보여 줄 게시글(제목·한 줄 요약·마크다운 본문)과 관리자의 작성/변경 이력을 저장한다.
 CREATE TABLE mate_news_articles (
     id BIGSERIAL PRIMARY KEY CHECK (id > 0),
     category TEXT NOT NULL CHECK (category IN ('UPDATE', 'NOTICE')),
     title TEXT NOT NULL CHECK (char_length(title) BETWEEN 1 AND 300),
+    summary TEXT NOT NULL CHECK (char_length(summary) BETWEEN 1 AND 200),
     body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 20000),
     status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (status IN ('DRAFT', 'PUBLISHED', 'UNPUBLISHED')),
     revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),

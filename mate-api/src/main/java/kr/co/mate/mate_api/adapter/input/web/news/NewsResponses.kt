@@ -6,20 +6,22 @@ import kr.co.mate.mate_api.domain.news.NewsCategory
 import kr.co.mate.mate_api.domain.news.NewsStatus
 import java.time.OffsetDateTime
 
-/** 발행 상태의 글만 내려주는 사용자 상세 형식이다. 본문은 HTML이 아닌 텍스트고 공개 시각은 최초 발행을 뜻한다. */
+/** 발행 상태의 글만 내려주는 사용자 상세 형식이다. body는 CommonMark 마크다운 원문이다. 화면은 마크다운을 그리고 HTML 태그는 그리지 않는다(raw HTML 미허용). 공개 시각은 최초 발행을 뜻한다. */
 data class NewsDetailResponse(
     val id: Long,
     val category: NewsCategory,
     val title: String,
+    val summary: String,
     val body: String,
     val publishedAt: OffsetDateTime,
 )
 
-/** 소식 목록에는 본문과 운영자 정보가 없다. */
+/** 소식 목록에는 카드에 보여 줄 한 줄 요약만 있고 본문과 운영자 정보가 없다. */
 data class NewsItemResponse(
     val id: Long,
     val category: NewsCategory,
     val title: String,
+    val summary: String,
     val publishedAt: OffsetDateTime,
 )
 
@@ -38,7 +40,7 @@ data class NewsPageResponse(
 /** 도메인 목록의 공개 필드만 HTTP 형식으로 변환한다. */
 internal fun NewsPage.toResponse(): NewsPageResponse =
     NewsPageResponse(
-        items.map { NewsItemResponse(it.id, it.category, it.title, it.publishedAt) },
+        items.map { NewsItemResponse(it.id, it.category, it.title, it.summary, it.publishedAt) },
         next?.let { NewsCursorResponse(it.publishedAt, it.id) },
     )
 
@@ -47,6 +49,8 @@ data class AdminNewsResponse(
     val id: Long,
     val category: NewsCategory,
     val title: String,
+    val summary: String,
+    /** CommonMark 마크다운 원문. */
     val body: String,
     val status: NewsStatus,
     val revision: Long,
@@ -57,8 +61,8 @@ data class AdminNewsResponse(
 )
 
 /** 공개 상세는 공개 시각이 있는 행만 변환한다. */
-internal fun NewsArticle.toDetail(): NewsDetailResponse = NewsDetailResponse(id, category, title, body, requireNotNull(firstPublishedAt))
+internal fun NewsArticle.toDetail(): NewsDetailResponse = NewsDetailResponse(id, category, title, summary, body, requireNotNull(firstPublishedAt))
 
 /** 관리자에게 저장된 글 상태를 전달하고 서버 처리 주체는 응답에 싣지 않는다. */
 internal fun NewsArticle.toAdmin(): AdminNewsResponse =
-    AdminNewsResponse(id, category, title, body, status, revision, firstPublishedAt, publishedAt, unpublishedAt, updatedAt)
+    AdminNewsResponse(id, category, title, summary, body, status, revision, firstPublishedAt, publishedAt, unpublishedAt, updatedAt)

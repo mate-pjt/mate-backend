@@ -38,13 +38,14 @@ class NewsArticlePersistenceAdapter(
         val where = conditions.joinToString(" AND ")
         return dsl
             .fetch(
-                "SELECT id, category, title, first_published_at FROM mate_news_articles WHERE $where ORDER BY first_published_at DESC, id DESC LIMIT ?",
+                "SELECT id, category, title, summary, first_published_at FROM mate_news_articles WHERE $where ORDER BY first_published_at DESC, id DESC LIMIT ?",
                 *args.toTypedArray(),
             ).map { row ->
                 NewsListItem(
                     requireNotNull(row.get("id", Long::class.javaObjectType)),
                     NewsCategory.valueOf(requireNotNull(row.get("category", String::class.java))),
                     requireNotNull(row.get("title", String::class.java)),
+                    requireNotNull(row.get("summary", String::class.java)),
                     requireNotNull(row.get("first_published_at", OffsetDateTime::class.java)),
                 )
             }
@@ -69,11 +70,12 @@ class NewsArticlePersistenceAdapter(
             requireNotNull(
                 dsl.fetchOne(
                     """
-                    INSERT INTO mate_news_articles(category, title, body, created_principal, updated_principal, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?::timestamptz, ?::timestamptz) RETURNING *
+                    INSERT INTO mate_news_articles(category, title, summary, body, created_principal, updated_principal, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?::timestamptz, ?::timestamptz) RETURNING *
                     """.trimIndent(),
                     draft.category.name,
                     draft.content.title,
+                    draft.content.summary,
                     draft.content.body,
                     principal,
                     principal,
@@ -93,11 +95,12 @@ class NewsArticlePersistenceAdapter(
             requireNotNull(
                 dsl.fetchOne(
                     """
-                    UPDATE mate_news_articles SET category = ?, title = ?, body = ?, updated_principal = ?,
+                    UPDATE mate_news_articles SET category = ?, title = ?, summary = ?, body = ?, updated_principal = ?,
                         updated_at = ?::timestamptz, revision = revision + 1 WHERE id = ? RETURNING *
                     """.trimIndent(),
                     draft.category.name,
                     draft.content.title,
+                    draft.content.summary,
                     draft.content.body,
                     principal,
                     now,
@@ -137,6 +140,7 @@ class NewsArticlePersistenceAdapter(
             id = requireNotNull(row.get("id", Long::class.javaObjectType)),
             category = NewsCategory.valueOf(requireNotNull(row.get("category", String::class.java))),
             title = requireNotNull(row.get("title", String::class.java)),
+            summary = requireNotNull(row.get("summary", String::class.java)),
             body = requireNotNull(row.get("body", String::class.java)),
             status = NewsStatus.valueOf(requireNotNull(row.get("status", String::class.java))),
             revision = requireNotNull(row.get("revision", Long::class.javaObjectType)),
