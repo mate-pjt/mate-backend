@@ -49,7 +49,7 @@ interface NewsReadUseCase {
 interface NewsWriteUseCase {
     /**
      * 새 비공개 글을 작성한다.
-     * @param draft 저장할 분류와 평문
+     * @param draft 저장할 분류, 제목, 요약, 마크다운 본문
      * @param actor 신뢰 관리자 인증 주체
      * @return 생성된 초안과 시작 revision
      */
@@ -69,7 +69,7 @@ interface NewsWriteUseCase {
      * 글의 내용만 저장하며 발행 시각이나 기존 알림은 수정하지 않는다. revision이 달라지면 충돌이다.
      * @param id 양수 글 ID
      * @param revision 클라이언트가 읽은 양수 revision
-     * @param draft 새 분류와 평문
+     * @param draft 새 분류, 제목, 요약, 마크다운 본문
      * @param actor 신뢰 관리자 인증 주체
      * @return 수정된 글과 새 revision
      */

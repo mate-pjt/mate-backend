@@ -71,7 +71,7 @@ class AdminNewsController(
 
     /**
      * 초안을 만든 뒤 수정 화면에서 사용할 URL과 저장 상태를 내려준다.
-     * @param request 분류와 표시할 평문
+     * @param request 분류, 제목, 한 줄 요약, 마크다운 본문
      * @param authentication 내부 관리자 경계가 확인한 인증 주체
      * @return 새 초안 201과 관리자 상세 위치
      */
