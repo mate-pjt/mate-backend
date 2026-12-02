@@ -19,6 +19,7 @@ import org.jooq.Field
 import org.jooq.SortField
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -61,11 +62,11 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
                     var resultCondition = condition.and(keywordCondition)
                     query.successfulBidAmountMin?.let {
                         resultCondition =
-                            resultCondition.and(result.successfulBidAmount.ge(java.math.BigDecimal.valueOf(it)))
+                            resultCondition.and(result.successfulBidAmount.ge(BigDecimal.valueOf(it)))
                     }
                     query.successfulBidAmountMax?.let {
                         resultCondition =
-                            resultCondition.and(result.successfulBidAmount.le(java.math.BigDecimal.valueOf(it)))
+                            resultCondition.and(result.successfulBidAmount.le(BigDecimal.valueOf(it)))
                     }
                     resultCondition
                         .and(result.status.ne(NOT_PUBLISHED))

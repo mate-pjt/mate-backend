@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.springframework.stereotype.Component
+import java.util.UUID
 
 /** 가입 보강의 성공 결과가 가리키는 아직 회사에 연결되지 않은 공사실적만 새 회사에 한 번 연결한다. */
 @Component
@@ -145,8 +146,8 @@ class SignupPerformanceAttachmentWriter {
     private fun successfulObservationIds(
         tx: DSLContext,
         run: LockedSignupProfileRun,
-        stepId: java.util.UUID,
-    ): List<java.util.UUID> {
+        stepId: UUID,
+    ): List<UUID> {
         val resolvedIds =
             tx
                 .select(COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS.RESOLVED_OBSERVATION_ID)

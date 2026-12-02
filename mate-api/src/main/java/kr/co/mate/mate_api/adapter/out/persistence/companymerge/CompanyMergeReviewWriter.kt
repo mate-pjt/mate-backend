@@ -22,6 +22,8 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRepresentativeDecisio
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRepresentativeSelection
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewAvailabilityPolicy
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewerPermissionException
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendState
 import kr.co.mate.mate_api.domain.companymerge.InvalidCompanyMergeMemberDraftException
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import kr.co.mate.mate_api.generated.jooq.tables.records.CompanyMergeCasesRecord
@@ -36,6 +38,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_REPRES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_POSITIONS
 import org.jooq.DSLContext
 import org.springframework.stereotype.Component
+import java.time.OffsetDateTime
 
 /** 요청·구성원 초안·설정·대표자 승인처럼 최종 이전 전의 작은 상태 변경만 담당한다. */
 @Component
@@ -105,7 +108,7 @@ class CompanyMergeReviewWriter(
         val rounds = CompanyMergeRoundRecords(dsl)
         rounds.insert(
             command.caseId,
-            kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind.REQUEST,
+            CompanyMergeSendKind.REQUEST,
             command.actorAccountId,
             actor.membershipId,
             command.message,
@@ -113,8 +116,8 @@ class CompanyMergeReviewWriter(
         )
         rounds.close(
             case,
-            kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind.PROPOSAL,
-            kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendState.SUPERSEDED,
+            CompanyMergeSendKind.PROPOSAL,
+            CompanyMergeSendState.SUPERSEDED,
             now,
         )
         // 신청 저장이 성공한 뒤에만 인증 회사의 검토 권한 보유자에게 알림을 만든다.
@@ -362,7 +365,7 @@ class CompanyMergeReviewWriter(
         status: CompanyMergeMemberDecisionStatus,
         draft: CompanyMergeMemberDraft?,
         actorAccountId: Long,
-        now: java.time.OffsetDateTime,
+        now: OffsetDateTime,
     ) {
         dsl
             .update(COMPANY_MERGE_MEMBER_DECISIONS)
@@ -580,7 +583,7 @@ class CompanyMergeReviewWriter(
     private fun bumpRevision(
         case: CompanyMergeCasesRecord,
         expectedRevision: Long,
-        now: java.time.OffsetDateTime,
+        now: OffsetDateTime,
     ): CompanyMergePersistenceOutcome {
         val updated =
             dsl

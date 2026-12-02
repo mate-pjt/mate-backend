@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPer
 import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPerformancePeriod
 import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPerformancePeriodStatus
 import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPerformancePolicy
+import kr.co.mate.mate_api.generated.jooq.tables.records.CompanyProcurementPerformancePeriodResultsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -182,7 +183,7 @@ class CompanyProcurementPerformanceCursorPersistenceAdapter(
         if (!exact) persistenceError("저장된 공공조달통계 여섯 period가 run 기준 기간과 일치하지 않습니다.")
     }
 
-    private fun kr.co.mate.mate_api.generated.jooq.tables.records.CompanyProcurementPerformancePeriodResultsRecord.toPeriod() =
+    private fun CompanyProcurementPerformancePeriodResultsRecord.toPeriod() =
         PublicProcurementPerformancePeriod(
             ordinal = required(periodOrdinal, "공공조달통계 period 순서가 없습니다.").toInt(),
             basisYear = required(basisYear, "공공조달통계 기준연도가 없습니다.").toInt(),

@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_POSITIONS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 
@@ -140,7 +141,7 @@ class CompanyRegistrationConflictWriter {
                     if (type == CompanyMergeCaseType.IN_PLACE_MEMBER_REVIEW) {
                         COMPANY_MEMBERSHIPS.ID.ne(initiatorMembershipId)
                     } else {
-                        org.jooq.impl.DSL
+                        DSL
                             .trueCondition()
                     },
                 ).orderBy(COMPANY_MEMBERSHIPS.ID)

@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.springframework.stereotype.Repository
+import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
 import java.time.OffsetDateTime
 
@@ -20,7 +21,7 @@ class IndustryMasterSyncRunPersistenceAdapter(
 ) : IndustryMasterSyncRunPort {
     private val dsl = dsl.privateIndustryContext()
     private val mapper =
-        tools.jackson.databind.json.JsonMapper
+        JsonMapper
             .builder()
             .build()
 

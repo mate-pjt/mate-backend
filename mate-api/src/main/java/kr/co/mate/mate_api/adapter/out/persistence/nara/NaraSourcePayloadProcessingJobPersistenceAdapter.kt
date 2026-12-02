@@ -26,6 +26,7 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.Condition
 import org.jooq.DSLContext
+import org.jooq.UpdateSetMoreStep
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.math.BigDecimal
@@ -398,7 +399,7 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
         staleStartedBefore: OffsetDateTime,
     ): Condition = claimableCondition(now, staleStartedBefore)
 
-    private fun org.jooq.UpdateSetMoreStep<NaraSourcePayloadProcessingJobsRecord>.whereProcessingOwner(
+    private fun UpdateSetMoreStep<NaraSourcePayloadProcessingJobsRecord>.whereProcessingOwner(
         jobId: Long,
         processingToken: UUID,
     ) = where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(jobId))

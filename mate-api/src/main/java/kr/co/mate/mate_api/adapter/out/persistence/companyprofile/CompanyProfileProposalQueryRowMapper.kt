@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalItemReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalReadModel
 import kr.co.mate.mate_api.generated.jooq.tables.CompanyIndustries
 import kr.co.mate.mate_api.generated.jooq.tables.Industries
@@ -38,7 +39,7 @@ class CompanyProfileProposalQueryRowMapper(
             items = emptyList(),
         )
 
-    fun findItems(proposalId: UUID): List<kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalItemReadModel> {
+    fun findItems(proposalId: UUID): List<CompanyProfileProposalItemReadModel> {
         val aliases = aliases()
         return dsl
             .select(

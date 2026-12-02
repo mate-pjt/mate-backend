@@ -32,6 +32,7 @@ import software.amazon.awssdk.services.s3.model.CopyObjectRequest
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest
 import software.amazon.awssdk.services.s3.model.GetObjectRequest
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse
 import software.amazon.awssdk.services.s3.model.ListObjectVersionsRequest
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import software.amazon.awssdk.services.s3.model.S3Exception
@@ -409,7 +410,7 @@ class CompanyDocumentS3Gateway(
             )
 
     /** 환경의 SSE 요구와 실제 HEAD 값을 비교해 일치하는 내부 암호화 값만 반환한다. */
-    private fun software.amazon.awssdk.services.s3.model.HeadObjectResponse.toEncryption(): CompanyDocumentStorageEncryption? =
+    private fun HeadObjectResponse.toEncryption(): CompanyDocumentStorageEncryption? =
         when {
             properties.sseRequired && serverSideEncryption() == ServerSideEncryption.AES256 ->
                 CompanyDocumentStorageEncryption.AES256

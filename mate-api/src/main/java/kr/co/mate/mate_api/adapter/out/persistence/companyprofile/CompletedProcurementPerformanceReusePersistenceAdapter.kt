@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROCUREMENT_
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROCUREMENT_PERFORMANCE_PERIOD_RESULTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_STEPS
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
 
@@ -26,7 +27,7 @@ class CompletedProcurementPerformanceReusePersistenceAdapter(
             command.completedPeriods
                 .map { period ->
                     sourceResult.PERIOD_START.eq(period.start).and(sourceResult.PERIOD_END.eq(period.end))
-                }.reduce(org.jooq.Condition::or)
+                }.reduce(Condition::or)
         var condition =
             sourceRun.STATUS
                 .eq("COMPLETED")

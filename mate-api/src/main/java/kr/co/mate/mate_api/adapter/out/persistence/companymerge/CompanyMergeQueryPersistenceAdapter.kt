@@ -21,6 +21,7 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRepresentativeDecisio
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRepresentativeSelection
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound
+import kr.co.mate.mate_api.generated.jooq.tables.records.CompanyMergeCasesRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
@@ -190,7 +191,7 @@ class CompanyMergeQueryPersistenceAdapter(
 
     /** 같은 회사의 일반 검토는 최초 인증자만 하고, 기존 대표자는 필요한 대표자 승인 정보만 읽는다. */
     private fun reviewerActor(
-        case: kr.co.mate.mate_api.generated.jooq.tables.records.CompanyMergeCasesRecord,
+        case: CompanyMergeCasesRecord,
         actorAccountId: Long,
         companyId: Long,
     ): ReviewerActor? {

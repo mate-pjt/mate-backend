@@ -65,7 +65,7 @@ class CompanyDocumentUploadPersistenceAdapter(
                     .set(COMPANY_DOCUMENT_VERSIONS.ID, command.versionId)
                     .set(COMPANY_DOCUMENT_VERSIONS.DOCUMENT_ID, command.documentId)
                     .set(COMPANY_DOCUMENT_VERSIONS.VERSION_NUMBER, 1)
-                    .set(COMPANY_DOCUMENT_VERSIONS.REPLACES_VERSION_ID, null as java.util.UUID?)
+                    .set(COMPANY_DOCUMENT_VERSIONS.REPLACES_VERSION_ID, null as UUID?)
                     .set(COMPANY_DOCUMENT_VERSIONS.UPLOADER_ACCOUNT_ID, command.uploaderAccountId)
                     .set(COMPANY_DOCUMENT_VERSIONS.IDEMPOTENCY_KEY, command.idempotencyKey)
                     .set(COMPANY_DOCUMENT_VERSIONS.STATUS, CompanyDocumentVersionStatus.UPLOAD_READY.name)
@@ -81,10 +81,10 @@ class CompanyDocumentUploadPersistenceAdapter(
                     .set(
                         COMPANY_DOCUMENT_VERSIONS.UPLOADER_DISPLAY_NAME_SNAPSHOT,
                         tx
-                            .select(kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS.NAME)
-                            .from(kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS)
+                            .select(ACCOUNTS.NAME)
+                            .from(ACCOUNTS)
                             .where(
-                                kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS.ID
+                                ACCOUNTS.ID
                                     .eq(command.uploaderAccountId),
                             ).asField(),
                     ).set(COMPANY_DOCUMENT_VERSIONS.ACTIVATED_AT, command.createdAt)
@@ -284,7 +284,7 @@ class CompanyDocumentUploadPersistenceAdapter(
     /** uploader와 UUID 멱등 키로 version을 찾고 application read model로 변환한다. */
     private fun findByIdempotency(
         uploaderAccountId: Long,
-        idempotencyKey: java.util.UUID,
+        idempotencyKey: UUID,
     ): CompanyDocumentUploadRecord? =
         dsl
             .selectFrom(COMPANY_DOCUMENT_VERSIONS)

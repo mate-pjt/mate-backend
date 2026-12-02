@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDecisionStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponseDecision
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound
 import java.time.OffsetDateTime
 
 /** 실제 신청 여부와 별도 제안·응답·개시를 구분하는 HTTP 응답이다. 개시 전 target의 구성원은 빈 목록, 자료는 null이다. */
@@ -45,8 +46,8 @@ data class CompanyMergeCaseResponse(
     val proposalResponse: CompanyMergeProposalDecisionResponse? = null,
     val reviewOpening: CompanyMergeReviewOpeningResponse? = null,
     val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
-    val requestRound: kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound? = null,
-    val proposalRound: kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound? = null,
+    val requestRound: CompanyMergeSendRound? = null,
+    val proposalRound: CompanyMergeSendRound? = null,
 )
 
 /** 현재 actor에게 해당되는 행동만 표시한다. null은 해당 actor 역할의 행동이 아님을 뜻하며 저장 시 권한을 다시 확인한다. */

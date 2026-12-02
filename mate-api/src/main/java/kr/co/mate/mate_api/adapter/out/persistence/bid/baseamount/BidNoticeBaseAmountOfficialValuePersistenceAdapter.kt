@@ -15,7 +15,9 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOU
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import java.time.OffsetDateTime
 
 /** NOTICE/CLASSIFICATION 공식 값 row의 조회·잠금·저장과 soft-delete mapping을 담당한다. */
 @Repository
@@ -110,7 +112,7 @@ class BidNoticeBaseAmountOfficialValuePersistenceAdapter(
         val observed = command.observedIdentities.mapNotNull(BidNoticeBaseAmountIdentity::bidClassificationNo).toSet()
         val unobservedCondition =
             if (observed.isEmpty()) {
-                org.jooq.impl.DSL
+                DSL
                     .trueCondition()
             } else {
                 BID_NOTICE_BASE_AMOUNTS.BID_CLASSIFICATION_NO.notIn(observed)
@@ -199,7 +201,7 @@ class BidNoticeBaseAmountOfficialValuePersistenceAdapter(
                 .set(BID_NOTICE_BASE_AMOUNTS.SOURCE_PAYLOAD_ID, record.sourcePayloadId)
         val membershipUpdate =
             if (activatesMembership) {
-                update.set(BID_NOTICE_BASE_AMOUNTS.DELETED_AT, null as java.time.OffsetDateTime?)
+                update.set(BID_NOTICE_BASE_AMOUNTS.DELETED_AT, null as OffsetDateTime?)
             } else {
                 update
             }
@@ -216,7 +218,7 @@ class BidNoticeBaseAmountOfficialValuePersistenceAdapter(
     ): Int =
         dsl
             .update(BID_NOTICE_BASE_AMOUNTS)
-            .set(BID_NOTICE_BASE_AMOUNTS.DELETED_AT, null as java.time.OffsetDateTime?)
+            .set(BID_NOTICE_BASE_AMOUNTS.DELETED_AT, null as OffsetDateTime?)
             .set(BID_NOTICE_BASE_AMOUNTS.UPDATED_AT, command.savedAt)
             .where(BID_NOTICE_BASE_AMOUNTS.ID.eq(current.id))
             .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNotNull)

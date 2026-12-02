@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.springframework.stereotype.Repository
+import java.time.OffsetDateTime
 import java.util.UUID
 
 /** report snapshot idempotency ledger와 expected-status lifecycle CAS를 구현하는 jOOQ adapter다. */
@@ -88,7 +89,7 @@ class ProcurementCompanyReportSnapshotPersistenceAdapter(
     override fun markProcessing(
         snapshotId: UUID,
         expectedStatus: ProcurementCompanyReportSnapshotStatus,
-        startedAt: java.time.OffsetDateTime,
+        startedAt: OffsetDateTime,
     ): Boolean =
         dsl
             .update(PROCUREMENT_COMPANY_REPORT_SNAPSHOTS)

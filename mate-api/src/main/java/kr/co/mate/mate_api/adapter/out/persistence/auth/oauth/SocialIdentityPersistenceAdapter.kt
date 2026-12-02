@@ -7,9 +7,11 @@ import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityRecord
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
 import kr.co.mate.mate_api.domain.common.vo.Email
+import kr.co.mate.mate_api.generated.jooq.tables.records.AccountSocialIdentitiesRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_SOCIAL_IDENTITIES
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
@@ -54,14 +56,14 @@ class SocialIdentityPersistenceAdapter(
             .fetch()
             .map(::toRecord)
 
-    private fun findOne(condition: org.jooq.Condition): SocialIdentityRecord? =
+    private fun findOne(condition: Condition): SocialIdentityRecord? =
         dsl
             .selectFrom(ACCOUNT_SOCIAL_IDENTITIES)
             .where(condition)
             .fetchOne()
             ?.let(::toRecord)
 
-    private fun toRecord(record: kr.co.mate.mate_api.generated.jooq.tables.records.AccountSocialIdentitiesRecord): SocialIdentityRecord =
+    private fun toRecord(record: AccountSocialIdentitiesRecord): SocialIdentityRecord =
         SocialIdentityRecord(
             id = required(record.id, "소셜 identity ID가 없습니다."),
             accountId = required(record.accountId, "소셜 identity Account ID가 없습니다."),

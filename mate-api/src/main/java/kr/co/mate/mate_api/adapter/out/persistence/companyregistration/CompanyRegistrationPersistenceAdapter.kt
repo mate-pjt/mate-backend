@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
+import kr.co.mate.mate_api.adapter.out.persistence.companymerge.CompanyMergeProposalWriter
 import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyActiveAdminRefreshCancellationWriter
 import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyAutomaticG2bProfileInvalidationWriter
 import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyAutomaticIndustryInvalidationWriter
@@ -23,6 +24,7 @@ import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.company.CompanyAddressRegionSelectionPolicy
 import kr.co.mate.mate_api.domain.company.enums.CompanyType
+import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
@@ -78,7 +80,7 @@ class CompanyRegistrationPersistenceAdapter(
     private val profilePromotionCoordinator: CompanyRegistrationProfilePromotionCoordinator,
     private val initialMembershipWriter: InitialCompanyAdminMembershipWriter,
     private val unverifiedCompanyVerificationWriter: UnverifiedCompanyVerificationWriter,
-    private val mergeProposalWriter: kr.co.mate.mate_api.adapter.out.persistence.companymerge.CompanyMergeProposalWriter,
+    private val mergeProposalWriter: CompanyMergeProposalWriter,
     private val conflictWriter: CompanyRegistrationConflictWriter,
     private val conflictFactReader: CompanyRegistrationConflictFactReader,
     private val primaryConfirmationWriter: CompanyIndustryPrimaryConfirmationWriter,
@@ -469,7 +471,7 @@ class CompanyRegistrationPersistenceAdapter(
             preferredBidNoticeAmountRange =
                 record[COMPANIES.PREFERRED_BID_NOTICE_AMOUNT_RANGE]?.let { stored ->
                     runCatching {
-                        kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
+                        PreferredBidNoticeAmountRange
                             .valueOf(stored)
                     }.getOrElse { persistenceError("현재 회사의 희망 공고 금액대가 올바르지 않습니다.") }
                 },
@@ -1349,13 +1351,13 @@ class CompanyRegistrationPersistenceAdapter(
         val companyId: Long,
         val businessNumber: BusinessNumber,
         val verificationStatus: String,
-        val preferredBidNoticeAmountRange: kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange?,
+        val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
     )
 
     private data class CorrectionRegistrationPreflight(
         val companyId: Long,
         val oldBusinessNumber: BusinessNumber,
-        val preferredBidNoticeAmountRange: kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange?,
+        val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
     )
 
     private data class LockedBusinessIdentity(

@@ -9,11 +9,14 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCleanupEligibilityPol
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalPolicy
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponseDecision
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendState
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
 import kr.co.mate.mate_api.generated.jooq.tables.records.CompanyMergeCasesRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_CASES
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
@@ -83,7 +86,7 @@ class CompanyMergeExpiryPersistenceAdapter(
                                     ).and(COMPANY_MERGE_CASES.REQUEST_ROUND_STATE.eq("WITHDRAWN")),
                             ),
                     ).and(
-                        org.jooq.impl.DSL
+                        DSL
                             .coalesce(
                                 COMPANY_MERGE_CASES.PROPOSAL_RESPONSE_DUE_AT,
                                 COMPANY_MERGE_CASES.DECISION_DUE_AT,
@@ -97,7 +100,7 @@ class CompanyMergeExpiryPersistenceAdapter(
                     .where(COMPANIES.ID.eq(COMPANY_MERGE_CASES.SOURCE_COMPANY_ID))
                     .and(COMPANIES.DELETED_AT.isNull),
             ).orderBy(
-                org.jooq.impl.DSL
+                DSL
                     .coalesce(
                         COMPANY_MERGE_CASES.APPEAL_DUE_AT,
                         COMPANY_MERGE_CASES.PROPOSAL_RESPONSE_DUE_AT,
@@ -116,8 +119,8 @@ class CompanyMergeExpiryPersistenceAdapter(
             dsl,
         ).close(
             case,
-            kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind.PROPOSAL,
-            kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendState.EXPIRED,
+            CompanyMergeSendKind.PROPOSAL,
+            CompanyMergeSendState.EXPIRED,
             now,
         )
         val updated =

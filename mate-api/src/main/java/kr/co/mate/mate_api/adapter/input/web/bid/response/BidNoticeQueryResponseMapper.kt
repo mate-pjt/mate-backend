@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.input.web.bid.response
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeDetailResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListResult
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeSummaryResult
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BooleanMetadata
 import kr.co.mate.mate_api.application.port.input.bid.notice.result.ParticipationRegionSummaryResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustrySource
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeLowerBoundRateStatus
@@ -259,5 +260,4 @@ private fun Set<BidNoticeIndustrySource>.toResponseOrder(): List<BidNoticeIndust
 private fun BigDecimal?.toAvailabilityStatus(): BidNoticeLowerBoundRateStatus =
     if (this == null) BidNoticeLowerBoundRateStatus.NOT_PROVIDED else BidNoticeLowerBoundRateStatus.PROVIDED
 
-private fun kr.co.mate.mate_api.application.port.input.bid.notice.result.BooleanMetadata.toResponse() =
-    BidNoticeDetailResponse.BooleanMetadataResponse(value, availability)
+private fun BooleanMetadata.toResponse() = BidNoticeDetailResponse.BooleanMetadataResponse(value, availability)
