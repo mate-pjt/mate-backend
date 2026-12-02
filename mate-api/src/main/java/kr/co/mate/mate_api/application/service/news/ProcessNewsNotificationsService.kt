@@ -26,6 +26,8 @@ class ProcessNewsNotificationsService(
     private val dispatch: AdminNotificationDispatchUseCase,
     private val clock: Clock,
 ) : ProcessNewsNotificationsUseCase {
+    private val log = LoggerFactory.getLogger(ProcessNewsNotificationsService::class.java)
+
     override fun processNext(): Boolean {
         val now = OffsetDateTime.now(clock)
         // 실행권을 먼저 저장한 뒤 별도 거래에서 기존 발송 시스템에 명단 확정을 요청한다.
@@ -70,9 +72,5 @@ class ProcessNewsNotificationsService(
         val failures = (claim.failureCount + 1).coerceAtMost(10)
         val seconds = (10L shl (failures - 1)).coerceAtMost(600)
         return NewsNotificationOutcome.Retry(OffsetDateTime.now(clock).plusSeconds(seconds), failures)
-    }
-
-    private companion object {
-        val log = LoggerFactory.getLogger(ProcessNewsNotificationsService::class.java)
     }
 }
