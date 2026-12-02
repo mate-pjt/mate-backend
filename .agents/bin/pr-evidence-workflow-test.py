@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as tmp:
     git(repo, "init", "-q", "-b", "base")
     git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "add", ".")
     git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "base")
-    git(repo, "checkout", "-q", "-b", "codex/TASK-20261201-sample")
+    git(repo, "checkout", "-q", "-b", "TASK-20261201-sample")
 
     plan = tmp / "plan.md"
     manifest = tmp / "evidence.json"
@@ -142,25 +142,25 @@ with tempfile.TemporaryDirectory() as tmp:
     git(repo, "checkout", "-q", "base")
     (repo / "src/App.kt").write_text("fun main() { println(1) }\n")
     git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-am", "dev moved")
-    git(repo, "checkout", "-q", "codex/TASK-20261201-sample")
+    git(repo, "checkout", "-q", "TASK-20261201-sample")
     call("check")
 
     # Plane key도 plan 식별자로 쓸 수 있다.
     call("bug-fix")
     plan.write_text("plane_issue: MATEP-290\npr_type: fix\n")
-    env["MATE_WORKFLOW_BRANCH_NAME"] = "codex/MATEP-290-import-company"
+    env["MATE_WORKFLOW_BRANCH_NAME"] = "MATEP-290-import-company"
     call("check")
-    env["MATE_WORKFLOW_BRANCH_NAME"] = "codex/MATEP-291-other"
+    env["MATE_WORKFLOW_BRANCH_NAME"] = "MATEP-291-other"
     call("check", ok=False)
     plan.write_text("plane_issue: MATEP-29\npr_type: fix\n")
-    env["MATE_WORKFLOW_BRANCH_NAME"] = "codex/MATEP-290-import-company"
+    env["MATE_WORKFLOW_BRANCH_NAME"] = "MATEP-290-import-company"
     call("check", ok=False)  # MATEP-29는 MATEP-290 branch와 다르다.
     plan.write_text("plane_issue: MATEP-290   \npr_type: fix  # 주석\nsize_exception: #149와 겹치는 작업\n")
-    env["MATE_WORKFLOW_BRANCH_NAME"] = "codex/TASK-20261201-MATEP-290-import"
+    env["MATE_WORKFLOW_BRANCH_NAME"] = "TASK-20261201-MATEP-290-import"
     call("check")
     # task key는 branch 마지막 경로와 정확히 같아야 한다.
     plan.write_text("task_key: TASK-20261201-sample\npr_type: fix\n")
-    env["MATE_WORKFLOW_BRANCH_NAME"] = "codex/TASK-20261201-sample-extra"
+    env["MATE_WORKFLOW_BRANCH_NAME"] = "TASK-20261201-sample-extra"
     call("check", ok=False)
     del env["MATE_WORKFLOW_BRANCH_NAME"]
 

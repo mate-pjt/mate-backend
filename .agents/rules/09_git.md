@@ -3,7 +3,7 @@
 ## Branch
 
 - 기본 통합 브랜치는 `dev`다. 작업 branch는 origin/dev에서 만든다.
-- 형식은 `codex/<MATEP-n 또는 TASK-YYYYMMDD-slug>-<short-description>`이다.
+- 형식은 `MATEP-n-<짧은-설명>` 또는 task key 그대로(`TASK-YYYYMMDD-<짧은-설명>`)다. `codex/` 같은 앞머리는 붙이지 않는다.
 
 ## Commit
 
