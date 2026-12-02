@@ -87,3 +87,17 @@ Mate 전용 스킬은 `.agents/skills/`에 있다(API 설계, Mate 규칙 점검
 - 장기 문서 갱신이 필요하면 `../mate-docs/llms.md`에서 관련 문서를 찾아 `mate-docs` 저장소의 별도 PR로 갱신한다. 기본은 갱신하지 않음이다.
 - branch와 PR 제목에는 Plane key(`MATEP-n`) 또는 task key를 넣는다. PR 본문에는 Plane 이슈 링크를 넣는다.
 - 사용자에게 하는 설명은 결과와 전후 변화를 먼저, 실제 데이터 흐름과 근거를 그다음에 쓴다(`.agents/docs/user-explanation.md`).
+
+## 반복 실수는 검사로 막는다
+
+- 같은 지적(사용자·리뷰)이 두 번 나오면 `.agents/pstack/skills/correct/SKILL.md`대로 가장 높은 단계에서 막는다: 아키텍처 → 타입 → lint·테스트(오류 메시지에 고치는 방법) → 문서. 새 검사는 실제 과거 실수에서 실패하는지 확인한다.
+- 이미 흔한 패턴은 지금 있는 위반을 얼려 두고 새로 늘어나는 것만 실패시킨다. 얼린 목록을 늘리거나 검사를 끄는 변경은 사용자 확인이 필요하다.
+- 아래 표에 규칙과 강제 수단을 함께 둔다. 강제 수단이 없는 규칙이 다시 어겨지면 같은 변경에서 검사로 올린다. 실수가 일어날 수 없게 되면 그 줄을 지운다.
+
+| 규칙 | 강제 수단 |
+| --- | --- |
+| 계층 의존 방향 중 `ArchitectureTest`에 규칙이 있는 방향(입력 web adapter ↛ 출력 쪽, service ↛ adapter·jOOQ 등). 나머지 방향은 아직 검사 없음 | `ArchitectureTest` (CI) |
+| 코드 포맷 | ktlint (CI) |
+| PR 크기 상한, branch·key 일치, 화면 증거 | `.agents/bin/workflow guard commit` |
+| Backend Gradle은 한 번에 하나 | `.agents/bin/gradle-safe` (flock) |
+| 입력 adapter는 조회·핵심 분기를 application service로 넘긴다 | 없음(판단 필요) — AI 리뷰 |
