@@ -25,9 +25,10 @@ from pathlib import Path
 CLASSES = Path(os.environ.get("BYTECODE_CLASSES") or Path(__file__).resolve().parents[2] / "mate-api/build/classes/kotlin/main")
 BATCH = 100
 NOISE = re.compile(
-    r"^\s*(Classfile |Last modified |SHA-256 checksum |MD5 checksum )"
+    r"^\s*(Last modified |SHA-256 checksum |MD5 checksum )"
     r"|SMAP\\n"  # Kotlin 인라인 함수의 원본 줄 번호 대응표(SourceDebugExtension). 줄 번호와 같은 디버그 정보다
 )
+CLASS_MARK = "=== class ==="
 LINE_ENTRY = re.compile(r"^\s+line \d+: \d+$")
 
 
@@ -48,6 +49,9 @@ def dump(out):
                 if line.strip() == "SourceDebugExtension:":
                     in_smap = True
                     continue
+                if line.startswith("Classfile "):  # class 경계 표시. 경로는 저장하지 않는다
+                    f.write(CLASS_MARK + "\n")
+                    continue
                 if NOISE.search(line):
                     continue
                 if line.strip() == "LineNumberTable:":
@@ -61,19 +65,28 @@ def dump(out):
 
 
 def iter_classes(path):
-    """(class 이름, 줄 목록)을 하나씩 낸다. 파일 전체를 메모리에 올리지 않는다."""
-    current, name = [], None
+    """(class 이름, 줄 목록)을 하나씩 낸다. 경계는 dump가 넣은 CLASS_MARK다.
+    javap -v는 class를 닫는 `}` 뒤에 SourceFile·어노테이션·메타데이터를 찍으므로 `}`로 나누면 안 된다."""
+
+    def name_of(lines):
+        for line in lines:
+            m = re.match(r"^(?:\w+\s+)*(?:class|interface)\s+([\w.$]+)", line)
+            if m and not line.startswith(" "):
+                return m.group(1)
+        return None
+
+    current = []
     with open(path) as f:
         for raw in f:
             line = raw.rstrip("\n")
-            current.append(line)
-            if name is None:
-                m = re.match(r"^(?:\w+\s+)*(?:class|interface)\s+([\w.$]+)", line)
-                if m and not line.startswith(" "):
-                    name = m.group(1)
-            if line.startswith("}") and name:
-                yield name, current
-                current, name = [], None
+            if line == CLASS_MARK:
+                if current:
+                    yield name_of(current) or f"(이름 없음 {current[0][:40]})", current
+                current = []
+            else:
+                current.append(line)
+    if current:
+        yield name_of(current) or f"(이름 없음 {current[0][:40]})", current
 
 
 def digests(path):
