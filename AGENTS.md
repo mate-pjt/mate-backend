@@ -96,7 +96,7 @@ Mate 전용 스킬은 `.agents/skills/`에 있다(API 설계, Mate 규칙 점검
 
 | 규칙 | 강제 수단 |
 | --- | --- |
-| 계층 의존 방향(adapter → application → domain) | `ArchitectureTest` (CI) |
+| 계층 의존 방향 중 `ArchitectureTest`에 규칙이 있는 방향(입력 web adapter ↛ 출력 쪽, service ↛ adapter·jOOQ 등). 나머지 방향은 아직 검사 없음 | `ArchitectureTest` (CI) |
 | 코드 포맷 | ktlint (CI) |
 | PR 크기 상한, branch·key 일치, 화면 증거 | `.agents/bin/workflow guard commit` |
 | Backend Gradle은 한 번에 하나 | `.agents/bin/gradle-safe` (flock) |
