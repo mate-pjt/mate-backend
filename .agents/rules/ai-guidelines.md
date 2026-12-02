@@ -8,7 +8,7 @@
 
 ## Keep the slice simple
 
-- Implement the minimum code that satisfies `done_when`.
+- Implement the minimum code that satisfies the issue's completion criteria (`끝나면 이렇게 돼요`).
 - Introduce abstractions and configuration when the current slice has a concrete consumer.
 - Match the existing repository style and boundaries.
 
