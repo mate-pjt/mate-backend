@@ -179,6 +179,8 @@ def parse_imports(src):
 
 
 def alias_for(pkg, name, taken):
+    if pkg == "java.lang" and "Java" + name not in taken:
+        return "Java" + name
     segments = [s for s in pkg.split(".") if s not in GENERIC_SEGMENTS] or pkg.split(".")
     for seg in segments:
         candidate = SEGMENT_NAMES.get(seg, seg[:1].upper() + seg[1:]) + name
@@ -198,7 +200,6 @@ def convert(src, declared_by_package):
         return src, [], []
     pkg_self = file_package(src)
     imported, _stars = parse_imports(src)
-    stripped = blank_comments_and_strings(src)
     code_without_imports = "\n".join(line for _, _, line in code_lines(src))
     skipped, plan = [], {}  # plan[(pkg, name)] = (짧은 이름, 새 import 줄 또는 None)
     # 이 파일에서 이미 쓰이는 이름: import한 이름, 같은 패키지·파일에 선언된 이름, 그리고 코드에서 짧게 쓰는 이름
@@ -231,7 +232,8 @@ def convert(src, declared_by_package):
             plan[(pkg, name)] = (name, None)
         else:
             conflict = (
-                name in in_scope
+                pkg == "java.lang"  # Kotlin 기본 타입(Short, Long 등)을 가리지 않도록 항상 별칭
+                or name in in_scope
                 or len(by_name[name]) > 1
                 or used_short(name)
             )
@@ -353,6 +355,12 @@ def self_test():
             'package kr.co.m.pkg\n\nimport x.y.Foo\n\nval s = "a ${m["k"]} ${java.util.UUID.randomUUID()}"\nval d: java.time.Duration? = null\n',
             ["import java.util.UUID\n", "import java.time.Duration\n", "${UUID.randomUUID()}", "val d: Duration? = null"],
             [],
+        ),
+        (
+            "java.lang 타입은 Kotlin 기본 타입을 가리지 않게 별칭",
+            "package kr.co.m.pkg\n\nimport x.y.Foo\n\nval c = java.lang.Short::class.java\n",
+            ["import java.lang.Short as JavaShort\n", "val c = JavaShort::class.java"],
+            ["import java.lang.Short\n"],
         ),
     ]
     failed = 0
