@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.companyprofile.enrichment
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepClaim
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepType
+import java.time.OffsetDateTime
 import java.util.UUID
 
 /** source별 준비 작업과 fenced DB apply를 coordinator 분기 밖으로 분리하는 strategy다. */
@@ -21,7 +22,7 @@ interface CompanyProfileEnrichmentStepExecutor {
     /** attempt 4 lease expiry에서 source cursor만으로 terminal 결과를 복구할 수 있으면 반환한다. */
     fun recoverExpiredWithinFence(
         claim: CompanyProfileEnrichmentStepClaim,
-        expiredAt: java.time.OffsetDateTime,
+        expiredAt: OffsetDateTime,
     ): ExpiredCompanyProfileEnrichmentStepRecoveryResult? = null
 }
 

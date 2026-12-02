@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.global.config.properties
 
+import jakarta.validation.constraints.AssertTrue
 import jakarta.validation.constraints.Min
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.validation.annotation.Validated
@@ -26,26 +27,26 @@ data class SourcePayloadProperties(
     val recoveryLockAtMostFor: Duration = Duration.ofMinutes(5),
 ) {
     @Suppress("unused")
-    @jakarta.validation.constraints.AssertTrue(message = "processingTimeout must be positive")
+    @AssertTrue(message = "processingTimeout must be positive")
     fun isProcessingTimeoutPositive(): Boolean = processingTimeout > Duration.ZERO
 
     @Suppress("unused")
-    @jakarta.validation.constraints.AssertTrue(message = "retryDelay must be positive")
+    @AssertTrue(message = "retryDelay must be positive")
     fun isRetryDelayPositive(): Boolean = retryDelay > Duration.ZERO
 
     @Suppress("unused")
-    @jakarta.validation.constraints.AssertTrue(message = "recoveryFixedDelay must be positive")
+    @AssertTrue(message = "recoveryFixedDelay must be positive")
     fun isRecoveryFixedDelayPositive(): Boolean = recoveryFixedDelay > Duration.ZERO
 
     @Suppress("unused")
-    @jakarta.validation.constraints.AssertTrue(message = "recoveryLockAtLeastFor must be positive")
+    @AssertTrue(message = "recoveryLockAtLeastFor must be positive")
     fun isRecoveryLockAtLeastForPositive(): Boolean = recoveryLockAtLeastFor > Duration.ZERO
 
     @Suppress("unused")
-    @jakarta.validation.constraints.AssertTrue(message = "recoveryLockAtMostFor must be positive")
+    @AssertTrue(message = "recoveryLockAtMostFor must be positive")
     fun isRecoveryLockAtMostForPositive(): Boolean = recoveryLockAtMostFor > Duration.ZERO
 
     @Suppress("unused")
-    @jakarta.validation.constraints.AssertTrue(message = "recoveryLockAtMostFor must be greater than or equal to recoveryLockAtLeastFor")
+    @AssertTrue(message = "recoveryLockAtMostFor must be greater than or equal to recoveryLockAtLeastFor")
     fun isRecoveryLockRangeValid(): Boolean = recoveryLockAtMostFor >= recoveryLockAtLeastFor
 }

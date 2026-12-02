@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposal
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponse
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpening
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound
 import java.time.OffsetDateTime
 
 /** source 구성원이 회사 합치기 검토를 요청한다. */
@@ -195,8 +196,8 @@ data class CompanyMergeCaseResult(
     val proposalResponse: CompanyMergeProposalResponse? = null,
     val reviewOpening: CompanyMergeReviewOpening? = null,
     val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
-    val requestRound: kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound? = null,
-    val proposalRound: kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound? = null,
+    val requestRound: CompanyMergeSendRound? = null,
+    val proposalRound: CompanyMergeSendRound? = null,
 )
 
 /** 현재 조회 시점의 행동 가능성이다. null은 해당 역할의 행동이 아니며 true가 저장 시점의 권한을 보장하지 않는다. */

@@ -21,8 +21,11 @@ import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollecti
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunTargetSummary
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunOutcomeSummary
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmountCollectionRunTargetPort
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultCompletionRecord
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultOperationSnapshot
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPhaseSnapshot
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultReadinessPort
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultTargetOutcomeSummary
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeWriteLinkagePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationReadinessContextPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunPort
@@ -52,6 +55,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
+import java.time.Instant
 import java.time.OffsetDateTime
 
 private val ERROR_CODE_PATTERN = Regex("[A-Z][A-Z0-9_.-]{0,99}")
@@ -367,7 +371,7 @@ class NaraCollectionRunService(
             detail = detail.toResult(),
         )
 
-    private fun kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPhaseSnapshot.toResult() =
+    private fun BidNoticeResultPhaseSnapshot.toResult() =
         NaraCollectionRunBidResultPhaseSummary(
             targets =
                 NaraCollectionRunBidResultTargetSummary(
@@ -479,7 +483,7 @@ class NaraCollectionRunService(
                 throw MateException(NaraCollectionCoverageErrorCode.INVALID_PLAN)
             }
             // 미래 범위를 미리 조회한 빈 페이지가 시간이 지난 뒤 완료 증거로 쓰이는 것을 막는다.
-            if (plan.windowEndExclusive.isAfter(java.time.Instant.now(clock))) {
+            if (plan.windowEndExclusive.isAfter(Instant.now(clock))) {
                 throw MateException(NaraCollectionCoverageErrorCode.INVALID_PLAN)
             }
         }
@@ -551,7 +555,7 @@ class NaraCollectionRunService(
             duplicate = duplicate,
         )
 
-    private fun kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultCompletionRecord.toResult() =
+    private fun BidNoticeResultCompletionRecord.toResult() =
         NaraCollectionRunBidResultCompletionSummary(
             selectedDetailTargetCount = snapshot.detailMarkerSelectedTargetCount ?: 0,
             summaryTargets = snapshot.summary.targets.toResult(),
@@ -564,7 +568,7 @@ class NaraCollectionRunService(
             failedItemCount = snapshot.failedItemCount,
         )
 
-    private fun kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultTargetOutcomeSummary.toResult() =
+    private fun BidNoticeResultTargetOutcomeSummary.toResult() =
         NaraCollectionRunBidResultTargetSummary(
             selectedTargetCount,
             pendingTargetCount,

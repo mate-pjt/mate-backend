@@ -1,6 +1,9 @@
 package kr.co.mate.mate_api.application.service.bid.bidresult
 
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultOperationSnapshot
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPayloadSummary
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPhaseSnapshot
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultTargetOutcomeSummary
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -73,8 +76,8 @@ class BidNoticeResultStagePolicy {
     }
 
     private fun validatePhase(
-        targets: kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultTargetOutcomeSummary,
-        payloads: kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPayloadSummary,
+        targets: BidNoticeResultTargetOutcomeSummary,
+        payloads: BidNoticeResultPayloadSummary,
         label: String,
     ) {
         if (targets.selectedTargetCount != targets.pendingTargetCount + targets.terminalTargetCount) {
@@ -85,10 +88,9 @@ class BidNoticeResultStagePolicy {
         }
     }
 
-    private fun kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPhaseSnapshot.counts(): List<Long> =
-        targets.counts() + payloads.counts()
+    private fun BidNoticeResultPhaseSnapshot.counts(): List<Long> = targets.counts() + payloads.counts()
 
-    private fun kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultTargetOutcomeSummary.counts(): List<Long> =
+    private fun BidNoticeResultTargetOutcomeSummary.counts(): List<Long> =
         listOf(
             selectedTargetCount,
             pendingTargetCount,
@@ -98,7 +100,7 @@ class BidNoticeResultStagePolicy {
             noticeDeletedTargetCount,
         )
 
-    private fun kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultPayloadSummary.counts(): List<Long> =
+    private fun BidNoticeResultPayloadSummary.counts(): List<Long> =
         listOf(
             sourcePayloadCount,
             pendingPayloadCount,

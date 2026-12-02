@@ -4,10 +4,13 @@ import kr.co.mate.mate_api.application.port.out.bid.collectioncoverage.NaraColle
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeAttemptPort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeJobWriteLink
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeReservationPort
+import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeRunWriteLink
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeWriteLinkagePort
 import kr.co.mate.mate_api.application.port.out.bid.collectionrun.NaraCollectionRunOperationAcceptancePort
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobClaimResult
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobExhaustedCandidateResult
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeAttemptBinding
+import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeAttemptTargetState
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeAttemptTerminal
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeCollectionProfile
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeOperationWritePolicy
@@ -388,8 +391,8 @@ class NaraRangeWriteFenceService(
 
     /** 대기 중 정상 종료는 처리권 거절이지 저장 손상이 아니다. identity 비교에서 가변 상태 두 개만 제외한다. */
     private fun sameRunIdentity(
-        current: kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeRunWriteLink,
-        previous: kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeRunWriteLink,
+        current: NaraRangeRunWriteLink,
+        previous: NaraRangeRunWriteLink,
     ): Boolean = current.copy(listStatus = previous.listStatus, runStatus = previous.runStatus) == previous
 
     /** Spring의 null isolation metadata는 추측하지 않고 실제 JDBC RC/read-write와 함께 검사한다. */
@@ -415,10 +418,10 @@ class NaraRangeWriteFenceService(
     /** 전역 thread-local 없이 Spring이 transaction별로 관리하는 작은 수명 marker만 등록한다. */
     private fun context(
         owner: NaraRangeWriteOwnership?,
-        run: kr.co.mate.mate_api.application.port.out.bid.collectionrange.NaraRangeRunWriteLink?,
+        run: NaraRangeRunWriteLink?,
         job: NaraRangeJobWriteLink?,
-        binding: kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeAttemptBinding?,
-        target: kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeAttemptTargetState?,
+        binding: NaraRangeAttemptBinding?,
+        target: NaraRangeAttemptTargetState?,
         operation: NaraCollectionRunOperation,
         mode: NaraRangeRunWriteMode,
     ): NaraRangeLockedWriteContext {

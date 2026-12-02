@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeAValueCo
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeAValueComponentReprocessFinalizeCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeAValueComponentDefinitionResult
 import kr.co.mate.mate_api.application.service.bid.baseamount.parser.NaraBidNoticeBaseAmountPayloadParser
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope
 import org.springframework.dao.DataAccessException
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -90,7 +91,7 @@ class BidNoticeAValueComponentReprocessService(
                 payloadJson = payload.payloadJson,
                 sourceOperation = payload.sourceOperation,
                 businessType = payload.businessType,
-                requestScope = kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountRequestScope.WINDOW,
+                requestScope = BidNoticeBaseAmountRequestScope.WINDOW,
                 requestedBidNtceNo = null,
                 requestedBidNtceOrd = null,
                 fetchedAt = payload.fetchedAt,

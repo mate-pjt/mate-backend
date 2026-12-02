@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultU
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultUnresolvedTargetQueryUseCase
 import kr.co.mate.mate_api.application.port.input.bid.bidresult.BidNoticeResultUnresolvedTargetsResult
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultDetailTargetSnapshotPort
+import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultFailureTargetRecord
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultTargetFailurePort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultUnresolvedTargetQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.command.BidNoticeResultFailureInsertCommand
@@ -225,7 +226,7 @@ class BidNoticeResultTargetFailureReportService(
 
     private fun validateIdentity(
         command: BidNoticeResultTargetFailureReportCommand,
-        target: kr.co.mate.mate_api.application.port.out.bid.bidresult.BidNoticeResultFailureTargetRecord,
+        target: BidNoticeResultFailureTargetRecord,
     ) {
         if (target.collectionRunId != command.collectionRunId ||
             target.sourceOperation != command.sourceOperation ||

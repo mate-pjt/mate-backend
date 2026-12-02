@@ -36,6 +36,7 @@ import kr.co.mate.mate_api.application.port.out.notification.AccountNotification
 import kr.co.mate.mate_api.application.service.companymembership.CompanyMembershipActorLoader
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
+import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipChangeDecision
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipRequestStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
@@ -365,14 +366,14 @@ private fun CompanyMembershipRequestReviewReadModel.toResult(
 
 private fun CompanyMembershipRequestRecord.toReviewResult(
     applicant: AccountRecord,
-    googleVerifiedEmail: kr.co.mate.mate_api.domain.common.vo.Email?,
+    googleVerifiedEmail: Email?,
     capabilities: CompanyMembershipRequestReviewCapabilities,
     roleResolver: CompanyRoleResolver,
 ): CompanyMembershipRequestReviewResult = toReviewResult(applicant.name, googleVerifiedEmail, capabilities, roleResolver)
 
 private fun CompanyMembershipRequestRecord.toReviewResult(
     applicantName: String?,
-    googleVerifiedEmail: kr.co.mate.mate_api.domain.common.vo.Email?,
+    googleVerifiedEmail: Email?,
     capabilities: CompanyMembershipRequestReviewCapabilities,
     roleResolver: CompanyRoleResolver,
 ) = CompanyMembershipRequestReviewResult(

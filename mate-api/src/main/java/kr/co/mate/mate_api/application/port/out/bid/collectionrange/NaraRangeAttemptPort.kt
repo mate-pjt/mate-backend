@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.port.out.bid.collectionrange
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.command.NaraRangeAttemptBindSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.command.NaraRangeAttemptPrepareSaveCommand
 import kr.co.mate.mate_api.application.port.out.bid.collectionrange.command.NaraRangeLeaseRenewSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.collectionrange.command.NaraRangeNextAttemptSaveCommand
 import kr.co.mate.mate_api.domain.bid.collectioncoverage.NaraCollectionCoverageGroup
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeAttemptBinding
 import kr.co.mate.mate_api.domain.bid.collectionrange.NaraRangeAttemptTargetState
@@ -16,9 +17,7 @@ interface NaraRangeAttemptPort {
      * @return 다음 attempt ID이며 기존 첫 prepare 계약을 대신하지 않는다.
      * @throws kr.co.mate.mate_api.global.exception.MateException 현재 포인터/상태/번호가 다르면 NRC010으로 전체 rollback한다.
      */
-    fun insertNextPrepared(
-        command: kr.co.mate.mate_api.application.port.out.bid.collectionrange.command.NaraRangeNextAttemptSaveCommand,
-    ): Long
+    fun insertNextPrepared(command: NaraRangeNextAttemptSaveCommand): Long
 
     /**
      * 시도 ID 한 개의 원래 연결과 현재 lease를 잠금 없이 읽는다.

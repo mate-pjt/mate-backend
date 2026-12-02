@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePro
 import kr.co.mate.mate_api.application.port.out.companyprofile.LockedCompanyProfileProposal
 import kr.co.mate.mate_api.application.port.out.companyprofile.LockedCompanyProfileProposalItem
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
+import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeCurrent
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalPolicy
@@ -136,7 +137,7 @@ class CompanyProfileProposalDecisionTransactionService(
     private fun prepareAll(
         proposal: LockedCompanyProfileProposal,
         items: List<LockedCompanyProfileProposalItem>,
-        representativeCurrent: kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeCurrent?,
+        representativeCurrent: CompanyIndustryRepresentativeCurrent?,
     ): PreparedCompanyProfileProposalBatch {
         val batch = PreparedCompanyProfileProposalBatch()
         items.forEach { item ->
@@ -165,7 +166,7 @@ class CompanyProfileProposalDecisionTransactionService(
         batch: PreparedCompanyProfileProposalBatch,
         proposal: LockedCompanyProfileProposal,
         item: LockedCompanyProfileProposalItem,
-        representativeCurrent: kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeCurrent,
+        representativeCurrent: CompanyIndustryRepresentativeCurrent,
     ) {
         when (item.industryItemType) {
             CompanyProfileIndustryProposalItemType.MEMBERSHIP ->

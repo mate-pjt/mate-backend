@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNotice
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountTechnicalStateResetCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeBaseAmountTechnicalStateUpdateCommand
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountTechnicalStateResult
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionFailureSource
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTechnicalStatus
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -125,12 +126,12 @@ class BidNoticeBaseAmountTechnicalFailureService(
             invalidInput("errorMessage는 1자 이상 $MAX_ERROR_MESSAGE_LENGTH 이하여야 합니다.")
         }
         when (command.failureSource) {
-            kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionFailureSource.NARA_CALL ->
+            BidNoticeBaseAmountCollectionFailureSource.NARA_CALL ->
                 if (command.processingJobId != null) {
                     invariantError("나라장터 호출 실패에는 Job id를 지정할 수 없습니다.")
                 }
 
-            kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionFailureSource.SOURCE_PAYLOAD_JOB ->
+            BidNoticeBaseAmountCollectionFailureSource.SOURCE_PAYLOAD_JOB ->
                 if (command.processingJobId == null) {
                     invariantError("원문 처리 Job 실패에는 Job id가 필요합니다.")
                 }

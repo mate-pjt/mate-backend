@@ -26,10 +26,12 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequ
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.PendingCompanyMembershipRequestConflictException
 import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchQueryPort
+import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchRowReadModel
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationInsertCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
+import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.entity.CompanyMembershipRequestDraft
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipRequestStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
@@ -197,7 +199,7 @@ class CompanyMembershipRequestCommandService(
             invalidInput()
         }
 
-    private fun requireGoogleVerifiedEmail(accountId: Long): kr.co.mate.mate_api.domain.common.vo.Email {
+    private fun requireGoogleVerifiedEmail(accountId: Long): Email {
         val identity = identities.findByAccountIdAndProvider(accountId, SocialAuthProvider.GOOGLE)
         return identity?.lastVerifiedEmail ?: run {
             throw MateException(CompanyMembershipRequestErrorCode.GOOGLE_VERIFIED_EMAIL_REQUIRED)
@@ -233,7 +235,7 @@ private fun requireActiveAccount(record: AccountRecord?): AccountRecord {
     return account
 }
 
-private fun kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchRowReadModel.toResult() =
+private fun CompanySearchRowReadModel.toResult() =
     CompanyMembershipRequestCompanyResult(companyId, companyName, businessNumber, baseAddress, verificationStatus)
 
 private fun CompanyMembershipRequestRecord.toResult() =

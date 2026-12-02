@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.port.out.auth.AccessTokenIssuerPort
 import kr.co.mate.mate_api.application.port.out.auth.agreement.AgreementAcceptanceInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.agreement.AgreementAcceptancePort
 import kr.co.mate.mate_api.application.port.out.auth.agreement.AgreementTermPort
+import kr.co.mate.mate_api.application.port.out.auth.agreement.AgreementTermRecord
 import kr.co.mate.mate_api.application.port.out.auth.command.AccessTokenIssueCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityPort
@@ -133,7 +134,7 @@ class SocialSignupTransactionService(
 
     /** 제출한 code·version이 DB current required 약관과 중복 없이 정확히 일치하는지 확인한다. */
     private fun requireCurrentAgreementAcceptances(
-        currentTerms: List<kr.co.mate.mate_api.application.port.out.auth.agreement.AgreementTermRecord>,
+        currentTerms: List<AgreementTermRecord>,
         submitted: List<AgreementAcceptanceCommand>,
     ) {
         val expected = currentTerms.map { it.code to it.version }
