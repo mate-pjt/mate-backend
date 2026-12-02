@@ -24,57 +24,115 @@ DECLARATION = re.compile(r"\b(?:class|interface|object|typealias)\s+([A-Z][A-Za-
 
 
 def blank_comments_and_strings(src):
-    """주석·문자열·백틱 이름을 공백으로 바꾼다(줄바꿈과 글자 수는 유지). SourceConventionTest와 같은 동작이다."""
+    """주석·문자열·백틱 이름을 공백으로 바꾼다(줄바꿈과 글자 수는 유지). SourceConventionTest와 같은 동작이다.
+
+    문자열 템플릿 `${...}` 안은 코드로 남긴다(안의 따옴표·중괄호도 코드 규칙으로 읽는다).
+    여러 줄 문자열은 따옴표가 3개 넘게 이어지면 마지막 3개가 끝이고 앞의 것은 문자열 내용이다.
+    """
     out, i, n = [], 0, len(src)
+    templates = []  # 열려 있는 ${ 마다 [중괄호 깊이, 바깥이 여러 줄 문자열인가]
+    mode = "code"  # code | string | raw
 
     def blank(ch):
         return "\n" if ch == "\n" else " "
 
     while i < n:
         c = src[i]
-        if src.startswith("//", i):
-            while i < n and src[i] != "\n":
-                out.append(" ")
-                i += 1
-        elif src.startswith("/*", i):
-            depth = 1
-            out.append("  ")
-            i += 2
-            while i < n and depth:
-                if src.startswith("/*", i):
-                    depth += 1
-                    out.append("  ")
-                    i += 2
-                elif src.startswith("*/", i):
-                    depth -= 1
-                    out.append("  ")
-                    i += 2
-                else:
-                    out.append(blank(src[i]))
-                    i += 1
-        elif src.startswith('"""', i):
-            out.append("   ")
-            i += 3
-            while i < n and not src.startswith('"""', i):
-                out.append(blank(src[i]))
-                i += 1
-            out.append("   ")
-            i += 3
-        elif c in "\"'`":
-            out.append(" ")
-            i += 1
-            while i < n and src[i] != c:
-                if src[i] == "\\" and c != "`":
+        if mode == "code":
+            if src.startswith("//", i):
+                while i < n and src[i] != "\n":
                     out.append(" ")
                     i += 1
+            elif src.startswith("/*", i):
+                depth = 1
+                out.append("  ")
+                i += 2
+                while i < n and depth:
+                    if src.startswith("/*", i):
+                        depth += 1
+                        out.append("  ")
+                        i += 2
+                    elif src.startswith("*/", i):
+                        depth -= 1
+                        out.append("  ")
+                        i += 2
+                    else:
+                        out.append(blank(src[i]))
+                        i += 1
+            elif src.startswith('"""', i):
+                out.append("   ")
+                i += 3
+                mode = "raw"
+            elif c == '"':
+                out.append(" ")
+                i += 1
+                mode = "string"
+            elif c == "'":
+                out.append(" ")
+                i += 1
+                while i < n and src[i] != "'":
+                    if src[i] == "\\":
+                        out.append(" ")
+                        i += 1
+                    if i < n:
+                        out.append(blank(src[i]))
+                        i += 1
+                out.append(" ")
+                i += 1
+            elif c == "`":
+                out.append(" ")
+                i += 1
+                while i < n and src[i] != "`":
+                    out.append(blank(src[i]))
+                    i += 1
+                out.append(" ")
+                i += 1
+            elif c == "{":
+                if templates:
+                    templates[-1][0] += 1
+                out.append(c)
+                i += 1
+            elif c == "}":
+                if templates and templates[-1][0] == 0:
+                    raw = templates.pop()[1]
+                    out.append(" ")
+                    i += 1
+                    mode = "raw" if raw else "string"
+                else:
+                    if templates:
+                        templates[-1][0] -= 1
+                    out.append(c)
+                    i += 1
+            else:
+                out.append(c)
+                i += 1
+        else:
+            raw = mode == "raw"
+            if src.startswith("${", i):
+                out.append("  ")
+                i += 2
+                templates.append([0, raw])
+                mode = "code"
+            elif not raw and c == "\\":
+                out.append(" ")
+                i += 1
                 if i < n:
                     out.append(blank(src[i]))
                     i += 1
-            out.append(" ")
-            i += 1
-        else:
-            out.append(c)
-            i += 1
+            elif not raw and c == '"':
+                out.append(" ")
+                i += 1
+                mode = "code"
+            elif raw and src.startswith('"""', i):
+                j = i
+                while j < n and src[j] == '"':
+                    j += 1
+                out.append(" " * (j - i))
+                i = j
+                mode = "code"
+            else:
+                out.append(blank(c))
+                i += 1
     return "".join(out)
 
 
@@ -282,6 +340,18 @@ def self_test():
             'package kr.co.m.pkg\n\nimport x.y.Foo\n\n// kr.co.m.dom.Round\nval s = "kr.co.m.dom.Round"\n',
             ['val s = "kr.co.m.dom.Round"', "// kr.co.m.dom.Round"],
             ["import kr.co.m.dom.Round"],
+        ),
+        (
+            "여러 줄 문자열이 따옴표 4개로 끝나도 뒤 코드를 계속 검사",
+            'package kr.co.m.pkg\n\nimport x.y.Foo\n\nval s = """t""""\nval u: java.util.UUID? = null\n',
+            ["import java.util.UUID\n", "val u: UUID? = null"],
+            [],
+        ),
+        (
+            "문자열 템플릿 안의 따옴표와 전체 경로",
+            'package kr.co.m.pkg\n\nimport x.y.Foo\n\nval s = "a ${m["k"]} ${java.util.UUID.randomUUID()}"\nval d: java.time.Duration? = null\n',
+            ["import java.util.UUID\n", "import java.time.Duration\n", "${UUID.randomUUID()}", "val d: Duration? = null"],
+            [],
         ),
     ]
     failed = 0
