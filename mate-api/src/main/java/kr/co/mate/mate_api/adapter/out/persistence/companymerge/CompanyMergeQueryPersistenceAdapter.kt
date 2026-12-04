@@ -135,6 +135,7 @@ class CompanyMergeQueryPersistenceAdapter(
                         case.rejectionOrigin?.let { value -> enumValueOf<CompanyMergeRejectionOrigin>(value) }
                             ?: CompanyMergeRejectionOrigin.TARGET_REVIEW_REJECTED
                     },
+                rejectionReason = case.rejectionReason,
             )
         val reviewerActor = reviewerActor(case, actorAccountId, companyId)
         if (reviewerActor != null) {

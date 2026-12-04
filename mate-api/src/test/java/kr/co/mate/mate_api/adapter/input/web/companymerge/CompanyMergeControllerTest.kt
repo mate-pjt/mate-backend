@@ -33,6 +33,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPrese
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeManualSettingsDecision
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -43,6 +44,7 @@ import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -133,6 +135,24 @@ class CompanyMergeControllerTest {
         verify(findCurrentUseCase).find(currentQuery)
         verify(getUseCase).get(getQuery)
         verify(requestUseCase).request(requestCommand)
+    }
+
+    @Test
+    fun `조회 응답 JSON은 검토자 거절 사유를 rejectionReason으로 내려준다`() {
+        val getQuery = GetCompanyMergeCaseQuery(PRINCIPAL.accountId, 20L, 30L)
+        `when`(getUseCase.get(getQuery)).thenReturn(
+            RESULT.copy(
+                status = CompanyMergeCaseStatus.REJECTED,
+                rejectionOrigin = CompanyMergeRejectionOrigin.TARGET_REVIEW_REJECTED,
+                rejectionReason = "제출 자료가 부족합니다",
+            ),
+        )
+
+        val mapper = JsonMapper.builder().build()
+        val json = mapper.readTree(mapper.writeValueAsString(controller.get(PRINCIPAL, 20L, 30L).body)).path("data")
+
+        assertThat(json.path("rejectionOrigin").asString()).isEqualTo("TARGET_REVIEW_REJECTED")
+        assertThat(json.path("rejectionReason").asString()).isEqualTo("제출 자료가 부족합니다")
     }
 
     @Test
