@@ -12,7 +12,7 @@ import java.time.LocalDate
 data class UpdateCompanyBasicInformationRequest
     @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
     constructor(
-        @field:Schema(description = "회사가 보유한 업종 코드 목록. 1개 이상, 중복 불가", requiredMode = Schema.RequiredMode.REQUIRED)
+        @field:Schema(description = "회사가 보유한 업종 코드 목록. 1개 이상 100개 이하, 중복 불가", requiredMode = Schema.RequiredMode.REQUIRED)
         @param:JsonProperty(value = "industryCodes", required = true)
         val industryCodes: List<String?>,
         @field:Schema(description = "대표(주력) 업종 코드. industryCodes 안의 값", requiredMode = Schema.RequiredMode.REQUIRED)

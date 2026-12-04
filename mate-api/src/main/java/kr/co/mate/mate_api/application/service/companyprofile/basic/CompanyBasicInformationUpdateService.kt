@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAutho
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyBasicProfileResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyBasicInformationCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyBasicInformationUseCase
+import kr.co.mate.mate_api.application.port.out.company.CompanyMutationLockPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicInformationUpdateOutcome
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicInformationUpdatePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicProfileReadPort
@@ -25,6 +26,7 @@ import java.time.OffsetDateTime
 @Service
 class CompanyBasicInformationUpdateService(
     private val authorization: CompanyAuthorizationUseCase,
+    private val companyLocks: CompanyMutationLockPort,
     private val updatePort: CompanyBasicInformationUpdatePort,
     private val readPort: CompanyBasicProfileReadPort,
     private val regionResolver: CompanyAddressRegionResolver,
@@ -33,7 +35,11 @@ class CompanyBasicInformationUpdateService(
     /** 저장과 재조회를 한 transaction으로 묶어 실패하면 업종·주소·개업일 중 어느 것도 바뀌지 않게 한다. */
     @Transactional
     override fun update(command: UpdateCompanyBasicInformationCommand): CompanyBasicProfileResult {
-        // 다른 회사의 입력 오류를 알려 주지 않도록 편집 권한을 먼저 확인한다.
+        // 다른 회사 수기 편집과 같이 회사 행을 먼저 잠근 뒤 권한을 확인한다.
+        // 그래야 잠금을 기다리는 동안 권한이 회수되거나 회사 합치기가 시작돼도 잠금 뒤 상태로 판단한다.
+        if (!companyLocks.lockCompany(command.companyId)) throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
+
+        // 다른 회사의 입력 오류를 알려 주지 않도록 입력 검증보다 편집 권한을 먼저 확인한다.
         authorization.requirePermission(command.accountId, command.companyId, CompanyPermission.COMPANY_INFORMATION_EDIT)
 
         // 업종 개수·대표 업종·주소·개업일 규칙을 저장 전에 확인한다.

@@ -1,6 +1,9 @@
 package kr.co.mate.mate_api.application.service.companyprofile.basic
 
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationContext
+import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyBasicInformationCommand
+import kr.co.mate.mate_api.application.port.out.company.CompanyMutationLockPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicInformationUpdateOutcome
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicInformationUpdatePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicProfilePrimaryIndustryReadModel
@@ -128,6 +131,46 @@ class CompanyBasicInformationUpdateServiceTest {
     }
 
     @Test
+    fun `회사 행을 잠근 뒤 권한을 확인한다`() {
+        val events = mutableListOf<String>()
+        val authorization =
+            object : CompanyAuthorizationUseCase by RecordingCompanyAuthorization(COMPANY_ID) {
+                override fun requirePermission(
+                    accountId: Long,
+                    companyId: Long,
+                    permission: CompanyPermission,
+                ): CompanyAuthorizationContext {
+                    events += "permission"
+                    return CompanyAuthorizationContext(1L, accountId, companyId)
+                }
+            }
+        val locks =
+            CompanyMutationLockPort { companyId ->
+                events += "lock:$companyId"
+                true
+            }
+
+        service(authorization, RecordingUpdatePort(), locks = locks).update(command())
+
+        assertThat(events).containsExactly("lock:$COMPANY_ID", "permission")
+    }
+
+    @Test
+    fun `잠글 회사가 없으면 권한 확인과 저장 없이 404다`() {
+        val authorization = RecordingCompanyAuthorization(COMPANY_ID)
+        val port = RecordingUpdatePort()
+
+        val error =
+            assertThrows<MateException> {
+                service(authorization, port, locks = { false }).update(command())
+            }
+
+        assertThat(error.errorCode).isEqualTo(CompanyErrorCode.COMPANY_NOT_FOUND)
+        assertThat(authorization.calls).isEmpty()
+        assertThat(port.commands).isEmpty()
+    }
+
+    @Test
     fun `권한 확인 뒤 회사가 없으면 404다`() {
         val port = RecordingUpdatePort(outcome = CompanyBasicInformationUpdateOutcome.CompanyNotFound)
 
@@ -137,12 +180,14 @@ class CompanyBasicInformationUpdateServiceTest {
     }
 
     private fun service(
-        authorization: RecordingCompanyAuthorization,
+        authorization: CompanyAuthorizationUseCase,
         port: RecordingUpdatePort,
         lookupAddresses: MutableList<String> = mutableListOf(),
         reads: MutableList<Long> = mutableListOf(),
+        locks: CompanyMutationLockPort = CompanyMutationLockPort { true },
     ) = CompanyBasicInformationUpdateService(
         authorization = authorization,
+        companyLocks = locks,
         updatePort = port,
         readPort =
             CompanyBasicProfileReadPort { companyId ->

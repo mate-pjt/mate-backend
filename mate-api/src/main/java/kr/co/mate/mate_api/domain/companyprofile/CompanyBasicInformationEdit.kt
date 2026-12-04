@@ -23,12 +23,15 @@ class CompanyBasicInformationEdit private constructor(
 
     companion object {
         private const val MAX_INDUSTRY_CODE_LENGTH = 20
+
+        /** 내 공고 필터의 업종 상한(PersonalBidNoticeFilter.MAX_INDUSTRY_CODES)과 같은 기준이다. */
+        const val MAX_INDUSTRY_CODES = 100
         private val MIN_OPENING_DATE: LocalDate = LocalDate.of(1900, 1, 1)
 
         /**
          * 화면에서 받은 원래 값을 정리하고 저장 가능한지 확인한다.
          *
-         * 업종 코드는 앞뒤 공백을 제거한다. 빈 목록, 빈 코드, 중복 코드, 목록에 없는 대표 코드는 거절한다.
+         * 업종 코드는 앞뒤 공백을 제거한다. 빈 목록, 100개 초과, 빈 코드, 중복 코드, 목록에 없는 대표 코드는 거절한다.
          * 주소는 각 값의 공백을 정리하고 빈 값은 null로 바꾼 뒤, 모든 값이 비면 주소 없음으로 본다.
          * 개업일은 1900-01-01부터 [today]까지만 허용한다.
          *
@@ -49,6 +52,7 @@ class CompanyBasicInformationEdit private constructor(
         ): CompanyBasicInformationEdit {
             val industryCodes = rawIndustryCodes.map(String::trim)
             require(industryCodes.isNotEmpty()) { "주력 업종을 1개 이상 선택해야 합니다." }
+            require(industryCodes.size <= MAX_INDUSTRY_CODES) { "업종은 최대 ${MAX_INDUSTRY_CODES}개까지 선택할 수 있습니다." }
             require(industryCodes.none(String::isEmpty)) { "빈 업종 코드는 저장할 수 없습니다." }
             require(industryCodes.all { it.length <= MAX_INDUSTRY_CODE_LENGTH }) { "업종 코드는 20자 이하여야 합니다." }
             require(industryCodes.toSet().size == industryCodes.size) { "같은 업종을 두 번 선택할 수 없습니다." }

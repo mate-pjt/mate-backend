@@ -32,7 +32,7 @@ class CompanyBasicInformationEditTest {
     }
 
     @Test
-    fun `업종이 없거나 빈 코드·중복·대표 누락이면 거절한다`() {
+    fun `업종이 없거나 100개 초과·빈 코드·중복·대표 누락이면 거절한다`() {
         val invalid =
             listOf(
                 { edit(codes = emptyList(), primary = "4989") },
@@ -40,6 +40,7 @@ class CompanyBasicInformationEditTest {
                 { edit(codes = listOf("4989", " 4989"), primary = "4989") },
                 { edit(codes = listOf("4989"), primary = "4991") },
                 { edit(codes = listOf("1".repeat(21)), primary = "1".repeat(21)) },
+                { edit(codes = (1..101).map { "C$it" }, primary = "C1") },
             )
 
         invalid.forEach { assertThrows<IllegalArgumentException> { it() } }
