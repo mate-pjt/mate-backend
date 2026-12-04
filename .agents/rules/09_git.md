@@ -13,6 +13,6 @@
 ## PR
 
 - PR 하나는 Plane 이슈 하나를 완료하며 제목에 key를 넣는다.
-- 본문은 `.github/pull_request_template.md`를 따르고 Plane 이슈와 화면 증거 댓글 링크를 넣는다.
+- 본문은 `.github/pull_request_template.md`를 따르고 Plane 이슈와 화면 증거 댓글 링크를 넣는다. API를 바꿨으면 `.agents/bin/swagger-changes` 출력을 `## Swagger 변경`에 넣는다.
 - PR 크기 상한(`AGENTS.md`)을 넘으면 나눈다.
 - commit 전 `.agents/bin/workflow guard commit`을 통과한다. merge는 사용자가 결정한다.
