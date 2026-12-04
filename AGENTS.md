@@ -19,7 +19,7 @@ PR은 독립적으로 merge, test, review, revert 가능한 최소 단위다. �
 ## 기록 위치
 
 - API 계약(요청·응답·오류)은 백엔드 Swagger(사용자 API는 `swagger-readonly/app.json`, 관리자 API는 `swagger-readonly/admin.json`)에 남긴다. API를 바꾸면 Swagger는 같은 PR에서 항상 갱신한다.
-  - PR 본문의 "Swagger 변경" 칸은 rebase 뒤 `.agents/bin/swagger-changes` 출력을 그대로 넣는다. 바뀐 API마다 테스트 서버 Swagger 바로가기 링크를 단다. 형식: `https://api-test.mate-bid.com/swagger-ui/index.html#api/<소문자 method>/<URL 인코딩한 경로>`(관리자 API는 `https://api-test.mate-bid.com/api/v1/admin/swagger/index.html#api/...`). 링크는 dev merge·배포 뒤에 반영되므로, 바뀐 부분의 전후 비교도 접어서 함께 넣는다. 관리자 문서는 내부 Bearer 토큰이 있어야 열려 브라우저 클릭만으로는 401이 나므로, 관리자 API는 전후 비교를 주 근거로 삼고 그 사실을 한 줄 적는다.
+  - PR 본문 근거(화면 증거)에 바뀐 API마다 테스트 서버 Swagger 링크를 넣는다. 형식: `https://api-test.mate-bid.com/swagger-ui/index.html#api/<소문자 method>/<URL 인코딩한 경로>`(관리자 API는 `https://api-test.mate-bid.com/api/v1/admin/swagger/index.html#api/...`, 내부 토큰이 있어야 열린다). dev merge·배포 뒤에 반영된다.
 - 이슈와 진행 상황, 작업 근거(시나리오·결과·증거 링크)는 Plane에 남긴다.
 - `mate-docs`는 도메인 의미, 시스템 구조, 결정 이유(ADR)처럼 오래 가는 지식만 다룬다. API가 바뀌었다는 이유만으로 고치지 않고, 변경 때문에 기존 문서·ADR의 설명이 실제와 달라질 때만 그 부분을 고친다. 고칠 문서는 `../mate-docs/llms.md`에서 찾고, `mate-docs` 저장소의 별도 PR로 고친다.
 
@@ -71,7 +71,7 @@ pr_type: feature                # feature | fix | refactor | harness | docs (생
 size_exception:                 # 상한을 넘길 때만 이유
 ```
 
-4. 마지막은 pstack의 Opening a PR이다. commit 전 `.agents/bin/workflow guard commit`을 통과한다. PR 본문은 pstack의 영문 제목 대신 `.github/pull_request_template.md` 틀(왜 바꿨나요 / 무엇이 바뀌나요 / 바뀌지 않는 것 / 확인한 방법 / Swagger 변경 / 화면 증거 / 조심할 점)로, 짧은 문장과 항목으로 나눠 읽기 쉽게 채운다.
+4. 마지막은 pstack의 Opening a PR이다. commit 전 `.agents/bin/workflow guard commit`을 통과한다. PR 본문은 pstack의 영문 제목 대신 `.github/pull_request_template.md` 틀(왜 바꿨나요 / 무엇이 바뀌나요 / 바뀌지 않는 것 / 확인한 방법 / 화면 증거 / 조심할 점)로, 짧은 문장과 항목으로 나눠 읽기 쉽게 채운다.
 
 Mate 전용 스킬은 `.agents/skills/`에 있다(API 설계, Mate 규칙 점검, 보안, Spring 테스트). pstack과 이 문서가 충돌하면 이 문서를 따른다.
 
