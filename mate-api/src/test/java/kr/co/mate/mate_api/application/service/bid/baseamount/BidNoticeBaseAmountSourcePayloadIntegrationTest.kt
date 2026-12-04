@@ -33,15 +33,22 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
 import java.util.UUID
 
+/**
+ * 이 테스트는 migration이 넣은 A값 구성요소 정의를 기준 데이터로 쓴다.
+ * 수집 작업·실행 표를 TRUNCATE CASCADE로 비우는 다른 테스트와 DB를 같이 쓰면, 그 정리가 원문 표를 거쳐 정의까지 지운다.
+ * 그래서 Context 구성이 같은 다른 테스트와 DB를 나눠 쓰지 않도록 이 테스트만의 Context(=DB)를 쓴다.
+ */
 @SpringBootTest
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
+@TestPropertySource(properties = ["mate.test.isolated-context=bid-notice-base-amount-source-payload"])
 class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     @Autowired
     private lateinit var ingestionService: BidNoticeBaseAmountSourcePayloadIngestionService
