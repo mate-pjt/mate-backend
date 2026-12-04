@@ -88,6 +88,8 @@ data class CompanyMergeCaseReadModel(
     val requestRound: CompanyMergeSendRound? = null,
     val proposalRound: CompanyMergeSendRound? = null,
     val reviewProgress: Boolean = false,
+    /** 사건에 저장된 거절 사유 원문이다. 누가 거절했는지는 rejectionOrigin으로 구분한다. null은 사유가 저장되지 않은 사건이다. */
+    val rejectionReason: String? = null,
 )
 
 /** 검토자의 현재 권한과 최종화 가능 여부를 계산할 저장 사실이다. */

@@ -36,6 +36,7 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeManualSettingsDecision
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDecisionStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDraft
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -136,6 +137,37 @@ class CompanyMergeServicesTest {
 
         `when`(queries.findCase(101L, 20L, 30L)).thenReturn(CompanyMergeCaseView.Source(rejected, withLeaves))
         assertThat(query.get(GetCompanyMergeCaseQuery(101L, 20L, 30L)).actions.canAppeal).isTrue()
+    }
+
+    @Test
+    fun `검토자 전체 거절 사유는 원본 회사 조회에만 보이고 다른 거절 종류와 사유 없는 예전 건은 null이다`() {
+        val rejected =
+            CASE.copy(
+                status = CompanyMergeCaseStatus.REJECTED,
+                rejectedAt = NOW.minusDays(1),
+                rejectionOrigin = CompanyMergeRejectionOrigin.TARGET_REVIEW_REJECTED,
+                rejectionReason = "제출 자료가 부족합니다",
+            )
+        val ownMember = member(11L, 101L)
+
+        assertThat(CompanyMergeCaseView.Source(rejected, ownMember).toResult(NOW).rejectionReason)
+            .isEqualTo("제출 자료가 부족합니다")
+        assertThat(
+            CompanyMergeCaseView
+                .Source(
+                    rejected.copy(rejectionOrigin = CompanyMergeRejectionOrigin.SOURCE_PROPOSAL_DECLINED),
+                    ownMember,
+                ).toResult(NOW)
+                .rejectionReason,
+        ).isNull()
+        assertThat(CompanyMergeCaseView.Source(rejected.copy(rejectionReason = null), ownMember).toResult(NOW).rejectionReason)
+            .isNull()
+        assertThat(
+            CompanyMergeCaseView
+                .Reviewer(rejected, listOf(ownMember), null, reviewerFacts())
+                .toResult(NOW)
+                .rejectionReason,
+        ).isNull()
     }
 
     @Test

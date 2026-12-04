@@ -48,6 +48,7 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeManualSettingsDecisio
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDecisionStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDraft
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalPolicy
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewAvailabilityPolicy
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind
@@ -385,8 +386,15 @@ internal fun CompanyMergeCaseView.toResult(now: OffsetDateTime): CompanyMergeCas
         rejectionOrigin = case.rejectionOrigin,
         requestRound = case.requestRound,
         proposalRound = case.proposalRound,
+        rejectionReason = sourceVisibleRejectionReason(),
     )
 }
+
+/** 원본 회사 조회 응답에 담을 검토자 거절 사유다. 노출 조건은 CompanyMergeCaseResult.rejectionReason을 따르고, 해당하지 않으면 null이다. */
+private fun CompanyMergeCaseView.sourceVisibleRejectionReason(): String? =
+    case.rejectionReason.takeIf {
+        this is CompanyMergeCaseView.Source && case.rejectionOrigin == CompanyMergeRejectionOrigin.TARGET_REVIEW_REJECTED
+    }
 
 /** 현재 검토 상태·actor 권한·반영 예정 구성원을 조합해 화면 행동을 계산한다. 저장 시점의 동시 변경까지 보장하지 않는다. */
 private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): CompanyMergeActionAvailabilityResult {

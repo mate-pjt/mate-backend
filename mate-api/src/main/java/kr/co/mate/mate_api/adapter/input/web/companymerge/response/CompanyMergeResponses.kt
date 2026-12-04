@@ -48,6 +48,8 @@ data class CompanyMergeCaseResponse(
     val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
     val requestRound: CompanyMergeSendRound? = null,
     val proposalRound: CompanyMergeSendRound? = null,
+    /** 인증 회사 검토자가 통합 요청 전체를 거절한 사유다. 값이 담기는 조건은 CompanyMergeCaseResult.rejectionReason을 따른다. */
+    val rejectionReason: String? = null,
 )
 
 /** 현재 actor에게 해당되는 행동만 표시한다. null은 해당 actor 역할의 행동이 아님을 뜻하며 저장 시 권한을 다시 확인한다. */
@@ -130,6 +132,7 @@ fun CompanyMergeCaseResult.toResponse(): CompanyMergeCaseResponse =
         rejectionOrigin = rejectionOrigin,
         requestRound = requestRound,
         proposalRound = proposalRound,
+        rejectionReason = rejectionReason,
     )
 
 private fun CompanyMergeActionAvailabilityResult.toResponse() =

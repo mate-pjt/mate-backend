@@ -60,6 +60,28 @@ class CompanyMergeQueryPersistenceAdapterTest {
     }
 
     @Test
+    fun `저장된 거절 사유를 사건 읽기 모델에 그대로 담는다`() {
+        val fixture = insertCase(sourceMemberCount = 1)
+        jdbc.update(
+            """
+            UPDATE company_merge_cases
+            SET status = 'REJECTED', rejected_by_account_id = ?, rejection_reason = ?, rejected_at = ?,
+                appeal_due_at = ?, rejection_origin = 'TARGET_REVIEW_REJECTED'
+            WHERE id = ?
+            """.trimIndent(),
+            fixture.reviewerAccountId,
+            "제출 자료가 부족합니다",
+            NOW,
+            NOW.plusDays(3),
+            fixture.caseId,
+        )
+
+        val view = queries.findCase(fixture.firstSourceAccountId, fixture.sourceCompanyId, fixture.caseId)
+
+        assertThat(view?.case?.rejectionReason).isEqualTo("제출 자료가 부족합니다")
+    }
+
+    @Test
     fun `reviewer 상세의 select 수는 구성원 수가 늘어도 증가하지 않는다`() {
         val oneMemberFixture = insertCase(sourceMemberCount = 1)
         val oneMemberSelects = countReviewerSelects(oneMemberFixture, 1)

@@ -198,6 +198,13 @@ data class CompanyMergeCaseResult(
     val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
     val requestRound: CompanyMergeSendRound? = null,
     val proposalRound: CompanyMergeSendRound? = null,
+    /**
+     * 인증 회사 검토자가 통합 요청 전체를 거절하며 남긴 사유다. 요청을 보낸 원본 회사 사용자가 조회하고
+     * rejectionOrigin이 TARGET_REVIEW_REJECTED일 때만 값을 담는다.
+     * null은 검토자 거절이 아니거나, 조회자가 검토자 쪽이거나, 사유가 저장되지 않은 예전 거절 건임을 뜻한다.
+     * 원본 회사가 제안을 거절하며 남긴 사유(proposalResponse.reason)와는 다른 값이다.
+     */
+    val rejectionReason: String? = null,
 )
 
 /** 현재 조회 시점의 행동 가능성이다. null은 해당 역할의 행동이 아니며 true가 저장 시점의 권한을 보장하지 않는다. */
