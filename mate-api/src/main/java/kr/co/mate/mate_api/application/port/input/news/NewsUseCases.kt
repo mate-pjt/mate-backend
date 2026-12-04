@@ -1,16 +1,48 @@
 package kr.co.mate.mate_api.application.port.input.news
 
+import kr.co.mate.mate_api.domain.news.AdminNewsListItem
 import kr.co.mate.mate_api.domain.news.NewsArticle
 import kr.co.mate.mate_api.domain.news.NewsCategory
 import kr.co.mate.mate_api.domain.news.NewsContent
 import kr.co.mate.mate_api.domain.news.NewsCursor
 import kr.co.mate.mate_api.domain.news.NewsListItem
+import kr.co.mate.mate_api.domain.news.NewsStatus
 
 /** 사용자 목록과 다음 조회에 사용할 경계다. next가 null이면 더 읽을 행이 없다. */
 data class NewsPage(
     val items: List<NewsListItem>,
     val next: NewsCursor?,
 )
+
+/**
+ * 관리자 목록에서 고른 상태·분류와 페이지 위치다.
+ * status나 category가 null이면 그 조건으로 거르지 않는다. page는 0부터 세고 size는 한 페이지의 글 수(1~100)다.
+ */
+data class AdminNewsListQuery(
+    val status: NewsStatus?,
+    val category: NewsCategory?,
+    val page: Int,
+    val size: Int,
+) {
+    companion object {
+        const val DEFAULT_PAGE = 0
+        const val DEFAULT_SIZE = 20
+        const val MAX_SIZE = 100
+    }
+}
+
+/** 관리자 목록 한 페이지와 조건에 맞는 전체 글 수다. 요청한 page가 마지막 페이지를 넘으면 items만 비어 있다. */
+data class AdminNewsListPage(
+    val items: List<AdminNewsListItem>,
+    val page: Int,
+    val size: Int,
+    val totalElements: Long,
+) {
+    val totalPages: Int
+        get() = if (totalElements == 0L) 0 else ((totalElements + size - 1) / size).toInt()
+    val hasNext: Boolean
+        get() = page + 1 < totalPages
+}
 
 /** 신뢰한 관리자 인증으로 확인한 작성 주체다. 본문에서 받지 않는다. */
 data class NewsActor(
@@ -64,6 +96,13 @@ interface NewsWriteUseCase {
      * @return 요청한 글의 현재 상태와 revision
      */
     fun findForAdmin(id: Long): NewsArticle
+
+    /**
+     * 관리자에게 초안·발행·게시 중단 글을 모두 최근 수정 순으로 보여 준다. 수정 시각이 같으면 나중에 만든 글(ID가 큰 글)이 먼저다.
+     * @param query 상태·분류 필터(null이면 전체)와 0부터 세는 페이지 위치
+     * @return 요청한 페이지의 글과 조건에 맞는 전체 글 수. 맞는 글이 없으면 빈 items와 0건이다.
+     */
+    fun listForAdmin(query: AdminNewsListQuery): AdminNewsListPage
 
     /**
      * 글의 내용만 저장하며 발행 시각이나 기존 알림은 수정하지 않는다. revision이 달라지면 충돌이다.

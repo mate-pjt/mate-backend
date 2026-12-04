@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.news
 
+import kr.co.mate.mate_api.application.port.input.news.AdminNewsListPage
 import kr.co.mate.mate_api.application.port.input.news.NewsPage
 import kr.co.mate.mate_api.domain.news.NewsArticle
 import kr.co.mate.mate_api.domain.news.NewsCategory
@@ -67,3 +68,49 @@ internal fun NewsArticle.toDetail(): NewsDetailResponse =
 /** 관리자에게 저장된 글 상태를 전달하고 서버 처리 주체는 응답에 싣지 않는다. */
 internal fun NewsArticle.toAdmin(): AdminNewsResponse =
     AdminNewsResponse(id, category, title, summary, body, status, revision, firstPublishedAt, publishedAt, unpublishedAt, updatedAt)
+
+/** 관리자 목록의 한 행. 본문과 처리 주체는 싣지 않는다. 아직 발행하지 않았거나 내리지 않은 글의 시각은 null로 내려준다. */
+data class AdminNewsListItemResponse(
+    val id: Long,
+    val category: NewsCategory,
+    val title: String,
+    val summary: String,
+    val status: NewsStatus,
+    val firstPublishedAt: OffsetDateTime?,
+    val publishedAt: OffsetDateTime?,
+    val unpublishedAt: OffsetDateTime?,
+    val updatedAt: OffsetDateTime,
+)
+
+/** 관리자 목록 한 페이지와 전체 건수다. hasNext가 참이면 같은 조건으로 page + 1을 요청한다. */
+data class AdminNewsListResponse(
+    val items: List<AdminNewsListItemResponse>,
+    val page: Int,
+    val size: Int,
+    val totalElements: Long,
+    val totalPages: Int,
+    val hasNext: Boolean,
+)
+
+/** 관리자 목록 페이지를 HTTP 형식으로 바꾼다. */
+internal fun AdminNewsListPage.toResponse(): AdminNewsListResponse =
+    AdminNewsListResponse(
+        items.map {
+            AdminNewsListItemResponse(
+                it.id,
+                it.category,
+                it.title,
+                it.summary,
+                it.status,
+                it.firstPublishedAt,
+                it.publishedAt,
+                it.unpublishedAt,
+                it.updatedAt,
+            )
+        },
+        page,
+        size,
+        totalElements,
+        totalPages,
+        hasNext,
+    )
