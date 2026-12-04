@@ -33,9 +33,10 @@ class InternalApiTokenFilter(
         filterChain: FilterChain,
     ) {
         val configuredToken = properties.ingestionToken.trim()
-        val requiresConfiguredToken = request.requestURI == INTERNAL_MAIL_HEALTH_PATH
+        val requiresConfiguredToken =
+            request.requestURI == INTERNAL_MAIL_HEALTH_PATH || request.requestURI.isAdminAccountPath()
 
-        // 외부 노출될 수 있는 mail health는 optional local 내부 API와 달리 항상 실제 설정 token을 요구한다.
+        // 외부 노출될 수 있는 mail health와 관리자 계정 관리는 optional local 내부 API와 달리 항상 실제 설정 token을 요구한다.
         if (!requiresConfiguredToken && configuredToken.isBlank() && !properties.tokenRequired) {
             authenticateInternalApi()
             filterChain.doFilter(request, response)
@@ -63,6 +64,8 @@ class InternalApiTokenFilter(
             )
         SecurityContextHolder.setContext(context)
     }
+
+    private fun String.isAdminAccountPath(): Boolean = this == ADMIN_ACCOUNT_PATH || startsWith("$ADMIN_ACCOUNT_PATH/")
 
     private fun HttpServletRequest.extractBearerToken(): String? =
         getHeader(HttpHeaders.AUTHORIZATION)
@@ -95,6 +98,7 @@ class InternalApiTokenFilter(
     companion object {
         const val INTERNAL_API_AUTHORITY = "ROLE_INTERNAL_API"
         private val INTERNAL_API_PATH_PREFIXES = listOf("/internal/", "/api/v1/admin/")
+        private const val ADMIN_ACCOUNT_PATH = "/api/v1/admin/admin-accounts"
         private const val INTERNAL_API_PRINCIPAL = "internal-api"
         private const val BEARER_PREFIX = "Bearer "
     }
