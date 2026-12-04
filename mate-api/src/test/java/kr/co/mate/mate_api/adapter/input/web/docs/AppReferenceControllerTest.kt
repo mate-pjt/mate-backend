@@ -16,7 +16,7 @@ class AppReferenceControllerTest {
     fun servesOnlyAppOperationsFromThePublicDocument() {
         context.withPropertyValues("spring.profiles.active=dev").run { app ->
             val docs = app.getBean(AppReferenceController::class.java)
-            verify(docs.contract().body!!, docs.reference().body!!, 129, false)
+            verify(docs.contract().body!!, docs.reference().body!!, 130, false)
             assertThat(docs.adminReference().statusCode.value()).isEqualTo(404)
             assertThat(docs.adminContract().statusCode.value()).isEqualTo(404)
         }
@@ -25,7 +25,7 @@ class AppReferenceControllerTest {
     @Test
     fun administratorDocumentHasOnlyAdministrativeOperations() {
         val docs = AppReferenceController(InternalApiProperties(ingestionToken = "synthetic-test"))
-        verify(docs.adminContract().body!!, docs.adminReference().body!!, 46, true)
+        verify(docs.adminContract().body!!, docs.adminReference().body!!, 47, true)
     }
 
     private fun verify(
