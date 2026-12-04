@@ -40,8 +40,10 @@ data class AdminNewsListPage(
 ) {
     val totalPages: Int
         get() = if (totalElements == 0L) 0 else ((totalElements + size - 1) / size).toInt()
+
+    // page가 Int 최댓값이어도 넘치지 않도록 Long으로 더한다.
     val hasNext: Boolean
-        get() = page + 1 < totalPages
+        get() = page.toLong() + 1 < totalPages
 }
 
 /** 신뢰한 관리자 인증으로 확인한 작성 주체다. 본문에서 받지 않는다. */
