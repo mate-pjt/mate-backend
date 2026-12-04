@@ -19,7 +19,7 @@ PR은 독립적으로 merge, test, review, revert 가능한 최소 단위다. �
 ## 기록 위치
 
 - API 계약(요청·응답·오류)은 백엔드 Swagger(사용자 API는 `swagger-readonly/app.json`, 관리자 API는 `swagger-readonly/admin.json`)에 남긴다. API를 바꾸면 Swagger는 같은 PR에서 항상 갱신한다.
-  - PR 본문 근거(화면 증거)에 바뀐 API마다 테스트 서버 Swagger 링크를 넣는다. 형식: `https://api-test.mate-bid.com/swagger-ui/index.html#api/<소문자 method>/<URL 인코딩한 경로>`(관리자 API는 `https://api-test.mate-bid.com/api/v1/admin/swagger/index.html#api/...`, 내부 토큰이 있어야 열린다). dev merge·배포 뒤에 반영된다.
+  - PR 본문 근거(화면 증거)에 바뀐 API마다 Swagger 문서 화면을 넣는다. 이 PR 코드의 `swagger-readonly/reader.html`을 `AppReferenceController.render`와 같은 치환(사용자 API는 `app.json`과 `screen-guides.json`, 관리자 API는 `admin.json`과 `null`)으로 브라우저에 띄워 `#api/<소문자 method>/<URL 인코딩한 경로>` 화면을 캡처하고, `.agents/bin/evidence-upload`로 Drive에 올린 링크를 넣는다. 테스트 서버 링크(`https://api-test.mate-bid.com/swagger-ui/index.html#api/...`)는 dev merge·배포 뒤에야 반영되므로 보조로만 둔다.
 - 이슈와 진행 상황, 작업 근거(시나리오·결과·증거 링크)는 Plane에 남긴다.
 - `mate-docs`는 도메인 의미, 시스템 구조, 결정 이유(ADR)처럼 오래 가는 지식만 다룬다. API가 바뀌었다는 이유만으로 고치지 않고, 변경 때문에 기존 문서·ADR의 설명이 실제와 달라질 때만 그 부분을 고친다. 고칠 문서는 `../mate-docs/llms.md`에서 찾고, `mate-docs` 저장소의 별도 PR로 고친다.
 
