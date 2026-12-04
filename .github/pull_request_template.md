@@ -23,7 +23,7 @@ PR을 읽는 사람이 핸드폰으로 바로 이해할 수 있게 쓴다.
 
 ## Swagger 변경
 
-<!-- API를 바꿨을 때만. 바뀐 API마다 테스트 서버 Swagger 링크(https://api-test.mate-bid.com/swagger-ui/index.html#api/<method>/<인코딩한 경로>)와 접은 전후 비교 -->
+<!-- API를 바꿨을 때만. 바뀐 API마다 테스트 서버 Swagger 링크(https://api-test.mate-bid.com/swagger-ui/index.html#api/<소문자 method>/<인코딩한 경로>)와 접은 전후 비교 -->
 
 ## 화면 증거
 
