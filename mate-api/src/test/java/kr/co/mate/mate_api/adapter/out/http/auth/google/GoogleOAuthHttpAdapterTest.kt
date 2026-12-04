@@ -16,6 +16,7 @@ import org.mockito.Mockito.`when`
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.test.web.client.MockRestServiceServer
+import org.springframework.test.web.client.match.MockRestRequestMatchers.content
 import org.springframework.test.web.client.match.MockRestRequestMatchers.method
 import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
 import org.springframework.test.web.client.response.MockRestResponseCreators.withStatus
@@ -63,6 +64,28 @@ class GoogleOAuthHttpAdapterTest {
 
         assertThat(result).isSameAs(expected)
         verify(verifier).verify("signed-id-token", "nonce-digest")
+        server.verify()
+    }
+
+    @Test
+    fun `admin redirect URI in the command replaces the user callback for both authorization and token exchange`() {
+        val adminCallback = URI("https://admin.mate.example/api/v1/admin/auth/google/callback")
+        val authorizationUri =
+            GoogleOAuthHttpAdapter(RestClient.create(), mock(GoogleIdTokenVerifier::class.java), properties())
+                .buildAuthorizationUri(GoogleAuthorizationUriCommand("state-value", "nonce-value", "challenge-value", adminCallback))
+        assertThat(authorizationUri.query).contains("redirect_uri=$adminCallback")
+
+        val builder = RestClient.builder()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        server
+            .expect(requestTo(TOKEN_URI))
+            .andExpect(content().formDataContains(mapOf("redirect_uri" to adminCallback.toString())))
+            .andRespond(withSuccess("{\"id_token\":\"signed-id-token\"}", org.springframework.http.MediaType.APPLICATION_JSON))
+        val verifier = mock(GoogleIdTokenVerifier::class.java)
+        `when`(verifier.verify("signed-id-token", "nonce-digest")).thenReturn(GoogleOAuthIdentity(SocialSubject.of("s"), null, null, null))
+
+        GoogleOAuthHttpAdapter(builder.build(), verifier, properties())
+            .exchangeAndVerify(GoogleCodeExchangeCommand("code", "P".repeat(43), "nonce-digest", adminCallback))
         server.verify()
     }
 

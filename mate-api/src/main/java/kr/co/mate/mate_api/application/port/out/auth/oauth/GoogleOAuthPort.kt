@@ -13,21 +13,32 @@ interface GoogleOAuthPort {
     fun exchangeAndVerify(command: GoogleCodeExchangeCommand): GoogleOAuthIdentity
 }
 
-/** Google authorization endpoint에 전달할 검증 가능한 공개 매개변수다. */
+/**
+ * Google authorization endpoint에 전달할 검증 가능한 공개 매개변수다.
+ *
+ * @property redirectUri Google이 돌아올 콜백 주소. null이면 사용자 로그인 콜백을 쓴다.
+ * 관리자 로그인은 관리자 화면 주소의 콜백을 넘기며, 같은 시도의 code 교환에도 같은 값을 넘겨야 한다.
+ */
 class GoogleAuthorizationUriCommand(
     val state: String,
     val nonce: String,
     val pkceChallenge: String,
+    val redirectUri: URI? = null,
 ) {
     /** state와 nonce를 문자열 출력에서 숨긴다. */
     override fun toString(): String = "GoogleAuthorizationUriCommand([REDACTED])"
 }
 
-/** callback code 교환에만 잠시 필요한 secret과 저장된 nonce 검증값이다. */
+/**
+ * callback code 교환에만 잠시 필요한 secret과 저장된 nonce 검증값이다.
+ *
+ * @property redirectUri 이 시도를 시작할 때 Google에 보낸 콜백 주소. null이면 사용자 로그인 콜백이다.
+ */
 class GoogleCodeExchangeCommand(
     val code: String,
     val pkceVerifier: String,
     val expectedNonceDigest: String,
+    val redirectUri: URI? = null,
 ) {
     /** code, verifier와 nonce digest가 로그에 노출되지 않게 한다. */
     override fun toString(): String = "GoogleCodeExchangeCommand([REDACTED])"

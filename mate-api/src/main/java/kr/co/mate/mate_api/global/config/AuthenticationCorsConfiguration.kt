@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.global.config
 
+import kr.co.mate.mate_api.global.config.properties.AdminAuthProperties
 import kr.co.mate.mate_api.global.config.properties.AuthenticationHttpProperties
 import kr.co.mate.mate_api.global.security.AuthenticationCorsProcessor
 import kr.co.mate.mate_api.global.security.SecurityErrorResponseWriter
@@ -18,15 +19,19 @@ import tools.jackson.databind.ObjectMapper
 
 /** 브라우저가 인증 API와 access JWT 보호 API를 호출할 수 있도록 사용자 API CORS 계약을 적용한다. */
 @Configuration
-@EnableConfigurationProperties(AuthenticationHttpProperties::class)
+@EnableConfigurationProperties(AuthenticationHttpProperties::class, AdminAuthProperties::class)
 class AuthenticationCorsConfiguration {
     /**
      * 허용된 프론트가 쿠키를 포함해 사용자 API를 호출할 수 있는 CORS 정책을 만든다.
      * @param properties 브라우저 요청을 허용할 프론트 Origin 목록을 가진 인증 HTTP 설정
+     * @param adminProperties 관리자 화면 주소를 가진 관리자 로그인 설정. 관리자 API에는 이 주소도 허용한다.
      * @return 사용자 API 경로에 표준 메서드와 인증·멱등 헤더를 허용하고 Retry-After를 노출하는 설정
      */
     @Bean
-    fun corsConfigurationSource(properties: AuthenticationHttpProperties): CorsConfigurationSource {
+    fun corsConfigurationSource(
+        properties: AuthenticationHttpProperties,
+        adminProperties: AdminAuthProperties = AdminAuthProperties(),
+    ): CorsConfigurationSource {
         val configuration = CorsConfiguration()
         configuration.allowedOrigins = properties.allowedFrontendOrigins
         configuration.allowedMethods =
@@ -41,7 +46,13 @@ class AuthenticationCorsConfiguration {
         configuration.allowedHeaders = listOf(HttpHeaders.CONTENT_TYPE, HttpHeaders.AUTHORIZATION, "Idempotency-Key")
         configuration.allowCredentials = true
         configuration.exposedHeaders = listOf(HttpHeaders.RETRY_AFTER)
+        // 관리자 화면은 같은 주소의 프록시로 API를 부르지만, 프록시가 Host를 바꾸면 Origin이 다른 주소로 보이므로 관리자 API에만 허용한다.
+        val adminConfiguration =
+            CorsConfiguration(configuration).apply {
+                allowedOrigins = properties.allowedFrontendOrigins + listOfNotNull(adminProperties.adminOrigin)
+            }
         return UrlBasedCorsConfigurationSource().apply {
+            registerCorsConfiguration("/api/v1/admin/**", adminConfiguration)
             registerCorsConfiguration("/api/v1/**", configuration)
         }
     }

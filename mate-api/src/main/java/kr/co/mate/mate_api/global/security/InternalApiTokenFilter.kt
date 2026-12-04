@@ -23,9 +23,12 @@ import java.nio.charset.StandardCharsets
 class InternalApiTokenFilter(
     private val properties: InternalApiProperties,
 ) : OncePerRequestFilter() {
-    override fun shouldNotFilter(request: HttpServletRequest): Boolean =
-        request.requestURI != INTERNAL_MAIL_HEALTH_PATH &&
-            INTERNAL_API_PATH_PREFIXES.none(request.requestURI::startsWith)
+    /** 내부 API가 아니거나, 관리자 로그인·로그아웃 경로이거나, 관리자 세션 filter가 맡는 요청은 검사하지 않는다. */
+    override fun shouldNotFilter(request: HttpServletRequest): Boolean {
+        val path = request.requestURI
+        val internalPath = path == INTERNAL_MAIL_HEALTH_PATH || INTERNAL_API_PATH_PREFIXES.any(path::startsWith)
+        return !internalPath || path.startsWith(ADMIN_AUTH_PATH_PREFIX) || AdminSessionFilter.handles(request)
+    }
 
     override fun doFilterInternal(
         request: HttpServletRequest,
@@ -95,6 +98,7 @@ class InternalApiTokenFilter(
     companion object {
         const val INTERNAL_API_AUTHORITY = "ROLE_INTERNAL_API"
         private val INTERNAL_API_PATH_PREFIXES = listOf("/internal/", "/api/v1/admin/")
+        private const val ADMIN_AUTH_PATH_PREFIX = "/api/v1/admin/auth/"
         private const val INTERNAL_API_PRINCIPAL = "internal-api"
         private const val BEARER_PREFIX = "Bearer "
     }

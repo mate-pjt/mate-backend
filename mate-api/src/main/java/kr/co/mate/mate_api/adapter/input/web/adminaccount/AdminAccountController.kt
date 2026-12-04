@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.global.common.CommonResponse
 import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.security.AdminPrincipal
 import kr.co.mate.mate_api.global.security.AdminRequestActorResolver
 import org.springframework.http.CacheControl
 import org.springframework.http.ResponseEntity
@@ -56,7 +57,7 @@ data class AdminAccountListResponse(
     val items: List<AdminAccountResponse>,
 )
 
-/** 관리자 화면 로그인 허용 목록을 조회하고 계정을 추가·변경한다. 지금은 내부 관리자 토큰으로만 호출할 수 있다. */
+/** 관리자 화면 로그인 허용 목록을 조회하고 계정을 추가·변경한다. 내부 관리자 토큰이나 최고 관리자 세션으로 호출할 수 있다. */
 @Tag(name = "관리자 계정 관리", description = "관리자 화면에 로그인할 운영자 계정을 추가하고 역할과 사용 상태를 바꿉니다.")
 @RestController
 @RequestMapping("/api/v1/admin/admin-accounts")
@@ -66,15 +67,18 @@ class AdminAccountController(
     private val internalApi: InternalApiProperties,
 ) {
     /**
-     * 관리자 계정 요청을 처리하기 전에 실제 내부 인증 토큰이 설정되어 있는지 확인한다.
+     * 관리자 계정 요청을 처리하기 전에, 내부 토큰으로 온 요청이면 실제 내부 인증 토큰이 설정되어 있는지 확인한다.
      *
      * 다른 내부 API의 토큰 없는 로컬 편의 모드로 관리자 계정을 만들 수 없게 막는다.
-     * 요청 토큰의 일치 여부는 기존 내부 보안 필터가 검사하며, 이 메서드는 설정 누락만 차단한다.
-     * @throws MateException 내부 인증 토큰이 설정되지 않은 경우
+     * 요청 토큰의 일치 여부는 기존 내부 보안 필터가, 최고 관리자 세션은 관리자 세션 필터와 권한 규칙이 검사한다.
+     * @param authentication 보안 필터가 확인한 인증 주체
+     * @throws MateException 관리자 세션이 아니고 내부 인증 토큰이 설정되지 않은 경우
      */
     @ModelAttribute
-    fun requireConfiguredAuthentication() {
-        if (internalApi.ingestionToken.isBlank()) throw MateException(GlobalErrorCode.UNAUTHORIZED)
+    fun requireConfiguredAuthentication(authentication: Authentication) {
+        if (authentication.principal !is AdminPrincipal && internalApi.ingestionToken.isBlank()) {
+            throw MateException(GlobalErrorCode.UNAUTHORIZED)
+        }
     }
 
     /**
