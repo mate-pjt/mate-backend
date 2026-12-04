@@ -93,10 +93,8 @@ class S3CompanyProfilePhotoStorageAdapter(
         uploadId: UUID,
     ): CompanyDocumentStorageLocation =
         CompanyDocumentStorageLocation(properties.bucket, "$QUARANTINE_PREFIX$companyId$PHOTO_SEGMENT$uploadId")
-
-    private companion object {
-        const val QUARANTINE_PREFIX = "quarantine/company-documents/"
-        const val PHOTO_SEGMENT = "/profile-photo/"
-        val MANAGED_PHOTO_KEY = Regex("^managed/company-documents/([0-9]+)/profile-photo/[0-9a-f-]{36}/[0-9a-f-]{36}$")
-    }
 }
+
+private const val QUARANTINE_PREFIX = "quarantine/company-documents/"
+private const val PHOTO_SEGMENT = "/profile-photo/"
+private val MANAGED_PHOTO_KEY = Regex("^managed/company-documents/([0-9]+)/profile-photo/[0-9a-f-]{36}/[0-9a-f-]{36}$")

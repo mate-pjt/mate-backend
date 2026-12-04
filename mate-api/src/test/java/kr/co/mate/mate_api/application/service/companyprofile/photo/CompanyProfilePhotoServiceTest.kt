@@ -197,6 +197,20 @@ class CompanyProfilePhotoServiceTest {
         }
     }
 
+    @Test
+    fun `로그에 남는 명령 문자열은 checksum과 저장 위치를 가린다`() {
+        val texts =
+            listOf(
+                sessionCommand().toString(),
+                PromoteCompanyProfilePhotoCommand(COMPANY_ID, UPLOAD_ID, VERSION_ID, "image/png", 1024L, CHECKSUM_BASE64).toString(),
+                PromotedCompanyProfilePhoto(MANAGED_KEY, MANAGED_VERSION_ID).toString(),
+            )
+
+        texts.forEach { text ->
+            assertThat(text).contains("[REDACTED]").doesNotContain(SHA256, CHECKSUM_BASE64, MANAGED_KEY, "managed-version")
+        }
+    }
+
     private fun service(
         authorization: CompanyAuthorizationUseCase = RecordingCompanyAuthorization(COMPANY_ID),
         storage: FakeStorage = FakeStorage(),

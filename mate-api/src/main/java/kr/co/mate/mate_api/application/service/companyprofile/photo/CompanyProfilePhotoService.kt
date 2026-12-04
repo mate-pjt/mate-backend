@@ -151,9 +151,7 @@ class CompanyProfilePhotoService(
             throw rejected
         }
     }
-
-    private companion object {
-        val SHA256_PATTERN = Regex("^[0-9a-f]{64}$")
-        val log = LoggerFactory.getLogger(CompanyProfilePhotoService::class.java)
-    }
 }
+
+private val SHA256_PATTERN = Regex("^[0-9a-f]{64}$")
+private val log = LoggerFactory.getLogger(CompanyProfilePhotoService::class.java)
