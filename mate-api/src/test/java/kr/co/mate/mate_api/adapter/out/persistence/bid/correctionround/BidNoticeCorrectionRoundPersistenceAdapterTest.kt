@@ -36,7 +36,7 @@ class BidNoticeCorrectionRoundPersistenceAdapterTest {
         val second = insertNotice(NOTICE_NO, "001", changedAt = NOW.minusDays(2), changeReason = "개찰일시 변경")
         val third = insertNotice(NOTICE_NO, "010", changedAt = NOW.minusDays(1), changeReason = "참가자격 변경")
         insertNotice(NOTICE_NO, "002", userPublished = false)
-        insertNotice(NOTICE_NO, "003", deletedAt = NOW)
+        insertNotice(NOTICE_NO, "003", deletedAt = NOW, userPublished = true)
         insertNotice("R26BK99999999", "011")
 
         val result = useCase.get(BidNoticeCorrectionRoundQuery(second))
@@ -66,7 +66,7 @@ class BidNoticeCorrectionRoundPersistenceAdapterTest {
     @DisplayName("기준 공고가 미공개·삭제·미존재이면 공고 상세와 같은 공고 없음 오류를 낸다")
     fun get_unpublishedDeletedOrMissingBase_throwsNotFound() {
         val unpublished = insertNotice(NOTICE_NO, "000", userPublished = false)
-        val deleted = insertNotice(NOTICE_NO, "001", deletedAt = NOW)
+        val deleted = insertNotice(NOTICE_NO, "001", deletedAt = NOW, userPublished = true)
         insertNotice(NOTICE_NO, "002")
 
         listOf(unpublished, deleted, Long.MAX_VALUE).forEach { bidNoticeId ->
