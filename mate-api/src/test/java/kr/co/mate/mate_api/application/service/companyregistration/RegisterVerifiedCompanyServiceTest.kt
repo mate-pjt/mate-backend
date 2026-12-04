@@ -12,6 +12,8 @@ import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRe
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualCapability
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
@@ -27,7 +29,9 @@ import org.junit.jupiter.api.Test
 import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -36,13 +40,58 @@ import java.util.UUID
 class RegisterVerifiedCompanyServiceTest {
     private val persistence = mock(CompanyRegistrationPersistencePort::class.java)
     private val clock = Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC)
+    private val manualProfileWriter = mock(CompanyRegistrationManualProfileWriter::class.java)
     private val service =
         RegisterVerifiedCompanyService(
             persistence,
             CompanyOnboardingRequestDigester(),
             clock,
-            mock(CompanyRegistrationManualProfileWriter::class.java),
+            manualProfileWriter,
         )
+
+    @Test
+    fun `수기 값이 있으면 저장 단계에 포함 여부와 업종을 넘기고 첫 등록에서만 수기 값을 쓴다`() {
+        val registered =
+            CompanyRegistrationPersistenceOutcome.Registered(
+                11L,
+                22L,
+                false,
+                33L,
+                "대표자",
+                true,
+                CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.ADMIN),
+                CompanyRegistrationMode.CREATED,
+            )
+        `when`(persistence.register(anyPersistenceCommand())).thenReturn(registered)
+
+        service.register(command(manualProfile = MANUAL_PROFILE))
+
+        val captor = ArgumentCaptor.forClass(RegisterVerifiedCompanyPersistenceCommand::class.java)
+        verify(persistence).register(captor.capture() ?: placeholder())
+        assertThat(captor.value.manualProfileIncluded).isTrue()
+        assertThat(captor.value.manualCapabilityIndustryId).isEqualTo(7L)
+        verify(manualProfileWriter).write(ACCOUNT_ID, 11L, MANUAL_PROFILE)
+    }
+
+    @Test
+    fun `같은 key 재요청이면 수기 값을 다시 쓰지 않는다`() {
+        val replayed =
+            CompanyRegistrationPersistenceOutcome.Registered(
+                11L,
+                22L,
+                true,
+                33L,
+                "대표자",
+                true,
+                CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.ADMIN),
+                CompanyRegistrationMode.CREATED,
+            )
+        `when`(persistence.register(anyPersistenceCommand())).thenReturn(replayed)
+
+        service.register(command(manualProfile = MANUAL_PROFILE))
+
+        verifyNoInteractions(manualProfileWriter)
+    }
 
     @Test
     fun `확인 payload를 정규화하고 공식 identity 없이 persistence command를 만든다`() {
@@ -237,6 +286,7 @@ class RegisterVerifiedCompanyServiceTest {
         positionName: String? = null,
         conflictChoice: CompanyRegistrationConflictChoice? = null,
         correctionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
+        manualProfile: CompanyRegistrationManualProfile? = null,
     ): RegisterVerifiedCompanyCommand =
         RegisterVerifiedCompanyCommand(
             accountId = ACCOUNT_ID,
@@ -252,6 +302,7 @@ class RegisterVerifiedCompanyServiceTest {
             positionName = positionName,
             conflictChoice = conflictChoice,
             businessNumberCorrectionChoice = correctionChoice,
+            manualProfile = manualProfile,
         )
 
     private fun anyPersistenceCommand(): RegisterVerifiedCompanyPersistenceCommand =
@@ -298,6 +349,11 @@ class RegisterVerifiedCompanyServiceTest {
     }
 
     private companion object {
+        val MANUAL_PROFILE =
+            CompanyRegistrationManualProfile(
+                CompanyRegistrationManualCapability(7L, "금속창호공사업", BigDecimal("1500000000"), null, null),
+                emptyMap(),
+            )
         const val ACCOUNT_ID = 42L
         val IDEMPOTENCY_KEY: UUID = UUID.fromString("00000000-0000-0000-0000-000000000064")
         val PROPOSAL_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000064")

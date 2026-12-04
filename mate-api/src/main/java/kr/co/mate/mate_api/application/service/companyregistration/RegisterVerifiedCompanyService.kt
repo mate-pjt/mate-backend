@@ -82,6 +82,8 @@ class RegisterVerifiedCompanyService(
                         conflictProtectionDueAt =
                             command.conflictChoice
                                 ?.let { protectionDeadlinePolicy.calculate(OffsetDateTime.now(clock)) },
+                        manualProfileIncluded = command.manualProfile != null,
+                        manualCapabilityIndustryId = command.manualProfile?.constructionCapability?.industryId,
                     ),
                 )
         ) {

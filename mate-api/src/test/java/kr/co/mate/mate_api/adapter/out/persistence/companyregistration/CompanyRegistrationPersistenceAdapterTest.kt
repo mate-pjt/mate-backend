@@ -532,6 +532,36 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `과거 등록 결과에 수기 값을 더한 재요청은 같은 요청으로 보지 않는다`() {
+        val fixture = insertAcceptedProposal("manual-legacy-digest-conflict@example.com")
+        val key = UUID.randomUUID()
+        val original = command(fixture, idempotencyKey = key)
+        port.register(original)
+        val legacyDigest =
+            CompanyRegistrationRequestDigestPolicy().legacyDigest(
+                proposalId = original.proposalId,
+                proposalRevision = original.proposalRevision,
+                documentId = original.documentId,
+                versionId = original.versionId,
+                confirmedProfile = CompanyRegistrationConfirmedProfile("(주)테스트건설", "서울특별시 강남구", null, original.telephoneNumber),
+                primaryIndustryCode = original.requestedPrimaryIndustryCode,
+                preferredBidNoticeAmountRange = original.preferredBidNoticeAmountRange,
+                positionSelection = original.positionSelection,
+                conflictChoice = original.conflictChoice,
+            )
+        jdbcTemplate.update(
+            "UPDATE company_registration_requests SET request_digest=? WHERE account_id=? AND idempotency_key=?",
+            legacyDigest.value,
+            fixture.accountId,
+            key,
+        )
+
+        val result = port.register(original.copy(manualProfileIncluded = true))
+
+        assertThat(result).isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
+    }
+
+    @Test
     fun `같은 key와 같은 선호의 v2 요청은 원 결과를 replay한다`() {
         val fixture = insertAcceptedProposal("preference-replay@example.com")
         val key = UUID.randomUUID()
