@@ -21,6 +21,10 @@ PR을 읽는 사람이 핸드폰으로 바로 이해할 수 있게 쓴다.
 
 <!-- 돌린 테스트와 결과, 리뷰에서 반영하거나 반박한 것 -->
 
+## Swagger 변경
+
+<!-- API를 바꿨을 때만. 바뀐 API마다 테스트 서버 Swagger 링크(https://api-test.mate-bid.com/swagger-ui/index.html#api/<method>/<인코딩한 경로>)와 접은 전후 비교 -->
+
 ## 화면 증거
 
 <!-- Drive 캡처·영상 링크와 Plane 근거 댓글 링크, 보여 주지 못한 범위와 이유 -->
