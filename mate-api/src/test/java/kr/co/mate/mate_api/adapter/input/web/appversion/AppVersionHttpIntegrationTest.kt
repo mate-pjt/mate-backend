@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.input.web.appversion
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -98,6 +99,18 @@ class AppVersionHttpIntegrationTest {
                 .andExpect(jsonPath("$.isSuccess").value(false))
         }
         assertThat(jdbc.queryForObject("SELECT count(*) FROM app_versions", Long::class.java)).isZero()
+    }
+
+    @Test
+    fun `DB도 빠진 마디를 0으로 보고 최소가 최신보다 높은 값을 거절한다`() {
+        val insert = "INSERT INTO app_versions(platform, latest_version, minimum_version, updated_at) VALUES ('WEB', ?, ?, now())"
+        jdbc.update(insert, "1.10", "1.9.0")
+        jdbc.execute("TRUNCATE app_versions")
+        jdbc.update(insert, "1.2", "1.2.0")
+        jdbc.execute("TRUNCATE app_versions")
+
+        assertThatThrownBy { jdbc.update(insert, "1.9.0", "1.10") }
+            .hasMessageContaining("app_versions_minimum_not_above_latest")
     }
 
     private fun adminPut(content: String) =

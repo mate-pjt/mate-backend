@@ -7,7 +7,11 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import kr.co.mate.mate_api.application.port.input.appversion.UpdateWebAppVersionCommand
 import kr.co.mate.mate_api.application.port.input.appversion.WebAppVersionUseCase
 import kr.co.mate.mate_api.global.common.CommonResponse
+import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.ModelAttribute
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
@@ -28,7 +32,19 @@ data class WebAppVersionUpdateRequest(
 @RequestMapping("/api/v1/admin/app-versions")
 class AdminWebAppVersionController(
     private val useCase: WebAppVersionUseCase,
+    private val internalApi: InternalApiProperties,
 ) {
+    /**
+     * 요청을 처리하기 전에 내부 관리자 토큰이 설정돼 있는지 확인한다.
+     * 토큰이 비면 내부 보안 필터가 로그인 없는 요청도 통과시키는 로컬 편의 모드가 되므로, 버전 변경에는 허용하지 않는다.
+     * 요청 토큰이 맞는지는 기존 내부 보안 필터가 검사하고, 여기서는 설정 누락만 막는다.
+     * @throws MateException 내부 관리자 토큰이 설정되지 않은 경우
+     */
+    @ModelAttribute
+    fun requireConfiguredAuthentication() {
+        if (internalApi.ingestionToken.isBlank()) throw MateException(GlobalErrorCode.UNAUTHORIZED)
+    }
+
     /**
      * 웹 버전 두 값을 요청 본문으로 통째로 바꾼다. 서버 설정 변경이나 재시작 없이 공개 조회에 바로 반영된다.
      * @param request 새 최신·최소 지원 버전
