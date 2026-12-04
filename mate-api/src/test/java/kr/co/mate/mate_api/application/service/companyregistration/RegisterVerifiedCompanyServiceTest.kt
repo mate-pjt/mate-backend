@@ -36,7 +36,13 @@ import java.util.UUID
 class RegisterVerifiedCompanyServiceTest {
     private val persistence = mock(CompanyRegistrationPersistencePort::class.java)
     private val clock = Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC)
-    private val service = RegisterVerifiedCompanyService(persistence, CompanyOnboardingRequestDigester(), clock)
+    private val service =
+        RegisterVerifiedCompanyService(
+            persistence,
+            CompanyOnboardingRequestDigester(),
+            clock,
+            mock(CompanyRegistrationManualProfileWriter::class.java),
+        )
 
     @Test
     fun `확인 payload를 정규화하고 공식 identity 없이 persistence command를 만든다`() {
