@@ -18,7 +18,7 @@ class CompanyProfileDataStatusPersistenceAdapter(
      * 가입 수집 run은 회사가 아니라 가입 연결에 묶여 있으므로 등록 요청 기록으로 회사와 잇는다.
      * - 미인증 등록: 등록 요청에 남은 연결 ID.
      * - 인증 등록: 등록한 계정이 같은 사업자번호로 등록에 쓴(CLAIMED) 연결.
-     * 사업자번호가 정정된 회사에서 예전 번호로 수집한 run은 지금 자료와 무관하므로 run의 번호가 회사 번호와 같을 때만 쓴다.
+     * 사업자번호가 정정된 회사에서 예전 번호로 수집한 run(가입·재조회 모두)은 지금 자료와 무관하므로 run의 번호가 회사 번호와 같을 때만 쓴다.
      * 같은 시각에 만들어진 run이 있어도 결과가 흔들리지 않도록 id를 두 번째 정렬 기준으로 쓴다.
      */
     override fun findLatestCollectionStepStatuses(
@@ -34,11 +34,11 @@ class CompanyProfileDataStatusPersistenceAdapter(
                     FROM company_profile_enrichment_runs run
                     JOIN companies company ON company.id = ?
                     WHERE run.status <> 'CANCELLED'
+                      AND run.business_number = company.business_number
                       AND (
                           (run.trigger_type = 'ADMIN_REFRESH' AND run.company_id = company.id)
                           OR (
                               run.trigger_type = 'SIGNUP'
-                              AND run.business_number = company.business_number
                               AND run.account_business_connection_id IN (
                                   SELECT unverified.connection_id
                                   FROM unverified_company_registration_requests unverified

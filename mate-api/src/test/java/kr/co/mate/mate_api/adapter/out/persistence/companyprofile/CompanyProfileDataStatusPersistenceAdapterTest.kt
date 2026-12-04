@@ -65,6 +65,18 @@ class CompanyProfileDataStatusPersistenceAdapterTest {
     }
 
     @Test
+    fun `사업자번호를 정정하기 전 예전 번호로 끝난 재조회 run은 고르지 않는다`() {
+        val company = insertCompany()
+        val oldRunId = insertRefreshRun(company.id, insertAccount(), "COMPLETED", NOW.minusMinutes(30))
+        insertTerminalStep(oldRunId, "G2B_CAPABILITY_REPORT", "NO_DATA")
+        val correctedNumber = nextBusinessNumber()
+        jdbc.update(INSERT_IDENTITY, correctedNumber, NOW, NOW)
+        jdbc.update("UPDATE companies SET business_number = ? WHERE id = ?", correctedNumber, company.id)
+
+        assertThat(port.findLatestCollectionStepStatuses(company.id)).isEmpty()
+    }
+
+    @Test
     fun `미인증 등록에 쓴 가입 수집 run도 재조회 run과 함께 가장 최근 것을 고른다`() {
         val accountId = insertAccount()
         val company = insertCompany()
