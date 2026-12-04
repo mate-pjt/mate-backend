@@ -24,7 +24,7 @@ class EvidenceTests(unittest.TestCase):
         def chunk(kind, data): return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data)&0xffffffff)
         self.media.write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',1,1,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b'\0\xff\0\0'))+chunk(b'IEND',b''))
         self.manifest = self.root/'evidence.json'
-        self.data = dict(issue='MAT-1', head='test-head', mode='ui', environment='synthetic test', captured_at='2026-01-01T00:00:00Z', scenario='validator fixture, not UI evidence', limitations='not an actual screenshot', artifacts=[dict(path=str(self.media), sha256=hashlib.sha256(self.media.read_bytes()).hexdigest(), url='https://example.test/test-only')])
+        self.data = dict(issue='MAT-1', head='test-head', mode='ui', environment='synthetic test', captured_at='2026-01-01T00:00:00Z', scenario='validator fixture, not UI evidence', limitations='not an actual screenshot', artifacts=[dict(path=str(self.media), sha256=hashlib.sha256(self.media.read_bytes()).hexdigest(), url='https://drive.google.com/file/d/test-only/view')])
     def check(self):
         self.manifest.write_text(json.dumps(self.data))
         evidence.validate(self.manifest, 'MAT-1', 'test-head')
@@ -82,6 +82,10 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.check()
     def test_local_link(self):
         self.data['artifacts'][0]['url']='file:///tmp/evidence.png'
+        with self.assertRaises(ValueError): self.check()
+    def test_non_drive_link(self):
+        # MATEP-223에서 개인 계정 artifact 링크가 증거로 통과했던 실수를 막는다.
+        self.data['artifacts'][0]['url']='https://claude.ai/artifact/example'
         with self.assertRaises(ValueError): self.check()
     def test_missing_file(self):
         self.media.unlink()
