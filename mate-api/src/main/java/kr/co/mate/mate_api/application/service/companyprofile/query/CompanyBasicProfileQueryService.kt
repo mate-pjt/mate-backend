@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasic
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasicProfileUseCase
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicProfileReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicProfileReadPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePhotoViewUrlPort
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -19,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional
 class CompanyBasicProfileQueryService(
     private val authorization: CompanyAuthorizationUseCase,
     private val readPort: CompanyBasicProfileReadPort,
+    private val viewUrls: CompanyProfilePhotoViewUrlPort,
 ) : GetCompanyBasicProfileUseCase {
     /** 다른 회사의 존재를 노출하지 않도록 권한 확인 뒤 현재 저장 profile을 반환한다. */
     @Transactional(readOnly = true)
@@ -29,8 +31,8 @@ class CompanyBasicProfileQueryService(
         // 외부 재수집 없이 회사와 현재 대표 업종의 저장값을 한 번에 읽는다.
         val profile = readPort.findActive(command.companyId) ?: throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
 
-        // 주소가 전혀 없으면 null로 접고, 나머지 저장값과 함께 공개 결과를 만든다.
-        return profile.toBasicProfileResult()
+        // 주소가 전혀 없으면 null로 접고, 사진 key는 짧은 수명 URL로 바꿔 공개 결과를 만든다.
+        return profile.toBasicProfileResult(viewUrls)
     }
 }
 
@@ -38,9 +40,10 @@ class CompanyBasicProfileQueryService(
  * 저장 계층이 읽은 회사 기본 정보를 공개 조회 결과로 바꾼다. 조회와 저장 뒤 재조회가 같은 응답 모양을 쓰도록 함께 사용한다.
  *
  * @receiver 삭제되지 않은 회사 한 건의 저장값
- * @return 주소 세 값이 모두 없으면 주소를 null로 접은 공개 결과
+ * @param viewUrls 저장된 사진 key를 화면에 보여 줄 짧은 수명 URL로 바꾸는 저장소 경계
+ * @return 주소 세 값이 모두 없으면 주소를 null로 접고, 사진이 없으면 사진 URL이 null인 공개 결과
  */
-internal fun CompanyBasicProfileReadModel.toBasicProfileResult(): CompanyBasicProfileResult =
+internal fun CompanyBasicProfileReadModel.toBasicProfileResult(viewUrls: CompanyProfilePhotoViewUrlPort): CompanyBasicProfileResult =
     CompanyBasicProfileResult(
         companyId = companyId,
         companyName = companyName,
@@ -51,6 +54,7 @@ internal fun CompanyBasicProfileReadModel.toBasicProfileResult(): CompanyBasicPr
         telephoneNumber = telephoneNumber,
         establishedYear = establishedYear,
         openingDate = openingDate,
+        profilePhotoUrl = profilePhotoKey?.let(viewUrls::createViewUrl),
         primaryIndustry = primaryIndustry?.let { CompanyBasicProfilePrimaryIndustryResult(it.code, it.name) },
         primaryIndustries = primaryIndustries.map { CompanyBasicProfilePrimaryIndustryResult(it.code, it.name) },
         updatedAt = updatedAt,

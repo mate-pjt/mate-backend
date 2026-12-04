@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.out.company.CompanyMutationLockPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicInformationUpdateOutcome
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicInformationUpdatePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicProfileReadPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePhotoViewUrlPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.UpdateCompanyBasicInformationPersistenceCommand
 import kr.co.mate.mate_api.application.service.companyprofile.query.toBasicProfileResult
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyAddressRegionResolver
@@ -29,6 +30,7 @@ class CompanyBasicInformationUpdateService(
     private val companyLocks: CompanyMutationLockPort,
     private val updatePort: CompanyBasicInformationUpdatePort,
     private val readPort: CompanyBasicProfileReadPort,
+    private val viewUrls: CompanyProfilePhotoViewUrlPort,
     private val regionResolver: CompanyAddressRegionResolver,
     private val clock: Clock,
 ) : UpdateCompanyBasicInformationUseCase {
@@ -70,7 +72,7 @@ class CompanyBasicInformationUpdateService(
 
         // 화면이 다시 조회하지 않아도 되도록 저장된 값을 같은 transaction에서 다시 읽어 돌려준다.
         val stored = readPort.findActive(command.companyId) ?: throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
-        return stored.toBasicProfileResult()
+        return stored.toBasicProfileResult(viewUrls)
     }
 
     /** 도메인 규칙 위반을 원래 입력값 없이 400 업무 오류로 바꾼다. */

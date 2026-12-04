@@ -16,7 +16,7 @@ class AppReferenceControllerTest {
     fun servesOnlyAppOperationsFromThePublicDocument() {
         context.withPropertyValues("spring.profiles.active=dev").run { app ->
             val docs = app.getBean(AppReferenceController::class.java)
-            verify(docs.contract().body!!, docs.reference().body!!, 130, false)
+            verify(docs.contract().body!!, docs.reference().body!!, 132, false)
             assertThat(docs.adminReference().statusCode.value()).isEqualTo(404)
             assertThat(docs.adminContract().statusCode.value()).isEqualTo(404)
         }
