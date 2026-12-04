@@ -10,16 +10,11 @@ import kr.co.mate.mate_api.domain.adminaccount.AdminAccount
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountStatus
 import kr.co.mate.mate_api.domain.adminaccount.AdminRole
 import kr.co.mate.mate_api.global.common.CommonResponse
-import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
-import kr.co.mate.mate_api.global.exception.GlobalErrorCode
-import kr.co.mate.mate_api.global.exception.MateException
-import kr.co.mate.mate_api.global.security.AdminPrincipal
 import kr.co.mate.mate_api.global.security.AdminRequestActorResolver
 import org.springframework.http.CacheControl
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.Authentication
 import org.springframework.web.bind.annotation.GetMapping
-import org.springframework.web.bind.annotation.ModelAttribute
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -64,23 +59,7 @@ data class AdminAccountListResponse(
 class AdminAccountController(
     private val accounts: AdminAccountUseCase,
     private val actors: AdminRequestActorResolver,
-    private val internalApi: InternalApiProperties,
 ) {
-    /**
-     * 관리자 계정 요청을 처리하기 전에, 내부 토큰으로 온 요청이면 실제 내부 인증 토큰이 설정되어 있는지 확인한다.
-     *
-     * 다른 내부 API의 토큰 없는 로컬 편의 모드로 관리자 계정을 만들 수 없게 막는다.
-     * 요청 토큰의 일치 여부는 기존 내부 보안 필터가, 최고 관리자 세션은 관리자 세션 필터와 권한 규칙이 검사한다.
-     * @param authentication 보안 필터가 확인한 인증 주체
-     * @throws MateException 관리자 세션이 아니고 내부 인증 토큰이 설정되지 않은 경우
-     */
-    @ModelAttribute
-    fun requireConfiguredAuthentication(authentication: Authentication) {
-        if (authentication.principal !is AdminPrincipal && internalApi.ingestionToken.isBlank()) {
-            throw MateException(GlobalErrorCode.UNAUTHORIZED)
-        }
-    }
-
     /**
      * 사용 중지된 계정을 포함한 관리자 계정 전체를 내려준다.
      * @return 추가된 순서의 계정 목록
