@@ -19,6 +19,7 @@ import kr.co.mate.mate_api.global.exception.AdminAuthErrorCode
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.ErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.net.URI
 import java.time.Clock
@@ -103,6 +104,8 @@ class AdminLoginService(
         } catch (exception: MateException) {
             fail(claimed.transactionId, exception.toPublicError())
         } catch (exception: RuntimeException) {
+            // 예외 메시지에 이메일·토큰이 섞일 수 있어 종류만 남긴다.
+            log.warn("관리자 Google 로그인 콜백 처리 실패: {}", exception.javaClass.name)
             fail(claimed.transactionId, AuthenticationErrorCode.OAUTH_CALLBACK_FAILED)
         }
     }
@@ -124,6 +127,8 @@ class AdminLoginService(
         errorCode.takeIf { it in PUBLIC_ERRORS } ?: AuthenticationErrorCode.OAUTH_CALLBACK_FAILED
 
     private companion object {
+        val log = LoggerFactory.getLogger(AdminLoginService::class.java)
+
         const val ADMIN_HOME = "/"
         val PUBLIC_ERRORS: Set<ErrorCode> =
             setOf(

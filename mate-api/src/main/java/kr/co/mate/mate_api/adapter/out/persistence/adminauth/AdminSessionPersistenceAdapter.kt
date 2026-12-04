@@ -19,11 +19,17 @@ import java.util.UUID
 class AdminSessionPersistenceAdapter(
     private val dsl: DSLContext,
 ) : AdminSessionPort {
+    /**
+     * 세션을 발급할 계정을 공유 잠금으로 읽는다. 사용 중지 거래와 순서를 맞추기 위해서다.
+     * - 로그인이 먼저 잠그면 사용 중지는 로그인 거래가 끝날 때까지 기다린 뒤 새 세션까지 함께 끝낸다.
+     * - 사용 중지가 먼저 잠그면 이 조회가 기다렸다가 바뀐 상태를 다시 확인해 계정을 찾지 못한다.
+     */
     override fun findActiveAccountByEmail(email: String): AdminAccount? =
         dsl
             .selectFrom(ADMIN_ACCOUNTS)
             .where(ADMIN_ACCOUNTS.EMAIL.eq(email))
             .and(ADMIN_ACCOUNTS.STATUS.eq(AdminAccountStatus.ACTIVE.name))
+            .forShare()
             .fetchOne(::toAdminAccount)
 
     override fun insert(session: NewAdminSession) {

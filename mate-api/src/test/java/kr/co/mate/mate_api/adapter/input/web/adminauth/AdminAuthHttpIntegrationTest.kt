@@ -118,6 +118,18 @@ class AdminAuthHttpIntegrationTest {
             .isEqualTo("admin-account:1")
 
         mvc.perform(get(OTHER_ADMIN_GET).cookie(operator)).andExpect(status().isUnauthorized).andExpect(jsonPath("$.code").value("C004"))
+        // 사용 중지가 세션 행 자체를 끝냈는지, 다시 사용으로 바꿔도 옛 세션이 살아나지 않는지 확인한다.
+        val openSessions = "SELECT count(*) FROM admin_sessions WHERE admin_account_id = 2 AND revoked_at IS NULL"
+        assertThat(jdbc.queryForObject(openSessions, Long::class.java)).isZero()
+        mvc
+            .perform(
+                patch("$ACCOUNTS/2")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"status":"ACTIVE"}""")
+                    .cookie(superAdmin)
+                    .header(HttpHeaders.ORIGIN, ADMIN_ORIGIN),
+            ).andExpect(status().isOk)
+        mvc.perform(get(OTHER_ADMIN_GET).cookie(operator)).andExpect(status().isUnauthorized)
     }
 
     @Test

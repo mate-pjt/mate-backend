@@ -24,7 +24,7 @@ class AuthenticationCorsConfiguration {
     /**
      * 허용된 프론트가 쿠키를 포함해 사용자 API를 호출할 수 있는 CORS 정책을 만든다.
      * @param properties 브라우저 요청을 허용할 프론트 Origin 목록을 가진 인증 HTTP 설정
-     * @param adminProperties 관리자 화면 주소를 가진 관리자 로그인 설정. 관리자 API에는 이 주소도 허용한다.
+     * @param adminProperties 관리자 화면 주소를 가진 관리자 로그인 설정. 관리자 API에는 이 주소만 허용한다.
      * @return 사용자 API 경로에 표준 메서드와 인증·멱등 헤더를 허용하고 Retry-After를 노출하는 설정
      */
     @Bean
@@ -46,10 +46,11 @@ class AuthenticationCorsConfiguration {
         configuration.allowedHeaders = listOf(HttpHeaders.CONTENT_TYPE, HttpHeaders.AUTHORIZATION, "Idempotency-Key")
         configuration.allowCredentials = true
         configuration.exposedHeaders = listOf(HttpHeaders.RETRY_AFTER)
-        // 관리자 화면은 같은 주소의 프록시로 API를 부르지만, 프록시가 Host를 바꾸면 Origin이 다른 주소로 보이므로 관리자 API에만 허용한다.
+        // 관리자 API는 브라우저 쿠키로 인증하므로 관리자 화면 주소만 허용한다. 사용자 프론트 주소가 관리자 응답을 읽지 못하게 한다.
+        // 관리자 로그인이 꺼져(주소가 없어) 있으면 어떤 브라우저 주소도 허용하지 않는다. 서버 간 내부 토큰 호출은 CORS와 무관하다.
         val adminConfiguration =
             CorsConfiguration(configuration).apply {
-                allowedOrigins = properties.allowedFrontendOrigins + listOfNotNull(adminProperties.adminOrigin)
+                allowedOrigins = listOfNotNull(adminProperties.adminOrigin)
             }
         return UrlBasedCorsConfigurationSource().apply {
             registerCorsConfiguration("/api/v1/admin/**", adminConfiguration)
