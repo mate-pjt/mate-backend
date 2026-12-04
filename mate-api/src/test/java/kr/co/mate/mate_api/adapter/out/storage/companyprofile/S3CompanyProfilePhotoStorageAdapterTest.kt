@@ -11,6 +11,7 @@ import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider
@@ -91,10 +92,11 @@ class S3CompanyProfilePhotoStorageAdapterTest {
                 .build()
         }.`when`(client).headObject(any(HeadObjectRequest::class.java))
 
-        val key =
+        val promoted =
             withAdapter {
                 promoteUpload(PromoteCompanyProfilePhotoCommand(COMPANY_ID, UPLOAD_ID, VERSION_ID, "image/png", 1024, CHECKSUM_BASE64))
             }
+        val key = promoted.storageKey
 
         assertThat(key).matches("managed/company-documents/$COMPANY_ID/profile-photo/$UPLOAD_ID/[0-9a-f-]{36}")
         val copy = ArgumentCaptor.forClass(CopyObjectRequest::class.java)
@@ -102,10 +104,15 @@ class S3CompanyProfilePhotoStorageAdapterTest {
         assertThat(copy.value.sourceKey()).isEqualTo(QUARANTINE_KEY)
         assertThat(copy.value.sourceVersionId()).isEqualTo("upload-version")
         assertThat(copy.value.destinationKey()).isEqualTo(key)
+        // 임시 보관 version은 DB 저장 뒤 서비스가 지우므로 복사 단계에서는 지우지 않는다.
+        verify(client, never()).deleteObject(any(DeleteObjectRequest::class.java))
+
+        withAdapter { discardPromoted(promoted) }
+
         val delete = ArgumentCaptor.forClass(DeleteObjectRequest::class.java)
         verify(client).deleteObject(delete.capture())
-        assertThat(delete.value.key()).isEqualTo(QUARANTINE_KEY)
-        assertThat(delete.value.versionId()).isEqualTo("upload-version")
+        assertThat(delete.value.key()).isEqualTo(key)
+        assertThat(delete.value.versionId()).isEqualTo("managed-version")
     }
 
     @Test
@@ -134,17 +141,18 @@ class S3CompanyProfilePhotoStorageAdapterTest {
     }
 
     @Test
-    fun `사진 영구 보관 key만 10분 GET URL로 바꾸고 다른 값은 null이다`() {
+    fun `조회하는 회사의 사진 영구 보관 key만 10분 GET URL로 바꾸고 다른 값은 null이다`() {
         val managedKey = "managed/company-documents/$COMPANY_ID/profile-photo/$UPLOAD_ID/$UPLOAD_ID"
 
-        val url = withAdapter { createViewUrl(managedKey) }
+        val url = withAdapter { createViewUrl(COMPANY_ID, managedKey) }
         val others =
             withAdapter {
                 listOf(
                     "https://legacy.example.invalid/logo.png",
                     QUARANTINE_KEY,
                     "managed/company-documents/2026/12/$UPLOAD_ID/$UPLOAD_ID/$UPLOAD_ID",
-                ).map { createViewUrl(it) }
+                    "managed/company-documents/${COMPANY_ID + 1}/profile-photo/$UPLOAD_ID/$UPLOAD_ID",
+                ).map { createViewUrl(COMPANY_ID, it) }
             }
 
         assertThat(URI.create(requireNotNull(url)).path).isEqualTo("/$BUCKET/$managedKey")

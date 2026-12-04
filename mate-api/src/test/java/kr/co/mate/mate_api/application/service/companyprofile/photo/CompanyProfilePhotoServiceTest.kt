@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePho
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePhotoUploadTicketCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePhotoViewUrlPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.PromoteCompanyProfilePhotoCommand
+import kr.co.mate.mate_api.application.port.out.companyprofile.PromotedCompanyProfilePhoto
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentStorageEncryption
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
@@ -44,7 +45,7 @@ class CompanyProfilePhotoServiceTest {
         val authorization = RecordingCompanyAuthorization(COMPANY_ID)
         val storage = FakeStorage()
 
-        val result = service(authorization, storage).create(sessionCommand())
+        val result = service(authorization, storage).first.create(sessionCommand())
 
         assertThat(authorization.calls.single().permission).isEqualTo(CompanyPermission.COMPANY_INFORMATION_EDIT)
         val ticketCommand = storage.ticketCommands.single()
@@ -66,13 +67,13 @@ class CompanyProfilePhotoServiceTest {
         ).forEach { (command, expected) ->
             val storage = FakeStorage()
 
-            val error = assertThrows<MateException> { service(RecordingCompanyAuthorization(COMPANY_ID), storage).create(command) }
+            val error = assertThrows<MateException> { service(RecordingCompanyAuthorization(COMPANY_ID), storage).first.create(command) }
 
             assertThat(error.errorCode).isEqualTo(expected)
             assertThat(storage.ticketCommands).isEmpty()
         }
         val exactlyFiveMegabytes = sessionCommand(contentType = "image/jpeg", sizeBytes = 5L * 1024 * 1024)
-        service(RecordingCompanyAuthorization(COMPANY_ID), FakeStorage()).create(exactlyFiveMegabytes)
+        service(RecordingCompanyAuthorization(COMPANY_ID), FakeStorage()).first.create(exactlyFiveMegabytes)
     }
 
     @Test
@@ -81,7 +82,7 @@ class CompanyProfilePhotoServiceTest {
 
         val error =
             assertThrows<MateException> {
-                service(RecordingCompanyAuthorization(COMPANY_ID + 1), storage).create(sessionCommand(contentType = "image/gif"))
+                service(RecordingCompanyAuthorization(COMPANY_ID + 1), storage).first.create(sessionCommand(contentType = "image/gif"))
             }
 
         assertThat(error.errorCode).isEqualTo(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
@@ -94,7 +95,7 @@ class CompanyProfilePhotoServiceTest {
         val storage = FakeStorage(events = events)
         val update = RecordingUpdatePort(events)
 
-        val result = service(recordingAuthorization(events), storage, update, locks = locks(events)).replace(replaceCommand())
+        val result = service(recordingAuthorization(events), storage, update, locks = locks(events)).first.replace(replaceCommand())
 
         assertThat(events).containsExactly(
             "permission",
@@ -103,6 +104,7 @@ class CompanyProfilePhotoServiceTest {
             "lock:$COMPANY_ID",
             "permission",
             "update:$COMPANY_ID:$MANAGED_KEY",
+            "discard-upload",
         )
         val promoted = storage.promoted.single()
         assertThat(promoted.versionId).isEqualTo(VERSION_ID)
@@ -110,6 +112,22 @@ class CompanyProfilePhotoServiceTest {
         assertThat(promoted.sizeBytes).isEqualTo(1024L)
         assertThat(update.changedAt).isEqualTo(OffsetDateTime.now(CLOCK))
         assertThat(result.profilePhotoUrl).isEqualTo("https://storage.example.invalid/$MANAGED_KEY")
+        assertThat(storage.discarded).containsExactly(VERSION_ID)
+        assertThat(storage.discardedPromoted).isEmpty()
+    }
+
+    @Test
+    fun `DB 저장이 실패하면 영구 보관 복사본만 지우고 임시 파일은 남겨 같은 uploadId로 다시 확정할 수 있다`() {
+        listOf(
+            service(storage = FakeStorage(), locks = { false }),
+            service(storage = FakeStorage(), update = RecordingUpdatePort(updated = false)),
+            service(revokedAfterFirstCheck(), FakeStorage()),
+        ).forEach { (photoService, storage) ->
+            assertThrows<MateException> { photoService.replace(replaceCommand()) }
+
+            assertThat(storage.discardedPromoted).containsExactly(MANAGED_VERSION_ID)
+            assertThat(storage.discarded).isEmpty()
+        }
     }
 
     @Test
@@ -117,7 +135,7 @@ class CompanyProfilePhotoServiceTest {
         val storage = FakeStorage(inspection = CompanyDocumentObjectInspection.Missing)
         val update = RecordingUpdatePort()
 
-        val error = assertThrows<MateException> { service(storage = storage, update = update).replace(replaceCommand()) }
+        val error = assertThrows<MateException> { service(storage = storage, update = update).first.replace(replaceCommand()) }
 
         assertThat(error.errorCode).isEqualTo(CompanyProfilePhotoErrorCode.UPLOAD_INVALID)
         assertThat(storage.promoted).isEmpty()
@@ -135,7 +153,7 @@ class CompanyProfilePhotoServiceTest {
             val storage = FakeStorage(inspection = inspection)
             val update = RecordingUpdatePort()
 
-            val error = assertThrows<MateException> { service(storage = storage, update = update).replace(replaceCommand()) }
+            val error = assertThrows<MateException> { service(storage = storage, update = update).first.replace(replaceCommand()) }
 
             assertThat(error.errorCode).isEqualTo(expected)
             assertThat(storage.discarded).containsExactly(VERSION_ID)
@@ -148,7 +166,7 @@ class CompanyProfilePhotoServiceTest {
     fun `version이 없는 파일은 지울 대상을 특정할 수 없어 지우지 않고 422다`() {
         val storage = FakeStorage(inspection = found(versionId = null))
 
-        val error = assertThrows<MateException> { service(storage = storage).replace(replaceCommand()) }
+        val error = assertThrows<MateException> { service(storage = storage).first.replace(replaceCommand()) }
 
         assertThat(error.errorCode).isEqualTo(CompanyProfilePhotoErrorCode.UPLOAD_INVALID)
         assertThat(storage.discarded).isEmpty()
@@ -160,7 +178,7 @@ class CompanyProfilePhotoServiceTest {
 
         val error =
             assertThrows<MateException> {
-                service(RecordingCompanyAuthorization(COMPANY_ID + 1), storage).replace(replaceCommand())
+                service(RecordingCompanyAuthorization(COMPANY_ID + 1), storage).first.replace(replaceCommand())
             }
 
         assertThat(error.errorCode).isEqualTo(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
@@ -172,7 +190,7 @@ class CompanyProfilePhotoServiceTest {
         listOf(
             service(locks = { false }),
             service(update = RecordingUpdatePort(updated = false)),
-        ).forEach { photoService ->
+        ).forEach { (photoService) ->
             val error = assertThrows<MateException> { photoService.replace(replaceCommand()) }
 
             assertThat(error.errorCode).isEqualTo(CompanyErrorCode.COMPANY_NOT_FOUND)
@@ -188,12 +206,12 @@ class CompanyProfilePhotoServiceTest {
         authorization = authorization,
         companyLocks = locks,
         storage = storage,
-        viewUrls = CompanyProfilePhotoViewUrlPort { key -> "https://storage.example.invalid/$key" },
+        viewUrls = CompanyProfilePhotoViewUrlPort { _, key -> "https://storage.example.invalid/$key" },
         updatePort = update,
         readPort = CompanyBasicProfileReadPort { STORED.copy(profilePhotoKey = update.keys.lastOrNull()) },
         transactionManager = NoTransactionManager,
         clock = CLOCK,
-    )
+    ) to storage
 
     private fun recordingAuthorization(events: MutableList<String>) =
         object : CompanyAuthorizationUseCase {
@@ -204,6 +222,22 @@ class CompanyProfilePhotoServiceTest {
             ): CompanyAuthorizationContext {
                 assertThat(permission).isEqualTo(CompanyPermission.COMPANY_INFORMATION_EDIT)
                 events += "permission"
+                return CompanyAuthorizationContext(1L, accountId, companyId)
+            }
+        }
+
+    /** 처음 확인은 통과하고 회사 행을 잠근 뒤 다시 확인할 때 권한이 회수된 상황이다. */
+    private fun revokedAfterFirstCheck() =
+        object : CompanyAuthorizationUseCase {
+            private var checks = 0
+
+            override fun requirePermission(
+                accountId: Long,
+                companyId: Long,
+                permission: CompanyPermission,
+            ): CompanyAuthorizationContext {
+                checks += 1
+                if (checks > 1) throw MateException(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
                 return CompanyAuthorizationContext(1L, accountId, companyId)
             }
         }
@@ -245,6 +279,7 @@ class CompanyProfilePhotoServiceTest {
         val inspected = mutableListOf<UUID>()
         val promoted = mutableListOf<PromoteCompanyProfilePhotoCommand>()
         val discarded = mutableListOf<CompanyDocumentStorageVersionId>()
+        val discardedPromoted = mutableListOf<CompanyDocumentStorageVersionId>()
 
         override fun createUploadTicket(command: CompanyProfilePhotoUploadTicketCommand): CompanyDocumentUploadTicket {
             ticketCommands += command
@@ -260,10 +295,15 @@ class CompanyProfilePhotoServiceTest {
             return inspection
         }
 
-        override fun promoteUpload(command: PromoteCompanyProfilePhotoCommand): String {
+        override fun promoteUpload(command: PromoteCompanyProfilePhotoCommand): PromotedCompanyProfilePhoto {
             events += "promote"
             promoted += command
-            return MANAGED_KEY
+            return PromotedCompanyProfilePhoto(MANAGED_KEY, MANAGED_VERSION_ID)
+        }
+
+        override fun discardPromoted(photo: PromotedCompanyProfilePhoto): Boolean {
+            discardedPromoted += photo.versionId
+            return true
         }
 
         override fun discardUpload(
@@ -271,6 +311,7 @@ class CompanyProfilePhotoServiceTest {
             uploadId: UUID,
             versionId: CompanyDocumentStorageVersionId,
         ): Boolean {
+            events += "discard-upload"
             discarded += versionId
             return true
         }
@@ -312,6 +353,7 @@ class CompanyProfilePhotoServiceTest {
         const val SHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         const val CHECKSUM_BASE64 = "ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8="
         const val MANAGED_KEY = "managed/company-documents/9/profile-photo/upload/promotion"
+        val MANAGED_VERSION_ID: CompanyDocumentStorageVersionId = requireNotNull(CompanyDocumentStorageVersionId.from("managed-version"))
         val UPLOAD_ID: UUID = UUID.fromString("40000000-0000-0000-0000-000000000281")
         val VERSION_ID: CompanyDocumentStorageVersionId = requireNotNull(CompanyDocumentStorageVersionId.from("exact-version"))
         val CLOCK: Clock = Clock.fixed(Instant.parse("2026-12-05T01:00:00Z"), ZoneId.of("Asia/Seoul"))

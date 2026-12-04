@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyBasicProfi
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePhotoViewUrlPort
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
+import kr.co.mate.mate_api.global.exception.CompanyDocumentErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -39,7 +40,8 @@ class CompanyBasicProfileQueryServiceTest {
     fun `저장된 사진 key는 화면용 URL로 바꾸고 key 원문은 내보내지 않는다`() {
         val requestedKeys = mutableListOf<String>()
         val viewUrls =
-            CompanyProfilePhotoViewUrlPort { key ->
+            CompanyProfilePhotoViewUrlPort { companyId, key ->
+                assertThat(companyId).isEqualTo(COMPANY_ID)
                 requestedKeys += key
                 "https://storage.example.invalid/photo?signature=synthetic"
             }
@@ -50,6 +52,18 @@ class CompanyBasicProfileQueryServiceTest {
 
         assertThat(requestedKeys).containsExactly(PHOTO_KEY)
         assertThat(result.profilePhotoUrl).isEqualTo("https://storage.example.invalid/photo?signature=synthetic")
+    }
+
+    @Test
+    fun `사진 URL 서명이 실패해도 기본 정보는 돌려주고 사진만 비운다`() {
+        val failing = CompanyProfilePhotoViewUrlPort { _, _ -> throw MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE) }
+
+        val result =
+            service(RecordingCompanyAuthorization(COMPANY_ID), RecordingReadPort(profile().copy(profilePhotoKey = PHOTO_KEY)), failing)
+                .get(command())
+
+        assertThat(result.companyId).isEqualTo(COMPANY_ID)
+        assertThat(result.profilePhotoUrl).isNull()
     }
 
     @Test
@@ -90,7 +104,7 @@ class CompanyBasicProfileQueryServiceTest {
     private fun service(
         authorization: RecordingCompanyAuthorization,
         port: RecordingReadPort,
-        viewUrls: CompanyProfilePhotoViewUrlPort = CompanyProfilePhotoViewUrlPort { error("사진이 없으면 URL을 만들지 않는다") },
+        viewUrls: CompanyProfilePhotoViewUrlPort = CompanyProfilePhotoViewUrlPort { _, _ -> error("사진이 없으면 URL을 만들지 않는다") },
     ) = CompanyBasicProfileQueryService(authorization, port, viewUrls)
 
     private fun profile(baseAddress: String? = null) =

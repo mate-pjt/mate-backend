@@ -34,16 +34,23 @@ interface CompanyProfilePhotoStoragePort {
     ): CompanyDocumentObjectInspection
 
     /**
-     * 확인한 사진 version을 영구 보관 위치로 복사하고, 복사본이 원본과 같은지 다시 확인한 뒤 임시 보관 version을 지운다.
-     * 임시 보관 version 삭제가 실패해도 복사 결과는 그대로 돌려준다.
+     * 확인한 사진 version을 영구 보관 위치로 복사하고, 복사본이 원본과 같은지 다시 확인한다.
+     * 임시 보관 version은 지우지 않는다. 호출자가 DB 저장 결과를 본 뒤 [discardUpload] 또는 [discardPromoted]로 정리한다.
      *
      * @param command 확인을 마친 사진 version과 그 형식·크기·checksum
-     * @return `companies.logo_url`에 저장할 영구 보관 key
+     * @return `companies.logo_url`에 저장할 영구 보관 key와 복사본 version
      */
-    fun promoteUpload(command: PromoteCompanyProfilePhotoCommand): String
+    fun promoteUpload(command: PromoteCompanyProfilePhotoCommand): PromotedCompanyProfilePhoto
 
     /**
-     * 확인에 실패한 임시 보관 사진 version 하나를 지운다.
+     * DB에 저장하지 못한 영구 보관 복사본 version 하나를 지운다.
+     *
+     * @return 지웠으면 true, 저장소 오류로 못 지웠으면 false
+     */
+    fun discardPromoted(photo: PromotedCompanyProfilePhoto): Boolean
+
+    /**
+     * 확인에 실패했거나 영구 보관으로 옮긴 임시 보관 사진 version 하나를 지운다.
      *
      * @return 지웠으면 true, 저장소 오류로 못 지웠으면 false
      */
@@ -57,10 +64,14 @@ interface CompanyProfilePhotoStoragePort {
 /** 저장된 프로필 사진 key를 화면에 보여 줄 짧은 수명 URL로 바꾸는 저장소 경계다. */
 fun interface CompanyProfilePhotoViewUrlPort {
     /**
-     * @param storageKey `companies.logo_url`에 저장된 값
-     * @return 서명한 GET URL. 프로필 사진 영구 보관 위치의 key가 아니면 보여 줄 수 없어 null이다.
+     * @param companyId 지금 조회하는 회사
+     * @param storageKey 그 회사의 `companies.logo_url`에 저장된 값
+     * @return 서명한 GET URL. 이 회사의 프로필 사진 영구 보관 key가 아니면 보여 줄 수 없어 null이다.
      */
-    fun createViewUrl(storageKey: String): String?
+    fun createViewUrl(
+        companyId: Long,
+        storageKey: String,
+    ): String?
 }
 
 /** 프로필 사진 PUT 티켓에 서명할 회사·업로드 ID, 형식, checksum과 수명이다. */
@@ -88,4 +99,12 @@ class PromoteCompanyProfilePhotoCommand(
     override fun toString(): String =
         "PromoteCompanyProfilePhotoCommand(companyId=$companyId, uploadId=$uploadId, contentType=$contentType, " +
             "sizeBytes=$sizeBytes, storageIdentity=[REDACTED])"
+}
+
+/** 영구 보관 위치로 복사한 프로필 사진의 key와 version이다. key는 `companies.logo_url`에 저장한다. */
+class PromotedCompanyProfilePhoto(
+    val storageKey: String,
+    val versionId: CompanyDocumentStorageVersionId,
+) {
+    override fun toString(): String = "PromotedCompanyProfilePhoto([REDACTED])"
 }

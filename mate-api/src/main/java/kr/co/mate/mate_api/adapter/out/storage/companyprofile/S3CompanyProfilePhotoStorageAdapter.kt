@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePho
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePhotoUploadTicketCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePhotoViewUrlPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.PromoteCompanyProfilePhotoCommand
+import kr.co.mate.mate_api.application.port.out.companyprofile.PromotedCompanyProfilePhoto
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfilePhotoPolicy
 import kr.co.mate.mate_api.global.config.properties.CompanyDocumentStorageProperties
 import org.springframework.stereotype.Component
@@ -46,8 +47,8 @@ class S3CompanyProfilePhotoStorageAdapter(
         uploadId: UUID,
     ): CompanyDocumentObjectInspection = gateway.inspectUploadedObject(uploadLocation(companyId, uploadId))
 
-    /** 회사 문서 승격과 같은 복사·재검증을 쓰고, 복사가 끝난 임시 보관 version은 바로 지운다(lifecycle 규칙이 없어 남겨 두면 계속 쌓인다). */
-    override fun promoteUpload(command: PromoteCompanyProfilePhotoCommand): String {
+    /** 회사 문서 승격과 같은 복사·재검증을 쓴다. 임시 보관 version은 호출자가 DB 저장 뒤 지운다. */
+    override fun promoteUpload(command: PromoteCompanyProfilePhotoCommand): PromotedCompanyProfilePhoto {
         val source = uploadLocation(command.companyId, command.uploadId)
         val promotionId = UUID.randomUUID()
         val managed =
@@ -62,9 +63,11 @@ class S3CompanyProfilePhotoStorageAdapter(
                     expectedChecksumSha256Base64 = command.checksumSha256Base64,
                 ),
             )
-        gateway.deleteRejectedObjectVersion(source, command.versionId)
-        return managed.location.key
+        return PromotedCompanyProfilePhoto(managed.location.key, managed.storageVersionId)
     }
+
+    override fun discardPromoted(photo: PromotedCompanyProfilePhoto): Boolean =
+        gateway.deleteRejectedObjectVersion(CompanyDocumentStorageLocation(properties.bucket, photo.storageKey), photo.versionId)
 
     override fun discardUpload(
         companyId: Long,
@@ -72,9 +75,13 @@ class S3CompanyProfilePhotoStorageAdapter(
         versionId: CompanyDocumentStorageVersionId,
     ): Boolean = gateway.deleteRejectedObjectVersion(uploadLocation(companyId, uploadId), versionId)
 
-    /** 프로필 사진 영구 보관 영역의 key만 서명해, 다른 값이 `logo_url`에 들어 있어도 회사 문서 URL을 만들지 않는다. */
-    override fun createViewUrl(storageKey: String): String? {
-        if (!MANAGED_PHOTO_KEY.matches(storageKey)) return null
+    /** 조회하는 회사의 프로필 사진 영구 보관 key만 서명해, 다른 값이 `logo_url`에 들어 있어도 회사 문서나 다른 회사 사진 URL을 만들지 않는다. */
+    override fun createViewUrl(
+        companyId: Long,
+        storageKey: String,
+    ): String? {
+        val match = MANAGED_PHOTO_KEY.matchEntire(storageKey) ?: return null
+        if (match.groupValues[1] != companyId.toString()) return null
         return gateway.createViewUrl(
             CompanyDocumentStorageLocation(properties.bucket, storageKey),
             CompanyProfilePhotoPolicy.VIEW_URL_DURATION,
@@ -90,6 +97,6 @@ class S3CompanyProfilePhotoStorageAdapter(
     private companion object {
         const val QUARANTINE_PREFIX = "quarantine/company-documents/"
         const val PHOTO_SEGMENT = "/profile-photo/"
-        val MANAGED_PHOTO_KEY = Regex("^managed/company-documents/[0-9]+/profile-photo/[0-9a-f-]{36}/[0-9a-f-]{36}$")
+        val MANAGED_PHOTO_KEY = Regex("^managed/company-documents/([0-9]+)/profile-photo/[0-9a-f-]{36}/[0-9a-f-]{36}$")
     }
 }

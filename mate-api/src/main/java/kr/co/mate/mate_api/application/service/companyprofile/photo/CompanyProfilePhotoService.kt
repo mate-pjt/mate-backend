@@ -87,21 +87,34 @@ class CompanyProfilePhotoService(
         // 실제로 올라온 파일의 형식·크기를 다시 확인한다. 실패하면 파일만 지우고 기존 사진은 그대로 둔다.
         val upload = acceptedUpload(command)
 
-        // 확인한 version을 영구 보관 위치로 복사해 저장할 key를 얻는다.
-        val storageKey = storage.promoteUpload(upload)
+        // 확인한 version을 영구 보관 위치로 복사해 저장할 key를 얻는다. 임시 보관 version은 DB 저장이 끝난 뒤 지운다.
+        val promoted = storage.promoteUpload(upload)
 
         // 회사 행을 잠근 뒤 권한을 다시 확인하고 사진 key만 바꾼다. 복사하는 동안 권한이 회수됐을 수 있기 때문이다.
         val stored =
-            requireNotNull(
-                transaction.execute {
-                    if (!companyLocks.lockCompany(command.companyId)) throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
-                    authorization.requirePermission(command.accountId, command.companyId, CompanyPermission.COMPANY_INFORMATION_EDIT)
-                    if (!updatePort.replace(command.companyId, storageKey, OffsetDateTime.now(clock))) {
-                        throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
-                    }
-                    readPort.findActive(command.companyId) ?: throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
-                },
-            )
+            try {
+                requireNotNull(
+                    transaction.execute {
+                        if (!companyLocks.lockCompany(command.companyId)) throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
+                        authorization.requirePermission(command.accountId, command.companyId, CompanyPermission.COMPANY_INFORMATION_EDIT)
+                        if (!updatePort.replace(command.companyId, promoted.storageKey, OffsetDateTime.now(clock))) {
+                            throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
+                        }
+                        readPort.findActive(command.companyId) ?: throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
+                    },
+                )
+            } catch (failure: RuntimeException) {
+                // 어떤 회사도 가리키지 않는 복사본을 남기지 않는다. 임시 보관 파일은 남겨 같은 uploadId로 다시 확정할 수 있다.
+                if (!storage.discardPromoted(promoted)) {
+                    AppLog.warn(log, "COMPANY_PROFILE_PHOTO_UNSAVED_COPY_DELETE_FAILED", "companyId=${command.companyId}")
+                }
+                throw failure
+            }
+
+        // 새 사진 key가 저장된 뒤에만 임시 보관 version을 지운다. bucket에 만료 규칙이 없어 남겨 두면 계속 쌓인다.
+        if (!storage.discardUpload(command.companyId, command.uploadId, upload.versionId)) {
+            AppLog.warn(log, "COMPANY_PROFILE_PHOTO_UPLOAD_DELETE_FAILED", "companyId=${command.companyId}")
+        }
         return stored.toBasicProfileResult(viewUrls)
     }
 

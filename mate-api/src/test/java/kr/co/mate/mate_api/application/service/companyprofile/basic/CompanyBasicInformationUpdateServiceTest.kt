@@ -194,7 +194,7 @@ class CompanyBasicInformationUpdateServiceTest {
                 reads += companyId
                 STORED
             },
-        viewUrls = { null },
+        viewUrls = { _, _ -> null },
         regionResolver =
             CompanyAddressRegionResolver(
                 { address, _ ->

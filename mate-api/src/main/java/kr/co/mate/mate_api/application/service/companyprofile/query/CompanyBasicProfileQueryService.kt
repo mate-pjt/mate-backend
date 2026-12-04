@@ -12,6 +12,8 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePho
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.logging.AppLog
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
@@ -54,7 +56,7 @@ internal fun CompanyBasicProfileReadModel.toBasicProfileResult(viewUrls: Company
         telephoneNumber = telephoneNumber,
         establishedYear = establishedYear,
         openingDate = openingDate,
-        profilePhotoUrl = profilePhotoKey?.let(viewUrls::createViewUrl),
+        profilePhotoUrl = profilePhotoKey?.let { photoViewUrl(viewUrls, companyId, it) },
         primaryIndustry = primaryIndustry?.let { CompanyBasicProfilePrimaryIndustryResult(it.code, it.name) },
         primaryIndustries = primaryIndustries.map { CompanyBasicProfilePrimaryIndustryResult(it.code, it.name) },
         updatedAt = updatedAt,
@@ -66,4 +68,22 @@ private fun CompanyBasicProfileReadModel.addressResult(): CompanyBasicProfileAdd
         null
     } else {
         CompanyBasicProfileAddressResult(zipCode, baseAddress, detailAddress)
+    }
+
+private val photoLog = LoggerFactory.getLogger(CompanyBasicProfileQueryService::class.java)
+
+/**
+ * 사진 URL 서명이 실패해도 기본 정보 조회·저장 응답은 그대로 돌려주도록 사진만 비운다.
+ * 사진 서명 오류로 업종·주소 저장 transaction이 rollback되지 않게 하기 위해서다.
+ */
+private fun photoViewUrl(
+    viewUrls: CompanyProfilePhotoViewUrlPort,
+    companyId: Long,
+    storageKey: String,
+): String? =
+    try {
+        viewUrls.createViewUrl(companyId, storageKey)
+    } catch (failure: MateException) {
+        AppLog.warn(photoLog, "COMPANY_PROFILE_PHOTO_VIEW_URL_FAILED", "companyId=$companyId")
+        null
     }
