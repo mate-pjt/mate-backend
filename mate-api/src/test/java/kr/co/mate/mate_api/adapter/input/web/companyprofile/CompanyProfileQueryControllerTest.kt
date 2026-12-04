@@ -6,12 +6,15 @@ import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyConstructionCapabilityAssessmentResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyConstructionCapabilityAssessmentsResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyConstructionCapabilityIndustryResult
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileDataStatusesResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyPublicCertificationResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyPublicCertificationsResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyPublicProcurementPerformanceResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyPublicProcurementPerformancesResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyConstructionCapabilityAssessmentsCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyConstructionCapabilityAssessmentsUseCase
+import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyProfileDataStatusesCommand
+import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyProfileDataStatusesUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicCertificationsCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicCertificationsUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicProcurementPerformancesCommand
@@ -19,6 +22,7 @@ import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPubli
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileCertificationStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileRepresentativeDisplayStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
+import kr.co.mate.mate_api.domain.companyprofile.query.CompanyProfileDataStatus
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPerformancePeriodType
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
@@ -32,6 +36,7 @@ import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
@@ -79,12 +84,15 @@ class CompanyProfileQueryControllerTest {
     @MockitoBean
     private lateinit var performanceUseCase: GetCompanyPublicProcurementPerformancesUseCase
 
+    @MockitoBean
+    private lateinit var dataStatusUseCase: GetCompanyProfileDataStatusesUseCase
+
     @Test
     fun `JWT가 없으면 세 profile use case 전에 401이다`() {
-        listOf(CAPABILITY_PATH, CERTIFICATION_PATH, PERFORMANCE_PATH).forEach {
+        listOf(CAPABILITY_PATH, CERTIFICATION_PATH, PERFORMANCE_PATH, DATA_STATUS_PATH).forEach {
             mockMvc.perform(get(it)).andExpect(status().isUnauthorized)
         }
-        verifyNoInteractions(capabilityUseCase, certificationUseCase, performanceUseCase)
+        verifyNoInteractions(capabilityUseCase, certificationUseCase, performanceUseCase, dataStatusUseCase)
     }
 
     @Test
@@ -129,6 +137,40 @@ class CompanyProfileQueryControllerTest {
                 .response
                 .contentAsString
         assertThat(performanceBody).doesNotContain("businessNumber", "companyName", "rawRow", "sourceData")
+    }
+
+    @Test
+    fun `자료 최신 상태는 세 묶음 상태만 no-store로 반환한다`() {
+        givenAuthentication()
+        doAnswer {
+            CompanyProfileDataStatusesResult(
+                CompanyProfileDataStatus.COLLECTING,
+                CompanyProfileDataStatus.NEW_DATA_PENDING,
+                CompanyProfileDataStatus.NONE,
+            )
+        }.`when`(dataStatusUseCase).get(anyDataStatusCommand())
+
+        mockMvc
+            .perform(get(DATA_STATUS_PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $TOKEN"))
+            .andExpect(status().isOk)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.data.length()").value(3))
+            .andExpect(jsonPath("$.data.constructionCapability").value("COLLECTING"))
+            .andExpect(jsonPath("$.data.publicCertification").value("NEW_DATA_PENDING"))
+            .andExpect(jsonPath("$.data.publicProcurementPerformance").value("NONE"))
+        verify(dataStatusUseCase).get(GetCompanyProfileDataStatusesCommand(42, 77))
+    }
+
+    @Test
+    fun `자료 최신 상태도 회사 권한이 없으면 403이다`() {
+        givenAuthentication()
+        doAnswer { throw MateException(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN) }
+            .`when`(dataStatusUseCase)
+            .get(anyDataStatusCommand())
+
+        mockMvc
+            .perform(get(DATA_STATUS_PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $TOKEN"))
+            .andExpect(status().isForbidden)
     }
 
     @Test
@@ -191,12 +233,18 @@ class CompanyProfileQueryControllerTest {
         return GetCompanyPublicProcurementPerformancesCommand(1, 1, null, null)
     }
 
+    private fun anyDataStatusCommand(): GetCompanyProfileDataStatusesCommand {
+        any<GetCompanyProfileDataStatusesCommand>()
+        return GetCompanyProfileDataStatusesCommand(1, 1)
+    }
+
     private companion object {
         const val TOKEN = "header.payload.signature"
         const val BASE_PATH = "/api/v1/companies/77"
         const val CAPABILITY_PATH = "$BASE_PATH/construction-capability-assessments"
         const val CERTIFICATION_PATH = "$BASE_PATH/public-certifications"
         const val PERFORMANCE_PATH = "$BASE_PATH/public-procurement-performances"
+        const val DATA_STATUS_PATH = "$BASE_PATH/profile-data-statuses"
         val ASSESSMENT_ID: UUID = UUID.fromString("10000000-0000-0000-0000-000000000062")
         val PRINCIPAL = AccountPrincipal(42, UUID.fromString("20000000-0000-0000-0000-000000000062"))
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-15T10:00:00+09:00")
