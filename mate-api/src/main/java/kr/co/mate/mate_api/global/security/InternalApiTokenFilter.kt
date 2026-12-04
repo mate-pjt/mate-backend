@@ -12,6 +12,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.filter.OncePerRequestFilter
+import org.springframework.web.util.UrlPathHelper
 import java.nio.charset.StandardCharsets
 
 /**
@@ -23,9 +24,10 @@ import java.nio.charset.StandardCharsets
 class InternalApiTokenFilter(
     private val properties: InternalApiProperties,
 ) : OncePerRequestFilter() {
-    override fun shouldNotFilter(request: HttpServletRequest): Boolean =
-        request.requestURI != INTERNAL_MAIL_HEALTH_PATH &&
-            INTERNAL_API_PATH_PREFIXES.none(request.requestURI::startsWith)
+    override fun shouldNotFilter(request: HttpServletRequest): Boolean {
+        val path = request.decodedPath()
+        return path != INTERNAL_MAIL_HEALTH_PATH && INTERNAL_API_PATH_PREFIXES.none(path::startsWith)
+    }
 
     override fun doFilterInternal(
         request: HttpServletRequest,
@@ -33,8 +35,8 @@ class InternalApiTokenFilter(
         filterChain: FilterChain,
     ) {
         val configuredToken = properties.ingestionToken.trim()
-        val requiresConfiguredToken =
-            request.requestURI == INTERNAL_MAIL_HEALTH_PATH || request.requestURI.isAdminAccountPath()
+        val path = request.decodedPath()
+        val requiresConfiguredToken = path == INTERNAL_MAIL_HEALTH_PATH || path.isAdminAccountPath()
 
         // 외부 노출될 수 있는 mail health와 관리자 계정 관리는 optional local 내부 API와 달리 항상 실제 설정 token을 요구한다.
         if (!requiresConfiguredToken && configuredToken.isBlank() && !properties.tokenRequired) {
@@ -64,6 +66,12 @@ class InternalApiTokenFilter(
             )
         SecurityContextHolder.setContext(context)
     }
+
+    /**
+     * 컨트롤러 매칭과 같은 기준으로 경로를 본다. 퍼센트 인코딩(예: %61dmin-accounts)과 세미콜론 덧붙임을 풀어,
+     * 필터에서는 다른 경로로 보이고 컨트롤러에서는 같은 경로로 보이는 틈을 막는다.
+     */
+    private fun HttpServletRequest.decodedPath(): String = UrlPathHelper.defaultInstance.getPathWithinApplication(this)
 
     private fun String.isAdminAccountPath(): Boolean = this == ADMIN_ACCOUNT_PATH || startsWith("$ADMIN_ACCOUNT_PATH/")
 

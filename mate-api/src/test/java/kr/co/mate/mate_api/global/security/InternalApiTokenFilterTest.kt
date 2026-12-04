@@ -18,13 +18,16 @@ class InternalApiTokenFilterTest {
         SecurityContextHolder.clearContext()
     }
 
-    /** 토큰 없는 로컬 모드에서도 관리자 계정 관리는 어떤 메서드든 필터 단계에서 401로 막는다. */
+    /** 토큰 없는 로컬 모드에서도 관리자 계정 관리는 어떤 메서드든, 인코딩된 주소로 와도 필터 단계에서 401로 막는다. */
     @ParameterizedTest
     @CsvSource(
         "GET, /api/v1/admin/admin-accounts",
         "POST, /api/v1/admin/admin-accounts",
         "PATCH, /api/v1/admin/admin-accounts/1",
         "DELETE, /api/v1/admin/admin-accounts/1",
+        "GET, /api/v1/admin/%61dmin-accounts",
+        "PATCH, /api/v1/admin/admin%2Daccounts/1",
+        "GET, /api/v1/admin/admin-accounts;x=1",
     )
     fun blankTokenRejectsAdminAccountRequests(
         method: String,
