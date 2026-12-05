@@ -31,6 +31,7 @@ import org.springframework.web.client.RestClient
 import org.springframework.web.client.RestTemplate
 import java.net.URI
 import java.security.SecureRandom
+import java.time.Clock
 import java.time.Instant
 import java.util.Base64
 import java.util.Date
@@ -45,7 +46,7 @@ class NaverOAuthTransportTest {
     private val keys = MockRestServiceServer.bindTo(jwkHttp).build()
     private val secret =
         JcaOAuthSecretAdapter(OAuthSecurityProperties(Base64.getEncoder().encodeToString(ByteArray(32) { 13 })), SecureRandom())
-    private val adapter = NaverOAuthHttpAdapter(props, builder.build(), jwkHttp, secret)
+    private val adapter = NaverOAuthHttpAdapter(props, builder.build(), jwkHttp, secret, Clock.systemUTC())
     private val attempt = secret.generateAuthorizationSecrets(UUID.randomUUID())
     private val cmd = GoogleCodeExchangeCommand("test-code", "A".repeat(43), attempt.nonceDigest)
 

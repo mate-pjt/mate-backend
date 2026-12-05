@@ -27,7 +27,7 @@ import org.springframework.web.client.RestClientResponseException
 import org.springframework.web.client.RestOperations
 import org.springframework.web.util.UriComponentsBuilder
 import java.net.URI
-import java.time.Instant
+import java.time.Clock
 
 /** 공식 OIDC endpoint에서 code를 교환하고, 같은 응답의 access token으로 가입에 쓸 이메일·프로필을 한 번 읽는다. 토큰은 저장하지 않는다. */
 @Component
@@ -37,6 +37,7 @@ class NaverOAuthHttpAdapter(
     @param:Qualifier("googleOAuthRestClient") private val http: RestClient,
     @Qualifier("googleOAuthJwkRestOperations") jwkHttp: RestOperations,
     private val secrets: OAuthSecretPort,
+    private val clock: Clock,
 ) : NaverOAuthPort {
     // HTTP timeout만 공유하며 검증기·키 캐시·issuer·audience는 제공자별로 격리한다.
     private val decoder =
@@ -99,7 +100,7 @@ class NaverOAuthHttpAdapter(
             }
         val nonce = jwt.claims["nonce"] as? String ?: throw invalid()
         val digest = runCatching { secrets.digestNonce(nonce) }.getOrElse { throw invalid() }
-        if (jwt.expiresAt?.isAfter(Instant.now()) != true ||
+        if (jwt.expiresAt?.isAfter(clock.instant()) != true ||
             jwt.issuedAt == null ||
             jwt.audience != listOf(properties.clientId) ||
             jwt.claims["azp"]?.let { it != properties.clientId } == true ||
