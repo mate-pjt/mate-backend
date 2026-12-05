@@ -30,30 +30,36 @@ class CompanyBasicProfileQueryService(
         val profile = readPort.findActive(command.companyId) ?: throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
 
         // 주소가 전혀 없으면 null로 접고, 나머지 저장값과 함께 공개 결과를 만든다.
-        return profile.toResult()
+        return profile.toBasicProfileResult()
     }
-
-    /** persistence 저장값을 nullable 주소와 공개 주 업종을 가진 조회 결과로 변환한다. */
-    private fun CompanyBasicProfileReadModel.toResult(): CompanyBasicProfileResult =
-        CompanyBasicProfileResult(
-            companyId = companyId,
-            companyName = companyName,
-            businessNumber = businessNumber,
-            representativeName = representativeName,
-            verificationStatus = verificationStatus,
-            address = addressResult(),
-            telephoneNumber = telephoneNumber,
-            establishedYear = establishedYear,
-            primaryIndustry = primaryIndustry?.let { CompanyBasicProfilePrimaryIndustryResult(it.code, it.name) },
-            primaryIndustries = primaryIndustries.map { CompanyBasicProfilePrimaryIndustryResult(it.code, it.name) },
-            updatedAt = updatedAt,
-        )
-
-    /** 주소 세 값이 모두 없으면 주소 자체가 없다는 공개 의미로 변환한다. */
-    private fun CompanyBasicProfileReadModel.addressResult(): CompanyBasicProfileAddressResult? =
-        if (zipCode == null && baseAddress == null && detailAddress == null) {
-            null
-        } else {
-            CompanyBasicProfileAddressResult(zipCode, baseAddress, detailAddress)
-        }
 }
+
+/**
+ * 저장 계층이 읽은 회사 기본 정보를 공개 조회 결과로 바꾼다. 조회와 저장 뒤 재조회가 같은 응답 모양을 쓰도록 함께 사용한다.
+ *
+ * @receiver 삭제되지 않은 회사 한 건의 저장값
+ * @return 주소 세 값이 모두 없으면 주소를 null로 접은 공개 결과
+ */
+internal fun CompanyBasicProfileReadModel.toBasicProfileResult(): CompanyBasicProfileResult =
+    CompanyBasicProfileResult(
+        companyId = companyId,
+        companyName = companyName,
+        businessNumber = businessNumber,
+        representativeName = representativeName,
+        verificationStatus = verificationStatus,
+        address = addressResult(),
+        telephoneNumber = telephoneNumber,
+        establishedYear = establishedYear,
+        openingDate = openingDate,
+        primaryIndustry = primaryIndustry?.let { CompanyBasicProfilePrimaryIndustryResult(it.code, it.name) },
+        primaryIndustries = primaryIndustries.map { CompanyBasicProfilePrimaryIndustryResult(it.code, it.name) },
+        updatedAt = updatedAt,
+    )
+
+/** 주소 세 값이 모두 없으면 주소 자체가 없다는 공개 의미로 변환한다. */
+private fun CompanyBasicProfileReadModel.addressResult(): CompanyBasicProfileAddressResult? =
+    if (zipCode == null && baseAddress == null && detailAddress == null) {
+        null
+    } else {
+        CompanyBasicProfileAddressResult(zipCode, baseAddress, detailAddress)
+    }
