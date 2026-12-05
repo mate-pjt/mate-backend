@@ -16,6 +16,18 @@ interface AccountBidNoticeAlertManagedListQueryPort {
      * 페이지 시작점이 결과 범위를 벗어나면 목록만 비우고 전체 건수와 분류별 건수는 유지한다.
      */
     fun findPage(query: AccountBidNoticeAlertPageReadQuery): AccountBidNoticeAlertPageReadModel
+
+    /**
+     * 목록 조회와 같은 포함 규칙(켜진 알림, 삭제되지 않은 공개 공고)과 분류 규칙으로 분류별 공고 수만 계산한다.
+     *
+     * @param accountId 알림을 소유한 계정 ID
+     * @param requestedAt 공고 진행 상태와 분류를 판정할 기준 시각
+     * @return 네 분류의 고유 공고 수와 그 합계. 켜진 알림이 없으면 모두 0이다.
+     */
+    fun countByCategory(
+        accountId: Long,
+        requestedAt: OffsetDateTime,
+    ): AccountBidNoticeAlertCategoryCountsReadModel
 }
 
 /** 로그인 계정, 조회 분류와 기준 시각을 고정하며 검증을 마친 페이지 번호·크기만 전달한다. */
