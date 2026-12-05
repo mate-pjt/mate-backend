@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.global.security
 
+import jakarta.servlet.http.Cookie
 import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterEach
@@ -59,5 +60,33 @@ class InternalApiTokenFilterTest {
                 ?.authorities
                 ?.map { it.authority }
         assertThat(authorities).containsExactly(InternalApiTokenFilter.INTERNAL_API_AUTHORITY)
+    }
+
+    /** 관리자 세션 filter가 맡는 요청(세션 쿠키, Authorization 없음, 로그인 경로 아님)과 로그인·로그아웃 경로는 건너뛴다. 경로는 디코딩해서 본다. */
+    @ParameterizedTest
+    @CsvSource(
+        "/api/v1/admin/admin-accounts, true, false, true",
+        "/api/v1/admin/%61dmin-accounts, true, false, true",
+        "/api/v1/admin/admin-accounts, true, true, false",
+        "/api/v1/admin/admin-accounts, false, false, false",
+        "/api/v1/admin/auth/logout, false, false, true",
+        "/api/v1/admin/%61uth/logout, false, false, true",
+        "/internal/jobs, true, false, false",
+    )
+    fun skipsOnlyAdminSessionRequestsAndAdminAuthPaths(
+        path: String,
+        sessionCookie: Boolean,
+        authorization: Boolean,
+        skipped: Boolean,
+    ) {
+        val request = MockHttpServletRequest("GET", path)
+        if (sessionCookie) request.setCookies(Cookie(AdminSessionCookie.NAME, "synthetic"))
+        if (authorization) request.addHeader("Authorization", "Bearer synthetic")
+        val chain = MockFilterChain()
+        val response = MockHttpServletResponse()
+
+        localFilter.doFilter(request, response, chain)
+
+        assertThat(chain.request != null && SecurityContextHolder.getContext().authentication == null).isEqualTo(skipped)
     }
 }
