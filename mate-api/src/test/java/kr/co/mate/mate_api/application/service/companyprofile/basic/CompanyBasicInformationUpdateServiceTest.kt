@@ -212,6 +212,7 @@ class CompanyBasicInformationUpdateServiceTest {
                 reads += companyId
                 STORED
             },
+        viewUrls = { _, _ -> null },
         regionResolver =
             CompanyAddressRegionResolver(
                 { address, _ ->
@@ -259,6 +260,7 @@ class CompanyBasicInformationUpdateServiceTest {
                 telephoneNumber = null,
                 establishedYear = null,
                 openingDate = LocalDate.of(2009, 2, 15),
+                profilePhotoKey = null,
                 primaryIndustry = CompanyBasicProfilePrimaryIndustryReadModel("4991", "금속창호ㆍ지붕건축물조립공사업"),
                 primaryIndustries =
                     listOf(
