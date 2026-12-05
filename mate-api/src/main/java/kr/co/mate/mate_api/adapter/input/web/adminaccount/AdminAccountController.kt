@@ -44,7 +44,7 @@ data class AdminAccountListResponse(
 )
 
 /** 관리자 화면 로그인 허용 목록을 조회하고 계정을 추가한다. 지금은 내부 관리자 토큰으로만 호출할 수 있다. */
-@Tag(name = "관리자 계정 관리", description = "관리자 화면에 로그인할 운영자 계정을 추가하고 역할과 사용 상태를 바꿉니다.")
+@Tag(name = "관리자 계정 관리", description = "관리자 화면에 로그인할 운영자 계정 목록을 보고 계정을 추가합니다.")
 @RestController
 @RequestMapping("/api/v1/admin/admin-accounts")
 class AdminAccountController(
