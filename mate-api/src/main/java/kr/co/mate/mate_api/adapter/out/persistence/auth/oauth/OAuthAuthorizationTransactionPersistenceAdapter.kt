@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthenticatedAcc
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationTransactionPort
+import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationPurpose
 import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationStatus
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.generated.jooq.tables.records.OauthAuthorizationTransactionsRecord
@@ -35,6 +36,7 @@ class OAuthAuthorizationTransactionPersistenceAdapter(
             .set(OAUTH_AUTHORIZATION_TRANSACTIONS.STATUS, OAuthAuthorizationStatus.PENDING.name)
             .set(OAUTH_AUTHORIZATION_TRANSACTIONS.ISSUED_AT, command.issuedAt)
             .set(OAUTH_AUTHORIZATION_TRANSACTIONS.EXPIRES_AT, command.expiresAt)
+            .set(OAUTH_AUTHORIZATION_TRANSACTIONS.PURPOSE, command.purpose.name)
             .set(OAUTH_AUTHORIZATION_TRANSACTIONS.CREATED_AT, command.issuedAt)
             .set(OAUTH_AUTHORIZATION_TRANSACTIONS.UPDATED_AT, command.issuedAt)
             .returning()
@@ -158,6 +160,7 @@ class OAuthAuthorizationTransactionPersistenceAdapter(
             authenticatedAccountId = authenticatedAccountId,
             sessionCompletionExpiresAt = sessionCompletionExpiresAt,
             sessionCompletedAt = sessionCompletedAt,
+            purpose = required(purpose, "OAuth 요청 목적이 없습니다.").toPurpose(),
         )
 
     /** 조건부 갱신이 0행이면 경쟁에서 선점된 것으로, 2행 이상이면 저장 손상으로 구분한다. */
@@ -180,6 +183,11 @@ class OAuthAuthorizationTransactionPersistenceAdapter(
     private fun String.toStatus(): OAuthAuthorizationStatus =
         runCatching { OAuthAuthorizationStatus.valueOf(this) }
             .getOrElse { persistenceError("저장된 OAuth 요청 상태가 올바르지 않습니다. status=$this") }
+
+    /** DB 목적 문자열을 지원하는 로그인 종류로 제한한다. */
+    private fun String.toPurpose(): OAuthAuthorizationPurpose =
+        runCatching { OAuthAuthorizationPurpose.valueOf(this) }
+            .getOrElse { persistenceError("저장된 OAuth 요청 목적이 올바르지 않습니다. purpose=$this") }
 
     /** nullable jOOQ 값을 필수 저장값으로 변환한다. */
     private fun <T : Any> required(
