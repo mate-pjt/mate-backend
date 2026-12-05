@@ -54,7 +54,7 @@ DELETE 지우기           → 204 또는 200(지운 뒤 상태를 돌려줄 때
 }
 ```
 
-- `code`와 HTTP 상태는 도메인 `*ErrorCode` enum이 정한다. 화면은 `code`로 분기하므로 같은 뜻에는 같은 코드를 쓴다.
+- `code`와 HTTP 상태는 공통 뜻이면 `GlobalErrorCode`, 도메인 고유 뜻이면 도메인 `*ErrorCode` enum이 정한다. 화면은 `code`로 분기하므로 같은 뜻에는 같은 코드를 쓴다.
 - Swagger에는 오류 경우마다 응답 상태와 코드를 적는다.
 
 ## 필터·정렬·검색
