@@ -9,8 +9,11 @@ import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyBasicPro
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyContactInformationUpdateResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasicProfileCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasicProfileUseCase
+import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyBasicInformationCommand
+import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyBasicInformationUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyContactInformationCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.UpdateCompanyContactInformationUseCase
+import kr.co.mate.mate_api.domain.companyprofile.CompanyBasicInformationAddress
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
@@ -32,9 +35,11 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -64,6 +69,9 @@ class CompanyBasicProfileControllerTest {
     @MockitoBean
     private lateinit var updateContactInformation: UpdateCompanyContactInformationUseCase
 
+    @MockitoBean
+    private lateinit var updateBasicInformation: UpdateCompanyBasicInformationUseCase
+
     @Test
     fun `JWT가 없으면 기본 profile use case 전에 401이다`() {
         mockMvc.perform(get(PATH)).andExpect(status().isUnauthorized)
@@ -89,6 +97,7 @@ class CompanyBasicProfileControllerTest {
             .andExpect(jsonPath("$.data.address.detailAddress").value(nullValue()))
             .andExpect(jsonPath("$.data.telephoneNumber").value("02-1234-5678"))
             .andExpect(jsonPath("$.data.establishedYear").value(nullValue()))
+            .andExpect(jsonPath("$.data.openingDate").value("2009-02-15"))
             .andExpect(jsonPath("$.data.primaryIndustry.code").value("4989"))
             .andExpect(jsonPath("$.data.primaryIndustry.name").value("지반조성ㆍ포장공사업"))
             .andExpect(jsonPath("$.data.primaryIndustries[0].code").value("4989"))
@@ -171,6 +180,85 @@ class CompanyBasicProfileControllerTest {
             ).andExpect(status().isBadRequest)
     }
 
+    @Test
+    fun `JWT가 없으면 기본 정보 편집 use case 전에 401이다`() {
+        mockMvc
+            .perform(put(BASIC_INFORMATION_PATH).contentType(MediaType.APPLICATION_JSON).content(BASIC_INFORMATION_BODY))
+            .andExpect(status().isUnauthorized)
+
+        verifyNoInteractions(updateBasicInformation)
+    }
+
+    @Test
+    fun `기본 정보 편집 입력을 command로 전달하고 저장된 기본 정보 전체를 no-store로 반환한다`() {
+        givenAuthentication()
+        doAnswer { invocation ->
+            val command = invocation.getArgument<UpdateCompanyBasicInformationCommand>(0)
+            assertThat(command.accountId).isEqualTo(PRINCIPAL.accountId)
+            assertThat(command.companyId).isEqualTo(COMPANY_ID)
+            assertThat(command.rawIndustryCodes).containsExactly("4989", " 4991")
+            assertThat(command.rawPrimaryIndustryCode).isEqualTo("4991")
+            assertThat(command.rawAddress).isEqualTo(CompanyBasicInformationAddress("04524", "서울시 중구", null))
+            assertThat(command.openingDate).isEqualTo(LocalDate.parse("2009-02-15"))
+            RESULT
+        }.`when`(updateBasicInformation).update(anyBasicInformationCommand())
+
+        mockMvc
+            .perform(
+                put(BASIC_INFORMATION_PATH)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $TOKEN")
+                    .content(BASIC_INFORMATION_BODY),
+            ).andExpect(status().isOk)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.data.companyId").value(COMPANY_ID))
+            .andExpect(jsonPath("$.data.primaryIndustry.code").value("4989"))
+            .andExpect(jsonPath("$.data.primaryIndustries[1].code").value("4991"))
+            .andExpect(jsonPath("$.data.openingDate").value("2009-02-15"))
+    }
+
+    @Test
+    fun `주소와 개업일 null은 비우기로, 업종 배열의 null은 빈 코드로 전달한다`() {
+        givenAuthentication()
+        doAnswer { invocation ->
+            val command = invocation.getArgument<UpdateCompanyBasicInformationCommand>(0)
+            assertThat(command.rawAddress).isNull()
+            assertThat(command.openingDate).isNull()
+            assertThat(command.rawIndustryCodes).containsExactly("4989", "")
+            RESULT
+        }.`when`(updateBasicInformation).update(anyBasicInformationCommand())
+
+        mockMvc
+            .perform(
+                put(BASIC_INFORMATION_PATH)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $TOKEN")
+                    .content(
+                        """{"industryCodes":["4989",null],"primaryIndustryCode":"4989","address":null,"openingDate":null}""",
+                    ),
+            ).andExpect(status().isOk)
+    }
+
+    @Test
+    fun `기본 정보 편집의 key 누락이나 날짜 형식 오류는 use case 전에 400이다`() {
+        givenAuthentication()
+        listOf(
+            """{"industryCodes":["4989"],"primaryIndustryCode":"4989","address":null}""",
+            """{"primaryIndustryCode":"4989","address":null,"openingDate":null}""",
+            """{"industryCodes":["4989"],"primaryIndustryCode":"4989","address":null,"openingDate":"2009-02"}""",
+        ).forEach { body ->
+            mockMvc
+                .perform(
+                    put(BASIC_INFORMATION_PATH)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer $TOKEN")
+                        .content(body),
+                ).andExpect(status().isBadRequest)
+        }
+
+        verifyNoInteractions(updateBasicInformation)
+    }
+
     private fun givenAuthentication() {
         doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
     }
@@ -190,11 +278,20 @@ class CompanyBasicProfileControllerTest {
         return UpdateCompanyContactInformationCommand(1, 1, null)
     }
 
+    private fun anyBasicInformationCommand(): UpdateCompanyBasicInformationCommand {
+        any<UpdateCompanyBasicInformationCommand>()
+        return UpdateCompanyBasicInformationCommand(1, 1, emptyList(), "", null, null)
+    }
+
     private companion object {
         const val TOKEN = "header.payload.signature"
         const val COMPANY_ID = 77L
         const val PATH = "/api/v1/companies/$COMPANY_ID"
         const val CONTACT_PATH = "$PATH/contact-information"
+        const val BASIC_INFORMATION_PATH = "$PATH/basic-information"
+        const val BASIC_INFORMATION_BODY =
+            """{"industryCodes":["4989"," 4991"],"primaryIndustryCode":"4991",""" +
+                """"address":{"zipCode":"04524","baseAddress":"서울시 중구","detailAddress":null},"openingDate":"2009-02-15"}"""
         val PRINCIPAL = AccountPrincipal(42, UUID.fromString("20000000-0000-0000-0000-000000000159"))
         val RESULT =
             CompanyBasicProfileResult(
@@ -206,6 +303,7 @@ class CompanyBasicProfileControllerTest {
                 address = CompanyBasicProfileAddressResult("04524", "서울시 중구", null),
                 telephoneNumber = "02-1234-5678",
                 establishedYear = null,
+                openingDate = LocalDate.parse("2009-02-15"),
                 primaryIndustry = CompanyBasicProfilePrimaryIndustryResult("4989", "지반조성ㆍ포장공사업"),
                 primaryIndustries =
                     listOf(

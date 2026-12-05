@@ -80,6 +80,7 @@ class CompanyBasicProfileQueryServiceTest {
             detailAddress = null,
             telephoneNumber = null,
             establishedYear = null,
+            openingDate = null,
             primaryIndustry = CompanyBasicProfilePrimaryIndustryReadModel("4989", "지반조성ㆍ포장공사업"),
             primaryIndustries =
                 listOf(
