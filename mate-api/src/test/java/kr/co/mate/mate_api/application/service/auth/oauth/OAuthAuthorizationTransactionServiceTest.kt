@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationIns
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationTransactionPort
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthSecretPort
+import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationPurpose
 import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationStatus
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
@@ -60,6 +61,21 @@ class OAuthAuthorizationTransactionServiceTest {
 
         assertAuthenticationError(AuthenticationErrorCode.OAUTH_REQUEST_INVALID) {
             service.claim(STATE_DIGEST, mapOf(TRANSACTION_ID to "other-browser"))
+        }
+
+        verify(port, never()).markClaimed(TRANSACTION_ID, NOW)
+    }
+
+    @Test
+    fun `user login callback cannot claim an admin login attempt and admin callback cannot claim a user attempt`() {
+        `when`(port.findByStateDigestForUpdate(STATE_DIGEST)).thenReturn(authorization(purpose = OAuthAuthorizationPurpose.ADMIN_LOGIN))
+        assertAuthenticationError(AuthenticationErrorCode.OAUTH_REQUEST_INVALID) {
+            service.claim(STATE_DIGEST, mapOf(TRANSACTION_ID to "browser-secret"), OAuthAuthorizationPurpose.USER_LOGIN)
+        }
+
+        `when`(port.findByStateDigestForUpdate(STATE_DIGEST)).thenReturn(authorization())
+        assertAuthenticationError(AuthenticationErrorCode.OAUTH_REQUEST_INVALID) {
+            service.claim(STATE_DIGEST, mapOf(TRANSACTION_ID to "browser-secret"), OAuthAuthorizationPurpose.ADMIN_LOGIN)
         }
 
         verify(port, never()).markClaimed(TRANSACTION_ID, NOW)
@@ -158,6 +174,7 @@ class OAuthAuthorizationTransactionServiceTest {
         status: OAuthAuthorizationStatus = OAuthAuthorizationStatus.PENDING,
         encryptedVerifier: String? = ENCRYPTED_VERIFIER,
         expiresAt: OffsetDateTime = NOW.plusMinutes(5),
+        purpose: OAuthAuthorizationPurpose = OAuthAuthorizationPurpose.USER_LOGIN,
     ) = OAuthAuthorizationRecord(
         id = TRANSACTION_ID,
         provider = SocialAuthProvider.GOOGLE,
@@ -173,6 +190,7 @@ class OAuthAuthorizationTransactionServiceTest {
         claimedAt = null,
         completedAt = null,
         failedAt = null,
+        purpose = purpose,
     )
 
     private fun assertAuthenticationError(

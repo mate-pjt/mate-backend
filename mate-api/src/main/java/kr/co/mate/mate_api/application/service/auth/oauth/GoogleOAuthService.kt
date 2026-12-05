@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleCodeExchangeCom
 import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleOAuthPort
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthSecretPort
+import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationPurpose
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.global.config.properties.GoogleOAuthProperties
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
@@ -182,6 +183,7 @@ class GoogleOAuthService(
         return authorizationTransactions.claim(
             stateDigest = oauthSecrets.digestState(state),
             browserBindings = command.browserBinding,
+            purpose = OAuthAuthorizationPurpose.USER_LOGIN,
         )
     }
 
