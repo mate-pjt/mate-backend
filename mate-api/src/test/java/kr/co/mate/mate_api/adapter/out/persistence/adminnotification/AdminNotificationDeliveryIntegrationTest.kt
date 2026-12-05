@@ -22,6 +22,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+import java.sql.Timestamp
 import java.time.OffsetDateTime
 
 @SpringBootTest
@@ -88,6 +89,31 @@ class AdminNotificationDeliveryIntegrationTest {
         ).isEqualTo(size.toLong())
         assertThat(delivery.deliver(first)).isZero()
         assertThat(delivery.fail(first)).isZero()
+    }
+
+    @Test
+    fun deliver_atNight_holdsOnlyAccountsWithoutNightConsentUntilNineKst() {
+        // 22:10 KST에 발송한다. 1번은 야간 미동의(설정 행 없음), 2번은 야간 수신 동의다.
+        val night = OffsetDateTime.parse("2026-09-07T13:10:00Z")
+        clock.current.set(night.toInstant())
+        data.accounts(2)
+        jdbc.update("INSERT INTO account_notification_settings(account_id, night_alerts_enabled) VALUES (2, true)")
+        val id =
+            dispatches
+                .confirm(data.command())
+                .dispatch.summary.dispatchId
+
+        assertThat(delivery.deliver(claims.claim(id, 20000))).isEqualTo(2)
+
+        val availableAt =
+            jdbc
+                .queryForList("SELECT account_id, available_at, created_at FROM account_notifications ORDER BY account_id")
+                .associate { (it["account_id"] as Number).toLong() to it }
+        val created = { accountId: Long -> (availableAt.getValue(accountId)["created_at"] as Timestamp).toInstant() }
+        val available = { accountId: Long -> (availableAt.getValue(accountId)["available_at"] as Timestamp).toInstant() }
+        assertThat(available(1)).isEqualTo(OffsetDateTime.parse("2026-09-08T00:00:00Z").toInstant())
+        assertThat(available(2)).isEqualTo(created(2))
+        assertThat(created(1)).isEqualTo(night.toInstant())
     }
 
     @Test
