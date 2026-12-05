@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.application.service.news
 
+import kr.co.mate.mate_api.application.port.input.news.AdminNewsListPage
+import kr.co.mate.mate_api.application.port.input.news.AdminNewsListQuery
 import kr.co.mate.mate_api.application.port.input.news.NewsActor
 import kr.co.mate.mate_api.application.port.input.news.NewsDraft
 import kr.co.mate.mate_api.application.port.input.news.NewsPage
@@ -56,6 +58,8 @@ class NewsArticleService(
         requireId(id)
         return articles.find(id, onlyPublished = false) ?: notFound()
     }
+
+    override fun listForAdmin(query: AdminNewsListQuery): AdminNewsListPage = articles.listForAdmin(query)
 
     @Transactional
     override fun update(

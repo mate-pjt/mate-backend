@@ -135,6 +135,9 @@ def validate(manifest, issue, head, root=None):
         link = urlparse(item.get('url', ''))
         if link.scheme != 'https' or not link.hostname or link.username or link.password:
             raise ValueError('user-accessible HTTPS evidence link required')
+        # 화면 증거는 공유 Drive(evidence-upload)에만 둔다. 개인 계정 artifact 등 다른 곳 링크는 거절한다.
+        if link.hostname != 'drive.google.com':
+            raise ValueError('evidence link must be a Google Drive link from .agents/bin/evidence-upload')
     return data
 
 
