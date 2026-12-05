@@ -10,8 +10,10 @@ import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleAuthorizationUr
 import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleCodeExchangeCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleOAuthIdentity
 import kr.co.mate.mate_api.application.port.out.auth.oauth.GoogleOAuthPort
+import kr.co.mate.mate_api.application.port.out.auth.oauth.NaverOAuthPort
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthSecretPort
+import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
 import kr.co.mate.mate_api.global.config.properties.AuthenticationHttpProperties
 import kr.co.mate.mate_api.global.config.properties.GoogleOAuthProperties
@@ -21,6 +23,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.eq
 import org.mockito.Mockito.inOrder
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
@@ -35,6 +38,7 @@ import java.util.UUID
 
 class GoogleOAuthServiceTest {
     private val oauthPort = mock(GoogleOAuthPort::class.java)
+    private val naverPort = mock(NaverOAuthPort::class.java)
     private val oauthSecrets = mock(OAuthSecretPort::class.java)
     private val authorizationTransactions = mock(OAuthAuthorizationTransactionService::class.java)
     private val loginTransactions = mock(GoogleOAuthLoginTransactionService::class.java)
@@ -50,6 +54,7 @@ class GoogleOAuthServiceTest {
             properties(),
             Clock.fixed(Instant.parse("2026-08-24T03:00:00Z"), ZoneOffset.UTC),
             auditPort,
+            naverPort,
         )
 
     @Test
@@ -76,6 +81,7 @@ class GoogleOAuthServiceTest {
             loginTransactions.complete(
                 anyUuid(),
                 anyIdentity(),
+                providerMatcher(SocialAuthProvider.GOOGLE),
             ),
         ).thenReturn(GoogleOAuthLoginTransactionOutcome.ExistingAccount(7L, NOW.plusMinutes(5)))
 
@@ -87,7 +93,7 @@ class GoogleOAuthServiceTest {
         inOrder(authorizationTransactions, oauthPort, loginTransactions).apply {
             verify(authorizationTransactions).claim(STATE_DIGEST, mapOf(TRANSACTION_ID to BROWSER))
             verify(oauthPort).exchangeAndVerify(anyExchangeCommand())
-            verify(loginTransactions).complete(anyUuid(), anyIdentity())
+            verify(loginTransactions).complete(anyUuid(), anyIdentity(), providerMatcher(SocialAuthProvider.GOOGLE))
         }
     }
 
@@ -103,7 +109,7 @@ class GoogleOAuthServiceTest {
                 null,
             )
         `when`(oauthPort.exchangeAndVerify(anyExchangeCommand())).thenReturn(identity)
-        `when`(loginTransactions.complete(anyUuid(), anyIdentity()))
+        `when`(loginTransactions.complete(anyUuid(), anyIdentity(), providerMatcher(SocialAuthProvider.GOOGLE)))
             .thenReturn(GoogleOAuthLoginTransactionOutcome.NewAccount(NOW.plusMinutes(15)))
 
         val result = service.complete(callback()) as GoogleOAuthCallbackResult.NewAccount
@@ -166,7 +172,7 @@ class GoogleOAuthServiceTest {
         stubClaim()
         val identity = GoogleOAuthIdentity(SocialSubject.of("new-google-subject"), null, null, null)
         `when`(oauthPort.exchangeAndVerify(anyExchangeCommand())).thenReturn(identity)
-        `when`(loginTransactions.complete(anyUuid(), anyIdentity()))
+        `when`(loginTransactions.complete(anyUuid(), anyIdentity(), providerMatcher(SocialAuthProvider.GOOGLE)))
             .thenReturn(
                 GoogleOAuthLoginTransactionOutcome.VerifiedEmailRequired,
                 GoogleOAuthLoginTransactionOutcome.SignupTicketConflict,
@@ -188,7 +194,7 @@ class GoogleOAuthServiceTest {
         stubClaim()
         val identity = GoogleOAuthIdentity(SocialSubject.of("google-subject"), null, null, null)
         `when`(oauthPort.exchangeAndVerify(anyExchangeCommand())).thenReturn(identity)
-        `when`(loginTransactions.complete(anyUuid(), anyIdentity()))
+        `when`(loginTransactions.complete(anyUuid(), anyIdentity(), providerMatcher(SocialAuthProvider.GOOGLE)))
             .thenReturn(GoogleOAuthLoginTransactionOutcome.ExistingAccount(7L, NOW.plusMinutes(5)))
 
         service.complete(callback())
@@ -245,6 +251,63 @@ class GoogleOAuthServiceTest {
             clientSecret = "google-secret",
             redirectUri = URI("http://localhost:8080/api/v1/auth/oauth/google/callback"),
         )
+
+    @Test
+    fun `naver start and callback use only the naver transport and provider scoped state`() {
+        val provider = SocialAuthProvider.NAVER
+        val uri = URI("https://nid.naver.com/oauth2.0/authorize")
+        `when`(oauthSecrets.generateAuthorizationSecrets(anyUuid())).thenReturn(GENERATED)
+        `when`(naverPort.buildAuthorizationUri(anyAuthorizationCommand())).thenReturn(uri)
+        val started = service.start(GoogleOAuthStartCommand("/bids", ORIGIN, provider))
+        assertThat(started.authorizationUri).isEqualTo(uri)
+        assertThat(captureAuthorizationInsert().provider).isEqualTo(provider)
+        `when`(oauthSecrets.digestState(STATE)).thenReturn(STATE_DIGEST)
+        `when`(authorizationTransactions.claim(STATE_DIGEST, mapOf(TRANSACTION_ID to BROWSER), provider)).thenReturn(CLAIMED)
+        `when`(oauthSecrets.decryptPkceVerifier(TRANSACTION_ID, "encrypted-verifier")).thenReturn("verifier")
+        val identity = GoogleOAuthIdentity(SocialSubject.of("naver-sub"), null, null, null)
+        `when`(naverPort.exchangeAndVerify(anyExchangeCommand())).thenReturn(identity)
+        `when`(loginTransactions.complete(TRANSACTION_ID, identity, provider))
+            .thenReturn(GoogleOAuthLoginTransactionOutcome.ExistingAccount(7L, NOW.plusMinutes(5)))
+        val result = service.complete(GoogleOAuthCallbackCommand("code", STATE, mapOf(TRANSACTION_ID to BROWSER), null, provider))
+        assertThat(result).isInstanceOf(GoogleOAuthCallbackResult.ExistingAccount::class.java)
+        verifyNoInteractions(oauthPort)
+    }
+
+    @Test
+    fun `네이버가 꺼진 서버는 복귀 주소 확인 뒤 시작과 콜백 모두 미설정 오류를 낸다`() {
+        val disabled =
+            GoogleOAuthService(
+                oauthPort,
+                oauthSecrets,
+                authorizationTransactions,
+                loginTransactions,
+                InternalReturnToPolicy(),
+                OAuthFrontendOriginPolicy(AuthenticationHttpProperties(ORIGIN, true, true, allowedFrontendOrigins = listOf(ORIGIN))),
+                properties(),
+                Clock.fixed(Instant.parse("2026-08-24T03:00:00Z"), ZoneOffset.UTC),
+                auditPort,
+            )
+        val badOrigin =
+            assertThrows<MateException> {
+                disabled.start(GoogleOAuthStartCommand("/bids", "https://evil.example", SocialAuthProvider.NAVER))
+            }
+        assertThat(badOrigin.errorCode).isNotEqualTo(AuthenticationErrorCode.OAUTH_PROVIDER_NOT_CONFIGURED)
+        val started = assertThrows<MateException> { disabled.start(GoogleOAuthStartCommand("/bids", ORIGIN, SocialAuthProvider.NAVER)) }
+        assertThat(started.errorCode).isEqualTo(AuthenticationErrorCode.OAUTH_PROVIDER_NOT_CONFIGURED)
+        val callback =
+            assertThrows<MateException> {
+                disabled.complete(
+                    GoogleOAuthCallbackCommand("code", STATE, mapOf(TRANSACTION_ID to BROWSER), null, SocialAuthProvider.NAVER),
+                )
+            }
+        assertThat(callback.errorCode).isEqualTo(AuthenticationErrorCode.OAUTH_PROVIDER_NOT_CONFIGURED)
+        verifyNoInteractions(oauthSecrets, authorizationTransactions, loginTransactions, oauthPort)
+    }
+
+    private fun providerMatcher(provider: SocialAuthProvider): SocialAuthProvider {
+        eq(provider)
+        return provider
+    }
 
     private fun anyUuid(): UUID {
         any<UUID>()

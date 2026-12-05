@@ -53,6 +53,15 @@ class OAuthAuthorizationTransactionServiceTest {
     }
 
     @Test
+    fun `a Naver callback cannot claim a Google attempt even from the same browser`() {
+        `when`(port.findByStateDigestForUpdate(STATE_DIGEST)).thenReturn(authorization())
+        assertAuthenticationError(AuthenticationErrorCode.OAUTH_REQUEST_INVALID) {
+            service.claim(STATE_DIGEST, mapOf(TRANSACTION_ID to "browser-secret"), SocialAuthProvider.NAVER)
+        }
+        verify(port, never()).markClaimed(TRANSACTION_ID, NOW)
+    }
+
+    @Test
     fun `different browser binding cannot claim authorization request`() {
         val record = authorization()
         `when`(port.findByStateDigestForUpdate(STATE_DIGEST)).thenReturn(record)

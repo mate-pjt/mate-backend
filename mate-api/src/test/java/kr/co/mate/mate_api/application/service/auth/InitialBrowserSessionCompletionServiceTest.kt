@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.auth.AuthenticationAuditPort
 import kr.co.mate.mate_api.application.port.out.auth.AuthenticationSecretPort
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthSecretPort
 import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedRefreshToken
+import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -69,6 +70,16 @@ class InitialBrowserSessionCompletionServiceTest {
         `when`(transactions.complete(anyPrepared())).thenThrow(MateException(AuthenticationErrorCode.SESSION_INVALID))
         assertThrows<MateException> { service.complete(InitialBrowserSessionCompletionCommand(FLOW_ID, BINDING, ORIGIN)) }
         verifyNoInteractions(audits)
+    }
+
+    @Test
+    fun `네이버가 꺼진 서버는 시도를 찾기 전에 미설정 오류를 낸다`() {
+        val error =
+            assertThrows<MateException> {
+                service.complete(InitialBrowserSessionCompletionCommand(FLOW_ID, BINDING, ORIGIN, SocialAuthProvider.NAVER))
+            }
+        assertThat(error.errorCode).isEqualTo(AuthenticationErrorCode.OAUTH_PROVIDER_NOT_CONFIGURED)
+        verifyNoInteractions(secrets, oauthSecrets, transactions, audits)
     }
 
     private fun anyUuid(): UUID {
