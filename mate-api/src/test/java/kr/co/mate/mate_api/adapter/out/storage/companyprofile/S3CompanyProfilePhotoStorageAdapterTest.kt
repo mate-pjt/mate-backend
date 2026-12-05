@@ -46,7 +46,7 @@ class S3CompanyProfilePhotoStorageAdapterTest {
     private val client = mock(S3Client::class.java)
 
     @Test
-    fun `PUT URL은 회사별 임시 보관 key에 형식·checksum·SSE를 서명한다`() {
+    fun `PUT URL은 회사별 임시 보관 key에 형식·checksum·SSE·크기를 서명한다`() {
         val ticket =
             withAdapter {
                 createUploadTicket(
@@ -57,6 +57,7 @@ class S3CompanyProfilePhotoStorageAdapterTest {
                         CHECKSUM_BASE64,
                         Duration.ofMinutes(10),
                         EXPIRES_AT,
+                        4_096L,
                     ),
                 )
             }
@@ -64,7 +65,7 @@ class S3CompanyProfilePhotoStorageAdapterTest {
         assertThat(URI.create(ticket.url).path).isEqualTo("/$BUCKET/$QUARANTINE_KEY")
         val signedHeaders =
             URLDecoder.decode(ticket.url, StandardCharsets.UTF_8).substringAfter("X-Amz-SignedHeaders=").substringBefore("&")
-        assertThat(signedHeaders).contains("content-type", "x-amz-checksum-sha256", "x-amz-server-side-encryption")
+        assertThat(signedHeaders).contains("content-length", "content-type", "x-amz-checksum-sha256", "x-amz-server-side-encryption")
         assertThat(ticket.headers).containsEntry("Content-Type", "image/png")
         assertThat(ticket.headers).containsEntry("x-amz-checksum-sha256", CHECKSUM_BASE64)
         assertThat(ticket.headers).containsEntry("x-amz-server-side-encryption", "AES256")

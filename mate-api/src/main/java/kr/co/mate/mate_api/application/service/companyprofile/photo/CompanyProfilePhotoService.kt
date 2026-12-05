@@ -75,6 +75,7 @@ class CompanyProfilePhotoService(
                     checksumSha256Base64 = Base64.getEncoder().encodeToString(HexFormat.of().parseHex(command.sha256)),
                     signatureDuration = CompanyProfilePhotoPolicy.UPLOAD_URL_DURATION,
                     expiresAt = now.plus(CompanyProfilePhotoPolicy.UPLOAD_URL_DURATION),
+                    contentLength = command.sizeBytes,
                 ),
             )
         return CompanyProfilePhotoUploadSessionResult(uploadId, ticket)

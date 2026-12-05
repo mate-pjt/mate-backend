@@ -54,6 +54,7 @@ class CompanyProfilePhotoServiceTest {
         assertThat(ticketCommand.contentType).isEqualTo("image/png")
         assertThat(ticketCommand.checksumSha256Base64).isEqualTo("ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8=")
         assertThat(ticketCommand.signatureDuration).isEqualTo(Duration.ofMinutes(10))
+        assertThat(ticketCommand.contentLength).isEqualTo(1024L)
         assertThat(ticketCommand.expiresAt).isEqualTo(OffsetDateTime.now(CLOCK).plusMinutes(10))
         assertThat(result.upload).isSameAs(storage.ticket)
     }

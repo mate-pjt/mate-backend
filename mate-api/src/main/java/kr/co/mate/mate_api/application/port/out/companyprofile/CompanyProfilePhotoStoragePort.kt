@@ -82,6 +82,7 @@ class CompanyProfilePhotoUploadTicketCommand(
     val checksumSha256Base64: String,
     val signatureDuration: Duration,
     val expiresAt: OffsetDateTime,
+    val contentLength: Long,
 ) {
     override fun toString(): String =
         "CompanyProfilePhotoUploadTicketCommand(companyId=$companyId, uploadId=$uploadId, contentType=$contentType, signing=[REDACTED])"

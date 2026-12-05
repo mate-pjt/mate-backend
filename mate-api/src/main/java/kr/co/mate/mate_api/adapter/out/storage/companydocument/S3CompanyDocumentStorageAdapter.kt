@@ -90,6 +90,8 @@ class CompanyDocumentS3Gateway(
                     .key(command.storageLocation.key)
                     .contentType(command.contentType)
                     .checksumSHA256(command.checksumSha256Base64)
+            // 크기를 서명에 넣으면 선언한 크기와 다른 파일은 저장소가 받지 않는다. 브라우저가 Content-Length를 직접 붙인다.
+            command.contentLength?.let { putBuilder.contentLength(it) }
             if (properties.sseRequired) {
                 putBuilder.serverSideEncryption(ServerSideEncryption.AES256)
             }
@@ -226,6 +228,9 @@ class CompanyDocumentS3Gateway(
         signatureDuration: Duration,
     ): String {
         if (!location.key.startsWith(MANAGED_PREFIX)) throw MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
+        if (signatureDuration < CompanyDocumentUploadPolicy.MIN_PRESIGN_DURATION || signatureDuration > properties.presignDuration) {
+            throw MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
+        }
         try {
             val request =
                 GetObjectRequest

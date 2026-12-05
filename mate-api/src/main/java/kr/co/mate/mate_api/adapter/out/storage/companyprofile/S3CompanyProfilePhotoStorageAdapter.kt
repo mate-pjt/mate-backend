@@ -39,6 +39,7 @@ class S3CompanyProfilePhotoStorageAdapter(
                 checksumSha256Base64 = command.checksumSha256Base64,
                 signatureDuration = command.signatureDuration,
                 expiresAt = command.expiresAt,
+                contentLength = command.contentLength,
             ),
         )
 
