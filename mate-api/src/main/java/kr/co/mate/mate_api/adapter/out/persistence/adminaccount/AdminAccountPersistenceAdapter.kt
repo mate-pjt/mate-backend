@@ -40,6 +40,41 @@ class AdminAccountPersistenceAdapter(
             .fetchOne()
             ?.let(::toAccount)
 
+    /**
+     * 대상 행과 사용 중인 최고 관리자 행을 한 문장에서 id 순서로 FOR UPDATE 잠근다.
+     * 잠금 순서가 항상 같아 동시 요청끼리 교착되지 않는다. 먼저 끝난 거래가 최고 관리자를 내렸다면,
+     * 기다리던 거래는 잠금을 얻을 때 조건을 다시 확인해 그 행을 빼고 센다.
+     */
+    override fun lockWithActiveSuperAdmins(adminAccountId: Long): List<AdminAccount> =
+        dsl
+            .selectFrom(ADMIN_ACCOUNTS)
+            .where(
+                ADMIN_ACCOUNTS.ID.eq(adminAccountId).or(
+                    ADMIN_ACCOUNTS.ROLE
+                        .eq(AdminRole.SUPER_ADMIN.name)
+                        .and(ADMIN_ACCOUNTS.STATUS.eq(AdminAccountStatus.ACTIVE.name)),
+                ),
+            ).orderBy(ADMIN_ACCOUNTS.ID)
+            .forUpdate()
+            .fetch(::toAccount)
+
+    override fun update(
+        adminAccountId: Long,
+        role: AdminRole,
+        status: AdminAccountStatus,
+        now: OffsetDateTime,
+    ): AdminAccount =
+        dsl
+            .update(ADMIN_ACCOUNTS)
+            .set(ADMIN_ACCOUNTS.ROLE, role.name)
+            .set(ADMIN_ACCOUNTS.STATUS, status.name)
+            .set(ADMIN_ACCOUNTS.UPDATED_AT, now)
+            .where(ADMIN_ACCOUNTS.ID.eq(adminAccountId))
+            .returning()
+            .fetchOne()
+            ?.let(::toAccount)
+            ?: error("잠근 관리자 계정을 갱신하지 못했습니다. adminAccountId=$adminAccountId")
+
     override fun appendEvent(
         account: AdminAccount,
         action: AdminAccountAction,
