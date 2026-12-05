@@ -20,6 +20,7 @@ import kr.co.mate.mate_api.global.exception.ErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
 
 /** 대표자·직급 입력을 확인하고 미인증 등록 DB 작업에 위임한다. */
 @Service
@@ -28,9 +29,12 @@ class RegisterUnverifiedCompanyService(
     private val digester: CompanyOnboardingRequestDigester,
     private val regionSourceQueryPort: UnverifiedCompanyRegionSourceQueryPort,
     private val regionResolver: CompanyAddressRegionResolver,
+    private val manualProfileWriter: CompanyRegistrationManualProfileWriter,
 ) : RegisterUnverifiedCompanyUseCase {
     private val roleResolver = CompanyRoleResolver()
 
+    // 등록 저장(내부 jOOQ transaction은 savepoint가 된다)과 수기 값 저장을 한 transaction으로 묶는다.
+    @Transactional
     override fun register(command: RegisterUnverifiedCompanyCommand): RegisteredUnverifiedCompanyResult {
         val positionSelection = normalizedPositionSelection(command)
         // 현재 연결에서 정상 확인된 주소를 읽어 회사 생성과 함께 저장할 지역을 먼저 확정한다.
@@ -43,6 +47,7 @@ class RegisterUnverifiedCompanyService(
                 command.connectionId,
                 command.preferredBidNoticeAmountRange,
                 positionSelection,
+                command.manualProfile,
             )
         val outcome =
             persistencePort.register(
@@ -58,7 +63,11 @@ class RegisterUnverifiedCompanyService(
                 ),
             )
         return when (outcome) {
-            is UnverifiedCompanyRegistrationPersistenceOutcome.Registered ->
+            is UnverifiedCompanyRegistrationPersistenceOutcome.Registered -> {
+                // 같은 key 재요청은 첫 요청에서 이미 저장했으므로 수기 값을 다시 쓰지 않는다.
+                if (!outcome.replayed) {
+                    command.manualProfile?.let { manualProfileWriter.write(command.accountId, outcome.companyId, it) }
+                }
                 RegisteredUnverifiedCompanyResult(
                     companyId = outcome.companyId,
                     membershipId = outcome.membershipId,
@@ -71,6 +80,7 @@ class RegisterUnverifiedCompanyService(
                     positionName = outcome.positionName,
                     representative = outcome.representative,
                 )
+            }
             UnverifiedCompanyRegistrationPersistenceOutcome.NotFound ->
                 fail(AccountBusinessConnectionErrorCode.NOT_FOUND)
             UnverifiedCompanyRegistrationPersistenceOutcome.AccountNotActive ->

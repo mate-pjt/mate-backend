@@ -5,6 +5,8 @@ import kr.co.mate.mate_api.application.port.input.companymerge.CompanyMergeMembe
 import kr.co.mate.mate_api.application.port.input.companymerge.DecideCompanyMergeMemberCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyProfileAdminRefreshRunCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.CreateCompanyProfileAdminRefreshRunUseCase
+import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterVerifiedCompanyCommand
+import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterVerifiedCompanyUseCase
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.CurrentCompanyBidNoticeFilterSourceQueryPort
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCommandPersistencePort
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergePersistenceOutcome
@@ -33,10 +35,13 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponseDecision
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
+import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPerformanceValue
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualCapability
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
@@ -44,6 +49,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposa
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationRequestDigestPolicy
+import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -57,6 +63,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+import java.math.BigDecimal
 import java.math.BigInteger
 import java.time.Clock
 import java.time.LocalDate
@@ -102,6 +109,8 @@ class CompanyRegistrationPersistenceAdapterTest {
     @Autowired private lateinit var mergeQueries: CompanyMergeQueryPort
 
     @Autowired private lateinit var mergeProposals: CompanyMergeProposalPersistencePort
+
+    @Autowired private lateinit var verifiedUseCase: RegisterVerifiedCompanyUseCase
 
     private val digester = CompanyOnboardingRequestDigester()
 
@@ -316,6 +325,55 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `증명서 등록에 함께 온 수기 실적과 인증은 새 회사와 같은 transaction에서 저장된다`() {
+        val fixture = insertAcceptedProposal("manual-profile@example.com")
+
+        val result = verifiedUseCase.register(verifiedUseCaseCommand(fixture, verifiedManualProfile(fixture, BigDecimal("2000000000"))))
+
+        assertThat(
+            jdbcTemplate.queryForObject(
+                """
+                SELECT amount_krw = 2000000000 AND display_industry_id = ? AND value_source = 'ADMIN_MANUAL'
+                       AND representative_license IS NULL AND assessment_year IS NULL
+                FROM company_construction_capability_entries WHERE company_id = ?
+                """.trimIndent(),
+                Boolean::class.java,
+                fixture.primaryIndustryId,
+                result.companyId,
+            ),
+        ).isTrue()
+        assertThat(
+            jdbcTemplate.queryForObject(
+                """
+                SELECT certification_status FROM company_public_certification_values
+                WHERE company_id = ? AND certification_type = 'WOMEN_OWNED' AND value_source = 'ADMIN_MANUAL'
+                """.trimIndent(),
+                String::class.java,
+                result.companyId,
+            ),
+        ).isEqualTo("YES")
+        assertThat(count("company_public_certification_values")).isEqualTo(1)
+    }
+
+    @Test
+    fun `증명서 등록의 수기 업종이 없으면 회사 문서 등록 결과를 모두 되돌린다`() {
+        val fixture = insertAcceptedProposal("manual-profile-missing-industry@example.com")
+        val missingIndustry = fixture.copy(primaryIndustryId = Long.MAX_VALUE)
+
+        assertThatThrownBy {
+            verifiedUseCase.register(verifiedUseCaseCommand(fixture, verifiedManualProfile(missingIndustry, BigDecimal.ONE)))
+        }.isInstanceOfSatisfying(MateException::class.java) {
+            assertThat(it.errorCode).isEqualTo(CompanyProfileManualErrorCode.INDUSTRY_NOT_FOUND)
+        }
+
+        assertThat(count("companies")).isZero()
+        assertThat(count("company_memberships")).isZero()
+        assertThat(count("company_registration_requests")).isZero()
+        assertThat(count("company_construction_capability_entries")).isZero()
+        assertThat(versionStatus(fixture.versionId)).isNotEqualTo("VERIFIED")
+    }
+
+    @Test
     fun `대표자가 아니면 system 대표자와 선택한 custom 직급을 만들고 최초 full permission ADMIN을 배정한다`() {
         val fixture = insertAcceptedProposal("custom-position@example.com")
 
@@ -469,6 +527,36 @@ class CompanyRegistrationPersistenceAdapterTest {
                         CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
                 ),
             )
+
+        assertThat(result).isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
+    }
+
+    @Test
+    fun `과거 등록 결과에 수기 값을 더한 재요청은 같은 요청으로 보지 않는다`() {
+        val fixture = insertAcceptedProposal("manual-legacy-digest-conflict@example.com")
+        val key = UUID.randomUUID()
+        val original = command(fixture, idempotencyKey = key)
+        port.register(original)
+        val legacyDigest =
+            CompanyRegistrationRequestDigestPolicy().legacyDigest(
+                proposalId = original.proposalId,
+                proposalRevision = original.proposalRevision,
+                documentId = original.documentId,
+                versionId = original.versionId,
+                confirmedProfile = CompanyRegistrationConfirmedProfile("(주)테스트건설", "서울특별시 강남구", null, original.telephoneNumber),
+                primaryIndustryCode = original.requestedPrimaryIndustryCode,
+                preferredBidNoticeAmountRange = original.preferredBidNoticeAmountRange,
+                positionSelection = original.positionSelection,
+                conflictChoice = original.conflictChoice,
+            )
+        jdbcTemplate.update(
+            "UPDATE company_registration_requests SET request_digest=? WHERE account_id=? AND idempotency_key=?",
+            legacyDigest.value,
+            fixture.accountId,
+            key,
+        )
+
+        val result = port.register(original.copy(manualProfileIncluded = true))
 
         assertThat(result).isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
     }
@@ -2234,6 +2322,34 @@ class CompanyRegistrationPersistenceAdapterTest {
             conflictProtectionDueAt = conflictProtectionDueAt,
         )
     }
+
+    private fun verifiedUseCaseCommand(
+        fixture: ProposalFixture,
+        manualProfile: CompanyRegistrationManualProfile,
+    ): RegisterVerifiedCompanyCommand =
+        RegisterVerifiedCompanyCommand(
+            accountId = fixture.accountId,
+            idempotencyKey = UUID.randomUUID(),
+            proposalId = fixture.proposalId,
+            proposalRevision = 1,
+            documentId = fixture.documentId,
+            versionId = fixture.versionId,
+            telephoneNumber = "02-0000-0000",
+            primaryIndustryCode = "4991",
+            preferredBidNoticeAmountRange = null,
+            representative = true,
+            positionName = null,
+            manualProfile = manualProfile,
+        )
+
+    private fun verifiedManualProfile(
+        fixture: ProposalFixture,
+        amountKrw: BigDecimal,
+    ): CompanyRegistrationManualProfile =
+        CompanyRegistrationManualProfile(
+            CompanyRegistrationManualCapability(fixture.primaryIndustryId, "금속창호공사업", amountKrw, null, null),
+            mapOf(ProcurementCompanyCertificationType.WOMEN_OWNED to true),
+        )
 
     /** 문서와 current version의 deferrable 순환 FK를 생산 경로처럼 한 transaction에서 만든다. */
     private fun insertAcceptedProposal(

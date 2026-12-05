@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.Registered
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
@@ -263,6 +264,65 @@ class CompanyRegistrationControllerTest {
 
         verifyNoInteractions(registerUseCase)
     }
+
+    @Test
+    fun `manualProfile 블록은 수기 시공능력평가와 인증 값으로 use case에 전달한다`() {
+        givenAuthentication()
+        var received: RegisterVerifiedCompanyCommand? = null
+        doAnswer { invocation ->
+            received = invocation.getArgument(0)
+            RegisteredCompanyResult(
+                11L,
+                22L,
+                CompanyRole.ADMIN,
+                CompanyDocumentVersionStatus.VERIFIED,
+                33L,
+                "대표자",
+                true,
+                CompanyVerificationStatus.VERIFIED,
+                CompanyRegistrationMode.CREATED,
+            )
+        }.`when`(registerUseCase).register(anyRegisterCommand())
+
+        mockMvc
+            .perform(authorizedPost(manualRequest("1500000000")))
+            .andExpect(status().isCreated)
+
+        val manual = requireNotNull(received?.manualProfile)
+        val capability = requireNotNull(manual.constructionCapability)
+        assertThat(capability.industryId).isEqualTo(7L)
+        assertThat(capability.assessmentSubjectName).isEqualTo("금속창호공사업")
+        assertThat(capability.amountKrw).isEqualByComparingTo("1500000000")
+        assertThat(manual.publicCertifications)
+            .isEqualTo(mapOf(ProcurementCompanyCertificationType.WOMEN_OWNED to true))
+    }
+
+    @Test
+    fun `manualProfile의 시공능력평가가 수기 API 형식 검증에 어긋나면 use case 전에 400이다`() {
+        givenAuthentication()
+
+        mockMvc
+            .perform(authorizedPost(manualRequest("-1")))
+            .andExpect(status().isBadRequest)
+
+        verifyNoInteractions(registerUseCase)
+    }
+
+    private fun authorizedPost(body: String) =
+        post(PATH)
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
+            .header("Idempotency-Key", IDEMPOTENCY_KEY)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(body)
+
+    private fun manualRequest(amountKrw: String): String =
+        REQUEST.replace(
+            "\"positionName\":null",
+            "\"positionName\":null,\n" +
+                "  \"manualProfile\":{\"constructionCapability\":{\"industryId\":7,\"assessmentSubjectName\":\"금속창호공사업\"," +
+                "\"amountKrw\":$amountKrw,\"assessmentYear\":null,\"representativeLicense\":null}," +
+                "\"publicCertifications\":{\"WOMEN_OWNED\":true}}",
+        )
 
     private fun givenAuthentication() {
         doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())

@@ -3,12 +3,14 @@ package kr.co.mate.mate_api.adapter.input.web.companyprofile.response
 import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyConstructionCapabilityAssessmentResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyConstructionCapabilityAssessmentsResult
+import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileDataStatusesResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyPublicCertificationsResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyPublicProcurementPerformanceResult
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyPublicProcurementPerformancesResult
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileCertificationStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileRepresentativeDisplayStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
+import kr.co.mate.mate_api.domain.companyprofile.query.CompanyProfileDataStatus
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPerformancePeriodType
 import java.math.BigDecimal
@@ -154,3 +156,17 @@ private fun CompanyPublicProcurementPerformanceResult.toResponse(): CompanyPubli
         linkSystemName,
         observedAt,
     )
+
+/** 회사 정보 화면의 세 묶음 옆에 표시할 자료 최신 상태 응답이다. */
+data class CompanyProfileDataStatusesResponse(
+    @field:Schema(description = "시공능력평가 묶음 상태", example = "COLLECTING")
+    val constructionCapability: CompanyProfileDataStatus,
+    @field:Schema(description = "공공 인증 묶음 상태", example = "NEW_DATA_PENDING")
+    val publicCertification: CompanyProfileDataStatus,
+    @field:Schema(description = "공공조달 공사실적 묶음 상태", example = "NO_DATA_THIS_YEAR")
+    val publicProcurementPerformance: CompanyProfileDataStatus,
+)
+
+/** application 자료 최신 상태 result를 transport DTO로 변환한다. */
+fun CompanyProfileDataStatusesResult.toResponse(): CompanyProfileDataStatusesResponse =
+    CompanyProfileDataStatusesResponse(constructionCapability, publicCertification, publicProcurementPerformance)

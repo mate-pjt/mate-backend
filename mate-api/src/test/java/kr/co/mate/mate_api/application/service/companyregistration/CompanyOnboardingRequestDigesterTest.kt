@@ -2,14 +2,20 @@ package kr.co.mate.mate_api.application.service.companyregistration
 
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
+import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
+import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType.SOCIAL_ENTERPRISE
+import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType.WOMEN_OWNED
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualCapability
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import java.math.BigDecimal
 import java.util.UUID
 
 class CompanyOnboardingRequestDigesterTest {
@@ -82,6 +88,41 @@ class CompanyOnboardingRequestDigesterTest {
         assertThat(specific).isNotEqualTo(any)
     }
 
+    @Test
+    fun `수기 값이 있는 등록 요청만 digest가 달라지고 금액 표기와 인증 순서는 같은 값으로 본다`() {
+        val manual = manualProfile(BigDecimal("1500000000"), linkedMapOf(SOCIAL_ENTERPRISE to null, WOMEN_OWNED to true))
+        val sameValue = manualProfile(BigDecimal("1.5E9"), linkedMapOf(WOMEN_OWNED to true, SOCIAL_ENTERPRISE to null))
+
+        assertThat(digest(null, manualProfile = null)).isEqualTo(digest(null))
+        assertThat(digest(null, manualProfile = manual)).isNotEqualTo(digest(null))
+        assertThat(digest(null, manualProfile = manual)).isEqualTo(digest(null, manualProfile = sameValue))
+        assertThat(digest(null, manualProfile = manual))
+            .isNotEqualTo(digest(null, manualProfile = manualProfile(BigDecimal("1500000001"), mapOf(WOMEN_OWNED to true))))
+    }
+
+    @Test
+    fun `미인증 등록 digest도 수기 값이 없으면 기존 값과 같고 수기 값이 다르면 구분한다`() {
+        val selection = CompanyRegistrationPositionSelection(true, CompanyPositionName.representative())
+        val baseline = digester.digestUnverifiedRegistration(PROPOSAL_ID, null, selection)
+
+        assertThat(digester.digestUnverifiedRegistration(PROPOSAL_ID, null, selection, null)).isEqualTo(baseline)
+        assertThat(
+            digester.digestUnverifiedRegistration(PROPOSAL_ID, null, selection, manualProfile(BigDecimal.ONE, emptyMap())),
+        ).isNotEqualTo(baseline)
+        assertThat(
+            digester.digestUnverifiedRegistration(PROPOSAL_ID, null, selection, manualProfile(null, mapOf(WOMEN_OWNED to false))),
+        ).isNotEqualTo(digester.digestUnverifiedRegistration(PROPOSAL_ID, null, selection, manualProfile(null, mapOf(WOMEN_OWNED to null))))
+    }
+
+    private fun manualProfile(
+        amountKrw: BigDecimal?,
+        certifications: Map<ProcurementCompanyCertificationType, Boolean?>,
+    ): CompanyRegistrationManualProfile =
+        CompanyRegistrationManualProfile(
+            amountKrw?.let { CompanyRegistrationManualCapability(7L, "금속창호공사업", it, 2025, true) },
+            certifications,
+        )
+
     private fun digest(
         telephoneNumber: String?,
         proposalId: UUID = PROPOSAL_ID,
@@ -92,6 +133,7 @@ class CompanyOnboardingRequestDigesterTest {
         positionName: String? = null,
         conflictChoice: CompanyRegistrationConflictChoice? = null,
         correctionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
+        manualProfile: CompanyRegistrationManualProfile? = null,
     ): String =
         digester
             .digestRegistration(
@@ -108,6 +150,7 @@ class CompanyOnboardingRequestDigesterTest {
                 ),
                 conflictChoice,
                 correctionChoice,
+                manualProfile,
             ).value
 
     private companion object {
