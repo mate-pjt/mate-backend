@@ -17,15 +17,22 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.transaction.PlatformTransactionManager
 import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
 import java.util.UUID
 
+/**
+ * 업종 원문 테스트는 매번 TRUNCATE CASCADE로 DB를 비운다. 이 정리는 migration이 넣은 기준 데이터(A값 구성요소 정의 등)까지 지우고,
+ * 끝난 INDUSTRY_MASTER Job은 trigger가 DELETE를 막아 다른 테스트의 DELETE 정리를 실패시킨다.
+ * 그래서 Context 구성이 같은 다른 테스트와 DB를 나눠 쓰지 않도록 이 fixture만의 Context(=DB)를 쓴다.
+ */
 @SpringBootTest
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
+@TestPropertySource(properties = ["mate.test.isolated-context=industry-source-payload"])
 abstract class IndustrySourcePayloadIntegrationFixture {
     @Autowired protected lateinit var ingest: IndustrySourcePayloadIngestionUseCase
 

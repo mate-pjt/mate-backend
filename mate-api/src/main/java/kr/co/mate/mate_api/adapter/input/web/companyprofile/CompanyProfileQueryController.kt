@@ -3,12 +3,15 @@ package kr.co.mate.mate_api.adapter.input.web.companyprofile
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.tags.Tag
 import kr.co.mate.mate_api.adapter.input.web.companyprofile.response.CompanyConstructionCapabilityAssessmentsResponse
+import kr.co.mate.mate_api.adapter.input.web.companyprofile.response.CompanyProfileDataStatusesResponse
 import kr.co.mate.mate_api.adapter.input.web.companyprofile.response.CompanyPublicCertificationsResponse
 import kr.co.mate.mate_api.adapter.input.web.companyprofile.response.CompanyPublicProcurementPerformancesResponse
 import kr.co.mate.mate_api.adapter.input.web.companyprofile.response.toResponse
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyConstructionCapabilityAssessmentsCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyConstructionCapabilityAssessmentsUseCase
+import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyProfileDataStatusesCommand
+import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyProfileDataStatusesUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicCertificationsCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicCertificationsUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyPublicProcurementPerformancesCommand
@@ -33,6 +36,7 @@ class CompanyProfileQueryController(
     private val capabilityUseCase: GetCompanyConstructionCapabilityAssessmentsUseCase,
     private val certificationUseCase: GetCompanyPublicCertificationsUseCase,
     private val performanceUseCase: GetCompanyPublicProcurementPerformancesUseCase,
+    private val dataStatusUseCase: GetCompanyProfileDataStatusesUseCase,
 ) {
     /** current 또는 as-of capability를 current industry별로 반환한다. */
     @Operation(
@@ -100,4 +104,37 @@ class CompanyProfileQueryController(
                         ).toResponse(),
                 ),
             )
+
+    /** 세 묶음의 자료 최신 상태를 외부 수집 없이 반환한다. */
+    @Operation(
+        summary = "회사 자료 최신 상태 조회",
+        description = DATA_STATUS_DESCRIPTION,
+    )
+    @GetMapping("/profile-data-statuses", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun dataStatuses(
+        @AuthenticationPrincipal principal: AccountPrincipal,
+        @PathVariable companyId: Long,
+    ): ResponseEntity<CommonResponse<CompanyProfileDataStatusesResponse>> =
+        ResponseEntity
+            .ok()
+            .cacheControl(CacheControl.noStore())
+            .body(
+                CommonResponse.success(
+                    dataStatusUseCase.get(GetCompanyProfileDataStatusesCommand(principal.accountId, companyId)).toResponse(),
+                ),
+            )
+
+    private companion object {
+        const val DATA_STATUS_DESCRIPTION =
+            "시공능력평가·공공 인증·공공조달 공사실적 묶음마다 상태 하나를 반환한다. 회사 정보 조회 권한이 필요하다.\n\n" +
+                "위에서부터 처음 맞는 상태 하나를 고른다(\"올해\"는 한국 시간 연도).\n" +
+                "1. COLLECTING(수집 중): 취소되지 않은 가장 최근 수집(회사 재조회 또는 등록 때의 가입 수집)의 해당 단계가 대기·처리 중·자동 재시도 예정\n" +
+                "2. NEW_DATA_PENDING(새 자료 도착, 확인 필요): 결정 대기 변경 제안 항목이 있음(공사실적은 제안이 없음)\n" +
+                "3. FETCH_FAILED(외부 조회 실패): 그 단계가 영구 실패 또는 사업자 정보 불일치로 끝남\n" +
+                "4. NO_DATA_THIS_YEAR(올해 자료 없음): 올해 자료 연도를 가진 저장 항목이 없음\n" +
+                "5. NONE: 표시할 상태 없음\n\n" +
+                "단계: 시공능력평가·공공 인증은 G2B_CAPABILITY_REPORT, 공사실적은 PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE.\n" +
+                "자료 연도: 시공능력평가는 관측일 연도, 없으면 평가연도. 공공 인증은 관측일 연도, 없으면 확정 시각 연도. " +
+                "공사실적은 올해 누적(CURRENT_YTD) 저장값이 있는지."
+    }
 }
