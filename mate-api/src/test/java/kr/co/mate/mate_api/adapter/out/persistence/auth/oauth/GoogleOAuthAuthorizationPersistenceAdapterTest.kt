@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthenticatedAccountCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthAuthorizationTransactionPort
+import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationPurpose
 import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationStatus
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import org.assertj.core.api.Assertions.assertThat
@@ -80,7 +81,22 @@ class GoogleOAuthAuthorizationPersistenceAdapterTest {
         }
     }
 
-    private fun command() =
+    @Test
+    fun `login purpose is stored and read back, defaulting to user login`() {
+        assertThat(port.insert(command()).purpose).isEqualTo(OAuthAuthorizationPurpose.USER_LOGIN)
+        jdbcTemplate.execute("TRUNCATE TABLE oauth_authorization_transactions RESTART IDENTITY CASCADE")
+
+        val inserted = port.insert(command(OAuthAuthorizationPurpose.ADMIN_LOGIN))
+
+        assertThat(inserted.purpose).isEqualTo(OAuthAuthorizationPurpose.ADMIN_LOGIN)
+        TransactionTemplate(transactionManager).executeWithoutResult {
+            assertThat(port.findByStateDigestForUpdate("state-digest")?.purpose).isEqualTo(OAuthAuthorizationPurpose.ADMIN_LOGIN)
+        }
+        assertThat(jdbcTemplate.queryForObject("SELECT purpose FROM oauth_authorization_transactions", String::class.java))
+            .isEqualTo("ADMIN_LOGIN")
+    }
+
+    private fun command(purpose: OAuthAuthorizationPurpose = OAuthAuthorizationPurpose.USER_LOGIN) =
         OAuthAuthorizationInsertCommand(
             id = TRANSACTION_ID,
             provider = SocialAuthProvider.GOOGLE,
@@ -92,6 +108,7 @@ class GoogleOAuthAuthorizationPersistenceAdapterTest {
             returnOrigin = "https://mate.example",
             issuedAt = NOW,
             expiresAt = NOW.plusMinutes(5),
+            purpose = purpose,
         )
 
     private companion object {

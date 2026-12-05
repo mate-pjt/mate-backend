@@ -44,6 +44,7 @@ class GoogleOAuthHttpAdapterTest {
                 "nonce=nonce-value",
                 "code_challenge=challenge-value",
                 "code_challenge_method=S256",
+                "redirect_uri=http://localhost:8080/api/v1/auth/oauth/google/callback",
             ).doesNotContain("google-secret")
     }
 
@@ -54,6 +55,8 @@ class GoogleOAuthHttpAdapterTest {
         server
             .expect(requestTo(TOKEN_URI))
             .andExpect(method(HttpMethod.POST))
+            // 명령에 redirectUri가 없으면 사용자 로그인 콜백 설정값을 그대로 쓴다.
+            .andExpect(content().formDataContains(mapOf("redirect_uri" to "http://localhost:8080/api/v1/auth/oauth/google/callback")))
             .andRespond(withSuccess("{\"id_token\":\"signed-id-token\"}", MediaType.APPLICATION_JSON))
         val verifier = mock(GoogleIdTokenVerifier::class.java)
         val expected = GoogleOAuthIdentity(SocialSubject.of("google-subject"), null, null, null)

@@ -30,4 +30,11 @@ class InternalReturnToPolicyTest {
             assertThat(policy.normalize(target)).isEqualTo("/bids")
         }
     }
+
+    @Test
+    fun `uses the given default path when the target is missing or unsafe`() {
+        assertThat(policy.normalize(null, "/admin")).isEqualTo("/admin")
+        assertThat(policy.normalize("https://evil.example/admin", "/admin")).isEqualTo("/admin")
+        assertThat(policy.normalize("/bid-notices", "/admin")).isEqualTo("/bid-notices")
+    }
 }
