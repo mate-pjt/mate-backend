@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.adminaccount
 import kr.co.mate.mate_api.application.port.input.adminaccount.CreateAdminAccountCommand
 import kr.co.mate.mate_api.application.port.input.adminaccount.UpdateAdminAccountCommand
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminAccountPort
+import kr.co.mate.mate_api.application.port.out.adminauth.AdminSessionPort
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccount
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountAction
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountStatus
@@ -18,6 +19,9 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -25,7 +29,8 @@ import java.time.ZoneOffset
 
 class AdminAccountServiceTest {
     private val port = InMemoryAdminAccountPort()
-    private val service = AdminAccountService(port, Clock.fixed(Instant.parse("2026-12-04T00:00:00Z"), ZoneOffset.UTC))
+    private val sessions = mock(AdminSessionPort::class.java)
+    private val service = AdminAccountService(port, sessions, Clock.fixed(Instant.parse("2026-12-04T00:00:00Z"), ZoneOffset.UTC))
 
     @Test
     fun `추가는 이메일을 정규화해 ACTIVE로 저장하고 CREATED 이력을 남긴다`() {
@@ -85,11 +90,22 @@ class AdminAccountServiceTest {
     }
 
     @Test
-    fun `운영자를 사용 중지하는 일은 마지막 최고 관리자 규칙에 걸리지 않는다`() {
+    fun `운영자를 사용 중지하면 마지막 최고 관리자 규칙에 걸리지 않고 그 운영자의 세션을 끝낸다`() {
         superAdmin("a@example.com")
         val operator = service.create(CreateAdminAccountCommand("op@example.com", OPERATOR, "internal")).id
 
         assertThat(service.update(UpdateAdminAccountCommand(operator, null, DISABLED, "internal")).status).isEqualTo(DISABLED)
+        verify(sessions).revokeAllForAccount(operator, OffsetDateTime.parse("2026-12-04T00:00:00Z"))
+    }
+
+    @Test
+    fun `역할만 바꾸면 열린 관리자 세션을 끝내지 않는다`() {
+        superAdmin("a@example.com")
+        val operator = service.create(CreateAdminAccountCommand("op@example.com", OPERATOR, "internal")).id
+
+        service.update(UpdateAdminAccountCommand(operator, SUPER_ADMIN, null, "internal"))
+
+        verifyNoInteractions(sessions)
     }
 
     private fun superAdmin(email: String): Long = service.create(CreateAdminAccountCommand(email, SUPER_ADMIN, "internal")).id

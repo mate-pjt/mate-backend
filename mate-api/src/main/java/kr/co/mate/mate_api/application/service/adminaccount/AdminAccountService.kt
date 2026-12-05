@@ -4,8 +4,10 @@ import kr.co.mate.mate_api.application.port.input.adminaccount.AdminAccountUseCa
 import kr.co.mate.mate_api.application.port.input.adminaccount.CreateAdminAccountCommand
 import kr.co.mate.mate_api.application.port.input.adminaccount.UpdateAdminAccountCommand
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminAccountPort
+import kr.co.mate.mate_api.application.port.out.adminauth.AdminSessionPort
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccount
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountAction
+import kr.co.mate.mate_api.domain.adminaccount.AdminAccountStatus
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.global.exception.AdminAccountErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -20,6 +22,7 @@ import java.time.OffsetDateTime
 @Transactional(readOnly = true)
 class AdminAccountService(
     private val accounts: AdminAccountPort,
+    private val sessions: AdminSessionPort,
     private val clock: Clock,
 ) : AdminAccountUseCase {
     override fun list(): List<AdminAccount> = accounts.findAll()
@@ -57,6 +60,10 @@ class AdminAccountService(
         }
         val now = OffsetDateTime.now(clock)
         val updated = accounts.update(current.id, next.role, next.status, now)
+        // 사용 중지하면 열린 관리자 세션을 같은 거래에서 끝내, 나중에 다시 사용으로 바꿔도 옛 세션이 살아나지 않게 한다.
+        if (updated.status == AdminAccountStatus.DISABLED && current.status != AdminAccountStatus.DISABLED) {
+            sessions.revokeAllForAccount(updated.id, now)
+        }
         actions.forEach { accounts.appendEvent(updated, it, command.actor, now) }
         return updated
     }

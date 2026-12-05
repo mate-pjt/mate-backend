@@ -17,7 +17,7 @@ import java.time.OffsetDateTime
 class AdminAccountPersistenceAdapter(
     private val dsl: DSLContext,
 ) : AdminAccountPort {
-    override fun findAll(): List<AdminAccount> = dsl.selectFrom(ADMIN_ACCOUNTS).orderBy(ADMIN_ACCOUNTS.ID).fetch(::toAccount)
+    override fun findAll(): List<AdminAccount> = dsl.selectFrom(ADMIN_ACCOUNTS).orderBy(ADMIN_ACCOUNTS.ID).fetch(::toAdminAccount)
 
     /** 이메일 unique 제약에 부딪히면 ON CONFLICT DO NOTHING으로 행 없이 끝나므로, 동시 추가에서도 거래를 깨지 않고 null을 돌려준다. */
     override fun insertIfAbsent(
@@ -38,7 +38,7 @@ class AdminAccountPersistenceAdapter(
             .doNothing()
             .returning()
             .fetchOne()
-            ?.let(::toAccount)
+            ?.let(::toAdminAccount)
 
     /**
      * 대상 행과 사용 중인 최고 관리자 행을 한 문장에서 id 순서로 FOR UPDATE 잠근다.
@@ -56,7 +56,7 @@ class AdminAccountPersistenceAdapter(
                 ),
             ).orderBy(ADMIN_ACCOUNTS.ID)
             .forUpdate()
-            .fetch(::toAccount)
+            .fetch(::toAdminAccount)
 
     override fun update(
         adminAccountId: Long,
@@ -72,7 +72,7 @@ class AdminAccountPersistenceAdapter(
             .where(ADMIN_ACCOUNTS.ID.eq(adminAccountId))
             .returning()
             .fetchOne()
-            ?.let(::toAccount)
+            ?.let(::toAdminAccount)
             ?: error("잠근 관리자 계정을 갱신하지 못했습니다. adminAccountId=$adminAccountId")
 
     override fun appendEvent(
@@ -91,15 +91,16 @@ class AdminAccountPersistenceAdapter(
             .set(ADMIN_ACCOUNT_EVENTS.OCCURRED_AT, now)
             .execute()
     }
-
-    private fun toAccount(record: AdminAccountsRecord): AdminAccount =
-        AdminAccount(
-            id = requireNotNull(record.id),
-            email = requireNotNull(record.email),
-            role = AdminRole.valueOf(requireNotNull(record.role)),
-            status = AdminAccountStatus.valueOf(requireNotNull(record.status)),
-            createdBy = requireNotNull(record.createdBy),
-            createdAt = requireNotNull(record.createdAt),
-            updatedAt = requireNotNull(record.updatedAt),
-        )
 }
+
+/** 관리자 계정 행을 도메인 계정으로 바꾼다. 관리자 세션 조회도 같은 변환을 쓴다. */
+internal fun toAdminAccount(record: AdminAccountsRecord): AdminAccount =
+    AdminAccount(
+        id = requireNotNull(record.id),
+        email = requireNotNull(record.email),
+        role = AdminRole.valueOf(requireNotNull(record.role)),
+        status = AdminAccountStatus.valueOf(requireNotNull(record.status)),
+        createdBy = requireNotNull(record.createdBy),
+        createdAt = requireNotNull(record.createdAt),
+        updatedAt = requireNotNull(record.updatedAt),
+    )
