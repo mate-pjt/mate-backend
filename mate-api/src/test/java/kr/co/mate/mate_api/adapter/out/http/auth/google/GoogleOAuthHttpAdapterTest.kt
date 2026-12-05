@@ -15,7 +15,9 @@ import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.test.web.client.MockRestServiceServer
+import org.springframework.test.web.client.match.MockRestRequestMatchers.content
 import org.springframework.test.web.client.match.MockRestRequestMatchers.method
 import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
 import org.springframework.test.web.client.response.MockRestResponseCreators.withStatus
@@ -42,6 +44,7 @@ class GoogleOAuthHttpAdapterTest {
                 "nonce=nonce-value",
                 "code_challenge=challenge-value",
                 "code_challenge_method=S256",
+                "redirect_uri=http://localhost:8080/api/v1/auth/oauth/google/callback",
             ).doesNotContain("google-secret")
     }
 
@@ -52,7 +55,9 @@ class GoogleOAuthHttpAdapterTest {
         server
             .expect(requestTo(TOKEN_URI))
             .andExpect(method(HttpMethod.POST))
-            .andRespond(withSuccess("{\"id_token\":\"signed-id-token\"}", org.springframework.http.MediaType.APPLICATION_JSON))
+            // 명령에 redirectUri가 없으면 사용자 로그인 콜백 설정값을 그대로 쓴다.
+            .andExpect(content().formDataContains(mapOf("redirect_uri" to "http://localhost:8080/api/v1/auth/oauth/google/callback")))
+            .andRespond(withSuccess("{\"id_token\":\"signed-id-token\"}", MediaType.APPLICATION_JSON))
         val verifier = mock(GoogleIdTokenVerifier::class.java)
         val expected = GoogleOAuthIdentity(SocialSubject.of("google-subject"), null, null, null)
         `when`(verifier.verify("signed-id-token", "nonce-digest")).thenReturn(expected)
@@ -67,10 +72,32 @@ class GoogleOAuthHttpAdapterTest {
     }
 
     @Test
+    fun `admin redirect URI in the command replaces the user callback for both authorization and token exchange`() {
+        val adminCallback = URI("https://admin.mate.example/api/v1/admin/auth/google/callback")
+        val authorizationUri =
+            GoogleOAuthHttpAdapter(RestClient.create(), mock(GoogleIdTokenVerifier::class.java), properties())
+                .buildAuthorizationUri(GoogleAuthorizationUriCommand("state-value", "nonce-value", "challenge-value", adminCallback))
+        assertThat(authorizationUri.query).contains("redirect_uri=$adminCallback")
+
+        val builder = RestClient.builder()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        server
+            .expect(requestTo(TOKEN_URI))
+            .andExpect(content().formDataContains(mapOf("redirect_uri" to adminCallback.toString())))
+            .andRespond(withSuccess("{\"id_token\":\"signed-id-token\"}", MediaType.APPLICATION_JSON))
+        val verifier = mock(GoogleIdTokenVerifier::class.java)
+        `when`(verifier.verify("signed-id-token", "nonce-digest")).thenReturn(GoogleOAuthIdentity(SocialSubject.of("s"), null, null, null))
+
+        GoogleOAuthHttpAdapter(builder.build(), verifier, properties())
+            .exchangeAndVerify(GoogleCodeExchangeCommand("code", "P".repeat(43), "nonce-digest", adminCallback))
+        server.verify()
+    }
+
+    @Test
     fun `missing id token is rejected before verifier invocation`() {
         val builder = RestClient.builder()
         val server = MockRestServiceServer.bindTo(builder).build()
-        server.expect(requestTo(TOKEN_URI)).andRespond(withSuccess("{}", org.springframework.http.MediaType.APPLICATION_JSON))
+        server.expect(requestTo(TOKEN_URI)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON))
 
         assertThatThrownBy {
             GoogleOAuthHttpAdapter(builder.build(), mock(GoogleIdTokenVerifier::class.java), properties())

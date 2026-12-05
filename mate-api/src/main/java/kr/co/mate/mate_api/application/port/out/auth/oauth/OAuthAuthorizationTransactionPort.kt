@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.auth.oauth
 
+import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationPurpose
 import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationStatus
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import java.time.OffsetDateTime
@@ -74,9 +75,12 @@ class OAuthAuthorizationInsertCommand(
     val returnOrigin: String,
     val issuedAt: OffsetDateTime,
     val expiresAt: OffsetDateTime,
+    /** 사용자 로그인인지 관리자 로그인인지. 콜백은 같은 목적의 시도만 처리한다. */
+    val purpose: OAuthAuthorizationPurpose = OAuthAuthorizationPurpose.USER_LOGIN,
 ) {
     /** 저장용 검증값과 암호문을 문자열 출력에서 숨긴다. */
-    override fun toString(): String = "OAuthAuthorizationInsertCommand(id=$id, provider=$provider, returnTo=$returnTo, secrets=[REDACTED])"
+    override fun toString(): String =
+        "OAuthAuthorizationInsertCommand(id=$id, provider=$provider, purpose=$purpose, returnTo=$returnTo, secrets=[REDACTED])"
 }
 
 /** 저장된 OAuth 요청의 상태와 callback 확정에 필요한 최소값이다. */
@@ -101,6 +105,8 @@ class OAuthAuthorizationRecord(
     val sessionCompletionExpiresAt: OffsetDateTime? = null,
     /** 세션 발급까지 소비한 시각. null이면 아직 세션 완료 요청을 소비하지 않았다. */
     val sessionCompletedAt: OffsetDateTime? = null,
+    /** 시도를 만든 로그인 종류. 이 값이 생기기 전에 만든 시도는 사용자 로그인이다. */
+    val purpose: OAuthAuthorizationPurpose = OAuthAuthorizationPurpose.USER_LOGIN,
 ) {
     /** 검증값과 PKCE 암호문이 record logging에 포함되지 않게 한다. */
     override fun toString(): String =
