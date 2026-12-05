@@ -25,16 +25,16 @@ PR은 독립적으로 merge, test, review, revert 가능한 최소 단위다. �
 
 ## PR 크기
 
-사용자가 PR 코드를 직접 읽을 수 있도록 PR 하나의 변경량을 제한한다.
+사용자가 PR 코드를 직접 읽을 수 있도록 PR 하나의 제품 코드 변경량을 제한한다.
 
-| `pr_type` | 상한(추가한 줄) |
+| `pr_type` | 상한(제품 코드 추가 줄) |
 | --- | --- |
 | `feature`, `fix` | 약 1,000줄 |
 | `refactor`, `harness`, `docs` | 약 400줄 |
 
-- 삭제 줄, 생성 파일(`swagger-readonly/*.json`, lock 파일), 통째로 삭제한 파일은 세지 않는다.
+- 삭제 줄, 테스트 코드(`src/test/**`, `tests/**`, `*Test.kt`, `*.test.mjs`·`*.spec.ts`, 하네스 `*-test` 스크립트), 생성 파일(`swagger-readonly/*.json`, lock 파일), 통째로 삭제한 파일은 세지 않는다.
 - 넘으면 각각 단독 merge 가능한 PR로 나눈다. 앞 PR이 merge된 뒤 다음 PR을 origin/dev에서 시작한다.
-- 나눌 수 없으면 plan에 `size_exception: <이유>`를 적고 PR 본문 첫 줄에 같은 이유를 밝힌다.
+- 나눌 수 없으면 사용자에게 묻는다. 승인받으면 plan에 `size_exception: <이유>`와 `size_exception_approved_by: <사용자 승인 링크 https://...>`를 적고 PR 본문 첫 줄에 이유와 링크를 밝힌다. 승인 링크가 없으면 guard가 commit을 막는다.
 - `.agents/bin/workflow guard commit`이 이 상한을 검사한다.
 
 ## Machine-wide Gradle gate
@@ -69,6 +69,7 @@ PR은 독립적으로 merge, test, review, revert 가능한 최소 단위다. �
 plane_issue: MATEP-n            # 또는 task_key: TASK-YYYYMMDD-slug
 pr_type: feature                # feature | fix | refactor | harness | docs (생략하면 플레이북 기준)
 size_exception:                 # 상한을 넘길 때만 이유
+size_exception_approved_by:     # 예외를 승인한 사용자 링크(https://...)
 ```
 
 4. 마지막은 pstack의 Opening a PR이다. commit 전 `.agents/bin/workflow guard commit`을 통과한다. PR 본문은 pstack의 영문 제목 대신 `.github/pull_request_template.md` 틀(왜 바꿨나요 / 무엇이 바뀌나요 / 바뀌지 않는 것 / 확인한 방법 / 화면 증거 / 조심할 점)로, 짧은 문장과 항목으로 나눠 읽기 쉽게 채운다.
@@ -111,6 +112,6 @@ Mate 전용 스킬은 `.agents/skills/`에 있다(API 설계, Mate 규칙 점검
 | 계층 의존 방향 중 `ArchitectureTest`에 규칙이 있는 방향(input adapter ↛ 출력 쪽, service ↛ adapter·jOOQ, adapter·port ↛ application.service 등). input adapter ↛ 출력 쪽과 adapter·port ↛ service는 지금 있는 위반을 얼려 두고 새 위반만 실패하고, 나머지는 예외 없이 실패한다. 나머지 방향은 아직 검사 없음 | `ArchitectureTest` (CI) |
 | 코드 안에 패키지 전체 경로를 쓰지 않고 import한다(이름이 겹치면 import 별칭). 일괄 정리는 `.agents/bin/fqn-to-imports` | `SourceConventionTest` (CI) |
 | 코드 포맷 | ktlint (CI) |
-| PR 크기 상한, branch·key 일치, 화면 증거 | `.agents/bin/workflow guard commit` |
+| PR 크기 상한과 예외 승인 링크, branch·key 일치, 화면 증거 | `.agents/bin/workflow guard commit` |
 | Backend Gradle은 한 번에 하나 | `.agents/bin/gradle-safe` (flock) |
 | 입력 adapter는 조회·핵심 분기를 application service로 넘긴다 | 없음(판단 필요) — AI 리뷰 |
