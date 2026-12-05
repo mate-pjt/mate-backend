@@ -43,6 +43,7 @@ import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignReques
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.time.Clock
+import java.time.Duration
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -207,6 +208,41 @@ class CompanyDocumentS3Gateway(
                 signed.url().toExternalForm(),
                 OffsetDateTime.now(clock).plus(command.signatureDuration),
             )
+        } catch (exception: SdkException) {
+            throw MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
+        }
+    }
+
+    /**
+     * 영구 보관 위치의 파일 하나를 화면에 바로 보여 줄 수 있도록 version 없이 GET URL을 서명한다.
+     * key마다 복사 ID가 붙어 덮어쓰이지 않으므로 version을 지정하지 않아도 같은 파일을 가리킨다.
+     *
+     * @param location 영구 보관 위치(`managed/company-documents/`)의 bucket·key
+     * @param signatureDuration URL 수명
+     * @return 서명한 GET URL
+     */
+    fun createViewUrl(
+        location: CompanyDocumentStorageLocation,
+        signatureDuration: Duration,
+    ): String {
+        if (!location.key.startsWith(MANAGED_PREFIX)) throw MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
+        try {
+            val request =
+                GetObjectRequest
+                    .builder()
+                    .bucket(location.bucket)
+                    .key(location.key)
+                    .responseCacheControl("private,no-store")
+                    .build()
+            return presigner
+                .presignGetObject(
+                    GetObjectPresignRequest
+                        .builder()
+                        .signatureDuration(signatureDuration)
+                        .getObjectRequest(request)
+                        .build(),
+                ).url()
+                .toExternalForm()
         } catch (exception: SdkException) {
             throw MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
         }
