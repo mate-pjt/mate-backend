@@ -12,7 +12,6 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.web.filter.OncePerRequestFilter
-import org.springframework.web.util.UrlPathHelper
 import java.nio.charset.StandardCharsets
 
 /**
@@ -24,9 +23,11 @@ import java.nio.charset.StandardCharsets
 class InternalApiTokenFilter(
     private val properties: InternalApiProperties,
 ) : OncePerRequestFilter() {
+    /** 내부 API가 아니거나, 관리자 로그인·로그아웃 경로이거나, 관리자 세션 filter가 맡는 요청은 검사하지 않는다. */
     override fun shouldNotFilter(request: HttpServletRequest): Boolean {
-        val path = request.decodedPath()
-        return path != INTERNAL_MAIL_HEALTH_PATH && INTERNAL_API_PATH_PREFIXES.none(path::startsWith)
+        val path = AdminApiPath.of(request)
+        val internalPath = path == INTERNAL_MAIL_HEALTH_PATH || INTERNAL_API_PATH_PREFIXES.any(path::startsWith)
+        return !internalPath || AdminApiPath.isAdminAuth(path) || AdminSessionFilter.handles(request)
     }
 
     override fun doFilterInternal(
@@ -35,8 +36,8 @@ class InternalApiTokenFilter(
         filterChain: FilterChain,
     ) {
         val configuredToken = properties.ingestionToken.trim()
-        val path = request.decodedPath()
-        val requiresConfiguredToken = path == INTERNAL_MAIL_HEALTH_PATH || path.isAdminAccountPath()
+        val path = AdminApiPath.of(request)
+        val requiresConfiguredToken = path == INTERNAL_MAIL_HEALTH_PATH || AdminApiPath.isAdminAccount(path)
 
         // 외부 노출될 수 있는 mail health와 관리자 계정 관리는 optional local 내부 API와 달리 항상 실제 설정 token을 요구한다.
         if (!requiresConfiguredToken && configuredToken.isBlank() && !properties.tokenRequired) {
@@ -66,14 +67,6 @@ class InternalApiTokenFilter(
             )
         SecurityContextHolder.setContext(context)
     }
-
-    /**
-     * 컨트롤러 매칭과 같은 기준으로 경로를 본다. 퍼센트 인코딩(예: %61dmin-accounts)과 세미콜론 덧붙임을 풀어,
-     * 필터에서는 다른 경로로 보이고 컨트롤러에서는 같은 경로로 보이는 틈을 막는다.
-     */
-    private fun HttpServletRequest.decodedPath(): String = UrlPathHelper.defaultInstance.getPathWithinApplication(this)
-
-    private fun String.isAdminAccountPath(): Boolean = this == ADMIN_ACCOUNT_PATH || startsWith("$ADMIN_ACCOUNT_PATH/")
 
     private fun HttpServletRequest.extractBearerToken(): String? =
         getHeader(HttpHeaders.AUTHORIZATION)
@@ -106,7 +99,6 @@ class InternalApiTokenFilter(
     companion object {
         const val INTERNAL_API_AUTHORITY = "ROLE_INTERNAL_API"
         private val INTERNAL_API_PATH_PREFIXES = listOf("/internal/", "/api/v1/admin/")
-        private const val ADMIN_ACCOUNT_PATH = "/api/v1/admin/admin-accounts"
         private const val INTERNAL_API_PRINCIPAL = "internal-api"
         private const val BEARER_PREFIX = "Bearer "
     }
