@@ -193,13 +193,11 @@ class AdminAuthController(
         val flowId = runCatching { UUID.fromString(flowText) }.getOrNull()?.takeIf { it.toString() == flowText }
         return if (flowId != null && BINDING_PATTERN.matches(binding)) mapOf(flowId to binding) else emptyMap()
     }
-
-    private companion object {
-        const val ATTEMPT_COOKIE = "mate_admin_oauth_attempt"
-        const val ATTEMPT_COOKIE_PATH = "/api/v1/admin/auth/google"
-        const val LOGIN_PATH = "/login"
-
-        // 서버가 만든 32바이트 난수를 패딩 없는 Base64 URL로 표현하면 43자다.
-        val BINDING_PATTERN = Regex("[A-Za-z0-9_-]{43}")
-    }
 }
+
+private const val ATTEMPT_COOKIE = "mate_admin_oauth_attempt"
+private const val ATTEMPT_COOKIE_PATH = "/api/v1/admin/auth/google"
+private const val LOGIN_PATH = "/login"
+
+// 서버가 만든 32바이트 난수를 패딩 없는 Base64 URL로 표현하면 43자다.
+private val BINDING_PATTERN = Regex("[A-Za-z0-9_-]{43}")

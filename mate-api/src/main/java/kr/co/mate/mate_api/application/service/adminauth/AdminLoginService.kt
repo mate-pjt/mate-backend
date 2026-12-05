@@ -129,17 +129,15 @@ class AdminLoginService(
     /** 화면에 알려도 되는 OAuth 오류만 그대로 두고, 나머지는 하나의 실패 코드로 줄인다. */
     private fun MateException.toPublicError(): ErrorCode =
         errorCode.takeIf { it in PUBLIC_ERRORS } ?: AuthenticationErrorCode.OAUTH_CALLBACK_FAILED
-
-    private companion object {
-        val log = LoggerFactory.getLogger(AdminLoginService::class.java)
-
-        const val ADMIN_HOME = "/"
-        val PUBLIC_ERRORS: Set<ErrorCode> =
-            setOf(
-                AuthenticationErrorCode.OAUTH_REQUEST_INVALID,
-                AuthenticationErrorCode.OAUTH_REQUEST_EXPIRED,
-                AuthenticationErrorCode.OAUTH_AUTHORIZATION_DECLINED,
-                AuthenticationErrorCode.OAUTH_PROVIDER_UNAVAILABLE,
-            )
-    }
 }
+
+private val log = LoggerFactory.getLogger(AdminLoginService::class.java)
+
+private const val ADMIN_HOME = "/"
+private val PUBLIC_ERRORS: Set<ErrorCode> =
+    setOf(
+        AuthenticationErrorCode.OAUTH_REQUEST_INVALID,
+        AuthenticationErrorCode.OAUTH_REQUEST_EXPIRED,
+        AuthenticationErrorCode.OAUTH_AUTHORIZATION_DECLINED,
+        AuthenticationErrorCode.OAUTH_PROVIDER_UNAVAILABLE,
+    )
