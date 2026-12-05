@@ -3,7 +3,7 @@
 pstack feature 플레이북의 단계 사이에 아래를 끼워 넣는다. 1·2번은 코드를 쓰기 전에 끝낸다.
 
 1. 추적과 설계: 이미 있는 기능인지, 요청이 코드와 맞는지 먼저 본다. 바뀌는 계층(migration, domain, service, adapter, API·Swagger, 화면)을 적고 `architect`로 모양 두 개를 비교해 하나를 고른다. API가 있으면 `.agents/skills/api-design-principles/SKILL.md`로 요청·응답·오류를 먼저 정한다.
-2. PR 나누기: 예상 제품 코드 추가 줄이 약 700줄을 넘거나 두 계층 이상에 걸치면 `.agents/bin/workflow multi-phase-plan`으로 PR 목록을 먼저 쓴다. 결과는 Plane 이슈 댓글과 plan의 `split:`에 남긴다. 한 PR이면 `split: single (예상 N줄)`.
+2. PR 나누기: 예상 제품 코드 추가 줄이 약 700줄을 넘거나 두 계층 이상에 걸치면 `.agents/bin/workflow multi-phase-plan`으로 PR 목록을 먼저 쓰고, 구현 전에 `.agents/bin/workflow feature`를 다시 연다(guard는 코드 플레이북에서만 돈다). 결과는 Plane 이슈 댓글과 plan의 `split:`에 남긴다. 한 PR이면 `split: single (예상 N줄)`.
    - 나누는 단위는 계층이 아니라 사용자에게 보이는 단위(엔드포인트·유스케이스 하나와 그 테스트)다.
    - 승인된 이슈 안의 나누기는 사용자 답을 기다리지 않는다.
    - 상한(테스트 제외 1,000줄)을 넘길 수밖에 없으면 이유를 사용자에게 묻고, 승인 링크를 `size_exception_approved_by:`에 적는다. 승인이 없으면 guard가 commit을 막는다.
