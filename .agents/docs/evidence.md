@@ -28,6 +28,36 @@
 
 화면으로 보여 줄 수 없는 변경이면 `mode: unavailable`로 사유와 대체 검증을 남기고 PR 본문에 화면 미검증을 밝힌다. 하네스·문서 변경은 `unavailable`이 기본이다.
 
+## API 문서 화면
+
+API를 바꾼 PR은 바뀐 API마다 이 PR 코드의 Swagger 문서 화면을 캡처해 증거로 남긴다. 테스트 서버 Swagger는 dev merge·배포 뒤에야 바뀌므로 보조로만 쓴다.
+
+1. 이 PR worktree root에서 `AppReferenceController.render`와 같은 치환으로 페이지를 만든다. 사용자 API는 `app`, 관리자 API는 `admin`을 넘긴다.
+
+```bash
+python3 - build/reports/evidence/<key>/swagger-app.html app <<'EOF'
+import sys
+from pathlib import Path
+out, kind = sys.argv[1], sys.argv[2]
+d = Path("mate-api/src/main/resources/swagger-readonly")
+guides = (d / "screen-guides.json").read_text() if kind == "app" else "null"
+html = (d / "reader.html").read_text().replace("@@GUIDES@@", guides.replace("<", "\\u003c")).replace("@@SPEC@@", (d / f"{kind}.json").read_text().replace("<", "\\u003c"))
+Path(out).parent.mkdir(parents=True, exist_ok=True); Path(out).write_text(html)
+EOF
+```
+
+2. `#api/<소문자 method>/<encodeURIComponent(경로)>`로 열어 캡처한다.
+
+```bash
+google-chrome --headless=new --no-sandbox --window-size=1280,1800 \
+  --screenshot=build/reports/evidence/<key>/swagger-correction-rounds.png \
+  "file://$PWD/build/reports/evidence/<key>/swagger-app.html#api/get/%2Fapi%2Fv1%2Fbid-notices%2F%7BbidNoticeId%7D%2Fcorrection-rounds"
+```
+
+3. PNG를 직접 열어 API 제목과 method·경로가 맞는지 본다.
+4. `.agents/bin/evidence-upload <key> <png>`로 올리고, 링크를 PR `## 화면 증거`와 manifest `artifacts`에 넣는다.
+5. 보조 링크: `https://api-test.mate-bid.com/swagger-ui/index.html#api/...`(관리자 API는 `/api/v1/admin/swagger/index.html#api/...`).
+
 ## 도구 준비 (mate-dev에 한 번)
 
 - `rclone`(`~/.local/bin`)과 Drive remote `mate-evidence:`(scope `drive.file`).

@@ -26,6 +26,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / ".agents/bin").mkdir(parents=True)
     for name in ("workflow", "pr-size.py", "pr-evidence.py", "evidence-upload"):
         shutil.copy2(SRC / ".agents/bin" / name, repo / ".agents/bin" / name)
+    shutil.copytree(SRC / ".agents/playbooks", repo / ".agents/playbooks")
     (repo / "src").mkdir()
     (repo / "src/App.kt").write_text("fun main() {}\n")
     (repo / "src/Legacy.kt").write_text("val old = 0\n" * 600)
@@ -64,6 +65,17 @@ with tempfile.TemporaryDirectory() as tmp:
     call("check")
     call("deliver", ok=False)  # 없는 플레이북 이름은 거절한다.
 
+    # 시작하면 그 type의 Mate 체크리스트 전문을 출력하고, 체크리스트 파일이 없으면 시작하지 않는다.
+    def heading(name):
+        return (repo / ".agents/playbooks" / f"{name}.md").read_text().splitlines()[0]
+    for name in ("feature", "bug-fix", "refactoring", "perf-issue", "investigation", "multi-phase-plan", "harness-maintenance"):
+        assert heading(name) in call(name).stdout, name
+    out = call("feature").stdout
+    assert out.index("PR 나누기") < out.index("구현") and "split:" in out, out  # plan이 없으면 plan 틀도 출력
+    (repo / ".agents/playbooks/feature.md").rename(tmp / "feature.md")
+    call("feature", ok=False)
+    (tmp / "feature.md").rename(repo / ".agents/playbooks/feature.md")
+
     # 코드 플레이북은 plan key와 branch key가 같아야 한다.
     call("feature")
     call("check", ok=False)
@@ -76,7 +88,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "src/Feature.kt").write_text("val x = 1\n" * 50)
     call("guard", "commit", ok=False)
     write_evidence()
-    call("guard", "commit")
+    assert heading("opening-a-pr") in call("guard", "commit").stdout  # guard를 통과하면 PR 체크리스트를 출력
     (repo / "src/Feature.kt").write_text("val x = 2\n" * 50)
     call("guard", "commit", ok=False)
 
@@ -213,4 +225,4 @@ elif cmd == "lsjson":
     assert bad.returncode != 0
 
 subprocess.run([sys.executable, "-B", str(SRC / ".agents/bin/pr-evidence-test.py")], check=True)
-print("Workflow regressions passed: playbooks, plan/branch key, PR size limits and approval links, evidence checks and Drive upload.")
+print("Workflow regressions passed: playbooks and Mate checklists, plan/branch key, PR size limits and approval links, evidence checks and Drive upload.")
