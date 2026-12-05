@@ -89,6 +89,10 @@ with tempfile.TemporaryDirectory() as tmp:
     plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
                     "size_exception_approved_by: slack에서 승인함\n")
     call("guard", "commit", ok=False)
+    # 호스트가 없는 https:// 만으로는 승인 링크가 아니다.
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
+                    "size_exception_approved_by: https://\n")
+    call("guard", "commit", ok=False)
     # 링크 안의 '#'(공백 없음)은 plan 주석으로 지워지지 않는다.
     plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
                     "size_exception_approved_by: https://github.com/mate-pjt/mate-backend/pull/172#issuecomment-1\n")
@@ -107,7 +111,6 @@ with tempfile.TemporaryDirectory() as tmp:
         shutil.rmtree(repo / name)
     (repo / "src/FeatureTest.kt").unlink()
     (repo / ".agents/bin/sample-test.py").unlink()
-    (repo / "src/Feature.kt").write_text("val x = 1\n" * 1001)
     plan.write_text("task_key: TASK-20261201-sample\npr_type: refactor\n")
     (repo / "src/Feature.kt").write_text("val x = 1\n" * 401)
     write_evidence()

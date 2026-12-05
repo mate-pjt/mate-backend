@@ -4,6 +4,7 @@ import argparse
 import re
 import subprocess
 import sys
+import urllib.parse
 
 LIMITS = {"feature": 1000, "fix": 1000, "refactor": 400, "harness": 400, "docs": 400}
 # 사람이 읽지 않는 생성물·lock 파일과 외부 원본(.agents/pstack, UPSTREAM.md 참고)은 리뷰 분량에서 뺀다.
@@ -48,6 +49,12 @@ def changed_lines(root, base):
     return total, counted
 
 
+def approval_link(value: str) -> bool:
+    """사용자 승인 링크는 https 주소이고 호스트가 있어야 한다."""
+    parsed = urllib.parse.urlparse(value.strip())
+    return parsed.scheme == "https" and bool(parsed.netloc) and " " not in value.strip()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--root", required=True)
@@ -66,7 +73,7 @@ def main():
         return 0
     top = ", ".join(f"{path} {n}" for path, n in sorted(counted, key=lambda x: -x[1])[:5])
     # 상한 완화는 사용자 결정이다. 이유만으로는 통과하지 않고 사용자 승인 링크가 있어야 한다.
-    if a.exception.strip() and a.approval.strip().startswith("https://"):
+    if a.exception.strip() and approval_link(a.approval):
         print(f"PR size EXCEPTION: {total} lines > {limit} ({a.type}). Reason: {a.exception.strip()}. "
               f"Approved by: {a.approval.strip()}. Largest: {top}")
         return 0
