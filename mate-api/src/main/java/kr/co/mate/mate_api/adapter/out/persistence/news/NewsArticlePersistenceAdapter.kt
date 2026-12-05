@@ -1,7 +1,10 @@
 package kr.co.mate.mate_api.adapter.out.persistence.news
 
+import kr.co.mate.mate_api.application.port.input.news.AdminNewsListPage
+import kr.co.mate.mate_api.application.port.input.news.AdminNewsListQuery
 import kr.co.mate.mate_api.application.port.input.news.NewsDraft
 import kr.co.mate.mate_api.application.port.out.news.NewsArticlePort
+import kr.co.mate.mate_api.domain.news.AdminNewsListItem
 import kr.co.mate.mate_api.domain.news.NewsArticle
 import kr.co.mate.mate_api.domain.news.NewsCategory
 import kr.co.mate.mate_api.domain.news.NewsCursor
@@ -49,6 +52,43 @@ class NewsArticlePersistenceAdapter(
                     requireNotNull(row.get("first_published_at", OffsetDateTime::class.java)),
                 )
             }
+    }
+
+    override fun listForAdmin(query: AdminNewsListQuery): AdminNewsListPage {
+        // 상태와 분류는 문자열에 합치지 않고 바인딩한다. 전체 건수와 페이지는 같은 조건으로 따로 읽고 본문은 읽지 않는다.
+        val conditions = mutableListOf<String>()
+        val args = mutableListOf<Any>()
+        if (query.status != null) {
+            conditions.add("status = ?")
+            args.add(query.status.name)
+        }
+        if (query.category != null) {
+            conditions.add("category = ?")
+            args.add(query.category.name)
+        }
+        val where = if (conditions.isEmpty()) "" else " WHERE " + conditions.joinToString(" AND ")
+        val total = (dsl.fetchValue("SELECT count(*) FROM mate_news_articles$where", *args.toTypedArray()) as Number).toLong()
+        // OFFSET은 Long으로 계산해 page와 size를 곱해도 넘치지 않게 한다.
+        val items =
+            dsl
+                .fetch(
+                    "SELECT id, category, title, summary, status, first_published_at, published_at, unpublished_at, updated_at " +
+                        "FROM mate_news_articles$where ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
+                    *(args + listOf(query.size, query.page.toLong() * query.size)).toTypedArray(),
+                ).map { row ->
+                    AdminNewsListItem(
+                        id = requireNotNull(row.get("id", Long::class.javaObjectType)),
+                        category = NewsCategory.valueOf(requireNotNull(row.get("category", String::class.java))),
+                        title = requireNotNull(row.get("title", String::class.java)),
+                        summary = requireNotNull(row.get("summary", String::class.java)),
+                        status = NewsStatus.valueOf(requireNotNull(row.get("status", String::class.java))),
+                        firstPublishedAt = row.get("first_published_at", OffsetDateTime::class.java),
+                        publishedAt = row.get("published_at", OffsetDateTime::class.java),
+                        unpublishedAt = row.get("unpublished_at", OffsetDateTime::class.java),
+                        updatedAt = requireNotNull(row.get("updated_at", OffsetDateTime::class.java)),
+                    )
+                }
+        return AdminNewsListPage(items, query.page, query.size, total)
     }
 
     override fun find(

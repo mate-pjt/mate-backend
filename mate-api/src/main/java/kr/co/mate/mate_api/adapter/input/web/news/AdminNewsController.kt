@@ -3,16 +3,22 @@ package kr.co.mate.mate_api.adapter.input.web.news
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
+import jakarta.validation.Valid
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
+import kr.co.mate.mate_api.application.port.input.news.AdminNewsListQuery
 import kr.co.mate.mate_api.application.port.input.news.NewsActor
 import kr.co.mate.mate_api.application.port.input.news.NewsDraft
 import kr.co.mate.mate_api.application.port.input.news.NewsWriteUseCase
 import kr.co.mate.mate_api.domain.news.NewsCategory
 import kr.co.mate.mate_api.domain.news.NewsContent
+import kr.co.mate.mate_api.domain.news.NewsStatus
 import kr.co.mate.mate_api.global.common.CommonResponse
 import kr.co.mate.mate_api.global.config.properties.InternalApiProperties
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.security.AdminRequestActorResolver
+import org.springdoc.core.annotations.ParameterObject
 import org.springframework.http.CacheControl
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.Authentication
@@ -25,6 +31,17 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import java.net.URI
+
+/** 관리자 목록의 필터와 페이지 조건을 받는다. status나 category를 생략하면 그 조건으로 거르지 않는다. */
+data class AdminNewsListRequest(
+    val status: NewsStatus? = null,
+    val category: NewsCategory? = null,
+    @field:Min(0)
+    val page: Int = AdminNewsListQuery.DEFAULT_PAGE,
+    @field:Min(1)
+    @field:Max(AdminNewsListQuery.MAX_SIZE.toLong())
+    val size: Int = AdminNewsListQuery.DEFAULT_SIZE,
+)
 
 /** 새 글의 분류, 제목, 한 줄 요약, 마크다운 본문을 받는다. body는 CommonMark 원문이며 raw HTML은 허용하지 않는다. 작성자를 받지 않는다. */
 data class NewsDraftRequest(
@@ -68,6 +85,25 @@ class AdminNewsController(
     fun requireConfiguredAuthentication() {
         if (internalApi.ingestionToken.isBlank()) throw MateException(GlobalErrorCode.UNAUTHORIZED)
     }
+
+    /**
+     * 관리자 목록 화면에 초안·발행·게시 중단 글을 함께 내려준다. 응답은 캐시하지 않는다.
+     * @param request 상태·분류 필터와 페이지 조건. 형식이 틀리거나 범위를 벗어나면 400 C001이다.
+     * @return 최근 수정 순 한 페이지와 전체 건수
+     */
+    @Operation(
+        summary = "관리자 메이트 소식 목록",
+        description =
+            "초안·발행·게시 중단 글을 모두 최근 수정 순(updatedAt 역순, 같으면 id 역순)으로 조회합니다. " +
+                "status와 category로 좁힐 수 있습니다. page는 0부터, size는 1~100(기본 20)입니다. 본문은 상세에서 읽습니다.",
+    )
+    @ApiResponse(responseCode = "200", description = "관리자 소식 목록 한 페이지와 전체 건수")
+    @ApiResponse(responseCode = "400", description = "지원하지 않는 status·category 값 또는 page·size 범위 오류(C001)")
+    @GetMapping
+    fun list(
+        @Valid @ParameterObject @ModelAttribute request: AdminNewsListRequest,
+    ): ResponseEntity<CommonResponse<AdminNewsListResponse>> =
+        ok(news.listForAdmin(AdminNewsListQuery(request.status, request.category, request.page, request.size)).toResponse())
 
     /**
      * 초안을 만든 뒤 수정 화면에서 사용할 URL과 저장 상태를 내려준다.
@@ -185,6 +221,6 @@ class AdminNewsController(
     private fun actor(authentication: Authentication): NewsActor =
         actors.resolve(authentication).let { NewsActor(it.principal, it.operatorId) }
 
-    private fun ok(response: AdminNewsResponse): ResponseEntity<CommonResponse<AdminNewsResponse>> =
+    private fun <T> ok(response: T): ResponseEntity<CommonResponse<T>> =
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(CommonResponse.success(response))
 }
