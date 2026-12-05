@@ -12,7 +12,7 @@ class AccountBidNoticeAlertPersistenceBoundaryTest {
     @Test
     fun `lifecycle mutation boundary depends only on DSL and exposes no managed list query`() {
         assertThat(AccountBidNoticeAlertLifecyclePort::class.java.declaredMethods.map { it.name })
-            .containsExactlyInAnyOrder("activate", "deactivate", "find")
+            .containsExactlyInAnyOrder("activate", "deactivate", "deactivateAll", "find")
         assertThat(AccountBidNoticeAlertLifecyclePersistenceAdapter::class.java.interfaces)
             .containsExactly(AccountBidNoticeAlertLifecyclePort::class.java)
         assertThat(
@@ -26,7 +26,7 @@ class AccountBidNoticeAlertPersistenceBoundaryTest {
     @Test
     fun `managed list query boundary owns classification dependencies separately`() {
         assertThat(AccountBidNoticeAlertManagedListQueryPort::class.java.declaredMethods.map { it.name })
-            .containsExactly("findPage")
+            .containsExactlyInAnyOrder("findPage", "countByCategory")
         assertThat(AccountBidNoticeAlertManagedListQueryPersistenceAdapter::class.java.interfaces)
             .containsExactly(AccountBidNoticeAlertManagedListQueryPort::class.java)
         assertThat(
