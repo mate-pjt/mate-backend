@@ -71,6 +71,19 @@ data class NewsListItem(
     val publishedAt: OffsetDateTime,
 )
 
+/** 관리자 목록의 한 행. 본문과 처리 주체는 읽지 않고, 아직 발행하지 않았거나 내리지 않은 글의 시각은 null이다. */
+data class AdminNewsListItem(
+    val id: Long,
+    val category: NewsCategory,
+    val title: String,
+    val summary: String,
+    val status: NewsStatus,
+    val firstPublishedAt: OffsetDateTime?,
+    val publishedAt: OffsetDateTime?,
+    val unpublishedAt: OffsetDateTime?,
+    val updatedAt: OffsetDateTime,
+)
+
 /** 페이지를 자르는 최초 발행 시각과 같은 시각의 글을 순서대로 읽기 위한 ID다. */
 data class NewsCursor(
     val publishedAt: OffsetDateTime,

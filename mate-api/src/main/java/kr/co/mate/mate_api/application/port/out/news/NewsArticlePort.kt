@@ -1,5 +1,7 @@
 package kr.co.mate.mate_api.application.port.out.news
 
+import kr.co.mate.mate_api.application.port.input.news.AdminNewsListPage
+import kr.co.mate.mate_api.application.port.input.news.AdminNewsListQuery
 import kr.co.mate.mate_api.application.port.input.news.NewsDraft
 import kr.co.mate.mate_api.domain.news.NewsArticle
 import kr.co.mate.mate_api.domain.news.NewsCategory
@@ -22,6 +24,13 @@ interface NewsArticlePort {
         after: NewsCursor?,
         limit: Int,
     ): List<NewsListItem>
+
+    /**
+     * 공개 여부와 관계없이 조건에 맞는 글 한 페이지와 전체 글 수를 읽는다.
+     * @param query 상태·분류 필터와 페이지 위치
+     * @return 수정 시각 역순, 같은 시각이면 글 ID 역순으로 정렬한 페이지
+     */
+    fun listForAdmin(query: AdminNewsListQuery): AdminNewsListPage
 
     /**
      * 글 ID로 단건을 찾는다.
