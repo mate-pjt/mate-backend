@@ -25,6 +25,7 @@ import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import java.net.URI
 import java.time.Clock
@@ -70,7 +71,7 @@ class AdminLoginServiceTest {
 
         assertThat((result as AdminLoginResult.Failed).errorCode).isEqualTo(AuthenticationErrorCode.SOCIAL_SIGNUP_VERIFIED_EMAIL_REQUIRED)
         verify(authorizations).fail(transactionId)
-        verify(completion, never()).complete(transactionId, "x")
+        verifyNoInteractions(completion)
     }
 
     @Test
@@ -108,6 +109,18 @@ class AdminLoginServiceTest {
 
         assertThat((result as AdminLoginResult.Failed).errorCode).isEqualTo(AuthenticationErrorCode.OAUTH_CALLBACK_FAILED)
         verify(authorizations).fail(transactionId)
+    }
+
+    @Test
+    fun `시도 확인 단계에서 예상 못 한 예외가 나도 OAUTH_CALLBACK_FAILED로 로그인 화면에 돌려보낸다`() {
+        `when`(secrets.digestState("synthetic-state")).thenReturn("state-digest")
+        `when`(authorizations.claim("state-digest", mapOf(transactionId to "b"), OAuthAuthorizationPurpose.ADMIN_LOGIN))
+            .thenThrow(IllegalStateException("synthetic db failure"))
+
+        val result = service().complete(command())
+
+        assertThat((result as AdminLoginResult.Failed).errorCode).isEqualTo(AuthenticationErrorCode.OAUTH_CALLBACK_FAILED)
+        verifyNoInteractions(completion)
     }
 
     private fun service(properties: AdminAuthProperties = AdminAuthProperties(googleRedirectUri = callback)) =

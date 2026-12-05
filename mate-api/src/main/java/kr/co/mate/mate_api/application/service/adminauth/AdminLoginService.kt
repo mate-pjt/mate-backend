@@ -81,6 +81,10 @@ class AdminLoginService(
                 authorizations.claim(oauthSecrets.digestState(state), command.browserBinding, OAuthAuthorizationPurpose.ADMIN_LOGIN)
             } catch (exception: MateException) {
                 return AdminLoginResult.Failed(exception.toPublicError())
+            } catch (exception: RuntimeException) {
+                // DB 오류 등 예상 못 한 실패도 로그인 화면 이동 약속을 지킨다. 예외 메시지는 남기지 않는다.
+                log.warn("관리자 Google 로그인 시도 확인 실패: {}", exception.javaClass.name)
+                return AdminLoginResult.Failed(AuthenticationErrorCode.OAUTH_CALLBACK_FAILED)
             }
         if (!command.providerError.isNullOrBlank()) {
             return fail(claimed.transactionId, AuthenticationErrorCode.OAUTH_AUTHORIZATION_DECLINED)
