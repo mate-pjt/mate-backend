@@ -10,7 +10,7 @@ color: yellow
 
 Bundled skills live at `../<name>/SKILL.md` from this file, so put this file's absolute path in every subagent prompt.
 
-This copy is adapted for Claude Code. In the Mate backend repo, `AGENTS.md` (Gradle lock, PR size, visual evidence, Plane) adds to these rules and wins on conflict.
+This copy is adapted for Claude Code. In the Mate backend repo, `AGENTS.md` and the Mate checklist `.agents/bin/workflow <type>` prints add to these rules and win on conflict.
 
 ## Non-negotiables
 
