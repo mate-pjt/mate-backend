@@ -80,12 +80,37 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "src/Feature.kt").write_text("val x = 2\n" * 50)
     call("guard", "commit", ok=False)
 
-    # PR 크기: feature 1,000줄 초과는 실패, size_exception이 있으면 통과, refactor는 400줄 상한.
+    # PR 크기: feature 1,000줄 초과는 실패, size_exception은 사용자 승인 링크(https://)가 있어야 통과, refactor는 400줄 상한.
     (repo / "src/Feature.kt").write_text("val x = 1\n" * 1001)
     write_evidence()
     call("guard", "commit", ok=False)
     plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n")
+    assert "size_exception_approved_by" in call("guard", "commit", ok=False).stderr
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
+                    "size_exception_approved_by: slack에서 승인함\n")
+    call("guard", "commit", ok=False)
+    # 호스트가 없는 https:// 만으로는 승인 링크가 아니다.
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
+                    "size_exception_approved_by: https://\n")
+    call("guard", "commit", ok=False)
+    # 링크 안의 '#'(공백 없음)은 plan 주석으로 지워지지 않는다.
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
+                    "size_exception_approved_by: https://github.com/mate-pjt/mate-backend/pull/172#issuecomment-1\n")
+    out = call("guard", "commit").stdout
+    assert "PR size EXCEPTION" in out and "pull/172#issuecomment-1" in out, out
+    # 테스트 코드는 상한에 넣지 않는다: 제품 10줄 + 테스트 수천 줄도 refactor 400줄 안이다.
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: refactor\n")
+    (repo / "src/Feature.kt").write_text("val x = 1\n" * 10)
+    for name in ("mate-api/src/test/kotlin/FeatureTest.kt", "src/FeatureTest.kt", "web/a.test.mjs", "admin/b.spec.ts",
+                 "ops/tests/test_ci.py", ".agents/bin/sample-test.py"):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("check()\n" * 1001)
+    write_evidence()
     call("guard", "commit")
+    for name in ("mate-api", "web", "admin", "ops"):
+        shutil.rmtree(repo / name)
+    (repo / "src/FeatureTest.kt").unlink()
+    (repo / ".agents/bin/sample-test.py").unlink()
     plan.write_text("task_key: TASK-20261201-sample\npr_type: refactor\n")
     (repo / "src/Feature.kt").write_text("val x = 1\n" * 401)
     write_evidence()
@@ -103,7 +128,8 @@ with tempfile.TemporaryDirectory() as tmp:
     write_evidence()
     plan.write_text("task_key: TASK-20261201-sample\npr_type: refactor  # 주석\nsize_exception:   # 상한을 넘길 때만 이유\n")
     call("guard", "commit", ok=False)
-    plan.write_text("task_key: TASK-20261201-sample\npr_type: refactor  # 주석\nsize_exception: #149와 겹치는 작업\n")
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: refactor  # 주석\nsize_exception: #149와 겹치는 작업\n"
+                    "size_exception_approved_by: https://github.com/mate-pjt/mate-backend/pull/172#issuecomment-1\n")
     call("guard", "commit")
     (repo / "src/Feature.kt").write_text("val x = 1\n" * 399)
     plan.write_text("task_key: TASK-20261201-sample\npr_type: refactor\n")
@@ -190,4 +216,4 @@ elif cmd == "lsjson":
     assert bad.returncode != 0
 
 subprocess.run([sys.executable, "-B", str(SRC / ".agents/bin/pr-evidence-test.py")], check=True)
-print("Workflow regressions passed: playbooks, plan/branch key, PR size limits, evidence checks and Drive upload.")
+print("Workflow regressions passed: playbooks, plan/branch key, PR size limits and approval links, evidence checks and Drive upload.")
