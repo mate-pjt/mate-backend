@@ -34,6 +34,11 @@ enum class AuthenticationErrorCode(
         "OAUTH_PROVIDER_UNAVAILABLE",
         "소셜 로그인 제공자에 일시적으로 연결할 수 없습니다.",
     ),
+    OAUTH_PROVIDER_NOT_CONFIGURED(
+        HttpStatus.SERVICE_UNAVAILABLE,
+        "OAUTH_PROVIDER_NOT_CONFIGURED",
+        "이 소셜 로그인은 아직 설정되지 않았습니다.",
+    ),
     OAUTH_ID_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "OAUTH_ID_TOKEN_INVALID", "소셜 로그인 응답을 확인할 수 없습니다."),
     OAUTH_CALLBACK_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "OAUTH_CALLBACK_FAILED", "소셜 로그인을 완료하지 못했습니다."),
     SOCIAL_SIGNUP_INVALID(HttpStatus.BAD_REQUEST, "SOCIAL_SIGNUP_INVALID", "유효하지 않은 소셜 가입 요청입니다."),
@@ -41,7 +46,7 @@ enum class AuthenticationErrorCode(
     SOCIAL_SIGNUP_VERIFIED_EMAIL_REQUIRED(
         HttpStatus.UNPROCESSABLE_ENTITY,
         "SOCIAL_SIGNUP_VERIFIED_EMAIL_REQUIRED",
-        "Google에서 확인된 이메일이 있어야 가입할 수 있습니다.",
+        "소셜 계정에서 확인된 이메일이 있어야 가입할 수 있습니다. 이메일 제공에 동의했는지 확인해 주세요.",
     ),
     SOCIAL_SIGNUP_AGREEMENT_MISMATCH(
         HttpStatus.CONFLICT,

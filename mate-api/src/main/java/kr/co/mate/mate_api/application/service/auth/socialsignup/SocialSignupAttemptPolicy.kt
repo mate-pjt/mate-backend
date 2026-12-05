@@ -4,7 +4,6 @@ import kr.co.mate.mate_api.application.port.input.auth.socialsignup.SocialSignup
 import kr.co.mate.mate_api.application.port.out.auth.oauth.OAuthSecretPort
 import kr.co.mate.mate_api.application.port.out.auth.socialsignup.SocialSignupTransactionRecord
 import kr.co.mate.mate_api.application.service.auth.oauth.OAuthFrontendOriginPolicy
-import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.auth.enums.SocialSignupStatus
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -50,7 +49,6 @@ class SocialSignupAttemptPolicy(
     ) {
         val storedDigest = record.tokenDigest
         if (record.id != flowId ||
-            record.provider != SocialAuthProvider.GOOGLE ||
             record.status != SocialSignupStatus.PENDING ||
             storedDigest.isNullOrBlank() ||
             now.isBefore(record.issuedAt) ||
