@@ -38,7 +38,7 @@ class CompanyBasicInformationUpdateServiceTest {
 
         val result = service(authorization, port, lookupAddresses).update(command())
 
-        assertThat(authorization.calls.single().permission).isEqualTo(CompanyPermission.COMPANY_INFORMATION_EDIT)
+        assertThat(authorization.calls.map { it.permission }).containsOnly(CompanyPermission.COMPANY_INFORMATION_EDIT)
         val saved = port.commands.single()
         assertThat(saved.companyId).isEqualTo(COMPANY_ID)
         assertThat(saved.accountId).isEqualTo(ACCOUNT_ID)
@@ -131,7 +131,7 @@ class CompanyBasicInformationUpdateServiceTest {
     }
 
     @Test
-    fun `회사 행을 잠근 뒤 권한을 확인한다`() {
+    fun `잠그기 전과 잠근 뒤에 권한을 확인한다`() {
         val events = mutableListOf<String>()
         val authorization =
             object : CompanyAuthorizationUseCase by RecordingCompanyAuthorization(COMPANY_ID) {
@@ -152,11 +152,11 @@ class CompanyBasicInformationUpdateServiceTest {
 
         service(authorization, RecordingUpdatePort(), locks = locks).update(command())
 
-        assertThat(events).containsExactly("lock:$COMPANY_ID", "permission")
+        assertThat(events).containsExactly("permission", "lock:$COMPANY_ID", "permission")
     }
 
     @Test
-    fun `잠글 회사가 없으면 권한 확인과 저장 없이 404다`() {
+    fun `잠글 회사가 없으면 첫 권한 확인 뒤 저장 없이 404다`() {
         val authorization = RecordingCompanyAuthorization(COMPANY_ID)
         val port = RecordingUpdatePort()
 
@@ -166,8 +166,26 @@ class CompanyBasicInformationUpdateServiceTest {
             }
 
         assertThat(error.errorCode).isEqualTo(CompanyErrorCode.COMPANY_NOT_FOUND)
-        assertThat(authorization.calls).isEmpty()
+        assertThat(authorization.calls).hasSize(1)
         assertThat(port.commands).isEmpty()
+    }
+
+    @Test
+    fun `권한 없는 사용자는 회사 행을 잠그지 못하고 403이다`() {
+        val locked = mutableListOf<Long>()
+        val locks =
+            CompanyMutationLockPort { companyId ->
+                locked += companyId
+                true
+            }
+
+        val error =
+            assertThrows<MateException> {
+                service(RecordingCompanyAuthorization(COMPANY_ID + 1), RecordingUpdatePort(), locks = locks).update(command())
+            }
+
+        assertThat(error.errorCode).isEqualTo(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
+        assertThat(locked).isEmpty()
     }
 
     @Test
