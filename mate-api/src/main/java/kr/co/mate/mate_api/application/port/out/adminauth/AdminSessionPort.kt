@@ -8,7 +8,7 @@ import java.util.UUID
 interface AdminSessionPort {
     /**
      * 로그인할 수 있는 관리자 계정을 이메일로 찾는다.
-     * @param email 앞뒤 공백을 지우고 소문자로 바꾼 Google 확인 이메일
+     * @param email 앞뒤 공백을 지우고 소문자로 바꾼 로그인 이메일
      * @return 사용 중(ACTIVE)인 계정. 없거나 사용 중지된 계정이면 null
      */
     fun findActiveAccountByEmail(email: String): AdminAccount?

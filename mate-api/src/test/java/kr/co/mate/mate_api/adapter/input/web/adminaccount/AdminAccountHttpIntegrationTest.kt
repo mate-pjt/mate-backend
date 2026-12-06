@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.adapter.input.web.adminaccount
 
+import com.jayway.jsonpath.JsonPath
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.adminauth.AdminSessionUseCase
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -10,6 +12,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.context.annotation.Import
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.ResultActions
@@ -39,12 +42,16 @@ class AdminAccountHttpIntegrationTest {
 
     @Autowired private lateinit var jdbc: JdbcTemplate
 
+    @Autowired private lateinit var sessions: AdminSessionUseCase
+
+    @Autowired private lateinit var passwordEncoder: PasswordEncoder
+
     private val base = "/api/v1/admin/admin-accounts"
     private val internal = "Bearer admin-account-synthetic-internal"
 
     @BeforeEach
     fun prepare() {
-        jdbc.execute("TRUNCATE admin_sessions, admin_account_events, admin_accounts RESTART IDENTITY")
+        jdbc.execute("TRUNCATE admin_sessions, admin_account_credentials, admin_account_events, admin_accounts RESTART IDENTITY")
     }
 
     @Test
@@ -148,6 +155,59 @@ class AdminAccountHttpIntegrationTest {
             jdbc.queryForObject("SELECT count(*) FROM admin_accounts WHERE role = 'SUPER_ADMIN' AND status = 'ACTIVE'", Long::class.java),
         ).isEqualTo(1)
     }
+
+    @Test
+    fun temporaryPasswordIsShownOnceStoredAsHashAndEndsOpenSessions() {
+        create("super@example.invalid", "SUPER_ADMIN").andExpect(status().isCreated)
+        sessions.issue("super@example.invalid")
+        jdbc.update(
+            """
+            INSERT INTO admin_account_credentials
+                (admin_account_id, password_hash, password_kind, failed_attempt_count, locked_until, password_changed_at, updated_at)
+            VALUES (1, 'old-hash', 'PERMANENT', 5, now() + interval '15 minutes', now(), now())
+            """.trimIndent(),
+        )
+
+        val first = issue(1).andExpect(status().isOk).andExpect(header().string("Cache-Control", "no-store")).andReturn()
+        val password = JsonPath.read<String>(first.response.contentAsString, "$.data.temporaryPassword")
+        val second =
+            JsonPath.read<String>(
+                issue(1)
+                    .andExpect(status().isOk)
+                    .andReturn()
+                    .response.contentAsString,
+                "$.data.temporaryPassword",
+            )
+
+        assertThat(password).matches("[A-HJ-NP-Za-km-z2-9]{16}")
+        assertThat(second).isNotEqualTo(password)
+        val row =
+            jdbc.queryForMap(
+                """
+                SELECT password_hash, password_kind, failed_attempt_count, locked_until,
+                       EXTRACT(EPOCH FROM temporary_expires_at - password_changed_at)::bigint AS validity_seconds
+                FROM admin_account_credentials WHERE admin_account_id = 1
+                """.trimIndent(),
+            )
+        val hash = row["password_hash"] as String
+        assertThat(hash).startsWith("$2").doesNotContain(second)
+        assertThat(passwordEncoder.matches(second, hash)).isTrue()
+        assertThat(passwordEncoder.matches(password, hash)).isFalse()
+        assertThat(row["password_kind"]).isEqualTo("TEMPORARY")
+        assertThat(row["failed_attempt_count"]).isEqualTo(0)
+        assertThat(row["locked_until"]).isNull()
+        assertThat(row["validity_seconds"]).isEqualTo(86_400L)
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM admin_sessions WHERE revoked_at IS NULL", Long::class.java)).isZero()
+        assertThat(events()).containsExactly(
+            "1 CREATED SUPER_ADMIN ACTIVE internal-api",
+            "1 TEMPORARY_PASSWORD_ISSUED SUPER_ADMIN ACTIVE internal-api",
+            "1 TEMPORARY_PASSWORD_ISSUED SUPER_ADMIN ACTIVE internal-api",
+        )
+        issue(99).andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("ADMIN_ACCOUNT_NOT_FOUND"))
+        mvc.perform(post("$base/1/temporary-password")).andExpect(status().isUnauthorized)
+    }
+
+    private fun issue(id: Long): ResultActions = mvc.perform(post("$base/$id/temporary-password").header("Authorization", internal))
 
     private fun create(
         email: String,

@@ -8,7 +8,7 @@ interface AdminSessionUseCase {
     /**
      * 이메일이 사용 중인 관리자 계정이면 새 관리자 세션을 저장한다.
      * 계정 확인과 세션 저장을 한 거래로 묶고, 호출한 쪽 거래가 있으면 그 거래에 합류한다.
-     * @param email Google이 확인한 이메일(앞뒤 공백을 지우고 소문자로 바꾼 값)
+     * @param email 비밀번호 확인을 마친 로그인 이메일(앞뒤 공백을 지우고 소문자로 바꾼 값)
      * @return 발급한 세션 원문과 만료 시각. 사용 중인 관리자 계정이 아니면 null이며 아무것도 저장하지 않는다.
      */
     fun issue(email: String): AdminLoginSession?

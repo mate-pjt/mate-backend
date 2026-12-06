@@ -1,8 +1,11 @@
 package kr.co.mate.mate_api.application.service.adminaccount
 
 import kr.co.mate.mate_api.application.port.input.adminaccount.CreateAdminAccountCommand
+import kr.co.mate.mate_api.application.port.input.adminaccount.IssueTemporaryPasswordCommand
 import kr.co.mate.mate_api.application.port.input.adminaccount.UpdateAdminAccountCommand
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminAccountPort
+import kr.co.mate.mate_api.application.port.out.adminaccount.AdminCredentialPort
+import kr.co.mate.mate_api.application.port.out.adminaccount.AdminPasswordHasherPort
 import kr.co.mate.mate_api.application.port.out.adminauth.AdminSessionPort
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccount
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountAction
@@ -30,7 +33,9 @@ import java.time.ZoneOffset
 class AdminAccountServiceTest {
     private val port = InMemoryAdminAccountPort()
     private val sessions = mock(AdminSessionPort::class.java)
-    private val service = AdminAccountService(port, sessions, Clock.fixed(Instant.parse("2026-12-04T00:00:00Z"), ZoneOffset.UTC))
+    private val credentials = InMemoryCredentialPort()
+    private val service =
+        AdminAccountService(port, sessions, credentials, FakeHasher(), Clock.fixed(Instant.parse("2026-12-04T00:00:00Z"), ZoneOffset.UTC))
 
     @Test
     fun `추가는 이메일을 정규화해 ACTIVE로 저장하고 CREATED 이력을 남긴다`() {
@@ -108,6 +113,40 @@ class AdminAccountServiceTest {
         verifyNoInteractions(sessions)
     }
 
+    @Test
+    fun `임시 비밀번호 발급은 24시간짜리 비밀번호를 저장하고 열린 세션을 끝내고 이력을 남긴다`() {
+        val id = superAdmin("a@example.com")
+
+        val issued = service.issueTemporaryPassword(IssueTemporaryPasswordCommand(id, "admin-account:9"))
+
+        assertThat(issued.expiresAt).isEqualTo(OffsetDateTime.parse("2026-12-05T00:00:00Z"))
+        assertThat(credentials.rows.getValue(id)).isEqualTo(Saved("hash:${issued.temporaryPassword}", issued.expiresAt))
+        assertThat(issued.toString()).doesNotContain(issued.temporaryPassword)
+        verify(sessions).revokeAllForAccount(id, OffsetDateTime.parse("2026-12-04T00:00:00Z"))
+        assertThat(
+            port.events.last(),
+        ).isEqualTo(Event(id, AdminAccountAction.TEMPORARY_PASSWORD_ISSUED, SUPER_ADMIN, ACTIVE, "admin-account:9"))
+    }
+
+    @Test
+    fun `다시 발급하면 두 번째 비밀번호만 저장된다`() {
+        val id = superAdmin("a@example.com")
+
+        val first = service.issueTemporaryPassword(IssueTemporaryPasswordCommand(id, "internal"))
+        val second = service.issueTemporaryPassword(IssueTemporaryPasswordCommand(id, "internal"))
+
+        assertThat(second.temporaryPassword).isNotEqualTo(first.temporaryPassword)
+        assertThat(credentials.rows.getValue(id).hash).isEqualTo("hash:${second.temporaryPassword}")
+    }
+
+    @Test
+    fun `없는 계정에는 발급하지 않는다`() {
+        assertError(AdminAccountErrorCode.NOT_FOUND) { service.issueTemporaryPassword(IssueTemporaryPasswordCommand(999, "internal")) }
+
+        assertThat(credentials.rows).isEmpty()
+        verifyNoInteractions(sessions)
+    }
+
     private fun superAdmin(email: String): Long = service.create(CreateAdminAccountCommand(email, SUPER_ADMIN, "internal")).id
 
     private fun assertError(
@@ -131,6 +170,8 @@ class AdminAccountServiceTest {
         val events = mutableListOf<Event>()
 
         override fun findAll(): List<AdminAccount> = rows.values.toList()
+
+        override fun findById(adminAccountId: Long): AdminAccount? = rows[adminAccountId]
 
         override fun insertIfAbsent(
             email: String,
@@ -162,5 +203,39 @@ class AdminAccountServiceTest {
         ) {
             events += Event(account.id, action, account.role, account.status, actor)
         }
+    }
+
+    private data class Saved(
+        val hash: String,
+        val expiresAt: OffsetDateTime,
+    )
+
+    private class InMemoryCredentialPort : AdminCredentialPort {
+        val rows = linkedMapOf<Long, Saved>()
+
+        override fun saveTemporary(
+            adminAccountId: Long,
+            passwordHash: String,
+            expiresAt: OffsetDateTime,
+            now: OffsetDateTime,
+        ) {
+            rows[adminAccountId] = Saved(passwordHash, expiresAt)
+        }
+    }
+
+    /** 매번 다른 임시 비밀번호를 만들고, 해시는 원문 앞에 표시만 붙인다. */
+    private class FakeHasher : AdminPasswordHasherPort {
+        private var sequence = 0
+
+        override fun generateTemporary(): String = "Temporary${++sequence}"
+
+        override fun hash(rawPassword: String): String = "hash:$rawPassword"
+
+        override fun matches(
+            rawPassword: String,
+            passwordHash: String,
+        ): Boolean = passwordHash == "hash:$rawPassword"
+
+        override fun matchesNothing(rawPassword: String): Boolean = false
     }
 }

@@ -2,12 +2,17 @@ package kr.co.mate.mate_api.application.service.adminaccount
 
 import kr.co.mate.mate_api.application.port.input.adminaccount.AdminAccountUseCase
 import kr.co.mate.mate_api.application.port.input.adminaccount.CreateAdminAccountCommand
+import kr.co.mate.mate_api.application.port.input.adminaccount.IssueTemporaryPasswordCommand
+import kr.co.mate.mate_api.application.port.input.adminaccount.IssuedTemporaryPassword
 import kr.co.mate.mate_api.application.port.input.adminaccount.UpdateAdminAccountCommand
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminAccountPort
+import kr.co.mate.mate_api.application.port.out.adminaccount.AdminCredentialPort
+import kr.co.mate.mate_api.application.port.out.adminaccount.AdminPasswordHasherPort
 import kr.co.mate.mate_api.application.port.out.adminauth.AdminSessionPort
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccount
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountAction
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountStatus
+import kr.co.mate.mate_api.domain.adminaccount.AdminCredentialRules
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.global.exception.AdminAccountErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -17,12 +22,14 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
 
-/** 관리자 계정의 추가·변경과 그 이력 기록을 한 거래로 묶는다. */
+/** 관리자 계정의 추가·변경·임시 비밀번호 발급과 그 이력 기록을 한 거래로 묶는다. */
 @Service
 @Transactional(readOnly = true)
 class AdminAccountService(
     private val accounts: AdminAccountPort,
     private val sessions: AdminSessionPort,
+    private val credentials: AdminCredentialPort,
+    private val passwords: AdminPasswordHasherPort,
     private val clock: Clock,
 ) : AdminAccountUseCase {
     override fun list(): List<AdminAccount> = accounts.findAll()
@@ -66,5 +73,18 @@ class AdminAccountService(
         }
         actions.forEach { accounts.appendEvent(updated, it, command.actor, now) }
         return updated
+    }
+
+    @Transactional
+    override fun issueTemporaryPassword(command: IssueTemporaryPasswordCommand): IssuedTemporaryPassword {
+        val account = accounts.findById(command.adminAccountId) ?: throw MateException(AdminAccountErrorCode.NOT_FOUND)
+        val now = OffsetDateTime.now(clock)
+        val temporaryPassword = passwords.generateTemporary()
+        val expiresAt = now.plus(AdminCredentialRules.TEMPORARY_PASSWORD_VALIDITY)
+        credentials.saveTemporary(account.id, passwords.hash(temporaryPassword), expiresAt, now)
+        // 비밀번호를 다시 발급하는 이유는 대개 "누가 알았을지 모른다"이므로, 이미 열린 로그인도 같은 거래에서 끝낸다.
+        sessions.revokeAllForAccount(account.id, now)
+        accounts.appendEvent(account, AdminAccountAction.TEMPORARY_PASSWORD_ISSUED, command.actor, now)
+        return IssuedTemporaryPassword(temporaryPassword, expiresAt)
     }
 }

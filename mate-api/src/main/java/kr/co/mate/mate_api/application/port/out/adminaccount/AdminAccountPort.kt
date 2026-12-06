@@ -15,6 +15,13 @@ interface AdminAccountPort {
     fun findAll(): List<AdminAccount>
 
     /**
+     * 관리자 계정 하나를 잠그지 않고 읽는다.
+     * @param adminAccountId 계정 ID
+     * @return 계정. 없으면 null
+     */
+    fun findById(adminAccountId: Long): AdminAccount?
+
+    /**
      * 같은 이메일이 없을 때만 ACTIVE 계정을 추가한다. 동시에 같은 이메일을 추가해도 한 건만 저장된다.
      * @param email 이미 정규화한 이메일
      * @param role 새 계정의 역할
