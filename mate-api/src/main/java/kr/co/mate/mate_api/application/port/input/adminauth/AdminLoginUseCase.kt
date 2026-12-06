@@ -38,6 +38,43 @@ interface AdminLoginUseCase {
         newPassword: String,
         clientIp: String,
     ): AdminLoginOutcome
+
+    /**
+     * 로그인한 관리자가 지금 비밀번호를 확인한 뒤 새 비밀번호로 바꾼다.
+     * 그 계정의 열린 세션을 모두 끝내고 새 세션 하나를 발급한다(다른 기기는 로그아웃된다). PASSWORD_CHANGED 이력을 남긴다.
+     * 지금 비밀번호를 틀리면 로그인과 같은 실패 횟수를 늘리고, 그 횟수가 commit되도록 결과 값으로 돌려준다.
+     * @param loginId 세션으로 확인한 관리자 이메일
+     * @param currentPassword 지금 비밀번호
+     * @param newPassword 새 비밀번호
+     * @return 변경 결과
+     * @throws MateException 계정이 사라졌거나 사용 중지됐으면 UNAUTHORIZED
+     */
+    fun changePassword(
+        loginId: String,
+        currentPassword: String,
+        newPassword: String,
+    ): AdminPasswordChangeOutcome
+}
+
+/** 비밀번호 변경 결과다. 입력 adapter가 이것을 HTTP 응답으로 바꾼다. */
+sealed interface AdminPasswordChangeOutcome {
+    /** 바꿨다. 이 브라우저는 새 세션으로 이어서 쓴다. */
+    class Changed(
+        val session: AdminLoginSession,
+    ) : AdminPasswordChangeOutcome
+
+    /** 지금 비밀번호가 틀렸다. 실패 횟수가 하나 늘었다. */
+    data object CurrentPasswordMismatch : AdminPasswordChangeOutcome
+
+    /** 실패가 쌓여 잠겨 있다. 잠금이 풀릴 때까지의 초다. */
+    data class Locked(
+        val retryAfterSeconds: Long,
+    ) : AdminPasswordChangeOutcome
+
+    /** 새 비밀번호가 규칙을 어겼다. 아무것도 바꾸지 않았다. */
+    data class PolicyViolation(
+        val rule: AdminPasswordRule,
+    ) : AdminPasswordChangeOutcome
 }
 
 /** 관리자 로그인 결과다. 입력 adapter가 이것을 HTTP 응답으로 바꾼다. */
