@@ -84,6 +84,29 @@ class AdminSessionHttpIntegrationTest {
     }
 
     @Test
+    fun onlyASuperAdminSessionFromTheAdminOriginIssuesTemporaryPasswords() {
+        val operator = session("op@example.invalid")
+        val superAdmin = session("super@example.invalid")
+
+        mvc
+            .perform(post(TEMPORARY_PASSWORD).cookie(operator).header(HttpHeaders.ORIGIN, ADMIN_ORIGIN))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.code").value("C005"))
+        mvc
+            .perform(post(TEMPORARY_PASSWORD).cookie(superAdmin))
+            .andExpect(status().isForbidden)
+            .andExpect(jsonPath("$.code").value("INVALID_REQUEST_ORIGIN"))
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM admin_account_credentials", Long::class.java)).isZero()
+
+        mvc
+            .perform(post(TEMPORARY_PASSWORD).cookie(superAdmin).header(HttpHeaders.ORIGIN, ADMIN_ORIGIN))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.temporaryPassword").isString)
+        assertThat(jdbc.queryForObject("SELECT actor_principal FROM admin_account_events ORDER BY id DESC LIMIT 1", String::class.java))
+            .isEqualTo("admin-account:1")
+    }
+
+    @Test
     fun disablingEndsTheSessionAndReEnablingDoesNotRevive() {
         val operator = session("op@example.invalid")
         val superAdmin = session("super@example.invalid")
@@ -149,6 +172,7 @@ class AdminSessionHttpIntegrationTest {
         const val ME = "/api/v1/admin/me"
         const val LOGOUT = "/api/v1/admin/auth/logout"
         const val ACCOUNTS = "/api/v1/admin/admin-accounts"
+        const val TEMPORARY_PASSWORD = "$ACCOUNTS/2/temporary-password"
         const val OTHER_ADMIN_GET = "/api/v1/admin/bid-notice-deadline-reminder-rules"
         const val SESSION = "mate_admin_session"
         const val INTERNAL = "Bearer admin-session-synthetic-internal"

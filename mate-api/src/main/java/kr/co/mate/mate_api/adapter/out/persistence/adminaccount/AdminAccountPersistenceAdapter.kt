@@ -19,10 +19,11 @@ class AdminAccountPersistenceAdapter(
 ) : AdminAccountPort {
     override fun findAll(): List<AdminAccount> = dsl.selectFrom(ADMIN_ACCOUNTS).orderBy(ADMIN_ACCOUNTS.ID).fetch(::toAdminAccount)
 
-    override fun findById(adminAccountId: Long): AdminAccount? =
+    override fun findByIdForShare(adminAccountId: Long): AdminAccount? =
         dsl
             .selectFrom(ADMIN_ACCOUNTS)
             .where(ADMIN_ACCOUNTS.ID.eq(adminAccountId))
+            .forShare()
             .fetchOne()
             ?.let(::toAdminAccount)
 

@@ -5,6 +5,9 @@ import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.adminauth.AdminSessionUseCase
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminAccountPort
 import kr.co.mate.mate_api.application.port.out.adminauth.AdminSessionPort
+import kr.co.mate.mate_api.domain.adminaccount.AdminAccountAction
+import kr.co.mate.mate_api.domain.adminaccount.AdminAccountStatus
+import kr.co.mate.mate_api.domain.adminaccount.AdminRole
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -220,21 +223,24 @@ class AdminAccountHttpIntegrationTest {
     }
 
     @Test
-    fun issuingWhileTheSameAccountIsBeingDisabledWaitsInsteadOfDeadlocking() {
+    fun issuingWhileTheSameAccountIsBeingDisabledWaitsAndRecordsTheDisabledState() {
         create("super@example.invalid", "SUPER_ADMIN").andExpect(status().isCreated)
         create("op@example.invalid", "OPERATOR").andExpect(status().isCreated)
         issue(2).andExpect(status().isOk)
         sessions.issue("op@example.invalid")
         val locked = CountDownLatch(1)
         Executors.newFixedThreadPool(2).use { executor ->
-            // 사용 중지 거래와 같은 순서: 계정 행 FOR UPDATE → (잠시 뒤) 그 계정 세션 끝내기
+            // 사용 중지 거래와 같은 순서: 계정 행 FOR UPDATE → (잠시 뒤) 상태 변경 → 그 계정 세션 끝내기 → 이력
             val disable =
                 executor.submit {
                     transactions.executeWithoutResult {
                         accountPort.lockWithActiveSuperAdmins(2)
                         locked.countDown()
                         Thread.sleep(1_500)
-                        sessionPort.revokeAllForAccount(2, OffsetDateTime.now())
+                        val now = OffsetDateTime.now()
+                        val disabled = accountPort.update(2, AdminRole.OPERATOR, AdminAccountStatus.DISABLED, now)
+                        sessionPort.revokeAllForAccount(2, now)
+                        accountPort.appendEvent(disabled, AdminAccountAction.STATUS_CHANGED, "internal-api", now)
                     }
                 }
             assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue()
@@ -243,6 +249,36 @@ class AdminAccountHttpIntegrationTest {
             assertThat(reissue.get(20, TimeUnit.SECONDS)).isEqualTo(200)
         }
         assertThat(jdbc.queryForObject("SELECT count(*) FROM admin_sessions WHERE revoked_at IS NULL", Long::class.java)).isZero()
+        // 발급은 사용 중지가 끝나기를 기다렸다가 읽으므로, 이력에 바뀐 뒤 상태(DISABLED)가 남는다.
+        assertThat(events().takeLast(2)).containsExactly(
+            "2 STATUS_CHANGED OPERATOR DISABLED internal-api",
+            "2 TEMPORARY_PASSWORD_ISSUED OPERATOR DISABLED internal-api",
+        )
+    }
+
+    @Test
+    fun aSessionSavedWhileIssuingWaitsForThePasswordRowIsAlsoEnded() {
+        create("op@example.invalid", "OPERATOR").andExpect(status().isCreated)
+        issue(1).andExpect(status().isOk)
+        val locked = CountDownLatch(1)
+        Executors.newFixedThreadPool(2).use { executor ->
+            // 로그인과 같은 순서: 비밀번호 행 FOR UPDATE → (발급이 시각을 읽고 이 행을 기다리는 사이) 세션 저장
+            val login =
+                executor.submit {
+                    transactions.executeWithoutResult {
+                        jdbc.queryForList("SELECT admin_account_id FROM admin_account_credentials WHERE admin_account_id = 1 FOR UPDATE")
+                        locked.countDown()
+                        Thread.sleep(1_500)
+                        sessions.issue("op@example.invalid")
+                    }
+                }
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue()
+            val reissue = executor.submit<Int> { issue(1).andReturn().response.status }
+            login.get(20, TimeUnit.SECONDS)
+            assertThat(reissue.get(20, TimeUnit.SECONDS)).isEqualTo(200)
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM admin_sessions WHERE revoked_at IS NULL", Long::class.java)).isZero()
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM admin_sessions WHERE revoked_at < created_at", Long::class.java)).isZero()
     }
 
     private fun issue(id: Long): ResultActions = mvc.perform(post("$base/$id/temporary-password").header("Authorization", internal))
