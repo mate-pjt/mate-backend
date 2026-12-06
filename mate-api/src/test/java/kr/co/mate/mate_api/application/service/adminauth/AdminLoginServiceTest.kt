@@ -140,6 +140,20 @@ class AdminLoginServiceTest {
     }
 
     @Test
+    fun `첫 비밀번호 설정 중 계정이 사용 중지되면 비밀번호와 이력을 남기지 않고 실패한다`() {
+        givenAccount(kind = AdminPasswordKind.TEMPORARY, password = "Temporary1234567")
+        // 비밀번호 확인 뒤 다른 거래가 계정을 사용 중지해, 계정을 잠그고 다시 읽는 세션 발급이 실패한 경우다.
+        `when`(sessions.issue(EMAIL)).thenReturn(null)
+
+        val outcome = service.completeInitialPassword(EMAIL, "Temporary1234567", GOOD, IP)
+
+        assertThat(outcome).isEqualTo(AdminLoginOutcome.Failed)
+        assertThat(credentials.savedPermanent).isNull()
+        verifyNoInteractions(accounts)
+        assertThat(attempts.results().last()).isEqualTo(AdminLoginResult.FAILED)
+    }
+
+    @Test
     fun `첫 비밀번호 설정은 영구 비밀번호나 만료된 임시 비밀번호로는 할 수 없다`() {
         givenAccount()
         assertThat(service.completeInitialPassword(EMAIL, GOOD, "another-horse-battery", IP)).isEqualTo(AdminLoginOutcome.Failed)
