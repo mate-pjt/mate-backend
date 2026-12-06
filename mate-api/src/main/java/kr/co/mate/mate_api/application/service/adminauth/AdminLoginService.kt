@@ -166,6 +166,6 @@ class AdminLoginService(
     }
 
     private companion object {
-        val log = LoggerFactory.getLogger(AdminLoginService::class.java)
+        private val log = LoggerFactory.getLogger(AdminLoginService::class.java)
     }
 }
