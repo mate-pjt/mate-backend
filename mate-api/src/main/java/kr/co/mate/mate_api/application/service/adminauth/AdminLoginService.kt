@@ -102,6 +102,8 @@ class AdminLoginService(
         val now = OffsetDateTime.now(clock)
         val found = credentials.findByLoginIdForUpdate(loginId) ?: throw MateException(GlobalErrorCode.UNAUTHORIZED)
         val account = found.account
+        // 사용 중지된 계정은 실패 횟수도 세지 않고 바로 거절한다(세션 발급 단계까지 가지 않게).
+        if (account.status != AdminAccountStatus.ACTIVE) throw MateException(GlobalErrorCode.UNAUTHORIZED)
         val credential = found.credential
         credential.lockedUntil?.takeIf { credential.isLocked(now) }?.let {
             return AdminPasswordChangeOutcome.Locked(Duration.between(now, it).seconds.coerceAtLeast(1))

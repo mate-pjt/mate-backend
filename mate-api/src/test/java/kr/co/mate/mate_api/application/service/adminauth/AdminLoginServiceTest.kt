@@ -20,7 +20,9 @@ import kr.co.mate.mate_api.domain.adminaccount.AdminRole
 import kr.co.mate.mate_api.domain.adminauth.AdminLoginResult
 import kr.co.mate.mate_api.domain.adminauth.AdminPasswordRule
 import kr.co.mate.mate_api.global.config.properties.AdminAuthProperties
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
@@ -185,6 +187,17 @@ class AdminLoginServiceTest {
         repeat(5) { service.changePassword(EMAIL, "wrong-password-1", "another-horse-battery") }
         clock.advance(Duration.ofMinutes(5))
         assertThat(service.changePassword(EMAIL, GOOD, "another-horse-battery")).isEqualTo(AdminPasswordChangeOutcome.Locked(600))
+        verifyNoInteractions(sessionStore)
+    }
+
+    @Test
+    fun `사용 중지된 계정의 비밀번호 변경은 실패 횟수도 바꾸지 않고 바로 거절한다`() {
+        givenAccount(status = AdminAccountStatus.DISABLED)
+
+        assertThatThrownBy { service.changePassword(EMAIL, "wrong-password-1", "another-horse-battery") }
+            .isInstanceOf(MateException::class.java)
+        assertThat(credentials.state()).isEqualTo(0 to null)
+        assertThat(credentials.savedPermanent).isNull()
         verifyNoInteractions(sessionStore)
     }
 
