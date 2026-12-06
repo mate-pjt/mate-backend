@@ -22,6 +22,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import java.time.Clock
 import java.time.Duration
@@ -133,6 +134,20 @@ class AdminLoginServiceTest {
         assertThat(outcome).isInstanceOf(AdminLoginOutcome.Succeeded::class.java)
         assertThat(credentials.savedPermanent).isEqualTo("hash:$GOOD")
         verify(accounts).appendEvent(credentials.row!!.account, AdminAccountAction.PASSWORD_CHANGED, "admin-account:1", now())
+    }
+
+    @Test
+    fun `첫 비밀번호 설정 중 계정이 사용 중지되면 비밀번호와 이력을 남기지 않고 실패한다`() {
+        givenAccount(kind = AdminPasswordKind.TEMPORARY, password = "Temporary1234567")
+        // 비밀번호 확인 뒤 다른 거래가 계정을 사용 중지해, 계정을 잠그고 다시 읽는 세션 발급이 실패한 경우다.
+        `when`(sessions.issue(EMAIL)).thenReturn(null)
+
+        val outcome = service.completeInitialPassword(EMAIL, "Temporary1234567", GOOD, IP)
+
+        assertThat(outcome).isEqualTo(AdminLoginOutcome.Failed)
+        assertThat(credentials.savedPermanent).isNull()
+        verifyNoInteractions(accounts)
+        assertThat(attempts.results().last()).isEqualTo(AdminLoginResult.FAILED)
     }
 
     @Test

@@ -74,9 +74,14 @@ class AdminLoginService(
         AdminPasswordPolicy.violation(newPassword, found.account.email, temporaryPassword)?.let {
             return AdminLoginOutcome.PolicyViolation(it)
         }
-        credentials.savePermanent(found.account.id, passwords.hash(newPassword), now)
+        val newHash = passwords.hash(newPassword)
+        // 세션 발급이 계정 행을 공유 잠금으로 다시 읽어 사용 중인지 확인한다. 그사이 사용 중지됐으면 비밀번호와 이력을 남기지 않는다.
+        val session =
+            sessions.issue(found.account.email)
+                ?: return record(found.account.id, clientIp, AdminLoginResult.FAILED, now, AdminLoginOutcome.Failed)
+        credentials.savePermanent(found.account.id, newHash, now)
         accounts.appendEvent(found.account, AdminAccountAction.PASSWORD_CHANGED, "admin-account:${found.account.id}", now)
-        return issue(found, clientIp, now)
+        return record(found.account.id, clientIp, AdminLoginResult.SUCCEEDED, now, AdminLoginOutcome.Succeeded(session, found.account))
     }
 
     /** 같은 IP의 최근 실패가 한도에 닿았으면 막고, 가장 이른 실패가 기간 밖으로 나갈 때까지의 초를 알려 준다. */

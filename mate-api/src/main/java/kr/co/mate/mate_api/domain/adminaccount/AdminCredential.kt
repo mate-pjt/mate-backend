@@ -27,12 +27,12 @@ class AdminCredential(
     val failedAttemptCount: Int,
     val lockedUntil: OffsetDateTime?,
 ) {
-    /** 지금 잠겨 있는지. */
-    fun isLocked(now: OffsetDateTime): Boolean = lockedUntil != null && now < lockedUntil
+    /** 지금 잠겨 있는지. 시각 비교는 시간대 오프셋과 관계없이 같은 순간을 같게 보도록 isBefore로 한다. */
+    fun isLocked(now: OffsetDateTime): Boolean = lockedUntil != null && now.isBefore(lockedUntil)
 
     /** 임시 비밀번호이고 만료 시각이 지났는지. 만료 시각과 같으면 이미 끝난 것으로 본다. */
     fun isTemporaryExpired(now: OffsetDateTime): Boolean =
-        kind == AdminPasswordKind.TEMPORARY && temporaryExpiresAt != null && now >= temporaryExpiresAt
+        kind == AdminPasswordKind.TEMPORARY && temporaryExpiresAt != null && !now.isBefore(temporaryExpiresAt)
 
     /** 실패 기록을 지울 것이 있는지. */
     val hasFailures: Boolean
@@ -49,7 +49,7 @@ class AdminCredential(
         maxFailedAttempts: Int,
         lockDuration: Duration,
     ): AdminFailureState {
-        val previous = if (lockedUntil != null && now >= lockedUntil) 0 else failedAttemptCount
+        val previous = if (lockedUntil != null && !now.isBefore(lockedUntil)) 0 else failedAttemptCount
         val count = previous + 1
         return AdminFailureState(count, if (count >= maxFailedAttempts) now.plus(lockDuration) else null)
     }
