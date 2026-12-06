@@ -30,7 +30,7 @@ private const val ADMIN_ORIGIN = "http://localhost:5173"
     properties = [
         "mate.internal-api.ingestion-token=admin-session-synthetic-internal",
         "mate.internal-api.token-required=true",
-        "mate.auth.admin.google-redirect-uri=$ADMIN_ORIGIN/api/v1/admin/auth/google/callback",
+        "mate.auth.admin.admin-origin=$ADMIN_ORIGIN",
     ],
 )
 @AutoConfigureMockMvc

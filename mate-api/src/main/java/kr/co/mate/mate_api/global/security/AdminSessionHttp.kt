@@ -76,7 +76,7 @@ object AdminSessionCookie {
     /**
      * 쿠키로 인증하는 변경 요청이 관리자 화면에서 왔는지 확인한다. CSRF 토큰 대신 이 검사로 다른 사이트의 요청을 막는다.
      * @param request 변경 요청
-     * @param adminOrigin 관리자 화면 주소. 관리자 로그인이 꺼져 있으면 null이며 이때는 항상 false다.
+     * @param adminOrigin 관리자 화면 주소. 설정 `mate.auth.admin.admin-origin`이 없으면 null이며 이때는 항상 false다.
      * @return Origin 헤더가 정확히 하나이고 관리자 화면 주소와 같으면 true
      */
     fun hasAdminOrigin(
