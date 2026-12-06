@@ -118,6 +118,21 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "src/Feature.kt").write_text("val x = 1\n" * 399)
     write_evidence()
     call("guard", "commit")
+
+    # base를 merge하는 도중에는 base에서 들어온 변경을 PR 몫으로 세지 않는다(MERGE_HEAD 기준점).
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "add", ".")
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "feature")
+    git(repo, "checkout", "-q", "base")
+    (repo / "src/Upstream.kt").write_text("val up = 1\n" * 900)
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "add", ".")
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "upstream")
+    git(repo, "checkout", "-q", "TASK-20261201-sample")
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "merge", "-q", "--no-commit", "--no-ff", "base")
+    write_evidence()
+    out = call("guard", "commit").stdout  # 옛 기준이면 399 + 900줄로 refactor 상한을 넘어 실패한다.
+    assert "PR size PASS" in out, out
+    git(repo, "merge", "--abort")
+    git(repo, "reset", "-q", "--mixed", "HEAD~1")  # 뒤 시나리오가 기대하는 미커밋 상태로 되돌린다.
     # 삭제 줄은 세지 않는다: 600줄 중 599줄을 지워도 추가 1줄만 더해져 400줄 상한 안이다.
     (repo / "src/Legacy.kt").write_text("val old = 1\n")
     write_evidence()

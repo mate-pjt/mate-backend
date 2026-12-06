@@ -60,9 +60,22 @@ harness_path_allowed() {
   esac
 }
 
+# PR 비교 기준점. 보통은 HEAD와 base의 갈림점이다. base를 merge하는 도중(MERGE_HEAD가 있음)에는
+# HEAD가 아직 옛 끝이라 갈림점이 예전 것으로 잡혀 base에서 들어온 변경까지 PR 몫으로 센다.
+# 그때는 MERGE_HEAD 쪽 갈림점이 더 새것이면 그것을 쓴다.
+pr_base() {
+  local base merge_base
+  base="$(git -C "$ROOT_DIR" merge-base HEAD "$BASE_REF")" || return 1
+  if merge_base="$(git -C "$ROOT_DIR" merge-base MERGE_HEAD "$BASE_REF" 2>/dev/null)" \
+    && git -C "$ROOT_DIR" merge-base --is-ancestor "$base" "$merge_base"; then
+    base="$merge_base"
+  fi
+  printf '%s\n' "$base"
+}
+
 validate_harness_diff() {
   local base changed untracked path
-  base="$(git -C "$ROOT_DIR" merge-base HEAD "$BASE_REF")" || die "base ref not found: $BASE_REF (git fetch origin)"
+  base="$(pr_base)" || die "base ref not found: $BASE_REF (git fetch origin)"
   changed="$(git -C "$ROOT_DIR" diff --name-only "$base")" || die "git diff failed against $base"
   untracked="$(git -C "$ROOT_DIR" ls-files --others --exclude-standard)" || die "git ls-files failed"
   while IFS= read -r path; do
@@ -117,7 +130,7 @@ guard_commit() {
     esac
   fi
   git -C "$ROOT_DIR" rev-parse --verify --quiet "$BASE_REF" >/dev/null || die "base ref not found: $BASE_REF (git fetch origin)"
-  base="$(git -C "$ROOT_DIR" merge-base HEAD "$BASE_REF")"
+  base="$(pr_base)"
   python3 "$ROOT_DIR/.agents/bin/pr-size.py" --root "$ROOT_DIR" --base "$base" --type "$type" --exception "$(plan_value size_exception)" \
     --approval "$(plan_value size_exception_approved_by)"
   python3 "$ROOT_DIR/.agents/bin/pr-evidence.py" --manifest "${MATE_PR_EVIDENCE_FILE:-$ROOT_DIR/build/reports/pr-evidence/$key.json}" \
