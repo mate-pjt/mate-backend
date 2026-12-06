@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.adminaccount.IssueTemporaryPas
 import kr.co.mate.mate_api.application.port.input.adminaccount.UpdateAdminAccountCommand
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminAccountPort
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminCredentialPort
+import kr.co.mate.mate_api.application.port.out.adminaccount.AdminLoginCredential
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminPasswordHasherPort
 import kr.co.mate.mate_api.application.port.out.adminauth.AdminSessionPort
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccount
@@ -221,6 +222,21 @@ class AdminAccountServiceTest {
         ) {
             rows[adminAccountId] = Saved(passwordHash, expiresAt)
         }
+
+        override fun findByLoginIdForUpdate(loginId: String): AdminLoginCredential? = error("이 테스트에서는 쓰지 않는다")
+
+        override fun updateFailures(
+            adminAccountId: Long,
+            failedAttemptCount: Int,
+            lockedUntil: OffsetDateTime?,
+            now: OffsetDateTime,
+        ) = error("이 테스트에서는 쓰지 않는다")
+
+        override fun savePermanent(
+            adminAccountId: Long,
+            passwordHash: String,
+            now: OffsetDateTime,
+        ) = error("이 테스트에서는 쓰지 않는다")
     }
 
     /** 매번 다른 임시 비밀번호를 만들고, 해시는 원문 앞에 표시만 붙인다. */
