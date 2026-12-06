@@ -36,6 +36,6 @@ class HeldAccountNotificationReleaseScheduler(
     }
 
     private companion object {
-        val log = LoggerFactory.getLogger(HeldAccountNotificationReleaseScheduler::class.java)
+        private val log = LoggerFactory.getLogger(HeldAccountNotificationReleaseScheduler::class.java)
     }
 }
