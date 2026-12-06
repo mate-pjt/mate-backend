@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.adapter.input.web.adminaccount
 import com.jayway.jsonpath.JsonPath
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.adminauth.AdminSessionUseCase
+import kr.co.mate.mate_api.application.port.out.adminaccount.AdminAccountPort
+import kr.co.mate.mate_api.application.port.out.adminauth.AdminSessionPort
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -22,6 +24,8 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.springframework.transaction.support.TransactionTemplate
+import java.time.OffsetDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -45,6 +49,12 @@ class AdminAccountHttpIntegrationTest {
     @Autowired private lateinit var sessions: AdminSessionUseCase
 
     @Autowired private lateinit var passwordEncoder: PasswordEncoder
+
+    @Autowired private lateinit var transactions: TransactionTemplate
+
+    @Autowired private lateinit var accountPort: AdminAccountPort
+
+    @Autowired private lateinit var sessionPort: AdminSessionPort
 
     private val base = "/api/v1/admin/admin-accounts"
     private val internal = "Bearer admin-account-synthetic-internal"
@@ -207,6 +217,32 @@ class AdminAccountHttpIntegrationTest {
         )
         issue(99).andExpect(status().isNotFound).andExpect(jsonPath("$.code").value("ADMIN_ACCOUNT_NOT_FOUND"))
         mvc.perform(post("$base/1/temporary-password")).andExpect(status().isUnauthorized)
+    }
+
+    @Test
+    fun issuingWhileTheSameAccountIsBeingDisabledWaitsInsteadOfDeadlocking() {
+        create("super@example.invalid", "SUPER_ADMIN").andExpect(status().isCreated)
+        create("op@example.invalid", "OPERATOR").andExpect(status().isCreated)
+        issue(2).andExpect(status().isOk)
+        sessions.issue("op@example.invalid")
+        val locked = CountDownLatch(1)
+        Executors.newFixedThreadPool(2).use { executor ->
+            // 사용 중지 거래와 같은 순서: 계정 행 FOR UPDATE → (잠시 뒤) 그 계정 세션 끝내기
+            val disable =
+                executor.submit {
+                    transactions.executeWithoutResult {
+                        accountPort.lockWithActiveSuperAdmins(2)
+                        locked.countDown()
+                        Thread.sleep(1_500)
+                        sessionPort.revokeAllForAccount(2, OffsetDateTime.now())
+                    }
+                }
+            assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue()
+            val reissue = executor.submit<Int> { issue(2).andReturn().response.status }
+            disable.get(20, TimeUnit.SECONDS)
+            assertThat(reissue.get(20, TimeUnit.SECONDS)).isEqualTo(200)
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM admin_sessions WHERE revoked_at IS NULL", Long::class.java)).isZero()
     }
 
     private fun issue(id: Long): ResultActions = mvc.perform(post("$base/$id/temporary-password").header("Authorization", internal))
