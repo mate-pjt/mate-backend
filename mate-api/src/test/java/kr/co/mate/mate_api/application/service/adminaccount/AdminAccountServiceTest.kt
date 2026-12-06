@@ -171,7 +171,7 @@ class AdminAccountServiceTest {
 
         override fun findAll(): List<AdminAccount> = rows.values.toList()
 
-        override fun findById(adminAccountId: Long): AdminAccount? = rows[adminAccountId]
+        override fun findByIdForShare(adminAccountId: Long): AdminAccount? = rows[adminAccountId]
 
         override fun insertIfAbsent(
             email: String,

@@ -41,7 +41,9 @@ class BCryptAdminPasswordHasherAdapter(
         return false
     }
 
-    private fun fitsBCrypt(rawPassword: String): Boolean = rawPassword.toByteArray(StandardCharsets.UTF_8).size <= BCRYPT_MAX_BYTES
+    // UTF-8에서 글자 하나는 1바이트 이상이므로 글자 수가 넘으면 바이트로 바꾸지 않고 거절한다.
+    private fun fitsBCrypt(rawPassword: String): Boolean =
+        rawPassword.length <= BCRYPT_MAX_BYTES && rawPassword.toByteArray(StandardCharsets.UTF_8).size <= BCRYPT_MAX_BYTES
 
     private companion object {
         const val TEMPORARY_LENGTH = 16
