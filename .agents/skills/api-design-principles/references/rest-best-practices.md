@@ -1,408 +1,106 @@
-# REST API Best Practices
+# REST 세부 기준 (Mate backend)
 
-## URL Structure
+`SKILL.md`의 "Mate 기준"을 정할 때 필요한 세부만 둔다. 같은 영역에 이미 있는 API 모양이 이 문서보다 우선한다.
 
-### Resource Naming
+## 자원 이름
 
-```
-# Good - Plural nouns
-GET /api/users
-GET /api/orders
-GET /api/products
+```text
+# 좋음: 복수형 명사, kebab-case
+GET  /api/v1/bid-notices
+GET  /api/v1/bid-notices/{bidNoticeId}
+GET  /api/v1/bid-notices/{bidNoticeId}/correction-rounds
 
-# Bad - Verbs or mixed conventions
-GET /api/getUser
-GET /api/user  (inconsistent singular)
-POST /api/createOrder
-```
-
-### Nested Resources
-
-```
-# Shallow nesting (preferred)
-GET /api/users/{id}/orders
-GET /api/orders/{id}
-
-# Deep nesting (avoid)
-GET /api/users/{id}/orders/{orderId}/items/{itemId}/reviews
-# Better:
-GET /api/order-items/{id}/reviews
+# 피함: 동사, 단수·복수 섞기
+GET  /api/v1/getBidNotice
+POST /api/v1/createCompany
 ```
 
-## HTTP Methods and Status Codes
+- 상태를 바꾸는 행동은 하위 자원 명사로 쓰는 것을 먼저 고려한다(예: `POST /api/v1/company-documents/{documentId}/versions/{versionId}/upload-completions`).
+- 같은 영역에 이미 동사형이 있으면 그것을 따른다(예: 관리자 소식의 `POST /api/v1/admin/news/{id}/publish`).
 
-### GET - Retrieve Resources
+## 얕은 중첩
 
-```
-GET /api/users              → 200 OK (with list)
-GET /api/users/{id}         → 200 OK or 404 Not Found
-GET /api/users?page=2       → 200 OK (paginated)
-```
+```text
+# 좋음: 한 단계까지만
+GET /api/v1/bid-notices/{bidNoticeId}/correction-rounds
+GET /api/v1/company-documents/{documentId}/versions
 
-### POST - Create Resources
-
-```
-POST /api/users
-  Body: {"name": "John", "email": "john@example.com"}
-  → 201 Created
-  Location: /api/users/123
-  Body: {"id": "123", "name": "John", ...}
-
-POST /api/users (validation error)
-  → 422 Unprocessable Entity
-  Body: {"errors": [...]}
+# 피함: 부모를 모두 경로에 넣기
+GET /api/v1/companies/{companyId}/documents/{documentId}/versions/{versionId}/ocr-attempts
 ```
 
-### PUT - Replace Resources
+## method별 상태 코드
 
-```
-PUT /api/users/{id}
-  Body: {complete user object}
-  → 200 OK (updated)
-  → 404 Not Found (doesn't exist)
-
-# Must include ALL fields
-```
-
-### PATCH - Partial Update
-
-```
-PATCH /api/users/{id}
-  Body: {"name": "Jane"}  (only changed fields)
-  → 200 OK
-  → 404 Not Found
+```text
+GET    목록·단건        → 200, 없으면 404
+POST   만들기·행동      → 200(기본) 또는 201(같은 영역이 이미 쓰면), 비동기 접수는 202
+PUT    전체 바꾸기      → 200, 없으면 404
+PATCH  일부 바꾸기      → 200, 없으면 404, 상태가 맞지 않으면 409
+DELETE 지우기           → 204 또는 200(지운 뒤 상태를 돌려줄 때), 없으면 404
 ```
 
-### DELETE - Remove Resources
+- 입력 검증 실패는 `400`이다(`GlobalErrorCode.INVALID_INPUT_VALUE` 또는 도메인 코드).
+- 현재 상태와 맞지 않는 요청(이미 처리됨, 버전 충돌)은 `409`다. 최신 상태를 함께 돌려줘야 하면 `CommonResponse.failWithData`를 쓴다.
+- 너무 잦은 요청은 `429`와 `retryAfterSeconds`(`MateException(errorCode, retryAfterSeconds)`)다.
 
-```
-DELETE /api/users/{id}
-  → 204 No Content (deleted)
-  → 404 Not Found
-  → 409 Conflict (can't delete due to references)
-```
-
-## Filtering, Sorting, and Searching
-
-### Query Parameters
-
-```
-# Filtering
-GET /api/users?status=active
-GET /api/users?role=admin&status=active
-
-# Sorting
-GET /api/users?sort=created_at
-GET /api/users?sort=-created_at  (descending)
-GET /api/users?sort=name,created_at
-
-# Searching
-GET /api/users?search=john
-GET /api/users?q=john
-
-# Field selection (sparse fieldsets)
-GET /api/users?fields=id,name,email
-```
-
-## Pagination Patterns
-
-### Offset-Based Pagination
-
-```python
-GET /api/users?page=2&page_size=20
-
-Response:
-{
-  "items": [...],
-  "page": 2,
-  "page_size": 20,
-  "total": 150,
-  "pages": 8
-}
-```
-
-### Cursor-Based Pagination (for large datasets)
-
-```python
-GET /api/users?limit=20&cursor=eyJpZCI6MTIzfQ
-
-Response:
-{
-  "items": [...],
-  "next_cursor": "eyJpZCI6MTQzfQ",
-  "has_more": true
-}
-```
-
-### Link Header Pagination (RESTful)
-
-```
-GET /api/users?page=2
-
-Response Headers:
-Link: <https://api.example.com/users?page=3>; rel="next",
-      <https://api.example.com/users?page=1>; rel="prev",
-      <https://api.example.com/users?page=1>; rel="first",
-      <https://api.example.com/users?page=8>; rel="last"
-```
-
-## Versioning Strategies
-
-### URL Versioning (Recommended)
-
-```
-/api/v1/users
-/api/v2/users
-
-Pros: Clear, easy to route
-Cons: Multiple URLs for same resource
-```
-
-### Header Versioning
-
-```
-GET /api/users
-Accept: application/vnd.api+json; version=2
-
-Pros: Clean URLs
-Cons: Less visible, harder to test
-```
-
-### Query Parameter
-
-```
-GET /api/users?version=2
-
-Pros: Easy to test
-Cons: Optional parameter can be forgotten
-```
-
-## Rate Limiting
-
-### Headers
-
-```
-X-RateLimit-Limit: 1000
-X-RateLimit-Remaining: 742
-X-RateLimit-Reset: 1640000000
-
-Response when limited:
-429 Too Many Requests
-Retry-After: 3600
-```
-
-### Implementation Pattern
-
-```python
-from fastapi import HTTPException, Request
-from datetime import datetime, timedelta
-
-class RateLimiter:
-    def __init__(self, calls: int, period: int):
-        self.calls = calls
-        self.period = period
-        self.cache = {}
-
-    def check(self, key: str) -> bool:
-        now = datetime.now()
-        if key not in self.cache:
-            self.cache[key] = []
-
-        # Remove old requests
-        self.cache[key] = [
-            ts for ts in self.cache[key]
-            if now - ts < timedelta(seconds=self.period)
-        ]
-
-        if len(self.cache[key]) >= self.calls:
-            return False
-
-        self.cache[key].append(now)
-        return True
-
-limiter = RateLimiter(calls=100, period=60)
-
-@app.get("/api/users")
-async def get_users(request: Request):
-    if not limiter.check(request.client.host):
-        raise HTTPException(
-            status_code=429,
-            headers={"Retry-After": "60"}
-        )
-    return {"users": [...]}
-```
-
-## Authentication and Authorization
-
-### Bearer Token
-
-```
-Authorization: Bearer eyJhbGciOiJIUzI1NiIs...
-
-401 Unauthorized - Missing/invalid token
-403 Forbidden - Valid token, insufficient permissions
-```
-
-### API Keys
-
-```
-X-API-Key: your-api-key-here
-```
-
-## Error Response Format
-
-### Consistent Structure
+## 오류 응답
 
 ```json
 {
-  "error": {
-    "code": "VALIDATION_ERROR",
-    "message": "Request validation failed",
-    "details": [
-      {
-        "field": "email",
-        "message": "Invalid email format",
-        "value": "not-an-email"
-      }
-    ],
-    "timestamp": "2025-10-16T12:00:00Z",
-    "path": "/api/users"
-  }
+  "isSuccess": false,
+  "code": "CO001",
+  "message": "회사를 찾을 수 없습니다.",
+  "traceId": "..."
 }
 ```
 
-### Status Code Guidelines
+- `code`와 HTTP 상태는 공통 뜻이면 `GlobalErrorCode`, 도메인 고유 뜻이면 도메인 `*ErrorCode` enum이 정한다. 화면은 `code`로 분기하므로 같은 뜻에는 같은 코드를 쓴다.
+- Swagger에는 오류 경우마다 응답 상태와 코드를 적는다.
 
-- `200 OK`: Successful GET, PATCH, PUT
-- `201 Created`: Successful POST
-- `204 No Content`: Successful DELETE
-- `400 Bad Request`: Malformed request
-- `401 Unauthorized`: Authentication required
-- `403 Forbidden`: Authenticated but not authorized
-- `404 Not Found`: Resource doesn't exist
-- `409 Conflict`: State conflict (duplicate email, etc.)
-- `422 Unprocessable Entity`: Validation errors
-- `429 Too Many Requests`: Rate limited
-- `500 Internal Server Error`: Server error
-- `503 Service Unavailable`: Temporary downtime
+## 필터·정렬·검색
 
-## Caching
-
-### Cache Headers
-
-```
-# Client caching
-Cache-Control: public, max-age=3600
-
-# No caching
-Cache-Control: no-cache, no-store, must-revalidate
-
-# Conditional requests
-ETag: "33a64df551425fcc55e4d42a148795d9f25f89d4"
-If-None-Match: "33a64df551425fcc55e4d42a148795d9f25f89d4"
-→ 304 Not Modified
+```text
+GET /api/v1/bid-notices?keyword=도로&statuses=...&regionCodes=...
+GET /api/v1/admin/news?status=DRAFT&category=UPDATE
+GET /api/v1/companies/search?query=메이트&page=0&size=20
 ```
 
-## Bulk Operations
+- 필터 값은 enum이면 가능한 값을 Swagger에 적는다.
+- 정렬은 기본 정렬 기준을 정하고 문서에 적는다(예: 최근 수정 순, 같으면 id 역순). 정렬 기준이 같은 행이 생기지 않게 마지막에 id를 둔다.
 
-### Batch Endpoints
+## offset pagination
 
-```python
-POST /api/users/batch
-{
-  "items": [
-    {"name": "User1", "email": "user1@example.com"},
-    {"name": "User2", "email": "user2@example.com"}
-  ]
-}
+```text
+GET /api/v1/admin/news?page=0&size=20
 
-Response:
-{
-  "results": [
-    {"id": "1", "status": "created"},
-    {"id": null, "status": "failed", "error": "Email already exists"}
-  ]
-}
+@RequestParam(defaultValue = "0") @Min(0) page: Int
+@RequestParam(defaultValue = "20") @Min(1) @Max(100) size: Int
 ```
 
-## Idempotency
+- `page`는 0부터다. `size`는 기본값과 최대값을 둔다.
+- 응답에는 목록과 함께 `page`, `size`, 전체 건수·전체 페이지 수를 담는다. 필드 이름은 같은 영역의 기존 page 응답을 따른다.
 
-### Idempotency Keys
+## 일괄 작업
 
-```
-POST /api/orders
-Idempotency-Key: unique-key-123
-
-If duplicate request:
-→ 200 OK (return cached response)
-```
-
-## CORS Configuration
-
-```python
-from fastapi.middleware.cors import CORSMiddleware
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["https://example.com"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+```text
+POST /api/v1/<자원>/bulk-<행동>
+{ "ids": [1, 2, 3] }          # 선택한 것만
+{ "all": true }               # 조건에 맞는 전부
 ```
 
-## Documentation with OpenAPI
+- 한 번에 받을 최대 개수를 정한다.
+- 일부만 성공할 수 있으면 전체 성공·실패로 할지, 항목별 결과를 돌려줄지 먼저 정하고 Swagger에 적는다.
+- 이미 처리된 항목을 다시 보내도 같은 결과가 되게 한다.
 
-```python
-from fastapi import FastAPI
+## 멱등 키
 
-app = FastAPI(
-    title="My API",
-    description="API for managing users",
-    version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc"
-)
+```text
+POST /api/v1/company-documents
+Idempotency-Key: 2f1c...-uuid
 
-@app.get(
-    "/api/users/{user_id}",
-    summary="Get user by ID",
-    response_description="User details",
-    tags=["Users"]
-)
-async def get_user(
-    user_id: str = Path(..., description="The user ID")
-):
-    """
-    Retrieve user by ID.
-
-    Returns full user profile including:
-    - Basic information
-    - Contact details
-    - Account status
-    """
-    pass
+같은 key로 다시 보내면 → 처음 응답과 같은 결과
+같은 key에 다른 본문이면 → 409 (*_IDEMPOTENCY_CONFLICT)
 ```
 
-## Health and Monitoring Endpoints
-
-```python
-@app.get("/health")
-async def health_check():
-    return {
-        "status": "healthy",
-        "version": "1.0.0",
-        "timestamp": datetime.now().isoformat()
-    }
-
-@app.get("/health/detailed")
-async def detailed_health():
-    return {
-        "status": "healthy",
-        "checks": {
-            "database": await check_database(),
-            "redis": await check_redis(),
-            "external_api": await check_external_api()
-        }
-    }
-```
+- 다시 보낼 수 있는 쓰기 API(파일 등록, 신청, 결제성 요청)는 `Idempotency-Key` 헤더(UUID) 또는 요청 본문의 `requestKey`를 받는다. 같은 영역의 기존 방식을 따른다.
+- key를 얼마 동안 기억하는지와 같은 key 재요청의 응답을 Swagger에 적는다.
