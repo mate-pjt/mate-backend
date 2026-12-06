@@ -46,6 +46,10 @@ data class RegisterVerifiedCompanyPersistenceCommand(
     val businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
     /** 외부인의 두 충돌 선택에서 사용하며 자기 회사 인증에서는 무시하는 application의 주입 시계로 계산한 7일 기한이다. */
     val conflictProtectionDueAt: OffsetDateTime? = null,
+    /** 수기 실적·인증 값이 함께 온 요청이다. 이 경우 수기 값이 없던 rollout 이전 digest로 재요청을 맞추지 않는다. */
+    val manualProfileIncluded: Boolean = false,
+    /** 수기 시공능력평가 업종 ID다. 주력 업종과 함께 ID 순서로 먼저 잠가 교차 등록 사이의 교착을 막는다. */
+    val manualCapabilityIndustryId: Long? = null,
 ) {
     init {
         require(accountId > 0L) { "Company registration account ID must be positive" }
