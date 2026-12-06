@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.companyregistration.request
 
+import jakarta.validation.Valid
 import jakarta.validation.constraints.Size
 import kr.co.mate.mate_api.adapter.input.web.company.request.StrictPreferredBidNoticeAmountRangeDeserializer
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
@@ -14,4 +15,6 @@ data class CreateUnverifiedCompanyRegistrationRequest(
     val representative: Boolean,
     @field:Size(max = 30)
     val positionName: String?,
+    @field:Valid
+    val manualProfile: CompanyRegistrationManualProfileRequest? = null,
 )

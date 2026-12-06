@@ -692,7 +692,8 @@ class CompanyRegistrationPersistenceAdapter(
         }
         val storedDigest = request[COMPANY_REGISTRATION_REQUESTS.REQUEST_DIGEST]?.trim() ?: return false
         if (storedDigest == command.requestDigest.value) return true
-        if (command.businessNumberCorrectionChoice != null) return false
+        // rollout 이전 digest에는 번호 정정 선택과 수기 값이 없었으므로, 둘 중 하나라도 있으면 같은 요청일 수 없다.
+        if (command.businessNumberCorrectionChoice != null || command.manualProfileIncluded) return false
 
         val companyId = request[COMPANY_REGISTRATION_REQUESTS.COMPANY_ID] ?: return false
         val profileRecord =
@@ -952,13 +953,18 @@ class CompanyRegistrationPersistenceAdapter(
         return LockedBusinessIdentity(identity[BUSINESS_IDENTITIES.UNVERIFIED_COMPANY_ID])
     }
 
-    /** proposal 저장 ID와 요청 code row를 ID 순서로 잠근 뒤 Nara echo 또는 사용자 선택을 확정한다. */
+    /**
+     * proposal 저장 ID와 요청 code row를 ID 순서로 잠근 뒤 Nara echo 또는 사용자 선택을 확정한다.
+     * 수기 시공능력평가 업종도 같은 쿼리에서 함께 잠근다. 등록 transaction이 수기 값 저장까지 이어지므로,
+     * 나중에 따로 잠그면 주력·수기 업종이 엇갈린 두 등록이 서로를 기다리는 교착이 생긴다.
+     */
     private fun DSLContext.lockAndResolvePrimaryIndustry(
         result: BusinessRegistrationVerificationResultsRecord,
         command: RegisterVerifiedCompanyPersistenceCommand,
     ): ResolvedPrimaryIndustry {
         var condition: Condition = INDUSTRIES.CODE.eq(command.requestedPrimaryIndustryCode.value)
         result.primaryIndustryId?.let { condition = condition.or(INDUSTRIES.ID.eq(it)) }
+        command.manualCapabilityIndustryId?.let { condition = condition.or(INDUSTRIES.ID.eq(it)) }
         val locked =
             selectFrom(INDUSTRIES)
                 .where(condition)

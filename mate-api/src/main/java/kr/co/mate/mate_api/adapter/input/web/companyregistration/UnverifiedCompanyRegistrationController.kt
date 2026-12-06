@@ -41,6 +41,7 @@ class UnverifiedCompanyRegistrationController(
                     preferredBidNoticeAmountRange = request.preferredBidNoticeAmountRange,
                     representative = request.representative,
                     positionName = request.positionName,
+                    manualProfile = request.manualProfile?.toDomain(),
                 ),
             )
         return ResponseEntity

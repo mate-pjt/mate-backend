@@ -10,8 +10,14 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCo
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboardingRequestDigester
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
+import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualCapability
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
+import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -20,6 +26,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -258,6 +265,61 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
         assertThat(count("companies")).isEqualTo(1)
         assertThat(count("company_memberships")).isEqualTo(1)
         assertThat(count("unverified_company_registration_requests")).isEqualTo(1)
+    }
+
+    @Test
+    fun `실적 조회 실패 뒤 직접 입력한 값은 미인증 회사와 같은 transaction에서 저장되고 재요청은 다시 쓰지 않는다`() {
+        val fixture = insertFixture("manual@example.com", BUSINESS_NUMBER, "테스트 회사")
+        val command = useCaseCommand(fixture, manualProfile(BigDecimal("1500000000")))
+
+        val first = registerUseCase.register(command)
+        val replay = registerUseCase.register(command)
+
+        assertThat(replay).isEqualTo(first)
+        assertThat(
+            jdbcTemplate.queryForObject(
+                """
+                SELECT amount_krw = 1500000000 AND assessment_year = 2025 AND representative_license = TRUE
+                       AND assessment_subject_name = '금속창호공사업' AND value_source = 'ADMIN_MANUAL'
+                       AND confirmed_by_account_id = ?
+                FROM company_construction_capability_entries WHERE company_id = ?
+                """.trimIndent(),
+                Boolean::class.java,
+                fixture.accountId,
+                first.companyId,
+            ),
+        ).isTrue()
+        assertThat(
+            jdbcTemplate.queryForList(
+                """
+                SELECT certification_type || '=' || certification_status
+                FROM company_public_certification_values
+                WHERE company_id = ? AND value_source = 'ADMIN_MANUAL' AND is_active
+                ORDER BY certification_type
+                """.trimIndent(),
+                String::class.java,
+                first.companyId,
+            ),
+        ).containsExactly("DISABLED_OWNED=NO", "SOCIAL_ENTERPRISE=UNKNOWN", "WOMEN_OWNED=YES")
+        assertThat(count("company_construction_capability_entries")).isEqualTo(1)
+        assertThat(count("unverified_company_registration_requests")).isEqualTo(1)
+    }
+
+    @Test
+    fun `직접 입력한 값이 수기 규칙에 어긋나면 회사와 소속까지 모두 되돌린다`() {
+        val fixture = insertFixture("manual-invalid@example.com", BUSINESS_NUMBER, "테스트 회사")
+
+        assertThatThrownBy { registerUseCase.register(useCaseCommand(fixture, manualProfile(BigDecimal("1.5")))) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyProfileManualErrorCode.INVALID_CAPABILITY_INPUT)
+            }
+
+        assertThat(count("companies")).isZero()
+        assertThat(count("company_memberships")).isZero()
+        assertThat(count("company_construction_capability_entries")).isZero()
+        assertThat(count("company_public_certification_values")).isZero()
+        assertThat(count("unverified_company_registration_requests")).isZero()
+        assertThat(connectionStatus(fixture.connectionId)).isEqualTo("ACTIVE")
     }
 
     @Test
@@ -549,6 +611,39 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
             positionSelection = selection,
         )
     }
+
+    private fun useCaseCommand(
+        fixture: Fixture,
+        manualProfile: CompanyRegistrationManualProfile?,
+    ): RegisterUnverifiedCompanyCommand =
+        RegisterUnverifiedCompanyCommand(
+            accountId = fixture.accountId,
+            idempotencyKey = UUID.randomUUID(),
+            connectionId = fixture.connectionId,
+            preferredBidNoticeAmountRange = null,
+            representative = true,
+            positionName = null,
+            manualProfile = manualProfile,
+        )
+
+    private fun manualProfile(amountKrw: BigDecimal): CompanyRegistrationManualProfile =
+        CompanyRegistrationManualProfile(
+            CompanyRegistrationManualCapability(industryId("4991"), "금속창호공사업", amountKrw, 2025, true),
+            mapOf(
+                ProcurementCompanyCertificationType.WOMEN_OWNED to true,
+                ProcurementCompanyCertificationType.DISABLED_OWNED to false,
+                ProcurementCompanyCertificationType.SOCIAL_ENTERPRISE to null,
+            ),
+        )
+
+    private fun industryId(code: String): Long =
+        requireNotNull(
+            jdbcTemplate.queryForObject(
+                "SELECT id FROM industries WHERE code = ? AND is_active = TRUE AND deleted_at IS NULL",
+                Long::class.java,
+                code,
+            ),
+        )
 
     private fun connectionStatus(connectionId: UUID): String =
         requireNotNull(

@@ -8,7 +8,7 @@ import java.util.UUID
 
 /** 회사 등록 요청의 선택값을 같은 요청인지 비교할 수 있는 값으로 만든다. */
 class CompanyRegistrationRequestDigestPolicy {
-    /** 번호 정정 선택이 없으면 기존 요청과 완전히 같은 값을 만들고, 선택한 경우에만 새 의미를 덧붙인다. */
+    /** 번호 정정 선택과 수기 값이 없으면 기존 요청과 완전히 같은 값을 만들고, 있는 경우에만 새 의미를 덧붙인다. */
     fun digest(
         proposalId: CompanyRegistrationProposalId,
         proposalRevision: CompanyRegistrationProposalRevision,
@@ -20,6 +20,7 @@ class CompanyRegistrationRequestDigestPolicy {
         positionSelection: CompanyRegistrationPositionSelection,
         conflictChoice: CompanyRegistrationConflictChoice?,
         businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
+        manualProfile: CompanyRegistrationManualProfile? = null,
     ): CompanyOnboardingRequestDigest {
         val existingValues =
             listOf(
@@ -35,13 +36,13 @@ class CompanyRegistrationRequestDigestPolicy {
                 positionSelection.positionName.value,
                 conflictChoice?.name,
             )
-        return hash(
+        val choiceValues =
             if (businessNumberCorrectionChoice == null) {
                 existingValues
             } else {
                 existingValues + businessNumberCorrectionChoice.name
-            },
-        )
+            }
+        return hash(choiceValues + manualProfile?.digestValues().orEmpty())
     }
 
     /** rollout 이전 v3/v4 성공 row를 새 POST 계약에서도 replay할 수 있도록 당시 canonical digest를 재구성한다. */

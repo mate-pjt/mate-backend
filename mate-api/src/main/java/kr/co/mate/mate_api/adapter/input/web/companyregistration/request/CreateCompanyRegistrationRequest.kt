@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.companyregistration.request
 
+import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Positive
 import jakarta.validation.constraints.Size
@@ -29,6 +30,8 @@ data class CreateCompanyRegistrationRequest(
     val positionName: String?,
     val conflictChoice: CompanyRegistrationConflictChoice? = null,
     val businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
+    @field:Valid
+    val manualProfile: CompanyRegistrationManualProfileRequest? = null,
 ) {
     override fun toString(): String =
         "CreateCompanyRegistrationRequest(proposalId=$proposalId, documentId=$documentId, " +
