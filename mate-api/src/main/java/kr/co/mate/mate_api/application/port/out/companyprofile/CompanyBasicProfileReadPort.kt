@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.port.out.companyprofile
 
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
 /** 저장된 회사 기본 정보와 현재 주력업종 목록을 읽는 persistence 경계다. */
@@ -21,6 +22,7 @@ data class CompanyBasicProfileReadModel(
     val detailAddress: String?,
     val telephoneNumber: String?,
     val establishedYear: Int?,
+    val openingDate: LocalDate?,
     val primaryIndustry: CompanyBasicProfilePrimaryIndustryReadModel?,
     val primaryIndustries: List<CompanyBasicProfilePrimaryIndustryReadModel>,
     val updatedAt: OffsetDateTime,

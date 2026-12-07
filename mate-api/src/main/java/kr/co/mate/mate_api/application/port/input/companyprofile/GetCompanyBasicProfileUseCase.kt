@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.port.input.companyprofile
 
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
 /** 회사 구성원이 저장된 회사 기본 정보와 현재 주 업종을 조회하는 입력 경계다. */
@@ -25,6 +26,8 @@ data class CompanyBasicProfileResult(
     val address: CompanyBasicProfileAddressResult?,
     val telephoneNumber: String?,
     val establishedYear: Int?,
+    /** 사업자 개업일. 증명서 확인이나 직접 편집으로 저장된 값이며 모르면 null이다. */
+    val openingDate: LocalDate?,
     val primaryIndustry: CompanyBasicProfilePrimaryIndustryResult?,
     val primaryIndustries: List<CompanyBasicProfilePrimaryIndustryResult>,
     val updatedAt: OffsetDateTime,
