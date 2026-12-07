@@ -25,8 +25,12 @@ class InternalApiSecurityConfigurer(
     override fun configureAuthorization(auth: AuthorizeHttpRequestsConfigurer<HttpSecurity>.AuthorizationManagerRequestMatcherRegistry) {
         // 좁은 경로부터 등록한다. 관리자 API는 내부 토큰 또는 관리자 세션으로, 관리자 계정 관리는 내부 토큰 또는 최고 관리자만 쓴다.
         auth
-            .requestMatchers(HttpMethod.POST, "/api/v1/admin/auth/logout")
-            .permitAll()
+            .requestMatchers(
+                HttpMethod.POST,
+                "/api/v1/admin/auth/login",
+                "/api/v1/admin/auth/initial-password",
+                "/api/v1/admin/auth/logout",
+            ).permitAll()
             .requestMatchers("/api/v1/admin/me")
             .hasRole(ADMIN_ROLE)
             .requestMatchers("/api/v1/admin/admin-accounts", "/api/v1/admin/admin-accounts/**")

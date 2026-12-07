@@ -45,7 +45,9 @@ class AdminSessionHttpIntegrationTest {
 
     @BeforeEach
     fun prepare() {
-        jdbc.execute("TRUNCATE admin_sessions, admin_account_credentials, admin_account_events, admin_accounts RESTART IDENTITY")
+        jdbc.execute(
+            "TRUNCATE admin_login_attempts, admin_sessions, admin_account_credentials, admin_account_events, admin_accounts RESTART IDENTITY",
+        )
         createAccount("super@example.invalid", "SUPER_ADMIN")
         createAccount("op@example.invalid", "OPERATOR")
     }

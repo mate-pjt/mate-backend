@@ -25,7 +25,7 @@ class AppReferenceControllerTest {
     @Test
     fun administratorDocumentHasOnlyAdministrativeOperations() {
         val docs = AppReferenceController(InternalApiProperties(ingestionToken = "synthetic-test"))
-        verify(docs.adminContract().body!!, docs.adminReference().body!!, 54, true)
+        verify(docs.adminContract().body!!, docs.adminReference().body!!, 56, true)
     }
 
     private fun verify(

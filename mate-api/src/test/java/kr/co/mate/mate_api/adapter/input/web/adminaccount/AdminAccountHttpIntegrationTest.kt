@@ -64,7 +64,9 @@ class AdminAccountHttpIntegrationTest {
 
     @BeforeEach
     fun prepare() {
-        jdbc.execute("TRUNCATE admin_sessions, admin_account_credentials, admin_account_events, admin_accounts RESTART IDENTITY")
+        jdbc.execute(
+            "TRUNCATE admin_login_attempts, admin_sessions, admin_account_credentials, admin_account_events, admin_accounts RESTART IDENTITY",
+        )
     }
 
     @Test
