@@ -2,12 +2,14 @@ package kr.co.mate.mate_api.application.service.adminauth
 
 import kr.co.mate.mate_api.application.port.input.adminauth.AdminLoginOutcome
 import kr.co.mate.mate_api.application.port.input.adminauth.AdminLoginSession
+import kr.co.mate.mate_api.application.port.input.adminauth.AdminPasswordChangeOutcome
 import kr.co.mate.mate_api.application.port.input.adminauth.AdminSessionUseCase
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminAccountPort
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminCredentialPort
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminLoginCredential
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminPasswordHasherPort
 import kr.co.mate.mate_api.application.port.out.adminauth.AdminLoginAttemptPort
+import kr.co.mate.mate_api.application.port.out.adminauth.AdminSessionPort
 import kr.co.mate.mate_api.application.port.out.adminauth.RecentLoginFailures
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccount
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountAction
@@ -18,7 +20,9 @@ import kr.co.mate.mate_api.domain.adminaccount.AdminRole
 import kr.co.mate.mate_api.domain.adminauth.AdminLoginResult
 import kr.co.mate.mate_api.domain.adminauth.AdminPasswordRule
 import kr.co.mate.mate_api.global.config.properties.AdminAuthProperties
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
@@ -42,7 +46,8 @@ class AdminLoginServiceTest {
     private val hasher = CountingHasher()
     private val accounts = mock(AdminAccountPort::class.java)
     private val sessions = mock(AdminSessionUseCase::class.java)
-    private val service = AdminLoginService(credentials, attempts, hasher, accounts, sessions, AdminAuthProperties(), clock)
+    private val sessionStore = mock(AdminSessionPort::class.java)
+    private val service = AdminLoginService(credentials, attempts, hasher, accounts, sessions, sessionStore, AdminAuthProperties(), clock)
 
     private fun now(): OffsetDateTime = OffsetDateTime.now(clock)
 
@@ -158,6 +163,55 @@ class AdminLoginServiceTest {
         givenAccount(kind = AdminPasswordKind.TEMPORARY, password = "Temporary1234567", expiresAt = now())
         assertThat(service.completeInitialPassword(EMAIL, "Temporary1234567", GOOD, IP)).isEqualTo(AdminLoginOutcome.TemporaryExpired)
         assertThat(credentials.savedPermanent).isNull()
+    }
+
+    @Test
+    fun `비밀번호 변경은 지금 비밀번호가 틀리면 실패 횟수만 늘리고 해시는 그대로 둔다`() {
+        givenAccount()
+
+        assertThat(service.changePassword(EMAIL, "wrong-password-1", "another-horse-battery"))
+            .isEqualTo(AdminPasswordChangeOutcome.CurrentPasswordMismatch)
+        assertThat(credentials.state()).isEqualTo(1 to null)
+        assertThat(credentials.savedPermanent).isNull()
+        verifyNoInteractions(sessionStore)
+    }
+
+    @Test
+    fun `비밀번호 변경은 규칙 위반이면 아무것도 바꾸지 않고 잠겨 있으면 잠금이 풀릴 때까지의 초를 준다`() {
+        givenAccount()
+        assertThat(
+            service.changePassword(EMAIL, GOOD, GOOD),
+        ).isEqualTo(AdminPasswordChangeOutcome.PolicyViolation(AdminPasswordRule.SAME_AS_CURRENT))
+        assertThat(credentials.savedPermanent).isNull()
+
+        repeat(5) { service.changePassword(EMAIL, "wrong-password-1", "another-horse-battery") }
+        clock.advance(Duration.ofMinutes(5))
+        assertThat(service.changePassword(EMAIL, GOOD, "another-horse-battery")).isEqualTo(AdminPasswordChangeOutcome.Locked(600))
+        verifyNoInteractions(sessionStore)
+    }
+
+    @Test
+    fun `사용 중지된 계정의 비밀번호 변경은 실패 횟수도 바꾸지 않고 바로 거절한다`() {
+        givenAccount(status = AdminAccountStatus.DISABLED)
+
+        assertThatThrownBy { service.changePassword(EMAIL, "wrong-password-1", "another-horse-battery") }
+            .isInstanceOf(MateException::class.java)
+        assertThat(credentials.state()).isEqualTo(0 to null)
+        assertThat(credentials.savedPermanent).isNull()
+        verifyNoInteractions(sessionStore)
+    }
+
+    @Test
+    fun `비밀번호 변경이 성공하면 해시를 바꾸고 이력을 남기고 모든 세션을 끝낸 뒤 새 세션을 준다`() {
+        givenAccount()
+
+        val outcome = service.changePassword(EMAIL, GOOD, "another-horse-battery")
+
+        assertThat(outcome).isInstanceOf(AdminPasswordChangeOutcome.Changed::class.java)
+        assertThat(credentials.savedPermanent).isEqualTo("hash:another-horse-battery")
+        verify(accounts).appendEvent(credentials.row!!.account, AdminAccountAction.PASSWORD_CHANGED, "admin-account:1", now())
+        verify(sessionStore).revokeAllForAccount(1, now())
+        verify(sessions).issue(EMAIL)
     }
 
     private data class Attempt(
