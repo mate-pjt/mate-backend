@@ -6,7 +6,7 @@ import java.time.OffsetDateTime
 /** 인증 계정이 자신의 알림 목록·미확인 수를 조회하고 읽음 상태를 변경하는 입력 경계다. */
 interface AccountNotificationUseCase {
     /**
-     * 인증 계정의 현재 미확인 알림 수를 DB 원본 기준으로 조회한다.
+     * 인증 계정의 현재 미확인 알림 수를 DB 원본 기준으로 조회한다. 아직 야간 보류 중인 알림은 세지 않는다.
      *
      * 실시간 변경 신호는 재조회 계기일 뿐 개수를 운반하지 않으므로, 호출할 때마다 저장된 현재 상태를 반환한다.
      *
@@ -17,7 +17,7 @@ interface AccountNotificationUseCase {
     fun findUnreadCount(query: MyAccountNotificationUnreadCountQuery): AccountNotificationUnreadCountResult
 
     /**
-     * 인증 계정의 삭제되지 않은 알림을 최신순으로 조회한다.
+     * 인증 계정의 삭제되지 않은 알림을 최신순으로 조회한다. 아직 야간 보류 중인 알림은 보이지 않는다.
      *
      * @param query 인증 계정, 0 기반 페이지 정보와 미확인 알림 한정 여부
      * @return 알림 페이지와 현재 계정의 전체 미확인 알림 수
@@ -44,6 +44,18 @@ interface AccountNotificationUseCase {
      * @throws kr.co.mate.mate_api.global.exception.MateException 계정이 없거나 비활성, 범위와 ID 조합이 잘못된 경우
      */
     fun delete(command: DeleteAccountNotificationsCommand): AccountNotificationDeletionResult
+}
+
+/** 야간 수신 미동의 계정에 숨겨 둔 야간 알림을 공개 시각이 지나면 보이게 하는 입력 경계다. */
+interface ReleaseHeldAccountNotificationsUseCase {
+    /**
+     * 공개 시각(다음 09:00 KST)이 지난 보류 알림을 공개하고 해당 계정에 실시간 변경 신호를 보낸다.
+     *
+     * 여러 번 호출해도 이미 공개한 알림은 다시 처리하지 않으므로 계정마다 신호는 한 번만 나간다.
+     *
+     * @return 이번 호출에서 공개한 알림 수. 공개할 알림이 없으면 0이다.
+     */
+    fun releaseDue(): Int
 }
 
 /**

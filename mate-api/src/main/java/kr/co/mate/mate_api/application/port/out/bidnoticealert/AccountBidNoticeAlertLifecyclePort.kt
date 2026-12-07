@@ -23,6 +23,16 @@ interface AccountBidNoticeAlertLifecyclePort {
     fun deactivate(command: DisableAccountBidNoticeAlertCommand): AccountBidNoticeAlertRecord?
 
     /**
+     * 계정의 켜진 알림 중 지정한 공고들(또는 전부)에 같은 해제 시각을 한 번에 기록한다.
+     *
+     * @param command 계정, 해제할 공고 ID 집합(null이면 계정의 켜진 알림 전부)과 서버에서 확정한 해제 시각
+     * @return 이번에 켜진 상태에서 꺼진 행 수. 이미 꺼졌거나 등록 행이 없는 공고는 세지 않는다.
+     *
+     * 이미 꺼진 행은 건드리지 않아 최초 해제 시각을 바꾸지 않으며, 공고의 공개·삭제 여부와 관계없이 끈다.
+     */
+    fun deactivateAll(command: DisableAccountBidNoticeAlertsCommand): Int
+
+    /**
      * 계정 소유 범위에서 한 공고의 등록 상태를 조회한다.
      *
      * @param query 계정과 공고를 함께 지정한 조회 조건
@@ -42,6 +52,13 @@ data class SaveAccountBidNoticeAlertCommand(
 data class DisableAccountBidNoticeAlertCommand(
     val accountId: Long,
     val bidNoticeId: Long,
+    val disabledAt: OffsetDateTime,
+)
+
+/** 여러 공고 알림을 같은 서버 해제 시각으로 끈다. bidNoticeIds가 null이면 계정의 켜진 알림 전부가 대상이다. */
+data class DisableAccountBidNoticeAlertsCommand(
+    val accountId: Long,
+    val bidNoticeIds: Set<Long>?,
     val disabledAt: OffsetDateTime,
 )
 
