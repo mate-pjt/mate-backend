@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.global.config
 
+import kr.co.mate.mate_api.global.security.AdminSessionFilter
 import kr.co.mate.mate_api.global.security.DomainAuthorizationConfigurer
 import kr.co.mate.mate_api.global.security.InternalApiSecurityConfiguration
 import kr.co.mate.mate_api.global.security.InternalApiSecurityConfigurer
@@ -16,6 +17,7 @@ import org.springframework.security.config.http.SessionCreationPolicy
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.access.intercept.AuthorizationFilter
 
 @Configuration
 @EnableWebSecurity
@@ -27,6 +29,7 @@ class SecurityConfig {
      * @param http Spring Security HTTP 정책 builder
      * @param internalApiSecurityConfigurer internal token 인증 설정
      * @param userApiSecurityConfigurerProvider 사용자 access JWT 인증 설정 공급자
+     * @param adminSessionFilterProvider 관리자 세션 쿠키 인증 filter 공급자
      * @param domainAuthorizationConfigurers 도메인별 request authorization 규칙
      * @return 공개 경로와 인증 경로가 확정된 application 보안 filter chain
      */
@@ -35,6 +38,7 @@ class SecurityConfig {
         http: HttpSecurity,
         internalApiSecurityConfigurer: InternalApiSecurityConfigurer,
         userApiSecurityConfigurerProvider: ObjectProvider<UserApiSecurityConfigurer>,
+        adminSessionFilterProvider: ObjectProvider<AdminSessionFilter>,
         domainAuthorizationConfigurers: List<DomainAuthorizationConfigurer>,
     ): SecurityFilterChain {
         http
@@ -46,6 +50,7 @@ class SecurityConfig {
             .httpBasic { it.disable() }
             .with(internalApiSecurityConfigurer, Customizer.withDefaults())
         userApiSecurityConfigurerProvider.ifAvailable { http.with(it, Customizer.withDefaults()) }
+        adminSessionFilterProvider.ifAvailable { http.addFilterBefore(it, AuthorizationFilter::class.java) }
         http
             .authorizeHttpRequests { auth ->
                 // 도메인/영역별 접근 정책은 각 configurer가 소유하게 해서 SecurityConfig 비대화를 막는다.
