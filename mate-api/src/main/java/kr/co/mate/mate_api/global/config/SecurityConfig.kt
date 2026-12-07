@@ -60,13 +60,16 @@ class SecurityConfig {
                     .requestMatchers(
                         HttpMethod.GET,
                         "/api/v1/auth/oauth/google/authorizations",
+                        "/api/v1/auth/oauth/naver/authorizations",
                         "/api/v1/auth/oauth/google/callback",
+                        "/api/v1/auth/oauth/naver/callback",
                         "/api/v1/auth/social-signups/current",
                     ).permitAll()
                     .requestMatchers(
                         HttpMethod.POST,
                         "/api/v1/auth/social-signups",
                         "/api/v1/auth/oauth/google/session-completions",
+                        "/api/v1/auth/oauth/naver/session-completions",
                         "/api/v1/auth/token/refresh",
                         "/api/v1/auth/logout",
                         "/api/v1/company-membership-invitations/preview",

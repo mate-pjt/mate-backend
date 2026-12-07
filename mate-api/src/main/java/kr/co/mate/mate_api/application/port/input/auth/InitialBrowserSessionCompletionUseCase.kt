@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.auth
 
+import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import java.util.UUID
 
 /** Google 인증 결과와 기존 시도 쿠키로 우리 서비스의 로그인 세션을 한 번 발급하는 입력 경계다. */
@@ -25,6 +26,7 @@ class InitialBrowserSessionCompletionCommand(
     val flowId: UUID,
     val browserBinding: String?,
     val requestOrigin: String,
+    val provider: SocialAuthProvider = SocialAuthProvider.GOOGLE,
 ) {
     /**
      * 브라우저 비밀값을 로그에 노출하지 않는다.

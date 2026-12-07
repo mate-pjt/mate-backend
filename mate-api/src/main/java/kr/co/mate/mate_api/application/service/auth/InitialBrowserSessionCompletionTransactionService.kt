@@ -52,7 +52,7 @@ class InitialBrowserSessionCompletionTransactionService(
         val authorization = authorizations.findByIdForUpdate(prepared.flowId) ?: invalidSession()
         val accountId = authorization.authenticatedAccountId ?: invalidSession()
         val expiresAt = authorization.sessionCompletionExpiresAt ?: invalidSession()
-        if (authorization.provider != SocialAuthProvider.GOOGLE ||
+        if (authorization.provider != prepared.provider ||
             authorization.status != OAuthAuthorizationStatus.COMPLETED ||
             authorization.sessionCompletedAt != null ||
             expiresAt <= OffsetDateTime.now(clock) ||
@@ -102,6 +102,7 @@ class PreparedInitialBrowserSessionCompletion(
     val requestOrigin: String,
     val browserBindingDigest: String,
     val refreshToken: GeneratedRefreshToken,
+    val provider: SocialAuthProvider = SocialAuthProvider.GOOGLE,
 ) {
     /**
      * 토큰 원문과 쿠키 검증값을 로그에서 제외한다.
