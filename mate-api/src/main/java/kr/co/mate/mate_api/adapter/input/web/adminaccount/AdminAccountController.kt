@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
 import kr.co.mate.mate_api.application.port.input.adminaccount.AdminAccountUseCase
 import kr.co.mate.mate_api.application.port.input.adminaccount.CreateAdminAccountCommand
+import kr.co.mate.mate_api.application.port.input.adminaccount.IssueTemporaryPasswordCommand
 import kr.co.mate.mate_api.application.port.input.adminaccount.UpdateAdminAccountCommand
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccount
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountStatus
@@ -47,6 +48,15 @@ data class AdminAccountResponse(
     val updatedAt: OffsetDateTime,
 )
 
+/** 새로 발급한 임시 비밀번호다. 이 응답에서 한 번만 보여 주며 다시 조회할 수 없다. */
+data class TemporaryPasswordResponse(
+    val temporaryPassword: String,
+    val expiresAt: OffsetDateTime,
+) {
+    /** 원문이 로그에 남지 않게 한다. */
+    override fun toString(): String = "TemporaryPasswordResponse(temporaryPassword=[REDACTED], expiresAt=$expiresAt)"
+}
+
 /** 관리자 계정 전체 목록이다. 추가된 순서로 정렬하며 페이지를 나누지 않는다. */
 data class AdminAccountListResponse(
     val items: List<AdminAccountResponse>,
@@ -75,13 +85,13 @@ class AdminAccountController(
 
     /**
      * 관리자 계정을 ACTIVE 상태로 추가한다.
-     * @param request 운영자 Google 이메일과 역할
+     * @param request 운영자 이메일(로그인 아이디)과 역할
      * @param authentication 내부 관리자 경계가 확인한 인증 주체
      * @return 새 계정 201과 그 계정 경로를 담은 Location
      */
     @Operation(
         summary = "관리자 계정 추가",
-        description = "운영자 Google 이메일을 사용 중(ACTIVE) 관리자 계정으로 추가합니다. 이메일은 앞뒤 공백을 지우고 소문자로 저장합니다.",
+        description = "운영자 이메일을 사용 중(ACTIVE) 관리자 계정으로 추가합니다. 이메일은 로그인 아이디이며 앞뒤 공백을 지우고 소문자로 저장합니다. 로그인하려면 임시 비밀번호를 발급해야 합니다.",
     )
     @ApiResponse(responseCode = "201", description = "추가한 관리자 계정")
     @ApiResponse(responseCode = "400", description = "이메일 형식이 틀리거나 역할이 없음")
@@ -121,6 +131,32 @@ class AdminAccountController(
     ): ResponseEntity<CommonResponse<AdminAccountResponse>> {
         val updated = accounts.update(UpdateAdminAccountCommand(id, request.role, request.status, actor(authentication)))
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(CommonResponse.success(updated.toResponse()))
+    }
+
+    /**
+     * 관리자 계정에 새 임시 비밀번호를 발급한다. 그 계정의 열린 로그인은 모두 끝나고, 실패 잠금도 풀린다.
+     * @param id 대상 관리자 계정 ID
+     * @param authentication 내부 관리자 경계가 확인한 인증 주체
+     * @return 임시 비밀번호 원문(16자)과 만료 시각. 캐시하지 않게 no-store로 준다
+     */
+    @Operation(
+        summary = "임시 비밀번호 발급",
+        description =
+            "관리자 계정에 24시간 동안 쓸 수 있는 임시 비밀번호(16자)를 발급합니다. 응답에서 한 번만 보여 주고 다시 조회할 수 없습니다. " +
+                "앞의 비밀번호는 더 이상 맞지 않고, 그 계정의 열린 로그인은 모두 끝나며, 실패 잠금도 풀립니다. 첫 로그인 때 새 비밀번호로 바꿔야 합니다.",
+    )
+    @ApiResponse(responseCode = "200", description = "발급한 임시 비밀번호와 만료 시각")
+    @ApiResponse(responseCode = "404", description = "존재하지 않는 관리자 계정(ADMIN_ACCOUNT_NOT_FOUND)")
+    @PostMapping("/{id}/temporary-password")
+    fun issueTemporaryPassword(
+        @PathVariable id: Long,
+        authentication: Authentication,
+    ): ResponseEntity<CommonResponse<TemporaryPasswordResponse>> {
+        val issued = accounts.issueTemporaryPassword(IssueTemporaryPasswordCommand(id, actor(authentication)))
+        return ResponseEntity
+            .ok()
+            .cacheControl(CacheControl.noStore())
+            .body(CommonResponse.success(TemporaryPasswordResponse(issued.temporaryPassword, issued.expiresAt)))
     }
 
     private fun actor(authentication: Authentication): String = actors.resolve(authentication).principal

@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.ADMIN_ACCOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ADMIN_SESSIONS
 import org.jooq.DSLContext
 import org.jooq.Field
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -83,7 +84,8 @@ class AdminSessionPersistenceAdapter(
     ) {
         dsl
             .update(ADMIN_SESSIONS)
-            .set(ADMIN_SESSIONS.REVOKED_AT, now)
+            // 잠금을 기다리는 사이 now보다 늦게 만들어진 세션도 있으므로, 종료 시각이 생성 시각보다 앞서지 않게 한다.
+            .set(ADMIN_SESSIONS.REVOKED_AT, DSL.greatest(ADMIN_SESSIONS.CREATED_AT, DSL.`val`(now)))
             .where(ADMIN_SESSIONS.ADMIN_ACCOUNT_ID.eq(adminAccountId))
             .and(ADMIN_SESSIONS.REVOKED_AT.isNull)
             .execute()

@@ -19,6 +19,14 @@ class AdminAccountPersistenceAdapter(
 ) : AdminAccountPort {
     override fun findAll(): List<AdminAccount> = dsl.selectFrom(ADMIN_ACCOUNTS).orderBy(ADMIN_ACCOUNTS.ID).fetch(::toAdminAccount)
 
+    override fun findByIdForShare(adminAccountId: Long): AdminAccount? =
+        dsl
+            .selectFrom(ADMIN_ACCOUNTS)
+            .where(ADMIN_ACCOUNTS.ID.eq(adminAccountId))
+            .forShare()
+            .fetchOne()
+            ?.let(::toAdminAccount)
+
     /** 이메일 unique 제약에 부딪히면 ON CONFLICT DO NOTHING으로 행 없이 끝나므로, 동시 추가에서도 거래를 깨지 않고 null을 돌려준다. */
     override fun insertIfAbsent(
         email: String,

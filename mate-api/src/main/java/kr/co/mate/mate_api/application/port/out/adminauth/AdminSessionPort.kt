@@ -8,7 +8,7 @@ import java.util.UUID
 interface AdminSessionPort {
     /**
      * 로그인할 수 있는 관리자 계정을 이메일로 찾는다.
-     * @param email 앞뒤 공백을 지우고 소문자로 바꾼 Google 확인 이메일
+     * @param email 앞뒤 공백을 지우고 소문자로 바꾼 로그인 이메일
      * @return 사용 중(ACTIVE)인 계정. 없거나 사용 중지된 계정이면 null
      */
     fun findActiveAccountByEmail(email: String): AdminAccount?
@@ -43,7 +43,7 @@ interface AdminSessionPort {
     /**
      * 한 계정의 열린 세션을 모두 끝낸다. 계정을 사용 중지할 때 같은 거래에서 불러, 다시 사용으로 바꿔도 옛 세션이 살아나지 않게 한다.
      * @param adminAccountId 세션을 끝낼 관리자 계정 ID
-     * @param now 종료 시각
+     * @param now 종료 시각. 이보다 늦게 만들어진 세션은 만든 시각으로 끝낸다
      */
     fun revokeAllForAccount(
         adminAccountId: Long,

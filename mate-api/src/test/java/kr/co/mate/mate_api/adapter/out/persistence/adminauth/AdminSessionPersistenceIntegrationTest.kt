@@ -42,7 +42,7 @@ class AdminSessionPersistenceIntegrationTest {
 
     @BeforeEach
     fun prepare() {
-        jdbc.execute("TRUNCATE admin_sessions, admin_account_events, admin_accounts RESTART IDENTITY")
+        jdbc.execute("TRUNCATE admin_sessions, admin_account_credentials, admin_account_events, admin_accounts RESTART IDENTITY")
         jdbc.update(
             "INSERT INTO admin_accounts(email, role, status, created_by, created_at, updated_at) VALUES " +
                 "('super@example.invalid', 'SUPER_ADMIN', 'ACTIVE', 'internal-api', ?, ?), " +

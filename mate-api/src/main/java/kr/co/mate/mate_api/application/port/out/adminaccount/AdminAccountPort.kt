@@ -15,6 +15,14 @@ interface AdminAccountPort {
     fun findAll(): List<AdminAccount>
 
     /**
+     * 관리자 계정 하나를 공유 잠금으로 읽는다. 같은 계정을 바꾸는 거래가 진행 중이면 끝나기를 기다린 뒤 바뀐 값을 읽는다.
+     * 공유 잠금끼리는 서로 막지 않으므로 세션 발급처럼 같은 계정을 공유 잠금으로 읽는 거래와는 함께 진행된다.
+     * @param adminAccountId 계정 ID
+     * @return 계정. 없으면 null
+     */
+    fun findByIdForShare(adminAccountId: Long): AdminAccount?
+
+    /**
      * 같은 이메일이 없을 때만 ACTIVE 계정을 추가한다. 동시에 같은 이메일을 추가해도 한 건만 저장된다.
      * @param email 이미 정규화한 이메일
      * @param role 새 계정의 역할
