@@ -54,6 +54,11 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
         return AccountBidNoticeAlertPageReadModel(content, totalElements, counts)
     }
 
+    override fun countByCategory(
+        accountId: Long,
+        requestedAt: OffsetDateTime,
+    ): AccountBidNoticeAlertCategoryCountsReadModel = countByCategory(accountId, categoryConditions.conditions(requestedAt))
+
     /** 요청 분류가 있으면 그 조건으로, 없으면 분류 조건 없이 읽고 각 행의 분류를 배타 조건으로 계산한다. */
     private fun findContent(
         query: AccountBidNoticeAlertPageReadQuery,

@@ -52,7 +52,36 @@ interface AccountBidNoticeAlertUseCase {
      * @throws MateException 계정을 사용할 수 없거나 페이지 번호·크기가 허용 범위를 벗어난 경우
      */
     fun getPage(query: AccountBidNoticeAlertPageQuery): AccountBidNoticeAlertPageResult
+
+    /**
+     * 선택한 공고들 또는 계정의 켜진 알림 전체를 한 번에 끈다. 단건 해제와 같은 규칙을 따른다.
+     * 켜진 알림에만 서버 시각을 처음 끈 시각으로 기록하고, 이미 꺼졌거나 등록 이력이 없는 공고는 오류 없이 건너뛴다.
+     * 등록 이력과 이미 받은 알림은 보존하며, 공고의 공개·삭제 여부와 관계없이 끌 수 있다.
+     *
+     * @param command 인증 계정, 해제 범위와 선택한 공고 ID. ALL이면 화면에 불러오지 않은 알림까지 계정의 켜진 알림 전부를 끈다.
+     * @return 이번 요청으로 실제로 꺼진 알림 수와 해제 직후 관리 목록의 분류별 공고 수. 꺼진 알림이 없으면 해제 수는 0이다.
+     *
+     * @throws MateException 계정 ID가 잘못됐거나, 선택 범위의 공고 ID가 비었거나 1,000개를 넘거나 양수가 아니거나,
+     * 전체 범위에 공고 ID가 함께 왔거나, 계정을 사용할 수 없는 경우
+     */
+    fun release(command: ReleaseAccountBidNoticeAlertsCommand): AccountBidNoticeAlertReleaseResult
 }
+
+/** 알림 일괄 해제 범위. SELECTED는 지정한 공고만, ALL은 계정의 켜진 알림 전부를 끈다. */
+enum class AccountBidNoticeAlertReleaseScope { SELECTED, ALL }
+
+/** 인증 계정의 알림 일괄 해제 요청. SELECTED의 공고 ID는 중복 없이 1~1,000개, ALL은 빈 목록이다. */
+data class ReleaseAccountBidNoticeAlertsCommand(
+    val accountId: Long,
+    val scope: AccountBidNoticeAlertReleaseScope,
+    val bidNoticeIds: List<Long> = emptyList(),
+)
+
+/** 이번 요청으로 실제로 꺼진 알림 수와 해제 직후 같은 서버 시각으로 계산한 관리 목록 분류별 공고 수다. */
+data class AccountBidNoticeAlertReleaseResult(
+    val releasedCount: Long,
+    val counts: AccountBidNoticeAlertCategoryCountsResult,
+)
 
 /** 로그인한 계정과 공고를 식별해 해당 공고의 알림 등록 상태만 변경한다. */
 data class ChangeAccountBidNoticeAlertCommand(

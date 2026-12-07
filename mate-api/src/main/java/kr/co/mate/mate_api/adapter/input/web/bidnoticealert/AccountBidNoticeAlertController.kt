@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNotic
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertStatusResult
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertUseCase
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.ChangeAccountBidNoticeAlertCommand
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.ReleaseAccountBidNoticeAlertsCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bidnoticealert.AccountBidNoticeAlertCategory
@@ -23,12 +24,15 @@ import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
+import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 
-/** 로그인 계정 본인의 공고별 알림 상태와 활성 등록 관리 목록을 제공한다. */
+/** 로그인 계정 본인의 공고별 알림 상태와 활성 등록 관리 목록, 알림 일괄 해제를 제공한다. */
 @Validated
 @RestController
 class AccountBidNoticeAlertController(
@@ -101,6 +105,23 @@ class AccountBidNoticeAlertController(
         @RequestParam(defaultValue = "20") @Min(1) @Max(100) size: Int,
     ): ResponseEntity<CommonResponse<AccountBidNoticeAlertPageResponse>> =
         ok(useCase.getPage(AccountBidNoticeAlertPageQuery(principal.accountId, category, page, size)).toResponse())
+
+    /**
+     * 인증 계정의 공고 알림을 선택한 공고 또는 전체 범위로 한 번에 해제한다.
+     *
+     * @param principal 알림을 소유한 인증 계정. 본문의 계정 ID는 허용하지 않는다.
+     * @param body scope와 선택 공고 ID만 허용하는 JSON 객체. 문자열 숫자·실수·0 이하·1,000개 초과·다른 키는 400으로 거절한다.
+     * @return 실제 해제 수와 해제 직후 분류별 공고 수
+     */
+    @PostMapping("/api/v1/me/bid-notice-alert-releases", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun release(
+        @AuthenticationPrincipal principal: AccountPrincipal,
+        @RequestBody body: JsonNode,
+    ): ResponseEntity<CommonResponse<AccountBidNoticeAlertReleaseResponse>> {
+        val request = AccountBidNoticeAlertReleaseRequest.fromJson(body)
+        val result = useCase.release(ReleaseAccountBidNoticeAlertsCommand(principal.accountId, request.scope, request.bidNoticeIds))
+        return ok(AccountBidNoticeAlertReleaseResponse(result.releasedCount, result.counts.toResponse()))
+    }
 
     private fun <T> ok(body: T): ResponseEntity<CommonResponse<T>> = ResponseEntity.ok(CommonResponse.success(body))
 }

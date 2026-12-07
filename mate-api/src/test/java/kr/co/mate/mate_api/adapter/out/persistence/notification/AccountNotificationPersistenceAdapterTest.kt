@@ -66,7 +66,7 @@ class AccountNotificationPersistenceAdapterTest {
                 ),
             )
 
-        val actual: Long = adapter.countUnread(accountId)
+        val actual: Long = adapter.countUnread(accountId, VISIBLE_AT)
 
         assertThat(actual).isEqualTo(expected)
         assertThat(executedSql.get())
@@ -109,11 +109,11 @@ class AccountNotificationPersistenceAdapterTest {
                 NOW.plusSeconds(2),
             ),
         )
-        val first = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false)).content.last()
+        val first = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false, VISIBLE_AT)).content.last()
         port.markRead(AccountNotificationMarkReadCommand(first.id, accountId, NOW.plusMinutes(1)))
 
-        assertThat(port.countUnread(accountId)).isEqualTo(1L)
-        assertThat(port.countUnread(otherAccountId)).isEqualTo(1L)
+        assertThat(port.countUnread(accountId, VISIBLE_AT)).isEqualTo(1L)
+        assertThat(port.countUnread(otherAccountId, VISIBLE_AT)).isEqualTo(1L)
     }
 
     @Test
@@ -136,13 +136,13 @@ class AccountNotificationPersistenceAdapterTest {
             ),
         )
 
-        val all = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false))
+        val all = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false, VISIBLE_AT))
         assertThat(all.totalElements).isEqualTo(2L)
         assertThat(all.unreadCount).isEqualTo(2L)
         val first = all.content.last()
         assertThat(port.markRead(AccountNotificationMarkReadCommand(first.id, accountId, NOW.plusMinutes(1)))).isTrue()
 
-        val unread = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, true))
+        val unread = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, true, VISIBLE_AT))
         assertThat(unread.totalElements).isEqualTo(1L)
         assertThat(unread.unreadCount).isEqualTo(1L)
         assertThat(unread.content.single().resourceId).isEqualTo(200L)
@@ -172,7 +172,7 @@ class AccountNotificationPersistenceAdapterTest {
             ),
         )
 
-        val page = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false))
+        val page = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false, VISIBLE_AT))
 
         assertThat(page.totalElements).isEqualTo(2L)
         assertThat(page.content.map { it.deduplicationKey })
@@ -209,8 +209,8 @@ class AccountNotificationPersistenceAdapterTest {
                 Int::class.java,
             ),
         ).isEqualTo(2)
-        assertThat(port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false)).totalElements).isEqualTo(1)
-        assertThat(port.findPage(AccountNotificationPageReadQuery(otherAccountId, 0, 20, false)).totalElements).isEqualTo(1)
+        assertThat(port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false, VISIBLE_AT)).totalElements).isEqualTo(1)
+        assertThat(port.findPage(AccountNotificationPageReadQuery(otherAccountId, 0, 20, false, VISIBLE_AT)).totalElements).isEqualTo(1)
     }
 
     @Test
@@ -237,7 +237,7 @@ class AccountNotificationPersistenceAdapterTest {
             )
         }
 
-        val notifications = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false)).content
+        val notifications = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false, VISIBLE_AT)).content
 
         assertThat(notifications.map { it.type }).containsExactlyElementsOf(types.reversed())
         assertThat(notifications.map { it.titleSnapshot }).containsExactlyElementsOf(types.reversed().map { "${it.name} 제목" })
@@ -247,8 +247,8 @@ class AccountNotificationPersistenceAdapterTest {
 
         val corrected = notifications.single { it.type == AccountNotificationType.BID_NOTICE_CORRECTED }
         assertThat(port.markRead(AccountNotificationMarkReadCommand(corrected.id, accountId, NOW.plusMinutes(1)))).isTrue()
-        assertThat(port.countUnread(accountId)).isEqualTo(2L)
-        assertThat(port.findById(corrected.id)?.type).isEqualTo(AccountNotificationType.BID_NOTICE_CORRECTED)
+        assertThat(port.countUnread(accountId, VISIBLE_AT)).isEqualTo(2L)
+        assertThat(port.findById(corrected.id, VISIBLE_AT)?.type).isEqualTo(AccountNotificationType.BID_NOTICE_CORRECTED)
     }
 
     @Test
@@ -269,11 +269,11 @@ class AccountNotificationPersistenceAdapterTest {
             )
         port.insert(event)
         port.insert(event.copy(resourceId = 901L, deduplicationKey = "keep"))
-        val own = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false)).content
+        val own = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false, VISIBLE_AT)).content
         val target = own.single { it.resourceId == 900L }
         val foreign =
             port
-                .findPage(AccountNotificationPageReadQuery(other, 0, 20, false))
+                .findPage(AccountNotificationPageReadQuery(other, 0, 20, false, VISIBLE_AT))
                 .content
                 .first()
                 .id
@@ -281,16 +281,16 @@ class AccountNotificationPersistenceAdapterTest {
 
         assertThat(port.deleteSelected(command)).isEqualTo(1L)
         assertThat(port.deleteSelected(command.copy(deletedAt = NOW.plusMinutes(3)))).isZero()
-        assertThat(port.findById(target.id)).isNull()
+        assertThat(port.findById(target.id, VISIBLE_AT)).isNull()
         assertThat(port.markRead(AccountNotificationMarkReadCommand(target.id, accountId, NOW.plusMinutes(4)))).isFalse()
         port.insert(event)
 
-        val remaining = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false))
+        val remaining = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false, VISIBLE_AT))
         assertThat(remaining.totalElements).isEqualTo(1L)
         assertThat(remaining.unreadCount).isEqualTo(1L)
         assertThat(remaining.content.single().resourceId).isEqualTo(901L)
-        assertThat(port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, true)).totalElements).isEqualTo(1L)
-        assertThat(port.countUnread(other)).isEqualTo(2L)
+        assertThat(port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, true, VISIBLE_AT)).totalElements).isEqualTo(1L)
+        assertThat(port.countUnread(other, VISIBLE_AT)).isEqualTo(2L)
         assertThat(jdbc.queryForObject("SELECT count(*) FROM account_notifications", Long::class.java)).isEqualTo(4L)
         assertThat(jdbc.queryForObject("SELECT deleted_at FROM account_notifications WHERE id=?", OffsetDateTime::class.java, target.id))
             .isEqualTo(command.deletedAt)
@@ -315,14 +315,14 @@ class AccountNotificationPersistenceAdapterTest {
                 ),
             )
         }
-        val firstPage = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false))
+        val firstPage = port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false, VISIBLE_AT))
         port.markRead(AccountNotificationMarkReadCommand(firstPage.content.first().id, accountId, NOW.plusMinutes(1)))
 
         assertThat(port.deleteAll(AccountNotificationDeleteAllCommand(accountId, NOW.plusMinutes(2)))).isEqualTo(45L)
         assertThat(port.deleteAll(AccountNotificationDeleteAllCommand(accountId, NOW.plusMinutes(3)))).isZero()
-        assertThat(port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false)).totalElements).isZero()
-        assertThat(port.countUnread(accountId)).isZero()
-        assertThat(port.countUnread(other)).isEqualTo(45L)
+        assertThat(port.findPage(AccountNotificationPageReadQuery(accountId, 0, 20, false, VISIBLE_AT)).totalElements).isZero()
+        assertThat(port.countUnread(accountId, VISIBLE_AT)).isZero()
+        assertThat(port.countUnread(other, VISIBLE_AT)).isEqualTo(45L)
         port.insert(
             AccountNotificationInsertCommand(
                 setOf(accountId),
@@ -331,7 +331,7 @@ class AccountNotificationPersistenceAdapterTest {
                 NOW.plusMinutes(4),
             ),
         )
-        assertThat(port.countUnread(accountId)).isEqualTo(1L)
+        assertThat(port.countUnread(accountId, VISIBLE_AT)).isEqualTo(1L)
     }
 
     @Test
@@ -345,10 +345,13 @@ class AccountNotificationPersistenceAdapterTest {
             ),
         )
         assertThat(port.deleteSelected(AccountNotificationDeleteSelectedCommand(accountId, emptySet(), NOW.plusMinutes(1)))).isZero()
-        assertThat(port.countUnread(accountId)).isEqualTo(1L)
+        assertThat(port.countUnread(accountId, VISIBLE_AT)).isEqualTo(1L)
     }
 
     private companion object {
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-26T00:00:00Z")
     }
 }
+
+/** 야간 보류와 무관한 기존 검증에서 모든 저장 알림을 공개된 것으로 보는 조회 시각이다. */
+private val VISIBLE_AT: OffsetDateTime = OffsetDateTime.parse("2999-01-01T00:00:00Z")
