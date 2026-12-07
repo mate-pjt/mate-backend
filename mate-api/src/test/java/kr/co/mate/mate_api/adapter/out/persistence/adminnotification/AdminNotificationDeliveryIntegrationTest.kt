@@ -22,6 +22,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+import java.sql.Timestamp
 import java.time.OffsetDateTime
 
 @SpringBootTest
@@ -88,6 +89,31 @@ class AdminNotificationDeliveryIntegrationTest {
         ).isEqualTo(size.toLong())
         assertThat(delivery.deliver(first)).isZero()
         assertThat(delivery.fail(first)).isZero()
+    }
+
+    @Test
+    fun deliver_atNight_holdsOnlyAccountsWithoutNightConsentUntilNineKst() {
+        // 22:10 KST에 발송한다. 1번은 야간 미동의(설정 행 없음), 2번은 야간 수신 동의다.
+        val night = OffsetDateTime.parse("2026-09-07T13:10:00Z")
+        clock.current.set(night.toInstant())
+        data.accounts(2)
+        jdbc.update("INSERT INTO account_notification_settings(account_id, night_alerts_enabled) VALUES (2, true)")
+        val id =
+            dispatches
+                .confirm(data.command())
+                .dispatch.summary.dispatchId
+
+        assertThat(delivery.deliver(claims.claim(id, 20000))).isEqualTo(2)
+
+        val availableAt =
+            jdbc
+                .queryForList("SELECT account_id, available_at, created_at FROM account_notifications ORDER BY account_id")
+                .associate { (it["account_id"] as Number).toLong() to it }
+        val created = { accountId: Long -> (availableAt.getValue(accountId)["created_at"] as Timestamp).toInstant() }
+        val available = { accountId: Long -> (availableAt.getValue(accountId)["available_at"] as Timestamp).toInstant() }
+        assertThat(available(1)).isEqualTo(OffsetDateTime.parse("2026-09-08T00:00:00Z").toInstant())
+        assertThat(available(2)).isEqualTo(created(2))
+        assertThat(created(1)).isEqualTo(night.toInstant())
     }
 
     @Test
@@ -297,7 +323,7 @@ class AdminNotificationDeliveryIntegrationTest {
         val claim = claims.claim(id, 20000)
         assertThat(delivery.deliver(claim)).isEqualTo(1)
         assertThat(data.rows("account_notifications")).isEqualTo(before)
-        assertThat(inbox.countUnread(1)).isZero()
+        assertThat(inbox.countUnread(1, VISIBLE_AT)).isZero()
         assertThat(
             jdbc.queryForObject(
                 "SELECT count(*) FROM admin_notification_recipients r JOIN account_notifications n ON r.notification_id=n.id WHERE r.status='DELIVERED' AND n.deleted_at IS NOT NULL",
@@ -316,3 +342,6 @@ class AdminNotificationDeliveryIntegrationTest {
         )
     }
 }
+
+/** 야간 보류와 무관한 기존 검증에서 모든 저장 알림을 공개된 것으로 보는 조회 시각이다. */
+private val VISIBLE_AT: OffsetDateTime = OffsetDateTime.parse("2999-01-01T00:00:00Z")
