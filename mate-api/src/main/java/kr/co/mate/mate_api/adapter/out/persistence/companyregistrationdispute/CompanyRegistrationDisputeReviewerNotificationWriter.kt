@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistrationdispute
 
+import kr.co.mate.mate_api.adapter.out.persistence.notification.AccountNotificationAvailableAt
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
@@ -7,6 +8,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_NOTIFICATION
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_PERMISSIONS
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 
@@ -53,11 +55,14 @@ internal class CompanyRegistrationDisputeReviewerNotificationWriter(
                         // 기존 type+resource 사건 key를 명시해 재검토도 같은 알림 행을 unread로 되돌린다.
                         .set(ACCOUNT_NOTIFICATIONS.DEDUPLICATION_KEY, deduplicationKey)
                         .set(ACCOUNT_NOTIFICATIONS.CREATED_AT, now)
+                        .set(ACCOUNT_NOTIFICATIONS.AVAILABLE_AT, AccountNotificationAvailableAt.field(accountId, now))
                         .onConflict(
                             ACCOUNT_NOTIFICATIONS.ACCOUNT_ID,
                             ACCOUNT_NOTIFICATIONS.DEDUPLICATION_KEY,
                         ).doUpdate()
                         .set(ACCOUNT_NOTIFICATIONS.CREATED_AT, now)
+                        // 다시 알리는 시각 기준으로 야간 보류 여부도 새로 정한다.
+                        .set(ACCOUNT_NOTIFICATIONS.AVAILABLE_AT, DSL.excluded(ACCOUNT_NOTIFICATIONS.AVAILABLE_AT))
                         .set(ACCOUNT_NOTIFICATIONS.READ_AT, null as OffsetDateTime?)
                 },
             ).execute()

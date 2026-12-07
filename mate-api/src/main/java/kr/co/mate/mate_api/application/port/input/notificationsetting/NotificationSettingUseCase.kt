@@ -11,7 +11,7 @@ interface NotificationSettingUseCase {
     /**
      * @param accountId 인증된 설정 소유자
      * @param detail 상세 알림 선택. null이면 기존 값 유지
-     * @param night 야간 선택. null이면 기존 값 유지
+     * @param night 야간 선택. null이면 기존 값 유지. 미동의에서 동의로 바꾸면 09:00까지 숨겨 둔 야간 알림이 바로 보인다.
      * @return 변경 후 현재 선택
      */
     fun change(
