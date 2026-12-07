@@ -28,6 +28,8 @@ data class CompanyBasicProfileResult(
     val establishedYear: Int?,
     /** 사업자 개업일. 증명서 확인이나 직접 편집으로 저장된 값이며 모르면 null이다. */
     val openingDate: LocalDate?,
+    /** 프로필 사진을 보여 줄 10분짜리 GET URL. 사진이 없으면 null이다. */
+    val profilePhotoUrl: String?,
     val primaryIndustry: CompanyBasicProfilePrimaryIndustryResult?,
     val primaryIndustries: List<CompanyBasicProfilePrimaryIndustryResult>,
     val updatedAt: OffsetDateTime,

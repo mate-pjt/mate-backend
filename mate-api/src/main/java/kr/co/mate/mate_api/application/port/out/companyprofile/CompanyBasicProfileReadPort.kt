@@ -23,6 +23,8 @@ data class CompanyBasicProfileReadModel(
     val telephoneNumber: String?,
     val establishedYear: Int?,
     val openingDate: LocalDate?,
+    /** 프로필 사진의 저장소 key(`companies.logo_url`). 사진이 없으면 null이다. */
+    val profilePhotoKey: String?,
     val primaryIndustry: CompanyBasicProfilePrimaryIndustryReadModel?,
     val primaryIndustries: List<CompanyBasicProfilePrimaryIndustryReadModel>,
     val updatedAt: OffsetDateTime,

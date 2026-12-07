@@ -22,6 +22,8 @@ data class CompanyBasicProfileResponse(
     val establishedYear: Int?,
     @field:Schema(nullable = true, description = "사업자 개업일(yyyy-MM-dd). 모르면 null")
     val openingDate: LocalDate?,
+    @field:Schema(nullable = true, description = "프로필 사진을 보여 줄 10분짜리 URL. 사진이 없으면 null")
+    val profilePhotoUrl: String?,
     @field:Schema(nullable = true)
     val primaryIndustry: CompanyBasicProfilePrimaryIndustryResponse?,
     val primaryIndustries: List<CompanyBasicProfilePrimaryIndustryResponse>,
@@ -55,6 +57,7 @@ fun CompanyBasicProfileResult.toResponse(): CompanyBasicProfileResponse =
         telephoneNumber = telephoneNumber,
         establishedYear = establishedYear,
         openingDate = openingDate,
+        profilePhotoUrl = profilePhotoUrl,
         primaryIndustry = primaryIndustry?.let { CompanyBasicProfilePrimaryIndustryResponse(it.code, it.name) },
         primaryIndustries = primaryIndustries.map { CompanyBasicProfilePrimaryIndustryResponse(it.code, it.name) },
         updatedAt = updatedAt,
