@@ -171,7 +171,7 @@ class AccountNotificationDeletionIntegrationTest {
                 deleting.commit()
                 assertThat(result.get(5, TimeUnit.SECONDS)).isFalse()
             }
-            assertThat(notifications.findById(1)).isNull()
+            assertThat(notifications.findById(1, VISIBLE_AT)).isNull()
             assertThat(
                 jdbc.queryForObject(
                     "SELECT count(*) FROM account_notifications WHERE id=1 AND read_at IS NULL AND deleted_at IS NOT NULL",
@@ -206,7 +206,7 @@ class AccountNotificationDeletionIntegrationTest {
                 "{\"scope\":\"SELECTED\",\"notificationIds\":[" + List(1001) { "2" }.joinToString(",") + "]}",
             )
         assertThat(rejected.statusCode()).isEqualTo(400)
-        assertThat(notifications.findById(2)).isNotNull()
+        assertThat(notifications.findById(2, VISIBLE_AT)).isNotNull()
     }
 
     @Test
@@ -246,12 +246,12 @@ class AccountNotificationDeletionIntegrationTest {
                 holder.commit()
                 assertThat(result.get(5, TimeUnit.SECONDS)).isEqualTo(45)
             }
-            val remaining = notifications.findPage(AccountNotificationPageReadQuery(42, 0, 20, false))
+            val remaining = notifications.findPage(AccountNotificationPageReadQuery(42, 0, 20, false, VISIBLE_AT))
             assertThat(remaining.totalElements).isEqualTo(1)
             assertThat(remaining.content.single().resourceId).isEqualTo(9999)
-            assertThat(notifications.countUnread(42)).isEqualTo(1)
+            assertThat(notifications.countUnread(42, VISIBLE_AT)).isEqualTo(1)
             assertThat(notifications.deleteAll(AccountNotificationDeleteAllCommand(42, NOW.plusMinutes(1)))).isEqualTo(1)
-            assertThat(notifications.countUnread(42)).isZero()
+            assertThat(notifications.countUnread(42, VISIBLE_AT)).isZero()
         } finally {
             executor.shutdownNow()
         }
@@ -293,7 +293,7 @@ class AccountNotificationDeletionIntegrationTest {
                 NOW,
             ),
         ).isZero()
-        assertThat(notifications.countUnread(42)).isZero()
+        assertThat(notifications.countUnread(42, VISIBLE_AT)).isZero()
     }
 
     private fun request(
@@ -316,3 +316,6 @@ class AccountNotificationDeletionIntegrationTest {
         val SESSION_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000254")
     }
 }
+
+/** 야간 보류와 무관한 기존 검증에서 모든 저장 알림을 공개된 것으로 보는 조회 시각이다. */
+private val VISIBLE_AT: OffsetDateTime = OffsetDateTime.parse("2999-01-01T00:00:00Z")

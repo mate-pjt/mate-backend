@@ -14,6 +14,7 @@ class AccountBidNoticeAlertNoStoreFilterTest {
     fun `exact and child alert paths receive no-store`() {
         assertNoStore("/api/v1/me/bid-notice-alerts")
         assertNoStore("/api/v1/me/bid-notice-alerts/77")
+        assertNoStore("/api/v1/me/bid-notice-alert-releases")
     }
 
     @Test
