@@ -39,12 +39,12 @@ class AccountNotificationServiceTest {
     @Test
     fun `unread count validates active account and returns the exact persistence result`() {
         `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
-        `when`(notifications.countUnread(ACCOUNT_ID)).thenReturn(7L)
+        `when`(notifications.countUnread(ACCOUNT_ID, NOW)).thenReturn(7L)
 
         val result = service.findUnreadCount(MyAccountNotificationUnreadCountQuery(ACCOUNT_ID))
 
         assertThat(result.unreadCount).isEqualTo(7L)
-        verify(notifications).countUnread(ACCOUNT_ID)
+        verify(notifications).countUnread(ACCOUNT_ID, NOW)
     }
 
     @Test
@@ -83,7 +83,7 @@ class AccountNotificationServiceTest {
     @Test
     fun `page returns unread count independently from the selected filter page`() {
         `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
-        val query = AccountNotificationPageReadQuery(ACCOUNT_ID, 0, 20, true)
+        val query = AccountNotificationPageReadQuery(ACCOUNT_ID, 0, 20, true, NOW)
         `when`(notifications.findPage(query)).thenReturn(AccountNotificationPageReadModel(listOf(notification()), 1L, 4L))
 
         val result = service.findPage(MyAccountNotificationPageQuery(ACCOUNT_ID, 0, 20, true))
@@ -99,7 +99,7 @@ class AccountNotificationServiceTest {
     @Test
     fun `page preserves non-null delivery snapshots in the service result`() {
         `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
-        val query = AccountNotificationPageReadQuery(ACCOUNT_ID, 0, 20, false)
+        val query = AccountNotificationPageReadQuery(ACCOUNT_ID, 0, 20, false, NOW)
         `when`(notifications.findPage(query)).thenReturn(
             AccountNotificationPageReadModel(
                 listOf(
@@ -125,7 +125,7 @@ class AccountNotificationServiceTest {
     @Test
     fun `page preserves every bid notice notification type and stored display value`() {
         `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
-        val query = AccountNotificationPageReadQuery(ACCOUNT_ID, 0, 20, false)
+        val query = AccountNotificationPageReadQuery(ACCOUNT_ID, 0, 20, false, NOW)
         val types =
             listOf(
                 AccountNotificationType.BID_NOTICE_CORRECTED,
@@ -163,7 +163,7 @@ class AccountNotificationServiceTest {
         `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
         val unread = notification()
         val read = unread.copy(readAt = NOW)
-        `when`(notifications.findById(NOTIFICATION_ID)).thenReturn(unread, read)
+        `when`(notifications.findById(NOTIFICATION_ID, NOW)).thenReturn(unread, read)
         `when`(notifications.markRead(AccountNotificationMarkReadCommand(NOTIFICATION_ID, ACCOUNT_ID, NOW))).thenReturn(true)
 
         val result = service.markRead(MarkAccountNotificationReadCommand(ACCOUNT_ID, NOTIFICATION_ID))
@@ -184,7 +184,7 @@ class AccountNotificationServiceTest {
                 actionPathSnapshot = "/bid-notices/901",
             )
         val read = unread.copy(readAt = NOW)
-        `when`(notifications.findById(NOTIFICATION_ID)).thenReturn(unread, read)
+        `when`(notifications.findById(NOTIFICATION_ID, NOW)).thenReturn(unread, read)
         `when`(notifications.markRead(AccountNotificationMarkReadCommand(NOTIFICATION_ID, ACCOUNT_ID, NOW))).thenReturn(true)
 
         val result = service.markRead(MarkAccountNotificationReadCommand(ACCOUNT_ID, NOTIFICATION_ID))
@@ -202,7 +202,7 @@ class AccountNotificationServiceTest {
         `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
         val stored = AccountNotificationDeleteSelectedCommand(ACCOUNT_ID, setOf(11L, 12L), NOW)
         `when`(notifications.deleteSelected(stored)).thenReturn(2L)
-        `when`(notifications.countUnread(ACCOUNT_ID)).thenReturn(7L)
+        `when`(notifications.countUnread(ACCOUNT_ID, NOW)).thenReturn(7L)
         val result =
             service.delete(
                 DeleteAccountNotificationsCommand(ACCOUNT_ID, AccountNotificationDeletionScope.SELECTED, listOf(11L, 11L, 12L)),
@@ -244,6 +244,14 @@ class AccountNotificationServiceTest {
         assertThatThrownBy { service.delete(DeleteAccountNotificationsCommand(ACCOUNT_ID, AccountNotificationDeletionScope.ALL)) }
             .isInstanceOfSatisfying(MateException::class.java) { assertThat(it.errorCode).isEqualTo(AccountErrorCode.ACCOUNT_NOT_ACTIVE) }
         verifyNoInteractions(notifications)
+    }
+
+    @Test
+    fun `보류 알림 공개는 서버 Clock의 현재 시각을 기준으로 공개한 건수를 돌려준다`() {
+        `when`(notifications.releaseDueHeld(NOW)).thenReturn(3)
+
+        assertThat(service.releaseDue()).isEqualTo(3)
+        verify(notifications).releaseDueHeld(NOW)
     }
 
     private fun account() =
