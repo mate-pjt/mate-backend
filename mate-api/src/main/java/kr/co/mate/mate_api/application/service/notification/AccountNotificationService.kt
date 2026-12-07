@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.input.notification.DeleteAccountNoti
 import kr.co.mate.mate_api.application.port.input.notification.MarkAccountNotificationReadCommand
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationPageQuery
 import kr.co.mate.mate_api.application.port.input.notification.MyAccountNotificationUnreadCountQuery
+import kr.co.mate.mate_api.application.port.input.notification.ReleaseHeldAccountNotificationsUseCase
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationDeleteAllCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationDeleteSelectedCommand
@@ -33,16 +34,20 @@ class AccountNotificationService(
     private val accounts: AccountPort,
     private val notifications: AccountNotificationPort,
     private val clock: Clock,
-) : AccountNotificationUseCase {
+) : AccountNotificationUseCase,
+    ReleaseHeldAccountNotificationsUseCase {
     override fun findUnreadCount(query: MyAccountNotificationUnreadCountQuery): AccountNotificationUnreadCountResult {
         requireActiveAccount(query.accountId)
-        return AccountNotificationUnreadCountResult(notifications.countUnread(query.accountId))
+        return AccountNotificationUnreadCountResult(notifications.countUnread(query.accountId, OffsetDateTime.now(clock)))
     }
 
     override fun findPage(query: MyAccountNotificationPageQuery): AccountNotificationPageResult {
         requireActiveAccount(query.accountId)
         if (query.page < 0 || query.size !in 1..100) invalidInput()
-        val page = notifications.findPage(AccountNotificationPageReadQuery(query.accountId, query.page, query.size, query.unreadOnly))
+        val page =
+            notifications.findPage(
+                AccountNotificationPageReadQuery(query.accountId, query.page, query.size, query.unreadOnly, OffsetDateTime.now(clock)),
+            )
         return AccountNotificationPageResult(
             page.content.map { it.toResult() },
             query.page,
@@ -56,11 +61,12 @@ class AccountNotificationService(
     override fun markRead(command: MarkAccountNotificationReadCommand): AccountNotificationResult {
         requireActiveAccount(command.accountId)
         if (command.notificationId <= 0L) invalidInput()
-        val current = notifications.findById(command.notificationId)?.takeIf { it.accountId == command.accountId } ?: notFound()
-        if (current.readAt != null) return current.toResult()
+        // 아직 야간 보류 중인 알림은 사용자에게 없는 알림과 같게 다룬다.
         val readAt = OffsetDateTime.now(clock)
+        val current = notifications.findById(command.notificationId, readAt)?.takeIf { it.accountId == command.accountId } ?: notFound()
+        if (current.readAt != null) return current.toResult()
         notifications.markRead(AccountNotificationMarkReadCommand(current.id, command.accountId, readAt))
-        return (notifications.findById(current.id)?.takeIf { it.accountId == command.accountId } ?: notFound()).toResult()
+        return (notifications.findById(current.id, readAt)?.takeIf { it.accountId == command.accountId } ?: notFound()).toResult()
     }
 
     @Transactional
@@ -85,8 +91,11 @@ class AccountNotificationService(
                         AccountNotificationDeleteAllCommand(command.accountId, deletedAt),
                     )
             }
-        return AccountNotificationDeletionResult(count, notifications.countUnread(command.accountId))
+        return AccountNotificationDeletionResult(count, notifications.countUnread(command.accountId, deletedAt))
     }
+
+    @Transactional
+    override fun releaseDue(): Int = notifications.releaseDueHeld(OffsetDateTime.now(clock))
 
     private fun requireActiveAccount(accountId: Long) {
         val account = accounts.findById(accountId) ?: throw MateException(AccountErrorCode.ACCOUNT_NOT_FOUND)
