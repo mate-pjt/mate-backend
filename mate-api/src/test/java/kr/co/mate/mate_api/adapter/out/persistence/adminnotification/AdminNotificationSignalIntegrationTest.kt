@@ -108,7 +108,12 @@ class AdminNotificationSignalIntegrationTest {
                     assertThat(payloads).containsExactlyInAnyOrder("1", "2")
                     assertThat(delivery.deliver(claim)).isZero()
                     assertThat(pg.getNotifications(100).orEmpty()).isEmpty()
-                    val notification = notifications.findPage(AccountNotificationPageReadQuery(1, 0, 20, false)).content.single()
+                    val notification =
+                        notifications
+                            .findPage(
+                                AccountNotificationPageReadQuery(1, 0, 20, false, VISIBLE_AT),
+                            ).content
+                            .single()
                     assertThat(notifications.markRead(AccountNotificationMarkReadCommand(notification.id, 2, data.now))).isFalse()
                     assertThat(pg.getNotifications(100).orEmpty()).isEmpty()
                     assertThat(notifications.markRead(AccountNotificationMarkReadCommand(notification.id, 1, data.now))).isTrue()
@@ -123,7 +128,7 @@ class AdminNotificationSignalIntegrationTest {
                         notifications.markRead(AccountNotificationMarkReadCommand(notification.id, 1, data.now.plusSeconds(1))),
                     ).isFalse()
                     assertThat(pg.getNotifications(100).orEmpty()).isEmpty()
-                    assertThat(notifications.findById(notification.id)!!.readAt).isEqualTo(data.now)
+                    assertThat(notifications.findById(notification.id, VISIBLE_AT)!!.readAt).isEqualTo(data.now)
                 }
             } finally {
                 release.countDown()
@@ -146,17 +151,20 @@ class AdminNotificationSignalIntegrationTest {
                 actionPathSnapshot = "/notices",
             )
         notifications.insert(command)
-        val original = notifications.findPage(AccountNotificationPageReadQuery(1, 0, 20, false)).content.single()
+        val original = notifications.findPage(AccountNotificationPageReadQuery(1, 0, 20, false, VISIBLE_AT)).content.single()
         assertThat(original.type).isEqualTo(AccountNotificationType.ADMIN_DIRECT_NOTIFICATION)
         assertThat(original.resourceId).isEqualTo(181)
         assertThat(notifications.markRead(AccountNotificationMarkReadCommand(original.id, 1, data.now))).isTrue()
-        val read = notifications.findById(original.id)
+        val read = notifications.findById(original.id, VISIBLE_AT)
         notifications.insert(command.copy(titleSnapshot = "바뀐제목", bodySnapshot = "바뀐본문", createdAt = data.now.plusDays(1)))
-        assertThat(notifications.findById(original.id)).isEqualTo(read)
-        assertThat(notifications.countUnread(1)).isZero()
+        assertThat(notifications.findById(original.id, VISIBLE_AT)).isEqualTo(read)
+        assertThat(notifications.countUnread(1, VISIBLE_AT)).isZero()
         notifications.insert(command.copy(deduplicationKey = "ADMIN_DIRECT_NOTIFICATION:181:second"))
-        assertThat(notifications.findPage(AccountNotificationPageReadQuery(1, 0, 20, false)).totalElements).isEqualTo(2)
-        assertThat(notifications.countUnread(1)).isEqualTo(1)
-        assertThat(notifications.countUnread(2)).isZero()
+        assertThat(notifications.findPage(AccountNotificationPageReadQuery(1, 0, 20, false, VISIBLE_AT)).totalElements).isEqualTo(2)
+        assertThat(notifications.countUnread(1, VISIBLE_AT)).isEqualTo(1)
+        assertThat(notifications.countUnread(2, VISIBLE_AT)).isZero()
     }
 }
+
+/** 야간 보류와 무관한 기존 검증에서 모든 저장 알림을 공개된 것으로 보는 조회 시각이다. */
+private val VISIBLE_AT: OffsetDateTime = OffsetDateTime.parse("2999-01-01T00:00:00Z")
