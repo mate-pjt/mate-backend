@@ -153,8 +153,7 @@ tasks.named<KtLintCheckTask>("runKtlintCheckOverMainSourceSet") {
 tasks.withType<Test> {
     useJUnitPlatform()
     systemProperty("spring.test.context.cache.maxSize", "8")
-    // 1g에서는 dev와 사진 API 테스트를 합친 전체 테스트가 끝 무렵 Java heap space로 끊겼다(CI 2회 연속). 테스트 동작은 그대로다.
-    maxHeapSize = "1536m"
+    maxHeapSize = "1g"
     outputs.doNotCacheIf("Verification tests must execute against fresh PostgreSQL databases") { true }
 }
 
