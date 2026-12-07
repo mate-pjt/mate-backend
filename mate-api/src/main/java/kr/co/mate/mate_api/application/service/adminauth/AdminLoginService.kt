@@ -2,18 +2,22 @@ package kr.co.mate.mate_api.application.service.adminauth
 
 import kr.co.mate.mate_api.application.port.input.adminauth.AdminLoginOutcome
 import kr.co.mate.mate_api.application.port.input.adminauth.AdminLoginUseCase
+import kr.co.mate.mate_api.application.port.input.adminauth.AdminPasswordChangeOutcome
 import kr.co.mate.mate_api.application.port.input.adminauth.AdminSessionUseCase
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminAccountPort
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminCredentialPort
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminLoginCredential
 import kr.co.mate.mate_api.application.port.out.adminaccount.AdminPasswordHasherPort
 import kr.co.mate.mate_api.application.port.out.adminauth.AdminLoginAttemptPort
+import kr.co.mate.mate_api.application.port.out.adminauth.AdminSessionPort
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountAction
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountStatus
 import kr.co.mate.mate_api.domain.adminaccount.AdminPasswordKind
 import kr.co.mate.mate_api.domain.adminauth.AdminLoginResult
 import kr.co.mate.mate_api.domain.adminauth.AdminPasswordPolicy
 import kr.co.mate.mate_api.global.config.properties.AdminAuthProperties
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -35,6 +39,7 @@ class AdminLoginService(
     private val passwords: AdminPasswordHasherPort,
     private val accounts: AdminAccountPort,
     private val sessions: AdminSessionUseCase,
+    private val sessionStore: AdminSessionPort,
     private val properties: AdminAuthProperties,
     private val clock: Clock,
 ) : AdminLoginUseCase {
@@ -82,6 +87,44 @@ class AdminLoginService(
         credentials.savePermanent(found.account.id, newHash, now)
         accounts.appendEvent(found.account, AdminAccountAction.PASSWORD_CHANGED, "admin-account:${found.account.id}", now)
         return record(found.account.id, clientIp, AdminLoginResult.SUCCEEDED, now, AdminLoginOutcome.Succeeded(session, found.account))
+    }
+
+    /**
+     * 잠금 순서: 비밀번호 행 FOR UPDATE → 이력(계정 행 참조 잠금) → 세션 끝내기 → 새 세션(계정 공유 잠금).
+     * 이력을 세션보다 먼저 써야 같은 계정을 사용 중지하는 거래(계정 잠금 → 세션)와 반대 순서로 기다리지 않는다.
+     */
+    @Transactional
+    override fun changePassword(
+        loginId: String,
+        currentPassword: String,
+        newPassword: String,
+    ): AdminPasswordChangeOutcome {
+        val now = OffsetDateTime.now(clock)
+        val found = credentials.findByLoginIdForUpdate(loginId) ?: throw MateException(GlobalErrorCode.UNAUTHORIZED)
+        val account = found.account
+        // 사용 중지된 계정은 실패 횟수도 세지 않고 바로 거절한다(세션 발급 단계까지 가지 않게).
+        if (account.status != AdminAccountStatus.ACTIVE) throw MateException(GlobalErrorCode.UNAUTHORIZED)
+        val credential = found.credential
+        credential.lockedUntil?.takeIf { credential.isLocked(now) }?.let {
+            return AdminPasswordChangeOutcome.Locked(Duration.between(now, it).seconds.coerceAtLeast(1))
+        }
+        if (!passwords.matches(currentPassword, credential.passwordHash)) {
+            val next = credential.afterFailure(now, properties.maxFailedAttempts, properties.lockDuration)
+            credentials.updateFailures(account.id, next.failedAttemptCount, next.lockedUntil, now)
+            log.info("관리자 비밀번호 변경 실패 reason=CURRENT_PASSWORD_MISMATCH adminAccountId={}", account.id)
+            return AdminPasswordChangeOutcome.CurrentPasswordMismatch
+        }
+        if (credential.hasFailures) credentials.updateFailures(account.id, 0, null, now)
+        AdminPasswordPolicy.violation(newPassword, account.email, currentPassword)?.let {
+            return AdminPasswordChangeOutcome.PolicyViolation(it)
+        }
+        credentials.savePermanent(account.id, passwords.hash(newPassword), now)
+        accounts.appendEvent(account, AdminAccountAction.PASSWORD_CHANGED, "admin-account:${account.id}", now)
+        // 비밀번호를 바꾸는 흔한 이유가 "누가 알았을지 모른다"이므로 다른 기기의 세션도 모두 끝낸다.
+        sessionStore.revokeAllForAccount(account.id, now)
+        val session = sessions.issue(account.email) ?: throw MateException(GlobalErrorCode.UNAUTHORIZED)
+        log.info("관리자 비밀번호 변경 adminAccountId={}", account.id)
+        return AdminPasswordChangeOutcome.Changed(session)
     }
 
     /** 같은 IP의 최근 실패가 한도에 닿았으면 막고, 가장 이른 실패가 기간 밖으로 나갈 때까지의 초를 알려 준다. */

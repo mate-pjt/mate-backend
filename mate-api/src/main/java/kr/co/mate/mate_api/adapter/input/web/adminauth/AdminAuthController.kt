@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest
 import kr.co.mate.mate_api.adapter.input.web.auth.ClientIpResolver
 import kr.co.mate.mate_api.application.port.input.adminauth.AdminLoginOutcome
 import kr.co.mate.mate_api.application.port.input.adminauth.AdminLoginUseCase
+import kr.co.mate.mate_api.application.port.input.adminauth.AdminPasswordChangeOutcome
 import kr.co.mate.mate_api.application.port.input.adminauth.AdminSessionUseCase
 import kr.co.mate.mate_api.domain.adminaccount.AdminRole
 import kr.co.mate.mate_api.global.common.CommonResponse
@@ -24,6 +25,7 @@ import org.springframework.http.ResponseEntity
 import org.springframework.security.core.Authentication
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RestController
 
@@ -53,6 +55,20 @@ data class AdminInitialPasswordRequest(
     override fun toString(): String =
         "AdminInitialPasswordRequest(loginId=[REDACTED], temporaryPassword=[REDACTED], newPassword=[REDACTED])"
 }
+
+/** 로그인한 관리자가 자기 비밀번호를 바꾸는 요청이다. */
+data class AdminPasswordChangeRequest(
+    val currentPassword: String,
+    val newPassword: String,
+) {
+    /** 비밀번호가 로그에 남지 않게 한다. */
+    override fun toString(): String = "AdminPasswordChangeRequest(currentPassword=[REDACTED], newPassword=[REDACTED])"
+}
+
+/** 비밀번호 변경 결과다. 성공하면 항상 true다. */
+data class AdminPasswordChangeResponse(
+    val changed: Boolean,
+)
 
 /** 로그아웃 결과다. 세션이 없었어도 항상 true다. */
 data class AdminLogoutResponse(
@@ -124,6 +140,41 @@ class AdminAuthController(
     }
 
     /**
+     * 로그인한 관리자가 지금 비밀번호를 확인하고 새 비밀번호로 바꾼다. 세션 인증과 관리자 화면 Origin은 세션 필터가 이미 확인했다.
+     * 다른 기기의 세션은 모두 끝나고, 이 브라우저는 새 세션 쿠키로 이어서 쓴다.
+     * @param body 지금 비밀번호와 새 비밀번호
+     * @param authentication 관리자 세션으로 인증한 요청 정보
+     * @return 성공하면 changed=true와 새 세션 쿠키, 실패하면 결과에 맞는 오류 응답
+     */
+    @Operation(summary = "내 비밀번호 변경", description = "지금 비밀번호를 확인한 뒤 새 비밀번호로 바꿉니다. 다른 기기의 로그인은 모두 끝납니다.")
+    @PutMapping("/api/v1/admin/me/password")
+    fun changePassword(
+        @RequestBody body: AdminPasswordChangeRequest,
+        authentication: Authentication,
+    ): ResponseEntity<CommonResponse<AdminPasswordChangeResponse>> {
+        val principal = authentication.principal as? AdminPrincipal ?: throw MateException(GlobalErrorCode.FORBIDDEN)
+        return when (val outcome = logins.changePassword(principal.email, body.currentPassword, body.newPassword)) {
+            is AdminPasswordChangeOutcome.Changed ->
+                ResponseEntity
+                    .ok()
+                    .cacheControl(CacheControl.noStore())
+                    .header(HttpHeaders.SET_COOKIE, sessionCookie(outcome.session.token))
+                    .body(CommonResponse.success(AdminPasswordChangeResponse(true)))
+            AdminPasswordChangeOutcome.CurrentPasswordMismatch -> fail(AdminAuthErrorCode.CURRENT_PASSWORD_MISMATCH)
+            is AdminPasswordChangeOutcome.Locked ->
+                fail(
+                    AdminAuthErrorCode.LOGIN_RATE_LIMITED,
+                    retryAfterSeconds = outcome.retryAfterSeconds,
+                )
+            is AdminPasswordChangeOutcome.PolicyViolation ->
+                fail(
+                    AdminAuthErrorCode.PASSWORD_POLICY_VIOLATION,
+                    "${AdminAuthErrorCode.PASSWORD_POLICY_VIOLATION.message} ${outcome.rule.message}",
+                )
+        }
+    }
+
+    /**
      * 관리자 세션을 끝내고 쿠키를 지운다. 세션이 없거나 이미 끝났어도 성공한다.
      * @param request 세션 쿠키와 Origin을 읽을 요청
      * @return loggedOut=true와 세션 쿠키 삭제
@@ -157,9 +208,7 @@ class AdminAuthController(
                     .cacheControl(CacheControl.noStore())
                     .header(
                         HttpHeaders.SET_COOKIE,
-                        AdminSessionCookie
-                            .issue(outcome.session.token, adminProperties.sessionValidity, httpProperties.refreshCookieSecure)
-                            .toString(),
+                        sessionCookie(outcome.session.token),
                     ).body(CommonResponse.success(AdminMeResponse(outcome.account.id, outcome.account.email, outcome.account.role)))
             AdminLoginOutcome.Failed -> fail(AdminAuthErrorCode.LOGIN_FAILED)
             AdminLoginOutcome.PasswordChangeRequired -> fail(AdminAuthErrorCode.PASSWORD_CHANGE_REQUIRED)
@@ -172,11 +221,14 @@ class AdminAuthController(
                 )
         }
 
-    private fun fail(
+    private fun sessionCookie(token: String): String =
+        AdminSessionCookie.issue(token, adminProperties.sessionValidity, httpProperties.refreshCookieSecure).toString()
+
+    private fun <T> fail(
         code: AdminAuthErrorCode,
         message: String = code.message,
         retryAfterSeconds: Long? = null,
-    ): ResponseEntity<CommonResponse<AdminMeResponse>> {
+    ): ResponseEntity<CommonResponse<T>> {
         val builder = ResponseEntity.status(code.httpStatus).cacheControl(CacheControl.noStore())
         retryAfterSeconds?.let { builder.header(HttpHeaders.RETRY_AFTER, it.toString()) }
         return builder.body(CommonResponse.fail(code.code, message, MDC.get("traceId"), retryAfterSeconds))

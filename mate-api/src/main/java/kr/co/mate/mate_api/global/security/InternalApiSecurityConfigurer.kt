@@ -31,7 +31,7 @@ class InternalApiSecurityConfigurer(
                 "/api/v1/admin/auth/initial-password",
                 "/api/v1/admin/auth/logout",
             ).permitAll()
-            .requestMatchers("/api/v1/admin/me")
+            .requestMatchers("/api/v1/admin/me", "/api/v1/admin/me/**")
             .hasRole(ADMIN_ROLE)
             .requestMatchers("/api/v1/admin/admin-accounts", "/api/v1/admin/admin-accounts/**")
             .hasAnyRole(INTERNAL_API_ROLE, SUPER_ADMIN_ROLE)
