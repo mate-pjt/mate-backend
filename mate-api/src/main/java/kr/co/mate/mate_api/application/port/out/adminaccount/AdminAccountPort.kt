@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.port.out.adminaccount
 
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccount
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountAction
+import kr.co.mate.mate_api.domain.adminaccount.AdminAccountStatus
 import kr.co.mate.mate_api.domain.adminaccount.AdminRole
 import java.time.OffsetDateTime
 
@@ -27,6 +28,29 @@ interface AdminAccountPort {
         createdBy: String,
         now: OffsetDateTime,
     ): AdminAccount?
+
+    /**
+     * 대상 계정과 현재 사용 중인 최고 관리자 계정을 거래가 끝날 때까지 함께 잠그고 읽는다.
+     * 다른 요청이 이 계정들을 바꾸려면 이 거래가 끝나기를 기다려야 하므로, 읽은 최고 관리자 수가 변경 시점까지 유지된다.
+     * @param adminAccountId 바꾸려는 계정 ID
+     * @return 잠근 계정들. 대상 계정이 없으면 목록에 포함되지 않는다
+     */
+    fun lockWithActiveSuperAdmins(adminAccountId: Long): List<AdminAccount>
+
+    /**
+     * 같은 거래에서 잠근 계정의 역할과 사용 상태를 바꾼다.
+     * @param adminAccountId 잠근 계정 ID
+     * @param role 변경 뒤 역할
+     * @param status 변경 뒤 사용 상태
+     * @param now 서버가 정한 처리 시각
+     * @return 변경 뒤 계정
+     */
+    fun update(
+        adminAccountId: Long,
+        role: AdminRole,
+        status: AdminAccountStatus,
+        now: OffsetDateTime,
+    ): AdminAccount
 
     /**
      * 계정 변경 이력 한 건을 추가한다. 이력은 고치거나 지우지 않는다.
