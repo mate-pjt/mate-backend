@@ -111,8 +111,10 @@ class BidNoticeAlertEventRealtimeIntegrationTest {
     fun `committed bid notice event reaches actual STOMP client and REST requery returns persisted notification`() {
         val accountId = insertAccount(MAIN_PRINCIPAL, "mat174-network@example.com")
         val otherAccountId = insertAccount(OTHER_PRINCIPAL, "mat174-network-other@example.com")
-        // 이 테스트는 즉시 전달을 확인한다. 수신 계정이 야간 수신에 동의해야 실행 시각(21:00~09:00 KST)과 무관하게 알림이 보류되지 않는다.
+        // 이 테스트는 즉시 전달을 확인한다. 두 계정 모두 야간 수신에 동의해야 실행 시각(21:00~09:00 KST)과 무관하게 알림이 보류되지 않는다.
+        // 다른 계정도 동의해 두어야 밤에 잘못 전달된 알림이 보류에 가려지지 않고 아래 "받지 않음" 확인에 걸린다.
         jdbc.update("INSERT INTO account_notification_settings(account_id, night_alerts_enabled) VALUES (?, true)", accountId)
+        jdbc.update("INSERT INTO account_notification_settings(account_id, night_alerts_enabled) VALUES (?, true)", otherAccountId)
         val noticeId = insertPublishedNotice()
         insertAlert(accountId, noticeId)
         val mainMessages = LinkedBlockingQueue<String>()
