@@ -8,7 +8,6 @@
 - 반박이 받아들여진 묶음: Flyway 번호 사이 빈칸 5건(#175·#181·#185·#189), 사소함 3건(#163·#182·#186), 사용자 결정으로 닫힌 보안 1건(#181).
 - 규칙 파일: AGENTS.md "반복 실수" 표의 "없음(판단 필요) — AI 리뷰" 행(입력 adapter 위임),
   .agents/rules/03_layer_rules.md(트랜잭션·Persistence), 04_exception_logging.md, 05_infra.md(시간·동시 실행·Flyway), 06_api_naming.md, 07_testing.md.
-- 자세한 표: agent-briefs/2026-12-01-jisung-api/plans/review-drafts/findings-mate-backend.md
 -->
 # mate-backend 리뷰 기준
 
