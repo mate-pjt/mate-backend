@@ -70,7 +70,3 @@ Backend 코드는 `mate-api/src/main/java/kr/co/mate/mate_api/` 아래(Kotlin)�
   (2026-12-07, #181 스레드). 반박 받아들임 5건(#175·#181·#185·#189). 지적할 것은 **base 최대 번호보다 낮거나 같은 번호**뿐이다(#187, 운영은 out-of-order 꺼짐).
 - 다음 PR에서 쓸 기록 형식을 근거로 한 컬럼 길이 취향(#163 G3), 이미 다른 규칙이 막는 경로의 중복 방어(#186), 드문 경우의 임시 파일 잔여(#182 G3).
 - CI가 강제하는 것: `ArchitectureTest`(계층 방향 일부), `SourceConventionTest`(패키지 전체 경로), ktlint, `guard commit`(PR 크기·key·증거).
-
-## 렌즈
-
-2차 상세 점검은 `lenses/`에 있다: `transaction-concurrency`, `migration`, `security-boundary`, `network-boundary`.
