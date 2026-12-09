@@ -44,6 +44,10 @@ import java.util.concurrent.TimeUnit
         "mate.auth.http.frontend-origin=https://mate.example",
         "mate.auth.http.allowed-frontend-origins[0]=https://mate.example",
         "mate.auth.http.allowed-frontend-origins[1]=https://local.mate.example:3000",
+        "mate.auth.naver.enabled=true",
+        "mate.auth.naver.client-id=synthetic-naver-client",
+        "mate.auth.naver.client-secret=synthetic-naver-secret",
+        "mate.auth.naver.redirect-uri=http://localhost:8080/api/v1/auth/oauth/naver/callback",
     ],
 )
 class InitialBrowserSessionCompletionIntegrationTest {
@@ -88,6 +92,17 @@ class InitialBrowserSessionCompletionIntegrationTest {
         assertThat(storedDigest).isEqualTo(secrets.parseRefreshToken(result.refreshToken.value)?.digest)
         assertThat(storedDigest).isNotEqualTo(result.refreshToken.value)
         assertInvalid { completion.complete(command(flow)) }
+        assertThat(sessionCount()).isEqualTo(1)
+    }
+
+    @Test
+    fun `previously linked Naver identity completes only on Naver once with its original browser`() {
+        val flow = authenticate(provider = SocialAuthProvider.NAVER)
+        assertThat(sessionCount()).isZero()
+        assertInvalid { completion.complete(command(flow)) }
+        val naver = InitialBrowserSessionCompletionCommand(flow.id, flow.binding, flow.origin, SocialAuthProvider.NAVER)
+        assertThat(completion.complete(naver).accountId).isEqualTo(flow.accountId)
+        assertInvalid { completion.complete(naver) }
         assertThat(sessionCount()).isEqualTo(1)
     }
 
@@ -183,6 +198,7 @@ class InitialBrowserSessionCompletionIntegrationTest {
     private fun authenticate(
         origin: String = ORIGIN,
         accountId: Long? = null,
+        provider: SocialAuthProvider = SocialAuthProvider.GOOGLE,
     ): ReadyFlow {
         val id = UUID.randomUUID()
         val issued = OffsetDateTime.now().minusSeconds(1)
@@ -197,8 +213,9 @@ class InitialBrowserSessionCompletionIntegrationTest {
         val subject = SocialSubject.of("subject-$account")
         if (accountId == null) {
             jdbc.update(
-                "INSERT INTO account_social_identities(account_id, provider, subject, last_authenticated_at, created_at, updated_at) VALUES (?, 'GOOGLE', ?, ?, ?, ?)",
+                "INSERT INTO account_social_identities(account_id, provider, subject, last_authenticated_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
                 account,
+                provider.name,
                 subject.value,
                 issued,
                 issued,
@@ -209,7 +226,7 @@ class InitialBrowserSessionCompletionIntegrationTest {
         authorizations.insert(
             OAuthAuthorizationInsertCommand(
                 id,
-                SocialAuthProvider.GOOGLE,
+                provider,
                 generated.stateDigest,
                 generated.browserBindingDigest,
                 generated.nonceDigest,
@@ -221,7 +238,7 @@ class InitialBrowserSessionCompletionIntegrationTest {
             ),
         )
         check(authorizations.markClaimed(id, issued.plusNanos(1)))
-        callback.complete(id, GoogleOAuthIdentity(subject, null, null, null))
+        callback.complete(id, GoogleOAuthIdentity(subject, null, null, null), provider)
         return ReadyFlow(id, generated.browserBinding, origin, account)
     }
 

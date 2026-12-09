@@ -85,6 +85,8 @@ class CompanyDocumentPresignCommand(
     val checksumSha256Base64: String,
     val signatureDuration: Duration,
     val expiresAt: OffsetDateTime,
+    /** 값이 있으면 PUT 서명에 넣어 이 크기의 파일만 받는다. */
+    val contentLength: Long? = null,
 ) {
     /** 저장 위치와 전체 checksum을 문자열 출력에서 숨긴다. */
     override fun toString(): String = "CompanyDocumentPresignCommand(contentType=$contentType, expiresAt=$expiresAt, signing=[REDACTED])"

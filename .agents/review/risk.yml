@@ -1,0 +1,27 @@
+# mate-backend 위험도 규칙(초안). agent-tools 기본 규칙(review/risk-default.yml)에 더한다. 기본 High 규칙은 끌 수 없다.
+# 근거: mine-findings 101건 중 auth·security 12건의 경로(global/security 3, global/config CORS 2,
+#       adapter/input/web/adminaccount·appversion 3, application/service/adminauth·adminaccount·companyprofile 4),
+#       migration 13건(전부 db/migration), AGENTS.md "기록 위치"(Swagger app.json·admin.json).
+# agent-tools 기본 규칙이 `**/*Security*`, `**/*Permission*`을 이미 잡는다(SecurityConfig 등).
+# 이름에 Authorization이 들어간 파일 전체(`*AuthorizationConfigurer`, `NewsReadAuthorization` 등 API별 접근 권한 설정)와
+# `persistence/auth`·`persistence/adminauth` 아래 어댑터 전체(로그인 세션 저장소 등)도 High다(2026-12-09 사용자 결정, PR #194).
+# 형식: agent_review/risk.py 파서(mapping, [목록], - 목록, 문자열, # 주석). 경로 glob은 `**` 여러 단계, `*` 한 단계.
+version: 1
+
+# ---- High (사람이 merge)
+migration: ["mate-api/src/main/resources/db/migration/**"]
+auth: ["**/adapter/input/web/auth/**", "**/adapter/input/web/adminauth/**", "**/adapter/input/web/adminaccount/**",
+       "**/adapter/input/scheduler/auth/**", "**/adapter/out/security/**", "**/global/security/**",
+       "**/global/config/AuthenticationCors*",
+       "**/application/service/adminauth/**", "**/application/service/adminaccount/**",
+       "**/application/service/auth/**", "**/adapter/out/http/auth/**",
+       "**/global/config/properties/*Auth*", "**/global/config/properties/InternalApiProperties.kt",
+       "**/*Authorization*", "**/adapter/out/persistence/auth/**", "**/adapter/out/persistence/adminauth/**"]
+infra: ["ops/**", "mate-api/docker-compose.yml"]
+prod_deploy_bases: []        # dev는 테스트 서버 자동 배포, main은 원래 사람이 merge
+
+# ---- Medium (자동 merge, 이유 표시)
+swagger: ["mate-api/src/main/resources/swagger-readonly/app.json",
+          "mate-api/src/main/resources/swagger-readonly/admin.json"]
+product: ["mate-api/src/main/**"]
+test: ["mate-api/src/test/**"]

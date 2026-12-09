@@ -256,17 +256,51 @@ class SocialSignupAttemptIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT name FROM accounts", String::class.java)).isEqualTo("새 가입자")
     }
 
+    @Test
+    @DisplayName("네이버 신규 가입은 NAVER identity로 회원을 만들고, 같은 이메일의 Google 계정이 있어도 연결하지 않고 별도 계정을 만든다")
+    fun naverSignup_createsSeparateAccountEvenWhenGoogleAccountHasSameEmail() {
+        val google = completion.complete(command(authenticate("same@example.com", DEV), "구글 가입자"))
+        val (id, binding) = startAttempt(SocialAuthProvider.NAVER, DEV)
+        callback.complete(
+            id,
+            GoogleOAuthIdentity(SocialSubject.of("naver-same"), Email.of("same@example.com"), null, null),
+            SocialAuthProvider.NAVER,
+        )
+
+        val naver = completion.complete(command(SocialSignupAttemptCommand(id, binding, DEV), "네이버 가입자"))
+
+        assertThat(naver.accountId).isNotEqualTo(google.accountId)
+        assertThat(naver.email.value).isEqualTo("same@example.com")
+        assertThat(count("accounts")).isEqualTo(2)
+        assertThat(
+            jdbc.queryForList(
+                "SELECT provider || ':' || account_id FROM account_social_identities ORDER BY provider",
+                String::class.java,
+            ),
+        ).containsExactly("GOOGLE:${google.accountId}", "NAVER:${naver.accountId}")
+    }
+
     private fun authenticate(
         email: String,
         origin: String,
+        provider: SocialAuthProvider = SocialAuthProvider.GOOGLE,
     ): SocialSignupAttemptCommand {
+        val (id, binding) = startAttempt(provider, origin)
+        callback.complete(id, GoogleOAuthIdentity(SocialSubject.of("subject-$email"), Email.of(email), null, null), provider)
+        return SocialSignupAttemptCommand(id, binding, origin)
+    }
+
+    private fun startAttempt(
+        provider: SocialAuthProvider,
+        origin: String,
+    ): Pair<UUID, String> {
         val id = UUID.randomUUID()
         val issued = OffsetDateTime.now().minusSeconds(1)
         val generated = secrets.generateAuthorizationSecrets(id)
         authorizations.insert(
             OAuthAuthorizationInsertCommand(
                 id,
-                SocialAuthProvider.GOOGLE,
+                provider,
                 generated.stateDigest,
                 generated.browserBindingDigest,
                 generated.nonceDigest,
@@ -278,8 +312,7 @@ class SocialSignupAttemptIntegrationTest {
             ),
         )
         check(authorizations.markClaimed(id, issued.plusNanos(1)))
-        callback.complete(id, GoogleOAuthIdentity(SocialSubject.of("subject-$email"), Email.of(email), null, null))
-        return SocialSignupAttemptCommand(id, generated.browserBinding, origin)
+        return id to generated.browserBinding
     }
 
     private fun command(

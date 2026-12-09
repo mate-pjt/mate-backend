@@ -33,15 +33,16 @@ class AccountBidNoticeAlertNoStoreFilter : OncePerRequestFilter() {
      * 공고 알림 관리 endpoint에 이 필터를 적용할지 판단한다.
      *
      * @param request context path를 제외한 요청 경로를 판정할 HTTP 요청
-     * @return 공고 알림 관리 기본 경로나 하위 경로이면 false, 그 밖의 경로이면 true
+     * @return 공고 알림 관리 기본 경로나 하위 경로, 알림 일괄 해제 경로이면 false, 그 밖의 경로이면 true
      */
     public override fun shouldNotFilter(request: HttpServletRequest): Boolean {
         val path = request.requestURI.removePrefix(request.contextPath)
-        return path != BASE_PATH && !path.startsWith("$BASE_PATH/")
+        return path != BASE_PATH && !path.startsWith("$BASE_PATH/") && path != RELEASE_PATH
     }
 
     private companion object {
         const val BASE_PATH = "/api/v1/me/bid-notice-alerts"
+        const val RELEASE_PATH = "/api/v1/me/bid-notice-alert-releases"
         const val NO_STORE = "no-store"
     }
 }
