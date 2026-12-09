@@ -2,7 +2,7 @@
 
 작업 단위는 `1 Plane 이슈(MATEP-n) 또는 task key = 1 branch = 1 PR`이다. PR은 혼자 merge·test·review·revert할 수 있는 최소 단위다.
 작업은 origin/dev 기준 worktree에서 한다. Backend 코드는 `mate-api` 아래에 있다.
-`CLAUDE.md`는 `@AGENTS.md` 한 줄이다. 워크스페이스 `../AGENTS.md`(언어, 승인, PR 리뷰, 기록 위치)도 함께 따른다. pstack과 이 파일이 충돌하면 이 파일을 따른다.
+`CLAUDE.md`는 `@AGENTS.md` 한 줄이다. Mate 워크스페이스 루트의 `AGENTS.md`(mate-dev: `~/project/mate/AGENTS.md`, Mac: 각 컴퓨터의 mate 워크스페이스 폴더. 언어, 승인, PR 리뷰, 기록 위치)도 함께 따른다. worktree는 `<워크스페이스>/.worktrees/<이름>/`에 있어 상대 경로로 찾지 않는다. pstack과 이 파일이 충돌하면 이 파일을 따른다.
 
 ## 시작: 모든 작업은 workflow로 연다
 
