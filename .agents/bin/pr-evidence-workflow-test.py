@@ -74,7 +74,10 @@ with tempfile.TemporaryDirectory() as tmp:
     lines = [l.strip() for l in out.splitlines()]
     split = next((i for i, l in enumerate(lines) if l.startswith("2. PR 나누기:")), None)
     impl = next((i for i, l in enumerate(lines) if l.startswith("3. 구현:")), None)
-    assert split is not None and impl is not None and split < impl and "split:" in out, out  # plan이 없으면 plan 틀도 출력
+    assert split is not None and impl is not None and split < impl, out
+    # plan이 없으면 plan 틀도 출력한다. 체크리스트 설명의 `split:`과 헷갈리지 않게 틀 머리줄 뒤에서 찾는다.
+    tpl = next((i for i, l in enumerate(lines) if l.startswith("---- plan 틀")), None)
+    assert tpl is not None and any(l.startswith("split:") for l in lines[tpl:]), out
     (repo / ".agents/playbooks/feature.md").rename(tmp / "feature.md")
     call("feature", ok=False)
     (tmp / "feature.md").rename(repo / ".agents/playbooks/feature.md")
