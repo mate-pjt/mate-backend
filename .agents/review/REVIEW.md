@@ -29,7 +29,8 @@ Backend 코드는 `mate-api/src/main/java/kr/co/mate/mate_api/` 아래(Kotlin)�
 - 권한 확인은 대상 행을 잠그거나 존재 여부를 알려 주기 **전**에 한다(#180: 남의 회사 ID로 잠금·404 구분 가능).
 - 내부 토큰 필터(`InternalApiTokenFilter`)와 관리자 세션의 경계: 토큰 설정이 비어 있을 때 열리는 경로가 없는가(#163·#171),
   필터와 컨트롤러가 같은 경로 해석(디코딩 여부)을 쓰는가(#163).
-- 쿠키 인증 API의 CORS 허용 목록에 사용자 프론트 주소가 섞이지 않는가(#167, 2건 고침).
+- 관리자 API(`/api/v1/admin/**`) CORS 허용 목록에 관리자 화면 주소 외 origin(사용자 프론트 포함)이 섞이지 않는가(#167, 2건 고침).
+  사용자 API(`/api/v1/**`)는 등록된 사용자 프론트 주소를 허용하는 것이 정상이다.
 - 업로드 서명 주소(S3 PUT)는 크기·checksum을 서명에 넣는가(#182, 2건 고침).
 - 비밀번호·토큰·원문을 응답·로그에 남기는 변경은 계획에 있더라도 `security`로 사람에게 넘긴다(#189 C1).
 
@@ -69,4 +70,5 @@ Backend 코드는 `mate-api/src/main/java/kr/co/mate/mate_api/` 아래(Kotlin)�
 - **Flyway 번호 사이 빈칸.** base의 최대 번호보다 크면 빈 번호는 괜찮다. 사용자가 "만들 때 정한 번호 유지, 겹칠 때만 바꿈"을 승인했다
   (2026-12-07, #181 스레드). 반박 받아들임 5건(#175·#181·#185·#189). 지적할 것은 **base 최대 번호보다 낮거나 같은 번호**뿐이다(#187, 운영은 out-of-order 꺼짐).
 - 다음 PR에서 쓸 기록 형식을 근거로 한 컬럼 길이 취향(#163 G3), 이미 다른 규칙이 막는 경로의 중복 방어(#186), 드문 경우의 임시 파일 잔여(#182 G3).
-- CI가 강제하는 것: `ArchitectureTest`(계층 방향 일부), `SourceConventionTest`(패키지 전체 경로), ktlint, `guard commit`(PR 크기·key·증거).
+- CI가 강제하는 것: `ArchitectureTest`(계층 방향 일부), `SourceConventionTest`(패키지 전체 경로), ktlint.
+  `guard commit`(PR 크기·key·증거)은 commit 전에 로컬에서만 돌고 CI는 실제 PR에 적용하지 않는다. 그래서 PR 크기 상한·branch key·증거 누락은 지적할 수 있다.
