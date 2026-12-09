@@ -97,6 +97,10 @@ with tempfile.TemporaryDirectory() as tmp:
     plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
                     "size_exception_approved_by: https://:443/\n")
     call("guard", "commit", ok=False)
+    # 해석할 수 없는 주소도 오류로 멈추지 않고 크기 예외 실패 안내로 끝난다.
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
+                    "size_exception_approved_by: https://[github.com/x\n")
+    assert "PR size FAIL" in call("guard", "commit", ok=False).stderr
     # 링크 안의 '#'(공백 없음)은 plan 주석으로 지워지지 않는다.
     plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
                     "size_exception_approved_by: https://github.com/mate-pjt/mate-backend/pull/172#issuecomment-1\n")

@@ -52,9 +52,9 @@ def changed_lines(root, base):
 
 def approval_link(value: str) -> bool:
     """사용자 승인 링크는 https 주소이고 호스트가 있어야 한다. netloc은 포트만 있어도 차므로 hostname을 본다."""
-    parsed = urllib.parse.urlparse(value.strip())
-    try:
-        parsed.port  # 잘못된 포트(https://host:abc)는 열 수 없는 링크다
+    try:  # 해석할 수 없는 주소(https://[ 닫히지 않은 괄호)와 잘못된 포트(https://host:abc)는 열 수 없는 링크다
+        parsed = urllib.parse.urlparse(value.strip())
+        parsed.port
     except ValueError:
         return False
     return parsed.scheme == "https" and bool(parsed.hostname) and " " not in value.strip()
