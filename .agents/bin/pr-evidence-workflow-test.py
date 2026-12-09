@@ -93,6 +93,10 @@ with tempfile.TemporaryDirectory() as tmp:
     plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
                     "size_exception_approved_by: https://\n")
     call("guard", "commit", ok=False)
+    # 포트만 있고 호스트가 없는 주소도 승인 링크가 아니다.
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
+                    "size_exception_approved_by: https://:443/\n")
+    call("guard", "commit", ok=False)
     # 링크 안의 '#'(공백 없음)은 plan 주석으로 지워지지 않는다.
     plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
                     "size_exception_approved_by: https://github.com/mate-pjt/mate-backend/pull/172#issuecomment-1\n")
@@ -105,8 +109,13 @@ with tempfile.TemporaryDirectory() as tmp:
                  "ops/tests/test_ci.py", ".agents/bin/sample-test.py"):
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text("check()\n" * 1001)
+    # 한글 경로의 테스트 파일도 git에 올라간 상태(numstat)에서 테스트로 본다(경로 따옴표 처리).
+    (repo / "src/한글기능Test.kt").write_text("check()\n" * 1001)
+    subprocess.run(["git", "-C", str(repo), "add", "src/한글기능Test.kt"], check=True)
     write_evidence()
     call("guard", "commit")
+    subprocess.run(["git", "-C", str(repo), "rm", "-q", "--cached", "src/한글기능Test.kt"], check=True)
+    (repo / "src/한글기능Test.kt").unlink()
     for name in ("mate-api", "web", "admin", "ops"):
         shutil.rmtree(repo / name)
     (repo / "src/FeatureTest.kt").unlink()

@@ -18,7 +18,8 @@ def skipped(path):
 
 
 def git(root, *args):
-    return subprocess.check_output(["git", "-C", root, *args], text=True)
+    # 한글 등 비ASCII 경로를 따옴표·8진수로 감싸지 않게 한다. 감싸면 파일명 끝 규칙(*Test.kt 등)이 맞지 않는다.
+    return subprocess.check_output(["git", "-C", root, "-c", "core.quotePath=false", *args], text=True)
 
 
 def changed_lines(root, base):
@@ -50,9 +51,13 @@ def changed_lines(root, base):
 
 
 def approval_link(value: str) -> bool:
-    """사용자 승인 링크는 https 주소이고 호스트가 있어야 한다."""
+    """사용자 승인 링크는 https 주소이고 호스트가 있어야 한다. netloc은 포트만 있어도 차므로 hostname을 본다."""
     parsed = urllib.parse.urlparse(value.strip())
-    return parsed.scheme == "https" and bool(parsed.netloc) and " " not in value.strip()
+    try:
+        parsed.port  # 잘못된 포트(https://host:abc)는 열 수 없는 링크다
+    except ValueError:
+        return False
+    return parsed.scheme == "https" and bool(parsed.hostname) and " " not in value.strip()
 
 
 def main():
