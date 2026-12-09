@@ -35,7 +35,8 @@ API를 바꾼 PR은 바뀐 API마다 이 PR 코드의 Swagger 문서 화면을 �
 1. 이 PR worktree root에서 `AppReferenceController.render`와 같은 치환으로 페이지를 만든다. 사용자 API는 `app`, 관리자 API는 `admin`을 넘긴다.
 
 ```bash
-python3 - build/reports/evidence/<key>/swagger-app.html app <<'EOF'
+key=MATEP-123  # 이 PR의 작업 key로 바꾼다
+python3 - "build/reports/evidence/${key}/swagger-app.html" app <<'EOF'
 import sys
 from pathlib import Path
 out, kind = sys.argv[1], sys.argv[2]
@@ -50,8 +51,8 @@ EOF
 
 ```bash
 google-chrome --headless=new --no-sandbox --window-size=1280,1800 \
-  --screenshot=build/reports/evidence/<key>/swagger-correction-rounds.png \
-  "file://$PWD/build/reports/evidence/<key>/swagger-app.html#api/get/%2Fapi%2Fv1%2Fbid-notices%2F%7BbidNoticeId%7D%2Fcorrection-rounds"
+  --screenshot="build/reports/evidence/${key}/swagger-correction-rounds.png" \
+  "file://$PWD/build/reports/evidence/${key}/swagger-app.html#api/get/%2Fapi%2Fv1%2Fbid-notices%2F%7BbidNoticeId%7D%2Fcorrection-rounds"
 ```
 
 3. PNG를 직접 열어 API 제목과 method·경로가 맞는지 본다.

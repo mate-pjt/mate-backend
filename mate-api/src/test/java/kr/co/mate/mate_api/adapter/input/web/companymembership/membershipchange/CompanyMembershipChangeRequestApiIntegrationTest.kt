@@ -64,6 +64,8 @@ class CompanyMembershipChangeRequestApiIntegrationTest {
         val actor = fixture.member(company)
         val target = fixture.member(company, fixture.viewer)
         val stranger = fixture.member(fixture.company())
+        // 받은 알림을 바로 읽는 흐름이다. 대상 계정이 야간 수신에 동의해야 실행 시각(21:00~09:00 KST)과 무관하게 알림이 보류되지 않는다.
+        jdbc.update("INSERT INTO account_notification_settings(account_id, night_alerts_enabled) VALUES (?, true)", target.account)
         val title = fixture.position(company, true)
         jdbc.update("UPDATE company_memberships SET position_id=? WHERE id=?", title, representative.membership)
         val targetBefore = fixture.snapshot(target)

@@ -23,9 +23,12 @@ import java.nio.charset.StandardCharsets
 class InternalApiTokenFilter(
     private val properties: InternalApiProperties,
 ) : OncePerRequestFilter() {
-    override fun shouldNotFilter(request: HttpServletRequest): Boolean =
-        request.requestURI != INTERNAL_MAIL_HEALTH_PATH &&
-            INTERNAL_API_PATH_PREFIXES.none(request.requestURI::startsWith)
+    /** 내부 API가 아니거나, 관리자 로그인·로그아웃 경로이거나, 관리자 세션 filter가 맡는 요청은 검사하지 않는다. */
+    override fun shouldNotFilter(request: HttpServletRequest): Boolean {
+        val path = AdminApiPath.of(request)
+        val internalPath = path == INTERNAL_MAIL_HEALTH_PATH || INTERNAL_API_PATH_PREFIXES.any(path::startsWith)
+        return !internalPath || AdminApiPath.isAdminAuth(path) || AdminSessionFilter.handles(request)
+    }
 
     override fun doFilterInternal(
         request: HttpServletRequest,
@@ -33,9 +36,10 @@ class InternalApiTokenFilter(
         filterChain: FilterChain,
     ) {
         val configuredToken = properties.ingestionToken.trim()
-        val requiresConfiguredToken = request.requestURI == INTERNAL_MAIL_HEALTH_PATH
+        val path = AdminApiPath.of(request)
+        val requiresConfiguredToken = path == INTERNAL_MAIL_HEALTH_PATH || AdminApiPath.isAdminAccount(path)
 
-        // 외부 노출될 수 있는 mail health는 optional local 내부 API와 달리 항상 실제 설정 token을 요구한다.
+        // 외부 노출될 수 있는 mail health와 관리자 계정 관리는 optional local 내부 API와 달리 항상 실제 설정 token을 요구한다.
         if (!requiresConfiguredToken && configuredToken.isBlank() && !properties.tokenRequired) {
             authenticateInternalApi()
             filterChain.doFilter(request, response)

@@ -71,7 +71,13 @@ with tempfile.TemporaryDirectory() as tmp:
     for name in ("feature", "bug-fix", "refactoring", "perf-issue", "investigation", "multi-phase-plan", "harness-maintenance"):
         assert heading(name) in call(name).stdout, name
     out = call("feature").stdout
-    assert out.index("PR 나누기") < out.index("구현") and "split:" in out, out  # plan이 없으면 plan 틀도 출력
+    lines = [l.strip() for l in out.splitlines()]
+    split = next((i for i, l in enumerate(lines) if l.startswith("2. PR 나누기:")), None)
+    impl = next((i for i, l in enumerate(lines) if l.startswith("3. 구현:")), None)
+    assert split is not None and impl is not None and split < impl, out
+    # plan이 없으면 plan 틀도 출력한다. 체크리스트 설명의 `split:`과 헷갈리지 않게 틀 머리줄 뒤에서 찾는다.
+    tpl = next((i for i, l in enumerate(lines) if l.startswith("---- plan 틀")), None)
+    assert tpl is not None and any(l.startswith("split:") for l in lines[tpl:]), out
     (repo / ".agents/playbooks/feature.md").rename(tmp / "feature.md")
     call("feature", ok=False)
     (tmp / "feature.md").rename(repo / ".agents/playbooks/feature.md")
@@ -101,6 +107,18 @@ with tempfile.TemporaryDirectory() as tmp:
     plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
                     "size_exception_approved_by: slack에서 승인함\n")
     call("guard", "commit", ok=False)
+    # 호스트가 없는 https:// 만으로는 승인 링크가 아니다.
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
+                    "size_exception_approved_by: https://\n")
+    call("guard", "commit", ok=False)
+    # 포트만 있고 호스트가 없는 주소도 승인 링크가 아니다.
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
+                    "size_exception_approved_by: https://:443/\n")
+    call("guard", "commit", ok=False)
+    # 해석할 수 없는 주소도 오류로 멈추지 않고 크기 예외 실패 안내로 끝난다.
+    plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
+                    "size_exception_approved_by: https://[github.com/x\n")
+    assert "PR size FAIL" in call("guard", "commit", ok=False).stderr
     # 링크 안의 '#'(공백 없음)은 plan 주석으로 지워지지 않는다.
     plan.write_text("task_key: TASK-20261201-sample\npr_type: feature\nsize_exception: generated mapping table\n"
                     "size_exception_approved_by: https://github.com/mate-pjt/mate-backend/pull/172#issuecomment-1\n")
@@ -113,13 +131,17 @@ with tempfile.TemporaryDirectory() as tmp:
                  "ops/tests/test_ci.py", ".agents/bin/sample-test.py"):
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text("check()\n" * 1001)
+    # 한글 경로의 테스트 파일도 git에 올라간 상태(numstat)에서 테스트로 본다(경로 따옴표 처리).
+    (repo / "src/한글기능Test.kt").write_text("check()\n" * 1001)
+    subprocess.run(["git", "-C", str(repo), "add", "src/한글기능Test.kt"], check=True)
     write_evidence()
     call("guard", "commit")
+    subprocess.run(["git", "-C", str(repo), "rm", "-q", "--cached", "src/한글기능Test.kt"], check=True)
+    (repo / "src/한글기능Test.kt").unlink()
     for name in ("mate-api", "web", "admin", "ops"):
         shutil.rmtree(repo / name)
     (repo / "src/FeatureTest.kt").unlink()
     (repo / ".agents/bin/sample-test.py").unlink()
-    (repo / "src/Feature.kt").write_text("val x = 1\n" * 1001)
     plan.write_text("task_key: TASK-20261201-sample\npr_type: refactor\n")
     (repo / "src/Feature.kt").write_text("val x = 1\n" * 401)
     write_evidence()
@@ -127,6 +149,21 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / "src/Feature.kt").write_text("val x = 1\n" * 399)
     write_evidence()
     call("guard", "commit")
+
+    # base를 merge하는 도중에는 base에서 들어온 변경을 PR 몫으로 세지 않는다(MERGE_HEAD 기준점).
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "add", ".")
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "feature")
+    git(repo, "checkout", "-q", "base")
+    (repo / "src/Upstream.kt").write_text("val up = 1\n" * 900)
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "add", ".")
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "upstream")
+    git(repo, "checkout", "-q", "TASK-20261201-sample")
+    git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "merge", "-q", "--no-commit", "--no-ff", "base")
+    write_evidence()
+    out = call("guard", "commit").stdout  # 옛 기준이면 399 + 900줄로 refactor 상한을 넘어 실패한다.
+    assert "PR size PASS" in out, out
+    git(repo, "merge", "--abort")
+    git(repo, "reset", "-q", "--mixed", "HEAD~1")  # 뒤 시나리오가 기대하는 미커밋 상태로 되돌린다.
     # 삭제 줄은 세지 않는다: 600줄 중 599줄을 지워도 추가 1줄만 더해져 400줄 상한 안이다.
     (repo / "src/Legacy.kt").write_text("val old = 1\n")
     write_evidence()

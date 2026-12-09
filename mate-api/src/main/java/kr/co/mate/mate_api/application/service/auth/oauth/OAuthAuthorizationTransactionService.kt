@@ -29,22 +29,23 @@ class OAuthAuthorizationTransactionService(
     /**
      * state로 찾은 로그인 시도와 그 ID의 브라우저 확인값을 검증한 뒤 처리 중 상태로 바꾼다.
      *
-     * @param stateDigest Google이 돌려준 state 원문을 해시한 DB 조회용 값
+     * @param stateDigest 공급자가 돌려준 state 원문을 해시한 DB 조회용 값
      * @param browserBindings 로그인 시도 ID별 브라우저 확인용 원문 값. 조회한 시도의 ID에 해당하는 값만 검증한다.
      * @return 처리 권한을 확보한 시도의 ID, 복귀 정보와 Google 검증에 필요한 값
-     * @throws MateException 시도가 없거나 Google의 대기 중 시도가 아니거나,
+     * @throws MateException 시도가 없거나 요청한 공급자의 대기 중 시도가 아니거나,
      * 만료 시각에 도달했거나, 해당 ID의 확인값이 없거나 불일치하거나, 처리 상태를 확정하지 못한 경우
      */
     @Transactional
     fun claim(
         stateDigest: String,
         browserBindings: Map<UUID, String>,
+        provider: SocialAuthProvider = SocialAuthProvider.GOOGLE,
     ): ClaimedOAuthAuthorization {
         // 같은 시도의 콜백이 동시에 도착해도 하나만 처리할 수 있도록 조회한 행을 잠근다.
         val stored =
             port.findByStateDigestForUpdate(stateDigest)
                 ?: throw MateException(AuthenticationErrorCode.OAUTH_REQUEST_INVALID)
-        if (stored.provider != SocialAuthProvider.GOOGLE || stored.status != OAuthAuthorizationStatus.PENDING) {
+        if (stored.provider != provider || stored.status != OAuthAuthorizationStatus.PENDING) {
             throw MateException(AuthenticationErrorCode.OAUTH_REQUEST_INVALID)
         }
         val now = OffsetDateTime.now(clock)

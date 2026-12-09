@@ -23,6 +23,7 @@
 - PR 크기 상한 예외는 사용자 승인 링크를 plan의 `size_exception_approved_by:`에 적어야 한다.
 - 현재 작업 밖의 사용자 변경을 되돌리거나 지우거나 일괄 포맷하지 않는다.
 - 코드 규칙은 `.agents/rules/`를 따른다.
+- PR 리뷰 기준·위험도·렌즈는 `.agents/review/`에 있다(리뷰 봇: mate-pjt/agent-tools). 바꾸면 사람이 merge한다.
 
 ## 반복 실수는 검사로 막는다
 

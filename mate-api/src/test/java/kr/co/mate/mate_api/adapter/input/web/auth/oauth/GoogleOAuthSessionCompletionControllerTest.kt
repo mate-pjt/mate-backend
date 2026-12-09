@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.input.auth.BrowserRefreshToken
 import kr.co.mate.mate_api.application.port.input.auth.InitialBrowserSessionCompletionCommand
 import kr.co.mate.mate_api.application.port.input.auth.InitialBrowserSessionCompletionUseCase
 import kr.co.mate.mate_api.application.port.input.auth.LoginResult
+import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
@@ -44,7 +45,7 @@ import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
 
-@WebMvcTest(GoogleOAuthSessionCompletionController::class)
+@WebMvcTest(GoogleOAuthSessionCompletionController::class, NaverOAuthSessionCompletionController::class)
 @AutoConfigureMockMvc
 @Import(
     SecurityConfig::class,
@@ -119,6 +120,39 @@ class GoogleOAuthSessionCompletionControllerTest {
         assertThat(command.flowId).isEqualTo(FLOW_ID)
         assertThat(command.browserBinding).isEqualTo(BINDING)
         assertThat(command.requestOrigin).isEqualTo(ORIGIN)
+    }
+
+    @Test
+    fun `naver completion path passes the NAVER provider and clears only its attempt cookie`() {
+        doReturn(RESULT).`when`(useCase).complete(anyCommand())
+        doReturn(
+            ResponseCookie
+                .from(COOKIE_NAME, "")
+                .path(OAuthAttemptCookieWriter.COOKIE_PATH)
+                .maxAge(0)
+                .build(),
+        ).`when`(attemptCookieWriter)
+            .clear(FLOW_ID)
+        doReturn(ResponseCookie.from(RefreshTokenCookieWriter.COOKIE_NAME, REFRESH).build())
+            .`when`(refreshCookies)
+            .write(RESULT.refreshToken, RESULT.refreshExpiresAt)
+        doReturn(Duration.ofMinutes(30)).`when`(jwtProperties).accessTokenValidity
+
+        mockMvc
+            .perform(
+                post(NAVER_PATH)
+                    .param("flowId", FLOW_ID.toString())
+                    .header(HttpHeaders.ORIGIN, ORIGIN)
+                    .cookie(Cookie(COOKIE_NAME, BINDING)),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.accessToken").value("signed.access.jwt"))
+        val command =
+            mockingDetails(useCase)
+                .invocations
+                .single { it.method.name == "complete" }
+                .getArgument<InitialBrowserSessionCompletionCommand>(0)
+        assertThat(command.provider).isEqualTo(SocialAuthProvider.NAVER)
+        assertThat(command.flowId).isEqualTo(FLOW_ID)
     }
 
     @Test
@@ -275,6 +309,7 @@ class GoogleOAuthSessionCompletionControllerTest {
 
     private companion object {
         const val PATH = "/api/v1/auth/oauth/google/session-completions"
+        const val NAVER_PATH = "/api/v1/auth/oauth/naver/session-completions"
         const val ORIGIN = "https://mate.example"
         const val OTHER_ORIGIN = "https://local.mate.example:3000"
         val FLOW_ID: UUID = UUID.fromString("00000000-0000-0000-0000-000000000234")

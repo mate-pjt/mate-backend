@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeA
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertReadQuery
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertRecord
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.DisableAccountBidNoticeAlertCommand
+import kr.co.mate.mate_api.application.port.out.bidnoticealert.DisableAccountBidNoticeAlertsCommand
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.SaveAccountBidNoticeAlertCommand
 import kr.co.mate.mate_api.generated.jooq.tables.records.AccountBidNoticeAlertsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BID_NOTICE_ALERTS
@@ -84,6 +85,25 @@ class AccountBidNoticeAlertLifecyclePersistenceAdapter(
             .and(ACCOUNT_BID_NOTICE_ALERTS.DISABLED_AT.isNull)
             .execute()
         return find(AccountBidNoticeAlertReadQuery(command.accountId, command.bidNoticeId))
+    }
+
+    /**
+     * 계정의 켜진 알림 행을 한 번의 UPDATE로 끈다.
+     *
+     * `disabled_at`이 비어 있는 행만 갱신해 이미 꺼진 행의 최초 해제 시각을 보존하고, 공고 테이블과 조인하지 않아
+     * 미공개·삭제 공고의 알림도 끈다. `updated_at`도 같은 해제 시각으로 맞춰 시각 순서 제약을 지킨다.
+     * 반환값은 PostgreSQL이 실제로 갱신한 행 수다.
+     */
+    override fun deactivateAll(command: DisableAccountBidNoticeAlertsCommand): Int {
+        val target = command.bidNoticeIds?.let { ACCOUNT_BID_NOTICE_ALERTS.BID_NOTICE_ID.`in`(it) } ?: DSL.noCondition()
+        return dsl
+            .update(ACCOUNT_BID_NOTICE_ALERTS)
+            .set(ACCOUNT_BID_NOTICE_ALERTS.DISABLED_AT, command.disabledAt)
+            .set(ACCOUNT_BID_NOTICE_ALERTS.UPDATED_AT, command.disabledAt)
+            .where(ACCOUNT_BID_NOTICE_ALERTS.ACCOUNT_ID.eq(command.accountId))
+            .and(ACCOUNT_BID_NOTICE_ALERTS.DISABLED_AT.isNull)
+            .and(target)
+            .execute()
     }
 
     /**
