@@ -71,7 +71,10 @@ with tempfile.TemporaryDirectory() as tmp:
     for name in ("feature", "bug-fix", "refactoring", "perf-issue", "investigation", "multi-phase-plan", "harness-maintenance"):
         assert heading(name) in call(name).stdout, name
     out = call("feature").stdout
-    assert out.index("PR 나누기") < out.index("구현") and "split:" in out, out  # plan이 없으면 plan 틀도 출력
+    lines = [l.strip() for l in out.splitlines()]
+    split = next((i for i, l in enumerate(lines) if l.startswith("2. PR 나누기:")), None)
+    impl = next((i for i, l in enumerate(lines) if l.startswith("3. 구현:")), None)
+    assert split is not None and impl is not None and split < impl and "split:" in out, out  # plan이 없으면 plan 틀도 출력
     (repo / ".agents/playbooks/feature.md").rename(tmp / "feature.md")
     call("feature", ok=False)
     (tmp / "feature.md").rename(repo / ".agents/playbooks/feature.md")
