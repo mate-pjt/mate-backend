@@ -27,6 +27,8 @@ data class BidNoticeBaseAmountNormalizeCommand(
     val sourcePayloadFetchedAt: OffsetDateTime,
     val checkedAt: OffsetDateTime,
     val normalizedAt: OffsetDateTime,
+    /** 첫 페이지에서 전체 건수를 다 받은 응답인지 여부. 다른 차수 행만 온 응답의 일정 전진 근거다. */
+    val wholeFirstPage: Boolean = false,
 )
 
 /** payload item 한 건의 공고 식별자, 파싱 snapshot과 실패 보존용 원문이다. */

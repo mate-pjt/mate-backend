@@ -85,6 +85,30 @@ class BidNoticeBaseAmountNormalizationServiceOtherOrdTest {
         assertThat(savedLifecycles()).isEmpty()
     }
 
+    @DisplayName("뒤 페이지가 남은 응답이면 다른 차수 행만 받아도 일정을 전진시키지 않는다")
+    @Test
+    fun normalize_otherOrdOnPartialPage_keepsLifecycle() {
+        `when`(evidencePort.findNotice(TARGET_ID)).thenReturn(notice)
+        `when`(collectionStatePort.lockAll(listOf(TARGET_ID))).thenReturn(mapOf(TARGET_ID to state))
+
+        service.normalize(command(failures = emptyList(), wholeFirstPage = false))
+
+        assertThat(savedLifecycles()).isEmpty()
+    }
+
+    @DisplayName("A값 조회 응답은 다른 차수 행만 와도 일정을 전진시키지 않는다")
+    @Test
+    fun normalize_otherOrdOnAValue_keepsLifecycle() {
+        `when`(evidencePort.findNotice(TARGET_ID)).thenReturn(notice)
+        `when`(collectionStatePort.lockAll(listOf(TARGET_ID))).thenReturn(mapOf(TARGET_ID to state))
+
+        service.normalize(
+            command(failures = emptyList(), sourceOperation = BidNoticeBaseAmountSourceOperation.A_VALUE),
+        )
+
+        assertThat(savedLifecycles()).isEmpty()
+    }
+
     /** Kotlin non-null 인자에서는 Mockito matcher가 null을 돌려주므로 호출 기록에서 저장 명령을 꺼낸다. */
     private fun savedLifecycles(): List<BidNoticeBaseAmountCollectionLifecycleSaveCommand> =
         mockingDetails(collectionStatePort)
@@ -95,9 +119,11 @@ class BidNoticeBaseAmountNormalizationServiceOtherOrdTest {
     private fun command(
         failures: List<BidNoticeBaseAmountNormalizeFailure>,
         itemCount: Int = 1,
+        wholeFirstPage: Boolean = true,
+        sourceOperation: BidNoticeBaseAmountSourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
     ) = BidNoticeBaseAmountNormalizeCommand(
         sourcePayloadId = 100L,
-        sourceOperation = BidNoticeBaseAmountSourceOperation.BASE_AMOUNT,
+        sourceOperation = sourceOperation,
         businessType = BidType.SERVICE,
         requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
         targetBidNoticeId = TARGET_ID,
@@ -113,6 +139,7 @@ class BidNoticeBaseAmountNormalizationServiceOtherOrdTest {
         sourcePayloadFetchedAt = checkedAt,
         checkedAt = checkedAt,
         normalizedAt = checkedAt,
+        wholeFirstPage = wholeFirstPage,
     )
 
     private companion object {

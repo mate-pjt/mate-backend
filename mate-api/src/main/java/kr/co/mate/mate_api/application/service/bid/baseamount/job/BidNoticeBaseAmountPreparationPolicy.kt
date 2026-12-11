@@ -52,6 +52,28 @@ class BidNoticeBaseAmountPreparationPolicy {
         )
     }
 
+    /**
+     * 응답이 첫 페이지이고 전체 건수를 한 번에 다 받았는지 확인한다.
+     * 다른 차수 행만 온 응답을 "요청 차수 값 없음"으로 볼 때, 뒤 페이지에 요청 차수가 남아 있지 않다는 근거로 쓴다.
+     */
+    fun isWholeFirstPage(
+        saved: BidNoticeBaseAmountSourcePayloadResult,
+        parsed: NaraBidNoticeBaseAmountParseResult,
+    ): Boolean = parsed.envelope?.let { isWholeFirstPage(saved, parsed, it) } ?: false
+
+    private fun isWholeFirstPage(
+        saved: BidNoticeBaseAmountSourcePayloadResult,
+        parsed: NaraBidNoticeBaseAmountParseResult,
+        envelope: NaraBidNoticeBaseAmountEnvelope,
+    ): Boolean {
+        if (!envelope.paginationValid) return false
+        val requestPageNo = saved.requestParams.strictPositiveInt(PAGE_NO) ?: return false
+        val requestNumOfRows = saved.requestParams.strictPositiveInt(NUM_OF_ROWS) ?: return false
+        if (requestPageNo != 1 || envelope.pageNo != requestPageNo || envelope.numOfRows != requestNumOfRows) return false
+        val totalCount = envelope.totalCount ?: return false
+        return totalCount == saved.itemCount && totalCount == parsed.itemCount && totalCount <= requestNumOfRows
+    }
+
     /** 같은 instant version의 값 모순을 먼저 검증한 뒤 identity의 최신 version 하나를 선택한다. */
     private fun selectLatest(
         identity: PreparedIdentity,
@@ -81,12 +103,8 @@ class BidNoticeBaseAmountPreparationPolicy {
         parsed: NaraBidNoticeBaseAmountParseResult,
         envelope: NaraBidNoticeBaseAmountEnvelope,
     ): Boolean {
-        if (!envelope.paginationValid) return false
-        val requestPageNo = saved.requestParams.strictPositiveInt(PAGE_NO) ?: return false
-        val requestNumOfRows = saved.requestParams.strictPositiveInt(NUM_OF_ROWS) ?: return false
-        if (requestPageNo != 1 || envelope.pageNo != requestPageNo || envelope.numOfRows != requestNumOfRows) return false
+        if (!isWholeFirstPage(saved, parsed, envelope)) return false
         val totalCount = envelope.totalCount ?: return false
-        if (totalCount != saved.itemCount || totalCount != parsed.itemCount || totalCount > requestNumOfRows) return false
         if (saved.targetBidNoticeId == null ||
             saved.requestedBidNtceNo.isNullOrBlank() ||
             saved.requestedBidNtceOrd.isNullOrBlank()

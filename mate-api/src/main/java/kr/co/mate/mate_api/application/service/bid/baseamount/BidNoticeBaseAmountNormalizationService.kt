@@ -323,14 +323,18 @@ class BidNoticeBaseAmountNormalizationService(
     /**
      * 공고번호로 조회한 단건 응답이 모두 다른 차수 행이면 요청 차수에는 값이 없다는 관찰로 보고 일정을 전진시킨다.
      * 나라장터는 최신 차수 행만 돌려주므로, 이 경우 일정을 그대로 두면 같은 대상이 매번 다시 선택돼 재확인 큐가 멈춘다.
+     * 기초금액 조회(BASE_AMOUNT)이고 첫 페이지에서 전체 건수를 다 받은 응답만 인정한다. 뒤 페이지에 요청 차수가 남았을 수
+     * 있는 응답이나 A값 조회 응답은 기존 0건 규칙처럼 일정을 바꾸지 않는다.
      * 기존 값을 지우는 complete snapshot 조정은 하지 않는다.
      */
     private fun isOnlyOtherOrdItems(
         command: BidNoticeBaseAmountNormalizeCommand,
         failures: List<BidNoticeBaseAmountNormalizeFailure>,
     ): Boolean =
-        command.requestScope == BidNoticeBaseAmountRequestScope.BID_NOTICE &&
+        command.sourceOperation == BidNoticeBaseAmountSourceOperation.BASE_AMOUNT &&
+            command.requestScope == BidNoticeBaseAmountRequestScope.BID_NOTICE &&
             command.targetBidNoticeId != null &&
+            command.wholeFirstPage &&
             failures.isEmpty() &&
             command.items.isEmpty() &&
             command.itemCount > 0 &&

@@ -90,6 +90,7 @@ class BidNoticeBaseAmountSourcePayloadPreparationService(
                     sourcePayloadFetchedAt = saved.fetchedAt,
                     checkedAt = saved.fetchedAt,
                     normalizedAt = preparedAt,
+                    wholeFirstPage = preparationPolicy.isWholeFirstPage(saved, parsed),
                 ),
         )
     }

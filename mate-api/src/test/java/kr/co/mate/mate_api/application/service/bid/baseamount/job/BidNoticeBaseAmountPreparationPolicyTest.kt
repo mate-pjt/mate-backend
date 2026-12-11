@@ -146,6 +146,23 @@ class BidNoticeBaseAmountPreparationPolicyTest {
         cases.forEach { (source, result) -> assertThat(policy.completeSnapshot(source, result)).isNull() }
     }
 
+    @Test
+    @DisplayName("다른 차수 행만 받은 응답은 첫 페이지에서 전체 건수를 다 받았을 때만 전체 응답으로 본다")
+    fun isWholeFirstPage_onlyOtherOrd_requiresAllRowsOnFirstPage() {
+        val saved = saved().copy(itemCount = 1)
+        val parsed =
+            parsed(false).copy(
+                excludedItemCount = 1,
+                envelope = NaraBidNoticeBaseAmountEnvelope(1, 100, 1, true, false),
+            )
+        val envelope = requireNotNull(parsed.envelope)
+
+        assertThat(policy.isWholeFirstPage(saved, parsed)).isTrue()
+        assertThat(policy.isWholeFirstPage(saved, parsed.copy(envelope = envelope.copy(totalCount = 2)))).isFalse()
+        assertThat(policy.isWholeFirstPage(saved, parsed.copy(envelope = envelope.copy(pageNo = 2)))).isFalse()
+        assertThat(policy.isWholeFirstPage(saved, parsed.copy(envelope = null))).isFalse()
+    }
+
     private fun json(value: String) = JsonMapper.builder().build().readTree(value)
 
     private fun saved() =
