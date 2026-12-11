@@ -24,6 +24,8 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTargetObse
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.logging.AppLog
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.OffsetDateTime
 
@@ -74,6 +76,7 @@ class BidNoticeBaseAmountNormalizationService(
         }
 
         evidencePort.saveFailures(command, failures)
+        logFailureSummary(command, failures)
         command.completeSnapshot?.takeIf { failures.isEmpty() && aValidation.excludedItemIndexes.isEmpty() }?.let {
             val notice = required(targetNotice, "완전 단건 snapshot 대상 공고를 찾을 수 없습니다.")
             val reconciled =
@@ -94,6 +97,33 @@ class BidNoticeBaseAmountNormalizationService(
             failedItemCount = failures.size,
             excludedItemCount = excluded,
             targetObservation = targetObservation(command, succeeded, failures.size, excluded),
+        )
+    }
+
+    /**
+     * 실패한 item이 있으면 오류 코드별 건수를 한 줄로 남긴다.
+     * 실패 코드는 DB에만 저장돼 운영 로그로는 원문 실패(예: 창 수집 실패) 원인을 알 수 없었다.
+     * 원문 행·공고번호는 남기지 않고 원문 ID와 코드별 건수만 남긴다.
+     */
+    private fun logFailureSummary(
+        command: BidNoticeBaseAmountNormalizeCommand,
+        failures: List<BidNoticeBaseAmountNormalizeFailure>,
+    ) {
+        if (failures.isEmpty()) return
+        val errorCodes =
+            failures
+                .groupingBy(BidNoticeBaseAmountNormalizeFailure::errorCode)
+                .eachCount()
+                .entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                .joinToString(",") { "${it.key}:${it.value}" }
+        AppLog.warn(
+            log,
+            "BASE_AMOUNT_NORMALIZE_ITEMS_FAILED",
+            "기초금액 원문 item 일부 또는 전부를 처리하지 못했습니다. " +
+                "sourcePayloadId=${command.sourcePayloadId} sourceOperation=${command.sourceOperation} " +
+                "businessType=${command.businessType} requestScope=${command.requestScope} " +
+                "itemCount=${command.itemCount} failedItemCount=${failures.size} errorCodes=$errorCodes",
         )
     }
 
@@ -387,4 +417,8 @@ class BidNoticeBaseAmountNormalizationService(
         val candidates: List<BidNoticeBaseAmountNormalizeItem>,
         val excludedItemIndexes: Set<Int>,
     )
+
+    private companion object {
+        private val log = LoggerFactory.getLogger(BidNoticeBaseAmountNormalizationService::class.java)
+    }
 }
