@@ -52,14 +52,15 @@ class SocialSignupCurrentResult(
 ) {
     /** provider profile 개인정보가 문자열 출력에 노출되지 않게 한다. */
     override fun toString(): String =
-        "SocialSignupCurrentResult(expiresAt=$expiresAt, requiredAgreements=$requiredAgreements, profile=[REDACTED])"
+        "SocialSignupCurrentResult(expiresAt=$expiresAt, requiredAgreements=${requiredAgreements.size}, profile=[REDACTED])"
 }
 
-/** 가입 화면과 완료 요청이 공유하는 현재 필수 약관 식별자다. */
+/** 현재 필수 약관의 제목과 평문이다. 가입 완료 요청은 코드·버전만 받는다. */
 data class RequiredAgreementResult(
     val code: AgreementCode,
     val version: String,
     val title: String,
+    val content: String? = null,
 )
 
 /** 가입 시도 확인 정보와 사용자가 확정한 프로필·약관 수락 목록이다. */
