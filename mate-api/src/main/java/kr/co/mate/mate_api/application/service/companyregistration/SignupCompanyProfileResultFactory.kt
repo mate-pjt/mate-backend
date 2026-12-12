@@ -5,7 +5,9 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.SignupComp
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyPrimaryIndustryResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileSource
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupRegisteredIndustryResult
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportReadModel
+import kr.co.mate.mate_api.application.port.out.companyregistration.SignupRegisteredIndustryReadModel
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
 import org.springframework.stereotype.Component
@@ -32,6 +34,7 @@ class SignupCompanyProfileResultFactory {
             companyInformationCheckedAt = input.companyInformationCheckedAt,
             primaryIndustry = input.primaryIndustry,
             primaryIndustrySource = input.primaryIndustrySource,
+            registeredIndustries = input.registeredIndustries.map { SignupRegisteredIndustryResult(it.industryId, it.code, it.name) },
             capability =
                 SignupCompanyCapabilityResult(
                     amountKrw = report?.amountKrw,
@@ -72,5 +75,6 @@ data class SignupCompanyProfileResultInput(
     val primaryIndustry: SignupCompanyPrimaryIndustryResult?,
     val primaryIndustrySource: SignupCompanyProfileSource?,
     val report: SignupCompanyProfileReportReadModel?,
+    val registeredIndustries: List<SignupRegisteredIndustryReadModel> = emptyList(),
     val telephoneNumberSource: SignupCompanyProfileSource? = companyInformationSource,
 )

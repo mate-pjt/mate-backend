@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseSummary
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustries
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
@@ -50,6 +51,7 @@ data class RegisterVerifiedCompanyPersistenceCommand(
     val manualProfileIncluded: Boolean = false,
     /** 수기 시공능력평가 업종 ID다. 주력 업종과 함께 ID 순서로 먼저 잠가 교차 등록 사이의 교착을 막는다. */
     val manualCapabilityIndustryId: Long? = null,
+    val industries: CompanyRegistrationIndustries? = null,
 ) {
     init {
         require(accountId > 0L) { "Company registration account ID must be positive" }
