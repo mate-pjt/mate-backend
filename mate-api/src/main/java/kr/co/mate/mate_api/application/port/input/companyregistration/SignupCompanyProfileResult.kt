@@ -25,6 +25,7 @@ class SignupCompanyProfileResult(
     val capability: SignupCompanyCapabilityResult,
     val certifications: Map<ProcurementCompanyCertificationType, SignupCompanyCertificationResult>,
     val telephoneNumberSource: SignupCompanyProfileSource? = companyInformationSource,
+    val registeredIndustries: List<SignupRegisteredIndustryResult> = emptyList(),
 ) {
     init {
         require(certifications.keys == ProcurementCompanyCertificationType.entries.toSet()) {
@@ -66,3 +67,10 @@ enum class SignupCompanyProfileSource {
     NARA_COMPANY,
     G2B_REPORT,
 }
+
+/** 가입 확인 시 선택할 수 있는 활성 업종이다. */
+data class SignupRegisteredIndustryResult(
+    val industryId: Long,
+    val code: String,
+    val name: String,
+)

@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.SignupComp
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyCertificationResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileSource
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupRegisteredIndustryResult
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
 import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
@@ -124,6 +125,13 @@ class AccountBusinessConnectionControllerTest {
                 .andExpect(jsonPath("$.data.verificationStatus").value("UNVERIFIED"))
                 .andExpect(jsonPath("$.data.enrichmentStatus").value("SUCCEEDED"))
                 .andExpect(jsonPath("$.data.primaryIndustry.code").value("4991"))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries.length()").value(2))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[0].industryId").value(7))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[0].code").value("4991"))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[0].name").value("금속창호공사업"))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].industryId").value(8))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].code").value("1440"))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].name").value("토공사업"))
                 .andExpect(jsonPath("$.data.companyProfile.representativeName").isEmpty)
                 .andExpect(jsonPath("$.data.companyProfile.telephoneNumber").isEmpty)
                 .andExpect(jsonPath("$.data.companyProfile.capability.assessmentYear").isEmpty)
@@ -265,6 +273,11 @@ class AccountBusinessConnectionControllerTest {
                 companyInformationCheckedAt = null,
                 primaryIndustry = null,
                 primaryIndustrySource = null,
+                registeredIndustries =
+                    listOf(
+                        SignupRegisteredIndustryResult(7L, "4991", "금속창호공사업"),
+                        SignupRegisteredIndustryResult(8L, "1440", "토공사업"),
+                    ),
                 capability =
                     SignupCompanyCapabilityResult(
                         amountKrw = null,
