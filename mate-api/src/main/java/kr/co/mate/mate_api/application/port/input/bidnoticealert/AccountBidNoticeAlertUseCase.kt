@@ -105,7 +105,7 @@ data class AccountBidNoticeAlertStatusResult(
 /** 로그인한 계정의 활성 알림을 분류별 또는 전체로 조회하며 페이지 번호는 0 이상, 크기는 1~100이어야 한다. */
 data class AccountBidNoticeAlertPageQuery(
     val accountId: Long,
-    /** 조회할 분류. null이면 네 분류를 합친 전체 목록이며 정렬·페이지·건수 규칙은 분류별 조회와 같다. */
+    /** 조회할 분류. null이면 다섯 분류를 합친 전체 목록이며 정렬·페이지·건수 규칙은 분류별 조회와 같다. */
     val category: AccountBidNoticeAlertCategory?,
     val page: Int,
     val size: Int,
@@ -139,11 +139,12 @@ data class AccountBidNoticeAlertItemResult(
     val registeredAt: OffsetDateTime,
 )
 
-/** 네 분류의 고유 공고 수 합계는 total과 일치한다. */
+/** 다섯 분류의 고유 공고 수 합계는 total과 일치한다. */
 data class AccountBidNoticeAlertCategoryCountsResult(
     val total: Long,
     val general: Long,
     val corrected: Long,
     val closed: Long,
     val resultCompleted: Long,
+    val cancelled: Long,
 )
