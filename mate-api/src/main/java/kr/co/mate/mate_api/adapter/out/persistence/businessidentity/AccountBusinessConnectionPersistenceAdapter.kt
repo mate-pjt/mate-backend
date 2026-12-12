@@ -172,6 +172,10 @@ class AccountBusinessConnectionPersistenceAdapter(
                     tx.findActiveConnection(command.accountId, forUpdate = true)
                         ?: return@transactionResult AccountBusinessConnectionClearOutcome.NotConnected
                 val connectionId = required(locked.id, "해제할 connection ID가 없습니다.")
+                // 조회와 해제 사이에 다른 탭에서 만든 연결이 바뀌지 않도록 잠근 행에서 ID를 대조한다.
+                if (command.expectedConnectionId != null && command.expectedConnectionId != connectionId) {
+                    return@transactionResult AccountBusinessConnectionClearOutcome.ActiveConnectionConflict
+                }
 
                 tx
                     .deleteFrom(ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS)
