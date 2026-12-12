@@ -73,6 +73,24 @@ class BidNoticeAlertEventRecordingServiceTest {
     }
 
     @Test
+    fun `실제 반영된 취소공고 중 변경 시각이 있는 차수만 알린다`() {
+        val applied = command("CANCEL", "01", status = BidNoticeStatus.CANCELLED, changedAt = CHANGED_AT)
+        val missingTime = command("CANCEL", "02", status = BidNoticeStatus.CANCELLED)
+        val skipped = command("CANCEL", "03", status = BidNoticeStatus.CANCELLED, changedAt = CHANGED_AT)
+        port.context = context(fact(1, "CANCEL", "01"), additionalTargets = listOf(fact(2, "CANCEL", "02")))
+
+        service.recordAppliedNotices(listOf(applied, missingTime, skipped), setOf(applied.key, missingTime.key), DETECTED_AT)
+
+        val event = captureCommit().events.single()
+        assertThat(event.eventType).isEqualTo(BidNoticeAlertEventType.CANCELLED)
+        assertThat(event.followedBidNoticeId).isEqualTo(1)
+        assertThat(event.targetBidNoticeId).isEqualTo(1)
+        assertThat(event.sourceOccurredAt).isEqualTo(CHANGED_AT)
+        assertThat(event.deduplicationKey).isEqualTo("bid-notice:cancelled:1:${CHANGED_AT.toInstant()}")
+        verify(dispatchService).dispatchPublishedNotices(setOf(1L))
+    }
+
+    @Test
     fun `explicit previous number never falls back to same notice number`() {
         val targetCommand = command("CURRENT", "02", reannouncement = true, previousNo = "EXACT")
         val target = fact(20, "CURRENT", "02", reannouncement = true, previousNo = "EXACT")
