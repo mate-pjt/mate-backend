@@ -49,6 +49,11 @@ import java.util.UUID
 class AccountWithdrawalPersistenceAdapter(
     private val dsl: DSLContext,
 ) : AccountWithdrawalPort {
+    override fun deleteLoginAttempts(accountId: Long) {
+        val oauth = OAUTH_AUTHORIZATION_TRANSACTIONS
+        dsl.deleteFrom(oauth).where(oauth.AUTHENTICATED_ACCOUNT_ID.eq(accountId)).execute()
+    }
+
     override fun databaseNow(): OffsetDateTime {
         val current = DSL.field("clock_timestamp()", OffsetDateTime::class.java)
         return requireNotNull(dsl.select(current).fetchOne(current))
@@ -292,8 +297,6 @@ class AccountWithdrawalPersistenceAdapter(
             .where(sessions.ACCOUNT_ID.eq(accountId))
             .and(sessions.REVOKED_AT.isNull)
             .execute()
-        val oauth = OAUTH_AUTHORIZATION_TRANSACTIONS
-        dsl.deleteFrom(oauth).where(oauth.AUTHENTICATED_ACCOUNT_ID.eq(accountId)).execute()
         val signups = SOCIAL_SIGNUP_TRANSACTIONS
         val identities = ACCOUNT_SOCIAL_IDENTITIES
         dsl

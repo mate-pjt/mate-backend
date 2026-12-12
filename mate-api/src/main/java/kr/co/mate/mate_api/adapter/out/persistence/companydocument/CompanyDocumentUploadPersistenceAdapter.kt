@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.application.port.out.companydocument.ConfirmCompanyDo
 import kr.co.mate.mate_api.application.port.out.companydocument.InitialCompanyDocumentSaveCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.RejectCompanyDocumentUploadCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.RenewCompanyDocumentUploadUrlCommand
+import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentUpload
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
@@ -24,6 +25,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_OCR_JOBS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
+import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyDocumentErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -43,12 +45,22 @@ class CompanyDocumentUploadPersistenceAdapter(
 ) : CompanyDocumentUploadPersistencePort,
     CompanyDocumentCompletionPersistencePort,
     CompanyDocumentReplacementPersistencePort {
-    /** 먼저 멱등 행을 조회하고, 동시 insert 충돌 뒤에도 같은 키를 다시 조회해 승자 결과로 수렴한다. */
+    /** 탈퇴와 같은 순서로 계정을 잠근 뒤 활성 회원의 업로드만 재사용하거나 생성한다. */
     override fun createOrFind(command: InitialCompanyDocumentSaveCommand): CompanyDocumentUploadRecord {
-        findByIdempotency(command.uploaderAccountId, command.idempotencyKey)?.let { return it }
         try {
             dsl.transaction { configuration ->
                 val tx = DSL.using(configuration)
+                val active =
+                    tx
+                        .select(ACCOUNTS.NAME)
+                        .from(ACCOUNTS)
+                        .where(ACCOUNTS.ID.eq(command.uploaderAccountId))
+                        .and(ACCOUNTS.STATUS.eq(AccountStatus.ACTIVE.name))
+                        .and(ACCOUNTS.DELETED_AT.isNull)
+                        .forUpdate()
+                        .fetchOne()
+                if (active == null) throw MateException(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE)
+                if (tx.findByIdempotency(command.uploaderAccountId, command.idempotencyKey) != null) return@transaction
                 tx
                     .insertInto(COMPANY_DOCUMENTS)
                     .set(COMPANY_DOCUMENTS.ID, command.documentId)
@@ -78,16 +90,8 @@ class CompanyDocumentUploadPersistenceAdapter(
                     .set(COMPANY_DOCUMENT_VERSIONS.UPLOAD_URL_ISSUED_AT, command.uploadUrlIssuedAt)
                     .set(COMPANY_DOCUMENT_VERSIONS.UPLOAD_URL_EXPIRES_AT, command.uploadUrlExpiresAt)
                     .set(COMPANY_DOCUMENT_VERSIONS.UPLOAD_SESSION_EXPIRES_AT, command.uploadSessionExpiresAt)
-                    .set(
-                        COMPANY_DOCUMENT_VERSIONS.UPLOADER_DISPLAY_NAME_SNAPSHOT,
-                        tx
-                            .select(ACCOUNTS.NAME)
-                            .from(ACCOUNTS)
-                            .where(
-                                ACCOUNTS.ID
-                                    .eq(command.uploaderAccountId),
-                            ).asField(),
-                    ).set(COMPANY_DOCUMENT_VERSIONS.ACTIVATED_AT, command.createdAt)
+                    .set(COMPANY_DOCUMENT_VERSIONS.UPLOADER_DISPLAY_NAME_SNAPSHOT, active[ACCOUNTS.NAME])
+                    .set(COMPANY_DOCUMENT_VERSIONS.ACTIVATED_AT, command.createdAt)
                     .set(COMPANY_DOCUMENT_VERSIONS.CREATED_AT, command.createdAt)
                     .set(COMPANY_DOCUMENT_VERSIONS.UPDATED_AT, command.createdAt)
                     .execute()

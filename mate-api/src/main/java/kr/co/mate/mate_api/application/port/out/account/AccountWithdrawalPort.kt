@@ -6,6 +6,13 @@ import java.util.UUID
 /** 탈퇴 트랜잭션에서 회사 자료와 개인 자료의 경계를 지키는 저장 작업이다. */
 interface AccountWithdrawalPort {
     /**
+     * 로그인 완료와 같은 잠금 순서가 되도록 계정보다 먼저 본인 인증 시도를 정리한다.
+     *
+     * @param accountId 탈퇴를 요청한 본인 계정
+     */
+    fun deleteLoginAttempts(accountId: Long)
+
+    /**
      * 계정과 회사 잠금을 얻은 뒤 DB가 기록한 시각을 기준으로 종료 시각을 정한다.
      *
      * @return 트랜잭션 시작 시각이 아닌 조회 시점의 DB 시각

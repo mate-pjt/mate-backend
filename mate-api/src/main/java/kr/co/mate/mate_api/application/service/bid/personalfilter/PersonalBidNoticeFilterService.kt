@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.application.port.input.bid.personalfilter.PersonalBid
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.PersonalBidNoticeFilterUseCase
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.ResetPersonalBidNoticeFilterCommand
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.SavePersonalBidNoticeFilterCommand
+import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.CurrentCompanyBidNoticeFilterSource
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.CurrentCompanyBidNoticeFilterSourceQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.PersonalBidNoticeFilterPersistencePort
@@ -15,7 +16,9 @@ import kr.co.mate.mate_api.application.port.out.bid.personalfilter.command.Repla
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.result.PersonalBidNoticeFilterReplaceResult
 import kr.co.mate.mate_api.application.port.out.company.CompanyMutationLockPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
+import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeFilter
+import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -34,6 +37,7 @@ class PersonalBidNoticeFilterService(
     private val companyLocks: CompanyMutationLockPort,
     private val companySources: CurrentCompanyBidNoticeFilterSourceQueryPort,
     private val clock: Clock,
+    private val accounts: AccountPort,
 ) : PersonalBidNoticeFilterUseCase {
     private val projector = CompanyBidNoticeFilterProjector()
 
@@ -137,6 +141,11 @@ class PersonalBidNoticeFilterService(
     ) {
         requireAccountId(accountId)
         if (expectedVersion != null && expectedVersion <= 0L) invalidInput("expectedVersion은 양수여야 합니다.")
+        // 최초 저장과 초기화, 회사 조건 가져오기도 탈퇴와 같은 순서로 계정을 먼저 잠근다.
+        val account = accounts.findByIdForUpdate(accountId)
+        if (account?.status != AccountStatus.ACTIVE || account.deletedAt != null) {
+            throw MateException(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE)
+        }
     }
 
     private fun requireAccountId(accountId: Long) {

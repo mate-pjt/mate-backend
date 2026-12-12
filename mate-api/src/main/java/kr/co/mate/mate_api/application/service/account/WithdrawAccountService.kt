@@ -43,6 +43,8 @@ class WithdrawAccountService(
     @Transactional
     override fun withdraw(principal: AccountPrincipal) {
         val accountId = principal.accountId
+        // 로그인 완료도 인증 시도 → 계정 → 세션 순으로 잠근다. 이후 탈퇴가 거절되면 삭제도 함께 되돌린다.
+        withdrawal.deleteLoginAttempts(accountId)
         val account = accounts.findByIdForUpdate(accountId)
         if (account?.status != AccountStatus.ACTIVE || account.deletedAt != null) {
             throw MateException(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE)
