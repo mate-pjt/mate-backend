@@ -1,14 +1,22 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companymerge
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentDeletionOutcome
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentDeletionPersistencePort
+import kr.co.mate.mate_api.application.port.out.companydocument.DeleteCompanyDocumentPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipInsertCommand
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeExpiryPersistencePort
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
+import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -18,12 +26,17 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
 class CompanyMergeExpiryPersistenceAdapterTest {
     @Autowired private lateinit var expiry: CompanyMergeExpiryPersistencePort
+
+    @Autowired private lateinit var deletion: CompanyDocumentDeletionPersistencePort
 
     @Autowired private lateinit var memberships: CompanyMembershipPort
 
@@ -56,6 +69,48 @@ class CompanyMergeExpiryPersistenceAdapterTest {
             timestamp("SELECT deleted_at FROM company_documents WHERE company_id=?", fixture.sourceCompanyId),
         ).isEqualTo(documentTime)
         assertThat(timestamp("SELECT created_at FROM company_merge_cleanup_jobs WHERE case_id=?", fixture.caseId)).isEqualTo(documentTime)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `통합 만료가 서류를 기다리면 삭제와 재삭제는 충돌을 반환하고 정리는 한 번만 진행한다`(deleted: Boolean) {
+        val fixture = insertFixture("REVIEW_PENDING", NOW, false, document = true, sourcePreset = CompanyPermissionPreset.ADMIN)
+        val idQuery = "SELECT id FROM company_documents WHERE company_id=?"
+        val documentId = requireNotNull(jdbc.queryForObject(idQuery, UUID::class.java, fixture.sourceCompanyId))
+        val command = DeleteCompanyDocumentPersistenceCommand(fixture.sourceAccountId, documentId)
+        val previous = if (deleted) deletion.delete(command) as CompanyDocumentDeletionOutcome.Deleted else null
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            lateinit var cleanup: Future<Boolean>
+            val failureCode =
+                try {
+                    TransactionTemplate(transactionManager).executeWithoutResult {
+                        // 삭제가 서류 잠금을 먼저 얻은 직후 만료가 회사까지 잠그고 같은 서류에 도달하게 한다.
+                        jdbc.queryForMap("SELECT id FROM company_documents WHERE id=? FOR UPDATE", documentId)
+                        cleanup = executor.submit<Boolean> { expiry.expireNext(NOW) }
+                        val waiting =
+                            "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+                        await().pollInSameThread().atMost(8, TimeUnit.SECONDS).until {
+                            jdbc.queryForObject(waiting, Boolean::class.java) == true
+                        }
+                        deletion.delete(command)
+                    }
+                    null
+                } catch (failure: MateException) {
+                    failure.errorCode
+                }
+            assertThat(cleanup.get(10, TimeUnit.SECONDS)).isTrue()
+            assertThat(failureCode).isEqualTo(GlobalErrorCode.RESOURCE_CONFLICT)
+            assertThat(expiry.expireNext(NOW)).isFalse()
+            assertThat(timestamp("SELECT deleted_at FROM company_documents WHERE id=?", documentId)).isEqualTo(previous?.deletedAt ?: NOW)
+            val cleanupId = "SELECT company_merge_cleanup_case_id FROM company_documents WHERE id=?"
+            assertThat(jdbc.queryForObject(cleanupId, Long::class.java, documentId)).isEqualTo(fixture.caseId)
+            val jobs = "SELECT count(*) FROM company_merge_cleanup_jobs WHERE case_id=?"
+            assertThat(jdbc.queryForObject(jobs, Int::class.java, fixture.caseId)).isEqualTo(1)
+            assertThat(deletion.delete(command)).isEqualTo(CompanyDocumentDeletionOutcome.NotFound)
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     @Test
@@ -163,6 +218,7 @@ class CompanyMergeExpiryPersistenceAdapterTest {
         reviewRequested: Boolean,
         document: Boolean = false,
         invitation: Boolean = false,
+        sourcePreset: CompanyPermissionPreset = CompanyPermissionPreset.VIEWER,
     ): Fixture {
         val targetCompanyId = insertCompany("LEGACY", "인증 회사", false)
         val sourceCompanyId = insertCompany("UNVERIFIED", "원본 회사", true)
@@ -171,7 +227,7 @@ class CompanyMergeExpiryPersistenceAdapterTest {
         val reviewerAccountId = insertAccount("expiry-reviewer@example.com", "검토자")
         val sourceAccountId = insertAccount("expiry-source@example.com", "원본 구성원")
         val reviewerMembership = insertMembership(reviewerAccountId, targetCompanyId, targetPositionId, CompanyPermissionPreset.ADMIN)
-        val sourceMembership = insertMembership(sourceAccountId, sourceCompanyId, sourcePositionId, CompanyPermissionPreset.VIEWER)
+        val sourceMembership = insertMembership(sourceAccountId, sourceCompanyId, sourcePositionId, sourcePreset)
         jdbc.update(
             "INSERT INTO business_identities(business_number,status,verified_company_id,unverified_company_id,created_at,updated_at) VALUES (?,'VERIFIED',?,?,?,?)",
             BUSINESS_NUMBER,

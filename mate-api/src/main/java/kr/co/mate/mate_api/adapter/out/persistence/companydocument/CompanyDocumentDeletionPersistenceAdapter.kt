@@ -50,7 +50,7 @@ class CompanyDocumentDeletionPersistenceAdapter(
                 val companyId = document[COMPANY_DOCUMENTS.COMPANY_ID]
                 if (companyId != null) {
                     tx.lockCompany(companyId)
-                    // 회사 잠금을 기다리는 동안 소속 또는 문서관리 권한이 바뀔 수 있다.
+                    // 서류 잠금을 얻기 전 소속 또는 문서관리 권한이 바뀌었을 수 있다.
                     val authorized = COMPANY_DOCUMENTS.ID.eq(command.documentId).and(deletionAuthorization(command.accountId))
                     if (!tx.fetchExists(COMPANY_DOCUMENTS, authorized)) return@transactionResult CompanyDocumentDeletionOutcome.NotFound
                 }
@@ -74,13 +74,14 @@ class CompanyDocumentDeletionPersistenceAdapter(
             throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR)
         }
 
-    /** 교체 승인처럼 서류 다음에 회사를 잠근다. 통합 확정도 회사부터 잠근 뒤 사업자 연결을 갱신한다. */
+    /** 교체 승인과 같이 서류부터 잠근다. 통합 만료·심사 종료는 회사부터 잠그므로 여기서는 기다리지 않는다. */
     private fun DSLContext.lockCompany(companyId: Long) {
         select(COMPANIES.ID)
             .from(COMPANIES)
             .where(COMPANIES.ID.eq(companyId))
             .and(COMPANIES.DELETED_AT.isNull)
             .forUpdate()
+            .noWait()
             .fetchOne()
             ?: conflict()
     }

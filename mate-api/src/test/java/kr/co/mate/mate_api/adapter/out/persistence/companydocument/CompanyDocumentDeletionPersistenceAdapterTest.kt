@@ -208,16 +208,14 @@ class CompanyDocumentDeletionPersistenceAdapterTest {
         val command = DeleteCompanyDocumentPersistenceCommand(admin, fixture.document.documentId)
         val executor = Executors.newSingleThreadExecutor()
         try {
-            val future =
-                TransactionTemplate(transactionManager).execute {
-                    jdbc.queryForMap("SELECT id FROM companies WHERE id=? FOR UPDATE", fixture.companyId)
-                    val deletion = executor.submit<MateException> { assertThrows<MateException> { deletionPort.delete(command) } }
-                    awaitDeletion(deletion)
-                    lockBusinessIdentity(fixture.companyId)
-                    startMerge(fixture.companyId, admin)
-                    deletion
-                }
-            val failure = requireNotNull(future).get(10, TimeUnit.SECONDS)
+            TransactionTemplate(transactionManager).executeWithoutResult {
+                jdbc.queryForMap("SELECT id FROM companies WHERE id=? FOR UPDATE", fixture.companyId)
+                val deletion = executor.submit<MateException> { assertThrows<MateException> { deletionPort.delete(command) } }
+                assertThat(deletion.get(10, TimeUnit.SECONDS).errorCode).isEqualTo(GlobalErrorCode.RESOURCE_CONFLICT)
+                lockBusinessIdentity(fixture.companyId)
+                startMerge(fixture.companyId, admin)
+            }
+            val failure = assertThrows<MateException> { deletionPort.delete(command) }
             assertThat(failure.errorCode).isEqualTo(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED)
             assertThat(documentStatus(command.documentId)).isEqualTo("ACTIVE")
             assertThat(currentEvidence(fixture.companyId)).isEqualTo(fixture.document.versionId)
