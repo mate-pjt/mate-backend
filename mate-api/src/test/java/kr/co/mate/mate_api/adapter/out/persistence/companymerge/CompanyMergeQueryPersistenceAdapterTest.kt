@@ -63,25 +63,7 @@ class CompanyMergeQueryPersistenceAdapterTest {
     @Test
     @DisplayName("인증 회사 검토자만 원본 팀원 연락 이메일과 별도 Google 확인 이메일을 본다")
     fun findCase_openReview_restrictsMemberEmailsToReviewer() {
-        val fixture = insertCase(sourceMemberCount = 2)
-        jdbc.update(
-            """
-            INSERT INTO account_social_identities
-                (account_id, provider, subject, created_at, last_authenticated_at, last_verified_email, last_verified_email_at, updated_at)
-            VALUES (?, 'GOOGLE', 'example-google', ?, ?, 'verified@example.com', ?, ?),
-                   (?, 'NAVER', 'example-naver', ?, ?, 'naver@example.com', ?, ?)
-            """.trimIndent(),
-            fixture.firstSourceAccountId,
-            NOW,
-            NOW,
-            NOW,
-            NOW,
-            fixture.secondSourceAccountId,
-            NOW,
-            NOW,
-            NOW,
-            NOW,
-        )
+        val fixture = insertCaseWithEmails()
         val reviewer = queries.findCurrentCase(fixture.reviewerAccountId, fixture.targetCompanyId) as CompanyMergeCaseView.Reviewer
         assertThat(reviewer.members.map { it.email }).containsExactly("source-1@example.com", "source-2@example.com")
         assertThat(reviewer.members.map { it.googleVerifiedEmail }).containsExactly("verified@example.com", null)
@@ -104,6 +86,72 @@ class CompanyMergeQueryPersistenceAdapterTest {
             ),
         )
         assertThat(queries.findCase(viewerId, fixture.targetCompanyId, fixture.caseId)).isNull()
+    }
+
+    @Test
+    fun `사건을 읽은 뒤 통합 확정과 함께 검토 권한을 받아도 이전 구성원 이메일은 보이지 않는다`() {
+        val fixture = insertCaseWithEmails()
+        val viewerId = insertAccount("new-reviewer@example.com", "새 검토자")
+        val viewer =
+            memberships.insert(
+                CompanyMembershipInsertCommand(
+                    viewerId,
+                    fixture.targetCompanyId,
+                    insertPosition(fixture.targetCompanyId, "CUSTOM", "사원"),
+                    CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.VIEWER),
+                    NOW,
+                    NOW,
+                ),
+            )
+
+        assertHiddenAfterChange(fixture, viewerId, "company_positions") {
+            jdbc.update(
+                """
+                WITH finalized AS (
+                    UPDATE company_merge_cases SET status='FINALIZED', finalized_by_account_id=?,
+                        finalized_member_count=1, finalized_at=?, revision=revision+1
+                    WHERE id=? RETURNING id
+                )
+                INSERT INTO company_membership_permissions(membership_id,permission_code,created_at)
+                SELECT ?, 'COMPANY_MERGE_REVIEW', ? FROM finalized
+                """.trimIndent(),
+                fixture.reviewerAccountId,
+                NOW,
+                fixture.caseId,
+                viewer.id,
+                NOW,
+            )
+        }
+    }
+
+    @Test
+    fun `이메일 조회 직전에 검토 권한이 회수되면 두 주소 모두 숨긴다`() {
+        val fixture = insertCaseWithEmails()
+        assertHiddenAfterChange(fixture, fixture.reviewerAccountId, "last_verified_email") {
+            jdbc.update(
+                """
+                DELETE FROM company_membership_permissions
+                WHERE membership_id = (SELECT id FROM company_memberships WHERE account_id=? AND company_id=?)
+                  AND permission_code='COMPANY_MERGE_REVIEW'
+                """.trimIndent(),
+                fixture.reviewerAccountId,
+                fixture.targetCompanyId,
+            )
+        }
+    }
+
+    @Test
+    fun `이메일 조회 직전에 검토 개시 근거가 사라지면 두 주소 모두 숨긴다`() {
+        val fixture = insertCaseWithEmails()
+        assertHiddenAfterChange(fixture, fixture.reviewerAccountId, "last_verified_email") {
+            jdbc.update(
+                """
+                UPDATE company_merge_cases SET review_requested_by_account_id=NULL, review_requested_by_membership_id=NULL,
+                    review_requested_at=NULL, review_request_message=NULL WHERE id=?
+                """.trimIndent(),
+                fixture.caseId,
+            )
+        }
     }
 
     @Test
@@ -173,6 +221,57 @@ class CompanyMergeQueryPersistenceAdapterTest {
                 it.contains("company_merge_manual") ||
                 it.contains("company_documents")
         }
+    }
+
+    private fun assertHiddenAfterChange(
+        fixture: Fixture,
+        actorAccountId: Long,
+        beforeStatementContaining: String,
+        change: () -> Int,
+    ) {
+        var changed = false
+        val listener =
+            object : DefaultExecuteListener() {
+                override fun executeStart(ctx: ExecuteContext) {
+                    if (!changed && ctx.query()?.sql?.contains(beforeStatementContaining) == true) {
+                        assertThat(change()).isEqualTo(1)
+                        changed = true
+                    }
+                }
+            }
+        val changingDsl = DSL.using(dsl.configuration().derive(DefaultExecuteListenerProvider(listener)))
+        val query = CompanyMergeQueryPersistenceAdapter(changingDsl, CompanyMembershipPersistenceAdapter(changingDsl))
+        val view = query.findCase(actorAccountId, fixture.targetCompanyId, fixture.caseId) as CompanyMergeCaseView.Reviewer
+
+        assertThat(changed).isTrue()
+        assertThat(view.members).hasSize(2)
+        assertThat(view.members).allSatisfy { member ->
+            assertThat(member.email).isNull()
+            assertThat(member.googleVerifiedEmail).isNull()
+        }
+    }
+
+    private fun insertCaseWithEmails(): Fixture {
+        val fixture = insertCase(sourceMemberCount = 2)
+        jdbc.update(
+            """
+            INSERT INTO account_social_identities
+                (account_id, provider, subject, created_at, last_authenticated_at, last_verified_email, last_verified_email_at, updated_at)
+            VALUES (?, 'GOOGLE', 'example-google', ?, ?, 'verified@example.com', ?, ?),
+                   (?, 'NAVER', 'example-naver', ?, ?, 'naver@example.com', ?, ?)
+            """.trimIndent(),
+            fixture.firstSourceAccountId,
+            NOW,
+            NOW,
+            NOW,
+            NOW,
+            fixture.secondSourceAccountId,
+            NOW,
+            NOW,
+            NOW,
+            NOW,
+        )
+        return fixture
     }
 
     private fun countReviewerSelects(

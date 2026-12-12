@@ -36,10 +36,12 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_MEMBER
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_REPRESENTATIVE_APPROVALS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_POSITIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PUBLIC_CERTIFICATION_VALUES
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.jooq.SelectFieldOrAsterisk
 import org.jooq.SelectJoinStep
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 
 /** source 본인 상태와 verified 회사의 검토 상세를 서로 다른 조회 경로로 만든다. */
@@ -48,6 +50,8 @@ class CompanyMergeQueryPersistenceAdapter(
     private val dsl: DSLContext,
     private val memberships: CompanyMembershipTransactionPort,
 ) : CompanyMergeQueryPort {
+    private val memberContacts = ACCOUNTS.`as`("member_contacts")
+
     override fun findCurrentCase(
         actorAccountId: Long,
         companyId: Long,
@@ -145,8 +149,13 @@ class CompanyMergeQueryPersistenceAdapter(
         if (reviewerActor != null) {
             // 검토 개시 전에는 상세 SQL 자체를 실행하지 않아 비활성 버튼 뒤로 source 정보가 노출되지 않게 한다.
             val opened = common.reviewOpening != null
-            val includeEmails = reviewerActor.caseReviewer && common.status == CompanyMergeCaseStatus.REVIEW_PENDING
-            val members = if (opened) readMembers(caseId, includeEmails) else emptyList()
+            val emailAccess =
+                if (opened && reviewerActor.caseReviewer && common.status == CompanyMergeCaseStatus.REVIEW_PENDING) {
+                    currentReviewerAccess(case, actorAccountId)
+                } else {
+                    null
+                }
+            val members = if (opened) readMembers(caseId, emailAccess) else emptyList()
             return CompanyMergeCaseView.Reviewer(
                 case = common,
                 members = members,
@@ -297,7 +306,7 @@ class CompanyMergeQueryPersistenceAdapter(
         actorAccountId: Long,
     ): CompanyMergeMemberDecisionReadModel? {
         val rows =
-            memberSelect(includeEmails = false)
+            memberSelect(emailAccess = null)
                 .where(COMPANY_MERGE_MEMBER_DECISIONS.CASE_ID.eq(caseId))
                 .and(COMPANY_MERGE_MEMBER_DECISIONS.SOURCE_ACCOUNT_ID.eq(actorAccountId))
                 .fetch()
@@ -307,21 +316,52 @@ class CompanyMergeQueryPersistenceAdapter(
     /** 검토자에게 필요한 구성원 정보를 사건 단위로 묶어 읽는다. 이메일 공개 범위는 구성원별 결정과 무관하다. */
     private fun readMembers(
         caseId: Long,
-        includeEmails: Boolean,
+        emailAccess: Condition?,
     ): List<CompanyMergeMemberDecisionReadModel> {
         val rows =
-            memberSelect(includeEmails)
+            memberSelect(emailAccess)
                 .where(COMPANY_MERGE_MEMBER_DECISIONS.CASE_ID.eq(caseId))
                 .orderBy(COMPANY_MERGE_MEMBER_DECISIONS.SOURCE_MEMBERSHIP_ID)
                 .fetch()
         return mapMembers(caseId, rows)
     }
 
-    /** 이메일을 공개하지 않는 조회에서는 주소를 읽지 않는다. Google 계정이 없어도 원본 구성원은 목록에 남긴다. */
-    private fun memberSelect(includeEmails: Boolean): SelectJoinStep<Record> {
+    /** 사건 조회 뒤 통합이 확정되면서 얻은 권한으로 이전 팀원의 이메일을 볼 수 없도록 같은 SQL에서 재확인한다. */
+    private fun currentReviewerAccess(
+        case: CompanyMergeCasesRecord,
+        actorAccountId: Long,
+    ): Condition {
+        val cases = COMPANY_MERGE_CASES
+        return DSL.exists(
+            dsl
+                .selectOne()
+                .from(cases)
+                .join(COMPANY_MEMBERSHIPS)
+                .on(COMPANY_MEMBERSHIPS.COMPANY_ID.eq(cases.VERIFIED_COMPANY_ID))
+                .join(COMPANY_MEMBERSHIP_PERMISSIONS)
+                .on(COMPANY_MEMBERSHIP_PERMISSIONS.MEMBERSHIP_ID.eq(COMPANY_MEMBERSHIPS.ID))
+                .where(cases.ID.eq(case.id))
+                .and(cases.STATUS.eq(CompanyMergeCaseStatus.REVIEW_PENDING.name))
+                .and(cases.VERIFIED_COMPANY_ID.eq(case.verifiedCompanyId))
+                .and(cases.SOURCE_COMPANY_ID.eq(case.sourceCompanyId))
+                .and(cases.REVISION.eq(case.revision))
+                // 이전 버전 신청도 포함해 검토 개시를 판정한 근거가 모두 그대로여야 한다.
+                .and(cases.REVIEW_OPENED_AT.isNotDistinctFrom(case.reviewOpenedAt))
+                .and(cases.REVIEW_OPEN_ORIGIN.isNotDistinctFrom(case.reviewOpenOrigin))
+                .and(cases.REVIEW_REQUESTED_AT.isNotDistinctFrom(case.reviewRequestedAt))
+                .and(cases.REQUEST_ROUND_STATE.isNotDistinctFrom(case.requestRoundState))
+                .and(cases.TYPE.ne(CompanyMergeCaseType.IN_PLACE_MEMBER_REVIEW.name).or(cases.INITIATED_BY_ACCOUNT_ID.eq(actorAccountId)))
+                .and(COMPANY_MEMBERSHIPS.ACCOUNT_ID.eq(actorAccountId))
+                .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name))
+                .and(COMPANY_MEMBERSHIP_PERMISSIONS.PERMISSION_CODE.eq(CompanyPermission.COMPANY_MERGE_REVIEW.name)),
+        )
+    }
+
+    /** 검토 자격이 바뀌면 팀원 목록은 유지하고 연락 이메일과 Google 확인 이메일을 함께 비운다. */
+    private fun memberSelect(emailAccess: Condition?): SelectJoinStep<Record> {
         val fields = mutableListOf<SelectFieldOrAsterisk>(COMPANY_MERGE_MEMBER_DECISIONS.asterisk(), ACCOUNTS.NAME)
-        if (includeEmails) {
-            fields.add(ACCOUNTS.EMAIL)
+        if (emailAccess != null) {
+            fields.add(memberContacts.EMAIL)
             fields.add(ACCOUNT_SOCIAL_IDENTITIES.LAST_VERIFIED_EMAIL)
         }
         val query =
@@ -330,10 +370,13 @@ class CompanyMergeQueryPersistenceAdapter(
                 .from(COMPANY_MERGE_MEMBER_DECISIONS)
                 .join(ACCOUNTS)
                 .on(ACCOUNTS.ID.eq(COMPANY_MERGE_MEMBER_DECISIONS.SOURCE_ACCOUNT_ID))
-        if (!includeEmails) return query
+        if (emailAccess == null) return query
         return query
+            .leftJoin(memberContacts)
+            .on(memberContacts.ID.eq(ACCOUNTS.ID))
+            .and(emailAccess)
             .leftJoin(ACCOUNT_SOCIAL_IDENTITIES)
-            .on(ACCOUNT_SOCIAL_IDENTITIES.ACCOUNT_ID.eq(ACCOUNTS.ID))
+            .on(ACCOUNT_SOCIAL_IDENTITIES.ACCOUNT_ID.eq(memberContacts.ID))
             .and(ACCOUNT_SOCIAL_IDENTITIES.PROVIDER.eq(SocialAuthProvider.GOOGLE.name))
     }
 
@@ -396,7 +439,7 @@ class CompanyMergeQueryPersistenceAdapter(
             targetPositionName = record[COMPANY_MERGE_MEMBER_DECISIONS.TARGET_POSITION_NAME],
             permissionPreset = record[COMPANY_MERGE_MEMBER_DECISIONS.PERMISSION_PRESET]?.let(CompanyPermissionPreset::valueOf),
             extraPermissions = extras,
-            email = record.field(ACCOUNTS.EMAIL)?.let { record[it] },
+            email = record.field(memberContacts.EMAIL)?.let { record[it] },
             googleVerifiedEmail = record.field(ACCOUNT_SOCIAL_IDENTITIES.LAST_VERIFIED_EMAIL)?.let { record[it] },
         )
     }
