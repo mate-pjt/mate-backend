@@ -93,6 +93,7 @@ class BidNoticeAlertEventRecordingService(
     ): List<BidNoticeAlertEventRecord> =
         appliedCommands.mapNotNull { command ->
             val changedAt = command.noticeChangedAt ?: return@mapNotNull null
+            if (changedAt.isAfter(detectedAt)) return@mapNotNull null
             val type =
                 when (command.status) {
                     BidNoticeStatus.MODIFIED -> BidNoticeAlertEventType.CORRECTED

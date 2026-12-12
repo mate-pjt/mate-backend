@@ -91,6 +91,20 @@ class BidNoticeAlertEventRecordingServiceTest {
     }
 
     @Test
+    fun `발견 시각보다 늦은 취소만 제외하고 같은 시각의 취소는 기록하고 전달한다`() {
+        val future = command("FUTURE", "00", status = BidNoticeStatus.CANCELLED, changedAt = DETECTED_AT.plusSeconds(1))
+        val current = command("CURRENT", "00", status = BidNoticeStatus.CANCELLED, changedAt = DETECTED_AT)
+        port.context = context(fact(1, "FUTURE", "00"), additionalTargets = listOf(fact(2, "CURRENT", "00")))
+
+        service.recordAppliedNotices(listOf(future, current), setOf(future.key, current.key), DETECTED_AT)
+
+        val event = captureCommit().events.single()
+        assertThat(event.targetBidNoticeId).isEqualTo(2)
+        assertThat(event.sourceOccurredAt).isEqualTo(DETECTED_AT)
+        verify(dispatchService).dispatchPublishedNotices(setOf(2L))
+    }
+
+    @Test
     fun `explicit previous number never falls back to same notice number`() {
         val targetCommand = command("CURRENT", "02", reannouncement = true, previousNo = "EXACT")
         val target = fact(20, "CURRENT", "02", reannouncement = true, previousNo = "EXACT")
