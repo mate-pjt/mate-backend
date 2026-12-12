@@ -3,11 +3,17 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyCertificationReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportReadModel
+import kr.co.mate.mate_api.application.port.out.companyregistration.SignupRegisteredIndustryReadModel
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyCapabilityCandidate
 import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyCapabilitySummaryPolicy
 import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
+import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_OBSERVATIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_RUNS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_STEPS
+import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.PROCUREMENT_COMPANY_CAPABILITY_OBSERVATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.PROCUREMENT_COMPANY_CERTIFICATION_OBSERVATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.PROCUREMENT_COMPANY_REPORT_COMPANIES
@@ -24,6 +30,48 @@ import java.util.UUID
 class SignupCompanyProfileReportQueryPersistenceAdapter(
     private val dsl: DSLContext,
 ) : SignupCompanyProfileReportQueryPort {
+    override fun findRegisteredIndustries(
+        accountId: Long,
+        businessNumber: BusinessNumber,
+    ): List<SignupRegisteredIndustryReadModel> {
+        val connections = ACCOUNT_BUSINESS_CONNECTIONS
+        val runs = COMPANY_PROFILE_ENRICHMENT_RUNS
+        val steps = COMPANY_PROFILE_ENRICHMENT_STEPS
+        val observations = COMPANY_INDUSTRY_OBSERVATIONS
+        return dsl
+            .selectDistinct(INDUSTRIES.ID, INDUSTRIES.CODE, INDUSTRIES.NAME)
+            .from(connections)
+            .join(runs)
+            .on(runs.ACCOUNT_BUSINESS_CONNECTION_ID.eq(connections.ID))
+            .join(steps)
+            .on(steps.RUN_ID.eq(runs.ID))
+            .join(observations)
+            .on(observations.STEP_ID.eq(steps.ID))
+            .and(observations.RUN_ID.eq(runs.ID))
+            .join(INDUSTRIES)
+            .on(INDUSTRIES.ID.eq(observations.MATCHED_INDUSTRY_ID))
+            .where(connections.ACCOUNT_ID.eq(accountId))
+            .and(connections.BUSINESS_NUMBER.eq(businessNumber.value))
+            .and(connections.STATUS.eq("ACTIVE"))
+            .and(runs.BUSINESS_NUMBER.eq(businessNumber.value))
+            .and(runs.REQUESTED_BY_ACCOUNT_ID.eq(accountId))
+            .and(runs.TRIGGER_TYPE.eq("SIGNUP"))
+            .and(runs.STATUS.eq("COMPLETED"))
+            .and(steps.STEP_TYPE.eq("NARA_REGISTERED_INDUSTRIES"))
+            .and(steps.STATUS.eq("SUCCESS"))
+            .and(INDUSTRIES.CODE.isNotNull)
+            .and(INDUSTRIES.IS_ACTIVE.isTrue)
+            .and(INDUSTRIES.DELETED_AT.isNull)
+            .orderBy(INDUSTRIES.CODE)
+            .fetch {
+                SignupRegisteredIndustryReadModel(
+                    requireNotNull(it[INDUSTRIES.ID]),
+                    requireNotNull(it[INDUSTRIES.CODE]),
+                    requireNotNull(it[INDUSTRIES.NAME]),
+                )
+            }
+    }
+
     /** 연결 보강 step이 성공할 때 기록한 snapshot 외에는 사용하지 않는다. */
     override fun findPinned(
         businessNumber: BusinessNumber,
