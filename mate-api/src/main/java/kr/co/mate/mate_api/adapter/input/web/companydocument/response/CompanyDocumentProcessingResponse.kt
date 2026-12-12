@@ -32,6 +32,9 @@ class CompanyDocumentProcessingResponse(
     val validFrom: LocalDate?,
     val validUntil: LocalDate?,
     val current: Boolean,
+    /** 표시 판본과 무관하게 이 서류의 판본 중 하나가 현재 회사 인증 근거이면 참이다. */
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val verificationEvidence: Boolean = false,
 ) {
     override fun toString(): String =
         "CompanyDocumentProcessingResponse(documentId=$documentId, versionId=$versionId, " +
@@ -97,6 +100,7 @@ fun CompanyDocumentProcessingResult.toResponse(): CompanyDocumentProcessingRespo
         validFrom,
         validUntil,
         current,
+        verificationEvidence,
     )
 
 fun RetryCompanyDocumentOcrResult.toResponse(): RetryCompanyDocumentOcrResponse =

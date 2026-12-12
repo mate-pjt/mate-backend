@@ -219,6 +219,7 @@ class CompanyDocumentProcessingPersistenceAdapter(
             validFrom = record.get("valid_from", LocalDate::class.java),
             validUntil = record.get("valid_until", LocalDate::class.java),
             current = record.get("is_current_version", Boolean::class.java) == true,
+            verificationEvidence = record.get("verification_evidence", Boolean::class.java) == true,
             canViewOriginal = canViewOriginal,
         )
     }
@@ -330,6 +331,11 @@ class CompanyDocumentProcessingPersistenceAdapter(
                    o.opening_date_normalized AS opening_date,
                    o.business_address_normalized AS business_address, r.id AS proposal_id,
                    (v.id = d.current_version_id) AS is_current_version,
+                   EXISTS (
+                       SELECT 1 FROM companies c
+                       JOIN company_document_versions evidence ON evidence.id = c.verified_by_document_version_id
+                       WHERE c.id = d.company_id AND c.deleted_at IS NULL AND evidence.document_id = d.id
+                   ) AS verification_evidence,
                    (d.company_id IS NULL AND d.owner_account_id = ?
                      OR ${CompanyMembershipPermissionSql.RAW_DOCUMENT_EXISTS}) AS can_view_original
             FROM company_documents d

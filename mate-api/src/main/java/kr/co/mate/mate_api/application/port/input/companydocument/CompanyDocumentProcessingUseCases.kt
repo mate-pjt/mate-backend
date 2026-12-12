@@ -50,6 +50,8 @@ class CompanyDocumentProcessingResult(
     val validFrom: LocalDate? = null,
     val validUntil: LocalDate? = null,
     val current: Boolean = true,
+    /** 표시 판본과 무관하게 이 서류의 판본 중 하나가 현재 회사 인증 근거이면 참이다. */
+    val verificationEvidence: Boolean = false,
 ) {
     override fun toString(): String =
         "CompanyDocumentProcessingResult(documentId=$documentId, versionId=$versionId, " +

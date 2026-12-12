@@ -108,6 +108,7 @@ class CompanyDocumentProcessingService(
             validFrom,
             validUntil,
             current,
+            verificationEvidence,
         )
     }
 
