@@ -16,7 +16,6 @@ import kr.co.mate.mate_api.application.port.out.bid.personalfilter.command.Repla
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.result.PersonalBidNoticeFilterReplaceResult
 import kr.co.mate.mate_api.application.port.out.company.CompanyMutationLockPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
-import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeFilter
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyErrorCode
@@ -142,8 +141,7 @@ class PersonalBidNoticeFilterService(
         requireAccountId(accountId)
         if (expectedVersion != null && expectedVersion <= 0L) invalidInput("expectedVersion은 양수여야 합니다.")
         // 최초 저장과 초기화, 회사 조건 가져오기도 탈퇴와 같은 순서로 계정을 먼저 잠근다.
-        val account = accounts.findByIdForUpdate(accountId)
-        if (account?.status != AccountStatus.ACTIVE || account.deletedAt != null) {
+        if (!accounts.lockActiveAccount(accountId)) {
             throw MateException(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE)
         }
     }

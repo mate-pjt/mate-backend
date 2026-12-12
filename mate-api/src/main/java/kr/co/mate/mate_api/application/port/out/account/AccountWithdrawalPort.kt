@@ -13,6 +13,14 @@ interface AccountWithdrawalPort {
     fun deleteLoginAttempts(accountId: Long)
 
     /**
+     * 계정을 기다리는 동안 새로 완료된 소셜 로그인 시도가 있는지 잠금 없이 확인한다.
+     *
+     * @param accountId 잠근 계정
+     * @return 인증 시도부터 다시 잠가야 하면 참
+     */
+    fun hasLoginAttempts(accountId: Long): Boolean
+
+    /**
      * 계정과 회사 잠금을 얻은 뒤 DB가 기록한 시각을 기준으로 종료 시각을 정한다.
      *
      * @return 트랜잭션 시작 시각이 아닌 조회 시점의 DB 시각

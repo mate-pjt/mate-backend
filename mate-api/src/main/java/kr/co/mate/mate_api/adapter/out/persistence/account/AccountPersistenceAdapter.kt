@@ -73,6 +73,17 @@ class AccountPersistenceAdapter(
             .fetchOne()
             ?.toAccountRecord()
 
+    /** 초대자의 외래 키 검사는 허용하되 탈퇴와 개인 자료 생성은 서로 기다리게 한다. */
+    override fun lockActiveAccount(accountId: Long): Boolean =
+        dsl
+            .select(ACCOUNTS.ID)
+            .from(ACCOUNTS)
+            .where(ACCOUNTS.ID.eq(accountId))
+            .and(ACCOUNTS.DELETED_AT.isNull)
+            .and(ACCOUNTS.STATUS.eq(AccountStatus.ACTIVE.name))
+            .forNoKeyUpdate()
+            .fetchOne() != null
+
     /** 현재 상태가 예상값과 일치할 때만 상태를 원자적으로 변경한다. */
     override fun updateStatus(
         accountId: Long,

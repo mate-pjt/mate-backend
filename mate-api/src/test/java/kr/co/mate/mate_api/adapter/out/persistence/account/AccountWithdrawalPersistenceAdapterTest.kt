@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.account
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.account.WithdrawAccountUseCase
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
+import kr.co.mate.mate_api.application.port.input.bid.personalfilter.ImportCompanyPersonalBidNoticeFilterCommand
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.PersonalBidNoticeFilterUseCase
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.ResetPersonalBidNoticeFilterCommand
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.SavePersonalBidNoticeFilterCommand
@@ -94,6 +95,54 @@ class AccountWithdrawalPersistenceAdapterTest {
             requireNotNull(future).get(10, TimeUnit.SECONDS)
             assertThat(status("SELECT status FROM accounts WHERE id=?", owner.accountId)).isEqualTo("WITHDRAWN")
             assertThat(jdbc.queryForList("SELECT id FROM oauth_authorization_transactions WHERE id=?", attemptId)).isEmpty()
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `회사 조건 가져오기가 초대를 기다려도 초대자의 외래 키 검사는 진행된다`() {
+        val owner = account()
+        val companyId = company()
+        join(owner, companyId, CompanyPermissionPreset.ADMIN)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future =
+                TransactionTemplate(transactionManager).execute {
+                    jdbc.execute("SET LOCAL lock_timeout = '700ms'")
+                    jdbc.queryForMap("SELECT id FROM companies WHERE id=? FOR UPDATE", companyId)
+                    val command = ImportCompanyPersonalBidNoticeFilterCommand(owner.accountId, null)
+                    val request = executor.submit { filters.importCompany(command) }
+                    awaitBlockedRequest(request)
+                    invite(companyId, owner.accountId, "invite-${owner.accountId}@example.invalid")
+                    request
+                }
+            requireNotNull(future).get(10, TimeUnit.SECONDS)
+            assertThat(status("SELECT status FROM company_membership_invitations WHERE company_id=?", companyId)).isEqualTo("PENDING")
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `먼저 계정을 잠근 콜백이 탈퇴 대기 중 연결한 인증 기록도 남지 않는다`() {
+        val owner = account()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future =
+                TransactionTemplate(transactionManager).execute {
+                    jdbc.queryForMap("SELECT id FROM accounts WHERE id=? FOR UPDATE", owner.accountId)
+                    val request = executor.submit { withdrawal.withdraw(owner) }
+                    awaitBlockedRequest(request)
+                    // 콜백이 계정 확인을 마칠 때까지 탈퇴 쪽에서 인증 시도와 계정의 연결이 보이지 않는다.
+                    loginAttempt(owner.accountId)
+                    request
+                }
+            requireNotNull(future).get(10, TimeUnit.SECONDS)
+            assertThat(status("SELECT status FROM accounts WHERE id=?", owner.accountId)).isEqualTo("WITHDRAWN")
+            val sql = "SELECT id FROM oauth_authorization_transactions WHERE authenticated_account_id=?"
+            val attempts = jdbc.queryForList(sql, owner.accountId)
+            assertThat(attempts).isEmpty()
         } finally {
             executor.shutdownNow()
         }

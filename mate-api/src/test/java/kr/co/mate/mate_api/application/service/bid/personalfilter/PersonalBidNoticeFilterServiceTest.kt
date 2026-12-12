@@ -5,7 +5,6 @@ import kr.co.mate.mate_api.application.port.input.bid.personalfilter.PersonalBid
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.ResetPersonalBidNoticeFilterCommand
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.SavePersonalBidNoticeFilterCommand
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
-import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.CurrentCompanyBidNoticeFilterSource
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.CurrentCompanyBidNoticeFilterSourceQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.PersonalBidNoticeFilterPersistencePort
@@ -16,7 +15,6 @@ import kr.co.mate.mate_api.application.port.out.bid.personalfilter.result.Person
 import kr.co.mate.mate_api.application.port.out.company.CompanyMutationLockPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
-import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeAmountType
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeFilter
@@ -275,9 +273,7 @@ class PersonalBidNoticeFilterServiceTest {
         val source = InMemoryCompanySource(company)
         val lock = RecordingCompanyLock()
         val accounts = mock(AccountPort::class.java)
-        val account = mock(AccountRecord::class.java)
-        `when`(account.status).thenReturn(AccountStatus.ACTIVE)
-        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account)
+        `when`(accounts.lockActiveAccount(ACCOUNT_ID)).thenReturn(true)
         val service =
             PersonalBidNoticeFilterService(
                 snapshots,

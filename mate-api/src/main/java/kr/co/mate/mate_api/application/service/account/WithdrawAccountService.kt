@@ -15,7 +15,6 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequ
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionClearOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.ClearAccountBusinessConnectionPersistenceCommand
-import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.AuthClientType
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
@@ -23,7 +22,8 @@ import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
-import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Clock
 import java.time.OffsetDateTime
 
@@ -39,16 +39,35 @@ class WithdrawAccountService(
     private val documents: CompanyDocumentDeletionPersistencePort,
     private val withdrawal: AccountWithdrawalPort,
     private val clock: Clock,
+    transactionManager: PlatformTransactionManager,
 ) : WithdrawAccountUseCase {
-    @Transactional
+    private val transaction = TransactionTemplate(transactionManager)
+
     override fun withdraw(principal: AccountPrincipal) {
         val accountId = principal.accountId
-        // 로그인 완료도 인증 시도 → 계정 → 세션 순으로 잠근다. 이후 탈퇴가 거절되면 삭제도 함께 되돌린다.
-        withdrawal.deleteLoginAttempts(accountId)
-        val account = accounts.findByIdForUpdate(accountId)
-        if (account?.status != AccountStatus.ACTIVE || account.deletedAt != null) {
-            throw MateException(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE)
+        repeat(3) {
+            val finished =
+                transaction.execute { status ->
+                    // 로그인 완료와 같은 인증 시도 → 계정 → 세션 순서로 잠근다.
+                    withdrawal.deleteLoginAttempts(accountId)
+                    if (!accounts.lockActiveAccount(accountId)) {
+                        throw MateException(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE)
+                    }
+                    // 계정을 기다리는 동안 완료된 콜백은 계정을 놓은 뒤 처음부터 정리해야 잠금 순서가 뒤집히지 않는다.
+                    if (withdrawal.hasLoginAttempts(accountId)) {
+                        status.setRollbackOnly()
+                        return@execute false
+                    }
+                    withdrawLocked(principal)
+                    true
+                }
+            if (finished == true) return
         }
+        conflict()
+    }
+
+    private fun withdrawLocked(principal: AccountPrincipal) {
+        val accountId = principal.accountId
         val session = sessions.findByIdForUpdate(principal.loginSessionId)
         val hint = memberships.findActiveByAccountId(accountId)
         if (hint != null) {

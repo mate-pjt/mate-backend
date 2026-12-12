@@ -54,6 +54,9 @@ class AccountWithdrawalPersistenceAdapter(
         dsl.deleteFrom(oauth).where(oauth.AUTHENTICATED_ACCOUNT_ID.eq(accountId)).execute()
     }
 
+    override fun hasLoginAttempts(accountId: Long): Boolean =
+        dsl.fetchExists(OAUTH_AUTHORIZATION_TRANSACTIONS, OAUTH_AUTHORIZATION_TRANSACTIONS.AUTHENTICATED_ACCOUNT_ID.eq(accountId))
+
     override fun databaseNow(): OffsetDateTime {
         val current = DSL.field("clock_timestamp()", OffsetDateTime::class.java)
         return requireNotNull(dsl.select(current).fetchOne(current))
