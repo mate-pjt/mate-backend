@@ -40,6 +40,7 @@ import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPer
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustries
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualCapability
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
@@ -291,6 +292,27 @@ class CompanyRegistrationPersistenceAdapterTest {
         assertThat(port.register(command(fixture))).isEqualTo(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
         assertThat(count("companies")).isZero()
         assertThat(count("company_registration_requests")).isZero()
+    }
+
+    @Test
+    fun `서류만으로 등록할 때도 주력 변경과 추가 업종을 함께 저장한다`() {
+        val fixture = insertAcceptedProposal("selected@example.invalid", withConnection = false)
+        val secondary = insertIndustry("1440", "토공사업")
+        val command =
+            command(fixture, primaryIndustryCode = "1440").copy(
+                industries = CompanyRegistrationIndustries.of("1440", listOf("4991", "1440")),
+                manualCapabilityIndustryId = fixture.primaryIndustryId,
+            )
+        val registered = port.register(command) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(selectedRepresentativeIndustryId(registered.companyId)).isEqualTo(secondary)
+        assertThat(
+            jdbcTemplate.queryForList(
+                "SELECT industry_id FROM company_industries WHERE company_id=? AND deleted_at IS NULL ORDER BY is_primary DESC",
+                Long::class.java,
+                registered.companyId,
+            ),
+        ).containsExactly(secondary, fixture.primaryIndustryId)
     }
 
     @Test
@@ -638,6 +660,9 @@ class CompanyRegistrationPersistenceAdapterTest {
         assertThat(count("companies")).isZero()
 
         jdbcTemplate.update("UPDATE industries SET is_active = false WHERE id = ?", mismatchFixture.primaryIndustryId)
+        val inactive = command(mismatchFixture).copy(industries = CompanyRegistrationIndustries.of("4991", listOf("4991", "1440")))
+        assertThat(port.register(inactive)).isEqualTo(CompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive)
+        assertThat(count("companies")).isZero()
         val fallback = port.register(command(mismatchFixture, primaryIndustryCode = "1440"))
 
         assertThat(fallback).isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
@@ -922,6 +947,10 @@ class CompanyRegistrationPersistenceAdapterTest {
                 preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION,
                 conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
             )
+
+        val replacement = CompanyRegistrationIndustries.of("4991", listOf("4991"))
+        assertThat(port.register(request.copy(industries = replacement))).isEqualTo(CompanyRegistrationPersistenceOutcome.StateConflict)
+        assertThat(count("company_industry_provenances")).isEqualTo(beforeProvenances)
 
         val converted = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
         val replay = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
@@ -2225,6 +2254,36 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `업종 목록을 보낸 번호 등록과 목록 없이 자동 업종을 수집하는 서류 등록이 서로를 막지 않는다`() {
+        val proposal = insertAcceptedProposal("document-industry@example.invalid", withConnection = false)
+        val secondary = findOrInsertIndustry("4989", "지반조성ㆍ포장공사업")
+        assertThat(secondary).isLessThan(proposal.primaryIndustryId)
+        val connection = insertConnection(proposal.accountId, BUSINESS_NUMBER, proposal.primaryIndustryId)
+        seedSingleNaraObservation(requireNotNull(connection.runId), secondary, "4989", "지반조성포장공사업")
+        val number = prepareNumberRegistration("number-industry@example.invalid", OTHER_BUSINESS_NUMBER)
+        val request = unverifiedCommand(number).copy(industries = CompanyRegistrationIndustries.of("4991", listOf("4989", "4991")))
+
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val registration =
+                TransactionTemplate(transactionManager).execute {
+                    // 기존 등록이 주력을 잡고 번호 등록이 앞선 업종을 잡은 순서에서 자동 수집을 계속한다.
+                    val lockSql = "SELECT id FROM industries WHERE id=? FOR UPDATE"
+                    jdbcTemplate.queryForObject(lockSql, Long::class.java, proposal.primaryIndustryId)
+                    val pending = executor.submit<UnverifiedCompanyRegistrationPersistenceOutcome> { unverifiedPort.register(request) }
+                    assertThat(waitForBlockedDatabaseTransactions(1)).isTrue()
+                    assertThat(port.register(command(proposal))).isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
+                    pending
+                }
+            assertThat(requireNotNull(registration).get(5, TimeUnit.SECONDS))
+                .isInstanceOf(UnverifiedCompanyRegistrationPersistenceOutcome.Registered::class.java)
+            assertThat(count("companies")).isEqualTo(2)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun `번호 등록과 문서 등록이 경합해도 같은 번호의 회사와 구성원은 하나만 남는다`() {
         val numberFixture = prepareNumberRegistration("number-document-race@example.com")
         val proposal = insertAcceptedProposal("document-race@example.com")
@@ -2326,6 +2385,8 @@ class CompanyRegistrationPersistenceAdapterTest {
     private fun verifiedUseCaseCommand(
         fixture: ProposalFixture,
         manualProfile: CompanyRegistrationManualProfile,
+        primary: String = "4991",
+        industries: List<String>? = null,
     ): RegisterVerifiedCompanyCommand =
         RegisterVerifiedCompanyCommand(
             accountId = fixture.accountId,
@@ -2335,7 +2396,8 @@ class CompanyRegistrationPersistenceAdapterTest {
             documentId = fixture.documentId,
             versionId = fixture.versionId,
             telephoneNumber = "02-0000-0000",
-            primaryIndustryCode = "4991",
+            primaryIndustryCode = primary,
+            industryCodes = industries,
             preferredBidNoticeAmountRange = null,
             representative = true,
             positionName = null,
@@ -3656,6 +3718,33 @@ class CompanyRegistrationPersistenceAdapterTest {
             preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.ANY,
             positionSelection = positionSelection,
         )
+    }
+
+    @Test
+    fun `조회된 업종 중 해제한 항목은 다시 추가하지 않고 남은 업종 근거와 새 주력만 저장한다`() {
+        val fixture = insertAcceptedProposal("customized@example.invalid", withConnection = false)
+        val dropped = insertIndustry("1440", "토공사업")
+        val connection = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId)
+        seedNaraObservations(requireNotNull(connection.runId), fixture.primaryIndustryId, dropped)
+        val request =
+            verifiedUseCaseCommand(fixture, verifiedManualProfile(fixture, BigDecimal("2000000000")), "4992", listOf("4992", "4991"))
+
+        val registered = verifiedUseCase.register(request)
+
+        assertThat(
+            jdbcTemplate.queryForList(
+                """
+                SELECT i.code FROM company_industries m JOIN industries i ON m.industry_id=i.id
+                WHERE m.company_id=? AND m.deleted_at IS NULL ORDER BY m.is_primary DESC
+                """.trimIndent(),
+                String::class.java,
+                registered.companyId,
+            ),
+        ).containsExactly("4992", "4991")
+        assertThat(jdbcTemplate.queryForObject("SELECT primary_industry_source FROM company_registration_requests", String::class.java))
+            .isEqualTo("USER_SELECTED")
+        assertThat(count("company_industry_provenances")).isEqualTo(1)
+        assertThat(count("company_construction_capability_entries")).isEqualTo(1)
     }
 
     @Test

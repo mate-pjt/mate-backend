@@ -24,6 +24,7 @@ data class SignupCompanyProfileResponse(
     val primaryIndustrySource: String?,
     val capability: SignupCompanyCapabilityResponse,
     val certifications: Map<String, SignupCompanyCertificationResponse>,
+    val registeredIndustries: List<SignupRegisteredIndustryResponse> = emptyList(),
 )
 
 /** 가입 확인 화면에 표시하는 주력 업종 code와 이름이다. */
@@ -66,6 +67,7 @@ fun SignupCompanyProfileResult.toResponse(): SignupCompanyProfileResponse =
         telephoneNumberSource = telephoneNumberSource?.name,
         primaryIndustry = primaryIndustry?.let { SignupCompanyPrimaryIndustryResponse(it.code, it.name) },
         primaryIndustrySource = primaryIndustrySource?.name,
+        registeredIndustries = registeredIndustries.map { SignupRegisteredIndustryResponse(it.industryId, it.code, it.name) },
         capability =
             SignupCompanyCapabilityResponse(
                 amountKrw = capability.amountKrw,
@@ -83,3 +85,10 @@ fun SignupCompanyProfileResult.toResponse(): SignupCompanyProfileResponse =
                 )
             },
     )
+
+/** 가입 확인 시 선택할 수 있는 활성 업종이다. */
+data class SignupRegisteredIndustryResponse(
+    val industryId: Long,
+    val code: String,
+    val name: String,
+)

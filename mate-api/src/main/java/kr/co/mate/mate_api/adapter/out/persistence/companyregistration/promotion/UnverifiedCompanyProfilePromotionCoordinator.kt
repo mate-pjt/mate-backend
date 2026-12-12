@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotio
 
 import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.LockedSignupProfileRun
 import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.SignupProfileRunTransactionSupport
+import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.ResolvedRegistrationIndustries
 import org.jooq.DSLContext
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
@@ -32,8 +33,13 @@ class UnverifiedCompanyProfilePromotionCoordinator(
         companyId: Long,
         businessNumber: String,
         now: OffsetDateTime,
+        selected: ResolvedRegistrationIndustries? = null,
     ) {
-        industryWriter.promoteSourceBacked(tx, run, companyId, now)
+        if (selected == null) {
+            industryWriter.promoteSourceBacked(tx, run, companyId, now)
+        } else {
+            industryWriter.promote(tx, run, run.requestedByAccountId, companyId, selected.primaryId, now, selected.ids)
+        }
         reportWriter.promote(tx, run, companyId, businessNumber, now)
         performanceWriter.attach(tx, run, companyId, businessNumber)
     }
