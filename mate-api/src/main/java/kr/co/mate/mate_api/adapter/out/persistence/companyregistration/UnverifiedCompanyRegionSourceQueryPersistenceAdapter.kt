@@ -1,10 +1,12 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
+import kr.co.mate.mate_api.application.port.out.companyregistration.SignupBusinessStatusCheck
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSource
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSourceQueryPort
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionSource
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
 import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES
@@ -27,10 +29,16 @@ class UnverifiedCompanyRegionSourceQueryPersistenceAdapter(
             .select(
                 ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.BASE_ADDRESS,
                 ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.OBSERVED_AT,
+                ACCOUNT_BUSINESS_CONNECTIONS.STATUS,
+                COMPANY_PROFILE_ENRICHMENT_RUNS.ID,
+                COMPANY_PROFILE_ENRICHMENT_RUNS.STATUS,
+                COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER,
                 COMPANY_PROFILE_ENRICHMENT_RUNS.NTS_BUSINESS_STATUS,
             ).from(ACCOUNT_BUSINESS_CONNECTIONS)
             .join(COMPANY_PROFILE_ENRICHMENT_RUNS)
             .on(COMPANY_PROFILE_ENRICHMENT_RUNS.ACCOUNT_BUSINESS_CONNECTION_ID.eq(ACCOUNT_BUSINESS_CONNECTIONS.ID))
+            .and(COMPANY_PROFILE_ENRICHMENT_RUNS.REQUESTED_BY_ACCOUNT_ID.eq(ACCOUNT_BUSINESS_CONNECTIONS.ACCOUNT_ID))
+            .and(COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER.eq(ACCOUNT_BUSINESS_CONNECTIONS.BUSINESS_NUMBER))
             .and(COMPANY_PROFILE_ENRICHMENT_RUNS.TRIGGER_TYPE.eq(CompanyProfileEnrichmentTriggerType.SIGNUP.name))
             .leftJoin(ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES)
             .on(ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.CONNECTION_ID.eq(ACCOUNT_BUSINESS_CONNECTIONS.ID))
@@ -47,10 +55,27 @@ class UnverifiedCompanyRegionSourceQueryPersistenceAdapter(
                     .eq(REGISTERED_LOOKUP_STATUS)
                     .or(COMPANY_PROFILE_ENRICHMENT_RUNS.NTS_BUSINESS_STATUS.eq(NtsBusinessStatus.CLOSED.name)),
             ).fetchOne { record ->
+                val status = record[COMPANY_PROFILE_ENRICHMENT_RUNS.NTS_BUSINESS_STATUS]
+                // 이미 등록한 연결의 재요청과 수집 중인 연결은 외부 조회를 시작하지 않는다.
+                val needsCheck =
+                    status == null &&
+                        record[ACCOUNT_BUSINESS_CONNECTIONS.STATUS] == AccountBusinessConnectionStatus.ACTIVE.name &&
+                        record[COMPANY_PROFILE_ENRICHMENT_RUNS.STATUS] == CompanyProfileEnrichmentRunStatus.COMPLETED.name
                 UnverifiedCompanyRegionSource(
                     baseAddress = record[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.BASE_ADDRESS],
                     observedAt = record[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.OBSERVED_AT],
-                    businessClosed = record[COMPANY_PROFILE_ENRICHMENT_RUNS.NTS_BUSINESS_STATUS] == NtsBusinessStatus.CLOSED.name,
+                    businessClosed = status == NtsBusinessStatus.CLOSED.name,
+                    statusCheck =
+                        if (needsCheck) {
+                            SignupBusinessStatusCheck(
+                                accountId,
+                                connectionId,
+                                requireNotNull(record[COMPANY_PROFILE_ENRICHMENT_RUNS.ID]),
+                                requireNotNull(record[COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER]).trim(),
+                            )
+                        } else {
+                            null
+                        },
                 )
             }
 

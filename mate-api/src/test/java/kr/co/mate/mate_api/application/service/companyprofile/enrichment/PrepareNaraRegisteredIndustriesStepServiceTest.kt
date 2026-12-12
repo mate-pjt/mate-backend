@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import java.time.OffsetDateTime
@@ -45,9 +46,10 @@ class PrepareNaraRegisteredIndustriesStepServiceTest {
     }
 
     @Test
-    fun `가입 단계는 나라장터 실패에도 폐업을 저장하고 재시도 때 국세청을 다시 호출하지 않는다`() {
+    fun `첫 시도가 만료되면 폐업을 다시 확인하고 저장 후에는 재조회하지 않는다`() {
         doReturn(NtsBusinessStatusResult("03", NOW)).`when`(ntsPort).findStatus("1234567891")
         val claim = claim(SIGNUP)
+        val saved = mutableListOf<Pair<UUID, NtsBusinessStatus>>()
         val service =
             signupService(
                 NaraCompanyBasicInformationLookupResult.ProviderFailure(
@@ -55,8 +57,8 @@ class PrepareNaraRegisteredIndustriesStepServiceTest {
                     NaraRegisteredIndustryProviderFailureCategory.TRANSIENT_UNAVAILABLE,
                 ),
                 NaraRegisteredIndustryLookupResult.NoData(NOW),
+                hasBusinessStatus = { saved.isNotEmpty() },
             )
-        val saved = mutableListOf<Pair<UUID, NtsBusinessStatus>>()
         val executor =
             NaraRegisteredIndustriesStepExecutor(
                 service,
@@ -64,13 +66,17 @@ class PrepareNaraRegisteredIndustriesStepServiceTest {
                 SignupBusinessStatusWritePort { id, status -> saved.add(id to status) },
             )
 
-        val execution = executor.applyWithinFence(claim, executor.prepare(claim))
+        // 첫 응답을 받은 뒤 실행 기한이 만료되어 저장 단계까지 가지 못했다.
+        executor.prepare(claim)
+        assertThat(saved).isEmpty()
         val retry = claim.copy(attemptCount = 2)
-        executor.applyWithinFence(retry, executor.prepare(retry))
+        val execution = executor.applyWithinFence(retry, executor.prepare(retry))
+        val nextRetry = claim.copy(attemptCount = 3)
+        executor.applyWithinFence(nextRetry, executor.prepare(nextRetry))
 
         assertThat(execution.status).isEqualTo(CompanyProfileEnrichmentStepStatus.TRANSIENT_FAILURE)
         assertThat(saved).containsExactly(claim.runId to NtsBusinessStatus.CLOSED)
-        verify(ntsPort).findStatus("1234567891")
+        verify(ntsPort, times(2)).findStatus("1234567891")
     }
 
     @Test
@@ -242,8 +248,11 @@ class PrepareNaraRegisteredIndustriesStepServiceTest {
     private fun signupService(
         basic: NaraCompanyBasicInformationLookupResult,
         industries: NaraRegisteredIndustryLookupResult,
+        hasBusinessStatus: () -> Boolean = { false },
     ) = PrepareNaraRegisteredIndustriesStepService(
-        CompanyProfileEnrichmentTargetBusinessNumberPort { CompanyProfileEnrichmentTargetBusinessNumber("1234567891") },
+        CompanyProfileEnrichmentTargetBusinessNumberPort {
+            CompanyProfileEnrichmentTargetBusinessNumber("1234567891", hasBusinessStatus())
+        },
         NaraCompanyBasicInformationLookupPort { basic },
         NaraRegisteredIndustryLookupPort { industries },
         IndustryReferenceResolver { IndustryReferenceResolution.Unmapped(null) },

@@ -3,10 +3,15 @@ package kr.co.mate.mate_api.application.service.companyregistration
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyCommand
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyUseCase
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisteredUnverifiedCompanyResult
+import kr.co.mate.mate_api.application.port.out.businessverification.NtsBusinessVerificationPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.MissingSignupBusinessStatusWritePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnverifiedCompanyPersistenceCommand
+import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSource
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSourceQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistencePort
+import kr.co.mate.mate_api.application.service.companyprofile.enrichment.findSignupBusinessStatus
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
@@ -20,7 +25,9 @@ import kr.co.mate.mate_api.global.exception.ErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionOperations
 
 /** 대표자·직급 입력을 확인하고 미인증 등록 DB 작업에 위임한다. */
 @Service
@@ -30,18 +37,43 @@ class RegisterUnverifiedCompanyService(
     private val regionSourceQueryPort: UnverifiedCompanyRegionSourceQueryPort,
     private val regionResolver: CompanyAddressRegionResolver,
     private val manualProfileWriter: CompanyRegistrationManualProfileWriter,
+    private val ntsPort: NtsBusinessVerificationPort,
+    private val statusWriter: MissingSignupBusinessStatusWritePort,
+    private val transactions: TransactionOperations,
 ) : RegisterUnverifiedCompanyUseCase {
     private val roleResolver = CompanyRoleResolver()
 
-    // 등록 저장(내부 jOOQ transaction은 savepoint가 된다)과 수기 값 저장을 한 transaction으로 묶는다.
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun register(command: RegisterUnverifiedCompanyCommand): RegisteredUnverifiedCompanyResult {
         val positionSelection = normalizedPositionSelection(command)
-        // 현재 연결에서 정상 확인된 주소를 읽어 회사 생성과 함께 저장할 지역을 먼저 확정한다.
-        val regionSource =
+        // 국세청 호출은 회사 등록 트랜잭션을 열기 전에 마치고, 확인된 폐업은 등록 실패와 무관하게 보존한다.
+        val regionSource = checkedRegionSource(command)
+        if (regionSource.businessClosed) fail(CompanyRegistrationErrorCode.BUSINESS_CLOSED)
+        return checkNotNull(transactions.execute { registerCompany(command, positionSelection, regionSource) })
+    }
+
+    /** 기존 활성 연결에서 확인하지 못한 상태만 조회한다. 다른 요청이 먼저 저장하거나 등록했다면 최신 상태를 사용한다. */
+    private fun checkedRegionSource(command: RegisterUnverifiedCompanyCommand): UnverifiedCompanyRegionSource {
+        fun current() =
             regionSourceQueryPort.find(command.accountId, command.connectionId)
                 ?: fail(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)
-        if (regionSource.businessClosed) fail(CompanyRegistrationErrorCode.BUSINESS_CLOSED)
+
+        val source = current()
+        val target = source.statusCheck ?: return source
+        val status = ntsPort.findSignupBusinessStatus(target.businessNumber) ?: return source
+        if (!statusWriter.saveIfCurrent(target, status)) {
+            return current().takeIf { it.statusCheck == null } ?: fail(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)
+        }
+        if (status == NtsBusinessStatus.CLOSED) fail(CompanyRegistrationErrorCode.BUSINESS_CLOSED)
+        return source
+    }
+
+    /** 회사와 최초 소속, 수기 정보를 한 트랜잭션에 저장한다. DB 잠금 뒤에도 연결 상태와 폐업 여부를 확인한다. */
+    private fun registerCompany(
+        command: RegisterUnverifiedCompanyCommand,
+        positionSelection: CompanyRegistrationPositionSelection,
+        regionSource: UnverifiedCompanyRegionSource,
+    ): RegisteredUnverifiedCompanyResult {
         val observedAt = regionSource.observedAt ?: fail(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)
         val regionId = regionResolver.resolve(regionSource.baseAddress)
         val digest =

@@ -1,7 +1,9 @@
 package kr.co.mate.mate_api.application.service.companyregistration
 
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyCommand
+import kr.co.mate.mate_api.application.port.out.businessverification.NtsBusinessVerificationPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.CompanyRegionLookupPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.MissingSignupBusinessStatusWritePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnverifiedCompanyPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSource
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSourceQueryPort
@@ -24,6 +26,7 @@ import org.mockito.ArgumentCaptor
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import org.springframework.transaction.support.TransactionOperations
 import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -50,6 +53,9 @@ class RegisterUnverifiedCompanyServiceTest {
             regionSourcePort,
             regionResolver,
             mock(CompanyRegistrationManualProfileWriter::class.java),
+            mock(NtsBusinessVerificationPort::class.java),
+            mock(MissingSignupBusinessStatusWritePort::class.java),
+            TransactionOperations.withoutTransaction(),
         )
 
     @Test

@@ -2,7 +2,6 @@ package kr.co.mate.mate_api.application.service.companyprofile.enrichment
 
 import kr.co.mate.mate_api.application.port.input.companyprofile.IndustryReferenceResolver
 import kr.co.mate.mate_api.application.port.out.businessverification.NtsBusinessVerificationPort
-import kr.co.mate.mate_api.application.port.out.businessverification.OfficialBusinessVerificationException
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepClaim
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentTargetBusinessNumberPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraCompanyBasicInformationLookupPort
@@ -11,7 +10,6 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredInd
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupResult
 import kr.co.mate.mate_api.application.port.out.companyprofile.SignupCompanyBasicProfileLookupStatus
 import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
-import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatusEvidence
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
 import kr.co.mate.mate_api.domain.companyprofile.IndustryNameNormalizer
@@ -44,23 +42,14 @@ class PrepareNaraRegisteredIndustriesStepService(
         return when (claim.triggerType) {
             CompanyProfileEnrichmentTriggerType.SIGNUP -> {
                 val profile = prepareSignup(target.value)
-                // 가입 작업의 최초 시도에서만 조회한다. 나라장터 재시도와 화면 갱신은 저장된 상태를 유지한다.
-                if (claim.attemptCount != 1) return profile
-                val status = findBusinessStatus(target.value) ?: return profile
+                // 이전 실행이 만료되거나 저장이 취소됐다면 재시도 횟수와 무관하게 상태를 다시 확인한다.
+                if (target.hasBusinessStatus) return profile
+                val status = ntsPort.findSignupBusinessStatus(target.value) ?: return profile
                 SignupBusinessStatusPreparation(status, profile)
             }
             CompanyProfileEnrichmentTriggerType.ADMIN_REFRESH -> prepareIndustries(target.value, signupProfile = null)
         }
     }
-
-    private fun findBusinessStatus(businessNumber: String): NtsBusinessStatus? =
-        try {
-            val result = ntsPort.findStatus(businessNumber)
-            NtsBusinessStatusEvidence(result.statusCode, result.checkedAt).status
-        } catch (_: OfficialBusinessVerificationException) {
-            // 미설정과 외부 장애는 영업 중으로 간주하지 않고 기존 회사 조회 결과만 제공한다.
-            null
-        }
 
     /** 회사 기본정보를 먼저 확보해 뒤따르는 업종 조회가 실패해도 가입 확인값은 보존한다. */
     private fun prepareSignup(businessNumber: String): CompanyProfileEnrichmentStepPreparation =

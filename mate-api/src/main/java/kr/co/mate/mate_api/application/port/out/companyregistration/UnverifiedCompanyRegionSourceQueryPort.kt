@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.companyregistration
 
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -17,6 +18,33 @@ class UnverifiedCompanyRegionSource(
     val baseAddress: String?,
     val observedAt: OffsetDateTime?,
     val businessClosed: Boolean = false,
+    /** 등록 전까지 국세청 상태를 확인하지 못한 활성 연결에만 존재한다. */
+    val statusCheck: SignupBusinessStatusCheck? = null,
 ) {
     override fun toString(): String = "UnverifiedCompanyRegionSource(observedAt=$observedAt, values=[REDACTED])"
+}
+
+/** 국세청에 보낼 번호와 그 결과를 저장할 본인 가입 작업을 묶는다. */
+class SignupBusinessStatusCheck(
+    val accountId: Long,
+    val connectionId: UUID,
+    val runId: UUID,
+    val businessNumber: String,
+) {
+    override fun toString(): String = "SignupBusinessStatusCheck([REDACTED])"
+}
+
+/** 외부 응답이 도착할 때도 같은 가입 연결이 유효한 경우에만 미확인 상태를 보완한다. */
+fun interface MissingSignupBusinessStatusWritePort {
+    /**
+     * 최초 확인 결과를 등록 요청과 별도로 저장해 폐업으로 등록이 거절돼도 다음 조회에서 확인할 수 있게 한다.
+     *
+     * @param target 외부 조회를 시작할 때 확인한 계정·연결·번호·작업
+     * @param status 국세청이 확인한 계속·휴업·폐업 상태
+     * @return 저장에 성공하면 true, 이미 확인됐거나 대상이 바뀌었으면 false
+     */
+    fun saveIfCurrent(
+        target: SignupBusinessStatusCheck,
+        status: NtsBusinessStatus,
+    ): Boolean
 }
