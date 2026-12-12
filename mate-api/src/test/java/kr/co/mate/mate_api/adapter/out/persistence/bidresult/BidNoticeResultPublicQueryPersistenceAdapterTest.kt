@@ -382,13 +382,14 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
         val notice = insertNotice("AWARD-MATCH")
         val first = insertResult(notice, "1", "001", "AWARDED", winner = true)
         val second = insertResult(notice, "1", "002", "AWARDED", winner = true)
+        jdbcTemplate.update("UPDATE bid_notice_results SET winner_business_no = '1234567891' WHERE id = ?", second)
         val firstEvidence = insertParticipantEvidence(notice, first)
         val secondEvidence = insertParticipantEvidence(notice, second)
         insertParticipant(first, firstEvidence, "1", 1, "다른 표기", "123-45-67890")
-        insertParticipant(second, secondEvidence, "1", 1, "삭제한 업체", "1234567890")
+        insertParticipant(second, secondEvidence, "1", 1, "삭제한 업체", "1234567891")
         jdbcTemplate.update("UPDATE bid_notice_result_participants SET deleted_at = ? WHERE bid_result_id = ?", NOW, second)
-        insertParticipant(second, secondEvidence, "1", 2, "낙찰업체", "1234567891")
-        insertParticipant(second, secondEvidence, "1", 3, "같은 순위", "1234567890")
+        insertParticipant(second, secondEvidence, "1", 2, "낙찰업체", "1234567890")
+        insertParticipant(second, secondEvidence, "1", 3, "같은 순위", "1234567891")
 
         val results = requireNotNull(port.findSection(sectionCondition(notice))).results.associateBy { it.bidResultId }
 
