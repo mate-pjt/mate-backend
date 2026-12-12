@@ -378,7 +378,7 @@ internal fun CompanyMergeCaseView.toResult(now: OffsetDateTime): CompanyMergeCas
         cleanupStartedAt = case.cleanupStartedAt,
         cleanupCompletedAt = case.cleanupCompletedAt,
         actions = actions,
-        members = visibleMembers.map { it.toResult() },
+        members = visibleMembers.map { it.toResult(includeEmails = actions.canReview == true) },
         manualSettings = visibleManualSettings,
         proposal = case.proposal,
         proposalResponse = case.proposalResponse,
@@ -550,7 +550,8 @@ private fun CompanyMergeMemberDecisionReadModel.appliesAdminPermissions(): Boole
     return CompanyRoleResolver().resolve(appliedPermissions) == CompanyRole.ADMIN
 }
 
-private fun CompanyMergeMemberDecisionReadModel.toResult(): CompanyMergeMemberDecisionResult =
+/** 본인 상태 조회나 대표자 승인만 가능한 조회에서는 구성원이 보여도 두 이메일은 공개하지 않는다. */
+private fun CompanyMergeMemberDecisionReadModel.toResult(includeEmails: Boolean): CompanyMergeMemberDecisionResult =
     CompanyMergeMemberDecisionResult(
         sourceMembershipId,
         sourceAccountId,
@@ -565,4 +566,6 @@ private fun CompanyMergeMemberDecisionReadModel.toResult(): CompanyMergeMemberDe
         targetPositionName,
         permissionPreset,
         extraPermissions,
+        email.takeIf { includeEmails },
+        googleVerifiedEmail.takeIf { includeEmails },
     )

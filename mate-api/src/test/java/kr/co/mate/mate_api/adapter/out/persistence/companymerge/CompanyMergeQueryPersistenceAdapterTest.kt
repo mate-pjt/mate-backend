@@ -15,6 +15,7 @@ import org.jooq.impl.DSL
 import org.jooq.impl.DefaultExecuteListener
 import org.jooq.impl.DefaultExecuteListenerProvider
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -60,6 +61,52 @@ class CompanyMergeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("인증 회사 검토자만 원본 팀원 연락 이메일과 별도 Google 확인 이메일을 본다")
+    fun findCase_openReview_restrictsMemberEmailsToReviewer() {
+        val fixture = insertCase(sourceMemberCount = 2)
+        jdbc.update(
+            """
+            INSERT INTO account_social_identities
+                (account_id, provider, subject, created_at, last_authenticated_at, last_verified_email, last_verified_email_at, updated_at)
+            VALUES (?, 'GOOGLE', 'example-google', ?, ?, 'verified@example.com', ?, ?),
+                   (?, 'NAVER', 'example-naver', ?, ?, 'naver@example.com', ?, ?)
+            """.trimIndent(),
+            fixture.firstSourceAccountId,
+            NOW,
+            NOW,
+            NOW,
+            NOW,
+            fixture.secondSourceAccountId,
+            NOW,
+            NOW,
+            NOW,
+            NOW,
+        )
+        val reviewer = queries.findCurrentCase(fixture.reviewerAccountId, fixture.targetCompanyId) as CompanyMergeCaseView.Reviewer
+        assertThat(reviewer.members.map { it.email }).containsExactly("source-1@example.com", "source-2@example.com")
+        assertThat(reviewer.members.map { it.googleVerifiedEmail }).containsExactly("verified@example.com", null)
+
+        val source = queries.findCurrentCase(fixture.firstSourceAccountId, fixture.sourceCompanyId) as CompanyMergeCaseView.Source
+        assertThat(source.ownMember?.email).isNull()
+        assertThat(source.ownMember?.googleVerifiedEmail).isNull()
+        assertThat(queries.findCase(fixture.firstSourceAccountId, fixture.targetCompanyId, fixture.caseId)).isNull()
+
+        val viewerId = insertAccount("viewer@example.com", "조회자")
+        assertThat(queries.findCase(viewerId, fixture.targetCompanyId, fixture.caseId)).isNull()
+        memberships.insert(
+            CompanyMembershipInsertCommand(
+                viewerId,
+                fixture.targetCompanyId,
+                insertPosition(fixture.targetCompanyId, "CUSTOM", "사원"),
+                CompanyPermissionPresetRegistry.permissionsFor(CompanyPermissionPreset.VIEWER),
+                NOW,
+                NOW,
+            ),
+        )
+        assertThat(queries.findCase(viewerId, fixture.targetCompanyId, fixture.caseId)).isNull()
+    }
+
+    @Test
     fun `저장된 거절 사유를 사건 읽기 모델에 그대로 담는다`() {
         val fixture = insertCase(sourceMemberCount = 1)
         jdbc.update(
@@ -79,6 +126,9 @@ class CompanyMergeQueryPersistenceAdapterTest {
         val view = queries.findCase(fixture.firstSourceAccountId, fixture.sourceCompanyId, fixture.caseId)
 
         assertThat(view?.case?.rejectionReason).isEqualTo("제출 자료가 부족합니다")
+        val reviewer = queries.findCurrentCase(fixture.reviewerAccountId, fixture.targetCompanyId) as CompanyMergeCaseView.Reviewer
+        assertThat(reviewer.members.single().email).isNull()
+        assertThat(reviewer.members.single().googleVerifiedEmail).isNull()
     }
 
     @Test
