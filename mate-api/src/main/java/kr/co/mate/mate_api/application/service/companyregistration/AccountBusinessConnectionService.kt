@@ -130,6 +130,7 @@ class AccountBusinessConnectionService(
                         primaryIndustrySource =
                             primaryIndustryResult?.let { SignupCompanyProfileSource.NARA_COMPANY },
                         report = report,
+                        registeredIndustries = reportQueryPort.findRegisteredIndustries(connection.accountId, connection.businessNumber),
                     ),
                 ),
             enrichmentRun = enrichmentRun,

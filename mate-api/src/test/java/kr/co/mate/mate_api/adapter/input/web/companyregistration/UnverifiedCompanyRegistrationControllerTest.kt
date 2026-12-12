@@ -105,7 +105,7 @@ class UnverifiedCompanyRegistrationControllerTest {
     }
 
     @Test
-    fun `manualProfile 블록은 수기 시공능력평가와 인증 값으로 use case에 전달한다`() {
+    fun `확정한 주력과 업종 목록 및 직접 입력한 실적과 인증을 등록 요청에 전달한다`() {
         doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
         var received: RegisterUnverifiedCompanyCommand? = null
         doAnswer { invocation ->
@@ -117,6 +117,8 @@ class UnverifiedCompanyRegistrationControllerTest {
             .perform(authorizedPost(manualRequest("1500000000")))
             .andExpect(status().isCreated)
 
+        assertThat(received?.primaryIndustryCode).isEqualTo("4991")
+        assertThat(received?.industryCodes).containsExactly("1440", "4991")
         val manual = requireNotNull(received?.manualProfile)
         val capability = requireNotNull(manual.constructionCapability)
         assertThat(capability.industryId).isEqualTo(7L)
@@ -155,6 +157,8 @@ class UnverifiedCompanyRegistrationControllerTest {
         {
           "connectionId":"$CONNECTION_ID",
           "representative":true,
+          "primaryIndustryCode":"4991",
+          "industryCodes":["1440","4991"],
           "manualProfile":{
             "constructionCapability":{
               "industryId":7,

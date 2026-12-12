@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPrese
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustries
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
@@ -46,10 +47,11 @@ class RegisterUnverifiedCompanyService(
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     override fun register(command: RegisterUnverifiedCompanyCommand): RegisteredUnverifiedCompanyResult {
         val positionSelection = normalizedPositionSelection(command)
+        val industries = CompanyRegistrationIndustries.of(command.primaryIndustryCode, command.industryCodes)
         // 국세청 호출은 회사 등록 트랜잭션을 열기 전에 마치고, 확인된 폐업은 등록 실패와 무관하게 보존한다.
         val regionSource = checkedRegionSource(command)
         if (regionSource.businessClosed) fail(CompanyRegistrationErrorCode.BUSINESS_CLOSED)
-        return checkNotNull(transactions.execute { registerCompany(command, positionSelection, regionSource) })
+        return checkNotNull(transactions.execute { registerCompany(command, positionSelection, regionSource, industries) })
     }
 
     /** 기존 활성 연결에서 확인하지 못한 상태만 조회한다. 다른 요청이 먼저 저장하거나 등록했다면 최신 상태를 사용한다. */
@@ -73,6 +75,7 @@ class RegisterUnverifiedCompanyService(
         command: RegisterUnverifiedCompanyCommand,
         positionSelection: CompanyRegistrationPositionSelection,
         regionSource: UnverifiedCompanyRegionSource,
+        industries: CompanyRegistrationIndustries?,
     ): RegisteredUnverifiedCompanyResult {
         val observedAt = regionSource.observedAt ?: fail(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)
         val regionId = regionResolver.resolve(regionSource.baseAddress)
@@ -82,6 +85,7 @@ class RegisterUnverifiedCompanyService(
                 command.preferredBidNoticeAmountRange,
                 positionSelection,
                 command.manualProfile,
+                industries,
             )
         val outcome =
             persistencePort.register(
@@ -94,6 +98,8 @@ class RegisterUnverifiedCompanyService(
                     regionId = regionId,
                     preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
                     positionSelection = positionSelection,
+                    industries = industries,
+                    manualCapabilityIndustryId = command.manualProfile?.constructionCapability?.industryId,
                 ),
             )
         return when (outcome) {
@@ -125,6 +131,8 @@ class RegisterUnverifiedCompanyService(
                 fail(CompanyRegistrationErrorCode.COMPANY_ALREADY_EXISTS)
             UnverifiedCompanyRegistrationPersistenceOutcome.BusinessClosed ->
                 fail(CompanyRegistrationErrorCode.BUSINESS_CLOSED)
+            UnverifiedCompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive ->
+                fail(CompanyRegistrationErrorCode.PRIMARY_INDUSTRY_NOT_AVAILABLE)
             UnverifiedCompanyRegistrationPersistenceOutcome.SignupProfileNotReady,
             UnverifiedCompanyRegistrationPersistenceOutcome.StateConflict,
             -> fail(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)

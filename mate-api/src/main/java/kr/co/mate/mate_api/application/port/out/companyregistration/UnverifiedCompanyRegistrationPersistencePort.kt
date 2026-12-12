@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.port.out.companyregistration
 
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustries
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -26,6 +27,8 @@ data class RegisterUnverifiedCompanyPersistenceCommand(
     val regionId: Long?,
     val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
     val positionSelection: CompanyRegistrationPositionSelection,
+    val industries: CompanyRegistrationIndustries? = null,
+    val manualCapabilityIndustryId: Long? = null,
 ) {
     init {
         require(regionId == null || regionId > 0L) { "Unverified company registration region ID must be positive" }
@@ -51,6 +54,8 @@ sealed interface UnverifiedCompanyRegistrationPersistenceOutcome {
     data object CompanyAlreadyExists : UnverifiedCompanyRegistrationPersistenceOutcome
 
     data object BusinessClosed : UnverifiedCompanyRegistrationPersistenceOutcome
+
+    data object PrimaryIndustryNotActive : UnverifiedCompanyRegistrationPersistenceOutcome
 
     data object SignupProfileNotReady : UnverifiedCompanyRegistrationPersistenceOutcome
 
