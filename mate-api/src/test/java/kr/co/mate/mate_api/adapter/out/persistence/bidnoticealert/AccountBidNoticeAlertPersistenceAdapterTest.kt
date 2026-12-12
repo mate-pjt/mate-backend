@@ -191,6 +191,28 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
     }
 
     @Test
+    fun `취소 공고를 선택 해제하면 취소 탭에 남은 건수가 해제 응답과 일치한다`() {
+        val first = insertBidNotice("REL-CANCEL-1", "CANCELLED")
+        val second = insertBidNotice("REL-CANCEL-2", "CANCELLED")
+        listOf(bidNoticeId, first, second).forEach { id ->
+            alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, id, NOW))
+        }
+
+        val result =
+            useCase.release(
+                ReleaseAccountBidNoticeAlertsCommand(accountId, AccountBidNoticeAlertReleaseScope.SELECTED, listOf(first)),
+            )
+
+        val remaining = page(AccountBidNoticeAlertCategory.CANCELLED)
+        assertThat(result.releasedCount).isEqualTo(1)
+        assertThat(result.counts.total).isEqualTo(2)
+        assertThat(result.counts.cancelled).isEqualTo(1)
+        assertThat(result.counts.closed).isZero()
+        assertThat(remaining.totalElements).isEqualTo(result.counts.cancelled)
+        assertThat(remaining.content.single().bidNoticeId).isEqualTo(second)
+    }
+
+    @Test
     fun `release all disables every active row including unpublished and deleted notices and returns fresh counts`() {
         val unpublished = insertBidNotice("REL-UNPUBLISHED", published = false)
         val deleted = insertBidNotice("REL-DELETED")
@@ -206,7 +228,7 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
         val result = useCase.release(ReleaseAccountBidNoticeAlertsCommand(accountId, AccountBidNoticeAlertReleaseScope.ALL))
 
         assertThat(result.releasedCount).isEqualTo(3)
-        assertThat(result.counts).isEqualTo(AccountBidNoticeAlertCategoryCountsResult(0, 0, 0, 0, 0))
+        assertThat(result.counts).isEqualTo(AccountBidNoticeAlertCategoryCountsResult(0, 0, 0, 0, 0, 0))
         listOf(bidNoticeId, unpublished, deleted).forEach { id -> assertThat(disabledAt(accountId, id)).isNotNull() }
         assertThat(disabledAt(accountId, disabledEarlier)).isEqualTo(NOW.plusMinutes(1))
         assertThat(disabledAt(otherAccountId, bidNoticeId)).isNull()
@@ -251,14 +273,23 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
         assertThat(general.counts.total).isEqualTo(7)
         assertThat(general.counts.general).isEqualTo(2)
         assertThat(general.counts.corrected).isEqualTo(1)
-        assertThat(general.counts.closed).isEqualTo(3)
+        assertThat(general.counts.closed).isEqualTo(2)
+        assertThat(general.counts.cancelled).isEqualTo(1)
         assertThat(general.counts.resultCompleted).isEqualTo(1)
-        assertThat(general.counts.total).isEqualTo(
-            general.counts.general + general.counts.corrected + general.counts.closed + general.counts.resultCompleted,
-        )
+        val counts = general.counts
+        assertThat(counts.total).isEqualTo(counts.general + counts.corrected + counts.closed + counts.resultCompleted + counts.cancelled)
         assertThat(page(AccountBidNoticeAlertCategory.CORRECTED).content.map { it.bidNoticeId }).containsExactly(corrected)
         assertThat(page(AccountBidNoticeAlertCategory.CLOSED).content.map { it.bidNoticeId })
-            .containsExactlyInAnyOrder(closed, correctedButClosed, cancelled)
+            .containsExactlyInAnyOrder(closed, correctedButClosed)
+        val cancelledPage = page(AccountBidNoticeAlertCategory.CANCELLED)
+        assertThat(cancelledPage.totalElements).isEqualTo(1)
+        assertThat(cancelledPage.content.single().bidNoticeId).isEqualTo(cancelled)
+        assertThat(cancelledPage.content.single().category).isEqualTo(AccountBidNoticeAlertCategory.CANCELLED)
+        assertThat(cancelledPage.counts).isEqualTo(general.counts)
+        val beyond = page(AccountBidNoticeAlertCategory.CANCELLED, page = 1, size = 1)
+        assertThat(beyond.content).isEmpty()
+        assertThat(beyond.totalElements).isEqualTo(1)
+        assertThat(beyond.counts).isEqualTo(general.counts)
         val result = page(AccountBidNoticeAlertCategory.RESULT_COMPLETED).content.single()
         assertThat(result.bidNoticeId).isEqualTo(cancelledWithResult)
         assertThat(result.category).isEqualTo(AccountBidNoticeAlertCategory.RESULT_COMPLETED)
@@ -281,6 +312,7 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
         assertThat(result.counts.corrected).isZero()
         assertThat(result.counts.closed).isZero()
         assertThat(result.counts.resultCompleted).isZero()
+        assertThat(result.counts.cancelled).isZero()
 
         val deactivated = useCase.deactivate(ChangeAccountBidNoticeAlertCommand(accountId, unpublished))
 
@@ -326,9 +358,8 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
         assertThat(closed.content.map { it.bidNoticeId }).containsExactlyInAnyOrder(modifiedAndClosed, rebidAndClosed)
         assertThat(result.content.map { it.bidNoticeId }).containsExactlyInAnyOrder(cancelledWithResult, rebidClosedWithResult)
         assertThat(closed.counts.total).isEqualTo(4)
-        assertThat(closed.counts.total).isEqualTo(
-            closed.counts.general + closed.counts.corrected + closed.counts.closed + closed.counts.resultCompleted,
-        )
+        val counts = closed.counts
+        assertThat(counts.total).isEqualTo(counts.general + counts.corrected + counts.closed + counts.resultCompleted + counts.cancelled)
         assertThat(closed.counts.closed).isEqualTo(2)
         assertThat(closed.counts.resultCompleted).isEqualTo(2)
     }
@@ -338,12 +369,13 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
         val general = insertBidNotice("ALL-GENERAL", "NORMAL", NOW.minusDays(1), NOW.plusDays(1))
         val corrected = insertBidNotice("ALL-CORRECTED", "MODIFIED", NOW.minusDays(1), NOW.plusDays(1))
         val correctedButClosed = insertBidNotice("ALL-CORRECTED-CLOSED", "REBID", NOW.minusDays(2), NOW.minusMinutes(1))
+        val cancelled = insertBidNotice("ALL-CANCELLED", "CANCELLED", NOW.minusDays(2), NOW.minusDays(1))
         val cancelledWithResult = insertBidNotice("ALL-RESULT", "CANCELLED", NOW.minusDays(2), NOW.minusDays(1))
         jdbc.update(
             "INSERT INTO bid_notice_results(bid_notice_id,bid_clsfc_no,rbid_no,result_status) VALUES (?,'1','001','OPENED')",
             cancelledWithResult,
         )
-        listOf(general, corrected, correctedButClosed, cancelledWithResult).forEachIndexed { index, id ->
+        listOf(general, corrected, correctedButClosed, cancelledWithResult, cancelled).forEachIndexed { index, id ->
             alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, id, NOW.plusSeconds(index.toLong())))
         }
         val disabled = insertBidNotice("ALL-DISABLED", "NORMAL", NOW.minusHours(1), NOW.plusHours(1))
@@ -354,19 +386,21 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
 
         val all = page(null)
 
-        assertThat(all.content.map { it.bidNoticeId }).containsExactly(cancelledWithResult, correctedButClosed, corrected, general)
+        assertThat(all.content.map { it.bidNoticeId })
+            .containsExactly(cancelled, cancelledWithResult, correctedButClosed, corrected, general)
         assertThat(all.content.map { it.category }).containsExactly(
+            AccountBidNoticeAlertCategory.CANCELLED,
             AccountBidNoticeAlertCategory.RESULT_COMPLETED,
             AccountBidNoticeAlertCategory.CLOSED,
             AccountBidNoticeAlertCategory.CORRECTED,
             AccountBidNoticeAlertCategory.GENERAL,
         )
-        assertThat(all.totalElements).isEqualTo(4)
-        assertThat(all.counts.total).isEqualTo(4)
+        assertThat(all.totalElements).isEqualTo(5)
+        assertThat(all.counts.total).isEqualTo(5)
         assertThat(all.counts).isEqualTo(page(AccountBidNoticeAlertCategory.GENERAL).counts)
-        assertThat(page(null, page = 1, size = 3).content.map { it.bidNoticeId }).containsExactly(general)
+        assertThat(page(null, page = 1, size = 3).content.map { it.bidNoticeId }).containsExactly(corrected, general)
         assertThat(page(null, page = 2, size = 3).content).isEmpty()
-        assertThat(page(null, page = 2, size = 3).totalElements).isEqualTo(4)
+        assertThat(page(null, page = 2, size = 3).totalElements).isEqualTo(5)
         assertThat(page(null, page = 2, size = 3).counts).isEqualTo(all.counts)
         assertThat(page(AccountBidNoticeAlertCategory.CLOSED).content.single().category).isEqualTo(AccountBidNoticeAlertCategory.CLOSED)
     }
