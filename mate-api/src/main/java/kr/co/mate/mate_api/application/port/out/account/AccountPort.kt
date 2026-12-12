@@ -19,6 +19,18 @@ interface AccountPort {
     /** Account 상태 변경 transaction을 위해 전체 저장 모델을 잠금 조회한다. */
     fun findByIdForUpdate(accountId: Long): AccountRecord?
 
+    /**
+     * @param accountId 사진을 교체하는 로그인 계정
+     * @param storageKey 검증을 마친 새 사진의 영구 보관 위치
+     * @param updatedAt 사진 교체 시각
+     * @return 반영 시점에 활성 계정이 없으면 false
+     */
+    fun replaceProfilePhoto(
+        accountId: Long,
+        storageKey: String,
+        updatedAt: OffsetDateTime,
+    ): Boolean
+
     /** 예상 상태가 일치할 때만 Account 상태를 변경한다. */
     fun updateStatus(
         accountId: Long,

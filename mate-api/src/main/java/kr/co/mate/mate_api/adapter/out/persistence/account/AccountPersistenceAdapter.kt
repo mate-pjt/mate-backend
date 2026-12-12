@@ -73,6 +73,21 @@ class AccountPersistenceAdapter(
             .fetchOne()
             ?.toAccountRecord()
 
+    // 저장소 복사 중 탈퇴하거나 정지된 계정에 사진을 다시 쓰지 않도록 갱신 조건에서 상태를 재확인한다.
+    override fun replaceProfilePhoto(
+        accountId: Long,
+        storageKey: String,
+        updatedAt: OffsetDateTime,
+    ): Boolean =
+        dsl
+            .update(ACCOUNTS)
+            .set(ACCOUNTS.PROFILE_IMAGE_URL, storageKey)
+            .set(ACCOUNTS.UPDATED_AT, updatedAt)
+            .where(ACCOUNTS.ID.eq(accountId))
+            .and(ACCOUNTS.STATUS.eq(AccountStatus.ACTIVE.name))
+            .and(ACCOUNTS.DELETED_AT.isNull)
+            .execute() == 1
+
     /** 현재 상태가 예상값과 일치할 때만 상태를 원자적으로 변경한다. */
     override fun updateStatus(
         accountId: Long,

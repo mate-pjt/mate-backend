@@ -46,6 +46,20 @@ class AccountPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("본인 사진 저장 후 정지된 계정에는 사진을 덮어쓸 수 없다")
+    fun replaceProfilePhoto_statusChanged_preservesPhoto() {
+        val now = OffsetDateTime.parse("2026-08-07T10:00:00+09:00")
+        val account = accountPort.insert(command(createdAt = now))
+        assertThat(accountPort.replaceProfilePhoto(account.id, "new-photo", now.plusSeconds(1))).isTrue()
+        val updated = accountPort.findById(account.id)
+        assertThat(updated).isEqualTo(account.copy(profileImageUrl = "new-photo", updatedAt = now.plusSeconds(1)))
+
+        accountPort.updateStatus(account.id, AccountStatus.ACTIVE, AccountStatus.SUSPENDED, now.plusSeconds(2))
+        assertThat(accountPort.replaceProfilePhoto(account.id, "late-photo", now.plusSeconds(3))).isFalse()
+        assertThat(accountPort.findById(account.id)?.profileImageUrl).isEqualTo("new-photo")
+    }
+
+    @Test
     @DisplayName("회사 없이 nullable 프로필 Account를 저장하고 조회한다")
     fun insert_nullableProfile_roundTripsWithoutCompany() {
         val createdAt = OffsetDateTime.parse("2026-08-07T10:00:00+09:00")

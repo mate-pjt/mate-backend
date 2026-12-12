@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamM
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberPageResult
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberQueryUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberResult
+import kr.co.mate.mate_api.application.port.out.account.AccountProfilePhotoUrlPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMemberPageReadQuery
@@ -34,6 +35,7 @@ class CompanyTeamMemberQueryService(
     private val actors: CompanyMembershipActorLoader,
     private val queries: CompanyTeamMemberQueryPort,
     private val memberships: CompanyMembershipTransactionPort,
+    private val photoUrls: AccountProfilePhotoUrlPort,
     private val membershipQueries: CompanyMembershipQueryPort,
 ) : CompanyTeamMemberQueryUseCase {
     private val policy = CompanyMembershipChangePolicy()
@@ -115,7 +117,7 @@ class CompanyTeamMemberQueryService(
             accountId,
             displayName,
             contactEmail,
-            profileImageUrl,
+            profileImageUrl?.let { photoUrls.resolve(accountId, it) },
             birthDate,
             mobilePhone,
             positionId,
