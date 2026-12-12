@@ -322,6 +322,21 @@ class CompanyRegistrationControllerTest {
         verifyNoInteractions(registerUseCase)
     }
 
+    @Test
+    fun `평가액 없이 답한 대표 면허가 문자열이나 숫자라면 등록 전에 400을 반환한다`() {
+        givenAuthentication()
+        for (value in listOf("\"true\"", "1", "0")) {
+            val body =
+                REQUEST.replace(
+                    """"positionName":null""",
+                    """"positionName":null,"manualProfile":{"representativeLicense":$value}""",
+                )
+            mockMvc.perform(authorizedPost(body)).andExpect(status().isBadRequest)
+        }
+
+        verifyNoInteractions(registerUseCase)
+    }
+
     private fun authorizedPost(body: String) =
         post(PATH)
             .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")

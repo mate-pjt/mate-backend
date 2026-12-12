@@ -4,9 +4,11 @@ import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Valid
 import jakarta.validation.constraints.AssertTrue
 import kr.co.mate.mate_api.adapter.input.web.companyprofile.request.CreateCompanyCapabilityAssessmentRequest
+import kr.co.mate.mate_api.adapter.input.web.companyprofile.request.StrictNullableBooleanDeserializer
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualCapability
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
+import tools.jackson.databind.annotation.JsonDeserialize
 
 /**
  * 가입 중 직접 입력한 값을 회사 등록 요청에 함께 싣는 선택 블록이다.
@@ -22,6 +24,7 @@ data class CompanyRegistrationManualProfileRequest(
     )
     val publicCertifications: Map<ProcurementCompanyCertificationType, Boolean?>? = null,
     @field:Schema(description = "평가액 없이 답한 대표 면허 보유 여부. 평가액을 보내면 평가 안에만 기재한다.", nullable = true)
+    @param:JsonDeserialize(using = StrictNullableBooleanDeserializer::class)
     val representativeLicense: Boolean? = null,
 ) {
     /** @return 평가액이 있을 때 대표 면허의 입력 위치가 평가 안으로 한정되면 true */
