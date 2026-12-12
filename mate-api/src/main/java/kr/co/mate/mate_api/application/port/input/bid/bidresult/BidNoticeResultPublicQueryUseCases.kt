@@ -74,6 +74,8 @@ data class BidNoticeResultSectionResult(
         val bidRate: BigDecimal?,
         val bidAmount: BigDecimal?,
         val resultRemark: String?,
+        /** 개찰 1순위와 최종 낙찰자의 사업자번호 일치 여부다. 낙찰 전이거나 비교할 수 없으면 null이다. */
+        val isWinner: Boolean?,
     )
 
     data class Winner(
