@@ -75,6 +75,35 @@ class FeedbackControllerTest {
     }
 
     @Test
+    fun `접수 키를 생략하면 새 의견으로 접수한다`() {
+        authenticate()
+        mockMvc
+            .perform(
+                post(PATH)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer token")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(BODY),
+            ).andExpect(status().isCreated)
+    }
+
+    @Test
+    fun `접수 키가 비어 있거나 UUID 형식이 아니면 의견을 저장하지 않는다`() {
+        authenticate()
+        listOf("", "   ", "invalid", "1-2-3-4-5").forEach { key ->
+            mockMvc
+                .perform(
+                    post(PATH)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer token")
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(BODY),
+                ).andExpect(status().isBadRequest)
+                .andExpect(jsonPath("$.code").value("C001"))
+        }
+        verifyNoInteractions(submitFeedback)
+    }
+
+    @Test
     fun `문자열이 아닌 의견은 공통 입력 오류로 응답한다`() {
         authenticate()
         listOf("{}", """{"message":null}""", """{"message":123}""").forEach { body ->

@@ -10,8 +10,10 @@ import org.jooq.ExecuteListenerProvider
 import org.jooq.conf.SettingsTools
 import org.jooq.exception.DataAccessException
 import org.jooq.impl.DSL
+import org.slf4j.LoggerFactory
 import org.springframework.boot.jooq.autoconfigure.ExceptionTranslatorExecuteListener
 import org.springframework.stereotype.Repository
+import java.sql.SQLException
 import java.util.UUID
 import org.springframework.dao.DataAccessException as SpringDataAccessException
 
@@ -20,6 +22,8 @@ import org.springframework.dao.DataAccessException as SpringDataAccessException
 class FeedbackPersistenceAdapter(
     dsl: DSLContext,
 ) : FeedbackPersistencePort {
+    private val log = LoggerFactory.getLogger(FeedbackPersistenceAdapter::class.java)
+
     // 이 저장소에서만 바인딩 값의 디버그 출력과 DB 예외 원문 로깅을 막고 기존 트랜잭션은 유지한다.
     private val privateDsl =
         DSL.using(
@@ -60,10 +64,19 @@ class FeedbackPersistenceAdapter(
                         .and(submissions.REQUEST_ID.eq(requestId))
                         .and(submissions.MESSAGE.eq(message)),
                 )
-        } catch (_: DataAccessException) {
-            // 저장 오류에 들어 있을 수 있는 계정과 의견 원문을 공통 예외 로그에 전달하지 않는다.
-            throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR)
-        } catch (_: SpringDataAccessException) {
-            throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+        } catch (error: DataAccessException) {
+            storageFailure(error, error.sqlState())
+        } catch (error: SpringDataAccessException) {
+            storageFailure(error, (error.mostSpecificCause as? SQLException)?.sqlState)
         }
+
+    /** 원문이나 바인딩 값이 들어갈 수 있는 예외 메시지와 스택은 전달하지 않는다. */
+    private fun storageFailure(
+        error: RuntimeException,
+        sqlState: String?,
+    ): Nothing {
+        val state = sqlState?.takeIf { it.matches(Regex("[A-Z0-9]{5}")) } ?: "미확인"
+        log.error("의견 접수 저장 실패 예외={} SQLSTATE={}", error.javaClass.simpleName, state)
+        throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR)
+    }
 }

@@ -29,19 +29,32 @@ class FeedbackController(
      * @param requestId 재시도에 사용할 접수 키. 생략하면 요청마다 새 키를 만든다.
      * @param request 회원이 입력한 의견
      * @return 새 접수 또는 같은 의견의 재시도에 대한 201 성공 응답
-     * @throws MateException 유효하지 않은 의견이거나 기존 접수 키와 내용이 다른 경우
+     * @throws MateException 의견 또는 키 형식이 유효하지 않거나 기존 접수 키와 내용이 다른 경우
      */
     @PostMapping("/api/v1/feedback", consumes = [MediaType.APPLICATION_JSON_VALUE], produces = [MediaType.APPLICATION_JSON_VALUE])
     fun submit(
         @AuthenticationPrincipal principal: AccountPrincipal,
-        @RequestHeader("Idempotency-Key", required = false) requestId: UUID?,
+        @RequestHeader("Idempotency-Key", required = false) requestId: String?,
         @RequestBody request: SubmitFeedbackRequest,
     ): ResponseEntity<CommonResponse<Unit>> {
         val message =
             request.message?.takeIf { it.isString }?.stringValue()
                 ?: throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
-        submitFeedback.submit(principal.accountId, requestId ?: UUID.randomUUID(), message)
+        submitFeedback.submit(principal.accountId, parseRequestId(requestId), message)
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(CommonResponse.success())
+    }
+
+    /** 헤더를 생략했을 때만 새 키를 만든다. 빈 값과 축약형 UUID는 재시도 키가 될 수 없다. */
+    private fun parseRequestId(raw: String?): UUID {
+        if (raw == null) return UUID.randomUUID()
+        val key =
+            try {
+                UUID.fromString(raw)
+            } catch (_: IllegalArgumentException) {
+                throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
+            }
+        if (!key.toString().equals(raw, ignoreCase = true)) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
+        return key
     }
 }
 
