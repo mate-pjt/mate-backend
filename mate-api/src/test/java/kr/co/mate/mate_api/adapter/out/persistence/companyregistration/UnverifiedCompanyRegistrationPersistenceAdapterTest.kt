@@ -1,13 +1,16 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.companyregistration.GetCurrentAccountBusinessConnectionUseCase
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyCommand
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyUseCase
+import kr.co.mate.mate_api.application.port.out.companyprofile.SignupBusinessStatusWritePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnverifiedCompanyPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSourceQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboardingRequestDigester
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
@@ -15,6 +18,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualC
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -49,6 +53,12 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
     @Autowired
     private lateinit var registerUseCase: RegisterUnverifiedCompanyUseCase
 
+    @Autowired
+    private lateinit var getConnection: GetCurrentAccountBusinessConnectionUseCase
+
+    @Autowired
+    private lateinit var statusWritePort: SignupBusinessStatusWritePort
+
     private val digester = CompanyOnboardingRequestDigester()
 
     @BeforeEach
@@ -56,6 +66,27 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
 
     @AfterEach
     fun tearDown() = cleanFixtures()
+
+    @Test
+    fun `국세청 폐업 결과는 현재 연결에 남고 나라장터 기본정보 유무와 관계없이 회사 등록을 막는다`() {
+        val fixture = insertFixture("closed@example.com", BUSINESS_NUMBER, "테스트 회사")
+        val current = getConnection.get(fixture.accountId)
+        assertThat(current.businessStatus).isNull()
+        statusWritePort.saveBusinessStatus(current.enrichmentRun.id, NtsBusinessStatus.CLOSED)
+
+        val closed = getConnection.get(fixture.accountId)
+        assertThat(closed.businessStatus).isEqualTo(NtsBusinessStatus.CLOSED)
+        assertThat(closed.companyProfile.companyName).isEqualTo("테스트 회사")
+        assertThat(port.register(command(fixture))).isEqualTo(UnverifiedCompanyRegistrationPersistenceOutcome.BusinessClosed)
+        jdbcTemplate.update("DELETE FROM account_business_connection_company_profiles WHERE connection_id=?", fixture.connectionId)
+        assertThatThrownBy { registerUseCase.register(useCaseCommand(fixture, null)) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyRegistrationErrorCode.BUSINESS_CLOSED)
+            }
+        assertThat(connectionStatus(fixture.connectionId)).isEqualTo("ACTIVE")
+        assertThat(count("companies")).isZero()
+        assertThat(count("company_memberships")).isZero()
+    }
 
     @Test
     fun `부분 실패를 포함한 terminal 세 step이면 공개 회사명으로 미인증 회사와 최초 ADMIN을 원자 생성한다`() {

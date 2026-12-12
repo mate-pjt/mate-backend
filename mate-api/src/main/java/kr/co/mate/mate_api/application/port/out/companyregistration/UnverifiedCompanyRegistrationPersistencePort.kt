@@ -50,6 +50,8 @@ sealed interface UnverifiedCompanyRegistrationPersistenceOutcome {
 
     data object CompanyAlreadyExists : UnverifiedCompanyRegistrationPersistenceOutcome
 
+    data object BusinessClosed : UnverifiedCompanyRegistrationPersistenceOutcome
+
     data object SignupProfileNotReady : UnverifiedCompanyRegistrationPersistenceOutcome
 
     data object IdempotencyConflict : UnverifiedCompanyRegistrationPersistenceOutcome

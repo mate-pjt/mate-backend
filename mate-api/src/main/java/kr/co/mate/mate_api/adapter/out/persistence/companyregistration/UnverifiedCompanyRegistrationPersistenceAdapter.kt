@@ -88,6 +88,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
         val lockedRun =
             profilePromotionCoordinator.lockReadyRun(tx, command.connectionId, command.accountId)
                 ?: abort(UnverifiedCompanyRegistrationPersistenceOutcome.SignupProfileNotReady)
+        if (lockedRun.businessClosed) abort(UnverifiedCompanyRegistrationPersistenceOutcome.BusinessClosed)
         val profile =
             tx.lockRegisteredCompanyProfile(command.connectionId)
                 ?: abort(UnverifiedCompanyRegistrationPersistenceOutcome.SignupProfileNotReady)

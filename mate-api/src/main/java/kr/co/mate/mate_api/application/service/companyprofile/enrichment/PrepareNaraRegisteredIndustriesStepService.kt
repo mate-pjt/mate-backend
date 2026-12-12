@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.application.service.companyprofile.enrichment
 
 import kr.co.mate.mate_api.application.port.input.companyprofile.IndustryReferenceResolver
+import kr.co.mate.mate_api.application.port.out.businessverification.NtsBusinessVerificationPort
+import kr.co.mate.mate_api.application.port.out.businessverification.OfficialBusinessVerificationException
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepClaim
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentTargetBusinessNumberPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraCompanyBasicInformationLookupPort
@@ -8,6 +10,8 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.NaraCompanyBasicI
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupResult
 import kr.co.mate.mate_api.application.port.out.companyprofile.SignupCompanyBasicProfileLookupStatus
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatusEvidence
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
 import kr.co.mate.mate_api.domain.companyprofile.IndustryNameNormalizer
@@ -30,6 +34,7 @@ class PrepareNaraRegisteredIndustriesStepService(
     private val basicLookupPort: NaraCompanyBasicInformationLookupPort,
     private val lookupPort: NaraRegisteredIndustryLookupPort,
     private val resolver: IndustryReferenceResolver,
+    private val ntsPort: NtsBusinessVerificationPort,
 ) {
     /** 짧은 저장 작업 전에 외부 조회와 업종 해석을 모두 끝낸다. */
     fun prepare(claim: CompanyProfileEnrichmentStepClaim): CompanyProfileEnrichmentStepPreparation {
@@ -37,10 +42,25 @@ class PrepareNaraRegisteredIndustriesStepService(
         val target = targetPort.findFor(claim) ?: return CompanyProfileEnrichmentStepExecution(NO_DATA)
         // 가입은 화면에 보여 줄 회사 기본정보도 모으고, 관리자 갱신은 업종만 새로 확인한다.
         return when (claim.triggerType) {
-            CompanyProfileEnrichmentTriggerType.SIGNUP -> prepareSignup(target.value)
+            CompanyProfileEnrichmentTriggerType.SIGNUP -> {
+                val profile = prepareSignup(target.value)
+                // 가입 작업의 최초 시도에서만 조회한다. 나라장터 재시도와 화면 갱신은 저장된 상태를 유지한다.
+                if (claim.attemptCount != 1) return profile
+                val status = findBusinessStatus(target.value) ?: return profile
+                SignupBusinessStatusPreparation(status, profile)
+            }
             CompanyProfileEnrichmentTriggerType.ADMIN_REFRESH -> prepareIndustries(target.value, signupProfile = null)
         }
     }
+
+    private fun findBusinessStatus(businessNumber: String): NtsBusinessStatus? =
+        try {
+            val result = ntsPort.findStatus(businessNumber)
+            NtsBusinessStatusEvidence(result.statusCode, result.checkedAt).status
+        } catch (_: OfficialBusinessVerificationException) {
+            // 미설정과 외부 장애는 영업 중으로 간주하지 않고 기존 회사 조회 결과만 제공한다.
+            null
+        }
 
     /** 회사 기본정보를 먼저 확보해 뒤따르는 업종 조회가 실패해도 가입 확인값은 보존한다. */
     private fun prepareSignup(businessNumber: String): CompanyProfileEnrichmentStepPreparation =
@@ -232,6 +252,12 @@ class PrepareNaraRegisteredIndustriesStepService(
         const val CONTRADICTORY_DUPLICATE_CATEGORY = "NARA_INDUSTRY_DUPLICATE_CONFLICT"
     }
 }
+
+/** 나라장터 실패 시에도 독립적으로 확인한 국세청 사업자 상태를 같은 가입 작업에 전달한다. */
+class SignupBusinessStatusPreparation(
+    val status: NtsBusinessStatus,
+    val profile: CompanyProfileEnrichmentStepPreparation,
+) : CompanyProfileEnrichmentStepPreparation
 
 /** 외부에서 확인한 업종과 선택적 가입 회사정보를 민감값 노출 없이 짧은 저장 작업에 전달한다. */
 class NaraRegisteredIndustriesPreparation(

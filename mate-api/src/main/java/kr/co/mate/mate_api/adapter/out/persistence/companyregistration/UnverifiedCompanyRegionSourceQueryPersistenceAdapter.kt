@@ -4,8 +4,11 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCo
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSourceQueryPort
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionSource
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_RUNS
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
 import java.util.UUID
@@ -15,7 +18,7 @@ import java.util.UUID
 class UnverifiedCompanyRegionSourceQueryPersistenceAdapter(
     private val dsl: DSLContext,
 ) : UnverifiedCompanyRegionSourceQueryPort {
-    /** 사용자 소유 번호 연결이 등록 전이거나 완료된 상태이고 REGISTERED 기본정보가 있을 때만 원본을 반환한다. */
+    /** 본인 연결의 가입 보강 결과를 읽어 나라장터 기본정보가 없어도 폐업을 구분한다. */
     override fun find(
         accountId: Long,
         connectionId: UUID,
@@ -24,8 +27,12 @@ class UnverifiedCompanyRegionSourceQueryPersistenceAdapter(
             .select(
                 ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.BASE_ADDRESS,
                 ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.OBSERVED_AT,
+                COMPANY_PROFILE_ENRICHMENT_RUNS.NTS_BUSINESS_STATUS,
             ).from(ACCOUNT_BUSINESS_CONNECTIONS)
-            .join(ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES)
+            .join(COMPANY_PROFILE_ENRICHMENT_RUNS)
+            .on(COMPANY_PROFILE_ENRICHMENT_RUNS.ACCOUNT_BUSINESS_CONNECTION_ID.eq(ACCOUNT_BUSINESS_CONNECTIONS.ID))
+            .and(COMPANY_PROFILE_ENRICHMENT_RUNS.TRIGGER_TYPE.eq(CompanyProfileEnrichmentTriggerType.SIGNUP.name))
+            .leftJoin(ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES)
             .on(ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.CONNECTION_ID.eq(ACCOUNT_BUSINESS_CONNECTIONS.ID))
             .where(ACCOUNT_BUSINESS_CONNECTIONS.ID.eq(connectionId))
             .and(ACCOUNT_BUSINESS_CONNECTIONS.ACCOUNT_ID.eq(accountId))
@@ -35,11 +42,15 @@ class UnverifiedCompanyRegionSourceQueryPersistenceAdapter(
                     AccountBusinessConnectionStatus.CLAIMED.name,
                 ),
             ).and(ACCOUNT_BUSINESS_CONNECTIONS.SOURCE.eq(AccountBusinessConnectionSource.NUMBER_ONLY.name))
-            .and(ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.LOOKUP_STATUS.eq(REGISTERED_LOOKUP_STATUS))
-            .fetchOne { record ->
+            .and(
+                ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.LOOKUP_STATUS
+                    .eq(REGISTERED_LOOKUP_STATUS)
+                    .or(COMPANY_PROFILE_ENRICHMENT_RUNS.NTS_BUSINESS_STATUS.eq(NtsBusinessStatus.CLOSED.name)),
+            ).fetchOne { record ->
                 UnverifiedCompanyRegionSource(
                     baseAddress = record[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.BASE_ADDRESS],
-                    observedAt = requireNotNull(record[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.OBSERVED_AT]),
+                    observedAt = record[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.OBSERVED_AT],
+                    businessClosed = record[COMPANY_PROFILE_ENRICHMENT_RUNS.NTS_BUSINESS_STATUS] == NtsBusinessStatus.CLOSED.name,
                 )
             }
 

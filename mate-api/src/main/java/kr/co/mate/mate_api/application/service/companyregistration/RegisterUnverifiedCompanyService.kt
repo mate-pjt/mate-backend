@@ -41,6 +41,8 @@ class RegisterUnverifiedCompanyService(
         val regionSource =
             regionSourceQueryPort.find(command.accountId, command.connectionId)
                 ?: fail(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)
+        if (regionSource.businessClosed) fail(CompanyRegistrationErrorCode.BUSINESS_CLOSED)
+        val observedAt = regionSource.observedAt ?: fail(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)
         val regionId = regionResolver.resolve(regionSource.baseAddress)
         val digest =
             digester.digestUnverifiedRegistration(
@@ -56,7 +58,7 @@ class RegisterUnverifiedCompanyService(
                     idempotencyKey = command.idempotencyKey,
                     requestDigest = digest,
                     connectionId = command.connectionId,
-                    expectedProfileObservedAt = regionSource.observedAt,
+                    expectedProfileObservedAt = observedAt,
                     regionId = regionId,
                     preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
                     positionSelection = positionSelection,
@@ -89,6 +91,8 @@ class RegisterUnverifiedCompanyService(
                 fail(AccountBusinessConnectionErrorCode.ACCOUNT_ALREADY_HAS_COMPANY)
             UnverifiedCompanyRegistrationPersistenceOutcome.CompanyAlreadyExists ->
                 fail(CompanyRegistrationErrorCode.COMPANY_ALREADY_EXISTS)
+            UnverifiedCompanyRegistrationPersistenceOutcome.BusinessClosed ->
+                fail(CompanyRegistrationErrorCode.BUSINESS_CLOSED)
             UnverifiedCompanyRegistrationPersistenceOutcome.SignupProfileNotReady,
             UnverifiedCompanyRegistrationPersistenceOutcome.StateConflict,
             -> fail(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)
