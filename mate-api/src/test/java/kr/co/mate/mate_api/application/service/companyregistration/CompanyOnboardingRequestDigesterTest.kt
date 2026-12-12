@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertif
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType.WOMEN_OWNED
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustries
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualCapability
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
@@ -114,6 +115,14 @@ class CompanyOnboardingRequestDigesterTest {
         ).isNotEqualTo(digester.digestUnverifiedRegistration(PROPOSAL_ID, null, selection, manualProfile(null, mapOf(WOMEN_OWNED to null))))
     }
 
+    @Test
+    fun `업종 순서와 공백은 무시하고 실제 선택을 바꾸면 등록 요청을 구분한다`() {
+        val initial = digest(null, industries = CompanyRegistrationIndustries.of("4991", listOf("4991", "4992")))
+        assertThat(digest(null, industries = CompanyRegistrationIndustries.of(" 4991 ", listOf(" 4992", "4991")))).isEqualTo(initial)
+        assertThat(digest(null, industries = CompanyRegistrationIndustries.of("4991", listOf("4991")))).isNotEqualTo(initial)
+        assertThat(digest(null)).isNotEqualTo(initial)
+    }
+
     private fun manualProfile(
         amountKrw: BigDecimal?,
         certifications: Map<ProcurementCompanyCertificationType, Boolean?>,
@@ -134,6 +143,7 @@ class CompanyOnboardingRequestDigesterTest {
         conflictChoice: CompanyRegistrationConflictChoice? = null,
         correctionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
         manualProfile: CompanyRegistrationManualProfile? = null,
+        industries: CompanyRegistrationIndustries? = null,
     ): String =
         digester
             .digestRegistration(
@@ -151,6 +161,7 @@ class CompanyOnboardingRequestDigesterTest {
                 conflictChoice,
                 correctionChoice,
                 manualProfile,
+                industries,
             ).value
 
     private companion object {

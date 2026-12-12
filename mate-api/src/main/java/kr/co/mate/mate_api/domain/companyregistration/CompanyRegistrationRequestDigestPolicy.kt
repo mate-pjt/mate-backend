@@ -21,6 +21,7 @@ class CompanyRegistrationRequestDigestPolicy {
         conflictChoice: CompanyRegistrationConflictChoice?,
         businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
         manualProfile: CompanyRegistrationManualProfile? = null,
+        industries: CompanyRegistrationIndustries? = null,
     ): CompanyOnboardingRequestDigest {
         val existingValues =
             listOf(
@@ -42,7 +43,7 @@ class CompanyRegistrationRequestDigestPolicy {
             } else {
                 existingValues + businessNumberCorrectionChoice.name
             }
-        return hash(choiceValues + manualProfile?.digestValues().orEmpty())
+        return hash(choiceValues + manualProfile?.digestValues().orEmpty() + industries?.digestValues().orEmpty())
     }
 
     /** rollout 이전 v3/v4 성공 row를 새 POST 계약에서도 replay할 수 있도록 당시 canonical digest를 재구성한다. */
