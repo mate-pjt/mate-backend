@@ -20,6 +20,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatu
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
@@ -63,7 +64,8 @@ class WithdrawAccountService(
                 }
             if (finished == true) return
         }
-        conflict()
+        // 로그인과 계속 겹쳐 모두 되돌린 경우에는 소속 여부와 관계없이 다시 시도할 수 있다.
+        throw MateException(GlobalErrorCode.RESOURCE_CONFLICT)
     }
 
     private fun withdrawLocked(principal: AccountPrincipal) {

@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
 import org.junit.jupiter.api.Test
@@ -99,6 +100,17 @@ class AccountWithdrawalControllerTest {
             .perform(request(valid))
             .andExpect(status().isConflict)
             .andExpect(jsonPath("$.code").value("CM006"))
+    }
+
+    @Test
+    fun `로그인 처리와 충돌한 탈퇴는 소속 충돌과 구분되는 코드를 반환한다`() {
+        authenticate()
+        doThrow(MateException(GlobalErrorCode.RESOURCE_CONFLICT)).`when`(withdrawal).withdraw(principal)
+        mvc
+            .perform(request(valid))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("C007"))
+            .andExpect(jsonPath("$.isSuccess").value(false))
     }
 
     private fun request(body: String) =
