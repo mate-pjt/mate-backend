@@ -6,10 +6,12 @@ import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasic
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyCommand
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyUseCase
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnverifiedCompanyPersistenceCommand
+import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSourceQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboardingRequestDigester
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
@@ -18,6 +20,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualP
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -54,6 +57,9 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
 
     @Autowired
     private lateinit var basicProfile: GetCompanyBasicProfileUseCase
+
+    @Autowired
+    private lateinit var profileQueries: SignupCompanyProfileReportQueryPort
 
     private val digester = CompanyOnboardingRequestDigester()
 
@@ -160,6 +166,51 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
         assertThat(outcome.representative).isFalse()
         assertThat(count("company_positions")).isEqualTo(2)
         assertThat(count("company_membership_permissions")).isEqualTo(15)
+    }
+
+    @Test
+    fun `본인의 완료된 번호 조회에서만 업종을 제안하고 등록은 직접 선택한 전체 업종을 우선한다`() {
+        val fixture = insertFixture("explicit@example.invalid", BUSINESS_NUMBER, "합성 회사")
+        val observed = seedRepresentativeIndustryObservation(fixture.connectionId)
+        val number = BusinessNumber.of(BUSINESS_NUMBER)
+        assertThat(profileQueries.findRegisteredIndustries(fixture.accountId, number).map { it.industryId }).containsExactly(observed)
+        assertThat(profileQueries.findRegisteredIndustries(fixture.accountId + 1, number)).isEmpty()
+        val request =
+            useCaseCommand(fixture, null).copy(
+                primaryIndustryCode = "4992",
+                industryCodes = listOf("4992", "4989"),
+            )
+
+        val registered = registerUseCase.register(request)
+
+        assertThat(
+            jdbcTemplate.queryForList(
+                "SELECT industry_id FROM company_industries WHERE company_id=? AND deleted_at IS NULL ORDER BY is_primary DESC",
+                Long::class.java,
+                registered.companyId,
+            ),
+        ).containsExactly(industryId("4992"), industryId("4989"))
+        assertThat(profileQueries.findRegisteredIndustries(fixture.accountId, number)).isEmpty()
+        assertThat(registerUseCase.register(request.copy(industryCodes = listOf("4989", "4992")))).isEqualTo(registered)
+        assertThatThrownBy { registerUseCase.register(request.copy(primaryIndustryCode = "4989")) }
+            .isInstanceOf(MateException::class.java)
+    }
+
+    @Test
+    fun `없는 업종과 해제한 업종의 수기 실적은 번호 연결과 회사 등록을 변경하지 않는다`() {
+        val fixture = insertFixture("invalid@example.invalid", BUSINESS_NUMBER, "합성 회사")
+        val request = useCaseCommand(fixture, null).copy(primaryIndustryCode = "4992", industryCodes = listOf("4992"))
+        assertThatThrownBy { registerUseCase.register(request.copy(primaryIndustryCode = "missing", industryCodes = listOf("missing"))) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyRegistrationErrorCode.PRIMARY_INDUSTRY_NOT_AVAILABLE)
+            }
+        assertThatThrownBy { registerUseCase.register(request.copy(industryCodes = listOf("4992", "missing"))) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
+            }
+        assertThatThrownBy { registerUseCase.register(request.copy(manualProfile = manualProfile(BigDecimal.ONE))) }
+            .isInstanceOf(MateException::class.java)
+        assertThat(connectionStatus(fixture.connectionId)).isEqualTo("ACTIVE")
     }
 
     @Test
