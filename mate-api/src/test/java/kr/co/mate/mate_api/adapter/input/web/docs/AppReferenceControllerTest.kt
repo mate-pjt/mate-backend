@@ -16,7 +16,7 @@ class AppReferenceControllerTest {
     fun servesOnlyAppOperationsFromThePublicDocument() {
         context.withPropertyValues("spring.profiles.active=dev").run { app ->
             val docs = app.getBean(AppReferenceController::class.java)
-            verify(docs.contract().body!!, docs.reference().body!!, 140, false)
+            verify(docs.contract().body!!, docs.reference().body!!, 141, false)
             assertThat(docs.adminReference().statusCode.value()).isEqualTo(404)
             assertThat(docs.adminContract().statusCode.value()).isEqualTo(404)
         }
@@ -38,6 +38,7 @@ class AppReferenceControllerTest {
         val paths = spec.path("paths")
         assertThat(paths.properties().sumOf { it.value.size() }).isEqualTo(count)
         if (!admin) {
+            assertThat(paths.path("/api/v1/me/withdrawal").has("post")).isTrue()
             assertThat(paths.path("/api/v1/account-business-connections/{connectionId}").has("delete")).isTrue()
         }
         for (path in paths.propertyNames()) {
