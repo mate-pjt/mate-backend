@@ -21,6 +21,7 @@ data class CompanySearchResult(
     val businessNumber: String,
     val baseAddress: String?,
     val verificationStatus: CompanyVerificationStatus,
+    val maskedRepresentativeName: String?,
 )
 
 /** 안정 정렬된 회사 검색 page와 전체 건수다. */
