@@ -56,7 +56,7 @@ class CompanySearchControllerTest {
         doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
         doAnswer {
             CompanySearchPageResult(
-                listOf(CompanySearchResult(2L, "메이트", "1234567890", "서울", CompanyVerificationStatus.UNVERIFIED)),
+                listOf(CompanySearchResult(2L, "메이트", "1234567890", "서울", CompanyVerificationStatus.UNVERIFIED, "김*찬")),
                 0,
                 20,
                 1,
@@ -68,6 +68,9 @@ class CompanySearchControllerTest {
             .andExpect(status().isOk)
             .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
             .andExpect(jsonPath("$.data.content[0].verificationStatus").value("UNVERIFIED"))
+            .andExpect(jsonPath("$.data.content[0].maskedRepresentativeName").value("김*찬"))
+            .andExpect(jsonPath("$.data.content[0].representativeName").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.data.content[0].primaryIndustryName").doesNotHaveJsonPath())
             .andExpect(jsonPath("$.data.content[0].members").doesNotExist())
     }
 

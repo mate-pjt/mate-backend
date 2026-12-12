@@ -11,11 +11,15 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequ
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestReviewPageReadQuery
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestReviewQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.PendingCompanyMembershipRequestConflictException
+import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchPageQuery
+import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchQueryPort
+import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchType
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipRequestStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
@@ -34,6 +38,9 @@ class CompanyMembershipRequestPersistenceAdapterTest {
     private lateinit var port: CompanyMembershipRequestPort
 
     @Autowired
+    private lateinit var companies: CompanySearchQueryPort
+
+    @Autowired
     private lateinit var memberships: CompanyMembershipPort
 
     @Autowired
@@ -48,6 +55,49 @@ class CompanyMembershipRequestPersistenceAdapterTest {
             "TRUNCATE TABLE company_membership_request_applied_permissions, company_membership_requests, " +
                 "account_social_identities, accounts, company_positions, companies RESTART IDENTITY CASCADE",
         )
+    }
+
+    @Test
+    @DisplayName("검색과 신청에서 대표자 이름을 가리고 신청에만 현재 선택된 대표 업종을 표시한다")
+    fun findById_selectedIndustry_returnsMaskedNameAndCurrentIndustry() {
+        val accountId = insertAccount("summary@example.com")
+        val companyId = insertCompany("3000000009")
+        jdbc.update(
+            """
+            INSERT INTO company_industries (company_id, industry_id, is_primary, created_at, updated_at)
+            SELECT ?, id, code = '4989', ?, ? FROM industries WHERE code IN ('4989', '4991')
+            """.trimIndent(),
+            companyId,
+            NOW,
+            NOW,
+        )
+        val request = port.insert(command(accountId, companyId))
+        assertThat(request.primaryIndustryName).isNull()
+        jdbc.update(
+            """
+            INSERT INTO company_industry_representative_states
+                (company_id, representative_status, selected_company_industry_id, version, value_source,
+                 confirmed_at, created_at, updated_at)
+            SELECT ci.company_id, 'SELECTED', ci.id, 1, 'USER_CONFIRMED', ?, ?, ?
+            FROM company_industries ci JOIN industries i ON i.id = ci.industry_id
+            WHERE ci.company_id = ? AND i.code = '4991'
+            """.trimIndent(),
+            NOW,
+            NOW,
+            NOW,
+            companyId,
+        )
+
+        val page = companies.findPage(CompanySearchPageQuery("신청 회사", CompanySearchType.COMPANY_NAME, 0, 10))
+        val company = requireNotNull(companies.findActiveById(companyId))
+        val mine = requireNotNull(port.findById(request.id))
+
+        assertThat(page.content.single().maskedRepresentativeName).isEqualTo("대*자")
+        assertThat(page.content.single().primaryIndustryName).isNull()
+        assertThat(company.maskedRepresentativeName).isEqualTo("대*자")
+        assertThat(company.primaryIndustryName).isEqualTo("금속창호ㆍ지붕건축물조립공사업")
+        assertThat(mine.maskedRepresentativeName).isEqualTo(company.maskedRepresentativeName)
+        assertThat(mine.primaryIndustryName).isEqualTo(company.primaryIndustryName)
     }
 
     @Test

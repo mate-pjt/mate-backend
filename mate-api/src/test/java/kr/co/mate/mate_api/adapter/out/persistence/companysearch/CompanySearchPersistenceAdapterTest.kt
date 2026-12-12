@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchType
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -47,6 +48,26 @@ class CompanySearchPersistenceAdapterTest {
         assertThat(result.totalElements).isEqualTo(5)
         assertThat(result.content.map { it.verificationStatus })
             .contains(CompanyVerificationStatus.LEGACY, CompanyVerificationStatus.UNVERIFIED, CompanyVerificationStatus.VERIFIED)
+    }
+
+    @Test
+    @DisplayName("등록명과 검색어의 공백을 무시하고 일치도에 따라 정렬하되 원래 회사명을 유지한다")
+    fun findPage_differentSpacing_preservesRelevanceAndCount() {
+        val contains = insertCompany("대한 메이트 건설", "1000000007", CompanyVerificationStatus.VERIFIED)
+        val prefix = insertCompany("메이트건설산업", "1000000008", CompanyVerificationStatus.VERIFIED)
+        val exact = insertCompany("메이트 건설", "1000000009", CompanyVerificationStatus.LEGACY)
+
+        for (value in listOf("메이트건설", "메이트 건설", "메 이트  건 설")) {
+            val query = CompanySearchPageQuery(value, CompanySearchType.COMPANY_NAME, 0, 2)
+            val first = port.findPage(query)
+            val second = port.findPage(query.copy(page = 1))
+
+            assertThat(first.content.map { it.companyId }).containsExactly(exact, prefix)
+            assertThat(first.content.first().companyName).isEqualTo("메이트 건설")
+            assertThat(second.content.map { it.companyId }).containsExactly(contains)
+            assertThat(first.totalElements).isEqualTo(3L)
+            assertThat(second.totalElements).isEqualTo(3L)
+        }
     }
 
     @Test

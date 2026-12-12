@@ -20,6 +20,7 @@ data class CompanySearchResponse(
     val businessNumber: String,
     val baseAddress: String?,
     val verificationStatus: CompanyVerificationStatus,
+    val maskedRepresentativeName: String?,
 )
 
 /** application 검색 page를 HTTP 응답 모델로 변환한다. */
@@ -27,4 +28,4 @@ fun CompanySearchPageResult.toResponse(): CompanySearchPageResponse =
     CompanySearchPageResponse(content.map(CompanySearchResult::toResponse), page, size, totalElements, totalPages)
 
 private fun CompanySearchResult.toResponse(): CompanySearchResponse =
-    CompanySearchResponse(companyId, companyName, businessNumber, baseAddress, verificationStatus)
+    CompanySearchResponse(companyId, companyName, businessNumber, baseAddress, verificationStatus, maskedRepresentativeName)

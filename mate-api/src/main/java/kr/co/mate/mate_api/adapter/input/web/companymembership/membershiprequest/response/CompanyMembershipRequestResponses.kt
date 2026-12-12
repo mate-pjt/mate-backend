@@ -23,12 +23,15 @@ data class CompanyMembershipApplicationContextResponse(
     val availability: CompanyMembershipApplicationAvailability,
 )
 
+/** 신청자가 회사를 확인할 때 쓰는 요약으로, 대표자 이름은 가린 값만 제공한다. */
 data class CompanyMembershipRequestCompanyResponse(
     val companyId: Long,
     val companyName: String,
     val businessNumber: String,
     val baseAddress: String?,
     val verificationStatus: CompanyVerificationStatus,
+    val maskedRepresentativeName: String?,
+    val primaryIndustryName: String?,
 )
 
 data class CompanyMembershipRequestPositionResponse(
@@ -176,6 +179,14 @@ private fun CompanyMembershipRequestReviewCapabilities.toResponse() =
     CompanyMembershipRequestReviewCapabilitiesResponse(canReview, canEditPosition, canManagePermissions, canApproveRepresentative)
 
 private fun CompanyMembershipRequestCompanyResult.toResponse() =
-    CompanyMembershipRequestCompanyResponse(companyId, companyName, businessNumber, baseAddress, verificationStatus)
+    CompanyMembershipRequestCompanyResponse(
+        companyId,
+        companyName,
+        businessNumber,
+        baseAddress,
+        verificationStatus,
+        maskedRepresentativeName,
+        primaryIndustryName,
+    )
 
 private fun CompanyMembershipRequestPositionResult.toResponse() = CompanyMembershipRequestPositionResponse(positionId, name)

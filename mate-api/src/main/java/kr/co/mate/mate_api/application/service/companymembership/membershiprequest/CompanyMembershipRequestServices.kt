@@ -236,12 +236,29 @@ private fun requireActiveAccount(record: AccountRecord?): AccountRecord {
 }
 
 private fun CompanySearchRowReadModel.toResult() =
-    CompanyMembershipRequestCompanyResult(companyId, companyName, businessNumber, baseAddress, verificationStatus)
+    CompanyMembershipRequestCompanyResult(
+        companyId,
+        companyName,
+        businessNumber,
+        baseAddress,
+        verificationStatus,
+        maskedRepresentativeName,
+        primaryIndustryName,
+    )
 
 private fun CompanyMembershipRequestRecord.toResult() =
     CompanyMembershipRequestResult(
         requestId = id,
-        company = CompanyMembershipRequestCompanyResult(companyId, companyName, businessNumber, baseAddress, verificationStatus),
+        company =
+            CompanyMembershipRequestCompanyResult(
+                companyId,
+                companyName,
+                businessNumber,
+                baseAddress,
+                verificationStatus,
+                maskedRepresentativeName,
+                primaryIndustryName,
+            ),
         requestedRepresentative = requestedRepresentative,
         requestedPositionId = requestedPositionId,
         requestedPositionName = requestedPositionName,
