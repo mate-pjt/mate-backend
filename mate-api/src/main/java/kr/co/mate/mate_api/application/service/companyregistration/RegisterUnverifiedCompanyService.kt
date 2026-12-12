@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPrese
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustries
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
@@ -37,6 +38,7 @@ class RegisterUnverifiedCompanyService(
     @Transactional
     override fun register(command: RegisterUnverifiedCompanyCommand): RegisteredUnverifiedCompanyResult {
         val positionSelection = normalizedPositionSelection(command)
+        val industries = CompanyRegistrationIndustries.of(command.primaryIndustryCode, command.industryCodes)
         // 현재 연결에서 정상 확인된 주소를 읽어 회사 생성과 함께 저장할 지역을 먼저 확정한다.
         val regionSource =
             regionSourceQueryPort.find(command.accountId, command.connectionId)
@@ -48,6 +50,7 @@ class RegisterUnverifiedCompanyService(
                 command.preferredBidNoticeAmountRange,
                 positionSelection,
                 command.manualProfile,
+                industries,
             )
         val outcome =
             persistencePort.register(
@@ -60,6 +63,8 @@ class RegisterUnverifiedCompanyService(
                     regionId = regionId,
                     preferredBidNoticeAmountRange = command.preferredBidNoticeAmountRange,
                     positionSelection = positionSelection,
+                    industries = industries,
+                    manualCapabilityIndustryId = command.manualProfile?.constructionCapability?.industryId,
                 ),
             )
         return when (outcome) {
@@ -89,6 +94,8 @@ class RegisterUnverifiedCompanyService(
                 fail(AccountBusinessConnectionErrorCode.ACCOUNT_ALREADY_HAS_COMPANY)
             UnverifiedCompanyRegistrationPersistenceOutcome.CompanyAlreadyExists ->
                 fail(CompanyRegistrationErrorCode.COMPANY_ALREADY_EXISTS)
+            UnverifiedCompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive ->
+                fail(CompanyRegistrationErrorCode.PRIMARY_INDUSTRY_NOT_AVAILABLE)
             UnverifiedCompanyRegistrationPersistenceOutcome.SignupProfileNotReady,
             UnverifiedCompanyRegistrationPersistenceOutcome.StateConflict,
             -> fail(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)

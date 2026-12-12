@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProtectionDeadlinePolicy
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustries
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
@@ -48,6 +49,7 @@ class RegisterVerifiedCompanyService(
         val telephoneNumber = normalizedTelephoneNumber(command.telephoneNumber)
         val industryCode = normalizedIndustryCode(command.primaryIndustryCode)
         val positionSelection = normalizedPositionSelection(command)
+        val industries = command.industryCodes?.let { CompanyRegistrationIndustries.of(industryCode.value, it) }
         val digest =
             digester.digestRegistration(
                 proposalId,
@@ -61,6 +63,7 @@ class RegisterVerifiedCompanyService(
                 command.conflictChoice,
                 command.businessNumberCorrectionChoice,
                 command.manualProfile,
+                industries,
             )
         return when (
             val outcome =
@@ -84,6 +87,7 @@ class RegisterVerifiedCompanyService(
                                 ?.let { protectionDeadlinePolicy.calculate(OffsetDateTime.now(clock)) },
                         manualProfileIncluded = command.manualProfile != null,
                         manualCapabilityIndustryId = command.manualProfile?.constructionCapability?.industryId,
+                        industries = industries,
                     ),
                 )
         ) {
