@@ -13,16 +13,18 @@ data class ResolvedRegistrationIndustries(
 )
 
 /**
- * 수기 시공능력평가 대상까지 포함해 업종을 ID 순서로 한 번에 잠근다.
+ * 주력과 수기 실적 대상을 포함한 보유 업종을 ID 순서로 함께 잠근다.
+ * 공유 잠금은 업종이 비활성화되는 것을 막으면서 다른 회사의 자동 수집이 같은 업종을 읽도록 허용한다.
  *
  * @param selection 사용자가 정한 전체 업종과 주력 업종
  * @param manualCapabilityIndustryId 수기 평가가 귀속될 보유 업종
- * @return 현재 등록 가능한 업종의 식별자
+ * @return 등록 가능한 업종의 식별자. 주력이 삭제되거나 비활성이면 null이다.
+ * @throws MateException 다른 보유 업종이 유효하지 않거나 수기 실적 대상이 보유 목록에 없는 경우
  */
 internal fun DSLContext.lockRegistrationIndustries(
     selection: CompanyRegistrationIndustries,
     manualCapabilityIndustryId: Long?,
-): ResolvedRegistrationIndustries {
+): ResolvedRegistrationIndustries? {
     val byCode =
         select(INDUSTRIES.ID, INDUSTRIES.CODE)
             .from(INDUSTRIES)
@@ -30,12 +32,13 @@ internal fun DSLContext.lockRegistrationIndustries(
             .and(INDUSTRIES.IS_ACTIVE.isTrue)
             .and(INDUSTRIES.DELETED_AT.isNull)
             .orderBy(INDUSTRIES.ID)
-            .forUpdate()
+            .forShare()
             .fetch()
             .associate { requireNotNull(it[INDUSTRIES.CODE]) to requireNotNull(it[INDUSTRIES.ID]) }
+    val primaryId = byCode[selection.primaryCode] ?: return null
     val ids = byCode.values.toSet()
     if (byCode.size != selection.codes.size || (manualCapabilityIndustryId != null && manualCapabilityIndustryId !in ids)) {
         throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
     }
-    return ResolvedRegistrationIndustries(byCode.getValue(selection.primaryCode), ids)
+    return ResolvedRegistrationIndustries(primaryId, ids)
 }

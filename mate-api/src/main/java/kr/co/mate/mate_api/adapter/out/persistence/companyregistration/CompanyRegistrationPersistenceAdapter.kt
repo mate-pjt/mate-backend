@@ -966,7 +966,7 @@ class CompanyRegistrationPersistenceAdapter(
     }
 
     /**
-     * proposal 저장 ID와 요청 code row를 ID 순서로 잠근 뒤 Nara echo 또는 사용자 선택을 확정한다.
+     * 신규 회사가 보유 업종 목록을 보내면 사용자가 고른 주력을 우선하고, 생략하면 유효한 나라장터 주력을 유지한다.
      * 수기 시공능력평가 업종도 같은 쿼리에서 함께 잠근다. 등록 transaction이 수기 값 저장까지 이어지므로,
      * 나중에 따로 잠그면 주력·수기 업종이 엇갈린 두 등록이 서로를 기다리는 교착이 생긴다.
      */
@@ -978,7 +978,9 @@ class CompanyRegistrationPersistenceAdapter(
             if (industries.primaryCode != command.requestedPrimaryIndustryCode.value) {
                 abort(CompanyRegistrationPersistenceOutcome.PrimaryIndustryMismatch)
             }
-            val selected = lockRegistrationIndustries(industries, command.manualCapabilityIndustryId)
+            val selected =
+                lockRegistrationIndustries(industries, command.manualCapabilityIndustryId)
+                    ?: abort(CompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive)
             return ResolvedPrimaryIndustry(selected.primaryId, CompanyRegistrationPrimaryIndustrySource.USER_SELECTED, selected.ids)
         }
         var condition: Condition = INDUSTRIES.CODE.eq(command.requestedPrimaryIndustryCode.value)

@@ -660,6 +660,9 @@ class CompanyRegistrationPersistenceAdapterTest {
         assertThat(count("companies")).isZero()
 
         jdbcTemplate.update("UPDATE industries SET is_active = false WHERE id = ?", mismatchFixture.primaryIndustryId)
+        val inactive = command(mismatchFixture).copy(industries = CompanyRegistrationIndustries.of("4991", listOf("4991", "1440")))
+        assertThat(port.register(inactive)).isEqualTo(CompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive)
+        assertThat(count("companies")).isZero()
         val fallback = port.register(command(mismatchFixture, primaryIndustryCode = "1440"))
 
         assertThat(fallback).isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
@@ -2251,6 +2254,36 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `업종 목록을 보낸 번호 등록과 목록 없이 자동 업종을 수집하는 서류 등록이 서로를 막지 않는다`() {
+        val proposal = insertAcceptedProposal("document-industry@example.invalid", withConnection = false)
+        val secondary = findOrInsertIndustry("4989", "지반조성ㆍ포장공사업")
+        assertThat(secondary).isLessThan(proposal.primaryIndustryId)
+        val connection = insertConnection(proposal.accountId, BUSINESS_NUMBER, proposal.primaryIndustryId)
+        seedSingleNaraObservation(requireNotNull(connection.runId), secondary, "4989", "지반조성포장공사업")
+        val number = prepareNumberRegistration("number-industry@example.invalid", OTHER_BUSINESS_NUMBER)
+        val request = unverifiedCommand(number).copy(industries = CompanyRegistrationIndustries.of("4991", listOf("4989", "4991")))
+
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val registration =
+                TransactionTemplate(transactionManager).execute {
+                    // 기존 등록이 주력을 잡고 번호 등록이 앞선 업종을 잡은 순서에서 자동 수집을 계속한다.
+                    val lockSql = "SELECT id FROM industries WHERE id=? FOR UPDATE"
+                    jdbcTemplate.queryForObject(lockSql, Long::class.java, proposal.primaryIndustryId)
+                    val pending = executor.submit<UnverifiedCompanyRegistrationPersistenceOutcome> { unverifiedPort.register(request) }
+                    assertThat(waitForBlockedDatabaseTransactions(1)).isTrue()
+                    assertThat(port.register(command(proposal))).isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
+                    pending
+                }
+            assertThat(requireNotNull(registration).get(5, TimeUnit.SECONDS))
+                .isInstanceOf(UnverifiedCompanyRegistrationPersistenceOutcome.Registered::class.java)
+            assertThat(count("companies")).isEqualTo(2)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun `번호 등록과 문서 등록이 경합해도 같은 번호의 회사와 구성원은 하나만 남는다`() {
         val numberFixture = prepareNumberRegistration("number-document-race@example.com")
         val proposal = insertAcceptedProposal("document-race@example.com")
@@ -3708,6 +3741,8 @@ class CompanyRegistrationPersistenceAdapterTest {
                 registered.companyId,
             ),
         ).containsExactly("4992", "4991")
+        assertThat(jdbcTemplate.queryForObject("SELECT primary_industry_source FROM company_registration_requests", String::class.java))
+            .isEqualTo("USER_SELECTED")
         assertThat(count("company_industry_provenances")).isEqualTo(1)
         assertThat(count("company_construction_capability_entries")).isEqualTo(1)
     }

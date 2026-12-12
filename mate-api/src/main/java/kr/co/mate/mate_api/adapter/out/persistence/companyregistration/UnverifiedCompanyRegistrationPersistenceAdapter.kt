@@ -82,8 +82,12 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
             abort(UnverifiedCompanyRegistrationPersistenceOutcome.CompanyAlreadyExists)
         }
 
-        // identity 다음에 요청자 connection과 SIGNUP run·steps를 잠가 외부 수집 완료 상태를 다시 확인한다.
-        val selected = command.industries?.let { tx.lockRegistrationIndustries(it, command.manualCapabilityIndustryId) }
+        // 사업자번호 다음에 선택 업종을 ID 순으로 잠그고, 요청자의 연결과 수집 작업을 잠가 완료 여부를 다시 확인한다.
+        val selected =
+            command.industries?.let {
+                tx.lockRegistrationIndustries(it, command.manualCapabilityIndustryId)
+                    ?: abort(UnverifiedCompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive)
+            }
         tx.lockActiveNumberConnection(command.connectionId, command.accountId, businessNumber)
             ?: abort(UnverifiedCompanyRegistrationPersistenceOutcome.NotFound)
         val lockedRun =

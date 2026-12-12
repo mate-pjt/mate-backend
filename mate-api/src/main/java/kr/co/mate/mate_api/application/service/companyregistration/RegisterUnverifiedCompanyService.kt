@@ -94,6 +94,8 @@ class RegisterUnverifiedCompanyService(
                 fail(AccountBusinessConnectionErrorCode.ACCOUNT_ALREADY_HAS_COMPANY)
             UnverifiedCompanyRegistrationPersistenceOutcome.CompanyAlreadyExists ->
                 fail(CompanyRegistrationErrorCode.COMPANY_ALREADY_EXISTS)
+            UnverifiedCompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive ->
+                fail(CompanyRegistrationErrorCode.PRIMARY_INDUSTRY_NOT_AVAILABLE)
             UnverifiedCompanyRegistrationPersistenceOutcome.SignupProfileNotReady,
             UnverifiedCompanyRegistrationPersistenceOutcome.StateConflict,
             -> fail(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)

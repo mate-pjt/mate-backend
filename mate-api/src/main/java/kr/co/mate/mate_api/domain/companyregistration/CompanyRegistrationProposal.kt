@@ -55,7 +55,7 @@ data class CompanyRegistrationPrimaryIndustrySelection(
     val source: CompanyRegistrationPrimaryIndustrySource,
 )
 
-/** 나라장터 매핑값은 그대로 echo하고, 매핑값이 없을 때만 사용자 선택을 허용한다. */
+/** 보유 업종 목록을 생략한 등록에서는 유효한 나라장터 주력이 없을 때만 사용자가 주력을 정한다. */
 sealed interface CompanyRegistrationPrimaryIndustryRequirement {
     /** request의 업종 code를 제안 정책과 대조한다. active row 여부는 persistence transaction에서 별도 확인한다. */
     fun select(requestedIndustryCode: CompanyRegistrationPrimaryIndustryCode): CompanyRegistrationPrimaryIndustrySelection
