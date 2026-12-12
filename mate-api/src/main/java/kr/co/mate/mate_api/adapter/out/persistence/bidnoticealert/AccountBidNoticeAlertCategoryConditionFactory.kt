@@ -20,24 +20,21 @@ class AccountBidNoticeAlertCategoryConditionFactory(
      * @param requestedAt 마감 여부 등 시간 기반 상태를 판정할 단일 기준 시각
      * @return 모든 [AccountBidNoticeAlertCategory]에 대응하는 배타적 조회 조건
      *
-     * 개찰 완료 > 마감·취소 > 정정·재입찰 > 일반 순으로 상위 조건을 먼저 제외하므로 한 공고가 두 count에 포함되지 않는다.
+     * 개찰 완료 > 취소 > 마감 > 정정·재입찰 > 일반 순으로 상위 조건을 먼저 제외하므로 한 공고가 두 count에 포함되지 않는다.
      */
     fun conditions(requestedAt: OffsetDateTime): Map<AccountBidNoticeAlertCategory, Condition> {
         val resultCompleted = progressConditions.resultAvailableCondition()
-        val closedOrCancelled =
-            progressConditions
-                .condition(BidNoticeProgressState.CLOSED, requestedAt)
-                .or(progressConditions.condition(BidNoticeProgressState.CANCELLED, requestedAt))
+        val cancelled = progressConditions.condition(BidNoticeProgressState.CANCELLED, requestedAt)
+        val closed = progressConditions.condition(BidNoticeProgressState.CLOSED, requestedAt)
+        val remaining = resultCompleted.not().and(cancelled.not()).and(closed.not())
         val correctedOrRebid = BID_NOTICES.STATUS.`in`(BidNoticeStatus.MODIFIED.name, BidNoticeStatus.REBID.name)
 
-        val closed = resultCompleted.not().and(closedOrCancelled)
-        val corrected = resultCompleted.not().and(closedOrCancelled.not()).and(correctedOrRebid)
-        val general = resultCompleted.not().and(closedOrCancelled.not()).and(correctedOrRebid.not())
         return linkedMapOf(
-            AccountBidNoticeAlertCategory.GENERAL to general,
-            AccountBidNoticeAlertCategory.CORRECTED to corrected,
+            AccountBidNoticeAlertCategory.GENERAL to remaining.and(correctedOrRebid.not()),
+            AccountBidNoticeAlertCategory.CORRECTED to remaining.and(correctedOrRebid),
             AccountBidNoticeAlertCategory.CLOSED to closed,
             AccountBidNoticeAlertCategory.RESULT_COMPLETED to resultCompleted,
+            AccountBidNoticeAlertCategory.CANCELLED to resultCompleted.not().and(cancelled),
         )
     }
 }
