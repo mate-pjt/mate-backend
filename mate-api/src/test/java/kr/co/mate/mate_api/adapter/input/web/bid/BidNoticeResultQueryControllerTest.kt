@@ -74,6 +74,51 @@ class BidNoticeResultQueryControllerTest {
     }
 
     @Test
+    fun `낙찰 여부는 결과 회차에 표시하고 1순위 참여업체의 사업자번호는 노출하지 않는다`() {
+        val awarded =
+            BidNoticeResultSectionResult.ResultSummary(
+                bidResultId = 8,
+                bidClassificationNo = "2",
+                rebidNo = "001",
+                resultStatus = BidNoticeResultStatus.AWARDED,
+                plannedOpenAt = null,
+                actualOpenAt = null,
+                participantCount = 1,
+                openingResultMessage = null,
+                openingFirstPlace = BidNoticeResultSectionResult.Participant("1", "업체", null, null, null, null, null, true),
+                winner = BidNoticeResultSectionResult.Winner("업체", "1234567890", null, null, null, null, null, null),
+                failing = null,
+                rebid = null,
+                recheck = null,
+            )
+        doAnswer {
+            BidNoticeResultSectionResult(
+                7,
+                null,
+                listOf(awarded, awarded.copy(bidResultId = 9, rebidNo = "000", openingFirstPlace = null)),
+                BidNoticeSectionCollectionState(
+                    BidNoticeSectionCollectionStatus.SUCCEEDED,
+                    BidNoticeSectionCollectionReasonCode.COLLECTION_COMPLETED,
+                    BidNoticeSectionFreshness.CURRENT,
+                    null,
+                    null,
+                    null,
+                ),
+                BidNoticeResultSectionCompleteness.RESULTS_AVAILABLE,
+            )
+        }.`when`(resultUseCase).get(BidNoticeResultPublicQuery(7))
+
+        mockMvc
+            .perform(get("/api/v1/bid-notices/7/bid-results"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.results[0].openingFirstPlaceIsWinner").value(true))
+            .andExpect(jsonPath("$.data.results[0].openingFirstPlace.businessNo").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.data.results[0].openingFirstPlace.isWinner").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.data.results[1].openingFirstPlaceIsWinner").hasJsonPath())
+            .andExpect(jsonPath("$.data.results[1].openingFirstPlaceIsWinner").isEmpty)
+    }
+
+    @Test
     fun `공개 결과 endpoint는 optional 분류 query를 use case에 보존한다`() {
         var query: BidNoticeResultPublicQuery? = null
         val controller =
