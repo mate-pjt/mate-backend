@@ -97,6 +97,9 @@ data class CompanyMembershipRequestRecord(
     val createdAt: OffsetDateTime,
     val updatedAt: OffsetDateTime,
     val completedAt: OffsetDateTime?,
+    /** 신청자에게 보여 주는 회사 요약으로, 회사 측 검토 목록에서는 읽지 않는다. */
+    val maskedRepresentativeName: String? = null,
+    val primaryIndustryName: String? = null,
 )
 
 /** account별 단일 PENDING unique 충돌을 application 오류로 번역하기 위한 경계 예외다. */

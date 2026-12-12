@@ -34,6 +34,7 @@ import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchQuery
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationInsertCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
 import kr.co.mate.mate_api.application.service.companymembership.CompanyMembershipActorLoader
+import kr.co.mate.mate_api.application.service.companymembership.membershiprequest.event.CompanyMembershipApprovalMailRequestedEvent
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.common.vo.Email
@@ -54,6 +55,7 @@ import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipRequestErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
@@ -116,6 +118,7 @@ class CompanyMembershipRequestDecisionService(
     private val notifications: AccountNotificationPort,
     private val clock: Clock,
     private val companies: CompanySearchQueryPort,
+    private val events: ApplicationEventPublisher,
 ) : CompanyMembershipRequestDecisionUseCase {
     private val policy = CompanyMembershipChangePolicy()
     private val roleResolver = CompanyRoleResolver()
@@ -177,7 +180,8 @@ class CompanyMembershipRequestDecisionService(
             stale()
         }
         requests.cancelOtherPending(current.accountId, current.id, now)
-        googleEmail(current.accountId)?.let { email ->
+        val verifiedEmail = googleEmail(current.accountId)
+        verifiedEmail?.let { email ->
             invitations.cancelOtherPending(current.accountId, email.value, null, now)
         }
         notifications.insert(
@@ -189,7 +193,11 @@ class CompanyMembershipRequestDecisionService(
             ),
         )
         val approved = requireNotNull(requests.findById(current.id))
-        return approved.toReviewResult(applicant, googleEmail(current.accountId), actor.capabilities(policy), roleResolver)
+        // 대기 중인 신청을 승인한 한 건만 발행하고, 소속과 앱 알림이 함께 커밋된 뒤 발송한다.
+        verifiedEmail?.let { email ->
+            events.publishEvent(CompanyMembershipApprovalMailRequestedEvent(approved.id, email, approved.companyName))
+        }
+        return approved.toReviewResult(applicant, verifiedEmail, actor.capabilities(policy), roleResolver)
     }
 
     @Transactional
