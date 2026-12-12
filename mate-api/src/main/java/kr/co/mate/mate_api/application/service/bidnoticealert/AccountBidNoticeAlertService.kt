@@ -219,7 +219,7 @@ class AccountBidNoticeAlertService(
         )
 
     private fun AccountBidNoticeAlertCategoryCountsReadModel.toResult() =
-        AccountBidNoticeAlertCategoryCountsResult(total, general, corrected, closed, resultCompleted)
+        AccountBidNoticeAlertCategoryCountsResult(total, general, corrected, closed, resultCompleted, cancelled)
 
     private companion object {
         /** 한 번의 선택 해제 요청에서 받을 수 있는 공고 ID 수의 상한 */
