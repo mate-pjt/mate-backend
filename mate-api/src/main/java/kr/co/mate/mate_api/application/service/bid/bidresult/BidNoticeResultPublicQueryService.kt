@@ -298,6 +298,7 @@ class BidNoticeResultPublicQueryService(
             bidRate = bidRate,
             bidAmount = bidAmount,
             resultRemark = resultRemark,
+            isWinner = isWinner,
         )
 
     private fun BidNoticeResultSectionReadModel.Winner.toResult() =

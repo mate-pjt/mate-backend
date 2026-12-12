@@ -41,6 +41,8 @@ data class BidNoticeResultSectionResponse(
         val participantCount: Int?,
         val openingResultMessage: String?,
         val openingFirstPlace: Participant?,
+        /** 1순위 업체가 낙찰됐으면 true, 다른 업체가 낙찰됐으면 false, 미확정이거나 비교할 수 없으면 null이다. */
+        val openingFirstPlaceIsWinner: Boolean?,
         val winner: Winner?,
         val failing: Failing?,
         val rebid: Rebid?,
@@ -137,6 +139,7 @@ fun BidNoticeResultSectionResult.toResponse() =
                     participantCount = it.participantCount,
                     openingResultMessage = it.openingResultMessage,
                     openingFirstPlace = it.openingFirstPlace?.toResponse(),
+                    openingFirstPlaceIsWinner = it.openingFirstPlace?.isWinner,
                     winner = it.winner?.toResponse(),
                     failing = it.failing?.let { failing -> BidNoticeResultSectionResponse.Failing(failing.reason) },
                     rebid = it.rebid?.toResponse(),
