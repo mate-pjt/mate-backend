@@ -18,6 +18,8 @@ fun interface CompanyMembershipRequestReviewDetailUseCase {
 interface CompanyMembershipRequestDecisionUseCase {
     /**
      * 현재 가입 가능한 회사에만 실제 소속을 추가하고 신청과 알림을 함께 확정한다.
+     * 승인 시점에 신청자의 Google 인증 이메일이 있으면 커밋 후 안내를 한 번 시도한다.
+     * 발송 실패는 승인에 영향을 주지 않으며 이미 처리한 신청을 다시 승인해도 메일을 보내지 않는다.
      * @param command 검토자, 신청 revision, 확정할 직급과 권한
      * @return 실제 소속이 반영된 신청 결과
      * @throws kr.co.mate.mate_api.global.exception.MateException 권한·신청·소속 충돌 또는 인증 회사 생성으로 가입 대상에서 제외되면 실패한다.

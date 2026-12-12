@@ -34,6 +34,7 @@ class CompanySearchService(
                         row.businessNumber,
                         row.baseAddress,
                         row.verificationStatus,
+                        row.maskedRepresentativeName,
                     )
                 },
             page = query.page,

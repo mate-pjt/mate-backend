@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchPageR
 import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchQueryPort
 import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchRowReadModel
 import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchType
+import kr.co.mate.mate_api.domain.companyprofile.maskCompanyRepresentativeName
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -15,13 +16,17 @@ import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 
-/** 공개 회사 필드만 읽고 검색 관련도·인증 여부·ID 순서로 안정적인 page를 만든다. */
+/** 대표자 이름을 가린 회사 요약을 검색 관련도·인증 여부·ID 순서로 반환한다. */
 @Repository
 class CompanySearchPersistenceAdapter(
     private val dsl: DSLContext,
 ) : CompanySearchQueryPort {
+    // 회사명은 띄어쓰기와 대소문자를 무시해 검색하고, 같은 기준으로 일치도와 전체 건수를 계산한다.
+    private val searchableCompanyName =
+        DSL.field("regexp_replace(lower({0}), '[[:space:]]+', '', 'g')", String::class.java, COMPANIES.COMPANY_NAME)
+
     override fun findPage(query: CompanySearchPageQuery): CompanySearchPageReadModel {
-        val normalizedName = query.value.lowercase()
+        val normalizedName = query.value.filterNot(Char::isWhitespace).lowercase()
         val condition = searchCondition(query, normalizedName).and(joinableCondition())
         val relevance =
             when (query.type) {
@@ -29,8 +34,8 @@ class CompanySearchPersistenceAdapter(
                 CompanySearchType.COMPANY_NAME ->
                     DSL
                         .case_()
-                        .`when`(DSL.lower(COMPANIES.COMPANY_NAME).eq(normalizedName), 0)
-                        .`when`(DSL.lower(COMPANIES.COMPANY_NAME).startsWith(normalizedName), 1)
+                        .`when`(searchableCompanyName.eq(normalizedName), 0)
+                        .`when`(searchableCompanyName.startsWith(normalizedName), 1)
                         .otherwise(2)
             }
         val verifiedFirst =
@@ -46,12 +51,13 @@ class CompanySearchPersistenceAdapter(
                     COMPANIES.BUSINESS_NUMBER,
                     COMPANIES.BASE_ADDRESS,
                     COMPANIES.VERIFICATION_STATUS,
+                    COMPANIES.REPRESENTATIVE_NAME,
                 ).from(COMPANIES)
                 .where(condition)
                 .orderBy(listOfNotNull(relevance?.asc(), verifiedFirst.asc(), COMPANIES.ID.asc()))
                 .limit(query.size)
                 .offset(query.offset)
-                .fetch(::toReadModel)
+                .fetch { toReadModel(it, primaryIndustryName = null) }
         val total =
             dsl
                 .selectCount()
@@ -69,10 +75,12 @@ class CompanySearchPersistenceAdapter(
                 COMPANIES.BUSINESS_NUMBER,
                 COMPANIES.BASE_ADDRESS,
                 COMPANIES.VERIFICATION_STATUS,
+                COMPANIES.REPRESENTATIVE_NAME,
+                membershipPrimaryIndustryName,
             ).from(COMPANIES)
             .where(COMPANIES.ID.eq(companyId))
             .and(joinableCondition())
-            .fetchOne(::toReadModel)
+            .fetchOne { toReadModel(it, it[membershipPrimaryIndustryName]) }
 
     /** 검색 content/count와 직접 가입 확인에 같은 활성 인증 회사 제외 조건을 적용한다. */
     private fun joinableCondition(): Condition {
@@ -97,10 +105,14 @@ class CompanySearchPersistenceAdapter(
     ): Condition =
         when (query.type) {
             CompanySearchType.BUSINESS_NUMBER -> COMPANIES.BUSINESS_NUMBER.eq(query.value)
-            CompanySearchType.COMPANY_NAME -> DSL.lower(COMPANIES.COMPANY_NAME).contains(normalizedName)
+            CompanySearchType.COMPANY_NAME -> searchableCompanyName.contains(normalizedName)
         }
 
-    private fun toReadModel(record: Record): CompanySearchRowReadModel =
+    /** 목록에서는 업종을 조회하지 않고, 신청할 회사 한 곳을 확인할 때만 현재 대표 업종을 포함한다. */
+    private fun toReadModel(
+        record: Record,
+        primaryIndustryName: String?,
+    ): CompanySearchRowReadModel =
         try {
             CompanySearchRowReadModel(
                 companyId = requireNotNull(record[COMPANIES.ID]),
@@ -108,6 +120,8 @@ class CompanySearchPersistenceAdapter(
                 businessNumber = requireNotNull(record[COMPANIES.BUSINESS_NUMBER]),
                 baseAddress = record[COMPANIES.BASE_ADDRESS],
                 verificationStatus = CompanyVerificationStatus.valueOf(requireNotNull(record[COMPANIES.VERIFICATION_STATUS])),
+                maskedRepresentativeName = maskCompanyRepresentativeName(record[COMPANIES.REPRESENTATIVE_NAME]),
+                primaryIndustryName = primaryIndustryName,
             )
         } catch (exception: Exception) {
             val failure = MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "저장된 회사 검색 정보가 계약과 일치하지 않습니다.")

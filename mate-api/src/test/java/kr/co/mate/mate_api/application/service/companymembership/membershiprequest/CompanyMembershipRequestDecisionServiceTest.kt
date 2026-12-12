@@ -3,9 +3,11 @@ package kr.co.mate.mate_api.application.service.companymembership.membershiprequ
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationContext
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.membershiprequest.ApproveCompanyMembershipRequestCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.membershiprequest.RejectCompanyMembershipRequestCommand
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityPort
+import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyPositionPort
@@ -14,6 +16,7 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvi
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestApproveCommand
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestPort
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestRecord
+import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestRejectCommand
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyPositionRecord
 import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchQueryPort
@@ -21,7 +24,10 @@ import kr.co.mate.mate_api.application.port.out.companysearch.CompanySearchRowRe
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationInsertCommand
 import kr.co.mate.mate_api.application.port.out.notification.AccountNotificationPort
 import kr.co.mate.mate_api.application.service.companymembership.CompanyMembershipActorLoader
+import kr.co.mate.mate_api.application.service.companymembership.membershiprequest.event.CompanyMembershipApprovalMailRequestedEvent
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
+import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
+import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipRequestStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
@@ -36,6 +42,7 @@ import kr.co.mate.mate_api.global.exception.CompanyMembershipRequestErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.mockito.ArgumentCaptor
@@ -45,6 +52,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import org.springframework.context.ApplicationEventPublisher
 import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -63,6 +71,7 @@ class CompanyMembershipRequestDecisionServiceTest {
     private lateinit var notifications: AccountNotificationPort
     private lateinit var companies: CompanySearchQueryPort
     private lateinit var service: CompanyMembershipRequestDecisionService
+    private val events = mutableListOf<Any>()
 
     @BeforeEach
     fun setUp() {
@@ -94,6 +103,7 @@ class CompanyMembershipRequestDecisionServiceTest {
                 notifications,
                 CLOCK,
                 companies,
+                ApplicationEventPublisher { event -> events += event },
             )
     }
 
@@ -125,17 +135,71 @@ class CompanyMembershipRequestDecisionServiceTest {
         assertThat(requireNotNull(capturedNotification).accountIds).containsExactly(APPLICANT_ACCOUNT_ID)
         assertThat(requireNotNull(capturedNotification).type)
             .isEqualTo(AccountNotificationType.COMPANY_MEMBERSHIP_REQUEST_APPROVED)
+        // 계정의 연락용 이메일만 남았다면 앱 알림은 유지하고 승인 메일은 발행하지 않는다.
+        assertThat(events).isEmpty()
+    }
+
+    @Test
+    @DisplayName("승인 시 신청자의 Google 인증 주소로만 한 번 요청하고 같은 버전의 재승인은 발송하지 않는다")
+    fun approve_repeatedDecision_requestsMailOnceForVerifiedApplicant() {
+        val approved = approvedRequest()
+        givenLockedApproval(request(), approved, membership(ACTOR_ACCOUNT_ID, admin()))
+        givenVerifiedApplicant()
+        `when`(positions.findActiveById(COMPANY_ID, POSITION_ID)).thenReturn(position())
+        `when`(membershipTransactions.insert(anyMembershipInsert())).thenReturn(applicantMembership(viewer()))
+        `when`(requests.approve(anyApprove())).thenReturn(true)
+
+        val result = service.approve(approvalCommand())
+        `when`(requests.findByIdForUpdate(REQUEST_ID)).thenReturn(approved)
+        val duplicate = assertThrows<MateException> { service.approve(approvalCommand()) }
+
+        assertThat(duplicate.errorCode).isEqualTo(CompanyMembershipRequestErrorCode.STALE_REQUEST_VERSION)
+        val event = events.single() as CompanyMembershipApprovalMailRequestedEvent
+        assertThat(event.requestId).isEqualTo(REQUEST_ID)
+        assertThat(event.recipient).isEqualTo(GOOGLE_EMAIL).isEqualTo(result.googleVerifiedEmail)
+        assertThat(event.companyName).isEqualTo(approved.companyName)
+        verify(notifications).insert(anyNotificationInsert())
+    }
+
+    @Test
+    @DisplayName("취소된 신청의 승인은 실패하고 메일을 요청하지 않는다")
+    fun approve_canceledRequest_doesNotRequestMail() {
+        val canceled = request().copy(status = CompanyMembershipRequestStatus.CANCELED)
+        givenLockedApproval(canceled, canceled, membership(ACTOR_ACCOUNT_ID, admin()))
+        givenVerifiedApplicant()
+
+        val error = assertThrows<MateException> { service.approve(approvalCommand()) }
+
+        assertThat(error.errorCode).isEqualTo(CompanyMembershipRequestErrorCode.REQUEST_STATE_CONFLICT)
+        assertThat(events).isEmpty()
+    }
+
+    @Test
+    @DisplayName("거절 시 앱 알림만 저장하고 승인 메일은 요청하지 않는다")
+    fun reject_verifiedApplicant_doesNotRequestMail() {
+        val reason = "신청 정보 확인 필요"
+        val rejected = request().copy(status = CompanyMembershipRequestStatus.REJECTED, rejectionReason = reason)
+        givenLockedApproval(request(), rejected, membership(ACTOR_ACCOUNT_ID, admin()))
+        givenVerifiedApplicant()
+        `when`(requests.reject(CompanyMembershipRequestRejectCommand(REQUEST_ID, 1L, ACTOR_ACCOUNT_ID, reason, NOW))).thenReturn(true)
+
+        service.reject(RejectCompanyMembershipRequestCommand(ACTOR_ACCOUNT_ID, COMPANY_ID, REQUEST_ID, 1L, reason))
+
+        verify(notifications).insert(anyNotificationInsert())
+        assertThat(events).isEmpty()
     }
 
     @Test
     fun `representative request can be changed to normal only by a full admin`() {
         val pending = request(requestedRepresentative = true)
         givenLockedApproval(pending, pending, membership(ACTOR_ACCOUNT_ID, delegatedReviewer()))
+        givenVerifiedApplicant()
 
         val error = assertThrows<MateException> { service.approve(approvalCommand()) }
 
         assertThat(error.errorCode).isEqualTo(CompanyMembershipRequestErrorCode.REPRESENTATIVE_APPROVAL_FORBIDDEN)
         assertThat(error.message).contains("대표자 승인 권한이 없습니다.")
+        assertThat(events).isEmpty()
         verify(membershipTransactions, never()).insert(anyMembershipInsert())
     }
 
@@ -178,6 +242,21 @@ class CompanyMembershipRequestDecisionServiceTest {
 
         assertThat(error.errorCode).isEqualTo(CompanyMembershipRequestErrorCode.REPRESENTATIVE_ALREADY_EXISTS)
         verify(membershipTransactions, never()).insert(anyMembershipInsert())
+    }
+
+    private fun givenVerifiedApplicant() {
+        val identity =
+            SocialIdentityRecord(
+                1L,
+                APPLICANT_ACCOUNT_ID,
+                SocialAuthProvider.GOOGLE,
+                SocialSubject.of("applicant"),
+                NOW,
+                NOW,
+                GOOGLE_EMAIL,
+                NOW,
+            )
+        `when`(identities.findByAccountIdAndProvider(APPLICANT_ACCOUNT_ID, SocialAuthProvider.GOOGLE)).thenReturn(identity)
     }
 
     private fun givenLockedApproval(
@@ -337,6 +416,7 @@ class CompanyMembershipRequestDecisionServiceTest {
         const val REQUEST_ID = 50L
         const val ACTOR_MEMBERSHIP_ID = 60L
         const val MEMBERSHIP_ID = 70L
+        val GOOGLE_EMAIL = Email.of("applicant@example.invalid")
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-08-26T00:00:00Z")
         val CLOCK: Clock = Clock.fixed(Instant.parse("2026-08-26T00:00:00Z"), ZoneOffset.UTC)
     }

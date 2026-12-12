@@ -71,6 +71,7 @@ class CompanySearchServiceTest {
                         "3058178663",
                         "서울특별시",
                         CompanyVerificationStatus.VERIFIED,
+                        maskedRepresentativeName = "김*찬",
                     ),
                 ),
                 51L,
@@ -83,6 +84,7 @@ class CompanySearchServiceTest {
         assertThat(result.content.single().businessNumber).isEqualTo("3058178663")
         assertThat(result.content.single().baseAddress).isEqualTo("서울특별시")
         assertThat(result.content.single().verificationStatus).isEqualTo(CompanyVerificationStatus.VERIFIED)
+        assertThat(result.content.single().maskedRepresentativeName).isEqualTo("김*찬")
         assertThat(result.page).isEqualTo(1)
         assertThat(result.totalElements).isEqualTo(51L)
     }
