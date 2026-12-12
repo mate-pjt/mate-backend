@@ -37,8 +37,13 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -67,6 +72,9 @@ class CompanyDocumentDeletionPersistenceAdapterTest {
 
     @Autowired
     private lateinit var jdbc: JdbcTemplate
+
+    @Autowired
+    private lateinit var transactionManager: PlatformTransactionManager
 
     @BeforeEach
     fun setUp() {
@@ -171,6 +179,86 @@ class CompanyDocumentDeletionPersistenceAdapterTest {
     }
 
     @Test
+    fun `교체 승인이 서류를 잠근 동안 삭제가 회사와 사업자 잠금을 선점하지 않는다`() {
+        val (fixture, admin) = verifiedFixture()
+        createCandidate(fixture.document, admin)
+        val command = DeleteCompanyDocumentPersistenceCommand(admin, fixture.document.documentId)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future =
+                TransactionTemplate(transactionManager).execute {
+                    jdbc.queryForMap("SELECT id FROM company_documents WHERE id=? FOR UPDATE", command.documentId)
+                    val deletion = executor.submit<CompanyDocumentDeletionOutcome> { deletionPort.delete(command) }
+                    awaitDeletion(deletion)
+                    // 교체 승인과 같은 순서로 회사와 사업자를 기다리지 않고 잠글 수 있어야 한다.
+                    jdbc.queryForMap("SELECT id FROM companies WHERE id=? FOR UPDATE NOWAIT", fixture.companyId)
+                    lockBusinessIdentity(fixture.companyId)
+                    deletion
+                }
+            val outcome = requireNotNull(future).get(10, TimeUnit.SECONDS)
+            assertThat((outcome as CompanyDocumentDeletionOutcome.Deleted).verificationRevoked).isTrue()
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `통합 확정이 회사를 잠근 동안 삭제가 사업자를 선점하지 않고 심사 상태를 다시 확인한다`() {
+        val (fixture, admin) = verifiedFixture()
+        val command = DeleteCompanyDocumentPersistenceCommand(admin, fixture.document.documentId)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future =
+                TransactionTemplate(transactionManager).execute {
+                    jdbc.queryForMap("SELECT id FROM companies WHERE id=? FOR UPDATE", fixture.companyId)
+                    val deletion = executor.submit<MateException> { assertThrows<MateException> { deletionPort.delete(command) } }
+                    awaitDeletion(deletion)
+                    lockBusinessIdentity(fixture.companyId)
+                    startMerge(fixture.companyId, admin)
+                    deletion
+                }
+            val failure = requireNotNull(future).get(10, TimeUnit.SECONDS)
+            assertThat(failure.errorCode).isEqualTo(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED)
+            assertThat(documentStatus(command.documentId)).isEqualTo("ACTIVE")
+            assertThat(currentEvidence(fixture.companyId)).isEqualTo(fixture.document.versionId)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `다른 등록이 사업자를 먼저 잠그면 인증 근거 삭제는 충돌을 알리고 원본을 보존한다`() {
+        val (fixture, admin) = verifiedFixture()
+        val command = DeleteCompanyDocumentPersistenceCommand(admin, fixture.document.documentId)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            TransactionTemplate(transactionManager).executeWithoutResult {
+                lockBusinessIdentity(fixture.companyId)
+                val deletion = executor.submit<MateException> { assertThrows<MateException> { deletionPort.delete(command) } }
+                assertThat(deletion.get(10, TimeUnit.SECONDS).errorCode).isEqualTo(GlobalErrorCode.RESOURCE_CONFLICT)
+            }
+            assertThat(documentStatus(command.documentId)).isEqualTo("ACTIVE")
+            assertThat(currentEvidence(fixture.companyId)).isEqualTo(fixture.document.versionId)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    private fun lockBusinessIdentity(companyId: Long) {
+        jdbc.queryForMap("SELECT business_number FROM business_identities WHERE verified_company_id=? FOR UPDATE NOWAIT", companyId)
+    }
+
+    private fun awaitDeletion(deletion: Future<*>) {
+        val sql = "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+        while (!deletion.isDone && System.nanoTime() < deadline) {
+            if (jdbc.queryForObject(sql, Boolean::class.java) == true) return
+            Thread.sleep(20)
+        }
+        error("삭제가 선행 작업을 기다리지 않았습니다.")
+    }
+
+    @Test
     fun `표시 중인 교체 후보와 다른 판본이 인증 근거여도 서류 전체 삭제로 인증만 해제한다`() {
         val (fixture, admin) = verifiedFixture()
         val candidate = createCandidate(fixture.document, admin)
@@ -247,20 +335,7 @@ class CompanyDocumentDeletionPersistenceAdapterTest {
     @Test
     fun `통합 검토가 끝나지 않으면 인증 근거와 서류를 함께 유지한다`() {
         val (fixture, admin) = verifiedFixture()
-        jdbc.update(
-            """
-            INSERT INTO company_merge_cases(
-                business_number,type,status,verified_company_id,source_company_id,initiated_by_account_id,
-                initiator_membership_id,revision,review_requested_by_account_id,review_requested_by_membership_id,
-                review_requested_at,manual_settings_decision,created_at,updated_at
-            )
-            SELECT c.business_number,'IN_PLACE_MEMBER_REVIEW','REVIEW_PENDING',c.id,c.id,m.account_id,
-                   m.id,1,m.account_id,m.id,now(),'NOT_APPLICABLE',now(),now()
-            FROM companies c JOIN company_memberships m ON m.company_id=c.id WHERE c.id=? AND m.account_id=?
-            """.trimIndent(),
-            fixture.companyId,
-            admin,
-        )
+        startMerge(fixture.companyId, admin)
         val command = DeleteCompanyDocumentPersistenceCommand(admin, fixture.document.documentId)
         val error = assertThrows<MateException> { deletionPort.delete(command) }
         assertThat(error.errorCode).isEqualTo(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED)
@@ -306,6 +381,26 @@ class CompanyDocumentDeletionPersistenceAdapterTest {
                 replacementCommand(current, ownerId, NOW.plusMinutes(4)),
             ),
         ).isEqualTo(CompanyDocumentReplacementOutcome.NotFound)
+    }
+
+    private fun startMerge(
+        companyId: Long,
+        admin: Long,
+    ) {
+        jdbc.update(
+            """
+            INSERT INTO company_merge_cases(
+                business_number,type,status,verified_company_id,source_company_id,initiated_by_account_id,
+                initiator_membership_id,revision,review_requested_by_account_id,review_requested_by_membership_id,
+                review_requested_at,manual_settings_decision,created_at,updated_at
+            )
+            SELECT c.business_number,'IN_PLACE_MEMBER_REVIEW','REVIEW_PENDING',c.id,c.id,m.account_id,
+                   m.id,1,m.account_id,m.id,now(),'NOT_APPLICABLE',now(),now()
+            FROM companies c JOIN company_memberships m ON m.company_id=c.id WHERE c.id=? AND m.account_id=?
+            """.trimIndent(),
+            companyId,
+            admin,
+        )
     }
 
     private fun verifiedFixture(): Pair<AttachedFixture, Long> {

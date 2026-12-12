@@ -42,6 +42,7 @@ data class CurrentCompanyRegistrationContextReadModel(
     val businessNumber: BusinessNumber,
     val verificationStatus: CompanyVerificationStatus,
     val canManageVerification: Boolean,
+    val hasRegistrationHistory: Boolean,
 ) {
     override fun toString(): String = "CurrentCompanyRegistrationContextReadModel(companyId=$companyId, values=[REDACTED])"
 }

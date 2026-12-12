@@ -290,6 +290,9 @@ class CompanyRegistrationPersistenceAdapter(
             if (correctionChoice != null) abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceNotAllowed)
             return null
         }
+        if (tx.hasRegistrationHistory(current.companyId)) {
+            abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict)
+        }
         if (correctionChoice == null) {
             abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceRequired)
         }

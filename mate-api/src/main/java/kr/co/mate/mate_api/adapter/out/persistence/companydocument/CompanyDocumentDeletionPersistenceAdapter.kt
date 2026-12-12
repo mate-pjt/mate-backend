@@ -33,21 +33,6 @@ class CompanyDocumentDeletionPersistenceAdapter(
         try {
             dsl.transactionResult { configuration ->
                 val tx = DSL.using(configuration)
-                val hint =
-                    tx
-                        .select(COMPANY_DOCUMENTS.COMPANY_ID, COMPANIES.BUSINESS_NUMBER)
-                        .from(COMPANY_DOCUMENTS)
-                        .leftJoin(COMPANIES)
-                        .on(COMPANIES.ID.eq(COMPANY_DOCUMENTS.COMPANY_ID))
-                        .where(COMPANY_DOCUMENTS.ID.eq(command.documentId))
-                        .and(deletionAuthorization(command.accountId))
-                        .fetchOne()
-                        ?: return@transactionResult CompanyDocumentDeletionOutcome.NotFound
-                val companyId = hint[COMPANY_DOCUMENTS.COMPANY_ID]
-                if (companyId != null) {
-                    val number = required(hint[COMPANIES.BUSINESS_NUMBER], "귀속 회사의 사업자번호가 없습니다.")
-                    tx.lockCompany(companyId, number)
-                }
                 val document =
                     tx
                         .select(
@@ -62,7 +47,13 @@ class CompanyDocumentDeletionPersistenceAdapter(
                         .fetchOne()
                         ?: return@transactionResult CompanyDocumentDeletionOutcome.NotFound
 
-                if (document[COMPANY_DOCUMENTS.COMPANY_ID] != companyId) conflict()
+                val companyId = document[COMPANY_DOCUMENTS.COMPANY_ID]
+                if (companyId != null) {
+                    tx.lockCompany(companyId)
+                    // 회사 잠금을 기다리는 동안 소속 또는 문서관리 권한이 바뀔 수 있다.
+                    val authorized = COMPANY_DOCUMENTS.ID.eq(command.documentId).and(deletionAuthorization(command.accountId))
+                    if (!tx.fetchExists(COMPANY_DOCUMENTS, authorized)) return@transactionResult CompanyDocumentDeletionOutcome.NotFound
+                }
                 when (document[COMPANY_DOCUMENTS.STATUS]) {
                     DELETED_STATUS ->
                         CompanyDocumentDeletionOutcome.Deleted(
@@ -77,24 +68,17 @@ class CompanyDocumentDeletionPersistenceAdapter(
                 }
             }
         } catch (error: DataAccessException) {
-            if ((error.mostSpecificCause as? SQLException)?.sqlState == "23505") conflict()
+            when ((error.mostSpecificCause as? SQLException)?.sqlState) {
+                "23505", "55P03" -> conflict()
+            }
             throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR)
         }
 
-    /** 회사 인증과 같은 잠금 순서를 지킨다. 문서 잠금 후에는 귀속 회사와 현재 권한을 다시 확인한다. */
-    private fun DSLContext.lockCompany(
-        companyId: Long,
-        businessNumber: String,
-    ) {
-        select(BUSINESS_IDENTITIES.BUSINESS_NUMBER)
-            .from(BUSINESS_IDENTITIES)
-            .where(BUSINESS_IDENTITIES.BUSINESS_NUMBER.eq(businessNumber))
-            .forUpdate()
-            .fetchOne()
+    /** 교체 승인처럼 서류 다음에 회사를 잠근다. 통합 확정도 회사부터 잠근 뒤 사업자 연결을 갱신한다. */
+    private fun DSLContext.lockCompany(companyId: Long) {
         select(COMPANIES.ID)
             .from(COMPANIES)
             .where(COMPANIES.ID.eq(companyId))
-            .and(COMPANIES.BUSINESS_NUMBER.eq(businessNumber))
             .and(COMPANIES.DELETED_AT.isNull)
             .forUpdate()
             .fetchOne()
@@ -116,6 +100,13 @@ class CompanyDocumentDeletionPersistenceAdapter(
                 .fetchOne() ?: return false
         val number = required(evidence[COMPANIES.BUSINESS_NUMBER], "인증 회사의 사업자번호가 없습니다.")
         val version = required(evidence[COMPANIES.VERIFIED_BY_DOCUMENT_VERSION_ID], "회사 인증 판본이 없습니다.")
+        // 신규 등록은 사업자를 먼저 잠근다. 서로 기다리는 대신 삭제를 충돌로 돌려보낸다.
+        select(BUSINESS_IDENTITIES.BUSINESS_NUMBER)
+            .from(BUSINESS_IDENTITIES)
+            .where(BUSINESS_IDENTITIES.BUSINESS_NUMBER.eq(number))
+            .forUpdate()
+            .noWait()
+            .fetchOne() ?: conflict()
         checkRevocationAllowed(companyId, number)
 
         // 기존 회사와 입력값을 보존한다. 다음 인증도 같은 회사를 찾도록 번호 연결을 미인증 참조로 전환한다.
