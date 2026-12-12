@@ -143,6 +143,23 @@ class UnverifiedCompanyRegistrationControllerTest {
         verifyNoInteractions(registerUseCase)
     }
 
+    @Test
+    fun `평가액 없이 대표 면허 미보유를 답해도 금액 없는 수기 답변 그대로 전달한다`() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+        var received: RegisterUnverifiedCompanyCommand? = null
+        doAnswer { invocation ->
+            received = invocation.getArgument(0)
+            RegisteredUnverifiedCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyVerificationStatus.UNVERIFIED, 33L, "대표자", true)
+        }.`when`(registerUseCase).register(anyRegisterCommand())
+        val body = """{"connectionId":"$CONNECTION_ID","representative":true,"manualProfile":{"representativeLicense":false}}"""
+
+        mockMvc.perform(authorizedPost(body)).andExpect(status().isCreated)
+
+        val manual = requireNotNull(received?.manualProfile)
+        assertThat(manual.representativeLicense).isFalse()
+        assertThat(manual.constructionCapability).isNull()
+    }
+
     private fun authorizedPost(body: String) =
         post(PATH)
             .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")

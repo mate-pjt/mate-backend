@@ -325,6 +325,22 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `증명서 등록에 대표 면허만 답하면 평가액을 만들지 않고 회사에 보유 여부를 기록한다`() {
+        val fixture = insertAcceptedProposal("license@example.com")
+        val manual = CompanyRegistrationManualProfile(null, emptyMap(), representativeLicense = true)
+        val result = verifiedUseCase.register(verifiedUseCaseCommand(fixture, manual))
+
+        assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT registration_representative_license FROM companies WHERE id = ?",
+                Boolean::class.java,
+                result.companyId,
+            ),
+        ).isTrue()
+        assertThat(count("company_construction_capability_entries")).isZero()
+    }
+
+    @Test
     fun `증명서 등록에 함께 온 수기 실적과 인증은 새 회사와 같은 transaction에서 저장된다`() {
         val fixture = insertAcceptedProposal("manual-profile@example.com")
 

@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasicProfileCommand
+import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasicProfileUseCase
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyCommand
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyUseCase
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnverifiedCompanyPersistenceCommand
@@ -15,6 +17,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualC
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -48,6 +51,9 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
 
     @Autowired
     private lateinit var registerUseCase: RegisterUnverifiedCompanyUseCase
+
+    @Autowired
+    private lateinit var basicProfile: GetCompanyBasicProfileUseCase
 
     private val digester = CompanyOnboardingRequestDigester()
 
@@ -265,6 +271,23 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
         assertThat(count("companies")).isEqualTo(1)
         assertThat(count("company_memberships")).isEqualTo(1)
         assertThat(count("unverified_company_registration_requests")).isEqualTo(1)
+    }
+
+    @Test
+    fun `번호 등록에서 미보유 답변을 재조회하고 같은 키로 다른 답변을 보내면 충돌한다`() {
+        val fixture = insertFixture("license@example.com", BUSINESS_NUMBER, "테스트 회사")
+        val manual = CompanyRegistrationManualProfile(null, emptyMap(), representativeLicense = false)
+        val command = useCaseCommand(fixture, manual)
+        val registered = registerUseCase.register(command)
+
+        assertThat(registerUseCase.register(command)).isEqualTo(registered)
+        assertThatThrownBy { registerUseCase.register(command.copy(manualProfile = manual.copy(representativeLicense = true))) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyRegistrationErrorCode.IDEMPOTENCY_CONFLICT)
+            }
+        val profile = basicProfile.get(GetCompanyBasicProfileCommand(fixture.accountId, registered.companyId))
+        assertThat(profile.registrationRepresentativeLicense).isFalse()
+        assertThat(count("company_construction_capability_entries")).isZero()
     }
 
     @Test

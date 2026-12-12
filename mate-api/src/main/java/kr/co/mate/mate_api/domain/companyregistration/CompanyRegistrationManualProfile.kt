@@ -4,16 +4,18 @@ import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertif
 import java.math.BigDecimal
 
 /**
- * 가입 중 공개 실적 조회가 실패해 사용자가 직접 입력한 시공능력평가·공공 인증 값이다.
+ * 가입 중 직접 입력한 시공능력평가·대표 면허·공공 인증 값이다.
  * 회사 등록과 같은 transaction에서 기존 수기 저장 규칙으로 저장하며, 값 검증도 그 규칙이 맡는다.
  * 문자열 표현에서는 금액과 인증 값을 숨긴다.
  *
  * @property constructionCapability 직접 입력한 시공능력평가 한 건. null이면 평가액을 저장하지 않는다.
+ * @property representativeLicense 시공능력평가액 없이 별도로 답한 대표 면허 보유 여부. 미응답은 null이다.
  * @property publicCertifications 직접 입력한 인증 종류별 값. true=YES, false=NO, null=UNKNOWN이며 넣은 종류만 저장한다.
  */
 data class CompanyRegistrationManualProfile(
     val constructionCapability: CompanyRegistrationManualCapability?,
     val publicCertifications: Map<ProcurementCompanyCertificationType, Boolean?>,
+    val representativeLicense: Boolean? = null,
 ) {
     /**
      * 같은 멱등 key의 재요청이 같은 수기 값인지 비교할 문자열 목록을 만든다.
@@ -33,6 +35,11 @@ data class CompanyRegistrationManualProfile(
                 add(capability.amountKrw.stripTrailingZeros().toPlainString())
                 add(capability.assessmentYear?.toString())
                 add(capability.representativeLicense?.toString())
+            }
+            // 미응답은 기존 요청과 같은 digest를 유지하고, 명시적인 미보유(false)는 별도 답변으로 비교한다.
+            representativeLicense?.let {
+                add("representative-license")
+                add(it.toString())
             }
             publicCertifications.toSortedMap().forEach { (type, value) ->
                 add(type.name)

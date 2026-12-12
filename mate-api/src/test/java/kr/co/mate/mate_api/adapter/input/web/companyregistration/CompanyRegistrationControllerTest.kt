@@ -308,6 +308,20 @@ class CompanyRegistrationControllerTest {
         verifyNoInteractions(registerUseCase)
     }
 
+    @Test
+    fun `평가액과 별도 대표 면허 답변을 함께 보내면 등록 전에 거부한다`() {
+        givenAuthentication()
+        val body =
+            manualRequest("1500000000").replace(
+                """"constructionCapability":""",
+                """"representativeLicense":false,"constructionCapability":""",
+            )
+
+        mockMvc.perform(authorizedPost(body)).andExpect(status().isBadRequest)
+
+        verifyNoInteractions(registerUseCase)
+    }
+
     private fun authorizedPost(body: String) =
         post(PATH)
             .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")

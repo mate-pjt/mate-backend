@@ -28,6 +28,8 @@ data class CompanyBasicProfileReadModel(
     val primaryIndustry: CompanyBasicProfilePrimaryIndustryReadModel?,
     val primaryIndustries: List<CompanyBasicProfilePrimaryIndustryReadModel>,
     val updatedAt: OffsetDateTime,
+    /** 등록 시 평가액 없이 별도로 답한 대표 면허 보유 여부다. */
+    val registrationRepresentativeLicense: Boolean? = null,
 ) {
     override fun toString(): String = "CompanyBasicProfileReadModel(companyId=$companyId, values=[REDACTED])"
 }
