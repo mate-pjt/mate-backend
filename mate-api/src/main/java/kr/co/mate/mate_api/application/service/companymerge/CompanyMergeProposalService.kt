@@ -61,6 +61,7 @@ class CompanyMergeProposalService(
                     command.decision,
                     reason,
                     OffsetDateTime.now(clock),
+                    command.roundId,
                 ),
             ),
         )

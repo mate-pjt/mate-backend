@@ -23,18 +23,12 @@
 ## 실행 책임
 
 ```text
-implement  coding-step focused test
-test       PR-slice approved matrix
-review     finding-scoped validation
-inspect    Linear validation_commands와 변경 경로에 맞는 final QC
-PR CI      mate-api 변경은 full Gradle QC, harness 변경은 workflow self-test와 shell QC
+구현 중    단계마다 관련 테스트 클래스
+PR 전      변경·추가한 테스트 클래스 + ArchitectureTest + ktlintCheck
+PR CI      mate-api 변경은 full Gradle QC, harness 변경은 workflow 회귀 테스트와 shell QC
 ```
 
-Backend Gradle command는 repository root에서 `.agents/bin/gradle-safe <tasks...>`로 실행한다. `maxParallelForks=1`은 한 Gradle JVM 내부만 직렬화하므로, 다른 대화창이나 worktree의 Testcontainers 실행과 겹치는 문제는 공통 wrapper lock으로 막는다.
-
-장기 실행 개발 서버는 `.agents/bin/dev-server`로 시작한다. 이 실행기는 `clean bootJar`까지만 공통 Gradle lock 안에서 수행하고, 서버는 lock이 반환된 뒤 `java -jar`로 실행하므로 서버가 떠 있는 동안에도 다른 Backend 검증이 lock을 획득할 수 있다. `gradle-safe bootRun`은 서버 수명 전체에 lock을 보유하므로 개발 서버 용도로 사용하지 않는다.
-
-Kotlin compile OOM을 진단할 때는 Gradle JVM과 Kotlin compiler daemon을 구분한다. Kotlin heap override는 `-Pkotlin.daemon.jvmargs=-Xmx<size>`로 검증하며, Gradle JVM 옵션만 올린 결과를 Kotlin heap 검증으로 보고하지 않는다.
+Backend Gradle은 `.agents/bin/gradle-safe <tasks...>`로만 실행한다. 잠금, 개발 서버, Kotlin OOM 진단은 `.agents/docs/gradle.md`를 따른다.
 
 ## Testcontainers PostgreSQL 수명
 
@@ -44,7 +38,6 @@ Kotlin compile OOM을 진단할 때는 Gradle JVM과 Kotlin compiler daemon을 �
 - 공유 container의 image, database name, username, password를 개별 테스트에서 변경하지 않는다. 필요한 데이터와 schema 변화는 각 테스트 database 안에서만 만든다.
 - 새 통합 테스트를 위해 `PostgreSQLContainer`를 직접 생성하기 전에 기존 application 또는 migration 수명 모델로 표현할 수 있는지 먼저 확인한다.
 - `check`는 테스트의 직접 `PostgreSQLContainer` 생성과 migration test의 `Flyway.clean()` 재도입을 거부한다. 테스트가 늘어나도 공유 수명과 snapshot 최적화가 기본 적용되어야 한다.
-- 전체 suite 성능을 비교할 때는 `clean test`의 실제 경과 시간, Spring Context 시작 횟수, 동시에 실행된 test PostgreSQL container 최대 수를 함께 기록한다.
 
 ## 검증 무결성
 
@@ -52,4 +45,4 @@ Kotlin compile OOM을 진단할 때는 Gradle JVM과 Kotlin compiler daemon을 �
 - 핵심 위험은 반례, 경계값, 실패 경로와 연결한다.
 - 외부 재처리, 권한, 데이터 손상, 조용한 실패를 변경 범위에 맞게 확인한다.
 - 커버리지는 검증 공백을 찾는 진단 신호로 사용한다.
-- coverage 설정 변경은 숨겨지는 code와 근거를 review·inspect에서 확인한다.
+- coverage 설정 변경은 숨겨지는 code와 근거를 PR 전 리뷰에서 확인한다.

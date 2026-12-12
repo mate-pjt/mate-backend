@@ -7,10 +7,13 @@ import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNotic
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertItemResult
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertPageQuery
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertPageResult
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertReleaseResult
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertReleaseScope
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertStatusQuery
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertStatusResult
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertUseCase
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.ChangeAccountBidNoticeAlertCommand
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.ReleaseAccountBidNoticeAlertsCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bidnoticealert.AccountBidNoticeAlertCategory
@@ -25,17 +28,21 @@ import org.junit.jupiter.api.Test
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.never
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
+import org.springframework.http.MediaType
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
@@ -137,6 +144,24 @@ class AccountBidNoticeAlertControllerTest {
     }
 
     @Test
+    fun `managed list without category requests every category and returns item categories`() {
+        authenticate()
+        doAnswer { pageResult().copy(category = null) }.`when`(useCase).getPage(anyPageQuery())
+
+        mockMvc
+            .perform(get("/api/v1/me/bid-notice-alerts").authorized())
+            .andExpect(status().isOk)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.data.category").value(org.hamcrest.Matchers.nullValue()))
+            .andExpect(jsonPath("$.data.content[0].category").value("RESULT_COMPLETED"))
+            .andExpect(jsonPath("$.data.counts.total").value(4))
+
+        val captor = ArgumentCaptor.forClass(AccountBidNoticeAlertPageQuery::class.java)
+        verify(useCase).getPage(captor.capture() ?: pageQueryPlaceholder())
+        assertThat(captor.value).isEqualTo(AccountBidNoticeAlertPageQuery(PRINCIPAL.accountId, null, 0, 20))
+    }
+
+    @Test
     fun `only activate returns not found while status and deactivate converge unavailable notice to inactive`() {
         authenticate()
         doAnswer { throw MateException(GlobalErrorCode.RESOURCE_NOT_FOUND) }
@@ -164,6 +189,67 @@ class AccountBidNoticeAlertControllerTest {
             .andExpect(status().isOk)
             .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
             .andExpect(jsonPath("$.data.active").value(false))
+    }
+
+    @Test
+    fun `release binds only the principal account and returns counts as no-store JSON`() {
+        authenticate()
+        doAnswer { AccountBidNoticeAlertReleaseResult(2, AccountBidNoticeAlertCategoryCountsResult(3, 1, 1, 1, 0)) }
+            .`when`(useCase)
+            .release(anyReleaseCommand())
+
+        mockMvc
+            .perform(
+                post("/api/v1/me/bid-notice-alert-releases")
+                    .authorized()
+                    .queryParam("accountId", "999999")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"scope":"SELECTED","bidNoticeIds":[77,78,77]}"""),
+            ).andExpect(status().isOk)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.isSuccess").value(true))
+            .andExpect(jsonPath("$.data.releasedCount").value(2))
+            .andExpect(jsonPath("$.data.counts.total").value(3))
+            .andExpect(jsonPath("$.data.counts.resultCompleted").value(0))
+        mockMvc
+            .perform(
+                post("/api/v1/me/bid-notice-alert-releases")
+                    .authorized()
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"scope":"ALL"}"""),
+            ).andExpect(status().isOk)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+
+        val captor = ArgumentCaptor.forClass(ReleaseAccountBidNoticeAlertsCommand::class.java)
+        verify(useCase, times(2)).release(captor.capture() ?: releaseCommandPlaceholder())
+        assertThat(captor.allValues).containsExactly(
+            ReleaseAccountBidNoticeAlertsCommand(PRINCIPAL.accountId, AccountBidNoticeAlertReleaseScope.SELECTED, listOf(77L, 78L)),
+            ReleaseAccountBidNoticeAlertsCommand(PRINCIPAL.accountId, AccountBidNoticeAlertReleaseScope.ALL),
+        )
+    }
+
+    @Test
+    fun `invalid release body returns no-store bad request without calling the use case`() {
+        authenticate()
+
+        mockMvc
+            .perform(
+                post("/api/v1/me/bid-notice-alert-releases")
+                    .authorized()
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"scope":"ALL","accountId":999999}"""),
+            ).andExpect(status().isBadRequest)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.code").value(GlobalErrorCode.INVALID_INPUT_VALUE.code))
+        verify(useCase, never()).release(anyReleaseCommand())
+    }
+
+    @Test
+    fun `unauthenticated release returns no-store with unauthorized`() {
+        mockMvc
+            .perform(post("/api/v1/me/bid-notice-alert-releases").contentType(MediaType.APPLICATION_JSON).content("""{"scope":"ALL"}"""))
+            .andExpect(status().isUnauthorized)
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
     }
 
     @Test
@@ -277,6 +363,13 @@ class AccountBidNoticeAlertControllerTest {
         any<AccountBidNoticeAlertPageQuery>()
         return pageQueryPlaceholder()
     }
+
+    private fun anyReleaseCommand(): ReleaseAccountBidNoticeAlertsCommand {
+        any<ReleaseAccountBidNoticeAlertsCommand>()
+        return releaseCommandPlaceholder()
+    }
+
+    private fun releaseCommandPlaceholder() = ReleaseAccountBidNoticeAlertsCommand(1, AccountBidNoticeAlertReleaseScope.ALL)
 
     private fun changeCommandPlaceholder() = ChangeAccountBidNoticeAlertCommand(1, 1)
 

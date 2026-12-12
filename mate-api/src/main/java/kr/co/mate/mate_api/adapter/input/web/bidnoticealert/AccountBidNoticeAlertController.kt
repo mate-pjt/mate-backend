@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNotic
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertStatusResult
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertUseCase
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.ChangeAccountBidNoticeAlertCommand
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.ReleaseAccountBidNoticeAlertsCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
 import kr.co.mate.mate_api.domain.bidnoticealert.AccountBidNoticeAlertCategory
@@ -23,12 +24,15 @@ import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
+import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 
-/** 로그인 계정 본인의 공고별 알림 상태와 활성 등록 관리 목록을 제공한다. */
+/** 로그인 계정 본인의 공고별 알림 상태와 활성 등록 관리 목록, 알림 일괄 해제를 제공한다. */
 @Validated
 @RestController
 class AccountBidNoticeAlertController(
@@ -83,10 +87,10 @@ class AccountBidNoticeAlertController(
         ok(useCase.getStatus(AccountBidNoticeAlertStatusQuery(principal.accountId, bidNoticeId)).toResponse())
 
     /**
-     * 인증 계정의 활성 공고 알림을 분류별로 조회한다.
+     * 인증 계정의 활성 공고 알림을 분류별 또는 전체로 조회한다.
      *
      * @param principal 알림을 소유한 인증 계정
-     * @param category 조회할 배타적 공고 분류
+     * @param category 조회할 배타적 공고 분류. 생략하면 네 분류를 합친 전체 목록이며 각 항목의 분류는 항목에 담긴다.
      * @param page 0부터 시작하는 페이지 번호
      * @param size 페이지당 항목 수. 1 이상 100 이하여야 한다.
      * @return 요청한 페이지와 동일한 조회 시점·DB snapshot에서 계산한 전체 분류별 공고 수
@@ -96,11 +100,28 @@ class AccountBidNoticeAlertController(
     @GetMapping("/api/v1/me/bid-notice-alerts", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun getPage(
         @AuthenticationPrincipal principal: AccountPrincipal,
-        @RequestParam category: AccountBidNoticeAlertCategory,
+        @RequestParam(required = false) category: AccountBidNoticeAlertCategory?,
         @RequestParam(defaultValue = "0") @Min(0) page: Int,
         @RequestParam(defaultValue = "20") @Min(1) @Max(100) size: Int,
     ): ResponseEntity<CommonResponse<AccountBidNoticeAlertPageResponse>> =
         ok(useCase.getPage(AccountBidNoticeAlertPageQuery(principal.accountId, category, page, size)).toResponse())
+
+    /**
+     * 인증 계정의 공고 알림을 선택한 공고 또는 전체 범위로 한 번에 해제한다.
+     *
+     * @param principal 알림을 소유한 인증 계정. 본문의 계정 ID는 허용하지 않는다.
+     * @param body scope와 선택 공고 ID만 허용하는 JSON 객체. 문자열 숫자·실수·0 이하·1,000개 초과·다른 키는 400으로 거절한다.
+     * @return 실제 해제 수와 해제 직후 분류별 공고 수
+     */
+    @PostMapping("/api/v1/me/bid-notice-alert-releases", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun release(
+        @AuthenticationPrincipal principal: AccountPrincipal,
+        @RequestBody body: JsonNode,
+    ): ResponseEntity<CommonResponse<AccountBidNoticeAlertReleaseResponse>> {
+        val request = AccountBidNoticeAlertReleaseRequest.fromJson(body)
+        val result = useCase.release(ReleaseAccountBidNoticeAlertsCommand(principal.accountId, request.scope, request.bidNoticeIds))
+        return ok(AccountBidNoticeAlertReleaseResponse(result.releasedCount, result.counts.toResponse()))
+    }
 
     private fun <T> ok(body: T): ResponseEntity<CommonResponse<T>> = ResponseEntity.ok(CommonResponse.success(body))
 }
@@ -115,7 +136,8 @@ data class AccountBidNoticeAlertStatusResponse(
 /** 요청 분류의 page와 고유 공고 수, 모든 분류 count를 같은 요청 시각과 DB snapshot 기준으로 제공한다. */
 data class AccountBidNoticeAlertPageResponse(
     val content: List<AccountBidNoticeAlertItemResponse>,
-    val category: AccountBidNoticeAlertCategory,
+    /** 요청한 분류. 분류를 생략한 전체 조회이면 null이다. */
+    val category: AccountBidNoticeAlertCategory?,
     val page: Int,
     val size: Int,
     val totalElements: Long,

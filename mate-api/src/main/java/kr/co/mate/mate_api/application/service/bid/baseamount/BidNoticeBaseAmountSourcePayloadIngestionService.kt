@@ -32,6 +32,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
+import java.util.UUID
 
 /** 기초금액 공통 Job과 원문을 같은 transaction에서 멱등하게 접수한다. */
 @Service
@@ -350,7 +351,7 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
 
     private fun validateManualProcessingRight(
         manual: BidNoticeBaseAmountManualCollectionRecord,
-        processingToken: java.util.UUID,
+        processingToken: UUID,
     ) {
         if (
             manual.status != BidNoticeBaseAmountManualCollectionStatus.PROCESSING ||

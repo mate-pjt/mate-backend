@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.global.exception.CompanyDocumentErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
 import java.time.Clock
+import java.time.Duration
 import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 import java.util.Base64
@@ -67,7 +68,7 @@ class CreateCompanyDocumentService(
         val ticketRecord = ensureActiveUploadWindow(record, now)
 
         val checksumBase64 = Base64.getEncoder().encodeToString(HexFormat.of().parseHex(ticketRecord.upload.sha256))
-        val signatureDuration = java.time.Duration.between(now, ticketRecord.uploadUrlExpiresAt)
+        val signatureDuration = Duration.between(now, ticketRecord.uploadUrlExpiresAt)
         val ticket =
             storagePort.createUploadTicket(
                 CompanyDocumentPresignCommand(
@@ -93,11 +94,11 @@ class CreateCompanyDocumentService(
         record: CompanyDocumentUploadRecord,
         now: OffsetDateTime,
     ): CompanyDocumentUploadRecord {
-        val sessionRemaining = java.time.Duration.between(now, record.uploadSessionExpiresAt)
+        val sessionRemaining = Duration.between(now, record.uploadSessionExpiresAt)
         if (sessionRemaining < CompanyDocumentUploadPolicy.MIN_PRESIGN_DURATION) {
             throw MateException(CompanyDocumentErrorCode.UPLOAD_SESSION_EXPIRED)
         }
-        val currentUrlRemaining = java.time.Duration.between(now, record.uploadUrlExpiresAt)
+        val currentUrlRemaining = Duration.between(now, record.uploadUrlExpiresAt)
         if (currentUrlRemaining >= CompanyDocumentUploadPolicy.MIN_PRESIGN_DURATION) {
             return record
         }

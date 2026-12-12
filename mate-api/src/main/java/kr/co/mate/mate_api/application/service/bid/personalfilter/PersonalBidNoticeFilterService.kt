@@ -43,14 +43,7 @@ class PersonalBidNoticeFilterService(
         val saved = snapshots.find(accountId)
         val company = currentCompanySource(accountId)
         if (saved != null) return saved.toResult(company != null)
-        if (company != null) {
-            return PersonalBidNoticeFilterResult(
-                PersonalBidNoticeFilterSource.COMPANY_DEFAULT,
-                null,
-                true,
-                projector.project(company),
-            )
-        }
+        if (company != null) return companyDefault(projector.project(company))
         return PersonalBidNoticeFilterResult(
             PersonalBidNoticeFilterSource.EMPTY_DEFAULT,
             null,
@@ -76,19 +69,29 @@ class PersonalBidNoticeFilterService(
         return saved.toResult(currentCompanySource(command.accountId) != null)
     }
 
-    /** 현재 소속 회사를 잠근 뒤 소속을 재확인하고 회사 정보를 개인 필터로 저장한다. */
+    /** 현재 소속을 재확인해 회사 조건을 복사한다. 복사할 조건이 없으면 개인 필터와 버전을 보존한다. */
     @Transactional
     override fun importCompany(command: ImportCompanyPersonalBidNoticeFilterCommand): PersonalBidNoticeFilterResult {
         validateCommand(command.accountId, command.expectedVersion)
+        if (command.confirmedCompanyId != null && command.confirmedCompanyId <= 0L) {
+            invalidInput("confirmedCompanyId는 양수여야 합니다.")
+        }
         val hint = memberships.findActiveByAccountId(command.accountId) ?: companyNotFound()
         if (!companyLocks.lockCompany(hint.companyId)) companyNotFound()
 
         // 회사 잠금 뒤 현재 소속을 다시 확인해야 탈퇴나 회사 변경 직전 값을 복사하지 않는다.
         val current = memberships.findActiveByAccountId(command.accountId) ?: stateConflict()
         if (current.companyId != hint.companyId) stateConflict()
+        // 사용자가 화면에서 확인한 회사가 실행 시점의 소속 회사와 다르면 다른 회사의 조건을 저장하지 않는다.
+        if (command.confirmedCompanyId != null && command.confirmedCompanyId != current.companyId) stateConflict()
         val source = companySources.findActive(current.companyId) ?: companyNotFound()
-        val saved = replace(command.accountId, command.expectedVersion, projector.project(source))
-        return saved.toResult(canImportCompany = true)
+        val companyFilter = projector.project(source)
+        if (companyFilter == PersonalBidNoticeFilter.empty()) {
+            val saved = snapshots.find(command.accountId)
+            if (saved?.version != command.expectedVersion) stateConflict()
+            return saved?.toResult(canImportCompany = true) ?: companyDefault(companyFilter)
+        }
+        return replace(command.accountId, command.expectedVersion, companyFilter).toResult(canImportCompany = true)
     }
 
     /** 사용자의 현재 소속과 삭제되지 않은 회사를 차례로 확인해 회사 기본값 재료를 찾는다. */
@@ -139,6 +142,10 @@ class PersonalBidNoticeFilterService(
     private fun requireAccountId(accountId: Long) {
         if (accountId <= 0L) invalidInput("계정 ID는 양수여야 합니다.")
     }
+
+    /** 개인 저장 이력이 없는 계정에는 버전 없이 현재 회사의 조건을 돌려준다. */
+    private fun companyDefault(filter: PersonalBidNoticeFilter): PersonalBidNoticeFilterResult =
+        PersonalBidNoticeFilterResult(PersonalBidNoticeFilterSource.COMPANY_DEFAULT, null, true, filter)
 
     private fun PersonalBidNoticeFilterSnapshot.toResult(canImportCompany: Boolean): PersonalBidNoticeFilterResult =
         PersonalBidNoticeFilterResult(PersonalBidNoticeFilterSource.SAVED, version, canImportCompany, filter)

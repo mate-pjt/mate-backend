@@ -48,7 +48,11 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeManualSettingsDecisio
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDecisionStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDraft
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalPolicy
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewAvailabilityPolicy
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendState
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -380,8 +384,17 @@ internal fun CompanyMergeCaseView.toResult(now: OffsetDateTime): CompanyMergeCas
         proposalResponse = case.proposalResponse,
         reviewOpening = case.reviewOpening,
         rejectionOrigin = case.rejectionOrigin,
+        requestRound = case.requestRound,
+        proposalRound = case.proposalRound,
+        rejectionReason = sourceVisibleRejectionReason(),
     )
 }
+
+/** 원본 회사 조회 응답에 담을 검토자 거절 사유다. 노출 조건은 CompanyMergeCaseResult.rejectionReason을 따르고, 해당하지 않으면 null이다. */
+private fun CompanyMergeCaseView.sourceVisibleRejectionReason(): String? =
+    case.rejectionReason.takeIf {
+        this is CompanyMergeCaseView.Source && case.rejectionOrigin == CompanyMergeRejectionOrigin.TARGET_REVIEW_REJECTED
+    }
 
 /** 현재 검토 상태·actor 권한·반영 예정 구성원을 조합해 화면 행동을 계산한다. 저장 시점의 동시 변경까지 보장하지 않는다. */
 private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): CompanyMergeActionAvailabilityResult {
@@ -389,10 +402,22 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
     val reviewPolicy = CompanyMergeReviewAvailabilityPolicy()
     val proposalPolicy = CompanyMergeProposalPolicy()
     val reviewOpened = case.reviewOpening != null || case.reviewRequested
+    val sendPolicy =
+        kr.co.mate.mate_api.domain.companymerge
+            .CompanyMergeSendPolicy()
+    val pendingRound = case.type == CompanyMergeCaseType.CROSS_COMPANY && case.status == CompanyMergeCaseStatus.REVIEW_PENDING
+    val due = case.proposal?.responseDueAt ?: case.decisionDueAt
     if (this is CompanyMergeCaseView.Source) {
         return CompanyMergeActionAvailabilityResult(
             canRequest =
-                reviewPolicy.canRequest(case.type, case.status, reviewOpened, case.proposal?.responseDueAt ?: case.decisionDueAt, now) &&
+                case.requestRound == null &&
+                    reviewPolicy.canRequest(
+                        case.type,
+                        case.status,
+                        reviewOpened,
+                        case.proposal?.responseDueAt ?: case.decisionDueAt,
+                        now,
+                    ) &&
                     CompanyPermission.COMPANY_MERGE_REQUEST in actorPermissions,
             canReview = null,
             canEditPosition = null,
@@ -415,8 +440,27 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
                     now,
                 ),
             representativeApprovalState = null,
+            canWithdrawRequest =
+                CompanyPermission.COMPANY_MERGE_REQUEST in actorPermissions &&
+                    sendPolicy.canWithdraw(
+                        CompanyMergeSendKind.REQUEST,
+                        case.requestRound?.status,
+                        pendingRound,
+                        case.reviewProgress ||
+                            case.reviewOpening?.origin !=
+                            CompanyMergeReviewOpenOrigin.SOURCE_REQUEST,
+                        due,
+                        now,
+                    ),
+            canResendRequest =
+                CompanyPermission.COMPANY_MERGE_REQUEST in actorPermissions &&
+                    sendPolicy.canResend(case.requestRound?.status, pendingRound, reviewOpened, due, now),
             canRespondToProposal =
                 CompanyPermission.COMPANY_MERGE_REQUEST in actorPermissions &&
+                    (
+                        case.proposalRound == null ||
+                            case.proposalRound.status == CompanyMergeSendState.ACTIVE
+                    ) &&
                     proposalPolicy.canRespond(
                         case.type,
                         case.status,
@@ -472,6 +516,19 @@ private fun CompanyMergeCaseView.actionAvailability(now: OffsetDateTime): Compan
         canAppeal = null,
         canSubmitInquiry = null,
         representativeApprovalState = approvalState,
+        canWithdrawProposal =
+            CompanyPermission.COMPANY_MERGE_REVIEW in facts.actorPermissions &&
+                sendPolicy.canWithdraw(
+                    CompanyMergeSendKind.PROPOSAL,
+                    case.proposalRound?.status,
+                    pendingRound,
+                    reviewOpened || case.proposalResponse != null,
+                    due,
+                    now,
+                ),
+        canResendProposal =
+            CompanyPermission.COMPANY_MERGE_REVIEW in facts.actorPermissions &&
+                sendPolicy.canResend(case.proposalRound?.status, pendingRound, reviewOpened, due, now),
         canPropose =
             facts.actorCaseReviewer &&
                 proposalPolicy.canPropose(

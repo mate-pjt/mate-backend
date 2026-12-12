@@ -19,6 +19,7 @@ import tools.jackson.databind.ObjectMapper
 import java.math.BigInteger
 import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.YearMonth
 import kotlin.math.ceil
 
 /** 공식 공공조달통계 공사실적 operation을 exact identity와 bounded 합계로 변환한다. */
@@ -201,7 +202,7 @@ class PublicProcurementStatisticsHttpAdapter(
         return text
     }
 
-    private fun java.time.YearMonth.toCompactText(): String = "%04d%02d".format(year, monthValue)
+    private fun YearMonth.toCompactText(): String = "%04d%02d".format(year, monthValue)
 
     private fun failure(category: PublicProcurementStatisticsFailureCategory): PublicProcurementPerformanceResult.ProviderFailure =
         PublicProcurementPerformanceResult.ProviderFailure(OffsetDateTime.now(clock), category)

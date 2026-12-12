@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.application.service.bid.baseamount
 
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeAValueStatePort
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeAValueComponentSaveCommand
+import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeAValueComponentValue
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeAValueSnapshot
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeAValueStateSaveCommand
 import kr.co.mate.mate_api.domain.bid.entity.baseamount.BidNoticeAValueComponentKey
@@ -212,7 +213,7 @@ class BidNoticeAValueNormalizationService(
         }
 
     /** 입력 구성항목을 공통 freshness policy가 비교하는 version으로 변환한다. */
-    private fun kr.co.mate.mate_api.application.port.out.bid.baseamount.command.BidNoticeAValueComponentValue.toVersion(
+    private fun BidNoticeAValueComponentValue.toVersion(
         sourceOperation: BidNoticeBaseAmountSourceOperation,
         sourceAt: OffsetDateTime,
     ) = BidNoticeAValueComponentVersion(sourceOperation, sourceAt, amount, included, sourceFlagValue)

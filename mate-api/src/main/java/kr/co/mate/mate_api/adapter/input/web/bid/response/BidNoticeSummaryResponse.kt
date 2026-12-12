@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.input.web.bid.response
 
 import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.bid.display.BidNoticeSectionCollectionState
+import kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListRowKind
 import kr.co.mate.mate_api.application.service.bid.bidresult.BidNoticeResultStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
@@ -96,7 +97,7 @@ data class BidNoticeSummaryResponse(
 
 /** 공개 목록의 한 카드가 공고 전체인지 특정 분류인지와 그 분류의 기초금액을 알려준다. */
 data class BidNoticeListRowResponse(
-    val kind: kr.co.mate.mate_api.application.port.input.bid.notice.result.BidNoticeListRowKind,
+    val kind: BidNoticeListRowKind,
     val bidClsfcNo: String?,
     val knownClassificationCount: Int,
     val baseAmount: Long?,

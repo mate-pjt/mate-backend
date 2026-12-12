@@ -8,6 +8,7 @@ import kr.co.mate.mate_api.domain.auth.enums.SocialSignupFailureReason
 import kr.co.mate.mate_api.domain.auth.enums.SocialSignupStatus
 import kr.co.mate.mate_api.domain.auth.vo.SocialSubject
 import kr.co.mate.mate_api.domain.common.vo.Email
+import kr.co.mate.mate_api.generated.jooq.tables.SocialSignupTransactions
 import kr.co.mate.mate_api.generated.jooq.tables.records.SocialSignupTransactionsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.SOCIAL_SIGNUP_TRANSACTIONS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -101,7 +102,7 @@ class SocialSignupTransactionPersistenceAdapter(
             .singleRowChanged("소셜 가입 거래 소비", transactionId)
 
     /** 선택적인 잠금 여부에 맞춰 같은 시도 ID 조회 SQL을 한 곳에서 조립한다. */
-    private fun kr.co.mate.mate_api.generated.jooq.tables.SocialSignupTransactions.selectById(
+    private fun SocialSignupTransactions.selectById(
         flowId: UUID,
         forUpdate: Boolean,
     ): SocialSignupTransactionRecord? {

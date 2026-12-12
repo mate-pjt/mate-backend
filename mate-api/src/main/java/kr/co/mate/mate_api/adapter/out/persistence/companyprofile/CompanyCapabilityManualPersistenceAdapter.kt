@@ -13,6 +13,8 @@ import kr.co.mate.mate_api.domain.companyprofile.CompanyCapabilityUpdatePlan
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
 import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
+import kr.co.mate.mate_api.global.exception.ErrorCode
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.exception.DataAccessException
@@ -191,8 +193,7 @@ class CompanyCapabilityManualPersistenceAdapter(
             ?.serverErrorMessage
             ?.constraint
 
-    private fun <T : Any> required(value: T?): T =
-        value ?: throw MateException(kr.co.mate.mate_api.global.exception.GlobalErrorCode.INTERNAL_SERVER_ERROR)
+    private fun <T : Any> required(value: T?): T = value ?: throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR)
 
-    private fun fail(errorCode: kr.co.mate.mate_api.global.exception.ErrorCode): Nothing = throw MateException(errorCode)
+    private fun fail(errorCode: ErrorCode): Nothing = throw MateException(errorCode)
 }

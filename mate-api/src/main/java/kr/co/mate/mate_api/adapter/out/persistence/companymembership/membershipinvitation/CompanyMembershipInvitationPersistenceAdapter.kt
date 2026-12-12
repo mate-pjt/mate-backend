@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvi
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationMailStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
+import kr.co.mate.mate_api.generated.jooq.tables.records.CompanyMembershipInvitationHandoffsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_INVITATIONS
@@ -25,6 +26,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_I
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_POSITIONS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.postgresql.util.PSQLException
@@ -293,7 +295,7 @@ class CompanyMembershipInvitationPersistenceAdapter(
     }
 
     private fun cancelPending(
-        scope: org.jooq.Condition,
+        scope: Condition,
         canceledByAccountId: Long,
         completedAt: OffsetDateTime,
     ): Int =
@@ -577,7 +579,7 @@ class CompanyMembershipInvitationPersistenceAdapter(
             ?.let(CompanyMembershipInvitationMailStatus::valueOf)
             ?: throw persistenceError("회사 초대 메일 delivery가 없습니다. invitationId=$invitationId, version=$deliveryVersion")
 
-    private fun toHandoff(record: kr.co.mate.mate_api.generated.jooq.tables.records.CompanyMembershipInvitationHandoffsRecord) =
+    private fun toHandoff(record: CompanyMembershipInvitationHandoffsRecord) =
         CompanyMembershipInvitationHandoffRecord(
             id = requireNotNull(record.id),
             invitationId = requireNotNull(record.invitationId),

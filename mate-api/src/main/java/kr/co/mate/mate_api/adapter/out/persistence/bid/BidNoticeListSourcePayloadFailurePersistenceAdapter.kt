@@ -10,6 +10,7 @@ import org.jooq.Query
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
+import java.time.OffsetDateTime
 
 /** 공고 목록 원문의 항목별 실패 row만 저장하며 처리 상태는 변경하지 않는다. */
 @Repository
@@ -44,7 +45,7 @@ class BidNoticeListSourcePayloadFailurePersistenceAdapter(
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.ERROR_MESSAGE, errorMessage.take(MAX_ERROR_MESSAGE_LENGTH))
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.RAW_ITEM_JSON, JSONB.valueOf(rawItemJson.toString()))
             .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.RESOLUTION_STATUS, BidNoticeListSourcePayloadFailureResolutionStatus.OPEN.name)
-            .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.RESOLVED_AT, null as java.time.OffsetDateTime?)
+            .set(BID_NOTICE_SOURCE_PAYLOAD_FAILURES.RESOLVED_AT, null as OffsetDateTime?)
             .set(
                 BID_NOTICE_SOURCE_PAYLOAD_FAILURES.UPDATED_AT,
                 DSL.field("CURRENT_TIMESTAMP", BID_NOTICE_SOURCE_PAYLOAD_FAILURES.UPDATED_AT.dataType),

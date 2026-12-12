@@ -15,6 +15,7 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDecisionStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponseDecision
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound
 import java.time.OffsetDateTime
 
 /** 실제 신청 여부와 별도 제안·응답·개시를 구분하는 HTTP 응답이다. 개시 전 target의 구성원은 빈 목록, 자료는 null이다. */
@@ -45,6 +46,10 @@ data class CompanyMergeCaseResponse(
     val proposalResponse: CompanyMergeProposalDecisionResponse? = null,
     val reviewOpening: CompanyMergeReviewOpeningResponse? = null,
     val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
+    val requestRound: CompanyMergeSendRound? = null,
+    val proposalRound: CompanyMergeSendRound? = null,
+    /** 인증 회사 검토자가 통합 요청 전체를 거절한 사유다. 값이 담기는 조건은 CompanyMergeCaseResult.rejectionReason을 따른다. */
+    val rejectionReason: String? = null,
 )
 
 /** 현재 actor에게 해당되는 행동만 표시한다. null은 해당 actor 역할의 행동이 아님을 뜻하며 저장 시 권한을 다시 확인한다. */
@@ -63,6 +68,10 @@ data class CompanyMergeActionAvailabilityResponse(
     val representativeApprovalState: CompanyMergeRepresentativeApprovalState?,
     val canPropose: Boolean? = null,
     val canRespondToProposal: Boolean? = null,
+    val canWithdrawRequest: Boolean? = null,
+    val canResendRequest: Boolean? = null,
+    val canWithdrawProposal: Boolean? = null,
+    val canResendProposal: Boolean? = null,
 )
 
 data class CompanyMergeMemberDecisionResponse(
@@ -121,6 +130,9 @@ fun CompanyMergeCaseResult.toResponse(): CompanyMergeCaseResponse =
         proposalResponse = proposalResponse?.let { CompanyMergeProposalDecisionResponse(it.decision, it.respondedAt, it.reason) },
         reviewOpening = reviewOpening?.let { CompanyMergeReviewOpeningResponse(it.openedAt, it.origin) },
         rejectionOrigin = rejectionOrigin,
+        requestRound = requestRound,
+        proposalRound = proposalRound,
+        rejectionReason = rejectionReason,
     )
 
 private fun CompanyMergeActionAvailabilityResult.toResponse() =
@@ -139,6 +151,10 @@ private fun CompanyMergeActionAvailabilityResult.toResponse() =
         representativeApprovalState,
         canPropose,
         canRespondToProposal,
+        canWithdrawRequest,
+        canResendRequest,
+        canWithdrawProposal,
+        canResendProposal,
     )
 
 private fun CompanyMergeMemberDecisionResult.toResponse(): CompanyMergeMemberDecisionResponse =

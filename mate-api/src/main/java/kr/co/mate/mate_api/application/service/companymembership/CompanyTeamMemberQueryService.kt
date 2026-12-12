@@ -116,6 +116,8 @@ class CompanyTeamMemberQueryService(
             displayName,
             contactEmail,
             profileImageUrl,
+            birthDate,
+            mobilePhone,
             positionId,
             positionName,
             positionType,

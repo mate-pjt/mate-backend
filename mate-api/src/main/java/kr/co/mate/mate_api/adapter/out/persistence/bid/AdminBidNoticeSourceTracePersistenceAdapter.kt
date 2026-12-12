@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.jooq.Select
+import org.jooq.Table
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
 
@@ -39,7 +40,7 @@ internal class AdminBidNoticeSourceTracePersistenceAdapter(
     }
 
     @Suppress("UNCHECKED_CAST")
-    private fun unionTable(bidNoticeId: Long): org.jooq.Table<out Record> {
+    private fun unionTable(bidNoticeId: Long): Table<out Record> {
         val selects = branches.map { it.select(bidNoticeId) as Select<Record> }
         var union = selects.first()
         selects.drop(1).forEach { union = union.unionAll(it) }
@@ -103,7 +104,7 @@ internal class AdminBidNoticeSourceTracePersistenceAdapter(
     ): T = record.get(fieldName, type) ?: consistencyError("source trace 필드가 없습니다. field=$fieldName")
 
     private fun <T : Any> requiredField(
-        table: org.jooq.Table<out Record>,
+        table: Table<out Record>,
         fieldName: String,
         type: Class<T>,
     ) = table.field(fieldName, type) ?: consistencyError("source trace query 필드가 없습니다. field=$fieldName")

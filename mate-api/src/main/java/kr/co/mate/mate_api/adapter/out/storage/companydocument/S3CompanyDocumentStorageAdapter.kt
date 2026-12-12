@@ -32,6 +32,7 @@ import software.amazon.awssdk.services.s3.model.CopyObjectRequest
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest
 import software.amazon.awssdk.services.s3.model.GetObjectRequest
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse
 import software.amazon.awssdk.services.s3.model.ListObjectVersionsRequest
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import software.amazon.awssdk.services.s3.model.S3Exception
@@ -42,6 +43,7 @@ import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignReques
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.time.Clock
+import java.time.Duration
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -88,6 +90,8 @@ class CompanyDocumentS3Gateway(
                     .key(command.storageLocation.key)
                     .contentType(command.contentType)
                     .checksumSHA256(command.checksumSha256Base64)
+            // 크기를 서명에 넣으면 선언한 크기와 다른 파일은 저장소가 받지 않는다. 브라우저가 Content-Length를 직접 붙인다.
+            command.contentLength?.let { putBuilder.contentLength(it) }
             if (properties.sseRequired) {
                 putBuilder.serverSideEncryption(ServerSideEncryption.AES256)
             }
@@ -206,6 +210,44 @@ class CompanyDocumentS3Gateway(
                 signed.url().toExternalForm(),
                 OffsetDateTime.now(clock).plus(command.signatureDuration),
             )
+        } catch (exception: SdkException) {
+            throw MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
+        }
+    }
+
+    /**
+     * 영구 보관 위치의 파일 하나를 화면에 바로 보여 줄 수 있도록 version 없이 GET URL을 서명한다.
+     * key마다 복사 ID가 붙어 덮어쓰이지 않으므로 version을 지정하지 않아도 같은 파일을 가리킨다.
+     *
+     * @param location 영구 보관 위치(`managed/company-documents/`)의 bucket·key
+     * @param signatureDuration URL 수명
+     * @return 서명한 GET URL
+     */
+    fun createViewUrl(
+        location: CompanyDocumentStorageLocation,
+        signatureDuration: Duration,
+    ): String {
+        if (!location.key.startsWith(MANAGED_PREFIX)) throw MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
+        if (signatureDuration < CompanyDocumentUploadPolicy.MIN_PRESIGN_DURATION || signatureDuration > properties.presignDuration) {
+            throw MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
+        }
+        try {
+            val request =
+                GetObjectRequest
+                    .builder()
+                    .bucket(location.bucket)
+                    .key(location.key)
+                    .responseCacheControl("private,no-store")
+                    .build()
+            return presigner
+                .presignGetObject(
+                    GetObjectPresignRequest
+                        .builder()
+                        .signatureDuration(signatureDuration)
+                        .getObjectRequest(request)
+                        .build(),
+                ).url()
+                .toExternalForm()
         } catch (exception: SdkException) {
             throw MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
         }
@@ -409,7 +451,7 @@ class CompanyDocumentS3Gateway(
             )
 
     /** 환경의 SSE 요구와 실제 HEAD 값을 비교해 일치하는 내부 암호화 값만 반환한다. */
-    private fun software.amazon.awssdk.services.s3.model.HeadObjectResponse.toEncryption(): CompanyDocumentStorageEncryption? =
+    private fun HeadObjectResponse.toEncryption(): CompanyDocumentStorageEncryption? =
         when {
             properties.sseRequired && serverSideEncryption() == ServerSideEncryption.AES256 ->
                 CompanyDocumentStorageEncryption.AES256

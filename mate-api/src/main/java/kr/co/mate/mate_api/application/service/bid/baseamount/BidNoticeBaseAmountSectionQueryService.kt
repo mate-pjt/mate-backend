@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
+import java.time.OffsetDateTime
 
 /** 분류 selection과 기초금액 section을 하나의 일관된 read snapshot에서 조립한다. */
 @Service
@@ -90,7 +91,7 @@ class BidNoticeBaseAmountSectionQueryService(
 
     private fun noticeItem(
         value: BidNoticeBaseAmountSectionReadModel.Value?,
-        lastCompleteSnapshotAt: java.time.OffsetDateTime?,
+        lastCompleteSnapshotAt: OffsetDateTime?,
     ): BidNoticeBaseAmountSectionResult.Item =
         value.toItem(
             bidClsfcNo = null,
@@ -101,7 +102,7 @@ class BidNoticeBaseAmountSectionQueryService(
     private fun classificationItem(
         classification: BidNoticeClassification,
         values: Map<BidNoticeBaseAmountSectionValueKey, BidNoticeBaseAmountSectionReadModel.Value>,
-        lastCompleteSnapshotAt: java.time.OffsetDateTime?,
+        lastCompleteSnapshotAt: OffsetDateTime?,
     ): BidNoticeBaseAmountSectionResult.Item {
         val value = values[BidNoticeBaseAmountSectionValueKey.classification(classification.bidClsfcNo)]
         return value.toItem(
@@ -118,7 +119,7 @@ class BidNoticeBaseAmountSectionQueryService(
 
     private fun BidNoticeBaseAmountSectionReadModel.Value?.toItem(
         bidClsfcNo: String?,
-        observedAt: java.time.OffsetDateTime?,
+        observedAt: OffsetDateTime?,
         availability: BidNoticeValueAvailability,
     ) = BidNoticeBaseAmountSectionResult.Item(
         bidClsfcNo = bidClsfcNo,

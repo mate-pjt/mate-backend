@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentO
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrJobClaim
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrJobPersistencePort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrStoragePort
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrTextField
 import kr.co.mate.mate_api.application.port.out.companydocument.CompleteCompanyDocumentOcrCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.FailCompanyDocumentOcrCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.FailExhaustedCompanyDocumentOcrLeaseCommand
@@ -41,6 +42,7 @@ import java.time.OffsetDateTime
 import java.util.Base64
 import java.util.HexFormat
 import java.util.UUID
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrFailureCategory as ApplicationCompanyDocumentOcrFailureCategory
 
 /** 처리할 OCR 작업 하나를 가져와 Mate AI 판독, 실패 재시도, 정상 결과 저장까지 조정한다. */
 @Service
@@ -194,8 +196,7 @@ class ProcessCompanyDocumentOcrService(
         )
 
     /** wire 원문과 Backend 정규화값의 짝을 바꾸지 않고 OCR 결과 저장 모델로 옮긴다. */
-    private fun kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrTextField.toPersistenceField():
-        CompanyDocumentOcrExtractedTextField =
+    private fun CompanyDocumentOcrTextField.toPersistenceField(): CompanyDocumentOcrExtractedTextField =
         CompanyDocumentOcrExtractedTextField(
             rawValue = rawValue,
             normalizedValue = normalizedValue,
@@ -358,8 +359,7 @@ class ProcessCompanyDocumentOcrService(
         )
     }
 
-    private fun kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentOcrFailureCategory.toDomainCategory():
-        CompanyDocumentOcrFailureCategory =
+    private fun ApplicationCompanyDocumentOcrFailureCategory.toDomainCategory(): CompanyDocumentOcrFailureCategory =
         runCatching { CompanyDocumentOcrFailureCategory.valueOf(name) }
             .getOrDefault(CompanyDocumentOcrFailureCategory.INVALID_RESPONSE)
 

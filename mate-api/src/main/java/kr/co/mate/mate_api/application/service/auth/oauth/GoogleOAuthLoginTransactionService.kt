@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.OAuthAuthorizationStatus
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.auth.enums.SocialSignupFailureReason
+import kr.co.mate.mate_api.global.config.properties.AuthenticationProperties
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -21,20 +22,20 @@ import java.time.Clock
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** 검증된 Google 사용자에 대해 기존 회원의 완료 대기 또는 신규 가입 후보를 원자적으로 저장한다. */
+/** 검증된 공급자 identity에 대해 기존 회원의 완료 대기 또는 신규 가입 후보를 원자적으로 저장한다. */
 @Service
 class GoogleOAuthLoginTransactionService(
     private val authorizationPort: OAuthAuthorizationTransactionPort,
     private val identityPort: SocialIdentityPort,
     private val accountPort: AccountPort,
     private val socialSignupPort: SocialSignupTransactionPort,
-    private val properties: kr.co.mate.mate_api.global.config.properties.AuthenticationProperties,
+    private val properties: AuthenticationProperties,
     private val clock: Clock,
 ) {
     /**
-     * Google 사용자 식별자로 기존 회원을 확인하거나 가입 후보를 저장한다. 세션은 완료 API가 발급한다.
+     * 공급자와 사용자 식별자로 기존 회원을 확인하거나 가입 후보를 저장한다. 세션은 완료 API가 발급한다.
      * @param transactionId 브라우저 검증을 마치고 CLAIMED가 된 로그인 시도 ID
-     * @param identity Google ID Token 검증으로 확인한 사용자 정보. 이메일로 기존 회원을 연결하지 않는다.
+     * @param identity 공급자 ID Token 검증으로 확인한 사용자 정보. 이메일로 기존 회원을 연결하지 않는다.
      * @return 기존 회원의 완료 요청 기한, 신규 가입 기한 또는 가입·계정 상태 오류
      * @throws MateException 시도가 처리 중이 아니거나 인증 결과를 원자적으로 저장하지 못한 경우
      */
@@ -42,30 +43,32 @@ class GoogleOAuthLoginTransactionService(
     fun complete(
         transactionId: UUID,
         identity: GoogleOAuthIdentity,
+        provider: SocialAuthProvider = SocialAuthProvider.GOOGLE,
     ): GoogleOAuthLoginTransactionOutcome {
         // 콜백이 처리 중인 시도를 잠근 뒤, 가입 완료와 충돌하지 않도록 가입 후보부터 정리한다.
         val authorization =
             authorizationPort.findByIdForUpdate(transactionId)
                 ?: throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "OAuth 요청을 찾을 수 없습니다.")
-        if (authorization.provider != SocialAuthProvider.GOOGLE || authorization.status != OAuthAuthorizationStatus.CLAIMED) {
+        if (authorization.provider != provider || authorization.status != OAuthAuthorizationStatus.CLAIMED) {
             throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "OAuth 요청이 완료 가능한 상태가 아닙니다.")
         }
         val transactionNow = OffsetDateTime.now(clock)
-        replacePendingSignup(identity, transactionNow)
-        val storedIdentity = identityPort.findByProviderAndSubject(SocialAuthProvider.GOOGLE, identity.subject)
+        replacePendingSignup(provider, identity, transactionNow)
+        val storedIdentity = identityPort.findByProviderAndSubject(provider, identity.subject)
         if (storedIdentity == null) {
-            // Google이 확인한 가입 후보에 같은 시도 ID·쿠키 검증값·시작 프론트를 연결한다.
+            // 공급자가 확인한 가입 후보에 같은 시도 ID·쿠키 검증값·시작 프론트를 연결한다.
             val verifiedEmail = identity.verifiedEmail
             if (verifiedEmail == null) {
                 failAuthorization(transactionId, transactionNow)
                 return GoogleOAuthLoginTransactionOutcome.VerifiedEmailRequired
             }
+            // 같은 이메일의 다른 공급자 계정이 있어도 연결하지 않고 이 공급자 identity로 별도 계정을 만든다.
             val expiresAt = transactionNow.plus(properties.socialSignupValidity)
             val inserted =
                 socialSignupPort.insertIfAbsent(
                     SocialSignupTransactionInsertCommand(
                         id = transactionId,
-                        provider = SocialAuthProvider.GOOGLE,
+                        provider = provider,
                         subject = identity.subject,
                         tokenDigest = authorization.browserBindingDigest,
                         verifiedEmail = verifiedEmail,
@@ -85,7 +88,7 @@ class GoogleOAuthLoginTransactionService(
             return GoogleOAuthLoginTransactionOutcome.NewAccount(expiresAt)
         }
 
-        // 기존 회원의 현재 상태를 잠금 아래에서 확인하고 Google 인증 이력을 갱신한다.
+        // 기존 회원의 현재 상태를 잠금 아래에서 확인하고 외부 인증 이력을 갱신한다.
         val account =
             accountPort.findByIdForUpdate(storedIdentity.accountId)
                 ?: throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "소셜 identity의 Account를 찾을 수 없습니다.")
@@ -114,10 +117,11 @@ class GoogleOAuthLoginTransactionService(
 
     /** 가입 완료와 callback이 경합해도 subject 잠금 뒤 identity를 다시 읽도록 이전 PENDING을 먼저 종료한다. */
     private fun replacePendingSignup(
+        provider: SocialAuthProvider,
         identity: GoogleOAuthIdentity,
         replacedAt: OffsetDateTime,
     ) {
-        socialSignupPort.findPendingByProviderAndSubjectForUpdate(SocialAuthProvider.GOOGLE, identity.subject)?.let { pending ->
+        socialSignupPort.findPendingByProviderAndSubjectForUpdate(provider, identity.subject)?.let { pending ->
             if (!socialSignupPort.markReplaced(
                     pending.id,
                     SocialSignupFailureReason.REPLACED_BY_NEW_AUTHORIZATION,
@@ -133,7 +137,7 @@ class GoogleOAuthLoginTransactionService(
     private fun normalizeSuggestedName(value: String?): String? =
         value?.trim()?.takeIf { it.isNotEmpty() && it.length <= 200 && it.none(Char::isISOControl) }
 
-    /** 서명된 Google profile이라도 HTTPS absolute URL만 가입 거래에 보존한다. */
+    /** 서명된 공급자 profile이라도 HTTPS absolute URL만 가입 거래에 보존한다. */
     private fun normalizeProfileImageUrl(value: String?): String? =
         value
             ?.trim()

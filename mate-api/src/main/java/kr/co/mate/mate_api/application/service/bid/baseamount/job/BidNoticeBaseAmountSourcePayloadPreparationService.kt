@@ -6,6 +6,9 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeB
 import kr.co.mate.mate_api.application.service.bid.baseamount.BidNoticeBaseAmountBusinessTypePolicy
 import kr.co.mate.mate_api.application.service.bid.baseamount.parser.NaraBidNoticeBaseAmountPayloadParser
 import kr.co.mate.mate_api.application.service.nara.sourcepayloadjob.NaraSourcePayloadJobPermanentException
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import org.springframework.stereotype.Service
 import java.time.OffsetDateTime
 
@@ -23,8 +26,8 @@ class BidNoticeBaseAmountSourcePayloadPreparationService(
         preparedAt: OffsetDateTime,
     ): BidNoticeBaseAmountSourcePayloadPreparedResult {
         if (
-            saved.sourceOperation == kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation.A_VALUE &&
-            saved.businessType != kr.co.mate.mate_api.domain.bid.entity.enums.BidType.CONSTRUCTION
+            saved.sourceOperation == BidNoticeBaseAmountSourceOperation.A_VALUE &&
+            saved.businessType != BidType.CONSTRUCTION
         ) {
             throw NaraSourcePayloadJobPermanentException("A_VALUE 원문은 공사 업무 유형에서만 처리할 수 있습니다.")
         }
@@ -87,17 +90,18 @@ class BidNoticeBaseAmountSourcePayloadPreparationService(
                     sourcePayloadFetchedAt = saved.fetchedAt,
                     checkedAt = saved.fetchedAt,
                     normalizedAt = preparedAt,
+                    wholeFirstPage = preparationPolicy.isWholeFirstPage(saved, parsed),
                 ),
         )
     }
 
-    private fun kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation.toTargetType() =
+    private fun BidNoticeBaseAmountSourceOperation.toTargetType() =
         when (this) {
-            kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation.BASE_AMOUNT ->
-                kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
+            BidNoticeBaseAmountSourceOperation.BASE_AMOUNT ->
+                BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
 
-            kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountSourceOperation.A_VALUE ->
-                kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType.A_VALUE
+            BidNoticeBaseAmountSourceOperation.A_VALUE ->
+                BidNoticeBaseAmountCollectionTargetType.A_VALUE
         }
 
     private companion object {

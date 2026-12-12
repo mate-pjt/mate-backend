@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.input.web.companyregistration.response
 
 import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalResult
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationReuseMode
 import java.util.UUID
 
 /** 내부 검증 상태와 업종 후보를 제외한 가입 화면용 회사 등록 제안 응답이다. */
@@ -54,7 +55,7 @@ data class CompanyRegistrationConflictResponse(
     val existingCompanyName: String,
     val decisionRequired: Boolean,
     val allowedChoices: Set<String>,
-    val reuseMode: kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationReuseMode? = null,
+    val reuseMode: CompanyRegistrationReuseMode? = null,
 )
 
 /** 내부 업종 ID 없이 code와 이름만 제공하는 주력 업종 응답이다. */

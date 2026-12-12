@@ -1,13 +1,17 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bidnoticealert
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertCategoryCountsResult
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertReleaseScope
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertUseCase
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.ChangeAccountBidNoticeAlertCommand
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.ReleaseAccountBidNoticeAlertsCommand
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertLifecyclePort
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertManagedListQueryPort
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertPageReadQuery
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertReadQuery
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.DisableAccountBidNoticeAlertCommand
+import kr.co.mate.mate_api.application.port.out.bidnoticealert.DisableAccountBidNoticeAlertsCommand
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.SaveAccountBidNoticeAlertCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bidnoticealert.AccountBidNoticeAlertCategory
@@ -149,6 +153,68 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
     }
 
     @Test
+    fun `selected bulk release disables only the account's active rows and keeps the first disable time`() {
+        val second = insertBidNotice("BULK-2")
+        val alreadyDisabled = insertBidNotice("BULK-DISABLED")
+        val untouched = insertBidNotice("BULK-UNTOUCHED")
+        listOf(bidNoticeId, second, alreadyDisabled, untouched).forEach { id ->
+            alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, id, NOW))
+        }
+        alerts.activate(SaveAccountBidNoticeAlertCommand(otherAccountId, bidNoticeId, NOW))
+        alerts.deactivate(DisableAccountBidNoticeAlertCommand(accountId, alreadyDisabled, NOW.plusMinutes(1)))
+        val notRegistered = insertBidNotice("BULK-NOT-REG")
+
+        val released =
+            alerts.deactivateAll(
+                DisableAccountBidNoticeAlertsCommand(
+                    accountId,
+                    setOf(bidNoticeId, second, alreadyDisabled, notRegistered, 999_999L),
+                    NOW.plusMinutes(5),
+                ),
+            )
+
+        assertThat(released).isEqualTo(2)
+        assertThat(disabledAt(accountId, bidNoticeId)).isEqualTo(NOW.plusMinutes(5))
+        assertThat(disabledAt(accountId, second)).isEqualTo(NOW.plusMinutes(5))
+        assertThat(disabledAt(accountId, alreadyDisabled)).isEqualTo(NOW.plusMinutes(1))
+        assertThat(disabledAt(accountId, untouched)).isNull()
+        assertThat(disabledAt(otherAccountId, bidNoticeId)).isNull()
+        assertThat(
+            jdbc.queryForObject(
+                "SELECT updated_at FROM account_bid_notice_alerts WHERE account_id=? AND bid_notice_id=?",
+                OffsetDateTime::class.java,
+                accountId,
+                second,
+            ),
+        ).isEqualTo(NOW.plusMinutes(5))
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM account_bid_notice_alerts", Int::class.java)).isEqualTo(5)
+    }
+
+    @Test
+    fun `release all disables every active row including unpublished and deleted notices and returns fresh counts`() {
+        val unpublished = insertBidNotice("REL-UNPUBLISHED", published = false)
+        val deleted = insertBidNotice("REL-DELETED")
+        val disabledEarlier = insertBidNotice("REL-DISABLED")
+        listOf(bidNoticeId, unpublished, deleted, disabledEarlier).forEach { id ->
+            alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, id, NOW))
+        }
+        jdbc.update("UPDATE bid_notices SET deleted_at=? WHERE id=?", NOW.plusMinutes(1), deleted)
+        alerts.deactivate(DisableAccountBidNoticeAlertCommand(accountId, disabledEarlier, NOW.plusMinutes(1)))
+        alerts.activate(SaveAccountBidNoticeAlertCommand(otherAccountId, bidNoticeId, NOW))
+        assertThat(page(null).counts.total).isEqualTo(1)
+
+        val result = useCase.release(ReleaseAccountBidNoticeAlertsCommand(accountId, AccountBidNoticeAlertReleaseScope.ALL))
+
+        assertThat(result.releasedCount).isEqualTo(3)
+        assertThat(result.counts).isEqualTo(AccountBidNoticeAlertCategoryCountsResult(0, 0, 0, 0, 0))
+        listOf(bidNoticeId, unpublished, deleted).forEach { id -> assertThat(disabledAt(accountId, id)).isNotNull() }
+        assertThat(disabledAt(accountId, disabledEarlier)).isEqualTo(NOW.plusMinutes(1))
+        assertThat(disabledAt(otherAccountId, bidNoticeId)).isNull()
+        assertThat(useCase.release(ReleaseAccountBidNoticeAlertsCommand(accountId, AccountBidNoticeAlertReleaseScope.ALL)).releasedCount)
+            .isZero()
+    }
+
+    @Test
     fun `managed list applies one priority category and returns all unique counts`() {
         val generalFirst = insertBidNotice("GENERAL-1", "NORMAL", NOW.minusDays(1), NOW.plusDays(1))
         val generalSecond = insertBidNotice("GENERAL-2", "NORMAL", NOW.minusHours(1), NOW.plusHours(1))
@@ -268,6 +334,53 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
     }
 
     @Test
+    fun `managed list without category returns every category once in registration order with total counts`() {
+        val general = insertBidNotice("ALL-GENERAL", "NORMAL", NOW.minusDays(1), NOW.plusDays(1))
+        val corrected = insertBidNotice("ALL-CORRECTED", "MODIFIED", NOW.minusDays(1), NOW.plusDays(1))
+        val correctedButClosed = insertBidNotice("ALL-CORRECTED-CLOSED", "REBID", NOW.minusDays(2), NOW.minusMinutes(1))
+        val cancelledWithResult = insertBidNotice("ALL-RESULT", "CANCELLED", NOW.minusDays(2), NOW.minusDays(1))
+        jdbc.update(
+            "INSERT INTO bid_notice_results(bid_notice_id,bid_clsfc_no,rbid_no,result_status) VALUES (?,'1','001','OPENED')",
+            cancelledWithResult,
+        )
+        listOf(general, corrected, correctedButClosed, cancelledWithResult).forEachIndexed { index, id ->
+            alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, id, NOW.plusSeconds(index.toLong())))
+        }
+        val disabled = insertBidNotice("ALL-DISABLED", "NORMAL", NOW.minusHours(1), NOW.plusHours(1))
+        alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, disabled, NOW.plusMinutes(1)))
+        alerts.deactivate(DisableAccountBidNoticeAlertCommand(accountId, disabled, NOW.plusMinutes(2)))
+        val otherOwned = insertBidNotice("ALL-OTHER", "NORMAL", NOW.minusHours(1), NOW.plusHours(1))
+        alerts.activate(SaveAccountBidNoticeAlertCommand(otherAccountId, otherOwned, NOW.plusMinutes(3)))
+
+        val all = page(null)
+
+        assertThat(all.content.map { it.bidNoticeId }).containsExactly(cancelledWithResult, correctedButClosed, corrected, general)
+        assertThat(all.content.map { it.category }).containsExactly(
+            AccountBidNoticeAlertCategory.RESULT_COMPLETED,
+            AccountBidNoticeAlertCategory.CLOSED,
+            AccountBidNoticeAlertCategory.CORRECTED,
+            AccountBidNoticeAlertCategory.GENERAL,
+        )
+        assertThat(all.totalElements).isEqualTo(4)
+        assertThat(all.counts.total).isEqualTo(4)
+        assertThat(all.counts).isEqualTo(page(AccountBidNoticeAlertCategory.GENERAL).counts)
+        assertThat(page(null, page = 1, size = 3).content.map { it.bidNoticeId }).containsExactly(general)
+        assertThat(page(null, page = 2, size = 3).content).isEmpty()
+        assertThat(page(null, page = 2, size = 3).totalElements).isEqualTo(4)
+        assertThat(page(null, page = 2, size = 3).counts).isEqualTo(all.counts)
+        assertThat(page(AccountBidNoticeAlertCategory.CLOSED).content.single().category).isEqualTo(AccountBidNoticeAlertCategory.CLOSED)
+    }
+
+    @Test
+    fun `managed list without category orders same registration time by bid notice id descending`() {
+        val first = insertBidNotice("TIE-FIRST", "NORMAL", NOW.minusDays(1), NOW.plusDays(1))
+        val second = insertBidNotice("TIE-SECOND", "MODIFIED", NOW.minusDays(1), NOW.plusDays(1))
+        listOf(first, second).forEach { id -> alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, id, NOW)) }
+
+        assertThat(page(null).content.map { it.bidNoticeId }).containsExactly(second, first)
+    }
+
+    @Test
     fun `very large page and size never overflow into a negative database offset`() {
         alerts.activate(SaveAccountBidNoticeAlertCommand(accountId, bidNoticeId, NOW))
 
@@ -278,7 +391,7 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
     }
 
     private fun page(
-        category: AccountBidNoticeAlertCategory,
+        category: AccountBidNoticeAlertCategory?,
         page: Int = 0,
         size: Int = 20,
     ) = managedList.findPage(AccountBidNoticeAlertPageReadQuery(accountId, category, page, size, NOW))
@@ -319,6 +432,16 @@ class AccountBidNoticeAlertPersistenceAdapterTest {
         }
         return bidNoticeId
     }
+
+    private fun disabledAt(
+        ownerAccountId: Long,
+        noticeId: Long,
+    ): OffsetDateTime? =
+        timestamp(
+            "SELECT disabled_at FROM account_bid_notice_alerts WHERE account_id=? AND bid_notice_id=?",
+            ownerAccountId,
+            noticeId,
+        )
 
     private fun timestamp(
         sql: String,

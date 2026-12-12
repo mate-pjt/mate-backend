@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.input.companymembership.membershipin
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationCompanyQueryUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationManagementUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationPageResult
+import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationPositionResult
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationResult
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CreateCompanyMembershipInvitationCommand
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.ResendCompanyMembershipInvitationCommand
@@ -446,12 +447,12 @@ private fun CompanyMembershipInvitationRecord.toResult(now: OffsetDateTime): Com
 
 internal fun CompanyMembershipInvitationRecord.positionResult() =
     if (representative) {
-        kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationPositionResult(
+        CompanyMembershipInvitationPositionResult(
             null,
             "대표자",
         )
     } else {
-        kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationPositionResult(
+        CompanyMembershipInvitationPositionResult(
             requestedPositionId,
             requestedPositionName ?: proposedPositionName ?: "직급 미지정",
         )

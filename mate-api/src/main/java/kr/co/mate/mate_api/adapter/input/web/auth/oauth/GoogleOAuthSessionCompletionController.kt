@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.adapter.input.web.auth.response.AuthenticationRespons
 import kr.co.mate.mate_api.adapter.input.web.auth.response.toAuthenticationResponse
 import kr.co.mate.mate_api.application.port.input.auth.InitialBrowserSessionCompletionCommand
 import kr.co.mate.mate_api.application.port.input.auth.InitialBrowserSessionCompletionUseCase
+import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.global.common.CommonResponse
 import kr.co.mate.mate_api.global.config.properties.JwtProperties
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
@@ -28,17 +29,57 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 
-/** 프론트의 로그인 완료 요청을 시도별 쿠키로 전달하고, 최종 인증 응답과 쿠키를 만든다. */
+/** Google 전용 경로: 다른 공급자의 로그인 시도는 처리하지 않는다. */
 @RestController
 @RequestMapping("/api/v1/auth/oauth/google/session-completions")
-@Tag(name = "Google 소셜 인증 API", description = "Google 인증 후 브라우저 로그인 완료 API")
+@Tag(name = "Google 소셜 인증 API")
 class GoogleOAuthSessionCompletionController(
+    useCase: InitialBrowserSessionCompletionUseCase,
+    originValidator: AuthenticationRequestOriginValidator,
+    attemptCookies: OAuthAttemptCookieReader,
+    attemptCookieWriter: OAuthAttemptCookieWriter,
+    refreshCookies: RefreshTokenCookieWriter,
+    jwtProperties: JwtProperties,
+) : BrowserOAuthSessionCompletionController(
+        useCase,
+        originValidator,
+        attemptCookies,
+        attemptCookieWriter,
+        refreshCookies,
+        jwtProperties,
+        SocialAuthProvider.GOOGLE,
+    )
+
+/** 네이버 전용 경로: 다른 공급자의 로그인 시도는 처리하지 않는다. 꺼진 서버에서도 경로는 있고 미설정 오류를 알린다. */
+@RestController
+@RequestMapping("/api/v1/auth/oauth/naver/session-completions")
+@Tag(name = "네이버 소셜 인증 API")
+class NaverOAuthSessionCompletionController(
+    useCase: InitialBrowserSessionCompletionUseCase,
+    originValidator: AuthenticationRequestOriginValidator,
+    attemptCookies: OAuthAttemptCookieReader,
+    attemptCookieWriter: OAuthAttemptCookieWriter,
+    refreshCookies: RefreshTokenCookieWriter,
+    jwtProperties: JwtProperties,
+) : BrowserOAuthSessionCompletionController(
+        useCase,
+        originValidator,
+        attemptCookies,
+        attemptCookieWriter,
+        refreshCookies,
+        jwtProperties,
+        SocialAuthProvider.NAVER,
+    )
+
+/** 경로에 고정된 공급자와 시도별 브라우저 확인값을 애플리케이션에 전달한다. */
+abstract class BrowserOAuthSessionCompletionController(
     private val useCase: InitialBrowserSessionCompletionUseCase,
     private val originValidator: AuthenticationRequestOriginValidator,
     private val attemptCookies: OAuthAttemptCookieReader,
     private val attemptCookieWriter: OAuthAttemptCookieWriter,
     private val refreshCookies: RefreshTokenCookieWriter,
     private val jwtProperties: JwtProperties,
+    private val provider: SocialAuthProvider,
 ) {
     /**
      * 필수 Origin·flowId와 해당 시도 쿠키를 전달하고 성공한 시도 쿠키만 삭제한다.
@@ -48,9 +89,9 @@ class GoogleOAuthSessionCompletionController(
      * @throws MateException 입력 오류는 400, Origin 오류는 403으로 노출하며 실패 시 쿠키를 변경하지 않는다.
      */
     @Operation(
-        summary = "Google 기존 회원 로그인 완료",
+        summary = "소셜 인증을 마친 기존 회원의 로그인 완료",
         description =
-            "Google 콜백의 flowId와 로그인 시작 Origin이 필요합니다. " +
+            "같은 인증 제공자 콜백의 flowId와 로그인 시작 Origin이 필요합니다. " +
                 "브라우저는 mate_oauth_attempt_{flowId} 쿠키를 credentials: include로 전송해야 합니다. " +
                 "성공 시 해당 시도를 한 번만 소비하고 access JSON과 refresh 쿠키를 발급합니다.",
         parameters = [
@@ -73,7 +114,7 @@ class GoogleOAuthSessionCompletionController(
         val binding =
             attemptCookies.read(request)[flowId]
                 ?: throw MateException(AuthenticationErrorCode.SESSION_INVALID)
-        val result = useCase.complete(InitialBrowserSessionCompletionCommand(flowId, binding, origin))
+        val result = useCase.complete(InitialBrowserSessionCompletionCommand(flowId, binding, origin, provider))
         val builder =
             ResponseEntity
                 .ok()

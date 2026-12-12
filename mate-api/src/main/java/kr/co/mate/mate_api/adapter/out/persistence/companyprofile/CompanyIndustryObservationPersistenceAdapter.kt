@@ -18,6 +18,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.Record
 import org.springframework.stereotype.Repository
+import java.util.UUID
 
 /** ordered NARA 관측의 append와 terminal-success read만 담당하는 jOOQ adapter다. */
 @Repository
@@ -49,12 +50,12 @@ class CompanyIndustryObservationPersistenceAdapter(
             CompanyIndustryObservation(id, command.runId, command.stepId, candidate, command.observedAt)
         }
 
-    override fun findSuccessfulRun(runId: java.util.UUID): List<CompanyIndustryObservation> = findSuccessfulRun(dsl, runId)
+    override fun findSuccessfulRun(runId: UUID): List<CompanyIndustryObservation> = findSuccessfulRun(dsl, runId)
 
     /** 상위 jOOQ callback transaction에서 완료된 SIGNUP NARA 관측을 읽는다. */
     fun findSuccessfulRun(
         tx: DSLContext,
-        runId: java.util.UUID,
+        runId: UUID,
     ): List<CompanyIndustryObservation> =
         observationSelect(tx)
             .join(COMPANY_PROFILE_ENRICHMENT_STEPS)

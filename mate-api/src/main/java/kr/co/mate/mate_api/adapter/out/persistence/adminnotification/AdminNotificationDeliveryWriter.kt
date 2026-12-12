@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.adminnotification
 
+import kr.co.mate.mate_api.adapter.out.persistence.notification.AccountNotificationAvailableAt
 import kr.co.mate.mate_api.application.port.out.adminnotification.AdminNotificationClaim
 import kr.co.mate.mate_api.application.port.out.adminnotification.AdminNotificationDbBudget
 import org.springframework.stereotype.Component
@@ -33,15 +34,19 @@ class AdminNotificationDeliveryWriter(
             """
             WITH inserted AS (
                 INSERT INTO account_notifications(account_id, type, resource_id, deduplication_key,
-                    title_snapshot, body_snapshot, action_path_snapshot, created_at)
+                    title_snapshot, body_snapshot, action_path_snapshot, created_at, available_at)
                 SELECT r.account_id, 'ADMIN_DIRECT_NOTIFICATION', d.id, 'ADMIN_DIRECT_NOTIFICATION:' || d.id,
-                    d.title, d.body, d.action_path, ?::timestamptz FROM admin_notification_dispatches d
+                    d.title, d.body, d.action_path, ?::timestamptz,
+                    ${AccountNotificationAvailableAt.sql("r.account_id", "?::timestamptz", "?::timestamptz")}
+                FROM admin_notification_dispatches d
                 JOIN admin_notification_recipients r ON r.dispatch_id = d.id
                 WHERE d.id = ? AND r.status = 'PROCESSING' AND r.claim_token = ?::uuid AND r.account_id IN ($marks)
                 ON CONFLICT (account_id, deduplication_key) DO NOTHING RETURNING 1
             ) SELECT count(*) FROM inserted
             """.trimIndent(),
             now,
+            now,
+            AccountNotificationAvailableAt.heldUntil(now),
             claim.dispatchId,
             claim.token,
             *accounts.toTypedArray(),

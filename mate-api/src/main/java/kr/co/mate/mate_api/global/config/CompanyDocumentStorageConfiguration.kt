@@ -12,6 +12,7 @@ import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.S3Configuration
 import software.amazon.awssdk.services.s3.presigner.S3Presigner
+import java.net.URI
 
 /** 환경별 credential provider와 endpoint를 사용해 회사 문서 전용 S3 presigner를 조립한다. */
 @Configuration
@@ -27,7 +28,7 @@ class CompanyDocumentStorageConfiguration {
 
     private fun presigner(
         properties: CompanyDocumentStorageProperties,
-        endpoint: java.net.URI?,
+        endpoint: URI?,
     ): S3Presigner {
         val builder =
             S3Presigner

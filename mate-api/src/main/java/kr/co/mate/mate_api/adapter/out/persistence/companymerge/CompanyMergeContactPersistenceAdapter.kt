@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_P
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_CASES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_CONTACTS
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 
@@ -150,7 +151,7 @@ class CompanyMergeContactPersistenceAdapter(
         if (type == CompanyMergeContactType.APPEAL) {
             condition =
                 condition.and(
-                    org.jooq.impl.DSL.exists(
+                    DSL.exists(
                         dsl
                             .selectOne()
                             .from(COMPANY_MEMBERSHIP_PERMISSIONS)

@@ -49,6 +49,7 @@ class RegisterUnverifiedCompanyServiceTest {
             CompanyOnboardingRequestDigester(),
             regionSourcePort,
             regionResolver,
+            mock(CompanyRegistrationManualProfileWriter::class.java),
         )
 
     @Test

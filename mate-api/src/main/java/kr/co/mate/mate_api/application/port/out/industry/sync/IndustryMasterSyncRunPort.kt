@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.out.industry.sync
 
+import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 
 /** 불변 FULL 실행과 검산 결과를 저장한다. 공통 Job 상태와 변경 번호를 별도 저장하지 않는다. */
@@ -115,12 +116,12 @@ data class IndustryMasterSyncPageRecord(
     val parserContractVersion: String,
     val status: String,
     val itemCount: Int,
-    val payloadJson: tools.jackson.databind.JsonNode,
+    val payloadJson: JsonNode,
     val publishedProcessingJobId: Long?,
     val source: String,
     val operation: String,
     val requestKey: String,
-    val requestParams: tools.jackson.databind.JsonNode,
+    val requestParams: JsonNode,
     val fetchedAt: OffsetDateTime,
 )
 

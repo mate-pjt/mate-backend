@@ -3,6 +3,8 @@ package kr.co.mate.mate_api.adapter.out.persistence.companymembership.membership
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.postgresql.util.PSQLException
+import org.jooq.exception.DataAccessException as JooqDataAccessException
+import org.springframework.dao.DataAccessException as SpringDataAccessException
 
 /** 명명된 unique 충돌만 업무 경계 예외로 바꾸며 DB의 상세 payload를 외부 오류로 전달하지 않는다. */
 internal fun <T> membershipChangeWrite(
@@ -18,8 +20,8 @@ internal fun <T> membershipChangeWrite(
             throw conflict()
         }
         if (postgres != null ||
-            exception is org.springframework.dao.DataAccessException ||
-            exception is org.jooq.exception.DataAccessException
+            exception is SpringDataAccessException ||
+            exception is JooqDataAccessException
         ) {
             throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "회사 구성원 변경 요청 저장에 실패했습니다.")
         }

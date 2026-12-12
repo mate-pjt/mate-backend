@@ -15,4 +15,5 @@ data class RespondToCompanyMergeProposalRequest(
     @field:Positive val expectedRevision: Long,
     val decision: CompanyMergeProposalResponseDecision,
     @field:Size(max = 500) val reason: String? = null,
+    val roundId: Long? = null,
 )

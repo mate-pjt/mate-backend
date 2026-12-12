@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryReprese
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChangeAction
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalInvalidationReason
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryProposalItemType
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_REPRESENTATIVE_STATES
@@ -33,7 +34,7 @@ class CompanyProfileProposalItemReadMapper {
             fieldType = fieldType,
             industryItemType =
                 record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.INDUSTRY_ITEM_TYPE]?.let {
-                    enumValue<kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryProposalItemType>(it)
+                    enumValue<CompanyProfileIndustryProposalItemType>(it)
                 },
             action = action,
             status = enumValue(record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.STATUS]),

@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.records.AdminNotificationRetryR
 import kr.co.mate.mate_api.generated.jooq.tables.references.ADMIN_NOTIFICATION_DISPATCHES
 import kr.co.mate.mate_api.generated.jooq.tables.references.ADMIN_NOTIFICATION_RETRY_REQUESTS
 import org.springframework.stereotype.Repository
+import java.time.OffsetDateTime
 import java.util.UUID
 
 /** dispatch 잠금 아래 실패 행 갱신·카운터·불변 요청 결과를 같은 거래로 저장한다. */
@@ -67,7 +68,7 @@ class AdminNotificationRetryRequestAdapter(
                         .set(dispatches.STATUS, "PROCESSING")
                         .set(dispatches.REVISION, dispatches.REVISION.plus(1L))
                         .set(dispatches.RECOVERY_ROUND, dispatches.RECOVERY_ROUND.plus(1L))
-                        .set(dispatches.COMPLETED_AT, null as java.time.OffsetDateTime?)
+                        .set(dispatches.COMPLETED_AT, null as OffsetDateTime?)
                         .set(dispatches.NEXT_PROCESS_AT, command.now)
                         .where(dispatches.ID.eq(command.dispatchId))
                         .and(dispatches.REVISION.eq(command.expectedRevision))

@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.Record
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.time.ZoneId
 
 /**
  * 업종 마스터 persistence adapter에서 jOOQ record를 application read model로 바꾸는 확장 함수 모음이다.
@@ -90,4 +91,4 @@ private fun <T : Any> required(
 
 private fun persistenceError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
 
-private val DEFAULT_ZONE_ID = java.time.ZoneId.of("Asia/Seoul")
+private val DEFAULT_ZONE_ID = ZoneId.of("Asia/Seoul")

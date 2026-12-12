@@ -15,6 +15,7 @@ import org.jooq.impl.DSL
 import org.springframework.boot.jooq.autoconfigure.ExceptionTranslatorExecuteListener
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.dao.DataAccessException as SpringDataAccessException
 
 /** 고정 SQL에 값을 bind하고 실행 한도를 같은 거래 안에서만 적용한다. */
 @Component
@@ -85,7 +86,7 @@ class AdminNotificationSqlExecutor(
         } catch (_: DataAccessException) {
             // 전역 오류 로거까지 개인 문구/검색어가 포함된 SQL 예외를 넘기지 않는다.
             throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR)
-        } catch (_: org.springframework.dao.DataAccessException) {
+        } catch (_: SpringDataAccessException) {
             // 다른 보존된 listener가 Spring 오류를 만들더라도 원문/cause를 호출자에게 넘기지 않는다.
             throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR)
         }

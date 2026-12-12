@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.bid.collectionrun
 
+import kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoveragePlanResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
@@ -13,7 +14,7 @@ data class NaraCollectionRunCreateResult(
     val status: NaraCollectionRunStatus,
     val operations: List<NaraCollectionRunOperationResult>,
     val duplicate: Boolean,
-    val coveragePlan: kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoveragePlanResult? = null,
+    val coveragePlan: NaraCollectionCoveragePlanResult? = null,
 )
 
 /**

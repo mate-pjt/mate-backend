@@ -28,6 +28,7 @@ import kr.co.mate.mate_api.global.exception.NaraSourcePayloadErrorCode
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import tools.jackson.databind.JsonNode
 import java.time.Clock
 import java.time.OffsetDateTime
 
@@ -205,7 +206,7 @@ class BidNoticePurchaseItemSourcePayloadIngestionService(
         }
     }
 
-    private fun calculateItemCount(payload: tools.jackson.databind.JsonNode): Int {
+    private fun calculateItemCount(payload: JsonNode): Int {
         val items = payload.path("response").path("body").path("items")
         val item = items.path("item")
         return when {

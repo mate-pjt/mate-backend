@@ -129,7 +129,10 @@ class BidNoticeAlertEventDispatchPersistenceAdapter(
                             .set(ACCOUNT_NOTIFICATIONS.BODY_SNAPSHOT, event.bodySnapshot)
                             .set(ACCOUNT_NOTIFICATIONS.ACTION_PATH_SNAPSHOT, event.actionPathSnapshot)
                             .set(ACCOUNT_NOTIFICATIONS.CREATED_AT, command.dispatchedAt)
-                            .onConflict(ACCOUNT_NOTIFICATIONS.ACCOUNT_ID, ACCOUNT_NOTIFICATIONS.DEDUPLICATION_KEY)
+                            .set(
+                                ACCOUNT_NOTIFICATIONS.AVAILABLE_AT,
+                                AccountNotificationAvailableAt.field(notification.accountId, command.dispatchedAt),
+                            ).onConflict(ACCOUNT_NOTIFICATIONS.ACCOUNT_ID, ACCOUNT_NOTIFICATIONS.DEDUPLICATION_KEY)
                             .doNothing()
                     },
                 ).execute()

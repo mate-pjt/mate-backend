@@ -56,17 +56,24 @@ data class PersonalBidNoticeFilterRequest(
         )
 }
 
-/** 필터 초기화와 회사 정보 가져오기에 사용할 현재 버전을 받는다. */
+/** 필터 초기화에 사용할 현재 버전을 받는다. */
 data class PersonalBidNoticeFilterVersionRequest(
     val expectedVersion: Long?,
 ) {
     /** 인증된 계정 식별자를 더해 초기화 명령을 만든다. */
     fun toResetCommand(accountId: Long): ResetPersonalBidNoticeFilterCommand =
         ResetPersonalBidNoticeFilterCommand(accountId, expectedVersion)
+}
 
+/** 회사 정보 가져오기에 사용할 현재 버전과, 사용자가 화면에서 확인한 회사 ID(선택)를 받는다. */
+data class ImportCompanyPersonalBidNoticeFilterRequest(
+    val expectedVersion: Long?,
+    /** 사용자가 화면에서 확인한 회사 ID(선택). 생략하거나 null이면 기존처럼 현재 소속 회사로 가져온다. */
+    val confirmedCompanyId: Long? = null,
+) {
     /** 인증된 계정 식별자를 더해 회사 정보 가져오기 명령을 만든다. */
     fun toImportCommand(accountId: Long): ImportCompanyPersonalBidNoticeFilterCommand =
-        ImportCompanyPersonalBidNoticeFilterCommand(accountId, expectedVersion)
+        ImportCompanyPersonalBidNoticeFilterCommand(accountId, expectedVersion, confirmedCompanyId)
 }
 
 /** 지원하지 않는 문자열 선택값을 일관된 잘못된 요청 오류로 바꾼다. */

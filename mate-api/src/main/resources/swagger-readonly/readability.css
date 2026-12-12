@@ -1,0 +1,58 @@
+:root {
+  --mate-doc-font: "Pretendard", "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+}
+.swagger-ui .opblock-description-wrapper .renderedMarkdown,
+.swagger-ui .responses-table .renderedMarkdown,
+.swagger-ui .parameters .renderedMarkdown,
+.mate-merge-flow {
+  font-family: var(--mate-doc-font);
+  font-size: 1rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+.swagger-ui .renderedMarkdown p,
+.swagger-ui .renderedMarkdown li {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.swagger-ui .renderedMarkdown p { margin: .55em 0; }
+.swagger-ui .renderedMarkdown li + li { margin-top: .35em; }
+.swagger-ui .opblock-description-wrapper .renderedMarkdown { max-width: 78ch; }
+.mate-merge-flow {
+  box-sizing: border-box;
+  max-width: 88rem;
+  margin: 1rem auto;
+  padding: 1rem clamp(1rem, 4vw, 2.5rem);
+  color: #172c39;
+}
+.mate-merge-flow h2 { font-size: 1.25rem; margin: 0 0 .55rem; }
+.mate-merge-flow ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+  gap: .8rem;
+}
+.mate-merge-flow li {
+  border: 1px solid #bdccd0;
+  background: #f6faf9;
+  border-radius: .5rem;
+  padding: .85rem 1rem;
+  min-width: 0;
+}
+.mate-merge-flow button {
+  background: none;
+  border: 0;
+  padding: .25rem 0;
+  color: #125951;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  cursor: pointer;
+}
+.mate-merge-flow button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.mate-merge-flow p { margin: .4rem 0 0; }

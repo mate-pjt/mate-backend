@@ -32,7 +32,15 @@ internal class CompanyRegistrationDisputeListQuerySpecFactory {
                 .eq(CompanyMergeCaseType.CROSS_COMPANY.name)
                 .and(COMPANY_MERGE_CASES.STATUS.eq(CompanyMergeCaseStatus.REVIEW_PENDING.name))
                 .and(COMPANY_MERGE_CASES.REVIEW_OPENED_AT.isNotNull.or(COMPANY_MERGE_CASES.REVIEW_REQUESTED_AT.isNotNull))
-                .and(COMPANY_MERGE_CASES.DECISION_DUE_AT.le(query.asOf))
+                .and(
+                    COMPANY_MERGE_CASES.REVIEW_OPEN_ORIGIN
+                        .ne(
+                            "SOURCE_REQUEST",
+                        ).or(
+                            COMPANY_MERGE_CASES.REVIEW_OPEN_ORIGIN.isNull,
+                        ).or(COMPANY_MERGE_CASES.REQUEST_ROUND_STATE.ne("WITHDRAWN"))
+                        .or(COMPANY_MERGE_CASES.REQUEST_ROUND_STATE.isNull),
+                ).and(COMPANY_MERGE_CASES.DECISION_DUE_AT.le(query.asOf))
         return when (query.reviewReason) {
             CompanyRegistrationDisputeReviewReason.APPEAL_SUBMITTED -> appeal
             CompanyRegistrationDisputeReviewReason.VERIFIED_COMPANY_RESPONSE_OVERDUE -> overdue

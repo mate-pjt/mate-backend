@@ -1,76 +1,42 @@
-# Mate Backend Codex Harness
+# Mate Backend Harness
 
-이 저장소는 PR slice를 하나의 Linear child issue로 전달한다.
+작업 단위는 `1 Plane 이슈(MATEP-n) 또는 task key = 1 branch = 1 PR`이다. PR은 혼자 merge·test·review·revert할 수 있는 최소 단위다.
+작업은 origin/dev 기준 worktree에서 한다. Backend 코드는 `mate-api` 아래에 있다.
+`CLAUDE.md`는 `@AGENTS.md` 한 줄이다. Mate 워크스페이스 루트의 `AGENTS.md`(mate-dev: `~/project/mate/AGENTS.md`, Mac: 각 컴퓨터의 mate 워크스페이스 폴더. 언어, 승인, PR 리뷰, 기록 위치)도 함께 따른다. worktree는 `<워크스페이스>/.worktrees/<이름>/`에 있어 상대 경로로 찾지 않는다. pstack과 이 파일이 충돌하면 이 파일을 따른다.
 
-```text
-1 child issue = 1 branch = 1 issue-specific plan = 1 PR
-```
-
-PR slice는 독립적으로 merge, test, review, revert 가능한 최소 기능 완성 단위다.
-Worktree는 서로 다른 미병합 branch를 실제로 동시에 작업할 때만 추가한다. 순차 작업은 기본 repository에서 branch를 전환한다.
-
-## Machine-wide Gradle gate
-
-- 모든 Backend Gradle 명령은 workflow 종류와 성공·실패 여부에 관계없이 repository root의 `.agents/bin/gradle-safe <args...>`로 실행한다.
-- `mate-api`에서 `./gradlew`를 직접 실행하거나 다른 wrapper로 우회하지 않는다. compile과 code generation도 Testcontainers를 시작할 수 있어 예외가 아니다.
-- 공통 lock이 사용 중이면 두 번째 Gradle JVM을 시작하지 않고 기다린다. 살아 있는 owner의 lock, Gradle worker, Ryuk, PostgreSQL container를 임의로 제거하지 않는다.
-- 현재 worktree에 wrapper가 없으면 직접 Gradle로 fallback하지 않고 harness를 최신화한다.
-- wrapper는 Python 3 표준 `fcntl.flock`과 영구 일반 파일을 사용한다. 잠금·권한·기록 검증에 실패하면 실행하지 않으며, Python 3가 없을 때도 우회하지 않는다.
-- macOS에서는 열린 파일·부모 FD의 ACL도 검사하여 비소유자의 위험 allow를 거절한다. deny-only·읽기-only는 허용하며 ACL을 자동 수정하지 않는다. Linux는 POSIX mode/ACL mask 계약을 적용하고 그 외 OS는 지원하지 않는다.
-- 잠금 override는 정규화된 절대 파일 경로여야 하고 부모 symlink를 허용하지 않는다. 상대 경로·`..`·`/tmp` 별칭 대신 `/private/tmp` 같은 실제 경로를 사용한다.
-- 기존 공통 경로가 디렉터리면 보존하고 실행을 거절한다. 영구 잠금 파일은 삭제·교체하지 않으며 PID 생존 여부로 자동 복구하지 않는다. 미완료·손상·빈 기존 기록은 실제 작업 종료 확인과 명시적 복구 승인 전까지 재실행하지 않는다.
-- 잠금 FD는 자식에 상속되고 명시적으로 unlock하지 않는다. 강제 종료 후 자식이 남는 경우와 실제 Gradle daemon의 보장 한계, 구버전 혼용·용량 제한은 [Gradle 잠금 운영 안내](.agents/docs/gradle-lock.md)를 따른다.
-- Admin·Frontend 개발을 위한 장기 실행 Backend 서버는 `gradle-safe bootRun`으로 띄우지 않는다. `.agents/bin/dev-server`로 lock 안에서 executable JAR만 빌드한 뒤, lock 밖의 Java process로 실행한다.
-
-## Entry point
-
-요청의 단계에 맞는 launcher를 계획과 편집보다 먼저 실행한다.
+## 시작: 모든 작업은 workflow로 연다
 
 ```bash
-.agents/bin/workflow design
-.agents/bin/workflow implement
-.agents/bin/workflow test
-.agents/bin/workflow review
-.agents/bin/workflow inspect
-.agents/bin/workflow harness-maintenance
+.agents/bin/workflow <type>   # feature | bug-fix | refactoring | perf-issue | investigation | multi-phase-plan | harness-maintenance
 ```
 
-Launcher가 출력한 workflow file, state, approval gate, validation 책임을 현재 실행 계약으로 사용한다. Workflow 시작과 재개 시 `.agents/bin/workflow check`, 편집 직전 `guard edit`, commit·push·PR 직전 `guard commit`을 실행한다.
+- 출력되는 pstack 플레이북과 Mate 체크리스트(`.agents/playbooks/<type>.md`)를 따른다.
+- feature·bug-fix는 코드를 쓰기 전에 설계(`architect`)와 PR 나누기를 먼저 한다.
+- commit 전 `.agents/bin/workflow guard commit`을 통과한다. 통과하면 PR 체크리스트가 출력된다.
 
-## Workflow map
+## 꼭 지킬 것
 
-- `design`: parent 설계를 merge-safe child PR slice로 나누고 issue-specific plan 승인을 받는다.
-- `implement`: 전체 구현 전략을 먼저 승인받고, 각 coding step의 상세 전략을 다시 승인받은 뒤 해당 step만 구현한다. Step마다 focused validation과 완료 보고를 끝내고 다음 step 전략에서 다시 대기하며, 마지막에 근거 기반 implementation self-audit을 완료한다.
-- `test`: 실제 diff와 위험을 독립적으로 분석해 PR-slice test matrix를 작성·실행한다.
-- `review`: 코드 정확성, 책임 응집도·분리, Mate 계층 규칙, 보안, 테스트 검증 무결성을 필수 Skill로 독립 검토한다.
-- `inspect`: 변경 경로와 위험에 맞는 pre-PR final QC를 수행한다. 장기 문서 갱신이 필요하면 QC 통과 뒤 같은 Linear issue 안에서 `mate-docs`를 바로 갱신하고, 최종 diff를 비개발자도 확인할 수 있는 ELI5 HTML과 개발자 인수 요약으로 제공한 뒤 PR decision document와 commit·push·PR 승인 gate를 담당한다.
-- `harness-maintenance`: 사용자 승인 아래 `AGENTS.md`, `.agents/**`, `.github/workflows/harness-ci.yml`만 변경하며 제품 경로가 섞이면 실패한다.
+- Backend Gradle은 `.agents/bin/gradle-safe <args...>`로만 실행한다. `gradlew` 직접 실행과 잠금·Ryuk·PostgreSQL 컨테이너 임의 종료는 금지다. 개발 서버는 `.agents/bin/dev-server`. 자세한 것은 `.agents/docs/gradle.md`.
+- `mate-frontend`는 읽기만 한다. 화면 변경은 `mate-web-reference`의 별도 branch·PR로 한다.
+- 비밀값, 실제 환경값, access token, private payload를 읽거나 출력하거나 기록하지 않는다.
+- merge, 배포, 실제 데이터 변경, 비밀정보·권한·보안 설정은 사용자 승인 없이 하지 않는다.
+- PR 크기 상한 예외는 사용자 승인 링크를 plan의 `size_exception_approved_by:`에 적어야 한다.
+- 현재 작업 밖의 사용자 변경을 되돌리거나 지우거나 일괄 포맷하지 않는다.
+- 코드 규칙은 `.agents/rules/`를 따른다.
+- PR 리뷰 기준·위험도·렌즈는 `.agents/review/`에 있다(리뷰 봇: mate-pjt/agent-tools). 바꾸면 사람이 merge한다.
 
-## Delivery state
+## 반복 실수는 검사로 막는다
 
-```text
-Ready
-→ In Progress: implement / test / review / inspect
-→ In Review: PR created
-→ Ready to Merge: clean CI + user final diff check
-→ Done: merge confirmed
-```
+- 같은 지적이 두 번 나오면 `.agents/pstack/skills/correct/SKILL.md`대로 가장 높은 단계(아키텍처 → 타입 → lint·테스트 → 문서)에서 막는다. 새 검사는 실제 과거 실수에서 실패하는지 확인한다.
+- 흔한 패턴은 지금 있는 위반을 얼려 두고 새 위반만 실패시킨다. 얼린 목록을 늘리거나 검사를 끄는 변경은 사용자 확인이 필요하다.
+- 강제 수단이 없는 규칙이 다시 어겨지면 같은 변경에서 검사로 올린다. 실수가 일어날 수 없게 되면 그 줄을 지운다.
 
-## Project rules
-
-- 현재 상태와 범위는 Linear child issue의 `goal`, `done_when`, `non_goals`, `allowed_files`, `risk_checks`, `validation_commands`를 기준으로 판단한다.
-- Mate workspace의 다른 repository는 API·DTO·데이터 흐름 확인에 필요한 파일만 cross-repo read-only로 참조할 수 있다.
-- 파일 수정·생성·삭제·포맷은 현재 repository/worktree의 승인된 범위에서만 수행하고, 제품 cross-repo 변경은 해당 repository의 별도 Linear slice로 분리한다. 단, inspect의 Wiki Update Check가 `UPDATE_REQUIRED`이고 final QC가 통과했다면 별도 문서 issue를 만들지 않고 현재 Linear issue를 근거로 `../mate-docs/llms.md` 또는 `../mate-docs/docs/**`만 직접 갱신한다. 문서 commit과 PR은 `mate-docs` 저장소에 분리한다.
-- 연동 검증에 필요한 로컬 의존 서비스는 해당 repository의 공식 launcher로 실행할 수 있다. Backend는 `.agents/bin/dev-server`를 사용하며, launcher가 만드는 build artifact와 local 개발 DB 변경만 실행 부수효과로 허용한다.
-- 참조 repository에서 임의 build·test·dependency 설치·format 명령은 실행하지 않는다. 기존 로컬 서비스를 우선 사용하고, 현재 작업이 직접 시작한 process만 종료하며 사용자가 시작한 process는 종료하지 않는다.
-- 공유 장기 맥락은 `../mate-docs/llms.md`에서 필요한 문서 하나를 골라 읽는다.
-- 컨텍스트는 branch/issue key, plan metadata, diff stat, path-scoped diff 순서로 펼친다.
-- Backend 코드는 `mate-api` 아래에 있으며 Gradle 검증도 해당 디렉터리에서 수행한다.
-- 현재 child issue 밖의 사용자 변경을 되돌리거나 삭제하거나 일괄 포맷하지 않는다.
-- 비밀값, 실제 환경값, access token, private payload를 읽거나 출력하거나 파일·로그·commit에 기록하지 않는다.
-- 장기 문서 갱신 여부는 inspect만 최종 판정한다. `../mate-docs/llms.md`와 `../mate-docs/docs/engineering/documentation.md`의 Wiki Update Check를 적용하며 기본값은 `NOT_REQUIRED`다.
-- 구현 완료 보고 전 승인 계약과 최종 diff를 `PASS`, `FAIL`, `N/A + 근거`로 대조하며, 미해결 `FAIL`이 있으면 test workflow로 인계하지 않는다.
-- 브랜치와 PR 제목은 Linear child key를 포함한다.
-- PR은 child에 `Fixes MAT-child`, parent에 `Refs MAT-parent`를 사용한다.
-- 사용자 승인 전에는 commit, push, PR 생성과 외부 상태 변경을 수행하지 않는다.
-- 사용자 설명은 실제 데이터 흐름과 한국어 의미를 먼저 전달한다.
+| 규칙 | 강제 수단 |
+| --- | --- |
+| 계층 의존 방향 중 `ArchitectureTest`에 규칙이 있는 방향(input adapter ↛ 출력 쪽, service ↛ adapter·jOOQ, adapter·port ↛ application.service 등). input adapter ↛ 출력 쪽과 adapter·port ↛ service는 지금 있는 위반을 얼려 두고 새 위반만 실패하고, 나머지는 예외 없이 실패한다. 나머지 방향은 아직 검사 없음 | `ArchitectureTest` (CI) |
+| 패키지 전체 경로 대신 import(이름이 겹치면 import 별칭, 일괄 정리는 `.agents/bin/fqn-to-imports`) | `SourceConventionTest` (CI) |
+| 코드 포맷 | ktlint (CI) |
+| 작업은 workflow로 시작 | `guard commit`이 활성 workflow 없으면 실패 |
+| PR 크기 상한과 예외 승인 링크, branch·key 일치, 화면 증거 | `.agents/bin/workflow guard commit` |
+| Backend Gradle은 한 번에 하나 | `.agents/bin/gradle-safe` (flock) |
+| 입력 adapter는 조회·핵심 분기를 application service로 넘긴다 | 없음(판단 필요) — AI 리뷰 |

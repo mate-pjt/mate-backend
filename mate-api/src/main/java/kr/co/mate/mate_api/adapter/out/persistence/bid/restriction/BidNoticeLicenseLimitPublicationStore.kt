@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid.restriction
 
 import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeLicenseLimitCompletionPlan
 import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionPublication
+import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionTransition
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeIndustrySource
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 
 /** 검증된 업종 계획을 공식 결과, 표시 목록, 제한 여부, 이번 시도 상태에 같은 트랜잭션으로 반영한다. */
 @Repository
@@ -74,7 +76,7 @@ class BidNoticeLicenseLimitPublicationStore(
     /** 실제 선택된 정상 관측과 선택 원문 수를 게시 identity와 원자적으로 기록한다. */
     private fun upsertPublications(
         plan: BidNoticeLicenseLimitCompletionPlan,
-        transitions: List<kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionTransition>,
+        transitions: List<BidNoticeRestrictionTransition>,
         completedAt: OffsetDateTime,
     ) {
         if (transitions.isEmpty()) return
@@ -105,7 +107,7 @@ class BidNoticeLicenseLimitPublicationStore(
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.SOURCE_PAYLOAD_ID, sourcePayloadId)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.FINAL_INDUSTRY_FINGERPRINT, finalFingerprint)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.SELECTED_SOURCE_COUNT, selectedCount)
-                    .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OBSERVED_AT, observation.observedAt.atOffset(java.time.ZoneOffset.UTC))
+                    .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OBSERVED_AT, observation.observedAt.atOffset(ZoneOffset.UTC))
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OBSERVATION_SOURCE_PAYLOAD_ID, observation.sourcePayloadId)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.PUBLISHED_AT, completedAt)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.CREATED_AT, completedAt)
@@ -117,7 +119,7 @@ class BidNoticeLicenseLimitPublicationStore(
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.SOURCE_PAYLOAD_ID, sourcePayloadId)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.FINAL_INDUSTRY_FINGERPRINT, finalFingerprint)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.SELECTED_SOURCE_COUNT, selectedCount)
-                    .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OBSERVED_AT, observation.observedAt.atOffset(java.time.ZoneOffset.UTC))
+                    .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OBSERVED_AT, observation.observedAt.atOffset(ZoneOffset.UTC))
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.OBSERVATION_SOURCE_PAYLOAD_ID, observation.sourcePayloadId)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.PUBLISHED_AT, completedAt)
                     .set(BID_NOTICE_LICENSE_LIMIT_PUBLICATIONS.UPDATED_AT, completedAt)
@@ -185,7 +187,7 @@ class BidNoticeLicenseLimitPublicationStore(
     }
 
     private fun updateRestrictionBooleans(
-        transitions: List<kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionTransition>,
+        transitions: List<BidNoticeRestrictionTransition>,
         completedAt: OffsetDateTime,
     ) {
         if (transitions.isEmpty()) return
@@ -219,7 +221,7 @@ class BidNoticeLicenseLimitPublicationStore(
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, diagnostic.status.name)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, key.collectionRunId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.SOURCE_PAYLOAD_ID, sourcePayloadId)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_OBSERVED_AT, key.observedAt.atOffset(java.time.ZoneOffset.UTC))
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_OBSERVED_AT, key.observedAt.atOffset(ZoneOffset.UTC))
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_KIND, key.kind.name)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_SOURCE_PAYLOAD_ID, key.sourcePayloadId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.PROCESSED_AT, completedAt)
@@ -232,7 +234,7 @@ class BidNoticeLicenseLimitPublicationStore(
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, diagnostic.status.name)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, key.collectionRunId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.SOURCE_PAYLOAD_ID, sourcePayloadId)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_OBSERVED_AT, key.observedAt.atOffset(java.time.ZoneOffset.UTC))
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_OBSERVED_AT, key.observedAt.atOffset(ZoneOffset.UTC))
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_KIND, key.kind.name)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_SOURCE_PAYLOAD_ID, key.sourcePayloadId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.PROCESSED_AT, completedAt)

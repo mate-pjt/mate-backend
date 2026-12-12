@@ -137,6 +137,116 @@ class PersonalBidNoticeFilterServiceTest {
     }
 
     @Test
+    fun `가져올 조건이 전부 비면 저장한 지역과 버전을 그대로 돌려준다`() {
+        val saved = PersonalBidNoticeFilterSnapshot(4L, PersonalBidNoticeFilter(regionCodes = setOf("11")))
+        val fixture = fixture(saved = saved, company = companySource(industryCodes = emptySet()))
+
+        val result = fixture.service.importCompany(ImportCompanyPersonalBidNoticeFilterCommand(ACCOUNT_ID, 4L))
+
+        assertThat(result.source).isEqualTo(PersonalBidNoticeFilterSource.SAVED)
+        assertThat(result.filter).isEqualTo(saved.filter)
+        assertThat(result.version).isEqualTo(saved.version)
+        assertThat(fixture.service.get(ACCOUNT_ID)).isEqualTo(result)
+        assertThat(fixture.snapshots.replaceCalls).isZero()
+    }
+
+    @Test
+    fun `희망금액 전체만 있는 회사에서 처음 가져올 때 빈 저장 행을 만들지 않는다`() {
+        val fixture = fixture(company = companySource(industryCodes = emptySet(), amountRange = PreferredBidNoticeAmountRange.ANY))
+
+        val result = fixture.service.importCompany(ImportCompanyPersonalBidNoticeFilterCommand(ACCOUNT_ID, null))
+
+        assertThat(result.source).isEqualTo(PersonalBidNoticeFilterSource.COMPANY_DEFAULT)
+        assertThat(result.filter).isEqualTo(PersonalBidNoticeFilter.empty())
+        assertThat(result.version).isNull()
+        assertThat(fixture.snapshots.current).isNull()
+        assertThat(fixture.service.get(ACCOUNT_ID)).isEqualTo(result)
+        assertThat(fixture.snapshots.replaceCalls).isZero()
+    }
+
+    @Test
+    fun `빈 조건이라도 화면에서 본 버전이 달라지면 충돌을 반환하고 최신 필터를 보존한다`() {
+        val saved = PersonalBidNoticeFilterSnapshot(4L, PersonalBidNoticeFilter(regionCodes = setOf("11")))
+        val fixture = fixture(saved = saved, company = companySource(industryCodes = emptySet()))
+
+        val error =
+            assertThrows<MateException> {
+                fixture.service.importCompany(ImportCompanyPersonalBidNoticeFilterCommand(ACCOUNT_ID, 3L))
+            }
+
+        assertThat(error.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_CONFLICT)
+        assertThat(fixture.snapshots.current).isEqualTo(saved)
+        assertThat(fixture.snapshots.replaceCalls).isZero()
+    }
+
+    @Test
+    fun `회사 업종만 있으면 이전 개인 지역을 포함해 전체 필터를 교체한다`() {
+        val saved = PersonalBidNoticeFilterSnapshot(4L, PersonalBidNoticeFilter(regionCodes = setOf("11")))
+        val fixture = fixture(saved = saved, company = companySource(industryCodes = setOf("OWN")))
+
+        val result = fixture.service.importCompany(ImportCompanyPersonalBidNoticeFilterCommand(ACCOUNT_ID, 4L))
+
+        assertThat(result.filter).isEqualTo(PersonalBidNoticeFilter(industryCodes = setOf("OWN")))
+        assertThat(result.version).isEqualTo(5L)
+        assertThat(fixture.service.get(ACCOUNT_ID)).isEqualTo(result)
+    }
+
+    @Test
+    fun `확인한 회사 ID가 현재 소속 회사와 같으면 가져오기에 성공한다`() {
+        val fixture = fixture(company = companySource(industryCodes = setOf("OWN")))
+
+        val result = fixture.service.importCompany(ImportCompanyPersonalBidNoticeFilterCommand(ACCOUNT_ID, null, COMPANY_ID))
+
+        assertThat(result.filter).isEqualTo(PersonalBidNoticeFilter(industryCodes = setOf("OWN")))
+        assertThat(fixture.snapshots.replaceCalls).isEqualTo(1)
+    }
+
+    @Test
+    fun `확인한 회사 ID가 현재 소속 회사와 다르면 충돌을 반환하고 기존 필터를 보존한다`() {
+        val saved = PersonalBidNoticeFilterSnapshot(4L, PersonalBidNoticeFilter(regionCodes = setOf("11")))
+        val fixture = fixture(saved = saved, company = companySource(industryCodes = setOf("OWN")))
+
+        val error =
+            assertThrows<MateException> {
+                fixture.service.importCompany(ImportCompanyPersonalBidNoticeFilterCommand(ACCOUNT_ID, 4L, COMPANY_ID + 1))
+            }
+
+        assertThat(error.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_CONFLICT)
+        assertThat(fixture.snapshots.current).isEqualTo(saved)
+        assertThat(fixture.snapshots.replaceCalls).isZero()
+    }
+
+    @Test
+    fun `확인한 회사가 다르면 가져올 조건이 비어 있어도 충돌을 반환하고 버전을 보존한다`() {
+        val saved = PersonalBidNoticeFilterSnapshot(4L, PersonalBidNoticeFilter(regionCodes = setOf("11")))
+        val fixture = fixture(saved = saved, company = companySource(industryCodes = emptySet()))
+
+        val error =
+            assertThrows<MateException> {
+                fixture.service.importCompany(ImportCompanyPersonalBidNoticeFilterCommand(ACCOUNT_ID, 4L, COMPANY_ID + 1))
+            }
+
+        assertThat(error.errorCode).isEqualTo(GlobalErrorCode.RESOURCE_CONFLICT)
+        assertThat(fixture.snapshots.current).isEqualTo(saved)
+        assertThat(fixture.snapshots.replaceCalls).isZero()
+    }
+
+    @Test
+    fun `확인한 회사 ID가 0 이하이면 회사를 잠그기 전에 잘못된 입력으로 거절한다`() {
+        val fixture = fixture(company = companySource(industryCodes = setOf("OWN")))
+
+        listOf(0L, -1L).forEach { confirmedCompanyId ->
+            val error =
+                assertThrows<MateException> {
+                    fixture.service.importCompany(ImportCompanyPersonalBidNoticeFilterCommand(ACCOUNT_ID, null, confirmedCompanyId))
+                }
+            assertThat(error.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
+        }
+        assertThat(fixture.lock.calls).isZero()
+        assertThat(fixture.snapshots.replaceCalls).isZero()
+    }
+
+    @Test
     fun `회사 없는 import는 snapshot을 변경하지 않고 CO001을 반환한다`() {
         val fixture = fixture()
 

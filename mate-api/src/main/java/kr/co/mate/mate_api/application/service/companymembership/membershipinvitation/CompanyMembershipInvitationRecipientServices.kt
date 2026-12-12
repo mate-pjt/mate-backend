@@ -5,11 +5,13 @@ import kr.co.mate.mate_api.application.port.input.companymembership.membershipin
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationAcceptedResult
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationContextResult
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationHandoffResult
+import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationPositionResult
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationPreviewUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.DeclineCompanyMembershipInvitationCommand
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.PreviewCompanyMembershipInvitationCommand
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.ResumeCompanyMembershipInvitationCommand
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
+import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.auth.oauth.SocialIdentityPort
 import kr.co.mate.mate_api.application.port.out.companymembership.ActiveCompanyPositionNameConflictException
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
@@ -23,13 +25,17 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvi
 import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvitation.CompanyMembershipInvitationRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.membershipinvitation.CompanyMembershipInvitationTokenPort
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestPort
+import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyPositionRecord
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeAccessQueryPort
+import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipInvitationStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
+import kr.co.mate.mate_api.global.exception.AccountErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipInvitationErrorCode
@@ -153,7 +159,7 @@ class CompanyMembershipInvitationAcceptanceService(
             invitation.id,
             membership.id,
             invitation.companyId,
-            kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationPositionResult(
+            CompanyMembershipInvitationPositionResult(
                 position.id,
                 position.name,
             ),
@@ -211,14 +217,14 @@ class CompanyMembershipInvitationAcceptanceService(
     private fun resolvePosition(
         invitation: CompanyMembershipInvitationRecord,
         now: OffsetDateTime,
-    ): kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyPositionRecord {
+    ): CompanyPositionRecord {
         if (invitation.representative) {
             if (membershipQueries.countActiveRepresentatives(invitation.companyId) > 0) {
                 throw MateException(CompanyMembershipInvitationErrorCode.REPRESENTATIVE_ALREADY_EXISTS)
             }
             val admin =
                 CompanyPermissionPresetRegistry.permissionsFor(
-                    kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset.ADMIN,
+                    CompanyPermissionPreset.ADMIN,
                 )
             if (CompanyPermissionSet.of(invitation.permissions) != admin) invalidLink()
             return positions.findRepresentative(invitation.companyId) ?: invalidPosition()
@@ -268,9 +274,9 @@ private fun requireRaw(raw: String): String = raw.takeIf { it.length in 32..256 
 private fun requireRawHandoff(raw: String?): String =
     raw?.takeIf { it.length in 32..256 && it.none(Char::isWhitespace) } ?: invalidHandoff()
 
-private fun requireActiveRecipientAccount(record: kr.co.mate.mate_api.application.port.out.account.result.AccountRecord?) =
-    record?.takeIf { it.status == kr.co.mate.mate_api.domain.account.enums.AccountStatus.ACTIVE && it.deletedAt == null }
-        ?: throw MateException(kr.co.mate.mate_api.global.exception.AccountErrorCode.ACCOUNT_NOT_ACTIVE)
+private fun requireActiveRecipientAccount(record: AccountRecord?) =
+    record?.takeIf { it.status == AccountStatus.ACTIVE && it.deletedAt == null }
+        ?: throw MateException(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
 
 private fun invalidLink(): Nothing = throw MateException(CompanyMembershipInvitationErrorCode.INVALID_OR_PROCESSED_LINK)
 

@@ -9,6 +9,8 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentP
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentPromotionReconciliationOutcome
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentQuarantinePurge
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentSourceCleanup
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageLocation
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageVersionId
 import kr.co.mate.mate_api.application.port.out.companydocument.CompleteCompanyDocumentManagedCleanupCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.CompleteCompanyDocumentPromotionReconciliationCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.CompleteCompanyDocumentQuarantinePurgeCommand
@@ -131,8 +133,8 @@ class ProcessCompanyDocumentObjectCleanupService(
     }
 
     private fun deleteExact(
-        location: kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageLocation,
-        versionId: kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageVersionId,
+        location: CompanyDocumentStorageLocation,
+        versionId: CompanyDocumentStorageVersionId,
     ): Boolean =
         try {
             storagePort.deleteObjectVersion(location, versionId)
@@ -145,7 +147,7 @@ class ProcessCompanyDocumentObjectCleanupService(
         purgeAll(claim.targetLocation, "COMPANY_DOCUMENT_PROMOTION_RECONCILIATION_FAILED")
 
     private fun purgeAll(
-        location: kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageLocation,
+        location: CompanyDocumentStorageLocation,
         event: String,
     ): Boolean =
         try {

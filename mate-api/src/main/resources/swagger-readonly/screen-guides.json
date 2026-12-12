@@ -1,0 +1,1200 @@
+{
+  "revision": "bf75382c6f2c8222cd8adf426f3ebd6ac804bcea",
+  "guideCount": 31,
+  "rows": [
+    {
+      "group": "공통",
+      "path": "공통",
+      "title": "세션과 헤더",
+      "description": "각 화면 아래에 반복해서 적지 않는 공통 호출이에요. 개별 페이지 호출 수에 합산하지 않았어요.",
+      "stages": [
+        {
+          "title": "앱이 열리면",
+          "note": "세션 공급자가 브라우저 세션을 복구해요. 만료·인증 오류 상황에서 다시 확인할 수 있어요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/token/refresh"
+            ]
+          ]
+        },
+        {
+          "title": "로그인 상태의 공통 헤더",
+          "note": "미확인 알림 수는 벨에 표시해요. 계정과 경로가 달라지면 다시 조회할 수 있어요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/me/notifications/unread-count"
+            ]
+          ]
+        },
+        {
+          "title": "헤더에서 로그아웃",
+          "note": "로그아웃을 누를 때만 요청해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/logout"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/layout.tsx"
+    },
+    {
+      "group": "공개 화면",
+      "path": "/",
+      "title": "홈",
+      "description": "최근 공고 카드를 표시하는 공개 페이지예요.",
+      "stages": [
+        {
+          "title": "처음 열 때",
+          "note": "서버에서 전체 공고 첫 페이지 9건을 읽어요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/bid-notices"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/page.tsx"
+    },
+    {
+      "group": "공개 화면",
+      "path": "/qna",
+      "title": "자주 묻는 질문",
+      "description": "고정 Q&A 데이터를 사용해요.",
+      "stages": [
+        {
+          "title": "처음 열 때",
+          "note": "정적 저장소에서 질문을 가져와요. 페이지 전용 Mate HTTP API 호출은 없어요.",
+          "calls": []
+        }
+      ],
+      "source": "src/app/qna/page.tsx"
+    },
+    {
+      "group": "입찰공고",
+      "path": "/bids",
+      "title": "입찰공고 목록",
+      "description": "탭·검색·필터 값을 목록 조회에 연결하는 화면이에요.",
+      "stages": [
+        {
+          "title": "처음 열 때 · 병렬",
+          "note": "서버에서 목록과 필터 선택지를 불러와요. 지역이나 업종 이름을 코드로 바꿔야 하면 목록이 선택지 결과를 기다려요. 날짜·금액이 잘못된 경우 목록 조회는 생략해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/bid-notices"
+            ],
+            [
+              "get",
+              "/api/v1/regions"
+            ],
+            [
+              "get",
+              "/api/v1/industries"
+            ]
+          ]
+        },
+        {
+          "title": "로그인 상태 · 조건부",
+          "note": "개인 공고 필터를 읽어요. 최신 목록 조건을 적용하면 목록을 다시 조회해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/bid-notice-filters/current"
+            ],
+            [
+              "get",
+              "/api/v1/bid-notices"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/bids/page.tsx"
+    },
+    {
+      "group": "입찰공고",
+      "path": "/bids/[bidId]",
+      "title": "입찰공고 상세 화면",
+      "description": "단건 조회가 성공해야 화면의 나머지 데이터를 불러와요.",
+      "stages": [
+        {
+          "title": "1. 단건 조회",
+          "note": "URL의 bidId를 경로 id에 넣어요. 분류를 지정하면 bidClsfcNo를 함께 보내요. 단건 조회가 404면 후속 호출을 하지 않아요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/bid-notices/{id}"
+            ]
+          ]
+        },
+        {
+          "title": "2. 화면 진입 · 병렬",
+          "note": "첨부, 최근 공고(page=0, size=3), 개찰·낙찰을 병렬로 조회해요. 구매품목은 물품 공고만 조회해요(page=itemPage−1, size=10). 관련 공고·개찰 결과·구매품목에는 단건 응답으로 확정된 bidClsfcNo를 쓰고, 첨부에는 넘기지 않아요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/bid-notices/{bidNoticeId}/attachments"
+            ],
+            [
+              "get",
+              "/api/v1/bid-notices/{bidNoticeId}/related-notices"
+            ],
+            [
+              "get",
+              "/api/v1/bid-notices/{bidNoticeId}/bid-results"
+            ],
+            [
+              "get",
+              "/api/v1/bid-notices/{bidNoticeId}/purchase-items"
+            ]
+          ]
+        },
+        {
+          "title": "3. 개찰 결과가 있을 때",
+          "note": "결과에서 선택한 회차 ID를 bidResultId에 넣어 참여업체를 조회해요(page=participantsPage−1, size=20). 참여업체 2페이지 이후엔 상위 3개 표시를 위해 첫 페이지(page=0, size=3)도 별도로 요청해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/bid-notices/{bidNoticeId}/bid-results/{bidResultId}/participants"
+            ]
+          ]
+        },
+        {
+          "title": "4. 로그인 상태에서만",
+          "note": "화면의 마감 알림 카드가 내 등록 여부를 별도로 읽어요. 공통 헤더 벨 조회와는 다른 API예요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/me/bid-notice-alerts/{bidNoticeId}"
+            ]
+          ]
+        },
+        {
+          "title": "5. 사용자 동작으로만",
+          "note": "마감 알림 저장·해제를 누르면 PUT/DELETE로 변경해요. 첨부 미리보기·다운로드는 반환된 URL을 눌렀을 때만 열어요. 별도 기초금액·시공능력평가 제한 API는 이 화면 진입 코드에서 호출하지 않아요.",
+          "calls": [
+            [
+              "put",
+              "/api/v1/me/bid-notice-alerts/{bidNoticeId}"
+            ],
+            [
+              "delete",
+              "/api/v1/me/bid-notice-alerts/{bidNoticeId}"
+            ],
+            [
+              "get",
+              "/api/v1/bid-notices/{bidNoticeId}/attachments/{attachmentId}/content"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/bids/[bidId]/page.tsx"
+    },
+    {
+      "group": "로그인·가입",
+      "path": "/auth",
+      "title": "로그인",
+      "description": "로그인 버튼에서 OAuth를 시작해요.",
+      "stages": [
+        {
+          "title": "Google 버튼",
+          "note": "버튼을 눌렀을 때 인가 URL로 이동해요. 인가 후 Google이 서버 콜백으로 돌아오며, 화면에서 콜백 API를 직접 호출하지는 않아요. 네이버 버튼은 이 버전에서 비활성이에요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/auth/oauth/google/authorizations"
+            ],
+            [
+              "get",
+              "/api/v1/auth/oauth/google/callback"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/auth/page.tsx"
+    },
+    {
+      "group": "로그인·가입",
+      "path": "/auth/callback",
+      "title": "로그인 콜백",
+      "description": "리다이렉트로 돌아온 기존 회원 세션을 마무리해요.",
+      "stages": [
+        {
+          "title": "유효한 flowId가 있을 때",
+          "note": "오류가 없고 flowId가 있을 때만 한 번 로그인 완료를 요청해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/oauth/google/session-completions"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/auth/callback/page.tsx"
+    },
+    {
+      "group": "로그인·가입",
+      "path": "/auth/signup",
+      "title": "소셜 회원가입",
+      "description": "가입 화면에서 보여준 약관 버전이 최종 요청까지 이어져요.",
+      "stages": [
+        {
+          "title": "처음 열 때",
+          "note": "콜백에서 받은 flowId로 현재 가입 거래를 조회해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/auth/social-signups/current"
+            ]
+          ]
+        },
+        {
+          "title": "가입 버튼",
+          "note": "같은 flowId로 이름과 조회 응답의 약관 코드·버전을 제출해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/social-signups"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/auth/signup/page.tsx"
+    },
+    {
+      "group": "로그인·가입",
+      "path": "/auth/start",
+      "title": "가입 후 시작 선택",
+      "description": "회사 찾기·등록 등 다음 경로를 선택해요.",
+      "stages": [
+        {
+          "title": "처음 열 때",
+          "note": "공통 세션 상태를 사용해요. 이 화면 전용 HTTP 호출은 없어요.",
+          "calls": []
+        }
+      ],
+      "source": "src/app/auth/start/page.tsx"
+    },
+    {
+      "group": "로그인·가입",
+      "path": "/auth/legal/[document]",
+      "title": "약관 및 정책",
+      "description": "문서 식별자에 맞는 약관을 표시해요.",
+      "stages": [
+        {
+          "title": "처음 열 때",
+          "note": "페이지 전용 Mate API 요청 없이 약관 화면을 렌더링해요.",
+          "calls": []
+        }
+      ],
+      "source": "src/app/auth/legal/[document]/page.tsx"
+    },
+    {
+      "group": "회사 등록·소속",
+      "path": "/auth/company/register",
+      "title": "회사 등록 방법 선택",
+      "description": "증명서 또는 사업자번호로 등록하는 경로를 선택해요.",
+      "stages": [
+        {
+          "title": "처음 열 때",
+          "note": "공통 로그인 상태를 확인하고 다음 화면으로 이동해요. 등록 API는 아직 호출하지 않아요.",
+          "calls": []
+        }
+      ],
+      "source": "src/app/auth/company/register/page.tsx"
+    },
+    {
+      "group": "회사 등록·소속",
+      "path": "/auth/company/register/business-number",
+      "title": "사업자번호로 회사 등록",
+      "description": "수집 중인 상태와 최종 회사 등록을 분리해요.",
+      "stages": [
+        {
+          "title": "처음 열 때 / 수집 상태 확인",
+          "note": "기존 사업자 연결을 복원하고, 수집 중에는 같은 상태를 반복 조회해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/account-business-connections/current"
+            ]
+          ]
+        },
+        {
+          "title": "사업자번호 조회 / 바꾸기",
+          "note": "조회 버튼에서 연결을 만들고 기존 번호를 바꿀 때는 현재 연결을 해제해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/account-business-connections"
+            ],
+            [
+              "delete",
+              "/api/v1/account-business-connections/current"
+            ]
+          ]
+        },
+        {
+          "title": "최종 등록",
+          "note": "수집 결과를 확인한 뒤 등록을 확정해요. 등록 성공 뒤 공통 세션을 갱신해 회사 연결을 반영해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/unverified-company-registrations"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/auth/company/register/business-number/page.tsx"
+    },
+    {
+      "group": "회사 등록·소속",
+      "path": "/auth/company/register/document",
+      "title": "증명서로 회사 등록",
+      "description": "업로드, 판독 결과, 최종 등록이 분리돼요.",
+      "stages": [
+        {
+          "title": "파일 올리기",
+          "note": "업로드 준비에서 documentId·versionId·서명 URL을 받아요. 파일은 서명 URL로 직접 PUT하고 전송이 끝나면 완료 확인을 요청해요. 교체 파일은 기존 documentId에 새 판본을 만들어요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/company-documents"
+            ],
+            [
+              "post",
+              "/api/v1/company-documents/{documentId}/versions"
+            ],
+            [
+              "post",
+              "/api/v1/company-documents/{documentId}/versions/{versionId}/upload-completions"
+            ]
+          ]
+        },
+        {
+          "title": "처리 중 / 확인 결과",
+          "note": "문서 처리 상태를 조회하고 proposalId가 생기면 등록 제안을 가져와요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/company-documents/{documentId}"
+            ],
+            [
+              "get",
+              "/api/v1/company-registration-proposals/{proposalId}"
+            ]
+          ]
+        },
+        {
+          "title": "사용자가 재시도하거나 업종을 찾을 때",
+          "note": "재시도 종류에 따라 OCR 또는 사업자 검증을 요청해요. 업종 검색은 검색 동작 뒤 호출해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/company-documents/{documentId}/versions/{versionId}/ocr-attempts"
+            ],
+            [
+              "post",
+              "/api/v1/company-documents/{documentId}/versions/{versionId}/verification-attempts"
+            ],
+            [
+              "get",
+              "/api/v1/industries"
+            ]
+          ]
+        },
+        {
+          "title": "최종 등록",
+          "note": "확인한 제안 ID와 선택한 등록 정보를 제출하고 공통 세션을 갱신해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/company-registrations"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/auth/company/register/document/page.tsx"
+    },
+    {
+      "group": "회사 등록·소속",
+      "path": "/auth/company/search",
+      "title": "소속 신청 회사 찾기",
+      "description": "검색어와 페이지를 기준으로 회사를 찾아요.",
+      "stages": [
+        {
+          "title": "처음 열 때 / 검색·페이지 이동",
+          "note": "유효한 검색어가 URL에 있으면 복원 시 조회해요. 검색 제출과 이전·다음은 같은 API를 사용해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/companies/search"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/auth/company/search/page.tsx"
+    },
+    {
+      "group": "회사 등록·소속",
+      "path": "/auth/company/search/[companyId]",
+      "title": "회사 소속 신청",
+      "description": "검색에서 선택한 회사에 소속을 신청해요.",
+      "stages": [
+        {
+          "title": "처음 열 때",
+          "note": "companyId별로 소속 신청 가능 상태를 확인해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/companies/{companyId}/membership-application-context"
+            ]
+          ]
+        },
+        {
+          "title": "신청 버튼",
+          "note": "가능한 상태에서만 신청을 제출해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/company-membership-requests"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/auth/company/search/[companyId]/page.tsx"
+    },
+    {
+      "group": "회사 등록·소속",
+      "path": "/auth/company/invitations",
+      "title": "받은 초대 확인",
+      "description": "초대 링크 확인과 로그인 후 이어보기를 구분해요.",
+      "stages": [
+        {
+          "title": "링크를 처음 열 때 / 로그인 뒤",
+          "note": "토큰이 있으면 초대 미리보기, 로그인된 초대 흐름이면 이어보기를 호출해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/company-membership-invitations/preview"
+            ],
+            [
+              "post",
+              "/api/v1/company-membership-invitations/resume"
+            ]
+          ]
+        },
+        {
+          "title": "수락·거절",
+          "note": "현재 초대 version을 expectedVersion으로 보내요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/company-membership-invitations/acceptance"
+            ],
+            [
+              "post",
+              "/api/v1/company-membership-invitations/decline"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/auth/company/invitations/page.tsx"
+    },
+    {
+      "group": "알림",
+      "path": "/alarms",
+      "title": "알림함",
+      "description": "공통 헤더의 벨과 별개로 알림함 목록을 불러와요.",
+      "stages": [
+        {
+          "title": "진입 / 다음 페이지",
+          "note": "목록 첫 페이지를 불러오고 더 보기 때 다음 페이지를 요청해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/me/notifications"
+            ]
+          ]
+        },
+        {
+          "title": "선택·삭제 / 다시 확인",
+          "note": "알림 선택 시 읽음 처리 뒤 연결 경로를 확인해요. 선택·전체 삭제 후 목록과 미확인 수를 다시 맞춰요. 로드 재시도에서 목록과 미확인 수를 함께 조회할 수 있어요.",
+          "calls": [
+            [
+              "patch",
+              "/api/v1/me/notifications/{notificationId}/read"
+            ],
+            [
+              "post",
+              "/api/v1/me/notification-deletions"
+            ],
+            [
+              "get",
+              "/api/v1/me/notifications/unread-count"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/alarms/page.tsx"
+    },
+    {
+      "group": "마이페이지",
+      "path": "/my",
+      "title": "마이페이지 홈",
+      "description": "설정 카드를 모아둔 화면이에요.",
+      "stages": [
+        {
+          "title": "처음 열 때",
+          "note": "로그인 상태는 공통 세션에서 받아요. 이 화면 전용 API는 없고 각 설정 화면에 들어갈 때 필요한 요청이 실행돼요.",
+          "calls": []
+        }
+      ],
+      "source": "src/app/my/page.tsx"
+    },
+    {
+      "group": "마이페이지",
+      "path": "/my/settings/account",
+      "title": "계정 관리",
+      "description": "로그인한 계정의 이메일을 표시해요.",
+      "stages": [
+        {
+          "title": "처음 열 때 / 다시 확인",
+          "note": "이메일은 인증 응답의 account.email을 사용해요. 별도 프로필 GET은 없고 재확인 버튼은 공통 세션 갱신을 사용해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/token/refresh"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/settings/account/page.tsx"
+    },
+    {
+      "group": "마이페이지",
+      "path": "/my/settings/notifications",
+      "title": "알림 설정",
+      "description": "기존 설정을 읽는 것과 변경·이메일 인증을 분리해요.",
+      "stages": [
+        {
+          "title": "처음 열 때 · 병렬",
+          "note": "알림 메일 수신처와 맞춤 공고 메일 설정을 함께 불러와요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/me/notification-email-settings"
+            ],
+            [
+              "get",
+              "/api/v1/me/matched-bid-notice-email-settings"
+            ]
+          ]
+        },
+        {
+          "title": "수신처 변경 / 맞춤 공고 토글",
+          "note": "실제 변경할 때만 각각 PATCH를 호출해요.",
+          "calls": [
+            [
+              "patch",
+              "/api/v1/me/notification-email-settings"
+            ],
+            [
+              "patch",
+              "/api/v1/me/matched-bid-notice-email-settings"
+            ]
+          ]
+        },
+        {
+          "title": "대체 이메일 인증",
+          "note": "인증을 시작한 뒤 반환된 verificationId로 필요한 경우 재전송하거나 코드를 확인해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/me/notification-email-verifications"
+            ],
+            [
+              "post",
+              "/api/v1/me/notification-email-verifications/{verificationId}/resend"
+            ],
+            [
+              "post",
+              "/api/v1/me/notification-email-verifications/{verificationId}/confirm"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/settings/notifications/page.tsx"
+    },
+    {
+      "group": "마이페이지",
+      "path": "/my/company",
+      "title": "내 회사",
+      "description": "세션에서 회사 연결 여부를 확인해 분기하는 화면이에요.",
+      "stages": [
+        {
+          "title": "진입 · 세션 뒤 분기",
+          "note": "세션에 companyId가 있으면 회사 기본 정보, 없으면 내 소속 신청을 조회해요. 승인됐는데 회사가 없으면 세션을 다시 보고 회사 정보를 확인해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/token/refresh"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}"
+            ],
+            [
+              "get",
+              "/api/v1/company-membership-requests/me"
+            ]
+          ]
+        },
+        {
+          "title": "신청 취소",
+          "note": "대기 신청의 취소를 누를 때 requestId·version으로 취소하고 상태를 다시 조회해요.",
+          "calls": [
+            [
+              "delete",
+              "/api/v1/company-membership-requests/{requestId}"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/company/page.tsx"
+    },
+    {
+      "group": "마이페이지",
+      "path": "/my/company/start",
+      "title": "내 회사 시작",
+      "description": "세션에서 회사 연결 여부를 확인해 분기하는 화면이에요.",
+      "stages": [
+        {
+          "title": "진입 · 세션 뒤 분기",
+          "note": "세션에 companyId가 있으면 회사 기본 정보, 없으면 내 소속 신청을 조회해요. 승인됐는데 회사가 없으면 세션을 다시 보고 회사 정보를 확인해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/token/refresh"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}"
+            ],
+            [
+              "get",
+              "/api/v1/company-membership-requests/me"
+            ]
+          ]
+        },
+        {
+          "title": "신청 취소",
+          "note": "대기 신청의 취소를 누를 때 requestId·version으로 취소하고 상태를 다시 조회해요.",
+          "calls": [
+            [
+              "delete",
+              "/api/v1/company-membership-requests/{requestId}"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/company/start/page.tsx"
+    },
+    {
+      "group": "마이페이지",
+      "path": "/my/company-merge",
+      "title": "회사 합치기 화면",
+      "description": "현재 프론트에서 호출하는 것과 백엔드에만 있는 동작을 구분해요.",
+      "stages": [
+        {
+          "title": "회사·권한 확인 뒤 조회",
+          "note": "세션과 내 회사 권한을 확인한 뒤 현재 건을 읽어요. 저장된 특정 건 참조가 있으면 caseId 상세를 읽어요. 현재 건 204면 화면은 건 없음으로 표시해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/token/refresh"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/memberships/me"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/merge-cases/current"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/merge-cases/{caseId}"
+            ]
+          ]
+        },
+        {
+          "title": "버튼 동작 / 충돌 뒤 다시 조회",
+          "note": "경로에 caseId, 본문에 expectedRevision을 넣어요. 화면의 검토 신청, 최초 제안, 수락·거절은 권한·상태에 따라 가능해요. 철회·재발송은 API 명세가 있어도 이 프론트 호출 코드에서 연결을 확인하지 못했어요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/companies/{companyId}/merge-cases/{caseId}/request"
+            ],
+            [
+              "post",
+              "/api/v1/companies/{companyId}/merge-cases/{caseId}/proposals"
+            ],
+            [
+              "post",
+              "/api/v1/companies/{companyId}/merge-cases/{caseId}/proposal-responses"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/company-merge/page.tsx"
+    },
+    {
+      "group": "마이페이지",
+      "path": "/my/documents",
+      "title": "회사 서류함",
+      "description": "회사 서류 목록과 항목의 판본 요약을 함께 보여줘요.",
+      "stages": [
+        {
+          "title": "처음 열 때 / 페이지 이동",
+          "note": "세션에서 companyId를 얻고 서류 목록을 조회해요. 현재 목록의 문서별로 판본을 조회하며 동시 요청은 최대 4개예요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/token/refresh"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/documents"
+            ],
+            [
+              "get",
+              "/api/v1/company-documents/{documentId}/versions"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/documents/page.tsx"
+    },
+    {
+      "group": "마이페이지",
+      "path": "/my/documents/[documentId]",
+      "title": "회사 서류 상세",
+      "description": "문서 판본과 원본 파일 접근을 구분해요.",
+      "stages": [
+        {
+          "title": "처음 열 때",
+          "note": "documentId로 판본 이력을 조회한 뒤 URL의 판본 또는 기본 판본을 선택해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/company-documents/{documentId}/versions"
+            ]
+          ]
+        },
+        {
+          "title": "미리보기·다운로드",
+          "note": "선택한 판본으로 열람 티켓을 받고 반환된 원본 URL을 사용해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/company-documents/{documentId}/versions/{versionId}/access-tickets"
+            ]
+          ]
+        },
+        {
+          "title": "파일 변경·삭제",
+          "note": "교체는 준비→서명 URL PUT→완료→처리 상태 확인이에요. 실패 상태에서 해당 재시도를 요청할 수 있고, 삭제 확인 시 삭제 후 목록을 다시 읽어요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/company-documents/{documentId}/versions"
+            ],
+            [
+              "post",
+              "/api/v1/company-documents/{documentId}/versions/{versionId}/upload-completions"
+            ],
+            [
+              "get",
+              "/api/v1/company-documents/{documentId}"
+            ],
+            [
+              "post",
+              "/api/v1/company-documents/{documentId}/versions/{versionId}/ocr-attempts"
+            ],
+            [
+              "post",
+              "/api/v1/company-documents/{documentId}/versions/{versionId}/verification-attempts"
+            ],
+            [
+              "delete",
+              "/api/v1/company-documents/{documentId}"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/documents"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/documents/[documentId]/page.tsx"
+    },
+    {
+      "group": "팀 관리",
+      "path": "/my/team",
+      "title": "회사 팀원 목록",
+      "description": "팀원 목록과 보낸 초대 영역을 보여줘요.",
+      "stages": [
+        {
+          "title": "회사 확인 → 권한 → 목록",
+          "note": "세션에서 companyId를 얻고 권한 사전과 내 권한을 병렬로 읽은 뒤 팀원 목록을 가져와요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/token/refresh"
+            ],
+            [
+              "get",
+              "/api/v1/company-permission-definitions"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/memberships/me"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/members"
+            ]
+          ]
+        },
+        {
+          "title": "초대 패널이 열리면 / 상세 선택",
+          "note": "초대 권한을 확인하고 초대 목록·직급을 읽어요. 특정 초대를 검토하면 초대 상세를 읽어요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/companies/{companyId}/membership-invitations"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/positions"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/membership-invitations/{invitationId}"
+            ]
+          ]
+        },
+        {
+          "title": "초대 생성·편집·재전송·취소",
+          "note": "버튼 실행 시 현재 권한과 대상 버전을 재확인한 뒤 해당 변경을 요청해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/companies/{companyId}/membership-invitations"
+            ],
+            [
+              "patch",
+              "/api/v1/companies/{companyId}/membership-invitations/{invitationId}"
+            ],
+            [
+              "post",
+              "/api/v1/companies/{companyId}/membership-invitations/{invitationId}/resend"
+            ],
+            [
+              "delete",
+              "/api/v1/companies/{companyId}/membership-invitations/{invitationId}"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/team/page.tsx"
+    },
+    {
+      "group": "팀 관리",
+      "path": "/my/team/[membershipId]",
+      "title": "회사 팀원 상세",
+      "description": "같은 회사의 팀원인지 확인한 뒤 상세를 열어요.",
+      "stages": [
+        {
+          "title": "처음 열 때",
+          "note": "세션과 권한 사전·내 권한을 읽고 membershipId의 팀원 상세를 확인해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/token/refresh"
+            ],
+            [
+              "get",
+              "/api/v1/company-permission-definitions"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/memberships/me"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/members/{membershipId}"
+            ]
+          ]
+        },
+        {
+          "title": "관리자가 동작을 확정할 때",
+          "note": "대상·권한·버전을 다시 확인해요. 직급이나 권한 변경, 소속 탈퇴, 내보내기 또는 대상 동의가 필요한 변경 요청으로 분기해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/companies/{companyId}/positions"
+            ],
+            [
+              "patch",
+              "/api/v1/company-memberships/{membershipId}/position"
+            ],
+            [
+              "patch",
+              "/api/v1/company-memberships/{membershipId}/permissions"
+            ],
+            [
+              "post",
+              "/api/v1/company-memberships/{membershipId}/self-demotion"
+            ],
+            [
+              "post",
+              "/api/v1/company-memberships/{membershipId}/leave"
+            ],
+            [
+              "delete",
+              "/api/v1/company-memberships/{membershipId}"
+            ],
+            [
+              "post",
+              "/api/v1/company-memberships/{membershipId}/change-requests"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/team/[membershipId]/page.tsx"
+    },
+    {
+      "group": "팀 관리",
+      "path": "/my/team/membership-requests",
+      "title": "받은 소속 신청",
+      "description": "회사에 들어오려는 사람의 대기 신청을 검토해요.",
+      "stages": [
+        {
+          "title": "처음 열 때",
+          "note": "회사·내 권한·권한 사전을 확인하고 대기 신청 목록과 직급을 읽어요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/token/refresh"
+            ],
+            [
+              "get",
+              "/api/v1/company-permission-definitions"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/memberships/me"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/membership-requests"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/positions"
+            ]
+          ]
+        },
+        {
+          "title": "검토 열기 / 승인·거절",
+          "note": "선택한 신청 상세를 다시 확인한 뒤 상태·버전을 맞춰 승인 또는 거절해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/companies/{companyId}/membership-requests/{requestId}"
+            ],
+            [
+              "post",
+              "/api/v1/companies/{companyId}/membership-requests/{requestId}/approval"
+            ],
+            [
+              "post",
+              "/api/v1/companies/{companyId}/membership-requests/{requestId}/rejection"
+            ]
+          ]
+        },
+        {
+          "title": "승인 후 결과 확인",
+          "note": "반환된 적용 membershipId가 있으면 승인된 팀원을 확인해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/companies/{companyId}/members/{membershipId}"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/team/membership-requests/page.tsx"
+    },
+    {
+      "group": "팀 관리",
+      "path": "/my/team/change-requests",
+      "title": "소속 변경 요청 목록",
+      "description": "내게 온 변경과 회사에서 진행하는 변경을 구분해요.",
+      "stages": [
+        {
+          "title": "처음 열 때 / 범위 변경",
+          "note": "회사와 권한을 확인하고 mine/company 목록 중 하나를 읽어요. 필요한 경우 대상 팀원 상세도 보강해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/token/refresh"
+            ],
+            [
+              "get",
+              "/api/v1/company-permission-definitions"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/memberships/me"
+            ],
+            [
+              "get",
+              "/api/v1/me/membership-change-requests"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/membership-change-requests"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/members/{membershipId}"
+            ]
+          ]
+        },
+        {
+          "title": "선택 후 처리",
+          "note": "상세에서 최신 version을 재확인해 대상은 수락·거절, 담당자는 취소를 요청해요.",
+          "calls": [
+            [
+              "get",
+              "/api/v1/company-membership-change-requests/{changeRequestId}"
+            ],
+            [
+              "post",
+              "/api/v1/company-membership-change-requests/{changeRequestId}/decisions"
+            ],
+            [
+              "post",
+              "/api/v1/company-membership-change-requests/{changeRequestId}/cancellations"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/team/change-requests/page.tsx"
+    },
+    {
+      "group": "팀 관리",
+      "path": "/my/team/change-requests/[changeRequestId]",
+      "title": "소속 변경 요청 상세",
+      "description": "목록을 먼저 열지 않아도 요청 ID로 들어갈 수 있어요.",
+      "stages": [
+        {
+          "title": "직접 열 때",
+          "note": "회사·권한 맥락을 확인하고 URL의 changeRequestId로 요청을 조회해요. 필요한 경우 대상 상세를 확인해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/token/refresh"
+            ],
+            [
+              "get",
+              "/api/v1/company-permission-definitions"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/memberships/me"
+            ],
+            [
+              "get",
+              "/api/v1/company-membership-change-requests/{changeRequestId}"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/members/{membershipId}"
+            ]
+          ]
+        },
+        {
+          "title": "수락·거절·취소",
+          "note": "최신 요청을 다시 읽고 결과 버전을 대조해요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/company-membership-change-requests/{changeRequestId}/decisions"
+            ],
+            [
+              "post",
+              "/api/v1/company-membership-change-requests/{changeRequestId}/cancellations"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/team/change-requests/[changeRequestId]/page.tsx"
+    },
+    {
+      "group": "팀 관리",
+      "path": "/my/team/positions",
+      "title": "회사 직급 설정",
+      "description": "회사 일반 직급을 관리해요.",
+      "stages": [
+        {
+          "title": "처음 열 때",
+          "note": "세션·내 권한 확인 후 직급과 팀원 목록 첫 1건을 병렬로 읽어요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/auth/token/refresh"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/memberships/me"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/positions"
+            ],
+            [
+              "get",
+              "/api/v1/companies/{companyId}/members"
+            ]
+          ]
+        },
+        {
+          "title": "생성·이름 변경·삭제",
+          "note": "쓰기 전에 최신 상태와 권한을 확인하고 변경 뒤 다시 읽어요.",
+          "calls": [
+            [
+              "post",
+              "/api/v1/companies/{companyId}/positions"
+            ],
+            [
+              "patch",
+              "/api/v1/companies/{companyId}/positions/{positionId}"
+            ],
+            [
+              "delete",
+              "/api/v1/companies/{companyId}/positions/{positionId}"
+            ]
+          ]
+        }
+      ],
+      "source": "src/app/my/team/positions/page.tsx"
+    }
+  ]
+}

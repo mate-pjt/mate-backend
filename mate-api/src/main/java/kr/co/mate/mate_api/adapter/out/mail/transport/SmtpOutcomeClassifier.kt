@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.mail.transport
 
+import jakarta.mail.Address
 import jakarta.mail.MessagingException
 import jakarta.mail.SendFailedException
 import jakarta.mail.internet.InternetAddress
@@ -59,7 +60,7 @@ class SmtpOutcomeClassifier {
 
     /** 표시 이름이 아니라 실제 주소가 유일한 발송 수신처인지 확인한다. 다른 주소의 성공 근거는 사용하지 않는다. */
     private fun matches(
-        address: jakarta.mail.Address,
+        address: Address,
         recipient: String,
     ): Boolean = address is InternetAddress && address.address.equals(recipient, ignoreCase = true)
 

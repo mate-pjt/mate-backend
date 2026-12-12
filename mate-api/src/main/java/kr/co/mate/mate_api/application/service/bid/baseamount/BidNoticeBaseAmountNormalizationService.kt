@@ -24,6 +24,8 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountTargetObse
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import kr.co.mate.mate_api.global.logging.AppLog
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.OffsetDateTime
 
@@ -64,7 +66,7 @@ class BidNoticeBaseAmountNormalizationService(
             .mapNotNull { notices[it.noticeKey()] }
             .distinctBy(BidNoticeBaseAmountNotice::id)
             .forEach { notice -> advanceSuccessfulLifecycle(command, notice, states, aValues) }
-        if (isNormalZero(command, failures)) {
+        if (isNormalZero(command, failures) || isOnlyOtherOrdItems(command, failures)) {
             advanceSuccessfulLifecycle(
                 command,
                 required(targetNotice, "정상 0건 대상 공고를 찾을 수 없습니다."),
@@ -74,6 +76,7 @@ class BidNoticeBaseAmountNormalizationService(
         }
 
         evidencePort.saveFailures(command, failures)
+        logFailureSummary(command, failures)
         command.completeSnapshot?.takeIf { failures.isEmpty() && aValidation.excludedItemIndexes.isEmpty() }?.let {
             val notice = required(targetNotice, "완전 단건 snapshot 대상 공고를 찾을 수 없습니다.")
             val reconciled =
@@ -94,6 +97,33 @@ class BidNoticeBaseAmountNormalizationService(
             failedItemCount = failures.size,
             excludedItemCount = excluded,
             targetObservation = targetObservation(command, succeeded, failures.size, excluded),
+        )
+    }
+
+    /**
+     * 실패한 item이 있으면 오류 코드별 건수를 한 줄로 남긴다.
+     * 실패 코드는 DB에만 저장돼 운영 로그로는 원문 실패(예: 창 수집 실패) 원인을 알 수 없었다.
+     * 원문 행·공고번호는 남기지 않고 원문 ID와 코드별 건수만 남긴다.
+     */
+    private fun logFailureSummary(
+        command: BidNoticeBaseAmountNormalizeCommand,
+        failures: List<BidNoticeBaseAmountNormalizeFailure>,
+    ) {
+        if (failures.isEmpty()) return
+        val errorCodes =
+            failures
+                .groupingBy(BidNoticeBaseAmountNormalizeFailure::errorCode)
+                .eachCount()
+                .entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                .joinToString(",") { "${it.key}:${it.value}" }
+        AppLog.warn(
+            log,
+            "BASE_AMOUNT_NORMALIZE_ITEMS_FAILED",
+            "기초금액 원문 item 일부 또는 전부를 처리하지 못했습니다. " +
+                "sourcePayloadId=${command.sourcePayloadId} sourceOperation=${command.sourceOperation} " +
+                "businessType=${command.businessType} requestScope=${command.requestScope} " +
+                "itemCount=${command.itemCount} failedItemCount=${failures.size} errorCodes=$errorCodes",
         )
     }
 
@@ -320,6 +350,26 @@ class BidNoticeBaseAmountNormalizationService(
         failures: List<BidNoticeBaseAmountNormalizeFailure>,
     ): Boolean = command.completeSnapshot?.normalItemCount == 0 && failures.isEmpty() && command.itemCount == 0
 
+    /**
+     * 공고번호로 조회한 단건 응답이 모두 다른 차수 행이면 요청 차수에는 값이 없다는 관찰로 보고 일정을 전진시킨다.
+     * 나라장터는 최신 차수 행만 돌려주므로, 이 경우 일정을 그대로 두면 같은 대상이 매번 다시 선택돼 재확인 큐가 멈춘다.
+     * 기초금액 조회(BASE_AMOUNT)이고 첫 페이지에서 전체 건수를 다 받은 응답만 인정한다. 뒤 페이지에 요청 차수가 남았을 수
+     * 있는 응답이나 A값 조회 응답은 기존 0건 규칙처럼 일정을 바꾸지 않는다.
+     * 기존 값을 지우는 complete snapshot 조정은 하지 않는다.
+     */
+    private fun isOnlyOtherOrdItems(
+        command: BidNoticeBaseAmountNormalizeCommand,
+        failures: List<BidNoticeBaseAmountNormalizeFailure>,
+    ): Boolean =
+        command.sourceOperation == BidNoticeBaseAmountSourceOperation.BASE_AMOUNT &&
+            command.requestScope == BidNoticeBaseAmountRequestScope.BID_NOTICE &&
+            command.targetBidNoticeId != null &&
+            command.wholeFirstPage &&
+            failures.isEmpty() &&
+            command.items.isEmpty() &&
+            command.itemCount > 0 &&
+            command.excludedItemCount == command.itemCount
+
     /** raw item 처리 건수와 complete 0건 근거로 단건 target 결과를 확정한다. */
     private fun targetObservation(
         command: BidNoticeBaseAmountNormalizeCommand,
@@ -367,4 +417,8 @@ class BidNoticeBaseAmountNormalizationService(
         val candidates: List<BidNoticeBaseAmountNormalizeItem>,
         val excludedItemIndexes: Set<Int>,
     )
+
+    private companion object {
+        private val log = LoggerFactory.getLogger(BidNoticeBaseAmountNormalizationService::class.java)
+    }
 }

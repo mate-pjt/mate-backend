@@ -44,15 +44,44 @@ interface AccountBidNoticeAlertUseCase {
     /**
      * 조회 도중 알림 상태가 바뀌더라도 목록과 분류별 공고 수가 같은 시점을 나타내도록 한 번의 읽기 작업으로 조회한다.
      *
-     * @param query 인증 계정, 조회 분류, 0 기반 페이지 번호와 페이지 크기
-     * @return 요청한 페이지와 그 페이지를 읽은 시점에 계산한 모든 분류의 공고 수
+     * @param query 인증 계정, 조회 분류(null이면 전체), 0 기반 페이지 번호와 페이지 크기
+     * @return 요청한 페이지와 그 페이지를 읽은 시점에 계산한 모든 분류의 공고 수. 전체 조회의 항목은 각자 우선순위로 정한 하나의 분류를 가진다.
      *
      * 사용자에게 공개된 공고만 목록과 모든 분류별 건수에 포함한다. 페이지가 범위를 벗어나면 목록만 비우고 건수는 유지한다.
      *
      * @throws MateException 계정을 사용할 수 없거나 페이지 번호·크기가 허용 범위를 벗어난 경우
      */
     fun getPage(query: AccountBidNoticeAlertPageQuery): AccountBidNoticeAlertPageResult
+
+    /**
+     * 선택한 공고들 또는 계정의 켜진 알림 전체를 한 번에 끈다. 단건 해제와 같은 규칙을 따른다.
+     * 켜진 알림에만 서버 시각을 처음 끈 시각으로 기록하고, 이미 꺼졌거나 등록 이력이 없는 공고는 오류 없이 건너뛴다.
+     * 등록 이력과 이미 받은 알림은 보존하며, 공고의 공개·삭제 여부와 관계없이 끌 수 있다.
+     *
+     * @param command 인증 계정, 해제 범위와 선택한 공고 ID. ALL이면 화면에 불러오지 않은 알림까지 계정의 켜진 알림 전부를 끈다.
+     * @return 이번 요청으로 실제로 꺼진 알림 수와 해제 직후 관리 목록의 분류별 공고 수. 꺼진 알림이 없으면 해제 수는 0이다.
+     *
+     * @throws MateException 계정 ID가 잘못됐거나, 선택 범위의 공고 ID가 비었거나 1,000개를 넘거나 양수가 아니거나,
+     * 전체 범위에 공고 ID가 함께 왔거나, 계정을 사용할 수 없는 경우
+     */
+    fun release(command: ReleaseAccountBidNoticeAlertsCommand): AccountBidNoticeAlertReleaseResult
 }
+
+/** 알림 일괄 해제 범위. SELECTED는 지정한 공고만, ALL은 계정의 켜진 알림 전부를 끈다. */
+enum class AccountBidNoticeAlertReleaseScope { SELECTED, ALL }
+
+/** 인증 계정의 알림 일괄 해제 요청. SELECTED의 공고 ID는 중복 없이 1~1,000개, ALL은 빈 목록이다. */
+data class ReleaseAccountBidNoticeAlertsCommand(
+    val accountId: Long,
+    val scope: AccountBidNoticeAlertReleaseScope,
+    val bidNoticeIds: List<Long> = emptyList(),
+)
+
+/** 이번 요청으로 실제로 꺼진 알림 수와 해제 직후 같은 서버 시각으로 계산한 관리 목록 분류별 공고 수다. */
+data class AccountBidNoticeAlertReleaseResult(
+    val releasedCount: Long,
+    val counts: AccountBidNoticeAlertCategoryCountsResult,
+)
 
 /** 로그인한 계정과 공고를 식별해 해당 공고의 알림 등록 상태만 변경한다. */
 data class ChangeAccountBidNoticeAlertCommand(
@@ -73,10 +102,11 @@ data class AccountBidNoticeAlertStatusResult(
     val registeredAt: OffsetDateTime?,
 )
 
-/** 로그인한 계정의 활성 알림을 분류별로 조회하며 페이지 번호는 0 이상, 크기는 1~100이어야 한다. */
+/** 로그인한 계정의 활성 알림을 분류별 또는 전체로 조회하며 페이지 번호는 0 이상, 크기는 1~100이어야 한다. */
 data class AccountBidNoticeAlertPageQuery(
     val accountId: Long,
-    val category: AccountBidNoticeAlertCategory,
+    /** 조회할 분류. null이면 네 분류를 합친 전체 목록이며 정렬·페이지·건수 규칙은 분류별 조회와 같다. */
+    val category: AccountBidNoticeAlertCategory?,
     val page: Int,
     val size: Int,
 )
@@ -84,7 +114,8 @@ data class AccountBidNoticeAlertPageQuery(
 /** 현재 페이지가 비어도 요청 분류와 전체 분류별 건수는 목록과 같은 조회 시점의 값으로 유지한다. */
 data class AccountBidNoticeAlertPageResult(
     val content: List<AccountBidNoticeAlertItemResult>,
-    val category: AccountBidNoticeAlertCategory,
+    /** 요청한 분류. 전체 조회이면 null이고, 이때 totalElements는 counts.total과 같다. */
+    val category: AccountBidNoticeAlertCategory?,
     val page: Int,
     val size: Int,
     val totalElements: Long,

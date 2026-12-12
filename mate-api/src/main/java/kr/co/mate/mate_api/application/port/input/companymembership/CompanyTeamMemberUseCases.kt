@@ -3,9 +3,13 @@ package kr.co.mate.mate_api.application.port.input.companymembership
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
-/** 팀 조회와 현재 실행자의 직접·요청 편집 시작 가능 여부를 제공한다. */
+/**
+ * 같은 회사의 팀 조회 권한 보유자에게 계정 선택 입력 정보와 행동 가능 여부를 제공한다.
+ * 조회 전용 구성원도 같은 정보를 읽으며, 편집 가능 여부는 별도로 계산한다.
+ */
 interface CompanyTeamMemberQueryUseCase {
     /**
      * @param query 현재 계정과 회사, 0 기반 페이지 및 1..100 크기
@@ -51,12 +55,15 @@ data class CompanyTeamCapabilities(
     val canManagePositions: Boolean,
 )
 
+/** 팀원의 계정 선택 입력 정보를 포함하며 두 미등록 값은 각각 null이다. */
 data class CompanyTeamMemberResult(
     val membershipId: Long,
     val accountId: Long,
     val displayName: String?,
     val contactEmail: String,
     val profileImageUrl: String?,
+    val birthDate: LocalDate?,
+    val mobilePhone: String?,
     val positionId: Long,
     val positionName: String,
     val positionType: CompanyPositionType,
@@ -66,7 +73,13 @@ data class CompanyTeamMemberResult(
     val lastLoginAt: OffsetDateTime?,
     val version: Long,
     val capabilities: CompanyTeamMemberCapabilities,
-)
+) {
+    /**
+     * 계정 선택 입력 정보가 진단 문자열에 노출되지 않게 한다.
+     * @return 식별자와 개인정보 비공개 표시만 포함한 진단 문자열
+     */
+    override fun toString(): String = "CompanyTeamMemberResult(membershipId=$membershipId, accountId=$accountId, profile=[REDACTED])"
+}
 
 /** 기존 직접 행동과 별도의 요청 시작·본인 대표자 취임 가능 여부다. */
 data class CompanyTeamMemberCapabilities(

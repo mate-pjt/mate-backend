@@ -10,18 +10,31 @@ interface AccountBidNoticeAlertManagedListQueryPort {
     /**
      * 계정, 분류, 기준 시각에 맞는 공개 공고를 읽어 현재 페이지와 모든 분류별 공고 수를 한 번의 읽기 작업으로 반환한다.
      *
-     * @param query 계정, 분류, 페이지 정보와 공고 상태를 판정할 기준 시각
-     * @return 요청 분류의 페이지와 그 페이지를 읽은 시점에 계산한 분류별 공고 수
+     * @param query 계정, 분류(null이면 전체), 페이지 정보와 공고 상태를 판정할 기준 시각
+     * @return 요청 분류(또는 전체)의 페이지와 그 페이지를 읽은 시점에 계산한 분류별 공고 수
      *
      * 페이지 시작점이 결과 범위를 벗어나면 목록만 비우고 전체 건수와 분류별 건수는 유지한다.
      */
     fun findPage(query: AccountBidNoticeAlertPageReadQuery): AccountBidNoticeAlertPageReadModel
+
+    /**
+     * 목록 조회와 같은 포함 규칙(켜진 알림, 삭제되지 않은 공개 공고)과 분류 규칙으로 분류별 공고 수만 계산한다.
+     *
+     * @param accountId 알림을 소유한 계정 ID
+     * @param requestedAt 공고 진행 상태와 분류를 판정할 기준 시각
+     * @return 네 분류의 고유 공고 수와 그 합계. 켜진 알림이 없으면 모두 0이다.
+     */
+    fun countByCategory(
+        accountId: Long,
+        requestedAt: OffsetDateTime,
+    ): AccountBidNoticeAlertCategoryCountsReadModel
 }
 
 /** 로그인 계정, 조회 분류와 기준 시각을 고정하며 검증을 마친 페이지 번호·크기만 전달한다. */
 data class AccountBidNoticeAlertPageReadQuery(
     val accountId: Long,
-    val category: AccountBidNoticeAlertCategory,
+    /** 조회할 분류. null이면 분류 조건 없이 전체를 조회하고 항목마다 우선순위로 정한 분류를 채운다. */
+    val category: AccountBidNoticeAlertCategory?,
     val page: Int,
     val size: Int,
     val requestedAt: OffsetDateTime,

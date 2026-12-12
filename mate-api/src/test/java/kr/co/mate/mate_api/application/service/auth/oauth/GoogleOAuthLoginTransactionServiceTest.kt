@@ -233,10 +233,39 @@ class GoogleOAuthLoginTransactionServiceTest {
         assertThat(error.errorCode).isEqualTo(GlobalErrorCode.INTERNAL_SERVER_ERROR)
     }
 
-    private fun authorization() =
+    @Test
+    fun `네이버 신규 사용자는 같은 이메일 계정을 찾지 않고 NAVER 가입 후보로 저장한다`() {
+        `when`(authorizationPort.findByIdForUpdate(TRANSACTION_ID)).thenReturn(authorization(SocialAuthProvider.NAVER))
+        `when`(identityPort.findByProviderAndSubject(SocialAuthProvider.NAVER, SUBJECT)).thenReturn(null)
+        `when`(socialSignupPort.insertIfAbsent(anySignupInsert())).thenReturn(signupRecord())
+        `when`(authorizationPort.markCompleted(TRANSACTION_ID, NOW)).thenReturn(true)
+
+        val outcome = service.complete(TRANSACTION_ID, googleIdentity(), SocialAuthProvider.NAVER)
+
+        assertThat(outcome).isEqualTo(GoogleOAuthLoginTransactionOutcome.NewAccount(NOW.plusMinutes(15)))
+        val stored = capturedSignupInsert()
+        assertThat(stored.provider).isEqualTo(SocialAuthProvider.NAVER)
+        assertThat(stored.verifiedEmail).isEqualTo(Email.of("snapshot@example.com"))
+        verify(socialSignupPort).findPendingByProviderAndSubjectForUpdate(SocialAuthProvider.NAVER, SUBJECT)
+        verify(identityPort, never()).findByProviderAndSubject(SocialAuthProvider.GOOGLE, SUBJECT)
+    }
+
+    @Test
+    fun `네이버 이메일 제공에 동의하지 않으면 가입 후보 없이 거절한다`() {
+        `when`(authorizationPort.findByIdForUpdate(TRANSACTION_ID)).thenReturn(authorization(SocialAuthProvider.NAVER))
+        `when`(identityPort.findByProviderAndSubject(SocialAuthProvider.NAVER, SUBJECT)).thenReturn(null)
+        `when`(authorizationPort.markFailed(TRANSACTION_ID, NOW)).thenReturn(true)
+
+        val outcome = service.complete(TRANSACTION_ID, googleIdentity(null), SocialAuthProvider.NAVER)
+
+        assertThat(outcome).isEqualTo(GoogleOAuthLoginTransactionOutcome.VerifiedEmailRequired)
+        verify(socialSignupPort, never()).insertIfAbsent(anySignupInsert())
+    }
+
+    private fun authorization(provider: SocialAuthProvider = SocialAuthProvider.GOOGLE) =
         OAuthAuthorizationRecord(
             id = TRANSACTION_ID,
-            provider = SocialAuthProvider.GOOGLE,
+            provider = provider,
             stateDigest = "state-digest",
             browserBindingDigest = "browser-digest",
             nonceDigest = "nonce-digest",

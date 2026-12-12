@@ -1,17 +1,21 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid
 
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeBaseAValueFactsReader
+import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeCoreCollectionFacts
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeCoreCollectionFactsReader
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeEnrichmentFactsReader
 import kr.co.mate.mate_api.adapter.out.persistence.bid.purchaseitem.BidNoticePurchaseItemCollectionFacts
 import kr.co.mate.mate_api.adapter.out.persistence.bid.purchaseitem.BidNoticePurchaseItemCollectionFactsReader
 import kr.co.mate.mate_api.adapter.out.persistence.bidresult.BidNoticeResultCollectionFactsReader
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.AdminBidNoticeFactsPort
+import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeCurrentFeatureState
 import kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeFactsReadModel
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSectionCollectionFacts
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.springframework.stereotype.Repository
+import java.time.OffsetDateTime
 
 /** 관리자 화면에 필요한 공고 기본값, 사용자 공개 여부, 수집 상태와 마지막 정상 게시 정보를 공고별로 합친다. */
 @Repository
@@ -82,7 +86,7 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
                 regionMappingReviewCount = enrichment?.regionMappingReviewCount ?: 0,
                 purchaseItemState =
                     purchase?.let {
-                        kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeCurrentFeatureState(
+                        AdminBidNoticeCurrentFeatureState(
                             it.hasCurrentFailure,
                             it.lastSourceJobStatus,
                         )
@@ -96,7 +100,7 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
                 aValueCollectionFacts = baseAValue?.aValueCollectionFacts ?: BidNoticeSectionCollectionFacts(false),
                 bidResultState =
                     bidResult?.let {
-                        kr.co.mate.mate_api.application.port.out.bid.adminnotice.result.AdminBidNoticeCurrentFeatureState(
+                        AdminBidNoticeCurrentFeatureState(
                             it.hasCurrentFailure,
                             it.lastSourceJobStatus,
                         )
@@ -112,7 +116,7 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
     /** 최근 구매품목 수집 요청과 같은 수집 실행의 작업 상태만 합치며, 요청 이력이 없으면 미요청으로 남긴다. */
     private fun purchaseCollectionFacts(
         latestRunId: Long?,
-        core: kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeCoreCollectionFacts,
+        core: AdminBidNoticeCoreCollectionFacts,
         purchase: BidNoticePurchaseItemCollectionFacts?,
     ): BidNoticeSectionCollectionFacts {
         if (purchase == null) return BidNoticeSectionCollectionFacts(false)
@@ -125,11 +129,11 @@ internal class AdminBidNoticeMetadataPersistenceAdapter(
 
     private fun enrichmentCollectionFacts(
         latestRunId: Long?,
-        core: kr.co.mate.mate_api.adapter.out.persistence.bid.adminfacts.AdminBidNoticeCoreCollectionFacts,
+        core: AdminBidNoticeCoreCollectionFacts,
         operation: NaraCollectionRunOperation,
-        attemptStatus: kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus?,
+        attemptStatus: BidNoticeEnrichmentStatus?,
         publicationRunId: Long?,
-        publishedAt: java.time.OffsetDateTime?,
+        publishedAt: OffsetDateTime?,
     ): BidNoticeSectionCollectionFacts {
         val operationFacts = latestRunId?.let { core.currentRunOperations[it]?.get(operation) }
         val jobs = latestRunId?.let { core.currentRunJobs[it]?.get(operation) }

@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.bid.collectionrun
 
+import kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoverageResult
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunStatus
@@ -19,7 +20,7 @@ data class NaraCollectionRunOperationCompleteResult(
     val targetSummary: NaraCollectionRunTargetSummary?,
     val bidResultSummary: NaraCollectionRunBidResultCompletionSummary?,
     val duplicate: Boolean,
-    val coverage: kr.co.mate.mate_api.application.port.input.bid.collectioncoverage.NaraCollectionCoverageResult? = null,
+    val coverage: NaraCollectionCoverageResult? = null,
 )
 
 /** BID_RESULT complete가 확정한 immutable Run 소유 집계다. */

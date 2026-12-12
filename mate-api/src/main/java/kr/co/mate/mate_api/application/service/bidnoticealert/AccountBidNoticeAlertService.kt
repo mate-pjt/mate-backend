@@ -4,10 +4,13 @@ import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNotic
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertItemResult
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertPageQuery
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertPageResult
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertReleaseResult
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertReleaseScope
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertStatusQuery
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertStatusResult
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertUseCase
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.ChangeAccountBidNoticeAlertCommand
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.ReleaseAccountBidNoticeAlertsCommand
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertCategoryCountsReadModel
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertItemReadModel
@@ -17,6 +20,7 @@ import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeA
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertReadQuery
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertRecord
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.DisableAccountBidNoticeAlertCommand
+import kr.co.mate.mate_api.application.port.out.bidnoticealert.DisableAccountBidNoticeAlertsCommand
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.SaveAccountBidNoticeAlertCommand
 import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
@@ -98,8 +102,8 @@ class AccountBidNoticeAlertService(
      * 요청 시각을 한 번 확정하고 현재 페이지와 모든 분류별 건수를 같은 데이터베이스 조회 시점에서 조합한다.
      * 이렇게 해야 조회 도중 등록 상태가 바뀌어도 목록과 건수가 서로 다른 시점을 나타내지 않는다.
      *
-     * @param query 인증 계정, 조회 분류, 페이지 번호와 페이지 크기
-     * @return 요청 분류의 페이지와 같은 조회 시점에서 계산한 모든 분류의 공고 수
+     * @param query 인증 계정, 조회 분류(null이면 전체), 페이지 번호와 페이지 크기
+     * @return 요청 분류(또는 전체)의 페이지와 같은 조회 시점에서 계산한 모든 분류의 공고 수
      * @throws MateException 페이지·크기 또는 계정이 유효하지 않은 경우
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -126,6 +130,49 @@ class AccountBidNoticeAlertService(
             totalElements = page.totalElements,
             counts = page.counts.toResult(),
         )
+    }
+
+    /**
+     * 활성 계정을 잠근 뒤 대상 알림을 한 번에 끄고, 같은 서버 시각으로 관리 목록의 분류별 공고 수를 다시 계산한다.
+     * 단건 해제와 같은 계정 잠금을 써서 같은 계정의 등록·해제 요청과 겹치지 않게 하고, 해제 후 건수를 같은 트랜잭션에서 읽어
+     * 화면이 목록을 다시 받지 않고도 분류 배지를 갱신할 수 있게 한다.
+     *
+     * @param command 인증 계정, 해제 범위와 선택한 공고 ID
+     * @return 이번에 실제로 꺼진 알림 수와 해제 직후 분류별 공고 수
+     * @throws MateException 계정 ID·범위·공고 ID가 잘못됐거나 계정을 사용할 수 없는 경우
+     */
+    @Transactional
+    override fun release(command: ReleaseAccountBidNoticeAlertsCommand): AccountBidNoticeAlertReleaseResult {
+        val bidNoticeIds = releaseTargets(command)
+        requireActiveAccount(command.accountId, lock = true)
+        val releasedAt = OffsetDateTime.now(clock)
+        // 공개 전이거나 삭제된 공고의 과거 알림도 끌 수 있도록 단건 해제처럼 공개 여부 확인을 생략한다.
+        val releasedCount =
+            lifecycle.deactivateAll(DisableAccountBidNoticeAlertsCommand(command.accountId, bidNoticeIds, releasedAt))
+        val counts = managedList.countByCategory(command.accountId, releasedAt)
+        return AccountBidNoticeAlertReleaseResult(releasedCount.toLong(), counts.toResult())
+    }
+
+    /**
+     * 웹 요청이 아닌 내부 호출에서도 해제 범위와 공고 ID가 계약을 지키는지 확인하고 저장 계층에 넘길 대상을 만든다.
+     *
+     * @return SELECTED이면 중복을 없앤 공고 ID 집합, ALL이면 계정의 켜진 알림 전부를 뜻하는 null
+     */
+    private fun releaseTargets(command: ReleaseAccountBidNoticeAlertsCommand): Set<Long>? {
+        if (command.accountId <= 0L) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
+        return when (command.scope) {
+            AccountBidNoticeAlertReleaseScope.ALL -> {
+                if (command.bidNoticeIds.isNotEmpty()) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
+                null
+            }
+
+            AccountBidNoticeAlertReleaseScope.SELECTED -> {
+                if (command.bidNoticeIds.size !in 1..MAX_RELEASE_IDS || command.bidNoticeIds.any { it <= 0L }) {
+                    throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
+                }
+                command.bidNoticeIds.toSet()
+            }
+        }
     }
 
     /**
@@ -173,4 +220,9 @@ class AccountBidNoticeAlertService(
 
     private fun AccountBidNoticeAlertCategoryCountsReadModel.toResult() =
         AccountBidNoticeAlertCategoryCountsResult(total, general, corrected, closed, resultCompleted)
+
+    private companion object {
+        /** 한 번의 선택 해제 요청에서 받을 수 있는 공고 ID 수의 상한 */
+        const val MAX_RELEASE_IDS = 1000
+    }
 }

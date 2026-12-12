@@ -20,7 +20,9 @@ import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.springframework.dao.DataAccessException
 import org.springframework.stereotype.Repository
+import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.util.UUID
 
 /** 현재 또는 교체 후보 version 선택과 문서 권한을 query 안에서 강제하는 OCR 처리 adapter다. */
 @Repository
@@ -148,7 +150,7 @@ class CompanyDocumentProcessingPersistenceAdapter(
     private fun findSnapshot(
         tx: DSLContext,
         accountId: Long,
-        documentId: java.util.UUID,
+        documentId: UUID,
     ): CompanyDocumentProcessingSnapshot? {
         val record =
             tx.fetchOne(
@@ -191,13 +193,13 @@ class CompanyDocumentProcessingPersistenceAdapter(
             }
         val proposalId =
             if (canViewOriginal && status == CompanyDocumentVersionStatus.COMPANY_CONFIRMATION_REQUIRED) {
-                required(record.get("proposal_id", java.util.UUID::class.java), "회사 등록 제안 ID가 없습니다.")
+                required(record.get("proposal_id", UUID::class.java), "회사 등록 제안 ID가 없습니다.")
             } else {
                 null
             }
         return CompanyDocumentProcessingSnapshot(
-            documentId = required(record.get("document_id", java.util.UUID::class.java), "회사 문서 ID가 없습니다."),
-            versionId = required(record.get("version_id", java.util.UUID::class.java), "회사 문서 version ID가 없습니다."),
+            documentId = required(record.get("document_id", UUID::class.java), "회사 문서 ID가 없습니다."),
+            versionId = required(record.get("version_id", UUID::class.java), "회사 문서 version ID가 없습니다."),
             versionNumber = required(record.get("version_number", Int::class.java), "회사 문서 version 번호가 없습니다."),
             documentType = record.get("document_type", String::class.java).toDocumentType(),
             status = status,
@@ -214,8 +216,8 @@ class CompanyDocumentProcessingPersistenceAdapter(
             uploaderDisplayName = record.get("uploader_display_name_snapshot", String::class.java),
             uploadedAt = required(record.get("uploaded_at", OffsetDateTime::class.java), "회사 문서 업로드 시각이 없습니다."),
             modifiedAt = required(record.get("modified_at", OffsetDateTime::class.java), "회사 문서 수정 시각이 없습니다."),
-            validFrom = record.get("valid_from", java.time.LocalDate::class.java),
-            validUntil = record.get("valid_until", java.time.LocalDate::class.java),
+            validFrom = record.get("valid_from", LocalDate::class.java),
+            validUntil = record.get("valid_until", LocalDate::class.java),
             current = record.get("is_current_version", Boolean::class.java) == true,
             canViewOriginal = canViewOriginal,
         )
@@ -224,8 +226,8 @@ class CompanyDocumentProcessingPersistenceAdapter(
     /** pointer가 가리키는 version과 회사 귀속 단계별 mutation 권한을 한 조건으로 묶는다. */
     private fun DSLContext.canRetrySelectedVersion(
         accountId: Long,
-        documentId: java.util.UUID,
-        versionId: java.util.UUID,
+        documentId: UUID,
+        versionId: UUID,
     ): Boolean =
         fetchExists(
             selectOne()
@@ -304,8 +306,8 @@ class CompanyDocumentProcessingPersistenceAdapter(
     private fun persistenceError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
 
     private data class ExistingManualRetry(
-        val documentId: java.util.UUID,
-        val versionId: java.util.UUID,
+        val documentId: UUID,
+        val versionId: UUID,
     )
 
     private class PersistenceConsistencyException : RuntimeException()

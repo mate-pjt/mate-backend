@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeRe
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultProjectionOutcome
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultSourcePayloadRecord
 import kr.co.mate.mate_api.application.port.out.bid.bidresult.result.BidNoticeResultWholeSetOutcome
+import java.time.OffsetDateTime
 
 interface BidNoticeResultSourcePayloadPort {
     fun findByProcessingJobId(processingJobId: Long): BidNoticeResultSourcePayloadRecord?
@@ -31,7 +32,7 @@ interface BidNoticeResultFinalizationContextPort {
 
     fun markTargetNoData(
         targetId: Long,
-        resolvedAt: java.time.OffsetDateTime,
+        resolvedAt: OffsetDateTime,
     ): Boolean
 }
 
@@ -41,7 +42,7 @@ interface BidNoticeResultSourcePayloadIngestionPort {
     fun establishExpectedPageCount(
         targetId: Long,
         expectedPageCount: Int,
-        updatedAt: java.time.OffsetDateTime,
+        updatedAt: OffsetDateTime,
     ): Boolean
 
     fun insert(command: BidNoticeResultSourcePayloadInsertCommand): BidNoticeResultSourcePayloadRecord
@@ -51,7 +52,7 @@ interface BidNoticeResultSourcePayloadIngestionPort {
     fun markSourceReceivedIfComplete(
         targetId: Long,
         expectedPageCount: Int,
-        resolvedAt: java.time.OffsetDateTime,
+        resolvedAt: OffsetDateTime,
     ): Boolean
 }
 

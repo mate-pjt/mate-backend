@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeC
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationObservationRelation.Companion.BID_NOTICE_ID
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationObservationRelation.Companion.OBSERVED_AT
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import kr.co.mate.mate_api.generated.jooq.tables.BidNoticeBaseAmounts
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import org.jooq.DSLContext
@@ -84,7 +85,7 @@ class BidNoticeClassificationRowSource internal constructor(
 
     /** 공사는 공고 기초금액을, 물품·용역은 현재 분류의 기초금액을 연결한다. */
     private fun baseAmountJoinCondition(
-        baseAmount: kr.co.mate.mate_api.generated.jooq.tables.BidNoticeBaseAmounts,
+        baseAmount: BidNoticeBaseAmounts,
         bidClsfcNo: Field<String?>,
     ) = baseAmount.BID_NOTICE_ID
         .eq(BID_NOTICES.ID)

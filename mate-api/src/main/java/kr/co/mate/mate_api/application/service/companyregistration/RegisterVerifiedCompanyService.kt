@@ -21,9 +21,11 @@ import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
+import kr.co.mate.mate_api.global.exception.ErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
 import java.time.OffsetDateTime
 
@@ -33,10 +35,13 @@ class RegisterVerifiedCompanyService(
     private val persistencePort: CompanyRegistrationPersistencePort,
     private val digester: CompanyOnboardingRequestDigester,
     private val clock: Clock,
+    private val manualProfileWriter: CompanyRegistrationManualProfileWriter,
 ) : RegisterVerifiedCompanyUseCase {
     private val roleResolver = CompanyRoleResolver()
     private val protectionDeadlinePolicy = CompanyMergeProtectionDeadlinePolicy()
 
+    // 등록 저장(내부 jOOQ transaction은 savepoint가 된다)과 수기 값 저장을 한 transaction으로 묶는다.
+    @Transactional
     override fun register(command: RegisterVerifiedCompanyCommand): RegisteredCompanyResult {
         val proposalId = CompanyRegistrationProposalId(command.proposalId)
         val revision = normalizedRevision(command.proposalRevision)
@@ -55,6 +60,7 @@ class RegisterVerifiedCompanyService(
                 positionSelection,
                 command.conflictChoice,
                 command.businessNumberCorrectionChoice,
+                command.manualProfile,
             )
         return when (
             val outcome =
@@ -76,10 +82,16 @@ class RegisterVerifiedCompanyService(
                         conflictProtectionDueAt =
                             command.conflictChoice
                                 ?.let { protectionDeadlinePolicy.calculate(OffsetDateTime.now(clock)) },
+                        manualProfileIncluded = command.manualProfile != null,
+                        manualCapabilityIndustryId = command.manualProfile?.constructionCapability?.industryId,
                     ),
                 )
         ) {
-            is CompanyRegistrationPersistenceOutcome.Registered ->
+            is CompanyRegistrationPersistenceOutcome.Registered -> {
+                // 같은 key 재요청은 첫 요청에서 이미 저장했으므로 수기 값을 다시 쓰지 않는다.
+                if (!outcome.replayed) {
+                    command.manualProfile?.let { manualProfileWriter.write(command.accountId, outcome.companyId, it) }
+                }
                 RegisteredCompanyResult(
                     companyId = outcome.companyId,
                     membershipId = outcome.membershipId,
@@ -93,6 +105,7 @@ class RegisterVerifiedCompanyService(
                     registrationMode = outcome.registrationMode,
                     conflict = outcome.conflict,
                 )
+            }
             CompanyRegistrationPersistenceOutcome.NotFound -> fail(CompanyRegistrationProposalErrorCode.NOT_FOUND)
             CompanyRegistrationPersistenceOutcome.AccountNotActive ->
                 fail(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE)
@@ -163,5 +176,5 @@ class RegisterVerifiedCompanyService(
 
     private fun invalidInput(): Nothing = throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
 
-    private fun fail(errorCode: kr.co.mate.mate_api.global.exception.ErrorCode): Nothing = throw MateException(errorCode)
+    private fun fail(errorCode: ErrorCode): Nothing = throw MateException(errorCode)
 }

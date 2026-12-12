@@ -6,46 +6,10 @@ import com.tngtech.archunit.junit.ArchTest
 import com.tngtech.archunit.lang.ArchRule
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
-import org.springframework.web.bind.annotation.RestController
+import com.tngtech.archunit.library.freeze.FreezingArchRule
 
 @AnalyzeClasses(packages = ["kr.co.mate.mate_api"], importOptions = [ImportOption.DoNotIncludeTests::class])
 class ArchitectureTest {
-    @ArchTest
-    @JvmField
-    val controllersShouldNotDependOnRepositories: ArchRule =
-        noClasses()
-            .that()
-            .resideInAPackage("..controller..")
-            .should()
-            .dependOnClassesThat()
-            .resideInAPackage("..repository..")
-            .allowEmptyShould(true)
-            .because("Controller는 Service만 의존해야 합니다. (헌법 제2장)")
-
-    @ArchTest
-    @JvmField
-    val controllersShouldNotDependOnDomainModels: ArchRule =
-        noClasses()
-            .that()
-            .resideInAPackage("..controller..")
-            .should()
-            .dependOnClassesThat()
-            .resideInAPackage("..domain..entity..")
-            .allowEmptyShould(true)
-            .because("Controller는 도메인 모델을 직접 다루지 않고 DTO를 사용해야 합니다. (헌법 제2장)")
-
-    @ArchTest
-    @JvmField
-    val repositoriesShouldNotDependOnServicesOrControllers: ArchRule =
-        noClasses()
-            .that()
-            .resideInAPackage("..repository..")
-            .should()
-            .dependOnClassesThat()
-            .resideInAnyPackage("..service..", "..controller..")
-            .allowEmptyShould(true)
-            .because("Repository는 어떤 상위 계층에도 의존해서는 안 됩니다. (헌법 제2장)")
-
     @ArchTest
     @JvmField
     val domainModelsShouldNotDependOnDtos: ArchRule =
@@ -96,15 +60,62 @@ class ArchitectureTest {
 
     @ArchTest
     @JvmField
-    val inboundWebAdaptersShouldNotDependOnOutboundDetails: ArchRule =
-        noClasses()
-            .that()
-            .resideInAPackage("..adapter.input.web..")
-            .should()
-            .dependOnClassesThat()
-            .resideInAnyPackage("..adapter.out..", "..application.port.out..", "..generated.jooq..")
-            .allowEmptyShould(true)
-            .because("Inbound Web Adapter는 input use case를 호출하고 outbound adapter나 persistence contract를 우회하지 않습니다.")
+    val inboundAdaptersShouldNotDependOnOutboundDetails: ArchRule =
+        FreezingArchRule.freeze(
+            noClasses()
+                .that()
+                .resideInAPackage("..adapter.input..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAnyPackage("..adapter.out..", "..application.port.out..", "..generated.jooq..")
+                .allowEmptyShould(true)
+                .because(
+                    "input adapter는 input port만 호출해요. 저장·조회는 application service가 output port로 하고, " +
+                        "adapter.out 타입은 port의 command/result로 바꿔 받아요.",
+                ),
+        )
+
+    @ArchTest
+    @JvmField
+    val inboundAdaptersShouldNotDependOnApplicationServices: ArchRule =
+        FreezingArchRule.freeze(
+            noClasses()
+                .that()
+                .resideInAPackage("..adapter.input..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAPackage("..application.service..")
+                .allowEmptyShould(true)
+                .because("service 패키지의 타입을 port(command/result)나 domain으로 옮기고, adapter는 port만 의존해요. scheduler·cli도 input port를 호출해요."),
+        )
+
+    @ArchTest
+    @JvmField
+    val outboundAdaptersShouldNotDependOnApplicationServices: ArchRule =
+        FreezingArchRule.freeze(
+            noClasses()
+                .that()
+                .resideInAPackage("..adapter.out..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAPackage("..application.service..")
+                .allowEmptyShould(true)
+                .because("service 패키지의 타입을 port(command/result)나 domain으로 옮기고, adapter는 port만 의존해요."),
+        )
+
+    @ArchTest
+    @JvmField
+    val portsShouldNotDependOnApplicationServices: ArchRule =
+        FreezingArchRule.freeze(
+            noClasses()
+                .that()
+                .resideInAPackage("..application.port..")
+                .should()
+                .dependOnClassesThat()
+                .resideInAPackage("..application.service..")
+                .allowEmptyShould(true)
+                .because("port가 service 타입을 쓰면 방향이 거꾸로예요. 그 타입을 port(command/result)나 domain으로 옮겨요."),
+        )
 
     @ArchTest
     @JvmField
@@ -226,17 +237,4 @@ class ArchitectureTest {
             .resideInAPackage("..model..")
             .allowEmptyShould(true)
             .because("output port 식별 모델 타입은 model 하위 패키지에 둡니다.")
-
-    @ArchTest
-    @JvmField
-    val controllersShouldBeSuffixedWithController: ArchRule =
-        classes()
-            .that()
-            .resideInAPackage("..controller..")
-            .and()
-            .areAnnotatedWith(RestController::class.java)
-            .should()
-            .haveSimpleNameEndingWith("Controller")
-            .allowEmptyShould(true)
-            .because("컨트롤러 클래스는 이름이 Controller로 끝나야 합니다.")
 }

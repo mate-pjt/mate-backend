@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.auth.oauth
 
+import kr.co.mate.mate_api.domain.auth.enums.SocialAuthProvider
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import java.net.URI
 import java.time.OffsetDateTime
@@ -39,6 +40,7 @@ fun interface CompleteGoogleOAuthUseCase {
 data class GoogleOAuthStartCommand(
     val returnTo: String?,
     val returnOrigin: String,
+    val provider: SocialAuthProvider = SocialAuthProvider.GOOGLE,
 )
 
 /**
@@ -68,6 +70,7 @@ class GoogleOAuthCallbackCommand(
     val state: String?,
     val browserBinding: Map<UUID, String>,
     val providerError: String?,
+    val provider: SocialAuthProvider = SocialAuthProvider.GOOGLE,
 ) {
     /** authorization code, state, cookie와 provider 상세가 로그에 노출되지 않게 한다. */
     override fun toString(): String = "GoogleOAuthCallbackCommand([REDACTED])"

@@ -2,6 +2,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid.restriction
 
 import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeParticipationRegionCompletionPlan
 import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionPublication
+import kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionTransition
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 
 /** 검증 완료된 지역 제한 계획을 outer completion transaction 안에서 batch 저장한다. */
 @Repository
@@ -58,7 +60,7 @@ class BidNoticeParticipationRegionPublicationStore(
 
     private fun upsertPublications(
         plan: BidNoticeParticipationRegionCompletionPlan,
-        transitions: List<kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionTransition>,
+        transitions: List<BidNoticeRestrictionTransition>,
         completedAt: OffsetDateTime,
     ) {
         if (transitions.isEmpty()) return
@@ -76,7 +78,7 @@ class BidNoticeParticipationRegionPublicationStore(
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.COLLECTION_RUN_ID, plan.collectionRunId)
                     .set(
                         BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.OBSERVED_AT,
-                        observation.observedAt.atOffset(java.time.ZoneOffset.UTC),
+                        observation.observedAt.atOffset(ZoneOffset.UTC),
                     ).set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.OBSERVATION_SOURCE_PAYLOAD_ID, observation.sourcePayloadId)
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.PUBLISHED_AT, completedAt)
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.CREATED_AT, completedAt)
@@ -87,7 +89,7 @@ class BidNoticeParticipationRegionPublicationStore(
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.COLLECTION_RUN_ID, plan.collectionRunId)
                     .set(
                         BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.OBSERVED_AT,
-                        observation.observedAt.atOffset(java.time.ZoneOffset.UTC),
+                        observation.observedAt.atOffset(ZoneOffset.UTC),
                     ).set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.OBSERVATION_SOURCE_PAYLOAD_ID, observation.sourcePayloadId)
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.PUBLISHED_AT, completedAt)
                     .set(BID_NOTICE_PARTICIPATION_REGION_PUBLICATIONS.UPDATED_AT, completedAt)
@@ -129,7 +131,7 @@ class BidNoticeParticipationRegionPublicationStore(
     }
 
     private fun updateRestrictionBooleans(
-        transitions: List<kr.co.mate.mate_api.application.service.bid.restriction.BidNoticeRestrictionTransition>,
+        transitions: List<BidNoticeRestrictionTransition>,
         completedAt: OffsetDateTime,
     ) {
         if (transitions.isEmpty()) return
@@ -162,7 +164,7 @@ class BidNoticeParticipationRegionPublicationStore(
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, diagnostic.status.name)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, key.collectionRunId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.SOURCE_PAYLOAD_ID, sourcePayloadId)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_OBSERVED_AT, key.observedAt.atOffset(java.time.ZoneOffset.UTC))
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_OBSERVED_AT, key.observedAt.atOffset(ZoneOffset.UTC))
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_KIND, key.kind.name)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_SOURCE_PAYLOAD_ID, key.sourcePayloadId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.PROCESSED_AT, completedAt)
@@ -175,7 +177,7 @@ class BidNoticeParticipationRegionPublicationStore(
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.STATUS, diagnostic.status.name)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.COLLECTION_RUN_ID, key.collectionRunId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.SOURCE_PAYLOAD_ID, sourcePayloadId)
-                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_OBSERVED_AT, key.observedAt.atOffset(java.time.ZoneOffset.UTC))
+                    .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_OBSERVED_AT, key.observedAt.atOffset(ZoneOffset.UTC))
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_KIND, key.kind.name)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.DIAGNOSTIC_SOURCE_PAYLOAD_ID, key.sourcePayloadId)
                     .set(BID_NOTICE_ENRICHMENT_STATUSES.PROCESSED_AT, completedAt)

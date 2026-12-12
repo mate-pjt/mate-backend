@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.global.config.properties
 
+import jakarta.validation.constraints.AssertTrue
 import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import org.springframework.boot.context.properties.ConfigurationProperties
@@ -34,11 +35,11 @@ data class BidNoticeAttachmentContentProperties(
     val maxConcurrentStreams: Int = 8,
 ) {
     @Suppress("unused")
-    @jakarta.validation.constraints.AssertTrue(message = "connectTimeout must be at least 1ms")
+    @AssertTrue(message = "connectTimeout must be at least 1ms")
     fun isConnectTimeoutAtLeastOneMillisecond(): Boolean = connectTimeout >= Duration.ofMillis(1)
 
     @Suppress("unused")
-    @jakarta.validation.constraints.AssertTrue(message = "readTimeout must be at least 1ms")
+    @AssertTrue(message = "readTimeout must be at least 1ms")
     fun isReadTimeoutAtLeastOneMillisecond(): Boolean = readTimeout >= Duration.ofMillis(1)
 
     companion object {

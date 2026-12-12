@@ -2,20 +2,17 @@
 
 ## Branch
 
-- 기본 통합 브랜치는 `main`이다.
-- 작업 브랜치는 Linear child key를 포함한다.
-- 기본 형식은 `<type>/<MAT-123>-<short-description>`이다.
+- 기본 통합 브랜치는 `dev`다. 작업 branch는 origin/dev에서 만든다.
+- 형식은 `MATEP-n-<짧은-설명>` 또는 task key 그대로(`TASK-YYYYMMDD-<짧은-설명>`)다. `codex/` 같은 앞머리는 붙이지 않는다.
 
 ## Commit
 
-- Conventional Commits 형식을 사용한다: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`.
-- Commit은 설명 가능한 목적 하나를 담고 현재 PR slice의 파일만 stage한다.
+- Conventional Commits 형식(`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`)과 한국어 제목을 쓴다.
+- commit은 설명 가능한 목적 하나를 담고 현재 PR의 파일만 stage한다.
 
 ## PR
 
-- 하나의 PR은 하나의 Linear child issue를 완료한다.
-- PR 제목은 child key를 포함한다.
-- 본문은 공통 template으로 결정, 위험, finding 처리, validation evidence, rollback을 기록한다.
-- 완료 child는 `Fixes MAT-xx`, 관련 parent는 `Refs MAT-yy`로 연결한다.
-- Inspect full QC와 사용자 승인을 거쳐 commit, push, PR을 수행한다.
-- PR 생성은 `In Review`, CI와 사용자 final check 완료는 `Ready to Merge`, merge 확인은 `Done`에 대응한다.
+- PR 하나는 Plane 이슈 하나를 완료하며 제목에 key를 넣는다.
+- 본문은 `.github/pull_request_template.md`를 따르고 Plane 이슈와 화면 증거 댓글 링크를 넣는다. API를 바꿨으면 바뀐 API의 Swagger 문서 화면 캡처(Drive 링크)도 화면 증거에 넣는다.
+- PR 크기 상한(`.agents/bin/pr-size.py`)을 넘으면 나눈다. 나누는 방법은 `.agents/playbooks/multi-phase-plan.md`.
+- commit 전 `.agents/bin/workflow guard commit`을 통과한다. merge는 사용자가 결정한다.

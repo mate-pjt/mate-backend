@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.port.out.auth.AuthenticationAuditEvent
 import kr.co.mate.mate_api.application.port.out.auth.AuthenticationAuditPort
 import kr.co.mate.mate_api.application.port.out.auth.AuthenticationSecretPort
 import kr.co.mate.mate_api.application.port.out.auth.agreement.AgreementTermPort
+import kr.co.mate.mate_api.application.port.out.auth.agreement.AgreementTermRecord
 import kr.co.mate.mate_api.application.port.out.auth.socialsignup.SocialSignupTransactionPort
 import kr.co.mate.mate_api.domain.auth.enums.AgreementCode
 import kr.co.mate.mate_api.domain.auth.vo.SocialSignupProfile
@@ -86,9 +87,7 @@ class SocialSignupService(
     }
 
     /** 필수 약관 catalog가 승인된 두 코드의 current row를 정확히 하나씩 제공하는지 확인한다. */
-    private fun requireCompleteAgreementCatalog(
-        terms: List<kr.co.mate.mate_api.application.port.out.auth.agreement.AgreementTermRecord>,
-    ): List<kr.co.mate.mate_api.application.port.out.auth.agreement.AgreementTermRecord> {
+    private fun requireCompleteAgreementCatalog(terms: List<AgreementTermRecord>): List<AgreementTermRecord> {
         if (terms.map { it.code }.toSet() != AgreementCode.entries.toSet() || terms.size != AgreementCode.entries.size) {
             throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, "현재 필수 약관 catalog가 완전하지 않습니다.")
         }

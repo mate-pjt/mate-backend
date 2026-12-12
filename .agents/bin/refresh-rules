@@ -1,18 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
-cat <<'EOF'
+cat <<'TXT'
 MATE backend rule refresh
 
-Re-anchor the work in the current workflow and repository rules.
-
-Required checks before acting:
-- Run every Backend Gradle command through `.agents/bin/gradle-safe`; never start a second Gradle/Testcontainers session while its machine-wide lock is occupied.
-- Run `.agents/bin/workflow check` when workflow state is unclear.
-- Follow the active workflow preflight before skill-specific guidance.
-- Read the active workflow first. Open each required skill only when its step begins.
-- If workflow and skill guidance conflict, the workflow wins.
-- Prefer the smallest relevant context: metadata, summaries, diff stat, targeted files.
+- Run every Backend Gradle command through `.agents/bin/gradle-safe`; wait while the machine-wide lock is occupied.
+- Follow pstack (`.agents/pstack/skills/poteto-mode/SKILL.md`) and the playbook in `.agents/bin/workflow status`.
+- Keep the PR within the size limit that `.agents/bin/workflow <type>` prints and `guard commit` checks; split it before coding when it will grow.
+- Every product PR needs visible evidence: mate-web-reference capture on the shared Drive, linked from the Plane comment and PR (`.agents/docs/evidence.md`).
 
 Backend invariants:
 - Backend owns domain normalization and database writes.
@@ -21,8 +16,5 @@ Backend invariants:
 - Controllers return `CommonResponse<T>`.
 - Domain/business failures use `MateException` and `ErrorCode`.
 - Time-dependent code uses injected `Clock`.
-- Keep changes within the active Linear issue and logical slice.
-- Create a worktree only for genuinely concurrent unmerged branches; use the default repository for sequential issues.
-- Before implementation handoff, complete `implementation-self-audit` with PASS/FAIL/N/A evidence and resolve every FAIL.
-- Read and apply all of `.agents/rules/10_code_comments.md`, including policy IDs `comment-function-contract`, `comment-rule-ownership`, `comment-flow`, and `comment-audit`, as the single comment-policy source; omissions and ownership violations fail the implementation gate.
-EOF
+- Comments follow `.agents/rules/10_code_comments.md`.
+TXT

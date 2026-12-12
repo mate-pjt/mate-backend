@@ -18,6 +18,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.springframework.stereotype.Repository
 import java.time.OffsetDateTime
+import java.util.UUID
 
 /** authoritative representative state를 변경하며 legacy company_industries.is_primary는 읽기만 한다. */
 @Repository
@@ -116,8 +117,8 @@ class CompanyIndustryRepresentativeProposalDecisionAdapter(
     }
 
     private fun verifyRunCompany(
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         companyId: Long,
     ) {
         val found =
@@ -137,8 +138,8 @@ class CompanyIndustryRepresentativeProposalDecisionAdapter(
 
     private fun verifyEvidence(
         item: LockedCompanyProfileProposalItem,
-        runId: java.util.UUID,
-        stepId: java.util.UUID,
+        runId: UUID,
+        stepId: UUID,
         status: CompanyIndustryRepresentativeStatus,
         industryId: Long?,
     ): OffsetDateTime {

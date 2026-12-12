@@ -15,6 +15,8 @@ import kr.co.mate.mate_api.application.port.out.companyregistrationdispute.Compa
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeContactType
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpening
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeDecision
 import kr.co.mate.mate_api.domain.companyregistrationdispute.CompanyRegistrationDisputeReviewReason
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
@@ -120,6 +122,7 @@ class CompanyRegistrationDisputeDetailServiceTest {
                     decisionDueAt = NOW,
                     reviewRequestedByAccountId = 31,
                     reviewRequestedAt = NOW.minusDays(7),
+                    reviewOpening = CompanyMergeReviewOpening(NOW.minusDays(7), CompanyMergeReviewOpenOrigin.SOURCE_REQUEST),
                     reviewRequestMessage = "검토 요청",
                     rejectedByAccountId = null,
                     rejectionReason = null,

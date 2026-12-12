@@ -11,6 +11,7 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
+import org.jooq.UpdateSetMoreStep
 import org.jooq.impl.DSL
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -84,7 +85,7 @@ internal fun processableVersion(versionId: UUID): Condition =
             .and(documentReferencesVersion(versionId)),
     )
 
-internal fun org.jooq.UpdateSetMoreStep<BusinessRegistrationVerificationJobsRecord>.whereProcessingOwner(
+internal fun UpdateSetMoreStep<BusinessRegistrationVerificationJobsRecord>.whereProcessingOwner(
     identity: BusinessVerificationJobIdentity,
     leaseOwner: UUID,
     attemptCount: Int,

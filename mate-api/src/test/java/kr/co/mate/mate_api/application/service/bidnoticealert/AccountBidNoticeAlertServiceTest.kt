@@ -1,8 +1,11 @@
 package kr.co.mate.mate_api.application.service.bidnoticealert
 
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertCategoryCountsResult
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertPageQuery
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertReleaseScope
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.AccountBidNoticeAlertStatusQuery
 import kr.co.mate.mate_api.application.port.input.bidnoticealert.ChangeAccountBidNoticeAlertCommand
+import kr.co.mate.mate_api.application.port.input.bidnoticealert.ReleaseAccountBidNoticeAlertsCommand
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertCategoryCountsReadModel
@@ -13,6 +16,7 @@ import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeA
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertReadQuery
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.AccountBidNoticeAlertRecord
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.DisableAccountBidNoticeAlertCommand
+import kr.co.mate.mate_api.application.port.out.bidnoticealert.DisableAccountBidNoticeAlertsCommand
 import kr.co.mate.mate_api.application.port.out.bidnoticealert.SaveAccountBidNoticeAlertCommand
 import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
@@ -177,6 +181,21 @@ class AccountBidNoticeAlertServiceTest {
     }
 
     @Test
+    fun `page without category passes a null category and keeps it null in the result`() {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        val readQuery = AccountBidNoticeAlertPageReadQuery(ACCOUNT_ID, null, 0, 20, NOW)
+        `when`(managedList.findPage(readQuery)).thenReturn(
+            AccountBidNoticeAlertPageReadModel(emptyList(), 3, AccountBidNoticeAlertCategoryCountsReadModel(3, 1, 1, 1, 0)),
+        )
+
+        val result = service.getPage(AccountBidNoticeAlertPageQuery(ACCOUNT_ID, null, 0, 20))
+
+        assertThat(result.category).isNull()
+        assertThat(result.totalElements).isEqualTo(3)
+        verify(managedList).findPage(readQuery)
+    }
+
+    @Test
     fun `page keeps content and counts in a repeatable read transaction`() {
         val annotation =
             AccountBidNoticeAlertService::class.java
@@ -185,6 +204,72 @@ class AccountBidNoticeAlertServiceTest {
 
         assertThat(annotation.readOnly).isTrue()
         assertThat(annotation.isolation).isEqualTo(Isolation.REPEATABLE_READ)
+    }
+
+    @Test
+    fun `selected release locks the account and uses one server time for the update and the counts`() {
+        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
+        val disable = DisableAccountBidNoticeAlertsCommand(ACCOUNT_ID, setOf(BID_NOTICE_ID, 21L), NOW)
+        `when`(lifecycle.deactivateAll(disable)).thenReturn(1)
+        `when`(managedList.countByCategory(ACCOUNT_ID, NOW)).thenReturn(AccountBidNoticeAlertCategoryCountsReadModel(2, 1, 1, 0, 0))
+
+        val result =
+            service.release(
+                ReleaseAccountBidNoticeAlertsCommand(
+                    ACCOUNT_ID,
+                    AccountBidNoticeAlertReleaseScope.SELECTED,
+                    listOf(BID_NOTICE_ID, 21L, BID_NOTICE_ID),
+                ),
+            )
+
+        assertThat(result.releasedCount).isEqualTo(1)
+        assertThat(result.counts).isEqualTo(AccountBidNoticeAlertCategoryCountsResult(2, 1, 1, 0, 0))
+        inOrder(accounts, lifecycle, managedList).run {
+            verify(accounts).findByIdForUpdate(ACCOUNT_ID)
+            verify(lifecycle).deactivateAll(disable)
+            verify(managedList).countByCategory(ACCOUNT_ID, NOW)
+        }
+        verifyNoInteractions(publicationGuard)
+    }
+
+    @Test
+    fun `all release targets every active alert of the account`() {
+        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
+        val disable = DisableAccountBidNoticeAlertsCommand(ACCOUNT_ID, null, NOW)
+        `when`(lifecycle.deactivateAll(disable)).thenReturn(5)
+        `when`(managedList.countByCategory(ACCOUNT_ID, NOW)).thenReturn(AccountBidNoticeAlertCategoryCountsReadModel(0, 0, 0, 0, 0))
+
+        val result = service.release(ReleaseAccountBidNoticeAlertsCommand(ACCOUNT_ID, AccountBidNoticeAlertReleaseScope.ALL))
+
+        assertThat(result.releasedCount).isEqualTo(5)
+        assertThat(result.counts.total).isZero()
+        verify(lifecycle).deactivateAll(disable)
+    }
+
+    @Test
+    fun `invalid release commands are rejected before reading the account`() {
+        listOf(
+            ReleaseAccountBidNoticeAlertsCommand(0, AccountBidNoticeAlertReleaseScope.ALL),
+            ReleaseAccountBidNoticeAlertsCommand(ACCOUNT_ID, AccountBidNoticeAlertReleaseScope.ALL, listOf(BID_NOTICE_ID)),
+            ReleaseAccountBidNoticeAlertsCommand(ACCOUNT_ID, AccountBidNoticeAlertReleaseScope.SELECTED),
+            ReleaseAccountBidNoticeAlertsCommand(ACCOUNT_ID, AccountBidNoticeAlertReleaseScope.SELECTED, listOf(0L)),
+            ReleaseAccountBidNoticeAlertsCommand(ACCOUNT_ID, AccountBidNoticeAlertReleaseScope.SELECTED, (1L..1001L).toList()),
+        ).forEach { command ->
+            assertThatThrownBy { service.release(command) }
+                .isInstanceOfSatisfying(MateException::class.java) { error ->
+                    assertThat(error.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
+                }
+        }
+        verifyNoInteractions(accounts, lifecycle, managedList)
+    }
+
+    @Test
+    fun `release rejects an inactive account before writing`() {
+        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account(AccountStatus.SUSPENDED))
+
+        assertThatThrownBy { service.release(ReleaseAccountBidNoticeAlertsCommand(ACCOUNT_ID, AccountBidNoticeAlertReleaseScope.ALL)) }
+            .isInstanceOf(MateException::class.java)
+        verifyNoInteractions(lifecycle, managedList)
     }
 
     private fun account(status: AccountStatus = AccountStatus.ACTIVE) =

@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyRole
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseSummary
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import java.util.UUID
@@ -14,6 +15,7 @@ import java.util.UUID
 fun interface RegisterVerifiedCompanyUseCase {
     /**
      * 공식 회사 제안을 확정한다. 본인 회사 인증은 ID를 보존하고 외부인의 REUSE는 별도 회사와 합치기 제안이다.
+     * 수기 값이 있으면 같은 transaction에서 함께 저장하고, 수기 값 저장이 실패하면 등록도 하지 않는다.
      * @param command 공식 제안과 계정 식별값 및 증명서 밖의 사용자 선택
      * @return 인증 회사·실제 최초 소속과 등록 방식, 필요한 경우 source와 연결한 case 요약
      * @throws kr.co.mate.mate_api.global.exception.MateException 입력·인증·권한·상태·멱등 충돌이면 실패한다.
@@ -36,6 +38,8 @@ class RegisterVerifiedCompanyCommand(
     val positionName: String?,
     val conflictChoice: CompanyRegistrationConflictChoice? = null,
     val businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
+    /** 공개 실적 조회 실패로 직접 입력한 값. null이면 수기 값을 저장하지 않는다. */
+    val manualProfile: CompanyRegistrationManualProfile? = null,
 ) {
     init {
         require(accountId > 0L) { "Company registration account ID must be positive" }

@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposal
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponse
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpening
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendRound
 import java.time.OffsetDateTime
 
 /** actor가 source인지 reviewer인지 구분한 조회 모델만 반환한다. */
@@ -84,6 +85,11 @@ data class CompanyMergeCaseReadModel(
     val proposalResponse: CompanyMergeProposalResponse? = null,
     val reviewOpening: CompanyMergeReviewOpening? = null,
     val rejectionOrigin: CompanyMergeRejectionOrigin? = null,
+    val requestRound: CompanyMergeSendRound? = null,
+    val proposalRound: CompanyMergeSendRound? = null,
+    val reviewProgress: Boolean = false,
+    /** 사건에 저장된 거절 사유 원문이다. 누가 거절했는지는 rejectionOrigin으로 구분한다. null은 사유가 저장되지 않은 사건이다. */
+    val rejectionReason: String? = null,
 )
 
 /** 검토자의 현재 권한과 최종화 가능 여부를 계산할 저장 사실이다. */

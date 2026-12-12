@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.client.SimpleClientHttpRequestFactory
 import org.springframework.web.client.RestClient
+import java.time.Duration
 
 /** 민감한 공식 API credential과 서로 다른 timeout이 일반 RestClient에 섞이지 않도록 client를 분리한다. */
 @Configuration
@@ -23,8 +24,8 @@ class BusinessVerificationHttpConfiguration {
 
     private fun build(
         baseUrl: String,
-        connectTimeout: java.time.Duration,
-        readTimeout: java.time.Duration,
+        connectTimeout: Duration,
+        readTimeout: Duration,
     ): RestClient {
         val requestFactory =
             SimpleClientHttpRequestFactory().apply {

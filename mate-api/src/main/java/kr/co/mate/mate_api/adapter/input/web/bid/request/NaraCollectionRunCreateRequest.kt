@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.input.web.bid.request
 
 import io.swagger.v3.oas.annotations.media.Schema
+import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
 import kr.co.mate.mate_api.application.port.input.bid.collectionrun.NaraCollectionRunCreateCommand
@@ -27,7 +28,7 @@ data class NaraCollectionRunCreateRequest(
     @field:NotEmpty
     @field:Schema(description = "이번 수집 실행에서 수행할 작업 목록", example = "[\"BID_NOTICE_LIST\", \"LICENSE_LIMIT\"]")
     val operations: List<NaraCollectionRunOperation>,
-    @field:jakarta.validation.Valid
+    @field:Valid
     val coverage: NaraCollectionCoveragePlanRequest? = null,
 )
 

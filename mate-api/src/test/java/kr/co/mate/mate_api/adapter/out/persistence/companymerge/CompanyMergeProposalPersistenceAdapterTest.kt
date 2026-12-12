@@ -10,14 +10,18 @@ import kr.co.mate.mate_api.application.port.input.companymembership.membershipre
 import kr.co.mate.mate_api.application.port.input.companymembership.membershiprequest.CompanyMembershipRequestCommandUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.membershiprequest.CompanyMembershipRequestDecisionUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.membershiprequest.CreateCompanyMembershipRequestCommand
+import kr.co.mate.mate_api.application.port.input.companymerge.CompanyMergeSendCommand
 import kr.co.mate.mate_api.application.port.input.companymerge.GetCompanyMergeCaseQuery
 import kr.co.mate.mate_api.application.port.input.companymerge.GetCompanyMergeCaseUseCase
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipInsertCommand
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCommandPersistencePort
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeExpiryPersistencePort
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergePersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeProposalPersistencePort
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeSendPersistencePort
 import kr.co.mate.mate_api.application.port.out.companymerge.ProposeCompanyMergePersistenceCommand
+import kr.co.mate.mate_api.application.port.out.companymerge.RequestCompanyMergePersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companymerge.RespondToCompanyMergeProposalPersistenceCommand
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
@@ -25,6 +29,7 @@ import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRe
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProposalResponseDecision
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeReviewOpenOrigin
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeSendKind
 import kr.co.mate.mate_api.global.exception.CompanyErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -32,6 +37,7 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -51,6 +57,10 @@ import java.util.concurrent.TimeUnit
 @ActiveProfiles("test")
 @Import(TestcontainersConfiguration::class)
 class CompanyMergeProposalPersistenceAdapterTest {
+    @Autowired private lateinit var sends: CompanyMergeSendPersistencePort
+
+    @Autowired private lateinit var mergeCommands: CompanyMergeCommandPersistencePort
+
     @Autowired private lateinit var queries: GetCompanyMergeCaseUseCase
 
     @Autowired private lateinit var expiry: CompanyMergeExpiryPersistencePort
@@ -125,7 +135,12 @@ class CompanyMergeProposalPersistenceAdapterTest {
                 f.caseId,
             )
         assertThat(notification["account_id"]).isEqualTo(f.sourceAccountId)
-        assertThat(notification["body_snapshot"].toString()).contains("7일", "검토만", "자동으로 진행되지 않습니다", "한국 시간")
+        assertThat(notification["body_snapshot"].toString()).contains(
+            "2026년 9월 2일 09:00 (한국 시간)",
+            "검토만 자동으로 시작",
+            "재발송으로 기한이 연장되지 않습니다",
+            "가입이나 자료 이전은 자동으로 진행되지 않습니다",
+        )
         assertThat(notification["action_path_snapshot"]).isEqualTo("/my/company-merge/${f.caseId}?companyId=${f.sourceCompanyId}")
     }
 
@@ -436,6 +451,254 @@ class CompanyMergeProposalPersistenceAdapterTest {
             .containsEntry("revision", 1L)
             .containsEntry("proposed_at", null)
         assertThat(count("account_notifications")).isZero()
+    }
+
+    @ParameterizedTest
+    @EnumSource(CompanyMergeSendKind::class)
+    fun `발송자 권한 상실 뒤 현재 담당자는 철회하고 무권한 타사 비활성 actor는 실패한다`(kind: CompanyMergeSendKind) {
+        val f = roundFixture(kind)
+        val original = sendCommand(f, kind)
+        val coworker = insertAccount("round-coworker@example.com", "합성 담당자")
+        val pos = insertPosition(original.companyId, "CUSTOM", "담당자")
+        val member = insertMembership(coworker, original.companyId, pos, CompanyPermissionPreset.VIEWER)
+        val permission = if (kind == CompanyMergeSendKind.REQUEST) "COMPANY_MERGE_REQUEST" else "COMPANY_MERGE_REVIEW"
+        val other = if (kind == CompanyMergeSendKind.REQUEST) f.initiatedByAccountId else f.sourceAccountId
+        assertThat(
+            sends.change(original.copy(actorAccountId = coworker), false, NOW.plusMinutes(1)),
+        ).isEqualTo(CompanyMergePersistenceOutcome.Forbidden)
+        assertThat(
+            sends.change(original.copy(actorAccountId = other), false, NOW.plusMinutes(1)),
+        ).isEqualTo(CompanyMergePersistenceOutcome.Forbidden)
+        jdbc.update(
+            "INSERT INTO company_membership_permissions(membership_id,permission_code,created_at) VALUES (?,?,?)",
+            member.id,
+            permission,
+            NOW,
+        )
+        jdbc.update("UPDATE company_memberships SET status='LEFT',ended_at=?,ended_by_account_id=? WHERE id=?", NOW, coworker, member.id)
+        assertThat(
+            sends.change(original.copy(actorAccountId = coworker), false, NOW.plusMinutes(1)),
+        ).isEqualTo(CompanyMergePersistenceOutcome.Forbidden)
+        jdbc.update("UPDATE company_memberships SET status='ACTIVE',ended_at=NULL,ended_by_account_id=NULL WHERE id=?", member.id)
+        jdbc.update(
+            "DELETE FROM company_membership_permissions WHERE membership_id=(SELECT id FROM company_memberships WHERE account_id=?) AND permission_code=?",
+            original.actorAccountId,
+            permission,
+        )
+        assertThat(sends.change(original, false, NOW.plusMinutes(1))).isEqualTo(CompanyMergePersistenceOutcome.Forbidden)
+        assertThat(
+            sends.change(original.copy(actorAccountId = coworker), false, NOW.plusMinutes(1)),
+        ).isInstanceOf(CompanyMergePersistenceOutcome.Success::class.java)
+        assertThat(
+            jdbc.queryForMap(
+                "SELECT sent_by_account_id,withdrawn_by_account_id,state FROM company_merge_send_rounds WHERE id=?",
+                original.roundId,
+            ),
+        ).containsEntry(
+            "sent_by_account_id",
+            original.actorAccountId,
+        ).containsEntry("withdrawn_by_account_id", coworker)
+            .containsEntry("state", "WITHDRAWN")
+    }
+
+    @ParameterizedTest
+    @EnumSource(CompanyMergeSendKind::class)
+    fun `최초 발송자가 퇴사해도 현재 발신 회사 담당자는 철회한다`(kind: CompanyMergeSendKind) {
+        val f = roundFixture(kind)
+        val command = sendCommand(f, kind)
+        val actor = insertAccount("round-successor@example.com", "후임")
+        val member =
+            insertMembership(actor, command.companyId, insertPosition(command.companyId, "CUSTOM", "후임"), CompanyPermissionPreset.ADMIN)
+        jdbc.update(
+            "UPDATE company_memberships SET status='LEFT',ended_at=?,ended_by_account_id=? WHERE account_id=?",
+            NOW,
+            command.actorAccountId,
+            command.actorAccountId,
+        )
+        assertThat(
+            sends.change(command.copy(actorAccountId = actor), false, NOW.plusMinutes(1)),
+        ).isInstanceOf(CompanyMergePersistenceOutcome.Success::class.java)
+        assertThat(
+            jdbc.queryForObject(
+                "SELECT withdrawn_by_membership_id FROM company_merge_send_rounds WHERE id=?",
+                Long::class.java,
+                command.roundId,
+            ),
+        ).isEqualTo(member.id)
+    }
+
+    @ParameterizedTest
+    @EnumSource(CompanyMergeSendKind::class)
+    fun `명시 재발송만 새 회차와 알림을 하나 만들며 같은 요청 재시도는 추가하지 않는다`(kind: CompanyMergeSendKind) {
+        val f = roundFixture(kind)
+        val command = sendCommand(f, kind)
+        val before = count("account_notifications")
+        if (kind ==
+            CompanyMergeSendKind.PROPOSAL
+        ) {
+            assertThat(proposals.propose(proposal(f))).isEqualTo(CompanyMergePersistenceOutcome.RevisionConflict)
+        } else {
+            assertThat(
+                mergeCommands.request(
+                    RequestCompanyMergePersistenceCommand(f.sourceAccountId, f.sourceCompanyId, f.caseId, 1L, null, NOW),
+                ),
+            ).isInstanceOf(CompanyMergePersistenceOutcome.Success::class.java)
+        }
+        assertThat(count("account_notifications")).isEqualTo(before)
+        assertThat(sends.change(command, false, NOW.plusMinutes(1))).isInstanceOf(CompanyMergePersistenceOutcome.Success::class.java)
+        val resend = command.copy(expectedRevision = 3, commandId = UUID.randomUUID(), message = "새 회차")
+        val deadline = jdbc.queryForMap("SELECT decision_due_at,proposal_response_due_at FROM company_merge_cases WHERE id=?", f.caseId)
+        assertThat(sends.change(resend, true, NOW.plusMinutes(2))).isInstanceOf(CompanyMergePersistenceOutcome.Success::class.java)
+        assertThat(sends.change(resend, true, NOW.plusMinutes(3))).isInstanceOf(CompanyMergePersistenceOutcome.Success::class.java)
+        assertThat(
+            sends.change(resend.copy(message = "다른 내용"), true, NOW.plusMinutes(3)),
+        ).isEqualTo(CompanyMergePersistenceOutcome.StateConflict)
+        assertThat(count("account_notifications")).isEqualTo(before + 1)
+        assertThat(count("company_merge_send_rounds")).isEqualTo(2)
+        assertThat(jdbc.queryForList("SELECT DISTINCT resource_id FROM account_notifications", Long::class.java)).containsExactly(f.caseId)
+        assertThat(
+            jdbc.queryForMap("SELECT decision_due_at,proposal_response_due_at FROM company_merge_cases WHERE id=?", f.caseId),
+        ).isEqualTo(deadline)
+    }
+
+    @Test
+    fun `오래된 응답 회차는 최신 revision을 사용해도 새 제안을 변경하지 못한다`() {
+        val f = roundFixture(CompanyMergeSendKind.PROPOSAL)
+        val command = sendCommand(f, CompanyMergeSendKind.PROPOSAL)
+        sends.change(command, false, NOW.plusMinutes(1))
+        sends.change(command.copy(expectedRevision = 3, commandId = UUID.randomUUID()), true, NOW.plusMinutes(2))
+        val stale = response(f).copy(expectedRevision = 4, roundId = command.roundId)
+        assertThat(proposals.respond(stale)).isEqualTo(CompanyMergePersistenceOutcome.StateConflict)
+        assertThat(proposals.respond(stale.copy(roundId = null))).isEqualTo(CompanyMergePersistenceOutcome.StateConflict)
+        val current = sendCommand(f, CompanyMergeSendKind.PROPOSAL).roundId
+        assertThat(proposals.respond(stale.copy(roundId = current))).isInstanceOf(CompanyMergePersistenceOutcome.Success::class.java)
+        assertThat(
+            jdbc.queryForObject("SELECT state FROM company_merge_send_rounds WHERE id=?", String::class.java, command.roundId),
+        ).isEqualTo("WITHDRAWN")
+    }
+
+    @Test
+    fun `제안 위 직접 신청을 철회해도 이전 제안과 자동 검토가 복원되지 않는다`() {
+        val f = roundFixture(CompanyMergeSendKind.PROPOSAL)
+        assertThat(
+            mergeCommands.request(
+                RequestCompanyMergePersistenceCommand(f.sourceAccountId, f.sourceCompanyId, f.caseId, 2L, null, NOW.plusMinutes(1)),
+            ),
+        ).isInstanceOf(CompanyMergePersistenceOutcome.Success::class.java)
+        val command = sendCommand(f, CompanyMergeSendKind.REQUEST).copy(expectedRevision = 3)
+        assertThat(sends.change(command, false, NOW.plusMinutes(2))).isInstanceOf(CompanyMergePersistenceOutcome.Success::class.java)
+        assertThat(
+            jdbc.queryForObject("SELECT proposal_round_state FROM company_merge_cases WHERE id=?", String::class.java, f.caseId),
+        ).isEqualTo("SUPERSEDED")
+        assertThat(expiry.expireNext(NOW.plusDays(7))).isTrue()
+        assertThat(
+            jdbc.queryForObject("SELECT status FROM company_merge_cases WHERE id=?", String::class.java, f.caseId),
+        ).isEqualTo("CLEANUP_PENDING")
+        assertThat(
+            jdbc.queryForObject("SELECT count(*) FROM account_notifications WHERE type='COMPANY_MERGE_REVIEW_OPENED'", Int::class.java),
+        ).isZero()
+    }
+
+    @ParameterizedTest
+    @EnumSource(CompanyMergeSendKind::class)
+    fun `재발송 마감 정각은 거절하고 철회 직후 사건과 보호는 유지한다`(kind: CompanyMergeSendKind) {
+        val f = roundFixture(kind)
+        val command = sendCommand(f, kind)
+        sends.change(command, false, NOW.plusMinutes(1))
+        val snapshot = queries.get(GetCompanyMergeCaseQuery(command.actorAccountId, command.companyId, f.caseId))
+        assertThat(snapshot.reviewOpening).isNull()
+        assertThat(snapshot.caseId).isEqualTo(f.caseId)
+        assertThat(
+            jdbc.queryForObject("SELECT status FROM company_merge_cases WHERE id=?", String::class.java, f.caseId),
+        ).isEqualTo("REVIEW_PENDING")
+        val resend = command.copy(expectedRevision = 3, commandId = UUID.randomUUID())
+        assertThat(sends.change(resend, true, NOW.plusDays(7))).isEqualTo(CompanyMergePersistenceOutcome.StateConflict)
+        assertThat(
+            sends.change(resend, true, NOW.plusDays(7).minusNanos(1000)),
+        ).isInstanceOf(CompanyMergePersistenceOutcome.Success::class.java)
+    }
+
+    @Test
+    fun `철회와 응답 경합에서 활성 제안은 한 번만 종료된다`() {
+        val f = roundFixture(CompanyMergeSendKind.PROPOSAL)
+        val command = sendCommand(f, CompanyMergeSendKind.PROPOSAL)
+        val executor = Executors.newFixedThreadPool(2)
+        val start = CountDownLatch(1)
+        try {
+            val a =
+                executor.submit(
+                    Callable {
+                        start.await()
+                        sends.change(command, false, NOW.plusMinutes(1))
+                    },
+                )
+            val b =
+                executor.submit(
+                    Callable {
+                        start.await()
+                        proposals.respond(response(f).copy(roundId = command.roundId))
+                    },
+                )
+            start.countDown()
+            val withdrawal = a.get(30, TimeUnit.SECONDS)
+            val response = b.get(30, TimeUnit.SECONDS)
+            val results = listOf(withdrawal, response)
+            assertThat(results.filterIsInstance<CompanyMergePersistenceOutcome.Success>())
+                .containsExactly(CompanyMergePersistenceOutcome.Success(f.caseId, 3L))
+            assertThat(results.single { it !is CompanyMergePersistenceOutcome.Success })
+                .isIn(CompanyMergePersistenceOutcome.RevisionConflict, CompanyMergePersistenceOutcome.StateConflict)
+            val expectedState = if (withdrawal is CompanyMergePersistenceOutcome.Success) "WITHDRAWN" else "RESPONDED"
+            assertThat(jdbc.queryForObject("SELECT revision FROM company_merge_cases WHERE id=?", Long::class.java, f.caseId))
+                .isEqualTo(3L)
+            assertThat(jdbc.queryForObject("SELECT state FROM company_merge_send_rounds WHERE id=?", String::class.java, command.roundId))
+                .isEqualTo(expectedState)
+            assertThat(jdbc.queryForObject("SELECT proposal_round_state FROM company_merge_cases WHERE id=?", String::class.java, f.caseId))
+                .isEqualTo(expectedState)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    private fun roundFixture(kind: CompanyMergeSendKind): Fixture {
+        val f = insertFixture("REVIEW_PENDING", NOW.plusDays(7), false)
+        jdbc.update("UPDATE company_merge_cases SET manual_settings_decision='PENDING' WHERE id=?", f.caseId)
+        grantRequest(f)
+        val result =
+            if (kind ==
+                CompanyMergeSendKind.PROPOSAL
+            ) {
+                proposals.propose(proposal(f))
+            } else {
+                mergeCommands.request(RequestCompanyMergePersistenceCommand(f.sourceAccountId, f.sourceCompanyId, f.caseId, 1L, null, NOW))
+            }
+        assertThat(result).isInstanceOf(CompanyMergePersistenceOutcome.Success::class.java)
+        return f
+    }
+
+    private fun sendCommand(
+        f: Fixture,
+        kind: CompanyMergeSendKind,
+    ): CompanyMergeSendCommand {
+        val row =
+            jdbc.queryForMap(
+                "SELECT id,sent_by_account_id FROM company_merge_send_rounds WHERE case_id=? AND kind=? ORDER BY id DESC LIMIT 1",
+                f.caseId,
+                kind.name,
+            )
+        return CompanyMergeSendCommand(
+            (row["sent_by_account_id"] as Number).toLong(),
+            if (kind ==
+                CompanyMergeSendKind.REQUEST
+            ) {
+                f.sourceCompanyId
+            } else {
+                f.targetCompanyId
+            },
+            f.caseId,
+            (row["id"] as Number).toLong(),
+            2,
+            kind,
+        )
     }
 
     private fun proposal(f: Fixture) =
