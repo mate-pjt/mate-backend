@@ -154,15 +154,32 @@ class AccountBusinessConnectionServiceTest {
     }
 
     @Test
-    fun `연결 해제는 미연결 replay를 허용하고 비활성 Account만 거부한다`() {
-        `when`(persistence.clearCurrent(anyClearCommand()))
+    fun `지정한 연결 해제는 재요청을 허용하고 다른 연결이면 충돌을 반환한다`() {
+        val connection = current().connection
+        val command = ClearAccountBusinessConnectionPersistenceCommand(ACCOUNT_ID, NOW, connection.id)
+        `when`(persistence.clearCurrent(command))
+            .thenReturn(AccountBusinessConnectionClearOutcome.Cleared(connection))
+            .thenReturn(AccountBusinessConnectionClearOutcome.NotConnected)
+            .thenReturn(AccountBusinessConnectionClearOutcome.ActiveConnectionConflict)
+
+        assertThatCode { service.clear(ACCOUNT_ID, connection.id) }.doesNotThrowAnyException()
+        assertThatCode { service.clear(ACCOUNT_ID, connection.id) }.doesNotThrowAnyException()
+        assertThatThrownBy { service.clear(ACCOUNT_ID, connection.id) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(AccountBusinessConnectionErrorCode.CONNECTION_CONFLICT)
+            }
+    }
+
+    @Test
+    fun `ID를 지정하지 않은 해제는 미연결 재요청을 허용하고 비활성 계정을 거부한다`() {
+        `when`(persistence.clearCurrent(ClearAccountBusinessConnectionPersistenceCommand(ACCOUNT_ID, NOW)))
             .thenReturn(AccountBusinessConnectionClearOutcome.Cleared(current().connection))
             .thenReturn(AccountBusinessConnectionClearOutcome.NotConnected)
             .thenReturn(AccountBusinessConnectionClearOutcome.AccountNotActive)
 
-        assertThatCode { service.clear(ACCOUNT_ID) }.doesNotThrowAnyException()
-        assertThatCode { service.clear(ACCOUNT_ID) }.doesNotThrowAnyException()
-        assertThatThrownBy { service.clear(ACCOUNT_ID) }
+        assertThatCode { service.clear(ACCOUNT_ID, null) }.doesNotThrowAnyException()
+        assertThatCode { service.clear(ACCOUNT_ID, null) }.doesNotThrowAnyException()
+        assertThatThrownBy { service.clear(ACCOUNT_ID, null) }
             .isInstanceOfSatisfying(MateException::class.java) {
                 assertThat(it.errorCode).isEqualTo(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
             }
@@ -170,10 +187,6 @@ class AccountBusinessConnectionServiceTest {
 
     private fun anyCreateCommand(): CreateAccountBusinessConnectionPersistenceCommand =
         org.mockito.ArgumentMatchers.any(CreateAccountBusinessConnectionPersistenceCommand::class.java) ?: placeholder()
-
-    private fun anyClearCommand(): ClearAccountBusinessConnectionPersistenceCommand =
-        org.mockito.ArgumentMatchers.any(ClearAccountBusinessConnectionPersistenceCommand::class.java)
-            ?: ClearAccountBusinessConnectionPersistenceCommand(ACCOUNT_ID, NOW)
 
     private fun placeholder(): CreateAccountBusinessConnectionPersistenceCommand =
         CreateAccountBusinessConnectionPersistenceCommand(

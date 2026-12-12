@@ -70,15 +70,20 @@ class AccountBusinessConnectionService(
         persistencePort.findCurrent(accountId)?.toResult()
             ?: throw MateException(AccountBusinessConnectionErrorCode.NOT_FOUND)
 
-    override fun clear(accountId: Long) {
+    override fun clear(
+        accountId: Long,
+        expectedConnectionId: UUID?,
+    ) {
         when (
             persistencePort.clearCurrent(
-                ClearAccountBusinessConnectionPersistenceCommand(accountId, OffsetDateTime.now(clock)),
+                ClearAccountBusinessConnectionPersistenceCommand(accountId, OffsetDateTime.now(clock), expectedConnectionId),
             )
         ) {
             is AccountBusinessConnectionClearOutcome.Cleared,
             AccountBusinessConnectionClearOutcome.NotConnected,
             -> Unit
+            AccountBusinessConnectionClearOutcome.ActiveConnectionConflict ->
+                throw MateException(AccountBusinessConnectionErrorCode.CONNECTION_CONFLICT)
             AccountBusinessConnectionClearOutcome.AccountNotActive -> throw MateException(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
         }
     }

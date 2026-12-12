@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.businessidentity
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.companyregistration.CreateAccountBusinessConnectionCommand
 import kr.co.mate.mate_api.application.port.input.companyregistration.CreateAccountBusinessConnectionUseCase
+import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionClearOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCreationOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionEnrichmentPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionIndustryCandidate
@@ -254,6 +255,22 @@ class AccountBusinessConnectionPersistenceAdapterTest {
                 claim.connectionId,
             ),
         ).isEqualTo("ACTIVE")
+    }
+
+    @Test
+    fun `이전 연결의 해제 요청이 늦게 도착해도 같은 번호로 다시 만든 연결과 보강 작업을 보존한다`() {
+        val accountId = insertAccount("reconnected@example.com")
+        val first = create(accountId, UUID.randomUUID()) as AccountBusinessConnectionCreationOutcome.Accepted
+        val clear = ClearAccountBusinessConnectionPersistenceCommand(accountId, NOW.plusMinutes(1), first.current.connection.id)
+
+        assertThat(connectionPort.clearCurrent(clear)).isInstanceOf(AccountBusinessConnectionClearOutcome.Cleared::class.java)
+        assertThat(connectionPort.clearCurrent(clear)).isEqualTo(AccountBusinessConnectionClearOutcome.NotConnected)
+
+        val second = create(accountId, UUID.randomUUID()) as AccountBusinessConnectionCreationOutcome.Accepted
+        assertThat(connectionPort.clearCurrent(clear)).isEqualTo(AccountBusinessConnectionClearOutcome.ActiveConnectionConflict)
+        val current = requireNotNull(connectionPort.findCurrent(accountId))
+        assertThat(current.connection.id).isEqualTo(second.current.connection.id)
+        assertThat(current.enrichmentRun).isEqualTo(second.current.enrichmentRun)
     }
 
     @Test

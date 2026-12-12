@@ -26,8 +26,10 @@ interface AccountBusinessConnectionPersistencePort {
     fun findCurrent(accountId: Long): AccountBusinessConnectionCurrentRecord?
 
     /**
-     * Account row와 ACTIVE connection을 잠그고 connection을 CLEARED로 보존한다.
-     * FK cascade에 기대지 않고 filter context를 명시적으로 삭제하며 enrichment job은 CANCELLED로 전환한다.
+     * 계정과 활성 연결을 잠그고, 연결 ID가 주어지면 대조한 뒤 필터 삭제와 보강 취소, 연결 해제를 함께 처리한다.
+     *
+     * @param command 해제 대상 계정, 해제 시각과 대조할 연결 ID
+     * @return 해제 결과. 비활성 계정, 미연결, 연결 ID 불일치는 변경 없이 구분해 반환한다.
      */
     fun clearCurrent(command: ClearAccountBusinessConnectionPersistenceCommand): AccountBusinessConnectionClearOutcome
 }
@@ -78,6 +80,8 @@ sealed interface AccountBusinessConnectionCreationOutcome {
 data class ClearAccountBusinessConnectionPersistenceCommand(
     val accountId: Long,
     val clearedAt: OffsetDateTime,
+    /** null이면 잠근 시점의 활성 연결을 ID 대조 없이 해제한다. */
+    val expectedConnectionId: UUID? = null,
 ) {
     init {
         require(accountId > 0L) { "Business connection account ID must be positive" }
@@ -91,6 +95,8 @@ sealed interface AccountBusinessConnectionClearOutcome {
     ) : AccountBusinessConnectionClearOutcome
 
     data object NotConnected : AccountBusinessConnectionClearOutcome
+
+    data object ActiveConnectionConflict : AccountBusinessConnectionClearOutcome
 
     data object AccountNotActive : AccountBusinessConnectionClearOutcome
 }
