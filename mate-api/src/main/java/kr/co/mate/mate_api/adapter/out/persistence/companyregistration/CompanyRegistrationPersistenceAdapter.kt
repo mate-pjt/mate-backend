@@ -147,6 +147,7 @@ class CompanyRegistrationPersistenceAdapter(
         val previewBusinessNumber = tx.findProposalBusinessNumber(command)
         val registeredAt = tx.databaseNow()
         resolveCorrectionPreflight(tx, command, previewBusinessNumber)?.let { correction ->
+            if (command.industries != null) abort(CompanyRegistrationPersistenceOutcome.StateConflict)
             return registerCorrection(tx, command, correction, previewBusinessNumber, registeredAt)
         }
         val identity = tx.lockUnverifiedIdentity(previewBusinessNumber, registeredAt)
@@ -157,6 +158,11 @@ class CompanyRegistrationPersistenceAdapter(
                 unverifiedCompanyId = identity.unverifiedCompanyId,
                 businessNumber = previewBusinessNumber,
             )
+
+        // 기존 미인증 회사의 업종은 등록 요청으로 교체하지 않는다.
+        if (registrationPlan is RegistrationPlan.ReuseAsMember && command.industries != null) {
+            abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+        }
 
         // identity 다음에 공식 제안과 문서를 잠그고 예비 확인한 사업자번호가 그대로인지 다시 검사한다.
         val proposal = tx.lockOwnedProposal(command) ?: abort(CompanyRegistrationPersistenceOutcome.NotFound)
@@ -556,6 +562,11 @@ class CompanyRegistrationPersistenceAdapter(
             )
         if (lockedPromotion == null) {
             primaryConfirmationWriter.confirm(this, companyId, selectedIndustry.industryId, command.accountId, registeredAt)
+            selectedIndustry.selectedIds?.forEach { id ->
+                if (id != selectedIndustry.industryId) {
+                    correctionSelectedIndustryMembershipWriter.addIfAbsent(this, companyId, id, command.accountId, registeredAt)
+                }
+            }
         } else {
             profilePromotionCoordinator.promote(
                 tx = this,
@@ -565,6 +576,7 @@ class CompanyRegistrationPersistenceAdapter(
                 businessNumber = identity.businessNumber.value,
                 primaryIndustryId = selectedIndustry.industryId,
                 now = registeredAt,
+                selectedIndustryIds = selectedIndustry.selectedIds,
             )
         }
         val conflict =
@@ -693,7 +705,7 @@ class CompanyRegistrationPersistenceAdapter(
         val storedDigest = request[COMPANY_REGISTRATION_REQUESTS.REQUEST_DIGEST]?.trim() ?: return false
         if (storedDigest == command.requestDigest.value) return true
         // rollout 이전 digest에는 번호 정정 선택과 수기 값이 없었으므로, 둘 중 하나라도 있으면 같은 요청일 수 없다.
-        if (command.businessNumberCorrectionChoice != null || command.manualProfileIncluded) return false
+        if (command.businessNumberCorrectionChoice != null || command.manualProfileIncluded || command.industries != null) return false
 
         val companyId = request[COMPANY_REGISTRATION_REQUESTS.COMPANY_ID] ?: return false
         val profileRecord =
@@ -962,6 +974,13 @@ class CompanyRegistrationPersistenceAdapter(
         result: BusinessRegistrationVerificationResultsRecord,
         command: RegisterVerifiedCompanyPersistenceCommand,
     ): ResolvedPrimaryIndustry {
+        command.industries?.let { industries ->
+            if (industries.primaryCode != command.requestedPrimaryIndustryCode.value) {
+                abort(CompanyRegistrationPersistenceOutcome.PrimaryIndustryMismatch)
+            }
+            val selected = lockRegistrationIndustries(industries, command.manualCapabilityIndustryId)
+            return ResolvedPrimaryIndustry(selected.primaryId, CompanyRegistrationPrimaryIndustrySource.USER_SELECTED, selected.ids)
+        }
         var condition: Condition = INDUSTRIES.CODE.eq(command.requestedPrimaryIndustryCode.value)
         result.primaryIndustryId?.let { condition = condition.or(INDUSTRIES.ID.eq(it)) }
         command.manualCapabilityIndustryId?.let { condition = condition.or(INDUSTRIES.ID.eq(it)) }
@@ -1381,6 +1400,7 @@ class CompanyRegistrationPersistenceAdapter(
     private data class ResolvedPrimaryIndustry(
         val industryId: Long,
         val source: CompanyRegistrationPrimaryIndustrySource,
+        val selectedIds: Set<Long>? = null,
     )
 
     private data class RegistrationPosition(

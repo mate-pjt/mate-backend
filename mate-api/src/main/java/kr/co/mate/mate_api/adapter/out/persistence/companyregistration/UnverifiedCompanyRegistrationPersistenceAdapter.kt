@@ -83,6 +83,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
         }
 
         // identity 다음에 요청자 connection과 SIGNUP run·steps를 잠가 외부 수집 완료 상태를 다시 확인한다.
+        val selected = command.industries?.let { tx.lockRegistrationIndustries(it, command.manualCapabilityIndustryId) }
         tx.lockActiveNumberConnection(command.connectionId, command.accountId, businessNumber)
             ?: abort(UnverifiedCompanyRegistrationPersistenceOutcome.NotFound)
         val lockedRun =
@@ -102,7 +103,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
         val membership = membershipWriter.insert(tx, command.accountId, companyId, command.positionSelection, registeredAt)
 
         // 수집 종류별 저장기가 성공한 결과만 옮기므로, 실패·데이터 없음으로 끝난 단계는 등록을 막지 않는다.
-        profilePromotionCoordinator.promote(tx, lockedRun, companyId, businessNumber, registeredAt)
+        profilePromotionCoordinator.promote(tx, lockedRun, companyId, businessNumber, registeredAt, selected)
         tx.linkIdentityToUnverifiedCompany(businessNumber, companyId, registeredAt)
         tx.finishConnection(command.connectionId, command.accountId, businessNumber, registeredAt)
         tx.insertRegistrationRequest(command, businessNumber, companyId, membership.membershipId, registeredAt)

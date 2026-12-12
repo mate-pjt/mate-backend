@@ -40,6 +40,7 @@ import kr.co.mate.mate_api.domain.companyprofile.statistics.PublicProcurementPer
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustries
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualCapability
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
@@ -291,6 +292,27 @@ class CompanyRegistrationPersistenceAdapterTest {
         assertThat(port.register(command(fixture))).isEqualTo(CompanyRegistrationPersistenceOutcome.ProposalNotReady)
         assertThat(count("companies")).isZero()
         assertThat(count("company_registration_requests")).isZero()
+    }
+
+    @Test
+    fun `서류만으로 등록할 때도 주력 변경과 추가 업종을 함께 저장한다`() {
+        val fixture = insertAcceptedProposal("selected@example.invalid", withConnection = false)
+        val secondary = insertIndustry("1440", "토공사업")
+        val command =
+            command(fixture, primaryIndustryCode = "1440").copy(
+                industries = CompanyRegistrationIndustries.of("1440", listOf("4991", "1440")),
+                manualCapabilityIndustryId = fixture.primaryIndustryId,
+            )
+        val registered = port.register(command) as CompanyRegistrationPersistenceOutcome.Registered
+
+        assertThat(selectedRepresentativeIndustryId(registered.companyId)).isEqualTo(secondary)
+        assertThat(
+            jdbcTemplate.queryForList(
+                "SELECT industry_id FROM company_industries WHERE company_id=? AND deleted_at IS NULL ORDER BY is_primary DESC",
+                Long::class.java,
+                registered.companyId,
+            ),
+        ).containsExactly(secondary, fixture.primaryIndustryId)
     }
 
     @Test
@@ -922,6 +944,10 @@ class CompanyRegistrationPersistenceAdapterTest {
                 preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.FROM_100_MILLION_TO_500_MILLION,
                 conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
             )
+
+        val replacement = CompanyRegistrationIndustries.of("4991", listOf("4991"))
+        assertThat(port.register(request.copy(industries = replacement))).isEqualTo(CompanyRegistrationPersistenceOutcome.StateConflict)
+        assertThat(count("company_industry_provenances")).isEqualTo(beforeProvenances)
 
         val converted = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
         val replay = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
@@ -2326,6 +2352,8 @@ class CompanyRegistrationPersistenceAdapterTest {
     private fun verifiedUseCaseCommand(
         fixture: ProposalFixture,
         manualProfile: CompanyRegistrationManualProfile,
+        primary: String = "4991",
+        industries: List<String>? = null,
     ): RegisterVerifiedCompanyCommand =
         RegisterVerifiedCompanyCommand(
             accountId = fixture.accountId,
@@ -2335,7 +2363,8 @@ class CompanyRegistrationPersistenceAdapterTest {
             documentId = fixture.documentId,
             versionId = fixture.versionId,
             telephoneNumber = "02-0000-0000",
-            primaryIndustryCode = "4991",
+            primaryIndustryCode = primary,
+            industryCodes = industries,
             preferredBidNoticeAmountRange = null,
             representative = true,
             positionName = null,
@@ -3656,6 +3685,31 @@ class CompanyRegistrationPersistenceAdapterTest {
             preferredBidNoticeAmountRange = PreferredBidNoticeAmountRange.ANY,
             positionSelection = positionSelection,
         )
+    }
+
+    @Test
+    fun `조회된 업종 중 해제한 항목은 다시 추가하지 않고 남은 업종 근거와 새 주력만 저장한다`() {
+        val fixture = insertAcceptedProposal("customized@example.invalid", withConnection = false)
+        val dropped = insertIndustry("1440", "토공사업")
+        val connection = insertConnection(fixture.accountId, BUSINESS_NUMBER, fixture.primaryIndustryId)
+        seedNaraObservations(requireNotNull(connection.runId), fixture.primaryIndustryId, dropped)
+        val request =
+            verifiedUseCaseCommand(fixture, verifiedManualProfile(fixture, BigDecimal("2000000000")), "4992", listOf("4992", "4991"))
+
+        val registered = verifiedUseCase.register(request)
+
+        assertThat(
+            jdbcTemplate.queryForList(
+                """
+                SELECT i.code FROM company_industries m JOIN industries i ON m.industry_id=i.id
+                WHERE m.company_id=? AND m.deleted_at IS NULL ORDER BY m.is_primary DESC
+                """.trimIndent(),
+                String::class.java,
+                registered.companyId,
+            ),
+        ).containsExactly("4992", "4991")
+        assertThat(count("company_industry_provenances")).isEqualTo(1)
+        assertThat(count("company_construction_capability_entries")).isEqualTo(1)
     }
 
     @Test

@@ -52,8 +52,9 @@ class CompanyRegistrationProfilePromotionCoordinator(
         businessNumber: String,
         primaryIndustryId: Long,
         now: OffsetDateTime,
+        selectedIndustryIds: Set<Long>? = null,
     ) {
-        industryWriter.promote(tx, locked.uploaderRun, accountId, companyId, primaryIndustryId, now)
+        industryWriter.promote(tx, locked.uploaderRun, accountId, companyId, primaryIndustryId, now, selectedIndustryIds)
         reportWriter.promote(tx, locked.uploaderRun, companyId, businessNumber, now)
         performanceWriter.attach(tx, locked.uploaderRun, companyId, businessNumber)
         locked.competingRuns.forEach { runSupport.cancelActive(tx, it, now) }
