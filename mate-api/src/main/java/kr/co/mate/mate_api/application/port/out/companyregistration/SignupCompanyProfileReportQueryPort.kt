@@ -7,8 +7,18 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import java.util.UUID
 
-/** 가입 화면이 G2B 보고서에서 시공능력 요약과 세 기업 인증만 읽는 경계다. */
+/** 가입 화면의 보고서 요약과 본인 번호 조회로 확인한 업종을 읽는다. */
 interface SignupCompanyProfileReportQueryPort {
+    /**
+     * @param accountId 현재 로그인한 회원
+     * @param businessNumber 등록하려는 사업자번호
+     * @return 본인의 활성 연결에서 수집에 성공한 보유 업종
+     */
+    fun findRegisteredIndustries(
+        accountId: Long,
+        businessNumber: BusinessNumber,
+    ): List<SignupRegisteredIndustryReadModel>
+
     /** SIGNUP step이 고정한 보고서 snapshot만 사용한다. */
     fun findPinned(
         businessNumber: BusinessNumber,
@@ -37,4 +47,11 @@ data class SignupCompanyProfileReportReadModel(
 data class SignupCompanyCertificationReadModel(
     val status: SignupCompanyEvidenceStatus,
     val sourceSnapshotDate: LocalDate?,
+)
+
+/** 가입 확인 시 선택할 수 있는 활성 업종이다. */
+data class SignupRegisteredIndustryReadModel(
+    val industryId: Long,
+    val code: String,
+    val name: String,
 )

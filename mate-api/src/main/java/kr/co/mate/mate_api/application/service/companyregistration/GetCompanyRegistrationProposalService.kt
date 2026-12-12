@@ -179,6 +179,7 @@ class GetCompanyRegistrationProposalService(
                         primaryIndustrySource =
                             primaryIndustry?.let { SignupCompanyProfileSource.NARA_COMPANY },
                         report = report,
+                        registeredIndustries = reportQueryPort.findRegisteredIndustries(query.accountId, snapshot.identity.businessNumber),
                         telephoneNumberSource =
                             snapshot.profile.telephoneNumber?.let { SignupCompanyProfileSource.NARA_COMPANY },
                     ),

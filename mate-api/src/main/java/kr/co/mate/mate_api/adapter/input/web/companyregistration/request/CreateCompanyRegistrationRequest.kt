@@ -32,6 +32,8 @@ data class CreateCompanyRegistrationRequest(
     val businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
     @field:Valid
     val manualProfile: CompanyRegistrationManualProfileRequest? = null,
+    /** 신규 회사의 전체 보유 업종. 생략하면 기존 수집 결과를 적용한다. */
+    val industryCodes: List<String?>? = null,
 ) {
     override fun toString(): String =
         "CreateCompanyRegistrationRequest(proposalId=$proposalId, documentId=$documentId, " +
