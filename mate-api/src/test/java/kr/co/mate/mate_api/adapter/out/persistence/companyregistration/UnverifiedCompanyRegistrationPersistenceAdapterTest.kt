@@ -34,12 +34,14 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.math.BigDecimal
@@ -59,7 +61,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
 
-    @Autowired
+    @MockitoSpyBean
     private lateinit var regionSourceQueryPort: UnverifiedCompanyRegionSourceQueryPort
 
     @Autowired
@@ -121,6 +123,38 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `국세청 미확인 연결은 조회 직후 수집이 끝나도 등록을 보류하고 재요청에서 폐업을 확인한다`() {
+        val fixture = insertFixture("collecting@example.com", BUSINESS_NUMBER, "테스트 회사")
+        val command = useCaseCommand(fixture, null)
+        val runId = getConnection.get(fixture.accountId).enrichmentRun.id
+        markRunning(runId)
+        doAnswer {
+            val source = it.callRealMethod()
+            // 최초 조회 직후, 등록 트랜잭션이 잠금을 얻기 전에 수집을 완료한다.
+            jdbcTemplate.update(
+                "UPDATE company_profile_enrichment_runs SET status='COMPLETED', completed_steps=3, completed_at=updated_at WHERE id=?",
+                runId,
+            )
+            source
+        }.`when`(regionSourceQueryPort).find(fixture.accountId, fixture.connectionId)
+
+        assertThatThrownBy { registerUseCase.register(command) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)
+            }
+        verifyNoInteractions(ntsPort)
+        doAnswer { NtsBusinessStatusResult("03", BASE_TIME) }.`when`(ntsPort).findStatus(BUSINESS_NUMBER)
+        assertThatThrownBy { registerUseCase.register(command) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyRegistrationErrorCode.BUSINESS_CLOSED)
+            }
+        verify(ntsPort).findStatus(BUSINESS_NUMBER)
+        assertThat(connectionStatus(fixture.connectionId)).isEqualTo("ACTIVE")
+        assertThat(count("companies")).isZero()
+        assertThat(count("company_memberships")).isZero()
+    }
+
+    @Test
     fun `국세청 보완 조회는 같은 계정의 미확인 가입 작업에만 한 번 저장한다`() {
         val fixture = insertFixture("missing@example.com", BUSINESS_NUMBER, "테스트 회사")
         val target = requireNotNull(regionSourceQueryPort.find(fixture.accountId, fixture.connectionId)?.statusCheck)
@@ -143,6 +177,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
         assertThat(closed.businessStatus).isEqualTo(NtsBusinessStatus.CLOSED)
         assertThat(closed.companyProfile.companyName).isEqualTo("테스트 회사")
         assertThat(port.register(command(fixture))).isEqualTo(UnverifiedCompanyRegistrationPersistenceOutcome.BusinessClosed)
+        markRunning(current.enrichmentRun.id)
         jdbcTemplate.update("DELETE FROM account_business_connection_company_profiles WHERE connection_id=?", fixture.connectionId)
         assertThatThrownBy { registerUseCase.register(useCaseCommand(fixture, null)) }
             .isInstanceOfSatisfying(MateException::class.java) {
@@ -546,6 +581,13 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
         )
         insertCompletedRun(accountId, connectionId)
         return Fixture(accountId, connectionId)
+    }
+
+    private fun markRunning(runId: UUID) {
+        jdbcTemplate.update(
+            "UPDATE company_profile_enrichment_runs SET status='RUNNING', completed_steps=2, completed_at=NULL WHERE id=?",
+            runId,
+        )
     }
 
     private fun insertCompletedRun(

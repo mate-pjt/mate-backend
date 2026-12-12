@@ -56,11 +56,13 @@ class UnverifiedCompanyRegionSourceQueryPersistenceAdapter(
                     .or(COMPANY_PROFILE_ENRICHMENT_RUNS.NTS_BUSINESS_STATUS.eq(NtsBusinessStatus.CLOSED.name)),
             ).fetchOne { record ->
                 val status = record[COMPANY_PROFILE_ENRICHMENT_RUNS.NTS_BUSINESS_STATUS]
-                // 이미 등록한 연결의 재요청과 수집 중인 연결은 외부 조회를 시작하지 않는다.
+                // 미확인 연결은 조회 직후 수집이 끝나더라도 국세청 재조회를 건너뛰고 등록되지 않게 한다.
                 val needsCheck =
                     status == null &&
-                        record[ACCOUNT_BUSINESS_CONNECTIONS.STATUS] == AccountBusinessConnectionStatus.ACTIVE.name &&
-                        record[COMPANY_PROFILE_ENRICHMENT_RUNS.STATUS] == CompanyProfileEnrichmentRunStatus.COMPLETED.name
+                        record[ACCOUNT_BUSINESS_CONNECTIONS.STATUS] == AccountBusinessConnectionStatus.ACTIVE.name
+                if (needsCheck && record[COMPANY_PROFILE_ENRICHMENT_RUNS.STATUS] != CompanyProfileEnrichmentRunStatus.COMPLETED.name) {
+                    return@fetchOne null
+                }
                 UnverifiedCompanyRegionSource(
                     baseAddress = record[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.BASE_ADDRESS],
                     observedAt = record[ACCOUNT_BUSINESS_CONNECTION_COMPANY_PROFILES.OBSERVED_AT],

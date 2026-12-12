@@ -6,7 +6,13 @@ import java.util.UUID
 
 /** 미인증 회사 등록과 동일 요청 재시도에 사용할 회사 기본정보 주소와 확인 시각을 읽는다. */
 fun interface UnverifiedCompanyRegionSourceQueryPort {
-    /** 본인 연결의 등록용 기본정보를 읽는다. 폐업이 확인되면 기본정보 없이도 폐업 여부를 반환한다. */
+    /**
+     * 본인 연결의 등록용 기본정보를 읽는다. 폐업은 기본정보나 수집 완료를 기다리지 않고 반환한다.
+     *
+     * @param accountId 등록 또는 재시도하는 계정
+     * @param connectionId 이 계정이 사업자번호로 만든 연결
+     * @return 등록·재시도에 쓸 정보. 대상이 없거나 국세청 미확인 활성 연결의 수집이 끝나지 않았으면 null
+     */
     fun find(
         accountId: Long,
         connectionId: UUID,
