@@ -14,11 +14,12 @@ class CompanyRepresentativeNameTest {
     }
 
     @Test
-    @DisplayName("공백을 제외하고 두 글자 이하면 이름 전체를 가린다")
-    fun maskCompanyRepresentativeName_shortName_masksEveryLetter() {
+    @DisplayName("공백을 빼고 한 글자면 모두 가리고 두 글자면 첫 글자만 남긴다")
+    fun maskCompanyRepresentativeName_shortName_masksLastLetter() {
         assertThat(maskCompanyRepresentativeName("김")).isEqualTo("*")
-        assertThat(maskCompanyRepresentativeName("김찬")).isEqualTo("**")
-        assertThat(maskCompanyRepresentativeName("김 찬")).isEqualTo("**")
+        assertThat(maskCompanyRepresentativeName("김찬")).isEqualTo("김*")
+        assertThat(maskCompanyRepresentativeName("김 찬")).isEqualTo("김*")
+        assertThat(maskCompanyRepresentativeName("𠮷찬")).isEqualTo("𠮷*")
     }
 
     @Test

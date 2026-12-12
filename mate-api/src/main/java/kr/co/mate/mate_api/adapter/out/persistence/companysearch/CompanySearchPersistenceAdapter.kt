@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.Condition
 import org.jooq.DSLContext
+import org.jooq.Field
 import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
@@ -21,12 +22,12 @@ import org.springframework.stereotype.Repository
 class CompanySearchPersistenceAdapter(
     private val dsl: DSLContext,
 ) : CompanySearchQueryPort {
-    // 회사명은 띄어쓰기와 대소문자를 무시해 검색하고, 같은 기준으로 일치도와 전체 건수를 계산한다.
-    private val searchableCompanyName =
-        DSL.field("regexp_replace(lower({0}), '[[:space:]]+', '', 'g')", String::class.java, COMPANIES.COMPANY_NAME)
+    // DB 로캘과 관계없이 줄 바꿈 없는 공백(U+00A0)까지 Kotlin과 같은 기준으로 제거한다.
+    private val whitespace = (Char.MIN_VALUE..Char.MAX_VALUE).filter(Char::isWhitespace).joinToString("")
+    private val searchableCompanyName = normalizeName(COMPANIES.COMPANY_NAME)
 
     override fun findPage(query: CompanySearchPageQuery): CompanySearchPageReadModel {
-        val normalizedName = query.value.filterNot(Char::isWhitespace).lowercase()
+        val normalizedName = normalizeName(DSL.value(query.value))
         val condition = searchCondition(query, normalizedName).and(joinableCondition())
         val relevance =
             when (query.type) {
@@ -99,9 +100,12 @@ class CompanySearchPersistenceAdapter(
         )
     }
 
+    /** 등록명과 검색어에서 같은 공백을 지우고 DB에서 소문자로 바꿔 검색과 정렬에 함께 쓴다. */
+    private fun normalizeName(name: Field<String?>): Field<String> = DSL.lower(DSL.translate(name, whitespace, ""))
+
     private fun searchCondition(
         query: CompanySearchPageQuery,
-        normalizedName: String,
+        normalizedName: Field<String>,
     ): Condition =
         when (query.type) {
             CompanySearchType.BUSINESS_NUMBER -> COMPANIES.BUSINESS_NUMBER.eq(query.value)

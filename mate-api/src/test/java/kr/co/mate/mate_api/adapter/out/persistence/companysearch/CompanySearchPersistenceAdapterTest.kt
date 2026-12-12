@@ -55,19 +55,33 @@ class CompanySearchPersistenceAdapterTest {
     fun findPage_differentSpacing_preservesRelevanceAndCount() {
         val contains = insertCompany("대한 메이트 건설", "1000000007", CompanyVerificationStatus.VERIFIED)
         val prefix = insertCompany("메이트건설산업", "1000000008", CompanyVerificationStatus.VERIFIED)
-        val exact = insertCompany("메이트 건설", "1000000009", CompanyVerificationStatus.LEGACY)
+        val registeredName = "메이트\u00a0건설"
+        val exact = insertCompany(registeredName, "1000000009", CompanyVerificationStatus.LEGACY)
 
-        for (value in listOf("메이트건설", "메이트 건설", "메 이트  건 설")) {
+        for (value in listOf(registeredName, "메이트건설", "메이트 건설", "메 이트  건 설")) {
             val query = CompanySearchPageQuery(value, CompanySearchType.COMPANY_NAME, 0, 2)
             val first = port.findPage(query)
             val second = port.findPage(query.copy(page = 1))
 
             assertThat(first.content.map { it.companyId }).containsExactly(exact, prefix)
-            assertThat(first.content.first().companyName).isEqualTo("메이트 건설")
+            assertThat(first.content.first().companyName).isEqualTo(registeredName)
             assertThat(second.content.map { it.companyId }).containsExactly(contains)
             assertThat(first.totalElements).isEqualTo(3L)
             assertThat(second.totalElements).isEqualTo(3L)
         }
+    }
+
+    @Test
+    @DisplayName("회사명에서 대소문자는 무시하고 퍼센트와 밑줄, 역슬래시는 문자 그대로 비교한다")
+    fun findPage_likeCharacters_matchesLiteralNamesInOrder() {
+        val contains = insertCompany("M123_\\ M%_\\", "1000000010", CompanyVerificationStatus.VERIFIED)
+        val prefix = insertCompany("M%_\\건설", "1000000011", CompanyVerificationStatus.LEGACY)
+        insertCompany("M%X\\ M%_X", "1000000012", CompanyVerificationStatus.VERIFIED)
+
+        val result = port.findPage(CompanySearchPageQuery("m%_\\", CompanySearchType.COMPANY_NAME, 0, 10))
+
+        assertThat(result.content.map { it.companyId }).containsExactly(prefix, contains)
+        assertThat(result.totalElements).isEqualTo(2L)
     }
 
     @Test
