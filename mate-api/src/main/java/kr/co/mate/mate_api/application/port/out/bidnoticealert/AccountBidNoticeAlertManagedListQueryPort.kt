@@ -22,7 +22,7 @@ interface AccountBidNoticeAlertManagedListQueryPort {
      *
      * @param accountId 알림을 소유한 계정 ID
      * @param requestedAt 공고 진행 상태와 분류를 판정할 기준 시각
-     * @return 네 분류의 고유 공고 수와 그 합계. 켜진 알림이 없으면 모두 0이다.
+     * @return 다섯 분류의 고유 공고 수와 그 합계. 켜진 알림이 없으면 모두 0이다.
      */
     fun countByCategory(
         accountId: Long,
@@ -62,11 +62,12 @@ data class AccountBidNoticeAlertItemReadModel(
     val registeredAt: OffsetDateTime,
 )
 
-/** 네 분류는 상호 배타적이며 total은 각 분류의 고유 공고 수 합계다. */
+/** 다섯 분류는 상호 배타적이며 total은 각 분류의 고유 공고 수 합계다. */
 data class AccountBidNoticeAlertCategoryCountsReadModel(
     val total: Long,
     val general: Long,
     val corrected: Long,
     val closed: Long,
     val resultCompleted: Long,
+    val cancelled: Long,
 )

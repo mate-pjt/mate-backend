@@ -168,7 +168,7 @@ class AccountBidNoticeAlertServiceTest {
             AccountBidNoticeAlertPageReadModel(
                 emptyList(),
                 0,
-                AccountBidNoticeAlertCategoryCountsReadModel(0, 0, 0, 0, 0),
+                AccountBidNoticeAlertCategoryCountsReadModel(0, 0, 0, 0, 0, 0),
             ),
         )
 
@@ -185,7 +185,7 @@ class AccountBidNoticeAlertServiceTest {
         `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
         val readQuery = AccountBidNoticeAlertPageReadQuery(ACCOUNT_ID, null, 0, 20, NOW)
         `when`(managedList.findPage(readQuery)).thenReturn(
-            AccountBidNoticeAlertPageReadModel(emptyList(), 3, AccountBidNoticeAlertCategoryCountsReadModel(3, 1, 1, 1, 0)),
+            AccountBidNoticeAlertPageReadModel(emptyList(), 3, AccountBidNoticeAlertCategoryCountsReadModel(3, 1, 1, 1, 0, 0)),
         )
 
         val result = service.getPage(AccountBidNoticeAlertPageQuery(ACCOUNT_ID, null, 0, 20))
@@ -211,7 +211,7 @@ class AccountBidNoticeAlertServiceTest {
         `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
         val disable = DisableAccountBidNoticeAlertsCommand(ACCOUNT_ID, setOf(BID_NOTICE_ID, 21L), NOW)
         `when`(lifecycle.deactivateAll(disable)).thenReturn(1)
-        `when`(managedList.countByCategory(ACCOUNT_ID, NOW)).thenReturn(AccountBidNoticeAlertCategoryCountsReadModel(2, 1, 1, 0, 0))
+        `when`(managedList.countByCategory(ACCOUNT_ID, NOW)).thenReturn(AccountBidNoticeAlertCategoryCountsReadModel(2, 1, 0, 0, 0, 1))
 
         val result =
             service.release(
@@ -223,7 +223,7 @@ class AccountBidNoticeAlertServiceTest {
             )
 
         assertThat(result.releasedCount).isEqualTo(1)
-        assertThat(result.counts).isEqualTo(AccountBidNoticeAlertCategoryCountsResult(2, 1, 1, 0, 0))
+        assertThat(result.counts).isEqualTo(AccountBidNoticeAlertCategoryCountsResult(2, 1, 0, 0, 0, 1))
         inOrder(accounts, lifecycle, managedList).run {
             verify(accounts).findByIdForUpdate(ACCOUNT_ID)
             verify(lifecycle).deactivateAll(disable)
@@ -237,7 +237,7 @@ class AccountBidNoticeAlertServiceTest {
         `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenReturn(account())
         val disable = DisableAccountBidNoticeAlertsCommand(ACCOUNT_ID, null, NOW)
         `when`(lifecycle.deactivateAll(disable)).thenReturn(5)
-        `when`(managedList.countByCategory(ACCOUNT_ID, NOW)).thenReturn(AccountBidNoticeAlertCategoryCountsReadModel(0, 0, 0, 0, 0))
+        `when`(managedList.countByCategory(ACCOUNT_ID, NOW)).thenReturn(AccountBidNoticeAlertCategoryCountsReadModel(0, 0, 0, 0, 0, 0))
 
         val result = service.release(ReleaseAccountBidNoticeAlertsCommand(ACCOUNT_ID, AccountBidNoticeAlertReleaseScope.ALL))
 
