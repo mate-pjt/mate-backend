@@ -10,8 +10,10 @@ import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.AccountProfilePhotoStoragePort
 import kr.co.mate.mate_api.application.port.out.account.AccountProfilePhotoUrlPort
 import kr.co.mate.mate_api.application.port.out.account.VerifiedAccountPhoto
+import kr.co.mate.mate_api.application.port.out.account.result.AccountPhotoCommitResult
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentObjectInspection
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageVersionId
+import kr.co.mate.mate_api.application.port.out.companydocument.ManagedCompanyDocumentObject
 import kr.co.mate.mate_api.domain.account.AccountProfilePhotoPolicy
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.global.exception.AccountErrorCode
@@ -63,29 +65,53 @@ class AccountProfilePhotoService(
         // 계정이 다르면 같은 업로드 번호라도 별개의 임시 위치를 조회한다.
         requireActive(accountId)
         val upload = AccountPhotoUpload(accountId, uploadId)
+        requireUnused(uploadId)
         val photo = verify(upload)
-        val copy = storage.promote(photo)
-
-        // 조회 주소를 만들 수 있는 복사본만 저장한다. 복사 중 계정이 비활성화되면 반영되지 않는다.
-        val result =
+        val copy =
             try {
-                val url =
-                    photoUrls.resolve(accountId, copy.location.key)
-                        ?: throw MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
-                if (!accounts.replaceProfilePhoto(accountId, copy.location.key, OffsetDateTime.now(clock))) {
-                    throw MateException(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
-                }
-                AccountProfilePhotoResult(url)
-            } catch (failure: RuntimeException) {
-                if (!storage.discardCopy(copy)) {
-                    AppLog.warn(log, "ACCOUNT_PROFILE_PHOTO_COPY_DELETE_FAILED", "accountId=$accountId")
-                }
+                storage.promote(photo)
+            } catch (failure: MateException) {
+                // 먼저 성공한 요청이 검사와 복사 사이에 원본을 지웠다면 저장소 장애가 아니라 이미 쓴 번호다.
+                if (failure.errorCode == CompanyDocumentErrorCode.STORAGE_UNAVAILABLE) requireUnused(uploadId)
                 throw failure
             }
 
-        // 저장되지 않은 사진으로 바뀌는 것을 막기 위해 DB 반영을 마친 뒤에만 검사한 임시 버전을 정리한다.
-        discard(upload, photo.versionId)
-        return result
+        // 조회 주소를 만들지 못하면 DB 저장을 시도하지 않았으므로 이번 복사본을 지울 수 있다.
+        val url =
+            try {
+                photoUrls.resolve(accountId, copy.location.key)
+                    ?: throw MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
+            } catch (failure: RuntimeException) {
+                discardCopy(accountId, copy)
+                throw failure
+            }
+
+        // 예외는 DB가 이미 반영한 뒤에도 발생한다. 단순 재조회로 진행 중인 커밋을 배제할 수 없어 복사본을 보존한다.
+        when (accounts.replaceProfilePhoto(upload, copy.location.key, OffsetDateTime.now(clock))) {
+            AccountPhotoCommitResult.APPLIED -> discard(upload, photo.versionId)
+            AccountPhotoCommitResult.ALREADY_USED -> {
+                discardCopy(accountId, copy)
+                throw MateException(AccountProfilePhotoErrorCode.UPLOAD_INVALID)
+            }
+            AccountPhotoCommitResult.INACTIVE -> {
+                discardCopy(accountId, copy)
+                throw MateException(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
+            }
+        }
+        return AccountProfilePhotoResult(url)
+    }
+
+    private fun requireUnused(uploadId: UUID) {
+        if (accounts.isProfilePhotoUploadUsed(uploadId)) throw MateException(AccountProfilePhotoErrorCode.UPLOAD_INVALID)
+    }
+
+    private fun discardCopy(
+        accountId: Long,
+        copy: ManagedCompanyDocumentObject,
+    ) {
+        if (!storage.discardCopy(copy)) {
+            AppLog.warn(log, "ACCOUNT_PROFILE_PHOTO_COPY_DELETE_FAILED", "accountId=$accountId")
+        }
     }
 
     private fun requireActive(accountId: Long) {

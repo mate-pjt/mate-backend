@@ -1,8 +1,10 @@
 package kr.co.mate.mate_api.adapter.out.persistence.account
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.out.account.AccountPhotoUpload
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.command.AccountInsertCommand
+import kr.co.mate.mate_api.application.port.out.account.result.AccountPhotoCommitResult
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.common.vo.PhoneNumber
@@ -23,6 +25,7 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -50,13 +53,29 @@ class AccountPersistenceAdapterTest {
     fun replaceProfilePhoto_statusChanged_preservesPhoto() {
         val now = OffsetDateTime.parse("2026-08-07T10:00:00+09:00")
         val account = accountPort.insert(command(createdAt = now))
-        assertThat(accountPort.replaceProfilePhoto(account.id, "new-photo", now.plusSeconds(1))).isTrue()
+        val first = AccountPhotoUpload(account.id, UUID.randomUUID())
+        assertThat(accountPort.replaceProfilePhoto(first, "new-photo", now.plusSeconds(1))).isEqualTo(AccountPhotoCommitResult.APPLIED)
+        assertThat(accountPort.isProfilePhotoUploadUsed(first.uploadId)).isTrue()
         val updated = accountPort.findById(account.id)
         assertThat(updated).isEqualTo(account.copy(profileImageUrl = "new-photo", updatedAt = now.plusSeconds(1)))
 
         accountPort.updateStatus(account.id, AccountStatus.ACTIVE, AccountStatus.SUSPENDED, now.plusSeconds(2))
-        assertThat(accountPort.replaceProfilePhoto(account.id, "late-photo", now.plusSeconds(3))).isFalse()
+        val late = AccountPhotoUpload(account.id, UUID.randomUUID())
+        assertThat(accountPort.replaceProfilePhoto(late, "late-photo", now.plusSeconds(3))).isEqualTo(AccountPhotoCommitResult.INACTIVE)
+        assertThat(accountPort.isProfilePhotoUploadUsed(late.uploadId)).isFalse()
         assertThat(accountPort.findById(account.id)?.profileImageUrl).isEqualTo("new-photo")
+    }
+
+    @Test
+    @DisplayName("사진 저장을 DB가 거절하면 업로드 사용 기록도 함께 취소한다")
+    fun replaceProfilePhoto_invalidKey_rollsBackUploadUse() {
+        val now = OffsetDateTime.parse("2026-08-07T10:00:00+09:00")
+        val account = accountPort.insert(command(profileImageUrl = "previous", createdAt = now))
+        val upload = AccountPhotoUpload(account.id, UUID.randomUUID())
+        assertThatThrownBy { accountPort.replaceProfilePhoto(upload, " ", now.plusSeconds(1)) }
+            .isInstanceOf(DataIntegrityViolationException::class.java)
+        assertThat(accountPort.isProfilePhotoUploadUsed(upload.uploadId)).isFalse()
+        assertThat(accountPort.findById(account.id)?.profileImageUrl).isEqualTo("previous")
     }
 
     @Test
