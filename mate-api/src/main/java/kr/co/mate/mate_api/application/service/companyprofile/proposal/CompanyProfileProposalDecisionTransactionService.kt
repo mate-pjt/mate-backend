@@ -122,7 +122,8 @@ class CompanyProfileProposalDecisionTransactionService(
                 when (field) {
                     CompanyCapabilityProposalField.AMOUNT_KRW ->
                         original.copy(afterRepresentativeLicense = original.beforeRepresentativeLicense)
-                    CompanyCapabilityProposalField.REPRESENTATIVE_LICENSE -> original.copy(afterAmountKrw = original.beforeAmountKrw)
+                    CompanyCapabilityProposalField.REPRESENTATIVE_LICENSE ->
+                        original.copy(afterAmountKrw = original.beforeAmountKrw, amountDeferred = true)
                 }
             }
         val decisionTime = batchDecisionTime(proposal, items)

@@ -91,6 +91,11 @@ class CompanyConstructionCapabilityQueryPersistenceAdapter(
                 query.limit,
             ).fetch(::toReadModel)
 
+    /**
+     * 면허만 수락한 이력에는 그 면허의 보고서가 연결되지만 평가액은 보고서와 다르다.
+     * 이 경우 당시까지 같은 금액을 실제로 확정한 마지막 이력에서 평가액의 출처와 관측일을 읽는다.
+     * 면허 수락이 연속되어도 아직 보류 중인 금액에는 새 보고서의 연도가 붙지 않는다.
+     */
     private fun findAsOf(query: CompanyConstructionCapabilityReadQuery): List<CompanyConstructionCapabilityReadModel> {
         val cutoff = required(query.cutoff, "capability 조회 cutoff가 없습니다.")
         return dsl
@@ -107,7 +112,7 @@ class CompanyConstructionCapabilityQueryPersistenceAdapter(
                            history.after_assessment_year AS assessment_year,
                            history.after_representative_license AS representative_license,
                            snapshot.snapshot_date,
-                           history.value_source AS provenance_type,
+                           amount_source.value_source AS provenance_type,
                            row_number() OVER (
                                PARTITION BY history.capability_entry_id
                                ORDER BY history.valid_from DESC, history.resulting_version DESC
@@ -116,8 +121,25 @@ class CompanyConstructionCapabilityQueryPersistenceAdapter(
                     JOIN company_construction_capability_entries entry
                       ON entry.id = history.capability_entry_id
                     JOIN industries industry ON industry.id = history.display_industry_id
+                    JOIN LATERAL (
+                        SELECT prior.value_source, prior.source_snapshot_id
+                        FROM company_construction_capability_entry_history prior
+                        LEFT JOIN procurement_company_capability_observations observation
+                          ON observation.id = prior.source_observation_id
+                        WHERE prior.capability_entry_id = history.capability_entry_id
+                          AND prior.resulting_version <= history.resulting_version
+                          AND prior.after_amount_krw = history.after_amount_krw
+                          AND NOT (
+                              prior.value_source = 'ADMIN_ACCEPTED_EXTERNAL'
+                              AND prior.action = 'UPDATE'
+                              AND prior.before_amount_krw = prior.after_amount_krw
+                              AND observation.amount_krw IS DISTINCT FROM prior.after_amount_krw
+                          )
+                        ORDER BY prior.resulting_version DESC
+                        LIMIT 1
+                    ) amount_source ON TRUE
                     LEFT JOIN procurement_company_report_snapshots snapshot
-                      ON snapshot.id = history.source_snapshot_id
+                      ON snapshot.id = amount_source.source_snapshot_id
                     WHERE history.company_id = ?
                       AND history.valid_from <= ?::timestamptz
                       AND (history.valid_to IS NULL OR history.valid_to > ?::timestamptz)

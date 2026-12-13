@@ -53,8 +53,9 @@ class CompanyProfileProposalResultMapper {
             canSelectCapabilityFields = canSelectCapabilityFields(value),
         )
 
-    /** 원래 제안의 전후 값을 사용해 목록과 결정 직후 응답에 같은 선택 조건을 제공한다. */
+    /** 수기 수정 등으로 대상이 이미 바뀌었다면 수락할 수 없으므로 목록과 결정 후 응답에서 모두 선택을 막는다. */
     private fun canSelectCapabilityFields(item: CompanyProfileProposalItemReadModel): Boolean {
+        if (item.expectedTargetVersion != item.currentTargetVersion) return false
         val before = item.beforeValue as? CompanyProfileProposalValueReadModel.Capability ?: return false
         val after = item.afterValue as? CompanyProfileProposalValueReadModel.Capability ?: return false
         return CompanyProfileProposalDecisionPolicy.canSelectCapabilityFields(

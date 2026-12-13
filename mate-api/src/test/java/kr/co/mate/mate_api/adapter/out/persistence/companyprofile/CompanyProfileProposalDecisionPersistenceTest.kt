@@ -12,6 +12,8 @@ import kr.co.mate.mate_api.application.port.input.companyprofile.ProjectCompanyP
 import kr.co.mate.mate_api.application.port.input.companyprofile.ProjectCompanyProfileFromReportUseCase
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyCapabilityProposalDecisionPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyCertificationProposalDecisionPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyConstructionCapabilityReadPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyConstructionCapabilityReadQuery
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryMembershipProposalDecisionPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryRepresentativeProposalDecisionPort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalAggregatePersistencePort
@@ -24,8 +26,10 @@ import kr.co.mate.mate_api.application.service.companyprofile.proposal.CompanyPr
 import kr.co.mate.mate_api.application.service.companyprofile.report.SyntheticProcurementCompanyReportFixture
 import kr.co.mate.mate_api.domain.companyprofile.CompanyCapabilityManualValues
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileValueSource
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyCapabilityProposalField
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileProposalDecision
+import kr.co.mate.mate_api.domain.companyprofile.query.CompanyProfileDataStatusPolicy
 import kr.co.mate.mate_api.global.exception.CompanyProfileProposalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
@@ -78,6 +82,9 @@ class CompanyProfileProposalDecisionPersistenceTest {
 
     @Autowired
     private lateinit var representativeDecisionPort: CompanyIndustryRepresentativeProposalDecisionPort
+
+    @Autowired
+    private lateinit var capabilityQuery: CompanyConstructionCapabilityReadPort
 
     @Autowired
     private lateinit var capabilityManual: CompanyCapabilityManualPersistenceAdapter
@@ -186,7 +193,68 @@ class CompanyProfileProposalDecisionPersistenceTest {
         assertThat(rejected.status).isEqualTo(CompanyProfileProposalItemStatus.REJECTED)
         assertThat(rejected.currentValue).isEqualTo(remaining.currentValue)
         assertThat(rejected.currentTargetVersion).isEqualTo(2L)
+        val current = capabilityAt(fixture)
+        assertThat(current.provenanceType).isEqualTo(CompanyProfileValueSource.AUTO_INITIAL)
+        assertThat(current.snapshotDate).isEqualTo(LocalDate.of(2026, 1, 1))
+        assertThat(capabilityAt(fixture, databaseTime())).isEqualTo(current)
     }
+
+    @Test
+    fun `수기 평가액을 보류하면 면허만 수락한 뒤 금액을 거절해도 이전 출처와 자료 연도가 남는다`() {
+        val fixture = reportProposal("N", "Y", "200", manualBeforeProposal = true)
+        val item = capabilityItem(fixture.proposalId)
+        val before = capabilityAt(fixture)
+        val licenseOnly = accept(item).copy(acceptedCapabilityField = CompanyCapabilityProposalField.REPRESENTATIVE_LICENSE)
+
+        assertThat(decide(fixture, listOf(licenseOnly))).isEqualTo(CompanyProfileProposalDecisionTransactionOutcome.Completed)
+        val applied = capabilityAt(fixture)
+        assertThat(applied).isEqualTo(before.copy(representativeLicense = true, version = before.version + 1))
+        assertThat(applied.provenanceType).isEqualTo(CompanyProfileValueSource.ADMIN_MANUAL)
+        assertThat(applied.snapshotDate).isNull()
+        assertThat(CompanyProfileDataStatusPolicy.capabilityDataYear(applied.snapshotDate, applied.assessmentYear)).isEqualTo(2025)
+        assertThat(capabilityAt(fixture, databaseTime())).isEqualTo(applied)
+        assertThat(decide(fixture, listOf(reject(capabilityItem(fixture.proposalId)))))
+            .isEqualTo(CompanyProfileProposalDecisionTransactionOutcome.Completed)
+        assertThat(capabilityAt(fixture)).isEqualTo(applied)
+    }
+
+    @Test
+    fun `면허 다음에 평가액까지 수락한 시점부터 새 보고서의 출처와 자료 연도를 적용한다`() {
+        val fixture = reportProposal("N", "Y", "200", manualBeforeProposal = true)
+        val item = capabilityItem(fixture.proposalId)
+        val licenseOnly = accept(item).copy(acceptedCapabilityField = CompanyCapabilityProposalField.REPRESENTATIVE_LICENSE)
+        assertThat(decide(fixture, listOf(licenseOnly))).isEqualTo(CompanyProfileProposalDecisionTransactionOutcome.Completed)
+        val afterLicense = databaseTime()
+        val manual = capabilityAt(fixture)
+
+        assertThat(decide(fixture, listOf(accept(capabilityItem(fixture.proposalId)))))
+            .isEqualTo(CompanyProfileProposalDecisionTransactionOutcome.Completed)
+        val current = capabilityAt(fixture)
+        assertThat(current.provenanceType).isEqualTo(CompanyProfileValueSource.ADMIN_ACCEPTED_EXTERNAL)
+        assertThat(current.snapshotDate).isEqualTo(LocalDate.of(2026, 1, 2))
+        assertThat(current.amountKrw).isEqualByComparingTo("200")
+        assertThat(CompanyProfileDataStatusPolicy.capabilityDataYear(current.snapshotDate, current.assessmentYear)).isEqualTo(2026)
+        assertThat(capabilityAt(fixture, databaseTime())).isEqualTo(current)
+        assertThat(manual.provenanceType).isEqualTo(CompanyProfileValueSource.ADMIN_MANUAL)
+        assertThat(capabilityAt(fixture, afterLicense)).isEqualTo(manual)
+        assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM company_construction_capability_entry_history h " +
+                    "JOIN company_profile_change_proposal_items i ON h.source_observation_id=i.source_capability_observation_id " +
+                    "WHERE h.company_id=? AND i.id=? AND h.value_source='ADMIN_ACCEPTED_EXTERNAL'",
+                Long::class.java,
+                fixture.companyId,
+                item.id,
+            ),
+        ).isEqualTo(2L)
+    }
+
+    private fun capabilityAt(
+        fixture: Fixture,
+        cutoff: OffsetDateTime? = null,
+    ) = capabilityQuery
+        .findEntries(CompanyConstructionCapabilityReadQuery(fixture.companyId, cutoff?.toLocalDate(), cutoff, 2))
+        .single()
 
     @Test
     fun `같은 버전으로 각 값을 동시에 수락하면 한 값만 반영하고 나머지 요청은 버전 충돌이다`() {
@@ -371,9 +439,10 @@ class CompanyProfileProposalDecisionPersistenceTest {
     }
 
     @Test
-    fun `proposal 후 manual update는 ACCEPT target stale이고 수기값을 덮어쓰지 않는다`() {
-        val fixture = reportProposal(initialRepresentative = "Y", nextRepresentative = "Y", nextAmount = "200")
+    fun `수기 변경 후에는 선택이 비활성화되고 이미 전송한 수락은 대상 버전 충돌로 거절한다`() {
+        val fixture = reportProposal(initialRepresentative = "Y", nextRepresentative = "N", nextAmount = "200")
         val item = capabilityItem(fixture.proposalId)
+        assertThat(readCapability(fixture, item.id).canSelectCapabilityFields).isTrue()
         val entryId =
             requireNotNull(
                 jdbc.queryForObject(
@@ -395,6 +464,11 @@ class CompanyProfileProposalDecisionPersistenceTest {
             )
         }
 
+        assertThat(readCapability(fixture, item.id).canSelectCapabilityFields).isFalse()
+        val partial = accept(item).copy(acceptedCapabilityField = CompanyCapabilityProposalField.REPRESENTATIVE_LICENSE)
+        assertThat(decide(fixture, listOf(partial))).isEqualTo(
+            CompanyProfileProposalDecisionTransactionOutcome.Conflict(CompanyProfileProposalConflictReason.TARGET_STALE),
+        )
         val outcome = decide(fixture, listOf(accept(item)))
 
         assertThat(outcome).isEqualTo(
@@ -573,6 +647,7 @@ class CompanyProfileProposalDecisionPersistenceTest {
         initialRepresentative: String,
         nextRepresentative: String,
         nextAmount: String,
+        manualBeforeProposal: Boolean = false,
     ): Fixture {
         val accountId = insertAccount()
         val businessNumber = nextBusinessNumber()
@@ -580,6 +655,21 @@ class CompanyProfileProposalDecisionPersistenceTest {
         val initial = ingest(businessNumber, LocalDate.of(2026, 1, 1), "100", initialRepresentative, "N")
         assertThat(projectionUseCase.project(ProjectCompanyProfileFromReportCommand(initial, companyId)).outcome)
             .isEqualTo(CompanyProfileReportProjectionOutcome.PROJECTED)
+        if (manualBeforeProposal) {
+            val entry = capabilityQuery.findEntries(CompanyConstructionCapabilityReadQuery(companyId, null, null, 2)).single()
+            transactionTemplate.executeWithoutResult {
+                capabilityManual.update(
+                    UpdateCompanyCapabilityManualPersistenceCommand(
+                        companyId,
+                        accountId,
+                        entry.assessmentId,
+                        CompanyCapabilityManualValues(BigDecimal("110"), 2025, entry.representativeLicense),
+                        entry.version,
+                        databaseTime(),
+                    ),
+                )
+            }
+        }
         val next = ingest(businessNumber, LocalDate.of(2026, 1, 2), nextAmount, nextRepresentative, "Y")
         assertThat(projectionUseCase.project(ProjectCompanyProfileFromReportCommand(next, companyId)).outcome)
             .isEqualTo(CompanyProfileReportProjectionOutcome.PROJECTED)
