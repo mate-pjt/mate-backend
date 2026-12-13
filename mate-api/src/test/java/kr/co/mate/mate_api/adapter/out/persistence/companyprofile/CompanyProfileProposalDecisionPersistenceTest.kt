@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.out.persistence.companymerge.CompanyMergeManualSettingsTransferWriter
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalConflictReason
 import kr.co.mate.mate_api.application.port.input.companyprofile.CompanyProfileProposalItemDecisionCommand
@@ -19,6 +20,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyIndustryRe
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalAggregatePersistencePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalDecisionPersistencePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalQueryPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.DeleteCompanyCapabilityManualPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companyprofile.UpdateCompanyCapabilityManualPersistenceCommand
 import kr.co.mate.mate_api.application.service.companyprofile.proposal.CompanyProfileProposalDecisionTransactionOutcome
 import kr.co.mate.mate_api.application.service.companyprofile.proposal.CompanyProfileProposalDecisionTransactionService
@@ -88,6 +90,9 @@ class CompanyProfileProposalDecisionPersistenceTest {
 
     @Autowired
     private lateinit var capabilityManual: CompanyCapabilityManualPersistenceAdapter
+
+    @Autowired
+    private lateinit var manualTransfer: CompanyMergeManualSettingsTransferWriter
 
     @Autowired
     private lateinit var transactionTemplate: TransactionTemplate
@@ -194,6 +199,7 @@ class CompanyProfileProposalDecisionPersistenceTest {
         assertThat(rejected.currentValue).isEqualTo(remaining.currentValue)
         assertThat(rejected.currentTargetVersion).isEqualTo(2L)
         val current = capabilityAt(fixture)
+        assertThat(current.representativeLicense).isNull()
         assertThat(current.provenanceType).isEqualTo(CompanyProfileValueSource.AUTO_INITIAL)
         assertThat(current.snapshotDate).isEqualTo(LocalDate.of(2026, 1, 1))
         assertThat(capabilityAt(fixture, databaseTime())).isEqualTo(current)
@@ -217,6 +223,61 @@ class CompanyProfileProposalDecisionPersistenceTest {
             .isEqualTo(CompanyProfileProposalDecisionTransactionOutcome.Completed)
         assertThat(capabilityAt(fixture)).isEqualTo(applied)
     }
+
+    @Test
+    fun `회사 통합 시 수기 평가액은 옮기고 보고서에서 수락한 대표면허는 옮기지 않는다`() {
+        val fixture = reportProposal("N", "Y", "200", manualBeforeProposal = true)
+        assertThat(capabilityAt(transferManualCapability(fixture)).representativeLicense).isFalse()
+        val item = capabilityItem(fixture.proposalId)
+        val licenseOnly = accept(item).copy(acceptedCapabilityField = CompanyCapabilityProposalField.REPRESENTATIVE_LICENSE)
+
+        assertThat(decide(fixture, listOf(licenseOnly))).isEqualTo(CompanyProfileProposalDecisionTransactionOutcome.Completed)
+        assertThat(decide(fixture, listOf(reject(capabilityItem(fixture.proposalId)))))
+            .isEqualTo(CompanyProfileProposalDecisionTransactionOutcome.Completed)
+
+        val target = transferManualCapability(fixture)
+        val transferred = capabilityAt(target)
+        assertThat(transferred.amountKrw).isEqualByComparingTo("110")
+        assertThat(transferred.assessmentYear).isEqualTo(2025)
+        assertThat(transferred.provenanceType).isEqualTo(CompanyProfileValueSource.ADMIN_MANUAL)
+        assertThat(transferred.representativeLicense).isNull()
+        assertThat(capabilityAt(fixture).representativeLicense).isTrue()
+
+        val beforeEdit = databaseTime()
+        transactionTemplate.executeWithoutResult {
+            capabilityManual.update(
+                UpdateCompanyCapabilityManualPersistenceCommand(
+                    target.companyId,
+                    target.accountId,
+                    transferred.assessmentId,
+                    CompanyCapabilityManualValues(BigDecimal("300"), 2025, null),
+                    transferred.version,
+                    databaseTime(),
+                ),
+            )
+        }
+        assertThat(capabilityAt(target).amountKrw).isEqualByComparingTo("300")
+        assertThat(capabilityAt(target, beforeEdit)).isEqualTo(transferred)
+        transactionTemplate.executeWithoutResult {
+            capabilityManual.delete(
+                DeleteCompanyCapabilityManualPersistenceCommand(
+                    target.companyId,
+                    target.accountId,
+                    transferred.assessmentId,
+                    databaseTime(),
+                ),
+            )
+        }
+        assertThat(capabilityQuery.findEntries(CompanyConstructionCapabilityReadQuery(target.companyId, null, null, 2))).isEmpty()
+    }
+
+    private fun transferManualCapability(fixture: Fixture) =
+        insertCompany(nextBusinessNumber()).let { targetId ->
+            transactionTemplate.executeWithoutResult {
+                manualTransfer.transfer(fixture.companyId, targetId, fixture.accountId, databaseTime())
+            }
+            fixture.copy(companyId = targetId)
+        }
 
     @Test
     fun `면허 다음에 평가액까지 수락한 시점부터 새 보고서의 출처와 자료 연도를 적용한다`() {
