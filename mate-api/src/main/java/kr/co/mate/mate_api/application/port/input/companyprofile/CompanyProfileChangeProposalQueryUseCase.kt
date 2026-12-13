@@ -78,6 +78,7 @@ data class CompanyProfileChangeProposalItemResult(
     val decidedAt: OffsetDateTime?,
     val invalidationReason: CompanyProfileProposalInvalidationReason? = null,
     val invalidatedAt: OffsetDateTime? = null,
+    val canSelectCapabilityFields: Boolean = false,
 ) {
     override fun toString(): String =
         "CompanyProfileChangeProposalItemResult(itemId=$itemId, version=$version, fieldType=$fieldType, status=$status, values=[REDACTED])"
