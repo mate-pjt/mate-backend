@@ -25,15 +25,18 @@ data class CreateCompanyRegistrationRequest(
     val primaryIndustryCode: String,
     @param:JsonDeserialize(using = StrictPreferredBidNoticeAmountRangeDeserializer::class)
     val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange? = null,
-    val representative: Boolean,
+    val representative: Boolean? = null,
     @field:Size(max = 30)
     val positionName: String?,
     val conflictChoice: CompanyRegistrationConflictChoice? = null,
     val businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
     @field:Valid
     val manualProfile: CompanyRegistrationManualProfileRequest? = null,
-    /** 신규 회사의 전체 보유 업종. 생략하면 기존 수집 결과를 적용한다. */
+    /** 새 회사는 전체 목록을 받는다. 기존 회사 인증은 보유 업종을 유지하고 주력과 추가 업종을 합쳐 활성 업종을 최대 100개까지 허용한다. */
     val industryCodes: List<String?>? = null,
+    /** 현재 회사 인증을 명시할 때만 보내며, 대표 여부와 직급은 보내지 않는다. */
+    @field:Positive
+    val verifyCurrentCompanyId: Long? = null,
 ) {
     override fun toString(): String =
         "CreateCompanyRegistrationRequest(proposalId=$proposalId, documentId=$documentId, " +
