@@ -26,6 +26,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import java.util.Base64
 import java.util.HexFormat
 import java.util.UUID
@@ -52,9 +53,11 @@ class AccountProfilePhotoService(
                     command.contentType,
                     command.sizeBytes,
                     Base64.getEncoder().encodeToString(HexFormat.of().parseHex(command.sha256)),
-                    OffsetDateTime.now(clock).plus(AccountProfilePhotoPolicy.urlDuration),
+                    OffsetDateTime.now(clock).plus(AccountProfilePhotoPolicy.urlDuration).truncatedTo(ChronoUnit.MICROS),
                 ),
             )
+        // PostgreSQL과 브라우저가 마이크로초까지 같은 만료 시각을 사용한다.
+        accounts.registerProfilePhotoUpload(upload.uploadId, ticket.expiresAt)
         return AccountProfilePhotoUploadSessionResult(upload.uploadId, ticket)
     }
 
@@ -65,14 +68,14 @@ class AccountProfilePhotoService(
         // 계정이 다르면 같은 업로드 번호라도 별개의 임시 위치를 조회한다.
         requireActive(accountId)
         val upload = AccountPhotoUpload(accountId, uploadId)
-        requireUnused(uploadId)
+        requirePending(uploadId)
         val photo = verify(upload)
         val copy =
             try {
                 storage.promote(photo)
             } catch (failure: MateException) {
-                // 먼저 성공한 요청이 검사와 복사 사이에 원본을 지웠다면 저장소 장애가 아니라 이미 쓴 번호다.
-                if (failure.errorCode == CompanyDocumentErrorCode.STORAGE_UNAVAILABLE) requireUnused(uploadId)
+                // 검사와 복사 사이에 다른 요청이 확정하거나 번호가 만료됐다면 다시 발급받도록 알린다.
+                if (failure.errorCode == CompanyDocumentErrorCode.STORAGE_UNAVAILABLE) requirePending(uploadId)
                 throw failure
             }
 
@@ -87,9 +90,9 @@ class AccountProfilePhotoService(
             }
 
         // 예외는 DB가 이미 반영한 뒤에도 발생한다. 단순 재조회로 진행 중인 커밋을 배제할 수 없어 복사본을 보존한다.
-        when (accounts.replaceProfilePhoto(upload, copy.location.key, OffsetDateTime.now(clock))) {
+        when (accounts.replaceProfilePhoto(upload, copy.location.key)) {
             AccountPhotoCommitResult.APPLIED -> discard(upload, photo.versionId)
-            AccountPhotoCommitResult.ALREADY_USED -> {
+            AccountPhotoCommitResult.INVALID_UPLOAD -> {
                 discardCopy(accountId, copy)
                 throw MateException(AccountProfilePhotoErrorCode.UPLOAD_INVALID)
             }
@@ -101,8 +104,8 @@ class AccountProfilePhotoService(
         return AccountProfilePhotoResult(url)
     }
 
-    private fun requireUnused(uploadId: UUID) {
-        if (accounts.isProfilePhotoUploadUsed(uploadId)) throw MateException(AccountProfilePhotoErrorCode.UPLOAD_INVALID)
+    private fun requirePending(uploadId: UUID) {
+        if (!accounts.isProfilePhotoUploadPending(uploadId)) throw MateException(AccountProfilePhotoErrorCode.UPLOAD_INVALID)
     }
 
     private fun discardCopy(

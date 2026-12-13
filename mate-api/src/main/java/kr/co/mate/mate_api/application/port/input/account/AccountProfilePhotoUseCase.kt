@@ -17,7 +17,7 @@ interface AccountProfilePhotoUseCase {
      * @param accountId 로그인한 본인의 계정 번호
      * @param uploadId 본인이 올린 사진의 업로드 번호
      * @return 새 사진을 잠시 표시할 수 있는 주소
-     * @throws MateException 계정이 비활성이거나, 사진이 없거나 이미 처리됐거나, 파일 검증이나 저장에 실패한 경우
+     * @throws MateException 계정이 비활성이거나, 사진이 없거나 번호가 만료 또는 이미 처리됐거나, 파일 검증이나 저장에 실패한 경우
      */
     fun replace(
         accountId: Long,

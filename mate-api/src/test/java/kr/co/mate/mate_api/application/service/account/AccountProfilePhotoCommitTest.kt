@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.account
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.account.CreateAccountProfilePhotoUploadSessionCommand
 import kr.co.mate.mate_api.application.port.input.companydocument.CompanyDocumentUploadTicket
 import kr.co.mate.mate_api.application.port.out.account.AccountPhotoTicketCommand
 import kr.co.mate.mate_api.application.port.out.account.AccountPhotoUpload
@@ -44,12 +45,14 @@ class AccountProfilePhotoCommitTest {
 
     private val storage = Photos()
     private val urls = AccountProfilePhotoUrlPort { _, key -> "https://example.test/$key" }
-    private val clock = Clock.fixed(now.toInstant(), now.offset)
+
+    @Autowired
+    private lateinit var clock: Clock
 
     @Test
     fun `같은 사진 두 건이 복사까지 마쳐도 한 번만 확정하고 중복은 422로 거절한다`() {
         val accountId = createAccount()
-        val uploadId = UUID.randomUUID()
+        val uploadId = issue(accountId)
         val service = AccountProfilePhotoService(accounts, storage, urls, clock)
         storage.bothCopied = CyclicBarrier(2)
         val results =
@@ -69,18 +72,18 @@ class AccountProfilePhotoCommitTest {
         val key = requireNotNull(accounts.findById(accountId)?.profileImageUrl)
         assertThat(results).containsExactlyInAnyOrder("https://example.test/$key", AccountProfilePhotoErrorCode.UPLOAD_INVALID.code)
         assertThat(storage.copies).containsExactly(key)
-        assertThat(accounts.isProfilePhotoUploadUsed(uploadId)).isTrue()
+        assertThat(accounts.isProfilePhotoUploadPending(uploadId)).isFalse()
     }
 
     @Test
     fun `임시 파일이 남아 있어도 즉시 재확정과 다른 사진 교체 뒤 과거 번호 사용을 거절한다`() {
         val accountId = createAccount()
-        val uploadId = UUID.randomUUID()
+        val uploadId = issue(accountId)
         val service = AccountProfilePhotoService(accounts, storage, urls, clock)
         service.replace(accountId, uploadId)
         assertThat(assertThrows<MateException> { service.replace(accountId, uploadId) }.errorCode)
             .isEqualTo(AccountProfilePhotoErrorCode.UPLOAD_INVALID)
-        val next = service.replace(accountId, UUID.randomUUID())
+        val next = service.replace(accountId, issue(accountId))
         assertThat(assertThrows<MateException> { service.replace(accountId, uploadId) }.errorCode)
             .isEqualTo(AccountProfilePhotoErrorCode.UPLOAD_INVALID)
         assertThat(next.profileImageUrl).isEqualTo("https://example.test/${accounts.findById(accountId)?.profileImageUrl}")
@@ -90,15 +93,14 @@ class AccountProfilePhotoCommitTest {
     @Test
     fun `커밋 직후 결과 전달이 실패해도 계정이 가리키는 파일은 남는다`() {
         val accountId = createAccount()
-        val uploadId = UUID.randomUUID()
+        val uploadId = issue(accountId)
         val lostResponse =
             object : AccountPort by accounts {
                 override fun replaceProfilePhoto(
                     upload: AccountPhotoUpload,
                     storageKey: String,
-                    updatedAt: OffsetDateTime,
                 ): AccountPhotoCommitResult {
-                    assertThat(accounts.replaceProfilePhoto(upload, storageKey, updatedAt)).isEqualTo(AccountPhotoCommitResult.APPLIED)
+                    assertThat(accounts.replaceProfilePhoto(upload, storageKey)).isEqualTo(AccountPhotoCommitResult.APPLIED)
                     throw IllegalStateException("커밋 응답 유실")
                 }
             }
@@ -108,6 +110,11 @@ class AccountProfilePhotoCommitTest {
         assertThat(storage.copies).containsExactly(key)
         assertThat(assertThrows<MateException> { service.replace(accountId, uploadId) }.errorCode)
             .isEqualTo(AccountProfilePhotoErrorCode.UPLOAD_INVALID)
+    }
+
+    private fun issue(accountId: Long): UUID {
+        val command = CreateAccountProfilePhotoUploadSessionCommand(accountId, "image/jpeg", 128, "0".repeat(64))
+        return AccountProfilePhotoService(accounts, storage, urls, clock).createUploadSession(command).uploadId
     }
 
     private fun createAccount(): Long =
@@ -131,7 +138,8 @@ class AccountProfilePhotoCommitTest {
         private val version = requireNotNull(CompanyDocumentStorageVersionId.from("test"))
         private val encryption = CompanyDocumentStorageEncryption.AES256
 
-        override fun createTicket(command: AccountPhotoTicketCommand): CompanyDocumentUploadTicket = error("확정만 실행한다")
+        override fun createTicket(command: AccountPhotoTicketCommand): CompanyDocumentUploadTicket =
+            CompanyDocumentUploadTicket("PUT", "https://example.test/upload", emptyMap(), command.expiresAt)
 
         override fun inspect(upload: AccountPhotoUpload) =
             CompanyDocumentObjectInspection.Found("image/jpeg", 128, "test-checksum", version, encryption, now)

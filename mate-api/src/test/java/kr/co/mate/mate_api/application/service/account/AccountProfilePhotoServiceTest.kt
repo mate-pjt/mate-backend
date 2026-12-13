@@ -42,6 +42,7 @@ class AccountProfilePhotoServiceTest {
     @BeforeEach
     fun setup() {
         `when`(accounts.findAuthenticationStateById(OWNER)).thenReturn(AccountAuthenticationStateRecord(OWNER, AccountStatus.ACTIVE))
+        `when`(accounts.isProfilePhotoUploadPending(upload.uploadId)).thenReturn(true)
         `when`(urls.resolve(OWNER, KEY)).thenReturn("https://example.test/new")
     }
 
@@ -53,6 +54,7 @@ class AccountProfilePhotoServiceTest {
         assertThat(photos.command.contentType).isEqualTo("image/jpeg")
         assertThat(photos.command.checksumSha256Base64).isEqualTo(checksum)
         assertThat(result.upload.expiresAt).isEqualTo(now.plusMinutes(10))
+        verify(accounts).registerProfilePhotoUpload(result.uploadId, result.upload.expiresAt)
     }
 
     @Test
@@ -84,6 +86,21 @@ class AccountProfilePhotoServiceTest {
     }
 
     @Test
+    fun `발급하지 않은 번호와 만료된 번호는 파일을 읽기 전에 거절한다`() {
+        val failure = assertThrows<MateException> { service.replace(OWNER, UUID.randomUUID()) }
+        assertThat(failure.errorCode).isEqualTo(AccountProfilePhotoErrorCode.UPLOAD_INVALID)
+        assertThat(photos.calls).isEmpty()
+    }
+
+    @Test
+    fun `검사 중 번호가 만료되면 복사본만 정리하고 기존 사진은 유지한다`() {
+        `when`(accounts.replaceProfilePhoto(upload, KEY)).thenReturn(AccountPhotoCommitResult.INVALID_UPLOAD)
+        assertThat(assertThrows<MateException> { service.replace(OWNER, upload.uploadId) }.errorCode)
+            .isEqualTo(AccountProfilePhotoErrorCode.UPLOAD_INVALID)
+        assertThat(photos.calls).containsExactly("inspect", "promote", "discardCopy")
+    }
+
+    @Test
     fun `다른 계정의 업로드 번호로 확정할 수 없다`() {
         `when`(accounts.findAuthenticationStateById(20)).thenReturn(AccountAuthenticationStateRecord(20, AccountStatus.ACTIVE))
         assertThat(assertThrows<MateException> { service.replace(20, upload.uploadId) }.errorCode)
@@ -105,14 +122,14 @@ class AccountProfilePhotoServiceTest {
         assertThat(assertThrows<MateException> { service.replace(OWNER, upload.uploadId) }.errorCode)
             .isEqualTo(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
         verify(accounts).findAuthenticationStateById(OWNER)
-        verify(accounts).isProfilePhotoUploadUsed(upload.uploadId)
+        verify(accounts).isProfilePhotoUploadPending(upload.uploadId)
         verifyNoMoreInteractions(accounts)
         assertThat(photos.calls).containsExactly("inspect", "promote", "discardCopy")
     }
 
     @Test
     fun `복사 중 계정이 정지되면 DB 반영을 거절하고 복사본만 지운다`() {
-        `when`(accounts.replaceProfilePhoto(upload, KEY, now)).thenReturn(AccountPhotoCommitResult.INACTIVE)
+        `when`(accounts.replaceProfilePhoto(upload, KEY)).thenReturn(AccountPhotoCommitResult.INACTIVE)
         assertThat(assertThrows<MateException> { service.replace(OWNER, upload.uploadId) }.errorCode)
             .isEqualTo(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
         assertThat(photos.calls).containsExactly("inspect", "promote", "discardCopy")
@@ -120,7 +137,7 @@ class AccountProfilePhotoServiceTest {
 
     @Test
     fun `저장에는 영구 키를 쓰고 응답에만 서명 주소를 보낸다`() {
-        `when`(accounts.replaceProfilePhoto(upload, KEY, now)).thenReturn(AccountPhotoCommitResult.APPLIED)
+        `when`(accounts.replaceProfilePhoto(upload, KEY)).thenReturn(AccountPhotoCommitResult.APPLIED)
         val result = service.replace(OWNER, upload.uploadId)
         assertThat(result.profileImageUrl).isEqualTo("https://example.test/new")
         assertThat(photos.calls).containsExactly("inspect", "promote", "discardUpload")
@@ -128,7 +145,7 @@ class AccountProfilePhotoServiceTest {
 
     @Test
     fun `검사와 복사 사이에 첫 요청이 확정 후 파일을 제거하면 이미 쓴 번호로 거절한다`() {
-        `when`(accounts.isProfilePhotoUploadUsed(upload.uploadId)).thenReturn(false, true)
+        `when`(accounts.isProfilePhotoUploadPending(upload.uploadId)).thenReturn(true, false)
         photos.copyFailure = MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
         assertThat(assertThrows<MateException> { service.replace(OWNER, upload.uploadId) }.errorCode)
             .isEqualTo(AccountProfilePhotoErrorCode.UPLOAD_INVALID)
@@ -136,7 +153,7 @@ class AccountProfilePhotoServiceTest {
     }
 
     @Test
-    fun `사용 기록이 없는 복사 오류는 저장소 장애로 알린다`() {
+    fun `유효한 번호의 복사 오류는 저장소 장애로 알린다`() {
         photos.copyFailure = MateException(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
         assertThat(assertThrows<MateException> { service.replace(OWNER, upload.uploadId) }.errorCode)
             .isEqualTo(CompanyDocumentErrorCode.STORAGE_UNAVAILABLE)
@@ -145,7 +162,7 @@ class AccountProfilePhotoServiceTest {
 
     @Test
     fun `DB 저장 결과가 불분명하면 임시 파일과 영구 보관 사진을 모두 보존한다`() {
-        `when`(accounts.replaceProfilePhoto(upload, KEY, now)).thenThrow(IllegalStateException("최종 결과 확인 실패"))
+        `when`(accounts.replaceProfilePhoto(upload, KEY)).thenThrow(IllegalStateException("최종 결과 확인 실패"))
         assertThrows<IllegalStateException> { service.replace(OWNER, upload.uploadId) }
         assertThat(photos.calls).containsExactly("inspect", "promote")
     }

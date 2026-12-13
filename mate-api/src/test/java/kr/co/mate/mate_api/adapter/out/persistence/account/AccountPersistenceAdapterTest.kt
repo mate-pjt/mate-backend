@@ -13,9 +13,16 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.jooq.DSLContext
+import org.jooq.ExecuteContext
+import org.jooq.ExecuteListener
+import org.jooq.impl.DSL
+import org.jooq.impl.DefaultExecuteListenerProvider
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -24,6 +31,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Clock
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -36,6 +44,9 @@ import java.util.concurrent.TimeUnit
 class AccountPersistenceAdapterTest {
     @Autowired
     private lateinit var accountPort: AccountPort
+
+    @Autowired
+    private lateinit var dsl: DSLContext
 
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
@@ -54,27 +65,117 @@ class AccountPersistenceAdapterTest {
         val now = OffsetDateTime.parse("2026-08-07T10:00:00+09:00")
         val account = accountPort.insert(command(createdAt = now))
         val first = AccountPhotoUpload(account.id, UUID.randomUUID())
-        assertThat(accountPort.replaceProfilePhoto(first, "new-photo", now.plusSeconds(1))).isEqualTo(AccountPhotoCommitResult.APPLIED)
-        assertThat(accountPort.isProfilePhotoUploadUsed(first.uploadId)).isTrue()
-        val updated = accountPort.findById(account.id)
-        assertThat(updated).isEqualTo(account.copy(profileImageUrl = "new-photo", updatedAt = now.plusSeconds(1)))
+        val photos = AccountPersistenceAdapter(dsl, Clock.fixed(now.plusSeconds(1).toInstant(), now.offset))
+        photos.registerProfilePhotoUpload(first.uploadId, now.plusMinutes(10))
+        assertThat(photos.replaceProfilePhoto(first, "new-photo")).isEqualTo(AccountPhotoCommitResult.APPLIED)
+        assertThat(photos.isProfilePhotoUploadPending(first.uploadId)).isFalse()
+        val updated = requireNotNull(accountPort.findById(account.id))
+        // DB가 돌려준 시각의 시간대에 맞추고 동일한 순간에 갱신됐는지 다른 필드와 함께 검증한다.
+        val expectedAt = now.plusSeconds(1).withOffsetSameInstant(updated.updatedAt.offset)
+        assertThat(updated).isEqualTo(account.copy(profileImageUrl = "new-photo", updatedAt = expectedAt))
 
         accountPort.updateStatus(account.id, AccountStatus.ACTIVE, AccountStatus.SUSPENDED, now.plusSeconds(2))
         val late = AccountPhotoUpload(account.id, UUID.randomUUID())
-        assertThat(accountPort.replaceProfilePhoto(late, "late-photo", now.plusSeconds(3))).isEqualTo(AccountPhotoCommitResult.INACTIVE)
-        assertThat(accountPort.isProfilePhotoUploadUsed(late.uploadId)).isFalse()
+        photos.registerProfilePhotoUpload(late.uploadId, now.plusMinutes(10))
+        assertThat(photos.replaceProfilePhoto(late, "late-photo")).isEqualTo(AccountPhotoCommitResult.INACTIVE)
+        assertThat(photos.isProfilePhotoUploadPending(late.uploadId)).isTrue()
         assertThat(accountPort.findById(account.id)?.profileImageUrl).isEqualTo("new-photo")
     }
 
     @Test
-    @DisplayName("사진 저장을 DB가 거절하면 업로드 사용 기록도 함께 취소한다")
+    @DisplayName("만료 직전까지만 확정하고 만료 시각부터는 거절하며 다음 발급 시 기한이 지난 번호를 지운다")
+    fun replaceProfilePhoto_expiryBoundary_consumesOnlyPendingUploads() {
+        val now = OffsetDateTime.parse("2026-08-07T10:00:00.123456+09:00")
+        val expiresAt = now.plusMinutes(10)
+        val account = accountPort.insert(command(createdAt = now))
+        val first = AccountPhotoUpload(account.id, UUID.randomUUID())
+        val second = AccountPhotoUpload(account.id, UUID.randomUUID())
+        val issuer = AccountPersistenceAdapter(dsl, Clock.fixed(now.toInstant(), now.offset))
+        issuer.registerProfilePhotoUpload(first.uploadId, expiresAt)
+        issuer.registerProfilePhotoUpload(second.uploadId, expiresAt)
+
+        fun count(upload: AccountPhotoUpload) =
+            jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM account_profile_photo_pending_uploads WHERE upload_id = ?",
+                Int::class.java,
+                upload.uploadId,
+            )
+
+        val before = AccountPersistenceAdapter(dsl, Clock.fixed(expiresAt.minusNanos(1).toInstant(), now.offset))
+        assertThat(before.isProfilePhotoUploadPending(first.uploadId)).isTrue()
+        assertThat(before.replaceProfilePhoto(first, "first")).isEqualTo(AccountPhotoCommitResult.APPLIED)
+        assertThat(count(first)).isZero()
+        assertThat(before.isProfilePhotoUploadPending(second.uploadId)).isTrue()
+
+        // 파일을 확인한 후 행 잠금을 얻기 전에 만료될 수 있으므로 확정 단계에서 다시 검사한다.
+        val boundary = AccountPersistenceAdapter(dsl, Clock.fixed(expiresAt.toInstant(), now.offset))
+        assertThat(boundary.isProfilePhotoUploadPending(second.uploadId)).isFalse()
+        assertThat(boundary.replaceProfilePhoto(second, "second")).isEqualTo(AccountPhotoCommitResult.INVALID_UPLOAD)
+        assertThat(count(second)).isOne()
+
+        val newId = UUID.randomUUID()
+        boundary.registerProfilePhotoUpload(newId, expiresAt.plusMinutes(10))
+        assertThat(count(second)).isZero()
+        assertThat(boundary.isProfilePhotoUploadPending(newId)).isTrue()
+        assertThat(accountPort.findById(account.id)?.profileImageUrl).isEqualTo("first")
+    }
+
+    @Test
+    @DisplayName("먼저 요청한 사진이 나중에 잠금을 얻어도 최종 시각은 두 번째로 확정한 시각이다")
+    fun replaceProfilePhoto_reverseLockOrder_usesTimeAfterLock() {
+        val now = OffsetDateTime.parse("2026-08-07T10:00:00+09:00")
+        val account = accountPort.insert(command(createdAt = now))
+        val first = AccountPhotoUpload(account.id, UUID.randomUUID())
+        val second = AccountPhotoUpload(account.id, UUID.randomUUID())
+        val issuer = AccountPersistenceAdapter(dsl, Clock.fixed(now.toInstant(), now.offset))
+        issuer.registerProfilePhotoUpload(first.uploadId, now.plusMinutes(10))
+        issuer.registerProfilePhotoUpload(second.uploadId, now.plusMinutes(10))
+        val firstWaiting = CountDownLatch(1)
+        val secondCommitted = CountDownLatch(1)
+
+        // 첫 요청이 행 잠금 SQL을 보내기 직전에 멈추고, 별도 연결의 둘째 요청이 먼저 저장한다.
+        val listener =
+            object : ExecuteListener {
+                override fun executeStart(ctx: ExecuteContext) {
+                    firstWaiting.countDown()
+                    check(secondCommitted.await(10, TimeUnit.SECONDS))
+                }
+            }
+        val firstDsl = DSL.using(dsl.configuration().deriveAppending(DefaultExecuteListenerProvider(listener)))
+        val clock = mock(Clock::class.java)
+        `when`(clock.zone).thenReturn(now.offset)
+        `when`(clock.instant()).thenAnswer { now.plusSeconds(if (secondCommitted.count == 0L) 3L else 1L).toInstant() }
+        val waiting = AccountPersistenceAdapter(firstDsl, clock)
+        val other = AccountPersistenceAdapter(dsl, Clock.fixed(now.plusSeconds(2).toInstant(), now.offset))
+
+        Executors.newSingleThreadExecutor().use { pool ->
+            val delayed = pool.submit<AccountPhotoCommitResult> { waiting.replaceProfilePhoto(first, "first") }
+            try {
+                assertThat(firstWaiting.await(10, TimeUnit.SECONDS)).isTrue()
+                assertThat(other.replaceProfilePhoto(second, "second")).isEqualTo(AccountPhotoCommitResult.APPLIED)
+                assertThat(accountPort.findById(account.id)?.updatedAt).isEqualTo(now.plusSeconds(2))
+            } finally {
+                secondCommitted.countDown()
+            }
+            assertThat(delayed.get(10, TimeUnit.SECONDS)).isEqualTo(AccountPhotoCommitResult.APPLIED)
+        }
+
+        val latest = requireNotNull(accountPort.findById(account.id))
+        assertThat(latest.profileImageUrl).isEqualTo("first")
+        assertThat(latest.updatedAt).isEqualTo(now.plusSeconds(3))
+    }
+
+    @Test
+    @DisplayName("사진 저장을 DB가 거절하면 대기 번호를 다시 사용할 수 있다")
     fun replaceProfilePhoto_invalidKey_rollsBackUploadUse() {
         val now = OffsetDateTime.parse("2026-08-07T10:00:00+09:00")
         val account = accountPort.insert(command(profileImageUrl = "previous", createdAt = now))
         val upload = AccountPhotoUpload(account.id, UUID.randomUUID())
-        assertThatThrownBy { accountPort.replaceProfilePhoto(upload, " ", now.plusSeconds(1)) }
+        val photos = AccountPersistenceAdapter(dsl, Clock.fixed(now.toInstant(), now.offset))
+        photos.registerProfilePhotoUpload(upload.uploadId, now.plusMinutes(10))
+        assertThatThrownBy { photos.replaceProfilePhoto(upload, " ") }
             .isInstanceOf(DataIntegrityViolationException::class.java)
-        assertThat(accountPort.isProfilePhotoUploadUsed(upload.uploadId)).isFalse()
+        assertThat(photos.isProfilePhotoUploadPending(upload.uploadId)).isTrue()
         assertThat(accountPort.findById(account.id)?.profileImageUrl).isEqualTo("previous")
     }
 

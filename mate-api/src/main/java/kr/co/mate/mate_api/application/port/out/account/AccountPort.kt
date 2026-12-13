@@ -22,22 +22,30 @@ interface AccountPort {
     fun findByIdForUpdate(accountId: Long): AccountRecord?
 
     /**
-     * @param uploadId 서버가 발급한 임의의 사진 업로드 번호
-     * @return 이미 확정된 번호이면 true. false여도 확정할 때 다른 요청이 먼저 사용할 수 있다.
+     * 확정 대기 번호를 저장하며 만료된 번호는 정리한다.
+     * @param uploadId 서버가 새로 발급한 사진 업로드 번호
+     * @param expiresAt 브라우저에 전달한 업로드 주소의 만료 시각
      */
-    fun isProfilePhotoUploadUsed(uploadId: UUID): Boolean
+    fun registerProfilePhotoUpload(
+        uploadId: UUID,
+        expiresAt: OffsetDateTime,
+    )
 
     /**
-     * 업로드 번호를 처음 사용하는 경우에만 사진을 교체한다. 번호 사용 기록과 계정 갱신은 함께 반영한다.
+     * @param uploadId 본인 사진으로 사용할 업로드 번호
+     * @return 아직 만료되지 않은 대기 번호이면 true. 실제 파일 소유자는 계정별 저장소 경로로 별도 확인한다.
+     */
+    fun isProfilePhotoUploadPending(uploadId: UUID): Boolean
+
+    /**
+     * 계정 잠금을 얻은 뒤 대기 번호의 만료를 재확인한다. 대기 번호 삭제와 사진 변경은 함께 반영한다.
      * @param upload 사진을 교체하는 계정과 검증된 업로드 번호
      * @param storageKey 이번 요청이 만든 복사본의 영구 보관 위치
-     * @param updatedAt 사진 교체 시각
-     * @return 교체 성공, 이미 사용한 번호, 비활성 계정을 구분한다. 예외는 반영 여부를 보장하지 않는다.
+     * @return 교체 성공, 유효하지 않은 번호, 비활성 계정을 구분한다. 예외는 반영 여부를 보장하지 않는다.
      */
     fun replaceProfilePhoto(
         upload: AccountPhotoUpload,
         storageKey: String,
-        updatedAt: OffsetDateTime,
     ): AccountPhotoCommitResult
 
     /** 예상 상태가 일치할 때만 Account 상태를 변경한다. */
