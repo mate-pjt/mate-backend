@@ -189,14 +189,26 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
         )
         assertThat(profileQueries.hasFailedPerformanceLookup(accountId, number)).isFalse()
 
-        jdbcTemplate.update(
-            """
-            UPDATE company_profile_enrichment_steps SET status='PERMANENT_FAILURE', last_failure_category='SOURCE_UNAVAILABLE'
-            WHERE step_type='PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE'
-              AND run_id IN (SELECT id FROM company_profile_enrichment_runs WHERE account_business_connection_id=?)
-            """.trimIndent(),
-            fixture.connectionId,
-        )
+        fun setPerformanceFailure(
+            status: String,
+            category: String,
+        ) {
+            jdbcTemplate.update(
+                """
+                UPDATE company_profile_enrichment_steps SET status=?, last_failure_category=?
+                WHERE step_type='PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE'
+                  AND run_id IN (SELECT id FROM company_profile_enrichment_runs WHERE account_business_connection_id=?)
+                """.trimIndent(),
+                status,
+                category,
+                fixture.connectionId,
+            )
+        }
+
+        setPerformanceFailure("PERMANENT_FAILURE", "SOURCE_UNAVAILABLE")
+        assertThat(profileQueries.hasFailedPerformanceLookup(accountId, number)).isTrue()
+
+        setPerformanceFailure("IDENTITY_MISMATCH", "PUBLIC_STATS_IDENTITY_MISMATCH")
         assertThat(profileQueries.hasFailedPerformanceLookup(accountId, number)).isTrue()
 
         jdbcTemplate.update(
