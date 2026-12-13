@@ -14,9 +14,11 @@ import kr.co.mate.mate_api.application.port.input.companyprofile.DecideCompanyPr
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyProfileChangeProposalsCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyProfileChangeProposalsUseCase
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalStatus
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyCapabilityProposalField
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
+import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
@@ -121,6 +123,42 @@ class CompanyProfileProposalControllerTest {
 
         verifyNoInteractions(decisionUseCase)
     }
+
+    @Test
+    fun `선택값의 정확한 이름만 전달하고 null은 전체 수락으로 처리한다`() {
+        givenAuthentication()
+        val selections = mutableListOf<CompanyCapabilityProposalField?>()
+        doAnswer {
+            val command = it.getArgument<DecideCompanyProfileChangeProposalCommand>(0)
+            selections += command.items.single().acceptedCapabilityField
+            CompanyProfileProposalDecisionOutcome.Completed(PROPOSAL)
+        }.`when`(decisionUseCase).decide(anyDecision())
+
+        listOf("null", "\"AMOUNT_KRW\"", "\"REPRESENTATIVE_LICENSE\"").forEach { field ->
+            mockMvc.perform(selectionRequest(field)).andExpect(status().isOk)
+        }
+        assertThat(selections).containsExactly(
+            null,
+            CompanyCapabilityProposalField.AMOUNT_KRW,
+            CompanyCapabilityProposalField.REPRESENTATIVE_LICENSE,
+        )
+    }
+
+    @Test
+    fun `빈 선택값과 알 수 없는 이름 및 숫자는 400이고 결정하지 않는다`() {
+        givenAuthentication()
+        listOf("\"\"", "\"AMOUNT\"", "0", "[\"AMOUNT_KRW\"]").forEach { field ->
+            mockMvc.perform(selectionRequest(field)).andExpect(status().isBadRequest)
+        }
+        verifyNoInteractions(decisionUseCase)
+    }
+
+    private fun selectionRequest(field: String) =
+        authenticated(post("$PATH/$PROPOSAL_ID/decisions"))
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(
+                """{"items":[{"itemId":"${UUID.randomUUID()}","decision":"ACCEPT","expectedVersion":1,"acceptedCapabilityField":$field}]}""",
+            )
 
     private fun decisionBody(count: Int): String =
         (1..count).joinToString(prefix = "{\"items\":[", postfix = "]}") { index ->
