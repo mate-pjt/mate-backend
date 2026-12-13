@@ -8,7 +8,11 @@ import java.util.UUID
 
 /** 사용자 polling과 선택된 version의 수동 OCR 재시도에 필요한 권한 제한 persistence 경계다. */
 interface CompanyDocumentProcessingPersistencePort {
-    /** 교체 후보가 있으면 후보를, 없으면 current version을 권한 범위에 맞게 반환한다. */
+    /**
+     * 교체 후보가 있으면 후보를, 없으면 현재 판본을 조회한다.
+     * @param command 조회 계정과 접근 범위를 확인할 문서
+     * @return 허용된 판본의 처리 정보. 개인 문서에만 검증 당시 나라장터 번호를 포함하며 접근할 수 없으면 null이다.
+     */
     fun findCurrentProcessing(command: FindCompanyDocumentProcessingCommand): CompanyDocumentProcessingSnapshot?
 
     /** 권한 있는 OCR_FAILED 선택 version에 새 generation을 멱등하게 만들고 OCR_PENDING으로 되돌린다. */
@@ -53,6 +57,7 @@ class CompanyDocumentProcessingSnapshot(
     val validUntil: LocalDate? = null,
     val current: Boolean = true,
     val canViewOriginal: Boolean = true,
+    val proposedTelephoneNumber: String? = null,
     /** 표시 판본과 무관하게 이 서류의 판본 중 하나가 현재 회사 인증 근거이면 참이다. */
     val verificationEvidence: Boolean = false,
 ) {

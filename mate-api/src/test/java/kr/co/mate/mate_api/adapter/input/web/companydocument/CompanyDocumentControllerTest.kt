@@ -375,6 +375,35 @@ class CompanyDocumentControllerTest {
     }
 
     @Test
+    fun `회사 확인을 기다리는 개인 서류의 나라장터 번호는 판독값과 구분해 반환한다`() {
+        doAnswer { PRINCIPAL }.`when`(accessAuthenticationUseCase).authenticate(anyAccessCommand())
+        doAnswer {
+            CompanyDocumentProcessingResult(
+                documentId = DOCUMENT_ID,
+                versionId = VERSION_ID,
+                versionNumber = 1,
+                documentType = CompanyDocumentType.BUSINESS_REGISTRATION,
+                status = CompanyDocumentVersionStatus.COMPANY_CONFIRMATION_REQUIRED,
+                failureCode = null,
+                canRetry = false,
+                retryExpiresAt = null,
+                proposalId = UUID.randomUUID(),
+                updatedAt = OffsetDateTime.parse("2026-08-13T12:00:00+09:00"),
+                extractedFields = BusinessRegistrationFieldsResult("1234567891", "테스트", "테스트대표", "20200101", "서울특별시 중구"),
+                proposedTelephoneNumber = "02-0000-0000",
+            )
+        }.`when`(getProcessingUseCase).get(anyGetProcessingCommand())
+
+        mockMvc
+            .perform(
+                get("/api/v1/company-documents/$DOCUMENT_ID")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.proposedTelephoneNumber").value("02-0000-0000"))
+            .andExpect(jsonPath("$.data.extractedFields.proposedTelephoneNumber").doesNotExist())
+    }
+
+    @Test
     fun `legacy OCR 성공 row에 회사 기본정보가 없으면 polling은 409를 반환한다`() {
         doAnswer { PRINCIPAL }.`when`(accessAuthenticationUseCase).authenticate(anyAccessCommand())
         doAnswer { throw MateException(CompanyDocumentErrorCode.VERSION_CONFLICT) }
