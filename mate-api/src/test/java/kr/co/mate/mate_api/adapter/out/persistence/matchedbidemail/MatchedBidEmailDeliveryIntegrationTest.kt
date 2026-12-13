@@ -183,7 +183,7 @@ class MatchedBidEmailDeliveryIntegrationTest {
     }
 
     @Test
-    @DisplayName("재시도해도 추천과 회차 날짜를 유지하고 발송 시점의 공고번호와 참가 지역을 남긴다")
+    @DisplayName("한국 시각으로 다음 날 재시도해도 회차 날짜를 유지하고 발송 시점의 공고번호와 참가 지역을 남긴다")
     fun deliver_retriesAfterPublication_recordsEachListing() {
         val job = ready()
         val id =
@@ -206,7 +206,7 @@ class MatchedBidEmailDeliveryIntegrationTest {
             id,
             run,
         )
-        clock.set(clock.instant().plusSeconds(30))
+        clock.set(window.expiresAt.minus(Duration.ofMinutes(5)))
         mail.outcome = MatchedBidEmailSendOutcome.ACCEPTED
         delivery.deliver(limits())
 

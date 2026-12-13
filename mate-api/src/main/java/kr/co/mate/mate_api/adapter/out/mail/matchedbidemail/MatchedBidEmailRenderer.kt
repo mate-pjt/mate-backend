@@ -48,8 +48,11 @@ class MatchedBidEmailRenderer {
         text.append(summary).append("\n\n")
         html.append("<h2 style=\"margin:48px 0 16px;font-size:16px\">$summary</h2>")
         payload.cards.forEach { card ->
-            html.append("<article><h3 style=\"font-size:14px\">").append(escape(card.noticeName)).append("</h3>")
-            text.append(card.noticeName).append('\n')
+            val noticeLink = "$listLink/${card.bidNoticeId}"
+            val noticeNumber = payload.listings[card.bidNoticeId]?.noticeNumber
+            val heading = if (noticeNumber == null) card.noticeName else "${card.noticeName} ($noticeNumber)"
+            html.append("<article><h3 style=\"font-size:14px\"><a href=\"${escape(noticeLink)}\">${escape(heading)}</a></h3>")
+            text.append("$heading\n공고 상세 보기: $noticeLink\n")
             val details =
                 listOf(
                     "공고 종류: ${card.bidType.description}",
@@ -74,10 +77,7 @@ class MatchedBidEmailRenderer {
                 html.append("<li>").append(escape(label))
                 text.append(label)
                 if (number != null) {
-                    val link = "${payload.origin.value}/bids/${card.bidNoticeId}?bidClsfcNo=${URLEncoder.encode(
-                        number,
-                        StandardCharsets.UTF_8,
-                    )}"
+                    val link = "$noticeLink?bidClsfcNo=${URLEncoder.encode(number, StandardCharsets.UTF_8)}"
                     html.append(" <a href=\"").append(escape(link)).append("\">상세 보기</a>")
                     text.append(" ").append(link)
                 }

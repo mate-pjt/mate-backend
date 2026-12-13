@@ -73,7 +73,7 @@ class MatchedBidEmailMailAdapterTest {
         val body = renderer.render(payload())
         assertThat(body.html).contains("공고 1건", "추천 분류 1개", "&lt;script&gt;", "&quot;", "&amp;")
         assertThat(body.html).doesNotContain("<script>", "bidClsfcNo=null")
-        assertThat(Regex("<a ").findAll(body.html).count()).isEqualTo(3)
+        assertThat(Regex("<a ").findAll(body.html).count()).isEqualTo(4)
         assertThat(body.html)
             .contains("href=\"https://example.com/bids\"", "href=\"https://example.com/bids/1?bidClsfcNo=%EC%A0%9C+1%2F%26%3F\"")
         assertThat(body.html).contains("href=\"https://example.com/bids/1\"")
@@ -108,6 +108,47 @@ class MatchedBidEmailMailAdapterTest {
         assertThat(body.html).contains("공고&lt;2&gt;-001", "충남 &amp; 충북", "cid:mate-bid-banner")
         assertThat(body.html).doesNotContain("공고<2>", "mailto:", "src=\"https://")
         assertThat(body.text).contains("공고<2>-001", "충남 & 충북")
+    }
+
+    @Test
+    @DisplayName("제목이 같은 공사도 금액 안내에서 공고번호와 상세 링크로 구별한다")
+    fun render_sameTitle_identifiesEachPriceByNumberAndLink() {
+        val original = payload()
+        val first =
+            original.cards.single().copy(
+                noticeName = "환경개선공사",
+                bidType = BidType.CONSTRUCTION,
+                classifications = listOf(MatchedBidEmailClassification(null, 1000)),
+            )
+        val second = first.copy(bidNoticeId = 2, classifications = listOf(MatchedBidEmailClassification(null, 2000)))
+        val input =
+            MatchedBidEmailPayload(
+                original.recipient,
+                original.from,
+                original.origin,
+                listOf(first, second),
+                original.deliveryDate,
+                mapOf(1L to MatchedBidEmailListing("R1-000", "대전"), 2L to MatchedBidEmailListing("R2-000", "대전")),
+            )
+
+        val body = renderer.render(input)
+
+        assertThat(body.html.substringAfter("</h2>")).containsSubsequence(
+            "href=\"https://example.com/bids/1\"",
+            "환경개선공사 (R1-000)",
+            "기초금액: 1,000원",
+            "href=\"https://example.com/bids/2\"",
+            "환경개선공사 (R2-000)",
+            "기초금액: 2,000원",
+        )
+        assertThat(body.text.substringAfter("추천 분류 0개")).containsSubsequence(
+            "환경개선공사 (R1-000)",
+            "https://example.com/bids/1",
+            "기초금액: 1,000원",
+            "환경개선공사 (R2-000)",
+            "https://example.com/bids/2",
+            "기초금액: 2,000원",
+        )
     }
 
     @Test
