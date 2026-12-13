@@ -2263,6 +2263,79 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `현재 회사 인증이 회사 잠금을 기다리는 동안 관리자가 소속을 종료하면 상태 충돌로 거절한다`() {
+        val owner = prepareNumberRegistration("owner-remove@example.com")
+        val company = unverifiedPort.register(unverifiedCommand(owner)) as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal = insertAcceptedProposal("removed-member@example.com", withConnection = false)
+        jdbcTemplate.update(
+            """
+            WITH position AS (
+                INSERT INTO company_positions(company_id, type, name) VALUES (?, 'CUSTOM', '매니저')
+                RETURNING id, company_id
+            ), membership AS (
+                INSERT INTO company_memberships(account_id, company_id, position_id, status, joined_at)
+                SELECT ?, company_id, id, 'ACTIVE', now() FROM position RETURNING id
+            )
+            INSERT INTO company_membership_permissions(membership_id, permission_code, created_at)
+            SELECT id, ?, now() FROM membership
+            """.trimIndent(),
+            company.companyId,
+            proposal.accountId,
+            CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE.name,
+        )
+        val request =
+            command(
+                proposal,
+                conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+                verifyCurrentCompanyId = company.companyId,
+            )
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val registration =
+                TransactionTemplate(transactionManager).execute {
+                    jdbcTemplate.queryForObject("SELECT id FROM companies WHERE id=? FOR UPDATE", Long::class.java, company.companyId)
+                    val pending = executor.submit<CompanyRegistrationPersistenceOutcome> { port.register(request) }
+                    assertThat(waitForCompanyLockWaiter()).isTrue()
+                    val removed =
+                        jdbcTemplate.update(
+                            """
+                            UPDATE company_memberships
+                            SET status='REMOVED', ended_at=now(), ended_by_account_id=?, updated_at=now(), version=version+1
+                            WHERE company_id=? AND account_id=? AND status='ACTIVE'
+                            """.trimIndent(),
+                            owner.accountId,
+                            company.companyId,
+                            proposal.accountId,
+                        )
+                    assertThat(removed).isOne()
+                    pending
+                }
+            assertThat(requireNotNull(registration).get(10, TimeUnit.SECONDS))
+                .isEqualTo(CompanyRegistrationPersistenceOutcome.StateConflict)
+        } finally {
+            executor.shutdownNow()
+        }
+        assertThat(
+            jdbcTemplate.queryForObject("SELECT verification_status FROM companies WHERE id=?", String::class.java, company.companyId),
+        ).isEqualTo("UNVERIFIED")
+        assertThat(versionStatus(proposal.versionId)).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
+        assertThat(count("company_registration_requests")).isZero()
+        assertThat(count("companies")).isOne()
+        assertThat(count("company_merge_cases")).isZero()
+    }
+
+    private fun waitForCompanyLockWaiter(): Boolean {
+        // 이 트랜잭션이 잠근 회사 행을 다른 요청이 기다리는 순간을 확인한다.
+        val sql = "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            if (jdbcTemplate.queryForObject(sql, Boolean::class.java) == true) return true
+            Thread.yield()
+        }
+        return false
+    }
+
+    @Test
     fun `문서 관리 권한이 없으면 미인증 회사와 문서를 변경하지 않는다`() {
         val numberFixture = prepareNumberRegistration("no-permission@example.com")
         val unverified =
