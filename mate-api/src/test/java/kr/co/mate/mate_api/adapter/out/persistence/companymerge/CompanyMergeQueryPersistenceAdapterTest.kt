@@ -2,12 +2,15 @@ package kr.co.mate.mate_api.adapter.out.persistence.companymerge
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.adapter.out.persistence.companymembership.CompanyMembershipPersistenceAdapter
+import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.CompanyRegistrationConflictWriter
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipInsertCommand
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCaseView
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeQueryPort
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
 import org.assertj.core.api.Assertions.assertThat
 import org.jooq.DSLContext
 import org.jooq.ExecuteContext
@@ -86,6 +89,91 @@ class CompanyMergeQueryPersistenceAdapterTest {
             ),
         )
         assertThat(queries.findCase(viewerId, fixture.targetCompanyId, fixture.caseId)).isNull()
+    }
+
+    @Test
+    @DisplayName("같은 회사 구성원 심사에서 최초 인증자에게만 팀원의 연락 이메일과 Google 확인 이메일을 공개한다")
+    fun findCase_inPlaceMemberReview_restrictsMemberEmailsToInitiator() {
+        val number = BusinessNumber.of("4100000003")
+        val companyId = insertCompany(number.value, "LEGACY", "인증 회사")
+
+        fun join(
+            accountId: Long,
+            positionId: Long,
+            preset: CompanyPermissionPreset,
+        ) = memberships.insert(
+            CompanyMembershipInsertCommand(
+                accountId,
+                companyId,
+                positionId,
+                CompanyPermissionPresetRegistry.permissionsFor(preset),
+                NOW,
+                NOW,
+            ),
+        )
+
+        val initiator =
+            join(
+                insertAccount("initiator@example.com", "최초 인증자"),
+                insertPosition(companyId, "CUSTOM", "관리자"),
+                CompanyPermissionPreset.ADMIN,
+            )
+        val representative =
+            join(
+                insertAccount("representative@example.com", "기존 대표자"),
+                insertPosition(companyId, "REPRESENTATIVE", "대표자"),
+                CompanyPermissionPreset.ADMIN,
+            )
+        val member =
+            join(
+                insertAccount("member@example.com", "팀원"),
+                insertPosition(companyId, "CUSTOM", "사원"),
+                CompanyPermissionPreset.VIEWER,
+            )
+        jdbc.update(
+            """
+            INSERT INTO account_social_identities
+                (account_id, provider, subject, created_at, last_authenticated_at, last_verified_email, last_verified_email_at, updated_at)
+            VALUES (?, 'GOOGLE', 'example-google', ?, ?, 'verified@example.com', ?, ?)
+            """.trimIndent(),
+            member.accountId,
+            NOW,
+            NOW,
+            NOW,
+            NOW,
+        )
+        jdbc.update(
+            "INSERT INTO business_identities(business_number,status,verified_company_id,created_at,updated_at) VALUES (?, 'VERIFIED', ?, ?, ?)",
+            number.value,
+            companyId,
+            NOW,
+            NOW,
+        )
+        val case =
+            CompanyRegistrationConflictWriter().createCase(
+                tx = dsl,
+                businessNumber = number,
+                type = CompanyMergeCaseType.IN_PLACE_MEMBER_REVIEW,
+                verifiedCompanyId = companyId,
+                sourceCompanyId = companyId,
+                initiatedByAccountId = initiator.accountId,
+                initiatorMembershipId = initiator.id,
+                decisionDueAt = null,
+                now = NOW,
+            )
+
+        val reviewer = queries.findCase(initiator.accountId, companyId, case.caseId) as CompanyMergeCaseView.Reviewer
+        val approver = queries.findCase(representative.accountId, companyId, case.caseId) as CompanyMergeCaseView.Reviewer
+
+        assertThat(reviewer.facts.actorCaseReviewer).isTrue()
+        val visible = reviewer.members.single { it.sourceAccountId == member.accountId }
+        assertThat(visible.email).isEqualTo("member@example.com")
+        assertThat(visible.googleVerifiedEmail).isEqualTo("verified@example.com")
+        assertThat(approver.facts.actorRepresentative).isTrue()
+        assertThat(approver.facts.actorCaseReviewer).isFalse()
+        val hidden = approver.members.single { it.sourceAccountId == member.accountId }
+        assertThat(hidden.email).isNull()
+        assertThat(hidden.googleVerifiedEmail).isNull()
     }
 
     @Test
