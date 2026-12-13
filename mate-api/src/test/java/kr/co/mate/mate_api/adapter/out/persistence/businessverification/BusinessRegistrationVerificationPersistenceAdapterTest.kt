@@ -352,6 +352,7 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
                 ),
             )
         assertThat(polling.proposalId).isEqualTo(RESULT_ID)
+        assertThat(polling).extracting("proposedTelephoneNumber").isEqualTo("02-0000-0000")
         assertThat(polling.extractedFields?.businessNumber).isEqualTo("1234567891")
         assertThat(polling.retryExpiresAt).isNull()
         assertThat(
