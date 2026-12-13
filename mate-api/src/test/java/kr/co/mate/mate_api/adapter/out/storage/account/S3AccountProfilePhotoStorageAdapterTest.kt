@@ -78,8 +78,8 @@ class S3AccountProfilePhotoStorageAdapterTest {
     }
 
     @Test
-    @DisplayName("검사한 사진 버전만 복사하고 저장이 취소되면 원본과 복사본의 해당 버전만 정리한다")
-    fun promote_saveCancelled_discardsOnlyInspectedAndCopiedVersions() {
+    @DisplayName("검사한 사진 버전의 복사를 요청하고 원본과 복사본을 각각 지정한 버전으로 삭제 요청한다")
+    fun promoteAndDiscard_requestsCopyOfInspectedVersionAndIndividualVersionDeletes() {
         val sourceKey = "quarantine/company-documents/9/account-profile-photo/${upload.uploadId}"
         val checksum = "A".repeat(43) + "="
         doAnswer {
