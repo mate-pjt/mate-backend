@@ -8,7 +8,7 @@ import org.jooq.DSLContext
 import org.springframework.stereotype.Component
 import java.time.OffsetDateTime
 
-/** 번호 정정 때 사용자가 고른 업종이 목록에 없으면 사람 확인 업종으로 추가한다. */
+/** 서류 인증이나 번호 정정 때 사용자가 고른 업종이 없으면 직접 확인한 업종으로 추가한다. */
 @Component
 class CorrectionSelectedIndustryMembershipWriter {
     fun addIfAbsent(

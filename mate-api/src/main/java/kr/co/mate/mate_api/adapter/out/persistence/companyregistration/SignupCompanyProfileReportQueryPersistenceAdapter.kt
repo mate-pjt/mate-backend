@@ -1,16 +1,21 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
+import kr.co.mate.mate_api.adapter.out.persistence.companymembership.CompanyMembershipPermissionSql
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyCertificationReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupRegisteredIndustryReadModel
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyCapabilityCandidate
 import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyCapabilitySummaryPolicy
 import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_OBSERVATIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRY_PROJECTION_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_STEPS
 import kr.co.mate.mate_api.generated.jooq.tables.references.INDUSTRIES
@@ -59,6 +64,53 @@ class SignupCompanyProfileReportQueryPersistenceAdapter(
             .and(runs.STATUS.eq("COMPLETED"))
             .and(steps.STEP_TYPE.eq("NARA_REGISTERED_INDUSTRIES"))
             .and(steps.STATUS.eq("SUCCESS"))
+            .and(INDUSTRIES.CODE.isNotNull)
+            .and(INDUSTRIES.IS_ACTIVE.isTrue)
+            .and(INDUSTRIES.DELETED_AT.isNull)
+            .orderBy(INDUSTRIES.CODE)
+            .fetch {
+                SignupRegisteredIndustryReadModel(
+                    requireNotNull(it[INDUSTRIES.ID]),
+                    requireNotNull(it[INDUSTRIES.CODE]),
+                    requireNotNull(it[INDUSTRIES.NAME]),
+                )
+            }
+    }
+
+    /** 가입 조회가 끝난 뒤에는 회사에 반영된 마지막 나라장터 관측과 실제 보유 목록의 교집합을 사용한다. */
+    override fun findCurrentCompanyIndustries(
+        accountId: Long,
+        companyId: Long,
+        businessNumber: BusinessNumber,
+    ): List<SignupRegisteredIndustryReadModel> {
+        val state = COMPANY_INDUSTRY_PROJECTION_STATES
+        val runs = COMPANY_PROFILE_ENRICHMENT_RUNS
+        val observations = COMPANY_INDUSTRY_OBSERVATIONS
+        val held = COMPANY_INDUSTRIES
+        return dsl
+            .selectDistinct(INDUSTRIES.ID, INDUSTRIES.CODE, INDUSTRIES.NAME)
+            .from(COMPANIES)
+            .join(state)
+            .on(state.COMPANY_ID.eq(COMPANIES.ID))
+            .join(runs)
+            .on(runs.ID.eq(state.LAST_RUN_ID))
+            .and(runs.BUSINESS_NUMBER.eq(COMPANIES.BUSINESS_NUMBER))
+            .join(observations)
+            .on(observations.STEP_ID.eq(state.LAST_STEP_ID))
+            .and(observations.RUN_ID.eq(state.LAST_RUN_ID))
+            .join(held)
+            .on(held.COMPANY_ID.eq(COMPANIES.ID))
+            .and(held.INDUSTRY_ID.eq(observations.MATCHED_INDUSTRY_ID))
+            .and(held.DELETED_AT.isNull)
+            .join(INDUSTRIES)
+            .on(INDUSTRIES.ID.eq(held.INDUSTRY_ID))
+            .where(COMPANIES.ID.eq(companyId))
+            .and(COMPANIES.BUSINESS_NUMBER.eq(businessNumber.value))
+            .and(COMPANIES.VERIFICATION_STATUS.eq("UNVERIFIED"))
+            .and(COMPANIES.DELETED_AT.isNull)
+            .and(CompanyMembershipPermissionSql.exists(COMPANIES.ID, accountId, CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE))
+            .and(CompanyMembershipPermissionSql.exists(COMPANIES.ID, accountId, CompanyPermission.COMPANY_INFORMATION_EDIT))
+            .and(state.SOURCE.eq("NARA_REGISTERED_INDUSTRIES"))
             .and(INDUSTRIES.CODE.isNotNull)
             .and(INDUSTRIES.IS_ACTIVE.isTrue)
             .and(INDUSTRIES.DELETED_AT.isNull)
