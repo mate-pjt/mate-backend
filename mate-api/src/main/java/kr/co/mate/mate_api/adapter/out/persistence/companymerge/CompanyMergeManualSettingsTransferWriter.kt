@@ -1,7 +1,10 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companymerge
 
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyCapabilityManualHistoryWriter
+import kr.co.mate.mate_api.domain.companyprofile.CompanyCapabilityManualValues
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PUBLIC_CERTIFICATION_VALUES
 import org.jooq.DSLContext
@@ -13,6 +16,7 @@ import java.util.UUID
 @Component
 class CompanyMergeManualSettingsTransferWriter(
     private val dsl: DSLContext,
+    private val capabilityHistory: CompanyCapabilityManualHistoryWriter,
 ) {
     fun transfer(
         sourceCompanyId: Long,
@@ -78,39 +82,77 @@ class CompanyMergeManualSettingsTransferWriter(
             }
     }
 
+    /**
+     * 수기 평가액의 출처는 대표면허만 보고서에서 수락해도 유지된다.
+     * 현재 버전의 이력이 외부 수락이면 면허는 미지정으로 옮기고, 이전 통합으로 이력이 없는 수기값은 그대로 옮긴다.
+     * 새로 옮긴 항목에만 최초 이력을 남겨 이후 편집과 삭제가 같은 항목의 이력을 이어 가도록 한다.
+     */
     private fun transferCapabilities(
         sourceCompanyId: Long,
         targetCompanyId: Long,
         actorAccountId: Long,
         now: OffsetDateTime,
     ) {
+        val entry = COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
+        val history = COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY
         dsl
-            .selectFrom(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES)
-            .where(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.COMPANY_ID.eq(sourceCompanyId))
-            .and(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.VALUE_SOURCE.eq("ADMIN_MANUAL"))
-            .and(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.IS_ACTIVE.isTrue)
-            .orderBy(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.ID)
+            .select(
+                entry.DISPLAY_INDUSTRY_ID,
+                entry.NORMALIZED_SOURCE_NAME,
+                entry.ASSESSMENT_SUBJECT_NAME,
+                entry.AMOUNT_KRW,
+                entry.ASSESSMENT_YEAR,
+                entry.REPRESENTATIVE_LICENSE,
+                history.VALUE_SOURCE,
+            ).from(entry)
+            .leftJoin(history)
+            .on(history.CAPABILITY_ENTRY_ID.eq(entry.ID))
+            .and(history.RESULTING_VERSION.eq(entry.VERSION))
+            .where(entry.COMPANY_ID.eq(sourceCompanyId))
+            .and(entry.VALUE_SOURCE.eq("ADMIN_MANUAL"))
+            .and(entry.IS_ACTIVE.isTrue)
+            .orderBy(entry.ID)
             .fetch()
             .forEach { source ->
-                dsl
-                    .insertInto(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.ID, UUID.randomUUID())
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.COMPANY_ID, targetCompanyId)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.DISPLAY_INDUSTRY_ID, source.displayIndustryId)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.NORMALIZED_SOURCE_NAME, source.normalizedSourceName)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.ASSESSMENT_SUBJECT_NAME, source.assessmentSubjectName)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.AMOUNT_KRW, source.amountKrw)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.ASSESSMENT_YEAR, source.assessmentYear)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.REPRESENTATIVE_LICENSE, source.representativeLicense)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.VALUE_SOURCE, "ADMIN_MANUAL")
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.VERSION, 1L)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.IS_ACTIVE, true)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.CONFIRMED_BY_ACCOUNT_ID, actorAccountId)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.CONFIRMED_AT, now)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.CREATED_AT, now)
-                    .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.UPDATED_AT, now)
-                    .onConflictDoNothing()
-                    .execute()
+                val externalLicense = source[history.VALUE_SOURCE] == "ADMIN_ACCEPTED_EXTERNAL"
+                val manualLicense = if (externalLicense) null else source[entry.REPRESENTATIVE_LICENSE]
+                val entryId = UUID.randomUUID()
+                val inserted =
+                    dsl
+                        .insertInto(entry)
+                        .set(entry.ID, entryId)
+                        .set(entry.COMPANY_ID, targetCompanyId)
+                        .set(entry.DISPLAY_INDUSTRY_ID, source[entry.DISPLAY_INDUSTRY_ID])
+                        .set(entry.NORMALIZED_SOURCE_NAME, source[entry.NORMALIZED_SOURCE_NAME])
+                        .set(entry.ASSESSMENT_SUBJECT_NAME, source[entry.ASSESSMENT_SUBJECT_NAME])
+                        .set(entry.AMOUNT_KRW, source[entry.AMOUNT_KRW])
+                        .set(entry.ASSESSMENT_YEAR, source[entry.ASSESSMENT_YEAR])
+                        .set(entry.REPRESENTATIVE_LICENSE, manualLicense)
+                        .set(entry.VALUE_SOURCE, "ADMIN_MANUAL")
+                        .set(entry.VERSION, 1L)
+                        .set(entry.IS_ACTIVE, true)
+                        .set(entry.CONFIRMED_BY_ACCOUNT_ID, actorAccountId)
+                        .set(entry.CONFIRMED_AT, now)
+                        .set(entry.CREATED_AT, now)
+                        .set(entry.UPDATED_AT, now)
+                        .onConflictDoNothing()
+                        .execute()
+                if (inserted == 1) {
+                    capabilityHistory.appendInitial(
+                        dsl,
+                        entryId,
+                        targetCompanyId,
+                        requireNotNull(source[entry.DISPLAY_INDUSTRY_ID]),
+                        requireNotNull(source[entry.NORMALIZED_SOURCE_NAME]),
+                        CompanyCapabilityManualValues(
+                            requireNotNull(source[entry.AMOUNT_KRW]).toBigDecimal(),
+                            source[entry.ASSESSMENT_YEAR]?.toInt(),
+                            manualLicense,
+                        ),
+                        actorAccountId,
+                        now,
+                    )
+                }
             }
     }
 
