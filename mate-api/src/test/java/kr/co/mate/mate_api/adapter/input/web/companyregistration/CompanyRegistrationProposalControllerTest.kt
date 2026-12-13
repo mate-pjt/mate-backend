@@ -104,6 +104,7 @@ class CompanyRegistrationProposalControllerTest {
                 .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].code").value("1440"))
                 .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].name").value("토공사업"))
                 .andExpect(jsonPath("$.data.primaryIndustrySelectionRequired").value(false))
+                .andExpect(jsonPath("$.data.performanceLookupFailed").value(false))
                 .andExpect(jsonPath("$.data.companyProfile.companyInformationSource").value("BUSINESS_REGISTRATION_CERTIFICATE"))
                 .andExpect(jsonPath("$.data.companyProfile.telephoneNumberSource").value("NARA_COMPANY"))
                 .andExpect(jsonPath("$.data.publicInformationComparison.source").value("NARA_COMPANY"))
