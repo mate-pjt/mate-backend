@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companymerge
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.CompanyCapabilityManualHistoryWriter
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipPort
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipInsertCommand
 import kr.co.mate.mate_api.application.port.out.companymerge.ApproveCompanyMergeRepresentativesPersistenceCommand
@@ -56,6 +57,8 @@ class CompanyMergeFinalizePersistenceTest {
 
     @Autowired private lateinit var dsl: DSLContext
 
+    @Autowired private lateinit var capabilityHistory: CompanyCapabilityManualHistoryWriter
+
     @MockitoBean
     private lateinit var manualSettingsTransfer: CompanyMergeManualSettingsTransferWriter
 
@@ -87,7 +90,7 @@ class CompanyMergeFinalizePersistenceTest {
         )
         val targetBefore = jdbc.queryForMap("SELECT * FROM companies WHERE id=?", f.targetCompanyId)
         // 실제 command adapter의 transaction-aware DSL로 원래 writer를 실행하며 이 세 경계에서만 mock을 위임한다.
-        val actualTransfer = CompanyMergeManualSettingsTransferWriter(dsl)
+        val actualTransfer = CompanyMergeManualSettingsTransferWriter(dsl, capabilityHistory)
         var transferAt: OffsetDateTime? = null
         doAnswer { invocation ->
             val now = invocation.getArgument<OffsetDateTime>(3)
