@@ -141,6 +141,7 @@ class CompanyRegistrationProposalControllerTest {
             .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.businessNumber").value("1234567891"))
+            .andExpect(jsonPath("$.data.performanceLookupFailed").value(true))
             .andExpect(jsonPath("$.data.businessNumberCorrection").doesNotExist())
     }
 
@@ -194,32 +195,35 @@ class CompanyRegistrationProposalControllerTest {
                 allowedChoices =
                     setOf(CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED),
             )
-        val RESULT = proposalResult(CORRECTION)
-        val RESULT_WITHOUT_CORRECTION = proposalResult(null)
+        val RESULT = proposalResult(CORRECTION, performanceLookupFailed = false)
+        val RESULT_WITHOUT_CORRECTION = proposalResult(null, performanceLookupFailed = true)
 
-        fun proposalResult(businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResult?) =
-            CompanyRegistrationProposalResult(
-                PROPOSAL_ID,
-                1,
-                DOCUMENT_ID,
-                VERSION_ID,
-                "1234567891",
-                "테스트대표",
-                "20200101",
-                "(주)테스트건설",
-                "서울특별시 테스트구",
-                null,
-                "02-0000-0000",
-                CompanyRegistrationProposalPrimaryIndustryResult("4991", "금속창호공사업"),
+        fun proposalResult(
+            businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResult?,
+            performanceLookupFailed: Boolean,
+        ) = CompanyRegistrationProposalResult(
+            PROPOSAL_ID,
+            1,
+            DOCUMENT_ID,
+            VERSION_ID,
+            "1234567891",
+            "테스트대표",
+            "20200101",
+            "(주)테스트건설",
+            "서울특별시 테스트구",
+            null,
+            "02-0000-0000",
+            CompanyRegistrationProposalPrimaryIndustryResult("4991", "금속창호공사업"),
+            false,
+            companyProfile(),
+            performanceLookupFailed,
+            CompanyRegistrationPublicInformationComparisonResult(
+                SignupCompanyProfileSource.NARA_COMPANY,
                 false,
-                companyProfile(),
-                CompanyRegistrationPublicInformationComparisonResult(
-                    SignupCompanyProfileSource.NARA_COMPANY,
-                    false,
-                    true,
-                ),
-                businessNumberCorrection = businessNumberCorrection,
-            )
+                true,
+            ),
+            businessNumberCorrection = businessNumberCorrection,
+        )
 
         fun companyProfile() =
             SignupCompanyProfileResult(

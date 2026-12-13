@@ -23,6 +23,11 @@ class CompanyRegistrationProposalResponse(
     val primaryIndustry: CompanyRegistrationProposalPrimaryIndustryResponse?,
     val primaryIndustrySelectionRequired: Boolean,
     val companyProfile: SignupCompanyProfileResponse,
+    @field:Schema(
+        description = "평가액이 없고 가입 실적 조회가 최종 실패하면 true입니다. 자료가 없거나 조회 중이면 false입니다.",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
+    val performanceLookupFailed: Boolean,
     val publicInformationComparison: CompanyRegistrationPublicInformationComparisonResponse?,
     val conflict: CompanyRegistrationConflictResponse? = null,
     val businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResponse? = null,
@@ -87,6 +92,7 @@ fun CompanyRegistrationProposalResult.toResponse(): CompanyRegistrationProposalR
         primaryIndustry = primaryIndustry?.let { CompanyRegistrationProposalPrimaryIndustryResponse(it.code, it.name) },
         primaryIndustrySelectionRequired = primaryIndustrySelectionRequired,
         companyProfile = companyProfile.toResponse(),
+        performanceLookupFailed = performanceLookupFailed,
         publicInformationComparison =
             publicInformationComparison?.let {
                 CompanyRegistrationPublicInformationComparisonResponse(

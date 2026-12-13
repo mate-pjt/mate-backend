@@ -20,6 +20,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.PROCUREMENT_COMPANY_
 import kr.co.mate.mate_api.generated.jooq.tables.references.PROCUREMENT_COMPANY_REPORT_SNAPSHOTS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.springframework.dao.DataAccessException
 import org.springframework.stereotype.Repository
@@ -30,13 +31,45 @@ import java.util.UUID
 class SignupCompanyProfileReportQueryPersistenceAdapter(
     private val dsl: DSLContext,
 ) : SignupCompanyProfileReportQueryPort {
+    private val connections = ACCOUNT_BUSINESS_CONNECTIONS
+    private val runs = COMPANY_PROFILE_ENRICHMENT_RUNS
+    private val steps = COMPANY_PROFILE_ENRICHMENT_STEPS
+
+    /** 다른 회사·회원의 가입 조회나 진행 중인 결과는 등록 제안에 섞지 않는다. */
+    private fun completedSignup(
+        accountId: Long,
+        businessNumber: BusinessNumber,
+    ): Condition =
+        connections.ACCOUNT_ID
+            .eq(accountId)
+            .and(connections.BUSINESS_NUMBER.eq(businessNumber.value))
+            .and(connections.STATUS.eq("ACTIVE"))
+            .and(runs.BUSINESS_NUMBER.eq(businessNumber.value))
+            .and(runs.REQUESTED_BY_ACCOUNT_ID.eq(accountId))
+            .and(runs.TRIGGER_TYPE.eq("SIGNUP"))
+            .and(runs.STATUS.eq("COMPLETED"))
+
+    override fun hasFailedPerformanceLookup(
+        accountId: Long,
+        businessNumber: BusinessNumber,
+    ): Boolean =
+        dsl.fetchExists(
+            dsl
+                .selectOne()
+                .from(connections)
+                .join(runs)
+                .on(runs.ACCOUNT_BUSINESS_CONNECTION_ID.eq(connections.ID))
+                .join(steps)
+                .on(steps.RUN_ID.eq(runs.ID))
+                .where(completedSignup(accountId, businessNumber))
+                .and(steps.STEP_TYPE.`in`("G2B_CAPABILITY_REPORT", "PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE"))
+                .and(steps.STATUS.eq("PERMANENT_FAILURE")),
+        )
+
     override fun findRegisteredIndustries(
         accountId: Long,
         businessNumber: BusinessNumber,
     ): List<SignupRegisteredIndustryReadModel> {
-        val connections = ACCOUNT_BUSINESS_CONNECTIONS
-        val runs = COMPANY_PROFILE_ENRICHMENT_RUNS
-        val steps = COMPANY_PROFILE_ENRICHMENT_STEPS
         val observations = COMPANY_INDUSTRY_OBSERVATIONS
         return dsl
             .selectDistinct(INDUSTRIES.ID, INDUSTRIES.CODE, INDUSTRIES.NAME)
@@ -50,13 +83,7 @@ class SignupCompanyProfileReportQueryPersistenceAdapter(
             .and(observations.RUN_ID.eq(runs.ID))
             .join(INDUSTRIES)
             .on(INDUSTRIES.ID.eq(observations.MATCHED_INDUSTRY_ID))
-            .where(connections.ACCOUNT_ID.eq(accountId))
-            .and(connections.BUSINESS_NUMBER.eq(businessNumber.value))
-            .and(connections.STATUS.eq("ACTIVE"))
-            .and(runs.BUSINESS_NUMBER.eq(businessNumber.value))
-            .and(runs.REQUESTED_BY_ACCOUNT_ID.eq(accountId))
-            .and(runs.TRIGGER_TYPE.eq("SIGNUP"))
-            .and(runs.STATUS.eq("COMPLETED"))
+            .where(completedSignup(accountId, businessNumber))
             .and(steps.STEP_TYPE.eq("NARA_REGISTERED_INDUSTRIES"))
             .and(steps.STATUS.eq("SUCCESS"))
             .and(INDUSTRIES.CODE.isNotNull)

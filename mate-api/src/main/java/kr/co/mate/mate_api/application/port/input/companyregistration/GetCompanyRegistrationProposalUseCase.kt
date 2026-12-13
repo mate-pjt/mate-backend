@@ -42,6 +42,7 @@ class CompanyRegistrationProposalResult(
     val primaryIndustry: CompanyRegistrationProposalPrimaryIndustryResult?,
     val primaryIndustrySelectionRequired: Boolean,
     val companyProfile: SignupCompanyProfileResult,
+    val performanceLookupFailed: Boolean,
     val publicInformationComparison: CompanyRegistrationPublicInformationComparisonResult? = null,
     val conflict: CompanyRegistrationConflictResult? = null,
     val businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResult? = null,
