@@ -10,7 +10,9 @@ import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.domain.companymembership.service.CompanyRoleResolver
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeProtectionDeadlinePolicy
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustries
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPosition
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
@@ -166,9 +168,22 @@ class RegisterVerifiedCompanyService(
             invalidInput()
         }
 
-    private fun normalizedPositionSelection(command: RegisterVerifiedCompanyCommand): CompanyRegistrationPositionSelection =
-        try {
-            if (command.representative) {
+    private fun normalizedPositionSelection(command: RegisterVerifiedCompanyCommand): CompanyRegistrationPosition {
+        command.verifyCurrentCompanyId?.let { companyId ->
+            if (
+                companyId <= 0L ||
+                command.conflictChoice != CompanyRegistrationConflictChoice.REUSE_EXISTING ||
+                command.businessNumberCorrectionChoice != null ||
+                command.representative != null ||
+                command.positionName != null
+            ) {
+                invalidInput()
+            }
+            return CompanyRegistrationPosition.KeepCurrent(companyId)
+        }
+
+        return try {
+            if (command.representative ?: invalidInput()) {
                 if (command.positionName != null) invalidInput()
                 CompanyRegistrationPositionSelection(true, CompanyPositionName.representative())
             } else {
@@ -177,6 +192,7 @@ class RegisterVerifiedCompanyService(
         } catch (_: IllegalArgumentException) {
             invalidInput()
         }
+    }
 
     private fun invalidInput(): Nothing = throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE)
 

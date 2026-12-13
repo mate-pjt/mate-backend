@@ -127,6 +127,53 @@ class CompanyRegistrationControllerTest {
     }
 
     @Test
+    fun `현재 회사 인증은 직급을 다시 선택하지 않고 요청한 회사로 전환한다`() {
+        givenAuthentication()
+        var received: RegisterVerifiedCompanyCommand? = null
+        doAnswer { invocation ->
+            received = invocation.getArgument(0)
+            RegisteredCompanyResult(
+                11L,
+                22L,
+                CompanyRole.ADMIN,
+                CompanyDocumentVersionStatus.VERIFIED,
+                33L,
+                "매니저",
+                false,
+                CompanyVerificationStatus.VERIFIED,
+                CompanyRegistrationMode.CONVERTED,
+            )
+        }.`when`(registerUseCase).register(anyRegisterCommand())
+        val request =
+            """
+            {
+              "proposalId":"$PROPOSAL_ID",
+              "documentId":"$DOCUMENT_ID",
+              "versionId":"$VERSION_ID",
+              "revision":1,
+              "primaryIndustryCode":"4991",
+              "conflictChoice":"REUSE_EXISTING",
+              "verifyCurrentCompanyId":11
+            }
+            """.trimIndent()
+
+        mockMvc
+            .perform(
+                post(PATH)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
+                    .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(request),
+            ).andExpect(status().isCreated)
+            .andExpect(jsonPath("$.data.registrationMode").value("CONVERTED"))
+            .andExpect(jsonPath("$.data.positionName").value("매니저"))
+
+        assertThat(received?.verifyCurrentCompanyId).isEqualTo(11L)
+        assertThat(received?.representative).isNull()
+        assertThat(received?.positionName).isNull()
+    }
+
+    @Test
     fun `구형 등록 요청이 새 선택 필드를 생략하면 null command로 전달한다`() {
         givenAuthentication()
         var received: RegisterVerifiedCompanyCommand? = null

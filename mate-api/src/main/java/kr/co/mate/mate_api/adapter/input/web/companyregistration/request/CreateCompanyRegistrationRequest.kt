@@ -25,7 +25,7 @@ data class CreateCompanyRegistrationRequest(
     val primaryIndustryCode: String,
     @param:JsonDeserialize(using = StrictPreferredBidNoticeAmountRangeDeserializer::class)
     val preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange? = null,
-    val representative: Boolean,
+    val representative: Boolean? = null,
     @field:Size(max = 30)
     val positionName: String?,
     val conflictChoice: CompanyRegistrationConflictChoice? = null,
@@ -34,6 +34,9 @@ data class CreateCompanyRegistrationRequest(
     val manualProfile: CompanyRegistrationManualProfileRequest? = null,
     /** 신규 회사의 전체 보유 업종. 생략하면 기존 수집 결과를 적용한다. */
     val industryCodes: List<String?>? = null,
+    /** 현재 회사 인증을 명시할 때만 보내며, 대표 여부와 직급은 보내지 않는다. */
+    @field:Positive
+    val verifyCurrentCompanyId: Long? = null,
 ) {
     override fun toString(): String =
         "CreateCompanyRegistrationRequest(proposalId=$proposalId, documentId=$documentId, " +
