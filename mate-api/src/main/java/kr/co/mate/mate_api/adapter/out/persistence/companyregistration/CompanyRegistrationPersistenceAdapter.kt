@@ -352,8 +352,9 @@ class CompanyRegistrationPersistenceAdapter(
                     )
             ) {
                 is ExistingUnverifiedCompanyLockResult.Ready -> locked.company
-                ExistingUnverifiedCompanyLockResult.PermissionDenied ->
-                    abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+                ExistingUnverifiedCompanyLockResult.MembershipMissing,
+                ExistingUnverifiedCompanyLockResult.PermissionDenied,
+                -> abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
                 ExistingUnverifiedCompanyLockResult.StateConflict ->
                     abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict)
             }
@@ -534,6 +535,13 @@ class CompanyRegistrationPersistenceAdapter(
                         )
                 ) {
                     is ExistingUnverifiedCompanyLockResult.Ready -> RegistrationPlan.ReuseAsMember(locked.company)
+                    ExistingUnverifiedCompanyLockResult.MembershipMissing -> {
+                        // 현재 회사 인증은 요청에서 지정한 소속이 잠금 시점에도 유지되어야 한다.
+                        if (position is CompanyRegistrationPosition.KeepCurrent) {
+                            abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+                        }
+                        abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+                    }
                     ExistingUnverifiedCompanyLockResult.PermissionDenied ->
                         abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
                     ExistingUnverifiedCompanyLockResult.StateConflict ->
