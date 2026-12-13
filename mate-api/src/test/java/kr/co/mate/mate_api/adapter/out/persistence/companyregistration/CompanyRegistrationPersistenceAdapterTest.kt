@@ -960,6 +960,49 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `현재 회사 인증에서 기존 업종과 합쳐 활성 101개가 되면 전부 보존하고 중복을 빼고 100개면 허용한다`() {
+        val fixture = prepareNumberRegistration("industry-limit@example.invalid")
+        val extra = (1..99).map { "TEST-CAP-$it" }
+        jdbcTemplate.update(
+            "INSERT INTO industries (code, name, is_active) SELECT 'TEST-CAP-'||n, '검증업종'||n, TRUE FROM generate_series(1, 99) n",
+        )
+        val initial = CompanyRegistrationIndustries.of("4992", extra + "4992")
+        val company =
+            unverifiedPort.register(unverifiedCommand(fixture).copy(industries = initial))
+                as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal = insertAcceptedProposal("unused@example.invalid", withConnection = false, existingAccountId = fixture.accountId)
+        val request =
+            verifiedUseCaseCommand(
+                proposal,
+                primary = "4992",
+                industries = listOf("4992", "4991"),
+                conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+            )
+
+        fun activeCodes() = requireNotNull(bidNoticeFilterSourceQueryPort.findActive(company.companyId)).industryCodes
+
+        val before = activeCodes()
+        assertThat(before).hasSize(100).contains("4992").doesNotContain("4991")
+        val primary = selectedRepresentativeIndustryId(company.companyId)
+        val onlyPrimary = verifiedUseCaseCommand(proposal, conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING)
+        for (invalid in listOf(request, onlyPrimary)) {
+            assertThatThrownBy { verifiedUseCase.register(invalid) }
+                .isInstanceOfSatisfying(MateException::class.java) {
+                    assertThat(it.errorCode.code).isEqualTo("COMPANY_REGISTRATION_INDUSTRY_LIMIT_EXCEEDED")
+                }
+            assertThat(activeCodes()).isEqualTo(before)
+            assertThat(selectedRepresentativeIndustryId(company.companyId)).isEqualTo(primary)
+            assertThat(versionStatus(proposal.versionId)).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
+            assertThat(count("company_registration_requests")).isZero()
+        }
+
+        jdbcTemplate.update("UPDATE industries SET is_active=FALSE WHERE code='TEST-CAP-1'")
+        assertThat(verifiedUseCase.register(request).companyId).isEqualTo(company.companyId)
+        assertThat(activeCodes()).hasSize(100).isEqualTo(before - "TEST-CAP-1" + "4991")
+        assertThat(selectedRepresentativeIndustryId(company.companyId)).isEqualTo(primary)
+    }
+
+    @Test
     fun `현재 회사 인증에서 정보 수정 권한이 사라지면 업종 목록을 거절하고 목록 없는 요청은 허용한다`() {
         val fixture = prepareNumberRegistration("current-permissions@example.invalid")
         val secondary = insertIndustry("1440", "토공사업")
@@ -4199,7 +4242,7 @@ class CompanyRegistrationPersistenceAdapterTest {
     private fun cleanFixtures() {
         jdbcTemplate.execute("TRUNCATE TABLE accounts, companies, business_identities CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE procurement_company_report_snapshots CASCADE")
-        jdbcTemplate.update("DELETE FROM industries WHERE code IN ('1440')")
+        jdbcTemplate.update("DELETE FROM industries WHERE code IN ('1440') OR code LIKE 'TEST-CAP-%'")
         jdbcTemplate.update(
             "UPDATE industries SET is_active=TRUE, deleted_at=NULL WHERE code IN (${V55_ANCHOR_CODES.joinToString { "?" }})",
             *V55_ANCHOR_CODES.toTypedArray(),

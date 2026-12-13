@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.CurrentCompa
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindCompanyRegistrationConflictQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindOwnedCompanyRegistrationProposalQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.SignupRegisteredIndustryReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistration.VerifiedCompanyRegistrationQueryPort
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
@@ -219,6 +220,24 @@ class GetCompanyRegistrationProposalServiceTest {
         assertThat(conflict.allowedChoices).containsExactly(CompanyRegistrationConflictChoice.REUSE_EXISTING)
         assertThat(conflict.currentCompanyIndustrySelectionAllowed).isFalse()
         verify(reportQueryPort, never()).findCurrentCompanyIndustries(ACCOUNT_ID, 77L, IDENTITY.businessNumber)
+    }
+
+    @Test
+    fun `현재 회사 인증에 쓸 회사 업종 자료가 없으면 본인의 가입 조회 업종을 반환한다`() {
+        val current = currentCompanyContext("1234567891").copy(canEditCompanyInformation = true)
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(PRIMARY_INDUSTRY))
+        `when`(currentCompanyContextQueryPort.find(ACCOUNT_ID)).thenReturn(current)
+        `when`(conflictQueryPort.find(FindCompanyRegistrationConflictQuery(ACCOUNT_ID, current.businessNumber)))
+            .thenReturn(CompanyRegistrationConflictReadModel(77L, "현재 미인증 회사", 77L, true))
+        `when`(reportQueryPort.findCurrentCompanyIndustries(ACCOUNT_ID, current.companyId, current.businessNumber))
+            .thenReturn(emptyList())
+        `when`(reportQueryPort.findRegisteredIndustries(ACCOUNT_ID, current.businessNumber))
+            .thenReturn(listOf(SignupRegisteredIndustryReadModel(91L, "1440", "토공사업")))
+
+        val result = service.get(INPUT)
+
+        assertThat(requireNotNull(result.conflict).currentCompanyIndustrySelectionAllowed).isTrue()
+        assertThat(result.companyProfile.registeredIndustries.map { it.code }).containsExactly("1440")
     }
 
     @Test

@@ -32,7 +32,7 @@ data class CreateCompanyRegistrationRequest(
     val businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
     @field:Valid
     val manualProfile: CompanyRegistrationManualProfileRequest? = null,
-    /** 새 회사는 전체 목록을, 기존 회사 인증은 주력과 추가할 업종을 받는다. 기존 보유 업종은 유지한다. */
+    /** 새 회사는 전체 목록을 받는다. 기존 회사 인증은 보유 업종을 유지하고 주력과 추가 업종을 합쳐 활성 업종을 최대 100개까지 허용한다. */
     val industryCodes: List<String?>? = null,
 ) {
     override fun toString(): String =

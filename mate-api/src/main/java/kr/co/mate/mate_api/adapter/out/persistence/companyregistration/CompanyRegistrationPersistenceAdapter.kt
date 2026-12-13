@@ -31,6 +31,7 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseSummary
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
+import kr.co.mate.mate_api.domain.companyprofile.CompanyBasicInformationEdit
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolution
@@ -53,6 +54,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_REGISTRATIO
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_PERMISSIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_POSITIONS
@@ -636,6 +638,28 @@ class CompanyRegistrationPersistenceAdapter(
         }
     }
 
+    /** 회사 잠금 아래에서 개인 공고 필터에 반영할 기존 활성 업종과 이번에 확정할 업종을 중복 없이 센다. */
+    private fun DSLContext.validateResultingIndustryCount(
+        companyId: Long,
+        selectedIndustry: ResolvedPrimaryIndustry,
+    ) {
+        val existingIds =
+            select(INDUSTRIES.ID)
+                .from(COMPANY_INDUSTRIES)
+                .join(INDUSTRIES)
+                .on(INDUSTRIES.ID.eq(COMPANY_INDUSTRIES.INDUSTRY_ID))
+                .where(COMPANY_INDUSTRIES.COMPANY_ID.eq(companyId))
+                .and(COMPANY_INDUSTRIES.DELETED_AT.isNull)
+                .and(INDUSTRIES.IS_ACTIVE.isTrue)
+                .and(INDUSTRIES.DELETED_AT.isNull)
+                .and(INDUSTRIES.CODE.isNotNull)
+                .fetchSet(INDUSTRIES.ID)
+        val selectedIds = selectedIndustry.selectedIds ?: setOf(selectedIndustry.industryId)
+        if ((existingIds + selectedIds).size > CompanyBasicInformationEdit.MAX_INDUSTRY_CODES) {
+            abort(CompanyRegistrationPersistenceOutcome.IndustryLimitExceeded)
+        }
+    }
+
     /** 현재 미인증 회사의 적격 구성원이 자신의 회사 ID·소속·권한을 보존한 채 인증한다. */
     private fun DSLContext.convertExistingCompanyResult(
         command: RegisterVerifiedCompanyPersistenceCommand,
@@ -648,6 +672,7 @@ class CompanyRegistrationPersistenceAdapter(
         registeredAt: OffsetDateTime,
         companyId: Long = existingMembership.companyId,
     ): RegistrationWriteResult {
+        validateResultingIndustryCount(companyId, selectedIndustry)
         val verified =
             unverifiedCompanyVerificationWriter.verify(
                 tx = this,

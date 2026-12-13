@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
@@ -174,6 +175,19 @@ class CompanyRegistrationControllerTest {
                     .content(REQUEST),
             ).andExpect(status().isConflict)
             .andExpect(jsonPath("$.code").value(AccountBusinessConnectionErrorCode.COMPANY_ALREADY_VERIFIED.code))
+    }
+
+    @Test
+    fun `현재 회사 인증에서 업종 합계가 100개를 넘으면 전용 400 오류를 반환한다`() {
+        givenAuthentication()
+        doAnswer { throw MateException(CompanyRegistrationErrorCode.INDUSTRY_LIMIT_EXCEEDED) }
+            .`when`(registerUseCase)
+            .register(anyRegisterCommand())
+
+        mockMvc
+            .perform(authorizedPost(REQUEST))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("COMPANY_REGISTRATION_INDUSTRY_LIMIT_EXCEEDED"))
     }
 
     @Test
