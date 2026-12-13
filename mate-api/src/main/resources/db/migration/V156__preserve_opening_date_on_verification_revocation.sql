@@ -40,4 +40,4 @@ ALTER TABLE companies
                     )
                 )
             )
-        );
+        ) NOT VALID;

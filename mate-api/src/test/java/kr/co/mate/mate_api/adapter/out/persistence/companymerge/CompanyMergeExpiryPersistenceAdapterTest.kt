@@ -116,6 +116,7 @@ class CompanyMergeExpiryPersistenceAdapterTest {
     @Test
     fun `신청하지 않은 회사는 기한에 즉시 닫고 문서 정리와 job과 알림을 한 번만 예약한다`() {
         val fixture = insertFixture("REVIEW_PENDING", NOW, reviewRequested = false, document = true, invitation = true)
+        jdbc.update("UPDATE companies SET opening_date=DATE '2020-01-02' WHERE id=?", fixture.sourceCompanyId)
 
         assertThat(expiry.expireNext(NOW)).isTrue()
         assertThat(expiry.expireNext(NOW)).isFalse()
@@ -130,11 +131,12 @@ class CompanyMergeExpiryPersistenceAdapterTest {
             "detail_address",
             "employee_scale",
             "established_year",
+            "opening_date",
             "website",
             "phone",
             "region_id",
             "preferred_bid_notice_amount_range",
-        ).forEach { assertThat(company[it]).isNull() }
+        ).forEach { assertThat(company[it]).`as`(it).isNull() }
         assertThat(company["company_name"]).isEqualTo("원본 회사")
         assertThat(company["business_number"]).isEqualTo(BUSINESS_NUMBER)
         assertThat(

@@ -179,6 +179,40 @@ class CompanyDocumentDeletionPersistenceAdapterTest {
     }
 
     @Test
+    fun `영구 삭제한 서류는 회사가 잠겨 있어도 NOT_FOUND다`() {
+        val fixture = attachedFixture("purged")
+        val admin = insertAccount("purged-admin")
+        insertMembership(admin, fixture.companyId, "ADMIN", "ACTIVE", fixture.ownerId)
+        val command = DeleteCompanyDocumentPersistenceCommand(admin, fixture.document.documentId)
+        val deletedAt = NOW.plusDays(1)
+        val purgeAfter = deletedAt.plusDays(30)
+        jdbc.update(
+            """
+            UPDATE company_documents
+            SET status='PURGED', current_version_id=NULL, replacement_candidate_version_id=NULL,
+                deleted_at=?, purge_after=?, purged_at=?, updated_at=?
+            WHERE id=?
+            """.trimIndent(),
+            deletedAt,
+            purgeAfter,
+            purgeAfter,
+            purgeAfter,
+            command.documentId,
+        )
+
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            TransactionTemplate(transactionManager).executeWithoutResult {
+                jdbc.queryForMap("SELECT id FROM companies WHERE id=? FOR UPDATE", fixture.companyId)
+                val deletion = executor.submit<CompanyDocumentDeletionOutcome> { deletionPort.delete(command) }
+                assertThat(deletion.get(10, TimeUnit.SECONDS)).isEqualTo(CompanyDocumentDeletionOutcome.NotFound)
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun `교체 승인이 서류를 잠근 동안 삭제가 회사와 사업자 잠금을 선점하지 않는다`() {
         val (fixture, admin) = verifiedFixture()
         createCandidate(fixture.document, admin)

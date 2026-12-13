@@ -42,6 +42,7 @@ class CompanyDocumentDeletionPersistenceAdapter(
                             COMPANY_DOCUMENTS.PURGE_AFTER,
                         ).from(COMPANY_DOCUMENTS)
                         .where(COMPANY_DOCUMENTS.ID.eq(command.documentId))
+                        .and(COMPANY_DOCUMENTS.STATUS.`in`(ACTIVE_STATUS, DELETED_STATUS))
                         .and(deletionAuthorization(command.accountId))
                         .forUpdate()
                         .fetchOne()

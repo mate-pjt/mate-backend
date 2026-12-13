@@ -22,7 +22,9 @@ data class UpdateCompanyBasicInformationRequest
         @param:JsonProperty(value = "address", required = true)
         val address: UpdateCompanyBasicInformationAddressRequest?,
         @field:Schema(
-            description = "사업자 개업일(yyyy-MM-dd). null이면 비움. 인증 회사는 null 불가, 인증 전 회사는 null만 가능",
+            description =
+                "사업자 개업일(yyyy-MM-dd). 1900-01-01부터 오늘까지. VERIFIED는 날짜 필수, " +
+                    "UNVERIFIED는 null만 허용하며 기존 날짜는 유지합니다. LEGACY는 null로 비울 수 있습니다.",
             nullable = true,
             requiredMode = Schema.RequiredMode.REQUIRED,
         )
