@@ -170,7 +170,8 @@ class CompanyConstructionCapabilityQueryPersistenceAdapter(
             assessmentSubjectName = required(record.get("assessment_subject_name", String::class.java), "capability 표시명이 없습니다."),
             amountKrw = required(record.get("amount_krw", BigDecimal::class.java), "capability 금액이 없습니다."),
             assessmentYear = record.get("assessment_year", JavaShort::class.java)?.toInt(),
-            representativeLicense = record.get("representative_license", Boolean::class.java),
+            // 원시 boolean으로 읽으면 미확인(null)이 대표면허 아님(false)으로 바뀐다.
+            representativeLicense = record.get("representative_license", Boolean::class.javaObjectType),
             snapshotDate = record.get("snapshot_date", LocalDate::class.java),
             provenanceType = enumValue(record.get("provenance_type", String::class.java), "capability 출처가 올바르지 않습니다."),
         )
