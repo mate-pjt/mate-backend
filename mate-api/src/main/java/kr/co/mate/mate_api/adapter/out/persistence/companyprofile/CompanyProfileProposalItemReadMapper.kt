@@ -41,6 +41,7 @@ class CompanyProfileProposalItemReadMapper {
             target = target(record, fieldType, aliases),
             beforeValue = proposalValue(record, fieldType, action, true, aliases),
             afterValue = proposalValue(record, fieldType, action, false, aliases),
+            expectedTargetVersion = required(record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.EXPECTED_TARGET_VERSION]),
             currentTargetVersion = currentVersion(record, fieldType),
             currentValue = currentValue(record, fieldType, aliases),
             decidedAt = record[COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.DECIDED_AT],

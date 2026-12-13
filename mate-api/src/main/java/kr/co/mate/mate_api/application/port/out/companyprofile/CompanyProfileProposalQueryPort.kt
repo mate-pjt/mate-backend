@@ -64,6 +64,8 @@ data class CompanyProfileProposalItemReadModel(
     val target: CompanyProfileProposalTargetReadModel,
     val beforeValue: CompanyProfileProposalValueReadModel?,
     val afterValue: CompanyProfileProposalValueReadModel?,
+    /** 제안을 만들거나 한 값만 반영했을 때 기준이 된 대상 버전이다. */
+    val expectedTargetVersion: Long,
     val currentTargetVersion: Long,
     val currentValue: CompanyProfileProposalValueReadModel?,
     val decidedAt: OffsetDateTime?,
