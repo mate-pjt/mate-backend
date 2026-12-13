@@ -13,7 +13,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.testcontainers.junit.jupiter.Testcontainers
 import java.time.OffsetDateTime
 
-/** V103의 재공고 이력, 사건 원장 참조와 공고 알림 종류 확장을 검증한다. */
+/** V103의 재공고 이력과 최신 취소 사건의 참조·알림 종류 제약을 검증한다. */
 @Testcontainers
 class BidNoticeAlertEventMigrationTest {
     private lateinit var jdbc: JdbcTemplate
@@ -24,7 +24,7 @@ class BidNoticeAlertEventMigrationTest {
         server.resetMigrationDatabase(102)
         val postgres = server.container
         jdbc = JdbcTemplate(DriverManagerDataSource(postgres.jdbcUrl, postgres.username, postgres.password))
-        migrateToV103()
+        migrateTo(MigrationVersion.fromVersion("103"))
     }
 
     @Test
@@ -107,6 +107,33 @@ class BidNoticeAlertEventMigrationTest {
     }
 
     @Test
+    fun `최신 취소 사건은 해당 공고만 참조하고 개찰 결과는 참조하지 않는다`() {
+        migrateTo(MigrationVersion.LATEST)
+        val validated =
+            jdbc.queryForList(
+                """
+                SELECT conname FROM pg_constraint
+                WHERE conrelid = 'bid_notice_alert_events'::regclass AND contype = 'c' AND convalidated
+                """.trimIndent(),
+                String::class.java,
+            )
+        assertThat(validated).contains("chk_bn_alert_event_type", "chk_bn_alert_event_references")
+
+        val noticeId = insertBidNotice("CANCELLED")
+        val otherId = insertBidNotice("OTHER")
+        val resultId = insertBidResult(noticeId)
+        assertThat(insertEvent("CANCELLED", noticeId, noticeId, null, "cancelled")).isEqualTo(1)
+        assertThatThrownBy {
+            insertEvent("CANCELLED", noticeId, otherId, null, "cancelled-other")
+        }.isInstanceOf(DataIntegrityViolationException::class.java)
+            .hasMessageContaining("chk_bn_alert_event_references")
+        assertThatThrownBy {
+            insertEvent("CANCELLED", noticeId, noticeId, resultId, "cancelled-result")
+        }.isInstanceOf(DataIntegrityViolationException::class.java)
+            .hasMessageContaining("chk_bn_alert_event_references")
+    }
+
+    @Test
     fun `V103 does not create events for existing corrected notices or opened results`() {
         SharedPostgresTestServers.migration.resetMigrationDatabase(102)
         val noticeId = insertBidNotice("PREEXISTING")
@@ -117,7 +144,7 @@ class BidNoticeAlertEventMigrationTest {
         )
         insertBidResult(noticeId)
 
-        migrateToV103()
+        migrateTo(MigrationVersion.fromVersion("103"))
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bid_notice_alert_events", Int::class.java)).isZero()
         assertThat(
@@ -229,12 +256,12 @@ class BidNoticeAlertEventMigrationTest {
             ),
         )
 
-    private fun migrateToV103() {
+    private fun migrateTo(version: MigrationVersion) {
         Flyway
             .configure()
             .dataSource(jdbc.dataSource)
             .locations("classpath:db/migration")
-            .target(MigrationVersion.fromVersion("103"))
+            .target(version)
             .load()
             .migrate()
     }

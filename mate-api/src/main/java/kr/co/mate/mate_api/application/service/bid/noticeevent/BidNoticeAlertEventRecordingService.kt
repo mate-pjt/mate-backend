@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigInteger
+import java.time.Duration
 import java.time.OffsetDateTime
 
 /** 실제 반영된 공고만 정정·취소 사건으로 인정하고, 원문 식별자를 우선해 재공고 관계와 사건을 결정한다. */
@@ -93,13 +94,21 @@ class BidNoticeAlertEventRecordingService(
     ): List<BidNoticeAlertEventRecord> =
         appliedCommands.mapNotNull { command ->
             val changedAt = command.noticeChangedAt ?: return@mapNotNull null
-            if (changedAt.isAfter(detectedAt)) return@mapNotNull null
             val type =
                 when (command.status) {
                     BidNoticeStatus.MODIFIED -> BidNoticeAlertEventType.CORRECTED
                     BidNoticeStatus.CANCELLED -> BidNoticeAlertEventType.CANCELLED
                     BidNoticeStatus.NORMAL, BidNoticeStatus.REBID -> return@mapNotNull null
                 }
+            // 변경 시각이 발견 시각보다 늦으면 원장에 저장할 수 없다. 같은 원문을 다시 수집해도 사건이 생기지 않아 제외 근거를 남긴다.
+            if (changedAt.isAfter(detectedAt)) {
+                AppLog.warn(
+                    log,
+                    "BID_NOTICE_ALERT_FUTURE_CHANGE_SKIPPED",
+                    "noticeKey=${command.bidNtceNo}/${command.bidNtceOrd}, aheadBy=${Duration.between(detectedAt, changedAt)}",
+                )
+                return@mapNotNull null
+            }
             val target = checkNotNull(targetsByKey[command.key])
             event(
                 type = type,
