@@ -42,7 +42,7 @@ class RegisterVerifiedCompanyCommand(
     val businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
     /** 공개 실적 조회 실패로 직접 입력한 값. null이면 수기 값을 저장하지 않는다. */
     val manualProfile: CompanyRegistrationManualProfile? = null,
-    /** 신규 회사의 전체 보유 업종. 생략하면 기존 수집 결과를 적용한다. */
+    /** 새 회사는 전체 목록을 받는다. 기존 회사 인증은 보유 업종을 유지하고 주력과 추가 업종을 합쳐 활성 업종을 최대 100개까지 허용한다. */
     val industryCodes: List<String?>? = null,
     val verifyCurrentCompanyId: Long? = null,
 ) {

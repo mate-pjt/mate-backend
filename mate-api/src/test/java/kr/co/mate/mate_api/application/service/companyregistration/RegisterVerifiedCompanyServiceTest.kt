@@ -279,6 +279,8 @@ class RegisterVerifiedCompanyServiceTest {
                     CompanyRegistrationErrorCode.PRIMARY_INDUSTRY_MISMATCH,
                 CompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive to
                     CompanyRegistrationErrorCode.PRIMARY_INDUSTRY_NOT_AVAILABLE,
+                CompanyRegistrationPersistenceOutcome.IndustryLimitExceeded to
+                    CompanyRegistrationErrorCode.INDUSTRY_LIMIT_EXCEEDED,
                 CompanyRegistrationPersistenceOutcome.IdempotencyConflict to
                     CompanyRegistrationErrorCode.IDEMPOTENCY_CONFLICT,
                 CompanyRegistrationPersistenceOutcome.ConflictChoiceRequired to

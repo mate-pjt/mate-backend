@@ -144,6 +144,8 @@ class RegisterVerifiedCompanyService(
                 fail(CompanyRegistrationErrorCode.PRIMARY_INDUSTRY_MISMATCH)
             CompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive ->
                 fail(CompanyRegistrationErrorCode.PRIMARY_INDUSTRY_NOT_AVAILABLE)
+            CompanyRegistrationPersistenceOutcome.IndustryLimitExceeded ->
+                fail(CompanyRegistrationErrorCode.INDUSTRY_LIMIT_EXCEEDED)
             CompanyRegistrationPersistenceOutcome.IdempotencyConflict ->
                 fail(CompanyRegistrationErrorCode.IDEMPOTENCY_CONFLICT)
         }

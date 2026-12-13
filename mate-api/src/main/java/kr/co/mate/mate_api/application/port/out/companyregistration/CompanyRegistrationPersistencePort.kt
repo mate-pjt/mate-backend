@@ -114,6 +114,8 @@ sealed interface CompanyRegistrationPersistenceOutcome {
 
     data object PrimaryIndustryNotActive : CompanyRegistrationPersistenceOutcome
 
+    data object IndustryLimitExceeded : CompanyRegistrationPersistenceOutcome
+
     data object IdempotencyConflict : CompanyRegistrationPersistenceOutcome
 
     data object StateConflict : CompanyRegistrationPersistenceOutcome
