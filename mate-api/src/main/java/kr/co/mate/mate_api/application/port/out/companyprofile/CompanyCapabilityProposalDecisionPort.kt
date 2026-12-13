@@ -41,6 +41,8 @@ sealed interface CompanyCapabilityProposalAcceptPreparation {
         val sourceObservationId: Long?,
         val sourceSnapshotDate: LocalDate,
         val existing: Boolean,
+        /** 대표면허만 먼저 수락하면 현재 평가액과 그 근거는 바꾸지 않고 면허 이력에만 새 보고서를 연결한다. */
+        val amountDeferred: Boolean = false,
     ) : CompanyCapabilityProposalAcceptPreparation
 
     data object TargetConflict : CompanyCapabilityProposalAcceptPreparation

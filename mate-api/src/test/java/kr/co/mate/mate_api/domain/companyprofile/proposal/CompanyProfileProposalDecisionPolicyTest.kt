@@ -2,11 +2,41 @@ package kr.co.mate.mate_api.domain.companyprofile.proposal
 
 import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryRepresentativeStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileChangeAction
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
+import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import java.math.BigDecimal
 import java.util.UUID
 
 class CompanyProfileProposalDecisionPolicyTest {
+    @Test
+    fun `시공능력의 두 값이 바뀐 대기 중인 수정 항목만 나눠 수락할 수 있다`() {
+        fun selectable(
+            action: CompanyProfileChangeAction = CompanyProfileChangeAction.UPDATE,
+            status: CompanyProfileProposalItemStatus = CompanyProfileProposalItemStatus.PENDING,
+            amount: String = "200",
+            license: Boolean? = true,
+        ) = CompanyProfileProposalDecisionPolicy.canSelectCapabilityFields(
+            CompanyProfileProposalFieldType.CAPABILITY_AMOUNT,
+            action,
+            status,
+            BigDecimal("100"),
+            BigDecimal(amount),
+            false,
+            license,
+        )
+
+        assertThat(selectable()).isTrue()
+        assertThat(selectable(license = null)).isTrue()
+        assertThat(selectable(amount = "100.0")).isFalse()
+        assertThat(selectable(license = false)).isFalse()
+        assertThat(selectable(action = CompanyProfileChangeAction.ADD)).isFalse()
+        assertThat(selectable(action = CompanyProfileChangeAction.REMOVE)).isFalse()
+        assertThat(selectable(status = CompanyProfileProposalItemStatus.ACCEPTED)).isFalse()
+        assertThat(selectable(status = CompanyProfileProposalItemStatus.REJECTED)).isFalse()
+    }
+
     @Test
     fun `membership ADD 후 같은 target SELECTED는 유효하다`() {
         val changes =
