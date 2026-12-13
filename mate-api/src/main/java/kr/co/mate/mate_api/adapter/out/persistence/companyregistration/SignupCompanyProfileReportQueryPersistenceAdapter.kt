@@ -63,7 +63,7 @@ class SignupCompanyProfileReportQueryPersistenceAdapter(
                 .on(steps.RUN_ID.eq(runs.ID))
                 .where(completedSignup(accountId, businessNumber))
                 .and(steps.STEP_TYPE.`in`("G2B_CAPABILITY_REPORT", "PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE"))
-                .and(steps.STATUS.eq("PERMANENT_FAILURE")),
+                .and(steps.STATUS.`in`("PERMANENT_FAILURE", "IDENTITY_MISMATCH")),
         )
 
     override fun findRegisteredIndustries(
