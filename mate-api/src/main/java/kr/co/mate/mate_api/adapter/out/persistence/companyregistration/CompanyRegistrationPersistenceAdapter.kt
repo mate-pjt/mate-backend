@@ -38,6 +38,8 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflic
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolutionFailure
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolutionPolicy
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPosition
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryRequirement
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustrySource
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationRequestDigestPolicy
@@ -288,6 +290,13 @@ class CompanyRegistrationPersistenceAdapter(
         targetBusinessNumber: BusinessNumber,
     ): CorrectionRegistrationPreflight? {
         val current = tx.findCurrentRegistrationCompany(command.accountId)
+        val position = command.positionSelection
+        if (
+            position is CompanyRegistrationPosition.KeepCurrent &&
+            (current?.companyId != position.companyId || current.businessNumber != targetBusinessNumber)
+        ) {
+            abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+        }
         if (current?.verificationStatus == VERIFIED_COMPANY_STATUS) {
             abort(CompanyRegistrationPersistenceOutcome.AccountAlreadyHasCompany)
         }
@@ -350,8 +359,9 @@ class CompanyRegistrationPersistenceAdapter(
                     )
             ) {
                 is ExistingUnverifiedCompanyLockResult.Ready -> locked.company
-                ExistingUnverifiedCompanyLockResult.PermissionDenied ->
-                    abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+                ExistingUnverifiedCompanyLockResult.MembershipMissing,
+                ExistingUnverifiedCompanyLockResult.PermissionDenied,
+                -> abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
                 ExistingUnverifiedCompanyLockResult.StateConflict ->
                     abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict)
             }
@@ -504,6 +514,14 @@ class CompanyRegistrationPersistenceAdapter(
                 activeMembershipCompanyId = conflictFactReader.findActiveMembershipCompanyId(tx, command.accountId),
                 choice = command.conflictChoice,
             )
+        // 조회 후 소속이 바뀌면 REUSE_EXISTING이 외부인의 통합 제안으로 해석될 수 있다.
+        val position = command.positionSelection
+        if (
+            position is CompanyRegistrationPosition.KeepCurrent &&
+            resolution != CompanyRegistrationConflictResolution.ReuseAsMember(position.companyId)
+        ) {
+            abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+        }
         return when (resolution) {
             is CompanyRegistrationConflictResolution.CreateVerified -> {
                 resolution.sourceCompanyId?.let { sourceCompanyId ->
@@ -524,6 +542,13 @@ class CompanyRegistrationPersistenceAdapter(
                         )
                 ) {
                     is ExistingUnverifiedCompanyLockResult.Ready -> RegistrationPlan.ReuseAsMember(locked.company)
+                    ExistingUnverifiedCompanyLockResult.MembershipMissing -> {
+                        // 현재 회사 인증은 요청에서 지정한 소속이 잠금 시점에도 유지되어야 한다.
+                        if (position is CompanyRegistrationPosition.KeepCurrent) {
+                            abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+                        }
+                        abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+                    }
                     ExistingUnverifiedCompanyLockResult.PermissionDenied ->
                         abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
                     ExistingUnverifiedCompanyLockResult.StateConflict ->
@@ -558,13 +583,16 @@ class CompanyRegistrationPersistenceAdapter(
         proposeMerge: Boolean,
         registeredAt: OffsetDateTime,
     ): RegistrationWriteResult {
+        val selected =
+            command.positionSelection as? CompanyRegistrationPositionSelection
+                ?: abort(CompanyRegistrationPersistenceOutcome.StateConflict)
         val companyId = insertVerifiedCompany(command, identity, confirmedProfile, regionId, registeredAt)
         val membership =
             initialMembershipWriter.insert(
                 tx = this,
                 accountId = command.accountId,
                 companyId = companyId,
-                positionSelection = command.positionSelection,
+                positionSelection = selected,
                 now = registeredAt,
             )
         if (lockedPromotion == null) {
@@ -744,7 +772,8 @@ class CompanyRegistrationPersistenceAdapter(
         }
         val storedDigest = request[COMPANY_REGISTRATION_REQUESTS.REQUEST_DIGEST]?.trim() ?: return false
         if (storedDigest == command.requestDigest.value) return true
-        // rollout 이전 digest에는 번호 정정 선택과 수기 값이 없었으므로, 둘 중 하나라도 있으면 같은 요청일 수 없다.
+        // 예전 등록 요청은 항상 직급을 직접 선택했고 번호 정정, 수기 값과 업종 목록은 없었다.
+        if (command.positionSelection !is CompanyRegistrationPositionSelection) return false
         if (command.businessNumberCorrectionChoice != null || command.manualProfileIncluded || command.industries != null) return false
 
         val companyId = request[COMPANY_REGISTRATION_REQUESTS.COMPANY_ID] ?: return false

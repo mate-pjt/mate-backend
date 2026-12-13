@@ -15,6 +15,8 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflic
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualCapability
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPosition
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
@@ -126,10 +128,63 @@ class RegisterVerifiedCompanyServiceTest {
         assertThat(result.membershipId).isEqualTo(22L)
         assertThat(result.role).isEqualTo(CompanyRole.ADMIN)
         assertThat(result.documentStatus).isEqualTo(CompanyDocumentVersionStatus.VERIFIED)
-        assertThat(saved.positionSelection.representative).isTrue()
-        assertThat(saved.positionSelection.positionName.value).isEqualTo("대표자")
+        assertThat(saved.positionSelection).isEqualTo(CompanyRegistrationPositionSelection(true, CompanyPositionName.representative()))
         assertThat(saved.conflictProtectionDueAt).isNull()
         assertThat(saved.businessNumberCorrectionChoice).isNull()
+    }
+
+    @Test
+    fun `현재 회사 인증은 회사 번호와 직급 유지 의도를 요청 비교에 반영한다`() {
+        `when`(persistence.register(anyPersistenceCommand())).thenReturn(CompanyRegistrationPersistenceOutcome.StateConflict)
+        val reuse = CompanyRegistrationConflictChoice.REUSE_EXISTING
+        val requests =
+            listOf(
+                command(representative = null, conflictChoice = reuse, verifyCurrentCompanyId = 11),
+                command(representative = null, conflictChoice = reuse, verifyCurrentCompanyId = 12),
+                command(representative = true, conflictChoice = reuse),
+            )
+        requests.forEach { request ->
+            assertThatThrownBy { service.register(request) }.isInstanceOf(MateException::class.java)
+        }
+
+        val captor = ArgumentCaptor.forClass(RegisterVerifiedCompanyPersistenceCommand::class.java)
+        verify(persistence, org.mockito.Mockito.times(3)).register(captor.capture() ?: placeholder())
+        assertThat(captor.allValues.first().positionSelection).isEqualTo(CompanyRegistrationPosition.KeepCurrent(11))
+        assertThat(captor.allValues.map { it.requestDigest }).doesNotHaveDuplicates()
+    }
+
+    @Test
+    fun `현재 회사 인증과 직급 선택은 서로 섞거나 둘 다 생략할 수 없다`() {
+        val reuse = CompanyRegistrationConflictChoice.REUSE_EXISTING
+        val invalid =
+            listOf(
+                command(representative = null),
+                command(representative = null, conflictChoice = reuse),
+                command(representative = null, verifyCurrentCompanyId = 11),
+                command(
+                    representative = null,
+                    conflictChoice = CompanyRegistrationConflictChoice.CREATE_NEW_VERIFIED,
+                    verifyCurrentCompanyId = 11,
+                ),
+                command(representative = null, conflictChoice = reuse, verifyCurrentCompanyId = 0),
+                command(representative = false, conflictChoice = reuse, verifyCurrentCompanyId = 11),
+                command(representative = true, conflictChoice = reuse, verifyCurrentCompanyId = 11),
+                command(representative = null, positionName = "매니저", conflictChoice = reuse, verifyCurrentCompanyId = 11),
+                command(
+                    representative = null,
+                    conflictChoice = reuse,
+                    verifyCurrentCompanyId = 11,
+                    correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED,
+                ),
+            )
+
+        invalid.forEach { request ->
+            assertThatThrownBy { service.register(request) }
+                .isInstanceOfSatisfying(MateException::class.java) {
+                    assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE)
+                }
+        }
+        verifyNoInteractions(persistence)
     }
 
     @Test
@@ -284,7 +339,8 @@ class RegisterVerifiedCompanyServiceTest {
         telephoneNumber: String? = " 02-0000-0000 ",
         primaryIndustryCode: String = " 4991 ",
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange? = null,
-        representative: Boolean = true,
+        representative: Boolean? = true,
+        verifyCurrentCompanyId: Long? = null,
         positionName: String? = null,
         conflictChoice: CompanyRegistrationConflictChoice? = null,
         correctionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
@@ -301,6 +357,7 @@ class RegisterVerifiedCompanyServiceTest {
             primaryIndustryCode = primaryIndustryCode,
             preferredBidNoticeAmountRange = preferredBidNoticeAmountRange,
             representative = representative,
+            verifyCurrentCompanyId = verifyCurrentCompanyId,
             positionName = positionName,
             conflictChoice = conflictChoice,
             businessNumberCorrectionChoice = correctionChoice,

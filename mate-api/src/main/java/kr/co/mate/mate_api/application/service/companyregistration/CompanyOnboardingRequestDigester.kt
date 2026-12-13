@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusines
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustries
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPosition
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
@@ -61,7 +62,7 @@ class CompanyOnboardingRequestDigester {
         telephoneNumber: String?,
         primaryIndustryCode: CompanyRegistrationPrimaryIndustryCode,
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
-        positionSelection: CompanyRegistrationPositionSelection,
+        positionSelection: CompanyRegistrationPosition,
         conflictChoice: CompanyRegistrationConflictChoice? = null,
         businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
         manualProfile: CompanyRegistrationManualProfile? = null,
