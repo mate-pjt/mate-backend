@@ -26,6 +26,7 @@ import kr.co.mate.mate_api.domain.company.CompanyAddressRegionSelectionPolicy
 import kr.co.mate.mate_api.domain.company.enums.CompanyType
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseSummary
@@ -159,9 +160,13 @@ class CompanyRegistrationPersistenceAdapter(
                 businessNumber = previewBusinessNumber,
             )
 
-        // 기존 미인증 회사의 업종은 등록 요청으로 교체하지 않는다.
-        if (registrationPlan is RegistrationPlan.ReuseAsMember && command.industries != null) {
-            abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+        // 소속과 문서 관리 권한을 잠금 안에서 확인한 뒤, 업종을 직접 고른 경우에만 정보 편집 권한도 요구한다.
+        if (
+            registrationPlan is RegistrationPlan.ReuseAsMember &&
+            command.industries != null &&
+            CompanyPermission.COMPANY_INFORMATION_EDIT !in registrationPlan.company.permissions
+        ) {
+            abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
         }
 
         // identity 다음에 공식 제안과 문서를 잠그고 예비 확인한 사업자번호가 그대로인지 다시 검사한다.
@@ -561,12 +566,7 @@ class CompanyRegistrationPersistenceAdapter(
                 now = registeredAt,
             )
         if (lockedPromotion == null) {
-            primaryConfirmationWriter.confirm(this, companyId, selectedIndustry.industryId, command.accountId, registeredAt)
-            selectedIndustry.selectedIds?.forEach { id ->
-                if (id != selectedIndustry.industryId) {
-                    correctionSelectedIndustryMembershipWriter.addIfAbsent(this, companyId, id, command.accountId, registeredAt)
-                }
-            }
+            confirmSelectedIndustries(companyId, selectedIndustry, command.accountId, registeredAt)
         } else {
             profilePromotionCoordinator.promote(
                 tx = this,
@@ -621,6 +621,21 @@ class CompanyRegistrationPersistenceAdapter(
         )
     }
 
+    /** 기존 실적과 업종 근거를 보존하기 위해 주력만 전환하고, 선택한 다른 업종은 없을 때만 추가한다. */
+    private fun DSLContext.confirmSelectedIndustries(
+        companyId: Long,
+        selectedIndustry: ResolvedPrimaryIndustry,
+        accountId: Long,
+        registeredAt: OffsetDateTime,
+    ) {
+        primaryConfirmationWriter.confirm(this, companyId, selectedIndustry.industryId, accountId, registeredAt)
+        selectedIndustry.selectedIds?.forEach { id ->
+            if (id != selectedIndustry.industryId) {
+                correctionSelectedIndustryMembershipWriter.addIfAbsent(this, companyId, id, accountId, registeredAt)
+            }
+        }
+    }
+
     /** 현재 미인증 회사의 적격 구성원이 자신의 회사 ID·소속·권한을 보존한 채 인증한다. */
     private fun DSLContext.convertExistingCompanyResult(
         command: RegisterVerifiedCompanyPersistenceCommand,
@@ -647,7 +662,7 @@ class CompanyRegistrationPersistenceAdapter(
                 verifiedAt = registeredAt,
             )
         if (!verified) abort(CompanyRegistrationPersistenceOutcome.StateConflict)
-        primaryConfirmationWriter.confirm(this, companyId, selectedIndustry.industryId, command.accountId, registeredAt)
+        confirmSelectedIndustries(companyId, selectedIndustry, command.accountId, registeredAt)
         profilePromotionCoordinator.cancelForConversion(this, lockedConversionRuns, registeredAt)
         val membership =
             InitialCompanyAdminMembership(

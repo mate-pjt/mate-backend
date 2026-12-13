@@ -153,6 +153,8 @@ class GetCompanyRegistrationProposalServiceTest {
 
         val conflict = requireNotNull(service.get(INPUT).conflict)
 
+        assertThat(conflict.currentCompanyIndustrySelectionAllowed).isFalse()
+        verify(reportQueryPort, never()).findCurrentCompanyIndustries(ACCOUNT_ID, 91L, IDENTITY.businessNumber)
         assertThat(conflict.existingCompanyId).isEqualTo(91L)
         assertThat(conflict.existingCompanyName).isEqualTo("기존 회사")
         assertThat(conflict.allowedChoices).containsExactlyInAnyOrderElementsOf(CompanyRegistrationConflictChoice.entries)
@@ -213,8 +215,10 @@ class GetCompanyRegistrationProposalServiceTest {
         val result = service.get(INPUT)
 
         assertThat(result.businessNumberCorrection).isNull()
-        assertThat(requireNotNull(result.conflict).allowedChoices)
-            .containsExactly(CompanyRegistrationConflictChoice.REUSE_EXISTING)
+        val conflict = requireNotNull(result.conflict)
+        assertThat(conflict.allowedChoices).containsExactly(CompanyRegistrationConflictChoice.REUSE_EXISTING)
+        assertThat(conflict.currentCompanyIndustrySelectionAllowed).isFalse()
+        verify(reportQueryPort, never()).findCurrentCompanyIndustries(ACCOUNT_ID, 77L, IDENTITY.businessNumber)
     }
 
     @Test
