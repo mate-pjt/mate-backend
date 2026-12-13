@@ -152,13 +152,47 @@ class CompanyDocumentProcessingServiceTest {
                 CompanyDocumentVersionStatus.COMPANY_CONFIRMATION_REQUIRED,
                 fields = extractedFields(),
                 proposalId = proposalId,
+                proposedTelephoneNumber = " 02-0000-0000 ",
             )
 
         val result = service.get(GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID))
 
         assertThat(result.proposalId).isEqualTo(proposalId)
+        assertThat(result.proposedTelephoneNumber).isEqualTo("02-0000-0000")
+        assertThat(result.toString()).doesNotContain("02-0000-0000")
         assertThat(result.canRetry).isFalse()
         assertThat(result.extractedFields?.representativeName).isEqualTo("테스트대표")
+    }
+
+    @Test
+    fun `교체 후보와 원본 열람 불가 및 회사 확인 단계 밖에는 나라장터 번호를 반환하지 않는다`() {
+        val confirmation = CompanyDocumentVersionStatus.COMPANY_CONFIRMATION_REQUIRED
+        val command = GetCompanyDocumentProcessingCommand(ACCOUNT_ID, DOCUMENT_ID)
+
+        fun checkHidden(
+            status: CompanyDocumentVersionStatus = confirmation,
+            current: Boolean = true,
+            canViewOriginal: Boolean = true,
+            proposalId: UUID? = UUID.randomUUID(),
+            phone: String = "02-0000-0000",
+        ) {
+            persistence.snapshot =
+                snapshot(
+                    status,
+                    fields = extractedFields(),
+                    proposalId = proposalId,
+                    current = current,
+                    canViewOriginal = canViewOriginal,
+                    proposedTelephoneNumber = phone,
+                )
+            assertThat(service.get(command).proposedTelephoneNumber).isNull()
+        }
+
+        checkHidden(current = false)
+        checkHidden(canViewOriginal = false)
+        checkHidden(status = CompanyDocumentVersionStatus.VERIFIED)
+        checkHidden(proposalId = null)
+        checkHidden(phone = "   ")
     }
 
     @Test
@@ -205,6 +239,8 @@ class CompanyDocumentProcessingServiceTest {
         fields: BusinessRegistrationExtractedFields? = null,
         proposalId: UUID? = null,
         current: Boolean = true,
+        canViewOriginal: Boolean = true,
+        proposedTelephoneNumber: String? = null,
     ) = CompanyDocumentProcessingSnapshot(
         DOCUMENT_ID,
         VERSION_ID,
@@ -217,6 +253,8 @@ class CompanyDocumentProcessingServiceTest {
         NOW.minusSeconds(1),
         fields,
         current = current,
+        canViewOriginal = canViewOriginal,
+        proposedTelephoneNumber = proposedTelephoneNumber,
     )
 
     private fun CompanyDocumentProcessingSnapshot.copyWithFields(fields: BusinessRegistrationExtractedFields) =

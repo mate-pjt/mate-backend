@@ -34,7 +34,13 @@ interface CompanyProfileProposalDecisionPersistencePort {
     /** 같은 transaction의 모든 결정 write가 공유할 PostgreSQL 현재 시각을 반환한다. */
     fun currentDatabaseTime(): OffsetDateTime
 
-    /** 검증 완료된 item 결정을 expected item version CAS로 기록한다. */
+    /**
+     * 대기 중인 해당 버전의 항목만 갱신한다. 한 값만 수락하면 같은 항목의 비교 기준을 새 확정값으로 바꿔 대기시킨다.
+     *
+     * @param decisions 검증이 끝난 항목별 결정과 한 값만 수락했을 때의 실제 반영값
+     * @param accountId 항목을 최종 결정한 계정
+     * @param now 현재값과 이력에 동일하게 기록한 결정 시각
+     */
     fun applyDecisions(
         decisions: List<CompanyProfileProposalStoredDecision>,
         accountId: Long,
@@ -102,4 +108,6 @@ data class CompanyProfileProposalStoredDecision(
     val itemId: UUID,
     val expectedItemVersion: Long,
     val decision: CompanyProfileProposalDecision,
+    /** 일부만 수락했다면 남은 제안의 비교 기준이 되는 반영값, 항목 전체 결정이면 null이다. */
+    val partialCapability: CompanyCapabilityProposalAcceptPreparation.Ready? = null,
 )

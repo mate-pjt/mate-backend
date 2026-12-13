@@ -53,6 +53,7 @@ class CompanyProfileProposalResultMapperTest {
         assertThat(result.source.type).isEqualTo(CompanyProfileProposalSourceType.G2B_REPORT)
         assertThat(result.source.snapshotDate).isEqualTo(LocalDate.of(2026, 8, 14))
         val capabilityResult = result.items[0]
+        assertThat(capabilityResult.canSelectCapabilityFields).isFalse()
         assertThat(capabilityResult.target).isInstanceOf(CompanyProfileProposalTargetResult.Capability::class.java)
         assertThat(capabilityResult.beforeValue).isEqualTo(CompanyProfileProposalValueResult.Capability(BigDecimal("100"), true, 2025))
         assertThat(capabilityResult.afterValue).isEqualTo(CompanyProfileProposalValueResult.Capability(BigDecimal("200"), null, 2025))
@@ -182,6 +183,7 @@ class CompanyProfileProposalResultMapperTest {
         target = target,
         beforeValue = before,
         afterValue = after,
+        expectedTargetVersion = 2L,
         currentTargetVersion = 3L,
         currentValue = current,
         decidedAt = null,
