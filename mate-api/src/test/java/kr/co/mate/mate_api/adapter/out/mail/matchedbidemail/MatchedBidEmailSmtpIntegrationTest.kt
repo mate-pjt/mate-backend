@@ -21,6 +21,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -35,7 +36,9 @@ class MatchedBidEmailSmtpIntegrationTest {
             val observed = server.result()
             assertThat(observed.dataCompleted).isTrue()
             assertThat(observed.commands).contains("MAIL FROM:<sender@example.com>", "RCPT TO:<receiver@example.com>", "DATA")
-            assertThat(observed.mime).contains("MIME-Version: 1.0", "multipart/mixed")
+            assertThat(observed.mime)
+                .contains("MIME-Version: 1.0", "multipart/mixed", "multipart/related")
+                .contains("multipart/alternative", "Content-ID: <mate-bid-banner>")
         }
     }
 
@@ -85,6 +88,7 @@ class MatchedBidEmailSmtpIntegrationTest {
                 Email.of("sender@example.com"),
                 MatchedBidEmailOrigin("https://example.com"),
                 listOf(MatchedBidEmailCard(178, "격리 공고", BidType.GOODS, null, null, null, listOf(MatchedBidEmailClassification("1", 100)))),
+                LocalDate.of(2026, 9, 6),
             ),
             5242880,
         ).outcome

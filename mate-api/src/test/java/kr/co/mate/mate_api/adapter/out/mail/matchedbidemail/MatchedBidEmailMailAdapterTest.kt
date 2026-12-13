@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.adapter.out.mail.transport.MimeMailComposer
 import kr.co.mate.mate_api.adapter.out.mail.transport.PreparedMail
 import kr.co.mate.mate_api.adapter.out.mail.transport.SmtpMailTransport
 import kr.co.mate.mate_api.adapter.out.mail.transport.SmtpOutcomeClassifier
+import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailListing
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailMailReason
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailMailResult
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailPayload
@@ -34,12 +35,14 @@ import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
+import org.springframework.core.io.ClassPathResource
 import org.springframework.mail.MailSendException
 import org.springframework.mail.javamail.JavaMailSenderImpl
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.io.ByteArrayOutputStream
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 
 class MatchedBidEmailMailAdapterTest {
@@ -70,9 +73,41 @@ class MatchedBidEmailMailAdapterTest {
         val body = renderer.render(payload())
         assertThat(body.html).contains("공고 1건", "추천 분류 1개", "&lt;script&gt;", "&quot;", "&amp;")
         assertThat(body.html).doesNotContain("<script>", "bidClsfcNo=null")
-        assertThat(Regex("<a ").findAll(body.html).count()).isEqualTo(2)
+        assertThat(Regex("<a ").findAll(body.html).count()).isEqualTo(3)
+        assertThat(body.html)
+            .contains("href=\"https://example.com/bids\"", "href=\"https://example.com/bids/1?bidClsfcNo=%EC%A0%9C+1%2F%26%3F\"")
         assertThat(body.html).contains("href=\"https://example.com/bids/1\"")
         assertThat(body.text).contains("/bids/1?bidClsfcNo=%EC%A0%9C+1%2F%26%3F")
+    }
+
+    @Test
+    @DisplayName("발송일과 공고별 번호·지역을 표와 일반 텍스트에 같은 순서로 표시한다")
+    fun render_multipleListings_preservesDateCountsAndOrder() {
+        val original = payload()
+        val first = original.cards.single()
+        val input =
+            MatchedBidEmailPayload(
+                original.recipient,
+                original.from,
+                original.origin,
+                listOf(first, first.copy(bidNoticeId = 2, noticeName = "두 번째 공고")),
+                LocalDate.of(2026, 7, 20),
+                mapOf(
+                    2L to MatchedBidEmailListing("공고<2>-001", "충남 & 충북"),
+                    1L to MatchedBidEmailListing("R25BK01252718-000", "대전광역시"),
+                ),
+            )
+
+        val body = renderer.render(input)
+
+        assertThat(body.subject).isEqualTo("[메이트] 26년7월20일 나에게 딱 맞는 공고")
+        listOf(body.html, body.text).forEach { content ->
+            assertThat(content).contains(body.subject, "오늘의 매칭 공고", "총 2개", "맞춤공고 확인하기", "https://example.com/bids")
+            assertThat(content).containsSubsequence("R25BK01252718-000", "대전광역시", "두 번째 공고")
+        }
+        assertThat(body.html).contains("공고&lt;2&gt;-001", "충남 &amp; 충북", "cid:mate-bid-banner")
+        assertThat(body.html).doesNotContain("공고<2>", "mailto:", "src=\"https://")
+        assertThat(body.text).contains("공고<2>-001", "충남 & 충북")
     }
 
     @Test
@@ -97,10 +132,19 @@ class MatchedBidEmailMailAdapterTest {
         sent.saveChanges()
         assertThat(bytes(sent)).isEqualTo(before)
         val reparsed = MimeMessage(sent.session, before.inputStream())
-        val content = (reparsed.content as Multipart).getBodyPart(0).content as Multipart
+        val related = (reparsed.content as Multipart).getBodyPart(0).content as Multipart
+        assertThat(related.contentType).startsWith("multipart/related")
+        assertThat(related.count).isEqualTo(2)
+        val image = related.getBodyPart(1)
+        assertThat(image.disposition).isEqualTo("inline")
+        assertThat(image.getHeader("Content-ID")).containsExactly("<mate-bid-banner>")
+        assertThat(image.contentType).startsWith("image/png")
+        assertThat(image.inputStream.use { it.readBytes() }).isEqualTo(ClassPathResource("mail/matched-bid-banner.png").contentAsByteArray)
+        val content = related.getBodyPart(0).content as Multipart
+        assertThat(content.contentType).startsWith("multipart/alternative")
         assertThat(content.count).isEqualTo(2)
         assertThat(content.getBodyPart(0).content.toString()).contains("저장")
-        assertThat(content.getBodyPart(1).content.toString()).contains("&lt;script&gt;")
+        assertThat(content.getBodyPart(1).content.toString()).contains("&lt;script&gt;", "cid:mate-bid-banner")
         assertThat(adapter.send(payload(), 1)).isEqualTo(
             MatchedBidEmailMailResult(
                 MatchedBidEmailSendOutcome.PERMANENT_NOT_ACCEPTED,
@@ -154,7 +198,9 @@ class MatchedBidEmailMailAdapterTest {
                 estimatedPrice = 123456789,
                 classifications = listOf(MatchedBidEmailClassification(null, 1234567)),
             )
-        val body = renderer.render(MatchedBidEmailPayload(original.recipient, original.from, original.origin, listOf(card)))
+        val input = MatchedBidEmailPayload(original.recipient, original.from, original.origin, listOf(card), original.deliveryDate)
+        val body = renderer.render(input)
+        assertThat(body.html).containsSubsequence("공사명", "유형", "지역", "마감", "26-09-06 10:30")
         assertThat(body.html).contains("공고 전체", "공고 종류: 공사", "2026-09-06 10:30 KST", "123,456,789원", "1,234,567원")
         assertThat(body.html).contains("href=\"https://example.com/bids/1\"").doesNotContain("bidClsfcNo=", "분류: 미확인", "CONSTRUCTION")
         assertThat(card.bidEndAt).isEqualTo(Instant.parse("2026-09-06T01:30:00Z"))
@@ -170,6 +216,7 @@ class MatchedBidEmailMailAdapterTest {
                 original.from,
                 original.origin,
                 listOf(original.cards.single().copy(noticeName = "한".repeat(1024 * 1024))),
+                original.deliveryDate,
             )
         val sender = CapturingSender()
         val adapter = MatchedBidEmailMailAdapter(SmtpMailTransport(sender, classifier), renderer, MimeMailComposer(clock))
@@ -213,10 +260,12 @@ class MatchedBidEmailMailAdapterTest {
     fun send_exactMimeBoundary_submitsOnlyWithinLimit(offset: Long) {
         val input = payload()
         val body = renderer.render(input)
-        val prepared = MimeMailComposer(clock).compose(input.from.value, input.recipient.value, body.subject, body.text, body.html)
+        val prepared =
+            MimeMailComposer(clock).compose(input.from.value, input.recipient.value, body.subject, body.text, body.html, body.banner)
         // 임의 Message-ID·multipart 경계가 재생성되지 않도록 실제 작성한 MIME 한 개를 고정한다.
         val composer = mock(MimeMailComposer::class.java)
-        `when`(composer.compose(input.from.value, input.recipient.value, body.subject, body.text, body.html)).thenReturn(prepared)
+        `when`(composer.compose(input.from.value, input.recipient.value, body.subject, body.text, body.html, body.banner))
+            .thenReturn(prepared)
         val submitted = mutableListOf<PreparedMail>()
         val adapter =
             MatchedBidEmailMailAdapter(
@@ -248,7 +297,7 @@ class MatchedBidEmailMailAdapterTest {
         val input = payload()
         val body = renderer.render(input)
         val composer = mock(MimeMailComposer::class.java)
-        `when`(composer.compose(input.from.value, input.recipient.value, body.subject, body.text, body.html))
+        `when`(composer.compose(input.from.value, input.recipient.value, body.subject, body.text, body.html, body.banner))
             .thenThrow(IllegalStateException("SECRET-COMPOSITION"))
         var submissions = 0
         val adapter =
@@ -335,6 +384,7 @@ class MatchedBidEmailMailAdapterTest {
                     listOf(MatchedBidEmailClassification("제 1/&?", 100), MatchedBidEmailClassification(null, null)),
                 ),
             ),
+            LocalDate.of(2026, 9, 6),
         )
 
     private fun bytes(message: MimeMessage): ByteArray = ByteArrayOutputStream().also { message.writeTo(it) }.toByteArray()

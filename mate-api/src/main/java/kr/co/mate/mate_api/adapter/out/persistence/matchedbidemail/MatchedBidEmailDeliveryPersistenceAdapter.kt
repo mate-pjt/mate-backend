@@ -1,12 +1,15 @@
 package kr.co.mate.mate_api.adapter.out.persistence.matchedbidemail
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeParticipationRegionCurrentPublicationReader
+import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.toParticipationRegionDisplayName
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailAttempt
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailClaim
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailDatabaseLimits
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailDeliveryPort
+import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailListing
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailMailResult
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailPayload
-import kr.co.mate.mate_api.domain.matchedbidemail.MatchedBidEmailCard
+import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailVisibleCards
 import kr.co.mate.mate_api.domain.matchedbidemail.MatchedBidEmailJobStatus
 import kr.co.mate.mate_api.domain.matchedbidemail.MatchedBidEmailRetryDecision
 import kr.co.mate.mate_api.domain.matchedbidemail.MatchedBidEmailSendOutcome
@@ -33,6 +36,7 @@ class MatchedBidEmailDeliveryPersistenceAdapter(
     private val dsl: DSLContext,
     private val cards: MatchedBidEmailSnapshotSerializer,
     private val attempts: MatchedBidEmailAttemptSerializer,
+    private val regions: BidNoticeParticipationRegionCurrentPublicationReader,
 ) : MatchedBidEmailDeliveryPort {
     override fun limit(limits: MatchedBidEmailDatabaseLimits) {
         dsl.fetch(
@@ -140,17 +144,21 @@ class MatchedBidEmailDeliveryPersistenceAdapter(
                 accountId,
             )?.get("enabled", Boolean::class.java) == true
 
-    override fun visibleCards(jobId: Long): List<MatchedBidEmailCard> =
-        dsl
-            .fetch(
+    override fun visibleCards(jobId: Long): MatchedBidEmailVisibleCards {
+        val rows =
+            dsl.fetch(
                 """
-                SELECT i.bid_notice_id,i.notice_snapshot::text AS snapshot FROM account_matched_bid_email_items i
+                SELECT i.bid_notice_id,i.notice_snapshot::text AS snapshot,
+                       n.bid_ntce_no || '-' || n.bid_ntce_ord AS notice_number
+                FROM account_matched_bid_email_items i
                 JOIN bid_notice_user_publications p ON p.bid_notice_id=i.bid_notice_id
                 JOIN bid_notices n ON n.id=i.bid_notice_id AND n.deleted_at IS NULL
                 WHERE i.job_id=? ORDER BY i.bid_notice_id
                 """.trimIndent(),
                 jobId,
-            ).map { row ->
+            )
+        val visible =
+            rows.map { row ->
                 // 숨김 항목은 SQL에서 먼저 제외하고, 실제 공개 확인한 ID와 저장 내용의 링크 대상도 일치해야 한다.
                 val card = cards.readCard(row.get("snapshot", String::class.java)!!)
                 if (card.bidNoticeId != row.get("bid_notice_id", Long::class.java)) {
@@ -158,6 +166,15 @@ class MatchedBidEmailDeliveryPersistenceAdapter(
                 }
                 card
             }
+        val publications = regions.findByBidNoticeIds(visible.map { it.bidNoticeId })
+        val listings =
+            rows.associate { row ->
+                val id = row.get("bid_notice_id", Long::class.java)!!
+                val number = row.get("notice_number", String::class.java)!!
+                id to MatchedBidEmailListing(number, publications[id].toParticipationRegionDisplayName() ?: "-")
+            }
+        return MatchedBidEmailVisibleCards(visible, listings)
+    }
 
     override fun closeUnstarted(
         claim: MatchedBidEmailClaim,

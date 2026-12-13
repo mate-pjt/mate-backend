@@ -26,6 +26,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.jooq.DSLContext
 import org.jooq.conf.ParamType
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
@@ -179,6 +180,56 @@ class MatchedBidEmailDeliveryIntegrationTest {
         assertThat(
             jdbc.queryForObject("SELECT recipient_email FROM matched_bid_email_attempts WHERE job_id=?", String::class.java, alternate),
         ).isEqualTo("verified@example.com")
+    }
+
+    @Test
+    @DisplayName("재시도해도 추천과 회차 날짜를 유지하고 발송 시점의 공고번호와 참가 지역을 남긴다")
+    fun deliver_retriesAfterPublication_recordsEachListing() {
+        val job = ready()
+        val id =
+            jdbc.queryForObject(
+                "SELECT bid_notice_id FROM account_matched_bid_email_items WHERE job_id=?",
+                Long::class.java,
+                job,
+            )!!
+        jdbc.update("UPDATE bid_notices SET bid_ntce_no='R25BK01252718',bid_ntce_ord='000' WHERE id=?", id)
+        mail.outcome = MatchedBidEmailSendOutcome.TEMPORARY_NOT_ACCEPTED
+        delivery.deliver(limits())
+        val run =
+            jdbc.queryForObject(
+                "INSERT INTO nara_collection_runs(collection_run_key,collection_mode,window_start,window_end,status,started_at) VALUES (?,'MANUAL_REPAIR',now(),now(),'RUNNING',now()) RETURNING id",
+                Long::class.java,
+                UUID.randomUUID().toString(),
+            )!!
+        jdbc.update(
+            "INSERT INTO bid_notice_participation_region_publications(bid_notice_id,outcome,collection_run_id,published_at) VALUES (?,'NO_ROWS',?,now())",
+            id,
+            run,
+        )
+        clock.set(clock.instant().plusSeconds(30))
+        mail.outcome = MatchedBidEmailSendOutcome.ACCEPTED
+        delivery.deliver(limits())
+
+        assertThat(mail.calls).hasSize(2)
+        assertThat(mail.calls.map { it.deliveryDate }).containsOnly(window.deliveryDate)
+        assertThat(mail.calls.map { it.listings.getValue(id).noticeNumber }).containsOnly("R25BK01252718-000")
+        assertThat(mail.calls.map { it.listings.getValue(id).region }).containsExactly("-", "지역 제한 없음")
+        assertThat(
+            jdbc.queryForList(
+                """
+                SELECT payload_snapshot->>'deliveryDate' AS delivery_date,
+                       payload_snapshot->'listings'->?->>'noticeNumber' AS number,
+                       payload_snapshot->'listings'->?->>'region' AS region
+                FROM matched_bid_email_attempts WHERE job_id=? ORDER BY attempt_no
+                """.trimIndent(),
+                id.toString(),
+                id.toString(),
+                job,
+            ),
+        ).containsExactly(
+            mapOf("delivery_date" to "2026-09-06", "number" to "R25BK01252718-000", "region" to "-"),
+            mapOf("delivery_date" to "2026-09-06", "number" to "R25BK01252718-000", "region" to "지역 제한 없음"),
+        )
     }
 
     @Test
