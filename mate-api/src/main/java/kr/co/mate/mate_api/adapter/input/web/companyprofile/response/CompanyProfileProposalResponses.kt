@@ -69,6 +69,8 @@ data class CompanyProfileProposalItemResponse(
     val decidedAt: OffsetDateTime?,
     val invalidationReason: CompanyProfileProposalInvalidationReason? = null,
     val invalidatedAt: OffsetDateTime? = null,
+    @field:Schema(description = "평가액과 대표면허가 모두 변경되어 한 값만 먼저 수락할 수 있는지 표시합니다.")
+    val canSelectCapabilityFields: Boolean = false,
 ) {
     override fun toString(): String =
         "CompanyProfileProposalItemResponse(itemId=$itemId, version=$version, fieldType=$fieldType, status=$status, values=[REDACTED])"
@@ -170,6 +172,7 @@ private fun CompanyProfileChangeProposalItemResult.toResponse() =
         decidedAt,
         invalidationReason,
         invalidatedAt,
+        canSelectCapabilityFields,
     )
 
 private fun CompanyProfileProposalTargetResult.toResponse(): CompanyProfileProposalTargetResponse =

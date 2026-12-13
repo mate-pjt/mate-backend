@@ -25,4 +25,10 @@ data class CompanyProfileProposalItemDecisionRequest(
     @field:Schema(description = "target version이 아닌 proposal item 자체의 현재 version", example = "1")
     @field:Positive
     val expectedVersion: Long,
+    @field:Schema(
+        description = "canSelectCapabilityFields가 true일 때 ACCEPT할 값 하나. 생략하거나 null이면 항목 전체를 결정합니다.",
+        allowableValues = ["AMOUNT_KRW", "REPRESENTATIVE_LICENSE"],
+        nullable = true,
+    )
+    val acceptedCapabilityField: String? = null,
 )

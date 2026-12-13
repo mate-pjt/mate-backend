@@ -21,6 +21,7 @@ import kr.co.mate.mate_api.domain.companyprofile.industry.CompanyIndustryReprese
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalFieldType
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalItemStatus
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalPolicy
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyCapabilityProposalField
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryAcceptedChange
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryDecisionState
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileIndustryProposalItemType
@@ -47,6 +48,16 @@ class CompanyProfileProposalDecisionTransactionService(
     private val representativePort: CompanyIndustryRepresentativeProposalDecisionPort,
     private val clock: Clock,
 ) {
+    /**
+     * 회사와 제안 항목을 잠그고 전체 요청의 원본과 현재 버전을 검증한 뒤 한 번에 반영한다.
+     *
+     * @param accountId 변경 제안을 검토할 계정
+     * @param companyId 검토 권한과 제안 소유권을 확인할 회사
+     * @param proposalId 결정할 항목이 속한 제안
+     * @param requests 서로 다른 항목 1~100개의 결정과 조회한 버전
+     * @return 모든 선택이 반영된 결과 또는 어떠한 변경도 적용하지 않은 충돌 사유
+     * @throws MateException 권한, 대상, 입력이나 원본 근거가 유효하지 않은 경우
+     */
     @Transactional
     fun decide(
         accountId: Long,
@@ -65,6 +76,18 @@ class CompanyProfileProposalDecisionTransactionService(
 
         val accepts = orderedRequests.filter { it.decision == CompanyProfileProposalDecision.ACCEPT }
         val itemById = items.associateBy(LockedCompanyProfileProposalItem::id)
+        val selections =
+            buildMap {
+                for (request in orderedRequests) {
+                    val field = request.acceptedCapabilityField ?: continue
+                    if (request.decision != CompanyProfileProposalDecision.ACCEPT ||
+                        !canSelectCapabilityFields(required(itemById[request.itemId]))
+                    ) {
+                        invalidDecision()
+                    }
+                    put(request.itemId, field)
+                }
+            }
         val industryAccepts =
             accepts.map { required(itemById[it.itemId]) }.filter {
                 it.fieldType ==
@@ -92,13 +115,23 @@ class CompanyProfileProposalDecisionTransactionService(
             )
         }
 
+        // 근거 검증은 보고서의 두 값 모두에 필요하므로 준비가 끝난 뒤에만 이번 수락 범위를 제한한다.
+        val partial =
+            selections.mapValues { (id, field) ->
+                val original = required(prepared.capabilities[id])
+                when (field) {
+                    CompanyCapabilityProposalField.AMOUNT_KRW ->
+                        original.copy(afterRepresentativeLicense = original.beforeRepresentativeLicense)
+                    CompanyCapabilityProposalField.REPRESENTATIVE_LICENSE -> original.copy(afterAmountKrw = original.beforeAmountKrw)
+                }
+            }
         val decisionTime = batchDecisionTime(proposal, items)
         prepared.memberships.forEach { membershipPort.apply(it, accountId, decisionTime) }
-        prepared.capabilities.forEach { capabilityPort.apply(it, accountId, decisionTime) }
+        prepared.capabilities.forEach { (id, value) -> capabilityPort.apply(partial[id] ?: value, accountId, decisionTime) }
         prepared.certifications.forEach { certificationPort.apply(it, accountId, decisionTime) }
         prepared.representatives.forEach { representativePort.apply(it, accountId, decisionTime) }
         statePort.applyDecisions(
-            orderedRequests.map { CompanyProfileProposalStoredDecision(it.itemId, it.expectedVersion, it.decision) },
+            orderedRequests.map { CompanyProfileProposalStoredDecision(it.itemId, it.expectedVersion, it.decision, partial[it.itemId]) },
             accountId,
             decisionTime,
         )
@@ -106,6 +139,18 @@ class CompanyProfileProposalDecisionTransactionService(
         statePort.updateAggregate(proposalId, CompanyProfileProposalPolicy.aggregateStatus(counts), decisionTime)
         return CompanyProfileProposalDecisionTransactionOutcome.Completed
     }
+
+    /** 조회 후 다른 요청으로 상태가 바뀔 수 있어 잠근 항목으로 선택 가능 여부를 다시 판단한다. */
+    private fun canSelectCapabilityFields(item: LockedCompanyProfileProposalItem): Boolean =
+        CompanyProfileProposalDecisionPolicy.canSelectCapabilityFields(
+            item.fieldType,
+            item.action,
+            item.status,
+            item.beforeAmountKrw,
+            item.afterAmountKrw,
+            item.beforeRepresentativeLicense,
+            item.afterRepresentativeLicense,
+        )
 
     private fun validateRequests(requests: List<CompanyProfileProposalItemDecisionCommand>) {
         if (requests.isEmpty() || requests.size > MAX_BATCH_ITEMS) invalidDecision()
@@ -144,7 +189,7 @@ class CompanyProfileProposalDecisionTransactionService(
             when (item.fieldType) {
                 CompanyProfileProposalFieldType.CAPABILITY_AMOUNT ->
                     when (val prepared = capabilityPort.prepare(proposal, item)) {
-                        is CompanyCapabilityProposalAcceptPreparation.Ready -> batch.capabilities += prepared
+                        is CompanyCapabilityProposalAcceptPreparation.Ready -> batch.capabilities[item.id] = prepared
                         CompanyCapabilityProposalAcceptPreparation.TargetConflict ->
                             batch.conflict =
                                 CompanyProfileProposalConflictReason.TARGET_STALE
@@ -210,7 +255,7 @@ class CompanyProfileProposalDecisionTransactionService(
 }
 
 private data class PreparedCompanyProfileProposalBatch(
-    val capabilities: MutableList<CompanyCapabilityProposalAcceptPreparation.Ready> = mutableListOf(),
+    val capabilities: MutableMap<UUID, CompanyCapabilityProposalAcceptPreparation.Ready> = linkedMapOf(),
     val certifications: MutableList<CompanyCertificationProposalAcceptPreparation.Ready> = mutableListOf(),
     val memberships: MutableList<CompanyIndustryMembershipAcceptPreparation.Ready> = mutableListOf(),
     val representatives: MutableList<CompanyIndustryRepresentativeAcceptPreparation.Ready> = mutableListOf(),

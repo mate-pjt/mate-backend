@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePro
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalTargetReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalValueReadModel
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileProposalDecisionPolicy
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Component
@@ -49,7 +50,23 @@ class CompanyProfileProposalResultMapper {
             decidedAt = value.decidedAt,
             invalidationReason = value.invalidationReason,
             invalidatedAt = value.invalidatedAt,
+            canSelectCapabilityFields = canSelectCapabilityFields(value),
         )
+
+    /** 원래 제안의 전후 값을 사용해 목록과 결정 직후 응답에 같은 선택 조건을 제공한다. */
+    private fun canSelectCapabilityFields(item: CompanyProfileProposalItemReadModel): Boolean {
+        val before = item.beforeValue as? CompanyProfileProposalValueReadModel.Capability ?: return false
+        val after = item.afterValue as? CompanyProfileProposalValueReadModel.Capability ?: return false
+        return CompanyProfileProposalDecisionPolicy.canSelectCapabilityFields(
+            item.fieldType,
+            item.action,
+            item.status,
+            before.amountKrw,
+            after.amountKrw,
+            before.representativeLicense,
+            after.representativeLicense,
+        )
+    }
 
     private fun target(value: CompanyProfileProposalTargetReadModel): CompanyProfileProposalTargetResult =
         when (value) {
