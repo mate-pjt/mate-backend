@@ -49,6 +49,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustr
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualCapability
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPosition
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
@@ -57,6 +58,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposa
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationRequestDigestPolicy
 import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -90,6 +92,9 @@ class CompanyRegistrationPersistenceAdapterTest {
 
     @Autowired
     private lateinit var unverifiedPort: UnverifiedCompanyRegistrationPersistencePort
+
+    @Autowired
+    private lateinit var getProposal: GetCompanyRegistrationProposalUseCase
 
     @Autowired
     private lateinit var proposalQueryPort: CompanyRegistrationProposalQueryPort
@@ -505,7 +510,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                         ),
                     primaryIndustryCode = request.requestedPrimaryIndustryCode,
                     preferredBidNoticeAmountRange = request.preferredBidNoticeAmountRange,
-                    positionSelection = request.positionSelection,
+                    positionSelection = request.positionSelection as CompanyRegistrationPositionSelection,
                     conflictChoice = request.conflictChoice,
                 )
         jdbcTemplate.update(
@@ -544,7 +549,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                         ),
                     primaryIndustryCode = original.requestedPrimaryIndustryCode,
                     preferredBidNoticeAmountRange = original.preferredBidNoticeAmountRange,
-                    positionSelection = original.positionSelection,
+                    positionSelection = original.positionSelection as CompanyRegistrationPositionSelection,
                     conflictChoice = original.conflictChoice,
                 )
         jdbcTemplate.update(
@@ -582,7 +587,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                 confirmedProfile = CompanyRegistrationConfirmedProfile("(주)테스트건설", "서울특별시 강남구", null, original.telephoneNumber),
                 primaryIndustryCode = original.requestedPrimaryIndustryCode,
                 preferredBidNoticeAmountRange = original.preferredBidNoticeAmountRange,
-                positionSelection = original.positionSelection,
+                positionSelection = original.positionSelection as CompanyRegistrationPositionSelection,
                 conflictChoice = original.conflictChoice,
             )
         jdbcTemplate.update(
@@ -929,6 +934,148 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `현재 회사 인증은 가입에서 승격된 업종만 조회하고 주력을 바꿔도 제외한 기존 업종을 보존한다`() {
+        val fixture = prepareNumberRegistration("company-industries@example.invalid")
+        val secondaryId = insertIndustry("1440", "토공사업")
+        seedNaraObservations(requireNotNull(fixture.connection.runId), fixture.primaryIndustryId, secondaryId)
+        val company = unverifiedPort.register(unverifiedCommand(fixture)) as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal = insertAcceptedProposal("unused@example.invalid", withConnection = false, existingAccountId = fixture.accountId)
+        val query = GetCompanyRegistrationProposalQuery(fixture.accountId, proposal.proposalId)
+
+        assertThat(connectionStatus(fixture.connection.connectionId)).isEqualTo("CLAIMED")
+        val result = getProposal.get(query)
+        assertThat(requireNotNull(result.conflict).currentCompanyIndustrySelectionAllowed).isTrue()
+        assertThat(result.companyProfile.registeredIndustries.map { it.code }).containsExactly("1440", "4991")
+        val request =
+            verifiedUseCaseCommand(
+                proposal,
+                primary = "1440",
+                industries = listOf("1440", "4992"),
+                conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+            )
+        val converted = verifiedUseCase.register(request)
+        assertThat(converted.companyId).isEqualTo(company.companyId)
+        assertThat(converted.membershipId).isEqualTo(company.membershipId)
+        assertThat(converted.positionId).isEqualTo(company.positionId)
+        assertThat(verifiedUseCase.register(request)).isEqualTo(converted)
+        assertThat(
+            jdbcTemplate.queryForList(
+                """
+                SELECT i.code FROM company_industries m JOIN industries i ON i.id=m.industry_id
+                WHERE m.company_id=? AND m.deleted_at IS NULL ORDER BY m.is_primary DESC, i.code
+                """.trimIndent(),
+                String::class.java,
+                company.companyId,
+            ),
+        ).containsExactly("1440", "4991", "4992")
+        assertThat(selectedRepresentativeIndustryId(company.companyId)).isEqualTo(secondaryId)
+        assertThat(count("company_industry_provenances")).isEqualTo(2)
+    }
+
+    @Test
+    fun `현재 회사 인증에서 기존 업종과 합쳐 활성 101개가 되면 전부 보존하고 중복을 빼고 100개면 허용한다`() {
+        val fixture = prepareNumberRegistration("industry-limit@example.invalid")
+        val extra = (1..99).map { "TEST-CAP-$it" }
+        jdbcTemplate.update(
+            "INSERT INTO industries (code, name, is_active) SELECT 'TEST-CAP-'||n, '검증업종'||n, TRUE FROM generate_series(1, 99) n",
+        )
+        val initial = CompanyRegistrationIndustries.of("4992", extra + "4992")
+        val company =
+            unverifiedPort.register(unverifiedCommand(fixture).copy(industries = initial))
+                as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal = insertAcceptedProposal("unused@example.invalid", withConnection = false, existingAccountId = fixture.accountId)
+        val request =
+            verifiedUseCaseCommand(
+                proposal,
+                primary = "4992",
+                industries = listOf("4992", "4991"),
+                conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+            )
+
+        fun activeCodes() = requireNotNull(bidNoticeFilterSourceQueryPort.findActive(company.companyId)).industryCodes
+
+        val before = activeCodes()
+        assertThat(before).hasSize(100).contains("4992").doesNotContain("4991")
+        val primary = selectedRepresentativeIndustryId(company.companyId)
+        val onlyPrimary = verifiedUseCaseCommand(proposal, conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING)
+        for (invalid in listOf(request, onlyPrimary)) {
+            assertThatThrownBy { verifiedUseCase.register(invalid) }
+                .isInstanceOfSatisfying(MateException::class.java) {
+                    assertThat(it.errorCode.code).isEqualTo("COMPANY_REGISTRATION_INDUSTRY_LIMIT_EXCEEDED")
+                }
+            assertThat(activeCodes()).isEqualTo(before)
+            assertThat(selectedRepresentativeIndustryId(company.companyId)).isEqualTo(primary)
+            assertThat(versionStatus(proposal.versionId)).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
+            assertThat(count("company_registration_requests")).isZero()
+        }
+
+        jdbcTemplate.update("UPDATE industries SET is_active=FALSE WHERE code='TEST-CAP-1'")
+        assertThat(verifiedUseCase.register(request).companyId).isEqualTo(company.companyId)
+        assertThat(activeCodes()).hasSize(100).isEqualTo(before - "TEST-CAP-1" + "4991")
+        assertThat(selectedRepresentativeIndustryId(company.companyId)).isEqualTo(primary)
+    }
+
+    @Test
+    fun `현재 회사 인증에서 정보 수정 권한이 사라지면 업종 목록을 거절하고 목록 없는 요청은 허용한다`() {
+        val fixture = prepareNumberRegistration("current-permissions@example.invalid")
+        val secondary = insertIndustry("1440", "토공사업")
+        seedNaraObservations(requireNotNull(fixture.connection.runId), fixture.primaryIndustryId, secondary)
+        val initial = CompanyRegistrationIndustries.of("4991", listOf("4991", "4992"))
+        val company =
+            unverifiedPort.register(unverifiedCommand(fixture).copy(industries = initial))
+                as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal = insertAcceptedProposal("unused@example.invalid", withConnection = false, existingAccountId = fixture.accountId)
+        val request = command(proposal, conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING)
+        val query = GetCompanyRegistrationProposalQuery(fixture.accountId, proposal.proposalId)
+        // 가입 시 제외한 1440과 직접 입력한 4992는 현재 보유한 나라장터 업종이 아니다.
+        val before = getProposal.get(query)
+        assertThat(requireNotNull(before.conflict).currentCompanyIndustrySelectionAllowed).isTrue()
+        assertThat(before.companyProfile.registeredIndustries.map { it.code }).containsExactly("4991")
+        jdbcTemplate.update(
+            "DELETE FROM company_membership_permissions WHERE membership_id=? AND permission_code=?",
+            company.membershipId,
+            CompanyPermission.COMPANY_INFORMATION_EDIT.name,
+        )
+
+        val after = getProposal.get(query)
+        assertThat(requireNotNull(after.conflict).currentCompanyIndustrySelectionAllowed).isFalse()
+        assertThat(after.companyProfile.registeredIndustries).isEmpty()
+        assertThat(port.register(request.copy(industries = initial)))
+            .isEqualTo(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+        assertThat(versionStatus(proposal.versionId)).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
+        assertThat(count("company_registration_requests")).isZero()
+        assertThat(port.register(request)).isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
+    }
+
+    @Test
+    fun `직급을 생략한 인증은 지정한 현재 회사와 소속만 전환하고 같은 요청이면 재사용한다`() {
+        val owner = prepareNumberRegistration("existing-position@example.com")
+        val company = unverifiedPort.register(unverifiedCommand(owner)) as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal =
+            insertAcceptedProposal("unused@example.com", withConnection = false, existingAccountId = owner.accountId)
+        val key = UUID.randomUUID()
+        val reuse = CompanyRegistrationConflictChoice.REUSE_EXISTING
+        val correct = command(proposal, idempotencyKey = key, conflictChoice = reuse, verifyCurrentCompanyId = company.companyId)
+        val wrong = command(proposal, idempotencyKey = key, conflictChoice = reuse, verifyCurrentCompanyId = company.companyId + 1)
+
+        assertThat(port.register(wrong)).isEqualTo(CompanyRegistrationPersistenceOutcome.StateConflict)
+        assertThat(count("company_registration_requests")).isZero()
+
+        val converted = port.register(correct) as CompanyRegistrationPersistenceOutcome.Registered
+        assertThat(converted.registrationMode).isEqualTo(CompanyRegistrationMode.CONVERTED)
+        assertThat(converted.companyId).isEqualTo(company.companyId)
+        assertThat(converted.membershipId).isEqualTo(company.membershipId)
+        assertThat(converted.positionId).isEqualTo(company.positionId)
+        assertThat(converted.representative).isEqualTo(company.representative)
+        assertThat(converted.positionName).isEqualTo(company.positionName)
+        assertThat(converted.permissions.toSet()).hasSize(15)
+        assertThat(port.register(correct)).isEqualTo(converted.copy(replayed = true))
+        assertThat(port.register(wrong)).isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
+        assertThat(port.register(command(proposal, idempotencyKey = key, conflictChoice = reuse)))
+            .isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
+    }
+
+    @Test
     fun `번호로 등록한 미인증 회사는 구성원과 기존 업종 근거를 보존한 채 같은 회사 ID로 인증된다`() {
         val numberFixture = prepareNumberRegistration("convert@example.com")
         val secondaryIndustryId = insertIndustry("1440", "토공사업")
@@ -962,8 +1109,9 @@ class CompanyRegistrationPersistenceAdapterTest {
                 conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
             )
 
-        val replacement = CompanyRegistrationIndustries.of("4991", listOf("4991"))
-        assertThat(port.register(request.copy(industries = replacement))).isEqualTo(CompanyRegistrationPersistenceOutcome.StateConflict)
+        val invalid = CompanyRegistrationIndustries.of("4991", listOf("4991", "9911"))
+        assertThatThrownBy { port.register(request.copy(industries = invalid)) }
+            .isInstanceOfSatisfying(MateException::class.java) { assertThat(it.errorCode).isEqualTo(GlobalErrorCode.INVALID_INPUT_VALUE) }
         assertThat(count("company_industry_provenances")).isEqualTo(beforeProvenances)
 
         val converted = port.register(request) as CompanyRegistrationPersistenceOutcome.Registered
@@ -1035,6 +1183,17 @@ class CompanyRegistrationPersistenceAdapterTest {
         val outcome = port.register(command(fixture.proposal))
 
         assertThat(outcome).isEqualTo(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceRequired)
+        assertCorrectionNotStarted(fixture)
+    }
+
+    @Test
+    fun `현재 회사 인증을 허용해도 번호 정정과 함께 업종을 변경할 수 없다`() {
+        val fixture = prepareCorrectionRegistration("correction-industry@example.invalid")
+        val request =
+            command(fixture.proposal, correctionChoice = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED)
+                .copy(industries = CompanyRegistrationIndustries.of("4991", listOf("4991")))
+
+        assertThat(port.register(request)).isEqualTo(CompanyRegistrationPersistenceOutcome.StateConflict)
         assertCorrectionNotStarted(fixture)
     }
 
@@ -2128,6 +2287,17 @@ class CompanyRegistrationPersistenceAdapterTest {
             unverifiedPort.register(unverifiedCommand(numberFixture))
                 as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
         val proposal = insertAcceptedProposal("external-verifier@example.com")
+        val stale =
+            command(
+                proposal,
+                conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+                verifyCurrentCompanyId = unverified.companyId,
+            )
+
+        assertThat(port.register(stale)).isEqualTo(CompanyRegistrationPersistenceOutcome.StateConflict)
+        assertThat(count("companies")).isEqualTo(1)
+        assertThat(count("company_merge_cases")).isZero()
+        assertThat(count("company_registration_requests")).isZero()
 
         val registered =
             port.register(
@@ -2308,6 +2478,79 @@ class CompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `현재 회사 인증이 회사 잠금을 기다리는 동안 관리자가 소속을 종료하면 상태 충돌로 거절한다`() {
+        val owner = prepareNumberRegistration("owner-remove@example.com")
+        val company = unverifiedPort.register(unverifiedCommand(owner)) as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal = insertAcceptedProposal("removed-member@example.com", withConnection = false)
+        jdbcTemplate.update(
+            """
+            WITH position AS (
+                INSERT INTO company_positions(company_id, type, name) VALUES (?, 'CUSTOM', '매니저')
+                RETURNING id, company_id
+            ), membership AS (
+                INSERT INTO company_memberships(account_id, company_id, position_id, status, joined_at)
+                SELECT ?, company_id, id, 'ACTIVE', now() FROM position RETURNING id
+            )
+            INSERT INTO company_membership_permissions(membership_id, permission_code, created_at)
+            SELECT id, ?, now() FROM membership
+            """.trimIndent(),
+            company.companyId,
+            proposal.accountId,
+            CompanyPermission.COMPANY_VERIFICATION_DOCUMENT_MANAGE.name,
+        )
+        val request =
+            command(
+                proposal,
+                conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+                verifyCurrentCompanyId = company.companyId,
+            )
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val registration =
+                TransactionTemplate(transactionManager).execute {
+                    jdbcTemplate.queryForObject("SELECT id FROM companies WHERE id=? FOR UPDATE", Long::class.java, company.companyId)
+                    val pending = executor.submit<CompanyRegistrationPersistenceOutcome> { port.register(request) }
+                    assertThat(waitForCompanyLockWaiter()).isTrue()
+                    val removed =
+                        jdbcTemplate.update(
+                            """
+                            UPDATE company_memberships
+                            SET status='REMOVED', ended_at=now(), ended_by_account_id=?, updated_at=now(), version=version+1
+                            WHERE company_id=? AND account_id=? AND status='ACTIVE'
+                            """.trimIndent(),
+                            owner.accountId,
+                            company.companyId,
+                            proposal.accountId,
+                        )
+                    assertThat(removed).isOne()
+                    pending
+                }
+            assertThat(requireNotNull(registration).get(10, TimeUnit.SECONDS))
+                .isEqualTo(CompanyRegistrationPersistenceOutcome.StateConflict)
+        } finally {
+            executor.shutdownNow()
+        }
+        assertThat(
+            jdbcTemplate.queryForObject("SELECT verification_status FROM companies WHERE id=?", String::class.java, company.companyId),
+        ).isEqualTo("UNVERIFIED")
+        assertThat(versionStatus(proposal.versionId)).isEqualTo("COMPANY_CONFIRMATION_REQUIRED")
+        assertThat(count("company_registration_requests")).isZero()
+        assertThat(count("companies")).isOne()
+        assertThat(count("company_merge_cases")).isZero()
+    }
+
+    private fun waitForCompanyLockWaiter(): Boolean {
+        // 이 트랜잭션이 잠근 회사 행을 다른 요청이 기다리는 순간을 확인한다.
+        val sql = "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            if (jdbcTemplate.queryForObject(sql, Boolean::class.java) == true) return true
+            Thread.yield()
+        }
+        return false
+    }
+
+    @Test
     fun `문서 관리 권한이 없으면 미인증 회사와 문서를 변경하지 않는다`() {
         val numberFixture = prepareNumberRegistration("no-permission@example.com")
         val unverified =
@@ -2325,7 +2568,10 @@ class CompanyRegistrationPersistenceAdapterTest {
                 existingAccountId = numberFixture.accountId,
             )
 
-        assertThat(port.register(command(proposal, conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING)))
+        val reuse = CompanyRegistrationConflictChoice.REUSE_EXISTING
+        assertThat(port.register(command(proposal, conflictChoice = reuse)))
+            .isEqualTo(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+        assertThat(port.register(command(proposal, conflictChoice = reuse, verifyCurrentCompanyId = unverified.companyId)))
             .isEqualTo(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
         assertThat(
             jdbcTemplate.queryForObject(
@@ -2423,21 +2669,20 @@ class CompanyRegistrationPersistenceAdapterTest {
         conflictChoice: CompanyRegistrationConflictChoice? = null,
         correctionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
         conflictProtectionDueAt: OffsetDateTime? = null,
+        verifyCurrentCompanyId: Long? = null,
     ): RegisterVerifiedCompanyPersistenceCommand {
         val proposalId = CompanyRegistrationProposalId(fixture.proposalId)
         val proposalRevision = CompanyRegistrationProposalRevision(revision)
         val industryCode = CompanyRegistrationPrimaryIndustryCode.of(primaryIndustryCode)
         val positionSelection =
-            kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection(
-                representative,
-                if (representative) {
-                    kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
-                        .representative()
-                } else {
-                    kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
-                        .custom(requireNotNull(positionName))
-                },
-            )
+            if (verifyCurrentCompanyId != null) {
+                CompanyRegistrationPosition.KeepCurrent(verifyCurrentCompanyId)
+            } else {
+                CompanyRegistrationPositionSelection(
+                    representative,
+                    if (representative) CompanyPositionName.representative() else CompanyPositionName.custom(requireNotNull(positionName)),
+                )
+            }
         return RegisterVerifiedCompanyPersistenceCommand(
             fixture.accountId,
             idempotencyKey,
@@ -2469,9 +2714,10 @@ class CompanyRegistrationPersistenceAdapterTest {
 
     private fun verifiedUseCaseCommand(
         fixture: ProposalFixture,
-        manualProfile: CompanyRegistrationManualProfile,
+        manualProfile: CompanyRegistrationManualProfile? = null,
         primary: String = "4991",
         industries: List<String>? = null,
+        conflictChoice: CompanyRegistrationConflictChoice? = null,
     ): RegisterVerifiedCompanyCommand =
         RegisterVerifiedCompanyCommand(
             accountId = fixture.accountId,
@@ -2483,6 +2729,7 @@ class CompanyRegistrationPersistenceAdapterTest {
             telephoneNumber = "02-0000-0000",
             primaryIndustryCode = primary,
             industryCodes = industries,
+            conflictChoice = conflictChoice,
             preferredBidNoticeAmountRange = null,
             representative = true,
             positionName = null,
@@ -4193,7 +4440,7 @@ class CompanyRegistrationPersistenceAdapterTest {
     private fun cleanFixtures() {
         jdbcTemplate.execute("TRUNCATE TABLE accounts, companies, business_identities CASCADE")
         jdbcTemplate.execute("TRUNCATE TABLE procurement_company_report_snapshots CASCADE")
-        jdbcTemplate.update("DELETE FROM industries WHERE code IN ('1440')")
+        jdbcTemplate.update("DELETE FROM industries WHERE code IN ('1440') OR code LIKE 'TEST-CAP-%'")
         jdbcTemplate.update(
             "UPDATE industries SET is_active=TRUE, deleted_at=NULL WHERE code IN (${V55_ANCHOR_CODES.joinToString { "?" }})",
             *V55_ANCHOR_CODES.toTypedArray(),

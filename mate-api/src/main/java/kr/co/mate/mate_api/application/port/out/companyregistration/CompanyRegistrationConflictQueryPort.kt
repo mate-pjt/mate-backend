@@ -13,7 +13,7 @@ fun interface VerifiedCompanyRegistrationQueryPort {
     fun exists(businessNumber: BusinessNumber): Boolean
 }
 
-/** 로그인 사용자가 현재 이용 중인 회사와 문서관리 권한 사실을 읽는 경계다. */
+/** 로그인 사용자가 현재 이용 중인 회사와 문서 관리·회사 정보 편집 권한을 읽는 경계다. */
 fun interface CurrentCompanyRegistrationContextQueryPort {
     /** 현재 소속이 없으면 null을 반환하고 삭제된 회사는 조회하지 않는다. */
     fun find(accountId: Long): CurrentCompanyRegistrationContextReadModel?
@@ -35,7 +35,7 @@ data class CompanyRegistrationConflictReadModel(
     override fun toString(): String = "CompanyRegistrationConflictReadModel(existingCompanyId=$existingCompanyId, values=[REDACTED])"
 }
 
-/** 증명서 번호와 비교할 현재 회사의 최소 식별값과 인증 관리 가능 여부다. */
+/** 증명서 번호와 비교할 현재 회사의 최소 식별값과 회사 인증·업종 변경 권한이다. */
 data class CurrentCompanyRegistrationContextReadModel(
     val companyId: Long,
     val companyName: String,
@@ -43,6 +43,7 @@ data class CurrentCompanyRegistrationContextReadModel(
     val verificationStatus: CompanyVerificationStatus,
     val canManageVerification: Boolean,
     val hasRegistrationHistory: Boolean,
+    val canEditCompanyInformation: Boolean = false,
 ) {
     override fun toString(): String = "CurrentCompanyRegistrationContextReadModel(companyId=$companyId, values=[REDACTED])"
 }
