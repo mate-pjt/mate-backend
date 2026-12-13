@@ -61,6 +61,7 @@ data class CompanyRegistrationConflictResponse(
     val decisionRequired: Boolean,
     val allowedChoices: Set<String>,
     val reuseMode: CompanyRegistrationReuseMode? = null,
+    val currentCompanyIndustrySelectionAllowed: Boolean = false,
 )
 
 /** 내부 업종 ID 없이 code와 이름만 제공하는 주력 업종 응답이다. */
@@ -109,6 +110,7 @@ fun CompanyRegistrationProposalResult.toResponse(): CompanyRegistrationProposalR
                     decisionRequired = it.decisionRequired,
                     allowedChoices = it.allowedChoices.mapTo(linkedSetOf()) { choice -> choice.name },
                     reuseMode = it.reuseMode,
+                    currentCompanyIndustrySelectionAllowed = it.currentCompanyIndustrySelectionAllowed,
                 )
             },
         businessNumberCorrection =

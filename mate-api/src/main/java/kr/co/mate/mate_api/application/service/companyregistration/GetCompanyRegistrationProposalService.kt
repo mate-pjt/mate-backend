@@ -22,6 +22,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusines
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoicePolicy
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPublicInformationComparisonPolicy
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationReuseMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
@@ -114,6 +115,21 @@ class GetCompanyRegistrationProposalService(
                         throw MateException(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
                 }
             }
+        // 현재 회사 인증에서만 회사 자료로 업종 선택을 열고, 가입 조회 중인 사용자에게는 본인 조회 자료를 유지한다.
+        val editableCompany =
+            currentCompany?.takeIf {
+                conflict?.reuseMode == CompanyRegistrationReuseMode.VERIFY_CURRENT_COMPANY &&
+                    conflict.existingCompanyId == it.companyId &&
+                    it.businessNumber == snapshot.identity.businessNumber &&
+                    it.verificationStatus == CompanyVerificationStatus.UNVERIFIED &&
+                    it.canManageVerification &&
+                    it.canEditCompanyInformation
+            }
+        val registeredIndustries =
+            editableCompany
+                ?.let { reportQueryPort.findCurrentCompanyIndustries(query.accountId, it.companyId, it.businessNumber) }
+                .orEmpty()
+                .ifEmpty { reportQueryPort.findRegisteredIndustries(query.accountId, snapshot.identity.businessNumber) }
         // 문서 검증과 별개인 공개 회사 보고서는 조회 시점의 최신 정상 자료를 선택한다.
         val report = reportQueryPort.findLatest(snapshot.identity.businessNumber)
         val publicInformationComparison =
@@ -159,6 +175,7 @@ class GetCompanyRegistrationProposalService(
                         decisionRequired = true,
                         allowedChoices = it.allowedChoices,
                         reuseMode = it.reuseMode,
+                        currentCompanyIndustrySelectionAllowed = editableCompany != null,
                     )
                 },
             businessNumberCorrection = businessNumberCorrection,
@@ -182,7 +199,7 @@ class GetCompanyRegistrationProposalService(
                         primaryIndustrySource =
                             primaryIndustry?.let { SignupCompanyProfileSource.NARA_COMPANY },
                         report = report,
-                        registeredIndustries = reportQueryPort.findRegisteredIndustries(query.accountId, snapshot.identity.businessNumber),
+                        registeredIndustries = registeredIndustries,
                         telephoneNumberSource =
                             snapshot.profile.telephoneNumber?.let { SignupCompanyProfileSource.NARA_COMPANY },
                     ),

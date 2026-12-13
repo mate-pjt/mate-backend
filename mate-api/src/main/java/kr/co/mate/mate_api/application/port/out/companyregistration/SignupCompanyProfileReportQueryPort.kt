@@ -7,7 +7,7 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import java.util.UUID
 
-/** 가입 화면의 보고서 요약과 본인 번호 조회로 확인한 업종을 읽는다. */
+/** 회사 등록 화면의 보고서 요약과 본인 번호 또는 현재 회사로 확인한 업종을 읽는다. */
 interface SignupCompanyProfileReportQueryPort {
     /**
      * @param accountId 현재 로그인한 회원
@@ -30,6 +30,13 @@ interface SignupCompanyProfileReportQueryPort {
         accountId: Long,
         businessNumber: BusinessNumber,
     ): Boolean
+
+    /** 현재 소속의 인증·편집 권한과 사업자번호가 일치하는 회사에서 최신 나라장터 자료로 확인된 보유 업종만 반환한다. */
+    fun findCurrentCompanyIndustries(
+        accountId: Long,
+        companyId: Long,
+        businessNumber: BusinessNumber,
+    ): List<SignupRegisteredIndustryReadModel>
 
     /** SIGNUP step이 고정한 보고서 snapshot만 사용한다. */
     fun findPinned(

@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationComma
 import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationUseCase
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationBusinessNumberCorrectionResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationConflictResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalPrimaryIndustryResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationPublicInformationComparisonResult
@@ -16,6 +17,8 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.SignupComp
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupRegisteredIndustryResult
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationReuseMode
 import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
@@ -133,6 +136,29 @@ class CompanyRegistrationProposalControllerTest {
     }
 
     @Test
+    fun `현재 회사 서류 인증에서 업종 선택 가능 여부와 보유 업종을 함께 전달한다`() {
+        givenAuthentication()
+        val conflict =
+            CompanyRegistrationConflictResult(
+                existingCompanyId = 51L,
+                existingCompanyName = "(주)테스트건설",
+                decisionRequired = true,
+                allowedChoices = setOf(CompanyRegistrationConflictChoice.REUSE_EXISTING),
+                reuseMode = CompanyRegistrationReuseMode.VERIFY_CURRENT_COMPANY,
+                currentCompanyIndustrySelectionAllowed = true,
+            )
+        doAnswer { proposalResult(null, performanceLookupFailed = false, conflict = conflict) }.`when`(getUseCase).get(anyQuery())
+
+        mockMvc
+            .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.conflict.currentCompanyIndustrySelectionAllowed").value(true))
+            .andExpect(jsonPath("$.data.performanceLookupFailed").value(false))
+            .andExpect(jsonPath("$.data.conflict.reuseMode").value("VERIFY_CURRENT_COMPANY"))
+            .andExpect(jsonPath("$.data.companyProfile.registeredIndustries.length()").value(2))
+    }
+
+    @Test
     fun `번호 정정 확인이 필요 없으면 기존 제안 응답에 새 객체를 추가하지 않는다`() {
         givenAuthentication()
         doAnswer { RESULT_WITHOUT_CORRECTION }.`when`(getUseCase).get(anyQuery())
@@ -201,6 +227,7 @@ class CompanyRegistrationProposalControllerTest {
         fun proposalResult(
             businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResult?,
             performanceLookupFailed: Boolean,
+            conflict: CompanyRegistrationConflictResult? = null,
         ) = CompanyRegistrationProposalResult(
             PROPOSAL_ID,
             1,
@@ -222,6 +249,7 @@ class CompanyRegistrationProposalControllerTest {
                 false,
                 true,
             ),
+            conflict = conflict,
             businessNumberCorrection = businessNumberCorrection,
         )
 
