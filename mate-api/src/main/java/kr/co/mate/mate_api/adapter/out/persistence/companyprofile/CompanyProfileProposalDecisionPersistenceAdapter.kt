@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_CHAN
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
+import org.jooq.JSONB
 import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
@@ -85,20 +86,41 @@ class CompanyProfileProposalDecisionPersistenceAdapter(
         accountId: Long,
         now: OffsetDateTime,
     ) {
+        val item = COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS
         decisions.forEach { decision ->
-            val updated =
+            val update =
                 dsl
-                    .update(COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS)
-                    .set(
-                        COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.STATUS,
-                        if (decision.decision == CompanyProfileProposalDecision.ACCEPT) "ACCEPTED" else "REJECTED",
-                    ).set(COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.VERSION, decision.expectedItemVersion + 1L)
-                    .set(COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.DECIDED_BY_ACCOUNT_ID, accountId)
-                    .set(COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.DECIDED_AT, now)
-                    .set(COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.UPDATED_AT, now)
-                    .where(COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.ID.eq(decision.itemId))
-                    .and(COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.VERSION.eq(decision.expectedItemVersion))
-                    .and(COMPANY_PROFILE_CHANGE_PROPOSAL_ITEMS.STATUS.eq(CompanyProfileProposalItemStatus.PENDING.name))
+                    .update(item)
+                    .set(item.VERSION, decision.expectedItemVersion + 1L)
+                    .set(item.UPDATED_AT, now)
+            val applied = decision.partialCapability
+            if (applied == null) {
+                update
+                    .set(item.STATUS, if (decision.decision == CompanyProfileProposalDecision.ACCEPT) "ACCEPTED" else "REJECTED")
+                    .set(item.DECIDED_BY_ACCOUNT_ID, accountId)
+                    .set(item.DECIDED_AT, now)
+            } else {
+                // 원본 제안과 공종명은 유지하고 비교할 두 값만 덮어쓴다. 미확인 대표면허는 JSON null로 보존한다.
+                val amount = required(applied.afterAmountKrw)
+                val before =
+                    DSL.field(
+                        "{0} || jsonb_build_object('amountKrw', {1}, 'representativeLicense', {2})",
+                        JSONB::class.java,
+                        DSL.coalesce(item.BEFORE_VALUE, JSONB.valueOf("{}")),
+                        DSL.`val`(amount.toPlainString()),
+                        DSL.`val`(applied.afterRepresentativeLicense, Boolean::class.java),
+                    )
+                update
+                    .set(item.BEFORE_VALUE, before)
+                    .set(item.BEFORE_AMOUNT_KRW, amount.toBigIntegerExact())
+                    .set(item.BEFORE_REPRESENTATIVE_LICENSE, applied.afterRepresentativeLicense)
+                    .set(item.EXPECTED_TARGET_VERSION, applied.resultingVersion)
+            }
+            val updated =
+                update
+                    .where(item.ID.eq(decision.itemId))
+                    .and(item.VERSION.eq(decision.expectedItemVersion))
+                    .and(item.STATUS.eq(CompanyProfileProposalItemStatus.PENDING.name))
                     .execute()
             if (updated != 1) persistenceError()
         }

@@ -19,8 +19,10 @@ import kr.co.mate.mate_api.application.port.input.companyprofile.DecideCompanyPr
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyProfileChangeProposalsCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyProfileChangeProposalsUseCase
 import kr.co.mate.mate_api.domain.companyprofile.projection.CompanyProfileProposalStatus
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyCapabilityProposalField
 import kr.co.mate.mate_api.global.common.CommonResponse
 import kr.co.mate.mate_api.global.exception.CompanyProfileProposalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import org.slf4j.MDC
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpStatus
@@ -70,12 +72,22 @@ class CompanyProfileProposalController(
                 ),
             )
 
-    /** 1..100 item의 ACCEPT/REJECT를 원자 적용하고 최신 proposal 상태를 반환한다. */
+    /**
+     * 한 제안의 결정을 한 번에 처리하고 남은 변경값을 포함한 최신 상태를 반환한다.
+     *
+     * @param principal 결정을 요청한 인증 계정
+     * @param companyId 변경 제안을 검토할 회사
+     * @param proposalId 요청 항목이 모두 속하는 제안
+     * @param request 항목별 결정과 조회한 버전, 시공능력 중 한 값만 수락할 경우 그 선택값
+     * @return 결정 결과 또는 버전 충돌 시 최신 제안과 사유
+     * @throws MateException 선택값이 허용되지 않거나 결정 권한이 없을 때
+     */
     @Operation(
         summary = "회사 프로필 변경 제안 결정",
-        description = "1..100개 item을 모두 검증한 뒤 ACCEPT/REJECT를 한 transaction에서 적용한다.",
+        description = "1~100개 항목을 한 번에 결정합니다. 시공능력 중 한 값만 수락하면 다른 값은 대기로 남습니다.",
     )
     @ApiResponses(
+        ApiResponse(responseCode = "400", description = "항목, 결정 또는 선택값이 유효하지 않음"),
         ApiResponse(responseCode = "404", description = "회사에 속한 proposal을 찾을 수 없음"),
         ApiResponse(responseCode = "409", description = "item version·결정 상태·target version 충돌과 최신 상태"),
     )
@@ -96,7 +108,15 @@ class CompanyProfileProposalController(
                     principal.accountId,
                     companyId,
                     proposalId,
-                    request.items.map { CompanyProfileProposalItemDecisionCommand(it.itemId, it.decision, it.expectedVersion) },
+                    request.items.map { item ->
+                        // 숫자가 열거형 순서로 해석되지 않도록 이름이 정확히 일치할 때만 변환한다.
+                        val selected =
+                            item.acceptedCapabilityField?.let { name ->
+                                CompanyCapabilityProposalField.entries.find { it.name == name }
+                                    ?: throw MateException(CompanyProfileProposalErrorCode.INVALID_DECISION)
+                            }
+                        CompanyProfileProposalItemDecisionCommand(item.itemId, item.decision, item.expectedVersion, selected)
+                    },
                 ),
             )
         return when (outcome) {
