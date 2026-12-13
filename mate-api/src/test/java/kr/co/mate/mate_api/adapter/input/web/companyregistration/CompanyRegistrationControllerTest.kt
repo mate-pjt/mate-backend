@@ -168,6 +168,7 @@ class CompanyRegistrationControllerTest {
             .andExpect(jsonPath("$.data.registrationMode").value("CONVERTED"))
             .andExpect(jsonPath("$.data.positionName").value("매니저"))
 
+        assertThat(received?.verifyCurrentCompanyId).isEqualTo(11L)
         assertThat(received?.representative).isNull()
         assertThat(received?.positionName).isNull()
     }

@@ -44,6 +44,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustr
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualCapability
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPosition
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
@@ -491,7 +492,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                         ),
                     primaryIndustryCode = request.requestedPrimaryIndustryCode,
                     preferredBidNoticeAmountRange = request.preferredBidNoticeAmountRange,
-                    positionSelection = request.positionSelection,
+                    positionSelection = request.positionSelection as CompanyRegistrationPositionSelection,
                     conflictChoice = request.conflictChoice,
                 )
         jdbcTemplate.update(
@@ -530,7 +531,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                         ),
                     primaryIndustryCode = original.requestedPrimaryIndustryCode,
                     preferredBidNoticeAmountRange = original.preferredBidNoticeAmountRange,
-                    positionSelection = original.positionSelection,
+                    positionSelection = original.positionSelection as CompanyRegistrationPositionSelection,
                     conflictChoice = original.conflictChoice,
                 )
         jdbcTemplate.update(
@@ -568,7 +569,7 @@ class CompanyRegistrationPersistenceAdapterTest {
                 confirmedProfile = CompanyRegistrationConfirmedProfile("(주)테스트건설", "서울특별시 강남구", null, original.telephoneNumber),
                 primaryIndustryCode = original.requestedPrimaryIndustryCode,
                 preferredBidNoticeAmountRange = original.preferredBidNoticeAmountRange,
-                positionSelection = original.positionSelection,
+                positionSelection = original.positionSelection as CompanyRegistrationPositionSelection,
                 conflictChoice = original.conflictChoice,
             )
         jdbcTemplate.update(
@@ -912,6 +913,34 @@ class CompanyRegistrationPersistenceAdapterTest {
         } finally {
             executor.shutdownNow()
         }
+    }
+
+    @Test
+    fun `직급을 생략한 인증은 지정한 현재 회사와 소속만 전환하고 같은 요청이면 재사용한다`() {
+        val owner = prepareNumberRegistration("existing-position@example.com")
+        val company = unverifiedPort.register(unverifiedCommand(owner)) as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
+        val proposal =
+            insertAcceptedProposal("unused@example.com", withConnection = false, existingAccountId = owner.accountId)
+        val key = UUID.randomUUID()
+        val reuse = CompanyRegistrationConflictChoice.REUSE_EXISTING
+        val correct = command(proposal, idempotencyKey = key, conflictChoice = reuse, verifyCurrentCompanyId = company.companyId)
+        val wrong = command(proposal, idempotencyKey = key, conflictChoice = reuse, verifyCurrentCompanyId = company.companyId + 1)
+
+        assertThat(port.register(wrong)).isEqualTo(CompanyRegistrationPersistenceOutcome.StateConflict)
+        assertThat(count("company_registration_requests")).isZero()
+
+        val converted = port.register(correct) as CompanyRegistrationPersistenceOutcome.Registered
+        assertThat(converted.registrationMode).isEqualTo(CompanyRegistrationMode.CONVERTED)
+        assertThat(converted.companyId).isEqualTo(company.companyId)
+        assertThat(converted.membershipId).isEqualTo(company.membershipId)
+        assertThat(converted.positionId).isEqualTo(company.positionId)
+        assertThat(converted.representative).isEqualTo(company.representative)
+        assertThat(converted.positionName).isEqualTo(company.positionName)
+        assertThat(converted.permissions.toSet()).hasSize(15)
+        assertThat(port.register(correct)).isEqualTo(converted.copy(replayed = true))
+        assertThat(port.register(wrong)).isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
+        assertThat(port.register(command(proposal, idempotencyKey = key, conflictChoice = reuse)))
+            .isEqualTo(CompanyRegistrationPersistenceOutcome.IdempotencyConflict)
     }
 
     @Test
@@ -2043,6 +2072,17 @@ class CompanyRegistrationPersistenceAdapterTest {
             unverifiedPort.register(unverifiedCommand(numberFixture))
                 as UnverifiedCompanyRegistrationPersistenceOutcome.Registered
         val proposal = insertAcceptedProposal("external-verifier@example.com")
+        val stale =
+            command(
+                proposal,
+                conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING,
+                verifyCurrentCompanyId = unverified.companyId,
+            )
+
+        assertThat(port.register(stale)).isEqualTo(CompanyRegistrationPersistenceOutcome.StateConflict)
+        assertThat(count("companies")).isEqualTo(1)
+        assertThat(count("company_merge_cases")).isZero()
+        assertThat(count("company_registration_requests")).isZero()
 
         val registered =
             port.register(
@@ -2240,7 +2280,10 @@ class CompanyRegistrationPersistenceAdapterTest {
                 existingAccountId = numberFixture.accountId,
             )
 
-        assertThat(port.register(command(proposal, conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING)))
+        val reuse = CompanyRegistrationConflictChoice.REUSE_EXISTING
+        assertThat(port.register(command(proposal, conflictChoice = reuse)))
+            .isEqualTo(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+        assertThat(port.register(command(proposal, conflictChoice = reuse, verifyCurrentCompanyId = unverified.companyId)))
             .isEqualTo(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
         assertThat(
             jdbcTemplate.queryForObject(
@@ -2338,21 +2381,20 @@ class CompanyRegistrationPersistenceAdapterTest {
         conflictChoice: CompanyRegistrationConflictChoice? = null,
         correctionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
         conflictProtectionDueAt: OffsetDateTime? = null,
+        verifyCurrentCompanyId: Long? = null,
     ): RegisterVerifiedCompanyPersistenceCommand {
         val proposalId = CompanyRegistrationProposalId(fixture.proposalId)
         val proposalRevision = CompanyRegistrationProposalRevision(revision)
         val industryCode = CompanyRegistrationPrimaryIndustryCode.of(primaryIndustryCode)
         val positionSelection =
-            kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection(
-                representative,
-                if (representative) {
-                    kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
-                        .representative()
-                } else {
-                    kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
-                        .custom(requireNotNull(positionName))
-                },
-            )
+            if (verifyCurrentCompanyId != null) {
+                CompanyRegistrationPosition.KeepCurrent(verifyCurrentCompanyId)
+            } else {
+                CompanyRegistrationPositionSelection(
+                    representative,
+                    if (representative) CompanyPositionName.representative() else CompanyPositionName.custom(requireNotNull(positionName)),
+                )
+            }
         return RegisterVerifiedCompanyPersistenceCommand(
             fixture.accountId,
             idempotencyKey,
