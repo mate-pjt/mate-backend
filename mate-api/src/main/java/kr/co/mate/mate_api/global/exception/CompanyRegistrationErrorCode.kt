@@ -38,6 +38,11 @@ enum class CompanyRegistrationErrorCode(
         "COMPANY_REGISTRATION_PRIMARY_INDUSTRY_NOT_AVAILABLE",
         "현재 선택할 수 없는 주력업종입니다.",
     ),
+    INDUSTRY_LIMIT_EXCEEDED(
+        HttpStatus.BAD_REQUEST,
+        "COMPANY_REGISTRATION_INDUSTRY_LIMIT_EXCEEDED",
+        "기존 업종과 새로 선택한 업종을 합쳐 최대 100개까지 등록할 수 있습니다.",
+    ),
     REGISTRATION_CHOICES_MUTUALLY_EXCLUSIVE(
         HttpStatus.CONFLICT,
         "COMPANY_REGISTRATION_CHOICES_MUTUALLY_EXCLUSIVE",

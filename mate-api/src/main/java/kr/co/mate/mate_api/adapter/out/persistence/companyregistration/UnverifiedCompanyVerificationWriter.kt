@@ -21,6 +21,15 @@ import java.util.UUID
 /** 기존 미인증 회사의 소속과 문서관리 권한을 확인하고 공식 인증값만 반영한다. */
 @Component
 class UnverifiedCompanyVerificationWriter {
+    /**
+     * 미인증 회사를 잠근 뒤 신청자의 활성 소속과 문서관리 권한을 다시 확인한다.
+     *
+     * @param tx 사업자번호를 잠근 등록 트랜잭션
+     * @param companyId 인증을 받으려는 기존 회사
+     * @param accountId 인증을 요청한 회원
+     * @param businessNumber 증명서에서 확인한 회사의 사업자번호
+     * @return 인증에 사용할 소속 정보 또는 회사 상태 충돌, 소속 없음, 문서관리 권한 부족 중 하나
+     */
     fun lock(
         tx: DSLContext,
         companyId: Long,
@@ -47,7 +56,7 @@ class UnverifiedCompanyVerificationWriter {
                 .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name))
                 .forUpdate()
                 .fetchOne()
-                ?: return ExistingUnverifiedCompanyLockResult.PermissionDenied
+                ?: return ExistingUnverifiedCompanyLockResult.MembershipMissing
 
         // 기존 문서 API와 같은 권한 판정식을 사용해 문서관리 leaf를 다시 확인한다.
         val authorized =
@@ -141,6 +150,8 @@ sealed interface ExistingUnverifiedCompanyLockResult {
     data class Ready(
         val company: ExistingUnverifiedCompany,
     ) : ExistingUnverifiedCompanyLockResult
+
+    data object MembershipMissing : ExistingUnverifiedCompanyLockResult
 
     data object PermissionDenied : ExistingUnverifiedCompanyLockResult
 

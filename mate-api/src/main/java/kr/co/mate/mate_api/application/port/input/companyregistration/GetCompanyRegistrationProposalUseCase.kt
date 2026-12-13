@@ -75,6 +75,7 @@ data class CompanyRegistrationConflictResult(
     val decisionRequired: Boolean,
     val allowedChoices: Set<CompanyRegistrationConflictChoice>,
     val reuseMode: CompanyRegistrationReuseMode? = null,
+    val currentCompanyIndustrySelectionAllowed: Boolean = false,
 )
 
 /** 가입 화면에 기본 표시할 현재 active 주력 업종 한 건이다. */
