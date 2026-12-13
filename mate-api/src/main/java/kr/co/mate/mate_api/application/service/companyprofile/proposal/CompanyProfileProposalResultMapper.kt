@@ -10,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfilePro
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalTargetReadModel
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileProposalValueReadModel
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileProposalDecisionPolicy
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Component
@@ -49,7 +50,24 @@ class CompanyProfileProposalResultMapper {
             decidedAt = value.decidedAt,
             invalidationReason = value.invalidationReason,
             invalidatedAt = value.invalidatedAt,
+            canSelectCapabilityFields = canSelectCapabilityFields(value),
         )
+
+    /** 수기 수정 등으로 대상이 이미 바뀌었다면 수락할 수 없으므로 목록과 결정 후 응답에서 모두 선택을 막는다. */
+    private fun canSelectCapabilityFields(item: CompanyProfileProposalItemReadModel): Boolean {
+        if (item.expectedTargetVersion != item.currentTargetVersion) return false
+        val before = item.beforeValue as? CompanyProfileProposalValueReadModel.Capability ?: return false
+        val after = item.afterValue as? CompanyProfileProposalValueReadModel.Capability ?: return false
+        return CompanyProfileProposalDecisionPolicy.canSelectCapabilityFields(
+            item.fieldType,
+            item.action,
+            item.status,
+            before.amountKrw,
+            after.amountKrw,
+            before.representativeLicense,
+            after.representativeLicense,
+        )
+    }
 
     private fun target(value: CompanyProfileProposalTargetReadModel): CompanyProfileProposalTargetResult =
         when (value) {
