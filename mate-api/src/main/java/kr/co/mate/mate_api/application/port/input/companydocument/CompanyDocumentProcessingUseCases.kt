@@ -7,6 +7,12 @@ import java.time.OffsetDateTime
 import java.util.UUID
 
 fun interface GetCompanyDocumentProcessingUseCase {
+    /**
+     * 조회할 수 있는 서류의 처리 단계와 회사 확인 정보를 제공한다.
+     * @param command 로그인한 계정과 처리 상태를 확인할 문서
+     * @return 판본별 처리 상태. 본인의 개인 문서로 회사 확인을 기다릴 때만 현재 판본의 나라장터 전화번호를 포함한다.
+     * 문서가 없거나 열람할 수 없으면 미존재 오류로 처리하고 필수 판독값이 빠지면 판본 충돌로 처리한다.
+     */
     fun get(command: GetCompanyDocumentProcessingCommand): CompanyDocumentProcessingResult
 }
 
@@ -50,6 +56,7 @@ class CompanyDocumentProcessingResult(
     val validFrom: LocalDate? = null,
     val validUntil: LocalDate? = null,
     val current: Boolean = true,
+    val proposedTelephoneNumber: String? = null,
 ) {
     override fun toString(): String =
         "CompanyDocumentProcessingResult(documentId=$documentId, versionId=$versionId, " +
