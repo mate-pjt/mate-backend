@@ -8,7 +8,7 @@ import java.util.UUID
 
 /** 회사 등록 요청의 선택값을 같은 요청인지 비교할 수 있는 값으로 만든다. */
 class CompanyRegistrationRequestDigestPolicy {
-    /** 번호 정정 선택과 수기 값이 없으면 기존 요청과 완전히 같은 값을 만들고, 있는 경우에만 새 의미를 덧붙인다. */
+    /** 현재 회사 인증은 회사 ID로 구분하고, 직급을 직접 선택하는 기존 요청은 버전과 필드 순서를 보존한다. */
     fun digest(
         proposalId: CompanyRegistrationProposalId,
         proposalRevision: CompanyRegistrationProposalRevision,
@@ -17,33 +17,41 @@ class CompanyRegistrationRequestDigestPolicy {
         telephoneNumber: String?,
         primaryIndustryCode: CompanyRegistrationPrimaryIndustryCode,
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
-        positionSelection: CompanyRegistrationPositionSelection,
+        positionSelection: CompanyRegistrationPosition,
         conflictChoice: CompanyRegistrationConflictChoice?,
         businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
         manualProfile: CompanyRegistrationManualProfile? = null,
         industries: CompanyRegistrationIndustries? = null,
     ): CompanyOnboardingRequestDigest {
-        val existingValues =
-            listOf(
-                if (businessNumberCorrectionChoice == null) EXISTING_VERSION else CORRECTION_VERSION,
-                proposalId.value.toString(),
-                documentId.toString(),
-                versionId.toString(),
-                proposalRevision.value.toString(),
-                telephoneNumber,
-                primaryIndustryCode.value,
-                preferredBidNoticeAmountRange?.name,
-                positionSelection.representative.toString(),
-                positionSelection.positionName.value,
-                conflictChoice?.name,
-            )
-        val choiceValues =
-            if (businessNumberCorrectionChoice == null) {
-                existingValues
-            } else {
-                existingValues + businessNumberCorrectionChoice.name
+        val version =
+            when {
+                positionSelection is CompanyRegistrationPosition.KeepCurrent -> CURRENT_COMPANY_VERSION
+                businessNumberCorrectionChoice != null -> CORRECTION_VERSION
+                else -> EXISTING_VERSION
             }
-        return hash(choiceValues + manualProfile?.digestValues().orEmpty() + industries?.digestValues().orEmpty())
+        val values =
+            buildList {
+                add(version)
+                add(proposalId.value.toString())
+                add(documentId.toString())
+                add(versionId.toString())
+                add(proposalRevision.value.toString())
+                add(telephoneNumber)
+                add(primaryIndustryCode.value)
+                add(preferredBidNoticeAmountRange?.name)
+                when (positionSelection) {
+                    is CompanyRegistrationPosition.KeepCurrent -> add(positionSelection.companyId.toString())
+                    is CompanyRegistrationPositionSelection -> {
+                        add(positionSelection.representative.toString())
+                        add(positionSelection.positionName.value)
+                    }
+                }
+                add(conflictChoice?.name)
+                businessNumberCorrectionChoice?.let { add(it.name) }
+                addAll(manualProfile?.digestValues().orEmpty())
+                addAll(industries?.digestValues().orEmpty())
+            }
+        return hash(values)
     }
 
     /** rollout 이전 v3/v4 성공 row를 새 POST 계약에서도 replay할 수 있도록 당시 canonical digest를 재구성한다. */
@@ -92,6 +100,7 @@ class CompanyRegistrationRequestDigestPolicy {
         }
 
     private companion object {
+        const val CURRENT_COMPANY_VERSION = "company-registration:v7"
         const val EXISTING_VERSION = "company-registration:v5"
         const val CORRECTION_VERSION = "company-registration:v6"
         const val LEGACY_VERSION_V3 = "company-registration:v3"
