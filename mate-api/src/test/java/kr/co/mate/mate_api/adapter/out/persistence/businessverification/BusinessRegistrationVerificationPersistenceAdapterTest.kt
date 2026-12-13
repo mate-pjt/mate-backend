@@ -352,7 +352,10 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
                 ),
             )
         assertThat(polling.proposalId).isEqualTo(RESULT_ID)
-        assertThat(polling).extracting("proposedTelephoneNumber").isEqualTo("02-0000-0000")
+        assertThat(polling.proposedTelephoneNumber).isEqualTo("02-0000-0000")
+        assertThat(polling.toString()).doesNotContain("02-0000-0000")
+        assertThat(processingPort.findCurrentProcessing(FindCompanyDocumentProcessingCommand(fixture.accountId + 1, fixture.documentId)))
+            .isNull()
         assertThat(polling.extractedFields?.businessNumber).isEqualTo("1234567891")
         assertThat(polling.retryExpiresAt).isNull()
         assertThat(
@@ -470,6 +473,8 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
         assertThat(snapshot?.profile?.baseAddress).isEqualTo("서울특별시 중구 세종대로 110")
         assertThat(snapshot?.profile?.detailAddress).isNull()
         assertThat(snapshot?.profile?.telephoneNumber).isNull()
+        val polling = processingPort.findCurrentProcessing(FindCompanyDocumentProcessingCommand(fixture.accountId, fixture.documentId))
+        assertThat(requireNotNull(polling).proposedTelephoneNumber).isNull()
         assertThat(snapshot?.publicInformation).isNull()
         assertThat(snapshot?.primaryIndustry).isNull()
         assertThat(snapshot?.identity?.representativeName).isEqualTo("테스트대표")
@@ -675,6 +680,8 @@ class BusinessRegistrationVerificationPersistenceAdapterTest {
             .isEqualTo(before.filterKeys { it !in setOf("verified_by_document_version_id", "verified_at", "updated_at") })
         assertThat(after["verified_by_document_version_id"]).isEqualTo(candidate.versionId)
         assertThat(identityDocumentPointer()).isEqualTo(candidate.versionId)
+        val polling = processingPort.findCurrentProcessing(FindCompanyDocumentProcessingCommand(fixture.accountId, candidate.documentId))
+        assertThat(requireNotNull(polling).proposedTelephoneNumber).isNull()
     }
 
     @Test
