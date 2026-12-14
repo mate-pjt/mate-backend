@@ -40,9 +40,12 @@ class MatchedBidEmailSettingPersistenceAdapterTest {
         assertThat(getSetting.get(id).enabled).isFalse()
         assertThat(changeSetting.change(ChangeMatchedBidEmailSettingCommand(id, false)).enabled).isFalse()
         assertThat(port.findByAccountId(id)).isNull()
-        assertThat(changeSetting.change(ChangeMatchedBidEmailSettingCommand(id, true)).enabled).isTrue()
+        val enabled = changeSetting.change(ChangeMatchedBidEmailSettingCommand(id, true))
+        assertThat(enabled.enabled).isTrue()
+        assertThat(enabled.changedAt).isNotNull()
+        assertThat(getSetting.get(id)).isEqualTo(enabled)
         val first = requireNotNull(port.findByAccountId(id))
-        changeSetting.change(ChangeMatchedBidEmailSettingCommand(id, true))
+        assertThat(changeSetting.change(ChangeMatchedBidEmailSettingCommand(id, true))).isEqualTo(enabled)
         assertThat(port.findByAccountId(id)).isEqualTo(first)
 
         // adapter 단독 경로도 같은 값에 대해 시간을 바꾸지 않는지 미래 시각으로 확인한다.
@@ -51,9 +54,11 @@ class MatchedBidEmailSettingPersistenceAdapterTest {
             port.save(SaveMatchedBidEmailSettingCommand(id, true, first.updatedAt.plusDays(1)))
         }
         assertThat(port.findByAccountId(id)).isEqualTo(first)
-        changeSetting.change(ChangeMatchedBidEmailSettingCommand(id, false))
+        val off = changeSetting.change(ChangeMatchedBidEmailSettingCommand(id, false))
+        assertThat(getSetting.get(id)).isEqualTo(off)
         val disabled = requireNotNull(port.findByAccountId(id))
         assertThat(disabled.enabled).isFalse()
+        assertThat(off.changedAt).isAtSameInstantAs(disabled.updatedAt)
         assertThat(disabled.createdAt).isEqualTo(first.createdAt)
         changeSetting.change(ChangeMatchedBidEmailSettingCommand(id, false))
         assertThat(port.findByAccountId(id)).isEqualTo(disabled)
