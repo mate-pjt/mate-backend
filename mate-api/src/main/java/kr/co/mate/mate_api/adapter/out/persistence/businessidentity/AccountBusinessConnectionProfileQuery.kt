@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnection
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionClearReason
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
@@ -137,6 +138,7 @@ class AccountBusinessConnectionProfileQuery {
                         it[COMPANY_PROFILE_ENRICHMENT_STEPS.STEP_TYPE] == CompanyProfileEnrichmentStepType.G2B_CAPABILITY_REPORT.name
                     }?.get(COMPANY_PROFILE_ENRICHMENT_STEPS.REPORT_SNAPSHOT_ID),
             enrichmentRun = enrichmentRun,
+            businessStatus = first[COMPANY_PROFILE_ENRICHMENT_RUNS.NTS_BUSINESS_STATUS]?.let(NtsBusinessStatus::valueOf),
         )
     }
 
