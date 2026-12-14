@@ -96,6 +96,7 @@ class CompanyDocumentBoxControllerTest {
                 .andExpect(jsonPath("$.data.content[0].documentType").value("BUSINESS_REGISTRATION"))
                 .andExpect(jsonPath("$.data.content[0].status").value("VERIFICATION_PENDING"))
                 .andExpect(jsonPath("$.data.content[0].current").value(false))
+                .andExpect(jsonPath("$.data.content[0].verificationEvidence").value(true))
                 .andReturn()
 
         assertThat(received).isEqualTo(CompanyDocumentBoxPageQuery(42L, COMPANY_ID, 1, 20))
@@ -211,6 +212,7 @@ class CompanyDocumentBoxControllerTest {
                             uploadedAt = NOW.minusMinutes(1),
                             modifiedAt = NOW,
                             current = false,
+                            verificationEvidence = true,
                         ),
                     ),
                 page = 1,

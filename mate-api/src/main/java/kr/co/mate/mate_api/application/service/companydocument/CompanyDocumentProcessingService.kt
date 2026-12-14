@@ -113,6 +113,7 @@ class CompanyDocumentProcessingService(
             validUntil,
             current,
             proposedTelephoneNumber = if (showTelephone) proposedTelephoneNumber?.trim()?.ifEmpty { null } else null,
+            verificationEvidence = verificationEvidence,
         )
     }
 

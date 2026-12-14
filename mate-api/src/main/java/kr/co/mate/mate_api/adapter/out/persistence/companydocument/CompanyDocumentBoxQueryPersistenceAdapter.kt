@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentB
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentType
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_REGISTRATION_OCR_RESULTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -44,6 +45,17 @@ class CompanyDocumentBoxQueryPersistenceAdapter(
             displayedVersion.CREATED_AT,
         )
     private val isCurrent = COMPANY_DOCUMENTS.CURRENT_VERSION_ID.eq(displayedVersion.ID)
+    private val verificationEvidence =
+        DSL.exists(
+            DSL
+                .selectOne()
+                .from(COMPANIES)
+                .join(COMPANY_DOCUMENT_VERSIONS)
+                .on(COMPANY_DOCUMENT_VERSIONS.ID.eq(COMPANIES.VERIFIED_BY_DOCUMENT_VERSION_ID))
+                .where(COMPANIES.ID.eq(COMPANY_DOCUMENTS.COMPANY_ID))
+                .and(COMPANIES.DELETED_AT.isNull)
+                .and(COMPANY_DOCUMENT_VERSIONS.DOCUMENT_ID.eq(COMPANY_DOCUMENTS.ID)),
+        )
 
     /** 회사에 연결된 활성 문서에서 화면에 표시할 한 버전씩을 골라 page로 반환한다. */
     override fun findPage(query: CompanyDocumentBoxPageReadQuery): CompanyDocumentBoxPageReadModel =
@@ -80,6 +92,7 @@ class CompanyDocumentBoxQueryPersistenceAdapter(
                         uploadedAt,
                         displayedVersion.UPDATED_AT,
                         isCurrent,
+                        verificationEvidence,
                     ).from(COMPANY_DOCUMENTS)
                     .join(displayedVersion)
                     .on(displayedVersion.ID.eq(displayedVersionId))
@@ -112,6 +125,7 @@ class CompanyDocumentBoxQueryPersistenceAdapter(
             uploadedAt = required(record[uploadedAt]),
             modifiedAt = required(record[displayedVersion.UPDATED_AT]),
             current = record[isCurrent] == true,
+            verificationEvidence = record[verificationEvidence] == true,
         )
 
     private fun <T : Any> required(value: T?): T = value ?: persistenceError()

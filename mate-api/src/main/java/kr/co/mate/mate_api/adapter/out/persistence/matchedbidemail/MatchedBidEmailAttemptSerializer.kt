@@ -14,7 +14,7 @@ class MatchedBidEmailAttemptSerializer(
 ) {
     /**
      * @param payload 이번 시도에 고정된 발신 정보·서비스 원점·전체 표시 카드
-     * @return 숫자 schemaVersion=1과 cards 배열을 포함하는 JSON. 수신처는 시도의 별도 컬럼에 저장한다.
+     * @return 기존 추천 카드에 발송일과 이 시도에서 확인한 표시 정보를 별도 필드로 더한 JSON. 수신처는 시도의 별도 컬럼에 저장한다.
      * @throws MateException 저장 형식 생성 실패 시 원문과 원인 예외를 숨긴 내부 오류
      */
     fun write(payload: MatchedBidEmailPayload): String =
@@ -24,6 +24,8 @@ class MatchedBidEmailAttemptSerializer(
                     "schemaVersion" to 1,
                     "from" to payload.from.value,
                     "origin" to payload.origin.value,
+                    "deliveryDate" to payload.deliveryDate.toString(),
+                    "listings" to payload.listings,
                     "cards" to payload.cards.map { mapper.readTree(cards.writeCard(it)) },
                 ),
             )
