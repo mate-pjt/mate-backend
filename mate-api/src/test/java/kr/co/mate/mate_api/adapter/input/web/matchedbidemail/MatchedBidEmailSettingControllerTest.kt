@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.AccountErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
+import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
@@ -30,6 +31,7 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.time.OffsetDateTime
 import java.util.UUID
 
 @WebMvcTest(MatchedBidEmailSettingController::class)
@@ -95,18 +97,18 @@ class MatchedBidEmailSettingControllerTest {
     @Test
     fun `GET PATCH는 본인 계정과 boolean만 전달하고 CommonResponse로 응답한다`() {
         authenticate()
-        doAnswer { MatchedBidEmailSettingResult(false) }.`when`(getSetting).get(178)
+        val changedAt = OffsetDateTime.parse("2026-11-12T11:23:34Z")
+        doAnswer { MatchedBidEmailSettingResult(false, null) }.`when`(getSetting).get(178)
         mvc
             .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer placeholder"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.enabled").value(false))
+            .andExpect(jsonPath("$.data.changedAt").value(nullValue()))
             .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
         listOf(true, false).forEach { enabled ->
-            doAnswer {
-                MatchedBidEmailSettingResult(
-                    enabled,
-                )
-            }.`when`(changeSetting).change(ChangeMatchedBidEmailSettingCommand(178, enabled))
+            doAnswer { MatchedBidEmailSettingResult(enabled, changedAt) }
+                .`when`(changeSetting)
+                .change(ChangeMatchedBidEmailSettingCommand(178, enabled))
             mvc
                 .perform(
                     patch(
@@ -118,6 +120,7 @@ class MatchedBidEmailSettingControllerTest {
                         .content("{\"enabled\":$enabled}"),
                 ).andExpect(status().isOk)
                 .andExpect(jsonPath("$.data.enabled").value(enabled))
+                .andExpect(jsonPath("$.data.changedAt").value("2026-11-12T11:23:34Z"))
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
             verify(changeSetting).change(ChangeMatchedBidEmailSettingCommand(178, enabled))
         }

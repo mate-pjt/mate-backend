@@ -41,6 +41,8 @@ class AdminNotificationMigrationTest {
             "BID_NOTICE_DEADLINE_REMINDER",
         )
 
+    private val v110Types = historical + listOf("COMPANY_MEMBERSHIP_CHANGE_REQUEST_RECEIVED", "ADMIN_DIRECT_NOTIFICATION")
+
     @BeforeEach
     fun reset() {
         val server = SharedPostgresTestServers.migration
@@ -158,11 +160,24 @@ class AdminNotificationMigrationTest {
     }
 
     @Test
+    fun `V110은 당시 허용한 알림 18종을 모두 저장한다`() {
+        migrate(target = "110")
+        assertThat(v110Types).hasSize(18).doesNotHaveDuplicates()
+        assertAllowedNotificationTypes(v110Types)
+    }
+
+    @Test
     fun constraints_notificationTypes_matchApprovedTypesAndEnumAndAllowEveryStoredType() {
-        migrate()
-        val expectedTypes = historical + listOf("COMPANY_MEMBERSHIP_CHANGE_REQUEST_RECEIVED", "ADMIN_DIRECT_NOTIFICATION")
-        assertThat(expectedTypes).hasSize(18).doesNotHaveDuplicates()
+        migrate(target = null)
+        val expectedTypes = v110Types + "BID_NOTICE_CANCELLED"
+        assertThat(expectedTypes).hasSize(19).doesNotHaveDuplicates()
         assertThat(AccountNotificationType.entries.map { it.name }).containsExactlyInAnyOrderElementsOf(expectedTypes)
+        val storedTypes = assertAllowedNotificationTypes(expectedTypes)
+        assertThat(storedTypes.map(AccountNotificationType::valueOf)).containsExactlyInAnyOrderElementsOf(AccountNotificationType.entries)
+    }
+
+    // 해당 버전의 허용 목록을 검증 완료된 DB 제약과 대조하고 각 유형을 실제 저장해 다시 읽는다.
+    private fun assertAllowedNotificationTypes(expectedTypes: List<String>): List<String> {
         val definition =
             jdbc.queryForObject(
                 "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='account_notifications'::regclass AND conname='chk_account_notifications_type' AND contype='c' AND convalidated",
@@ -171,14 +186,14 @@ class AdminNotificationMigrationTest {
         val databaseTypes = Regex("'([^']*)'").findAll(definition).map { it.groupValues[1] }.toList()
         assertThat(databaseTypes).containsExactlyInAnyOrderElementsOf(expectedTypes)
         jdbc.execute("INSERT INTO accounts(id,email,status) VALUES (1,'migration181@example.test','ACTIVE')")
-        for ((index, type) in AccountNotificationType.entries.withIndex()) {
+        for ((index, type) in expectedTypes.withIndex()) {
             val resourceId = index.toLong() + 1
-            insertNotificationSnapshot(type.name, resourceId)
-            assertNotificationSnapshot(type.name, resourceId, null)
+            insertNotificationSnapshot(type, resourceId)
+            assertNotificationSnapshot(type, resourceId, null)
         }
         val storedTypes = jdbc.queryForList("SELECT type FROM account_notifications ORDER BY id", String::class.java)
         assertThat(storedTypes).containsExactlyInAnyOrderElementsOf(expectedTypes)
-        assertThat(storedTypes.map(AccountNotificationType::valueOf)).containsExactlyInAnyOrderElementsOf(AccountNotificationType.entries)
+        return storedTypes
     }
 
     @ParameterizedTest

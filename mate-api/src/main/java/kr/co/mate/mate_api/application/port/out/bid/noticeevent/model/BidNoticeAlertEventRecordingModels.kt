@@ -35,11 +35,18 @@ data class BidNoticeAlertEventRecordingContext(
     val previousNoticeCandidates: List<BidNoticeEventNoticeFact>,
 )
 
-/** 공고 목록이나 결과 원문을 실제 반영한 뒤 기록할 수 있는 정정·재공고·개찰 결과 공개 사건 종류다. */
-enum class BidNoticeAlertEventType {
-    CORRECTED,
-    REANNOUNCED,
-    RESULT_COMPLETED,
+/**
+ * 공고 목록이나 개찰 결과를 실제 반영한 뒤 기록하는 알림 사건의 종류다.
+ *
+ * @property title 사건을 처음 저장할 때 확정하는 받은 소식 제목
+ */
+enum class BidNoticeAlertEventType(
+    val title: String,
+) {
+    CORRECTED("입찰공고가 정정되었습니다"),
+    CANCELLED("입찰공고가 취소되었습니다"),
+    REANNOUNCED("입찰공고가 재공고되었습니다"),
+    RESULT_COMPLETED("개찰 결과가 공개되었습니다"),
 }
 
 /**

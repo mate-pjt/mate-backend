@@ -235,6 +235,10 @@ enum class CompanyMergeRepresentativeApprovalState {
     APPROVED,
 }
 
+/**
+ * 통합 검토 중 인증 회사에서 해당 사건을 검토할 수 있을 때만 구성원 식별용 이메일을 제공한다.
+ * 개별 결정은 수정할 수 있으므로 통합 검토가 끝날 때까지 승인·거절한 구성원도 같은 기준을 적용한다.
+ */
 data class CompanyMergeMemberDecisionResult(
     val sourceMembershipId: Long,
     val sourceAccountId: Long,
@@ -249,6 +253,10 @@ data class CompanyMergeMemberDecisionResult(
     val targetPositionName: String?,
     val permissionPreset: CompanyPermissionPreset?,
     val extraPermissions: Set<CompanyPermission>,
+    /** 목록에 표시할 연락 이메일이다. 검토 권한이 없으면 null이다. */
+    val email: String?,
+    /** 상세에서 확인할 Google 인증 이메일이다. 확인 기록이나 검토 권한이 없으면 null이다. */
+    val googleVerifiedEmail: String?,
 )
 
 data class CompanyMergeManualSettingsResult(

@@ -6,7 +6,7 @@ import kr.co.mate.mate_api.application.port.out.bid.noticeevent.model.BidNoticeA
 import org.springframework.stereotype.Service
 import java.time.OffsetDateTime
 
-/** 처음 공개된 개찰 결과마다 공고 알림 사건을 하나씩 만들고 정정·재공고 판단과 분리해 기록한다. */
+/** 처음 공개된 개찰 결과마다 공고 알림 사건을 하나씩 만들고 정정·취소·재공고 판단과 분리해 기록한다. */
 @Service
 class BidNoticeResultAlertEventRecordingService(
     private val recordingPort: BidNoticeResultAlertEventRecordingPort,
@@ -40,7 +40,7 @@ class BidNoticeResultAlertEventRecordingService(
                     deduplicationKey = "bid-notice:result-completed:${result.resultId}",
                     sourceOccurredAt = recordedAt,
                     detectedAt = recordedAt,
-                    titleSnapshot = TITLE,
+                    titleSnapshot = BidNoticeAlertEventType.RESULT_COMPLETED.title,
                     bodySnapshot = result.noticeName.take(MAX_BODY_LENGTH),
                     actionPathSnapshot = "/bid-notices/${result.bidNoticeId}",
                     bidNoticeResultId = result.resultId,
@@ -52,7 +52,6 @@ class BidNoticeResultAlertEventRecordingService(
     }
 
     private companion object {
-        private const val TITLE = "개찰 결과가 공개되었습니다"
         private const val MAX_BODY_LENGTH = 5000
     }
 }
