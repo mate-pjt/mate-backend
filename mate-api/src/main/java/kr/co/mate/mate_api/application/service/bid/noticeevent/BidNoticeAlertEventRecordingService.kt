@@ -16,9 +16,10 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigInteger
+import java.time.Duration
 import java.time.OffsetDateTime
 
-/** 실제 반영된 공고만 정정 사건으로 인정하고, 원문 식별자를 우선해 재공고 관계와 사건을 결정한다. */
+/** 실제 반영된 공고만 정정·취소 사건으로 인정하고, 원문 식별자를 우선해 재공고 관계와 사건을 결정한다. */
 @Service
 class BidNoticeAlertEventRecordingService(
     private val recordingPort: BidNoticeAlertEventRecordingPort,
@@ -40,7 +41,7 @@ class BidNoticeAlertEventRecordingService(
     }
 
     /**
-     * 실제 저장된 공고만 정정 후보로 제한하고, 그 공고번호로 이전 공고를 찾을 수 있는 재공고까지 함께 기록한다.
+     * 실제 저장된 공고만 정정·취소 후보로 제한하고, 그 공고번호로 이전 공고를 찾을 수 있는 재공고까지 함께 기록한다.
      *
      * 명시된 이전 공고번호는 정확히 같은 번호만 허용한다.
      * 번호가 없을 때만 같은 공고번호의 더 작은 숫자 차수를 사용한다.
@@ -68,10 +69,10 @@ class BidNoticeAlertEventRecordingService(
         val targetsByKey = context.targetNotices.associateBy(BidNoticeEventNoticeFact::key)
         check(targetsByKey.keys.containsAll(appliedNoticeKeys)) { "실제 반영 공고를 저장소에서 찾을 수 없습니다." }
 
-        val correctionEvents = correctionEvents(appliedCommands, targetsByKey, detectedAt)
+        val changeEvents = changeEvents(appliedCommands, targetsByKey, detectedAt)
         val reannouncementPlans = reannouncementPlans(context, detectedAt)
         logUnresolvedReannouncements(context, reannouncementPlans)
-        val events = correctionEvents + reannouncementPlans.map { it.event }
+        val events = changeEvents + reannouncementPlans.map { it.event }
         // 이전 공고 관계와 사건을 먼저 확정해 전달 단계가 완성된 사건만 읽게 한다.
         recordingPort.commit(
             BidNoticeAlertEventCommitCommand(
@@ -85,21 +86,35 @@ class BidNoticeAlertEventRecordingService(
         }
     }
 
-    /** 변경 종류와 유효한 변경 시각이 모두 있는 실제 반영 공고만 정정 사건으로 만든다. */
-    private fun correctionEvents(
+    /** 변경 종류와 유효한 변경 시각이 모두 있는 실제 반영 공고만 정정·취소 사건으로 만든다. */
+    private fun changeEvents(
         appliedCommands: List<BidNoticeUpsertCommand>,
         targetsByKey: Map<BidNoticeSourceKey, BidNoticeEventNoticeFact>,
         detectedAt: OffsetDateTime,
     ): List<BidNoticeAlertEventRecord> =
         appliedCommands.mapNotNull { command ->
-            val changedAt = command.noticeChangedAt
-            if (command.status != BidNoticeStatus.MODIFIED || changedAt == null) return@mapNotNull null
+            val changedAt = command.noticeChangedAt ?: return@mapNotNull null
+            val type =
+                when (command.status) {
+                    BidNoticeStatus.MODIFIED -> BidNoticeAlertEventType.CORRECTED
+                    BidNoticeStatus.CANCELLED -> BidNoticeAlertEventType.CANCELLED
+                    BidNoticeStatus.NORMAL, BidNoticeStatus.REBID -> return@mapNotNull null
+                }
+            // 변경 시각이 발견 시각보다 늦으면 원장에 저장할 수 없다. 같은 원문을 다시 수집해도 사건이 생기지 않아 제외 근거를 남긴다.
+            if (changedAt.isAfter(detectedAt)) {
+                AppLog.warn(
+                    log,
+                    "BID_NOTICE_ALERT_FUTURE_CHANGE_SKIPPED",
+                    "noticeKey=${command.bidNtceNo}/${command.bidNtceOrd}, aheadBy=${Duration.between(detectedAt, changedAt)}",
+                )
+                return@mapNotNull null
+            }
             val target = checkNotNull(targetsByKey[command.key])
             event(
-                type = BidNoticeAlertEventType.CORRECTED,
+                type = type,
                 followedId = target.id,
                 target = target,
-                deduplicationKey = "bid-notice:corrected:${target.id}:${changedAt.toInstant()}",
+                deduplicationKey = "bid-notice:${type.name.lowercase()}:${target.id}:${changedAt.toInstant()}",
                 sourceOccurredAt = changedAt,
                 detectedAt = detectedAt,
             )
@@ -206,7 +221,7 @@ class BidNoticeAlertEventRecordingService(
         deduplicationKey = deduplicationKey,
         sourceOccurredAt = sourceOccurredAt,
         detectedAt = detectedAt,
-        titleSnapshot = if (type == BidNoticeAlertEventType.CORRECTED) "입찰공고가 정정되었습니다" else "입찰공고가 재공고되었습니다",
+        titleSnapshot = type.title,
         bodySnapshot = target.noticeName.take(MAX_BODY_LENGTH),
         actionPathSnapshot = "/bid-notices/${target.id}",
     )

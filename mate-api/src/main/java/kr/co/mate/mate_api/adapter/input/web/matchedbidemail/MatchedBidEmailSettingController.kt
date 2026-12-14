@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.application.port.input.matchedbidemail.ChangeMatchedBidEmailSettingCommand
 import kr.co.mate.mate_api.application.port.input.matchedbidemail.ChangeMatchedBidEmailSettingUseCase
 import kr.co.mate.mate_api.application.port.input.matchedbidemail.GetMatchedBidEmailSettingUseCase
+import kr.co.mate.mate_api.application.port.input.matchedbidemail.MatchedBidEmailSettingResult
 import kr.co.mate.mate_api.global.common.CommonResponse
 import org.springframework.http.CacheControl
 import org.springframework.http.MediaType
@@ -30,7 +31,7 @@ class MatchedBidEmailSettingController(
     @GetMapping
     fun get(
         @AuthenticationPrincipal principal: AccountPrincipal,
-    ): ResponseEntity<CommonResponse<MatchedBidEmailSettingResponse>> = ok(getSetting.get(principal.accountId).enabled)
+    ): ResponseEntity<CommonResponse<MatchedBidEmailSettingResponse>> = ok(getSetting.get(principal.accountId))
 
     /**
      * JSON boolean 선택을 본인 계정의 변경 명령으로 전달한다.
@@ -43,8 +44,10 @@ class MatchedBidEmailSettingController(
         @AuthenticationPrincipal principal: AccountPrincipal,
         @RequestBody request: ChangeMatchedBidEmailSettingRequest,
     ): ResponseEntity<CommonResponse<MatchedBidEmailSettingResponse>> =
-        ok(changeSetting.change(ChangeMatchedBidEmailSettingCommand(principal.accountId, request.enabled)).enabled)
+        ok(changeSetting.change(ChangeMatchedBidEmailSettingCommand(principal.accountId, request.enabled)))
 
-    private fun ok(enabled: Boolean): ResponseEntity<CommonResponse<MatchedBidEmailSettingResponse>> =
-        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(CommonResponse.success(MatchedBidEmailSettingResponse(enabled)))
+    private fun ok(result: MatchedBidEmailSettingResult): ResponseEntity<CommonResponse<MatchedBidEmailSettingResponse>> {
+        val response = MatchedBidEmailSettingResponse(result.enabled, result.changedAt)
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(CommonResponse.success(response))
+    }
 }

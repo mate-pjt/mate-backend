@@ -39,6 +39,7 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -80,6 +81,26 @@ class SocialSignupAttemptIntegrationTest {
         jdbc.execute("TRUNCATE TABLE accounts CASCADE")
         jdbc.execute("TRUNCATE TABLE oauth_authorization_transactions, social_signup_transactions")
         `when`(accessTokens.issue(anyAccess())).thenReturn(IssuedAccessToken("signed.access.jwt", OffsetDateTime.now().plusMinutes(30)))
+    }
+
+    @Test
+    @Transactional
+    @DisplayName("가입 시도는 현재 필수 약관의 버전과 같은 행에 있는 평문만 보여 준다")
+    fun getCurrent_returnsTextForCurrentVersion() {
+        val attempt = authenticate("terms@example.com", LOCAL)
+        jdbc.update(
+            """
+            INSERT INTO agreement_terms (code, version, title, required, is_current, published_at, created_at, content)
+            VALUES ('TERMS_OF_SERVICE', 'old', '이전 버전', true, false, now(), now(), '이전 문구')
+            """.trimIndent(),
+        )
+        val content = "테스트 첫 줄\n테스트 둘째 줄"
+        jdbc.update("UPDATE agreement_terms SET content = ? WHERE code = 'TERMS_OF_SERVICE' AND is_current", content)
+
+        val terms = current.getCurrent(attempt).requiredAgreements.associateBy { it.code }
+
+        assertThat(terms.getValue(AgreementCode.TERMS_OF_SERVICE).content).isEqualTo(content)
+        assertThat(terms.getValue(AgreementCode.PRIVACY_POLICY).content).isNull()
     }
 
     @Test

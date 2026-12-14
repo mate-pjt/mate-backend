@@ -147,6 +147,7 @@ class AccountNotificationControllerTest {
                 AccountNotificationType.BID_NOTICE_CORRECTED,
                 AccountNotificationType.BID_NOTICE_REANNOUNCED,
                 AccountNotificationType.BID_NOTICE_RESULT_COMPLETED,
+                AccountNotificationType.BID_NOTICE_CANCELLED,
             )
         doAnswer {
             AccountNotificationPageResult(

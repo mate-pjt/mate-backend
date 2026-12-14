@@ -95,12 +95,24 @@ class BidDeadlineReminderDeliveryIntegrationTest {
         val second = accounts.last()
         assertThat(settings.get(first)).isEqualTo(NotificationSetting(true, false))
         assertThat(settings.get(second)).isEqualTo(NotificationSetting(true, false))
-        settings.change(first, false, null)
-        settings.change(first, null, true)
-        assertThat(settings.get(first)).isEqualTo(NotificationSetting(false, true))
+        val detailOff = NotificationSetting(false, false, detailAlertsChangedAt = now)
+        assertThat(settings.change(first, false, null)).isEqualTo(detailOff)
+        assertThat(settings.get(first)).isEqualTo(detailOff)
+        clock.current.set(now.plusMinutes(1).toInstant())
+        val subscribed = NotificationSetting(false, true, now, now.plusMinutes(1))
+        assertThat(settings.change(first, false, true)).isEqualTo(subscribed)
+        clock.current.set(now.plusMinutes(2).toInstant())
+        assertThat(settings.change(first, false, true)).isEqualTo(subscribed)
+        assertThat(settings.get(first)).isEqualTo(subscribed)
         assertThat(settings.get(second)).isEqualTo(NotificationSetting(true, false))
         settings.change(first, true, null)
-        assertThat(settings.get(first)).isEqualTo(NotificationSetting(true, true))
+        assertThat(settings.get(first)).isEqualTo(NotificationSetting(true, true, now.plusMinutes(2), now.plusMinutes(1)))
+
+        // 이전에 저장된 행은 공용 갱신 시각을 상세·야간 변경 시각으로 사용하지 않는다.
+        jdbc.update("INSERT INTO account_notification_settings(account_id, detail_alerts_enabled) VALUES (?, false)", second)
+        assertThat(settings.get(second)).isEqualTo(NotificationSetting(false, false))
+        settings.change(second, null, true)
+        assertThat(settings.get(second)).isEqualTo(NotificationSetting(false, true, nightAlertsChangedAt = now.plusMinutes(2)))
     }
 
     @Test
