@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.input.companymerge.ApproveCompanyMer
 import kr.co.mate.mate_api.application.port.input.companymerge.CompanyMergeActionAvailabilityResult
 import kr.co.mate.mate_api.application.port.input.companymerge.CompanyMergeCaseResult
 import kr.co.mate.mate_api.application.port.input.companymerge.CompanyMergeContactUseCase
+import kr.co.mate.mate_api.application.port.input.companymerge.CompanyMergeMemberDecisionResult
 import kr.co.mate.mate_api.application.port.input.companymerge.CompanyMergeMemberDraftCommand
 import kr.co.mate.mate_api.application.port.input.companymerge.CompanyMergeMemberReviewDecision
 import kr.co.mate.mate_api.application.port.input.companymerge.CompanyMergeMemberSelector
@@ -30,14 +31,17 @@ import kr.co.mate.mate_api.application.port.input.companymerge.RequestCompanyMer
 import kr.co.mate.mate_api.application.port.input.companymerge.ReviewCompanyMergeUseCase
 import kr.co.mate.mate_api.application.port.input.companymerge.SubmitCompanyMergeContactCommand
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeManualSettingsDecision
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeMemberDecisionStatus
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeRejectionOrigin
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
@@ -135,6 +139,43 @@ class CompanyMergeControllerTest {
         verify(findCurrentUseCase).find(currentQuery)
         verify(getUseCase).get(getQuery)
         verify(requestUseCase).request(requestCommand)
+    }
+
+    @Test
+    @DisplayName("팀원 목록의 연락 이메일과 검토 상세의 Google 확인 이메일을 구분해 응답한다")
+    fun get_reviewMember_returnsSeparateEmails() {
+        val member =
+            CompanyMergeMemberDecisionResult(
+                sourceMembershipId = 40L,
+                sourceAccountId = 2L,
+                displayName = "팀원",
+                sourcePositionId = 5L,
+                sourcePositionType = CompanyPositionType.CUSTOM,
+                sourcePositionName = "사원",
+                sourcePermissions = emptySet(),
+                decision = CompanyMergeMemberDecisionStatus.PENDING,
+                targetRepresentative = false,
+                targetPositionId = null,
+                targetPositionName = "사원",
+                permissionPreset = CompanyPermissionPreset.VIEWER,
+                extraPermissions = emptySet(),
+                email = "contact@example.com",
+                googleVerifiedEmail = "verified@example.com",
+            )
+        val query = GetCompanyMergeCaseQuery(PRINCIPAL.accountId, 10L, 30L)
+        `when`(getUseCase.get(query)).thenReturn(RESULT.copy(actions = RESULT.actions.copy(canReview = true), members = listOf(member)))
+
+        val mapper = JsonMapper.builder().build()
+        val response = controller.get(PRINCIPAL, 10L, 30L)
+        val json =
+            mapper
+                .readTree(mapper.writeValueAsString(response.body))
+                .path("data")
+                .path("members")
+                .path(0)
+        assertThat(response.headers.cacheControl).contains("no-store")
+        assertThat(json.path("email").asString()).isEqualTo("contact@example.com")
+        assertThat(json.path("googleVerifiedEmail").asString()).isEqualTo("verified@example.com")
     }
 
     @Test

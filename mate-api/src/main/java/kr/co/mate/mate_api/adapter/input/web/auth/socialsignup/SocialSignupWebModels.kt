@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.input.web.auth.socialsignup
 
+import io.swagger.v3.oas.annotations.media.Schema
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.AgreementAcceptanceCommand
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.CompleteSocialSignupCommand
 import kr.co.mate.mate_api.application.port.input.auth.socialsignup.SocialSignupAttemptCommand
@@ -50,6 +51,8 @@ data class RequiredAgreementResponse(
     val code: AgreementCode,
     val version: String,
     val title: String,
+    @field:Schema(description = "현재 버전의 약관 전문(평문). 미등록은 null", nullable = true)
+    val content: String?,
 )
 
 /** 개인정보 값 객체를 Web primitive 계약으로만 변환한다. */
@@ -60,5 +63,5 @@ fun SocialSignupCurrentResult.toResponse(): SocialSignupCurrentResponse =
         profileImageUrl = profileImageUrl,
         expiresAt = expiresAt,
         requiredAgreements =
-            requiredAgreements.map { RequiredAgreementResponse(it.code, it.version, it.title) },
+            requiredAgreements.map { RequiredAgreementResponse(it.code, it.version, it.title, it.content) },
     )
