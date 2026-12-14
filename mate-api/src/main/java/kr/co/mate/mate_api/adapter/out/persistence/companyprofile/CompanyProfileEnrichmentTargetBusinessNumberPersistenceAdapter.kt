@@ -12,13 +12,15 @@ import org.springframework.stereotype.Repository
 class CompanyProfileEnrichmentTargetBusinessNumberPersistenceAdapter(
     private val dsl: DSLContext,
 ) : CompanyProfileEnrichmentTargetBusinessNumberPort {
-    override fun findFor(claim: CompanyProfileEnrichmentStepClaim): CompanyProfileEnrichmentTargetBusinessNumber? {
-        val value =
-            dsl
-                .select(COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER)
-                .from(COMPANY_PROFILE_ENRICHMENT_RUNS)
-                .where(COMPANY_PROFILE_ENRICHMENT_RUNS.ID.eq(claim.runId))
-                .fetchOne(COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER)
-        return value?.trim()?.let(::CompanyProfileEnrichmentTargetBusinessNumber)
-    }
+    override fun findFor(claim: CompanyProfileEnrichmentStepClaim): CompanyProfileEnrichmentTargetBusinessNumber? =
+        dsl
+            .select(COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER, COMPANY_PROFILE_ENRICHMENT_RUNS.NTS_BUSINESS_STATUS)
+            .from(COMPANY_PROFILE_ENRICHMENT_RUNS)
+            .where(COMPANY_PROFILE_ENRICHMENT_RUNS.ID.eq(claim.runId))
+            .fetchOne { row ->
+                CompanyProfileEnrichmentTargetBusinessNumber(
+                    value = requireNotNull(row[COMPANY_PROFILE_ENRICHMENT_RUNS.BUSINESS_NUMBER]).trim(),
+                    hasBusinessStatus = row[COMPANY_PROFILE_ENRICHMENT_RUNS.NTS_BUSINESS_STATUS] != null,
+                )
+            }
 }
