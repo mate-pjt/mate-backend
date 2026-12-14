@@ -84,6 +84,7 @@ class NaraBidNoticeListDisplayMetadataNormalizerTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
+            "협상계약(1등급)", "협상에 의한 계약", "협상계약추가",
             "제한경쟁(0등급)", "제한경쟁(8등급)", "제한경쟁(01등급)", "제한경쟁(-1등급)",
             "제한경쟁((1등급))", "제한경쟁 (1등급)", "제한경쟁(1 등급)", "제한경쟁(1등급)추가",
             "일반경쟁(1등급)", "제한경쟁(１등급)", "미지원 방식", "제한\t경쟁(1등급)",

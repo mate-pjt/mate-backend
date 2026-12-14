@@ -60,6 +60,7 @@ internal fun CompanyBasicProfileReadModel.toBasicProfileResult(viewUrls: Company
         primaryIndustry = primaryIndustry?.let { CompanyBasicProfilePrimaryIndustryResult(it.code, it.name) },
         primaryIndustries = primaryIndustries.map { CompanyBasicProfilePrimaryIndustryResult(it.code, it.name) },
         updatedAt = updatedAt,
+        registrationRepresentativeLicense = registrationRepresentativeLicense,
     )
 
 /** 주소 세 값이 모두 없으면 주소 자체가 없다는 공개 의미로 변환한다. */

@@ -116,6 +116,14 @@ class CompanyOnboardingRequestDigesterTest {
     }
 
     @Test
+    fun `금액 없는 대표 면허 보유와 미보유를 구분하고 미응답은 이전 요청 형식을 유지한다`() {
+        val baseline = manualProfile(null, emptyMap())
+        assertThat(baseline.digestValues()).containsExactly("manual-profile:v1", null)
+        val answers = listOf(null, false, true).map { baseline.copy(representativeLicense = it) }
+        assertThat(answers.map { digest(null, manualProfile = it) }).doesNotHaveDuplicates()
+    }
+
+    @Test
     fun `업종 순서와 공백은 무시하고 실제 선택을 바꾸면 등록 요청을 구분한다`() {
         val initial = digest(null, industries = CompanyRegistrationIndustries.of("4991", listOf("4991", "4992")))
         assertThat(digest(null, industries = CompanyRegistrationIndustries.of(" 4991 ", listOf(" 4992", "4991")))).isEqualTo(initial)

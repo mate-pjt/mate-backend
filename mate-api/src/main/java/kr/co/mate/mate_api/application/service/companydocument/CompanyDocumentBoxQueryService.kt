@@ -65,5 +65,6 @@ class CompanyDocumentBoxQueryService(
             uploadedAt,
             modifiedAt,
             current,
+            verificationEvidence,
         )
 }

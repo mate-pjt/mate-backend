@@ -19,6 +19,7 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.SignupRegi
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
 import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
@@ -123,6 +124,7 @@ class AccountBusinessConnectionControllerTest {
                 .andExpect(jsonPath("$.data.connectionId").value(CONNECTION_ID.toString()))
                 .andExpect(jsonPath("$.data.businessNumber").value("1234567891"))
                 .andExpect(jsonPath("$.data.verificationStatus").value("UNVERIFIED"))
+                .andExpect(jsonPath("$.data.businessStatus").isEmpty)
                 .andExpect(jsonPath("$.data.enrichmentStatus").value("SUCCEEDED"))
                 .andExpect(jsonPath("$.data.primaryIndustry.code").value("4991"))
                 .andExpect(jsonPath("$.data.companyProfile.registeredIndustries.length()").value(2))
@@ -149,13 +151,14 @@ class AccountBusinessConnectionControllerTest {
     @Test
     fun `현재 연결 조회와 해제는 인증 principal Account만 사용한다`() {
         givenAuthentication()
-        doAnswer { RESULT }.`when`(getUseCase).get(42L)
+        doAnswer { RESULT.copy(businessStatus = NtsBusinessStatus.CLOSED) }.`when`(getUseCase).get(42L)
 
         mockMvc
             .perform(get("$PATH/current").header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
             .andExpect(status().isOk)
             .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
             .andExpect(jsonPath("$.data.connectionStatus").value("ACTIVE"))
+            .andExpect(jsonPath("$.data.businessStatus").value("CLOSED"))
 
         mockMvc
             .perform(delete("$PATH/current").header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))

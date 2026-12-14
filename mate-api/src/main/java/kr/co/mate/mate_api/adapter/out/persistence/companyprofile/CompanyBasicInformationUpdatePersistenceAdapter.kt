@@ -31,8 +31,7 @@ class CompanyBasicInformationUpdatePersistenceAdapter(
         val verificationStatus =
             lockActiveCompany(command.companyId) ?: return CompanyBasicInformationUpdateOutcome.CompanyNotFound
 
-        // companies의 인증 상태별 제약(chk_companies_verification_lifecycle)을 DB 오류 전에 업무 결과로 알려 준다.
-        // 인증 회사는 개업일이 반드시 있어야 하고, 미인증 회사는 개업일을 가질 수 없다.
+        // 인증 회사는 개업일이 필수다. 미인증 회사는 인증 해제 전 입력한 날짜만 유지할 수 있다.
         val openingDate = command.edit.openingDate
         if (verificationStatus == VERIFIED && openingDate == null) return CompanyBasicInformationUpdateOutcome.OpeningDateRequired
         if (verificationStatus == UNVERIFIED && openingDate != null) return CompanyBasicInformationUpdateOutcome.OpeningDateNotAllowed
@@ -43,7 +42,7 @@ class CompanyBasicInformationUpdatePersistenceAdapter(
             return CompanyBasicInformationUpdateOutcome.UnknownIndustryCode
         }
 
-        updateCompanyRow(command)
+        updateCompanyRow(command, verificationStatus)
 
         // 대표 업종을 먼저 확정해 다른 행의 대표 표시를 내린 뒤 나머지 목록을 맞춘다.
         // 그래야 아래에서 해제하는 행이 대표인 채로 지워지지 않는다.
@@ -75,7 +74,10 @@ class CompanyBasicInformationUpdatePersistenceAdapter(
             .fetch()
             .associate { required(it[INDUSTRIES.CODE], "업종 코드가 없습니다.") to required(it[INDUSTRIES.ID], "업종 ID가 없습니다.") }
 
-    private fun updateCompanyRow(command: UpdateCompanyBasicInformationPersistenceCommand) {
+    private fun updateCompanyRow(
+        command: UpdateCompanyBasicInformationPersistenceCommand,
+        verificationStatus: String,
+    ) {
         val address = command.edit.address
         val updated =
             dsl
@@ -84,8 +86,9 @@ class CompanyBasicInformationUpdatePersistenceAdapter(
                 .set(COMPANIES.BASE_ADDRESS, address?.baseAddress)
                 .set(COMPANIES.DETAIL_ADDRESS, address?.detailAddress)
                 .set(COMPANIES.REGION_ID, command.regionId)
-                .set(COMPANIES.OPENING_DATE, command.edit.openingDate)
-                .set(COMPANIES.UPDATED_AT, command.changedAt)
+                .apply {
+                    if (verificationStatus != UNVERIFIED) set(COMPANIES.OPENING_DATE, command.edit.openingDate)
+                }.set(COMPANIES.UPDATED_AT, command.changedAt)
                 .where(COMPANIES.ID.eq(command.companyId))
                 .execute()
         if (updated != 1) persistenceError("잠근 회사의 기본 정보를 저장할 수 없습니다.")

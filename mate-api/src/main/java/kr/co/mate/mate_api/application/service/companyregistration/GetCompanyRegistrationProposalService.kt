@@ -26,6 +26,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationReuseMo
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -98,7 +99,10 @@ class GetCompanyRegistrationProposalService(
                     )
                 ) {
                     CompanyRegistrationBusinessNumberCorrectionDecision.NotRequired -> null
-                    CompanyRegistrationBusinessNumberCorrectionDecision.ConfirmationRequired ->
+                    CompanyRegistrationBusinessNumberCorrectionDecision.ConfirmationRequired -> {
+                        if (currentCompany.hasRegistrationHistory) {
+                            throw MateException(CompanyRegistrationErrorCode.BUSINESS_NUMBER_CORRECTION_CONFLICT)
+                        }
                         CompanyRegistrationBusinessNumberCorrectionResult(
                             currentCompanyId = currentCompany.companyId,
                             currentCompanyName = currentCompany.companyName,
@@ -108,6 +112,7 @@ class GetCompanyRegistrationProposalService(
                             allowedChoices =
                                 setOf(CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED),
                         )
+                    }
                     CompanyRegistrationBusinessNumberCorrectionDecision.CurrentCompanyNotUnverified,
                     CompanyRegistrationBusinessNumberCorrectionDecision.TargetBusinessNumberOccupied,
                     -> throw MateException(AccountBusinessConnectionErrorCode.ACCOUNT_ALREADY_HAS_COMPANY)
@@ -163,6 +168,9 @@ class GetCompanyRegistrationProposalService(
             telephoneNumber = snapshot.profile.telephoneNumber,
             primaryIndustry = primaryIndustry,
             primaryIndustrySelectionRequired = primaryIndustry == null,
+            // 이전 가입 조회가 실패했어도 최신 보고서에 평가액이 있으면 그 값을 확인할 수 있다.
+            performanceLookupFailed =
+                report?.amountKrw == null && reportQueryPort.hasFailedPerformanceLookup(query.accountId, snapshot.identity.businessNumber),
             publicInformationComparison = publicInformationComparison,
             conflict =
                 conflict?.let {
