@@ -168,6 +168,9 @@ class GetCompanyRegistrationProposalService(
             telephoneNumber = snapshot.profile.telephoneNumber,
             primaryIndustry = primaryIndustry,
             primaryIndustrySelectionRequired = primaryIndustry == null,
+            // 이전 가입 조회가 실패했어도 최신 보고서에 평가액이 있으면 그 값을 확인할 수 있다.
+            performanceLookupFailed =
+                report?.amountKrw == null && reportQueryPort.hasFailedPerformanceLookup(query.accountId, snapshot.identity.businessNumber),
             publicInformationComparison = publicInformationComparison,
             conflict =
                 conflict?.let {

@@ -13,6 +13,11 @@ enum class CompanyRegistrationErrorCode(
         "COMPANY_ALREADY_EXISTS",
         "이미 등록된 사업자 정보입니다.",
     ),
+    BUSINESS_CLOSED(
+        HttpStatus.CONFLICT,
+        "COMPANY_REGISTRATION_BUSINESS_CLOSED",
+        "폐업한 사업자예요. 새 번호로 조회해 주세요.",
+    ),
     SIGNUP_PROFILE_NOT_READY(
         HttpStatus.CONFLICT,
         "COMPANY_REGISTRATION_SIGNUP_PROFILE_NOT_READY",
