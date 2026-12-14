@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.matchedbidemail.MatchedBidEmailCard
 import kr.co.mate.mate_api.domain.matchedbidemail.MatchedBidEmailOrigin
 import kr.co.mate.mate_api.domain.matchedbidemail.MatchedBidEmailSendOutcome
+import java.time.LocalDate
 
 /** 한 번 시작 확정한 메일을 외부에 제출하는 경계다. 재호출 여부는 이 adapter가 결정하지 않는다. */
 interface MatchedBidEmailMailPort {
@@ -54,12 +55,22 @@ data class MatchedBidEmailMailResult(
     }
 }
 
+/** 목록과 같은 공고번호·차수와 참가 가능 지역이다. 지역을 아직 확인하지 못한 공고는 '-'로 표시한다. */
+data class MatchedBidEmailListing(
+    val noticeNumber: String,
+    val region: String,
+)
+
 /** 실제 시도에 고정할 내용이다. 개인 필터를 다시 계산하지 않으며 진단 문자열에 개인정보를 노출하지 않는다. */
 class MatchedBidEmailPayload(
     val recipient: Email,
     val from: Email,
     val origin: MatchedBidEmailOrigin,
     val cards: List<MatchedBidEmailCard>,
+    /** 재시도 시각에 관계없이 추천을 준비한 회차의 한국 기준 발송일이다. */
+    val deliveryDate: LocalDate,
+    /** 발송 직전에 공개 상태를 확인한 공고 ID별 표시 정보다. */
+    val listings: Map<Long, MatchedBidEmailListing> = emptyMap(),
 ) {
     init {
         require(Email.of(recipient.value) == recipient && Email.of(from.value) == from)

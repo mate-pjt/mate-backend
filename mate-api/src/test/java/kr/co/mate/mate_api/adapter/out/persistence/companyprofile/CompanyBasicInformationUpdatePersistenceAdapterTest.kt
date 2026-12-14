@@ -106,7 +106,7 @@ class CompanyBasicInformationUpdatePersistenceAdapterTest {
             .isEqualTo(CompanyBasicInformationUpdateOutcome.OpeningDateRequired)
         assertThat(snapshot(verified.companyId)).isEqualTo(verifiedBefore)
 
-        // 미인증 회사는 개업일을 가질 수 없다.
+        // 미인증 회사는 개업일을 새로 입력할 수 없다.
         val unverified = fixture("9281000007")
         jdbc.update("UPDATE companies SET verification_status='UNVERIFIED', opening_date=NULL WHERE id=?", unverified.companyId)
         val unverifiedBefore = snapshot(unverified.companyId)
@@ -117,6 +117,15 @@ class CompanyBasicInformationUpdatePersistenceAdapterTest {
         // 미인증 회사도 개업일 없이 업종·주소는 저장할 수 있다.
         assertThat(adapter.update(command(unverified, listOf(unverified.codeB), unverified.codeB, openingDate = null)))
             .isEqualTo(CompanyBasicInformationUpdateOutcome.Updated)
+    }
+
+    @Test
+    fun `인증 해제 뒤 다른 기본 정보를 저장해도 기존 개업일은 남는다`() {
+        val fixture = fixture("9281000008")
+        jdbc.update("UPDATE companies SET verification_status='UNVERIFIED' WHERE id=?", fixture.companyId)
+        val result = adapter.update(command(fixture, listOf(fixture.codeB), fixture.codeB, openingDate = null))
+        assertThat(result).isEqualTo(CompanyBasicInformationUpdateOutcome.Updated)
+        assertThat(reader.findActive(fixture.companyId)?.openingDate).isEqualTo(LocalDate.of(2001, 1, 1))
     }
 
     @Test
