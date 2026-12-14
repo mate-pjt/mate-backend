@@ -27,7 +27,7 @@ class WithdrawnPhotoCleanupServiceTest {
     private fun process(
         at: OffsetDateTime,
         delete: () -> Boolean = { true },
-    ): Long? {
+    ): Long {
         val photos =
             WithdrawnPhotoStoragePort { id ->
                 calls.add(id)
@@ -45,7 +45,7 @@ class WithdrawnPhotoCleanupServiceTest {
         process(now.plusMinutes(20))
         assertThat(calls).containsExactly(9L, 9L)
         assertThat(pending).isNull()
-        assertThat(process(now.plusDays(1))).isNull()
+        assertThat(process(now.plusDays(1))).isEqualTo(60L)
         assertThat(calls).hasSize(2)
     }
 
@@ -58,7 +58,7 @@ class WithdrawnPhotoCleanupServiceTest {
         process(now) { false }
 
         assertThat(nextCheck).isEqualTo(60L)
-        process(now.plusSeconds(requireNotNull(nextCheck)))
+        process(now.plusSeconds(nextCheck))
         assertThat(calls).containsExactly(9L, 9L)
         assertThat(pending?.scheduledAt).isEqualTo(now.plusMinutes(20))
     }

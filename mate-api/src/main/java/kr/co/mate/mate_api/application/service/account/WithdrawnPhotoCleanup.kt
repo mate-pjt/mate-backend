@@ -29,10 +29,10 @@ class WithdrawnPhotoCleanupService(
 ) {
     /**
      * 탈퇴 직후 한 번 지우고 기존 업로드 주소의 유효 기간과 전송 여유 시간이 지난 뒤 다시 검사한다.
-     * @return 다음 조회까지의 초. 대기 중인 예약이 없으면 null
+     * @return 다음 조회까지의 초. 다른 서버가 남긴 작업을 이어받기 위해 빈 대기열도 다시 확인한다.
      */
-    fun processNext(): Long? {
-        val task = requests.firstPending() ?: return null
+    fun processNext(): Long {
+        val task = requests.firstPending() ?: return RETRY_SECONDS
         val started = OffsetDateTime.now(clock)
         if (task.scheduledAt > started) return RETRY_SECONDS
         val deleted =
@@ -60,7 +60,7 @@ class WithdrawnPhotoCleanupService(
     }
 }
 
-/** 탈퇴 처리는 저장소 응답을 기다리지 않는다. 한 번에 한 작업만 실행하고 예약이 없으면 멈춘다. */
+/** 탈퇴 처리는 저장소 응답을 기다리지 않는다. 작업자는 한 번에 한 건씩 처리한다. */
 @Component
 @ConditionalOnProperty(prefix = "mate.withdrawn-photo", name = ["worker-enabled"], matchIfMissing = true)
 class WithdrawnPhotoCleanupWorker(
@@ -102,7 +102,7 @@ class WithdrawnPhotoCleanupWorker(
                 AppLog.warn(log, "WITHDRAWN_PHOTO_RETRY", "탈퇴 회원 사진 삭제 예약을 다시 조회합니다.")
                 RETRY_SECONDS
             }
-        if (delay != null) schedule(delay)
+        schedule(delay)
     }
 
     /** 실행하지 못한 예약은 DB에 남아 있다. */
