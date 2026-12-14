@@ -4,16 +4,76 @@ import kr.co.mate.mate_api.SharedPostgresTestServers
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.domain.bid.entity.enums.ContractMethod
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.flywaydb.core.Flyway
 import org.jooq.SQLDialect
 import org.jooq.impl.DSL
 import org.junit.jupiter.api.Test
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import java.time.Clock
 import java.time.OffsetDateTime
 
 class BidNoticeContractMethodMigrationTest {
+    @Test
+    fun `협상계약 제약은 교체 직후 새 값을 검사하고 다음 마이그레이션에서 기존 행까지 검증한다`() {
+        val server = SharedPostgresTestServers.migration.container
+        SharedPostgresTestServers.migration.resetMigrationDatabase(151)
+        val dataSource = DriverManagerDataSource(server.jdbcUrl, server.username, server.password)
+        val jdbc = JdbcTemplate(dataSource)
+        val config = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
+        jdbc.update(
+            """
+            INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status, contract_method, source_version_at)
+            VALUES ('LEGACY-157', '00', '기존 공고', 'CONSTRUCTION', 'NORMAL', 'GENERAL', now())
+            """.trimIndent(),
+        )
+        jdbc.update(
+            """
+            WITH member AS (INSERT INTO accounts(email, status) VALUES ('filter157@example.invalid', 'ACTIVE') RETURNING id)
+            INSERT INTO account_bid_notice_filters(account_id, version, contract_methods)
+            SELECT id, 1, ARRAY['LIMITED', 'PRIVATE'] FROM member
+            """.trimIndent(),
+        )
+
+        fun contractRows() =
+            jdbc.queryForMap(
+                """
+                SELECT b.contract_method, f.contract_methods::text AS methods, f.version
+                FROM bid_notices b CROSS JOIN account_bid_notice_filters f
+                JOIN accounts a ON a.id = f.account_id
+                WHERE b.bid_ntce_no = 'LEGACY-157' AND a.email = 'filter157@example.invalid'
+                """.trimIndent(),
+            )
+
+        fun validated() =
+            jdbc.queryForList(
+                """
+                SELECT convalidated FROM pg_constraint
+                WHERE (conrelid = 'bid_notices'::regclass AND conname = 'chk_bid_notices_contract_method_detail_snapshot')
+                   OR (conrelid = 'account_bid_notice_filters'::regclass AND conname = 'chk_account_bid_notice_filters_contract_methods')
+                """.trimIndent(),
+                Boolean::class.java,
+            )
+
+        val before = contractRows()
+        config.target("157").load().migrate()
+        assertThat(validated()).containsExactly(false, false)
+        assertThatThrownBy {
+            jdbc.update("UPDATE bid_notices SET contract_method_detail_method = 'NEGOTIATED' WHERE bid_ntce_no = 'LEGACY-157'")
+        }.isInstanceOf(DataIntegrityViolationException::class.java)
+            .hasMessageContaining("chk_bid_notices_contract_method_detail_snapshot")
+        assertThatThrownBy {
+            jdbc.update("UPDATE account_bid_notice_filters SET contract_methods = ARRAY['UNKNOWN']")
+        }.isInstanceOf(DataIntegrityViolationException::class.java)
+            .hasMessageContaining("chk_account_bid_notice_filters_contract_methods")
+
+        config.target("157.1").load().migrate()
+        assertThat(validated()).containsExactly(true, true)
+        assertThat(contractRows()).isEqualTo(before)
+    }
+
     @Test
     fun migrate_v130Details_preservesChecksumAndLegacyValuesAndAllowsOldWriter() {
         val server = SharedPostgresTestServers.migration.container

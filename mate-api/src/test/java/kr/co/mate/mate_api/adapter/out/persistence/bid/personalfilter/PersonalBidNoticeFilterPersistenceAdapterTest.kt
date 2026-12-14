@@ -71,6 +71,18 @@ class PersonalBidNoticeFilterPersistenceAdapterTest {
     }
 
     @Test
+    fun `협상계약을 기존 네 계약방법과 함께 저장하고 복원한다`() {
+        val accountId = insertAccount()
+        val filter = PersonalBidNoticeFilter(contractMethods = ContractMethod.entries.toSet())
+
+        replace(accountId, null, filter).saved()
+
+        val restored = requireNotNull(snapshots.find(accountId)).filter.contractMethods
+        assertThat(restored).containsExactlyInAnyOrderElementsOf(filter.contractMethods)
+        assertThat(restored).contains(ContractMethod.NEGOTIATED)
+    }
+
+    @Test
     fun `전체 snapshot은 canonical 순서로 round trip하고 같은 값 stale retry는 현재 version을 반환한다`() {
         val accountId = insertAccount()
         val filter =
