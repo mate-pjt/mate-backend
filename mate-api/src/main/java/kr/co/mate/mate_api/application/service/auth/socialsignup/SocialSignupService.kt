@@ -49,7 +49,7 @@ class SocialSignupService(
             suggestedName = record.suggestedName,
             profileImageUrl = record.profileImageUrl,
             expiresAt = record.expiresAt,
-            requiredAgreements = terms.map { RequiredAgreementResult(it.code, it.version, it.title) },
+            requiredAgreements = terms.map { RequiredAgreementResult(it.code, it.version, it.title, it.content) },
         )
     }
 

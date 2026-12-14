@@ -43,6 +43,7 @@ class AgreementTermPersistenceAdapter(
             version = required(version, "약관 버전이 없습니다."),
             title = required(title, "약관 제목이 없습니다."),
             publishedAt = required(publishedAt, "약관 게시 시각이 없습니다."),
+            content = content,
         )
 
     /** 지원하지 않는 약관 코드를 내부 저장 오류로 구분한다. */
