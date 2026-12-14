@@ -212,7 +212,7 @@ class BidNoticeAlertEventDispatchPersistenceAdapterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["CORRECTED", "REANNOUNCED", "RESULT_COMPLETED"])
+    @ValueSource(strings = ["CORRECTED", "CANCELLED", "REANNOUNCED", "RESULT_COMPLETED"])
     fun `상세 알림 OFF 계정은 제외하고 다른 구독자는 사건을 받는다`(type: String) {
         val noticeId = insertNotice("DETAIL-SETTING")
         val targetId = if (type == "REANNOUNCED") insertNotice("DETAIL-REANNOUNCED") else noticeId
@@ -320,6 +320,35 @@ class BidNoticeAlertEventDispatchPersistenceAdapterTest {
 
         assertThat(notificationCount()).isZero()
         assertThat(dispatchedAt(eventId)).isEqualTo(DISPATCHED_AT)
+    }
+
+    @Test
+    fun `취소공고는 공개 후 활성 구독자에게만 한 번 전달한다`() {
+        val noticeId = insertNotice("CANCEL-FLOW", publishedAt = DETECTED_AT.minusDays(1))
+        val subscribed = insertAccount("cancel-on@example.com")
+        val released = insertAccount("cancel-off@example.com")
+        insertAlert(subscribed, noticeId, DETECTED_AT.minusMinutes(2))
+        insertAlert(released, noticeId, DETECTED_AT.minusMinutes(2), DETECTED_AT.minusMinutes(1))
+        val cancellation = correctionCommand("CANCEL-FLOW", DETECTED_AT).copy(status = BidNoticeStatus.CANCELLED)
+
+        transaction.executeWithoutResult {
+            recordingService.recordAppliedNotices(listOf(cancellation), setOf(cancellation.key), DETECTED_AT)
+        }
+        assertThat(notificationCount()).isZero()
+        insertPublication(noticeId)
+        transaction.executeWithoutResult { service.dispatchPublishedNotices(setOf(noticeId)) }
+        transaction.executeWithoutResult {
+            recordingService.recordAppliedNotices(listOf(cancellation), setOf(cancellation.key), DETECTED_AT.plusMinutes(1))
+        }
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM bid_notice_alert_events", Int::class.java)).isEqualTo(1)
+        assertThat(notificationAccountIds()).containsExactly(subscribed)
+        assertThat(notification(subscribed))
+            .containsEntry("type", "BID_NOTICE_CANCELLED")
+            .containsEntry("resource_id", noticeId)
+            .containsEntry("title_snapshot", "입찰공고가 취소되었습니다")
+            .containsEntry("body_snapshot", "공고 CANCEL-FLOW")
+            .containsEntry("action_path_snapshot", "/bid-notices/$noticeId")
     }
 
     @Test
