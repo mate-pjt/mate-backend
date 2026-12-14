@@ -78,6 +78,27 @@ class AccountWithdrawalPersistenceAdapterTest {
     @Autowired private lateinit var transactionManager: PlatformTransactionManager
 
     @Test
+    fun `직접 올린 사진은 탈퇴가 확정될 때만 파일 삭제를 예약한다`() {
+        val owner = account()
+        val photo = "managed/company-documents/${owner.accountId}/account-profile-photo/${UUID.randomUUID()}/${UUID.randomUUID()}"
+        jdbc.update("UPDATE accounts SET profile_image_url=? WHERE id=?", photo, owner.accountId)
+
+        TransactionTemplate(transactionManager).executeWithoutResult {
+            withdrawal.withdraw(owner)
+            it.setRollbackOnly()
+        }
+        val restored = jdbc.queryForMap("SELECT * FROM accounts WHERE id=?", owner.accountId)
+        assertThat(restored["profile_image_url"]).isEqualTo(photo)
+        assertThat(restored["profile_photo_cleanup_at"]).isNull()
+
+        withdrawal.withdraw(owner)
+        val former = jdbc.queryForMap("SELECT * FROM accounts WHERE id=?", owner.accountId)
+        assertThat(former["status"]).isEqualTo("WITHDRAWN")
+        assertThat(former["profile_image_url"]).isNull()
+        assertThat(former["profile_photo_cleanup_at"]).describedAs("저장소의 사진 파일 삭제 예약").isNotNull()
+    }
+
+    @Test
     fun `다른 탭의 로그인 완료가 인증 시도를 잠근 동안 탈퇴는 계정을 먼저 잠그지 않는다`() {
         val owner = account()
         val attemptId = loginAttempt(owner.accountId)
