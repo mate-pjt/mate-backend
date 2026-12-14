@@ -8,10 +8,13 @@ import kr.co.mate.mate_api.application.port.out.companyregistration.CurrentCompa
 import kr.co.mate.mate_api.application.port.out.companyregistration.CurrentCompanyRegistrationContextReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindCompanyRegistrationConflictQuery
 import kr.co.mate.mate_api.application.port.out.companyregistration.FindOwnedCompanyRegistrationProposalQuery
+import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyCertificationReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
+import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupRegisteredIndustryReadModel
 import kr.co.mate.mate_api.application.port.out.companyregistration.VerifiedCompanyRegistrationQueryPort
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
+import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
@@ -23,6 +26,7 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposa
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
+import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
@@ -34,6 +38,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import java.math.BigDecimal
 import java.util.UUID
 
 class GetCompanyRegistrationProposalServiceTest {
@@ -68,8 +73,39 @@ class GetCompanyRegistrationProposalServiceTest {
         assertThat(result.primaryIndustry?.code).isEqualTo("4991")
         assertThat(result.primaryIndustry.toString()).doesNotContain("4991", "금속창호공사업")
         assertThat(result.primaryIndustrySelectionRequired).isFalse()
+        assertThat(result.performanceLookupFailed).isFalse()
         verify(reportQueryPort).findLatest(BusinessNumber("1234567891"))
         assertThat(result.toString()).doesNotContain("1234567891", "테스트대표", "대전광역시", "02-0000-0000")
+    }
+
+    @Test
+    fun `평가액이 없고 증명서 사업자번호의 가입 조회가 실패했으면 다시 올리기를 안내한다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(null))
+        `when`(reportQueryPort.hasFailedPerformanceLookup(ACCOUNT_ID, IDENTITY.businessNumber)).thenReturn(true)
+
+        assertThat(service.get(INPUT).performanceLookupFailed).isTrue()
+    }
+
+    @Test
+    fun `최신 보고서의 평가액이 있으면 과거 가입 조회 실패로 덮어쓰지 않는다`() {
+        `when`(queryPort.findOwned(QUERY)).thenReturn(currentSnapshot(null))
+        val report =
+            SignupCompanyProfileReportReadModel(
+                amountKrw = BigDecimal("3470000000"),
+                representativeLicenseStatus = SignupCompanyEvidenceStatus.NO,
+                capabilitySourceSnapshotDate = null,
+                certifications =
+                    ProcurementCompanyCertificationType.entries.associateWith {
+                        SignupCompanyCertificationReadModel(SignupCompanyEvidenceStatus.UNKNOWN, null)
+                    },
+            )
+        `when`(reportQueryPort.findLatest(IDENTITY.businessNumber)).thenReturn(report)
+
+        val result = service.get(INPUT)
+
+        assertThat(result.performanceLookupFailed).isFalse()
+        assertThat(result.companyProfile.capability.amountKrw).isEqualTo(report.amountKrw)
+        verify(reportQueryPort, never()).hasFailedPerformanceLookup(ACCOUNT_ID, IDENTITY.businessNumber)
     }
 
     @Test

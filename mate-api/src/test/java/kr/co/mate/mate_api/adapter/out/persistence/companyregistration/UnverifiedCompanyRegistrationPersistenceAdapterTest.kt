@@ -1,6 +1,8 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasicProfileCommand
+import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasicProfileUseCase
 import kr.co.mate.mate_api.application.port.input.companyregistration.GetCurrentAccountBusinessConnectionUseCase
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyCommand
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyUseCase
@@ -69,6 +71,9 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
 
     @Autowired
     private lateinit var registerUseCase: RegisterUnverifiedCompanyUseCase
+
+    @Autowired
+    private lateinit var basicProfile: GetCompanyBasicProfileUseCase
 
     @Autowired
     private lateinit var getConnection: GetCurrentAccountBusinessConnectionUseCase
@@ -294,6 +299,59 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
     }
 
     @Test
+    fun `같은 계정과 사업자번호의 가입 조회가 끝난 뒤 최종 실패한 실적 단계만 구분한다`() {
+        val fixture = insertFixture("performance@example.invalid", BUSINESS_NUMBER, "합성 회사")
+        val number = BusinessNumber.of(BUSINESS_NUMBER)
+        val accountId = fixture.accountId
+        assertThat(profileQueries.hasFailedPerformanceLookup(accountId, number)).isTrue()
+        assertThat(profileQueries.hasFailedPerformanceLookup(accountId + 1, number)).isFalse()
+        assertThat(profileQueries.hasFailedPerformanceLookup(accountId, BusinessNumber.of("1248100998"))).isFalse()
+
+        // 자료 없음과 업종 조회 실패는 실적 조회 실패가 아니다.
+        jdbcTemplate.update(
+            """
+            UPDATE company_profile_enrichment_steps
+            SET status = CASE WHEN step_type='NARA_REGISTERED_INDUSTRIES' THEN 'PERMANENT_FAILURE' ELSE 'NO_DATA' END,
+                last_failure_category = CASE WHEN step_type='NARA_REGISTERED_INDUSTRIES' THEN 'SOURCE_UNAVAILABLE' END
+            WHERE run_id IN (SELECT id FROM company_profile_enrichment_runs WHERE account_business_connection_id=?)
+            """.trimIndent(),
+            fixture.connectionId,
+        )
+        assertThat(profileQueries.hasFailedPerformanceLookup(accountId, number)).isFalse()
+
+        fun setPerformanceFailure(
+            status: String,
+            category: String,
+        ) {
+            jdbcTemplate.update(
+                """
+                UPDATE company_profile_enrichment_steps SET status=?, last_failure_category=?
+                WHERE step_type='PUBLIC_PROCUREMENT_CONSTRUCTION_PERFORMANCE'
+                  AND run_id IN (SELECT id FROM company_profile_enrichment_runs WHERE account_business_connection_id=?)
+                """.trimIndent(),
+                status,
+                category,
+                fixture.connectionId,
+            )
+        }
+
+        setPerformanceFailure("PERMANENT_FAILURE", "SOURCE_UNAVAILABLE")
+        assertThat(profileQueries.hasFailedPerformanceLookup(accountId, number)).isTrue()
+
+        setPerformanceFailure("IDENTITY_MISMATCH", "PUBLIC_STATS_IDENTITY_MISMATCH")
+        assertThat(profileQueries.hasFailedPerformanceLookup(accountId, number)).isTrue()
+
+        jdbcTemplate.update(
+            """
+            UPDATE company_profile_enrichment_runs SET status='RUNNING', completed_steps=2, completed_at=NULL
+            WHERE account_business_connection_id=?
+            """.trimIndent(),
+            fixture.connectionId,
+        )
+        assertThat(profileQueries.hasFailedPerformanceLookup(accountId, number)).isFalse()
+    }
+
+    @Test
     fun `본인의 완료된 번호 조회에서만 업종을 제안하고 등록은 직접 선택한 전체 업종을 우선한다`() {
         val fixture = insertFixture("explicit@example.invalid", BUSINESS_NUMBER, "합성 회사")
         val observed = seedRepresentativeIndustryObservation(fixture.connectionId)
@@ -316,6 +374,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
             ),
         ).containsExactly(industryId("4992"), industryId("4989"))
         assertThat(profileQueries.findRegisteredIndustries(fixture.accountId, number)).isEmpty()
+        assertThat(profileQueries.hasFailedPerformanceLookup(fixture.accountId, number)).isFalse()
         assertThat(registerUseCase.register(request.copy(industryCodes = listOf("4989", "4992")))).isEqualTo(registered)
         assertThatThrownBy { registerUseCase.register(request.copy(primaryIndustryCode = "4989")) }
             .isInstanceOf(MateException::class.java)
@@ -449,6 +508,23 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
         assertThat(count("companies")).isEqualTo(1)
         assertThat(count("company_memberships")).isEqualTo(1)
         assertThat(count("unverified_company_registration_requests")).isEqualTo(1)
+    }
+
+    @Test
+    fun `번호 등록에서 미보유 답변을 재조회하고 같은 키로 다른 답변을 보내면 충돌한다`() {
+        val fixture = insertFixture("license@example.com", BUSINESS_NUMBER, "테스트 회사")
+        val manual = CompanyRegistrationManualProfile(null, emptyMap(), representativeLicense = false)
+        val command = useCaseCommand(fixture, manual)
+        val registered = registerUseCase.register(command)
+
+        assertThat(registerUseCase.register(command)).isEqualTo(registered)
+        assertThatThrownBy { registerUseCase.register(command.copy(manualProfile = manual.copy(representativeLicense = true))) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyRegistrationErrorCode.IDEMPOTENCY_CONFLICT)
+            }
+        val profile = basicProfile.get(GetCompanyBasicProfileCommand(fixture.accountId, registered.companyId))
+        assertThat(profile.registrationRepresentativeLicense).isFalse()
+        assertThat(count("company_construction_capability_entries")).isZero()
     }
 
     @Test
