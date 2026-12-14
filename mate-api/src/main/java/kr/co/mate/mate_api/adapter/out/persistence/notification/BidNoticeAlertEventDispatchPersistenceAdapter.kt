@@ -159,6 +159,7 @@ class BidNoticeAlertEventDispatchPersistenceAdapter(
     private fun notificationType(eventType: String): AccountNotificationType =
         when (eventType) {
             "CORRECTED" -> AccountNotificationType.BID_NOTICE_CORRECTED
+            "CANCELLED" -> AccountNotificationType.BID_NOTICE_CANCELLED
             "REANNOUNCED" -> AccountNotificationType.BID_NOTICE_REANNOUNCED
             "RESULT_COMPLETED" -> AccountNotificationType.BID_NOTICE_RESULT_COMPLETED
             else -> error("지원하지 않는 공고 사건 종류입니다. eventType=$eventType")
