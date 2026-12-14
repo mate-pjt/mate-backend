@@ -177,6 +177,8 @@ class AccountWithdrawalPersistenceAdapter(
             .setNull(ACCOUNTS.BIRTH_DATE)
             .setNull(ACCOUNTS.MOBILE_PHONE)
             .setNull(ACCOUNTS.PROFILE_IMAGE_URL)
+            // 현재 사진이 없어도 만료 전 업로드나 이전 사진이 있을 수 있다.
+            .set(ACCOUNTS.PROFILE_PHOTO_CLEANUP_AT, now)
             .setNull(ACCOUNTS.EMAIL_VERIFIED_AT)
             .set(ACCOUNTS.TWO_FACTOR_ENABLED, false)
             .where(ACCOUNTS.ID.eq(accountId))

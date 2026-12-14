@@ -22,9 +22,15 @@ import software.amazon.awssdk.services.s3.S3Client
 import software.amazon.awssdk.services.s3.S3Configuration
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest
 import software.amazon.awssdk.services.s3.model.CopyObjectResponse
+import software.amazon.awssdk.services.s3.model.DeleteMarkerEntry
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest
+import software.amazon.awssdk.services.s3.model.DeleteObjectResponse
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse
+import software.amazon.awssdk.services.s3.model.ListObjectVersionsRequest
+import software.amazon.awssdk.services.s3.model.ListObjectVersionsResponse
+import software.amazon.awssdk.services.s3.model.ObjectVersion
+import software.amazon.awssdk.services.s3.model.S3Exception
 import software.amazon.awssdk.services.s3.model.ServerSideEncryption
 import software.amazon.awssdk.services.s3.presigner.S3Presigner
 import java.net.URI
@@ -119,6 +125,105 @@ class S3AccountProfilePhotoStorageAdapterTest {
                 .containsExactly(sourceKey to "source", managed.location.key to "copy")
         }
     }
+
+    @Test
+    fun `탈퇴 계정의 현재와 이전 사진 및 임시 업로드만 모든 페이지에서 찾아 버전과 삭제 표시를 지운다`() {
+        val original = "quarantine/company-documents/9/account-profile-photo/${upload.uploadId}"
+        val previous = "managed/company-documents/9/account-profile-photo/${UUID.randomUUID()}/${UUID.randomUUID()}"
+        val pages =
+            ArrayDeque(
+                listOf(
+                    ListObjectVersionsResponse
+                        .builder()
+                        .versions(
+                            version(personal, "v1"),
+                            version(personal.replace("/9/", "/90/"), "other"),
+                            version(personal.replace("account-profile-photo", "profile-photo"), "company"),
+                            version("managed/company-documents/2026/12/${upload.uploadId}/${UUID.randomUUID()}", "document"),
+                            version("$personal/extra", "nested"),
+                        ).deleteMarkers(marker(personal, "marker"), marker("$personal-other", "foreign-marker"))
+                        .isTruncated(true)
+                        .nextKeyMarker(personal)
+                        .nextVersionIdMarker("v1")
+                        .build(),
+                    page(version(personal, "v2"), version(previous, "v1")),
+                    page(),
+                    page(version(original, "temp"), version("$original/extra", "different"), version("$original-suffix", "suffix")),
+                    page(),
+                ),
+            )
+        doAnswer { pages.removeFirst() }.`when`(client).listObjectVersions(any(ListObjectVersionsRequest::class.java))
+
+        withAdapter { assertThat(purge(9L)).isTrue() }
+
+        val list = ArgumentCaptor.forClass(ListObjectVersionsRequest::class.java)
+        verify(client, times(5)).listObjectVersions(list.capture())
+        val managed = "managed/company-documents/9/account-profile-photo/"
+        val temporary = "quarantine/company-documents/9/account-profile-photo/"
+        assertThat(list.allValues.map { it.prefix() }).containsExactly(managed, managed, managed, temporary, temporary)
+        assertThat(list.allValues[1].keyMarker()).isEqualTo(personal)
+        assertThat(list.allValues[1].versionIdMarker()).isEqualTo("v1")
+        val deleted = ArgumentCaptor.forClass(DeleteObjectRequest::class.java)
+        verify(client, times(5)).deleteObject(deleted.capture())
+        assertThat(deleted.allValues.map { it.bucket() }).containsOnly(properties.bucket)
+        assertThat(deleted.allValues.map { it.key() to it.versionId() })
+            .containsExactlyInAnyOrder(personal to "v1", personal to "v2", personal to "marker", previous to "v1", original to "temp")
+    }
+
+    @Test
+    fun `삭제 도중 실패하거나 다시 조회한 사진이 남아 있으면 성공으로 처리하지 않고 재시도한다`() {
+        val current = version(personal, "current")
+        val late = version(personal, "late")
+        val versions = ArrayDeque(listOf(page(current), page(current), page(late), page(late), page()))
+        doAnswer {
+            val request = it.getArgument<ListObjectVersionsRequest>(0)
+            if (request.prefix().startsWith("managed/")) versions.removeFirst() else page()
+        }.`when`(client).listObjectVersions(any(ListObjectVersionsRequest::class.java))
+        var unavailable = true
+        doAnswer {
+            if (unavailable) {
+                unavailable = false
+                throw S3Exception.builder().statusCode(503).build()
+            }
+            DeleteObjectResponse.builder().build()
+        }.`when`(client).deleteObject(any(DeleteObjectRequest::class.java))
+
+        withAdapter {
+            assertThat(purge(9L)).isFalse()
+            assertThat(purge(9L)).isFalse()
+            assertThat(purge(9L)).isTrue()
+        }
+        val deleted = ArgumentCaptor.forClass(DeleteObjectRequest::class.java)
+        verify(client, times(3)).deleteObject(deleted.capture())
+        assertThat(deleted.allValues.map { it.versionId() }).containsExactly("current", "current", "late")
+    }
+
+    private fun page(vararg versions: ObjectVersion): ListObjectVersionsResponse =
+        ListObjectVersionsResponse
+            .builder()
+            .versions(versions.toList())
+            .isTruncated(false)
+            .build()
+
+    private fun version(
+        key: String,
+        id: String,
+    ): ObjectVersion =
+        ObjectVersion
+            .builder()
+            .key(key)
+            .versionId(id)
+            .build()
+
+    private fun marker(
+        key: String,
+        id: String,
+    ): DeleteMarkerEntry =
+        DeleteMarkerEntry
+            .builder()
+            .key(key)
+            .versionId(id)
+            .build()
 
     private fun withAdapter(action: S3AccountProfilePhotoStorageAdapter.() -> Unit) {
         val presigner =

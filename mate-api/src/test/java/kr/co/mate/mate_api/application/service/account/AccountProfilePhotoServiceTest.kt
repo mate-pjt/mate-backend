@@ -47,6 +47,19 @@ class AccountProfilePhotoServiceTest {
     }
 
     @Test
+    fun `사진 주소를 만드는 사이 탈퇴하면 업로드 주소를 반환하지 않는다`() {
+        `when`(accounts.findAuthenticationStateById(OWNER)).thenReturn(
+            AccountAuthenticationStateRecord(OWNER, AccountStatus.ACTIVE),
+            AccountAuthenticationStateRecord(OWNER, AccountStatus.WITHDRAWN),
+        )
+        val failure =
+            assertThrows<MateException> {
+                service.createUploadSession(CreateAccountProfilePhotoUploadSessionCommand(OWNER, "image/png", 12, hash))
+            }
+        assertThat(failure.errorCode).isEqualTo(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
+    }
+
+    @Test
     fun `발급할 때 로그인 계정과 사진 크기 해시 10분 만료를 서명한다`() {
         val result = service.createUploadSession(CreateAccountProfilePhotoUploadSessionCommand(OWNER, "image/jpeg", 5_242_880L, hash))
         assertThat(photos.command.upload).isEqualTo(AccountPhotoUpload(OWNER, result.uploadId))

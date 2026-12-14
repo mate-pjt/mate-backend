@@ -22,6 +22,7 @@ import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
@@ -39,6 +40,7 @@ class WithdrawAccountService(
     private val connections: AccountBusinessConnectionPersistencePort,
     private val documents: CompanyDocumentDeletionPersistencePort,
     private val withdrawal: AccountWithdrawalPort,
+    private val events: ApplicationEventPublisher,
     private val clock: Clock,
     transactionManager: PlatformTransactionManager,
 ) : WithdrawAccountUseCase {
@@ -101,6 +103,7 @@ class WithdrawAccountService(
             if (result !is CompanyDocumentDeletionOutcome.Deleted) conflict()
         }
         if (!withdrawal.withdraw(accountId, now)) conflict()
+        events.publishEvent(WithdrawnPhotoCleanupRequested())
     }
 
     private fun leaveCompany(

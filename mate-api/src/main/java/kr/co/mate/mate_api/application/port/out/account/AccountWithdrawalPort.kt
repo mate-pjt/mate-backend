@@ -81,7 +81,7 @@ interface AccountWithdrawalPort {
     fun lockPersonalDocuments(accountId: Long): List<UUID>
 
     /**
-     * 계정에 속한 대기 요청과 개인 정보를 정리하고 모든 세션을 폐기한다.
+     * 계정에 속한 대기 요청과 개인 정보를 정리하고 모든 세션을 폐기한다. 직접 올린 개인 사진의 파일 삭제를 함께 예약한다.
      *
      * @param accountId 인증과 인계 검증을 마치고 잠근 본인 계정
      * @param now 계정과 세션의 종료 시각

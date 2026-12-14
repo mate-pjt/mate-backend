@@ -40,6 +40,7 @@ class WithdrawAccountServiceTest {
                 mock(),
                 mock(),
                 withdrawal,
+                mock(),
                 Clock.systemUTC(),
                 manager,
             )
