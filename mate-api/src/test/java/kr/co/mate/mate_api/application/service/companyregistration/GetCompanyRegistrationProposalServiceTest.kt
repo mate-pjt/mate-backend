@@ -399,6 +399,7 @@ class GetCompanyRegistrationProposalServiceTest {
         businessNumber = BusinessNumber(businessNumber),
         verificationStatus = verificationStatus,
         canManageVerification = canManageVerification,
+        hasRegistrationHistory = false,
     )
 
     private companion object {

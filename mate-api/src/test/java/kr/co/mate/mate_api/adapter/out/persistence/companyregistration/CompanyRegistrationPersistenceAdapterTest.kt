@@ -10,6 +10,8 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.GetCompany
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterVerifiedCompanyCommand
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterVerifiedCompanyUseCase
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.CurrentCompanyBidNoticeFilterSourceQueryPort
+import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentDeletionPersistencePort
+import kr.co.mate.mate_api.application.port.out.companydocument.DeleteCompanyDocumentPersistenceCommand
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeCommandPersistencePort
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergePersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeProposalPersistencePort
@@ -32,6 +34,7 @@ import kr.co.mate.mate_api.application.service.companyprofile.enrichment.Company
 import kr.co.mate.mate_api.application.service.companyprofile.enrichment.CompleteCompanyProfileEnrichmentStepService
 import kr.co.mate.mate_api.application.service.companyprofile.enrichment.PublicProcurementPerformancePeriodTransactionService
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboardingRequestDigester
+import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
@@ -54,10 +57,12 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposa
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalRevision
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationRequestDigestPolicy
 import kr.co.mate.mate_api.global.exception.CompanyProfileManualErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.jooq.DSLContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -101,6 +106,9 @@ class CompanyRegistrationPersistenceAdapterTest {
     private lateinit var jdbcTemplate: JdbcTemplate
 
     @Autowired
+    private lateinit var dsl: DSLContext
+
+    @Autowired
     private lateinit var transactionManager: PlatformTransactionManager
 
     @Autowired
@@ -117,6 +125,10 @@ class CompanyRegistrationPersistenceAdapterTest {
     @Autowired private lateinit var mergeQueries: CompanyMergeQueryPort
 
     @Autowired private lateinit var mergeProposals: CompanyMergeProposalPersistencePort
+
+    @Autowired private lateinit var deletionPort: CompanyDocumentDeletionPersistencePort
+
+    @Autowired private lateinit var proposalUseCase: GetCompanyRegistrationProposalUseCase
 
     @Autowired private lateinit var verifiedUseCase: RegisterVerifiedCompanyUseCase
 
@@ -1239,6 +1251,77 @@ class CompanyRegistrationPersistenceAdapterTest {
 
         assertThat(outcome).isEqualTo(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceNotAllowed)
         assertThat(count("company_registration_requests")).isZero()
+    }
+
+    @Test
+    fun `인증 근거 삭제 후 등록 이력이 남으면 다른 번호 정정을 제안하지 않는다`() {
+        val next = afterEvidenceDeletion()
+        assertThatThrownBy {
+            proposalUseCase.get(GetCompanyRegistrationProposalQuery(next.accountId, next.proposalId))
+        }.isInstanceOfSatisfying(MateException::class.java) {
+            assertThat(it.errorCode).isEqualTo(CompanyRegistrationErrorCode.BUSINESS_NUMBER_CORRECTION_CONFLICT)
+        }
+    }
+
+    @Test
+    fun `인증 근거 삭제 후 이전 번호를 참조하는 등록 이력이 있으면 정정을 거절하고 이력을 보존한다`() {
+        val next = afterEvidenceDeletion()
+        val correction = CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED
+        assertThat(port.register(command(next, correctionChoice = correction)))
+            .isEqualTo(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict)
+        assertThat(count("company_registration_requests")).isEqualTo(1)
+        assertThat(count("companies")).isEqualTo(1)
+    }
+
+    @Test
+    fun `회사 잠금 후 인증 근거를 삭제한 회사의 등록 이력을 확인하고 번호 정정을 거절한다`() {
+        afterEvidenceDeletion()
+        val companyId =
+            requireNotNull(
+                jdbcTemplate.queryForObject(
+                    "SELECT id FROM companies WHERE business_number=? AND verification_status='UNVERIFIED' AND deleted_at IS NULL",
+                    Long::class.java,
+                    BUSINESS_NUMBER,
+                ),
+            )
+        val outcome =
+            TransactionTemplate(transactionManager).execute {
+                CompanyBusinessNumberCorrectionWriter().correct(
+                    dsl,
+                    companyId,
+                    BusinessNumber(BUSINESS_NUMBER),
+                    BusinessNumber(OTHER_BUSINESS_NUMBER),
+                    RESULT_TIME,
+                )
+            }
+
+        assertThat(outcome).isEqualTo(CompanyBusinessNumberCorrectionWriteOutcome.CompanyStateChanged)
+        assertThat(jdbcTemplate.queryForObject("SELECT business_number FROM companies WHERE id=?", String::class.java, companyId))
+            .isEqualTo(BUSINESS_NUMBER)
+        assertThat(count("company_registration_requests")).isEqualTo(1)
+    }
+
+    @Test
+    fun `인증 근거 삭제 후 등록 이력이 남아도 같은 번호로 다시 인증할 수 있다`() {
+        val next = afterEvidenceDeletion(BUSINESS_NUMBER)
+        val proposal = proposalUseCase.get(GetCompanyRegistrationProposalQuery(next.accountId, next.proposalId))
+        assertThat(proposal.businessNumberCorrection).isNull()
+        val result = port.register(command(next, conflictChoice = CompanyRegistrationConflictChoice.REUSE_EXISTING))
+        assertThat(result).isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
+        assertThat(count("company_registration_requests")).isEqualTo(2)
+        assertThat(count("companies")).isEqualTo(1)
+    }
+
+    private fun afterEvidenceDeletion(number: String = OTHER_BUSINESS_NUMBER): ProposalFixture {
+        val first = insertAcceptedProposal("previous@example.invalid")
+        assertThat(port.register(command(first))).isInstanceOf(CompanyRegistrationPersistenceOutcome.Registered::class.java)
+        deletionPort.delete(DeleteCompanyDocumentPersistenceCommand(first.accountId, first.documentId))
+        return insertAcceptedProposal(
+            "unused@example.invalid",
+            withConnection = false,
+            existingAccountId = first.accountId,
+            businessNumber = number,
+        )
     }
 
     @Test

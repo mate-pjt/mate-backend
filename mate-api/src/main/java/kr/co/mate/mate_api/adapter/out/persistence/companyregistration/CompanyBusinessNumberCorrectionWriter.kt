@@ -53,6 +53,10 @@ class CompanyBusinessNumberCorrectionWriter {
         if (oldIdentity.status != UNVERIFIED || oldIdentity.unverifiedCompanyId != companyId) {
             return CompanyBusinessNumberCorrectionWriteOutcome.OldIdentityOwnershipChanged
         }
+        // 예비 확인 후 인증과 근거 삭제가 모두 끝난 경우까지 회사 잠금 아래에서 다시 확인한다.
+        if (tx.hasRegistrationHistory(companyId)) {
+            return CompanyBusinessNumberCorrectionWriteOutcome.CompanyStateChanged
+        }
         if (hasMergeHistory(tx, companyId)) {
             return CompanyBusinessNumberCorrectionWriteOutcome.MergeHistoryExists
         }
