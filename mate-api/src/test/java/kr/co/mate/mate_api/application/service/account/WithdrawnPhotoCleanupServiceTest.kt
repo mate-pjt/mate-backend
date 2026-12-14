@@ -50,6 +50,20 @@ class WithdrawnPhotoCleanupServiceTest {
     }
 
     @Test
+    fun `빈 대기열을 본 서버도 새 이벤트 없이 다른 서버의 실패한 예약을 이어받는다`() {
+        val original = pending
+        pending = null
+        val nextCheck = process(now)
+        pending = original
+        process(now) { false }
+
+        assertThat(nextCheck).isEqualTo(60L)
+        process(now.plusSeconds(requireNotNull(nextCheck)))
+        assertThat(calls).containsExactly(9L, 9L)
+        assertThat(pending?.scheduledAt).isEqualTo(now.plusMinutes(20))
+    }
+
+    @Test
     fun `재검사 시각이 지나도 실패가 계속되면 삭제 예약을 성공할 때까지 남긴다`() {
         process(now) { false }
         assertThat(pending?.scheduledAt).isEqualTo(now.plusMinutes(1))
