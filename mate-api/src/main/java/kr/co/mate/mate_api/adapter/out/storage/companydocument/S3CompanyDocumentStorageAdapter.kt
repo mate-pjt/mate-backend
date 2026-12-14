@@ -60,20 +60,18 @@ internal class AccountPhotoKeys(
      * @param key 저장소가 돌려준 파일 경로
      * @return 해당 계정이 직접 올린 임시 사진 경로와 정확히 일치하면 참
      */
-    fun isUpload(key: String): Boolean = key.startsWith(uploadPrefix) && UPLOAD.matches(key.substring(uploadPrefix.length))
+    fun isUpload(key: String): Boolean = key.startsWith(uploadPrefix) && UPLOAD_PHOTO.matches(key.substring(uploadPrefix.length))
 
     /**
      * @param key 조회하거나 삭제할 파일 경로
      * @return 해당 계정에서 확정한 사진 경로와 정확히 일치하면 참
      */
-    fun isManaged(key: String): Boolean = key.startsWith(managedPrefix) && MANAGED.matches(key.substring(managedPrefix.length))
-
-    private companion object {
-        const val UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-        val UPLOAD = Regex(UUID_PATTERN)
-        val MANAGED = Regex("$UUID_PATTERN/$UUID_PATTERN")
-    }
+    fun isManaged(key: String): Boolean = key.startsWith(managedPrefix) && MANAGED_PHOTO.matches(key.substring(managedPrefix.length))
 }
+
+private const val PHOTO_UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+private val UPLOAD_PHOTO = Regex(PHOTO_UUID_PATTERN)
+private val MANAGED_PHOTO = Regex("$PHOTO_UUID_PATTERN/$PHOTO_UUID_PATTERN")
 
 /** S3 SDK와 presigner를 한 곳에 캡슐화하고 포트별 adapter가 재사용하는 exact-version gateway다. */
 @Component

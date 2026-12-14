@@ -27,6 +27,8 @@ class WithdrawnPhotoCleanupService(
     private val photos: WithdrawnPhotoStoragePort,
     private val clock: Clock,
 ) {
+    private val log = LoggerFactory.getLogger(WithdrawnPhotoCleanupService::class.java)
+
     /**
      * 탈퇴 직후 한 번 지우고 기존 업로드 주소의 유효 기간과 전송 여유 시간이 지난 뒤 다시 검사한다.
      * @return 다음 조회까지의 초. 다른 서버가 남긴 작업을 이어받기 위해 빈 대기열도 다시 확인한다.
@@ -53,10 +55,6 @@ class WithdrawnPhotoCleanupService(
             }
         requests.reschedule(task, next)
         return 0
-    }
-
-    private companion object {
-        val log = LoggerFactory.getLogger(WithdrawnPhotoCleanupService::class.java)
     }
 }
 
