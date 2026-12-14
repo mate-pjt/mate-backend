@@ -107,6 +107,7 @@ class CompanyRegistrationProposalControllerTest {
                 .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].code").value("1440"))
                 .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].name").value("토공사업"))
                 .andExpect(jsonPath("$.data.primaryIndustrySelectionRequired").value(false))
+                .andExpect(jsonPath("$.data.performanceLookupFailed").value(false))
                 .andExpect(jsonPath("$.data.companyProfile.companyInformationSource").value("BUSINESS_REGISTRATION_CERTIFICATE"))
                 .andExpect(jsonPath("$.data.companyProfile.telephoneNumberSource").value("NARA_COMPANY"))
                 .andExpect(jsonPath("$.data.publicInformationComparison.source").value("NARA_COMPANY"))
@@ -146,12 +147,13 @@ class CompanyRegistrationProposalControllerTest {
                 reuseMode = CompanyRegistrationReuseMode.VERIFY_CURRENT_COMPANY,
                 currentCompanyIndustrySelectionAllowed = true,
             )
-        doAnswer { proposalResult(null, conflict) }.`when`(getUseCase).get(anyQuery())
+        doAnswer { proposalResult(null, performanceLookupFailed = false, conflict = conflict) }.`when`(getUseCase).get(anyQuery())
 
         mockMvc
             .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.conflict.currentCompanyIndustrySelectionAllowed").value(true))
+            .andExpect(jsonPath("$.data.performanceLookupFailed").value(false))
             .andExpect(jsonPath("$.data.conflict.reuseMode").value("VERIFY_CURRENT_COMPANY"))
             .andExpect(jsonPath("$.data.companyProfile.registeredIndustries.length()").value(2))
     }
@@ -165,6 +167,7 @@ class CompanyRegistrationProposalControllerTest {
             .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.businessNumber").value("1234567891"))
+            .andExpect(jsonPath("$.data.performanceLookupFailed").value(true))
             .andExpect(jsonPath("$.data.businessNumberCorrection").doesNotExist())
     }
 
@@ -218,11 +221,12 @@ class CompanyRegistrationProposalControllerTest {
                 allowedChoices =
                     setOf(CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED),
             )
-        val RESULT = proposalResult(CORRECTION)
-        val RESULT_WITHOUT_CORRECTION = proposalResult(null)
+        val RESULT = proposalResult(CORRECTION, performanceLookupFailed = false)
+        val RESULT_WITHOUT_CORRECTION = proposalResult(null, performanceLookupFailed = true)
 
         fun proposalResult(
             businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResult?,
+            performanceLookupFailed: Boolean,
             conflict: CompanyRegistrationConflictResult? = null,
         ) = CompanyRegistrationProposalResult(
             PROPOSAL_ID,
@@ -239,6 +243,7 @@ class CompanyRegistrationProposalControllerTest {
             CompanyRegistrationProposalPrimaryIndustryResult("4991", "금속창호공사업"),
             false,
             companyProfile(),
+            performanceLookupFailed,
             CompanyRegistrationPublicInformationComparisonResult(
                 SignupCompanyProfileSource.NARA_COMPANY,
                 false,

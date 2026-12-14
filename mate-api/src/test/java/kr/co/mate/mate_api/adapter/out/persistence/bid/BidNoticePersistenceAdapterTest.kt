@@ -143,16 +143,17 @@ class BidNoticePersistenceAdapterTest {
         assertThat(findRow(input.bidNtceNo, input.bidNtceOrd)["contract_method_raw"]).isEqualTo(raw)
     }
 
-    @Test
-    @DisplayName("실제 parser와 mapper를 거친 등급 원문이 DB와 조회 도메인까지 보존된다")
-    fun upsertAll_parsedContract_preservesDetailsAcrossRealBoundaries() {
+    @ParameterizedTest
+    @ValueSource(strings = ["  제한경쟁(7등급)  ", "협상계약"])
+    @DisplayName("실제 parser와 mapper를 거친 등급과 협상계약 원문이 DB와 조회 도메인까지 보존된다")
+    fun upsertAll_parsedContract_preservesDetailsAcrossRealBoundaries(raw: String) {
         val payload =
             JsonMapper.builder().build().readTree(
                 """
                 {"response":{"header":{"resultCode":"00","resultMsg":"OK"},"body":{"items":[{
                   "bidNtceNo":"MAT277-FLOW", "bidNtceOrd":"00", "bidNtceNm":"synthetic flow",
                   "bidNtceDt":"2026-06-24 08:00:00", "rgstDt":"2026-06-24 08:00:00",
-                  "cntrctCnclsMthdNm":"  제한경쟁(7등급)  ", "ntceKindNm":"등록공고",
+                  "cntrctCnclsMthdNm":"$raw", "ntceKindNm":"등록공고",
                   "bidBeginDt":"2026-06-24 09:00:00", "bidClseDt":"2026-06-25 10:00:00",
                   "opengDt":"2026-06-26 11:00:00", "asignBdgtAmt":"1000", "presmptPrce":"2000",
                   "dcmtgOprtnDt":"2026-06-25 09:30:00", "ntceDscrptYn":"Y"
@@ -165,9 +166,9 @@ class BidNoticePersistenceAdapterTest {
         val input = item.toUpsertCommand().copy(contractMethodDetailSourcePayloadId = insertDetailPayload(payload.toString()))
         assertThat(bidNoticePersistencePort.upsertAll(listOf(input)).insertedCount).isEqualTo(1)
         val found = bidNoticePersistencePort.findByBidNtceNoAndBidNtceOrd(input.bidNtceNo, input.bidNtceOrd)!!
-        assertThat(found.contractMethod).isEqualTo(ContractMethod.LIMITED)
-        assertThat(found.contractMethodGrade).isEqualTo(7)
-        assertThat(found.contractMethodRaw).isEqualTo("  제한경쟁(7등급)  ")
+        assertThat(found.contractMethod).isEqualTo(if (raw == "협상계약") ContractMethod.NEGOTIATED else ContractMethod.LIMITED)
+        assertThat(found.contractMethodGrade).isEqualTo(if (raw == "협상계약") null else 7)
+        assertThat(found.contractMethodRaw).isEqualTo(raw)
         assertThat(item.rawItemJson.path("cntrctCnclsMthdNm").stringValue()).isEqualTo(found.contractMethodRaw)
         assertThat(findRow(input.bidNtceNo, input.bidNtceOrd)["contract_method_raw"]).isEqualTo(found.contractMethodRaw)
         assertThat(input.siteExplanationAt).isEqualTo(OffsetDateTime.parse("2026-06-25T09:30:00+09:00"))

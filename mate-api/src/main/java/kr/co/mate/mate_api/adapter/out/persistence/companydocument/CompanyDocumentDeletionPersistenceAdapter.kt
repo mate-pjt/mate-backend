@@ -4,14 +4,23 @@ import kr.co.mate.mate_api.adapter.out.persistence.companymembership.CompanyMemb
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentDeletionOutcome
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentDeletionPersistencePort
 import kr.co.mate.mate_api.application.port.out.companydocument.DeleteCompanyDocumentPersistenceCommand
+import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
+import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseStatus
+import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
+import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_IDENTITIES
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MERGE_CASES
+import kr.co.mate.mate_api.global.exception.CompanyMergeErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.springframework.dao.DataAccessException
 import org.springframework.stereotype.Repository
+import java.sql.SQLException
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -27,33 +36,148 @@ class CompanyDocumentDeletionPersistenceAdapter(
                 val document =
                     tx
                         .select(
+                            COMPANY_DOCUMENTS.COMPANY_ID,
                             COMPANY_DOCUMENTS.STATUS,
                             COMPANY_DOCUMENTS.DELETED_AT,
                             COMPANY_DOCUMENTS.PURGE_AFTER,
                         ).from(COMPANY_DOCUMENTS)
                         .where(COMPANY_DOCUMENTS.ID.eq(command.documentId))
+                        .and(COMPANY_DOCUMENTS.STATUS.`in`(ACTIVE_STATUS, DELETED_STATUS))
                         .and(deletionAuthorization(command.accountId))
                         .forUpdate()
                         .fetchOne()
                         ?: return@transactionResult CompanyDocumentDeletionOutcome.NotFound
 
-                val status = document[COMPANY_DOCUMENTS.STATUS]
-                if (status !in setOf(ACTIVE_STATUS, DELETED_STATUS)) {
-                    return@transactionResult CompanyDocumentDeletionOutcome.NotFound
+                val companyId = document[COMPANY_DOCUMENTS.COMPANY_ID]
+                if (companyId != null) {
+                    tx.lockCompany(companyId)
+                    // 서류 잠금을 얻기 전 소속 또는 문서관리 권한이 바뀌었을 수 있다.
+                    val authorized = COMPANY_DOCUMENTS.ID.eq(command.documentId).and(deletionAuthorization(command.accountId))
+                    if (!tx.fetchExists(COMPANY_DOCUMENTS, authorized)) return@transactionResult CompanyDocumentDeletionOutcome.NotFound
                 }
-                when (status) {
+                when (document[COMPANY_DOCUMENTS.STATUS]) {
                     DELETED_STATUS ->
                         CompanyDocumentDeletionOutcome.Deleted(
                             required(document[COMPANY_DOCUMENTS.DELETED_AT], "회사 문서 삭제 시각이 없습니다."),
                             required(document[COMPANY_DOCUMENTS.PURGE_AFTER], "회사 문서 삭제 예정 시각이 없습니다."),
                         )
-                    ACTIVE_STATUS -> tx.softDelete(command.documentId)
+                    ACTIVE_STATUS -> {
+                        val revoked = companyId != null && tx.revokeIfEvidence(companyId, command.documentId)
+                        tx.softDelete(command.documentId, revoked)
+                    }
                     else -> CompanyDocumentDeletionOutcome.NotFound
                 }
             }
-        } catch (_: DataAccessException) {
+        } catch (error: DataAccessException) {
+            when ((error.mostSpecificCause as? SQLException)?.sqlState) {
+                "23505", "55P03" -> conflict()
+            }
             throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR)
         }
+
+    /** 교체 승인과 같이 서류부터 잠근다. 통합 만료·심사 종료는 회사부터 잠그므로 여기서는 기다리지 않는다. */
+    private fun DSLContext.lockCompany(companyId: Long) {
+        select(COMPANIES.ID)
+            .from(COMPANIES)
+            .where(COMPANIES.ID.eq(companyId))
+            .and(COMPANIES.DELETED_AT.isNull)
+            .forUpdate()
+            .noWait()
+            .fetchOne()
+            ?: conflict()
+    }
+
+    /** 삭제는 모든 판본에 적용된다. 표시 중인 판본이 바뀌어도 현재 인증 근거가 이 서류에 속하면 해제한다. */
+    private fun DSLContext.revokeIfEvidence(
+        companyId: Long,
+        documentId: UUID,
+    ): Boolean {
+        val evidence =
+            select(COMPANIES.BUSINESS_NUMBER, COMPANIES.VERIFIED_BY_DOCUMENT_VERSION_ID)
+                .from(COMPANIES)
+                .join(COMPANY_DOCUMENT_VERSIONS)
+                .on(COMPANY_DOCUMENT_VERSIONS.ID.eq(COMPANIES.VERIFIED_BY_DOCUMENT_VERSION_ID))
+                .where(COMPANIES.ID.eq(companyId))
+                .and(COMPANY_DOCUMENT_VERSIONS.DOCUMENT_ID.eq(documentId))
+                .fetchOne() ?: return false
+        val number = required(evidence[COMPANIES.BUSINESS_NUMBER], "인증 회사의 사업자번호가 없습니다.")
+        val version = required(evidence[COMPANIES.VERIFIED_BY_DOCUMENT_VERSION_ID], "회사 인증 판본이 없습니다.")
+        // 신규 등록은 사업자를 먼저 잠근다. 서로 기다리는 대신 삭제를 충돌로 돌려보낸다.
+        select(BUSINESS_IDENTITIES.BUSINESS_NUMBER)
+            .from(BUSINESS_IDENTITIES)
+            .where(BUSINESS_IDENTITIES.BUSINESS_NUMBER.eq(number))
+            .forUpdate()
+            .noWait()
+            .fetchOne() ?: conflict()
+        checkRevocationAllowed(companyId, number)
+
+        // 기존 회사와 입력값을 보존한다. 다음 인증도 같은 회사를 찾도록 번호 연결을 미인증 참조로 전환한다.
+        val identity = BUSINESS_IDENTITIES
+        val unlinked =
+            update(identity)
+                .set(identity.STATUS, BusinessIdentityStatus.UNVERIFIED.name)
+                .set(identity.UNVERIFIED_COMPANY_ID, companyId)
+                .setNull(identity.VERIFIED_COMPANY_ID)
+                .setNull(identity.VERIFIED_DOCUMENT_VERSION_ID)
+                .setNull(identity.VERIFIED_AT)
+                .setNull(identity.VERIFICATION_EVIDENCE_PURGED_AT)
+                .set(identity.UPDATED_AT, DSL.currentOffsetDateTime())
+                .where(identity.BUSINESS_NUMBER.eq(number))
+                .and(identity.STATUS.eq(BusinessIdentityStatus.VERIFIED.name))
+                .and(identity.VERIFIED_COMPANY_ID.eq(companyId))
+                .and(identity.VERIFIED_DOCUMENT_VERSION_ID.eq(version))
+                .and(identity.UNVERIFIED_COMPANY_ID.isNull)
+                .execute()
+        if (unlinked != 1) conflict()
+        val revoked =
+            update(COMPANIES)
+                .set(COMPANIES.VERIFICATION_STATUS, CompanyVerificationStatus.UNVERIFIED.name)
+                .setNull(COMPANIES.VERIFIED_BY_DOCUMENT_VERSION_ID)
+                .setNull(COMPANIES.VERIFIED_AT)
+                .setNull(COMPANIES.VERIFICATION_EVIDENCE_PURGED_AT)
+                .set(COMPANIES.UPDATED_AT, DSL.currentOffsetDateTime())
+                .where(COMPANIES.ID.eq(companyId))
+                .and(COMPANIES.VERIFICATION_STATUS.eq(CompanyVerificationStatus.VERIFIED.name))
+                .and(COMPANIES.VERIFIED_BY_DOCUMENT_VERSION_ID.eq(version))
+                .execute()
+        if (revoked != 1) conflict()
+        return true
+    }
+
+    /** 통합 대상 회사의 인증을 보존하고 같은 번호의 미인증 회사를 두 개 만들지 않는다. */
+    private fun DSLContext.checkRevocationAllowed(
+        companyId: Long,
+        businessNumber: String,
+    ) {
+        val cases = COMPANY_MERGE_CASES
+        val mergePending =
+            fetchExists(
+                cases,
+                cases.VERIFIED_COMPANY_ID
+                    .eq(companyId)
+                    .or(cases.SOURCE_COMPANY_ID.eq(companyId))
+                    .and(
+                        cases.STATUS.`in`(
+                            CompanyMergeCaseStatus.REVIEW_PENDING.name,
+                            CompanyMergeCaseStatus.REJECTED.name,
+                            CompanyMergeCaseStatus.APPEAL_SUBMITTED.name,
+                            CompanyMergeCaseStatus.CLEANUP_PENDING.name,
+                        ),
+                    ),
+            )
+        if (mergePending) throw MateException(CompanyMergeErrorCode.COMPANY_CHANGE_LOCKED)
+        val duplicate =
+            fetchExists(
+                COMPANIES,
+                COMPANIES.BUSINESS_NUMBER
+                    .eq(businessNumber)
+                    .and(COMPANIES.DELETED_AT.isNull)
+                    .and(COMPANIES.VERIFICATION_STATUS.eq(CompanyVerificationStatus.UNVERIFIED.name)),
+            )
+        if (duplicate) conflict()
+    }
+
+    private fun conflict(): Nothing = throw MateException(GlobalErrorCode.RESOURCE_CONFLICT)
 
     /** 미귀속 owner 또는 귀속 회사의 문서관리 leaf를 document lock과 함께 검증한다. */
     private fun deletionAuthorization(accountId: Long) =
@@ -71,7 +195,10 @@ class CompanyDocumentDeletionPersistenceAdapter(
             )
 
     /** 한 SQL statement의 DB 현재시각으로 lifecycle 제약과 같은 30일 보존 시각을 저장한다. */
-    private fun DSLContext.softDelete(documentId: UUID): CompanyDocumentDeletionOutcome {
+    private fun DSLContext.softDelete(
+        documentId: UUID,
+        verificationRevoked: Boolean,
+    ): CompanyDocumentDeletionOutcome {
         val deletedAt = DSL.currentOffsetDateTime()
         val purgeAt =
             DSL.field(
@@ -97,6 +224,7 @@ class CompanyDocumentDeletionPersistenceAdapter(
         return CompanyDocumentDeletionOutcome.Deleted(
             required(updated[COMPANY_DOCUMENTS.DELETED_AT], "회사 문서 삭제 시각이 없습니다."),
             required(updated[COMPANY_DOCUMENTS.PURGE_AFTER], "회사 문서 삭제 예정 시각이 없습니다."),
+            verificationRevoked,
         )
     }
 

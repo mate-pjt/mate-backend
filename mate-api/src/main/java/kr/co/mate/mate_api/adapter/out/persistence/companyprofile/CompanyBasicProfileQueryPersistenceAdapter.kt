@@ -37,6 +37,7 @@ class CompanyBasicProfileQueryPersistenceAdapter(
                     COMPANIES.OPENING_DATE,
                     COMPANIES.LOGO_URL,
                     COMPANIES.UPDATED_AT,
+                    COMPANIES.REGISTRATION_REPRESENTATIVE_LICENSE,
                     INDUSTRIES.CODE,
                     INDUSTRIES.NAME,
                 ).from(COMPANIES)
@@ -83,6 +84,7 @@ class CompanyBasicProfileQueryPersistenceAdapter(
             telephoneNumber = record[COMPANIES.PHONE],
             establishedYear = record[COMPANIES.ESTABLISHED_YEAR],
             openingDate = record[COMPANIES.OPENING_DATE],
+            registrationRepresentativeLicense = record[COMPANIES.REGISTRATION_REPRESENTATIVE_LICENSE],
             profilePhotoKey = record[COMPANIES.LOGO_URL],
             primaryIndustry = primaryIndustry(record),
             primaryIndustries = primaryIndustries,

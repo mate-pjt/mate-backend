@@ -106,6 +106,7 @@ class AccountBusinessConnectionService(
             businessNumber = connection.businessNumber.value,
             connectionStatus = connection.status,
             verificationStatus = identityStatus,
+            businessStatus = businessStatus,
             enrichmentStatus = enrichmentStatus,
             primaryIndustry = primaryIndustryResult,
             companyProfile =
