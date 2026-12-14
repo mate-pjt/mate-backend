@@ -1,6 +1,9 @@
 package kr.co.mate.mate_api.application.service.companyprofile.enrichment
 
 import kr.co.mate.mate_api.application.port.input.companyprofile.IndustryReferenceResolver
+import kr.co.mate.mate_api.application.port.out.businessverification.NtsBusinessStatusResult
+import kr.co.mate.mate_api.application.port.out.businessverification.NtsBusinessVerificationPort
+import kr.co.mate.mate_api.application.port.out.businessverification.OfficialBusinessVerificationException
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepClaim
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentTargetBusinessNumber
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentTargetBusinessNumberPort
@@ -10,7 +13,10 @@ import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredInd
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupResult
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryProviderFailureCategory
 import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustrySourceRow
+import kr.co.mate.mate_api.application.port.out.companyprofile.SignupBusinessStatusWritePort
 import kr.co.mate.mate_api.application.port.out.companyprofile.SignupCompanyBasicProfileLookupStatus
+import kr.co.mate.mate_api.domain.businessverification.BusinessVerificationFailureCategory
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepType
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
@@ -18,13 +24,70 @@ import kr.co.mate.mate_api.domain.companyprofile.IndustryReferenceMatchMethod
 import kr.co.mate.mate_api.domain.companyprofile.IndustryReferenceResolution
 import kr.co.mate.mate_api.domain.companyprofile.IndustryReferenceTarget
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import java.time.OffsetDateTime
 import java.util.UUID
 
 class PrepareNaraRegisteredIndustriesStepServiceTest {
+    private val ntsPort = mock(NtsBusinessVerificationPort::class.java)
+
+    @BeforeEach
+    fun setUp() {
+        doThrow(OfficialBusinessVerificationException(BusinessVerificationFailureCategory.NTS_UNAVAILABLE))
+            .`when`(ntsPort)
+            .findStatus("1234567891")
+    }
+
     @Test
-    fun `SIGNUP은 업종 조회가 실패해도 먼저 확인한 회사 기본정보를 적용 준비에 보존한다`() {
+    fun `첫 시도가 만료되면 폐업을 다시 확인하고 저장 후에는 재조회하지 않는다`() {
+        doReturn(NtsBusinessStatusResult("03", NOW)).`when`(ntsPort).findStatus("1234567891")
+        val claim = claim(SIGNUP)
+        val saved = mutableListOf<Pair<UUID, NtsBusinessStatus>>()
+        val service =
+            signupService(
+                NaraCompanyBasicInformationLookupResult.ProviderFailure(
+                    NOW,
+                    NaraRegisteredIndustryProviderFailureCategory.TRANSIENT_UNAVAILABLE,
+                ),
+                NaraRegisteredIndustryLookupResult.NoData(NOW),
+                hasBusinessStatus = { saved.isNotEmpty() },
+            )
+        val executor =
+            NaraRegisteredIndustriesStepExecutor(
+                service,
+                mock(ApplyNaraRegisteredIndustriesStepService::class.java),
+                SignupBusinessStatusWritePort { id, status -> saved.add(id to status) },
+            )
+
+        // 첫 응답을 받은 뒤 실행 기한이 만료되어 저장 단계까지 가지 못했다.
+        executor.prepare(claim)
+        assertThat(saved).isEmpty()
+        val retry = claim.copy(attemptCount = 2)
+        val execution = executor.applyWithinFence(retry, executor.prepare(retry))
+        val nextRetry = claim.copy(attemptCount = 3)
+        executor.applyWithinFence(nextRetry, executor.prepare(nextRetry))
+
+        assertThat(execution.status).isEqualTo(CompanyProfileEnrichmentStepStatus.TRANSIENT_FAILURE)
+        assertThat(saved).containsExactly(claim.runId to NtsBusinessStatus.CLOSED)
+        verify(ntsPort, times(2)).findStatus("1234567891")
+    }
+
+    @Test
+    fun `관리자 갱신에서는 가입용 국세청 상태를 조회하지 않는다`() {
+        service(NaraRegisteredIndustryLookupResult.NoData(NOW)).prepare(claim())
+
+        verifyNoInteractions(ntsPort)
+    }
+
+    @Test
+    fun `가입 시 국세청과 업종 조회가 실패해도 영업 중으로 간주하지 않고 회사 기본정보를 보존한다`() {
         val basic =
             NaraCompanyBasicInformationLookupResult.Found(
                 NOW.minusSeconds(1),
@@ -44,6 +107,7 @@ class PrepareNaraRegisteredIndustriesStepServiceTest {
             ).prepare(claim(CompanyProfileEnrichmentTriggerType.SIGNUP)) as NaraRegisteredIndustriesPreparation
 
         assertThat(prepared.signupProfile?.companyName).isEqualTo("메이트건설")
+        verify(ntsPort).findStatus("1234567891")
         assertThat(prepared.signupProfile?.representativeName).isEqualTo("대표자")
         assertThat(prepared.signupProfile?.observedAt).isEqualTo(NOW.minusSeconds(1))
         assertThat(prepared.observedAt).isEqualTo(NOW)
@@ -178,16 +242,21 @@ class PrepareNaraRegisteredIndustriesStepServiceTest {
         NaraCompanyBasicInformationLookupPort { error("ADMIN refresh must not query signup basic company information") },
         NaraRegisteredIndustryLookupPort { result },
         resolver,
+        ntsPort,
     )
 
     private fun signupService(
         basic: NaraCompanyBasicInformationLookupResult,
         industries: NaraRegisteredIndustryLookupResult,
+        hasBusinessStatus: () -> Boolean = { false },
     ) = PrepareNaraRegisteredIndustriesStepService(
-        CompanyProfileEnrichmentTargetBusinessNumberPort { CompanyProfileEnrichmentTargetBusinessNumber("1234567891") },
+        CompanyProfileEnrichmentTargetBusinessNumberPort {
+            CompanyProfileEnrichmentTargetBusinessNumber("1234567891", hasBusinessStatus())
+        },
         NaraCompanyBasicInformationLookupPort { basic },
         NaraRegisteredIndustryLookupPort { industries },
         IndustryReferenceResolver { IndustryReferenceResolution.Unmapped(null) },
+        ntsPort,
     )
 
     private fun row(

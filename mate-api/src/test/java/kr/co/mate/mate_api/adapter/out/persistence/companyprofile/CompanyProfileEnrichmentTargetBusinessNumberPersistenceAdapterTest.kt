@@ -3,9 +3,12 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepClaim
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentTargetBusinessNumberPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.SignupBusinessStatusWritePort
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepType
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -23,6 +26,9 @@ import java.util.UUID
 class CompanyProfileEnrichmentTargetBusinessNumberPersistenceAdapterTest {
     @Autowired
     private lateinit var port: CompanyProfileEnrichmentTargetBusinessNumberPort
+
+    @Autowired
+    private lateinit var statusWritePort: SignupBusinessStatusWritePort
 
     @Autowired
     private lateinit var jdbc: JdbcTemplate
@@ -43,6 +49,20 @@ class CompanyProfileEnrichmentTargetBusinessNumberPersistenceAdapterTest {
 
         assertThat(target?.value).isEqualTo(SIGNUP_BUSINESS_NUMBER)
         assertThat(target.toString()).doesNotContain(SIGNUP_BUSINESS_NUMBER)
+    }
+
+    @Test
+    @DisplayName("가입 보강 작업의 사업자 상태는 국세청 조회 결과를 저장한 뒤에만 확인된다")
+    fun findFor_signupBusinessStatusSaved_returnsUpdatedStatusPresence() {
+        val accountId = insertAccount()
+        val connectionId = insertConnection(accountId, SIGNUP_BUSINESS_NUMBER, "ACTIVE")
+        val runId = insertSignupRun(accountId, connectionId, SIGNUP_BUSINESS_NUMBER)
+        val claim = signupClaim(runId, connectionId)
+        assertThat(port.findFor(claim)?.hasBusinessStatus).isFalse()
+
+        statusWritePort.saveBusinessStatus(runId, NtsBusinessStatus.ACTIVE)
+
+        assertThat(port.findFor(claim)?.hasBusinessStatus).isTrue()
     }
 
     @Test

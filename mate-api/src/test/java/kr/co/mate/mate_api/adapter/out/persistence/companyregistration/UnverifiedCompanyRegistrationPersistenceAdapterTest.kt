@@ -3,14 +3,23 @@ package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 import kr.co.mate.mate_api.TestcontainersConfiguration
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasicProfileCommand
 import kr.co.mate.mate_api.application.port.input.companyprofile.GetCompanyBasicProfileUseCase
+import kr.co.mate.mate_api.application.port.input.companyregistration.GetCurrentAccountBusinessConnectionUseCase
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyCommand
 import kr.co.mate.mate_api.application.port.input.companyregistration.RegisterUnverifiedCompanyUseCase
+import kr.co.mate.mate_api.application.port.out.businessverification.NtsBusinessStatusResult
+import kr.co.mate.mate_api.application.port.out.businessverification.NtsBusinessVerificationPort
+import kr.co.mate.mate_api.application.port.out.businessverification.OfficialBusinessVerificationException
+import kr.co.mate.mate_api.application.port.out.companyprofile.SignupBusinessStatusWritePort
+import kr.co.mate.mate_api.application.port.out.companyregistration.MissingSignupBusinessStatusWritePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnverifiedCompanyPersistenceCommand
+import kr.co.mate.mate_api.application.port.out.companyregistration.SignupBusinessStatusCheck
 import kr.co.mate.mate_api.application.port.out.companyregistration.SignupCompanyProfileReportQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegionSourceQueryPort
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.application.service.companyregistration.CompanyOnboardingRequestDigester
+import kr.co.mate.mate_api.domain.businessverification.BusinessVerificationFailureCategory
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPositionName
@@ -27,11 +36,19 @@ import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.bean.override.mockito.MockitoBean
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.transaction.support.TransactionTemplate
 import java.math.BigDecimal
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -49,7 +66,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
     @Autowired
     private lateinit var jdbcTemplate: JdbcTemplate
 
-    @Autowired
+    @MockitoSpyBean
     private lateinit var regionSourceQueryPort: UnverifiedCompanyRegionSourceQueryPort
 
     @Autowired
@@ -59,15 +76,128 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
     private lateinit var basicProfile: GetCompanyBasicProfileUseCase
 
     @Autowired
+    private lateinit var getConnection: GetCurrentAccountBusinessConnectionUseCase
+
+    @Autowired
+    private lateinit var statusWritePort: SignupBusinessStatusWritePort
+
+    @Autowired
+    private lateinit var missingStatusWriter: MissingSignupBusinessStatusWritePort
+
+    @Autowired
+    private lateinit var transactions: TransactionTemplate
+
+    @MockitoBean
+    private lateinit var ntsPort: NtsBusinessVerificationPort
+
+    @Autowired
     private lateinit var profileQueries: SignupCompanyProfileReportQueryPort
 
     private val digester = CompanyOnboardingRequestDigester()
 
     @BeforeEach
-    fun setUp() = cleanFixtures()
+    fun setUp() {
+        cleanFixtures()
+        doThrow(OfficialBusinessVerificationException(BusinessVerificationFailureCategory.NTS_UNAVAILABLE))
+            .`when`(ntsPort)
+            .findStatus(BUSINESS_NUMBER)
+    }
 
     @AfterEach
     fun tearDown() = cleanFixtures()
+
+    @Test
+    fun `국세청 결과 저장이 취소된 기존 연결은 등록 전에 폐업을 다시 확인해 차단한다`() {
+        val fixture = insertFixture("rollback@example.com", BUSINESS_NUMBER, "테스트 회사")
+        val runId = getConnection.get(fixture.accountId).enrichmentRun.id
+        transactions.executeWithoutResult {
+            statusWritePort.saveBusinessStatus(runId, NtsBusinessStatus.CLOSED)
+            it.setRollbackOnly()
+        }
+        assertThat(getConnection.get(fixture.accountId).businessStatus).isNull()
+        doAnswer {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse()
+            NtsBusinessStatusResult("03", BASE_TIME)
+        }.`when`(ntsPort).findStatus(BUSINESS_NUMBER)
+
+        repeat(2) {
+            assertThatThrownBy { registerUseCase.register(useCaseCommand(fixture, null)) }
+                .isInstanceOfSatisfying(MateException::class.java) {
+                    assertThat(it.errorCode).isEqualTo(CompanyRegistrationErrorCode.BUSINESS_CLOSED)
+                }
+        }
+
+        verify(ntsPort).findStatus(BUSINESS_NUMBER)
+        assertThat(getConnection.get(fixture.accountId).businessStatus).isEqualTo(NtsBusinessStatus.CLOSED)
+        assertThat(count("companies")).isZero()
+        assertThat(count("company_memberships")).isZero()
+    }
+
+    @Test
+    fun `국세청 미확인 연결은 조회 직후 수집이 끝나도 등록을 보류하고 재요청에서 폐업을 확인한다`() {
+        val fixture = insertFixture("collecting@example.com", BUSINESS_NUMBER, "테스트 회사")
+        val command = useCaseCommand(fixture, null)
+        val runId = getConnection.get(fixture.accountId).enrichmentRun.id
+        markRunning(runId)
+        doAnswer {
+            val source = it.callRealMethod()
+            // 최초 조회 직후, 등록 트랜잭션이 잠금을 얻기 전에 수집을 완료한다.
+            jdbcTemplate.update(
+                "UPDATE company_profile_enrichment_runs SET status='COMPLETED', completed_steps=3, completed_at=updated_at WHERE id=?",
+                runId,
+            )
+            source
+        }.`when`(regionSourceQueryPort).find(fixture.accountId, fixture.connectionId)
+
+        assertThatThrownBy { registerUseCase.register(command) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyRegistrationErrorCode.SIGNUP_PROFILE_NOT_READY)
+            }
+        verifyNoInteractions(ntsPort)
+        doAnswer { NtsBusinessStatusResult("03", BASE_TIME) }.`when`(ntsPort).findStatus(BUSINESS_NUMBER)
+        assertThatThrownBy { registerUseCase.register(command) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyRegistrationErrorCode.BUSINESS_CLOSED)
+            }
+        verify(ntsPort).findStatus(BUSINESS_NUMBER)
+        assertThat(connectionStatus(fixture.connectionId)).isEqualTo("ACTIVE")
+        assertThat(count("companies")).isZero()
+        assertThat(count("company_memberships")).isZero()
+    }
+
+    @Test
+    fun `국세청 보완 조회는 같은 계정의 미확인 가입 작업에만 한 번 저장한다`() {
+        val fixture = insertFixture("missing@example.com", BUSINESS_NUMBER, "테스트 회사")
+        val target = requireNotNull(regionSourceQueryPort.find(fixture.accountId, fixture.connectionId)?.statusCheck)
+        val wrong = SignupBusinessStatusCheck(target.accountId, target.connectionId, UUID.randomUUID(), target.businessNumber)
+
+        assertThat(missingStatusWriter.saveIfCurrent(wrong, NtsBusinessStatus.ACTIVE)).isFalse()
+        assertThat(missingStatusWriter.saveIfCurrent(target, NtsBusinessStatus.CLOSED)).isTrue()
+        assertThat(missingStatusWriter.saveIfCurrent(target, NtsBusinessStatus.ACTIVE)).isFalse()
+        assertThat(getConnection.get(fixture.accountId).businessStatus).isEqualTo(NtsBusinessStatus.CLOSED)
+    }
+
+    @Test
+    fun `국세청 폐업 결과는 현재 연결에 남고 나라장터 기본정보 유무와 관계없이 회사 등록을 막는다`() {
+        val fixture = insertFixture("closed@example.com", BUSINESS_NUMBER, "테스트 회사")
+        val current = getConnection.get(fixture.accountId)
+        assertThat(current.businessStatus).isNull()
+        statusWritePort.saveBusinessStatus(current.enrichmentRun.id, NtsBusinessStatus.CLOSED)
+
+        val closed = getConnection.get(fixture.accountId)
+        assertThat(closed.businessStatus).isEqualTo(NtsBusinessStatus.CLOSED)
+        assertThat(closed.companyProfile.companyName).isEqualTo("테스트 회사")
+        assertThat(port.register(command(fixture))).isEqualTo(UnverifiedCompanyRegistrationPersistenceOutcome.BusinessClosed)
+        markRunning(current.enrichmentRun.id)
+        jdbcTemplate.update("DELETE FROM account_business_connection_company_profiles WHERE connection_id=?", fixture.connectionId)
+        assertThatThrownBy { registerUseCase.register(useCaseCommand(fixture, null)) }
+            .isInstanceOfSatisfying(MateException::class.java) {
+                assertThat(it.errorCode).isEqualTo(CompanyRegistrationErrorCode.BUSINESS_CLOSED)
+            }
+        assertThat(connectionStatus(fixture.connectionId)).isEqualTo("ACTIVE")
+        assertThat(count("companies")).isZero()
+        assertThat(count("company_memberships")).isZero()
+    }
 
     @Test
     fun `부분 실패를 포함한 terminal 세 step이면 공개 회사명으로 미인증 회사와 최초 ADMIN을 원자 생성한다`() {
@@ -371,6 +501,8 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
         val first = registerUseCase.register(command)
         val replay = registerUseCase.register(command)
 
+        // 국세청 연동이 없어도 첫 등록은 기존 흐름으로 처리하며 등록 완료 후에는 외부 호출이 없다.
+        verify(ntsPort).findStatus(BUSINESS_NUMBER)
         assertThat(replay).isEqualTo(first)
         assertThat(connectionStatus(fixture.connectionId)).isEqualTo("CLAIMED")
         assertThat(count("companies")).isEqualTo(1)
@@ -576,6 +708,13 @@ class UnverifiedCompanyRegistrationPersistenceAdapterTest {
         )
         insertCompletedRun(accountId, connectionId)
         return Fixture(accountId, connectionId)
+    }
+
+    private fun markRunning(runId: UUID) {
+        jdbcTemplate.update(
+            "UPDATE company_profile_enrichment_runs SET status='RUNNING', completed_steps=2, completed_at=NULL WHERE id=?",
+            runId,
+        )
     }
 
     private fun insertCompletedRun(
