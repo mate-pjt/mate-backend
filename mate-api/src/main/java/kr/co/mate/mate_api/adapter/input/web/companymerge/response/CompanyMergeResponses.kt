@@ -74,6 +74,7 @@ data class CompanyMergeActionAvailabilityResponse(
     val canResendProposal: Boolean? = null,
 )
 
+/** 기존 팀원의 검토 결과다. 목록의 연락 이메일과 상세의 Google 확인 이메일을 구분한다. */
 data class CompanyMergeMemberDecisionResponse(
     val sourceMembershipId: Long,
     val sourceAccountId: Long,
@@ -88,6 +89,8 @@ data class CompanyMergeMemberDecisionResponse(
     val targetPositionName: String?,
     val permissionPreset: CompanyPermissionPreset?,
     val extraPermissions: Set<CompanyPermission>,
+    val email: String?,
+    val googleVerifiedEmail: String?,
 )
 
 data class CompanyMergeManualSettingsResponse(
@@ -172,6 +175,8 @@ private fun CompanyMergeMemberDecisionResult.toResponse(): CompanyMergeMemberDec
         targetPositionName,
         permissionPreset,
         extraPermissions,
+        email,
+        googleVerifiedEmail,
     )
 
 private fun CompanyMergeManualSettingsResult.toResponse(): CompanyMergeManualSettingsResponse =

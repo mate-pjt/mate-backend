@@ -69,7 +69,8 @@ class SocialSignupServiceTest {
         assertThat(result.verifiedEmail).isEqualTo(Email.of("verified@example.com"))
         assertThat(result.suggestedName).isEqualTo("제안 이름")
         assertThat(result.requiredAgreements.map { it.code }).containsExactlyInAnyOrderElementsOf(AgreementCode.entries)
-        assertThat(result.toString()).doesNotContain("verified@example.com", "제안 이름")
+        assertThat(result.requiredAgreements.map { it.content }).containsOnly("가입 화면 테스트 문구")
+        assertThat(result.toString()).doesNotContain("verified@example.com", "제안 이름", "가입 화면 테스트 문구")
     }
 
     @Test
@@ -131,7 +132,7 @@ class SocialSignupServiceTest {
             null,
         )
 
-    private fun terms() = AgreementCode.entries.map { AgreementTermRecord(it, "v1", it.name, NOW.minusDays(1)) }
+    private fun terms() = AgreementCode.entries.map { AgreementTermRecord(it, "v1", it.name, NOW.minusDays(1), "가입 화면 테스트 문구") }
 
     private fun anyUuid(): UUID {
         any<UUID>()

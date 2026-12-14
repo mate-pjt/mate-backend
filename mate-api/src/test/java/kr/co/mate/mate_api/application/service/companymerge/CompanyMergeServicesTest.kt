@@ -42,6 +42,7 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
@@ -91,8 +92,8 @@ class CompanyMergeServicesTest {
 
     @Test
     fun `source view는 본인 한 명만 reviewer view는 전체 구성원과 수동 설정을 응답한다`() {
-        val memberOne = member(11L, 101L)
-        val memberTwo = member(12L, 102L)
+        val memberOne = member(11L, 101L).copy(decision = CompanyMergeMemberDecisionStatus.APPROVED)
+        val memberTwo = member(12L, 102L).copy(decision = CompanyMergeMemberDecisionStatus.REJECTED, googleVerifiedEmail = null)
         `when`(queries.findCase(101L, 20L, 30L)).thenReturn(CompanyMergeCaseView.Source(CASE, memberOne))
         `when`(queries.findCase(1L, 10L, 30L)).thenReturn(
             CompanyMergeCaseView.Reviewer(
@@ -108,9 +109,28 @@ class CompanyMergeServicesTest {
         val reviewer = query.get(GetCompanyMergeCaseQuery(1L, 10L, 30L))
 
         assertThat(source.members.map { it.sourceAccountId }).containsExactly(101L)
+        assertThat(source.members.single().email).isNull()
+        assertThat(source.members.single().googleVerifiedEmail).isNull()
         assertThat(source.manualSettings).isNull()
         assertThat(reviewer.members.map { it.sourceAccountId }).containsExactly(101L, 102L)
+        assertThat(reviewer.members.map { it.email }).containsExactly("member-101@example.com", "member-102@example.com")
+        assertThat(reviewer.members.map { it.googleVerifiedEmail }).containsExactly("google-101@example.com", null)
         assertThat(reviewer.manualSettings?.manualCapabilityCount).isEqualTo(2)
+    }
+
+    @Test
+    @DisplayName("개시 전이거나 통합 검토가 종료되면 검토자에게도 이메일을 제공하지 않는다")
+    fun get_outsideActiveReview_hidesMemberEmails() {
+        val query = CompanyMergeQueryService(queries, clock)
+        val closed = CompanyMergeCaseStatus.entries - CompanyMergeCaseStatus.REVIEW_PENDING
+        for (case in closed.map { CASE.copy(status = it) } + CASE.copy(reviewRequested = false)) {
+            val view = CompanyMergeCaseView.Reviewer(case, listOf(member(11L, 101L)), null, reviewerFacts())
+            `when`(queries.findCase(1L, 10L, 30L)).thenReturn(view)
+
+            val result = query.get(GetCompanyMergeCaseQuery(1L, 10L, 30L)).members.single()
+            assertThat(result.email).isNull()
+            assertThat(result.googleVerifiedEmail).isNull()
+        }
     }
 
     @Test
@@ -279,8 +299,11 @@ class CompanyMergeServicesTest {
             )
         `when`(queries.findCase(1L, 10L, 30L)).thenReturn(representativeOnly)
 
-        val actions = CompanyMergeQueryService(queries, clock).get(GetCompanyMergeCaseQuery(1L, 10L, 30L)).actions
+        val result = CompanyMergeQueryService(queries, clock).get(GetCompanyMergeCaseQuery(1L, 10L, 30L))
+        val actions = result.actions
 
+        assertThat(result.members.single().email).isNull()
+        assertThat(result.members.single().googleVerifiedEmail).isNull()
         assertThat(actions.canApproveRepresentatives).isTrue()
         assertThat(actions.canReview).isFalse()
         assertThat(actions.canAssignRepresentative).isFalse()
@@ -500,6 +523,8 @@ class CompanyMergeServicesTest {
         "사원",
         CompanyPermissionPreset.VIEWER,
         emptySet(),
+        email = "member-$accountId@example.com",
+        googleVerifiedEmail = "google-$accountId@example.com",
     )
 
     private fun assertError(
