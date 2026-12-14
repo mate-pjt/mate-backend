@@ -97,6 +97,7 @@ class MatchedBidEmailDeliveryServiceTest {
                         listOf(MatchedBidEmailClassification(null, null)),
                     ),
                 ),
+                window.deliveryDate,
             )
         val attempt = MatchedBidEmailAttempt(1, attemptNo, claim.token, window, payload)
         val outcome = reason?.outcome ?: MailSubmissionOutcome.ACCEPTED
@@ -169,6 +170,7 @@ class MatchedBidEmailDeliveryServiceTest {
                         listOf(MatchedBidEmailClassification(null, null)),
                     ),
                 ),
+                window.deliveryDate,
             )
         val attempt = MatchedBidEmailAttempt(1, 1, claim.token, window, payload)
         val accepted = MatchedBidEmailMailResult(MatchedBidEmailSendOutcome.ACCEPTED)

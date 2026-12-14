@@ -91,19 +91,28 @@ class MatchedBidEmailDeliveryTransactionService(
             delivery.closeUnstarted(claim, MatchedBidEmailJobStatus.INELIGIBLE, clock.instant())
             return null
         }
-        val cards = delivery.visibleCards(claim.jobId)
+        val visible = delivery.visibleCards(claim.jobId)
         now = clock.instant()
         if (!claim.window.canStartAt(now)) {
             delivery.closeUnstarted(claim, MatchedBidEmailJobStatus.EXPIRED, now)
             return null
         }
         if (!now.isBefore(limits.deadline) || !now.isBefore(claim.expiresAt)) return null
-        if (cards.isEmpty()) {
+        if (visible.cards.isEmpty()) {
             delivery.closeUnstarted(claim, MatchedBidEmailJobStatus.SKIPPED_EMPTY, now)
             return null
         }
         // 시도와 실제 내용을 함께 확정한다. 이 commit 이후에는 시간 경과를 미접수로 되돌리지 않는다.
-        return delivery.begin(claim, MatchedBidEmailPayload(recipient, limits.from, limits.origin, cards), now)
+        val payload =
+            MatchedBidEmailPayload(
+                recipient,
+                limits.from,
+                limits.origin,
+                visible.cards,
+                claim.window.deliveryDate,
+                visible.listings,
+            )
+        return delivery.begin(claim, payload, now)
     }
 
     /**
