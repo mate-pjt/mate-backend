@@ -31,7 +31,7 @@ class MatchedBidEmailMailAdapter(
             try {
                 // 고정된 추천으로 두 본문을 작성하고 전송에 사용할 전체 MIME을 한 번 확정한다.
                 val body = renderer.render(payload)
-                composer.compose(payload.from.value, payload.recipient.value, body.subject, body.text, body.html)
+                composer.compose(payload.from.value, payload.recipient.value, body.subject, body.text, body.html, body.banner)
             } catch (_: Exception) {
                 return MatchedBidEmailMailResult(
                     MatchedBidEmailSendOutcome.PERMANENT_NOT_ACCEPTED,

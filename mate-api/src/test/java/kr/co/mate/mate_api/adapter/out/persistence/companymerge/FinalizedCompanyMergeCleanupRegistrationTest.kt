@@ -142,12 +142,25 @@ class FinalizedCompanyMergeCleanupRegistrationTest : FinalizedCompanyMergeCleanu
                 jdbc.queryForList("SELECT id FROM companies WHERE id IN (?,?) ORDER BY id FOR UPDATE", f.sourceCompanyId, f.targetCompanyId)
                 adapters.forEach { adapter -> futures += pool.submit<Int> { adapter.discoverBatch(1, now) } }
                 // 두 별도 cursor가 후보를 읽고 실제 회사 잠금에 도달한 뒤 해제해야 동일 후보 경쟁을 증명한다.
-                await().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(20)).untilAsserted {
-                    jdbc.execute("SELECT pg_stat_clear_snapshot()")
+                // 잠금 소유 세션에서 두 대기자(직접 대기와 그 뒤의 대기)를 추적한다.
+                await().pollInSameThread().atMost(Duration.ofSeconds(10)).pollInterval(Duration.ofMillis(20)).untilAsserted {
                     assertThat(
                         jdbc.queryForObject(
-                            "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() " +
-                                "AND pid<>pg_backend_pid() AND wait_event_type='Lock' AND query ILIKE '%companies%for update%'",
+                            """
+                            WITH RECURSIVE blocked(pid) AS (
+                                SELECT pg_backend_pid()
+                                UNION
+                                SELECT waiting.pid
+                                FROM pg_locks waiting
+                                JOIN blocked ON blocked.pid = ANY(pg_blocking_pids(waiting.pid))
+                                WHERE NOT waiting.granted AND waiting.locktype IN ('tuple', 'transactionid')
+                            )
+                            SELECT count(DISTINCT held.pid)
+                            FROM pg_locks held JOIN blocked USING (pid)
+                            WHERE held.pid <> pg_backend_pid() AND held.granted
+                              AND held.locktype = 'relation' AND held.relation = 'companies'::regclass
+                              AND held.mode = 'RowShareLock'
+                            """.trimIndent(),
                             Int::class.java,
                         ),
                     ).isEqualTo(2)

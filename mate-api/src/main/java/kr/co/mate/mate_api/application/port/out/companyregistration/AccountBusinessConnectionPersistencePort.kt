@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnri
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionSource
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
 import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepType
@@ -110,6 +111,7 @@ data class AccountBusinessConnectionCurrentRecord(
     val primaryIndustry: AccountBusinessConnectionPrimaryIndustryRecord?,
     val reportSnapshotId: UUID?,
     val enrichmentRun: CompanyProfileEnrichmentRunResult,
+    val businessStatus: NtsBusinessStatus? = null,
 ) {
     init {
         require(connection.status == AccountBusinessConnectionStatus.ACTIVE) { "Current connection must be active" }

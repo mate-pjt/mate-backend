@@ -48,6 +48,9 @@ data class CompanyDocumentBoxItemResponse(
     val modifiedAt: OffsetDateTime,
     @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
     val current: Boolean,
+    /** 표시 판본과 무관하게 이 서류의 판본 중 하나가 현재 회사 인증 근거이면 참이다. */
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val verificationEvidence: Boolean = false,
 )
 
 /** application 결과를 필수값과 nullable 값이 명시된 HTTP page 계약으로 바꾼다. */
@@ -75,4 +78,5 @@ private fun CompanyDocumentBoxItemResult.toResponse() =
         uploadedAt,
         modifiedAt,
         current,
+        verificationEvidence,
     )
