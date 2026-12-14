@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.storage.account
 
+import kr.co.mate.mate_api.adapter.out.storage.companydocument.AccountPhotoKeys
 import kr.co.mate.mate_api.adapter.out.storage.companydocument.CompanyDocumentS3Gateway
 import kr.co.mate.mate_api.application.port.input.companydocument.CompanyDocumentUploadTicket
 import kr.co.mate.mate_api.application.port.out.account.AccountPhotoTicketCommand
@@ -7,6 +8,7 @@ import kr.co.mate.mate_api.application.port.out.account.AccountPhotoUpload
 import kr.co.mate.mate_api.application.port.out.account.AccountProfilePhotoStoragePort
 import kr.co.mate.mate_api.application.port.out.account.AccountProfilePhotoUrlPort
 import kr.co.mate.mate_api.application.port.out.account.VerifiedAccountPhoto
+import kr.co.mate.mate_api.application.port.out.account.WithdrawnPhotoStoragePort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentObjectInspection
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentPresignCommand
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageLocation
@@ -25,7 +27,8 @@ class S3AccountProfilePhotoStorageAdapter(
     private val gateway: CompanyDocumentS3Gateway,
     private val properties: CompanyDocumentStorageProperties,
 ) : AccountProfilePhotoStoragePort,
-    AccountProfilePhotoUrlPort {
+    AccountProfilePhotoUrlPort,
+    WithdrawnPhotoStoragePort {
     override fun createTicket(command: AccountPhotoTicketCommand): CompanyDocumentUploadTicket =
         gateway.createUploadTicket(
             CompanyDocumentPresignCommand(
@@ -65,6 +68,8 @@ class S3AccountProfilePhotoStorageAdapter(
     override fun discardCopy(photo: ManagedCompanyDocumentObject): Boolean =
         gateway.deleteRejectedObjectVersion(photo.location, photo.storageVersionId)
 
+    override fun purge(accountId: Long): Boolean = gateway.purgeAccountPhotoVersions(accountId)
+
     override fun resolve(
         accountId: Long,
         storedValue: String,
@@ -75,17 +80,13 @@ class S3AccountProfilePhotoStorageAdapter(
             return storedValue.takeIf { !uri.host.isNullOrBlank() && uri.userInfo == null }
         }
         // DB 값이 다른 회원의 사진이나 회사 서류를 가리키더라도 서명하지 않는다.
-        val path = MANAGED_PHOTO.matchEntire(storedValue) ?: return null
-        if (path.groupValues[1] != accountId.toString()) return null
+        if (!AccountPhotoKeys(accountId).isManaged(storedValue)) return null
         return gateway.createViewUrl(CompanyDocumentStorageLocation(properties.bucket, storedValue), AccountProfilePhotoPolicy.urlDuration)
     }
 
     private fun uploadLocation(upload: AccountPhotoUpload): CompanyDocumentStorageLocation =
         CompanyDocumentStorageLocation(
             properties.bucket,
-            "quarantine/company-documents/${upload.accountId}/account-profile-photo/${upload.uploadId}",
+            AccountPhotoKeys(upload.accountId).uploadPrefix + upload.uploadId,
         )
 }
-
-private const val UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-private val MANAGED_PHOTO = Regex("managed/company-documents/([0-9]+)/account-profile-photo/$UUID_PATTERN/$UUID_PATTERN")

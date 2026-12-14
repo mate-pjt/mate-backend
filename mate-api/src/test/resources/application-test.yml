@@ -41,6 +41,8 @@ mate:
     public-statistics:
       service-key: test-key
       max-requests-per-second: 15
+  withdrawn-photo:
+    worker-enabled: false
   account-business-connection:
     enrichment-job:
       scheduler-enabled: false

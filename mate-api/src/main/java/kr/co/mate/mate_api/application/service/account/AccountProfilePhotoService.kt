@@ -56,6 +56,8 @@ class AccountProfilePhotoService(
                     OffsetDateTime.now(clock).plus(AccountProfilePhotoPolicy.urlDuration).truncatedTo(ChronoUnit.MICROS),
                 ),
             )
+        // 서명 중 탈퇴한 회원에게 새 업로드 주소가 전달되지 않게 한다.
+        requireActive(command.accountId)
         // PostgreSQL과 브라우저가 마이크로초까지 같은 만료 시각을 사용한다.
         accounts.registerProfilePhotoUpload(upload.uploadId, ticket.expiresAt)
         return AccountProfilePhotoUploadSessionResult(upload.uploadId, ticket)

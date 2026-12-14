@@ -48,6 +48,14 @@ interface AccountPort {
         storageKey: String,
     ): AccountPhotoCommitResult
 
+    /**
+     * 계정 상태 변경과 개인 자료 저장을 직렬화하되 외래 키 검사는 허용한다.
+     *
+     * @param accountId 잠글 계정
+     * @return 활성 계정을 잠갔으면 참
+     */
+    fun lockActiveAccount(accountId: Long): Boolean
+
     /** 예상 상태가 일치할 때만 Account 상태를 변경한다. */
     fun updateStatus(
         accountId: Long,
