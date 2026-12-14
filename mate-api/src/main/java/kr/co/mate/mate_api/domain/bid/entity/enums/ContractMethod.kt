@@ -7,4 +7,5 @@ enum class ContractMethod(
     LIMITED("제한경쟁"),
     NOMINATION("지명경쟁"),
     PRIVATE("수의계약"),
+    NEGOTIATED("협상계약"),
 }

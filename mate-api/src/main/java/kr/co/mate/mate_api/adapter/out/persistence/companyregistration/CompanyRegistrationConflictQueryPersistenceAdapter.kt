@@ -99,8 +99,10 @@ class CompanyRegistrationConflictQueryPersistenceAdapter(
                 .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name))
                 .and(COMPANIES.DELETED_AT.isNull)
                 .fetchOne() ?: return null
+        val companyId = requireNotNull(membership[COMPANIES.ID]) { "현재 회사 ID가 없습니다." }
         return CurrentCompanyRegistrationContextReadModel(
-            companyId = requireNotNull(membership[COMPANIES.ID]) { "현재 회사 ID가 없습니다." },
+            companyId = companyId,
+            hasRegistrationHistory = dsl.hasRegistrationHistory(companyId),
             companyName = requireNotNull(membership[COMPANIES.COMPANY_NAME]) { "현재 회사명이 없습니다." },
             businessNumber = BusinessNumber.of(membership[COMPANIES.BUSINESS_NUMBER]),
             verificationStatus =

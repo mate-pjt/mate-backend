@@ -20,7 +20,7 @@ class DeleteCompanyDocumentServiceTest {
             DeleteCompanyDocumentService(
                 CompanyDocumentDeletionPersistencePort { command ->
                     received = command
-                    CompanyDocumentDeletionOutcome.Deleted(DELETED_AT, PURGE_AT)
+                    CompanyDocumentDeletionOutcome.Deleted(DELETED_AT, PURGE_AT, verificationRevoked = true)
                 },
             )
 
@@ -30,6 +30,7 @@ class DeleteCompanyDocumentServiceTest {
         assertThat(received?.documentId).isEqualTo(DOCUMENT_ID)
         assertThat(result.deletedAt).isEqualTo(DELETED_AT)
         assertThat(result.purgeAt).isEqualTo(PURGE_AT)
+        assertThat(result.verificationRevoked).isTrue()
     }
 
     @Test

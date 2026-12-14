@@ -23,7 +23,7 @@ class DeleteCompanyDocumentService(
                 )
         ) {
             is CompanyDocumentDeletionOutcome.Deleted ->
-                DeleteCompanyDocumentResult(outcome.deletedAt, outcome.purgeAt)
+                DeleteCompanyDocumentResult(outcome.deletedAt, outcome.purgeAt, outcome.verificationRevoked)
             CompanyDocumentDeletionOutcome.NotFound -> throw MateException(CompanyDocumentErrorCode.NOT_FOUND)
         }
 }

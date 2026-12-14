@@ -1306,6 +1306,19 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("협상계약 필터는 계약방법이 일치한 공고만 선택하고 제목의 협상계약 문구는 제외한다")
+    fun findPage_negotiatedContract_matchesOnlyContractMethod() {
+        insertNotice(id = 1L, bidNtceNo = "MATCH", contractMethod = ContractMethod.NEGOTIATED)
+        insertNotice(id = 2L, bidNtceNo = "TITLE", noticeName = "협상계약", contractMethod = ContractMethod.GENERAL)
+
+        val page = bidNoticeQueryPort.findPage(pageQuery(contractMethods = setOf(ContractMethod.NEGOTIATED)))
+
+        assertThat(page.totalElements).isEqualTo(1)
+        assertThat(page.items.single().bidNtceNo).isEqualTo("MATCH")
+        assertThat(page.items.single().contractMethod).isEqualTo(ContractMethod.NEGOTIATED)
+    }
+
+    @Test
     @DisplayName("목록 조회는 업무·상태·계약·게시일·금액 조건을 모두 적용한다")
     fun findPage_scalarFilters_returnsOnlyMatchingNotice() {
         insertNotice(

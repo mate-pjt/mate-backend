@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.core.io.ClassPathResource
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -40,6 +41,21 @@ class MimeMailComposerTest {
             assertThat(failure.suppressed).isEmpty()
             assertThat(failure.stackTraceToString()).doesNotContain("SECRET-SUBJECT", "SECRET-BODY", "example.invalid")
         }
+    }
+
+    @Test
+    @DisplayName("HTML이 없는 메일에 내장 이미지를 지정하면 입력 원문과 원인 예외 없이 거절한다")
+    fun compose_inlineImageWithoutHtml_rejectsWithoutExposingInput() {
+        val image = InlinePng("SECRET-ID", ClassPathResource("mail/matched-bid-banner.png"))
+        val failure =
+            assertThrows<IllegalStateException> {
+                composer.compose("sender@example.invalid", "recipient@example.invalid", "SECRET-SUBJECT", "SECRET-BODY", inlinePng = image)
+            }
+
+        assertThat(failure.message).isEqualTo("Mail composition failed")
+        assertThat(failure.cause).isNull()
+        assertThat(failure.suppressed).isEmpty()
+        assertThat(failure.stackTraceToString()).doesNotContain("SECRET-SUBJECT", "SECRET-BODY", "SECRET-ID", "example.invalid")
     }
 
     @Test

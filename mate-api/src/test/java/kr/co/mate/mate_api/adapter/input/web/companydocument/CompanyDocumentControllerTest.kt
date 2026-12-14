@@ -272,7 +272,7 @@ class CompanyDocumentControllerTest {
         var received: DeleteCompanyDocumentCommand? = null
         doAnswer { invocation ->
             received = invocation.getArgument(0)
-            DeleteCompanyDocumentResult(DELETED_AT, PURGE_AT)
+            DeleteCompanyDocumentResult(DELETED_AT, PURGE_AT, verificationRevoked = true)
         }.`when`(deleteUseCase).delete(anyDeleteCommand())
 
         mockMvc
@@ -284,6 +284,7 @@ class CompanyDocumentControllerTest {
             .andExpect(header().string("Referrer-Policy", "no-referrer"))
             .andExpect(jsonPath("$.data.deletedAt").value("2026-08-13T12:00:00+09:00"))
             .andExpect(jsonPath("$.data.purgeAt").value("2026-09-12T12:00:00+09:00"))
+            .andExpect(jsonPath("$.data.verificationRevoked").value(true))
 
         assertThat(received).isEqualTo(DeleteCompanyDocumentCommand(42L, DOCUMENT_ID))
     }
@@ -349,6 +350,7 @@ class CompanyDocumentControllerTest {
                     "20200101",
                     "서울특별시 중구 세종대로 110",
                 ),
+                verificationEvidence = true,
             )
         }.`when`(getProcessingUseCase).get(anyGetProcessingCommand())
 
@@ -359,6 +361,7 @@ class CompanyDocumentControllerTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"),
                 ).andExpect(status().isOk)
                 .andExpect(jsonPath("$.data.status").value("OCR_SUCCEEDED"))
+                .andExpect(jsonPath("$.data.verificationEvidence").value(true))
                 .andExpect(jsonPath("$.data.extractedFields.businessNumber").value("1234567891"))
                 .andExpect(jsonPath("$.data.extractedFields.companyName").value("주식회사 테스트"))
                 .andExpect(jsonPath("$.data.extractedFields.representativeName").value("테스트대표"))
