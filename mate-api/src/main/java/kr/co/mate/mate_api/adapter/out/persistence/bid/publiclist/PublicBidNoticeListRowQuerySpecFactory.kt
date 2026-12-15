@@ -19,6 +19,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOU
 import org.jooq.Condition
 import org.jooq.Field
 import org.jooq.SortField
+import org.jooq.Table
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
@@ -42,13 +43,22 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
         latestResult: PublicBidNoticeLatestResultRows?,
     ): Condition = condition(query, amountCondition(query, rows.baseAmount), latestResult)
 
+    /** 추정가격은 공고에서 검사하고, 분류별 기초금액 조건만 표시 행이 만들어질 때까지 미룬다. */
+    internal fun candidateCondition(query: PublicBidNoticeListRowPageQuery): Condition {
+        val price =
+            if (filtersBaseAmount(query)) DSL.noCondition() else amountCondition(query, BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT)
+        return condition(query, price, null)
+    }
+
+    /** 기초금액 범위가 있으면 분류별로 탈락하는 행이 있어 공고 수를 먼저 제한할 수 없다. */
+    internal fun filtersBaseAmount(query: PublicBidNoticeListRowPageQuery): Boolean =
+        query.amountType == PersonalBidNoticeAmountType.BASE_PRICE && (query.amountMin != null || query.amountMax != null)
+
     /** 공고 단위 기초금액에 범위 조건이 있을 때만 공사 후보를 금액으로 거른다. */
     internal fun constructionCondition(query: PublicBidNoticeListRowPageQuery): Condition {
         val amount = amountCondition(query, BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT)
-        val filterByBaseAmount =
-            query.amountType == PersonalBidNoticeAmountType.BASE_PRICE && (query.amountMin != null || query.amountMax != null)
         val amountFilter =
-            if (filterByBaseAmount) {
+            if (filtersBaseAmount(query)) {
                 DSL.exists(
                     DSL
                         .selectOne()
@@ -109,7 +119,7 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
                         .and(BID_NOTICES.BID_END_DATE.le(noticeQuery.requestedAt.plusDays(CLOSING_SOON_DAYS)))
                 BidNoticeListView.ALL ->
                     condition
-                        .and(activeCondition(noticeQuery.requestedAt))
+                        .and(progressConditionFactory.upcomingOrOpen(noticeQuery.requestedAt))
                         .and(dateCondition(query, noticeQuery.requestedAt))
             }
         if (noticeQuery.regionCodes.isNotEmpty()) {
@@ -145,10 +155,21 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
         when {
             query.view == BidNoticeListView.RESULT ->
                 listOf(requireNotNull(latestResult).openAt.desc().nullsLast(), BID_NOTICES.ID.asc())
-            query.view == BidNoticeListView.ALL && query.noticeQuery.sort == BidNoticeListSort.NOTICE_PUBLISHED_DESC ->
-                listOf(BID_NOTICES.NOTICE_PUBLISHED_AT.desc().nullsLast(), BID_NOTICES.ID.desc())
-            else -> listOf(BID_NOTICES.BID_END_DATE.asc().nullsLast(), BID_NOTICES.ID.asc())
+            else -> candidateOrder(query, BID_NOTICES)
         }
+
+    /** 공고 후보와 분류를 펼친 행에 같은 날짜 기준과 동률 순서를 적용한다. */
+    internal fun candidateOrder(
+        query: PublicBidNoticeListRowPageQuery,
+        source: Table<*>,
+    ): List<SortField<*>> {
+        val id = requireNotNull(source.field(BID_NOTICES.ID))
+        return if (query.view == BidNoticeListView.ALL && query.noticeQuery.sort == BidNoticeListSort.NOTICE_PUBLISHED_DESC) {
+            listOf(requireNotNull(source.field(BID_NOTICES.NOTICE_PUBLISHED_AT)).desc().nullsLast(), id.desc())
+        } else {
+            listOf(requireNotNull(source.field(BID_NOTICES.BID_END_DATE)).asc().nullsLast(), id.asc())
+        }
+    }
 
     /** 기존 목록의 시작 전·진행 중 판정을 그대로 합쳐 전체 목록을 만든다. */
     private fun activeCondition(requestedAt: OffsetDateTime): Condition =
@@ -187,7 +208,7 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
     }
 
     /** 기초금액은 현재 분류 행, 추정가격은 공고 값을 사용한다. */
-    private fun amountCondition(
+    internal fun amountCondition(
         query: PublicBidNoticeListRowPageQuery,
         rowBaseAmount: Field<Long?>,
     ): Condition {

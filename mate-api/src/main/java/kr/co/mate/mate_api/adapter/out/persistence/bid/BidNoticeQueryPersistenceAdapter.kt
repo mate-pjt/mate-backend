@@ -4,8 +4,10 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNotic
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminlist.AdminBidNoticeListRowQuerySpecFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRowSource
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRows
+import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toDetailReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toSummaryReadModel
+import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeAllRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeLatestResultRowSource
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeLatestResultRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeListRowQuerySpecFactory
@@ -47,6 +49,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
+import org.jooq.Field
 import org.jooq.Record
 import org.jooq.Table
 import org.jooq.impl.DSL
@@ -219,6 +222,9 @@ class BidNoticeQueryPersistenceAdapter(
         if (query.view != BidNoticeListView.RESULT && query.noticeQuery.bidTypes == setOf(BidType.CONSTRUCTION)) {
             return findConstructionPage(query)
         }
+        if (query.view == BidNoticeListView.ALL) {
+            return findAllPage(query)
+        }
         val classificationRows = classificationRowSource.create()
         val latestResultRows =
             if (query.view == BidNoticeListView.RESULT) {
@@ -254,11 +260,48 @@ class BidNoticeQueryPersistenceAdapter(
                 .limit(query.noticeQuery.size)
                 .offset(query.noticeQuery.offset)
                 .fetch()
+        return publicPage(
+            query,
+            rows,
+            totalElements,
+            classificationRows.bidClsfcNo,
+            classificationRows.knownClassificationCount,
+            classificationRows.baseAmount,
+            latestResultRows,
+        )
+    }
+
+    /** 전체 목록은 표시할 분류 행을 먼저 확정해 해당 페이지에만 공고 본문과 추가 정보를 연결한다. */
+    private fun findAllPage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel {
+        val source = PublicBidNoticeAllRows(dsl, publicRowQuerySpecFactory, query)
+        val totalElements = source.count()
+        val page = source.page()
+        val rows =
+            dsl
+                .select(readFields() + listOf(page.number, page.knownCount, page.amount))
+                .from(noticesWithAmounts())
+                .join(page.table)
+                .on(BID_NOTICES.ID.eq(page.id))
+                .orderBy(publicRowQuerySpecFactory.noticeOrderFields(query) + BidNoticeClassificationSqlOrder.ascending(page.number))
+                .fetch()
+        return publicPage(query, rows, totalElements, page.number, page.knownCount, page.amount, null)
+    }
+
+    /** 목록 종류와 관계없이 분류번호를 검증하고 공고별 보강 결과를 같은 공고의 각 행에 연결한다. */
+    private fun publicPage(
+        query: PublicBidNoticeListRowPageQuery,
+        rows: List<Record>,
+        totalElements: Long,
+        number: Field<String?>,
+        knownCount: Field<Int>,
+        amount: Field<Long?>,
+        latestResultRows: PublicBidNoticeLatestResultRows?,
+    ): PublicBidNoticeListRowPageReadModel {
         val summaryByNoticeId = enrichSummaryRows(rows, query.noticeQuery, includeNoticeResultSummary = false)
         val items =
             rows.map { row ->
                 val bidNoticeId = row[BID_NOTICES.ID] ?: persistenceError("저장된 공고 ID가 없습니다.")
-                val bidClsfcNo = row[classificationRows.bidClsfcNo]
+                val bidClsfcNo = row[number]
                 if (bidClsfcNo != null && !BidNoticeClassificationIdentityPolicy.isCanonical(bidClsfcNo)) {
                     persistenceError("형식이 올바르지 않은 공고 분류번호입니다. bidNoticeId=$bidNoticeId, bidClsfcNo=$bidClsfcNo")
                 }
@@ -266,9 +309,9 @@ class BidNoticeQueryPersistenceAdapter(
                     notice = summaryByNoticeId.getValue(bidNoticeId),
                     bidClsfcNo = bidClsfcNo,
                     knownClassificationCount =
-                        row[classificationRows.knownClassificationCount]
+                        row[knownCount]
                             ?: persistenceError("공고 분류 개수가 없습니다. bidNoticeId=$bidNoticeId"),
-                    baseAmount = row[classificationRows.baseAmount],
+                    baseAmount = row[amount],
                     resultSummary = latestResultRows?.let { row.toResultSummary(it) },
                 )
             }

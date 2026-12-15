@@ -206,6 +206,50 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("최신순에서 같은 분류를 한 번만 세고 한 공고가 여러 페이지에 걸려도 순서를 유지한다")
+    fun findPublicRowPage_latestKeepsDistinctRowsAcrossPages() {
+        val publishedAt = closeAt("2026-06-21T10:00:00+09:00")
+        insertNotice(id = 1L, bidNtceNo = "NO-DATE", bidType = BidType.SERVICE)
+        insertNotice(id = 2L, bidNtceNo = "SAME-DATE", noticePublishedAt = publishedAt)
+        insertNotice(id = 3L, bidNtceNo = "MULTI", bidType = BidType.GOODS, noticePublishedAt = publishedAt)
+        insertClassificationBaseAmountsByIdentity(3L, "MULTI", "00", "10" to 300L, "1" to 100L, "2" to 200L)
+        insertPurchaseItemObservation(3L, "2", publishedAt)
+        val query = publicRowPageQuery(size = 2)
+        val pages =
+            (0..3).map { page ->
+                publicBidNoticeListRowQueryPort.findPage(
+                    query.copy(noticeQuery = query.noticeQuery.copy(page = page, sort = BidNoticeListSort.NOTICE_PUBLISHED_DESC)),
+                )
+            }
+
+        assertThat(pages.map { it.totalElements }).containsOnly(5L)
+        assertThat(pages.map { it.items.size }).containsExactly(2, 2, 1, 0)
+        assertThat(pages.flatMap { it.items }.map { it.notice.id to it.bidClsfcNo })
+            .containsExactly(3L to "1", 3L to "2", 3L to "10", 2L to null, 1L to null)
+    }
+
+    @Test
+    @DisplayName("기초금액 필터는 앞선 공고가 탈락해도 페이지를 채우고 분류 수는 필터 전 값을 유지한다")
+    fun findPublicRowPage_filtersClassificationAmountBeforePageLimit() {
+        insertNotice(id = 1L, bidNtceNo = "MULTI", bidType = BidType.SERVICE)
+        insertClassificationBaseAmountsByIdentity(1L, "MULTI", "00", "1" to 10L, "2" to 200L, "3" to 300L)
+        insertNotice(id = 2L, bidNtceNo = "MISSING", bidType = BidType.GOODS)
+        insertNotice(id = 3L, bidNtceNo = "LOW", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(3L, "LOW", "00", "1" to 50L)
+        val query = publicRowPageQuery(size = 1, amountType = PersonalBidNoticeAmountType.BASE_PRICE, amountMin = 200L)
+        val second =
+            publicBidNoticeListRowQueryPort.findPage(
+                query.copy(noticeQuery = query.noticeQuery.copy(page = 1, sort = BidNoticeListSort.NOTICE_PUBLISHED_DESC)),
+            )
+
+        assertThat(second.totalElements).isEqualTo(2)
+        val row = second.items.single()
+        assertThat(row.bidClsfcNo).isEqualTo("3")
+        assertThat(row.knownClassificationCount).isEqualTo(3)
+        assertThat(row.baseAmount).isEqualTo(300L)
+    }
+
+    @Test
     @DisplayName("전체 목록은 공사는 한 행, 물품·용역은 0·1·여러 분류를 표시 행으로 펼쳐 page를 나눈다")
     fun findPublicRowPage_expandsClassificationsBeforePaginationAndKeepsLegacyPage() {
         insertNotice(
