@@ -388,6 +388,12 @@ class BidNoticeQueryPersistenceAdapterTest {
                 publicRowPageQuery(view = BidNoticeListView.CLOSING_SOON, jointContract = PersonalBidNoticeJointContract.REQUIRED),
             )
 
+        val construction =
+            publicBidNoticeListRowQueryPort.findPage(
+                publicRowPageQuery(view = BidNoticeListView.CLOSING_SOON, bidTypes = setOf(BidType.CONSTRUCTION)),
+            )
+        assertThat(construction.totalElements).isEqualTo(3)
+        assertThat(construction.items.map { it.notice.id }).containsExactly(4L, 5L, 2L)
         assertThat(all.items.map { it.notice.id }).containsExactly(4L, 5L, 2L)
         assertThat(available.items.map { it.notice.id }).containsExactly(2L)
         assertThat(required.items.map { it.notice.id }).containsExactly(5L)
@@ -2430,6 +2436,67 @@ class BidNoticeQueryPersistenceAdapterTest {
                     sort = sort,
                 ),
         )
+
+    @Test
+    @DisplayName("공사 최신순은 공개된 공고만 게시일과 ID 내림차순으로 나누고 게시일이 없으면 마지막에 둔다")
+    fun findPublicRowPage_constructionOrdersPublishedNoticesBeforePagination() {
+        val latest = closeAt("2026-06-21T09:00:00+09:00")
+        insertNotice(1L, "NO-DATE")
+        insertNotice(2L, "FIRST", noticePublishedAt = latest.minusDays(1))
+        insertNotice(3L, "TIED-A", noticePublishedAt = latest)
+        insertNotice(4L, "TIED-B", noticePublishedAt = latest)
+        insertNotice(5L, "HIDDEN", noticePublishedAt = latest.plusHours(1), userPublished = false)
+        insertNotice(6L, "GOODS", bidType = BidType.GOODS, noticePublishedAt = latest.plusHours(1))
+        val query = publicRowPageQuery(bidTypes = setOf(BidType.CONSTRUCTION), size = 2)
+        val latestQuery = query.noticeQuery.copy(sort = BidNoticeListSort.NOTICE_PUBLISHED_DESC)
+        val first = publicBidNoticeListRowQueryPort.findPage(query.copy(noticeQuery = latestQuery))
+        val second = publicBidNoticeListRowQueryPort.findPage(query.copy(noticeQuery = latestQuery.copy(page = 1)))
+        val mixed = publicBidNoticeListRowQueryPort.findPage(query.copy(noticeQuery = latestQuery.copy(bidTypes = emptySet())))
+        val closing = publicBidNoticeListRowQueryPort.findPage(query)
+
+        assertThat(first.totalElements).isEqualTo(4)
+        assertThat(first.items.map { it.notice.id }).containsExactly(4L, 3L)
+        assertThat(second.items.map { it.notice.id }).containsExactly(2L, 1L)
+        assertThat(mixed.items.map { it.notice.id }).containsExactly(6L, 4L)
+        assertThat(closing.items.map { it.notice.id }).containsExactly(1L, 2L)
+    }
+
+    @Test
+    @DisplayName("공사 목록에서 지역·업종·기초금액을 함께 적용하고 0원과 미수집을 구분한 뒤 페이지를 나눈다")
+    fun findPublicRowPage_constructionFiltersBeforePagination() {
+        ensureRegion("TEST_CHILD", "테스트시")
+        insertNotice(1L, "MISSING")
+        for (id in 2L..5L) {
+            insertNotice(
+                id,
+                "PRICE-$id",
+                baseAmountPublicationStatus = BidNoticeBaseAmountPublicationStatus.PUBLISHED,
+                baseAmount = if (id == 2L) 100L else 0L,
+            )
+        }
+        for (id in 1L..5L) {
+            if (id != 3L) insertParticipationRegion(id, "테스트시", "MATCHED_EXACT", regionCode = "TEST_CHILD")
+            if (id != 4L) publishLicenseLimitNoRows(id)
+        }
+        val query =
+            publicRowPageQuery(
+                size = 1,
+                bidTypes = setOf(BidType.CONSTRUCTION),
+                amountType = PersonalBidNoticeAmountType.BASE_PRICE,
+                amountMin = 0L,
+                amountMax = 0L,
+                regionCodes = setOf("TEST_CHILD"),
+                regionOnly = true,
+                industryCodes = setOf("1399"),
+            )
+        val result = publicBidNoticeListRowQueryPort.findPage(query)
+        assertThat(result.totalElements).isEqualTo(1)
+        val item = result.items.single()
+        assertThat(item.notice.id).isEqualTo(5L)
+        assertThat(item.baseAmount).isZero()
+        assertThat(item.knownClassificationCount).isZero()
+        assertThat(item.bidClsfcNo).isNull()
+    }
 
     private fun publicRowPageQuery(
         view: BidNoticeListView = BidNoticeListView.ALL,

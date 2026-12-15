@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeUserPublicationC
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
 import kr.co.mate.mate_api.adapter.out.persistence.bid.restriction.BidNoticeRegionEligibilityConditionBuilder
+import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListSort
 import kr.co.mate.mate_api.application.port.input.bid.notice.query.BidNoticeListView
 import kr.co.mate.mate_api.application.port.out.bid.notice.PublicBidNoticeListRowPageQuery
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
@@ -14,6 +15,7 @@ import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeAmountType
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeDateType
 import kr.co.mate.mate_api.domain.bid.personalfilter.PersonalBidNoticeJointContract
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import org.jooq.Condition
 import org.jooq.Field
 import org.jooq.SortField
@@ -37,6 +39,34 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
     internal fun condition(
         query: PublicBidNoticeListRowPageQuery,
         rows: BidNoticeClassificationRows,
+        latestResult: PublicBidNoticeLatestResultRows?,
+    ): Condition = condition(query, amountCondition(query, rows.baseAmount), latestResult)
+
+    /** 공고 단위 기초금액에 범위 조건이 있을 때만 공사 후보를 금액으로 거른다. */
+    internal fun constructionCondition(query: PublicBidNoticeListRowPageQuery): Condition {
+        val amount = amountCondition(query, BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT)
+        val filterByBaseAmount =
+            query.amountType == PersonalBidNoticeAmountType.BASE_PRICE && (query.amountMin != null || query.amountMax != null)
+        val amountFilter =
+            if (filterByBaseAmount) {
+                DSL.exists(
+                    DSL
+                        .selectOne()
+                        .from(BID_NOTICE_BASE_AMOUNTS)
+                        .where(BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                        .and(BID_NOTICE_BASE_AMOUNTS.SCOPE.eq("NOTICE"))
+                        .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull)
+                        .and(amount),
+                )
+            } else {
+                amount
+            }
+        return condition(query, amountFilter, null)
+    }
+
+    private fun condition(
+        query: PublicBidNoticeListRowPageQuery,
+        amountFilter: Condition,
         latestResult: PublicBidNoticeLatestResultRows?,
     ): Condition {
         val noticeQuery = query.noticeQuery
@@ -95,25 +125,30 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
         if (noticeQuery.industryCodes.isNotEmpty()) {
             condition = condition.and(industryConditionBuilder.eligibleFor(noticeQuery.industryCodes))
         }
-        condition = condition.and(amountCondition(query, rows.baseAmount))
+        condition = condition.and(amountFilter)
         condition = condition.and(jointContractCondition(query.jointContract))
         return condition
     }
 
-    /** 같은 조건을 다시 조회해도 순서가 바뀌지 않도록 마감일, 공고 ID, 숫자로 본 분류번호 순으로 정렬한다. */
+    /** 같은 공고 안에서는 숫자로 본 분류번호 순으로 정렬한다. */
     internal fun orderFields(
         query: PublicBidNoticeListRowPageQuery,
         rows: BidNoticeClassificationRows,
         latestResult: PublicBidNoticeLatestResultRows?,
-    ): List<SortField<*>> {
-        val leadingOrder =
-            if (query.view == BidNoticeListView.RESULT) {
+    ): List<SortField<*>> = noticeOrderFields(query, latestResult) + BidNoticeClassificationSqlOrder.ascending(rows.bidClsfcNo)
+
+    /** 공사 단독 조회와 분류를 펼치는 조회에 동일한 시각과 동률 정렬을 적용한다. */
+    internal fun noticeOrderFields(
+        query: PublicBidNoticeListRowPageQuery,
+        latestResult: PublicBidNoticeLatestResultRows? = null,
+    ): List<SortField<*>> =
+        when {
+            query.view == BidNoticeListView.RESULT ->
                 listOf(requireNotNull(latestResult).openAt.desc().nullsLast(), BID_NOTICES.ID.asc())
-            } else {
-                listOf(BID_NOTICES.BID_END_DATE.asc().nullsLast(), BID_NOTICES.ID.asc())
-            }
-        return leadingOrder + BidNoticeClassificationSqlOrder.ascending(rows.bidClsfcNo)
-    }
+            query.view == BidNoticeListView.ALL && query.noticeQuery.sort == BidNoticeListSort.NOTICE_PUBLISHED_DESC ->
+                listOf(BID_NOTICES.NOTICE_PUBLISHED_AT.desc().nullsLast(), BID_NOTICES.ID.desc())
+            else -> listOf(BID_NOTICES.BID_END_DATE.asc().nullsLast(), BID_NOTICES.ID.asc())
+        }
 
     /** 기존 목록의 시작 전·진행 중 판정을 그대로 합쳐 전체 목록을 만든다. */
     private fun activeCondition(requestedAt: OffsetDateTime): Condition =

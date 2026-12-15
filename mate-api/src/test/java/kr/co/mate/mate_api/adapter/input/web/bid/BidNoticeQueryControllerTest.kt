@@ -204,6 +204,7 @@ class BidNoticeQueryControllerTest {
 
         val query = requireNotNull(capturedQuery)
         assertThat(query.view).isEqualTo(BidNoticeListView.ALL)
+        assertThat(query.sort).isEqualTo(BidNoticeListSort.NOTICE_PUBLISHED_DESC)
         assertThat(query.dateType).isEqualTo(PersonalBidNoticeDateType.BID_CLOSE)
         assertThat(query.amountType).isEqualTo(PersonalBidNoticeAmountType.BASE_PRICE)
         assertThat(query.regionOnly).isTrue()
@@ -294,6 +295,26 @@ class BidNoticeQueryControllerTest {
         assertThat(requireNotNull(capturedQuery).view).isEqualTo(BidNoticeListView.RESULT)
         assertThat(requireNotNull(capturedQuery).sort).isEqualTo(BidNoticeListSort.RESULT_OPEN_DESC)
         assertThat(requireNotNull(capturedQuery).dateType).isNull()
+    }
+
+    @Test
+    @DisplayName("일반 목록은 게시일순과 기존 마감일순을 허용하고 곧 마감은 게시일순을 거절한다")
+    fun getBidNotices_allowsLatestSortOnlyForAllActiveRows() {
+        val sorts = mutableListOf<BidNoticeListSort>()
+        doAnswer { invocation ->
+            sorts.add(invocation.getArgument<BidNoticeListQuery>(0).sort)
+            BidNoticeListResult(items = emptyList(), page = 0, size = 20, totalElements = 0)
+        }.`when`(useCase).getBidNotices(anyListQuery())
+
+        for (sort in listOf("noticePublishedAt,desc", "bidCloseAt,asc")) {
+            mockMvc
+                .perform(get("/api/v1/bid-notices").param("view", "ALL").param("sort", sort))
+                .andExpect(status().isOk)
+        }
+        mockMvc
+            .perform(get("/api/v1/bid-notices").param("view", "CLOSING_SOON").param("sort", "noticePublishedAt,desc"))
+            .andExpect(status().isBadRequest)
+        assertThat(sorts).containsExactly(BidNoticeListSort.NOTICE_PUBLISHED_DESC, BidNoticeListSort.BID_CLOSE_ASC)
     }
 
     @Test
