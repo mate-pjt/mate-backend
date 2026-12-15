@@ -209,7 +209,9 @@ class BidNoticeQueryPersistenceAdapterTest {
     @DisplayName("최신순에서 같은 분류를 한 번만 세고 한 공고가 여러 페이지에 걸려도 순서를 유지한다")
     fun findPublicRowPage_latestKeepsDistinctRowsAcrossPages() {
         val publishedAt = closeAt("2026-06-21T10:00:00+09:00")
-        insertNotice(id = 1L, bidNtceNo = "NO-DATE", bidType = BidType.SERVICE)
+        insertNotice(id = 1L, bidNtceNo = "NO-DATE", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(1L, "NO-DATE", "00", "5" to 500L)
+        insertPurchaseItemObservation(1L, "7", publishedAt)
         insertNotice(id = 2L, bidNtceNo = "SAME-DATE", noticePublishedAt = publishedAt)
         insertNotice(id = 3L, bidNtceNo = "MULTI", bidType = BidType.GOODS, noticePublishedAt = publishedAt)
         insertClassificationBaseAmountsByIdentity(3L, "MULTI", "00", "10" to 300L, "1" to 100L, "2" to 200L)
@@ -222,10 +224,12 @@ class BidNoticeQueryPersistenceAdapterTest {
                 )
             }
 
-        assertThat(pages.map { it.totalElements }).containsOnly(5L)
-        assertThat(pages.map { it.items.size }).containsExactly(2, 2, 1, 0)
+        assertThat(pages.map { it.totalElements }).containsOnly(6L)
+        assertThat(pages.map { it.items.size }).containsExactly(2, 2, 2, 0)
         assertThat(pages.flatMap { it.items }.map { it.notice.id to it.bidClsfcNo })
-            .containsExactly(3L to "1", 3L to "2", 3L to "10", 2L to null, 1L to null)
+            .containsExactly(3L to "1", 3L to "2", 3L to "10", 2L to null, 1L to "5", 1L to "7")
+        assertThat(pages[2].items.last().knownClassificationCount).isEqualTo(2)
+        assertThat(pages[2].items.last().baseAmount).isNull()
     }
 
     @Test
