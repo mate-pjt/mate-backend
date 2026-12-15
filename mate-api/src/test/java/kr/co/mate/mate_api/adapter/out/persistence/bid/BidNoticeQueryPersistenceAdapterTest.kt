@@ -206,6 +206,54 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("최신순에서 같은 분류를 한 번만 세고 한 공고가 여러 페이지에 걸려도 순서를 유지한다")
+    fun findPublicRowPage_latestKeepsDistinctRowsAcrossPages() {
+        val publishedAt = closeAt("2026-06-21T10:00:00+09:00")
+        insertNotice(id = 1L, bidNtceNo = "NO-DATE", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(1L, "NO-DATE", "00", "5" to 500L)
+        insertPurchaseItemObservation(1L, "7", publishedAt)
+        insertNotice(id = 2L, bidNtceNo = "SAME-DATE", noticePublishedAt = publishedAt)
+        insertNotice(id = 3L, bidNtceNo = "MULTI", bidType = BidType.GOODS, noticePublishedAt = publishedAt)
+        insertClassificationBaseAmountsByIdentity(3L, "MULTI", "00", "10" to 300L, "1" to 100L, "2" to 200L)
+        insertPurchaseItemObservation(3L, "2", publishedAt)
+        val query = publicRowPageQuery(size = 2)
+        val pages =
+            (0..3).map { page ->
+                publicBidNoticeListRowQueryPort.findPage(
+                    query.copy(noticeQuery = query.noticeQuery.copy(page = page, sort = BidNoticeListSort.NOTICE_PUBLISHED_DESC)),
+                )
+            }
+
+        assertThat(pages.map { it.totalElements }).containsOnly(6L)
+        assertThat(pages.map { it.items.size }).containsExactly(2, 2, 2, 0)
+        assertThat(pages.flatMap { it.items }.map { it.notice.id to it.bidClsfcNo })
+            .containsExactly(3L to "1", 3L to "2", 3L to "10", 2L to null, 1L to "5", 1L to "7")
+        assertThat(pages[2].items.last().knownClassificationCount).isEqualTo(2)
+        assertThat(pages[2].items.last().baseAmount).isNull()
+    }
+
+    @Test
+    @DisplayName("기초금액 필터는 앞선 공고가 탈락해도 페이지를 채우고 분류 수는 필터 전 값을 유지한다")
+    fun findPublicRowPage_filtersClassificationAmountBeforePageLimit() {
+        insertNotice(id = 1L, bidNtceNo = "MULTI", bidType = BidType.SERVICE)
+        insertClassificationBaseAmountsByIdentity(1L, "MULTI", "00", "1" to 10L, "2" to 200L, "3" to 300L)
+        insertNotice(id = 2L, bidNtceNo = "MISSING", bidType = BidType.GOODS)
+        insertNotice(id = 3L, bidNtceNo = "LOW", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(3L, "LOW", "00", "1" to 50L)
+        val query = publicRowPageQuery(size = 1, amountType = PersonalBidNoticeAmountType.BASE_PRICE, amountMin = 200L)
+        val second =
+            publicBidNoticeListRowQueryPort.findPage(
+                query.copy(noticeQuery = query.noticeQuery.copy(page = 1, sort = BidNoticeListSort.NOTICE_PUBLISHED_DESC)),
+            )
+
+        assertThat(second.totalElements).isEqualTo(2)
+        val row = second.items.single()
+        assertThat(row.bidClsfcNo).isEqualTo("3")
+        assertThat(row.knownClassificationCount).isEqualTo(3)
+        assertThat(row.baseAmount).isEqualTo(300L)
+    }
+
+    @Test
     @DisplayName("전체 목록은 공사는 한 행, 물품·용역은 0·1·여러 분류를 표시 행으로 펼쳐 page를 나눈다")
     fun findPublicRowPage_expandsClassificationsBeforePaginationAndKeepsLegacyPage() {
         insertNotice(
@@ -3056,8 +3104,10 @@ class BidNoticeQueryPersistenceAdapterTest {
         bidNoticeId: Long,
         status: String,
     ): FeatureTarget {
-        val runId = insertCollectionRunForFeature("QUALITY-PURCHASE-$bidNoticeId")
-        val jobId = insertFeatureJob(runId, "PURCHASE_ITEM", "QUALITY-PURCHASE-JOB-$bidNoticeId", status, "GOODS", "BID_NOTICE_NO")
+        // 공고를 초기화해도 수집 실행과 작업은 남으므로 같은 공고 ID를 쓰는 테스트끼리 키를 공유하지 않는다.
+        val sourceKey = "$bidNoticeId-${UUID.randomUUID()}"
+        val runId = insertCollectionRunForFeature("QUALITY-PURCHASE-$sourceKey")
+        val jobId = insertFeatureJob(runId, "PURCHASE_ITEM", "QUALITY-PURCHASE-JOB-$sourceKey", status, "GOODS", "BID_NOTICE_NO")
         val targetId =
             requireNotNull(
                 jdbcTemplate.queryForObject(
@@ -3071,7 +3121,7 @@ class BidNoticeQueryPersistenceAdapterTest {
                     Long::class.java,
                     runId,
                     bidNoticeId,
-                    "QUALITY-PURCHASE-TARGET-$bidNoticeId",
+                    "QUALITY-PURCHASE-TARGET-$sourceKey",
                 ),
             )
         val payloadId =
@@ -3088,7 +3138,7 @@ class BidNoticeQueryPersistenceAdapterTest {
                     """.trimIndent(),
                     Long::class.java,
                     jobId,
-                    "QUALITY-PURCHASE-PAYLOAD-$bidNoticeId",
+                    "QUALITY-PURCHASE-PAYLOAD-$sourceKey",
                     runId,
                     targetId,
                 ),
