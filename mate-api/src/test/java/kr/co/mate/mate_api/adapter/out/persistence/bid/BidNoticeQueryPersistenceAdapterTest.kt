@@ -3104,8 +3104,10 @@ class BidNoticeQueryPersistenceAdapterTest {
         bidNoticeId: Long,
         status: String,
     ): FeatureTarget {
-        val runId = insertCollectionRunForFeature("QUALITY-PURCHASE-$bidNoticeId")
-        val jobId = insertFeatureJob(runId, "PURCHASE_ITEM", "QUALITY-PURCHASE-JOB-$bidNoticeId", status, "GOODS", "BID_NOTICE_NO")
+        // 공고를 초기화해도 수집 실행과 작업은 남으므로 같은 공고 ID를 쓰는 테스트끼리 키를 공유하지 않는다.
+        val sourceKey = "$bidNoticeId-${UUID.randomUUID()}"
+        val runId = insertCollectionRunForFeature("QUALITY-PURCHASE-$sourceKey")
+        val jobId = insertFeatureJob(runId, "PURCHASE_ITEM", "QUALITY-PURCHASE-JOB-$sourceKey", status, "GOODS", "BID_NOTICE_NO")
         val targetId =
             requireNotNull(
                 jdbcTemplate.queryForObject(
@@ -3119,7 +3121,7 @@ class BidNoticeQueryPersistenceAdapterTest {
                     Long::class.java,
                     runId,
                     bidNoticeId,
-                    "QUALITY-PURCHASE-TARGET-$bidNoticeId",
+                    "QUALITY-PURCHASE-TARGET-$sourceKey",
                 ),
             )
         val payloadId =
@@ -3136,7 +3138,7 @@ class BidNoticeQueryPersistenceAdapterTest {
                     """.trimIndent(),
                     Long::class.java,
                     jobId,
-                    "QUALITY-PURCHASE-PAYLOAD-$bidNoticeId",
+                    "QUALITY-PURCHASE-PAYLOAD-$sourceKey",
                     runId,
                     targetId,
                 ),
