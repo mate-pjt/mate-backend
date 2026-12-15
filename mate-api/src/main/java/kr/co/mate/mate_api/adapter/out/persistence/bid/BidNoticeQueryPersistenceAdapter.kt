@@ -285,7 +285,12 @@ class BidNoticeQueryPersistenceAdapter(
         val noticeQuery = query.noticeQuery
         val condition = publicRowQuerySpecFactory.constructionCondition(query)
         val order = publicRowQuerySpecFactory.noticeOrderFields(query)
-        val totalElements = dsl.selectCount().from(BID_NOTICES).where(condition).fetchOne(0, Long::class.java) ?: 0L
+        val totalElements =
+            dsl
+                .selectCount()
+                .from(BID_NOTICES)
+                .where(condition)
+                .fetchOne(0, Long::class.java) ?: 0L
         val page =
             dsl
                 .select(BID_NOTICES.ID)
