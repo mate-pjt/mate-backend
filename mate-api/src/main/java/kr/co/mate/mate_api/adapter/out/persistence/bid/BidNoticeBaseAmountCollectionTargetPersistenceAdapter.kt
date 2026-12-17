@@ -23,6 +23,8 @@ import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.Field
 import org.jooq.Record
+import org.jooq.Record1
+import org.jooq.Select
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.time.LocalDate
@@ -224,7 +226,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         query: BidNoticeBaseAmountCollectionTargetReadQuery,
     ): List<BidNoticeBaseAmountCollectionTargetReadModel> {
         val targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
-        val technicalRetryAt = technicalRetryAtField(targetType)
+        val technicalRetryAt = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT
         return dsl
             .select(
                 BID_NOTICES.ID,
@@ -237,6 +239,8 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             ).from(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID))
+            .leftJoin(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES)
+            .on(technicalStateJoinCondition(targetType))
             .where(
                 BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.PUBLICATION_STATUS
                     .eq(BidNoticeBaseAmountPublicationStatus.UNCHECKED.name),
@@ -264,7 +268,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         query: BidNoticeBaseAmountCollectionTargetReadQuery,
     ): List<BidNoticeBaseAmountCollectionTargetReadModel> {
         val targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
-        val technicalRetryAt = technicalRetryAtField(targetType)
+        val technicalRetryAt = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT
         return dsl
             .select(
                 BID_NOTICES.ID,
@@ -277,6 +281,8 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             ).from(BID_NOTICE_A_VALUES)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_A_VALUES.BID_NOTICE_ID))
+            .leftJoin(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES)
+            .on(technicalStateJoinCondition(targetType))
             .where(BID_NOTICE_A_VALUES.ACQUISITION_STATUS.eq(BidNoticeAValueAcquisitionStatus.APPLICABILITY_UNKNOWN.name))
             .and(BID_NOTICES.BID_TYPE.eq(BidType.CONSTRUCTION.name))
             .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
@@ -303,7 +309,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         query: BidNoticeBaseAmountCollectionTargetReadQuery,
     ): List<BidNoticeBaseAmountCollectionTargetReadModel> {
         val targetType = BidNoticeBaseAmountCollectionTargetType.A_VALUE
-        val technicalRetryAt = technicalRetryAtField(targetType)
+        val technicalRetryAt = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT
         return dsl
             .select(
                 BID_NOTICES.ID,
@@ -316,6 +322,8 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             ).from(BID_NOTICE_A_VALUES)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_A_VALUES.BID_NOTICE_ID))
+            .leftJoin(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES)
+            .on(technicalStateJoinCondition(targetType))
             .where(BID_NOTICE_A_VALUES.ACQUISITION_STATUS.eq(BidNoticeAValueAcquisitionStatus.RECONCILIATION_REQUIRED.name))
             .and(BID_NOTICES.BID_TYPE.eq(BidType.CONSTRUCTION.name))
             .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
@@ -430,8 +438,8 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         targetType: BidNoticeBaseAmountCollectionTargetType,
         currentAt: OffsetDateTime,
     ): Condition {
-        val status = technicalStatusField(targetType)
-        val retryAt = technicalRetryAtField(targetType)
+        val status = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_STATUS
+        val retryAt = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT
         return status
             .isNull
             .or(
@@ -462,41 +470,47 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
                 ).and(NARA_COLLECTION_RUN_OPERATIONS.DELETED_AT.isNull),
         )
 
-    private fun notInNonTerminalSingleJob(targetType: BidNoticeBaseAmountCollectionTargetType): Condition =
-        DSL.notExists(
+    /**
+     * 처리 중인 단건 작업이 있는 공고를 뺀다.
+     *
+     * 공고마다 쌓인 원문 기록을 모두 훑지 않도록, 상태별 부분 인덱스로 처리 중인 작업(보통 수 건)을 먼저 찾고
+     * 그 작업의 원문만 공고와 비교한다. 상태를 IN 하나로 묶으면 부분 인덱스를 쓰지 못해 작업 표 전체를 읽는다.
+     */
+    private fun notInNonTerminalSingleJob(targetType: BidNoticeBaseAmountCollectionTargetType): Condition {
+        val activeJobsByStatus: List<Select<Record1<Long?>>> =
+            NON_TERMINAL_JOB_STATUSES
+                .map { status ->
+                    DSL
+                        .select(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID)
+                        .from(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
+                        .where(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS.eq(status))
+                        .and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull)
+                }
+        val activeJobs =
+            activeJobsByStatus
+                .reduce { union, next -> union.unionAll(next) }
+                .asTable("non_terminal_jobs")
+        val activeJobId =
+            activeJobs.field(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID)
+                ?: persistenceError("처리 중인 단건 작업 ID 열을 찾을 수 없습니다.")
+        return DSL.notExists(
             DSL
                 .selectOne()
-                .from(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS)
-                .join(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS)
-                .on(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.ID.eq(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.PROCESSING_JOB_ID))
+                .from(activeJobs)
+                .join(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS)
+                .on(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.PROCESSING_JOB_ID.eq(activeJobId))
                 .where(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.TARGET_BID_NOTICE_ID.eq(BID_NOTICES.ID))
                 .and(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.REQUEST_SCOPE.eq("BID_NOTICE"))
                 .and(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.SOURCE_OPERATION.eq(targetType.name))
-                .and(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.DELETED_AT.isNull)
-                .and(
-                    NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.STATUS.`in`(
-                        "RECEIVED",
-                        "PROCESSING",
-                        "RETRY_WAIT",
-                    ),
-                ).and(NARA_SOURCE_PAYLOAD_PROCESSING_JOBS.DELETED_AT.isNull),
+                .and(BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS.DELETED_AT.isNull),
         )
+    }
 
-    private fun technicalStatusField(targetType: BidNoticeBaseAmountCollectionTargetType): Field<String?> =
-        DSL
-            .select(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_STATUS)
-            .from(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES)
-            .where(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+    /** 공고별 기술 상태 행은 (공고, 대상 종류)마다 최대 하나라서 LEFT JOIN해도 후보 행이 늘지 않는다. */
+    private fun technicalStateJoinCondition(targetType: BidNoticeBaseAmountCollectionTargetType): Condition =
+        BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.BID_NOTICE_ID
+            .eq(BID_NOTICES.ID)
             .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TARGET_TYPE.eq(targetType.name))
-            .asField()
-
-    private fun technicalRetryAtField(targetType: BidNoticeBaseAmountCollectionTargetType): Field<OffsetDateTime?> =
-        DSL
-            .select(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT)
-            .from(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES)
-            .where(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-            .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TARGET_TYPE.eq(targetType.name))
-            .asField()
 
     private fun effectiveReadyAtField(
         businessNextCheckAt: Field<OffsetDateTime?>,
@@ -518,5 +532,6 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         private val SEOUL_ZONE = ZoneId.of("Asia/Seoul")
         private const val RECHECK_GRACE_DAYS = 30L
         private const val EXHAUSTED_REASON = "DEADLINE_GRACE_PERIOD_EXPIRED"
+        private val NON_TERMINAL_JOB_STATUSES = listOf("RECEIVED", "PROCESSING", "RETRY_WAIT")
     }
 }
