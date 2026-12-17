@@ -1197,6 +1197,97 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         assertThat(findAStatus(bidNoticeId)).isEqualTo("RECHECK_EXHAUSTED")
     }
 
+    @Test
+    @DisplayName("기술 상태와 처리 중인 단건 Job이 있는 공고는 빼고, 끝난 Job만 있는 공고는 기초금액 재확인 대상으로 고른다")
+    fun findTargets_excludesTechnicalHoldAndNonTerminalSingleJob() {
+        val plain = insertDueNotice("000")
+        val needsReview = insertDueNotice("001")
+        val retryLater = insertDueNotice("002")
+        val retryPassed = insertDueNotice("003")
+        val receivedJob = insertDueNotice("004")
+        val processedJob = insertDueNotice("005")
+        insertTechnicalState(needsReview, "NEEDS_REVIEW", 4, null)
+        insertTechnicalState(retryLater, "ACTIVE", 1, SAVED_AT.plusHours(1))
+        insertTechnicalState(retryPassed, "ACTIVE", 1, SAVED_AT.minusHours(1))
+        val collectionRunId = insertCollectionRun()
+        ingestSingleNoticePayload(collectionRunId, receivedJob, "004")
+        val processedJobId = ingestSingleNoticePayload(collectionRunId, processedJob, "005")
+        jdbcTemplate.update(
+            "UPDATE nara_collection_run_operations SET status = 'SKIPPED' WHERE collection_run_id = ?",
+            collectionRunId,
+        )
+        jdbcTemplate.update(
+            "UPDATE nara_source_payload_processing_jobs SET status = 'PROCESSED' WHERE id = ?",
+            processedJobId,
+        )
+
+        val result =
+            collectionTargetPort.refreshLockAndFindTargets(
+                BidNoticeBaseAmountCollectionTargetReadQuery(SAVED_AT, 100),
+            )
+
+        assertThat(
+            result.items
+                .filter { it.targetType == BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT }
+                .map { it.bidNoticeId },
+        ).containsExactly(plain, retryPassed, processedJob)
+    }
+
+    private fun insertDueNotice(bidNtceOrd: String): Long {
+        val bidNoticeId = insertBidNotice(bidNtceOrd = bidNtceOrd)
+        insertInitialStates(bidNoticeId)
+        return bidNoticeId
+    }
+
+    private fun insertTechnicalState(
+        bidNoticeId: Long,
+        technicalStatus: String,
+        consecutiveFailureCount: Int,
+        technicalRetryAt: OffsetDateTime?,
+    ) {
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_base_amount_collection_target_states (
+                bid_notice_id, target_type, technical_status, consecutive_failure_count, technical_retry_at,
+                last_failure_at, last_failure_code, last_failure_message, last_failure_request_key, needs_review_at
+            ) VALUES (?, 'BASE_AMOUNT', ?, ?, ?, ?, 'TEST_FAILURE', '테스트 실패', 'test-failure-key', ?)
+            """.trimIndent(),
+            bidNoticeId,
+            technicalStatus,
+            consecutiveFailureCount,
+            technicalRetryAt,
+            SAVED_AT.minusHours(2),
+            if (technicalStatus == "NEEDS_REVIEW") SAVED_AT.minusHours(2) else null,
+        )
+    }
+
+    /** 단건 원문을 받아 Job을 만들고(dispatcher mock이라 RECEIVED로 남는다) Job ID를 돌려준다. */
+    private fun ingestSingleNoticePayload(
+        collectionRunId: Long,
+        bidNoticeId: Long,
+        bidNtceOrd: String,
+    ): Long {
+        val requestKey = automaticRequestKey(collectionRunId, bidNoticeId)
+        insertAutomaticSnapshot(collectionRunId, bidNoticeId, requestKey)
+        ingestionService.ingest(
+            command(
+                requestKey = requestKey,
+                collectionRunId = collectionRunId,
+                requestScope = BidNoticeBaseAmountRequestScope.BID_NOTICE,
+                pageNo = null,
+                targetBidNoticeId = bidNoticeId,
+                requestedBidNtceNo = "R26BK000001",
+                requestedBidNtceOrd = bidNtceOrd,
+                payloadJson = emptyPayload(),
+            ),
+        )
+        return jdbcTemplate.queryForObject(
+            "SELECT processing_job_id FROM bid_notice_base_amount_source_payloads WHERE request_key = ?",
+            Long::class.java,
+            requestKey,
+        ) ?: error("단건 원문 Job을 찾을 수 없습니다.")
+    }
+
     private fun command(
         requestKey: String,
         collectionRunId: Long,
@@ -1292,14 +1383,16 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     private fun insertBidNotice(
         bidEndAt: OffsetDateTime = SAVED_AT.plusDays(1),
         bidType: BidType = BidType.CONSTRUCTION,
+        bidNtceOrd: String = "000",
     ): Long =
         jdbcTemplate.queryForObject(
             """
             INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status, bid_end_date)
-            VALUES ('R26BK000001', '000', '기초금액 통합 테스트 공고', ?, 'NORMAL', ?)
+            VALUES ('R26BK000001', ?, '기초금액 통합 테스트 공고', ?, 'NORMAL', ?)
             RETURNING id
             """.trimIndent(),
             Long::class.java,
+            bidNtceOrd,
             bidType.name,
             bidEndAt,
         ) ?: error("공고 테스트 데이터를 만들 수 없습니다.")
