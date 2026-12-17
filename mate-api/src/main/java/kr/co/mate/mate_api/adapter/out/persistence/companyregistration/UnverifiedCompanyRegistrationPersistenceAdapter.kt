@@ -1,7 +1,9 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyregistration
 
 import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.promotion.UnverifiedCompanyProfilePromotionCoordinator
+import kr.co.mate.mate_api.application.port.out.companyregistration.MissingSignupBusinessStatusWritePort
 import kr.co.mate.mate_api.application.port.out.companyregistration.RegisterUnverifiedCompanyPersistenceCommand
+import kr.co.mate.mate_api.application.port.out.companyregistration.SignupBusinessStatusCheck
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistenceOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.UnverifiedCompanyRegistrationPersistencePort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
@@ -9,8 +11,11 @@ import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnri
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionSource
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
 import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
 import kr.co.mate.mate_api.domain.company.enums.CompanyType
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
+import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentTriggerType
 import kr.co.mate.mate_api.generated.jooq.tables.records.AccountBusinessConnectionCompanyProfilesRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTIONS
@@ -21,6 +26,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_IDENTITIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_POSITIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_PROFILE_ENRICHMENT_RUNS
 import kr.co.mate.mate_api.generated.jooq.tables.references.UNVERIFIED_COMPANY_REGISTRATION_REQUESTS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -39,7 +45,31 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
     private val dsl: DSLContext,
     private val membershipWriter: InitialCompanyAdminMembershipWriter,
     private val profilePromotionCoordinator: UnverifiedCompanyProfilePromotionCoordinator,
-) : UnverifiedCompanyRegistrationPersistencePort {
+) : UnverifiedCompanyRegistrationPersistencePort,
+    MissingSignupBusinessStatusWritePort {
+    /** 등록과 같은 순서로 활성 연결을 먼저 잠가 조회 중 해제·등록된 연결에 결과를 덮어쓰지 않는다. */
+    override fun saveIfCurrent(
+        target: SignupBusinessStatusCheck,
+        status: NtsBusinessStatus,
+    ): Boolean =
+        dsl.transactionResult { configuration ->
+            val tx = DSL.using(configuration)
+            tx.lockActiveNumberConnection(target.connectionId, target.accountId, target.businessNumber)
+                ?: return@transactionResult false
+            val runs = COMPANY_PROFILE_ENRICHMENT_RUNS
+            tx
+                .update(runs)
+                .set(runs.NTS_BUSINESS_STATUS, status.name)
+                .where(runs.ID.eq(target.runId))
+                .and(runs.ACCOUNT_BUSINESS_CONNECTION_ID.eq(target.connectionId))
+                .and(runs.REQUESTED_BY_ACCOUNT_ID.eq(target.accountId))
+                .and(runs.BUSINESS_NUMBER.eq(target.businessNumber))
+                .and(runs.TRIGGER_TYPE.eq(CompanyProfileEnrichmentTriggerType.SIGNUP.name))
+                .and(runs.STATUS.eq(CompanyProfileEnrichmentRunStatus.COMPLETED.name))
+                .and(runs.NTS_BUSINESS_STATUS.isNull)
+                .execute() == 1
+        }
+
     /** 예상 가능한 충돌은 DB 작업 전체를 되돌린 뒤 호출자가 처리할 수 있는 결과로 바꾼다. */
     override fun register(command: RegisterUnverifiedCompanyPersistenceCommand): UnverifiedCompanyRegistrationPersistenceOutcome =
         try {
@@ -82,12 +112,18 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
             abort(UnverifiedCompanyRegistrationPersistenceOutcome.CompanyAlreadyExists)
         }
 
-        // identity 다음에 요청자 connection과 SIGNUP run·steps를 잠가 외부 수집 완료 상태를 다시 확인한다.
+        // 사업자번호 다음에 선택 업종을 ID 순으로 잠그고, 요청자의 연결과 수집 작업을 잠가 완료 여부를 다시 확인한다.
+        val selected =
+            command.industries?.let {
+                tx.lockRegistrationIndustries(it, command.manualCapabilityIndustryId)
+                    ?: abort(UnverifiedCompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive)
+            }
         tx.lockActiveNumberConnection(command.connectionId, command.accountId, businessNumber)
             ?: abort(UnverifiedCompanyRegistrationPersistenceOutcome.NotFound)
         val lockedRun =
             profilePromotionCoordinator.lockReadyRun(tx, command.connectionId, command.accountId)
                 ?: abort(UnverifiedCompanyRegistrationPersistenceOutcome.SignupProfileNotReady)
+        if (lockedRun.businessClosed) abort(UnverifiedCompanyRegistrationPersistenceOutcome.BusinessClosed)
         val profile =
             tx.lockRegisteredCompanyProfile(command.connectionId)
                 ?: abort(UnverifiedCompanyRegistrationPersistenceOutcome.SignupProfileNotReady)
@@ -102,7 +138,7 @@ class UnverifiedCompanyRegistrationPersistenceAdapter(
         val membership = membershipWriter.insert(tx, command.accountId, companyId, command.positionSelection, registeredAt)
 
         // 수집 종류별 저장기가 성공한 결과만 옮기므로, 실패·데이터 없음으로 끝난 단계는 등록을 막지 않는다.
-        profilePromotionCoordinator.promote(tx, lockedRun, companyId, businessNumber, registeredAt)
+        profilePromotionCoordinator.promote(tx, lockedRun, companyId, businessNumber, registeredAt, selected)
         tx.linkIdentityToUnverifiedCompany(businessNumber, companyId, registeredAt)
         tx.finishConnection(command.connectionId, command.accountId, businessNumber, registeredAt)
         tx.insertRegistrationRequest(command, businessNumber, companyId, membership.membershipId, registeredAt)

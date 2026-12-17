@@ -4,8 +4,10 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.adminfilter.AdminBidNotic
 import kr.co.mate.mate_api.adapter.out.persistence.bid.adminlist.AdminBidNoticeListRowQuerySpecFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRowSource
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRows
+import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toDetailReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toSummaryReadModel
+import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeAllRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeLatestResultRowSource
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeLatestResultRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeListRowQuerySpecFactory
@@ -34,6 +36,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeEnrichmentType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeProgressState
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeStatus
+import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.service.BidNoticeClassificationIdentityPolicy
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
@@ -46,6 +49,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
+import org.jooq.Field
 import org.jooq.Record
 import org.jooq.Table
 import org.jooq.impl.DSL
@@ -213,8 +217,14 @@ class BidNoticeQueryPersistenceAdapter(
         )
     }
 
-    /** 분류를 한 행씩 펼친 뒤 같은 조건으로 전체 수와 현재 page를 조회한다. */
+    /** 공사 단독 조회는 공고 단위로, 그 외에는 분류를 펼친 표시 행 단위로 전체 수와 현재 페이지를 조회한다. */
     override fun findPage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel {
+        if (query.view != BidNoticeListView.RESULT && query.noticeQuery.bidTypes == setOf(BidType.CONSTRUCTION)) {
+            return findConstructionPage(query)
+        }
+        if (query.view == BidNoticeListView.ALL) {
+            return findAllPage(query)
+        }
         val classificationRows = classificationRowSource.create()
         val latestResultRows =
             if (query.view == BidNoticeListView.RESULT) {
@@ -242,17 +252,7 @@ class BidNoticeQueryPersistenceAdapter(
                             add(classificationRows.baseAmount)
                             latestResultRows?.let { addAll(it.readFields()) }
                         },
-                ).from(BID_NOTICES)
-                .leftJoin(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
-                .on(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
-                .leftJoin(BID_NOTICE_BASE_AMOUNTS)
-                .on(
-                    BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID
-                        .eq(BID_NOTICES.ID)
-                        .and(BID_NOTICE_BASE_AMOUNTS.SCOPE.eq("NOTICE"))
-                        .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
-                ).leftJoin(BID_NOTICE_A_VALUES)
-                .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                ).from(noticesWithAmounts())
                 .join(displayRows)
                 .on(classificationRows.bidNoticeId.eq(BID_NOTICES.ID))
                 .where(condition)
@@ -260,11 +260,48 @@ class BidNoticeQueryPersistenceAdapter(
                 .limit(query.noticeQuery.size)
                 .offset(query.noticeQuery.offset)
                 .fetch()
+        return publicPage(
+            query,
+            rows,
+            totalElements,
+            classificationRows.bidClsfcNo,
+            classificationRows.knownClassificationCount,
+            classificationRows.baseAmount,
+            latestResultRows,
+        )
+    }
+
+    /** 전체 목록은 표시할 분류 행을 먼저 확정해 해당 페이지에만 공고 본문과 추가 정보를 연결한다. */
+    private fun findAllPage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel {
+        val source = PublicBidNoticeAllRows(dsl, publicRowQuerySpecFactory, query)
+        val totalElements = source.count()
+        val page = source.page()
+        val rows =
+            dsl
+                .select(readFields() + listOf(page.number, page.knownCount, page.amount))
+                .from(noticesWithAmounts())
+                .join(page.table)
+                .on(BID_NOTICES.ID.eq(page.id))
+                .orderBy(publicRowQuerySpecFactory.noticeOrderFields(query) + BidNoticeClassificationSqlOrder.ascending(page.number))
+                .fetch()
+        return publicPage(query, rows, totalElements, page.number, page.knownCount, page.amount, null)
+    }
+
+    /** 목록 종류와 관계없이 분류번호를 검증하고 공고별 보강 결과를 같은 공고의 각 행에 연결한다. */
+    private fun publicPage(
+        query: PublicBidNoticeListRowPageQuery,
+        rows: List<Record>,
+        totalElements: Long,
+        number: Field<String?>,
+        knownCount: Field<Int>,
+        amount: Field<Long?>,
+        latestResultRows: PublicBidNoticeLatestResultRows?,
+    ): PublicBidNoticeListRowPageReadModel {
         val summaryByNoticeId = enrichSummaryRows(rows, query.noticeQuery, includeNoticeResultSummary = false)
         val items =
             rows.map { row ->
                 val bidNoticeId = row[BID_NOTICES.ID] ?: persistenceError("저장된 공고 ID가 없습니다.")
-                val bidClsfcNo = row[classificationRows.bidClsfcNo]
+                val bidClsfcNo = row[number]
                 if (bidClsfcNo != null && !BidNoticeClassificationIdentityPolicy.isCanonical(bidClsfcNo)) {
                     persistenceError("형식이 올바르지 않은 공고 분류번호입니다. bidNoticeId=$bidNoticeId, bidClsfcNo=$bidClsfcNo")
                 }
@@ -272,9 +309,9 @@ class BidNoticeQueryPersistenceAdapter(
                     notice = summaryByNoticeId.getValue(bidNoticeId),
                     bidClsfcNo = bidClsfcNo,
                     knownClassificationCount =
-                        row[classificationRows.knownClassificationCount]
+                        row[knownCount]
                             ?: persistenceError("공고 분류 개수가 없습니다. bidNoticeId=$bidNoticeId"),
-                    baseAmount = row[classificationRows.baseAmount],
+                    baseAmount = row[amount],
                     resultSummary = latestResultRows?.let { row.toResultSummary(it) },
                 )
             }
@@ -285,6 +322,66 @@ class BidNoticeQueryPersistenceAdapter(
             totalElements = totalElements,
         )
     }
+
+    /** 공사는 공고마다 한 행이므로 분류 집계 없이 공개·검색 조건을 통과한 ID부터 페이지로 자른다. */
+    private fun findConstructionPage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel {
+        val noticeQuery = query.noticeQuery
+        val condition = publicRowQuerySpecFactory.constructionCondition(query)
+        val order = publicRowQuerySpecFactory.noticeOrderFields(query)
+        val totalElements =
+            dsl
+                .selectCount()
+                .from(BID_NOTICES)
+                .where(condition)
+                .fetchOne(0, Long::class.java) ?: 0L
+        val page =
+            dsl
+                .select(BID_NOTICES.ID)
+                .from(BID_NOTICES)
+                .where(condition)
+                .orderBy(order)
+                .limit(noticeQuery.size)
+                .offset(noticeQuery.offset)
+                .asTable("construction_page")
+        val rows =
+            dsl
+                .select(readFields())
+                .from(noticesWithAmounts())
+                .join(page)
+                .on(BID_NOTICES.ID.eq(requireNotNull(page.field(BID_NOTICES.ID))))
+                .orderBy(order)
+                .fetch()
+        val summaryByNoticeId = enrichSummaryRows(rows, noticeQuery, includeNoticeResultSummary = false)
+        val items =
+            rows.map { row ->
+                val id = row[BID_NOTICES.ID] ?: persistenceError("저장된 공고 ID가 없습니다.")
+                PublicBidNoticeListRowReadModel(
+                    notice = summaryByNoticeId.getValue(id),
+                    bidClsfcNo = null,
+                    knownClassificationCount = 0,
+                    baseAmount = row[BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT],
+                )
+            }
+        return PublicBidNoticeListRowPageReadModel(
+            items = items,
+            page = noticeQuery.page,
+            size = noticeQuery.size,
+            totalElements = totalElements,
+        )
+    }
+
+    private fun noticesWithAmounts() =
+        BID_NOTICES
+            .leftJoin(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
+            .on(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+            .leftJoin(BID_NOTICE_BASE_AMOUNTS)
+            .on(
+                BID_NOTICE_BASE_AMOUNTS.BID_NOTICE_ID
+                    .eq(BID_NOTICES.ID)
+                    .and(BID_NOTICE_BASE_AMOUNTS.SCOPE.eq("NOTICE"))
+                    .and(BID_NOTICE_BASE_AMOUNTS.DELETED_AT.isNull),
+            ).leftJoin(BID_NOTICE_A_VALUES)
+            .on(BID_NOTICE_A_VALUES.BID_NOTICE_ID.eq(BID_NOTICES.ID))
 
     /** RESULT일 때만 분류 행과 최신 결과 행을 먼저 결합해 count와 page가 같은 집합을 보게 한다. */
     private fun publicDisplayRows(

@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.bid.personalfilter.ImportCompa
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.PersonalBidNoticeFilterSource
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.ResetPersonalBidNoticeFilterCommand
 import kr.co.mate.mate_api.application.port.input.bid.personalfilter.SavePersonalBidNoticeFilterCommand
+import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.CurrentCompanyBidNoticeFilterSource
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.CurrentCompanyBidNoticeFilterSourceQueryPort
 import kr.co.mate.mate_api.application.port.out.bid.personalfilter.PersonalBidNoticeFilterPersistencePort
@@ -28,6 +29,8 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import java.time.Clock
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -269,6 +272,8 @@ class PersonalBidNoticeFilterServiceTest {
         val membership = InMemoryMembership(if (company == null) null else membership())
         val source = InMemoryCompanySource(company)
         val lock = RecordingCompanyLock()
+        val accounts = mock(AccountPort::class.java)
+        `when`(accounts.lockActiveAccount(ACCOUNT_ID)).thenReturn(true)
         val service =
             PersonalBidNoticeFilterService(
                 snapshots,
@@ -277,6 +282,7 @@ class PersonalBidNoticeFilterServiceTest {
                 lock,
                 source,
                 CLOCK,
+                accounts,
             )
         return Fixture(service, snapshots, source, lock)
     }

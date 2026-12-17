@@ -18,6 +18,12 @@ class AccountBusinessConnectionResponse(
     @field:Schema(description = "가입 화면 polling용 3-step 프로필 보강 진행률")
     val enrichmentRun: AccountBusinessConnectionEnrichmentRunResponse,
     val connectedAt: OffsetDateTime,
+    @field:Schema(
+        description = "국세청 사업자 상태. 폐업(CLOSED)은 등록할 수 없습니다. 조회 전이거나 확인할 수 없으면 null입니다.",
+        allowableValues = ["ACTIVE", "SUSPENDED", "CLOSED"],
+        nullable = true,
+    )
+    val businessStatus: String?,
 ) {
     override fun toString(): String =
         "AccountBusinessConnectionResponse(connectionId=$connectionId, connectionStatus=$connectionStatus, " +
@@ -65,6 +71,7 @@ fun AccountBusinessConnectionResult.toResponse(): AccountBusinessConnectionRespo
         businessNumber = businessNumber,
         connectionStatus = connectionStatus.name,
         verificationStatus = verificationStatus.name,
+        businessStatus = businessStatus?.name,
         enrichmentStatus = enrichmentStatus.name,
         primaryIndustry =
             primaryIndustry?.let {

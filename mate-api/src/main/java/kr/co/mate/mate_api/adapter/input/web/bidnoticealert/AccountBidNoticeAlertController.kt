@@ -90,7 +90,7 @@ class AccountBidNoticeAlertController(
      * 인증 계정의 활성 공고 알림을 분류별 또는 전체로 조회한다.
      *
      * @param principal 알림을 소유한 인증 계정
-     * @param category 조회할 배타적 공고 분류. 생략하면 네 분류를 합친 전체 목록이며 각 항목의 분류는 항목에 담긴다.
+     * @param category 조회할 배타적 공고 분류. 생략하면 다섯 분류를 합친 전체 목록이며 각 항목의 분류는 항목에 담긴다.
      * @param page 0부터 시작하는 페이지 번호
      * @param size 페이지당 항목 수. 1 이상 100 이하여야 한다.
      * @return 요청한 페이지와 동일한 조회 시점·DB snapshot에서 계산한 전체 분류별 공고 수
@@ -160,13 +160,14 @@ data class AccountBidNoticeAlertItemResponse(
     val registeredAt: OffsetDateTime,
 )
 
-/** 고유 공고의 네 배타적 분류 수이며 total은 각 분류 수의 합과 같다. */
+/** 고유 공고의 다섯 분류별 건수이며 total은 각 분류 수의 합과 같다. */
 data class AccountBidNoticeAlertCategoryCountsResponse(
     val total: Long,
     val general: Long,
     val corrected: Long,
     val closed: Long,
     val resultCompleted: Long,
+    val cancelled: Long,
 )
 
 private fun AccountBidNoticeAlertStatusResult.toResponse() = AccountBidNoticeAlertStatusResponse(bidNoticeId, active, registeredAt)
@@ -198,4 +199,4 @@ private fun AccountBidNoticeAlertItemResult.toResponse() =
     )
 
 private fun AccountBidNoticeAlertCategoryCountsResult.toResponse() =
-    AccountBidNoticeAlertCategoryCountsResponse(total, general, corrected, closed, resultCompleted)
+    AccountBidNoticeAlertCategoryCountsResponse(total, general, corrected, closed, resultCompleted, cancelled)

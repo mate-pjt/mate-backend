@@ -23,6 +23,11 @@ class CompanyRegistrationProposalResponse(
     val primaryIndustry: CompanyRegistrationProposalPrimaryIndustryResponse?,
     val primaryIndustrySelectionRequired: Boolean,
     val companyProfile: SignupCompanyProfileResponse,
+    @field:Schema(
+        description = "평가액이 없고 가입 실적 조회가 최종 실패하면 true입니다. 자료가 없거나 조회 중이면 false입니다.",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
+    val performanceLookupFailed: Boolean,
     val publicInformationComparison: CompanyRegistrationPublicInformationComparisonResponse?,
     val conflict: CompanyRegistrationConflictResponse? = null,
     val businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResponse? = null,
@@ -56,6 +61,7 @@ data class CompanyRegistrationConflictResponse(
     val decisionRequired: Boolean,
     val allowedChoices: Set<String>,
     val reuseMode: CompanyRegistrationReuseMode? = null,
+    val currentCompanyIndustrySelectionAllowed: Boolean = false,
 )
 
 /** 내부 업종 ID 없이 code와 이름만 제공하는 주력 업종 응답이다. */
@@ -87,6 +93,7 @@ fun CompanyRegistrationProposalResult.toResponse(): CompanyRegistrationProposalR
         primaryIndustry = primaryIndustry?.let { CompanyRegistrationProposalPrimaryIndustryResponse(it.code, it.name) },
         primaryIndustrySelectionRequired = primaryIndustrySelectionRequired,
         companyProfile = companyProfile.toResponse(),
+        performanceLookupFailed = performanceLookupFailed,
         publicInformationComparison =
             publicInformationComparison?.let {
                 CompanyRegistrationPublicInformationComparisonResponse(
@@ -103,6 +110,7 @@ fun CompanyRegistrationProposalResult.toResponse(): CompanyRegistrationProposalR
                     decisionRequired = it.decisionRequired,
                     allowedChoices = it.allowedChoices.mapTo(linkedSetOf()) { choice -> choice.name },
                     reuseMode = it.reuseMode,
+                    currentCompanyIndustrySelectionAllowed = it.currentCompanyIndustrySelectionAllowed,
                 )
             },
         businessNumberCorrection =

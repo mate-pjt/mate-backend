@@ -104,6 +104,7 @@ data class CompanyMergeReviewerFactsReadModel(
     val representativeApprovalValid: Boolean,
 )
 
+/** 통합 대상에 포함된 원본 회사 구성원이다. 이메일 두 값은 진행 중인 사건의 검토자 조회에서만 읽는다. */
 data class CompanyMergeMemberDecisionReadModel(
     val sourceMembershipId: Long,
     val sourceAccountId: Long,
@@ -118,6 +119,8 @@ data class CompanyMergeMemberDecisionReadModel(
     val targetPositionName: String?,
     val permissionPreset: CompanyPermissionPreset?,
     val extraPermissions: Set<CompanyPermission>,
+    val email: String? = null,
+    val googleVerifiedEmail: String? = null,
 )
 
 data class CompanyMergeManualSettingsReadModel(

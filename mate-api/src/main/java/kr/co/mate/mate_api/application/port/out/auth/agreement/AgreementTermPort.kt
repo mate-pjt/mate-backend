@@ -18,4 +18,5 @@ data class AgreementTermRecord(
     val version: String,
     val title: String,
     val publishedAt: OffsetDateTime,
+    val content: String? = null,
 )

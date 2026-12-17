@@ -5,7 +5,9 @@ import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companyregistration.CompanyOnboardingRequestDigest
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationIndustries
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationManualProfile
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPosition
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryCode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalId
@@ -34,8 +36,9 @@ class CompanyOnboardingRequestDigester {
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
         positionSelection: CompanyRegistrationPositionSelection,
         manualProfile: CompanyRegistrationManualProfile? = null,
+        industries: CompanyRegistrationIndustries? = null,
     ): CompanyOnboardingRequestDigest {
-        // 수기 값이 없으면 기존 요청과 같은 digest를 유지하고, 있을 때만 수기 값을 덧붙인다.
+        // 선택 사항이 없으면 이전 버전과 동일한 요청으로 판정한다.
         val canonical =
             (
                 listOf(
@@ -44,7 +47,7 @@ class CompanyOnboardingRequestDigester {
                     preferredBidNoticeAmountRange?.name,
                     positionSelection.representative.toString(),
                     positionSelection.positionName.value,
-                ) + manualProfile?.digestValues().orEmpty()
+                ) + manualProfile?.digestValues().orEmpty() + industries?.digestValues().orEmpty()
             ).joinToString(separator = "", transform = ::canonicalField)
         val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(StandardCharsets.UTF_8))
         return CompanyOnboardingRequestDigest(HexFormat.of().formatHex(digest))
@@ -59,10 +62,11 @@ class CompanyOnboardingRequestDigester {
         telephoneNumber: String?,
         primaryIndustryCode: CompanyRegistrationPrimaryIndustryCode,
         preferredBidNoticeAmountRange: PreferredBidNoticeAmountRange?,
-        positionSelection: CompanyRegistrationPositionSelection,
+        positionSelection: CompanyRegistrationPosition,
         conflictChoice: CompanyRegistrationConflictChoice? = null,
         businessNumberCorrectionChoice: CompanyRegistrationBusinessNumberCorrectionChoice? = null,
         manualProfile: CompanyRegistrationManualProfile? = null,
+        industries: CompanyRegistrationIndustries? = null,
     ): CompanyOnboardingRequestDigest =
         registrationDigestPolicy.digest(
             proposalId,
@@ -76,6 +80,7 @@ class CompanyOnboardingRequestDigester {
             conflictChoice,
             businessNumberCorrectionChoice,
             manualProfile,
+            industries,
         )
 
     private fun canonicalField(value: String?): String =

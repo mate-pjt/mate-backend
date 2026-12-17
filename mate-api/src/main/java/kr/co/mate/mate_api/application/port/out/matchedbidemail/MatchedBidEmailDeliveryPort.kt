@@ -57,10 +57,10 @@ interface MatchedBidEmailDeliveryPort {
 
     /**
      * @param jobId 시작을 확인 중인 작업
-     * @return 아직 공개되고 삭제되지 않은 공고의 저장 당시 카드. 전부 제외되면 빈 목록
-     * 저장 형식 오류는 내용을 숨긴 내부 오류로 전파한다. 현재 필터·본문을 재계산하지 않는다.
+     * @return 아직 공개되고 삭제되지 않은 공고의 저장 당시 카드와 발송 시점의 공고번호·참가 지역. 전부 제외되면 두 자료 모두 비어 있다.
+     * 저장 형식 오류는 내용을 숨긴 내부 오류로 전파한다. 현재 필터로 추천을 다시 계산하지 않는다.
      */
-    fun visibleCards(jobId: Long): List<MatchedBidEmailCard>
+    fun visibleCards(jobId: Long): MatchedBidEmailVisibleCards
 
     /**
      * @param claim 현재 잠근 시작 전 작업
@@ -112,6 +112,12 @@ data class MatchedBidEmailClaim(
     val expiresAt: Instant,
     val attemptCount: Int,
     val window: MatchedBidEmailWindow,
+)
+
+/** 저장한 추천 카드의 내용은 보존하고, 발송할 때 확인한 표시 정보는 공고 ID로 연결한다. */
+class MatchedBidEmailVisibleCards(
+    val cards: List<MatchedBidEmailCard>,
+    val listings: Map<Long, MatchedBidEmailListing>,
 )
 
 /** 이미 시작 확정된 외부 시도다. 이 값 자체를 복구 큐에 넣어 메일을 재호출해서는 안 된다. */

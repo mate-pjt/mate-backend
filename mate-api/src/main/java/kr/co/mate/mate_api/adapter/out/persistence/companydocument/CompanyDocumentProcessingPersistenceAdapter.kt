@@ -147,6 +147,7 @@ class CompanyDocumentProcessingPersistenceAdapter(
             persistenceError("회사 문서 OCR 수동 재시도를 저장할 수 없습니다.")
         }
 
+    /** 개인 문서는 조회 계정과 소유자가 같아야 한다. 회사 귀속 후에는 원본 열람 권한이 있어도 검증 당시 전화번호를 제외한다. */
     private fun findSnapshot(
         tx: DSLContext,
         accountId: Long,
@@ -219,7 +220,9 @@ class CompanyDocumentProcessingPersistenceAdapter(
             validFrom = record.get("valid_from", LocalDate::class.java),
             validUntil = record.get("valid_until", LocalDate::class.java),
             current = record.get("is_current_version", Boolean::class.java) == true,
+            verificationEvidence = record.get("verification_evidence", Boolean::class.java) == true,
             canViewOriginal = canViewOriginal,
+            proposedTelephoneNumber = record.get("proposed_phone_number", String::class.java),
         )
     }
 
@@ -329,7 +332,13 @@ class CompanyDocumentProcessingPersistenceAdapter(
                    o.representative_name_normalized AS representative_name,
                    o.opening_date_normalized AS opening_date,
                    o.business_address_normalized AS business_address, r.id AS proposal_id,
+                   CASE WHEN d.company_id IS NULL THEN r.proposed_phone_number END AS proposed_phone_number,
                    (v.id = d.current_version_id) AS is_current_version,
+                   EXISTS (
+                       SELECT 1 FROM companies c
+                       JOIN company_document_versions evidence ON evidence.id = c.verified_by_document_version_id
+                       WHERE c.id = d.company_id AND c.deleted_at IS NULL AND evidence.document_id = d.id
+                   ) AS verification_evidence,
                    (d.company_id IS NULL AND d.owner_account_id = ?
                      OR ${CompanyMembershipPermissionSql.RAW_DOCUMENT_EXISTS}) AS can_view_original
             FROM company_documents d

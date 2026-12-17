@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.companymembership
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyAuthorizationUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberDetailQuery
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberPageQuery
+import kr.co.mate.mate_api.application.port.out.account.AccountProfilePhotoUrlPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyTeamMemberPageReadModel
@@ -35,7 +36,8 @@ class CompanyTeamMemberQueryServiceTest {
     private val queries = mock(CompanyTeamMemberQueryPort::class.java)
     private val memberships = mock(CompanyMembershipTransactionPort::class.java)
     private val membershipQueries = mock(CompanyMembershipQueryPort::class.java)
-    private val service = CompanyTeamMemberQueryService(authorization, actors, queries, memberships, membershipQueries)
+    private val photoUrls = mock(AccountProfilePhotoUrlPort::class.java)
+    private val service = CompanyTeamMemberQueryService(authorization, actors, queries, memberships, photoUrls, membershipQueries)
 
     @Test
     fun `page returns contact profile Google login and actor capabilities without exposing identity email`() {
@@ -60,6 +62,23 @@ class CompanyTeamMemberQueryServiceTest {
         assertThat(member.capabilities.canRequestPermissionChange).isTrue()
         assertThat(member.capabilities.canRequestPositionChange).isTrue()
         assertThat(member.capabilities.canRequestRemoval).isFalse()
+    }
+
+    @Test
+    fun `팀원 목록과 상세에서 조회자가 아닌 사진 소유자의 표시 주소를 사용한다`() {
+        val stored = member().copy(profileImageUrl = "managed-key")
+        `when`(actors.loadActiveForRead(ACTOR_ACCOUNT_ID, COMPANY_ID))
+            .thenReturn(CompanyMembershipReadActor(actor(), CompanyMergeAccessState.NORMAL))
+        `when`(queries.findPage(CompanyTeamMemberPageReadQuery(COMPANY_ID, 0, 20)))
+            .thenReturn(CompanyTeamMemberPageReadModel(listOf(stored), 1L))
+        `when`(queries.findById(COMPANY_ID, MEMBERSHIP_ID)).thenReturn(stored)
+        `when`(photoUrls.resolve(stored.accountId, "managed-key")).thenReturn("https://example.com/photo")
+
+        val page = service.findPage(CompanyTeamMemberPageQuery(ACTOR_ACCOUNT_ID, COMPANY_ID, 0, 20)).content.single()
+        val detail = service.get(CompanyTeamMemberDetailQuery(ACTOR_ACCOUNT_ID, COMPANY_ID, MEMBERSHIP_ID))
+        assertThat(page.profileImageUrl).isEqualTo("https://example.com/photo")
+        assertThat(detail.profileImageUrl).isEqualTo(page.profileImageUrl)
+        assertThat(detail.toString()).doesNotContain("https://example.com/photo")
     }
 
     @ParameterizedTest

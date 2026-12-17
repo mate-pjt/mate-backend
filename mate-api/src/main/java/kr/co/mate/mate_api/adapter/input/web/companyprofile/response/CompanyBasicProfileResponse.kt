@@ -28,6 +28,8 @@ data class CompanyBasicProfileResponse(
     val primaryIndustry: CompanyBasicProfilePrimaryIndustryResponse?,
     val primaryIndustries: List<CompanyBasicProfilePrimaryIndustryResponse>,
     val updatedAt: OffsetDateTime,
+    @field:Schema(nullable = true, description = "등록 시 평가액 없이 답한 대표 면허 보유 여부. 별도 답변이 없으면 null")
+    val registrationRepresentativeLicense: Boolean?,
 ) {
     override fun toString(): String = "CompanyBasicProfileResponse(companyId=$companyId, values=[REDACTED])"
 }
@@ -61,4 +63,5 @@ fun CompanyBasicProfileResult.toResponse(): CompanyBasicProfileResponse =
         primaryIndustry = primaryIndustry?.let { CompanyBasicProfilePrimaryIndustryResponse(it.code, it.name) },
         primaryIndustries = primaryIndustries.map { CompanyBasicProfilePrimaryIndustryResponse(it.code, it.name) },
         updatedAt = updatedAt,
+        registrationRepresentativeLicense = registrationRepresentativeLicense,
     )

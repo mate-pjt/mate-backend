@@ -75,7 +75,7 @@ class SignupIndustryPromotionWriter(
         insertProjectionCursor(tx, companyId, run.id, naraStep.id, observations.first().observedAt, now)
     }
 
-    /** Onboarding primary를 먼저 만들고 같은 target의 NARA 관측은 provenance로만 연결한다. */
+    /** 전체 업종을 직접 선택하면 해당 업종의 나라장터 근거만 연결한다. 선택이 없으면 기존 자동 수집을 적용한다. */
     fun promote(
         tx: DSLContext,
         run: LockedSignupProfileRun,
@@ -83,16 +83,19 @@ class SignupIndustryPromotionWriter(
         companyId: Long,
         primaryIndustryId: Long,
         now: OffsetDateTime,
+        selectedIndustryIds: Set<Long>? = null,
     ) {
-        val primaryMembershipId = insertPrimary(tx, accountId, companyId, primaryIndustryId, now)
+        val membershipByIndustry = mutableMapOf<Long, Long>()
+        (selectedIndustryIds ?: setOf(primaryIndustryId)).forEach { id ->
+            membershipByIndustry[id] = insertSelected(tx, accountId, companyId, id, id == primaryIndustryId, now)
+        }
         val currentRepresentative = representativeAdapter.lockOrCreate(tx, companyId, now)
         val naraStep = run.step(CompanyProfileEnrichmentStepType.NARA_REGISTERED_INDUSTRIES)
         if (naraStep.status != CompanyProfileEnrichmentStepStatus.SUCCESS) return
 
         val observations = observationAdapter.findSuccessfulRun(tx, run.id)
         if (observations.isEmpty()) persistenceError("성공한 가입 NARA step에 업종 관측이 없습니다.")
-        val activeTargetIds = tx.loadActiveIndustryIds(observations.mapNotNull { it.candidate.matchedIndustryId })
-        val membershipByIndustry = mutableMapOf(primaryIndustryId to primaryMembershipId)
+        val activeTargetIds = selectedIndustryIds ?: tx.loadActiveIndustryIds(observations.mapNotNull { it.candidate.matchedIndustryId })
         observations
             .filter { it.candidate.matchedIndustryId in activeTargetIds }
             .groupBy { requireNotNull(it.candidate.matchedIndustryId) }
@@ -191,11 +194,12 @@ class SignupIndustryPromotionWriter(
         if (cursorInserted != 1) persistenceError("가입 NARA 업종 projection cursor를 생성할 수 없습니다.")
     }
 
-    private fun insertPrimary(
+    private fun insertSelected(
         tx: DSLContext,
         accountId: Long,
         companyId: Long,
         industryId: Long,
+        primary: Boolean,
         now: OffsetDateTime,
     ): Long {
         val membershipId =
@@ -203,7 +207,7 @@ class SignupIndustryPromotionWriter(
                 .insertInto(COMPANY_INDUSTRIES)
                 .set(COMPANY_INDUSTRIES.COMPANY_ID, companyId)
                 .set(COMPANY_INDUSTRIES.INDUSTRY_ID, industryId)
-                .set(COMPANY_INDUSTRIES.IS_PRIMARY, true)
+                .set(COMPANY_INDUSTRIES.IS_PRIMARY, primary)
                 .set(COMPANY_INDUSTRIES.VALUE_SOURCE, "USER_CONFIRMED")
                 .set(COMPANY_INDUSTRIES.CONFIRMED_BY_ACCOUNT_ID, accountId)
                 .set(COMPANY_INDUSTRIES.CONFIRMED_AT, now)
@@ -212,8 +216,8 @@ class SignupIndustryPromotionWriter(
                 .set(COMPANY_INDUSTRIES.UPDATED_AT, now)
                 .returning(COMPANY_INDUSTRIES.ID)
                 .fetchOne(COMPANY_INDUSTRIES.ID)
-                ?: persistenceError("가입 주력 회사 업종을 생성할 수 없습니다.")
-        insertHistory(tx, membershipId, companyId, industryId, true, "USER_CONFIRMED", null, null, null, accountId, now)
+                ?: persistenceError("선택한 회사 업종을 생성할 수 없습니다.")
+        insertHistory(tx, membershipId, companyId, industryId, primary, "USER_CONFIRMED", null, null, null, accountId, now)
         return membershipId
     }
 

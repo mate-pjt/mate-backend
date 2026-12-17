@@ -32,7 +32,13 @@ class CompanyCapabilityProposalAuditWriter(
         if (updated != 1) persistenceError()
     }
 
-    /** typed change history를 append하고 실제 관측이 있는 ADD/UPDATE에만 provenance를 연결한다. */
+    /**
+     * 수락할 때마다 변경 이력을 남긴다. 같은 관측 근거는 최초 수락 이력에 한 번만 연결한다.
+     *
+     * @param value 이번에 확정한 값과 검증된 관측 근거
+     * @param accountId 값을 확정한 계정
+     * @param now 현재값을 갱신한 결정 시각
+     */
     fun append(
         value: CompanyCapabilityProposalAcceptPreparation.Ready,
         accountId: Long,
@@ -82,15 +88,39 @@ class CompanyCapabilityProposalAuditWriter(
         observationId: Long,
         now: OffsetDateTime,
     ) {
-        dsl
-            .insertInto(COMPANY_CONSTRUCTION_CAPABILITY_PROVENANCES)
-            .set(COMPANY_CONSTRUCTION_CAPABILITY_PROVENANCES.CAPABILITY_ENTRY_ID, value.entryId)
-            .set(COMPANY_CONSTRUCTION_CAPABILITY_PROVENANCES.CAPABILITY_HISTORY_ID, historyId)
-            .set(COMPANY_CONSTRUCTION_CAPABILITY_PROVENANCES.SOURCE_SNAPSHOT_ID, value.sourceSnapshotId)
-            .set(COMPANY_CONSTRUCTION_CAPABILITY_PROVENANCES.SOURCE_OBSERVATION_ID, observationId)
-            .set(COMPANY_CONSTRUCTION_CAPABILITY_PROVENANCES.OBSERVED_AT, now)
-            .set(COMPANY_CONSTRUCTION_CAPABILITY_PROVENANCES.CREATED_AT, now)
-            .execute()
+        val provenance = COMPANY_CONSTRUCTION_CAPABILITY_PROVENANCES
+        val inserted =
+            dsl
+                .insertInto(provenance)
+                .set(provenance.CAPABILITY_ENTRY_ID, value.entryId)
+                .set(provenance.CAPABILITY_HISTORY_ID, historyId)
+                .set(provenance.SOURCE_SNAPSHOT_ID, value.sourceSnapshotId)
+                .set(provenance.SOURCE_OBSERVATION_ID, observationId)
+                .set(provenance.OBSERVED_AT, now)
+                .set(provenance.CREATED_AT, now)
+                .onConflict(provenance.SOURCE_OBSERVATION_ID)
+                .doNothing()
+                .execute()
+        if (inserted == 1) return
+
+        // 한 관측은 최초 수락 이력에만 연결할 수 있다. 같은 대상의 직전 수락이 아닌 중복은 전체 결정을 되돌린다.
+        val history = COMPANY_CONSTRUCTION_CAPABILITY_ENTRY_HISTORY
+        val previousAcceptance =
+            dsl.fetchExists(
+                dsl
+                    .selectOne()
+                    .from(provenance)
+                    .join(history)
+                    .on(history.ID.eq(provenance.CAPABILITY_HISTORY_ID))
+                    .where(provenance.CAPABILITY_ENTRY_ID.eq(value.entryId))
+                    .and(provenance.SOURCE_SNAPSHOT_ID.eq(value.sourceSnapshotId))
+                    .and(provenance.SOURCE_OBSERVATION_ID.eq(observationId))
+                    .and(history.SOURCE_OBSERVATION_ID.eq(observationId))
+                    .and(history.VALUE_SOURCE.eq(ACCEPTED_EXTERNAL))
+                    .and(history.ACTION.eq(CompanyProfileChangeAction.UPDATE.name))
+                    .and(history.RESULTING_VERSION.eq(value.resultingVersion - 1L)),
+            )
+        if (!previousAcceptance) persistenceError()
     }
 
     private fun <T : Any> required(value: T?): T = value ?: persistenceError()

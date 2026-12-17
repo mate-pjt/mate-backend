@@ -272,7 +272,7 @@ class CompanyDocumentControllerTest {
         var received: DeleteCompanyDocumentCommand? = null
         doAnswer { invocation ->
             received = invocation.getArgument(0)
-            DeleteCompanyDocumentResult(DELETED_AT, PURGE_AT)
+            DeleteCompanyDocumentResult(DELETED_AT, PURGE_AT, verificationRevoked = true)
         }.`when`(deleteUseCase).delete(anyDeleteCommand())
 
         mockMvc
@@ -284,6 +284,7 @@ class CompanyDocumentControllerTest {
             .andExpect(header().string("Referrer-Policy", "no-referrer"))
             .andExpect(jsonPath("$.data.deletedAt").value("2026-08-13T12:00:00+09:00"))
             .andExpect(jsonPath("$.data.purgeAt").value("2026-09-12T12:00:00+09:00"))
+            .andExpect(jsonPath("$.data.verificationRevoked").value(true))
 
         assertThat(received).isEqualTo(DeleteCompanyDocumentCommand(42L, DOCUMENT_ID))
     }
@@ -349,6 +350,7 @@ class CompanyDocumentControllerTest {
                     "20200101",
                     "서울특별시 중구 세종대로 110",
                 ),
+                verificationEvidence = true,
             )
         }.`when`(getProcessingUseCase).get(anyGetProcessingCommand())
 
@@ -359,6 +361,7 @@ class CompanyDocumentControllerTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"),
                 ).andExpect(status().isOk)
                 .andExpect(jsonPath("$.data.status").value("OCR_SUCCEEDED"))
+                .andExpect(jsonPath("$.data.verificationEvidence").value(true))
                 .andExpect(jsonPath("$.data.extractedFields.businessNumber").value("1234567891"))
                 .andExpect(jsonPath("$.data.extractedFields.companyName").value("주식회사 테스트"))
                 .andExpect(jsonPath("$.data.extractedFields.representativeName").value("테스트대표"))
@@ -369,6 +372,35 @@ class CompanyDocumentControllerTest {
         assertThat(received).isEqualTo(GetCompanyDocumentProcessingCommand(42L, DOCUMENT_ID))
         assertThat(response.response.contentAsString)
             .doesNotContain("storageBucket", "storageKey", "storageVersionId", "checksum", "confidence")
+    }
+
+    @Test
+    fun `회사 확인을 기다리는 개인 서류의 나라장터 번호는 판독값과 구분해 반환한다`() {
+        doAnswer { PRINCIPAL }.`when`(accessAuthenticationUseCase).authenticate(anyAccessCommand())
+        doAnswer {
+            CompanyDocumentProcessingResult(
+                documentId = DOCUMENT_ID,
+                versionId = VERSION_ID,
+                versionNumber = 1,
+                documentType = CompanyDocumentType.BUSINESS_REGISTRATION,
+                status = CompanyDocumentVersionStatus.COMPANY_CONFIRMATION_REQUIRED,
+                failureCode = null,
+                canRetry = false,
+                retryExpiresAt = null,
+                proposalId = UUID.randomUUID(),
+                updatedAt = OffsetDateTime.parse("2026-08-13T12:00:00+09:00"),
+                extractedFields = BusinessRegistrationFieldsResult("1234567891", "테스트", "테스트대표", "20200101", "서울특별시 중구"),
+                proposedTelephoneNumber = "02-0000-0000",
+            )
+        }.`when`(getProcessingUseCase).get(anyGetProcessingCommand())
+
+        mockMvc
+            .perform(
+                get("/api/v1/company-documents/$DOCUMENT_ID")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"),
+            ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.proposedTelephoneNumber").value("02-0000-0000"))
+            .andExpect(jsonPath("$.data.extractedFields.proposedTelephoneNumber").doesNotExist())
     }
 
     @Test

@@ -42,6 +42,8 @@ class UnverifiedCompanyRegistrationController(
                     representative = request.representative,
                     positionName = request.positionName,
                     manualProfile = request.manualProfile?.toDomain(),
+                    primaryIndustryCode = request.primaryIndustryCode,
+                    industryCodes = request.industryCodes,
                 ),
             )
         return ResponseEntity

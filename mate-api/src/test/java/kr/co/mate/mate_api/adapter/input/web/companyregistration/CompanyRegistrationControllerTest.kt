@@ -16,6 +16,7 @@ import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
@@ -127,6 +128,53 @@ class CompanyRegistrationControllerTest {
     }
 
     @Test
+    fun `현재 회사 인증은 직급을 다시 선택하지 않고 요청한 회사로 전환한다`() {
+        givenAuthentication()
+        var received: RegisterVerifiedCompanyCommand? = null
+        doAnswer { invocation ->
+            received = invocation.getArgument(0)
+            RegisteredCompanyResult(
+                11L,
+                22L,
+                CompanyRole.ADMIN,
+                CompanyDocumentVersionStatus.VERIFIED,
+                33L,
+                "매니저",
+                false,
+                CompanyVerificationStatus.VERIFIED,
+                CompanyRegistrationMode.CONVERTED,
+            )
+        }.`when`(registerUseCase).register(anyRegisterCommand())
+        val request =
+            """
+            {
+              "proposalId":"$PROPOSAL_ID",
+              "documentId":"$DOCUMENT_ID",
+              "versionId":"$VERSION_ID",
+              "revision":1,
+              "primaryIndustryCode":"4991",
+              "conflictChoice":"REUSE_EXISTING",
+              "verifyCurrentCompanyId":11
+            }
+            """.trimIndent()
+
+        mockMvc
+            .perform(
+                post(PATH)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
+                    .header("Idempotency-Key", IDEMPOTENCY_KEY)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(request),
+            ).andExpect(status().isCreated)
+            .andExpect(jsonPath("$.data.registrationMode").value("CONVERTED"))
+            .andExpect(jsonPath("$.data.positionName").value("매니저"))
+
+        assertThat(received?.verifyCurrentCompanyId).isEqualTo(11L)
+        assertThat(received?.representative).isNull()
+        assertThat(received?.positionName).isNull()
+    }
+
+    @Test
     fun `구형 등록 요청이 새 선택 필드를 생략하면 null command로 전달한다`() {
         givenAuthentication()
         var received: RegisterVerifiedCompanyCommand? = null
@@ -174,6 +222,19 @@ class CompanyRegistrationControllerTest {
                     .content(REQUEST),
             ).andExpect(status().isConflict)
             .andExpect(jsonPath("$.code").value(AccountBusinessConnectionErrorCode.COMPANY_ALREADY_VERIFIED.code))
+    }
+
+    @Test
+    fun `현재 회사 인증에서 업종 합계가 100개를 넘으면 전용 400 오류를 반환한다`() {
+        givenAuthentication()
+        doAnswer { throw MateException(CompanyRegistrationErrorCode.INDUSTRY_LIMIT_EXCEEDED) }
+            .`when`(registerUseCase)
+            .register(anyRegisterCommand())
+
+        mockMvc
+            .perform(authorizedPost(REQUEST))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value("COMPANY_REGISTRATION_INDUSTRY_LIMIT_EXCEEDED"))
     }
 
     @Test
@@ -266,7 +327,7 @@ class CompanyRegistrationControllerTest {
     }
 
     @Test
-    fun `manualProfile 블록은 수기 시공능력평가와 인증 값으로 use case에 전달한다`() {
+    fun `확정한 주력과 업종 목록 및 직접 입력한 실적과 인증을 등록 요청에 전달한다`() {
         givenAuthentication()
         var received: RegisterVerifiedCompanyCommand? = null
         doAnswer { invocation ->
@@ -288,6 +349,8 @@ class CompanyRegistrationControllerTest {
             .perform(authorizedPost(manualRequest("1500000000")))
             .andExpect(status().isCreated)
 
+        assertThat(received?.primaryIndustryCode).isEqualTo("4991")
+        assertThat(received?.industryCodes).containsExactly("1440", "4991")
         val manual = requireNotNull(received?.manualProfile)
         val capability = requireNotNull(manual.constructionCapability)
         assertThat(capability.industryId).isEqualTo(7L)
@@ -308,6 +371,35 @@ class CompanyRegistrationControllerTest {
         verifyNoInteractions(registerUseCase)
     }
 
+    @Test
+    fun `평가액과 별도 대표 면허 답변을 함께 보내면 등록 전에 거부한다`() {
+        givenAuthentication()
+        val body =
+            manualRequest("1500000000").replace(
+                """"constructionCapability":""",
+                """"representativeLicense":false,"constructionCapability":""",
+            )
+
+        mockMvc.perform(authorizedPost(body)).andExpect(status().isBadRequest)
+
+        verifyNoInteractions(registerUseCase)
+    }
+
+    @Test
+    fun `평가액 없이 답한 대표 면허가 문자열이나 숫자라면 등록 전에 400을 반환한다`() {
+        givenAuthentication()
+        for (value in listOf("\"true\"", "1", "0")) {
+            val body =
+                REQUEST.replace(
+                    """"positionName":null""",
+                    """"positionName":null,"manualProfile":{"representativeLicense":$value}""",
+                )
+            mockMvc.perform(authorizedPost(body)).andExpect(status().isBadRequest)
+        }
+
+        verifyNoInteractions(registerUseCase)
+    }
+
     private fun authorizedPost(body: String) =
         post(PATH)
             .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
@@ -319,6 +411,7 @@ class CompanyRegistrationControllerTest {
         REQUEST.replace(
             "\"positionName\":null",
             "\"positionName\":null,\n" +
+                "  \"industryCodes\":[\"1440\",\"4991\"],\n" +
                 "  \"manualProfile\":{\"constructionCapability\":{\"industryId\":7,\"assessmentSubjectName\":\"금속창호공사업\"," +
                 "\"amountKrw\":$amountKrw,\"assessmentYear\":null,\"representativeLicense\":null}," +
                 "\"publicCertifications\":{\"WOMEN_OWNED\":true}}",

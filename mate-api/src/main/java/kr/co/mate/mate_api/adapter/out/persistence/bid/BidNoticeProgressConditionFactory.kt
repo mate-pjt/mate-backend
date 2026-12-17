@@ -46,6 +46,18 @@ class BidNoticeProgressConditionFactory {
         }
     }
 
+    /** 시작 전이거나 아직 마감되지 않은 공고에서 취소와 결과 발표를 한 번만 제외한다. */
+    internal fun upcomingOrOpen(requestedAt: OffsetDateTime): Condition =
+        BID_NOTICES.STATUS
+            .ne(BidNoticeStatus.CANCELLED.name)
+            .and(resultAvailableCondition().not())
+            .and(
+                BID_NOTICES.BID_BEGIN_DATE
+                    .gt(requestedAt)
+                    .or(BID_NOTICES.BID_END_DATE.isNull)
+                    .or(BID_NOTICES.BID_END_DATE.gt(requestedAt)),
+            )
+
     /**
      * 기존 공고 목록과 다른 조회가 공유할 결과 발표 조건을 만든다.
      *

@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.port.input.companyprofile
 
+import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyCapabilityProposalField
 import kr.co.mate.mate_api.domain.companyprofile.proposal.CompanyProfileProposalDecision
 import java.util.UUID
 
@@ -22,6 +23,8 @@ data class CompanyProfileProposalItemDecisionCommand(
     val itemId: UUID,
     val decision: CompanyProfileProposalDecision,
     val expectedVersion: Long,
+    /** null이면 항목 전체를 결정한다. */
+    val acceptedCapabilityField: CompanyCapabilityProposalField? = null,
 )
 
 /** 성공 또는 typed conflict와 결정 직후 최신 proposal 상태를 함께 반환한다. */

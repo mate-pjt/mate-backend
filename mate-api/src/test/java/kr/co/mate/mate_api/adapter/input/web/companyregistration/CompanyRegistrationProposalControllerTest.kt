@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationComma
 import kr.co.mate.mate_api.application.port.input.auth.AccessAuthenticationUseCase
 import kr.co.mate.mate_api.application.port.input.auth.AccountPrincipal
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationBusinessNumberCorrectionResult
+import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationConflictResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalPrimaryIndustryResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationProposalResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.CompanyRegistrationPublicInformationComparisonResult
@@ -13,8 +14,11 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.SignupComp
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyCertificationResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileSource
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupRegisteredIndustryResult
 import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertificationType
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoice
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationReuseMode
 import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
@@ -95,7 +99,15 @@ class CompanyRegistrationProposalControllerTest {
                 .andExpect(jsonPath("$.data.representativeName").value("테스트대표"))
                 .andExpect(jsonPath("$.data.openingDate").value("20200101"))
                 .andExpect(jsonPath("$.data.primaryIndustry.code").value("4991"))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries.length()").value(2))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[0].industryId").value(7))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[0].code").value("4991"))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[0].name").value("금속창호공사업"))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].industryId").value(8))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].code").value("1440"))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].name").value("토공사업"))
                 .andExpect(jsonPath("$.data.primaryIndustrySelectionRequired").value(false))
+                .andExpect(jsonPath("$.data.performanceLookupFailed").value(false))
                 .andExpect(jsonPath("$.data.companyProfile.companyInformationSource").value("BUSINESS_REGISTRATION_CERTIFICATE"))
                 .andExpect(jsonPath("$.data.companyProfile.telephoneNumberSource").value("NARA_COMPANY"))
                 .andExpect(jsonPath("$.data.publicInformationComparison.source").value("NARA_COMPANY"))
@@ -118,7 +130,32 @@ class CompanyRegistrationProposalControllerTest {
 
         assertThat(received).isEqualTo(GetCompanyRegistrationProposalQuery(42L, PROPOSAL_ID))
         assertThat(response.response.contentAsString)
-            .doesNotContain("resultDigest", "ntsAuthenticity", "naraLookupStatus", "industryId")
+            .doesNotContain("resultDigest", "ntsAuthenticity", "naraLookupStatus")
+        // 보유 업종 두 건 외에는 기존 제안의 내부 업종 식별자를 노출하지 않는다.
+        assertThat(Regex("\"industryId\"").findAll(response.response.contentAsString).count()).isEqualTo(2)
+    }
+
+    @Test
+    fun `현재 회사 서류 인증에서 업종 선택 가능 여부와 보유 업종을 함께 전달한다`() {
+        givenAuthentication()
+        val conflict =
+            CompanyRegistrationConflictResult(
+                existingCompanyId = 51L,
+                existingCompanyName = "(주)테스트건설",
+                decisionRequired = true,
+                allowedChoices = setOf(CompanyRegistrationConflictChoice.REUSE_EXISTING),
+                reuseMode = CompanyRegistrationReuseMode.VERIFY_CURRENT_COMPANY,
+                currentCompanyIndustrySelectionAllowed = true,
+            )
+        doAnswer { proposalResult(null, performanceLookupFailed = false, conflict = conflict) }.`when`(getUseCase).get(anyQuery())
+
+        mockMvc
+            .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.conflict.currentCompanyIndustrySelectionAllowed").value(true))
+            .andExpect(jsonPath("$.data.performanceLookupFailed").value(false))
+            .andExpect(jsonPath("$.data.conflict.reuseMode").value("VERIFY_CURRENT_COMPANY"))
+            .andExpect(jsonPath("$.data.companyProfile.registeredIndustries.length()").value(2))
     }
 
     @Test
@@ -130,6 +167,7 @@ class CompanyRegistrationProposalControllerTest {
             .perform(get(PATH).header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.data.businessNumber").value("1234567891"))
+            .andExpect(jsonPath("$.data.performanceLookupFailed").value(true))
             .andExpect(jsonPath("$.data.businessNumberCorrection").doesNotExist())
     }
 
@@ -183,32 +221,37 @@ class CompanyRegistrationProposalControllerTest {
                 allowedChoices =
                     setOf(CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED),
             )
-        val RESULT = proposalResult(CORRECTION)
-        val RESULT_WITHOUT_CORRECTION = proposalResult(null)
+        val RESULT = proposalResult(CORRECTION, performanceLookupFailed = false)
+        val RESULT_WITHOUT_CORRECTION = proposalResult(null, performanceLookupFailed = true)
 
-        fun proposalResult(businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResult?) =
-            CompanyRegistrationProposalResult(
-                PROPOSAL_ID,
-                1,
-                DOCUMENT_ID,
-                VERSION_ID,
-                "1234567891",
-                "테스트대표",
-                "20200101",
-                "(주)테스트건설",
-                "서울특별시 테스트구",
-                null,
-                "02-0000-0000",
-                CompanyRegistrationProposalPrimaryIndustryResult("4991", "금속창호공사업"),
+        fun proposalResult(
+            businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResult?,
+            performanceLookupFailed: Boolean,
+            conflict: CompanyRegistrationConflictResult? = null,
+        ) = CompanyRegistrationProposalResult(
+            PROPOSAL_ID,
+            1,
+            DOCUMENT_ID,
+            VERSION_ID,
+            "1234567891",
+            "테스트대표",
+            "20200101",
+            "(주)테스트건설",
+            "서울특별시 테스트구",
+            null,
+            "02-0000-0000",
+            CompanyRegistrationProposalPrimaryIndustryResult("4991", "금속창호공사업"),
+            false,
+            companyProfile(),
+            performanceLookupFailed,
+            CompanyRegistrationPublicInformationComparisonResult(
+                SignupCompanyProfileSource.NARA_COMPANY,
                 false,
-                companyProfile(),
-                CompanyRegistrationPublicInformationComparisonResult(
-                    SignupCompanyProfileSource.NARA_COMPANY,
-                    false,
-                    true,
-                ),
-                businessNumberCorrection = businessNumberCorrection,
-            )
+                true,
+            ),
+            conflict = conflict,
+            businessNumberCorrection = businessNumberCorrection,
+        )
 
         fun companyProfile() =
             SignupCompanyProfileResult(
@@ -226,6 +269,11 @@ class CompanyRegistrationProposalControllerTest {
                 companyInformationCheckedAt = null,
                 primaryIndustry = null,
                 primaryIndustrySource = null,
+                registeredIndustries =
+                    listOf(
+                        SignupRegisteredIndustryResult(7L, "4991", "금속창호공사업"),
+                        SignupRegisteredIndustryResult(8L, "1440", "토공사업"),
+                    ),
                 capability =
                     SignupCompanyCapabilityResult(
                         amountKrw = null,
