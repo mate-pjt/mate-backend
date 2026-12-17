@@ -247,7 +247,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             ).and(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.RECHECK_ENDED_AT.isNull)
             .and(expiredCondition(query.currentAt).not())
-            .and(technicalReadyCondition(targetType, query.currentAt))
+            .and(technicalReadyCondition(query.currentAt))
             .and(notInActiveAutomaticRun(targetType))
             .and(notInNonTerminalSingleJob(targetType))
             .and(activeNoticeWithEndDate())
@@ -288,7 +288,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
             .and(expiredCondition(query.currentAt).not())
-            .and(technicalReadyCondition(targetType, query.currentAt))
+            .and(technicalReadyCondition(query.currentAt))
             .and(notInActiveAutomaticRun(targetType))
             .and(notInNonTerminalSingleJob(targetType))
             .and(activeNoticeWithEndDate())
@@ -329,7 +329,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .and(BID_NOTICE_A_VALUES.NEXT_CHECK_AT.le(query.currentAt))
             .and(BID_NOTICE_A_VALUES.RECHECK_ENDED_AT.isNull)
             .and(expiredCondition(query.currentAt).not())
-            .and(technicalReadyCondition(targetType, query.currentAt))
+            .and(technicalReadyCondition(query.currentAt))
             .and(notInActiveAutomaticRun(targetType))
             .and(notInNonTerminalSingleJob(targetType))
             .and(activeNoticeWithEndDate())
@@ -434,10 +434,8 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         runCatching { BidType.valueOf(this) }
             .getOrElse { persistenceError("지원하지 않는 기초금액 재확인 업무 유형입니다. businessType=$this") }
 
-    private fun technicalReadyCondition(
-        targetType: BidNoticeBaseAmountCollectionTargetType,
-        currentAt: OffsetDateTime,
-    ): Condition {
+    /** 대상 종류는 [technicalStateJoinCondition]에서 이미 골랐으므로 여기서는 붙은 기술 상태 행만 본다. */
+    private fun technicalReadyCondition(currentAt: OffsetDateTime): Condition {
         val status = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_STATUS
         val retryAt = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT
         return status
