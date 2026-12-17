@@ -144,8 +144,10 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
                 ),
             )
         val processedCount = DSL.count().filterWhere(status.eq(NaraSourcePayloadJobStatus.PROCESSED.name))
-        val partiallyProcessedCount = DSL.count().filterWhere(status.eq(NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED.name))
-        val failedCount = DSL.count().filterWhere(status.eq(NaraSourcePayloadJobStatus.FAILED.name))
+        val dataOnlyFailed = baseAmountDataOnlyFailedCondition(query.collectionOperation)
+        val partiallyProcessedCount =
+            DSL.count().filterWhere(status.eq(NaraSourcePayloadJobStatus.PARTIALLY_PROCESSED.name).or(dataOnlyFailed))
+        val failedCount = DSL.count().filterWhere(status.eq(NaraSourcePayloadJobStatus.FAILED.name).andNot(dataOnlyFailed))
         val terminalCount =
             DSL.count().filterWhere(
                 status.`in`(
@@ -210,6 +212,24 @@ class NaraSourcePayloadProcessingJobPersistenceAdapter(
             excludedItemCount = record[excludedItemCount].toLong(),
             invalidTerminalItemCountJobCount = record[invalidTerminalItemCountJobCount].toLong(),
         )
+    }
+
+    /**
+     * 기초금액 Job 중 처리 오류 없이 원문 item이 모두 데이터 이유로 실패한 FAILED Job을 고른다.
+     *
+     * 단건 재확인 응답은 item이 1개뿐인 경우가 많아, 금액 누락·대상 공고 없음 같은 데이터 실패도 Job 상태가 FAILED가 된다.
+     * 이런 Job은 다른 대상의 처리와 무관한 공고 단위 실패이므로 완료 판정에서 부분 처리로 집계한다.
+     * 오류 메시지가 남은 처리 실패(원문 해석·배치 실패, 재시도 소진)는 지금처럼 실패로 남긴다.
+     */
+    private fun baseAmountDataOnlyFailedCondition(operation: NaraCollectionRunOperation): Condition {
+        if (operation != NaraCollectionRunOperation.BASE_AMOUNT) return DSL.falseCondition()
+        val job = NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
+        return job.STATUS
+            .eq(NaraSourcePayloadJobStatus.FAILED.name)
+            .and(job.ERROR_MESSAGE.isNull)
+            .and(job.FAILED_ITEM_COUNT.gt(0))
+            .and(job.SUCCEEDED_ITEM_COUNT.eq(0))
+            .and(job.ITEM_COUNT.eq(job.FAILED_ITEM_COUNT.plus(job.EXCLUDED_ITEM_COUNT)))
     }
 
     /** 최대 처리 시도를 모두 사용한 복구 후보를 생성 순서대로 제한 조회한다. */

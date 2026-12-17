@@ -236,6 +236,59 @@ class BidNoticeBaseAmountOutcomeAggregationIntegrationTest {
         assertThat(operationSnapshot(runId).status).isEqualTo("PENDING")
     }
 
+    @Test
+    @DisplayName("원문 item이 모두 데이터 이유로 실패한 Job은 처리 실패가 아니라 부분 실패로 집계하고 완료한다")
+    fun complete_allItemsDataFailedPayload_partiallyFails() {
+        val runId = createRun("outcome-data-failed")
+        insertSourceOutcome(runId, 0, status = "PROCESSED")
+        insertSourceOutcome(runId, 1, status = "FAILED", itemCount = 1, succeededItemCount = 0, failedItemCount = 1)
+
+        val readiness = readinessUseCase.getReadiness(readinessQuery(runId))
+        val result = complete(runId)
+
+        assertThat(readiness.readyToComplete).isTrue()
+        assertThat(readiness.failedPayloadCount).isZero()
+        assertThat(readiness.partiallyProcessedPayloadCount).isEqualTo(1)
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.PARTIALLY_FAILED)
+        assertThat(operationSnapshot(runId).errorMessage).contains("partiallyProcessedCount=1", "failedItemCount=1")
+    }
+
+    @Test
+    @DisplayName("오류 메시지가 남은 원문 처리 실패 Job은 지금처럼 실패로 집계하고 완료를 거부한다")
+    fun complete_processingErrorPayload_stillRejects() {
+        val runId = createRun("outcome-processing-error")
+        insertSourceOutcome(runId, 0, status = "PROCESSED")
+        insertSourceOutcome(
+            runId,
+            1,
+            status = "FAILED",
+            itemCount = 1,
+            succeededItemCount = 0,
+            failedItemCount = 1,
+            errorMessage = "원문 JSON을 해석할 수 없습니다.",
+        )
+
+        val readiness = readinessUseCase.getReadiness(readinessQuery(runId))
+
+        assertThat(readiness.failedPayloadCount).isEqualTo(1)
+        assertThat(readiness.partiallyProcessedPayloadCount).isZero()
+        assertInvalidInput { complete(runId) }
+        assertThat(operationSnapshot(runId).status).isEqualTo("PENDING")
+    }
+
+    @Test
+    @DisplayName("구간 수집 Run도 item이 모두 데이터 이유로 실패한 Job이 있으면 PARTIALLY_FAILED로 완료한다")
+    fun complete_windowRunWithAllItemsDataFailedPayload_partiallyFails() {
+        val runId = createRun("outcome-window-data-failed")
+        insertJob(runId, "WINDOW:$runId:0", "PROCESSED", itemCount = 3, succeededItemCount = 3, failedItemCount = 0)
+        insertJob(runId, "WINDOW:$runId:1", "FAILED", itemCount = 2, succeededItemCount = 0, failedItemCount = 2)
+
+        val result = complete(runId)
+
+        assertThat(result.operationStatus).isEqualTo(NaraCollectionRunOperationStatus.PARTIALLY_FAILED)
+        assertThat(operationSnapshot(runId).sourcePayloadCount).isEqualTo(2)
+    }
+
     private fun createRun(key: String): Long =
         collectionRunPort
             .saveIfAbsent(
@@ -256,10 +309,11 @@ class BidNoticeBaseAmountOutcomeAggregationIntegrationTest {
         itemCount: Int = 1,
         succeededItemCount: Int = itemCount,
         failedItemCount: Int = 0,
+        errorMessage: String? = null,
     ): Long {
         val noticeId = insertNotice(runId, index)
         val requestKey = requestKey(runId, index)
-        val jobId = insertJob(runId, requestKey, status, itemCount, succeededItemCount, failedItemCount)
+        val jobId = insertJob(runId, requestKey, status, itemCount, succeededItemCount, failedItemCount, errorMessage)
         val sourcePayloadId = insertSourcePayload(runId, noticeId, jobId, requestKey, itemCount)
         insertSnapshot(runId, noticeId, requestKey, sourcePayloadId = sourcePayloadId)
         return jobId
@@ -313,14 +367,15 @@ class BidNoticeBaseAmountOutcomeAggregationIntegrationTest {
         itemCount: Int,
         succeededItemCount: Int,
         failedItemCount: Int,
+        errorMessage: String? = null,
     ): Long =
         requireNotNull(
             jdbcTemplate.queryForObject(
                 """
                 INSERT INTO nara_source_payload_processing_jobs (
                     payload_type, request_key, collection_run_id, collection_operation, business_type, status,
-                    item_count, succeeded_item_count, failed_item_count, excluded_item_count, processed_at
-                ) VALUES ('BASE_AMOUNT', ?, ?, 'BASE_AMOUNT', 'CONSTRUCTION', ?, ?, ?, ?, 0, ?)
+                    item_count, succeeded_item_count, failed_item_count, excluded_item_count, processed_at, error_message
+                ) VALUES ('BASE_AMOUNT', ?, ?, 'BASE_AMOUNT', 'CONSTRUCTION', ?, ?, ?, ?, 0, ?, ?)
                 RETURNING id
                 """.trimIndent(),
                 Long::class.java,
@@ -331,6 +386,7 @@ class BidNoticeBaseAmountOutcomeAggregationIntegrationTest {
                 succeededItemCount,
                 failedItemCount,
                 if (status == "RECEIVED") null else NOW,
+                errorMessage,
             ),
         )
 
