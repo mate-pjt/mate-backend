@@ -78,8 +78,10 @@ data class BidNoticeListRequest(
     @field:Schema(description = "page 크기. 최대 100", example = "20", defaultValue = "20", minimum = "1", maximum = "100")
     val size: Int = BidNoticeListQuery.DEFAULT_SIZE,
     @field:Schema(
-        description = "정렬 조건.",
-        example = "bidCloseAt,asc",
+        description =
+            "ALL 기본은 나라장터 공고 게시일 최신순(noticePublishedAt,desc)이며 bidCloseAt,asc도 지원합니다. " +
+                "CLOSING_SOON은 bidCloseAt,asc, RESULT는 openAt,desc만 지원합니다.",
+        example = "noticePublishedAt,desc",
         allowableValues = ["bidCloseAt,asc", "noticePublishedAt,desc", "estimatedPrice,asc", "estimatedPrice,desc", "openAt,desc"],
     )
     val sort: String? = null,
@@ -214,8 +216,13 @@ private fun BidNoticeListRequest.validateViewContract() {
     if (view == BidNoticeListView.RESULT && effectiveSort != BidNoticeListSort.RESULT_OPEN_DESC) {
         invalidInput("RESULT는 openAt,desc 정렬만 지원합니다.")
     }
-    if (view != BidNoticeListView.RESULT && effectiveSort != BidNoticeListSort.BID_CLOSE_ASC) {
-        invalidInput("ALL과 CLOSING_SOON은 bidCloseAt,asc 정렬만 지원합니다.")
+    if (view == BidNoticeListView.ALL &&
+        effectiveSort !in setOf(BidNoticeListSort.NOTICE_PUBLISHED_DESC, BidNoticeListSort.BID_CLOSE_ASC)
+    ) {
+        invalidInput("ALL은 noticePublishedAt,desc 또는 bidCloseAt,asc 정렬만 지원합니다.")
+    }
+    if (view == BidNoticeListView.CLOSING_SOON && effectiveSort != BidNoticeListSort.BID_CLOSE_ASC) {
+        invalidInput("CLOSING_SOON은 bidCloseAt,asc 정렬만 지원합니다.")
     }
 }
 
@@ -235,10 +242,10 @@ private fun BidNoticeListRequest.parseSort(): BidNoticeListSort =
     sort?.let { requestedSort ->
         BidNoticeListSort.entries.firstOrNull { it.parameterValue == requestedSort }
             ?: invalidInput("지원하지 않는 sort입니다. sort=$requestedSort")
-    } ?: if (view == BidNoticeListView.RESULT) {
-        BidNoticeListSort.RESULT_OPEN_DESC
-    } else {
-        BidNoticeListSort.BID_CLOSE_ASC
+    } ?: when (view) {
+        BidNoticeListView.ALL -> BidNoticeListSort.NOTICE_PUBLISHED_DESC
+        BidNoticeListView.RESULT -> BidNoticeListSort.RESULT_OPEN_DESC
+        BidNoticeListView.CLOSING_SOON, null -> BidNoticeListSort.BID_CLOSE_ASC
     }
 
 private fun invalidInput(message: String): Nothing =

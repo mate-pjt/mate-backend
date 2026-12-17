@@ -1,23 +1,31 @@
 package kr.co.mate.mate_api.adapter.out.persistence.account
 
+import kr.co.mate.mate_api.application.port.out.account.AccountPhotoUpload
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.command.AccountInsertCommand
 import kr.co.mate.mate_api.application.port.out.account.result.AccountAuthenticationStateRecord
+import kr.co.mate.mate_api.application.port.out.account.result.AccountPhotoCommitResult
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.common.vo.Email
 import kr.co.mate.mate_api.domain.common.vo.PhoneNumber
 import kr.co.mate.mate_api.generated.jooq.tables.records.AccountsRecord
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNTS
+import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_PROFILE_PHOTO_PENDING_UPLOADS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.jooq.DSLContext
+import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
+import java.util.UUID
 
 @Repository
 class AccountPersistenceAdapter(
     private val dsl: DSLContext,
+    private val clock: Clock,
 ) : AccountPort {
     /** 이메일을 identity로 사용하지 않고 연락용 이메일과 profile snapshot을 Account에 저장한다. */
     override fun insert(command: AccountInsertCommand): AccountRecord =
@@ -72,6 +80,77 @@ class AccountPersistenceAdapter(
             .forUpdate()
             .fetchOne()
             ?.toAccountRecord()
+
+    override fun registerProfilePhotoUpload(
+        uploadId: UUID,
+        expiresAt: OffsetDateTime,
+    ) {
+        val pending = ACCOUNT_PROFILE_PHOTO_PENDING_UPLOADS
+        // 발급이 없는 동안 남아 있는 행도 만료 시각부터 조회와 확정 조건에서 제외된다.
+        dsl.deleteFrom(pending).where(pending.EXPIRES_AT.le(photoTime())).execute()
+        dsl
+            .insertInto(pending)
+            .set(pending.UPLOAD_ID, uploadId)
+            .set(pending.EXPIRES_AT, expiresAt)
+            .execute()
+    }
+
+    override fun isProfilePhotoUploadPending(uploadId: UUID): Boolean {
+        val pending = ACCOUNT_PROFILE_PHOTO_PENDING_UPLOADS
+        return dsl.fetchExists(pending, pending.UPLOAD_ID.eq(uploadId).and(pending.EXPIRES_AT.gt(photoTime())))
+    }
+
+    override fun replaceProfilePhoto(
+        upload: AccountPhotoUpload,
+        storageKey: String,
+    ): AccountPhotoCommitResult =
+        dsl.transactionResult { configuration ->
+            val tx = DSL.using(configuration)
+            // 파일 복사 도중 정지·탈퇴한 계정에는 사진을 저장하지 않는다.
+            tx
+                .select(ACCOUNTS.ID)
+                .from(ACCOUNTS)
+                .where(ACCOUNTS.ID.eq(upload.accountId))
+                .and(ACCOUNTS.STATUS.eq(AccountStatus.ACTIVE.name))
+                .and(ACCOUNTS.DELETED_AT.isNull)
+                .forUpdate()
+                .fetchOne() ?: return@transactionResult AccountPhotoCommitResult.INACTIVE
+
+            // 잠금을 기다리는 사이 만료된 번호도 거절한다. 사진 저장에 실패하면 대기 번호 삭제도 취소된다.
+            val updatedAt = photoTime()
+            val pending = ACCOUNT_PROFILE_PHOTO_PENDING_UPLOADS
+            val consumed =
+                tx
+                    .deleteFrom(pending)
+                    .where(pending.UPLOAD_ID.eq(upload.uploadId))
+                    .and(pending.EXPIRES_AT.gt(updatedAt))
+                    .execute()
+            if (consumed == 0) return@transactionResult AccountPhotoCommitResult.INVALID_UPLOAD
+
+            val updated =
+                tx
+                    .update(ACCOUNTS)
+                    .set(ACCOUNTS.PROFILE_IMAGE_URL, storageKey)
+                    .set(ACCOUNTS.UPDATED_AT, updatedAt)
+                    .where(ACCOUNTS.ID.eq(upload.accountId))
+                    .execute()
+            if (updated != 1) persistenceError("계정 사진 교체와 대기 번호 삭제를 함께 처리할 수 없습니다.")
+            AccountPhotoCommitResult.APPLIED
+        }
+
+    // DB에서 만료 시각을 비교할 때 다음 마이크로초로 반올림되지 않도록 저장 정밀도로 맞춘다.
+    private fun photoTime(): OffsetDateTime = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS)
+
+    /** 초대자의 외래 키 검사는 허용하되 탈퇴와 개인 자료 생성은 서로 기다리게 한다. */
+    override fun lockActiveAccount(accountId: Long): Boolean =
+        dsl
+            .select(ACCOUNTS.ID)
+            .from(ACCOUNTS)
+            .where(ACCOUNTS.ID.eq(accountId))
+            .and(ACCOUNTS.DELETED_AT.isNull)
+            .and(ACCOUNTS.STATUS.eq(AccountStatus.ACTIVE.name))
+            .forNoKeyUpdate()
+            .fetchOne() != null
 
     /** 현재 상태가 예상값과 일치할 때만 상태를 원자적으로 변경한다. */
     override fun updateStatus(

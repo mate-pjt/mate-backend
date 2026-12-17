@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companymembership.membershiprequest
 
+import kr.co.mate.mate_api.adapter.out.persistence.companysearch.membershipPrimaryIndustryName
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestApproveCommand
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestCancelCommand
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.CompanyMembershipRequestInsertCommand
@@ -9,6 +10,7 @@ import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequ
 import kr.co.mate.mate_api.application.port.out.companymembership.membershiprequest.PendingCompanyMembershipRequestConflictException
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipRequestStatus
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
+import kr.co.mate.mate_api.domain.companyprofile.maskCompanyRepresentativeName
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_REQUESTS
@@ -201,6 +203,8 @@ class CompanyMembershipRequestPersistenceAdapter(
                 COMPANIES.BUSINESS_NUMBER,
                 COMPANIES.BASE_ADDRESS,
                 COMPANIES.VERIFICATION_STATUS,
+                COMPANIES.REPRESENTATIVE_NAME,
+                membershipPrimaryIndustryName,
                 requestedPosition.NAME,
                 appliedPosition.NAME,
                 appliedPermissionCodes,
@@ -246,6 +250,8 @@ class CompanyMembershipRequestPersistenceAdapter(
                 createdAt = requireNotNull(record[COMPANY_MEMBERSHIP_REQUESTS.CREATED_AT]),
                 updatedAt = requireNotNull(record[COMPANY_MEMBERSHIP_REQUESTS.UPDATED_AT]),
                 completedAt = record[COMPANY_MEMBERSHIP_REQUESTS.COMPLETED_AT],
+                maskedRepresentativeName = maskCompanyRepresentativeName(record[COMPANIES.REPRESENTATIVE_NAME]),
+                primaryIndustryName = record[membershipPrimaryIndustryName],
             )
         } catch (exception: Exception) {
             persistenceError("저장된 회사 소속 신청이 계약과 일치하지 않습니다.", exception)

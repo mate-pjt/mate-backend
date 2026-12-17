@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.matchedbidemail
 
 import kr.co.mate.mate_api.application.port.input.matchedbidemail.ChangeMatchedBidEmailSettingCommand
+import kr.co.mate.mate_api.application.port.input.matchedbidemail.MatchedBidEmailSettingResult
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.matchedbidemail.MatchedBidEmailSettingPort
@@ -20,6 +21,7 @@ import org.mockito.Mockito.verifyNoMoreInteractions
 import org.mockito.Mockito.`when`
 import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 
 class MatchedBidEmailSettingServiceTest {
     private val accounts = mock(AccountPort::class.java)
@@ -32,8 +34,9 @@ class MatchedBidEmailSettingServiceTest {
     fun `설정 없는 GET과 OFF PATCH는 기본 false이며 저장과 시각 읽기가 없다`() {
         `when`(accounts.findById(178)).thenReturn(account())
         `when`(accounts.findByIdForUpdate(178)).thenReturn(account())
-        assertThat(service.get(178).enabled).isFalse()
-        assertThat(service.change(ChangeMatchedBidEmailSettingCommand(178, false)).enabled).isFalse()
+        val initial = MatchedBidEmailSettingResult(false, null)
+        assertThat(service.get(178)).isEqualTo(initial)
+        assertThat(service.change(ChangeMatchedBidEmailSettingCommand(178, false))).isEqualTo(initial)
         val order = inOrder(accounts, settings)
         order.verify(accounts).findById(178)
         order.verify(settings).findByAccountId(178)
@@ -47,17 +50,19 @@ class MatchedBidEmailSettingServiceTest {
     fun `같은 ON은 no-op이며 실제 OFF 전환은 Account 잠금 이후에만 저장한다`() {
         `when`(accounts.findByIdForUpdate(178)).thenReturn(account())
         `when`(settings.findByAccountId(178)).thenReturn(MatchedBidEmailSettingReadModel(178, true, now.minusDays(1), now.minusDays(1)))
-        assertThat(service.change(ChangeMatchedBidEmailSettingCommand(178, true)).enabled).isTrue()
+        assertThat(service.change(ChangeMatchedBidEmailSettingCommand(178, true)))
+            .isEqualTo(MatchedBidEmailSettingResult(true, now.minusDays(1).withOffsetSameInstant(ZoneOffset.UTC)))
         verifyNoInteractions(clock)
-        `when`(clock.instant()).thenReturn(now.toInstant())
-        `when`(clock.zone).thenReturn(now.offset)
-        assertThat(service.change(ChangeMatchedBidEmailSettingCommand(178, false)).enabled).isFalse()
+        `when`(clock.instant()).thenReturn(now.toInstant().plusNanos(999))
+        val changedAt = OffsetDateTime.parse("2026-09-05T23:30:00Z")
+        assertThat(service.change(ChangeMatchedBidEmailSettingCommand(178, false)))
+            .isEqualTo(MatchedBidEmailSettingResult(false, changedAt))
         val order = inOrder(accounts, settings)
         order.verify(accounts).findByIdForUpdate(178)
         order.verify(settings).findByAccountId(178)
         order.verify(accounts).findByIdForUpdate(178)
         order.verify(settings).findByAccountId(178)
-        order.verify(settings).save(SaveMatchedBidEmailSettingCommand(178, false, now))
+        order.verify(settings).save(SaveMatchedBidEmailSettingCommand(178, false, changedAt))
         verifyNoMoreInteractions(settings)
     }
 

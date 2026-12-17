@@ -21,6 +21,7 @@ import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
@@ -73,13 +74,40 @@ class AccountBusinessConnectionController(
             .cacheControl(CacheControl.noStore())
             .body(CommonResponse.success(getCurrentUseCase.get(principal.accountId).toResponse()))
 
-    /** connection 이력은 보존하되 파생 filter와 실행 중인 보강 job만 해제한다. */
+    /**
+     * 요청 처리 시점의 활성 연결을 ID 확인 없이 해제한다.
+     *
+     * @param principal 액세스 토큰으로 인증한 계정
+     * @return 해제했거나 이미 활성 연결이 없으면 200
+     */
     @Operation(summary = "현재 사업자 연결 해제", description = "연결 이력은 보존하고 실행 중인 보강 run을 취소한다.")
     @DeleteMapping("/current", produces = [MediaType.APPLICATION_JSON_VALUE])
     fun clearCurrent(
         @AuthenticationPrincipal principal: AccountPrincipal,
     ): ResponseEntity<CommonResponse<Unit>> {
-        clearCurrentUseCase.clear(principal.accountId)
+        clearCurrentUseCase.clear(principal.accountId, expectedConnectionId = null)
+        return ResponseEntity.ok(CommonResponse.success())
+    }
+
+    /**
+     * 화면에서 확인한 연결 ID를 경로로 받는다. 다른 연결이 활성 상태이면 409를 반환한다.
+     *
+     * @param principal 액세스 토큰으로 인증한 계정
+     * @param connectionId 사업자 연결 생성 또는 조회 응답에서 받은 ID
+     * @return 해제했거나 이미 활성 연결이 없으면 200
+     */
+    @Operation(summary = "지정한 사업자 연결 해제", description = "현재 계정에서 확인한 연결만 해제한다. 활성 연결이 없어도 성공한다.")
+    @ApiResponses(
+        ApiResponse(responseCode = "200", description = "해제 완료 또는 활성 연결 없음"),
+        ApiResponse(responseCode = "400", description = "연결 ID의 UUID 형식 오류"),
+        ApiResponse(responseCode = "409", description = "다른 활성 연결이 있거나 계정이 비활성 상태"),
+    )
+    @DeleteMapping("/{connectionId}", produces = [MediaType.APPLICATION_JSON_VALUE])
+    fun clearById(
+        @AuthenticationPrincipal principal: AccountPrincipal,
+        @PathVariable connectionId: UUID,
+    ): ResponseEntity<CommonResponse<Unit>> {
+        clearCurrentUseCase.clear(principal.accountId, connectionId)
         return ResponseEntity.ok(CommonResponse.success())
     }
 }

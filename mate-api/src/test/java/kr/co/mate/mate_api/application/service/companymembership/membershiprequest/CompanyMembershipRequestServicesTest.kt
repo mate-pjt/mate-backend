@@ -108,6 +108,8 @@ class CompanyMembershipRequestServicesTest {
             )
 
         assertThat(result.status).isEqualTo(CompanyMembershipRequestStatus.PENDING)
+        assertThat(result.company.maskedRepresentativeName).isEqualTo("김*찬")
+        assertThat(result.company.primaryIndustryName).isEqualTo("지반조성ㆍ포장공사업")
         val captor = ArgumentCaptor.forClass(CompanyMembershipRequestInsertCommand::class.java)
         verify(requests).insert(captor.capture() ?: requestInsertPlaceholder())
         assertThat(captor.value.message).isEqualTo("함께 일하고 싶습니다.")
@@ -153,6 +155,8 @@ class CompanyMembershipRequestServicesTest {
         val result = service.get(CompanyMembershipApplicationContextQuery(ACCOUNT_ID, COMPANY_ID))
 
         assertThat(result.googleVerifiedEmail).isNull()
+        assertThat(result.company.maskedRepresentativeName).isEqualTo("김*찬")
+        assertThat(result.company.primaryIndustryName).isEqualTo("지반조성ㆍ포장공사업")
         assertThat(result.availability).isEqualTo(CompanyMembershipApplicationAvailability.GOOGLE_VERIFIED_EMAIL_REQUIRED)
         assertThat(result.positions.map { it.positionId }).containsExactly(POSITION_ID)
         assertThat(account().email).isEqualTo(Email.of("contact@example.com"))
@@ -254,6 +258,8 @@ class CompanyMembershipRequestServicesTest {
             "1234567890",
             "서울특별시",
             CompanyVerificationStatus.VERIFIED,
+            maskedRepresentativeName = "김*찬",
+            primaryIndustryName = "지반조성ㆍ포장공사업",
         )
 
     private fun position(type: CompanyPositionType) =
@@ -295,6 +301,8 @@ class CompanyMembershipRequestServicesTest {
             NOW,
             NOW,
             null,
+            maskedRepresentativeName = "김*찬",
+            primaryIndustryName = "지반조성ㆍ포장공사업",
         )
 
     private fun expiredInvitation() =

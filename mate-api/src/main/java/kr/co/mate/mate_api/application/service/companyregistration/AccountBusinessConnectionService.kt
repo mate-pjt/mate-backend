@@ -70,15 +70,20 @@ class AccountBusinessConnectionService(
         persistencePort.findCurrent(accountId)?.toResult()
             ?: throw MateException(AccountBusinessConnectionErrorCode.NOT_FOUND)
 
-    override fun clear(accountId: Long) {
+    override fun clear(
+        accountId: Long,
+        expectedConnectionId: UUID?,
+    ) {
         when (
             persistencePort.clearCurrent(
-                ClearAccountBusinessConnectionPersistenceCommand(accountId, OffsetDateTime.now(clock)),
+                ClearAccountBusinessConnectionPersistenceCommand(accountId, OffsetDateTime.now(clock), expectedConnectionId),
             )
         ) {
             is AccountBusinessConnectionClearOutcome.Cleared,
             AccountBusinessConnectionClearOutcome.NotConnected,
             -> Unit
+            AccountBusinessConnectionClearOutcome.ActiveConnectionConflict ->
+                throw MateException(AccountBusinessConnectionErrorCode.CONNECTION_CONFLICT)
             AccountBusinessConnectionClearOutcome.AccountNotActive -> throw MateException(AccountErrorCode.ACCOUNT_NOT_ACTIVE)
         }
     }
@@ -101,6 +106,7 @@ class AccountBusinessConnectionService(
             businessNumber = connection.businessNumber.value,
             connectionStatus = connection.status,
             verificationStatus = identityStatus,
+            businessStatus = businessStatus,
             enrichmentStatus = enrichmentStatus,
             primaryIndustry = primaryIndustryResult,
             companyProfile =
@@ -124,6 +130,7 @@ class AccountBusinessConnectionService(
                         primaryIndustrySource =
                             primaryIndustryResult?.let { SignupCompanyProfileSource.NARA_COMPANY },
                         report = report,
+                        registeredIndustries = reportQueryPort.findRegisteredIndustries(connection.accountId, connection.businessNumber),
                     ),
                 ),
             enrichmentRun = enrichmentRun,

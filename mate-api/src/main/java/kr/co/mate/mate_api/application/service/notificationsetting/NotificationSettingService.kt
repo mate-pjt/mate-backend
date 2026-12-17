@@ -13,7 +13,8 @@ import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
-import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 /** 계정 자격을 확인하고 부분 변경을 같은 계정 잠금 안에서 합친다. 야간 수신 동의로 바뀌면 보류 알림을 같은 거래에서 공개한다. */
 @Service
@@ -40,8 +41,19 @@ class NotificationSettingService(
         if (detail == null && night == null) throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "변경할 설정이 필요합니다.")
         requireActive(accounts.findByIdForUpdate(accountId))
         val current = settings.find(accountId) ?: defaultSetting
-        val updated = NotificationSetting(detail ?: current.detailAlertsEnabled, night ?: current.nightAlertsEnabled)
-        if (updated != current) settings.save(accountId, updated, OffsetDateTime.now(clock))
+        val detailChanged = detail != null && detail != current.detailAlertsEnabled
+        val nightChanged = night != null && night != current.nightAlertsEnabled
+        if (!detailChanged && !nightChanged) return current
+
+        val now = clock.instant().truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.UTC)
+        val updated =
+            NotificationSetting(
+                detailAlertsEnabled = detail ?: current.detailAlertsEnabled,
+                nightAlertsEnabled = night ?: current.nightAlertsEnabled,
+                detailAlertsChangedAt = if (detailChanged) now else current.detailAlertsChangedAt,
+                nightAlertsChangedAt = if (nightChanged) now else current.nightAlertsChangedAt,
+            )
+        settings.save(accountId, updated, now)
         // 야간 수신에 새로 동의하면 기다리던 야간 알림을 09:00까지 미루지 않고 지금 보여 준다.
         if (updated.nightAlertsEnabled && !current.nightAlertsEnabled) notifications.releaseHeld(accountId)
         return updated

@@ -42,6 +42,7 @@ class CompanyRegistrationProposalResult(
     val primaryIndustry: CompanyRegistrationProposalPrimaryIndustryResult?,
     val primaryIndustrySelectionRequired: Boolean,
     val companyProfile: SignupCompanyProfileResult,
+    val performanceLookupFailed: Boolean,
     val publicInformationComparison: CompanyRegistrationPublicInformationComparisonResult? = null,
     val conflict: CompanyRegistrationConflictResult? = null,
     val businessNumberCorrection: CompanyRegistrationBusinessNumberCorrectionResult? = null,
@@ -75,6 +76,7 @@ data class CompanyRegistrationConflictResult(
     val decisionRequired: Boolean,
     val allowedChoices: Set<CompanyRegistrationConflictChoice>,
     val reuseMode: CompanyRegistrationReuseMode? = null,
+    val currentCompanyIndustrySelectionAllowed: Boolean = false,
 )
 
 /** 가입 화면에 기본 표시할 현재 active 주력 업종 한 건이다. */

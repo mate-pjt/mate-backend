@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.companyprofile.enrichment
 
 import kr.co.mate.mate_api.application.port.out.companyprofile.CompanyProfileEnrichmentStepClaim
+import kr.co.mate.mate_api.application.port.out.companyprofile.SignupBusinessStatusWritePort
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepType
 import org.springframework.stereotype.Component
 
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Component
 class NaraRegisteredIndustriesStepExecutor(
     private val prepareService: PrepareNaraRegisteredIndustriesStepService,
     private val applyService: ApplyNaraRegisteredIndustriesStepService,
+    private val statusWritePort: SignupBusinessStatusWritePort,
 ) : CompanyProfileEnrichmentStepExecutor {
     override val type: CompanyProfileEnrichmentStepType = CompanyProfileEnrichmentStepType.NARA_REGISTERED_INDUSTRIES
 
@@ -17,10 +19,18 @@ class NaraRegisteredIndustriesStepExecutor(
     override fun applyWithinFence(
         claim: CompanyProfileEnrichmentStepClaim,
         preparation: CompanyProfileEnrichmentStepPreparation,
-    ): CompanyProfileEnrichmentStepExecution =
-        if (preparation is NaraRegisteredIndustriesPreparation) {
-            applyService.apply(claim, preparation)
+    ): CompanyProfileEnrichmentStepExecution {
+        val profile =
+            if (preparation is SignupBusinessStatusPreparation) {
+                statusWritePort.saveBusinessStatus(claim.runId, preparation.status)
+                preparation.profile
+            } else {
+                preparation
+            }
+        return if (profile is NaraRegisteredIndustriesPreparation) {
+            applyService.apply(claim, profile)
         } else {
-            preparation.requireExecution()
+            profile.requireExecution()
         }
+    }
 }

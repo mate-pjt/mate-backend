@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.companyprofile
 
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
 import kr.co.mate.mate_api.domain.common.vo.BusinessNumber
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
@@ -104,6 +105,7 @@ class SignupProfileRunTransactionSupport {
             totalSteps = required(run.totalSteps, "가입 프로필 보강 전체 step 수가 없습니다."),
             completedSteps = required(run.completedSteps, "가입 프로필 보강 완료 step 수가 없습니다."),
             steps = steps,
+            businessClosed = run.ntsBusinessStatus == NtsBusinessStatus.CLOSED.name,
         )
     }
 
@@ -172,6 +174,7 @@ data class LockedSignupProfileRun(
     val totalSteps: Int,
     val completedSteps: Int,
     val steps: List<LockedSignupProfileStep>,
+    val businessClosed: Boolean = false,
 ) {
     /** 실패 terminal도 포함하여 회사 등록이 가능한 완결 상태인지 나타낸다. */
     val readyForRegistration: Boolean =

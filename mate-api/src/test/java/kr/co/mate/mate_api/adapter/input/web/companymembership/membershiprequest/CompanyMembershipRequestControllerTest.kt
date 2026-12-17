@@ -97,6 +97,9 @@ class CompanyMembershipRequestControllerTest {
             ).andExpect(status().isCreated)
             .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
             .andExpect(jsonPath("$.data.status").value("PENDING"))
+            .andExpect(jsonPath("$.data.company.maskedRepresentativeName").value("김*찬"))
+            .andExpect(jsonPath("$.data.company.primaryIndustryName").value("지반조성ㆍ포장공사업"))
+            .andExpect(jsonPath("$.data.company.representativeName").doesNotHaveJsonPath())
         mockMvc
             .perform(
                 delete("/api/v1/company-membership-requests/4")
@@ -104,6 +107,8 @@ class CompanyMembershipRequestControllerTest {
                     .queryParam("expectedVersion", "1"),
             ).andExpect(status().isOk)
             .andExpect(jsonPath("$.data.status").value("CANCELED"))
+            .andExpect(jsonPath("$.data.company.maskedRepresentativeName").value("김*찬"))
+            .andExpect(jsonPath("$.data.company.primaryIndustryName").value("지반조성ㆍ포장공사업"))
             .andExpect(jsonPath("$.data.version").value(2))
     }
 
@@ -134,7 +139,15 @@ class CompanyMembershipRequestControllerTest {
         version: Long = 1L,
     ) = CompanyMembershipRequestResult(
         4L,
-        CompanyMembershipRequestCompanyResult(2L, "메이트", "1234567890", "서울", CompanyVerificationStatus.VERIFIED),
+        CompanyMembershipRequestCompanyResult(
+            2L,
+            "메이트",
+            "1234567890",
+            "서울",
+            CompanyVerificationStatus.VERIFIED,
+            "김*찬",
+            "지반조성ㆍ포장공사업",
+        ),
         false,
         3L,
         "사원",

@@ -47,7 +47,8 @@ enum class MatchedBidEmailJobStatus {
     fun canTransitionTo(next: MatchedBidEmailJobStatus): Boolean =
         when (this) {
             PENDING -> next in setOf(READY, SKIPPED_EMPTY, INELIGIBLE, EXPIRED, FAILED)
-            READY, RETRY_WAIT -> next in setOf(CLAIMED, EXPIRED)
+            // 회원 탈퇴로 수신 자격을 잃으면 발송 대기와 재시도 대기를 즉시 종료한다.
+            READY, RETRY_WAIT -> next in setOf(CLAIMED, INELIGIBLE, EXPIRED)
             CLAIMED -> next in setOf(CLAIMED, SENDING, SKIPPED_EMPTY, INELIGIBLE, EXPIRED, FAILED)
             SENDING -> next in setOf(SENT, RETRY_WAIT, FAILED, UNKNOWN)
             UNKNOWN -> next == SENT

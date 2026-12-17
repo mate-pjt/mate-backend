@@ -33,6 +33,8 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
     private val dsl: DSLContext,
     private val factsReader: BidNoticeResultCollectionFactsReader,
 ) : BidNoticeResultPublicQueryPort {
+    private val businessNumberFormat = Regex("[0-9]{10}|[0-9]{3}-[0-9]{2}-[0-9]{5}")
+
     /** 삭제되지 않은 결과 전체의 ID·분류·회차를 검산한 뒤 요청한 분류 범위의 모든 회차를 조회한다. */
     override fun findSection(condition: BidNoticeResultSectionCondition): BidNoticeResultSectionReadModel? {
         val notice = findActiveNotice(condition.bidNoticeId) ?: return null
@@ -84,7 +86,7 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
         }
 
         val resultIds = scopedResults.map(ResultRow::id)
-        val firstPlaces = findOpeningFirstPlaces(resultIds)
+        val firstPlaces = findOpeningFirstPlaces(scopedResults.associateBy(ResultRow::id))
         val rechecks = findResultRechecks(resultIds)
         val previousRebids = findPreviousRebids(resultIds)
         return BidNoticeResultSectionReadModel(
@@ -334,11 +336,13 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
         return uniqueResultRelationMap(entries, "result recheck")
     }
 
-    private fun findOpeningFirstPlaces(resultIds: List<Long>): Map<Long, BidNoticeResultSectionReadModel.Participant> =
+    /** 회차별 첫 번째 활성 1순위 행의 번호만 같은 회차 낙찰자와 비교하고, 참여업체 번호는 공개 조회 모델에 남기지 않는다. */
+    private fun findOpeningFirstPlaces(resultsById: Map<Long, ResultRow>): Map<Long, BidNoticeResultSectionReadModel.Participant> =
         dsl
             .select(
                 BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID,
                 BID_NOTICE_RESULT_PARTICIPANTS.OPENING_RANK,
+                BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_BUSINESS_NO,
                 BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_NAME,
                 BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_CEO_NAME,
                 BID_NOTICE_RESULT_PARTICIPANTS.BID_AT,
@@ -347,7 +351,7 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
                 BID_NOTICE_RESULT_PARTICIPANTS.RESULT_REMARK,
             ).distinctOn(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID)
             .from(BID_NOTICE_RESULT_PARTICIPANTS)
-            .where(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID.`in`(resultIds))
+            .where(BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID.`in`(resultsById.keys))
             .and(BID_NOTICE_RESULT_PARTICIPANTS.DELETED_AT.isNull)
             .and(numericOpeningRank().eq(1))
             .orderBy(
@@ -356,7 +360,8 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
                 BID_NOTICE_RESULT_PARTICIPANTS.ID,
             ).fetch()
             .associate { row ->
-                required(row[BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID], "개찰 1위 result ID가 없습니다.") to
+                val resultId = required(row[BID_NOTICE_RESULT_PARTICIPANTS.BID_RESULT_ID], "개찰 1위 result ID가 없습니다.")
+                resultId to
                     BidNoticeResultSectionReadModel.Participant(
                         rank = row[BID_NOTICE_RESULT_PARTICIPANTS.OPENING_RANK],
                         companyName = row[BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_NAME],
@@ -365,8 +370,23 @@ internal class BidNoticeResultPublicQueryPersistenceAdapter(
                         bidRate = row[BID_NOTICE_RESULT_PARTICIPANTS.BID_RATE],
                         bidAmount = row[BID_NOTICE_RESULT_PARTICIPANTS.BID_AMOUNT],
                         resultRemark = row[BID_NOTICE_RESULT_PARTICIPANTS.RESULT_REMARK],
+                        isWinner =
+                            matchesWinner(
+                                row[BID_NOTICE_RESULT_PARTICIPANTS.PARTICIPANT_BUSINESS_NO],
+                                resultsById.getValue(resultId).winnerBusinessNo,
+                            ),
                     )
             }
+
+    /** 낙찰 전이거나 어느 한쪽 번호라도 열 자리 숫자 또는 3-2-5 형식이 아니면 일치 여부를 판단하지 않는다. */
+    private fun matchesWinner(
+        participantNo: String?,
+        winnerNo: String?,
+    ): Boolean? {
+        if (participantNo == null || winnerNo == null) return null
+        if (!businessNumberFormat.matches(participantNo) || !businessNumberFormat.matches(winnerNo)) return null
+        return participantNo.replace("-", "") == winnerNo.replace("-", "")
+    }
 
     /** 각 응답 결과와 같은 공고·분류의 가장 가까운 이전 재입찰 회차를 연결하고 결과별 중복을 차단한다. */
     private fun findPreviousRebids(resultIds: List<Long>): Map<Long, BidNoticeResultSectionReadModel.Rebid> {

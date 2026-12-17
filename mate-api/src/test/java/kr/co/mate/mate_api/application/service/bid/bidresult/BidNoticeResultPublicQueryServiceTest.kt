@@ -208,7 +208,8 @@ class BidNoticeResultPublicQueryServiceTest {
 
     @Test
     fun `결과 section은 선두업체 낙찰 유찰 재입찰 재조회 필드를 application timezone으로 변환한다`() {
-        val participant = BidNoticeResultSectionReadModel.Participant("1", "선두", "대표", time(), BigDecimal("99.1"), BigDecimal("1000"), "정상")
+        val participant =
+            BidNoticeResultSectionReadModel.Participant("1", "선두", "대표", time(), BigDecimal("99.1"), BigDecimal("1000"), "정상", null)
         val winner =
             BidNoticeResultSectionReadModel.Winner(
                 "낙찰사",
@@ -266,6 +267,21 @@ class BidNoticeResultPublicQueryServiceTest {
                 ?.totalSeconds,
         ).isEqualTo(9 * 3600)
         assertThat(result.recheck?.phase).isEqualTo(BidNoticeResultRecheckPhase.FINAL_AWARD)
+    }
+
+    @Test
+    fun `낙찰자가 개찰 1순위와 다를 때 불일치 결과를 유지한다`() {
+        val awarded =
+            summary().copy(
+                resultStatus = BidNoticeResultStatus.AWARDED,
+                openingFirstPlace = BidNoticeResultSectionReadModel.Participant("1", "선두", null, null, null, null, null, false),
+                winner = BidNoticeResultSectionReadModel.Winner("낙찰사", "1234567890", null, null, null, null, null, null),
+            )
+        val section = BidNoticeResultSectionReadModel(1, time(), null, listOf(awarded), successfulFacts())
+
+        val result = service(section).get(BidNoticeResultPublicQuery(1)).results.single()
+
+        assertThat(result.openingFirstPlace?.isWinner).isFalse()
     }
 
     @Test

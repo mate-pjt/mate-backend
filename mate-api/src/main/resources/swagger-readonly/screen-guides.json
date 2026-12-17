@@ -325,7 +325,7 @@
         },
         {
           "title": "사업자번호 조회 / 바꾸기",
-          "note": "조회 버튼에서 연결을 만들고 기존 번호를 바꿀 때는 현재 연결을 해제해요.",
+          "note": "유효한 사업자번호 열 자리를 입력하면 자동으로 조회해요. 번호를 바꿀 때는 화면에서 확인한 연결 ID를 지정해 해당 연결만 해제해요.",
           "calls": [
             [
               "post",
@@ -333,7 +333,7 @@
             ],
             [
               "delete",
-              "/api/v1/account-business-connections/current"
+              "/api/v1/account-business-connections/{connectionId}"
             ]
           ]
         },

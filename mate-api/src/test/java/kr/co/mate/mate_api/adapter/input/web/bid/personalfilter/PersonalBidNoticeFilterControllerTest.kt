@@ -17,6 +17,7 @@ import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
 import org.assertj.core.api.Assertions.assertThat
+import org.hamcrest.Matchers.containsInAnyOrder
 import org.hamcrest.Matchers.nullValue
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
@@ -123,6 +124,7 @@ class PersonalBidNoticeFilterControllerTest {
             .andExpect(jsonPath("$.data.version").value(3))
             .andExpect(jsonPath("$.data.filter.bidTypes[0]").value("GOODS"))
             .andExpect(jsonPath("$.data.filter.industryCodes[0]").value("1234"))
+            .andExpect(jsonPath("$.data.filter.contractMethods").value(containsInAnyOrder("GENERAL", "NEGOTIATED")))
 
         assertThat(received?.accountId).isEqualTo(ACCOUNT_ID)
         assertThat(received?.expectedVersion).isEqualTo(2L)
@@ -279,7 +281,7 @@ class PersonalBidNoticeFilterControllerTest {
         const val PATH = "/api/v1/bid-notice-filters/current"
         const val VERSION_REQUEST = """{"expectedVersion":2}"""
         const val SAVE_REQUEST =
-            """{"expectedVersion":2,"filter":{"bidTypes":["GOODS"],"regionCodes":["11"],"industryCodes":["1234"],"contractMethods":["GENERAL"],"dateType":"BID_CLOSE","dateFrom":"2026-08-01","dateTo":"2026-08-31","amountType":"ESTIMATED_PRICE","amountMin":100,"amountMax":200,"regionOnly":true,"jointContract":"AVAILABLE"}}"""
+            """{"expectedVersion":2,"filter":{"bidTypes":["GOODS"],"regionCodes":["11"],"industryCodes":["1234"],"contractMethods":["GENERAL","NEGOTIATED"],"dateType":"BID_CLOSE","dateFrom":"2026-08-01","dateTo":"2026-08-31","amountType":"ESTIMATED_PRICE","amountMin":100,"amountMax":200,"regionOnly":true,"jointContract":"AVAILABLE"}}"""
         val PRINCIPAL = AccountPrincipal(ACCOUNT_ID, UUID.fromString("10000000-0000-0000-0000-000000000151"))
     }
 }

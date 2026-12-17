@@ -142,23 +142,27 @@ class CompanyCapabilityProposalDecisionAdapter(
             } else {
                 value.afterRepresentativeLicense
             }
-        val updated =
+        val entry = COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES
+        val update =
             dsl
-                .update(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES)
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.AMOUNT_KRW, amount.toBigIntegerExact())
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.REPRESENTATIVE_LICENSE, representative)
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.SOURCE_SNAPSHOT_DATE, value.sourceSnapshotDate)
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.VALUE_SOURCE, ACCEPTED_EXTERNAL)
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.SOURCE_SNAPSHOT_ID, value.sourceSnapshotId)
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.SOURCE_OBSERVATION_ID, value.sourceObservationId)
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.VERSION, value.resultingVersion)
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.IS_ACTIVE, active)
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.CONFIRMED_BY_ACCOUNT_ID, accountId)
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.CONFIRMED_AT, now)
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.DEACTIVATED_AT, if (active) null else now)
-                .set(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.UPDATED_AT, now)
-                .where(COMPANY_CONSTRUCTION_CAPABILITY_ENTRIES.ID.eq(value.entryId))
-                .execute()
+                .update(entry)
+                .set(entry.REPRESENTATIVE_LICENSE, representative)
+                .set(entry.VERSION, value.resultingVersion)
+                .set(entry.UPDATED_AT, now)
+        // 보류한 평가액은 기존 출처·자료 연도·확정자를 유지한다. 면허를 수락한 계정과 원본은 이력에 따로 남긴다.
+        if (!value.amountDeferred) {
+            update
+                .set(entry.AMOUNT_KRW, amount.toBigIntegerExact())
+                .set(entry.SOURCE_SNAPSHOT_DATE, value.sourceSnapshotDate)
+                .set(entry.VALUE_SOURCE, ACCEPTED_EXTERNAL)
+                .set(entry.SOURCE_SNAPSHOT_ID, value.sourceSnapshotId)
+                .set(entry.SOURCE_OBSERVATION_ID, value.sourceObservationId)
+                .set(entry.IS_ACTIVE, active)
+                .set(entry.CONFIRMED_BY_ACCOUNT_ID, accountId)
+                .set(entry.CONFIRMED_AT, now)
+                .set(entry.DEACTIVATED_AT, if (active) null else now)
+        }
+        val updated = update.where(entry.ID.eq(value.entryId)).execute()
         if (updated != 1) persistenceError()
     }
 
