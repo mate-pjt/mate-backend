@@ -94,7 +94,7 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
 
     /**
      * 건수 계산과 같은 배타 조건으로 각 행의 분류 이름을 만든다.
-     * 조건이 서로 겹치지 않지만 도메인 우선순위(개찰 완료 > 마감·취소 > 정정·재입찰 > 일반) 순서로 비교해 의미를 드러낸다.
+     * 조건이 서로 겹치지 않지만 도메인 우선순위(개찰 완료 > 취소 > 마감 > 정정·재입찰 > 일반) 순서로 비교해 의미를 드러낸다.
      */
     private fun categoryField(categories: Map<AccountBidNoticeAlertCategory, Condition>): Field<String> =
         DSL
@@ -102,12 +102,13 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
             .`when`(
                 requireNotNull(categories[AccountBidNoticeAlertCategory.RESULT_COMPLETED]),
                 AccountBidNoticeAlertCategory.RESULT_COMPLETED.name,
-            ).`when`(requireNotNull(categories[AccountBidNoticeAlertCategory.CLOSED]), AccountBidNoticeAlertCategory.CLOSED.name)
+            ).`when`(requireNotNull(categories[AccountBidNoticeAlertCategory.CANCELLED]), AccountBidNoticeAlertCategory.CANCELLED.name)
+            .`when`(requireNotNull(categories[AccountBidNoticeAlertCategory.CLOSED]), AccountBidNoticeAlertCategory.CLOSED.name)
             .`when`(requireNotNull(categories[AccountBidNoticeAlertCategory.CORRECTED]), AccountBidNoticeAlertCategory.CORRECTED.name)
             .otherwise(AccountBidNoticeAlertCategory.GENERAL.name)
             .`as`("alert_category")
 
-    /** 네 분류의 공고 수를 한 번에 계산해 전체 합계와 현재 분류의 건수가 같은 시점을 가리키게 한다. */
+    /** 다섯 분류의 공고 수를 한 번에 계산해 전체 합계와 현재 분류의 건수가 같은 시점을 가리키게 한다. */
     private fun countByCategory(
         accountId: Long,
         categories: Map<AccountBidNoticeAlertCategory, Condition>,
@@ -116,12 +117,13 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
         val general = DSL.countDistinct(BID_NOTICES.ID).filterWhere(requireNotNull(categories[AccountBidNoticeAlertCategory.GENERAL]))
         val corrected = DSL.countDistinct(BID_NOTICES.ID).filterWhere(requireNotNull(categories[AccountBidNoticeAlertCategory.CORRECTED]))
         val closed = DSL.countDistinct(BID_NOTICES.ID).filterWhere(requireNotNull(categories[AccountBidNoticeAlertCategory.CLOSED]))
+        val cancelled = DSL.countDistinct(BID_NOTICES.ID).filterWhere(requireNotNull(categories[AccountBidNoticeAlertCategory.CANCELLED]))
         val resultCompleted =
             DSL.countDistinct(BID_NOTICES.ID).filterWhere(requireNotNull(categories[AccountBidNoticeAlertCategory.RESULT_COMPLETED]))
         val row =
             requireNotNull(
                 dsl
-                    .select(total, general, corrected, closed, resultCompleted)
+                    .select(total, general, corrected, closed, resultCompleted, cancelled)
                     .from(ACCOUNT_BID_NOTICE_ALERTS)
                     .join(BID_NOTICES)
                     .on(BID_NOTICES.ID.eq(ACCOUNT_BID_NOTICE_ALERTS.BID_NOTICE_ID))
@@ -134,6 +136,7 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
             corrected = requireNotNull(row[corrected]).toLong(),
             closed = requireNotNull(row[closed]).toLong(),
             resultCompleted = requireNotNull(row[resultCompleted]).toLong(),
+            cancelled = requireNotNull(row[cancelled]).toLong(),
         )
     }
 
@@ -181,5 +184,6 @@ class AccountBidNoticeAlertManagedListQueryPersistenceAdapter(
             AccountBidNoticeAlertCategory.CORRECTED -> corrected
             AccountBidNoticeAlertCategory.CLOSED -> closed
             AccountBidNoticeAlertCategory.RESULT_COMPLETED -> resultCompleted
+            AccountBidNoticeAlertCategory.CANCELLED -> cancelled
         }
 }

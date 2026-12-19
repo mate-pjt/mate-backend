@@ -45,10 +45,12 @@ class CompanyRegistrationController(
                     primaryIndustryCode = request.primaryIndustryCode,
                     preferredBidNoticeAmountRange = request.preferredBidNoticeAmountRange,
                     representative = request.representative,
+                    verifyCurrentCompanyId = request.verifyCurrentCompanyId,
                     positionName = request.positionName,
                     conflictChoice = request.conflictChoice,
                     businessNumberCorrectionChoice = request.businessNumberCorrectionChoice,
                     manualProfile = request.manualProfile?.toDomain(),
+                    industryCodes = request.industryCodes,
                 ),
             )
         return ResponseEntity.status(HttpStatus.CREATED).body(CommonResponse.success(result.toResponse()))

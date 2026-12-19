@@ -105,7 +105,7 @@ class UnverifiedCompanyRegistrationControllerTest {
     }
 
     @Test
-    fun `manualProfile 블록은 수기 시공능력평가와 인증 값으로 use case에 전달한다`() {
+    fun `확정한 주력과 업종 목록 및 직접 입력한 실적과 인증을 등록 요청에 전달한다`() {
         doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
         var received: RegisterUnverifiedCompanyCommand? = null
         doAnswer { invocation ->
@@ -117,6 +117,8 @@ class UnverifiedCompanyRegistrationControllerTest {
             .perform(authorizedPost(manualRequest("1500000000")))
             .andExpect(status().isCreated)
 
+        assertThat(received?.primaryIndustryCode).isEqualTo("4991")
+        assertThat(received?.industryCodes).containsExactly("1440", "4991")
         val manual = requireNotNull(received?.manualProfile)
         val capability = requireNotNull(manual.constructionCapability)
         assertThat(capability.industryId).isEqualTo(7L)
@@ -143,6 +145,34 @@ class UnverifiedCompanyRegistrationControllerTest {
         verifyNoInteractions(registerUseCase)
     }
 
+    @Test
+    fun `평가액 없이 대표 면허 미보유를 답해도 금액 없는 수기 답변 그대로 전달한다`() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+        var received: RegisterUnverifiedCompanyCommand? = null
+        doAnswer { invocation ->
+            received = invocation.getArgument(0)
+            RegisteredUnverifiedCompanyResult(11L, 22L, CompanyRole.ADMIN, CompanyVerificationStatus.UNVERIFIED, 33L, "대표자", true)
+        }.`when`(registerUseCase).register(anyRegisterCommand())
+        val body = """{"connectionId":"$CONNECTION_ID","representative":true,"manualProfile":{"representativeLicense":false}}"""
+
+        mockMvc.perform(authorizedPost(body)).andExpect(status().isCreated)
+
+        val manual = requireNotNull(received?.manualProfile)
+        assertThat(manual.representativeLicense).isFalse()
+        assertThat(manual.constructionCapability).isNull()
+    }
+
+    @Test
+    fun `평가액 없이 답한 대표 면허가 문자열이나 숫자라면 등록 전에 400을 반환한다`() {
+        doAnswer { PRINCIPAL }.`when`(authentication).authenticate(anyAccessCommand())
+        for (value in listOf("\"true\"", "1", "0")) {
+            val body = """{"connectionId":"$CONNECTION_ID","representative":true,"manualProfile":{"representativeLicense":$value}}"""
+            mockMvc.perform(authorizedPost(body)).andExpect(status().isBadRequest)
+        }
+
+        verifyNoInteractions(registerUseCase)
+    }
+
     private fun authorizedPost(body: String) =
         post(PATH)
             .header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN")
@@ -155,6 +185,8 @@ class UnverifiedCompanyRegistrationControllerTest {
         {
           "connectionId":"$CONNECTION_ID",
           "representative":true,
+          "primaryIndustryCode":"4991",
+          "industryCodes":["1440","4991"],
           "manualProfile":{
             "constructionCapability":{
               "industryId":7,

@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_INVITATIONS
 import org.jooq.DSLContext
 import org.springframework.stereotype.Component
+import java.time.LocalDate
 import java.time.OffsetDateTime
 
 /** 원본 회사의 구성원과 초대를 종료하고 사업자번호 연결과 회사 정보를 정리한다. */
@@ -49,6 +50,7 @@ internal class CompanyMergeSourceRetirementWriter(
                 .set(COMPANIES.DETAIL_ADDRESS, null as String?)
                 .set(COMPANIES.EMPLOYEE_SCALE, null as String?)
                 .set(COMPANIES.ESTABLISHED_YEAR, null as Int?)
+                .set(COMPANIES.OPENING_DATE, null as LocalDate?)
                 .set(COMPANIES.WEBSITE, null as String?)
                 .set(COMPANIES.PHONE, null as String?)
                 .set(COMPANIES.REGION_ID, null as Long?)

@@ -15,9 +15,11 @@ import kr.co.mate.mate_api.application.port.input.companyregistration.SignupComp
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyCertificationResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileResult
 import kr.co.mate.mate_api.application.port.input.companyregistration.SignupCompanyProfileSource
+import kr.co.mate.mate_api.application.port.input.companyregistration.SignupRegisteredIndustryResult
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionEnrichmentStatus
 import kr.co.mate.mate_api.domain.businessidentity.AccountBusinessConnectionStatus
 import kr.co.mate.mate_api.domain.businessidentity.BusinessIdentityStatus
+import kr.co.mate.mate_api.domain.businessverification.NtsBusinessStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentPolicy
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentRunStatus
 import kr.co.mate.mate_api.domain.companyprofile.CompanyProfileEnrichmentStepStatus
@@ -26,12 +28,17 @@ import kr.co.mate.mate_api.domain.companyprofile.report.ProcurementCompanyCertif
 import kr.co.mate.mate_api.domain.companyregistration.SignupCompanyEvidenceStatus
 import kr.co.mate.mate_api.global.config.AuthenticationCorsConfiguration
 import kr.co.mate.mate_api.global.config.SecurityConfig
+import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.AuthenticationErrorCode
+import kr.co.mate.mate_api.global.exception.GlobalErrorCode
+import kr.co.mate.mate_api.global.exception.MateException
 import kr.co.mate.mate_api.global.security.UserApiSecurityConfiguration
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
@@ -117,8 +124,16 @@ class AccountBusinessConnectionControllerTest {
                 .andExpect(jsonPath("$.data.connectionId").value(CONNECTION_ID.toString()))
                 .andExpect(jsonPath("$.data.businessNumber").value("1234567891"))
                 .andExpect(jsonPath("$.data.verificationStatus").value("UNVERIFIED"))
+                .andExpect(jsonPath("$.data.businessStatus").isEmpty)
                 .andExpect(jsonPath("$.data.enrichmentStatus").value("SUCCEEDED"))
                 .andExpect(jsonPath("$.data.primaryIndustry.code").value("4991"))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries.length()").value(2))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[0].industryId").value(7))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[0].code").value("4991"))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[0].name").value("금속창호공사업"))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].industryId").value(8))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].code").value("1440"))
+                .andExpect(jsonPath("$.data.companyProfile.registeredIndustries[1].name").value("토공사업"))
                 .andExpect(jsonPath("$.data.companyProfile.representativeName").isEmpty)
                 .andExpect(jsonPath("$.data.companyProfile.telephoneNumber").isEmpty)
                 .andExpect(jsonPath("$.data.companyProfile.capability.assessmentYear").isEmpty)
@@ -136,19 +151,60 @@ class AccountBusinessConnectionControllerTest {
     @Test
     fun `현재 연결 조회와 해제는 인증 principal Account만 사용한다`() {
         givenAuthentication()
-        doAnswer { RESULT }.`when`(getUseCase).get(42L)
+        doAnswer { RESULT.copy(businessStatus = NtsBusinessStatus.CLOSED) }.`when`(getUseCase).get(42L)
 
         mockMvc
             .perform(get("$PATH/current").header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
             .andExpect(status().isOk)
             .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
             .andExpect(jsonPath("$.data.connectionStatus").value("ACTIVE"))
+            .andExpect(jsonPath("$.data.businessStatus").value("CLOSED"))
 
         mockMvc
             .perform(delete("$PATH/current").header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
             .andExpect(status().isOk)
             .andExpect(jsonPath("$.isSuccess").value(true))
             .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("businessNumber"))))
+
+        verify(clearUseCase).clear(42L, null)
+    }
+
+    @Test
+    fun `지정한 연결 해제는 인증된 계정과 경로의 연결 ID를 사용한다`() {
+        givenAuthentication()
+
+        mockMvc
+            .perform(delete("$PATH/$CONNECTION_ID").header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.isSuccess").value(true))
+
+        verify(clearUseCase).clear(42L, CONNECTION_ID)
+    }
+
+    @Test
+    fun `다른 연결이 활성 상태면 해제 요청에 연결 충돌 오류를 반환한다`() {
+        givenAuthentication()
+        doThrow(MateException(AccountBusinessConnectionErrorCode.CONNECTION_CONFLICT))
+            .`when`(clearUseCase)
+            .clear(42L, CONNECTION_ID)
+
+        mockMvc
+            .perform(delete("$PATH/$CONNECTION_ID").header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
+            .andExpect(status().isConflict)
+            .andExpect(jsonPath("$.code").value("ACCOUNT_BUSINESS_CONNECTION_CONFLICT"))
+            .andExpect(jsonPath("$.data").doesNotExist())
+    }
+
+    @Test
+    fun `연결 ID가 UUID가 아니면 해제 전에 입력 오류를 반환한다`() {
+        givenAuthentication()
+
+        mockMvc
+            .perform(delete("$PATH/invalid").header(HttpHeaders.AUTHORIZATION, "Bearer $ACCESS_TOKEN"))
+            .andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.code").value(GlobalErrorCode.INVALID_INPUT_VALUE.code))
+
+        verifyNoInteractions(clearUseCase)
     }
 
     private fun givenAuthentication() {
@@ -220,6 +276,11 @@ class AccountBusinessConnectionControllerTest {
                 companyInformationCheckedAt = null,
                 primaryIndustry = null,
                 primaryIndustrySource = null,
+                registeredIndustries =
+                    listOf(
+                        SignupRegisteredIndustryResult(7L, "4991", "금속창호공사업"),
+                        SignupRegisteredIndustryResult(8L, "1440", "토공사업"),
+                    ),
                 capability =
                     SignupCompanyCapabilityResult(
                         amountKrw = null,

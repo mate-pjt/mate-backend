@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.application.service.bid.noticeevent
 
+import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
@@ -70,6 +71,58 @@ class BidNoticeAlertEventRecordingServiceTest {
         assertThat(event.targetBidNoticeId).isEqualTo(1)
         assertThat(event.sourceOccurredAt).isEqualTo(CHANGED_AT)
         verify(dispatchService).dispatchPublishedNotices(setOf(1L))
+    }
+
+    @Test
+    fun `실제 반영된 취소공고 중 변경 시각이 있는 차수만 알린다`() {
+        val applied = command("CANCEL", "01", status = BidNoticeStatus.CANCELLED, changedAt = CHANGED_AT)
+        val missingTime = command("CANCEL", "02", status = BidNoticeStatus.CANCELLED)
+        val skipped = command("CANCEL", "03", status = BidNoticeStatus.CANCELLED, changedAt = CHANGED_AT)
+        port.context = context(fact(1, "CANCEL", "01"), additionalTargets = listOf(fact(2, "CANCEL", "02")))
+
+        service.recordAppliedNotices(listOf(applied, missingTime, skipped), setOf(applied.key, missingTime.key), DETECTED_AT)
+
+        val event = captureCommit().events.single()
+        assertThat(event.eventType).isEqualTo(BidNoticeAlertEventType.CANCELLED)
+        assertThat(event.followedBidNoticeId).isEqualTo(1)
+        assertThat(event.targetBidNoticeId).isEqualTo(1)
+        assertThat(event.sourceOccurredAt).isEqualTo(CHANGED_AT)
+        assertThat(event.deduplicationKey).isEqualTo("bid-notice:cancelled:1:${CHANGED_AT.toInstant()}")
+        verify(dispatchService).dispatchPublishedNotices(setOf(1L))
+    }
+
+    @Test
+    fun `발견 시각보다 늦은 취소만 제외하고 같은 시각의 취소는 기록하고 전달한다`() {
+        val future = command("FUTURE", "00", status = BidNoticeStatus.CANCELLED, changedAt = DETECTED_AT.plusSeconds(1))
+        val current = command("CURRENT", "00", status = BidNoticeStatus.CANCELLED, changedAt = DETECTED_AT)
+        port.context = context(fact(1, "FUTURE", "00"), additionalTargets = listOf(fact(2, "CURRENT", "00")))
+
+        service.recordAppliedNotices(listOf(future, current), setOf(future.key, current.key), DETECTED_AT)
+
+        val event = captureCommit().events.single()
+        assertThat(event.targetBidNoticeId).isEqualTo(2)
+        assertThat(event.sourceOccurredAt).isEqualTo(DETECTED_AT)
+        verify(dispatchService).dispatchPublishedNotices(setOf(2L))
+    }
+
+    @Test
+    fun `발견 시각보다 늦은 정정과 취소만 공고 키와 시각 차이를 경고한다`() {
+        val commands =
+            listOf(
+                command("CANCEL", "01", BidNoticeStatus.CANCELLED, DETECTED_AT.plusSeconds(1)),
+                command("EDIT", "02", BidNoticeStatus.MODIFIED, DETECTED_AT.plusSeconds(2)),
+                command("NORMAL", "00", BidNoticeStatus.NORMAL, DETECTED_AT.plusSeconds(3)),
+            )
+        port.context = context(fact(1, "CANCEL", "01"), additionalTargets = listOf(fact(2, "EDIT", "02"), fact(3, "NORMAL", "00")))
+
+        service.recordAppliedNotices(commands, commands.map { it.key }.toSet(), DETECTED_AT)
+
+        assertThat(captureCommit().events).isEmpty()
+        assertThat(appender.list.map { it.level }).containsExactly(Level.WARN, Level.WARN)
+        assertThat(appender.list.map { it.formattedMessage }).containsExactlyInAnyOrder(
+            "[BID_NOTICE_ALERT_FUTURE_CHANGE_SKIPPED] noticeKey=CANCEL/01, aheadBy=PT1S",
+            "[BID_NOTICE_ALERT_FUTURE_CHANGE_SKIPPED] noticeKey=EDIT/02, aheadBy=PT2S",
+        )
     }
 
     @Test

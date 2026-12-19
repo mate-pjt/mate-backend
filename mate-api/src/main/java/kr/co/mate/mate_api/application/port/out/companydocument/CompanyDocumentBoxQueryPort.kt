@@ -41,4 +41,6 @@ data class CompanyDocumentBoxItemReadModel(
     val uploadedAt: OffsetDateTime,
     val modifiedAt: OffsetDateTime,
     val current: Boolean,
+    /** 표시 판본과 무관하게 이 서류의 판본 중 하나가 현재 회사 인증 근거이면 참이다. */
+    val verificationEvidence: Boolean = false,
 )

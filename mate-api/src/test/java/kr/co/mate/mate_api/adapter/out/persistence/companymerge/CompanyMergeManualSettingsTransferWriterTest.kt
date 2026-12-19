@@ -70,6 +70,13 @@ class CompanyMergeManualSettingsTransferWriterTest {
         ).isEqualTo(200L)
         assertThat(
             jdbc.queryForObject(
+                "SELECT representative_license FROM company_construction_capability_entries WHERE company_id=? AND normalized_source_name='새면허'",
+                Boolean::class.java,
+                targetCompanyId,
+            ),
+        ).isTrue()
+        assertThat(
+            jdbc.queryForObject(
                 "SELECT certification_status FROM company_public_certification_values WHERE company_id=? AND certification_type='WOMEN_OWNED'",
                 String::class.java,
                 targetCompanyId,
@@ -102,6 +109,13 @@ class CompanyMergeManualSettingsTransferWriterTest {
 
         jdbc.update("UPDATE companies SET preferred_bid_notice_amount_range='FROM_500_MILLION_TO_1_BILLION' WHERE id=?", sourceCompanyId)
         writer.transfer(sourceCompanyId, targetCompanyId, actorId, NOW.plusMinutes(1))
+        assertThat(
+            jdbc.queryForList(
+                "SELECT normalized_source_name FROM company_construction_capability_entry_history WHERE company_id=?",
+                String::class.java,
+                targetCompanyId,
+            ),
+        ).containsExactly("새면허")
         assertThat(
             jdbc.queryForObject("SELECT preferred_bid_notice_amount_range FROM companies WHERE id=?", String::class.java, targetCompanyId),
         ).isEqualTo("FROM_100_MILLION_TO_500_MILLION")
@@ -249,7 +263,7 @@ class CompanyMergeManualSettingsTransferWriterTest {
         actorId: Long,
     ) {
         jdbc.update(
-            "INSERT INTO company_construction_capability_entries(id,company_id,display_industry_id,normalized_source_name,assessment_subject_name,amount_krw,value_source,version,is_active,confirmed_by_account_id,confirmed_at,created_at,updated_at) VALUES (?,?,?,?,?,?,'ADMIN_MANUAL',1,TRUE,?,?,?,?)",
+            "INSERT INTO company_construction_capability_entries(id,company_id,display_industry_id,normalized_source_name,assessment_subject_name,amount_krw,representative_license,value_source,version,is_active,confirmed_by_account_id,confirmed_at,created_at,updated_at) VALUES (?,?,?,?,?,?,TRUE,'ADMIN_MANUAL',1,TRUE,?,?,?,?)",
             UUID.randomUUID(),
             companyId,
             industryId,

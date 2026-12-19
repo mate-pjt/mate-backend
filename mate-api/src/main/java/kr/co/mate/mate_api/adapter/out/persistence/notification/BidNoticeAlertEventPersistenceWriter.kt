@@ -7,7 +7,7 @@ import org.jooq.DSLContext
 import org.jooq.Record
 import org.springframework.stereotype.Component
 
-/** 정정·재공고·결과 공개 사건을 같은 원장에 저장하고, 기존 사건과 변하지 않아야 할 내용이 같은지 확인한다. */
+/** 정정·취소·재공고·결과 공개 사건을 같은 원장에 저장하고, 기존 사건과 변하지 않아야 할 내용이 같은지 확인한다. */
 @Component
 class BidNoticeAlertEventPersistenceWriter(
     private val dsl: DSLContext,
@@ -16,7 +16,7 @@ class BidNoticeAlertEventPersistenceWriter(
      * 사건 식별값 순서로 저장하며, 이미 저장된 사건은 처음 발견한 시각과 전달 완료 시각을 보존한다.
      *
      * @param events 공고, 결과 실행, 발생 시각과 사용자에게 보여줄 내용을 확정한 사건 목록
-     * @throws IllegalStateException 같은 사건 식별값이 다른 공고·결과·표시 내용을 가리키거나 정정·재공고의 원문 발생 시각이 다를 때
+     * @throws IllegalStateException 같은 사건 식별값이 다른 공고·결과·표시 내용을 가리키거나 정정·취소·재공고의 원문 발생 시각이 다를 때
      */
     fun insert(events: List<BidNoticeAlertEventRecord>) {
         if (events.isEmpty()) return
@@ -56,7 +56,7 @@ class BidNoticeAlertEventPersistenceWriter(
 
     /**
      * 결과 공개는 우리 서버의 처리 시각이 재처리마다 달라질 수 있어 최초 저장 시각을 그대로 인정한다.
-     * 정정·재공고는 원문 발생 시각까지 같아야 같은 사건이므로 그 시각도 비교하며, 발견·전달 시각은 어느 종류에서도 비교하지 않는다.
+     * 정정·취소·재공고는 원문 발생 시각까지 같아야 같은 사건이므로 그 시각도 비교하며, 발견·전달 시각은 어느 종류에서도 비교하지 않는다.
      */
     private fun Record.matchesInvariant(event: BidNoticeAlertEventRecord): Boolean {
         val sourceOccurredAtMatches =

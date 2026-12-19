@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.service.companymembership
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberDetailQuery
 import kr.co.mate.mate_api.application.port.input.companymembership.CompanyTeamMemberPageQuery
 import kr.co.mate.mate_api.application.port.out.account.AccountPort
+import kr.co.mate.mate_api.application.port.out.account.AccountProfilePhotoUrlPort
 import kr.co.mate.mate_api.application.port.out.account.result.AccountRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipTransactionPort
@@ -45,7 +46,8 @@ class CompanyTeamMemberReadAccessTest {
     private val actors = CompanyMembershipActorLoader(accounts, membershipQueries, mergeAccess)
     private val queries = mock(CompanyTeamMemberQueryPort::class.java)
     private val memberships = mock(CompanyMembershipTransactionPort::class.java)
-    private val service = CompanyTeamMemberQueryService(authorization, actors, queries, memberships, membershipQueries)
+    private val photoUrls = mock(AccountProfilePhotoUrlPort::class.java)
+    private val service = CompanyTeamMemberQueryService(authorization, actors, queries, memberships, photoUrls, membershipQueries)
 
     @BeforeEach
     fun setUp() {

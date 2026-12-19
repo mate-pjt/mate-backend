@@ -49,6 +49,30 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
+/** 발급·조회·삭제가 같은 경로를 사용한다. 회사 사진과 서류는 계정 번호가 같아도 제외한다. */
+internal class AccountPhotoKeys(
+    accountId: Long,
+) {
+    val uploadPrefix = "quarantine/company-documents/$accountId/account-profile-photo/"
+    val managedPrefix = "managed/company-documents/$accountId/account-profile-photo/"
+
+    /**
+     * @param key 저장소가 돌려준 파일 경로
+     * @return 해당 계정이 직접 올린 임시 사진 경로와 정확히 일치하면 참
+     */
+    fun isUpload(key: String): Boolean = key.startsWith(uploadPrefix) && UPLOAD_PHOTO.matches(key.substring(uploadPrefix.length))
+
+    /**
+     * @param key 조회하거나 삭제할 파일 경로
+     * @return 해당 계정에서 확정한 사진 경로와 정확히 일치하면 참
+     */
+    fun isManaged(key: String): Boolean = key.startsWith(managedPrefix) && MANAGED_PHOTO.matches(key.substring(managedPrefix.length))
+}
+
+private const val PHOTO_UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+private val UPLOAD_PHOTO = Regex(PHOTO_UUID_PATTERN)
+private val MANAGED_PHOTO = Regex("$PHOTO_UUID_PATTERN/$PHOTO_UUID_PATTERN")
+
 /** S3 SDK와 presigner를 한 곳에 캡슐화하고 포트별 adapter가 재사용하는 exact-version gateway다. */
 @Component
 class CompanyDocumentS3Gateway(
@@ -357,26 +381,46 @@ class CompanyDocumentS3Gateway(
     ): Boolean = deleteRejectedObjectVersion(location, versionId)
 
     /** exact key의 전체 version과 delete marker를 전 페이지 수집한 뒤 삭제하고 다시 조회해 확인한다. */
-    fun purgeAllObjectVersions(location: CompanyDocumentStorageLocation): Boolean =
+    fun purgeAllObjectVersions(location: CompanyDocumentStorageLocation): Boolean = purgeVersions(location) { it == location.key }
+
+    /**
+     * @param accountId 탈퇴가 확정된 계정 번호
+     * @return 개인 사진과 임시 업로드의 모든 버전 및 삭제 표시가 사라졌으면 참, 재시도가 필요하면 거짓
+     */
+    fun purgeAccountPhotoVersions(accountId: Long): Boolean {
+        val keys = AccountPhotoKeys(accountId)
+        val managed = purgeVersions(CompanyDocumentStorageLocation(properties.bucket, keys.managedPrefix), keys::isManaged)
+        val uploads = purgeVersions(CompanyDocumentStorageLocation(properties.bucket, keys.uploadPrefix), keys::isUpload)
+        return managed && uploads
+    }
+
+    // 목록 조회의 접두사만으로 삭제를 결정하지 않고 각 키가 삭제 대상과 일치하는지 확인한다.
+    private fun purgeVersions(
+        location: CompanyDocumentStorageLocation,
+        matches: (String) -> Boolean,
+    ): Boolean =
         try {
-            val storedObjects = collectExactObjectVersions(location) ?: return false
+            val storedObjects = collectVersions(location, matches) ?: return false
             storedObjects.forEach { storedObject ->
                 s3Client.deleteObject(
                     DeleteObjectRequest
                         .builder()
                         .bucket(location.bucket)
-                        .key(location.key)
+                        .key(storedObject.key)
                         .versionId(storedObject.versionId)
                         .build(),
                 )
             }
-            collectExactObjectVersions(location)?.isEmpty() == true
+            collectVersions(location, matches)?.isEmpty() == true
         } catch (_: SdkException) {
             false
         }
 
     /** marker가 반복되거나 다음 marker가 없으면 무한 pagination 대신 안전 실패한다. */
-    private fun collectExactObjectVersions(location: CompanyDocumentStorageLocation): Set<StoredObjectVersion>? {
+    private fun collectVersions(
+        location: CompanyDocumentStorageLocation,
+        matches: (String) -> Boolean,
+    ): Set<StoredObjectVersion>? {
         val collected = linkedSetOf<StoredObjectVersion>()
         val visitedMarkers = mutableSetOf<PaginationMarker>()
         var marker = PaginationMarker(null, null)
@@ -390,20 +434,20 @@ class CompanyDocumentS3Gateway(
             marker.keyMarker?.let(builder::keyMarker)
             marker.versionIdMarker?.let(builder::versionIdMarker)
             val response = s3Client.listObjectVersions(builder.build())
-            response
-                .versions()
-                .filter { it.key() == location.key }
-                .forEach { version ->
+            response.versions().forEach { version ->
+                val key = version.key() ?: return null
+                if (matches(key)) {
                     val versionId = version.versionId()?.takeIf { it.isNotBlank() } ?: return null
-                    collected += StoredObjectVersion(versionId)
+                    collected += StoredObjectVersion(key, versionId)
                 }
-            response
-                .deleteMarkers()
-                .filter { it.key() == location.key }
-                .forEach { deleteMarker ->
-                    val versionId = deleteMarker.versionId()?.takeIf { it.isNotBlank() } ?: return null
-                    collected += StoredObjectVersion(versionId)
+            }
+            response.deleteMarkers().forEach { markerEntry ->
+                val key = markerEntry.key() ?: return null
+                if (matches(key)) {
+                    val versionId = markerEntry.versionId()?.takeIf { it.isNotBlank() } ?: return null
+                    collected += StoredObjectVersion(key, versionId)
                 }
+            }
             when (response.isTruncated()) {
                 false -> return collected
                 true -> Unit
@@ -466,6 +510,7 @@ class CompanyDocumentS3Gateway(
     }
 
     private data class StoredObjectVersion(
+        val key: String,
         val versionId: String,
     ) {
         override fun toString(): String = "StoredObjectVersion([REDACTED])"

@@ -66,6 +66,7 @@ class CompanyDocumentProcessingService(
         }
     }
 
+    /** 원본 열람 범위와 선택된 판본의 처리 단계에 맞춰 판독값, 회사 확인 정보와 현재 시각 기준 재시도 가능 여부를 결정한다. */
     private fun CompanyDocumentProcessingSnapshot.toResult(now: OffsetDateTime): CompanyDocumentProcessingResult {
         val fields =
             if (canViewOriginal && status in OCR_COMPLETED_STATUSES) {
@@ -85,6 +86,9 @@ class CompanyDocumentProcessingService(
             canViewOriginal &&
                 status in MANUALLY_RETRYABLE_STATUSES &&
                 retryExpiresAt?.isAfter(now) == true
+        // 이미 인증된 회사는 등록 제안 조회가 거절되므로 본인 서류 확인 단계에서 제안에 연결된 번호를 전달한다.
+        val showTelephone =
+            current && canViewOriginal && status == CompanyDocumentVersionStatus.COMPANY_CONFIRMATION_REQUIRED && proposalId != null
         return CompanyDocumentProcessingResult(
             documentId,
             versionId,
@@ -108,6 +112,8 @@ class CompanyDocumentProcessingService(
             validFrom,
             validUntil,
             current,
+            proposedTelephoneNumber = if (showTelephone) proposedTelephoneNumber?.trim()?.ifEmpty { null } else null,
+            verificationEvidence = verificationEvidence,
         )
     }
 

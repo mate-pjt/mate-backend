@@ -26,16 +26,20 @@ import kr.co.mate.mate_api.domain.company.CompanyAddressRegionSelectionPolicy
 import kr.co.mate.mate_api.domain.company.enums.CompanyType
 import kr.co.mate.mate_api.domain.company.enums.PreferredBidNoticeAmountRange
 import kr.co.mate.mate_api.domain.companydocument.CompanyDocumentVersionStatus
+import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionSet
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseSummary
 import kr.co.mate.mate_api.domain.companymerge.CompanyMergeCaseType
+import kr.co.mate.mate_api.domain.companyprofile.CompanyBasicInformationEdit
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusinessNumberCorrectionChoice
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConfirmedProfile
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolution
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolutionFailure
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictResolutionPolicy
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationMode
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPosition
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPositionSelection
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustryRequirement
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPrimaryIndustrySource
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationRequestDigestPolicy
@@ -52,6 +56,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_REGISTRATIO
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_DOCUMENT_VERSIONS
+import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_INDUSTRIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIP_PERMISSIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_POSITIONS
@@ -147,6 +152,7 @@ class CompanyRegistrationPersistenceAdapter(
         val previewBusinessNumber = tx.findProposalBusinessNumber(command)
         val registeredAt = tx.databaseNow()
         resolveCorrectionPreflight(tx, command, previewBusinessNumber)?.let { correction ->
+            if (command.industries != null) abort(CompanyRegistrationPersistenceOutcome.StateConflict)
             return registerCorrection(tx, command, correction, previewBusinessNumber, registeredAt)
         }
         val identity = tx.lockUnverifiedIdentity(previewBusinessNumber, registeredAt)
@@ -157,6 +163,15 @@ class CompanyRegistrationPersistenceAdapter(
                 unverifiedCompanyId = identity.unverifiedCompanyId,
                 businessNumber = previewBusinessNumber,
             )
+
+        // 소속과 문서 관리 권한을 잠금 안에서 확인한 뒤, 업종을 직접 고른 경우에만 정보 편집 권한도 요구한다.
+        if (
+            registrationPlan is RegistrationPlan.ReuseAsMember &&
+            command.industries != null &&
+            CompanyPermission.COMPANY_INFORMATION_EDIT !in registrationPlan.company.permissions
+        ) {
+            abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+        }
 
         // identity 다음에 공식 제안과 문서를 잠그고 예비 확인한 사업자번호가 그대로인지 다시 검사한다.
         val proposal = tx.lockOwnedProposal(command) ?: abort(CompanyRegistrationPersistenceOutcome.NotFound)
@@ -275,6 +290,13 @@ class CompanyRegistrationPersistenceAdapter(
         targetBusinessNumber: BusinessNumber,
     ): CorrectionRegistrationPreflight? {
         val current = tx.findCurrentRegistrationCompany(command.accountId)
+        val position = command.positionSelection
+        if (
+            position is CompanyRegistrationPosition.KeepCurrent &&
+            (current?.companyId != position.companyId || current.businessNumber != targetBusinessNumber)
+        ) {
+            abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+        }
         if (current?.verificationStatus == VERIFIED_COMPANY_STATUS) {
             abort(CompanyRegistrationPersistenceOutcome.AccountAlreadyHasCompany)
         }
@@ -289,6 +311,9 @@ class CompanyRegistrationPersistenceAdapter(
         if (current.businessNumber == targetBusinessNumber) {
             if (correctionChoice != null) abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceNotAllowed)
             return null
+        }
+        if (tx.hasRegistrationHistory(current.companyId)) {
+            abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict)
         }
         if (correctionChoice == null) {
             abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionChoiceRequired)
@@ -337,8 +362,9 @@ class CompanyRegistrationPersistenceAdapter(
                     )
             ) {
                 is ExistingUnverifiedCompanyLockResult.Ready -> locked.company
-                ExistingUnverifiedCompanyLockResult.PermissionDenied ->
-                    abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+                ExistingUnverifiedCompanyLockResult.MembershipMissing,
+                ExistingUnverifiedCompanyLockResult.PermissionDenied,
+                -> abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
                 ExistingUnverifiedCompanyLockResult.StateConflict ->
                     abort(CompanyRegistrationPersistenceOutcome.BusinessNumberCorrectionConflict)
             }
@@ -491,6 +517,14 @@ class CompanyRegistrationPersistenceAdapter(
                 activeMembershipCompanyId = conflictFactReader.findActiveMembershipCompanyId(tx, command.accountId),
                 choice = command.conflictChoice,
             )
+        // 조회 후 소속이 바뀌면 REUSE_EXISTING이 외부인의 통합 제안으로 해석될 수 있다.
+        val position = command.positionSelection
+        if (
+            position is CompanyRegistrationPosition.KeepCurrent &&
+            resolution != CompanyRegistrationConflictResolution.ReuseAsMember(position.companyId)
+        ) {
+            abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+        }
         return when (resolution) {
             is CompanyRegistrationConflictResolution.CreateVerified -> {
                 resolution.sourceCompanyId?.let { sourceCompanyId ->
@@ -511,6 +545,13 @@ class CompanyRegistrationPersistenceAdapter(
                         )
                 ) {
                     is ExistingUnverifiedCompanyLockResult.Ready -> RegistrationPlan.ReuseAsMember(locked.company)
+                    ExistingUnverifiedCompanyLockResult.MembershipMissing -> {
+                        // 현재 회사 인증은 요청에서 지정한 소속이 잠금 시점에도 유지되어야 한다.
+                        if (position is CompanyRegistrationPosition.KeepCurrent) {
+                            abort(CompanyRegistrationPersistenceOutcome.StateConflict)
+                        }
+                        abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
+                    }
                     ExistingUnverifiedCompanyLockResult.PermissionDenied ->
                         abort(CompanyRegistrationPersistenceOutcome.VerificationPermissionDenied)
                     ExistingUnverifiedCompanyLockResult.StateConflict ->
@@ -545,17 +586,20 @@ class CompanyRegistrationPersistenceAdapter(
         proposeMerge: Boolean,
         registeredAt: OffsetDateTime,
     ): RegistrationWriteResult {
+        val selected =
+            command.positionSelection as? CompanyRegistrationPositionSelection
+                ?: abort(CompanyRegistrationPersistenceOutcome.StateConflict)
         val companyId = insertVerifiedCompany(command, identity, confirmedProfile, regionId, registeredAt)
         val membership =
             initialMembershipWriter.insert(
                 tx = this,
                 accountId = command.accountId,
                 companyId = companyId,
-                positionSelection = command.positionSelection,
+                positionSelection = selected,
                 now = registeredAt,
             )
         if (lockedPromotion == null) {
-            primaryConfirmationWriter.confirm(this, companyId, selectedIndustry.industryId, command.accountId, registeredAt)
+            confirmSelectedIndustries(companyId, selectedIndustry, command.accountId, registeredAt)
         } else {
             profilePromotionCoordinator.promote(
                 tx = this,
@@ -565,6 +609,7 @@ class CompanyRegistrationPersistenceAdapter(
                 businessNumber = identity.businessNumber.value,
                 primaryIndustryId = selectedIndustry.industryId,
                 now = registeredAt,
+                selectedIndustryIds = selectedIndustry.selectedIds,
             )
         }
         val conflict =
@@ -609,6 +654,43 @@ class CompanyRegistrationPersistenceAdapter(
         )
     }
 
+    /** 기존 실적과 업종 근거를 보존하기 위해 주력만 전환하고, 선택한 다른 업종은 없을 때만 추가한다. */
+    private fun DSLContext.confirmSelectedIndustries(
+        companyId: Long,
+        selectedIndustry: ResolvedPrimaryIndustry,
+        accountId: Long,
+        registeredAt: OffsetDateTime,
+    ) {
+        primaryConfirmationWriter.confirm(this, companyId, selectedIndustry.industryId, accountId, registeredAt)
+        selectedIndustry.selectedIds?.forEach { id ->
+            if (id != selectedIndustry.industryId) {
+                correctionSelectedIndustryMembershipWriter.addIfAbsent(this, companyId, id, accountId, registeredAt)
+            }
+        }
+    }
+
+    /** 회사 잠금 아래에서 개인 공고 필터에 반영할 기존 활성 업종과 이번에 확정할 업종을 중복 없이 센다. */
+    private fun DSLContext.validateResultingIndustryCount(
+        companyId: Long,
+        selectedIndustry: ResolvedPrimaryIndustry,
+    ) {
+        val existingIds =
+            select(INDUSTRIES.ID)
+                .from(COMPANY_INDUSTRIES)
+                .join(INDUSTRIES)
+                .on(INDUSTRIES.ID.eq(COMPANY_INDUSTRIES.INDUSTRY_ID))
+                .where(COMPANY_INDUSTRIES.COMPANY_ID.eq(companyId))
+                .and(COMPANY_INDUSTRIES.DELETED_AT.isNull)
+                .and(INDUSTRIES.IS_ACTIVE.isTrue)
+                .and(INDUSTRIES.DELETED_AT.isNull)
+                .and(INDUSTRIES.CODE.isNotNull)
+                .fetchSet(INDUSTRIES.ID)
+        val selectedIds = selectedIndustry.selectedIds ?: setOf(selectedIndustry.industryId)
+        if ((existingIds + selectedIds).size > CompanyBasicInformationEdit.MAX_INDUSTRY_CODES) {
+            abort(CompanyRegistrationPersistenceOutcome.IndustryLimitExceeded)
+        }
+    }
+
     /** 현재 미인증 회사의 적격 구성원이 자신의 회사 ID·소속·권한을 보존한 채 인증한다. */
     private fun DSLContext.convertExistingCompanyResult(
         command: RegisterVerifiedCompanyPersistenceCommand,
@@ -621,6 +703,7 @@ class CompanyRegistrationPersistenceAdapter(
         registeredAt: OffsetDateTime,
         companyId: Long = existingMembership.companyId,
     ): RegistrationWriteResult {
+        validateResultingIndustryCount(companyId, selectedIndustry)
         val verified =
             unverifiedCompanyVerificationWriter.verify(
                 tx = this,
@@ -635,7 +718,7 @@ class CompanyRegistrationPersistenceAdapter(
                 verifiedAt = registeredAt,
             )
         if (!verified) abort(CompanyRegistrationPersistenceOutcome.StateConflict)
-        primaryConfirmationWriter.confirm(this, companyId, selectedIndustry.industryId, command.accountId, registeredAt)
+        confirmSelectedIndustries(companyId, selectedIndustry, command.accountId, registeredAt)
         profilePromotionCoordinator.cancelForConversion(this, lockedConversionRuns, registeredAt)
         val membership =
             InitialCompanyAdminMembership(
@@ -692,8 +775,9 @@ class CompanyRegistrationPersistenceAdapter(
         }
         val storedDigest = request[COMPANY_REGISTRATION_REQUESTS.REQUEST_DIGEST]?.trim() ?: return false
         if (storedDigest == command.requestDigest.value) return true
-        // rollout 이전 digest에는 번호 정정 선택과 수기 값이 없었으므로, 둘 중 하나라도 있으면 같은 요청일 수 없다.
-        if (command.businessNumberCorrectionChoice != null || command.manualProfileIncluded) return false
+        // 예전 등록 요청은 항상 직급을 직접 선택했고 번호 정정, 수기 값과 업종 목록은 없었다.
+        if (command.positionSelection !is CompanyRegistrationPositionSelection) return false
+        if (command.businessNumberCorrectionChoice != null || command.manualProfileIncluded || command.industries != null) return false
 
         val companyId = request[COMPANY_REGISTRATION_REQUESTS.COMPANY_ID] ?: return false
         val profileRecord =
@@ -954,7 +1038,7 @@ class CompanyRegistrationPersistenceAdapter(
     }
 
     /**
-     * proposal 저장 ID와 요청 code row를 ID 순서로 잠근 뒤 Nara echo 또는 사용자 선택을 확정한다.
+     * 신규 회사가 보유 업종 목록을 보내면 사용자가 고른 주력을 우선하고, 생략하면 유효한 나라장터 주력을 유지한다.
      * 수기 시공능력평가 업종도 같은 쿼리에서 함께 잠근다. 등록 transaction이 수기 값 저장까지 이어지므로,
      * 나중에 따로 잠그면 주력·수기 업종이 엇갈린 두 등록이 서로를 기다리는 교착이 생긴다.
      */
@@ -962,6 +1046,15 @@ class CompanyRegistrationPersistenceAdapter(
         result: BusinessRegistrationVerificationResultsRecord,
         command: RegisterVerifiedCompanyPersistenceCommand,
     ): ResolvedPrimaryIndustry {
+        command.industries?.let { industries ->
+            if (industries.primaryCode != command.requestedPrimaryIndustryCode.value) {
+                abort(CompanyRegistrationPersistenceOutcome.PrimaryIndustryMismatch)
+            }
+            val selected =
+                lockRegistrationIndustries(industries, command.manualCapabilityIndustryId)
+                    ?: abort(CompanyRegistrationPersistenceOutcome.PrimaryIndustryNotActive)
+            return ResolvedPrimaryIndustry(selected.primaryId, CompanyRegistrationPrimaryIndustrySource.USER_SELECTED, selected.ids)
+        }
         var condition: Condition = INDUSTRIES.CODE.eq(command.requestedPrimaryIndustryCode.value)
         result.primaryIndustryId?.let { condition = condition.or(INDUSTRIES.ID.eq(it)) }
         command.manualCapabilityIndustryId?.let { condition = condition.or(INDUSTRIES.ID.eq(it)) }
@@ -1381,6 +1474,7 @@ class CompanyRegistrationPersistenceAdapter(
     private data class ResolvedPrimaryIndustry(
         val industryId: Long,
         val source: CompanyRegistrationPrimaryIndustrySource,
+        val selectedIds: Set<Long>? = null,
     )
 
     private data class RegistrationPosition(

@@ -13,6 +13,11 @@ enum class CompanyRegistrationErrorCode(
         "COMPANY_ALREADY_EXISTS",
         "이미 등록된 사업자 정보입니다.",
     ),
+    BUSINESS_CLOSED(
+        HttpStatus.CONFLICT,
+        "COMPANY_REGISTRATION_BUSINESS_CLOSED",
+        "폐업한 사업자예요. 새 번호로 조회해 주세요.",
+    ),
     SIGNUP_PROFILE_NOT_READY(
         HttpStatus.CONFLICT,
         "COMPANY_REGISTRATION_SIGNUP_PROFILE_NOT_READY",
@@ -32,6 +37,11 @@ enum class CompanyRegistrationErrorCode(
         HttpStatus.CONFLICT,
         "COMPANY_REGISTRATION_PRIMARY_INDUSTRY_NOT_AVAILABLE",
         "현재 선택할 수 없는 주력업종입니다.",
+    ),
+    INDUSTRY_LIMIT_EXCEEDED(
+        HttpStatus.BAD_REQUEST,
+        "COMPANY_REGISTRATION_INDUSTRY_LIMIT_EXCEEDED",
+        "기존 업종과 새로 선택한 업종을 합쳐 최대 100개까지 등록할 수 있습니다.",
     ),
     REGISTRATION_CHOICES_MUTUALLY_EXCLUSIVE(
         HttpStatus.CONFLICT,

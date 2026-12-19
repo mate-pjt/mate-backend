@@ -22,9 +22,11 @@ import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationBusines
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationConflictChoicePolicy
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalReadState
 import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationPublicInformationComparisonPolicy
+import kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationReuseMode
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.global.exception.AccountBusinessConnectionErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyMembershipErrorCode
+import kr.co.mate.mate_api.global.exception.CompanyRegistrationErrorCode
 import kr.co.mate.mate_api.global.exception.CompanyRegistrationProposalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Service
@@ -97,7 +99,10 @@ class GetCompanyRegistrationProposalService(
                     )
                 ) {
                     CompanyRegistrationBusinessNumberCorrectionDecision.NotRequired -> null
-                    CompanyRegistrationBusinessNumberCorrectionDecision.ConfirmationRequired ->
+                    CompanyRegistrationBusinessNumberCorrectionDecision.ConfirmationRequired -> {
+                        if (currentCompany.hasRegistrationHistory) {
+                            throw MateException(CompanyRegistrationErrorCode.BUSINESS_NUMBER_CORRECTION_CONFLICT)
+                        }
                         CompanyRegistrationBusinessNumberCorrectionResult(
                             currentCompanyId = currentCompany.companyId,
                             currentCompanyName = currentCompany.companyName,
@@ -107,6 +112,7 @@ class GetCompanyRegistrationProposalService(
                             allowedChoices =
                                 setOf(CompanyRegistrationBusinessNumberCorrectionChoice.CORRECT_CURRENT_UNVERIFIED),
                         )
+                    }
                     CompanyRegistrationBusinessNumberCorrectionDecision.CurrentCompanyNotUnverified,
                     CompanyRegistrationBusinessNumberCorrectionDecision.TargetBusinessNumberOccupied,
                     -> throw MateException(AccountBusinessConnectionErrorCode.ACCOUNT_ALREADY_HAS_COMPANY)
@@ -114,6 +120,21 @@ class GetCompanyRegistrationProposalService(
                         throw MateException(CompanyMembershipErrorCode.COMPANY_ROLE_FORBIDDEN)
                 }
             }
+        // 현재 회사 인증에서만 회사 자료로 업종 선택을 열고, 가입 조회 중인 사용자에게는 본인 조회 자료를 유지한다.
+        val editableCompany =
+            currentCompany?.takeIf {
+                conflict?.reuseMode == CompanyRegistrationReuseMode.VERIFY_CURRENT_COMPANY &&
+                    conflict.existingCompanyId == it.companyId &&
+                    it.businessNumber == snapshot.identity.businessNumber &&
+                    it.verificationStatus == CompanyVerificationStatus.UNVERIFIED &&
+                    it.canManageVerification &&
+                    it.canEditCompanyInformation
+            }
+        val registeredIndustries =
+            editableCompany
+                ?.let { reportQueryPort.findCurrentCompanyIndustries(query.accountId, it.companyId, it.businessNumber) }
+                .orEmpty()
+                .ifEmpty { reportQueryPort.findRegisteredIndustries(query.accountId, snapshot.identity.businessNumber) }
         // 문서 검증과 별개인 공개 회사 보고서는 조회 시점의 최신 정상 자료를 선택한다.
         val report = reportQueryPort.findLatest(snapshot.identity.businessNumber)
         val publicInformationComparison =
@@ -147,6 +168,9 @@ class GetCompanyRegistrationProposalService(
             telephoneNumber = snapshot.profile.telephoneNumber,
             primaryIndustry = primaryIndustry,
             primaryIndustrySelectionRequired = primaryIndustry == null,
+            // 이전 가입 조회가 실패했어도 최신 보고서에 평가액이 있으면 그 값을 확인할 수 있다.
+            performanceLookupFailed =
+                report?.amountKrw == null && reportQueryPort.hasFailedPerformanceLookup(query.accountId, snapshot.identity.businessNumber),
             publicInformationComparison = publicInformationComparison,
             conflict =
                 conflict?.let {
@@ -156,6 +180,7 @@ class GetCompanyRegistrationProposalService(
                         decisionRequired = true,
                         allowedChoices = it.allowedChoices,
                         reuseMode = it.reuseMode,
+                        currentCompanyIndustrySelectionAllowed = editableCompany != null,
                     )
                 },
             businessNumberCorrection = businessNumberCorrection,
@@ -179,6 +204,7 @@ class GetCompanyRegistrationProposalService(
                         primaryIndustrySource =
                             primaryIndustry?.let { SignupCompanyProfileSource.NARA_COMPANY },
                         report = report,
+                        registeredIndustries = registeredIndustries,
                         telephoneNumberSource =
                             snapshot.profile.telephoneNumber?.let { SignupCompanyProfileSource.NARA_COMPANY },
                     ),

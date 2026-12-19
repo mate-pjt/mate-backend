@@ -378,6 +378,46 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
     }
 
     @Test
+    fun `같은 회차에서 화면에 표시하는 첫 번째 활성 1순위 업체의 사업자번호만 낙찰자와 비교한다`() {
+        val notice = insertNotice("AWARD-MATCH")
+        val first = insertResult(notice, "1", "001", "AWARDED", winner = true)
+        val second = insertResult(notice, "1", "002", "AWARDED", winner = true)
+        jdbcTemplate.update("UPDATE bid_notice_results SET winner_business_no = '1234567891' WHERE id = ?", second)
+        val firstEvidence = insertParticipantEvidence(notice, first)
+        val secondEvidence = insertParticipantEvidence(notice, second)
+        insertParticipant(first, firstEvidence, "1", 1, "다른 표기", "123-45-67890")
+        insertParticipant(second, secondEvidence, "1", 1, "삭제한 업체", "1234567891")
+        jdbcTemplate.update("UPDATE bid_notice_result_participants SET deleted_at = ? WHERE bid_result_id = ?", NOW, second)
+        insertParticipant(second, secondEvidence, "1", 2, "낙찰업체", "1234567890")
+        insertParticipant(second, secondEvidence, "1", 3, "같은 순위", "1234567891")
+
+        val results = requireNotNull(port.findSection(sectionCondition(notice))).results.associateBy { it.bidResultId }
+
+        assertThat(results.getValue(first).openingFirstPlace?.isWinner).isTrue()
+        assertThat(results.getValue(second).openingFirstPlace?.companyName).isEqualTo("낙찰업체")
+        assertThat(results.getValue(second).openingFirstPlace?.isWinner).isFalse()
+    }
+
+    @Test
+    fun `낙찰 전 또는 번호가 누락되거나 형식이 맞지 않으면 1순위 낙찰 여부를 보류한다`() {
+        val notice = insertNotice("AWARD-UNKNOWN")
+        val pending = insertResult(notice, "1", "001", "AWARD_PENDING")
+        val missing = insertResult(notice, "1", "002", "AWARDED", winner = true)
+        val malformed = insertResult(notice, "1", "003", "AWARDED", winner = true)
+        val invalidWinner = insertResult(notice, "1", "004", "AWARDED", winner = true)
+        insertParticipant(pending, insertParticipantEvidence(notice, pending), "1", 1, "첫 업체", "1234567890")
+        insertParticipant(missing, insertParticipantEvidence(notice, missing), "1", 1, "두 번째 업체")
+        insertParticipant(malformed, insertParticipantEvidence(notice, malformed), "1", 1, "세 번째 업체", "12345-67890")
+        insertParticipant(invalidWinner, insertParticipantEvidence(notice, invalidWinner), "1", 1, "네 번째 업체", "1234567890")
+        jdbcTemplate.update("UPDATE bid_notice_results SET winner_business_no = '12345*****' WHERE id = ?", invalidWinner)
+
+        val results = requireNotNull(port.findSection(sectionCondition(notice))).results
+
+        assertThat(results).hasSize(4)
+        results.forEach { assertThat(requireNotNull(it.openingFirstPlace).isWinner).isNull() }
+    }
+
+    @Test
     fun `낙찰자 식별값이 부분 저장되거나 상태와 맞지 않으면 C006이다`() {
         val partialNotice = insertNotice("PARTIAL")
         insertResult(partialNotice, "1", "001", "AWARDED", winnerNameOnly = true)
@@ -549,17 +589,19 @@ class BidNoticeResultPublicQueryPersistenceAdapterTest {
         rank: String,
         order: Int,
         name: String,
+        businessNo: String? = null,
     ) {
         jdbcTemplate.update(
             """
             INSERT INTO bid_notice_result_participants
-                (bid_result_id, opening_rank, participant_name, source_row_order,
+                (bid_result_id, opening_rank, participant_name, participant_business_no, source_row_order,
                  last_source_payload_id, last_target_id, source_operation)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             resultId,
             rank,
             name,
+            businessNo,
             order,
             evidence.payloadId,
             evidence.targetId,

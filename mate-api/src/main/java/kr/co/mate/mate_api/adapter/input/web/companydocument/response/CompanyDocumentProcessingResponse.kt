@@ -32,6 +32,11 @@ class CompanyDocumentProcessingResponse(
     val validFrom: LocalDate?,
     val validUntil: LocalDate?,
     val current: Boolean,
+    @field:Schema(description = "본인 서류 검증 때 나라장터에서 받은 전화번호. 회사 확인 단계가 아니거나 번호가 없으면 비어 있습니다.")
+    val proposedTelephoneNumber: String?,
+    /** 표시 판본과 무관하게 이 서류의 판본 중 하나가 현재 회사 인증 근거이면 참이다. */
+    @field:Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+    val verificationEvidence: Boolean = false,
 ) {
     override fun toString(): String =
         "CompanyDocumentProcessingResponse(documentId=$documentId, versionId=$versionId, " +
@@ -65,6 +70,10 @@ data class RetryBusinessRegistrationVerificationResponse(
     val status: String,
 )
 
+/**
+ * @receiver 조회자의 원본 열람 범위가 적용된 서류 처리 결과
+ * @return 판독값과 나라장터에서 받은 전화번호를 구분한 문서 상태 응답
+ */
 fun CompanyDocumentProcessingResult.toResponse(): CompanyDocumentProcessingResponse =
     CompanyDocumentProcessingResponse(
         documentId,
@@ -97,6 +106,8 @@ fun CompanyDocumentProcessingResult.toResponse(): CompanyDocumentProcessingRespo
         validFrom,
         validUntil,
         current,
+        proposedTelephoneNumber,
+        verificationEvidence,
     )
 
 fun RetryCompanyDocumentOcrResult.toResponse(): RetryCompanyDocumentOcrResponse =

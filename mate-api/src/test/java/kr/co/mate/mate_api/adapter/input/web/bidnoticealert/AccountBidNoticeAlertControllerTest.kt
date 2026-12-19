@@ -144,6 +144,30 @@ class AccountBidNoticeAlertControllerTest {
     }
 
     @Test
+    fun `취소 분류로 목록을 조회하면 취소 공고와 전체 취소 건수를 반환한다`() {
+        authenticate()
+        val category = AccountBidNoticeAlertCategory.CANCELLED
+        val page = pageResult()
+        val item =
+            page.content.single().copy(
+                noticeName = "취소 공고",
+                status = BidNoticeStatus.CANCELLED,
+                progressState = BidNoticeProgressState.CANCELLED,
+                category = category,
+            )
+        doAnswer { page.copy(category = category, content = listOf(item)) }
+            .`when`(useCase)
+            .getPage(AccountBidNoticeAlertPageQuery(PRINCIPAL.accountId, category, 0, 20))
+
+        mockMvc
+            .perform(get("/api/v1/me/bid-notice-alerts").authorized().queryParam("category", "CANCELLED"))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.data.category").value("CANCELLED"))
+            .andExpect(jsonPath("$.data.content[0].category").value("CANCELLED"))
+            .andExpect(jsonPath("$.data.counts.cancelled").value(1))
+    }
+
+    @Test
     fun `managed list without category requests every category and returns item categories`() {
         authenticate()
         doAnswer { pageResult().copy(category = null) }.`when`(useCase).getPage(anyPageQuery())
@@ -194,7 +218,7 @@ class AccountBidNoticeAlertControllerTest {
     @Test
     fun `release binds only the principal account and returns counts as no-store JSON`() {
         authenticate()
-        doAnswer { AccountBidNoticeAlertReleaseResult(2, AccountBidNoticeAlertCategoryCountsResult(3, 1, 1, 1, 0)) }
+        doAnswer { AccountBidNoticeAlertReleaseResult(2, AccountBidNoticeAlertCategoryCountsResult(3, 1, 1, 0, 0, 1)) }
             .`when`(useCase)
             .release(anyReleaseCommand())
 
@@ -211,6 +235,7 @@ class AccountBidNoticeAlertControllerTest {
             .andExpect(jsonPath("$.data.releasedCount").value(2))
             .andExpect(jsonPath("$.data.counts.total").value(3))
             .andExpect(jsonPath("$.data.counts.resultCompleted").value(0))
+            .andExpect(jsonPath("$.data.counts.cancelled").value(1))
         mockMvc
             .perform(
                 post("/api/v1/me/bid-notice-alert-releases")
@@ -334,7 +359,7 @@ class AccountBidNoticeAlertControllerTest {
             page = 0,
             size = 20,
             totalElements = 1,
-            counts = AccountBidNoticeAlertCategoryCountsResult(4, 1, 1, 1, 1),
+            counts = AccountBidNoticeAlertCategoryCountsResult(4, 1, 0, 1, 1, 1),
         )
 
     private fun authenticate() {

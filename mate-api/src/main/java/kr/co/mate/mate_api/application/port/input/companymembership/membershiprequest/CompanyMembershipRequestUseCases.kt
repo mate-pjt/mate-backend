@@ -77,12 +77,15 @@ data class CompanyMembershipApplicationContextResult(
     val availability: CompanyMembershipApplicationAvailability,
 )
 
+/** 신청 준비와 본인 신청 내역에 표시할 회사 정보다. 이름과 대표 업종을 확인할 수 없으면 각각 null이다. */
 data class CompanyMembershipRequestCompanyResult(
     val companyId: Long,
     val companyName: String,
     val businessNumber: String,
     val baseAddress: String?,
     val verificationStatus: CompanyVerificationStatus,
+    val maskedRepresentativeName: String?,
+    val primaryIndustryName: String?,
 )
 
 data class CompanyMembershipRequestPositionResult(

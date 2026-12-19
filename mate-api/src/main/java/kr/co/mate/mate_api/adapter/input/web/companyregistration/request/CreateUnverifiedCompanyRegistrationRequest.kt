@@ -17,4 +17,7 @@ data class CreateUnverifiedCompanyRegistrationRequest(
     val positionName: String?,
     @field:Valid
     val manualProfile: CompanyRegistrationManualProfileRequest? = null,
+    val primaryIndustryCode: String? = null,
+    /** 신규 회사의 전체 보유 업종. 생략하면 기존 수집 결과를 적용한다. */
+    val industryCodes: List<String?>? = null,
 )

@@ -87,7 +87,10 @@ class SocialSignupControllerTest {
                 "가입자",
                 null,
                 NOW.plusMinutes(15),
-                listOf(RequiredAgreementResult(AgreementCode.TERMS_OF_SERVICE, "v1", "서비스 이용약관")),
+                listOf(
+                    RequiredAgreementResult(AgreementCode.TERMS_OF_SERVICE, "v1", "서비스 이용약관", "첫 줄\n<b>둘째 줄</b>"),
+                    RequiredAgreementResult(AgreementCode.PRIVACY_POLICY, "v1", "개인정보 처리방침"),
+                ),
             ),
         ).`when`(current)
             .getCurrent(anyAttempt())
@@ -102,6 +105,9 @@ class SocialSignupControllerTest {
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
                 .andExpect(jsonPath("$.data.verifiedEmail").value("verified@example.com"))
+                .andExpect(jsonPath("$.data.requiredAgreements[0].content").value("첫 줄\n<b>둘째 줄</b>"))
+                .andExpect(jsonPath("$.data.requiredAgreements[1].content").hasJsonPath())
+                .andExpect(jsonPath("$.data.requiredAgreements[1].content").doesNotExist())
                 .andReturn()
                 .response
         assertThat(response.contentAsString).doesNotContain(BINDING, OTHER_BINDING)
