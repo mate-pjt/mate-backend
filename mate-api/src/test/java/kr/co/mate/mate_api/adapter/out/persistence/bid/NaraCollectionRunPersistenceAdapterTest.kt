@@ -2232,7 +2232,7 @@ class NaraCollectionRunPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("기초금액 Job이 처리 중이거나 최종 실패면 완료를 거부한다")
+    @DisplayName("기초금액 Job이 처리 중이거나 처리 오류로 최종 실패면 완료를 거부한다")
     fun completeOperation_baseAmountPendingOrFailedJob_rejects() {
         listOf("RECEIVED", "FAILED").forEachIndexed { index, status ->
             val run =
@@ -2250,6 +2250,8 @@ class NaraCollectionRunPersistenceAdapterTest {
                 status = status,
                 itemCount = 1,
                 failedItemCount = if (status == "FAILED") 1 else 0,
+                // 처리 오류(error_message 있음)로 끝난 Job만 거부 대상이다. 데이터 이유로만 실패한 Job은 부분 실패로 본다.
+                errorMessage = if (status == "FAILED") "원문 처리 중 오류" else null,
             )
 
             assertThatThrownBy {
@@ -2969,6 +2971,7 @@ class NaraCollectionRunPersistenceAdapterTest {
         succeededItemCount: Int = 0,
         failedItemCount: Int = 0,
         excludedItemCount: Int = 0,
+        errorMessage: String? = null,
     ): Long =
         jdbcTemplate.queryForObject(
             """
@@ -2984,8 +2987,9 @@ class NaraCollectionRunPersistenceAdapterTest {
                 succeeded_item_count,
                 failed_item_count,
                 excluded_item_count,
-                processed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                processed_at,
+                error_message
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING id
             """.trimIndent(),
             Long::class.java,
@@ -3005,6 +3009,7 @@ class NaraCollectionRunPersistenceAdapterTest {
             } else {
                 null
             },
+            errorMessage,
         ) ?: error("공통 원문 처리 Job 테스트 데이터를 만들 수 없습니다.")
 
     private fun readinessQuery(
