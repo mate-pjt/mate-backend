@@ -24,6 +24,9 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** 실제 스키마의 순환 외래키에서 테스트 회사 데이터만 지워지고 계정·실제 회사는 남는지 확인한다. */
 @SpringBootTest
@@ -139,10 +142,35 @@ class TestFixtureCompanyResetPersistenceAdapterTest {
         val realCompany = insertCompany(REAL_NUMBER)
         verifyCompany(realCompany, fixtureUpload.versionId)
 
-        assertThrows<IllegalStateException> { reset() }
+        val error = assertThrows<IllegalStateException> { reset() }
+
+        assertThat(error.message).contains("non-fixture rows of companies")
 
         assertThat(count("SELECT count(*) FROM companies WHERE id = ?", realCompany)).isEqualTo(1)
         assertThat(count("SELECT count(*) FROM company_documents WHERE id = ?", fixtureUpload.documentId)).isEqualTo(1)
+    }
+
+    @Test
+    fun `초기화가 서류 잠금을 기다리는 동안 실제 판본이 더해지면 그 서류는 지우지 않는다`() {
+        val owner = insertAccount("owner")
+        val fixtureUpload = upload(owner, C01_SHA256)
+        val inserted = CountDownLatch(1)
+        val writer =
+            Executors.newSingleThreadExecutor().submit {
+                TransactionTemplate(transactionManager).executeWithoutResult {
+                    // 판본을 더하면 외래키 검사 때문에 서류 행을 참조 잠금하고, 커밋 전까지 초기화의 서류 잠금을 막는다.
+                    addReplacementVersion(fixtureUpload, REAL_SHA256)
+                    inserted.countDown()
+                    Thread.sleep(1_500)
+                }
+            }
+        assertThat(inserted.await(10, TimeUnit.SECONDS)).isTrue()
+
+        val outcome = reset()
+        writer.get(10, TimeUnit.SECONDS)
+
+        assertThat(outcome.deletedRowsByTable).doesNotContainKey("company_documents")
+        assertThat(count("SELECT count(*) FROM company_document_versions WHERE document_id = ?", fixtureUpload.documentId)).isEqualTo(2)
     }
 
     /** 기존 판본을 복사해 해시만 바꾼 교체 후보 판본을 더한다. 교체 업로드 직후 승인 전 상태와 같다. */
