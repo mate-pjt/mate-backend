@@ -75,6 +75,26 @@ class TestFixtureSessionServiceTest {
     }
 
     @Test
+    fun `계정 잠금을 기다린 뒤의 시각으로 세션을 교체한다`() {
+        var locked = false
+        `when`(fixtureAccounts.lockAndFindIdByEmail(T1_EMAIL)).thenReturn(ACCOUNT_ID)
+        `when`(accounts.findByIdForUpdate(ACCOUNT_ID)).thenAnswer {
+            locked = true
+            account()
+        }
+        `when`(clock.instant()).thenAnswer { if (locked) LATER.toInstant() else NOW.toInstant() }
+        `when`(issuer.issue(ACCOUNT_ID, SESSION_ID, TOKEN, LATER))
+            .thenReturn(BrowserLoginSessionIssueResult(SESSION_ID, TOKEN, LATER.plusDays(7), null))
+        `when`(accessTokens.issue(AccessTokenIssueCommand(ACCOUNT_ID, SESSION_ID, LATER)))
+            .thenReturn(IssuedAccessToken("signed.access.jwt", LATER.plusMinutes(30)))
+
+        service.start("T1")
+
+        verify(issuer).issue(ACCOUNT_ID, SESSION_ID, TOKEN, LATER)
+        verify(accessTokens).issue(AccessTokenIssueCommand(ACCOUNT_ID, SESSION_ID, LATER))
+    }
+
+    @Test
     fun `테스트 계정이 없으면 정해 둔 메일과 이름의 활성 계정을 만든다`() {
         `when`(fixtureAccounts.lockAndFindIdByEmail(T1_EMAIL)).thenReturn(null)
         `when`(accounts.insert(anyInsert())).thenReturn(account())
@@ -130,6 +150,7 @@ class TestFixtureSessionServiceTest {
         const val ACCOUNT_ID = 31L
         const val T1_EMAIL = "t1@mate-test-fixture.invalid"
         val NOW: OffsetDateTime = OffsetDateTime.parse("2026-12-20T03:00:00Z")
+        val LATER: OffsetDateTime = NOW.plusSeconds(5)
         val SESSION_ID: UUID = UUID.fromString("20000000-0000-0000-0000-000000000081")
         val TOKEN = GeneratedRefreshToken(SESSION_ID, "$SESSION_ID.${"R".repeat(43)}", "digest")
         val PLACEHOLDER_INSERT =
