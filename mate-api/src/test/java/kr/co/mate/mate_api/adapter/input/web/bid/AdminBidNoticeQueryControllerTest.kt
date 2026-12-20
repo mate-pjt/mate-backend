@@ -375,7 +375,7 @@ class AdminBidNoticeQueryControllerTest {
                             "7",
                             1,
                             FROZEN_OBSERVED_AT,
-                            8_700_000L,
+                            8_700_000L.toBigDecimal(),
                             BidNoticeValueAvailability.PROVIDED,
                         ),
                     ),
@@ -400,7 +400,7 @@ class AdminBidNoticeQueryControllerTest {
                 bidClsfcNo,
                 3,
                 FROZEN_OBSERVED_AT,
-                baseAmount,
+                baseAmount.toBigDecimal(),
                 BidNoticeValueAvailability.PROVIDED,
             ),
         )
@@ -435,8 +435,8 @@ class AdminBidNoticeQueryControllerTest {
                 scope = BidNoticeBaseAmountScope.CLASSIFICATION,
                 knownClassificationCount = row.knownClassificationCount,
                 providedValueCount = if (row.knownClassificationCount == 0) 0 else row.knownClassificationCount,
-                minBaseAmount = if (row.knownClassificationCount == 3) 8_800_000L else row.baseAmount,
-                maxBaseAmount = if (row.knownClassificationCount == 3) 9_000_000L else row.baseAmount,
+                minBaseAmount = if (row.knownClassificationCount == 3) 8_800_000L.toBigDecimal() else row.baseAmount,
+                maxBaseAmount = if (row.knownClassificationCount == 3) 9_000_000L.toBigDecimal() else row.baseAmount,
                 singleBaseAmount = row.baseAmount.takeIf { row.knownClassificationCount == 1 },
                 lastCompleteSnapshotAt = FROZEN_OBSERVED_AT,
                 classificationCatalogAvailability =

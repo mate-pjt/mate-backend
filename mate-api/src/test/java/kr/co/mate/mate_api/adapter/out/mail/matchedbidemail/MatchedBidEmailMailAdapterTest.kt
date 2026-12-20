@@ -40,6 +40,7 @@ import org.springframework.mail.MailSendException
 import org.springframework.mail.javamail.JavaMailSenderImpl
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.io.ByteArrayOutputStream
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -118,9 +119,9 @@ class MatchedBidEmailMailAdapterTest {
             original.cards.single().copy(
                 noticeName = "환경개선공사",
                 bidType = BidType.CONSTRUCTION,
-                classifications = listOf(MatchedBidEmailClassification(null, 1000)),
+                classifications = listOf(MatchedBidEmailClassification(null, 1000.toBigDecimal())),
             )
-        val second = first.copy(bidNoticeId = 2, classifications = listOf(MatchedBidEmailClassification(null, 2000)))
+        val second = first.copy(bidNoticeId = 2, classifications = listOf(MatchedBidEmailClassification(null, 2000.toBigDecimal())))
         val input =
             MatchedBidEmailPayload(
                 original.recipient,
@@ -237,7 +238,7 @@ class MatchedBidEmailMailAdapterTest {
                 bidType = BidType.CONSTRUCTION,
                 bidEndAt = Instant.parse("2026-09-06T01:30:00Z"),
                 estimatedPrice = 123456789,
-                classifications = listOf(MatchedBidEmailClassification(null, 1234567)),
+                classifications = listOf(MatchedBidEmailClassification(null, 1234567.toBigDecimal())),
             )
         val input = MatchedBidEmailPayload(original.recipient, original.from, original.origin, listOf(card), original.deliveryDate)
         val body = renderer.render(input)
@@ -246,6 +247,20 @@ class MatchedBidEmailMailAdapterTest {
         assertThat(body.html).contains("href=\"https://example.com/bids/1\"").doesNotContain("bidClsfcNo=", "분류: 미확인", "CONSTRUCTION")
         assertThat(card.bidEndAt).isEqualTo(Instant.parse("2026-09-06T01:30:00Z"))
         assertThat(card.estimatedPrice).isEqualTo(123456789)
+    }
+
+    @Test
+    fun `단가계약 소수 기초금액은 반올림하지 않고 소수 자리까지 표시한다`() {
+        val original = payload()
+        val card =
+            original.cards.single().copy(
+                classifications = listOf(MatchedBidEmailClassification("1", BigDecimal("1578.86"))),
+            )
+        val input = MatchedBidEmailPayload(original.recipient, original.from, original.origin, listOf(card), original.deliveryDate)
+
+        val body = renderer.render(input)
+
+        assertThat(body.html).contains("기초금액: 1,578.86원").doesNotContain("기초금액: 1,579원")
     }
 
     @Test
@@ -422,7 +437,7 @@ class MatchedBidEmailMailAdapterTest {
                     "기관 <img>",
                     null,
                     null,
-                    listOf(MatchedBidEmailClassification("제 1/&?", 100), MatchedBidEmailClassification(null, null)),
+                    listOf(MatchedBidEmailClassification("제 1/&?", 100.toBigDecimal()), MatchedBidEmailClassification(null, null)),
                 ),
             ),
             LocalDate.of(2026, 9, 6),

@@ -87,7 +87,17 @@ class MatchedBidEmailSmtpIntegrationTest {
                 Email.of("receiver@example.com"),
                 Email.of("sender@example.com"),
                 MatchedBidEmailOrigin("https://example.com"),
-                listOf(MatchedBidEmailCard(178, "격리 공고", BidType.GOODS, null, null, null, listOf(MatchedBidEmailClassification("1", 100)))),
+                listOf(
+                    MatchedBidEmailCard(
+                        178,
+                        "격리 공고",
+                        BidType.GOODS,
+                        null,
+                        null,
+                        null,
+                        listOf(MatchedBidEmailClassification("1", 100.toBigDecimal())),
+                    ),
+                ),
                 LocalDate.of(2026, 9, 6),
             ),
             5242880,

@@ -21,7 +21,7 @@ data class BidNoticeBaseAmountSectionReadModel(
     data class Value(
         val scope: String,
         val bidClsfcNo: String?,
-        val baseAmount: Long,
+        val baseAmount: BigDecimal,
         val evaluationBaseAmount: Long?,
         val pureConstructionCost: Long?,
         val availableAmount: Long?,

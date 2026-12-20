@@ -197,7 +197,7 @@ class MatchedBidEmailFilterParityIntegrationTest {
         val email =
             candidates
                 .find(MatchedBidEmailCandidateQuery(ids, filter, now))
-                .flatMap { card -> card.classifications.map { Triple(card.bidNoticeId, it.bidClsfcNo, it.baseAmount) } }
+                .flatMap { card -> card.classifications.map { Triple(card.bidNoticeId, it.bidClsfcNo, it.baseAmount?.longValueExact()) } }
         val query =
             PublicBidNoticeListRowPageQuery(
                 BidNoticePageQuery(
@@ -230,7 +230,7 @@ class MatchedBidEmailFilterParityIntegrationTest {
                 filter.jointContract,
             )
         val page = publicRows.findPage(query)
-        val public = page.items.map { Triple(it.notice.id, it.bidClsfcNo, it.baseAmount) }
+        val public = page.items.map { Triple(it.notice.id, it.bidClsfcNo, it.baseAmount?.longValueExact()) }
         assertSoftly { softly ->
             softly.assertThat(email).describedAs("email ID/classification/amount").containsExactlyInAnyOrderElementsOf(expected)
             softly.assertThat(public).describedAs("public ID/classification/amount").containsExactlyInAnyOrderElementsOf(expected)

@@ -36,12 +36,12 @@ class AdminBidNoticeFilterConditionFactoryTest {
             bidNoticeId = DSL.field(DSL.name("bid_notice_base_amounts", "bid_notice_id"), Long::class.java),
             rawValueCount = DSL.field(DSL.name("bid_notice_base_amounts", "raw_value_count"), Int::class.java),
             canonicalValueCount = DSL.field(DSL.name("bid_notice_base_amounts", "canonical_value_count"), Int::class.java),
-            minBaseAmount = DSL.field(DSL.name("bid_notice_base_amounts", "min_base_amount"), Long::class.java),
-            maxBaseAmount = DSL.field(DSL.name("bid_notice_base_amounts", "max_base_amount"), Long::class.java),
+            minBaseAmount = DSL.field(DSL.name("bid_notice_base_amounts", "min_base_amount"), BigDecimal::class.java),
+            maxBaseAmount = DSL.field(DSL.name("bid_notice_base_amounts", "max_base_amount"), BigDecimal::class.java),
             matchesRequestedRange = DSL.field(DSL.name("bid_notice_base_amounts", "matches_requested_range"), Boolean::class.java),
         )
     private val evaluatedAt = OffsetDateTime.parse("2026-08-14T09:30:00+09:00")
-    private val rowBaseAmount = DSL.field(DSL.name("admin_rows", "base_amount"), Long::class.java)
+    private val rowBaseAmount = DSL.field(DSL.name("admin_rows", "base_amount"), BigDecimal::class.java)
 
     @Test
     @DisplayName("일정과 날짜 필터는 선택한 업무 시각 필드를 경계 포함 조건으로 변환한다")

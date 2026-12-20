@@ -376,7 +376,8 @@ class NaraBidNoticeBaseAmountPayloadParserTest {
         val result = parse(successPayload(item))
 
         assertThat(result.failures).isEmpty()
-        assertThat(result.items.single().baseAmountSnapshot!!.baseAmount.toString()).isEqualTo(expected)
+        val snapshot = requireNotNull(result.items.single().baseAmountSnapshot)
+        assertThat(snapshot.baseAmount.toString()).isEqualTo(expected)
     }
 
     @Test

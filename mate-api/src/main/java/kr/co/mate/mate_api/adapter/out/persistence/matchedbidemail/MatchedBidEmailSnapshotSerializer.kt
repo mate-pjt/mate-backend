@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 
@@ -28,7 +29,12 @@ class MatchedBidEmailSnapshotSerializer(
     private val reader =
         mapper
             .reader()
-            .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY, DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .with(
+                DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY,
+                DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+                // 소수 기초금액을 double로 거치지 않고 저장한 숫자 그대로 읽는다.
+                DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS,
+            )
 
     /**
      * @param value 추천 조회에 실제로 사용한 필터와 출처. 회사 원본 정보는 포함하지 않는다.
@@ -162,7 +168,7 @@ class MatchedBidEmailSnapshotSerializer(
                 number(root, "estimatedPrice"),
                 classifications.toList().map {
                     shape(it, setOf("bidClsfcNo", "baseAmount"))
-                    MatchedBidEmailClassification(nullableText(it, "bidClsfcNo"), number(it, "baseAmount"))
+                    MatchedBidEmailClassification(nullableText(it, "bidClsfcNo"), decimal(it, "baseAmount"))
                 },
             )
         }
@@ -226,6 +232,17 @@ class MatchedBidEmailSnapshotSerializer(
         if (value.isNull) return null
         require(value.isIntegralNumber && value.canConvertToLong())
         return value.longValue()
+    }
+
+    /** 숫자만 손실 없이 읽는다. 기존 정수 기초금액과 단가계약 소수 기초금액을 모두 받고 숫자 문자열은 저장 오류다. */
+    private fun decimal(
+        node: JsonNode,
+        name: String,
+    ): BigDecimal? {
+        val value = field(node, name)
+        if (value.isNull) return null
+        require(value.isIntegralNumber || value.isBigDecimal)
+        return value.decimalValue()
     }
 
     /** strict boolean으로 빈 필터의 false도 그대로 복원한다. */

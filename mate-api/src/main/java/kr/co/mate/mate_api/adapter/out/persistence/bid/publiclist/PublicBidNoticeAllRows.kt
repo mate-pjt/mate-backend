@@ -11,6 +11,7 @@ import org.jooq.DSLContext
 import org.jooq.Field
 import org.jooq.Table
 import org.jooq.impl.DSL
+import java.math.BigDecimal
 
 /** 전체 목록에서 공개·검색 조건을 통과한 공고만 분류별로 펼친다. */
 internal class PublicBidNoticeAllRows(
@@ -159,5 +160,5 @@ internal data class PublicBidNoticeAllPage(
     val id: Field<Long?>,
     val number: Field<String?>,
     val knownCount: Field<Int>,
-    val amount: Field<Long?>,
+    val amount: Field<BigDecimal?>,
 )

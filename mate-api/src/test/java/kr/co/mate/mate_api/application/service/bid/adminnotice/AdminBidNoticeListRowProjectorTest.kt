@@ -31,7 +31,7 @@ class AdminBidNoticeListRowProjectorTest {
         assertThat(provided.kind).isEqualTo(AdminBidNoticeListRowKind.CLASSIFICATION)
         assertThat(provided.bidClsfcNo).isEqualTo("7")
         assertThat(provided.baseAmountAvailability).isEqualTo(BidNoticeValueAvailability.PROVIDED)
-        assertThat(provided.baseAmount).isEqualTo(100L)
+        assertThat(provided.baseAmount).isEqualTo(100L.toBigDecimal())
         assertThat(missingInSnapshot.baseAmountAvailability).isEqualTo(BidNoticeValueAvailability.SOURCE_NOT_PROVIDED)
         assertThat(missingInSnapshot.baseAmount).isNull()
         assertThat(observedAfterSnapshot.baseAmountAvailability).isEqualTo(BidNoticeValueAvailability.NOT_EVALUATED)
@@ -43,9 +43,9 @@ class AdminBidNoticeListRowProjectorTest {
         val missingSummary = classificationSummary(count = 1, providedCount = 0, snapshotAt = SNAPSHOT_AT)
         val zeroSummary =
             classificationSummary(count = 1, providedCount = 1, snapshotAt = SNAPSHOT_AT).copy(
-                minBaseAmount = 0L,
-                maxBaseAmount = 0L,
-                singleBaseAmount = 0L,
+                minBaseAmount = 0L.toBigDecimal(),
+                maxBaseAmount = 0L.toBigDecimal(),
+                singleBaseAmount = 0L.toBigDecimal(),
             )
 
         val missing = projector.project(row("7", SNAPSHOT_AT, 1, null), BidType.GOODS, missingSummary)
@@ -78,9 +78,9 @@ class AdminBidNoticeListRowProjectorTest {
                 scope = BidNoticeBaseAmountScope.NOTICE,
                 knownClassificationCount = 0,
                 providedValueCount = 1,
-                minBaseAmount = 500L,
-                maxBaseAmount = 500L,
-                singleBaseAmount = 500L,
+                minBaseAmount = 500L.toBigDecimal(),
+                maxBaseAmount = 500L.toBigDecimal(),
+                singleBaseAmount = 500L.toBigDecimal(),
                 lastCompleteSnapshotAt = SNAPSHOT_AT,
                 classificationCatalogAvailability = BidNoticeValueAvailability.NOT_APPLICABLE,
             )
@@ -89,7 +89,7 @@ class AdminBidNoticeListRowProjectorTest {
 
         assertThat(result.kind).isEqualTo(AdminBidNoticeListRowKind.NOTICE)
         assertThat(result.baseAmountAvailability).isEqualTo(BidNoticeValueAvailability.PROVIDED)
-        assertThat(result.baseAmount).isEqualTo(500L)
+        assertThat(result.baseAmount).isEqualTo(500L.toBigDecimal())
     }
 
     @Test
@@ -130,7 +130,7 @@ class AdminBidNoticeListRowProjectorTest {
             assertThat(result.kind).isEqualTo(AdminBidNoticeListRowKind.CLASSIFICATION)
             assertThat(result.bidClsfcNo).isEqualTo("0")
             assertThat(result.baseAmountAvailability).isEqualTo(BidNoticeValueAvailability.PROVIDED)
-            assertThat(result.baseAmount).isEqualTo(100L)
+            assertThat(result.baseAmount).isEqualTo(100L.toBigDecimal())
         }
     }
 
@@ -166,9 +166,9 @@ class AdminBidNoticeListRowProjectorTest {
         scope = BidNoticeBaseAmountScope.CLASSIFICATION,
         knownClassificationCount = count,
         providedValueCount = providedCount,
-        minBaseAmount = 100L.takeIf { providedCount > 0 },
-        maxBaseAmount = 100L.takeIf { providedCount > 0 },
-        singleBaseAmount = 100L.takeIf { providedCount == 1 },
+        minBaseAmount = 100L.toBigDecimal().takeIf { providedCount > 0 },
+        maxBaseAmount = 100L.toBigDecimal().takeIf { providedCount > 0 },
+        singleBaseAmount = 100L.toBigDecimal().takeIf { providedCount == 1 },
         lastCompleteSnapshotAt = snapshotAt,
         classificationCatalogAvailability =
             when {
@@ -196,7 +196,7 @@ class AdminBidNoticeListRowProjectorTest {
         count: Int,
         baseAmount: Long?,
         bidType: BidType = BidType.GOODS,
-    ) = AdminBidNoticeListRowReadModel(notice(bidType), bidClsfcNo, observedAt, count, baseAmount)
+    ) = AdminBidNoticeListRowReadModel(notice(bidType), bidClsfcNo, observedAt, count, baseAmount?.toBigDecimal())
 
     private fun notice(bidType: BidType) =
         BidNoticeSummaryReadModel(

@@ -808,7 +808,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         assertThat(value.bidNoticeId).isEqualTo(bidNoticeId)
         assertThat(value.identity.scope.name).isEqualTo("NOTICE")
         assertThat(value.identity.bidClassificationNo).isNull()
-        assertThat(value.baseAmount).isEqualTo(1_000_000L)
+        assertThat(value.baseAmount).isEqualTo(1_000_000L.toBigDecimal())
         assertThat(value.sourcePayloadId).isEqualTo(sourcePayloadId)
     }
 

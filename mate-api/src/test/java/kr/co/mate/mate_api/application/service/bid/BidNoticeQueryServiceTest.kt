@@ -298,7 +298,7 @@ class BidNoticeQueryServiceTest {
         val rowPort =
             FakePublicBidNoticeListRowQueryPort(
                 PublicBidNoticeListRowPageReadModel(
-                    items = listOf(PublicBidNoticeListRowReadModel(notice, "1", 1, 10_000L)),
+                    items = listOf(PublicBidNoticeListRowReadModel(notice, "1", 1, 10_000L.toBigDecimal())),
                     page = 0,
                     size = 20,
                     totalElements = 1,
@@ -338,9 +338,8 @@ class BidNoticeQueryServiceTest {
             result.items
                 .single()
                 .row
-                ?.baseAmount
-                ?.longValue(),
-        ).isEqualTo(10_000L)
+                ?.baseAmount,
+        ).isEqualTo(10_000L.toBigDecimal())
         assertThat(
             result.items
                 .single()
@@ -383,7 +382,7 @@ class BidNoticeQueryServiceTest {
         val rowPort =
             FakePublicBidNoticeListRowQueryPort(
                 PublicBidNoticeListRowPageReadModel(
-                    items = listOf(PublicBidNoticeListRowReadModel(notice, "1", 1, 10_000L)),
+                    items = listOf(PublicBidNoticeListRowReadModel(notice, "1", 1, 10_000L.toBigDecimal())),
                     page = 0,
                     size = 20,
                     totalElements = 1,
@@ -445,9 +444,8 @@ class BidNoticeQueryServiceTest {
                 result.items
                     .single()
                     .row
-                    ?.baseAmount
-                    ?.longValue(),
-            ).isEqualTo(10_000L)
+                    ?.baseAmount,
+            ).isEqualTo(10_000L.toBigDecimal())
             assertThat(
                 result.items
                     .single()

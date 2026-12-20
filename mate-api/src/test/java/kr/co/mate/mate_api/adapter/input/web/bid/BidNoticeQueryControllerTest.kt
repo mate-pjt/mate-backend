@@ -173,7 +173,7 @@ class BidNoticeQueryControllerTest {
                                     kind = BidNoticeListRowKind.CLASSIFICATION,
                                     bidClsfcNo = "2",
                                     knownClassificationCount = 3,
-                                    baseAmount = Money.wons(12_000L),
+                                    baseAmount = 12_000L.toBigDecimal(),
                                 ),
                         ),
                     ),
@@ -239,7 +239,7 @@ class BidNoticeQueryControllerTest {
                 items =
                     listOf(
                         summaryResult(
-                            row = BidNoticeListRowResult(BidNoticeListRowKind.CLASSIFICATION, "2", 2, Money.wons(10_000L)),
+                            row = BidNoticeListRowResult(BidNoticeListRowKind.CLASSIFICATION, "2", 2, 10_000L.toBigDecimal()),
                             resultSummary =
                                 BidNoticeResultSummaryResult(
                                     bidResultId = 91L,
@@ -782,7 +782,7 @@ class BidNoticeQueryControllerTest {
         openAt: LocalDateTime? = LocalDateTime.of(2026, 7, 1, 11, 0),
         budgetAmount: Money? = Money.wons(83_100_000L),
         estimatedPrice: Money? = Money.wons(80_900_909L),
-        basePrice: Money? = null,
+        basePrice: BigDecimal? = null,
         lowerBoundRate: BigDecimal? = BigDecimal("87.745"),
         row: BidNoticeListRowResult? = null,
         resultSummary: BidNoticeResultSummaryResult? = null,

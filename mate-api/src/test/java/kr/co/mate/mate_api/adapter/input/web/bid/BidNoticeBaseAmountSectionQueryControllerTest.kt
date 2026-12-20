@@ -83,7 +83,7 @@ class BidNoticeBaseAmountSectionQueryControllerTest {
                         bidClsfcNo = "2",
                         observedAt = AT.minusMinutes(1),
                         availability = BidNoticeValueAvailability.PROVIDED,
-                        baseAmount = 3_322_297L,
+                        baseAmount = 3_322_297L.toBigDecimal(),
                         evaluationBaseAmount = null,
                         pureConstructionCost = null,
                         availableAmount = null,
