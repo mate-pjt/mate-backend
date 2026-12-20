@@ -35,8 +35,10 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.context.bean.override.mockito.MockitoBean
+import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -366,6 +368,42 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
                 .values
                 .associate { it.identity.bidClassificationNo to it.baseAmount.toString() }
         assertThat(readBack).containsExactlyInAnyOrderEntriesOf(mapOf("1" to "1578.86", "2" to "12.345", "3" to "2000000"))
+    }
+
+    @Test
+    @DisplayName("요청 단계에서 허용한 가장 긴 숫자(1E-997)가 든 원문도 JSONB에 저장한 뒤 다시 읽어 처리를 끝낸다")
+    fun process_longestAllowedNumberInPayload_storesAndReadsBack() {
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+        val decimalMapper = JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build()
+        // 기본 mapper는 1E-997을 double 0.0으로 바꾸므로 원문 문자열을 BigDecimal mapper로 직접 읽는다.
+        val item = classifiedItem("1", 1_000_000L).replace("\"bssamt\":\"1000000\"", "\"bssamt\":\"1578.86\",\"edge\":1E-997")
+        val payload =
+            decimalMapper.readTree(
+                """{"response":{"header":{"resultCode":"00"},"body":{"pageNo":1,"numOfRows":100,"totalCount":1,"items":{"item":[$item]}}}}""",
+            )
+        val requestKey = "base-amount-goods-window-${UUID.randomUUID()}"
+
+        ingestionService.ingest(
+            command(
+                requestKey = requestKey,
+                collectionRunId = insertCollectionRun(),
+                businessType = BidType.GOODS,
+                payloadJson = payload,
+            ),
+        )
+        val jobId = findJobId(requestKey)
+        coordinator.process(jobId)
+
+        assertThat(findJobStatus(jobId)).isEqualTo(NaraSourcePayloadJobStatus.PROCESSED.name)
+        assertThat(findClassificationAmountText(bidNoticeId, "1")).isEqualTo("1578.86")
+        val storedEdge =
+            jdbcTemplate.queryForObject(
+                "SELECT (payload_json #>> '{response,body,items,item,0,edge}')::numeric FROM bid_notice_base_amount_source_payloads WHERE request_key = ?",
+                BigDecimal::class.java,
+                requestKey,
+            )
+        assertThat(storedEdge?.compareTo(BigDecimal("1E-997"))).isZero()
     }
 
     @Test
