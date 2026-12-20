@@ -426,6 +426,24 @@ class NaraBidNoticeBaseAmountPayloadParserTest {
         assertThat(snapshot.baseAmount.toPlainString()).isEqualTo("9007199254740992.5")
     }
 
+    @Test
+    @DisplayName("BigDecimal로 읽은 원문의 지수가 매우 큰 따옴표 없는 기초금액은 자릿수를 펼치지 않고 해당 item만 실패한다")
+    fun parse_unquotedHugeExponentBaseAmount_returnsItemFailure() {
+        val item =
+            baseAmountItem("R26BK000001", "000")
+                .replace("\"bssamt\":\"1000000\"", "\"bssamt\":1E1000000")
+        val decimalMapper = JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build()
+        val payload =
+            decimalMapper.readTree(
+                """{"response":{"header":{"resultCode":"00"},"body":{"items":{"item":$item}}}}""",
+            )
+
+        val result = parse(payload)
+
+        assertThat(result.items).isEmpty()
+        assertThat(result.failures.single().errorCode).isEqualTo("INVALID_AMOUNT")
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["-1.5", "1.23456", "9223372036854775808"])
     @DisplayName("따옴표 없는 JSON 숫자 기초금액도 음수, 소수 다섯째 자리 이상, Long 초과면 해당 item만 실패한다")

@@ -45,6 +45,8 @@ data class BidNoticeBaseAmountSourcePayloadIngestRequest(
     val manualProcessingToken: UUID? = null,
     @field:NotNull
     @field:JsonObject
+    // 저장 원문과 같은 숫자 형식으로 읽어야 재전송 시 저장된 요청 파라미터와 같은 값으로 비교된다.
+    @param:JsonDeserialize(using = DecimalPreservingJsonNodeDeserializer::class)
     val requestParams: JsonNode,
     @field:NotNull
     val fetchedAt: OffsetDateTime,

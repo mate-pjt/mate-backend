@@ -64,9 +64,9 @@ class BidNoticeBaseAmountInternalControllersTest {
               "collectionOperation":"BASE_AMOUNT",
               "sourceOperation":"BASE_AMOUNT",
               "requestScope":"WINDOW",
-              "requestParams":{"pageNo":1},
               "fetchedAt":"2026-07-25T10:00:00Z",
-              "payload":{"response":{"body":{"items":{"item":{"bssamt":9007199254740992.5,"small":0.0001}}}}}
+              "payload":{"response":{"body":{"items":{"item":{"bssamt":9007199254740992.5,"small":0.0001}}}}},
+              "requestParams":{"pageNo":1,"ratio":0.1}
             }
             """.trimIndent()
 
@@ -81,6 +81,9 @@ class BidNoticeBaseAmountInternalControllersTest {
         assertThat(item.path("bssamt").isBigDecimal).isTrue()
         assertThat(item.path("bssamt").decimalValue().toPlainString()).isEqualTo("9007199254740992.5")
         assertThat(item.path("small").decimalValue().toPlainString()).isEqualTo("0.0001")
+        // payload 뒤 필드도 이어서 읽히고, 요청 파라미터도 저장 원문과 같은 BigDecimal 형식으로 읽힌다.
+        assertThat(request.requestParams.path("ratio").isBigDecimal).isTrue()
+        assertThat(request.requestParams.path("pageNo").intValue()).isEqualTo(1)
     }
 
     @DisplayName("정의 검토 controller는 조회, 승인, 거절, 재처리 retry를 각 use case에 전달한다")

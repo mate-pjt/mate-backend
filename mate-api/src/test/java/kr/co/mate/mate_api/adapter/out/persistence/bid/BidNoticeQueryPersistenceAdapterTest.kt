@@ -783,6 +783,27 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("관리자 행 BASE_PRICE 범위는 소수 기초금액을 정수 경계와 그대로 비교한다")
+    fun findAdminRowPage_basePriceRange_comparesDecimalAmounts() {
+        insertNotice(id = 1L, bidNtceNo = "DECIMAL", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(
+            1L,
+            "DECIMAL",
+            "00",
+            "1" to BigDecimal("99.9999"),
+            "2" to BigDecimal("100.0001"),
+            "3" to BigDecimal("199.9999"),
+            "4" to BigDecimal("200.0001"),
+        )
+
+        val result = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(amountMin = 100L, amountMax = 200L))
+
+        assertThat(result.items.map { it.bidClsfcNo to it.baseAmount })
+            .containsExactly("2" to BigDecimal("100.0001"), "3" to BigDecimal("199.9999"))
+        assertThat(result.totalElements).isEqualTo(2)
+    }
+
+    @Test
     @DisplayName("관리자 행 BASE_PRICE 0원 경계는 null sibling과 구분해 값으로 필터한다")
     fun findAdminRowPage_zeroBasePrice_isProvidedRangeValue() {
         insertNotice(id = 1L, bidNtceNo = "ZERO-AMOUNT", bidType = BidType.GOODS)
@@ -2869,7 +2890,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         bidNoticeId: Long,
         bidNtceNo: String,
         bidNtceOrd: String,
-        vararg amounts: Pair<String, Long>,
+        vararg amounts: Pair<String, Number>,
     ) {
         val payloadId = insertBaseAmountSourcePayload(bidNoticeId, bidNtceNo, bidNtceOrd)
         amounts.forEachIndexed { index, (identity, amount) ->

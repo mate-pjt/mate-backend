@@ -500,6 +500,8 @@ class NaraBidNoticeBaseAmountPayloadParser(
             parsed
                 ?.takeIf { it.signum() >= 0 }
                 ?.stripTrailingZeros()
+                // 1E1000000처럼 지수가 큰 숫자를 펼치기 전에 정수부 자릿수가 Long 범위를 넘으면 바로 실패시킨다.
+                ?.takeIf { it.precision() - it.scale() <= MAX_BASE_AMOUNT_INTEGER_DIGITS }
                 ?.let { if (it.scale() < 0) it.setScale(0) else it }
                 ?.takeIf { it.scale() <= MAX_BASE_AMOUNT_SCALE && it <= MAX_BASE_AMOUNT }
         return value
@@ -665,6 +667,7 @@ class NaraBidNoticeBaseAmountPayloadParser(
         private const val NO_DATA_RESULT_CODE = "03"
         private const val MAX_CLASSIFICATION_LENGTH = 20
         private const val MAX_BASE_AMOUNT_SCALE = 4
+        private const val MAX_BASE_AMOUNT_INTEGER_DIGITS = 19
 
         /** 기초금액 원문은 쉼표를 뺀 뒤 숫자와 선택적 소수부만 허용한다. 부호·지수 표기는 받지 않는다. */
         private val BASE_AMOUNT_PATTERN = Regex("[0-9]+(\\.[0-9]+)?")
