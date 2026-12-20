@@ -25,6 +25,7 @@ import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.transaction.annotation.Transactional
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -65,6 +66,17 @@ class MatchedBidEmailFilterParityIntegrationTest {
         assertParity(
             PersonalBidNoticeFilter(amountType = PersonalBidNoticeAmountType.ESTIMATED_PRICE, amountMin = 999, amountMax = 999),
             setOf(Triple(id, "1", 99L), Triple(id, "2", 100L), Triple(id, "3", 200L), Triple(id, "4", 201L), Triple(id, "5", null)),
+        )
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BidType::class, names = ["GOODS", "SERVICE"])
+    fun find_decimalBaseAmount_comparesFractionAtIntegerBoundariesAndKeepsValue(type: BidType) {
+        val id = notice(type)
+        base(id, type, listOf("99.9999", "100.0001", "199.9999", "200.0001").map(::BigDecimal))
+        assertDecimalParity(
+            PersonalBidNoticeFilter(amountType = PersonalBidNoticeAmountType.BASE_PRICE, amountMin = 100, amountMax = 200),
+            setOf(Triple(id, "2", "100.0001"), Triple(id, "3", "199.9999")),
         )
     }
 
@@ -193,11 +205,17 @@ class MatchedBidEmailFilterParityIntegrationTest {
     private fun assertParity(
         filter: PersonalBidNoticeFilter,
         expected: Set<Triple<Long, String?, Long?>>,
+    ) = assertDecimalParity(filter, expected.map { Triple(it.first, it.second, it.third?.toString()) }.toSet())
+
+    /** 금액은 소수 부분을 잃지 않도록 끝자리 0을 뺀 문자열로 비교한다. */
+    private fun assertDecimalParity(
+        filter: PersonalBidNoticeFilter,
+        expected: Set<Triple<Long, String?, String?>>,
     ) {
         val email =
             candidates
                 .find(MatchedBidEmailCandidateQuery(ids, filter, now))
-                .flatMap { card -> card.classifications.map { Triple(card.bidNoticeId, it.bidClsfcNo, it.baseAmount?.longValueExact()) } }
+                .flatMap { card -> card.classifications.map { Triple(card.bidNoticeId, it.bidClsfcNo, it.baseAmount.plain()) } }
         val query =
             PublicBidNoticeListRowPageQuery(
                 BidNoticePageQuery(
@@ -230,7 +248,7 @@ class MatchedBidEmailFilterParityIntegrationTest {
                 filter.jointContract,
             )
         val page = publicRows.findPage(query)
-        val public = page.items.map { Triple(it.notice.id, it.bidClsfcNo, it.baseAmount?.longValueExact()) }
+        val public = page.items.map { Triple(it.notice.id, it.bidClsfcNo, it.baseAmount.plain()) }
         assertSoftly { softly ->
             softly.assertThat(email).describedAs("email ID/classification/amount").containsExactlyInAnyOrderElementsOf(expected)
             softly.assertThat(public).describedAs("public ID/classification/amount").containsExactlyInAnyOrderElementsOf(expected)
@@ -240,6 +258,8 @@ class MatchedBidEmailFilterParityIntegrationTest {
             softly.assertThat(page.totalElements).isEqualTo(expected.size.toLong())
         }
     }
+
+    private fun BigDecimal?.plain(): String? = this?.stripTrailingZeros()?.toPlainString()
 
     private fun notice(
         type: BidType = BidType.CONSTRUCTION,
@@ -299,7 +319,7 @@ class MatchedBidEmailFilterParityIntegrationTest {
     private fun base(
         id: Long,
         type: BidType,
-        amounts: List<Long>,
+        amounts: List<Number>,
     ) {
         jdbc.update("UPDATE bid_notice_base_amount_collection_states SET publication_status='PUBLISHED' WHERE bid_notice_id=?", id)
         val run = run("BASE_AMOUNT")

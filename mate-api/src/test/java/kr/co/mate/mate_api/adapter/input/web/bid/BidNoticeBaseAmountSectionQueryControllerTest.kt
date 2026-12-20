@@ -24,6 +24,7 @@ import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 
 @WebMvcTest(BidNoticeBaseAmountSectionQueryController::class)
@@ -53,7 +54,7 @@ class BidNoticeBaseAmountSectionQueryControllerTest {
             .andExpect(jsonPath("$.data.classificationCatalogAvailability").value("PROVIDED"))
             .andExpect(jsonPath("$.data.sectionCollectionState.freshness").value("STALE"))
             .andExpect(jsonPath("$.data.items[0].bidClsfcNo").value("2"))
-            .andExpect(jsonPath("$.data.items[0].baseAmount").value(3_322_297))
+            .andExpect(jsonPath("$.data.items[0].baseAmount").value(3322297.25))
             .andExpect(jsonPath("$.data.items[0].sourcePayloadId").doesNotExist())
 
         assertThat(captured).isEqualTo(BidNoticeBaseAmountSectionQuery(42L, "2"))
@@ -83,7 +84,7 @@ class BidNoticeBaseAmountSectionQueryControllerTest {
                         bidClsfcNo = "2",
                         observedAt = AT.minusMinutes(1),
                         availability = BidNoticeValueAvailability.PROVIDED,
-                        baseAmount = 3_322_297L.toBigDecimal(),
+                        baseAmount = BigDecimal("3322297.25"),
                         evaluationBaseAmount = null,
                         pureConstructionCost = null,
                         availableAmount = null,

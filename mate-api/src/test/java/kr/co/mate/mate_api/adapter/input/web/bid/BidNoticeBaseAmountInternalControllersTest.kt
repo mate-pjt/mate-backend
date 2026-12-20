@@ -23,6 +23,7 @@ import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.OffsetDateTime
 
 class BidNoticeBaseAmountInternalControllersTest {
@@ -50,6 +51,36 @@ class BidNoticeBaseAmountInternalControllersTest {
         assertThat(requireNotNull(captured).requestedBidNtceNo).isNull()
         assertThat(requireNotNull(captured).businessType).isEqualTo(BidType.CONSTRUCTION)
         assertThat(requireNotNull(captured).payloadJson).isEqualTo(request.payload)
+    }
+
+    @DisplayName("원문 접수 요청은 따옴표 없는 소수 기초금액을 double로 거치지 않고 BigDecimal 그대로 읽는다")
+    @Test
+    fun ingestRequest_unquotedDecimalPayload_keepsExactDecimal() {
+        val body =
+            """
+            {
+              "requestKey":"$REQUEST_KEY",
+              "collectionRunId":700,
+              "collectionOperation":"BASE_AMOUNT",
+              "sourceOperation":"BASE_AMOUNT",
+              "requestScope":"WINDOW",
+              "requestParams":{"pageNo":1},
+              "fetchedAt":"2026-07-25T10:00:00Z",
+              "payload":{"response":{"body":{"items":{"item":{"bssamt":9007199254740992.5,"small":0.0001}}}}}
+            }
+            """.trimIndent()
+
+        val request = jacksonObjectMapper().readValue(body, BidNoticeBaseAmountSourcePayloadIngestRequest::class.java)
+
+        val item =
+            request.payload
+                .path("response")
+                .path("body")
+                .path("items")
+                .path("item")
+        assertThat(item.path("bssamt").isBigDecimal).isTrue()
+        assertThat(item.path("bssamt").decimalValue().toPlainString()).isEqualTo("9007199254740992.5")
+        assertThat(item.path("small").decimalValue().toPlainString()).isEqualTo("0.0001")
     }
 
     @DisplayName("정의 검토 controller는 조회, 승인, 거절, 재처리 retry를 각 use case에 전달한다")

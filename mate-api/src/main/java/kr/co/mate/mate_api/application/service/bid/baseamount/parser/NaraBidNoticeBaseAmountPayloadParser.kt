@@ -481,14 +481,24 @@ class NaraBidNoticeBaseAmountPayloadParser(
      * 기초금액(bssamt)을 0 이상의 숫자로 읽는다. 단가계약 물품·용역은 1578.86처럼 소수 기초금액을 주므로
      * 다른 금액 칸과 달리 소수를 받는다. 저장 칸 제약과 같이 소수 넷째 자리까지만 받고, 그보다 긴 값은
      * 반올림해 다른 금액으로 저장하지 않도록 실패로 남긴다. 정수부는 기존 정수 칸과 같은 범위(Long)로 제한한다.
-     * 지수 표기(1E3)나 음수, 숫자가 아닌 값도 실패다. 끝자리 0은 떼어 1000.00과 1000을 같은 값으로 저장한다.
+     * 문자열의 지수 표기(1E3)나 음수, 숫자가 아닌 값도 실패다. 끝자리 0은 떼어 1000.00과 1000을 같은 값으로 저장한다.
+     * 따옴표 없는 JSON 숫자는 문자열로 바꾸면 1.0E-4 같은 지수 표기가 되므로 숫자 값 그대로 같은 자릿수·범위 검사를 한다.
      */
     private fun JsonNode.requiredBaseAmount(): BigDecimal {
-        val text = fieldText(BASE_AMOUNT).normalizeBlank()?.replace(",", "")
+        val node = path(BASE_AMOUNT)
+        val parsed =
+            if (node.isNumber) {
+                node.decimalValueOrNull()
+            } else {
+                fieldText(BASE_AMOUNT)
+                    .normalizeBlank()
+                    ?.replace(",", "")
+                    ?.takeIf { BASE_AMOUNT_PATTERN.matches(it) }
+                    ?.toBigDecimal()
+            }
         val value =
-            text
-                ?.takeIf { BASE_AMOUNT_PATTERN.matches(it) }
-                ?.toBigDecimal()
+            parsed
+                ?.takeIf { it.signum() >= 0 }
                 ?.stripTrailingZeros()
                 ?.let { if (it.scale() < 0) it.setScale(0) else it }
                 ?.takeIf { it.scale() <= MAX_BASE_AMOUNT_SCALE && it <= MAX_BASE_AMOUNT }
@@ -533,6 +543,14 @@ class NaraBidNoticeBaseAmountPayloadParser(
     }
 
     private fun JsonNode.fieldText(field: String): String? = path(field).textOrNull()
+
+    /** NaN 같은 BigDecimal로 바꿀 수 없는 숫자는 null로 돌려 형식 오류로 처리한다. */
+    private fun JsonNode.decimalValueOrNull(): BigDecimal? =
+        try {
+            decimalValue()
+        } catch (_: NumberFormatException) {
+            null
+        }
 
     private fun JsonNode.textOrNull(): String? =
         when {

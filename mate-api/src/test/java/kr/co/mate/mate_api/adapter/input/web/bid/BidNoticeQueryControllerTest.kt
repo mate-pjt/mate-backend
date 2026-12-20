@@ -159,7 +159,7 @@ class BidNoticeQueryControllerTest {
     }
 
     @Test
-    @DisplayName("분류 행 목록 조건과 현재 행 정보를 HTTP 계약으로 전달한다")
+    @DisplayName("분류 행 목록 조건과 현재 행 정보를 HTTP 계약으로 전달하고 소수 기초금액은 숫자 그대로 응답한다")
     fun getBidNotices_activeView_passesTypedFiltersAndReturnsRow() {
         var capturedQuery: BidNoticeListQuery? = null
         doAnswer { invocation ->
@@ -173,7 +173,7 @@ class BidNoticeQueryControllerTest {
                                     kind = BidNoticeListRowKind.CLASSIFICATION,
                                     bidClsfcNo = "2",
                                     knownClassificationCount = 3,
-                                    baseAmount = 12_000L.toBigDecimal(),
+                                    baseAmount = BigDecimal("1578.86"),
                                 ),
                         ),
                     ),
@@ -200,7 +200,7 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.items[0].row.kind").value("CLASSIFICATION"))
             .andExpect(jsonPath("$.data.items[0].row.bidClsfcNo").value("2"))
             .andExpect(jsonPath("$.data.items[0].row.knownClassificationCount").value(3))
-            .andExpect(jsonPath("$.data.items[0].row.baseAmount").value(12_000))
+            .andExpect(jsonPath("$.data.items[0].row.baseAmount").value(1578.86))
 
         val query = requireNotNull(capturedQuery)
         assertThat(query.view).isEqualTo(BidNoticeListView.ALL)

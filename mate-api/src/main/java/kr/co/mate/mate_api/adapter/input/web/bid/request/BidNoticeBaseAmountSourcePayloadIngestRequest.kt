@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.global.validation.JsonObject
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.annotation.JsonDeserialize
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -49,6 +50,7 @@ data class BidNoticeBaseAmountSourcePayloadIngestRequest(
     val fetchedAt: OffsetDateTime,
     @field:NotNull
     @field:JsonObject
+    @param:JsonDeserialize(using = DecimalPreservingJsonNodeDeserializer::class)
     val payload: JsonNode,
     val rangeOwnership: NaraRangeSourceOwnershipRequest? = null,
 )
