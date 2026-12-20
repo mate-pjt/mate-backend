@@ -76,7 +76,7 @@ object TestFixtureCompanyCatalog {
             company(
                 sequence = 4,
                 title = "나라장터 미등록 회사",
-                expectedResult = "계속사업 회사지만 나라장터 정보가 없어 회사명·업종 등을 직접 입력해야 한다.",
+                expectedResult = "계속사업 회사지만 나라장터에 없어 회사 정보가 채워지지 않는다. 번호만으로는 미인증 등록을 할 수 없다(회사 정보 준비 안 됨 오류).",
                 representativeName = "최테스트",
                 openingDate = LocalDate.of(2023, 11, 1),
                 nara = TestFixtureNaraResponse.NotRegistered,

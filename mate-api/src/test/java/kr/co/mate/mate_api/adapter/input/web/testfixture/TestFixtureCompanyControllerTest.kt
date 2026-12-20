@@ -13,8 +13,10 @@ import org.junit.jupiter.api.Test
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
+import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
 import org.springframework.test.context.TestPropertySource
@@ -32,11 +34,10 @@ import java.util.UUID
     SecurityConfig::class,
     AuthenticationCorsConfiguration::class,
     UserApiSecurityConfiguration::class,
-    TestFixtureCompanyQueryService::class,
+    TestFixtureCompanyControllerTest.FixtureBeans::class,
 )
 @TestPropertySource(
     properties = [
-        "mate.test-fixtures.enabled=true",
         "mate.internal-api.ingestion-token=operations-token",
         "mate.internal-api.token-required=true",
         "mate.auth.http.frontend-origin=https://app.mate.example",
@@ -80,6 +81,13 @@ class TestFixtureCompanyControllerTest {
     private fun anyAccessCommand(): AccessAuthenticationCommand {
         any<AccessAuthenticationCommand>()
         return AccessAuthenticationCommand("placeholder")
+    }
+
+    /** 테스트 회사 기능은 dev 프로필에서만 켜지므로, 이 테스트에서는 controller를 직접 bean으로 등록해 프로필 조건을 건너뛴다. */
+    @TestConfiguration
+    class FixtureBeans {
+        @Bean
+        fun testFixtureCompanyController() = TestFixtureCompanyController(TestFixtureCompanyQueryService())
     }
 
     private companion object {

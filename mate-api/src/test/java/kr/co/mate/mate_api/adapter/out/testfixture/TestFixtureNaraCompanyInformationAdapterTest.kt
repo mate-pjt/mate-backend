@@ -1,8 +1,14 @@
 package kr.co.mate.mate_api.adapter.out.testfixture
 
 import kr.co.mate.mate_api.adapter.out.http.nara.company.NaraCompanyInformationHttpAdapter
+import kr.co.mate.mate_api.application.port.out.businessverification.NaraCompanyInformationPort
 import kr.co.mate.mate_api.application.port.out.businessverification.NaraCompanyLookupResult
 import kr.co.mate.mate_api.application.port.out.businessverification.OfficialBusinessVerificationException
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraCompanyBasicInformationLookupPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraCompanyBasicInformationLookupResult
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupPort
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryLookupResult
+import kr.co.mate.mate_api.application.port.out.companyprofile.NaraRegisteredIndustryProviderFailureCategory
 import kr.co.mate.mate_api.domain.businessverification.BusinessVerificationFailureCategory
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -11,6 +17,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
+import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -51,6 +58,49 @@ class TestFixtureNaraCompanyInformationAdapterTest {
 
         assertThat(adapter.findByBusinessNumber("1234567891")).isSameAs(real)
         verify(delegate).findByBusinessNumber("1234567891")
+    }
+
+    @Test
+    fun `가입 정보 수집용 기본정보 조회도 시나리오 값을 돌려준다`() {
+        val found = adapter.findBasicByBusinessNumber("0000000015") as NaraCompanyBasicInformationLookupResult.Found
+
+        assertThat(found.companyName).isEqualTo("테스트건설A 주식회사")
+        assertThat(adapter.findBasicByBusinessNumber("0000000048"))
+            .isInstanceOf(NaraCompanyBasicInformationLookupResult.NotRegistered::class.java)
+        assertThat((adapter.findBasicByBusinessNumber("0000000091") as NaraCompanyBasicInformationLookupResult.ProviderFailure).category)
+            .isEqualTo(NaraRegisteredIndustryProviderFailureCategory.TRANSIENT_UNAVAILABLE)
+        verifyNoInteractions(delegate)
+    }
+
+    @Test
+    fun `가입 정보 수집용 업종 조회도 시나리오 업종을 등록 순서대로 돌려준다`() {
+        val found = adapter.findAllByBusinessNumber("0000000015") as NaraRegisteredIndustryLookupResult.Found
+
+        assertThat(found.rows.map { Triple(it.registrationOrder, it.code, it.representative) })
+            .containsExactly(Triple(1, "0003", true), Triple(2, "0001", false), Triple(3, "0005", false))
+        assertThat(adapter.findAllByBusinessNumber("0000000048")).isInstanceOf(NaraRegisteredIndustryLookupResult.NoData::class.java)
+        assertThat(adapter.findAllByBusinessNumber("0000000091"))
+            .isInstanceOf(NaraRegisteredIndustryLookupResult.ProviderFailure::class.java)
+        verifyNoInteractions(delegate)
+    }
+
+    @Test
+    fun `나라장터 조회 경계 세 가지를 모두 이 adapter가 우선 받는다`() {
+        ApplicationContextRunner()
+            .withPropertyValues("mate.test-fixtures.enabled=true")
+            .withInitializer { it.environment.setActiveProfiles("dev") }
+            .withBean(NaraCompanyInformationHttpAdapter::class.java, { delegate })
+            .withBean(Clock::class.java, { CLOCK })
+            .withUserConfiguration(TestFixtureNaraCompanyInformationAdapter::class.java)
+            .run { context ->
+                for (port in listOf(
+                    NaraCompanyInformationPort::class.java,
+                    NaraCompanyBasicInformationLookupPort::class.java,
+                    NaraRegisteredIndustryLookupPort::class.java,
+                )) {
+                    assertThat(context.getBean(port)).isInstanceOf(TestFixtureNaraCompanyInformationAdapter::class.java)
+                }
+            }
     }
 
     private companion object {
