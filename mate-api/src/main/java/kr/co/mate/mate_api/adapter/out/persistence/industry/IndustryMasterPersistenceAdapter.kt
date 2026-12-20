@@ -149,7 +149,7 @@ class IndustryMasterPersistenceAdapter(
     override fun searchIndustries(query: IndustrySearchPortQuery): IndustrySearchReadModel {
         val records =
             dsl
-                .selectDistinct(
+                .select(
                     INDUSTRIES.ID,
                     INDUSTRIES.CODE,
                     INDUSTRIES.NAME,
