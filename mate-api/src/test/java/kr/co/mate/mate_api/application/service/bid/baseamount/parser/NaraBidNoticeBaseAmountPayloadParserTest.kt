@@ -348,6 +348,34 @@ class NaraBidNoticeBaseAmountPayloadParserTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["", " "])
+    @DisplayName("기초금액이 빈 값이면 아직 공개되지 않은 것으로 보고 실패 대신 제외로 센다")
+    fun parse_blankBaseAmount_excludesItemWithoutFailure(baseAmount: String) {
+        val item =
+            baseAmountItem("R26BK000001", "000")
+                .replace("\"bssamt\":\"1000000\"", "\"bssamt\":\"$baseAmount\"")
+
+        val result = parse(successPayload(item))
+
+        assertThat(result.items).isEmpty()
+        assertThat(result.failures).isEmpty()
+        assertThat(result.excludedItemCount).isEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("기초금액 필드 자체가 없으면 응답 형식 변화로 보고 item을 실패로 남긴다")
+    fun parse_missingBaseAmountField_returnsItemFailure() {
+        val item =
+            baseAmountItem("R26BK000001", "000")
+                .replace("\"bssamt\":\"1000000\",", "")
+
+        val result = parse(successPayload(item))
+
+        assertThat(result.items).isEmpty()
+        assertThat(result.failures.single().errorCode).isEqualTo("INVALID_AMOUNT")
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["", "UNKNOWN", "1"])
     @DisplayName("기초금액의 A 적용 여부가 누락되거나 Y/N이 아니면 적용 여부 미확인 snapshot으로 보존한다")
     fun parse_unknownAApplicability_preservesUnknownSnapshot(applicability: String) {
