@@ -179,12 +179,13 @@ class TestFixtureCompanyResetPersistenceAdapterTest {
         }
     }
 
-    /** 다른 연결이 행 잠금을 기다리는 상태가 될 때까지 최대 10초 기다린다. 초기화가 서류 잠금에서 막힌 것을 확인한다. */
+    /** 이 연결이 잡은 잠금 때문에 다른 연결이 기다리는 상태가 될 때까지 최대 10초 기다린다. 초기화가 서류 잠금에서 막힌 것을 확인한다. */
     private fun awaitResetBlockedOnLock() {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (System.nanoTime() < deadline) {
-            // pg_stat_activity는 트랜잭션 안에서 처음 본 값으로 고정되므로, 매번 새로 읽히는 잠금 목록을 본다.
-            val waiting = count("SELECT count(*) FROM pg_locks WHERE NOT granted AND pid <> pg_backend_pid()")
+            // 판본을 더한 이 연결이 막고 있는 다른 연결이 있는지 본다. 잠금 목록은 트랜잭션 안에서도 매번 새로 읽힌다.
+            val waiting =
+                count("SELECT count(*) FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))")
             if (waiting > 0) return
             Thread.sleep(50)
         }
