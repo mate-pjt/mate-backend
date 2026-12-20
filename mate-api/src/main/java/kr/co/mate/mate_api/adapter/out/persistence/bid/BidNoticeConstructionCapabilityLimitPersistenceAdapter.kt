@@ -27,7 +27,19 @@ class BidNoticeConstructionCapabilityLimitPersistenceAdapter(
         if (replacements.isEmpty()) return
         validate(sourcePayloadId, replacements)
 
-        val sorted = replacements.sortedWith(compareBy({ it.noticeKey.bidNtceNo }, { it.noticeKey.bidNtceOrd }))
+        // 증분 수집은 한 페이지에 공고를 최대 999건 담는다. 잠금·IN 조건 크기를 묶음마다 제한하려고 나눠 반영하고,
+        // 같은 트랜잭션 안이라 한 묶음이 실패하면 페이지 전체가 함께 롤백된다.
+        replacements
+            .sortedWith(compareBy({ it.noticeKey.bidNtceNo }, { it.noticeKey.bidNtceOrd }))
+            .chunked(MAX_NOTICE_COUNT)
+            .forEach { chunk -> replaceChunk(sourcePayloadId, processedAt, chunk) }
+    }
+
+    private fun replaceChunk(
+        sourcePayloadId: Long,
+        processedAt: OffsetDateTime,
+        sorted: List<BidNoticeConstructionCapabilityLimitReplacement>,
+    ) {
         val notices = lockActiveNotices(sorted)
         val noticeIdByKey =
             notices.associate { notice ->
@@ -106,7 +118,7 @@ class BidNoticeConstructionCapabilityLimitPersistenceAdapter(
         sourcePayloadId: Long,
         replacements: List<BidNoticeConstructionCapabilityLimitReplacement>,
     ) {
-        if (sourcePayloadId <= 0L || replacements.size > MAX_NOTICE_COUNT) persistenceError("시공능력 제한 교체 command가 올바르지 않습니다.")
+        if (sourcePayloadId <= 0L) persistenceError("시공능력 제한 교체 command가 올바르지 않습니다.")
         if (replacements.map { it.noticeKey }.distinct().size != replacements.size) {
             persistenceError("시공능력 제한 교체 command에 중복 공고 key가 있습니다.")
         }
