@@ -19,9 +19,11 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
+import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.OffsetDateTime
@@ -84,6 +86,30 @@ class BidNoticeBaseAmountInternalControllersTest {
         // payload 뒤 필드도 이어서 읽히고, 요청 파라미터도 저장 원문과 같은 BigDecimal 형식으로 읽힌다.
         assertThat(request.requestParams.path("ratio").isBigDecimal).isTrue()
         assertThat(request.requestParams.path("pageNo").intValue()).isEqualTo(1)
+    }
+
+    @DisplayName("원문 접수 요청은 DB 숫자에 담을 수 없는 자릿수의 따옴표 없는 숫자를 잘못된 요청으로 거절한다")
+    @Test
+    fun ingestRequest_numberBeyondPostgresNumeric_rejectsAsInvalidInput() {
+        listOf("1E-20000", "1E200000").forEach { number ->
+            val body =
+                """
+                {
+                  "requestKey":"$REQUEST_KEY",
+                  "collectionRunId":700,
+                  "collectionOperation":"BASE_AMOUNT",
+                  "sourceOperation":"BASE_AMOUNT",
+                  "requestScope":"WINDOW",
+                  "requestParams":{"pageNo":1},
+                  "fetchedAt":"2026-07-25T10:00:00Z",
+                  "payload":{"response":{"body":{"items":{"item":{"bssamt":$number}}}}}
+                }
+                """.trimIndent()
+
+            assertThatThrownBy { jacksonObjectMapper().readValue(body, BidNoticeBaseAmountSourcePayloadIngestRequest::class.java) }
+                .describedAs(number)
+                .isInstanceOf(MismatchedInputException::class.java)
+        }
     }
 
     @DisplayName("정의 검토 controller는 조회, 승인, 거절, 재처리 retry를 각 use case에 전달한다")
