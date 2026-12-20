@@ -1,6 +1,9 @@
 package kr.co.mate.mate_api.global.config
 
+import kr.co.mate.mate_api.adapter.input.web.testfixture.TestFixtureSessionAuthorizationConfigurer
+import kr.co.mate.mate_api.adapter.input.web.testfixture.TestFixtureSessionController
 import kr.co.mate.mate_api.application.service.testfixture.TestFixtureCompanyQueryService
+import kr.co.mate.mate_api.application.service.testfixture.TestFixtureSessionService
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
@@ -30,6 +33,43 @@ class TestFixtureEnabledTest {
                 .withPropertyValues("mate.test-fixtures.enabled=true")
                 .withInitializer { it.environment.setActiveProfiles(*profiles) }
                 .run { assertThat(it).doesNotHaveBean(TestFixtureCompanyQueryService::class.java) }
+        }
+    }
+
+    @Test
+    fun `로그인 없이 부르는 테스트 계정 로그인 경로 규칙도 dev 프로필에서 설정을 켰을 때만 만든다`() {
+        ApplicationContextRunner()
+            .withUserConfiguration(TestFixtureSessionAuthorizationConfigurer::class.java)
+            .withPropertyValues("mate.test-fixtures.enabled=true")
+            .withInitializer { it.environment.setActiveProfiles("dev") }
+            .run { assertThat(it).hasSingleBean(TestFixtureSessionAuthorizationConfigurer::class.java) }
+    }
+
+    @Test
+    fun `운영·테스트 프로필이나 설정이 꺼진 서버에는 테스트 계정 로그인 API와 경로 규칙이 없다`() {
+        val sessionRunner =
+            ApplicationContextRunner().withUserConfiguration(
+                TestFixtureSessionAuthorizationConfigurer::class.java,
+                TestFixtureSessionController::class.java,
+                TestFixtureSessionService::class.java,
+            )
+        val cases =
+            listOf(
+                arrayOf("prod") to true,
+                arrayOf("dev", "prod") to true,
+                arrayOf("test") to true,
+                arrayOf("dev") to false,
+            )
+        for ((profiles, enabled) in cases) {
+            sessionRunner
+                .withPropertyValues("mate.test-fixtures.enabled=$enabled")
+                .withInitializer { it.environment.setActiveProfiles(*profiles) }
+                .run {
+                    assertThat(it).hasNotFailed()
+                    assertThat(it).doesNotHaveBean(TestFixtureSessionAuthorizationConfigurer::class.java)
+                    assertThat(it).doesNotHaveBean(TestFixtureSessionController::class.java)
+                    assertThat(it).doesNotHaveBean(TestFixtureSessionService::class.java)
+                }
         }
     }
 }

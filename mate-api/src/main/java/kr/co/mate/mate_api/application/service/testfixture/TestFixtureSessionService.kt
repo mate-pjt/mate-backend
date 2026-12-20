@@ -46,14 +46,15 @@ class TestFixtureSessionService(
         val fixture =
             TestFixtureAccount.findByKey(accountKey)
                 ?: throw MateException(GlobalErrorCode.INVALID_INPUT_VALUE, "accountKey는 T1, T2, T3 중 하나여야 합니다.")
-        val now = OffsetDateTime.now(clock)
-        val accountId = fixtureAccounts.lockAndFindIdByEmail(fixture.email) ?: create(fixture, now)
+        val accountId = fixtureAccounts.lockAndFindIdByEmail(fixture.email) ?: create(fixture, OffsetDateTime.now(clock))
 
         // 로그인 완료와 같은 순서로 계정을 잠근 뒤 기존 WEB 세션을 교체한다.
         val account = accounts.findByIdForUpdate(accountId)
         if (account == null || account.deletedAt != null || account.status != AccountStatus.ACTIVE) {
             throw MateException(AuthenticationErrorCode.AUTHENTICATION_ACCOUNT_NOT_ACTIVE)
         }
+        // 잠금을 기다리는 동안 다른 요청이 세션을 바꿨을 수 있어, 잠금을 얻은 뒤의 시각으로 교체한다.
+        val now = OffsetDateTime.now(clock)
         val refreshToken = secrets.generateRefreshToken(UUID.randomUUID())
         val session = browserSessionIssuer.issue(account.id, refreshToken.sessionId, refreshToken, now)
         val issued = accessTokens.issue(AccessTokenIssueCommand(account.id, session.sessionId, now))
