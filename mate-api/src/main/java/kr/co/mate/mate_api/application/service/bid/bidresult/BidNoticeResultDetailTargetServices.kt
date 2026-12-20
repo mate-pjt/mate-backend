@@ -103,8 +103,9 @@ class BidNoticeResultDetailTargetSnapshotService(
         const val PENDING = "PENDING"
 
         // 상세 대상은 요약 원문을 받은 뒤 한 번에 확정하고 나눠 등록할 수 없다. 공고 하나가 결과 1건마다 최대 3개를 더 만들어
-        // 100이면 재확인 Run이 같은 공고 묶음에서 409로 계속 멈춘다. 미처리 대상 1페이지 상한(1000)과 맞춘다.
-        const val MAX_DETAIL_TARGET_COUNT = 1000
+        // 분류번호가 수백 개인 유찰 공고 하나만으로 1,400건을 넘는다. 상한에 걸리면 같은 공고가 매 Run 다시 뽑혀 409가 반복된다.
+        // 파이프라인은 상세 대상을 10건씩 묶어 mapped task로 수집하므로 Airflow max_map_length(1024) × 10 안으로 맞춘다.
+        const val MAX_DETAIL_TARGET_COUNT = 10_000
 
         val TERMINAL_JOB_STATUSES = setOf("PROCESSED", "PARTIALLY_PROCESSED", "FAILED")
     }
