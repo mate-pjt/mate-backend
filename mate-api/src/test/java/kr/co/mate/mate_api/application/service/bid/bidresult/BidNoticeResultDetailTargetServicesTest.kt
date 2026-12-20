@@ -106,16 +106,16 @@ class BidNoticeResultDetailTargetServicesTest {
     }
 
     @Test
-    @DisplayName("detail target은 1000건까지 snapshot으로 확정한다")
-    fun create_oneThousandDetailTargets_createsSnapshot() {
-        val port = FakeSnapshotPort(context(jobStatuses = listOf("PROCESSED"), discoveries = candidates(1000)))
+    @DisplayName("detail target은 10000건까지 snapshot으로 확정한다")
+    fun create_tenThousandDetailTargets_createsSnapshot() {
+        val port = FakeSnapshotPort(context(jobStatuses = listOf("PROCESSED"), discoveries = candidates(10_000)))
         val service =
             BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock, ingestionOnlyFence())
 
         val result = service.create(1)
 
-        assertThat(result.selectedTargetCount).isEqualTo(1000)
-        assertThat(port.insertedTargets).hasSize(1000)
+        assertThat(result.selectedTargetCount).isEqualTo(10_000)
+        assertThat(port.insertedTargets).hasSize(10_000)
     }
 
     @Test
@@ -147,9 +147,9 @@ class BidNoticeResultDetailTargetServicesTest {
     }
 
     @Test
-    @DisplayName("detail target이 1001건이면 일부를 자르지 않고 snapshot을 거부한다")
-    fun create_oneThousandOneDetailTargets_throwsResourceConflict() {
-        val port = FakeSnapshotPort(context(jobStatuses = listOf("PROCESSED"), discoveries = candidates(1001)))
+    @DisplayName("detail target이 10001건이면 일부를 자르지 않고 snapshot을 거부한다")
+    fun create_tenThousandOneDetailTargets_throwsResourceConflict() {
+        val port = FakeSnapshotPort(context(jobStatuses = listOf("PROCESSED"), discoveries = candidates(10_001)))
         val service =
             BidNoticeResultDetailTargetSnapshotService(port, BidNoticeResultDetailTargetSelectionPolicy(), clock, ingestionOnlyFence())
 
