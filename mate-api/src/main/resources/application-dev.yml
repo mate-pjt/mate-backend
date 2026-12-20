@@ -53,6 +53,8 @@ mate:
       enabled: false
   runtime:
     scheduling-enabled: false
+    # 전체 스케줄러는 끈 채로, 회사 등록에 필요한 비동기 작업(서류 판독·국세청 확인·번호 연결 보강·회사 정보 수집)만 실행한다.
+    company-registration-workers-enabled: true
 
 # dev serves the certified app contract instead of the unrestricted generated document.
 springdoc:
