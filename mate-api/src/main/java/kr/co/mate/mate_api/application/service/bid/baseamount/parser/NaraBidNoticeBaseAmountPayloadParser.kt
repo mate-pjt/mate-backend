@@ -89,6 +89,11 @@ class NaraBidNoticeBaseAmountPayloadParser(
                 ScopeDecision.MATCHED -> Unit
             }
 
+            if (sourceOperation == BidNoticeBaseAmountSourceOperation.BASE_AMOUNT && item.hasBlankBaseAmount()) {
+                excluded += 1
+                return@forEachIndexed
+            }
+
             try {
                 val parsed =
                     parseItem(
@@ -460,6 +465,16 @@ class NaraBidNoticeBaseAmountPayloadParser(
         if (bidNtceNo != requestedBidNtceNo) return ScopeDecision.DIFFERENT_NOTICE
         if (bidNtceOrd != requestedBidNtceOrd) return ScopeDecision.EXCLUDED
         return ScopeDecision.MATCHED
+    }
+
+    /**
+     * 나라장터는 기초금액을 아직 등록하지 않은 공고도 기초금액 칸을 빈 문자열로 둔 행으로 돌려준다.
+     * 이 행을 실패로 남기면 같은 공고가 재확인마다 다시 실패하므로, 값이 없다는 관찰로 보고 제외로 센다.
+     * 필드 자체가 없으면 응답 형식이 바뀐 것일 수 있어 기존처럼 실패로 남긴다.
+     */
+    private fun JsonNode.hasBlankBaseAmount(): Boolean {
+        val node = path(BASE_AMOUNT)
+        return node.isString && node.stringValue().isBlank()
     }
 
     private fun JsonNode.requiredNonNegativeLong(field: String): Long =
