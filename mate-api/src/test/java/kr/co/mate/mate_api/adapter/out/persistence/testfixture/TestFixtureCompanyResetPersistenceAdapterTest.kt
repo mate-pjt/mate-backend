@@ -85,6 +85,21 @@ class TestFixtureCompanyResetPersistenceAdapterTest {
         assertThat(reset().deletedRowsByTable).isEmpty()
     }
 
+    @Test
+    fun `실제 회사 서류에 가짜 증명서를 교체본으로 올려도 실제 회사와 서류는 지우지 않는다`() {
+        val realOwner = insertAccount("real")
+        val realCompany = insertCompany(REAL_NUMBER)
+        val realDocument = upload(realOwner, REAL_SHA256)
+        attach(realDocument, realCompany, realOwner)
+        verifyCompany(realCompany, realDocument.versionId)
+        addReplacementVersion(realDocument, C01_SHA256)
+
+        assertThat(reset().deletedRowsByTable).isEmpty()
+        assertThat(count("SELECT count(*) FROM companies WHERE id = ? AND verification_status = 'VERIFIED'", realCompany)).isEqualTo(1)
+        assertThat(count("SELECT count(*) FROM business_identities WHERE business_number = ?", REAL_NUMBER)).isEqualTo(1)
+        assertThat(count("SELECT count(*) FROM company_document_versions WHERE document_id = ?", realDocument.documentId)).isEqualTo(2)
+    }
+
     private fun reset(): TestFixtureCompanyResetOutcome =
         requireNotNull(
             TransactionTemplate(transactionManager).execute {
@@ -113,6 +128,27 @@ class TestFixtureCompanyResetPersistenceAdapterTest {
                 uploadSessionExpiresAt = NOW.plusMinutes(30),
                 createdAt = NOW,
             ),
+        )
+    }
+
+    /** 기존 판본을 복사해 해시만 바꾼 교체 후보 판본을 더한다. 교체 업로드 직후 승인 전 상태와 같다. */
+    private fun addReplacementVersion(
+        document: CompanyDocumentUploadRecord,
+        sha256: String,
+    ) {
+        val versionId = UUID.randomUUID()
+        jdbc.update(
+            """
+            INSERT INTO company_document_versions
+            SELECT (jsonb_populate_record(NULL::company_document_versions, to_jsonb(v) || jsonb_build_object(
+                'id', ?::text, 'version_number', v.version_number + 1, 'replaces_version_id', v.id,
+                'sha256', ?::text, 'idempotency_key', gen_random_uuid(), 'storage_key', ?::text))).*
+            FROM company_document_versions v WHERE v.id = ?
+            """.trimIndent(),
+            versionId,
+            sha256,
+            location(document.documentId, versionId).key,
+            document.versionId,
         )
     }
 
