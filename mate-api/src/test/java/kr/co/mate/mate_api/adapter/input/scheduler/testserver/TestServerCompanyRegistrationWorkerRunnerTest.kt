@@ -45,6 +45,14 @@ class TestServerCompanyRegistrationWorkerRunnerTest {
     }
 
     @Test
+    fun `dev 기본값(false)인 Mac 개발 서버에서는 실행기를 만들지 않는다`() {
+        runner
+            .withPropertyValues("mate.runtime.company-registration-workers-enabled=false")
+            .withInitializer { it.environment.setActiveProfiles("dev") }
+            .run { assertThat(it).doesNotHaveBean(TestServerCompanyRegistrationWorkerRunner::class.java) }
+    }
+
+    @Test
     fun `설정이 없거나 dev가 아니면 실행기를 만들지 않는다`() {
         runner
             .withInitializer { it.environment.setActiveProfiles("dev") }

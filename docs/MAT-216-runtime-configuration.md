@@ -55,7 +55,7 @@ prod는 `mate.api.airflow.enabled=true`가 기본값이므로 `mate.api.airflow.
 
 ## 테스트의 외부 실행 차단
 
-local/dev/test는 `mate.runtime.scheduling-enabled=false`, `mate.api.airflow.enabled=false`다. 전체 Spring 예약 실행을 등록하지 않으며, 기존 개별 작업 스위치와 별도로 적용한다. 단, 테스트 서버(dev)는 회사 등록을 끝까지 시험할 수 있도록 `mate.runtime.company-registration-workers-enabled=true`로 서류 판독·국세청 확인·번호 연결 보강·회사 정보 수집 네 작업만 별도 실행기로 돌린다. 메일 발송·입찰공고 수집 등 나머지 예약 작업은 계속 꺼져 있다. 일반 HTTP 요청과 실시간 알림 수신은 이 스케줄러 스위치의 대상이 아니다. prod는 전체 스위치와 기존 개별 작업 설정을 함께 사용한다.
+local/dev/test는 `mate.runtime.scheduling-enabled=false`, `mate.api.airflow.enabled=false`다. 전체 Spring 예약 실행을 등록하지 않으며, 기존 개별 작업 스위치와 별도로 적용한다. 단, 테스트 VM은 회사 등록을 끝까지 시험할 수 있도록 실행 환경변수 `MATE_RUNTIME_COMPANY_REGISTRATION_WORKERS_ENABLED=true`로 서류 판독·국세청 확인·번호 연결 보강·회사 정보 수집 네 작업만 별도 실행기로 돌린다. 메일 발송·입찰공고 수집 등 나머지 예약 작업은 계속 꺼져 있다. 같은 dev 프로필로 테스트 DB에 붙는 Mac 개발 서버가 작업을 가져가지 않도록 `application-dev.yml` 기본값은 false다. 일반 HTTP 요청과 실시간 알림 수신은 이 스케줄러 스위치의 대상이 아니다. prod는 전체 스위치와 기존 개별 작업 설정을 함께 사용한다.
 
 비활성 Airflow 수동 수집은 작업·감사·이벤트를 저장하기 전에 RT001(HTTP 503)로 거절한다. HTTP 어댑터에도 동일한 방어가 있어 직접 호출해도 외부 요청을 만들지 않는다. 비활성 상태에서는 URL/token 없이 시작할 수 있고, 활성 상태에서만 유효한 URL과 token을 요구한다.
 
