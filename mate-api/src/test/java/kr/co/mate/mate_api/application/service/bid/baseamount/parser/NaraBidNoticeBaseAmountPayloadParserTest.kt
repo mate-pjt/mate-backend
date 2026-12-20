@@ -8,6 +8,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import tools.jackson.databind.JsonNode
@@ -329,12 +330,15 @@ class NaraBidNoticeBaseAmountPayloadParserTest {
     @ValueSource(
         strings = [
             "-1",
+            "-1.5",
             "9223372036854775808",
-            "1.5",
+            "1.23456",
+            "1E3",
+            "1.",
             "not-a-number",
         ],
     )
-    @DisplayName("기초금액이 음수, Long 초과, 소수 또는 비숫자면 해당 item만 실패한다")
+    @DisplayName("기초금액이 음수, Long 초과, 소수 다섯째 자리 이상, 지수 표기 또는 비숫자면 해당 item만 실패한다")
     fun parse_invalidBaseAmount_returnsItemFailure(baseAmount: String) {
         val item =
             baseAmountItem("R26BK000001", "000")
@@ -345,6 +349,48 @@ class NaraBidNoticeBaseAmountPayloadParserTest {
         assertThat(result.items).isEmpty()
         assertThat(result.failures.single().errorCode).isEqualTo("INVALID_AMOUNT")
         assertThat(result.failures.single().errorField).isEqualTo("bssamt")
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        value = [
+            "1578.86|1578.86",
+            "991.85|991.85",
+            "2202.4|2202.4",
+            "12.345|12.345",
+            "1,578.86|1578.86",
+            "0.0001|0.0001",
+            "1000.00|1000",
+        ],
+        delimiter = '|',
+    )
+    @DisplayName("단가계약의 소수 기초금액은 소수 넷째 자리까지 끝자리 0을 뺀 값으로 저장 대상이 된다")
+    fun parse_decimalBaseAmount_keepsDecimalValue(
+        baseAmount: String,
+        expected: String,
+    ) {
+        val item =
+            baseAmountItem("R26BK000001", "000")
+                .replace("\"bssamt\":\"1000000\"", "\"bssamt\":\"$baseAmount\"")
+
+        val result = parse(successPayload(item))
+
+        assertThat(result.failures).isEmpty()
+        assertThat(result.items.single().baseAmountSnapshot!!.baseAmount.toString()).isEqualTo(expected)
+    }
+
+    @Test
+    @DisplayName("기초금액 외 금액 칸(평가기준금액)은 소수가 오면 계속 실패한다")
+    fun parse_decimalEvaluationBaseAmount_returnsItemFailure() {
+        val item =
+            baseAmountItem("R26BK000001", "000")
+                .replace("\"bssamt\":\"1000000\"", "\"bssamt\":\"1000000\",\"evlBssAmt\":\"1.5\"")
+
+        val result = parse(successPayload(item))
+
+        assertThat(result.items).isEmpty()
+        assertThat(result.failures.single().errorCode).isEqualTo("INVALID_AMOUNT")
+        assertThat(result.failures.single().errorField).isEqualTo("evlBssAmt")
     }
 
     @ParameterizedTest

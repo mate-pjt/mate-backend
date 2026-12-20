@@ -342,6 +342,33 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     }
 
     @Test
+    @DisplayName("단가계약 물품의 소수 기초금액은 값 손실 없이 저장되고 공식 값으로 다시 읽힌다")
+    fun process_goodsDecimalBaseAmount_storesAndReadsExactValue() {
+        val bidNoticeId = insertBidNotice(bidType = BidType.GOODS)
+        insertInitialStates(bidNoticeId, BidType.GOODS)
+
+        ingestAndProcessGoodsWindow(
+            insertCollectionRun(),
+            goodsPayload(
+                classifiedItem("1", 1_000_000L).replace("\"bssamt\":\"1000000\"", "\"bssamt\":\"1578.86\""),
+                classifiedItem("2", 1_000_000L).replace("\"bssamt\":\"1000000\"", "\"bssamt\":\"12.345\""),
+                classifiedItem("3", 2_000_000L),
+            ),
+        )
+
+        assertThat(findActiveClassifications(bidNoticeId)).containsExactly("1", "2", "3")
+        assertThat(findClassificationAmountText(bidNoticeId, "1")).isEqualTo("1578.86")
+        assertThat(findClassificationAmountText(bidNoticeId, "2")).isEqualTo("12.345")
+        assertThat(findClassificationAmountText(bidNoticeId, "3")).isEqualTo("2000000")
+        val readBack =
+            officialValuePort
+                .lockValues(listOf(bidNoticeId))
+                .values
+                .associate { it.identity.bidClassificationNo to it.baseAmount.toString() }
+        assertThat(readBack).containsExactlyInAnyOrderEntriesOf(mapOf("1" to "1578.86", "2" to "12.345", "3" to "2000000"))
+    }
+
+    @Test
     @DisplayName("물품 WINDOW는 관찰하지 않은 기존 분류를 삭제하지 않는다")
     fun process_goodsWindow_preservesUnobservedClassification() {
         val firstRunId = insertCollectionRun()
@@ -1678,6 +1705,21 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
             WHERE bid_notice_id = ? AND scope = 'CLASSIFICATION' AND bid_classification_no = ?
             """.trimIndent(),
             Long::class.java,
+            bidNoticeId,
+            classificationNo,
+        )
+
+    private fun findClassificationAmountText(
+        bidNoticeId: Long,
+        classificationNo: String,
+    ): String? =
+        jdbcTemplate.queryForObject(
+            """
+            SELECT base_amount::text
+            FROM bid_notice_base_amounts
+            WHERE bid_notice_id = ? AND scope = 'CLASSIFICATION' AND bid_classification_no = ?
+            """.trimIndent(),
+            String::class.java,
             bidNoticeId,
             classificationNo,
         )
