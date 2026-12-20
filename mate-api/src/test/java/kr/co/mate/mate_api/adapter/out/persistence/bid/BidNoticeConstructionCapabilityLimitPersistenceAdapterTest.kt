@@ -143,6 +143,34 @@ class BidNoticeConstructionCapabilityLimitPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("한 원문 페이지의 공고가 100건을 넘어도 모든 공고의 제한을 교체한다")
+    fun replace_moreThanHundredNotices_replacesAll() {
+        val numbers = (1..150).map { "LIMIT-MANY-%03d".format(it) }
+        val target = industry("4989")
+        numbers.forEach(::insertNotice)
+
+        persistencePort.replaceAll(
+            insertSourcePayload("many"),
+            OffsetDateTime.parse("2026-08-15T10:00:00+09:00"),
+            numbers.mapIndexed { index, number ->
+                replacement(number, index, limit(1, 1, "토공사업", "4989", BigDecimal("100"), target))
+            },
+        )
+
+        assertThat(
+            jdbc.queryForObject(
+                """
+                SELECT COUNT(DISTINCT limits.bid_notice_id)
+                FROM bid_notice_construction_capability_limits limits
+                JOIN bid_notices notices ON notices.id=limits.bid_notice_id
+                WHERE notices.bid_ntce_no LIKE 'LIMIT-MANY-%' AND limits.deleted_at IS NULL
+                """.trimIndent(),
+                Int::class.java,
+            ),
+        ).isEqualTo(150)
+    }
+
+    @Test
     @DisplayName("중복 공고 key와 중복 group·sequence는 기존 current 변경 전에 거부한다")
     fun replace_invalidBatch_rejectsBeforeChangingCurrent() {
         val noticeId = insertNotice("LIMIT-INVALID")
