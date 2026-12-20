@@ -10,7 +10,9 @@ import org.mockito.Mockito.atLeast
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.timeout
 import org.mockito.Mockito.verify
+import org.springframework.boot.env.YamlPropertySourceLoader
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
+import org.springframework.core.io.FileSystemResource
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -45,9 +47,16 @@ class TestServerCompanyRegistrationWorkerRunnerTest {
     }
 
     @Test
-    fun `dev 기본값(false)인 Mac 개발 서버에서는 실행기를 만들지 않는다`() {
+    fun `application-dev 기본값으로 뜨는 Mac 개발 서버에서는 실행기를 만들지 않는다`() {
+        val devDefault =
+            YamlPropertySourceLoader()
+                .load("application-dev", FileSystemResource("src/main/resources/application-dev.yml"))
+                .single()
+                .getProperty("mate.runtime.company-registration-workers-enabled")
+        assertThat(devDefault).isEqualTo(false)
+
         runner
-            .withPropertyValues("mate.runtime.company-registration-workers-enabled=false")
+            .withPropertyValues("mate.runtime.company-registration-workers-enabled=$devDefault")
             .withInitializer { it.environment.setActiveProfiles("dev") }
             .run { assertThat(it).doesNotHaveBean(TestServerCompanyRegistrationWorkerRunner::class.java) }
     }
