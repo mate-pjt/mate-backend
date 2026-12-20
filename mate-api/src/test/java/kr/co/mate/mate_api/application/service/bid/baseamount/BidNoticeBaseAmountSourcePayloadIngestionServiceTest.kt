@@ -48,6 +48,7 @@ import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.springframework.context.ApplicationEventPublisher
+import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Clock
@@ -300,6 +301,22 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
 
         assertThat(sourcePayloadPort.findCalls).isZero()
         assertThat(eventPublisher.events).isEmpty()
+    }
+
+    @DisplayName("저장된 요청 파라미터와 숫자 표기만 다른 재전송은 같은 요청으로 보고 기존 결과를 반환한다")
+    @Test
+    fun ingest_duplicateWithEquivalentNumericRequestParams_returnsExistingResult() {
+        operationStatus = NaraCollectionRunOperationStatus.COMPLETED
+        processingJobPort.existingJob = jobResult(duplicate = true, status = NaraSourcePayloadJobStatus.PROCESSING)
+        sourcePayloadPort.foundResult = savedResult().copy(requestParams = jsonMapper.readTree("""{"pageNo":1,"numOfRows":100}"""))
+        val decimalMapper = JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build()
+
+        val result =
+            service.ingest(
+                windowCommand().copy(requestParams = decimalMapper.readTree("""{"pageNo":1.0,"numOfRows":1E2}""")),
+            )
+
+        assertThat(result.duplicate).isTrue()
     }
 
     @DisplayName("기존 Job과 연결된 원문이 없으면 비대칭 중복을 내부 오류로 거부한다")
