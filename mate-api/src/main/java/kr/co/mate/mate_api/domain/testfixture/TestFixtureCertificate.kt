@@ -36,11 +36,9 @@ data class TestFixtureCertificate(
         require(certificateId.matches(CERTIFICATE_ID)) { "Test fixture certificate ID must look like C01" }
         require(TestFixtureCompanyCatalog.find(businessNumber) != null) { "Test fixture certificate must use a test company number" }
     }
-
-    private companion object {
-        val CERTIFICATE_ID = Regex("^C[0-9]{2}$")
-    }
 }
+
+private val CERTIFICATE_ID = Regex("^C[0-9]{2}$")
 
 /** 가짜 증명서를 문자 판독했을 때 돌려줄 결과다. */
 sealed interface TestFixtureCertificateOcr {

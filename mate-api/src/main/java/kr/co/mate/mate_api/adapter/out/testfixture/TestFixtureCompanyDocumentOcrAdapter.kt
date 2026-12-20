@@ -91,12 +91,10 @@ class TestFixtureCompanyDocumentOcrAdapter(
 
     private fun sha256Hex(value: String): String =
         MessageDigest.getInstance("SHA-256").digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
-
-    private companion object {
-        /** 판독 결과 저장 기록에서 가짜 판독임을 알아볼 수 있는 엔진 이름 */
-        const val ENGINE = "mate-test-fixture"
-        const val PDF_CONTENT_TYPE = "application/pdf"
-        const val VERSION = "1"
-        val CONFIDENCE: BigDecimal = BigDecimal("0.99")
-    }
 }
+
+/** 판독 결과 저장 기록에서 가짜 판독임을 알아볼 수 있는 엔진 이름 */
+private const val ENGINE = "mate-test-fixture"
+private const val PDF_CONTENT_TYPE = "application/pdf"
+private const val VERSION = "1"
+private val CONFIDENCE: BigDecimal = BigDecimal("0.99")
