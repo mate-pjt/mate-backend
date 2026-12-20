@@ -70,6 +70,15 @@ class TestFixtureCompanyDocumentOcrAdapterTest {
     }
 
     @Test
+    fun `가짜 증명서를 다른 형식으로 선언해 올려도 감지한 파일 형식은 PDF다`() {
+        val command = command(TestFixtureCertificateCatalog.findById("C01")!!.sha256, contentType = "image/png")
+
+        val outcome = adapter.execute(command) as CompanyDocumentOcrExecutionOutcome.Succeeded
+
+        assertThat(outcome.detectedContentType).isEqualTo("application/pdf")
+    }
+
+    @Test
     fun `가짜 증명서가 아닌 파일은 실제 판독 client에 그대로 맡긴다`() {
         val command = command("a".repeat(64))
         val real =
@@ -84,17 +93,19 @@ class TestFixtureCompanyDocumentOcrAdapterTest {
         verify(delegate).execute(command)
     }
 
-    private fun command(sha256: String) =
-        CompanyDocumentOcrExecutionCommand(
-            ocrJobId = UUID.randomUUID(),
-            documentId = UUID.randomUUID(),
-            versionId = UUID.randomUUID(),
-            attempt = 1,
-            documentType = CompanyDocumentType.entries.first(),
-            downloadUrl = "https://storage.example.invalid/object",
-            sha256 = sha256,
-            contentType = "application/pdf",
-        )
+    private fun command(
+        sha256: String,
+        contentType: String = "application/pdf",
+    ) = CompanyDocumentOcrExecutionCommand(
+        ocrJobId = UUID.randomUUID(),
+        documentId = UUID.randomUUID(),
+        versionId = UUID.randomUUID(),
+        attempt = 1,
+        documentType = CompanyDocumentType.entries.first(),
+        downloadUrl = "https://storage.example.invalid/object",
+        sha256 = sha256,
+        contentType = contentType,
+    )
 
     private companion object {
         val CLOCK: Clock = Clock.fixed(Instant.parse("2026-12-20T16:00:00Z"), ZoneId.of("Asia/Seoul"))

@@ -52,7 +52,7 @@ class TestFixtureCompanyDocumentOcrAdapter(
      * 사업자등록증명 여섯 필드를 모두 읽은 성공 결과를 만든다.
      *
      * 발급일은 판독하는 날(주입된 Clock의 날짜)에 시나리오의 날짜 차이를 더해, 언제 시험해도 같은 발급일 판정이 나오게 한다.
-     * 실제 파일 형식 확인을 통과하도록 감지한 파일 형식은 업로드 때 선언한 형식을 그대로 쓴다.
+     * 가짜 증명서는 모두 PDF라 감지한 파일 형식은 PDF로 돌려준다. 다른 형식으로 선언해 올리면 실제와 같이 형식 불일치로 처리된다.
      */
     private fun succeeded(
         command: CompanyDocumentOcrExecutionCommand,
@@ -64,7 +64,7 @@ class TestFixtureCompanyDocumentOcrAdapter(
         val openingDate = ocr.openingDate.format(DateTimeFormatter.BASIC_ISO_DATE)
         return CompanyDocumentOcrExecutionOutcome.Succeeded(
             identity = identity,
-            detectedContentType = command.contentType,
+            detectedContentType = PDF_CONTENT_TYPE,
             pageCount = 1,
             engine = ENGINE,
             engineVersion = VERSION,
@@ -95,6 +95,7 @@ class TestFixtureCompanyDocumentOcrAdapter(
     private companion object {
         /** 판독 결과 저장 기록에서 가짜 판독임을 알아볼 수 있는 엔진 이름 */
         const val ENGINE = "mate-test-fixture"
+        const val PDF_CONTENT_TYPE = "application/pdf"
         const val VERSION = "1"
         val CONFIDENCE: BigDecimal = BigDecimal("0.99")
     }
