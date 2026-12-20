@@ -14,6 +14,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.jooq.DSLContext
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
@@ -129,6 +130,19 @@ class TestFixtureCompanyResetPersistenceAdapterTest {
                 createdAt = NOW,
             ),
         )
+    }
+
+    @Test
+    fun `외래키를 따라 실제 사업자번호 회사에 닿으면 아무것도 지우지 않고 멈춘다`() {
+        val owner = insertAccount("owner")
+        val fixtureUpload = upload(owner, C01_SHA256)
+        val realCompany = insertCompany(REAL_NUMBER)
+        verifyCompany(realCompany, fixtureUpload.versionId)
+
+        assertThrows<IllegalStateException> { reset() }
+
+        assertThat(count("SELECT count(*) FROM companies WHERE id = ?", realCompany)).isEqualTo(1)
+        assertThat(count("SELECT count(*) FROM company_documents WHERE id = ?", fixtureUpload.documentId)).isEqualTo(1)
     }
 
     /** 기존 판본을 복사해 해시만 바꾼 교체 후보 판본을 더한다. 교체 업로드 직후 승인 전 상태와 같다. */

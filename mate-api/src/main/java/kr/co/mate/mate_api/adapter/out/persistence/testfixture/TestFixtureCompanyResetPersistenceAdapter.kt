@@ -16,7 +16,8 @@ import org.springframework.stereotype.Component
  * 1. 동시에 들어온 초기화끼리는 트랜잭션 잠금(advisory lock)으로 한 번에 하나만 돈다.
  * 2. 출발점(가짜 증명서 서류, 테스트 번호의 회사·사업자 식별 정보) 행을 잠그며 찾는다.
  *    서류 교체 승인과 같은 순서(서류 → 회사 → 사업자)로 잠가 서로 기다리다 멈추지 않게 한다.
- *    실제 판본이 섞였거나 실제 회사에 연결된 서류는 출발점에서 뺀다.
+ *    가짜 증명서 판본이 있는 서류를 먼저 잠근 뒤, 잠근 상태에서 실제 판본이 섞였거나 실제 회사에 연결된 서류를 뺀다.
+ *    판본을 더하려면 서류 행을 참조 잠금해야 하므로, 잠근 뒤에 본 판본 목록은 이 트랜잭션이 끝날 때까지 바뀌지 않는다.
  * 3. 외래키 목록을 따라 그 행을 참조하는 자식 행을 잠그며 찾고, 더 이상 새 행이 없을 때까지 반복한다.
  * 4. 찾은 회사·사업자 식별 정보가 모두 테스트 번호인지 확인한다. 하나라도 아니면 아무것도 지우지 않고 실패한다.
  * 5. 찾은 행을 테이블마다 삭제하는 여러 삭제 구문을 WITH로 묶어 한 문장으로 실행한다.
@@ -50,7 +51,11 @@ class TestFixtureCompanyResetPersistenceAdapter(
         }
 
         // 가짜 증명서만 올린 서류와 테스트 번호의 회사·사업자 식별 정보에서 출발한다.
-        rootQueries(command).forEach { (table, sql, bindings) -> addTargets(table, lockRowIds(sql, *bindings)) }
+        val numbers = command.businessNumbers.toTypedArray()
+        val hashes = command.certificateSha256s.toTypedArray()
+        addTargets("company_documents", keepFixtureOnlyDocuments(lockRowIds(DOCUMENT_CANDIDATES, hashes), hashes, numbers))
+        addTargets("companies", lockRowIds(COMPANY_ROOTS, numbers))
+        addTargets("business_identities", lockRowIds(BUSINESS_IDENTITY_ROOTS, numbers))
 
         // 외래키를 따라 새로 찾은 행을 참조하는 자식 행을 끝까지 찾는다.
         while (pending.isNotEmpty()) {
@@ -62,7 +67,7 @@ class TestFixtureCompanyResetPersistenceAdapter(
 
         val deletable = targets.filterValues { it.isNotEmpty() }
         if (deletable.isEmpty()) return TestFixtureCompanyResetOutcome(emptyMap())
-        requireOnlyFixtureBusinesses(deletable, command.businessNumbers.toTypedArray())
+        requireOnlyFixtureBusinesses(deletable, numbers)
         return TestFixtureCompanyResetOutcome(deleteInOneStatement(deletable))
     }
 
@@ -95,34 +100,25 @@ class TestFixtureCompanyResetPersistenceAdapter(
                 )
             }
 
-    /** 초기화 출발점이 되는 행을 찾는 조건이다. 서류 교체 승인과 같은 순서로 잠그도록 서류부터 둔다. */
-    private fun rootQueries(command: TestFixtureCompanyResetCommand): List<Triple<String, String, Array<Array<String>>>> {
-        val numbers = command.businessNumbers.toTypedArray()
-        val hashes = command.certificateSha256s.toTypedArray()
-        return listOf(
-            Triple(
-                "company_documents",
+    /** 잠근 서류 중 모든 판본이 가짜 증명서이고, 회사가 없거나 테스트 회사에 연결된 서류만 남긴다. */
+    private fun keepFixtureOnlyDocuments(
+        lockedRowIds: List<String>,
+        hashes: Array<String>,
+        numbers: Array<String>,
+    ): List<String> {
+        if (lockedRowIds.isEmpty()) return emptyList()
+        return dsl
+            .fetch(
                 """
                 SELECT CAST(t.ctid AS text) FROM company_documents t
-                WHERE EXISTS (SELECT 1 FROM company_document_versions v WHERE v.document_id = t.id AND v.sha256 = ANY(?))
+                WHERE t.ctid = ANY(CAST(? AS tid[]))
                   AND NOT EXISTS (SELECT 1 FROM company_document_versions v WHERE v.document_id = t.id AND v.sha256 <> ALL(?))
                   AND (t.company_id IS NULL OR t.company_id IN (SELECT c.id FROM companies c WHERE c.business_number = ANY(?)))
-                ORDER BY t.ctid
-                FOR UPDATE OF t
                 """.trimIndent(),
-                arrayOf(hashes, hashes, numbers),
-            ),
-            Triple(
-                "companies",
-                "SELECT CAST(t.ctid AS text) FROM companies t WHERE t.business_number = ANY(?) ORDER BY t.ctid FOR UPDATE",
-                arrayOf(numbers),
-            ),
-            Triple(
-                "business_identities",
-                "SELECT CAST(t.ctid AS text) FROM business_identities t WHERE t.business_number = ANY(?) ORDER BY t.ctid FOR UPDATE",
-                arrayOf(numbers),
-            ),
-        )
+                lockedRowIds.toTypedArray(),
+                hashes,
+                numbers,
+            ).map { it.get(0, String::class.java) }
     }
 
     private fun lockRowIds(
@@ -192,28 +188,41 @@ class TestFixtureCompanyResetPersistenceAdapter(
         val parentTable: String,
         val parentColumns: List<String>,
     )
-
-    private companion object {
-        const val RESET_LOCK_KEY = "mate-test-fixture-company-reset"
-
-        /** 지우기 전에 사업자번호가 모두 테스트 번호인지 확인하는 테이블이다. */
-        val BUSINESS_TABLES = listOf("companies", "business_identities")
-
-        /** 테스트 데이터와 함께 지워지면 안 되는 테이블. 여기에 닿으면 외래키 구조가 바뀐 것이므로 초기화를 멈춘다. */
-        val PROTECTED_TABLES =
-            setOf(
-                "accounts",
-                "admin_accounts",
-                "industries",
-                "regions",
-                "bid_notices",
-                "procurement_company_report_snapshots",
-                "procurement_company_report_companies",
-            )
-    }
 }
 
 private val IDENTIFIER = Regex("^[a-z_][a-z0-9_]*$")
 
 /** 외래키 목록에서 읽은 테이블·컬럼 이름을 SQL에 넣기 전에 소문자 밑줄 이름인지 확인한다. */
 private fun String.identifier(): String = also { require(IDENTIFIER.matches(it)) { "Unexpected database identifier" } }
+
+private const val RESET_LOCK_KEY = "mate-test-fixture-company-reset"
+
+/** 가짜 증명서 판본이 하나라도 있는 서류. 잠근 뒤 [TestFixtureCompanyResetPersistenceAdapter]가 실제 데이터가 섞인 서류를 뺀다. */
+private val DOCUMENT_CANDIDATES =
+    """
+    SELECT CAST(t.ctid AS text) FROM company_documents t
+    WHERE EXISTS (SELECT 1 FROM company_document_versions v WHERE v.document_id = t.id AND v.sha256 = ANY(?))
+    ORDER BY t.ctid
+    FOR UPDATE OF t
+    """.trimIndent()
+
+private const val COMPANY_ROOTS =
+    "SELECT CAST(t.ctid AS text) FROM companies t WHERE t.business_number = ANY(?) ORDER BY t.ctid FOR UPDATE"
+
+private const val BUSINESS_IDENTITY_ROOTS =
+    "SELECT CAST(t.ctid AS text) FROM business_identities t WHERE t.business_number = ANY(?) ORDER BY t.ctid FOR UPDATE"
+
+/** 지우기 전에 사업자번호가 모두 테스트 번호인지 확인하는 테이블이다. */
+private val BUSINESS_TABLES = listOf("companies", "business_identities")
+
+/** 테스트 데이터와 함께 지워지면 안 되는 테이블. 여기에 닿으면 외래키 구조가 바뀐 것이므로 초기화를 멈춘다. */
+private val PROTECTED_TABLES =
+    setOf(
+        "accounts",
+        "admin_accounts",
+        "industries",
+        "regions",
+        "bid_notices",
+        "procurement_company_report_snapshots",
+        "procurement_company_report_companies",
+    )
