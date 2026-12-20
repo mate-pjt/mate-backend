@@ -31,14 +31,12 @@ data class TestFixtureCompany(
         require(businessNumber.matches(BUSINESS_NUMBER)) { "Test fixture business number must contain ten digits" }
         require(businessNumber.startsWith(RESERVED_TAX_OFFICE_CODE)) { "Test fixture business number must use reserved tax office code" }
     }
-
-    private companion object {
-        val BUSINESS_NUMBER = Regex("^[0-9]{10}$")
-
-        /** 실제로 배정되지 않는 세무서 코드라 실제 사업자번호와 겹치지 않는다. */
-        const val RESERVED_TAX_OFFICE_CODE = "000"
-    }
 }
+
+private val BUSINESS_NUMBER = Regex("^[0-9]{10}$")
+
+/** 실제로 배정되지 않는 세무서 코드라 실제 사업자번호와 겹치지 않는다. */
+private const val RESERVED_TAX_OFFICE_CODE = "000"
 
 /**
  * 국세청 사업자 상태 조회가 돌려줄 결과다.
