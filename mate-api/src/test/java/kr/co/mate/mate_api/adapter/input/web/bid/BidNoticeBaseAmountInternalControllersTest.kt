@@ -88,10 +88,10 @@ class BidNoticeBaseAmountInternalControllersTest {
         assertThat(request.requestParams.path("pageNo").intValue()).isEqualTo(1)
     }
 
-    @DisplayName("원문 접수 요청은 DB 숫자에 담을 수 없는 자릿수의 따옴표 없는 숫자를 잘못된 요청으로 거절한다")
+    @DisplayName("원문 접수 요청은 저장 뒤 다시 읽을 수 없는 자릿수의 따옴표 없는 숫자를 잘못된 요청으로 거절한다")
     @Test
     fun ingestRequest_numberBeyondPostgresNumeric_rejectsAsInvalidInput() {
-        listOf("1E-20000", "1E200000").forEach { number ->
+        listOf("1E-20000", "1E200000", "1E2147483647", "1E-1000").forEach { number ->
             val body =
                 """
                 {
