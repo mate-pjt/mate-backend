@@ -155,22 +155,40 @@ class TestFixtureCompanyResetPersistenceAdapterTest {
         val owner = insertAccount("owner")
         val fixtureUpload = upload(owner, C01_SHA256)
         val inserted = CountDownLatch(1)
-        val writer =
-            Executors.newSingleThreadExecutor().submit {
-                TransactionTemplate(transactionManager).executeWithoutResult {
-                    // 판본을 더하면 외래키 검사 때문에 서류 행을 참조 잠금하고, 커밋 전까지 초기화의 서류 잠금을 막는다.
-                    addReplacementVersion(fixtureUpload, REAL_SHA256)
-                    inserted.countDown()
-                    Thread.sleep(1_500)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val writer =
+                executor.submit {
+                    TransactionTemplate(transactionManager).executeWithoutResult {
+                        // 판본을 더하면 외래키 검사 때문에 서류 행을 참조 잠금하고, 커밋 전까지 초기화의 서류 잠금을 막는다.
+                        addReplacementVersion(fixtureUpload, REAL_SHA256)
+                        inserted.countDown()
+                        awaitResetBlockedOnLock()
+                    }
                 }
-            }
-        assertThat(inserted.await(10, TimeUnit.SECONDS)).isTrue()
+            assertThat(inserted.await(10, TimeUnit.SECONDS)).isTrue()
 
-        val outcome = reset()
-        writer.get(10, TimeUnit.SECONDS)
+            val outcome = reset()
+            writer.get(20, TimeUnit.SECONDS)
 
-        assertThat(outcome.deletedRowsByTable).doesNotContainKey("company_documents")
-        assertThat(count("SELECT count(*) FROM company_document_versions WHERE document_id = ?", fixtureUpload.documentId)).isEqualTo(2)
+            assertThat(outcome.deletedRowsByTable).doesNotContainKey("company_documents")
+            assertThat(count("SELECT count(*) FROM company_document_versions WHERE document_id = ?", fixtureUpload.documentId))
+                .isEqualTo(2)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    /** 다른 연결이 행 잠금을 기다리는 상태가 될 때까지 최대 10초 기다린다. 초기화가 서류 잠금에서 막힌 것을 확인한다. */
+    private fun awaitResetBlockedOnLock() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (System.nanoTime() < deadline) {
+            // pg_stat_activity는 트랜잭션 안에서 처음 본 값으로 고정되므로, 매번 새로 읽히는 잠금 목록을 본다.
+            val waiting = count("SELECT count(*) FROM pg_locks WHERE NOT granted AND pid <> pg_backend_pid()")
+            if (waiting > 0) return
+            Thread.sleep(50)
+        }
+        error("Reset did not wait for the document lock")
     }
 
     /** 기존 판본을 복사해 해시만 바꾼 교체 후보 판본을 더한다. 교체 업로드 직후 승인 전 상태와 같다. */
