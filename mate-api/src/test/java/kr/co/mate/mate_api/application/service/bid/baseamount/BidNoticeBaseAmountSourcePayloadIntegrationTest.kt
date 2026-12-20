@@ -1223,6 +1223,43 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     }
 
     @Test
+    @DisplayName("마감일이 없는 공고의 A값 적용 여부 미확인·보완 필요 상태도 개찰일이 기간을 넘기면 재확인을 끝내고, 기간 안이면 그대로 둔다")
+    fun findTargets_withoutBidEndDate_expiresPendingAValueByOpenDate() {
+        val unknownExpired = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-01T10:00:00+09:00"), "010")
+        val reconciliationExpired = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-01T10:00:00+09:00"), "011")
+        val unknownInGrace = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-20T10:00:00+09:00"), "012")
+        mapOf(
+            unknownExpired to "APPLICABILITY_UNKNOWN",
+            reconciliationExpired to "RECONCILIATION_REQUIRED",
+            unknownInGrace to "APPLICABILITY_UNKNOWN",
+        ).forEach { (bidNoticeId, aStatus) ->
+            insertInitialStates(bidNoticeId)
+            // 기초금액 재확인은 이미 끝났고 A값만 남은 상태를 만든다.
+            jdbcTemplate.update(
+                "UPDATE bid_notice_base_amount_collection_states SET publication_status = 'RECHECK_EXHAUSTED', next_check_at = NULL WHERE bid_notice_id = ?",
+                bidNoticeId,
+            )
+            jdbcTemplate.update(
+                "UPDATE bid_notice_a_values SET acquisition_status = ?, next_check_at = ? WHERE bid_notice_id = ?",
+                aStatus,
+                SAVED_AT,
+                bidNoticeId,
+            )
+        }
+
+        collectionTargetPort.refreshLockAndFindTargets(
+            BidNoticeBaseAmountCollectionTargetReadQuery(
+                currentAt = OffsetDateTime.parse("2026-08-01T00:00:00+09:00"),
+                limit = 100,
+            ),
+        )
+
+        assertThat(findAStatus(unknownExpired)).isEqualTo("RECHECK_EXHAUSTED")
+        assertThat(findAStatus(reconciliationExpired)).isEqualTo("RECHECK_EXHAUSTED")
+        assertThat(findAStatus(unknownInGrace)).isEqualTo("APPLICABILITY_UNKNOWN")
+    }
+
+    @Test
     @DisplayName("기술 상태와 처리 중인 단건 Job이 있는 공고는 빼고, 끝난 Job만 있는 공고는 기초금액 재확인 대상으로 고른다")
     fun findTargets_excludesTechnicalHoldAndNonTerminalSingleJob() {
         val plain = insertDueNotice("000")
