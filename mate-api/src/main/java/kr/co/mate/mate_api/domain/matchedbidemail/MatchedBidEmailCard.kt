@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.domain.matchedbidemail
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import java.math.BigDecimal
 import java.time.Instant
 
 /** 조회 당시 공고 표시 값과 실제로 조건을 통과한 분류들을 보존하는 이메일 카드다. 원문 URL은 보관하지 않는다. */
@@ -29,7 +30,7 @@ data class MatchedBidEmailCard(
 /** 조건을 독립적으로 통과한 표시 행이다. 분류 미확인 또는 공사는 번호 null을 보존하며 가짜 번호를 만들지 않는다. */
 data class MatchedBidEmailClassification(
     val bidClsfcNo: String?,
-    val baseAmount: Long?,
+    val baseAmount: BigDecimal?,
 )
 
 /** 공고별 독립 조회 행을 카드로 묶는다. 같은 제목이라도 다른 공고 ID면 별도 카드다. */

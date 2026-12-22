@@ -159,7 +159,7 @@ class BidNoticeQueryControllerTest {
     }
 
     @Test
-    @DisplayName("분류 행 목록 조건과 현재 행 정보를 HTTP 계약으로 전달한다")
+    @DisplayName("분류 행 목록 조건과 현재 행 정보를 HTTP 계약으로 전달하고 소수 기초금액은 숫자 그대로 응답한다")
     fun getBidNotices_activeView_passesTypedFiltersAndReturnsRow() {
         var capturedQuery: BidNoticeListQuery? = null
         doAnswer { invocation ->
@@ -173,7 +173,7 @@ class BidNoticeQueryControllerTest {
                                     kind = BidNoticeListRowKind.CLASSIFICATION,
                                     bidClsfcNo = "2",
                                     knownClassificationCount = 3,
-                                    baseAmount = Money.wons(12_000L),
+                                    baseAmount = BigDecimal("1578.86"),
                                 ),
                         ),
                     ),
@@ -200,7 +200,7 @@ class BidNoticeQueryControllerTest {
             .andExpect(jsonPath("$.data.items[0].row.kind").value("CLASSIFICATION"))
             .andExpect(jsonPath("$.data.items[0].row.bidClsfcNo").value("2"))
             .andExpect(jsonPath("$.data.items[0].row.knownClassificationCount").value(3))
-            .andExpect(jsonPath("$.data.items[0].row.baseAmount").value(12_000))
+            .andExpect(jsonPath("$.data.items[0].row.baseAmount").value(1578.86))
 
         val query = requireNotNull(capturedQuery)
         assertThat(query.view).isEqualTo(BidNoticeListView.ALL)
@@ -239,7 +239,7 @@ class BidNoticeQueryControllerTest {
                 items =
                     listOf(
                         summaryResult(
-                            row = BidNoticeListRowResult(BidNoticeListRowKind.CLASSIFICATION, "2", 2, Money.wons(10_000L)),
+                            row = BidNoticeListRowResult(BidNoticeListRowKind.CLASSIFICATION, "2", 2, 10_000L.toBigDecimal()),
                             resultSummary =
                                 BidNoticeResultSummaryResult(
                                     bidResultId = 91L,
@@ -782,7 +782,7 @@ class BidNoticeQueryControllerTest {
         openAt: LocalDateTime? = LocalDateTime.of(2026, 7, 1, 11, 0),
         budgetAmount: Money? = Money.wons(83_100_000L),
         estimatedPrice: Money? = Money.wons(80_900_909L),
-        basePrice: Money? = null,
+        basePrice: BigDecimal? = null,
         lowerBoundRate: BigDecimal? = BigDecimal("87.745"),
         row: BidNoticeListRowResult? = null,
         resultSummary: BidNoticeResultSummaryResult? = null,

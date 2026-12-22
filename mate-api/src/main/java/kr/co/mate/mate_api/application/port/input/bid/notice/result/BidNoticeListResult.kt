@@ -62,7 +62,8 @@ data class BidNoticeSummaryResult(
     val openAt: LocalDateTime?,
     val budgetAmount: Money?,
     val estimatedPrice: Money?,
-    val basePrice: Money?,
+    /** 기초금액(원). 단가계약은 소수일 수 있어 원 단위 정수만 받는 Money 대신 BigDecimal로 둔다. */
+    val basePrice: BigDecimal?,
     val baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus,
     val baseAmountCollectionState: BidNoticeSectionCollectionState? = null,
     val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
@@ -85,7 +86,8 @@ data class BidNoticeListRowResult(
     val kind: BidNoticeListRowKind,
     val bidClsfcNo: String?,
     val knownClassificationCount: Int,
-    val baseAmount: Money?,
+    /** 기초금액(원). 단가계약은 소수일 수 있어 원 단위 정수만 받는 Money 대신 BigDecimal로 둔다. */
+    val baseAmount: BigDecimal?,
 )
 
 /** 목록 카드가 공고 전체를 나타내는지, 공고 안의 개별 분류를 나타내는지 구분한다. */

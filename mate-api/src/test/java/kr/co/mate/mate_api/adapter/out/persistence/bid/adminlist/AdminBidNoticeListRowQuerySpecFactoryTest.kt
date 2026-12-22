@@ -19,6 +19,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.jooq.impl.DSL
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -51,7 +52,7 @@ class AdminBidNoticeListRowQuerySpecFactoryTest {
             bidClsfcNo = DSL.field(DSL.name("admin_rows", "bid_clsfc_no"), String::class.java),
             observedAt = DSL.field(DSL.name("admin_rows", "observed_at"), OffsetDateTime::class.java),
             knownClassificationCount = DSL.field(DSL.name("admin_rows", "known_count"), Int::class.java),
-            baseAmount = DSL.field(DSL.name("admin_rows", "base_amount"), Long::class.java),
+            baseAmount = DSL.field(DSL.name("admin_rows", "base_amount"), BigDecimal::class.java),
         )
 
     @Test

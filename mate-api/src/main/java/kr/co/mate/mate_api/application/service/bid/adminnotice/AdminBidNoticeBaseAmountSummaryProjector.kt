@@ -47,7 +47,8 @@ class AdminBidNoticeBaseAmountSummaryProjector {
         if (facts.providedValueCount > 0 && (facts.minBaseAmount == null || facts.maxBaseAmount == null)) {
             consistencyError("값이 있는 관리자 summary의 기초금액 범위가 없습니다. bidNoticeId=${facts.bidNoticeId}")
         }
-        if (facts.providedValueCount == 1 && facts.minBaseAmount != facts.maxBaseAmount) {
+        // 소수 기초금액은 자릿수만 다를 수 있어 숫자 크기로 비교한다. 위 검사로 값이 있으면 min/max는 null이 아니다.
+        if (facts.providedValueCount == 1 && checkNotNull(facts.minBaseAmount).compareTo(checkNotNull(facts.maxBaseAmount)) != 0) {
             consistencyError("단일 관리자 기초금액 summary의 min/max가 다릅니다. bidNoticeId=${facts.bidNoticeId}")
         }
     }

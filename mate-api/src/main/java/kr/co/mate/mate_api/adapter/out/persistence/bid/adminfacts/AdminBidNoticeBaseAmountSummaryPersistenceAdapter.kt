@@ -18,6 +18,7 @@ import org.jooq.Field
 import org.jooq.Record
 import org.jooq.Table
 import org.springframework.stereotype.Repository
+import java.math.BigDecimal
 
 /** page 공고 ID 집합의 공식 값·complete snapshot·분류 catalog 요약을 set-based로 읽는다. */
 @Repository
@@ -150,8 +151,8 @@ internal class AdminBidNoticeBaseAmountSummaryPersistenceAdapter(
 
     private data class AmountFacts(
         val count: Int,
-        val min: Long?,
-        val max: Long?,
+        val min: BigDecimal?,
+        val max: BigDecimal?,
     ) {
         companion object {
             val EMPTY = AmountFacts(0, null, null)
