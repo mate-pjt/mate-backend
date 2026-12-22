@@ -191,9 +191,9 @@ class BidNoticeQueryPersistenceAdapterTest {
             .extracting<Int> { it.knownClassificationCount }
             .containsOnly(3)
         assertThat(firstPage.items.map { it.baseAmount })
-            .containsExactly(321L, null, null, 100L)
+            .containsExactly(321L.toBigDecimal(), null, null, 100L.toBigDecimal())
         assertThat(secondPage.items.map { it.baseAmount })
-            .containsExactly(200L, null)
+            .containsExactly(200L.toBigDecimal(), null)
         assertThat(secondPage.items.first().observedAt)
             .isEqualTo(closeAt("2026-06-18T10:00:00+09:00"))
         assertThat(firstPage.items).allSatisfy { row ->
@@ -250,7 +250,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         val row = second.items.single()
         assertThat(row.bidClsfcNo).isEqualTo("3")
         assertThat(row.knownClassificationCount).isEqualTo(3)
-        assertThat(row.baseAmount).isEqualTo(300L)
+        assertThat(row.baseAmount).isEqualTo(300L.toBigDecimal())
     }
 
     @Test
@@ -310,11 +310,11 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(second.items.map { it.notice.id to it.bidClsfcNo })
             .containsExactly(4L to "2", 4L to "10")
         assertThat(first.items.map { it.knownClassificationCount }).containsExactly(0, 1, 1, 3)
-        assertThat(first.items[1].baseAmount).isEqualTo(500L)
+        assertThat(first.items[1].baseAmount).isEqualTo(500L.toBigDecimal())
         val selected = baseAmountSectionQuery.get(BidNoticeBaseAmountSectionQuery(2L, "0"))
         assertThat(selected.items.single().bidClsfcNo).isEqualTo("0")
-        assertThat(selected.items.single().baseAmount).isEqualTo(500L)
-        assertThat(second.items.map { it.baseAmount }).containsExactly(200L, 1_000L)
+        assertThat(selected.items.single().baseAmount).isEqualTo(500L.toBigDecimal())
+        assertThat(second.items.map { it.baseAmount }).containsExactly(200L.toBigDecimal(), 1_000L.toBigDecimal())
         assertThat(listOf(first.totalElements, second.totalElements, empty.totalElements)).containsOnly(6L)
         assertThat(empty.items).isEmpty()
         assertThat(admin.totalElements).isEqualTo(7)
@@ -783,6 +783,27 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("관리자 행 BASE_PRICE 범위는 소수 기초금액을 정수 경계와 그대로 비교한다")
+    fun findAdminRowPage_basePriceRange_comparesDecimalAmounts() {
+        insertNotice(id = 1L, bidNtceNo = "DECIMAL", bidType = BidType.GOODS)
+        insertClassificationBaseAmountsByIdentity(
+            1L,
+            "DECIMAL",
+            "00",
+            "1" to BigDecimal("99.9999"),
+            "2" to BigDecimal("100.0001"),
+            "3" to BigDecimal("199.9999"),
+            "4" to BigDecimal("200.0001"),
+        )
+
+        val result = adminBidNoticeListRowQueryPort.findPage(adminRowPageQuery(amountMin = 100L, amountMax = 200L))
+
+        assertThat(result.items.map { it.bidClsfcNo to it.baseAmount })
+            .containsExactly("2" to BigDecimal("100.0001"), "3" to BigDecimal("199.9999"))
+        assertThat(result.totalElements).isEqualTo(2)
+    }
+
+    @Test
     @DisplayName("관리자 행 BASE_PRICE 0원 경계는 null sibling과 구분해 값으로 필터한다")
     fun findAdminRowPage_zeroBasePrice_isProvidedRangeValue() {
         insertNotice(id = 1L, bidNtceNo = "ZERO-AMOUNT", bidType = BidType.GOODS)
@@ -800,7 +821,7 @@ class BidNoticeQueryPersistenceAdapterTest {
                 adminRowPageQuery(amountMin = 0L, amountMax = 0L),
             )
 
-        assertThat(result.items.map { it.bidClsfcNo to it.baseAmount }).containsExactly("1" to 0L)
+        assertThat(result.items.map { it.bidClsfcNo to it.baseAmount }).containsExactly("1" to 0L.toBigDecimal())
         assertThat(result.totalElements).isEqualTo(1)
     }
 
@@ -2210,8 +2231,8 @@ class BidNoticeQueryPersistenceAdapterTest {
 
         assertThat(multi.knownClassificationCount).isEqualTo(2)
         assertThat(multi.providedValueCount).isEqualTo(2)
-        assertThat(multi.minBaseAmount).isEqualTo(100L)
-        assertThat(multi.maxBaseAmount).isEqualTo(1_000L)
+        assertThat(multi.minBaseAmount).isEqualTo(100L.toBigDecimal())
+        assertThat(multi.maxBaseAmount).isEqualTo(1_000L.toBigDecimal())
         assertThat(multi.lastCompleteSnapshotAt).isNotNull()
         assertThat(empty.knownClassificationCount).isZero()
         assertThat(empty.providedValueCount).isZero()
@@ -2270,7 +2291,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         assertThat(detail.orderingRegionName).isEqualTo("대전광역시")
         assertThat(detail.amountMetadata.budgetAmount?.longValue()).isEqualTo(83_100_000L)
         assertThat(detail.amountMetadata.estimatedPrice?.longValue()).isEqualTo(80_900_909L)
-        assertThat(detail.basePrice?.longValue()).isEqualTo(80_900_909L)
+        assertThat(detail.basePrice).isEqualTo(80_900_909L.toBigDecimal())
         assertThat(detail.contractMethod).isEqualTo(ContractMethod.LIMITED)
         assertThat(detail.successfulBidMethod).isEqualTo("적격심사")
         assertThat(detail.lowerBoundRate).isEqualByComparingTo("87.745")
@@ -2869,7 +2890,7 @@ class BidNoticeQueryPersistenceAdapterTest {
         bidNoticeId: Long,
         bidNtceNo: String,
         bidNtceOrd: String,
-        vararg amounts: Pair<String, Long>,
+        vararg amounts: Pair<String, Number>,
     ) {
         val payloadId = insertBaseAmountSourcePayload(bidNoticeId, bidNtceNo, bidNtceOrd)
         amounts.forEachIndexed { index, (identity, amount) ->

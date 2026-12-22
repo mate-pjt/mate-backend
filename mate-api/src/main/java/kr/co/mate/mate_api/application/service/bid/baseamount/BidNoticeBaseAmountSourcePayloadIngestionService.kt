@@ -30,6 +30,7 @@ import kr.co.mate.mate_api.global.exception.NaraSourcePayloadErrorCode
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import tools.jackson.databind.JsonNode
 import java.time.Clock
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -262,7 +263,7 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
             saved.requestedBidNtceNo != command.requestedBidNtceNo ||
             saved.requestedBidNtceOrd != command.requestedBidNtceOrd ||
             saved.manualCollectionRequestId != command.manualCollectionRequestId ||
-            saved.requestParams != command.requestParams ||
+            !saved.requestParams.sameJsonValue(command.requestParams) ||
             saved.itemCount != job.itemCount
         ) {
             consistencyError("기초금액 Job과 원문 연결이 일치하지 않습니다. jobId=${job.jobId}, sourcePayloadId=${saved.id}")
@@ -373,3 +374,20 @@ class BidNoticeBaseAmountSourcePayloadIngestionService(
 
     private fun consistencyError(message: String): Nothing = throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
 }
+
+/**
+ * 저장된 요청 파라미터와 새 요청을 숫자 표기와 무관하게 같은 값인지 비교한다.
+ * JSONB에서 돌려받은 100(정수)과 요청의 1E2·100.0(소수)처럼 같은 수가 서로 다른 노드 타입으로 읽혀도 같다고 본다.
+ */
+private fun JsonNode.sameJsonValue(other: JsonNode): Boolean = equals(NUMERIC_VALUE_COMPARATOR, other)
+
+private val NUMERIC_VALUE_COMPARATOR =
+    Comparator<JsonNode> { left, right ->
+        if (left.isNumber && right.isNumber) {
+            left.decimalValue().compareTo(right.decimalValue())
+        } else if (left == right) {
+            0
+        } else {
+            1
+        }
+    }

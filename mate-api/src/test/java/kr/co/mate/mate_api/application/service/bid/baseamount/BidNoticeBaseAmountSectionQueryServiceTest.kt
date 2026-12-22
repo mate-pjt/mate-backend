@@ -27,7 +27,7 @@ class BidNoticeBaseAmountSectionQueryServiceTest {
 
         assertThat(result.items).hasSize(1)
         assertThat(result.items.single().bidClsfcNo).isNull()
-        assertThat(result.items.single().baseAmount).isEqualTo(3_322_297L)
+        assertThat(result.items.single().baseAmount).isEqualTo(3_322_297L.toBigDecimal())
         assertThat(result.items.single().availability).isEqualTo(BidNoticeValueAvailability.PROVIDED)
         assertThat(result.classificationCatalogAvailability).isEqualTo(BidNoticeValueAvailability.NOT_APPLICABLE)
     }
@@ -166,7 +166,7 @@ class BidNoticeBaseAmountSectionQueryServiceTest {
     ) = BidNoticeBaseAmountSectionReadModel.Value(
         scope = scope,
         bidClsfcNo = bidClsfcNo,
-        baseAmount = 3_322_297L,
+        baseAmount = 3_322_297L.toBigDecimal(),
         evaluationBaseAmount = null,
         pureConstructionCost = null,
         availableAmount = null,

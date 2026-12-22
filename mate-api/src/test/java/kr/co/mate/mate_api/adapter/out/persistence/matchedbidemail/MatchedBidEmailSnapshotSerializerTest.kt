@@ -11,6 +11,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.json.JsonMapper
+import java.math.BigDecimal
 
 class MatchedBidEmailSnapshotSerializerTest {
     private val serializer = MatchedBidEmailSnapshotSerializer(JsonMapper.builder().build())
@@ -65,8 +66,27 @@ class MatchedBidEmailSnapshotSerializerTest {
     }
 
     @Test
+    fun `단가계약 소수 기초금액은 저장한 숫자 그대로 다시 읽고 숫자 문자열은 거부한다`() {
+        val card =
+            MatchedBidEmailCard(
+                1,
+                "공고",
+                BidType.GOODS,
+                null,
+                null,
+                100,
+                listOf(MatchedBidEmailClassification("1", BigDecimal("1578.86")), MatchedBidEmailClassification("2", 2_000.toBigDecimal())),
+            )
+        val json = serializer.writeCard(card)
+
+        assertThat(serializer.readCard(json).classifications.map { it.baseAmount?.toPlainString() }).containsExactly("1578.86", "2000")
+        assertThrows<MateException> { serializer.readCard(json.replace("\"baseAmount\":1578.86", "\"baseAmount\":\"1578.86\"")) }
+    }
+
+    @Test
     fun `카드의 분류 중복과 잘못된 정수 및 배열 타입은 거부한다`() {
-        val card = MatchedBidEmailCard(1, "공고", BidType.GOODS, null, null, 100, listOf(MatchedBidEmailClassification("1", 100)))
+        val card =
+            MatchedBidEmailCard(1, "공고", BidType.GOODS, null, null, 100, listOf(MatchedBidEmailClassification("1", 100.toBigDecimal())))
         val json = serializer.writeCard(card)
         assertThrows<MateException> { serializer.readCard(json.replace("\"bidNoticeId\":1", "\"bidNoticeId\":\"1\"")) }
         assertThrows<MateException> {

@@ -171,7 +171,7 @@ class AdminBidNoticeQueryControllerTest {
                 .andExpect(jsonPath("$.data.items[1].row.kind").value("CLASSIFICATION"))
                 .andExpect(jsonPath("$.data.items[1].row.knownClassificationCount").value(1))
                 .andExpect(jsonPath("$.data.items[1].row.observedAt").value("2026-08-13T09:00:00+09:00"))
-                .andExpect(jsonPath("$.data.items[1].row.baseAmount").value(8_700_000))
+                .andExpect(jsonPath("$.data.items[1].row.baseAmount").value(8700000.5))
                 .andExpect(jsonPath("$.data.items[1].row.baseAmountAvailability").value("PROVIDED"))
                 .andExpect(jsonPath("$.data.items[2].row.bidClsfcNo").value("1"))
                 .andExpect(jsonPath("$.data.items[3].row.bidClsfcNo").value("2"))
@@ -375,7 +375,7 @@ class AdminBidNoticeQueryControllerTest {
                             "7",
                             1,
                             FROZEN_OBSERVED_AT,
-                            8_700_000L,
+                            BigDecimal("8700000.5"),
                             BidNoticeValueAvailability.PROVIDED,
                         ),
                     ),
@@ -400,7 +400,7 @@ class AdminBidNoticeQueryControllerTest {
                 bidClsfcNo,
                 3,
                 FROZEN_OBSERVED_AT,
-                baseAmount,
+                baseAmount.toBigDecimal(),
                 BidNoticeValueAvailability.PROVIDED,
             ),
         )
@@ -435,8 +435,8 @@ class AdminBidNoticeQueryControllerTest {
                 scope = BidNoticeBaseAmountScope.CLASSIFICATION,
                 knownClassificationCount = row.knownClassificationCount,
                 providedValueCount = if (row.knownClassificationCount == 0) 0 else row.knownClassificationCount,
-                minBaseAmount = if (row.knownClassificationCount == 3) 8_800_000L else row.baseAmount,
-                maxBaseAmount = if (row.knownClassificationCount == 3) 9_000_000L else row.baseAmount,
+                minBaseAmount = if (row.knownClassificationCount == 3) 8_800_000L.toBigDecimal() else row.baseAmount,
+                maxBaseAmount = if (row.knownClassificationCount == 3) 9_000_000L.toBigDecimal() else row.baseAmount,
                 singleBaseAmount = row.baseAmount.takeIf { row.knownClassificationCount == 1 },
                 lastCompleteSnapshotAt = FROZEN_OBSERVED_AT,
                 classificationCatalogAvailability =

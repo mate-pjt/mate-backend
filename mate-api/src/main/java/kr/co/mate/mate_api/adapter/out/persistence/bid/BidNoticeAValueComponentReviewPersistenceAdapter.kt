@@ -31,6 +31,7 @@ import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import org.jooq.impl.DSL.row
 import org.springframework.stereotype.Repository
+import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
 import java.time.OffsetDateTime
@@ -40,7 +41,8 @@ import java.time.OffsetDateTime
 class BidNoticeAValueComponentReviewPersistenceAdapter(
     private val dsl: DSLContext,
 ) : BidNoticeAValueComponentReviewPort {
-    private val jsonMapper = JsonMapper.builder().build()
+    // 단가계약 소수 기초금액(bssamt)이 따옴표 없는 숫자로 저장돼 있어도 double로 거치지 않고 그대로 읽는다.
+    private val jsonMapper = JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build()
 
     override fun findReviewTargets(limit: Int): List<BidNoticeAValueComponentReviewResult> =
         dsl

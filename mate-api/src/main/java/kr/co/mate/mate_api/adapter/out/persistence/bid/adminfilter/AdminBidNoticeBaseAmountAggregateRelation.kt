@@ -17,6 +17,7 @@ import org.jooq.Record
 import org.jooq.Table
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
+import java.math.BigDecimal
 
 /** 관리자 BASE_PRICE 필터·정렬을 위한 공고별 active 공식 값 집계를 만든다. */
 @Component
@@ -103,11 +104,14 @@ class AdminBidNoticeBaseAmountAggregateRelation(
                     .and(BID_NOTICE_BASE_AMOUNTS.BID_CLASSIFICATION_NO.isNotNull),
             )
 
-    /** min/max가 아니라 각 active 값이 요청 범위에 직접 포함되는지를 집계한다. */
+    /**
+     * min/max가 아니라 각 active 값이 요청 범위에 직접 포함되는지를 집계한다.
+     * 요청 범위는 원 단위 정수이고 저장 기초금액은 소수일 수 있어 같은 숫자 타입으로 바꿔 비교한다.
+     */
     private fun requestedRange(query: AdminBidNoticeListQuery): Condition {
         var condition: Condition = DSL.noCondition()
-        query.amountMin?.let { condition = condition.and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT.ge(it)) }
-        query.amountMax?.let { condition = condition.and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT.le(it)) }
+        query.amountMin?.let { condition = condition.and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT.ge(BigDecimal.valueOf(it))) }
+        query.amountMax?.let { condition = condition.and(BID_NOTICE_BASE_AMOUNTS.BASE_AMOUNT.le(BigDecimal.valueOf(it))) }
         return condition
     }
 
@@ -128,8 +132,8 @@ class AdminBidNoticeBaseAmountAggregateRelation(
                 bidNoticeId = requiredField(table, BID_NOTICE_ID, Long::class.java),
                 rawValueCount = requiredField(table, RAW_VALUE_COUNT, Int::class.java),
                 canonicalValueCount = requiredField(table, CANONICAL_VALUE_COUNT, Int::class.java),
-                minBaseAmount = nullableField(table, MIN_BASE_AMOUNT, Long::class.java),
-                maxBaseAmount = nullableField(table, MAX_BASE_AMOUNT, Long::class.java),
+                minBaseAmount = nullableField(table, MIN_BASE_AMOUNT, BigDecimal::class.java),
+                maxBaseAmount = nullableField(table, MAX_BASE_AMOUNT, BigDecimal::class.java),
                 matchesRequestedRange = requiredField(table, MATCHES_REQUESTED_RANGE, Boolean::class.java),
             )
 
@@ -153,8 +157,8 @@ data class AdminBidNoticeBaseAmountAggregate(
     val bidNoticeId: Field<Long>,
     val rawValueCount: Field<Int>,
     val canonicalValueCount: Field<Int>,
-    val minBaseAmount: Field<Long?>,
-    val maxBaseAmount: Field<Long?>,
+    val minBaseAmount: Field<BigDecimal?>,
+    val maxBaseAmount: Field<BigDecimal?>,
     val matchesRequestedRange: Field<Boolean>,
 ) {
     companion object

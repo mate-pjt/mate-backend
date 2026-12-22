@@ -6,6 +6,7 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.matchedbidemail.MatchedBidEmailCard
 import org.springframework.core.io.ClassPathResource
 import org.springframework.stereotype.Component
+import java.math.BigDecimal
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.text.NumberFormat
@@ -157,7 +158,15 @@ class MatchedBidEmailRenderer {
     /** 저장 금액을 변경하지 않고 원 단위 자리 구분만 적용한다. null은 0원이 아니라 미확인이다. */
     private fun money(value: Long?): String = value?.let { "${NumberFormat.getIntegerInstance(Locale.KOREA).format(it)}원" } ?: "미확인"
 
+    /** 단가계약 소수 기초금액은 반올림하지 않고 저장된 소수 자릿수(최대 넷째 자리)까지 자리 구분해 보인다. null은 미확인이다. */
+    private fun money(value: BigDecimal?): String =
+        value?.let {
+            val format = NumberFormat.getNumberInstance(Locale.KOREA).apply { maximumFractionDigits = MAX_BASE_AMOUNT_FRACTION_DIGITS }
+            "${format.format(it)}원"
+        } ?: "미확인"
+
     companion object {
+        private const val MAX_BASE_AMOUNT_FRACTION_DIGITS = 4
         private const val GUIDE = "이 메일은 메이트 자동조건(업종/지역/키워드 등)에 따라 생성되었습니다."
         private val BANNER = InlinePng("mate-bid-banner", ClassPathResource("mail/matched-bid-banner.png"))
         private val DELIVERY_DATE = DateTimeFormatter.ofPattern("yy년M월d일", Locale.KOREA)

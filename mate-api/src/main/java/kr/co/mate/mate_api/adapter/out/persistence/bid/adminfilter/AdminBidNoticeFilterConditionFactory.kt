@@ -41,6 +41,7 @@ import org.jooq.Field
 import org.jooq.SortField
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.OffsetDateTime
 
@@ -61,7 +62,7 @@ class AdminBidNoticeFilterConditionFactory(
     internal fun conditionForRow(
         query: AdminBidNoticeListQuery,
         evaluatedAt: OffsetDateTime,
-        rowBaseAmount: Field<Long?>,
+        rowBaseAmount: Field<BigDecimal?>,
     ): Condition = condition(query, evaluatedAt, rowQuerySource(query, rowBaseAmount))
 
     /** 관리자 조건 의미는 공유하고 기초금액 해석만 공고 aggregate 또는 현재 행 source로 전환한다. */
@@ -111,7 +112,7 @@ class AdminBidNoticeFilterConditionFactory(
     /** 관리자 표시 행 정렬에서 BASE_PRICE 주 정렬을 현재 행 값으로 전환한다. */
     internal fun sortFieldsForRow(
         query: AdminBidNoticeListQuery,
-        rowBaseAmount: Field<Long?>,
+        rowBaseAmount: Field<BigDecimal?>,
     ): List<SortField<*>> = sortFields(query, rowQuerySource(query, rowBaseAmount))
 
     /** 선택 금액 source로 주 정렬을 만들고 모든 관리자 정렬에 공고 ID tie-break를 보존한다. */
@@ -127,7 +128,7 @@ class AdminBidNoticeFilterConditionFactory(
             AdminBidNoticeListSort.UPDATED_DESC ->
                 listOf(BID_NOTICES.UPDATED_AT.desc().nullsLast(), BID_NOTICES.ID.asc())
             AdminBidNoticeListSort.AMOUNT_DESC ->
-                listOf(amountField(query.amountType, baseAmountSource).desc().nullsLast(), BID_NOTICES.ID.asc())
+                listOf(amountSortField(query.amountType, baseAmountSource).desc().nullsLast(), BID_NOTICES.ID.asc())
         }
 
     private fun scheduleCondition(
@@ -205,7 +206,7 @@ class AdminBidNoticeFilterConditionFactory(
             }
             return condition
         }
-        val field = amountField(query.amountType, baseAmountSource)
+        val field = noticeAmountField(query.amountType)
         var condition: Condition = DSL.noCondition()
         query.amountMin?.let { condition = condition.and(field.ge(it)) }
         query.amountMax?.let { condition = condition.and(field.le(it)) }
@@ -215,14 +216,23 @@ class AdminBidNoticeFilterConditionFactory(
         return condition
     }
 
-    private fun amountField(
+    /** 금액 내림차순 정렬 기준이다. 기초금액은 소수일 수 있어 공고 금액(정수) 칸과 타입이 달라 따로 고른다. */
+    private fun amountSortField(
         type: AdminBidNoticeAmountType,
         baseAmountSource: BaseAmountQuerySource?,
-    ): Field<Long?> =
+    ): Field<*> =
+        if (type == AdminBidNoticeAmountType.BASE_PRICE) {
+            requireBaseAmountSource(baseAmountSource).value
+        } else {
+            noticeAmountField(type)
+        }
+
+    /** 공고 본문에 원 단위 정수로 저장된 배정예산·추정가격 칸을 고른다. 기초금액은 query source가 따로 처리한다. */
+    private fun noticeAmountField(type: AdminBidNoticeAmountType): Field<Long?> =
         when (type) {
             AdminBidNoticeAmountType.BUDGET -> BID_NOTICES.BUDGET_AMOUNT
             AdminBidNoticeAmountType.ESTIMATED_PRICE -> BID_NOTICES.ESTIMATED_PRICE
-            AdminBidNoticeAmountType.BASE_PRICE -> requireBaseAmountSource(baseAmountSource).value
+            AdminBidNoticeAmountType.BASE_PRICE -> error("기초금액 조건은 기초금액 query source로 처리해야 합니다.")
         }
 
     private fun baseAmountStatusCondition(statuses: Set<BidNoticeBaseAmountPublicationStatus>): Condition {
@@ -344,17 +354,18 @@ class AdminBidNoticeFilterConditionFactory(
     /** 현재 행 값에 존재하는 min/max만 결합해 nullable 경계를 안전하게 만든다. */
     private fun rowQuerySource(
         query: AdminBidNoticeListQuery,
-        rowBaseAmount: Field<Long?>,
+        rowBaseAmount: Field<BigDecimal?>,
     ): BaseAmountQuerySource {
+        // 요청 범위는 원 단위 정수이고 행 기초금액은 소수일 수 있어 같은 숫자 타입으로 바꿔 비교한다.
         var requestedRange: Condition = DSL.noCondition()
-        query.amountMin?.let { requestedRange = requestedRange.and(rowBaseAmount.ge(it)) }
-        query.amountMax?.let { requestedRange = requestedRange.and(rowBaseAmount.le(it)) }
+        query.amountMin?.let { requestedRange = requestedRange.and(rowBaseAmount.ge(BigDecimal.valueOf(it))) }
+        query.amountMax?.let { requestedRange = requestedRange.and(rowBaseAmount.le(BigDecimal.valueOf(it))) }
         return BaseAmountQuerySource(rowBaseAmount, requestedRange)
     }
 
     /** 관리자 조건이 조회 경로와 무관하게 사용하는 기초금액 값과 요청 범위 context다. */
     private data class BaseAmountQuerySource(
-        val value: Field<Long?>,
+        val value: Field<BigDecimal?>,
         val matchesRequestedRange: Condition,
     )
 

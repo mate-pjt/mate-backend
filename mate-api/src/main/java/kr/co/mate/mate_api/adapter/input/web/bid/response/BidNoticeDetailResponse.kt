@@ -110,7 +110,7 @@ data class BidNoticeDetailResponse(
         @field:Schema(description = "예정가격 결정방법")
         val priceDecisionMethod: String?,
         @field:Schema(description = "기초금액", example = "null")
-        val basePrice: Long?,
+        val basePrice: BigDecimal?,
         @field:Schema(description = "기초금액 공개 상태", example = "UNCHECKED")
         val baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus,
         val baseAmountCollectionState: BidNoticeSectionCollectionState,

@@ -38,8 +38,8 @@ class AdminBidNoticeListManagementProjectorTest {
         assertThat(result.scope).isEqualTo(BidNoticeBaseAmountScope.CLASSIFICATION)
         assertThat(result.knownClassificationCount).isEqualTo(2)
         assertThat(result.providedValueCount).isEqualTo(1)
-        assertThat(result.minBaseAmount).isEqualTo(100L)
-        assertThat(result.maxBaseAmount).isEqualTo(100L)
+        assertThat(result.minBaseAmount).isEqualTo(100L.toBigDecimal())
+        assertThat(result.maxBaseAmount).isEqualTo(100L.toBigDecimal())
         assertThat(result.classificationCatalogAvailability).isEqualTo(BidNoticeValueAvailability.PROVIDED)
         assertThat(result.displayState.baseAmount.status).isEqualTo(BidNoticeSectionCollectionStatus.SUCCEEDED)
         assertThat(result.displayState.baseAmount.freshness).isEqualTo(BidNoticeSectionFreshness.CURRENT)
@@ -84,7 +84,7 @@ class AdminBidNoticeListManagementProjectorTest {
 
         val result = projector.project(failedFacts, summary())
 
-        assertThat(result.singleBaseAmount).isEqualTo(100L)
+        assertThat(result.singleBaseAmount).isEqualTo(100L.toBigDecimal())
         assertThat(result.displayState.baseAmount.status).isEqualTo(BidNoticeSectionCollectionStatus.FAILED)
         assertThat(result.displayState.baseAmount.reasonCode)
             .isEqualTo(BidNoticeSectionCollectionReasonCode.SOURCE_PROCESSING_FAILED)
@@ -108,7 +108,7 @@ class AdminBidNoticeListManagementProjectorTest {
         val result = projector.project(partiallyFailedFacts, summary())
 
         assertThat(result.knownClassificationCount).isEqualTo(2)
-        assertThat(result.singleBaseAmount).isEqualTo(100L)
+        assertThat(result.singleBaseAmount).isEqualTo(100L.toBigDecimal())
         assertThat(result.displayState.baseAmount.status).isEqualTo(BidNoticeSectionCollectionStatus.PARTIALLY_FAILED)
         assertThat(result.displayState.baseAmount.reasonCode)
             .isEqualTo(BidNoticeSectionCollectionReasonCode.ITEM_PROCESSING_PARTIALLY_FAILED)
@@ -120,9 +120,9 @@ class AdminBidNoticeListManagementProjectorTest {
             scope = BidNoticeBaseAmountScope.CLASSIFICATION,
             knownClassificationCount = 2,
             providedValueCount = 1,
-            minBaseAmount = 100L,
-            maxBaseAmount = 100L,
-            singleBaseAmount = 100L,
+            minBaseAmount = 100L.toBigDecimal(),
+            maxBaseAmount = 100L.toBigDecimal(),
+            singleBaseAmount = 100L.toBigDecimal(),
             lastCompleteSnapshotAt = AT.minusDays(1),
             classificationCatalogAvailability = BidNoticeValueAvailability.PROVIDED,
         )

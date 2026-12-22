@@ -210,17 +210,25 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
     /** 기초금액은 현재 분류 행, 추정가격은 공고 값을 사용한다. */
     internal fun amountCondition(
         query: PublicBidNoticeListRowPageQuery,
-        rowBaseAmount: Field<Long?>,
+        rowBaseAmount: Field<BigDecimal?>,
+    ): Condition =
+        when (query.amountType) {
+            // 기초금액은 소수일 수 있어 원 단위 정수 범위를 같은 숫자 타입으로 바꿔 비교한다.
+            PersonalBidNoticeAmountType.BASE_PRICE ->
+                amountRange(rowBaseAmount, query.amountMin?.let(BigDecimal::valueOf), query.amountMax?.let(BigDecimal::valueOf))
+            PersonalBidNoticeAmountType.ESTIMATED_PRICE -> amountRange(BID_NOTICES.ESTIMATED_PRICE, query.amountMin, query.amountMax)
+            null -> DSL.noCondition()
+        }
+
+    /** 하한·상한 중 주어진 쪽만 포함 경계(이상·이하)로 조건에 더한다. 둘 다 없으면 조건을 걸지 않는다. */
+    private fun <T> amountRange(
+        field: Field<T>,
+        min: T?,
+        max: T?,
     ): Condition {
-        val field =
-            when (query.amountType) {
-                PersonalBidNoticeAmountType.BASE_PRICE -> rowBaseAmount
-                PersonalBidNoticeAmountType.ESTIMATED_PRICE -> BID_NOTICES.ESTIMATED_PRICE
-                null -> return DSL.noCondition()
-            }
         var condition: Condition = DSL.noCondition()
-        query.amountMin?.let { condition = condition.and(field.ge(it)) }
-        query.amountMax?.let { condition = condition.and(field.le(it)) }
+        min?.let { condition = condition.and(field.ge(it)) }
+        max?.let { condition = condition.and(field.le(it)) }
         return condition
     }
 

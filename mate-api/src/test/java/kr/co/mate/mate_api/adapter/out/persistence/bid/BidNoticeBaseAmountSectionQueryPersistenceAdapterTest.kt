@@ -40,7 +40,7 @@ class BidNoticeBaseAmountSectionQueryPersistenceAdapterTest {
         assertThat(readModel.collectionState.lastCompleteSourcePayloadId).isEqualTo(fixture.completePayloadId)
         assertThat(readModel.values.map { it.scope }).containsOnly("CLASSIFICATION")
         assertThat(readModel.values.map { it.bidClsfcNo }).containsExactly("2", "10")
-        assertThat(readModel.values.map { it.baseAmount }).containsExactly(200L, 1_000L)
+        assertThat(readModel.values.map { it.baseAmount }).containsExactly(200L.toBigDecimal(), 1_000L.toBigDecimal())
         assertThat(readModel.values.map { it.bidClsfcNo }).doesNotContain("99")
         assertThat(readModel.collectionFacts.requestExists).isTrue()
         assertThat(readModel.collectionFacts.operationStatus?.name).isEqualTo("FAILED")
