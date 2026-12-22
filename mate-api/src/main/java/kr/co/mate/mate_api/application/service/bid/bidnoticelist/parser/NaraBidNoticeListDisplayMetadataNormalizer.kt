@@ -137,7 +137,7 @@ class NaraBidNoticeListDisplayMetadataNormalizer {
         if (node.isMissingNode || node.isNull || !node.isString) {
             return TextResult.Failure(field, "필수 문자열 필드가 없거나 타입이 올바르지 않습니다. field=$field")
         }
-        val value = node.stringValue().trim()
+        val value = node.stringValue().normalizeNaraText()
         if (value.isEmpty() || value.length > maxLength || value.any(Char::isISOControl)) {
             return TextResult.Failure(field, "필수 문자열 필드가 허용 범위를 벗어났습니다. field=$field")
         }

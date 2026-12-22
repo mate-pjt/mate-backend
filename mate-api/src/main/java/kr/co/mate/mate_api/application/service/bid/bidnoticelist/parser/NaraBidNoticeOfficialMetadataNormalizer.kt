@@ -45,10 +45,10 @@ class NaraBidNoticeOfficialMetadataNormalizer {
             }
         }
 
-        val referenceNumber = item.optionalText(REFERENCE_NUMBER, 105).value()
+        val referenceNumber = item.displayOnlyText(REFERENCE_NUMBER, 105).value()
         val priceDecisionMethod = item.optionalText(PRICE_DECISION_METHOD, 20).value()
         val successfulBidStandard = item.optionalText(SUCCESSFUL_BID_STANDARD, 500).value()
-        val creditorName = item.optionalText(CREDITOR_NAME, 200).value()
+        val creditorName = item.displayOnlyText(CREDITOR_NAME, 200).value()
         val methodCode = item.optionalText(JOINT_SUPPLY_METHOD_CODE, 15).value()
         val methodName = item.optionalText(JOINT_SUPPLY_METHOD_NAME, 50).value()
         val receiptMethod = item.optionalText(AGREEMENT_RECEIPT_METHOD, 500).value()
@@ -87,12 +87,27 @@ class NaraBidNoticeOfficialMetadataNormalizer {
         val node = path(field)
         if (node.isMissingNode || node.isNull) return FieldResult.Success(null)
         if (!node.isString) return FieldResult.Failure(field, "선택 문자열 필드 타입이 올바르지 않습니다.")
-        val value = node.stringValue().trim().ifEmpty { return FieldResult.Success(null) }
-        if (value.length > maxLength || value.any(Char::isISOControl)) {
+        val value = node.stringValue().normalizeNaraText().ifEmpty { return FieldResult.Success(null) }
+        if (!value.fitsStorage(maxLength)) {
             return FieldResult.Failure(field, "선택 문자열 필드가 허용 범위를 벗어났습니다.")
         }
         return FieldResult.Success(value)
     }
+
+    /**
+     * 화면에 보여 주기만 하는 선택 문자열을 읽는다. 저장할 수 없는 값이면 그 칸만 비워 공고 자체는 저장되게 한다.
+     * 잘라서 저장하면 틀린 참조번호나 이름이 보이므로 자르지 않는다. 원래 값은 원문 JSON에 남는다.
+     */
+    private fun JsonNode.displayOnlyText(
+        field: String,
+        maxLength: Int,
+    ): FieldResult<String?> {
+        val node = path(field)
+        if (node.isString && !node.stringValue().normalizeNaraText().fitsStorage(maxLength)) return FieldResult.Success(null)
+        return optionalText(field, maxLength)
+    }
+
+    private fun String.fitsStorage(maxLength: Int): Boolean = length <= maxLength && none(Char::isISOControl)
 
     private fun JsonNode.optionalYesNo(field: String): FieldResult<Boolean?> {
         val text =
