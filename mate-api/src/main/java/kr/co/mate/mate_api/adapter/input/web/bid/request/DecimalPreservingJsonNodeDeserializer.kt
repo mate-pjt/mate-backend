@@ -43,7 +43,7 @@ class DecimalPreservingJsonNodeDeserializer : ValueDeserializer<JsonNode>() {
         const val MAX_PLAIN_DIGITS = 998L
 
         // 요청 본문 중간의 payload 칸만 읽으므로, 값 뒤에 남은 바깥 객체 토큰을 오류로 보지 않게 한다.
-        val DECIMAL_MAPPER: JsonMapper =
+        private val DECIMAL_MAPPER: JsonMapper =
             JsonMapper
                 .builder()
                 .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)

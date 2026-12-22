@@ -319,6 +319,21 @@ class BidNoticeBaseAmountSourcePayloadIngestionServiceTest {
         assertThat(result.duplicate).isTrue()
     }
 
+    @DisplayName("숫자가 아닌 요청 파라미터는 값이 같을 때만 같은 요청으로 보고, 다르면 거부한다")
+    @Test
+    fun ingest_duplicateWithTextRequestParam_comparesExactValue() {
+        operationStatus = NaraCollectionRunOperationStatus.COMPLETED
+        processingJobPort.existingJob = jobResult(duplicate = true, status = NaraSourcePayloadJobStatus.PROCESSING)
+        sourcePayloadPort.foundResult =
+            savedResult().copy(requestParams = jsonMapper.readTree("""{"pageNo":1,"inqryBgnDt":"202607250000"}"""))
+
+        val sameText = windowCommand().copy(requestParams = jsonMapper.readTree("""{"pageNo":1.0,"inqryBgnDt":"202607250000"}"""))
+        val otherText = windowCommand().copy(requestParams = jsonMapper.readTree("""{"pageNo":1.0,"inqryBgnDt":"202607260000"}"""))
+
+        assertThat(service.ingest(sameText).duplicate).isTrue()
+        assertError(GlobalErrorCode.INTERNAL_SERVER_ERROR) { service.ingest(otherText) }
+    }
+
     @DisplayName("기존 Job과 연결된 원문이 없으면 비대칭 중복을 내부 오류로 거부한다")
     @Test
     fun ingest_existingJobWithoutPayload_rejectsBrokenInvariant() {
