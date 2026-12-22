@@ -13,6 +13,7 @@ import org.jooq.Record
 import org.jooq.Table
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Component
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 
 /** 공고의 확인된 분류를 목록에서 사용할 한 행씩 펼친다. */
@@ -63,7 +64,7 @@ class BidNoticeClassificationRowSource internal constructor(
             bidClsfcNo = nullableField(table, BID_CLSFC_NO, String::class.java),
             observedAt = nullableField(table, OBSERVED_AT, OffsetDateTime::class.java),
             knownClassificationCount = requiredField(table, KNOWN_CLASSIFICATION_COUNT, Int::class.java),
-            baseAmount = nullableField(table, BASE_AMOUNT, Long::class.java),
+            baseAmount = nullableField(table, BASE_AMOUNT, BigDecimal::class.java),
         )
     }
 
@@ -132,5 +133,5 @@ internal data class BidNoticeClassificationRows(
     val bidClsfcNo: Field<String?>,
     val observedAt: Field<OffsetDateTime?>,
     val knownClassificationCount: Field<Int>,
-    val baseAmount: Field<Long?>,
+    val baseAmount: Field<BigDecimal?>,
 )

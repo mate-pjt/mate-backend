@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.port.out.bid.adminnotice.baseamount
 
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 
 /** 관리자 공고 목록의 기초금액·분류 catalog 요약 facts를 page 단위로 조회한다. */
@@ -15,8 +16,8 @@ data class AdminBidNoticeBaseAmountSummaryFacts(
     val bidType: BidType,
     val knownClassificationCount: Int,
     val providedValueCount: Int,
-    val minBaseAmount: Long?,
-    val maxBaseAmount: Long?,
+    val minBaseAmount: BigDecimal?,
+    val maxBaseAmount: BigDecimal?,
     val lastCompleteSnapshotAt: OffsetDateTime?,
     val lastCompleteSourcePayloadId: Long?,
 )

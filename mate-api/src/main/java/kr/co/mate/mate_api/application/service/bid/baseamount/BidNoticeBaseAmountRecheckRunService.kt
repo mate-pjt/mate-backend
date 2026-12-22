@@ -50,7 +50,7 @@ class BidNoticeBaseAmountRecheckRunService(
             AppLog.warn(
                 log,
                 "BASE_AMOUNT_RECHECK_MISSING_BID_END_DATE",
-                "마감일이 없어 기초금액 재확인 대상에서 제외한 활성 공고가 있습니다. " +
+                "마감일과 개찰일이 모두 없어 기초금액 재확인을 끝낼 수 없는 활성 공고가 있습니다. " +
                     "missingCount=${selection.missingBidEndDateCount}",
             )
         }

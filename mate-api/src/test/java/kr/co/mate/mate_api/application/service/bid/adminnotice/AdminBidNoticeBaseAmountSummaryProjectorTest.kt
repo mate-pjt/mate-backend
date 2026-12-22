@@ -23,8 +23,8 @@ class AdminBidNoticeBaseAmountSummaryProjectorTest {
                     bidType = BidType.GOODS,
                     knownClassificationCount = 3,
                     providedValueCount = 2,
-                    minBaseAmount = 100L,
-                    maxBaseAmount = 1_000L,
+                    minBaseAmount = 100L.toBigDecimal(),
+                    maxBaseAmount = 1_000L.toBigDecimal(),
                     lastCompleteSnapshotAt = AT,
                     lastCompleteSourcePayloadId = 10L,
                 ),
@@ -33,8 +33,8 @@ class AdminBidNoticeBaseAmountSummaryProjectorTest {
         assertThat(result.scope).isEqualTo(BidNoticeBaseAmountScope.CLASSIFICATION)
         assertThat(result.knownClassificationCount).isEqualTo(3)
         assertThat(result.providedValueCount).isEqualTo(2)
-        assertThat(result.minBaseAmount).isEqualTo(100L)
-        assertThat(result.maxBaseAmount).isEqualTo(1_000L)
+        assertThat(result.minBaseAmount).isEqualTo(100L.toBigDecimal())
+        assertThat(result.maxBaseAmount).isEqualTo(1_000L.toBigDecimal())
         assertThat(result.singleBaseAmount).isNull()
         assertThat(result.classificationCatalogAvailability).isEqualTo(BidNoticeValueAvailability.PROVIDED)
     }
@@ -53,7 +53,7 @@ class AdminBidNoticeBaseAmountSummaryProjectorTest {
             )
 
         assertThat(result.scope).isEqualTo(BidNoticeBaseAmountScope.NOTICE)
-        assertThat(result.singleBaseAmount).isEqualTo(100L)
+        assertThat(result.singleBaseAmount).isEqualTo(100L.toBigDecimal())
         assertThat(result.classificationCatalogAvailability).isEqualTo(BidNoticeValueAvailability.NOT_APPLICABLE)
     }
 
@@ -86,8 +86,8 @@ class AdminBidNoticeBaseAmountSummaryProjectorTest {
         bidType = bidType,
         knownClassificationCount = knownClassificationCount,
         providedValueCount = providedValueCount,
-        minBaseAmount = minBaseAmount,
-        maxBaseAmount = maxBaseAmount,
+        minBaseAmount = minBaseAmount?.toBigDecimal(),
+        maxBaseAmount = maxBaseAmount?.toBigDecimal(),
         lastCompleteSnapshotAt = AT,
         lastCompleteSourcePayloadId = 10L,
     )

@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.application.port.out.bid.adminnotice.list
 import kr.co.mate.mate_api.application.port.input.bid.adminnotice.list.AdminBidNoticeListQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.query.BidNoticePageQuery
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeSummaryReadModel
+import java.math.BigDecimal
 import java.time.OffsetDateTime
 
 /** 관리자 공고 목록을 실제 표시 행 단위로 조회하는 persistence port다. */
@@ -37,5 +38,5 @@ data class AdminBidNoticeListRowReadModel(
     val bidClsfcNo: String?,
     val observedAt: OffsetDateTime?,
     val knownClassificationCount: Int,
-    val baseAmount: Long?,
+    val baseAmount: BigDecimal?,
 )

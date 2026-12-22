@@ -54,6 +54,7 @@ import org.jooq.Record
 import org.jooq.Table
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -294,7 +295,7 @@ class BidNoticeQueryPersistenceAdapter(
         totalElements: Long,
         number: Field<String?>,
         knownCount: Field<Int>,
-        amount: Field<Long?>,
+        amount: Field<BigDecimal?>,
         latestResultRows: PublicBidNoticeLatestResultRows?,
     ): PublicBidNoticeListRowPageReadModel {
         val summaryByNoticeId = enrichSummaryRows(rows, query.noticeQuery, includeNoticeResultSummary = false)

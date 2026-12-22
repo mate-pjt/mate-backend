@@ -19,10 +19,13 @@ import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
+import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.time.OffsetDateTime
 
 class BidNoticeBaseAmountInternalControllersTest {
@@ -50,6 +53,63 @@ class BidNoticeBaseAmountInternalControllersTest {
         assertThat(requireNotNull(captured).requestedBidNtceNo).isNull()
         assertThat(requireNotNull(captured).businessType).isEqualTo(BidType.CONSTRUCTION)
         assertThat(requireNotNull(captured).payloadJson).isEqualTo(request.payload)
+    }
+
+    @DisplayName("원문 접수 요청은 따옴표 없는 소수 기초금액을 double로 거치지 않고 BigDecimal 그대로 읽는다")
+    @Test
+    fun ingestRequest_unquotedDecimalPayload_keepsExactDecimal() {
+        val body =
+            """
+            {
+              "requestKey":"$REQUEST_KEY",
+              "collectionRunId":700,
+              "collectionOperation":"BASE_AMOUNT",
+              "sourceOperation":"BASE_AMOUNT",
+              "requestScope":"WINDOW",
+              "fetchedAt":"2026-07-25T10:00:00Z",
+              "payload":{"response":{"body":{"items":{"item":{"bssamt":9007199254740992.5,"small":0.0001}}}}},
+              "requestParams":{"pageNo":1,"ratio":0.1}
+            }
+            """.trimIndent()
+
+        val request = jacksonObjectMapper().readValue(body, BidNoticeBaseAmountSourcePayloadIngestRequest::class.java)
+
+        val item =
+            request.payload
+                .path("response")
+                .path("body")
+                .path("items")
+                .path("item")
+        assertThat(item.path("bssamt").isBigDecimal).isTrue()
+        assertThat(item.path("bssamt").decimalValue().toPlainString()).isEqualTo("9007199254740992.5")
+        assertThat(item.path("small").decimalValue().toPlainString()).isEqualTo("0.0001")
+        // payload 뒤 필드도 이어서 읽히고, 요청 파라미터도 저장 원문과 같은 BigDecimal 형식으로 읽힌다.
+        assertThat(request.requestParams.path("ratio").isBigDecimal).isTrue()
+        assertThat(request.requestParams.path("pageNo").intValue()).isEqualTo(1)
+    }
+
+    @DisplayName("원문 접수 요청은 저장 뒤 다시 읽을 수 없는 자릿수의 따옴표 없는 숫자를 잘못된 요청으로 거절한다")
+    @Test
+    fun ingestRequest_numberBeyondPostgresNumeric_rejectsAsInvalidInput() {
+        listOf("1E-20000", "1E200000", "1E2147483647", "1E-1000").forEach { number ->
+            val body =
+                """
+                {
+                  "requestKey":"$REQUEST_KEY",
+                  "collectionRunId":700,
+                  "collectionOperation":"BASE_AMOUNT",
+                  "sourceOperation":"BASE_AMOUNT",
+                  "requestScope":"WINDOW",
+                  "requestParams":{"pageNo":1},
+                  "fetchedAt":"2026-07-25T10:00:00Z",
+                  "payload":{"response":{"body":{"items":{"item":{"bssamt":$number}}}}}
+                }
+                """.trimIndent()
+
+            assertThatThrownBy { jacksonObjectMapper().readValue(body, BidNoticeBaseAmountSourcePayloadIngestRequest::class.java) }
+                .describedAs(number)
+                .isInstanceOf(MismatchedInputException::class.java)
+        }
     }
 
     @DisplayName("정의 검토 controller는 조회, 승인, 거절, 재처리 retry를 각 use case에 전달한다")

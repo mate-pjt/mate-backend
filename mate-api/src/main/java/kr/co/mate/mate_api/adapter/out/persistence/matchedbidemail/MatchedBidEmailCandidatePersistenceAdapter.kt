@@ -18,6 +18,7 @@ import org.jooq.Select
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import java.math.BigDecimal
 import java.time.ZoneOffset
 
 /** 기존 분류 구성과 목록 조건을 그대로 사용하되 회차가 지정한 공고의 이메일 표시 값만 읽는다. */
@@ -43,7 +44,7 @@ class MatchedBidEmailCandidatePersistenceAdapter(
                         MatchedBidEmailClassification(
                             row.get("email_classification", String::class.java),
                             // 미확인 금액과 실제 0원은 다르므로 값이 없으면 null을 유지한다.
-                            row.get("email_base_amount", Long::class.javaObjectType),
+                            row.get("email_base_amount", BigDecimal::class.java),
                         ),
                     ),
             )

@@ -8,7 +8,8 @@ data class BidNoticeBaseAmountOfficialValue(
     val id: Long,
     val bidNoticeId: Long,
     val identity: BidNoticeBaseAmountIdentity,
-    val baseAmount: Long,
+    /** 기초금액(원). 단가계약 물품·용역은 소수(최대 넷째 자리)일 수 있다. */
+    val baseAmount: BigDecimal,
     val evaluationBaseAmount: Long?,
     val pureConstructionCost: Long?,
     val availableAmount: Long?,

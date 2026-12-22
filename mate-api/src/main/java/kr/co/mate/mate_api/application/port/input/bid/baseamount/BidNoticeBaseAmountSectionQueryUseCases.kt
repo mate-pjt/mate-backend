@@ -44,7 +44,7 @@ data class BidNoticeBaseAmountSectionResult(
         val bidClsfcNo: String?,
         val observedAt: OffsetDateTime?,
         val availability: BidNoticeValueAvailability,
-        val baseAmount: Long?,
+        val baseAmount: BigDecimal?,
         val evaluationBaseAmount: Long?,
         val pureConstructionCost: Long?,
         val availableAmount: Long?,

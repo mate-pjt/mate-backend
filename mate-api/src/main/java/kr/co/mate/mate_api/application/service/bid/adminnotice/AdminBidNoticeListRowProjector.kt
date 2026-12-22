@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.domain.bid.service.BidNoticeClassificationIdentityPol
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.springframework.stereotype.Component
+import java.math.BigDecimal
 
 /** 관리자 표시 행의 identity와 기초금액 availability를 application 계약으로 투영한다. */
 @Component
@@ -52,7 +53,7 @@ class AdminBidNoticeListRowProjector {
         if (row.knownClassificationCount != summary.knownClassificationCount) {
             throw consistencyError("관리자 표시 행과 기초금액 summary의 분류 개수가 일치하지 않습니다. bidNoticeId=${row.notice.id}")
         }
-        if (row.baseAmount != null && row.baseAmount < 0) {
+        if (row.baseAmount != null && row.baseAmount.signum() < 0) {
             throw consistencyError("관리자 표시 행의 기초금액이 음수입니다. bidNoticeId=${row.notice.id}")
         }
         if (summary.providedValueCount < 0 || summary.providedValueCount > expectedMaximumProvidedCount(bidType, summary)) {
@@ -96,7 +97,7 @@ class AdminBidNoticeListRowProjector {
             if (summary.classificationCatalogAvailability != BidNoticeValueAvailability.NOT_APPLICABLE) {
                 throw consistencyError("공사 관리자 표시 행에 분류 catalog availability가 적용됐습니다. bidNoticeId=${row.notice.id}")
             }
-            if (summary.singleBaseAmount != row.baseAmount) {
+            if (!sameAmount(summary.singleBaseAmount, row.baseAmount)) {
                 throw consistencyError("공사 NOTICE 값과 summary가 일치하지 않습니다. bidNoticeId=${row.notice.id}")
             }
             BidNoticeBaseAmountAvailabilityPolicy.notice(row.baseAmount != null, summary.lastCompleteSnapshotAt)
@@ -136,6 +137,12 @@ class AdminBidNoticeListRowProjector {
                 ?: throw consistencyError("CLASSIFICATION 관리자 표시 행의 관찰시각이 없습니다. bidNoticeId=${row.notice.id}")
         return BidNoticeBaseAmountAvailabilityPolicy.classification(row.baseAmount != null, summary.lastCompleteSnapshotAt, observedAt)
     }
+
+    /** 소수 기초금액은 1578.86과 1578.860처럼 자릿수만 다를 수 있어 숫자 크기로 같은지 판단한다. 둘 다 없으면 같다. */
+    private fun sameAmount(
+        left: BigDecimal?,
+        right: BigDecimal?,
+    ): Boolean = if (left == null || right == null) left == right else left.compareTo(right) == 0
 
     private fun consistencyError(message: String) = MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR, message)
 }

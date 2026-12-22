@@ -215,7 +215,7 @@ class BidNoticeBaseAmountPreparationPolicyTest {
         baseAmountOpenedAt: OffsetDateTime?,
     ) = BidNoticeBaseAmountSnapshot(
         sourceInputAt = sourceInputAt,
-        baseAmount = amount,
+        baseAmount = amount.toBigDecimal(),
         evaluationBaseAmount = null,
         pureConstructionCost = null,
         availableAmount = null,

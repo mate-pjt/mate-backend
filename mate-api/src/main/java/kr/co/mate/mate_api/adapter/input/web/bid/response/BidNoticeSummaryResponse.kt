@@ -60,7 +60,7 @@ data class BidNoticeSummaryResponse(
     @field:Schema(description = "추정가격", example = "80900909")
     val estimatedPrice: Long?,
     @field:Schema(description = "기초금액", example = "null")
-    val basePrice: Long?,
+    val basePrice: BigDecimal?,
     @field:Schema(description = "기초금액 공개 상태", example = "UNCHECKED")
     val baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus,
     @field:Schema(description = "현재 기초금액 수집 진행 상태. 기존 공고 단위 목록에서는 null")
@@ -100,7 +100,7 @@ data class BidNoticeListRowResponse(
     val kind: BidNoticeListRowKind,
     val bidClsfcNo: String?,
     val knownClassificationCount: Int,
-    val baseAmount: Long?,
+    val baseAmount: BigDecimal?,
 )
 
 /** 결과 목록 카드에 표시할 최신 차수의 개찰·낙찰 정보다. */

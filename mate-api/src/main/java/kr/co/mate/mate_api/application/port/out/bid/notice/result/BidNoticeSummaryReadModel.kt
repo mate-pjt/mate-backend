@@ -38,7 +38,8 @@ data class BidNoticeSummaryReadModel(
     val openAt: LocalDateTime?,
     val budgetAmount: Money?,
     val estimatedPrice: Money?,
-    val basePrice: Money?,
+    /** 기초금액(원). 단가계약은 소수일 수 있어 원 단위 정수만 받는 Money 대신 BigDecimal로 둔다. */
+    val basePrice: BigDecimal?,
     val baseAmountPublicationStatus: BidNoticeBaseAmountPublicationStatus,
     val aValueAcquisitionStatus: BidNoticeAValueAcquisitionStatus,
     val lowerBoundRate: BigDecimal?,

@@ -297,8 +297,8 @@ class OpenApiConfigTest {
             ).andExpect(jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.observedAt.format").value("date-time"))
             .andExpect(
                 jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.baseAmount.type")
-                    .value(containsInAnyOrder("integer", "null")),
-            ).andExpect(jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.baseAmount.format").value("int64"))
+                    .value(containsInAnyOrder("number", "null")),
+            ).andExpect(jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.baseAmount.format").doesNotExist())
             .andExpect(
                 jsonPath("$.components.schemas.AdminBidNoticeListRowResponse.properties.baseAmountAvailability.enum")
                     .value(
