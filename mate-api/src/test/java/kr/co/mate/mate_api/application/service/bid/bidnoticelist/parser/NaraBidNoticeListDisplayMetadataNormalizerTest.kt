@@ -237,6 +237,18 @@ class NaraBidNoticeListDisplayMetadataNormalizerTest {
         assertThat(result.field).isEqualTo("bidNtceNm")
     }
 
+    @Test
+    @DisplayName("공고명 중간의 탭은 공백으로 바꾸고 그 밖의 제어문자는 계속 거부한다")
+    fun normalize_noticeNameWithInnerTab_replacesWithSpace() {
+        val tab = normalizer.normalize(contractItem("일반경쟁").put("bidNtceNm", " 산학협력단\t응용과학용 소프트웨어 구매"))
+        val control = normalizer.normalize(contractItem("일반경쟁").put("bidNtceNm", "산학협력단\u0001구매"))
+
+        assertThat((tab as NaraBidNoticeListDisplayMetadataNormalizer.Result.Success).noticeName)
+            .isEqualTo("산학협력단 응용과학용 소프트웨어 구매")
+        assertThat((control as NaraBidNoticeListDisplayMetadataNormalizer.Result.Failure).errorCode)
+            .isEqualTo(NaraBidNoticeListParseErrorCode.INVALID_NOTICE_NAME)
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["0", "99.999", "100", "100.0", "100.000", "100.0000", "87.745000"])
     @DisplayName("하한율 경계값과 후행 0은 숫자와 문자열 입력 모두 값 손실 없이 허용한다")

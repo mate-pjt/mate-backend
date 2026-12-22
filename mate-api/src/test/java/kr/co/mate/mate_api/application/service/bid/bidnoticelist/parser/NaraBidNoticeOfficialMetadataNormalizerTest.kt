@@ -158,12 +158,37 @@ class NaraBidNoticeOfficialMetadataNormalizerTest {
     @Test
     @DisplayName("선택 문자열은 최대 길이 경계를 허용하되 초과·제어문자·비문자 타입을 거부한다")
     fun normalize_optionalText_enforcesBoundaryAndType() {
-        val atBoundary = success("""{"refNo":"${"a".repeat(105)}"}""", BidType.CONSTRUCTION)
+        val atBoundary = success("""{"cmmnSpldmdMethdNm":"${"a".repeat(50)}"}""", BidType.CONSTRUCTION)
 
-        assertThat(atBoundary.procedure.referenceNumber).hasSize(105)
-        assertThat(failure("""{"refNo":"${"a".repeat(106)}"}""", BidType.CONSTRUCTION).field).isEqualTo("refNo")
-        assertThat(failure("""{"refNo":"a\nb"}""", BidType.CONSTRUCTION).field).isEqualTo("refNo")
+        assertThat(atBoundary.jointSupply.methodName).hasSize(50)
+        assertThat(failure("""{"cmmnSpldmdMethdNm":"${"a".repeat(51)}"}""", BidType.CONSTRUCTION).field).isEqualTo("cmmnSpldmdMethdNm")
+        assertThat(failure("""{"cmmnSpldmdMethdNm":"a\u0001b"}""", BidType.CONSTRUCTION).field).isEqualTo("cmmnSpldmdMethdNm")
         assertThat(failure("""{"refNo":123}""", BidType.CONSTRUCTION).field).isEqualTo("refNo")
+    }
+
+    @Test
+    @DisplayName("참조번호와 채권자명은 저장 길이를 넘거나 제어문자가 있으면 그 칸만 비우고 공고는 받는다")
+    fun normalize_displayOnlyTextOutOfRange_dropsOnlyThatField() {
+        val atBoundary = success("""{"refNo":"${"a".repeat(105)}","crdtrNm":"${"b".repeat(200)}"}""", BidType.SERVICE)
+        assertThat(atBoundary.procedure.referenceNumber).hasSize(105)
+        assertThat(atBoundary.procedure.bidSecurityCreditorName).hasSize(200)
+
+        val tooLongReference = success("""{"refNo":"${"a".repeat(106)}","crdtrNm":"조달청장"}""", BidType.SERVICE)
+        assertThat(tooLongReference.procedure.referenceNumber).isNull()
+        assertThat(tooLongReference.procedure.bidSecurityCreditorName).isEqualTo("조달청장")
+
+        val invalidCreditor = success("""{"refNo":"REF-1","crdtrNm":"조달\u0001청장"}""", BidType.SERVICE)
+        assertThat(invalidCreditor.procedure.referenceNumber).isEqualTo("REF-1")
+        assertThat(invalidCreditor.procedure.bidSecurityCreditorName).isNull()
+    }
+
+    @Test
+    @DisplayName("선택 문자열 중간의 탭과 줄바꿈은 공백으로 바꿔 값을 보존한다")
+    fun normalize_optionalTextWithInnerTab_replacesWithSpace() {
+        val result = success("""{"refNo":"재정지원사업실-\t5352","crdtrNm":"특별조사위원회\r\n위원장"}""", BidType.SERVICE)
+
+        assertThat(result.procedure.referenceNumber).isEqualTo("재정지원사업실- 5352")
+        assertThat(result.procedure.bidSecurityCreditorName).isEqualTo("특별조사위원회 위원장")
     }
 
     private fun success(
