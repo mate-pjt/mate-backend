@@ -164,6 +164,8 @@ class NaraBidNoticeOfficialMetadataNormalizerTest {
         assertThat(failure("""{"cmmnSpldmdMethdNm":"${"a".repeat(51)}"}""", BidType.CONSTRUCTION).field).isEqualTo("cmmnSpldmdMethdNm")
         assertThat(failure("""{"cmmnSpldmdMethdNm":"a\u0001b"}""", BidType.CONSTRUCTION).field).isEqualTo("cmmnSpldmdMethdNm")
         assertThat(failure("""{"refNo":123}""", BidType.CONSTRUCTION).field).isEqualTo("refNo")
+        assertThat(failure("""{"cmmnSpldmdAgrmntClseDt":"2026-08-15\t18:30"}""", BidType.CONSTRUCTION).field)
+            .isEqualTo("cmmnSpldmdAgrmntClseDt")
     }
 
     @Test

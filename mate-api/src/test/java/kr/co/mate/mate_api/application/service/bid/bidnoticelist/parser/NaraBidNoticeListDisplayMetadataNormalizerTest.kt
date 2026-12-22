@@ -238,15 +238,18 @@ class NaraBidNoticeListDisplayMetadataNormalizerTest {
     }
 
     @Test
-    @DisplayName("공고명 중간의 탭은 공백으로 바꾸고 그 밖의 제어문자는 계속 거부한다")
+    @DisplayName("공고명 중간의 탭은 공백으로 바꾸고 그 밖의 제어문자와 공고일시의 탭은 계속 거부한다")
     fun normalize_noticeNameWithInnerTab_replacesWithSpace() {
         val tab = normalizer.normalize(contractItem("일반경쟁").put("bidNtceNm", " 산학협력단\t응용과학용 소프트웨어 구매"))
         val control = normalizer.normalize(contractItem("일반경쟁").put("bidNtceNm", "산학협력단\u0001구매"))
+        val tabInDate = normalizer.normalize(contractItem("일반경쟁").put("bidNtceDt", "2026-08-13\t09:30:00"))
 
         assertThat((tab as NaraBidNoticeListDisplayMetadataNormalizer.Result.Success).noticeName)
             .isEqualTo("산학협력단 응용과학용 소프트웨어 구매")
         assertThat((control as NaraBidNoticeListDisplayMetadataNormalizer.Result.Failure).errorCode)
             .isEqualTo(NaraBidNoticeListParseErrorCode.INVALID_NOTICE_NAME)
+        assertThat((tabInDate as NaraBidNoticeListDisplayMetadataNormalizer.Result.Failure).errorCode)
+            .isEqualTo(NaraBidNoticeListParseErrorCode.INVALID_NOTICE_PUBLISHED_AT)
     }
 
     @ParameterizedTest

@@ -87,7 +87,7 @@ class NaraBidNoticeOfficialMetadataNormalizer {
         val node = path(field)
         if (node.isMissingNode || node.isNull) return FieldResult.Success(null)
         if (!node.isString) return FieldResult.Failure(field, "선택 문자열 필드 타입이 올바르지 않습니다.")
-        val value = node.stringValue().normalizeNaraText().ifEmpty { return FieldResult.Success(null) }
+        val value = node.stringValue().trim().ifEmpty { return FieldResult.Success(null) }
         if (!value.fitsStorage(maxLength)) {
             return FieldResult.Failure(field, "선택 문자열 필드가 허용 범위를 벗어났습니다.")
         }
@@ -95,7 +95,8 @@ class NaraBidNoticeOfficialMetadataNormalizer {
     }
 
     /**
-     * 화면에 보여 주기만 하는 선택 문자열을 읽는다. 저장할 수 없는 값이면 그 칸만 비워 공고 자체는 저장되게 한다.
+     * 화면에 보여 주기만 하는 선택 문자열을 읽는다. 중간의 탭·줄바꿈은 공백으로 바꾼다.
+     * 그래도 저장할 수 없는 값이면 그 칸만 비워 공고 자체는 저장되게 한다.
      * 잘라서 저장하면 틀린 참조번호나 이름이 보이므로 자르지 않는다. 원래 값은 원문 JSON에 남는다.
      */
     private fun JsonNode.displayOnlyText(
@@ -103,8 +104,9 @@ class NaraBidNoticeOfficialMetadataNormalizer {
         maxLength: Int,
     ): FieldResult<String?> {
         val node = path(field)
-        if (node.isString && !node.stringValue().normalizeNaraText().fitsStorage(maxLength)) return FieldResult.Success(null)
-        return optionalText(field, maxLength)
+        if (!node.isString) return optionalText(field, maxLength)
+        val value = node.stringValue().normalizeNaraDisplayText()
+        return FieldResult.Success(value.takeIf { it.isNotEmpty() && it.fitsStorage(maxLength) })
     }
 
     private fun String.fitsStorage(maxLength: Int): Boolean = length <= maxLength && none(Char::isISOControl)
