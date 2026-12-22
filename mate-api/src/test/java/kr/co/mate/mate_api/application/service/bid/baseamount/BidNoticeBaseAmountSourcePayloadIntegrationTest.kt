@@ -1198,6 +1198,68 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     }
 
     @Test
+    @DisplayName("마감일이 없는 공고는 개찰일이 기간을 넘기면 재확인을 끝내고, 기간 안이면 대상으로 고르지 않으며, 두 날짜가 모두 없을 때만 누락으로 센다")
+    fun findTargets_withoutBidEndDate_expiresByOpenDateOnly() {
+        val openDateExpired = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-01T10:00:00+09:00"), "000")
+        val openDateInGrace = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-20T10:00:00+09:00"), "001")
+        val noDates = insertBidNoticeWithoutEndDate(null, "002")
+        listOf(openDateExpired, openDateInGrace, noDates).forEach { insertInitialStates(it) }
+
+        val result =
+            collectionTargetPort.refreshLockAndFindTargets(
+                BidNoticeBaseAmountCollectionTargetReadQuery(
+                    currentAt = OffsetDateTime.parse("2026-08-01T00:00:00+09:00"),
+                    limit = 100,
+                ),
+            )
+
+        assertThat(result.items).isEmpty()
+        assertThat(findBaseStatus(openDateExpired)).isEqualTo("RECHECK_EXHAUSTED")
+        assertThat(findAStatus(openDateExpired)).isEqualTo("RECHECK_EXHAUSTED")
+        assertThat(findBaseStatus(openDateInGrace)).isEqualTo("UNCHECKED")
+        assertThat(findAStatus(openDateInGrace)).isEqualTo("WAITING_BASE_AMOUNT")
+        assertThat(findBaseStatus(noDates)).isEqualTo("UNCHECKED")
+        assertThat(result.missingBidEndDateCount).isEqualTo(1L)
+    }
+
+    @Test
+    @DisplayName("마감일이 없는 공고의 A값 적용 여부 미확인·보완 필요 상태도 개찰일이 기간을 넘기면 재확인을 끝내고, 기간 안이면 그대로 둔다")
+    fun findTargets_withoutBidEndDate_expiresPendingAValueByOpenDate() {
+        val unknownExpired = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-01T10:00:00+09:00"), "010")
+        val reconciliationExpired = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-01T10:00:00+09:00"), "011")
+        val unknownInGrace = insertBidNoticeWithoutEndDate(OffsetDateTime.parse("2026-07-20T10:00:00+09:00"), "012")
+        mapOf(
+            unknownExpired to "APPLICABILITY_UNKNOWN",
+            reconciliationExpired to "RECONCILIATION_REQUIRED",
+            unknownInGrace to "APPLICABILITY_UNKNOWN",
+        ).forEach { (bidNoticeId, aStatus) ->
+            insertInitialStates(bidNoticeId)
+            // 기초금액 재확인은 이미 끝났고 A값만 남은 상태를 만든다.
+            jdbcTemplate.update(
+                "UPDATE bid_notice_base_amount_collection_states SET publication_status = 'RECHECK_EXHAUSTED', next_check_at = NULL WHERE bid_notice_id = ?",
+                bidNoticeId,
+            )
+            jdbcTemplate.update(
+                "UPDATE bid_notice_a_values SET acquisition_status = ?, next_check_at = ? WHERE bid_notice_id = ?",
+                aStatus,
+                SAVED_AT,
+                bidNoticeId,
+            )
+        }
+
+        collectionTargetPort.refreshLockAndFindTargets(
+            BidNoticeBaseAmountCollectionTargetReadQuery(
+                currentAt = OffsetDateTime.parse("2026-08-01T00:00:00+09:00"),
+                limit = 100,
+            ),
+        )
+
+        assertThat(findAStatus(unknownExpired)).isEqualTo("RECHECK_EXHAUSTED")
+        assertThat(findAStatus(reconciliationExpired)).isEqualTo("RECHECK_EXHAUSTED")
+        assertThat(findAStatus(unknownInGrace)).isEqualTo("APPLICABILITY_UNKNOWN")
+    }
+
+    @Test
     @DisplayName("기술 상태와 처리 중인 단건 Job이 있는 공고는 빼고, 끝난 Job만 있는 공고는 기초금액 재확인 대상으로 고른다")
     fun findTargets_excludesTechnicalHoldAndNonTerminalSingleJob() {
         val plain = insertDueNotice("000")
@@ -1395,6 +1457,22 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
             bidNtceOrd,
             bidType.name,
             bidEndAt,
+        ) ?: error("공고 테스트 데이터를 만들 수 없습니다.")
+
+    /** 원문에 입찰마감일이 비어 있는 직찰·우편 공고처럼 마감일 없이, 개찰일만 있거나 둘 다 없는 공고를 만든다. */
+    private fun insertBidNoticeWithoutEndDate(
+        openAt: OffsetDateTime?,
+        bidNtceOrd: String,
+    ): Long =
+        jdbcTemplate.queryForObject(
+            """
+            INSERT INTO bid_notices (bid_ntce_no, bid_ntce_ord, notice_name, bid_type, status, open_date)
+            VALUES ('R26BK000001', ?, '마감일 없는 기초금액 통합 테스트 공고', 'CONSTRUCTION', 'NORMAL', ?)
+            RETURNING id
+            """.trimIndent(),
+            Long::class.java,
+            bidNtceOrd,
+            openAt,
         ) ?: error("공고 테스트 데이터를 만들 수 없습니다.")
 
     private fun insertInitialStates(

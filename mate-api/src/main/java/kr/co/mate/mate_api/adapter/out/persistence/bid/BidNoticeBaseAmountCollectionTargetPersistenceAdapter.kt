@@ -116,7 +116,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
     }
 
     private fun expireOverdueStates(query: BidNoticeBaseAmountCollectionTargetReadQuery) {
-        val expiredCondition = expiredCondition(query.currentAt)
+        val expiredCondition = recheckBaseDateExpiredCondition(query.currentAt)
         val expiredBaseNoticeIds =
             dsl
                 .select(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID)
@@ -346,11 +346,18 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             }
     }
 
+    /**
+     * 재확인 기한을 정할 수 없어 아직 재확인이 열린 채 남은 활성 공고 수를 센다.
+     *
+     * 마감일이 없어도 개찰일이 있으면 [recheckBaseDateExpiredCondition]이 기간이 지난 뒤 재확인을 끝내므로 세지 않는다.
+     * 마감일과 개찰일이 모두 없는 공고만 끝낼 기준이 없어 계속 열린 채 남으므로 그 수만 경고로 알린다.
+     */
     private fun countMissingBidEndDate(currentAt: OffsetDateTime): Long {
         val activeWithoutEndDate =
             BID_NOTICES.DELETED_AT
                 .isNull
                 .and(BID_NOTICES.BID_END_DATE.isNull)
+                .and(BID_NOTICES.OPEN_DATE.isNull)
         val baseCount =
             dsl
                 .selectCount()
@@ -382,25 +389,41 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         return baseCount + aValueCount
     }
 
-    private fun expiredCondition(currentAt: OffsetDateTime): Condition {
-        val expiredBeforeDate =
-            currentAt
-                .atZoneSameInstant(SEOUL_ZONE)
-                .toLocalDate()
-                .minusDays(RECHECK_GRACE_DAYS)
-        return bidEndDateInSeoul().lt(expiredBeforeDate)
-    }
+    /**
+     * 재확인 대상 선택에서 마감일이 기간을 넘긴 공고를 빼는 조건이다.
+     *
+     * 대상 선택은 마감일이 있는 공고만 고르므로([activeNoticeWithEndDate]) 마감일만 본다.
+     * 대상 선택 쿼리 모양을 그대로 두려고 만료 정리용 [recheckBaseDateExpiredCondition]과 나눠 둔다.
+     */
+    private fun expiredCondition(currentAt: OffsetDateTime): Condition =
+        dateInSeoul(BID_NOTICES.BID_END_DATE).lt(expiredBeforeDate(currentAt))
+
+    /**
+     * 재확인을 끝낼 공고를 고르는 조건이다. 기준일은 마감일이고, 마감일이 없으면 개찰일이다.
+     *
+     * 직찰·우편 공고는 원문에 마감일이 비어 있어 대상 선택에는 들어가지 않지만, 개찰일 기준으로 끝내지 않으면
+     * 재확인이 영원히 열린 채 남는다. 두 날짜가 모두 없으면 NULL 비교라 끝내지 않는다.
+     */
+    private fun recheckBaseDateExpiredCondition(currentAt: OffsetDateTime): Condition =
+        dateInSeoul(DSL.coalesce(BID_NOTICES.BID_END_DATE, BID_NOTICES.OPEN_DATE)).lt(expiredBeforeDate(currentAt))
+
+    /** 서울 날짜로 이 날보다 앞선 기준일이면 재확인 기간이 지난 것이다(기준일 다음 30일째까지는 재확인한다). */
+    private fun expiredBeforeDate(currentAt: OffsetDateTime): LocalDate =
+        currentAt
+            .atZoneSameInstant(SEOUL_ZONE)
+            .toLocalDate()
+            .minusDays(RECHECK_GRACE_DAYS)
 
     private fun activeNoticeWithEndDate(): Condition =
         BID_NOTICES.DELETED_AT
             .isNull
             .and(BID_NOTICES.BID_END_DATE.isNotNull)
 
-    private fun bidEndDateInSeoul(): Field<LocalDate> =
+    private fun dateInSeoul(dateTime: Field<OffsetDateTime?>): Field<LocalDate> =
         DSL.field(
             "CAST({0} AT TIME ZONE 'Asia/Seoul' AS date)",
             LocalDate::class.java,
-            BID_NOTICES.BID_END_DATE,
+            dateTime,
         )
 
     private fun Record.toReadModel(
