@@ -32,7 +32,7 @@ CI에 실제 SSM/RDS 자격증명을 전달하지 않는다. 검증 job은 AWS m
 
 artifact ID와 manifest는 성공한 workflow의 검증 산출물을 이어 주는 계약이다. source label만으로 신뢰를 판정하거나 tag를 배포 대상으로 해석하지 않는다. 저장소·workflow를 수정할 수 있는 협업자는 신뢰된 배포 코드 작성자이며, 이 검증이 악의적으로 수정된 workflow 자체를 방어하지는 않는다.
 
-runtime은 digest로 고정한 Temurin Java 21, 버전·아키텍처별 checksum을 고정한 `aws_signing_helper` 1.8.5, UID/GID `10001:10001`을 사용한다. Java를 직접 ENTRYPOINT로 실행한다. `.dockerignore`는 JAR와 Dockerfile 외 빌드 입력을 차단한다. 인프라 `ops/runtime/Dockerfile`과 `ops/compose/backend.yaml`의 사용자·identity mount·종료 신호 계약을 유지한다.
+runtime은 digest로 고정한 Temurin Java 25(빌드와 테스트는 Java 21, 가상 스레드 요청이 `synchronized`에서 서버 전체를 멈추지 않도록 24 이상이 필요하다), 버전·아키텍처별 checksum을 고정한 `aws_signing_helper` 1.8.5, UID/GID `10001:10001`을 사용한다. Java를 직접 ENTRYPOINT로 실행한다. `.dockerignore`는 JAR와 Dockerfile 외 빌드 입력을 차단한다. 인프라 `ops/runtime/Dockerfile`과 `ops/compose/backend.yaml`의 사용자·identity mount·종료 신호 계약을 유지한다.
 
 actions는 full commit SHA, Buildx는 버전, BuildKit과 runtime base는 digest로 고정한다. 버전 변경은 공식 저장소의 tag/commit·이미지 digest·helper checksum을 함께 검토한다. Dockerfile의 apt 저장소는 snapshot으로 고정하지 않으므로 전체 이미지를 매번 byte-for-byte 동일하게 재생성한다는 보장은 없다. 실제 배포 대상은 항상 이번 게시에서 반환한 digest다.
 
