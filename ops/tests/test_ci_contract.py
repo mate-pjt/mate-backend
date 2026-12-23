@@ -593,7 +593,8 @@ class DigestCommandTests(unittest.TestCase):
 class RuntimeImageTests(unittest.TestCase):
     def test_runtime_matches_identity_and_signal_contract(self):
         dockerfile = (ROOT / "ops/runtime/Dockerfile").read_text()
-        self.assertRegex(dockerfile, r"FROM eclipse-temurin:21-jre-jammy@sha256:[0-9a-f]{64} AS runtime-base")
+        # 가상 스레드를 쓰는 동안 Java 21로 되돌리면 배포 직후 서버가 멈출 수 있다.
+        self.assertRegex(dockerfile, r"FROM eclipse-temurin:25-jre-jammy@sha256:[0-9a-f]{64} AS runtime-base")
         self.assertIn("USER 10001:10001", dockerfile)
         self.assertIn("COPY --chown=10001:10001 app.jar /app/app.jar", dockerfile)
         entrypoint = next(line for line in dockerfile.splitlines() if line.startswith("ENTRYPOINT "))
