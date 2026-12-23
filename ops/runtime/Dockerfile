@@ -1,5 +1,7 @@
 # CI가 검증한 app.jar만 받는다. 실행 사용자와 인증 helper는 mate-infra runtime 계약이다.
-FROM eclipse-temurin:21-jre-jammy@sha256:eebd356ad7358b7094758e5787a6726f332917cfd56feab6457c56dab895cdbf AS runtime-base
+# 요청을 가상 스레드로 처리하므로 Java 24 이상에서만 실행한다. Java 21에서는 synchronized 안에서 잠금을 기다리는
+# 가상 스레드가 실행 통로를 놓지 않아, 배포 직후 요청이 몰리면 서버 전체가 응답하지 않는다(JEP 491에서 해결).
+FROM eclipse-temurin:25-jre-jammy@sha256:61902da0fe68cdaaf5f17c467b2caefad3fe5c82c8de7bc5a994b6d3cb32c9d0 AS runtime-base
 
 ARG TARGETARCH
 RUN apt-get update \
