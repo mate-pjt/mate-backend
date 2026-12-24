@@ -488,6 +488,32 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("곧 마감은 한 공고의 분류가 여러 페이지에 걸려도 마감 순서·건수·분류 수를 유지하고 금액은 분류별로 거른다")
+    fun findPublicRowPage_closingSoonKeepsClassificationRowsAcrossPages() {
+        val requestedAt = closeAt("2026-06-22T09:00:00+09:00")
+        insertNotice(id = 1L, bidNtceNo = "LATER", bidType = BidType.SERVICE, bidEndDate = requestedAt.plusDays(2))
+        insertClassificationBaseAmountsByIdentity(1L, "LATER", "00", "1" to 50L)
+        insertNotice(id = 2L, bidNtceNo = "MULTI", bidType = BidType.GOODS, bidEndDate = requestedAt.plusDays(1))
+        insertClassificationBaseAmountsByIdentity(2L, "MULTI", "00", "10" to 300L, "1" to 100L, "2" to 200L)
+        insertPurchaseItemObservation(2L, "2", requestedAt)
+        insertNotice(id = 3L, bidNtceNo = "NO-CLASS", bidType = BidType.GOODS, bidEndDate = requestedAt.plusDays(3))
+        insertNotice(id = 4L, bidNtceNo = "OUTSIDE", bidType = BidType.GOODS, bidEndDate = requestedAt.plusDays(4))
+        insertClassificationBaseAmountsByIdentity(4L, "OUTSIDE", "00", "1" to 200L)
+        val query = publicRowPageQuery(view = BidNoticeListView.CLOSING_SOON, size = 2, requestedAt = requestedAt)
+
+        val pages = (0..3).map { publicBidNoticeListRowQueryPort.findPage(query.copy(noticeQuery = query.noticeQuery.copy(page = it))) }
+        val priced =
+            publicBidNoticeListRowQueryPort.findPage(query.copy(amountType = PersonalBidNoticeAmountType.BASE_PRICE, amountMin = 200L))
+
+        assertThat(pages.map { it.totalElements }).containsOnly(5L)
+        assertThat(pages.map { it.items.size }).containsExactly(2, 2, 1, 0)
+        assertThat(pages.flatMap { it.items }.map { Triple(it.notice.id, it.bidClsfcNo, it.knownClassificationCount) })
+            .containsExactly(Triple(2L, "1", 3), Triple(2L, "2", 3), Triple(2L, "10", 3), Triple(1L, "1", 1), Triple(3L, null, 0))
+        assertThat(priced.totalElements).isEqualTo(2)
+        assertThat(priced.items.map { it.bidClsfcNo to it.knownClassificationCount }).containsExactly("2" to 3, "10" to 3)
+    }
+
+    @Test
     @DisplayName("전체 목록은 기존 시작 전과 진행 중 판정만 합치고 취소·마감·결과 공고를 제외한다")
     fun findPublicRowPage_allUsesLegacyUpcomingOrOpenProgress() {
         val requestedAt = closeAt("2026-06-22T09:00:00+09:00")
