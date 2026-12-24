@@ -48,13 +48,13 @@ class BrowserSessionServiceTest {
     @Test
     fun `refresh prepares replacement outside transaction and maps transaction outcomes`() {
         `when`(sessions.findById(SESSION_ID)).thenReturn(session())
-        `when`(secrets.generateRefreshToken(SESSION_ID)).thenReturn(REPLACEMENT)
+        `when`(secrets.nextRefreshToken(RAW_TOKEN)).thenReturn(REPLACEMENT)
         `when`(transactions.refresh(anyPreparedRefresh())).thenReturn(BrowserRefreshOutcome.SessionReplaced)
 
         assertError(AuthenticationErrorCode.SESSION_REPLACED) { service.refresh(RefreshCommand(RAW_TOKEN)) }
 
         verify(sessions).findById(SESSION_ID)
-        verify(secrets).generateRefreshToken(SESSION_ID)
+        verify(secrets).nextRefreshToken(RAW_TOKEN)
         assertThat(RefreshCommand(RAW_TOKEN).toString()).doesNotContain(RAW_TOKEN)
     }
 
@@ -73,7 +73,7 @@ class BrowserSessionServiceTest {
     @Test
     fun `committed refresh mismatch records safe event and returns public session invalid`() {
         `when`(sessions.findById(SESSION_ID)).thenReturn(session())
-        `when`(secrets.generateRefreshToken(SESSION_ID)).thenReturn(REPLACEMENT)
+        `when`(secrets.nextRefreshToken(RAW_TOKEN)).thenReturn(REPLACEMENT)
         `when`(transactions.refresh(anyPreparedRefresh())).thenReturn(BrowserRefreshOutcome.RefreshTokenMismatch)
 
         assertError(AuthenticationErrorCode.SESSION_INVALID) { service.refresh(RefreshCommand(RAW_TOKEN)) }

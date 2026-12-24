@@ -26,11 +26,12 @@ class BrowserSessionService(
     LogoutUseCase {
     /** 비잠금 session 조회 후 새 credential을 준비하고 잠금 transaction에서 회전 결과를 확정한다. */
     override fun refresh(command: RefreshCommand): RefreshResult {
-        val submitted = parseRequired(command.refreshToken)
+        val currentToken = command.refreshToken ?: throw MateException(AuthenticationErrorCode.SESSION_INVALID)
+        val submitted = secrets.parseRefreshToken(currentToken) ?: throw MateException(AuthenticationErrorCode.SESSION_INVALID)
         val preview =
             loginSessionPort.findById(submitted.sessionId)
                 ?: throw MateException(AuthenticationErrorCode.SESSION_INVALID)
-        val replacement = secrets.generateRefreshToken(submitted.sessionId)
+        val replacement = secrets.nextRefreshToken(currentToken)
         return when (val outcome = transactions.refresh(PreparedRefresh(preview.accountId, submitted, replacement))) {
             is BrowserRefreshOutcome.Succeeded -> outcome.result
             BrowserRefreshOutcome.SessionReplaced -> throw MateException(AuthenticationErrorCode.SESSION_REPLACED)
@@ -52,11 +53,6 @@ class BrowserSessionService(
             auditPort.record(AuthenticationAuditEvent.LogoutCompleted(preview.accountId, submitted.sessionId))
         }
     }
-
-    /** refresh에는 cookie 원문이 반드시 존재하고 승인된 형식이어야 한다. */
-    private fun parseRequired(value: String?): ParsedRefreshToken =
-        value?.let(secrets::parseRefreshToken)
-            ?: throw MateException(AuthenticationErrorCode.SESSION_INVALID)
 }
 
 /** Refresh 회전 transaction에 필요한 Account ID와 제출·교체 credential을 비노출 상태로 전달한다. */

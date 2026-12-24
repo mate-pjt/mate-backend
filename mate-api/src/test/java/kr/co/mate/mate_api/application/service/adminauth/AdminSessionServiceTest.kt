@@ -8,6 +8,8 @@ import kr.co.mate.mate_api.domain.adminaccount.AdminAccount
 import kr.co.mate.mate_api.domain.adminaccount.AdminAccountStatus
 import kr.co.mate.mate_api.domain.adminaccount.AdminRole
 import kr.co.mate.mate_api.global.config.properties.AdminAuthProperties
+import kr.co.mate.mate_api.global.config.properties.JwtKeyProperties
+import kr.co.mate.mate_api.global.config.properties.JwtProperties
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import java.security.SecureRandom
@@ -17,13 +19,22 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Base64
 import java.util.UUID
 
 class AdminSessionServiceTest {
     private val start = Instant.parse("2026-12-05T00:00:00Z")
     private val clock = MutableClock(start)
     private val port = InMemoryAdminSessionPort()
-    private val service = AdminSessionService(port, JcaAuthenticationSecretAdapter(SecureRandom()), AdminAuthProperties(), clock)
+    private val jwtProperties =
+        JwtProperties(
+            "issuer",
+            "audience",
+            Duration.ofMinutes(30),
+            JwtKeyProperties("test", Base64.getEncoder().encodeToString(ByteArray(32) { 1 })),
+        )
+    private val service =
+        AdminSessionService(port, JcaAuthenticationSecretAdapter(SecureRandom(), jwtProperties), AdminAuthProperties(), clock)
 
     @Test
     fun `사용 중인 계정은 세션을 받고 그 세션으로 계정을 확인한다`() {
