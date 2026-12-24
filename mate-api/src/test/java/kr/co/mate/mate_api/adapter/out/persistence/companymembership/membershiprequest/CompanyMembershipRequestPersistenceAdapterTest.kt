@@ -289,6 +289,7 @@ class CompanyMembershipRequestPersistenceAdapterTest {
 
         val firstPage = reviewQueries.findPendingPage(CompanyMembershipRequestReviewPageReadQuery(companyId, 0, 1))
         val secondPage = reviewQueries.findPendingPage(CompanyMembershipRequestReviewPageReadQuery(companyId, 1, 1))
+        val farPage = reviewQueries.findPendingPage(CompanyMembershipRequestReviewPageReadQuery(companyId, Int.MAX_VALUE, 100))
 
         assertThat(firstPage.totalElements).isEqualTo(2L)
         assertThat(
@@ -303,6 +304,8 @@ class CompanyMembershipRequestPersistenceAdapterTest {
                 ?.value,
         ).isEqualTo("first-google@example.com")
         assertThat(secondPage.totalElements).isEqualTo(2L)
+        assertThat(farPage.content).isEmpty()
+        assertThat(farPage.totalElements).isEqualTo(2L)
         assertThat(
             secondPage.content
                 .single()
