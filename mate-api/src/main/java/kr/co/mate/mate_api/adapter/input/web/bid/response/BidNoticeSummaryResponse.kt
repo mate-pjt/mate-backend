@@ -37,7 +37,7 @@ data class BidNoticeSummaryResponse(
     val bidType: BidType,
     @field:Schema(description = "공고 상태", example = "NORMAL")
     val status: BidNoticeStatus,
-    @field:Schema(description = "조회 시점 기준 진행 상태", example = "OPEN")
+    @field:Schema(description = "조회 시점 기준 진행 상태. 입찰 마감일이 없는 공고는 개찰일이 지나면 CLOSED입니다.", example = "OPEN")
     val progressState: BidNoticeProgressState,
     @field:Schema(description = "나라장터 공고 게시일시", example = "2026-07-01T09:00:00+09:00")
     val noticePublishedAt: OffsetDateTime?,
