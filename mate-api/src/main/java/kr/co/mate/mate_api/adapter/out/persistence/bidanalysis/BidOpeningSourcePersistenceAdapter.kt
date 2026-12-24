@@ -2,18 +2,15 @@ package kr.co.mate.mate_api.adapter.out.persistence.bidanalysis
 
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourcePort
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel
-import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidType
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUES
-import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_A_VALUE_COMPONENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_PARTICIPANTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_RESULT_RESERVE_PRICES
 import org.jooq.DSLContext
 import org.jooq.Field
-import org.jooq.Record
 import org.jooq.impl.DSL
 import org.springframework.stereotype.Repository
 import java.math.BigDecimal
@@ -78,23 +75,6 @@ class BidOpeningSourcePersistenceAdapter(
                 .orderBy(BID_NOTICE_BASE_AMOUNTS.BID_CLASSIFICATION_NO.asc().nullsLast())
                 .limit(1),
         )
-
-    private fun includedAValue(): Field<BigDecimal?> =
-        DSL.field(
-            DSL
-                .select(DSL.sum(BID_NOTICE_A_VALUE_COMPONENTS.AMOUNT))
-                .from(BID_NOTICE_A_VALUE_COMPONENTS)
-                .where(BID_NOTICE_A_VALUE_COMPONENTS.A_VALUE_ID.eq(BID_NOTICE_A_VALUES.ID))
-                .and(BID_NOTICE_A_VALUE_COMPONENTS.INCLUDED.isTrue),
-        )
-
-    /** 공사의 A값은 나라장터가 적용 여부와 금액을 공개한 뒤에만 안다. */
-    private fun Record.toAValue(includedAValue: Field<BigDecimal?>): BigDecimal? =
-        when (this[BID_NOTICE_A_VALUES.ACQUISITION_STATUS]) {
-            BidNoticeAValueAcquisitionStatus.NOT_APPLICABLE.name -> BigDecimal.ZERO
-            BidNoticeAValueAcquisitionStatus.PUBLISHED.name -> this[includedAValue] ?: BigDecimal.ZERO
-            else -> null
-        }
 
     private fun findReservePrices(bidResultId: Long): List<BidOpeningSourceReadModel.ReservePrice> =
         dsl
