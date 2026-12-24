@@ -9,7 +9,6 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningDetailQ
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningLadderPageQuery
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningLadderRowResult
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningPageResult
-import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningQuery
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidPlannedPriceResult
 import kr.co.mate.mate_api.domain.bidanalysis.ReservePriceDraw
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -27,7 +26,7 @@ class BidOpeningDetailQueryService(
 ) : BidOpeningDetailQueryUseCase {
     override fun getCompanies(query: BidOpeningCompanyPageQuery): BidOpeningPageResult<BidOpeningCompanyResult> {
         requirePage(query.page, query.size)
-        return pageOf(readAnalysis(query.opening).companies(query.sort), query.page, query.size)
+        return pageOf(reader.readAvailable(query.opening).companies(query.sort), query.page, query.size)
     }
 
     override fun getLadder(query: BidOpeningLadderPageQuery): BidOpeningPageResult<BidOpeningLadderRowResult> {
@@ -36,7 +35,7 @@ class BidOpeningDetailQueryService(
         if (fromRate == null || fromRate.signum() < 0 || fromRate >= MAX_RATE || fromRate.stripTrailingZeros().scale() > 1) {
             invalidInput("fromRate는 0 이상 $MAX_RATE 미만이고 소수 첫째 자리까지여야 합니다.")
         }
-        return pageOf(readAnalysis(query.opening).ladder(fromRate), query.page, query.size)
+        return pageOf(reader.readAvailable(query.opening).ladder(fromRate), query.page, query.size)
     }
 
     override fun getAmountOutcome(query: BidAmountOutcomeQuery): BidAmountOutcomeResult {
@@ -44,7 +43,7 @@ class BidOpeningDetailQueryService(
         if (amount == null || amount.signum() <= 0 || amount >= MAX_AMOUNT || amount.stripTrailingZeros().scale() > AMOUNT_SCALE) {
             invalidInput("amount는 0보다 크고 ${MAX_AMOUNT.toPlainString()} 미만이며 소수 둘째 자리까지여야 합니다.")
         }
-        val analysis = readAnalysis(query.opening)
+        val analysis = reader.readAvailable(query.opening)
         val replacedAmount = query.replacedAmount
         if (replacedAmount != null && !analysis.hasCompetitorAt(replacedAmount)) invalidInput("replacedAmount를 낸 업체가 이 개찰에 없습니다.")
         return analysis.amountOutcome(amount, replacedAmount)
@@ -58,18 +57,8 @@ class BidOpeningDetailQueryService(
         ) {
             invalidInput("numbers는 1부터 ${ReservePriceDraw.RESERVE_PRICE_COUNT}까지의 서로 다른 번호 ${ReservePriceDraw.DRAWN_COUNT}개여야 합니다.")
         }
-        return readAnalysis(query.opening).drawOutcome(numbers)
+        return reader.readAvailable(query.opening).drawOutcome(numbers)
     }
-
-    private fun readAnalysis(query: BidOpeningQuery): BidOpeningAnalysis =
-        when (val reading = reader.read(query)) {
-            is BidOpeningReading.Available -> reading.analysis
-            is BidOpeningReading.Unavailable ->
-                throw MateException(
-                    GlobalErrorCode.RESOURCE_NOT_FOUND,
-                    "계산할 수 없는 개찰 결과입니다. id=${query.bidResultId}, status=${reading.status}",
-                )
-        }
 
     private fun requirePage(
         page: Int,
