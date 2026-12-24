@@ -33,20 +33,22 @@ class BidNoticeAlertEventDispatchPersistenceAdapter(
         if (events.isEmpty()) return BidNoticeAlertEventDispatchResult(0)
 
         // 등록 행을 계정과 공고 순서로 잠근 뒤 현재 해제 여부와 사건 발견 시각을 함께 확인한다.
-        val alerts = lockAlerts(events.mapNotNull { it.followedBidNoticeId }.toSet())
+        val followedNoticeIds = findFollowedNoticeIds(events)
+        val alerts = lockAlerts(followedNoticeIds.values.flatten().toSet())
         val activeAccountIds = findActiveAccountIds(alerts.mapNotNull { it.accountId }.toSet())
         val alertsByNotice = alerts.groupBy { requireNotNull(it.bidNoticeId) }
         val notifications =
             events.flatMap { event ->
-                alertsByNotice
-                    .get(requireNotNull(event.followedBidNoticeId))
-                    .orEmpty()
+                followedNoticeIds
+                    .getValue(requireNotNull(event.id))
                     .asSequence()
+                    .flatMap { alertsByNotice[it].orEmpty() }
                     .filter { alert ->
                         alert.accountId in activeAccountIds &&
                             alert.disabledAt == null &&
                             requireNotNull(alert.registeredAt) <= requireNotNull(event.detectedAt)
                     }.map { alert -> Notification(event, requireNotNull(alert.accountId)) }
+                    .distinctBy { it.accountId }
                     .toList()
             }
         insertNotifications(notifications, command)
@@ -83,6 +85,42 @@ class BidNoticeAlertEventDispatchPersistenceAdapter(
             .orderBy(BID_NOTICE_ALERT_EVENTS.ID.asc())
             .forUpdate()
             .fetch()
+
+    /**
+     * 사건마다 알림을 받을 등록이 걸린 공고 ID를 모은다.
+     *
+     * 정정과 취소는 새 차수로 들어오므로 그보다 앞선 차수를 등록한 계정도 받아야 한다.
+     * 재공고는 사건이 이미 이전 공고를 가리키고, 개찰 결과는 그 공고의 등록자만 받는다.
+     */
+    private fun findFollowedNoticeIds(events: List<BidNoticeAlertEventsRecord>): Map<Long, Set<Long>> {
+        val changedNoticeIds =
+            events
+                .filter { it.eventType in ROUND_CHANGE_EVENT_TYPES }
+                .mapTo(mutableSetOf()) { requireNotNull(it.targetBidNoticeId) }
+        val earlierRoundIds = findEarlierRoundIds(changedNoticeIds)
+        return events.associate { event ->
+            val followedId = requireNotNull(event.followedBidNoticeId)
+            val earlierIds =
+                if (event.eventType in ROUND_CHANGE_EVENT_TYPES) earlierRoundIds[event.targetBidNoticeId].orEmpty() else emptySet()
+            requireNotNull(event.id) to earlierIds + followedId
+        }
+    }
+
+    /** 공고별로 같은 공고번호의 앞선 차수 ID를 찾는다. 원문 차수는 자릿수가 같은 숫자라 문자열 순서로 비교한다. */
+    private fun findEarlierRoundIds(noticeIds: Set<Long>): Map<Long, Set<Long>> {
+        if (noticeIds.isEmpty()) return emptyMap()
+        val earlier = BID_NOTICES.`as`("earlier_round")
+        return dsl
+            .select(BID_NOTICES.ID, earlier.ID)
+            .from(BID_NOTICES)
+            .join(earlier)
+            .on(earlier.BID_NTCE_NO.eq(BID_NOTICES.BID_NTCE_NO))
+            .and(earlier.BID_NTCE_ORD.lt(BID_NOTICES.BID_NTCE_ORD))
+            .where(BID_NOTICES.ID.`in`(noticeIds))
+            .fetch()
+            .groupBy({ requireNotNull(it[BID_NOTICES.ID]) }, { requireNotNull(it[earlier.ID]) })
+            .mapValues { (_, ids) -> ids.toSet() }
+    }
 
     private fun lockAlerts(followedNoticeIds: Set<Long>) =
         dsl
@@ -169,4 +207,8 @@ class BidNoticeAlertEventDispatchPersistenceAdapter(
         val event: BidNoticeAlertEventsRecord,
         val accountId: Long,
     )
+
+    private companion object {
+        val ROUND_CHANGE_EVENT_TYPES = setOf("CORRECTED", "CANCELLED")
+    }
 }

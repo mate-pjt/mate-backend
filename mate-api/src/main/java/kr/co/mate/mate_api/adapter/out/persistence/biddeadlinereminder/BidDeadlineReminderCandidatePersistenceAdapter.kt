@@ -30,10 +30,9 @@ class BidDeadlineReminderCandidatePersistenceAdapter(
                         FROM bid_notices n
                         WHERE n.bid_end_date > ?::timestamptz
                           AND n.bid_end_date <= ?::timestamptz + r.offset_minutes * interval '1 minute'
-                          AND n.deleted_at IS NULL AND n.status <> 'CANCELLED'
+                          AND $REMINDABLE_NOTICE_SQL
                           AND n.deadline_reminder_eligible_from <= n.bid_end_date - r.offset_minutes * interval '1 minute'
                           AND r.effective_from <= n.bid_end_date - r.offset_minutes * interval '1 minute'
-                          AND EXISTS (SELECT 1 FROM bid_notice_user_publications p WHERE p.bid_notice_id = n.id)
                           AND (?::timestamptz IS NULL OR (n.bid_end_date, n.id, r.id) > (?::timestamptz, ?::bigint, ?::bigint))
                           AND EXISTS (
                               SELECT 1 FROM account_bid_notice_alerts a
@@ -87,8 +86,7 @@ class BidDeadlineReminderCandidatePersistenceAdapter(
                 WHERE n.id = ? AND n.bid_end_date = ?::timestamptz
                   AND n.bid_end_date > ?::timestamptz
                   AND n.bid_end_date <= ?::timestamptz + r.offset_minutes * interval '1 minute'
-                  AND n.deleted_at IS NULL AND n.status <> 'CANCELLED'
-                  AND EXISTS (SELECT 1 FROM bid_notice_user_publications p WHERE p.bid_notice_id = n.id)
+                  AND $REMINDABLE_NOTICE_SQL
                   AND n.deadline_reminder_eligible_from <= n.bid_end_date - r.offset_minutes * interval '1 minute'
                   AND r.effective_from <= n.bid_end_date - r.offset_minutes * interval '1 minute'
                   AND a.registered_at <= n.bid_end_date - r.offset_minutes * interval '1 minute'
