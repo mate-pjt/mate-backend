@@ -7,7 +7,6 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.core.task.AsyncTaskExecutor
 import org.springframework.scheduling.annotation.EnableAsync
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor
-import java.util.concurrent.ThreadPoolExecutor
 
 /**
  * Mate 내부 비동기 작업 실행기를 구성한다.
@@ -42,7 +41,12 @@ class AsyncConfig {
             initialize()
         }
 
-    /** 메일 서버를 기다리는 동안 요청이 DB 연결을 쥐고 있지 않게 하고, 대기열이 차면 메일을 버리지 않고 요청 스레드에서 보낸다. */
+    /**
+     * 메일 서버를 기다리는 동안 요청이 DB 연결을 쥐고 있지 않게 한다.
+     *
+     * 대기열이 차도 요청 스레드에서 보내지 않고 그 메일을 거절한다. 거절은 커밋 뒤에 일어나 로그에만 남고 요청은 성공한다.
+     * 초대 메일은 발송 대기 기록이 남아 관리자가 다시 보낼 수 있고, 승인 메일은 발송 실패와 같이 앱 알림만 남는다.
+     */
     @Bean(COMPANY_MEMBERSHIP_MAIL_TASK_EXECUTOR)
     fun companyMembershipMailTaskExecutor(): AsyncTaskExecutor =
         ThreadPoolTaskExecutor().apply {
@@ -50,7 +54,6 @@ class AsyncConfig {
             maxPoolSize = 2
             queueCapacity = 100
             setThreadNamePrefix("company-membership-mail-")
-            setRejectedExecutionHandler(ThreadPoolExecutor.CallerRunsPolicy())
             setWaitForTasksToCompleteOnShutdown(true)
             setAwaitTerminationSeconds(EXECUTOR_SHUTDOWN_WAIT_SECONDS)
             initialize()
