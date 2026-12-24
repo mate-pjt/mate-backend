@@ -13,6 +13,7 @@ import kr.co.mate.mate_api.application.port.out.companymembership.command.Compan
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipStateReplaceCommand
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyPositionRecord
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeMemberDeparturePort
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermissionPreset
@@ -53,7 +54,8 @@ class CompanyMembershipServiceTest {
         transactions = mock(CompanyMembershipTransactionPort::class.java)
         positions = mock(CompanyPositionPort::class.java)
         actors = mock(CompanyMembershipActorLoader::class.java)
-        service = CompanyMembershipMutationService(queries, transactions, positions, actors, CLOCK)
+        val departure = mock(CompanyMergeMemberDeparturePort::class.java)
+        service = CompanyMembershipMutationService(queries, transactions, positions, actors, departure, CLOCK)
     }
 
     @Test
@@ -577,6 +579,7 @@ class CompanyMembershipServiceTest {
                 transactions,
                 positions,
                 actors,
+                mock(CompanyMergeMemberDeparturePort::class.java),
                 Clock.fixed(requested.toInstant(), requested.offset),
             )
         val target = membership(2L, 20L, viewer()).copy(joinedAt = joinedAt, createdAt = createdAt, updatedAt = updatedAt)

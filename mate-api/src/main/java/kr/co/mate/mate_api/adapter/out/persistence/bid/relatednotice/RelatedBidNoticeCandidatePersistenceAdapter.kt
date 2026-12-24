@@ -1,5 +1,6 @@
 package kr.co.mate.mate_api.adapter.out.persistence.bid.relatednotice
 
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeSupersededRoundConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeUserPublicationConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationObservationRelation
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
@@ -34,6 +35,7 @@ internal class RelatedBidNoticeCandidatePersistenceAdapter(
     private val classificationObservationRelation: BidNoticeClassificationObservationRelation,
     private val participationRegionPublicationReader: BidNoticeParticipationRegionCurrentPublicationReader,
     private val publicationConditionFactory: BidNoticeUserPublicationConditionFactory,
+    private val supersededRoundConditionFactory: BidNoticeSupersededRoundConditionFactory,
 ) : RelatedBidNoticeCandidateQueryPort {
     /** 요청한 업종·품목 번호와 일치하는 후보만 남긴 뒤, 공고 중복 제거와 최신순 정렬 및 다음 페이지 확인을 처리한다. */
     override fun findSlice(query: RelatedBidNoticeCandidateQuery): RelatedBidNoticeCandidateSliceReadModel {
@@ -204,12 +206,13 @@ internal class RelatedBidNoticeCandidatePersistenceAdapter(
             }
         }
 
-    /** 업종이나 품목으로 찾은 모든 관련 공고에 동일한 삭제 여부와 사용자 공개 여부를 적용한다. */
+    /** 업종이나 품목으로 찾은 모든 관련 공고에 동일한 삭제·사용자 공개·옛 차수 제외 기준을 적용한다. */
     private fun activeTargetCondition(requestedAt: OffsetDateTime): Condition =
         BID_NOTICES.DELETED_AT.isNull
             .and(BID_NOTICES.STATUS.ne(BidNoticeStatus.CANCELLED.name))
             .and(BID_NOTICES.BID_END_DATE.isNull.or(BID_NOTICES.BID_END_DATE.gt(requestedAt)))
             .and(publicationConditionFactory.existsFor(BID_NOTICES.ID))
+            .and(supersededRoundConditionFactory.notSuperseded())
 
     private fun <T : Any> requiredField(
         table: Table<out Record>,

@@ -61,8 +61,7 @@ class BidDeadlineReminderDeliveryPersistenceAdapter(
                     budget,
                     """
                     SELECT n.notice_name, n.bid_end_date, n.deadline_reminder_eligible_from,
-                           (n.deleted_at IS NULL AND n.status <> 'CANCELLED' AND
-                            EXISTS (SELECT 1 FROM bid_notice_user_publications p WHERE p.bid_notice_id = n.id)) AS available
+                           $REMINDABLE_NOTICE_SQL AS available
                     FROM bid_notices n WHERE n.id = ? FOR UPDATE OF n
                     """.trimIndent(),
                     noticeId,
@@ -106,8 +105,7 @@ class BidDeadlineReminderDeliveryPersistenceAdapter(
                 JOIN accounts u ON u.id = a.account_id AND u.status = 'ACTIVE' AND u.deleted_at IS NULL
                 WHERE n.id = ? AND n.bid_end_date = ?::timestamptz
                   AND n.bid_end_date > ?::timestamptz AND n.bid_end_date <= ?::timestamptz + r.offset_minutes * interval '1 minute'
-                  AND n.deleted_at IS NULL AND n.status <> 'CANCELLED'
-                  AND EXISTS (SELECT 1 FROM bid_notice_user_publications p WHERE p.bid_notice_id = n.id)
+                  AND $REMINDABLE_NOTICE_SQL
                   AND n.deadline_reminder_eligible_from <= n.bid_end_date - r.offset_minutes * interval '1 minute'
                   AND r.effective_from <= n.bid_end_date - r.offset_minutes * interval '1 minute'
                   AND a.registered_at <= n.bid_end_date - r.offset_minutes * interval '1 minute'

@@ -7,6 +7,7 @@ import kr.co.mate.mate_api.application.port.input.auth.InitialBrowserSessionComp
 import kr.co.mate.mate_api.application.port.out.auth.command.AccountLoginSessionInsertCommand
 import kr.co.mate.mate_api.application.port.out.auth.command.AccountLoginSessionUpdateCommand
 import kr.co.mate.mate_api.application.port.out.auth.result.AccountLoginSessionRecord
+import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedRefreshToken
 import kr.co.mate.mate_api.application.port.out.auth.result.ParsedRefreshToken
 import kr.co.mate.mate_api.domain.auth.enums.AccountLoginSessionRevokeReason
 import kr.co.mate.mate_api.domain.auth.enums.AuthClientType
@@ -26,7 +27,12 @@ class AuthenticationBoundaryValueTest {
         val access = AuthenticationAccessToken("access.secret", NOW.plusMinutes(30))
         val refresh = BrowserRefreshToken(SESSION_ID, "refresh.secret")
         val completion = InitialBrowserSessionCompletionCommand(UUID.randomUUID(), "completion.secret", "https://mate.example")
-        val logout = PreparedLogout(7L, ParsedRefreshToken(SESSION_ID, "submitted.digest"))
+        val logout =
+            PreparedLogout(
+                7L,
+                ParsedRefreshToken(SESSION_ID, "submitted.digest"),
+                GeneratedRefreshToken(SESSION_ID, "refresh.secret", "stored.digest"),
+            )
         val record = sessionRecord()
         val insert = sessionInsert()
         val update = sessionUpdate()

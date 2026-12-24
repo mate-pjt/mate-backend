@@ -62,8 +62,14 @@ class ProcessNewsNotificationsService(
             } else {
                 NewsNotificationOutcome.Failed
             }
-        } catch (_: RuntimeException) {
-            retry(claim)
+        } catch (failure: RuntimeException) {
+            retry(claim).also {
+                AppLog.warn(
+                    log,
+                    "news_notification_attempt_failed",
+                    "articleId=${saved.articleId} failureCount=${it.failureCount} exceptionType=${failure.javaClass.simpleName}",
+                )
+            }
         }
     }
 

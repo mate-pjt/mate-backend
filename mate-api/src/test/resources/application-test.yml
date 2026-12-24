@@ -26,6 +26,9 @@ mate:
       enabled: false
   bid-deadline-reminder:
     scheduler-enabled: false
+  news:
+    notification:
+      scheduler-enabled: false
   company-merge:
     finalized-cleanup:
       scheduler-enabled: false

@@ -10,10 +10,10 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.command.Na
 import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.NaraSourcePayloadJobInsertResult
 import kr.co.mate.mate_api.application.service.bid.participationregion.parser.NaraBidNoticeParticipationRegionParseFailure
 import kr.co.mate.mate_api.application.service.bid.participationregion.parser.NaraBidNoticeParticipationRegionParsedItem
+import kr.co.mate.mate_api.application.service.nara.countNaraResponseItems
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeParticipationRegionSourcePayloadStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadJobStatus
 import kr.co.mate.mate_api.domain.nara.entity.enums.NaraSourcePayloadType
-import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 import java.time.ZoneId
 
@@ -35,7 +35,7 @@ fun BidNoticeParticipationRegionSourcePayloadIngestCommand.toInsertCommand(
         requestParams = requestParams,
         payloadJson = payloadJson,
         fetchedAt = fetchedAt.toApplicationOffsetDateTime(zoneId),
-        itemCount = payloadJson.calculateParticipationRegionItemCount(),
+        itemCount = payloadJson.countNaraResponseItems(),
         savedAt = savedAt,
         requestScope = requestScope,
         collectionRunId = collectionRunId,
@@ -52,7 +52,7 @@ fun BidNoticeParticipationRegionSourcePayloadIngestCommand.toJobInsertCommand(sa
         collectionRunId = collectionRunId,
         collectionOperation = collectionOperation,
         pageNo = positivePageNoOrNull(),
-        itemCount = payloadJson.calculateParticipationRegionItemCount(),
+        itemCount = payloadJson.countNaraResponseItems(),
         savedAt = savedAt,
     )
 
@@ -135,24 +135,6 @@ fun NaraBidNoticeParticipationRegionParseFailure.toNormalizeFailure(): BidNotice
         errorMessage = errorMessage,
         rawItemJson = rawItemJson,
     )
-
-/**
- * 나라장터 참가가능지역 API 원문에서 item 개수만 계산한다.
- */
-private fun JsonNode.calculateParticipationRegionItemCount(): Int {
-    val items =
-        path("response")
-            .path("body")
-            .path("items")
-    val item = items.path("item")
-
-    return when {
-        item.isArray -> item.size()
-        item.isObject -> 1
-        items.isArray -> items.size()
-        else -> 0
-    }
-}
 
 /**
  * OffsetDateTime의 실제 순간을 유지한 채 애플리케이션 표준 시간대 기준 OffsetDateTime으로 변환한다.

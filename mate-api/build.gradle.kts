@@ -410,7 +410,6 @@ tasks.jacocoTestReport {
                         "**/CompanyDocumentObjectCleanupScheduler\$Companion.class",
                         "**/CompanyDocumentOcrScheduler\$Companion.class",
                         "**/CompanyDocumentPurgeScheduler\$Companion.class",
-                        "**/AccountBusinessConnectionEnrichmentScheduler\$Companion.class",
                         "**/NaraCompanyInformationHttpAdapter\$Companion.class",
                         "**/NtsBusinessVerificationHttpAdapter\$Companion.class",
                         "**/FastApiCompanyDocumentOcrClient\$Companion.class",
@@ -423,8 +422,6 @@ tasks.jacocoTestReport {
                         "**/BusinessVerificationJobClaim\$Companion.class",
                         "**/NtsBusinessValidationCommand\$Companion.class",
                         "**/BusinessRegistrationOcrResult\$Companion.class",
-                        "**/AccountBusinessConnectionEnrichmentClaim\$Companion.class",
-                        "**/ClaimAccountBusinessConnectionEnrichmentCommand\$Companion.class",
                         "**/CompanyDocumentProcessingService\$Companion.class",
                         "**/CompanyDocumentReadService\$Companion.class",
                         "**/CompleteCompanyDocumentUploadService\$Companion.class",
@@ -435,7 +432,6 @@ tasks.jacocoTestReport {
                         "**/CompanyDocumentOcrJobIdentity\$Companion.class",
                         "**/CompanyRegistrationProposalIdentity\$Companion.class",
                         // Private CAS sentinels and private HTTP/S3 traversal tuples only carry control state.
-                        "**/AccountBusinessConnectionEnrichmentPersistenceAdapter\$EnrichmentCasConflictException.class",
                         "**/CompanyDocumentOcrJobPersistenceAdapter\$OcrCasConflictException.class",
                         "**/CompanyDocumentProcessingPersistenceAdapter\$PersistenceConsistencyException.class",
                         "**/CompanyDocumentUploadPersistenceAdapter\$ReplacementCandidateCasConflictException.class",
@@ -529,8 +525,6 @@ tasks.jacocoTestCoverageVerification {
                     "kr.co.mate.mate_api.adapter.input.scheduler.companydocument.CompanyDocumentObjectCleanupScheduler.Companion",
                     "kr.co.mate.mate_api.adapter.input.scheduler.companydocument.CompanyDocumentOcrScheduler.Companion",
                     "kr.co.mate.mate_api.adapter.input.scheduler.companydocument.CompanyDocumentPurgeScheduler.Companion",
-                    "kr.co.mate.mate_api.adapter.input.scheduler.companyregistration." +
-                        "AccountBusinessConnectionEnrichmentScheduler.Companion",
                     "kr.co.mate.mate_api.adapter.out.http.nara.company.NaraCompanyInformationHttpAdapter.Companion",
                     "kr.co.mate.mate_api.adapter.out.http.nts.NtsBusinessVerificationHttpAdapter.Companion",
                     "kr.co.mate.mate_api.adapter.out.ocr.companydocument.FastApiCompanyDocumentOcrClient.Companion",
@@ -545,10 +539,6 @@ tasks.jacocoTestCoverageVerification {
                     "kr.co.mate.mate_api.application.port.out.businessverification.BusinessVerificationJobClaim.Companion",
                     "kr.co.mate.mate_api.application.port.out.businessverification.NtsBusinessValidationCommand.Companion",
                     "kr.co.mate.mate_api.application.port.out.companydocument.BusinessRegistrationOcrResult.Companion",
-                    "kr.co.mate.mate_api.application.port.out.companyregistration." +
-                        "AccountBusinessConnectionEnrichmentClaim.Companion",
-                    "kr.co.mate.mate_api.application.port.out.companyregistration." +
-                        "ClaimAccountBusinessConnectionEnrichmentCommand.Companion",
                     "kr.co.mate.mate_api.application.service.companydocument.CompanyDocumentProcessingService.Companion",
                     "kr.co.mate.mate_api.application.service.companydocument.CompanyDocumentReadService.Companion",
                     "kr.co.mate.mate_api.application.service.companydocument.CompleteCompanyDocumentUploadService.Companion",
@@ -559,8 +549,6 @@ tasks.jacocoTestCoverageVerification {
                     "kr.co.mate.mate_api.domain.businessverification.BusinessVerificationResultDigest.Companion",
                     "kr.co.mate.mate_api.domain.companydocument.CompanyDocumentOcrJobIdentity.Companion",
                     "kr.co.mate.mate_api.domain.companyregistration.CompanyRegistrationProposalIdentity.Companion",
-                    "kr.co.mate.mate_api.adapter.out.persistence.businessidentity." +
-                        "AccountBusinessConnectionEnrichmentPersistenceAdapter.EnrichmentCasConflictException",
                     "kr.co.mate.mate_api.adapter.out.persistence.companydocument." +
                         "CompanyDocumentOcrJobPersistenceAdapter.OcrCasConflictException",
                     "kr.co.mate.mate_api.adapter.out.persistence.companydocument." +

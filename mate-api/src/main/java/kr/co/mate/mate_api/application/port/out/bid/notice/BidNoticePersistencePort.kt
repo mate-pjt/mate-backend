@@ -2,21 +2,8 @@ package kr.co.mate.mate_api.application.port.out.bid.notice
 
 import kr.co.mate.mate_api.application.port.out.bid.notice.command.BidNoticeUpsertCommand
 import kr.co.mate.mate_api.application.port.out.bid.notice.result.BidNoticeUpsertResult
-import kr.co.mate.mate_api.domain.bid.entity.BidNotice
 
 interface BidNoticePersistencePort {
-    fun findByBidNtceNoAndBidNtceOrd(
-        bidNtceNo: String,
-        bidNtceOrd: String,
-    ): BidNotice?
-
-    fun findByBidNtceNoIn(bidNtceNos: List<String>): List<BidNotice>
-
-    fun findByBidNtceNoInAndBidNtceOrdIn(
-        bidNtceNos: List<String>,
-        bidNtceOrds: List<String>,
-    ): List<BidNotice>
-
     /**
      * 새 공고를 저장하거나 기존 공고를 최신 원문으로 갱신하고, 업무 유형별 필수 수집 확인 기록도 빠짐없이 만든다.
      *
@@ -36,7 +23,7 @@ interface BidNoticePersistencePort {
      * 이 보완은 이번에 관측한 원문의 상세이며 과거 적용 원문을 복원했다는 뜻이 아니다.
      * 이미 현재 상세가 있으면 같은 버전은 덮어쓰지 않는다. 상세만 보완한 행은 unchanged에 포함하며
      * appliedNoticeKeys/updatedCount, 본문/updatedAt/마감 기준과 하위 자료 교체 대상에는 포함하지 않는다.
-     * 출처 없는 본문 전용 요청의 최신 갱신은 이전 상세 관측을 보존하며, 조회 시 현재성으로 구별한다.
+     * 출처 없는 본문 전용 요청의 최신 갱신은 이전 상세 관측을 보존한다.
      * raw/grade가 있는데 실제 원문 출처를 제공하지 않은 요청은 저장 전에 거절한다.
      *
      * @param commands 공고번호와 차수로 식별되는 저장 후보 목록

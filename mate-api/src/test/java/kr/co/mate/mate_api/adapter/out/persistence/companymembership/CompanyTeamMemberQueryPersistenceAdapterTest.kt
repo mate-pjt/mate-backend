@@ -77,6 +77,7 @@ class CompanyTeamMemberQueryPersistenceAdapterTest {
         assertThat(queries.findById(companyId, membership.id)).isEqualTo(row)
         assertThat(queries.findById(companyId + 100, membership.id)).isNull()
         assertThat(queries.findPage(CompanyTeamMemberPageReadQuery(companyId + 100, 0, 20)).content).isEmpty()
+        assertThat(queries.findPage(CompanyTeamMemberPageReadQuery(companyId, Int.MAX_VALUE, 100)).content).isEmpty()
     }
 
     @Test

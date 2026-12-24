@@ -7,7 +7,7 @@ import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeC
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toDetailReadModel
 import kr.co.mate.mate_api.adapter.out.persistence.bid.mapper.toSummaryReadModel
-import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeAllRows
+import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeActiveRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeLatestResultRowSource
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeLatestResultRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist.PublicBidNoticeListRowQuerySpecFactory
@@ -220,54 +220,13 @@ class BidNoticeQueryPersistenceAdapter(
         )
     }
 
-    /** 공사 단독 조회는 공고 단위로, 그 외에는 분류를 펼친 표시 행 단위로 전체 수와 현재 페이지를 조회한다. */
-    override fun findPage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel {
-        if (query.view != BidNoticeListView.RESULT && query.noticeQuery.bidTypes == setOf(BidType.CONSTRUCTION)) {
-            return findConstructionPage(query)
+    /** 결과 목록은 결과 단위로, 공사 단독 조회는 공고 단위로, 그 외에는 분류를 펼친 표시 행 단위로 전체 수와 현재 페이지를 조회한다. */
+    override fun findPage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel =
+        when {
+            query.view == BidNoticeListView.RESULT -> findResultPage(query)
+            query.noticeQuery.bidTypes == setOf(BidType.CONSTRUCTION) -> findConstructionPage(query)
+            else -> findActivePage(query)
         }
-        if (query.view == BidNoticeListView.ALL) {
-            return findAllPage(query)
-        }
-        if (query.view == BidNoticeListView.RESULT) {
-            return findResultPage(query)
-        }
-        val classificationRows = classificationRowSource.create()
-        val condition = publicRowQuerySpecFactory.condition(query, classificationRows)
-        val totalElements =
-            dsl
-                .selectCount()
-                .from(BID_NOTICES)
-                .join(classificationRows.table)
-                .on(classificationRows.bidNoticeId.eq(BID_NOTICES.ID))
-                .where(condition)
-                .fetchOne(0, Long::class.java) ?: 0L
-        val rows =
-            dsl
-                .select(
-                    readFields() +
-                        listOf(
-                            classificationRows.bidClsfcNo,
-                            classificationRows.knownClassificationCount,
-                            classificationRows.baseAmount,
-                        ),
-                ).from(noticesWithAmounts())
-                .join(classificationRows.table)
-                .on(classificationRows.bidNoticeId.eq(BID_NOTICES.ID))
-                .where(condition)
-                .orderBy(publicRowQuerySpecFactory.orderFields(query, classificationRows))
-                .limit(query.noticeQuery.size)
-                .offset(query.noticeQuery.offset)
-                .fetch()
-        return publicPage(
-            query,
-            rows,
-            totalElements,
-            classificationRows.bidClsfcNo,
-            classificationRows.knownClassificationCount,
-            classificationRows.baseAmount,
-            null,
-        )
-    }
 
     /** 결과 목록은 페이지에 들어갈 결과를 먼저 정하고, 그 결과에만 공고 본문과 분류, 1순위 업체를 연결한다. */
     private fun findResultPage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel {
@@ -333,9 +292,9 @@ class BidNoticeQueryPersistenceAdapter(
             .where(condition)
             .fetchOne(0, Long::class.java) ?: 0L
 
-    /** 전체 목록은 표시할 분류 행을 먼저 확정해 해당 페이지에만 공고 본문과 추가 정보를 연결한다. */
-    private fun findAllPage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel {
-        val source = PublicBidNoticeAllRows(dsl, publicRowQuerySpecFactory, query)
+    /** 전체 목록과 곧 마감 목록은 표시할 분류 행을 먼저 확정해 해당 페이지에만 공고 본문과 추가 정보를 연결한다. */
+    private fun findActivePage(query: PublicBidNoticeListRowPageQuery): PublicBidNoticeListRowPageReadModel {
+        val source = PublicBidNoticeActiveRows(dsl, publicRowQuerySpecFactory, query)
         val totalElements = source.count()
         val page = source.page()
         val rows =

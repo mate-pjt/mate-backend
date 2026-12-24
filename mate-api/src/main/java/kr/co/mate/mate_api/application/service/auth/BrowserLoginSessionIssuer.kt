@@ -2,8 +2,6 @@ package kr.co.mate.mate_api.application.service.auth
 
 import kr.co.mate.mate_api.application.port.out.auth.AccountLoginSessionPort
 import kr.co.mate.mate_api.application.port.out.auth.command.AccountLoginSessionInsertCommand
-import kr.co.mate.mate_api.application.port.out.auth.command.AccountLoginSessionUpdateCommand
-import kr.co.mate.mate_api.application.port.out.auth.result.AccountLoginSessionRecord
 import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedRefreshToken
 import kr.co.mate.mate_api.domain.auth.entity.AccountLoginSession
 import kr.co.mate.mate_api.domain.auth.enums.AccountLoginSessionRevokeReason
@@ -78,35 +76,6 @@ class BrowserLoginSessionIssuer(
             revokeReason = revokeReason,
             replacedBySessionId = replacedBySessionId,
             createdAt = createdAt,
-        )
-
-    /** 저장된 WEB session을 폐기 전이를 검증하는 도메인 객체로 복원한다. */
-    private fun AccountLoginSessionRecord.toDomain(): AccountLoginSession =
-        AccountLoginSession(
-            accountId = accountId,
-            clientType = clientType,
-            refreshTokenDigest = refreshTokenDigest,
-            refreshExpiresAt = refreshExpiresAt,
-            lastRefreshedAt = lastRefreshedAt,
-            revokedAt = revokedAt,
-            revokeReason = revokeReason,
-            replacedBySessionId = replacedBySessionId,
-            createdAt = createdAt,
-        )
-
-    /** 폐기한 WEB session 도메인 값을 persistence update command로 변환한다. */
-    private fun AccountLoginSession.toUpdateCommand(
-        id: UUID,
-        updatedAt: OffsetDateTime,
-    ): AccountLoginSessionUpdateCommand =
-        AccountLoginSessionUpdateCommand(
-            id = id,
-            refreshTokenDigest = refreshTokenDigest,
-            lastRefreshedAt = lastRefreshedAt,
-            revokedAt = revokedAt,
-            revokeReason = revokeReason,
-            replacedBySessionId = replacedBySessionId,
-            updatedAt = updatedAt,
         )
 }
 

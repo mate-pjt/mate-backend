@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.port.out.nara.sourcepayloadjob.result.Nar
 import kr.co.mate.mate_api.application.service.bid.bidnoticelist.event.BidNoticeListSourcePayloadReceivedPayload
 import kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeLockedWriteContext
 import kr.co.mate.mate_api.application.service.bid.collectionrange.NaraRangeWriteFenceService
+import kr.co.mate.mate_api.application.service.nara.countNaraResponseItems
 import kr.co.mate.mate_api.domain.bid.collectioncoverage.NaraCollectionCoveragePageMetadata
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperation
 import kr.co.mate.mate_api.domain.bid.entity.enums.NaraCollectionRunOperationStatus
@@ -77,7 +78,7 @@ class BidNoticeListSourcePayloadIngestionFinalizer(
     ): BidNoticeListSourcePayloadIngestResult {
         val queryType = command.queryType()
 
-        val itemCount = command.calculateItemCount()
+        val itemCount = command.payloadJson.countNaraResponseItems()
         val operationStatus = lockCollectionOperation(command)
         val savedAt = OffsetDateTime.now(clock)
         if (metadata == null && command.collectionRunId?.let(coveragePort::findPlan) != null) {

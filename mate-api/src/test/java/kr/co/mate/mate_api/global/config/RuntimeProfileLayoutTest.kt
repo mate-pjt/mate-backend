@@ -28,6 +28,18 @@ class RuntimeProfileLayoutTest {
         assertThat(devProperties.containsProperty("spring.jpa.hibernate.ddl-auto")).isFalse()
     }
 
+    @DisplayName("운영은 관리자·내부 API까지 담긴 자동 생성 API 문서를 공개하지 않는다")
+    @Test
+    fun prodProfile_disablesGeneratedApiDocuments() {
+        val prodProperties =
+            YamlPropertySourceLoader()
+                .load("application-prod", FileSystemResource("src/main/resources/application-prod.yml"))
+                .single()
+
+        assertThat(prodProperties.getProperty("springdoc.api-docs.enabled")).isEqualTo(false)
+        assertThat(prodProperties.getProperty("springdoc.swagger-ui.enabled")).isEqualTo(false)
+    }
+
     @Test
     fun commonApiYaml_hasNoProfileDocumentsAndObsoleteFilesAreRemoved() {
         val common =

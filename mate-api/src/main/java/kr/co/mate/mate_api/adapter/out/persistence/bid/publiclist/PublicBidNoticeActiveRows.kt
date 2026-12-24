@@ -13,8 +13,8 @@ import org.jooq.Table
 import org.jooq.impl.DSL
 import java.math.BigDecimal
 
-/** 전체 목록에서 공개·검색 조건을 통과한 공고만 분류별로 펼친다. */
-internal class PublicBidNoticeAllRows(
+/** 전체 목록과 곧 마감 목록에서 공개·검색 조건을 통과한 공고만 분류별로 펼친다. */
+internal class PublicBidNoticeActiveRows(
     private val dsl: DSLContext,
     private val spec: PublicBidNoticeListRowQuerySpecFactory,
     private val query: PublicBidNoticeListRowPageQuery,
@@ -38,7 +38,7 @@ internal class PublicBidNoticeAllRows(
     }
 
     /** 한 공고의 분류가 페이지 경계를 걸칠 수 있어 앞 페이지까지 포함한 후보를 펼친 뒤 행 단위로 자른다. */
-    internal fun page(): PublicBidNoticeAllPage {
+    internal fun page(): PublicBidNoticeActivePage {
         val notice = query.noticeQuery
         val eligible =
             dsl
@@ -83,7 +83,7 @@ internal class PublicBidNoticeAllRows(
                 .limit(notice.size)
                 .offset(notice.offset)
                 .asTable("display_page")
-        return PublicBidNoticeAllPage(
+        return PublicBidNoticeActivePage(
             page,
             requireNotNull(page.field(BID_NOTICES.ID)),
             requireNotNull(page.field(NUMBER, String::class.java)),
@@ -155,7 +155,7 @@ internal class PublicBidNoticeAllRows(
 }
 
 /** 확정된 페이지에 공고 본문을 연결할 때 쓰는 분류와 금액 필드다. */
-internal data class PublicBidNoticeAllPage(
+internal data class PublicBidNoticeActivePage(
     val table: Table<*>,
     val id: Field<Long?>,
     val number: Field<String?>,

@@ -3,6 +3,7 @@ package kr.co.mate.mate_api.adapter.out.persistence.bid.publiclist
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeCommonConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeFinalIndustryConditionBuilder
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeProgressConditionFactory
+import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeSupersededRoundConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.BidNoticeUserPublicationConditionFactory
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationRows
 import kr.co.mate.mate_api.adapter.out.persistence.bid.classification.BidNoticeClassificationSqlOrder
@@ -37,6 +38,7 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
     private val regionConditionBuilder: BidNoticeRegionEligibilityConditionBuilder,
     private val industryConditionBuilder: BidNoticeFinalIndustryConditionBuilder,
     private val publicationConditionFactory: BidNoticeUserPublicationConditionFactory,
+    private val supersededRoundConditionFactory: BidNoticeSupersededRoundConditionFactory,
 ) {
     /** 공개가 확정된 분류 행에 목록 종류와 개인 검색 조건을 함께 적용한다. */
     internal fun condition(
@@ -141,11 +143,13 @@ class PublicBidNoticeListRowQuerySpecFactory internal constructor(
                 BidNoticeListView.CLOSING_SOON ->
                     condition
                         .and(activeCondition(noticeQuery.requestedAt))
+                        .and(supersededRoundConditionFactory.notSuperseded())
                         .and(BID_NOTICES.BID_END_DATE.gt(noticeQuery.requestedAt))
                         .and(BID_NOTICES.BID_END_DATE.le(noticeQuery.requestedAt.plusDays(CLOSING_SOON_DAYS)))
                 BidNoticeListView.ALL ->
                     condition
                         .and(progressConditionFactory.upcomingOrOpen(noticeQuery.requestedAt))
+                        .and(supersededRoundConditionFactory.notSuperseded())
                         .and(dateCondition(query, noticeQuery.requestedAt))
             }
         if (noticeQuery.regionCodes.isNotEmpty()) {

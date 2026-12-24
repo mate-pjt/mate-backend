@@ -3,7 +3,6 @@ package kr.co.mate.mate_api.adapter.input.scheduler.testserver
 import kr.co.mate.mate_api.adapter.input.scheduler.businessverification.BusinessRegistrationVerificationScheduler
 import kr.co.mate.mate_api.adapter.input.scheduler.companydocument.CompanyDocumentOcrScheduler
 import kr.co.mate.mate_api.adapter.input.scheduler.companyprofile.CompanyProfileEnrichmentStepScheduler
-import kr.co.mate.mate_api.adapter.input.scheduler.companyregistration.AccountBusinessConnectionEnrichmentScheduler
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.atLeast
@@ -21,19 +20,17 @@ import java.util.concurrent.atomic.AtomicInteger
 class TestServerCompanyRegistrationWorkerRunnerTest {
     private val ocr = mock(CompanyDocumentOcrScheduler::class.java)
     private val verification = mock(BusinessRegistrationVerificationScheduler::class.java)
-    private val connectionEnrichment = mock(AccountBusinessConnectionEnrichmentScheduler::class.java)
     private val profileEnrichment = mock(CompanyProfileEnrichmentStepScheduler::class.java)
 
     private val runner =
         ApplicationContextRunner()
             .withBean(CompanyDocumentOcrScheduler::class.java, { ocr })
             .withBean(BusinessRegistrationVerificationScheduler::class.java, { verification })
-            .withBean(AccountBusinessConnectionEnrichmentScheduler::class.java, { connectionEnrichment })
             .withBean(CompanyProfileEnrichmentStepScheduler::class.java, { profileEnrichment })
             .withUserConfiguration(TestServerCompanyRegistrationWorkerRunner::class.java)
 
     @Test
-    fun `dev 프로필에서 설정을 켜면 회사 등록 작업 네 가지를 반복해서 부른다`() {
+    fun `dev 프로필에서 설정을 켜면 회사 등록 작업 세 가지를 반복해서 부른다`() {
         runner
             .withPropertyValues("mate.runtime.company-registration-workers-enabled=true")
             .withInitializer { it.environment.setActiveProfiles("dev") }
@@ -41,7 +38,6 @@ class TestServerCompanyRegistrationWorkerRunnerTest {
                 assertThat(context.getBean(TestServerCompanyRegistrationWorkerRunner::class.java).isRunning).isTrue()
                 verify(ocr, timeout(3_000).atLeast(2)).process()
                 verify(verification, timeout(3_000).atLeast(2)).process()
-                verify(connectionEnrichment, timeout(3_000).atLeast(2)).process()
                 verify(profileEnrichment, timeout(3_000).atLeast(2)).process()
             }
     }
