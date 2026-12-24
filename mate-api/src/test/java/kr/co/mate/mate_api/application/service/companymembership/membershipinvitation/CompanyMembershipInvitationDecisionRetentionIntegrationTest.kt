@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.port.input.companymembership.membershipin
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationPreviewUseCase
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CompanyMembershipInvitationResult
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.CreateCompanyMembershipInvitationCommand
+import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.DeclineCompanyMembershipInvitationCommand
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.PreviewCompanyMembershipInvitationCommand
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.ResendCompanyMembershipInvitationCommand
 import kr.co.mate.mate_api.application.port.input.companymembership.membershipinvitation.UpdateCompanyMembershipInvitationCommand
@@ -170,6 +171,36 @@ class CompanyMembershipInvitationDecisionRetentionIntegrationTest {
         }
         val result = acceptance.accept(AcceptCompanyMembershipInvitationCommand(recipient, handoff.rawHandoff, issued.version))
 
+        assertAccepted(issued, result.membershipId)
+    }
+
+    @Test
+    @DisplayName("대상 계정이 정해진 초대는 이메일이 같은 다른 계정이 링크를 열어도 수락·거절할 수 없다")
+    fun accept_sameEmailOtherAccount_isRejected() {
+        val now = OffsetDateTime.now()
+        val sameEmailAccount = account("naver-contact@example.com")
+        identities.insertIfAbsent(
+            SocialIdentityInsertCommand(
+                sameEmailAccount,
+                SocialAuthProvider.NAVER,
+                SocialSubject.of("synthetic-naver-same-email"),
+                now,
+                Email.of("recipient@example.com"),
+                now,
+            ),
+        )
+        val issued = issue()
+        val handoff = preview.preview(PreviewCompanyMembershipInvitationCommand(deliveredToken.get()))
+
+        assertError(CompanyMembershipInvitationErrorCode.GOOGLE_EMAIL_MISMATCH) {
+            acceptance.accept(AcceptCompanyMembershipInvitationCommand(sameEmailAccount, handoff.rawHandoff, issued.version))
+        }
+        assertError(CompanyMembershipInvitationErrorCode.GOOGLE_EMAIL_MISMATCH) {
+            acceptance.decline(DeclineCompanyMembershipInvitationCommand(sameEmailAccount, handoff.rawHandoff, issued.version))
+        }
+        assertThat(memberships.findActiveByAccountId(sameEmailAccount)).isNull()
+
+        val result = acceptance.accept(AcceptCompanyMembershipInvitationCommand(recipient, handoff.rawHandoff, issued.version))
         assertAccepted(issued, result.membershipId)
     }
 
