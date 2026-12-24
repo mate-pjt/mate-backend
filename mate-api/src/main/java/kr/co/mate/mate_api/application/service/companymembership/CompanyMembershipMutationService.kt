@@ -14,6 +14,7 @@ import kr.co.mate.mate_api.application.port.out.companymembership.command.Compan
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipPermissionReplaceCommand
 import kr.co.mate.mate_api.application.port.out.companymembership.command.CompanyMembershipStateReplaceCommand
 import kr.co.mate.mate_api.application.port.out.companymembership.result.CompanyMembershipRecord
+import kr.co.mate.mate_api.application.port.out.companymerge.CompanyMergeMemberDeparturePort
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipChangeDecision
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyMembershipStatus
 import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPermission
@@ -40,6 +41,7 @@ class CompanyMembershipMutationService(
     private val transactions: CompanyMembershipTransactionPort,
     private val positions: CompanyPositionPort,
     private val actorLoader: CompanyMembershipActorLoader,
+    private val memberDeparture: CompanyMergeMemberDeparturePort,
     private val clock: Clock,
 ) : CompanyMembershipCommandUseCase {
     private val policy = CompanyMembershipChangePolicy()
@@ -143,7 +145,9 @@ class CompanyMembershipMutationService(
             CompanyMembershipStatus.REMOVED -> stateConflict()
             CompanyMembershipStatus.ACTIVE -> Unit
         }
-        actorLoader.loadActive(command.actorAccountId)
+        actorLoader.requireCanLeave(command.actorAccountId)
+        // 검토 대상에서 먼저 빼야 이 소속을 포함해 남는 관리자 수를 셀 수 있다.
+        memberDeparture.removeFromMemberReview(target.id, OffsetDateTime.now(clock))
         requireAdminCanEnd(target)
         return end(target, CompanyMembershipStatus.LEFT, command.actorAccountId)
     }
@@ -159,6 +163,7 @@ class CompanyMembershipMutationService(
             CompanyMembershipStatus.ACTIVE -> Unit
         }
         requireDirect(policy.classifyPositionChange(actor.permissions, target.permissions, target.positionType))
+        memberDeparture.removeFromMemberReview(target.id, OffsetDateTime.now(clock))
         requireAdminCanEnd(target)
         return end(target, CompanyMembershipStatus.REMOVED, command.actorAccountId)
     }

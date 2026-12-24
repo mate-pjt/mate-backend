@@ -86,7 +86,7 @@ class CompanyTeamMemberQueryService(
 
     /**
      * 현재 행과 실행자의 권한·회사 관리자/대표자 수로 편집 시작 가능 여부를 계산한다.
-     * 합치기 조회 전용 상태에서는 본인 변경과 승인 요청도 회사 변경이므로 모두 false로 표시한다.
+     * 합치기 조회 전용 상태에서는 본인 변경과 승인 요청도 회사 변경이므로 나가기를 뺀 모두를 false로 표시한다.
      * 반환된 값은 조회 시점의 표시이며 실제 제출은 변경 흐름에서 현재 상태를 다시 검사한다.
      */
     private fun CompanyTeamMemberReadModel.toResult(
@@ -134,7 +134,8 @@ class CompanyTeamMemberQueryService(
                     canChangePosition = false,
                     canRemove = false,
                     canSelfDemote = false,
-                    canLeave = false,
+                    // 조회 전용 구성원은 관리자 수에 들어 있지 않으므로 남는 관리자가 한 명이면 충분하다.
+                    canLeave = isSelf && actor.mayLeave && activeAdminCount >= 1,
                     canRequestPermissionChange = false,
                     canRequestPositionChange = false,
                     canRequestRemoval = false,
