@@ -31,11 +31,15 @@ import kr.co.mate.mate_api.domain.companymembership.enums.CompanyPositionType
 import kr.co.mate.mate_api.domain.companymembership.vo.CompanyPermissionPresetRegistry
 import kr.co.mate.mate_api.domain.companyregistration.CompanyVerificationStatus
 import kr.co.mate.mate_api.domain.notification.AccountNotificationType
+import kr.co.mate.mate_api.global.exception.CompanyMembershipInvitationErrorCode
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.NullSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.mockito.ArgumentCaptor
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.doAnswer
@@ -203,6 +207,63 @@ class CompanyMembershipRequestServicesTest {
         verify(invitations, never()).expireIfDue(91L, 1L, NOW)
     }
 
+    @Test
+    fun `이메일이 같은 다른 계정에 지정된 초대는 소속 신청을 막지 않는다`() {
+        givenEligibleAccount()
+        givenPendingInvitation(invitedAccountId = OTHER_ACCOUNT_ID)
+        `when`(membershipTransactions.lockCompany(COMPANY_ID)).thenReturn(true)
+        `when`(positions.findActiveById(COMPANY_ID, POSITION_ID)).thenReturn(position(CompanyPositionType.CUSTOM))
+        `when`(requests.insert(anyInsert())).thenReturn(requestRecord())
+
+        val result =
+            commandService.create(
+                CreateCompanyMembershipRequestCommand(ACCOUNT_ID, COMPANY_ID, false, POSITION_ID, null, null),
+            )
+
+        assertThat(result.status).isEqualTo(CompanyMembershipRequestStatus.PENDING)
+        assertThat(applicationAvailability()).isEqualTo(CompanyMembershipApplicationAvailability.AVAILABLE)
+        verify(invitations, never()).expireIfDue(91L, 1L, NOW)
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(longs = [ACCOUNT_ID])
+    fun `이 계정이 받을 수 있는 초대가 있으면 소속 신청 대신 초대를 처리하게 한다`(invitedAccountId: Long?) {
+        givenEligibleAccount()
+        givenPendingInvitation(invitedAccountId)
+        `when`(membershipTransactions.lockCompany(COMPANY_ID)).thenReturn(true)
+
+        val error =
+            assertThrows<MateException> {
+                commandService.create(
+                    CreateCompanyMembershipRequestCommand(ACCOUNT_ID, COMPANY_ID, false, POSITION_ID, null, null),
+                )
+            }
+
+        assertThat(error.errorCode).isEqualTo(CompanyMembershipInvitationErrorCode.PENDING_INVITATION_EXISTS)
+        assertThat(applicationAvailability()).isEqualTo(CompanyMembershipApplicationAvailability.PENDING_INVITATION_EXISTS)
+        verify(requests, never()).insert(anyInsert())
+    }
+
+    private fun givenPendingInvitation(invitedAccountId: Long?) {
+        `when`(invitations.findPendingByCompanyAndEmail(COMPANY_ID, LOGIN_EMAIL.value))
+            .thenReturn(expiredInvitation().copy(invitedAccountId = invitedAccountId, expiresAt = NOW.plusDays(1)))
+    }
+
+    private fun applicationAvailability(): CompanyMembershipApplicationAvailability {
+        `when`(accounts.findById(ACCOUNT_ID)).thenReturn(account())
+        return CompanyMembershipApplicationContextService(
+            accounts,
+            identities,
+            membershipQueries,
+            requests,
+            invitations,
+            companies,
+            positions,
+            FIXED_CLOCK,
+        ).get(CompanyMembershipApplicationContextQuery(ACCOUNT_ID, COMPANY_ID)).availability
+    }
+
     private fun givenEligibleAccount() {
         `when`(
             companies.findActiveById(COMPANY_ID),
@@ -332,6 +393,7 @@ class CompanyMembershipRequestServicesTest {
 
     private companion object {
         const val ACCOUNT_ID = 10L
+        const val OTHER_ACCOUNT_ID = 11L
         const val COMPANY_ID = 20L
         const val POSITION_ID = 30L
         val LOGIN_EMAIL: Email = Email.of("google@example.com")

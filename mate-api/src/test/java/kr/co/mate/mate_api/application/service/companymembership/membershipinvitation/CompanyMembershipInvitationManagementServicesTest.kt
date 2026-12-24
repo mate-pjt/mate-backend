@@ -283,6 +283,23 @@ class CompanyMembershipInvitationManagementServicesTest {
         verify(invitations, never()).insert(anyValue<CompanyMembershipInvitationInsertCommand>())
     }
 
+    @Test
+    fun `계정을 잠그는 사이 로그인 이메일이 바뀌면 이전 이메일과 계정을 묶어 초대하지 않는다`() {
+        givenRegisteredRecipient(inviteeAccount())
+        `when`(identities.findAccountIdsByMembershipEmail(Email.of("invitee@example.com")))
+            .thenReturn(listOf(INVITEE_ACCOUNT_ID), emptyList())
+        `when`(membershipTransactions.lockCompany(COMPANY_ID)).thenReturn(true)
+        `when`(actors.loadActive(ACTOR_ID)).thenReturn(actor(admin()))
+        `when`(positions.findActiveById(COMPANY_ID, POSITION_ID)).thenReturn(customPosition())
+        `when`(tokens.generateInvitationToken()).thenReturn(GeneratedCompanyMembershipInvitationToken("raw-token", "a".repeat(64)))
+        `when`(invitations.insert(anyValue<CompanyMembershipInvitationInsertCommand>())).thenReturn(invitation())
+
+        val error = assertThrows<MateException> { service.create(createCommand()) }
+
+        assertThat(error.errorCode).isEqualTo(CompanyMembershipInvitationErrorCode.INVITED_ACCOUNT_AMBIGUOUS)
+        verify(invitations, never()).insert(anyValue<CompanyMembershipInvitationInsertCommand>())
+    }
+
     private fun givenRegisteredRecipient(account: AccountRecord) {
         `when`(identities.findAccountIdsByMembershipEmail(Email.of("invitee@example.com"))).thenReturn(listOf(INVITEE_ACCOUNT_ID))
         `when`(accounts.findById(INVITEE_ACCOUNT_ID)).thenReturn(account)
