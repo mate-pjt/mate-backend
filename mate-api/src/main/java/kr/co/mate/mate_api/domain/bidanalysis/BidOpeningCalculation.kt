@@ -58,9 +58,40 @@ data class BidAmountOutcome(
     /** 이 금액을 낸 업체 수. 2 이상이면 나라장터가 추첨으로 한 곳을 고른다. */
     val sameAmountCompanyCount: Int,
 ) {
-    /** 한 업체가 1순위가 될 확률. 같은 금액을 낸 업체끼리는 조합 수를 똑같이 나눠 갖는다. */
+    /**
+     * 한 업체가 1순위가 될 확률. 같은 금액을 낸 업체끼리는 조합 수를 똑같이 나눠 갖는다.
+     *
+     * 보여 주려고 반올림한 값이라 서로 다른 확률이 같아 보일 수 있다. 비교할 때는 [BY_FIRST_PLACE_PROBABILITY]를 쓴다.
+     */
     val firstPlaceProbability: BigDecimal
-        get() = combinationCount.toBigDecimal().divide((COMBINATION_COUNT * sameAmountCompanyCount).toBigDecimal(), 6, RoundingMode.HALF_UP)
+        get() = multipleOfProbability(1, scale = 6)
+
+    /**
+     * 1순위 확률이 참여업체 평균(1 ÷ 업체 수)의 몇 배인지 구한다.
+     *
+     * @param companyCount 가격으로 겨룬 업체 수
+     * @return 소수 둘째 자리까지 반올림한 배율
+     */
+    fun averageMultiple(companyCount: Int): BigDecimal = multipleOfProbability(companyCount, scale = 2)
+
+    private fun multipleOfProbability(
+        multiplier: Int,
+        scale: Int,
+    ): BigDecimal =
+        (combinationCount.toLong() * multiplier)
+            .toBigDecimal()
+            .divide((COMBINATION_COUNT.toLong() * sameAmountCompanyCount).toBigDecimal(), scale, RoundingMode.HALF_UP)
+
+    companion object {
+        /** 1순위 확률이 낮은 금액부터 세운다. 나눗셈을 하지 않고 조합 수를 서로의 업체 수에 곱해 비교하므로 반올림 오차가 없다. */
+        val BY_FIRST_PLACE_PROBABILITY: Comparator<BidAmountOutcome> =
+            Comparator { left, right ->
+                compareValues(
+                    left.combinationCount.toLong() * right.sameAmountCompanyCount,
+                    right.combinationCount.toLong() * left.sameAmountCompanyCount,
+                )
+            }
+    }
 }
 
 /**

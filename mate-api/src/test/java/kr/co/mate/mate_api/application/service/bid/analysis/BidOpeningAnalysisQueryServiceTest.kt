@@ -82,6 +82,25 @@ class BidOpeningAnalysisQueryServiceTest {
     }
 
     @Test
+    fun `반올림하면 확률이 같아 보여도 실제 확률이 더 높은 업체를 가장 유리했던 업체로 고른다`() {
+        // 예비가격이 모두 달라 가장 낮은 두 예정가격은 조합이 하나씩뿐이다. 그 한 조합을 가는 31곳이, 나는 30곳이 나눈다.
+        val source =
+            SOURCE.copy(
+                plannedPrice = BigDecimal("101500000"),
+                reservePrices = List(15) { BigDecimal(100_000_000 + it * 1_000_000) },
+                participants =
+                    List(31) { Participant(it + 1, "가", null, BigDecimal("91350000"), "정상") } +
+                        List(30) { Participant(it + 32, "나", null, BigDecimal("91575000"), "정상") },
+            )
+
+        val competition = requireNotNull(service(source).getSummary(QUERY).competition)
+
+        assertThat(requireNotNull(competition.firstPlace).firstPlaceProbability).isEqualByComparingTo("0.000024")
+        assertThat(competition.mostFavorable.firstPlaceProbability).isEqualByComparingTo("0.000024")
+        assertThat(competition.mostFavorable.companyName).isEqualTo("나")
+    }
+
+    @Test
     fun `기초금액의 순공사원가가 없으면 공개된 예정가격 순공사원가에서 원 단위 원가를 되돌려 구한다`() {
         // 원래 순공사원가는 95,000,001원이다. 1억 원이 뽑혔을 때의 98%는 93,100,001원이라 가 업체가 딱 맞게 살아남는다.
         val participants =
@@ -116,6 +135,7 @@ class BidOpeningAnalysisQueryServiceTest {
     @CsvSource(
         "더 높은 금액이 발표된 1순위인 경우, 1, 91000000, 정상",
         "발표된 1순위가 가격 말고 다른 이유로 빠진 경우, 1, 90900000, 서류미제출",
+        "발표된 1순위가 빠지고 같은 금액을 낸 업체만 남은 경우, 1, 90950000, 서류미제출",
         "발표된 1순위가 없는 경우, , 95000000, 정상",
     )
     fun `계산한 1순위가 발표된 1순위와 같다고 확인하지 못하면 숫자를 보여 주지 않는다`(

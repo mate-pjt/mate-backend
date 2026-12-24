@@ -5,6 +5,7 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidCompetitionRes
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningCompanyResult
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidRateZoneResult
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel.Participant
+import kr.co.mate.mate_api.domain.bidanalysis.BidAmountOutcome
 import kr.co.mate.mate_api.domain.bidanalysis.BidOpeningCalculation
 import kr.co.mate.mate_api.domain.bidanalysis.BidOpeningRule
 import kr.co.mate.mate_api.domain.bidanalysis.ReservePriceDraw
@@ -23,26 +24,26 @@ internal class BidOpeningAnalysis(
     private val rule: BidOpeningRule,
     draw: ReservePriceDraw,
     private val plannedPrice: BigDecimal,
-    competitors: List<Participant>,
+    private val competitors: List<Participant>,
 ) {
     private val calculation = BidOpeningCalculation(rule, draw, competitors.mapNotNull { it.bidAmount })
     private val minimumAmount = calculation.minimumAmountOf(plannedPrice)
 
     /** 개찰 순위 순서로 세운 업체. 순위가 없는 업체는 탈락선에 가까운 순서로 뒤에 온다. */
-    private val companiesByRank: List<BidOpeningCompanyResult> = rankCompanies(competitors)
+    private val companiesByRank: List<BidOpeningCompanyResult> = rankCompanies()
 
     /** 계산한 1순위. 탈락선 이상, 예정가격 이하에서 가장 낮은 금액을 냈다. 같은 금액이면 개찰 순위가 앞선 업체다. */
     private val firstPlace = companiesByRank.filter { it.position == BidAmountPosition.ELIGIBLE }.minByOrNull { it.bidAmount }
 
     /**
-     * 계산한 1순위 금액이 나라장터가 발표한 1순위 금액과 같은지 확인한다.
+     * 계산한 1순위가 나라장터가 발표한 1순위와 같은지 확인한다.
      *
      * @param announced 나라장터가 1순위로 발표한 업체. 같은 금액을 냈으면 여러 곳일 수 있다.
-     * @return 금액이 같거나 양쪽 모두 1순위가 없으면 true. 한쪽에만 1순위가 있으면 false
+     * @return 발표된 업체가 모두 계산에 들어 있고 금액이 계산한 1순위와 같으면 true. 양쪽 모두 1순위가 없어도 true다.
      */
     fun matchesOpeningResult(announced: List<Participant>): Boolean {
         val calculated = firstPlace?.bidAmount ?: return announced.isEmpty()
-        return announced.isNotEmpty() && announced.all { it.bidAmount?.compareTo(calculated) == 0 }
+        return announced.isNotEmpty() && announced.all { it in competitors && it.bidAmount?.compareTo(calculated) == 0 }
     }
 
     /**
@@ -68,7 +69,8 @@ internal class BidOpeningAnalysis(
             companyCount = companiesByRank.size,
             belowMinimumCompanyCount = companiesByRank.count { it.position == BidAmountPosition.BELOW_MINIMUM },
             firstPlace = firstPlace,
-            mostFavorable = companiesByRank.maxBy { it.firstPlaceProbability },
+            mostFavorable =
+                companiesByRank.maxWith(compareBy(BidAmountOutcome.BY_FIRST_PLACE_PROBABILITY) { calculation.outcomeOf(it.bidAmount) }),
             rateZones =
                 zones.map { zone ->
                     BidRateZoneResult(
@@ -83,14 +85,14 @@ internal class BidOpeningAnalysis(
         )
     }
 
-    private fun rankCompanies(competitors: List<Participant>): List<BidOpeningCompanyResult> {
-        val companies = competitors.map { it.toCompany(competitors.size) }
+    private fun rankCompanies(): List<BidOpeningCompanyResult> {
+        val companies = competitors.map { it.toCompany() }
         val (belowMinimum, others) = companies.partition { it.position == BidAmountPosition.BELOW_MINIMUM }
         return others.sortedWith(compareBy(nullsLast()) { it.openingRank }) +
             belowMinimum.sortedByDescending { it.bidAmount }.mapIndexed { index, company -> company.copy(belowMinimumOrder = index + 1) }
     }
 
-    private fun Participant.toCompany(companyCount: Int): BidOpeningCompanyResult {
+    private fun Participant.toCompany(): BidOpeningCompanyResult {
         val amount = requireNotNull(bidAmount)
         val outcome = calculation.outcomeOf(amount)
         return BidOpeningCompanyResult(
@@ -109,7 +111,7 @@ internal class BidOpeningAnalysis(
             combinationCount = outcome.combinationCount,
             sameAmountCompanyCount = outcome.sameAmountCompanyCount,
             firstPlaceProbability = outcome.firstPlaceProbability,
-            averageMultiple = outcome.firstPlaceProbability.multiply(companyCount.toBigDecimal()).setScale(2, RoundingMode.HALF_UP),
+            averageMultiple = outcome.averageMultiple(companyCount = competitors.size),
             resultRemark = resultRemark,
         )
     }

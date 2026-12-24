@@ -40,6 +40,13 @@ class BidOpeningCalculationTest {
     }
 
     @Test
+    fun `평균 대비 배율은 반올림한 확률이 아니라 조합 수로 바로 구한다`() {
+        // 11,609 ÷ 1,365 = 8.5047…이다. 반올림한 확률 0.000733에 곱하면 8.51이 된다.
+        assertThat(BidAmountOutcome(combinationCount = 1, sameAmountCompanyCount = 1).averageMultiple(companyCount = 11_609))
+            .isEqualTo(BigDecimal("8.50"))
+    }
+
+    @Test
     fun `참여하지 않은 금액의 조합 수는 묻지 못한다`() {
         assertThrows<IllegalArgumentException> { calculate("90000000").outcomeOf(BigDecimal("90000001")) }
     }
