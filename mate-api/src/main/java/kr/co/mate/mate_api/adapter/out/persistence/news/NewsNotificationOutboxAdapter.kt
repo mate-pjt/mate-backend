@@ -117,9 +117,7 @@ class NewsNotificationOutboxAdapter(
             claim.token,
         ) == 1
     }
-
-    private companion object {
-        /** 처리가 오래 멈췄다가 다시 시작해도 지난 소식이 한꺼번에 나가지 않게 하는 기한이다. */
-        val ANNOUNCEABLE_FOR: Duration = Duration.ofDays(1)
-    }
 }
+
+/** 처리가 오래 멈췄다가 다시 시작해도 지난 소식이 한꺼번에 나가지 않게 하는 기한이다. */
+private val ANNOUNCEABLE_FOR: Duration = Duration.ofDays(1)
