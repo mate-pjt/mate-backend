@@ -111,6 +111,32 @@ class RelatedBidNoticePersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("관련 공고는 마감일이 없으면 개찰 전인 공고만 남긴다")
+    fun industryCandidates_withoutDeadline_useOpenDate() {
+        fun insertWithoutDeadline(
+            key: String,
+            openAt: OffsetDateTime?,
+        ) = insertNotice(key, BidType.SERVICE, bidEndAt = null).also {
+            jdbc.update("UPDATE bid_notices SET open_date = ? WHERE id = ?", openAt, it)
+        }
+        val sourceId = insertNotice("OPEN-SOURCE", BidType.SERVICE)
+        val openedId = insertWithoutDeadline("OPEN-PAST", NOW.minusHours(1))
+        val opensNowId = insertWithoutDeadline("OPEN-NOW", NOW)
+        val opensLaterId = insertWithoutDeadline("OPEN-LATER", NOW.plusHours(1))
+        val withoutDatesId = insertWithoutDeadline("OPEN-NONE", null)
+        listOf(sourceId, openedId, opensNowId, opensLaterId, withoutDatesId).forEach { noticeId ->
+            publishIndustries(noticeId, listOf(PublishedIndustry("SHARED", "공통 업종", "LEGACY_COMPATIBLE", false, true)))
+        }
+
+        val result =
+            candidateQueryPort.findSlice(
+                candidateQuery(sourceId, BidType.SERVICE, RelatedBidNoticeMatchCriterion.Industry(setOf("SHARED"))),
+            )
+
+        assertThat(result.items.map { it.bidNoticeId }).containsExactlyInAnyOrder(opensLaterId, withoutDatesId)
+    }
+
+    @Test
     @DisplayName("관련 공고는 공개된 정정이나 취소된 새 차수가 있는 옛 차수를 빼고 공개 전 정정의 옛 차수는 남긴다")
     fun industryCandidates_excludeSupersededRounds() {
         val sourceId = insertNotice("ROUND-SOURCE", BidType.SERVICE)

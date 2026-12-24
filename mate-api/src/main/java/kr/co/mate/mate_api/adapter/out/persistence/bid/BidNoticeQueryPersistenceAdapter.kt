@@ -645,13 +645,13 @@ class BidNoticeQueryPersistenceAdapter(
     ): BidNoticeProgressState {
         val status = this[BID_NOTICES.STATUS].toBidNoticeStatus()
         val bidBeginAt = this[BID_NOTICES.BID_BEGIN_DATE]
-        val bidCloseAt = this[BID_NOTICES.BID_END_DATE]
+        val closingAt = this[BID_NOTICES.BID_END_DATE] ?: this[BID_NOTICES.OPEN_DATE]
 
         return when {
             status == BidNoticeStatus.CANCELLED -> BidNoticeProgressState.CANCELLED
             hasAvailableResult -> BidNoticeProgressState.RESULT_AVAILABLE
             bidBeginAt != null && bidBeginAt.isAfter(requestedAt) -> BidNoticeProgressState.UPCOMING
-            bidCloseAt == null || bidCloseAt.isAfter(requestedAt) -> BidNoticeProgressState.OPEN
+            closingAt == null || closingAt.isAfter(requestedAt) -> BidNoticeProgressState.OPEN
             else -> BidNoticeProgressState.CLOSED
         }
     }
