@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.adapter.out.persistence.businessidentity
 
 import kr.co.mate.mate_api.adapter.out.persistence.companyprofile.SignupProfileRunTransactionSupport
+import kr.co.mate.mate_api.adapter.out.persistence.companyregistration.hasActiveCompany
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionClearOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCreationOutcome
 import kr.co.mate.mate_api.application.port.out.companyregistration.AccountBusinessConnectionCurrentRecord
@@ -23,7 +24,6 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CON
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTION_FILTER_CONTEXTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.ACCOUNT_BUSINESS_CONNECTION_REQUESTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.BUSINESS_IDENTITIES
-import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANIES
 import kr.co.mate.mate_api.generated.jooq.tables.references.COMPANY_MEMBERSHIPS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -81,7 +81,7 @@ class AccountBusinessConnectionPersistenceAdapter(
                 ) {
                     return@transactionResult AccountBusinessConnectionCreationOutcome.ActiveConnectionConflict
                 }
-                if (tx.hasCompany(command.businessNumber.value)) {
+                if (tx.hasActiveCompany(command.businessNumber.value)) {
                     return@transactionResult AccountBusinessConnectionCreationOutcome.BusinessAlreadyVerified
                 }
 
@@ -253,9 +253,6 @@ class AccountBusinessConnectionPersistenceAdapter(
                 .where(COMPANY_MEMBERSHIPS.ACCOUNT_ID.eq(accountId))
                 .and(COMPANY_MEMBERSHIPS.STATUS.eq(CompanyMembershipStatus.ACTIVE.name)),
         )
-
-    private fun DSLContext.hasCompany(businessNumber: String): Boolean =
-        fetchExists(selectOne().from(COMPANIES).where(COMPANIES.BUSINESS_NUMBER.eq(businessNumber)))
 
     private fun DSLContext.findActiveConnection(
         accountId: Long,
