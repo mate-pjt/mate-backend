@@ -310,6 +310,25 @@ class CompanyMembershipRequestPersistenceAdapterTest {
         ).isEqualTo(second.id)
     }
 
+    @Test
+    @DisplayName("신청 검토 화면은 네이버 신청자의 이메일을 보여주고, 두 제공자가 연결된 계정은 Google 이메일로 한 번만 보여준다")
+    fun findPendingPage_naverApplicant_showsOneVerifiedEmail() {
+        val companyId = insertCompany("3000000008")
+        val naverAccount = insertAccount("naver-contact@example.com")
+        val bothAccount = insertAccount("both-contact@example.com")
+        insertIdentity("NAVER", naverAccount, "naver-only", "naver-only@example.com")
+        insertIdentity("NAVER", bothAccount, "both-naver", "both-naver@example.com")
+        insertIdentity("GOOGLE", bothAccount, "both-google", "both-google@example.com")
+        val naver = port.insert(command(naverAccount, companyId))
+        val both = port.insert(command(bothAccount, companyId))
+
+        val page = reviewQueries.findPendingPage(CompanyMembershipRequestReviewPageReadQuery(companyId, 0, 20))
+
+        assertThat(page.content.map { it.request.id to it.googleVerifiedEmail?.value })
+            .containsExactly(naver.id to "naver-only@example.com", both.id to "both-google@example.com")
+        assertThat(reviewQueries.findPendingDetail(companyId, both.id)?.googleVerifiedEmail?.value).isEqualTo("both-google@example.com")
+    }
+
     private fun command(
         accountId: Long,
         companyId: Long,
@@ -356,15 +375,23 @@ class CompanyMembershipRequestPersistenceAdapterTest {
         accountId: Long,
         subject: String,
         email: String,
+    ) = insertIdentity("GOOGLE", accountId, subject, email)
+
+    private fun insertIdentity(
+        provider: String,
+        accountId: Long,
+        subject: String,
+        email: String,
     ) {
         jdbc.update(
             """
             INSERT INTO account_social_identities
                 (account_id, provider, subject, created_at, last_authenticated_at,
                  last_verified_email, last_verified_email_at, updated_at)
-            VALUES (?, 'GOOGLE', ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             accountId,
+            provider,
             subject,
             NOW,
             NOW,

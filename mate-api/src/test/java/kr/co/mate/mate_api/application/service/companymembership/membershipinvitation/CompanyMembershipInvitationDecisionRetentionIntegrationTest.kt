@@ -32,6 +32,7 @@ import kr.co.mate.mate_api.global.exception.CompanyMembershipInvitationErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
@@ -150,6 +151,26 @@ class CompanyMembershipInvitationDecisionRetentionIntegrationTest {
         assertAccepted(issued, result.membershipId)
         assertThat(rows("account_notifications")).isEqualTo(notificationBaseline)
         assertThat(memberships.countActiveAdmins(company)).isGreaterThanOrEqualTo(1)
+    }
+
+    @Test
+    @DisplayName("네이버로 가입한 회원도 초대 링크와 이메일이 모두 맞을 때만 초대를 수락한다")
+    fun accept_naverMember_requiresLinkAndMatchingEmail() {
+        jdbc.update("UPDATE account_social_identities SET provider='NAVER' WHERE account_id=?", recipient)
+        val issued = issue()
+        val handoff = preview.preview(PreviewCompanyMembershipInvitationCommand(deliveredToken.get()))
+        changeVerifiedEmail("different@example.com")
+        assertError(CompanyMembershipInvitationErrorCode.GOOGLE_EMAIL_MISMATCH) {
+            acceptance.accept(AcceptCompanyMembershipInvitationCommand(recipient, handoff.rawHandoff, issued.version))
+        }
+
+        changeVerifiedEmail("recipient@example.com")
+        assertError(CompanyMembershipInvitationErrorCode.HANDOFF_REQUIRED) {
+            acceptance.accept(AcceptCompanyMembershipInvitationCommand(recipient, "x".repeat(43), issued.version))
+        }
+        val result = acceptance.accept(AcceptCompanyMembershipInvitationCommand(recipient, handoff.rawHandoff, issued.version))
+
+        assertAccepted(issued, result.membershipId)
     }
 
     @ParameterizedTest
@@ -418,6 +439,9 @@ class CompanyMembershipInvitationDecisionRetentionIntegrationTest {
 
     private fun account(email: String): Long =
         requireNotNull(jdbc.queryForObject("INSERT INTO accounts(email,status) VALUES (?,'ACTIVE') RETURNING id", Long::class.java, email))
+
+    private fun changeVerifiedEmail(email: String) =
+        jdbc.update("UPDATE account_social_identities SET last_verified_email=? WHERE account_id=?", email, recipient)
 
     private fun rows(table: String): List<String> =
         jdbc.queryForList("SELECT row_to_json(t)::text FROM $table t ORDER BY 1", String::class.java)
