@@ -33,5 +33,6 @@ CREATE INDEX idx_bid_notices_result_candidate
 ALTER TABLE bid_notices SET (autovacuum_vacuum_scale_factor = 0.02);
 ALTER TABLE bid_notice_results SET (autovacuum_vacuum_scale_factor = 0.02);
 
-ANALYZE bid_notices;
-ANALYZE bid_notice_results;
+-- 위 통계를 바로 채운다. 표 전체를 분석하면 1분 넘게 걸려 배포 중 서버가 그만큼 늦게 뜨므로 열 하나만 고른다.
+-- 식 통계는 고른 열과 상관없이 함께 만들어진다.
+ANALYZE bid_notices (bid_begin_date);

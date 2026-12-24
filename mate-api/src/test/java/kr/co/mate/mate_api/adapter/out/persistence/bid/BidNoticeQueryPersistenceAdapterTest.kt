@@ -1501,7 +1501,7 @@ class BidNoticeQueryPersistenceAdapterTest {
     }
 
     @Test
-    @DisplayName("진행상태는 취소·결과·시작·마감 우선순위로 계산하고 같은 조건으로 필터링한다")
+    @DisplayName("진행상태는 취소·결과·시작·마감(마감일이 없으면 개찰일) 우선순위로 계산하고 같은 조건으로 필터링한다")
     fun findPage_progressStates_matchReturnedState() {
         val requestedAt = closeAt("2026-06-22T09:00:00+09:00")
         insertNotice(id = 1L, bidNtceNo = "CANCELLED", status = BidNoticeStatus.CANCELLED)
@@ -1519,6 +1519,12 @@ class BidNoticeQueryPersistenceAdapterTest {
             bidBeginDate = null,
             bidEndDate = closeAt("2026-06-21T10:00:00+09:00"),
         )
+        listOf("OPENED" to "2026-06-21T10:00:00+09:00", "OPENS-LATER" to "2026-06-23T10:00:00+09:00").forEachIndexed {
+            index,
+            (number, openAt),
+            ->
+            insertNotice(id = 6L + index, bidNtceNo = number, bidBeginDate = null, bidEndDate = null, openDate = closeAt(openAt))
+        }
         insertResult(
             bidNoticeId = 2L,
             id = 20L,
@@ -1542,6 +1548,8 @@ class BidNoticeQueryPersistenceAdapterTest {
             .containsEntry("UPCOMING", BidNoticeProgressState.UPCOMING)
             .containsEntry("OPEN", BidNoticeProgressState.OPEN)
             .containsEntry("CLOSED", BidNoticeProgressState.CLOSED)
+            .containsEntry("OPENED", BidNoticeProgressState.CLOSED)
+            .containsEntry("OPENS-LATER", BidNoticeProgressState.OPEN)
         assertThat(
             result.items
                 .single { it.bidNtceNo == "RESULT" }
@@ -1557,7 +1565,7 @@ class BidNoticeQueryPersistenceAdapterTest {
                     requestedAt = requestedAt,
                 ),
             )
-        assertThat(filtered.items.map { it.bidNtceNo }).containsExactlyInAnyOrder("OPEN", "RESULT")
+        assertThat(filtered.items.map { it.bidNtceNo }).containsExactlyInAnyOrder("OPEN", "RESULT", "OPENS-LATER")
     }
 
     @Test

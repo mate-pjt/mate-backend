@@ -173,7 +173,7 @@ class PublicBidNoticeActiveCountIntegrationTest {
                 """,
                 """
                 INSERT INTO bid_notice_results (id, bid_notice_id, bid_clsfc_no, rbid_no, result_status, deleted_at)
-                SELECT id, id, '1', '000', (ARRAY['AWARDED', 'NOT_PUBLISHED', 'REBID'])[id % 3 + 1], CASE WHEN id % 4 = 0 THEN now() END
+                SELECT id, id, '1', '000', (ARRAY['AWARDED', 'NOT_PUBLISHED', 'REBID'])[(id / 6) % 3 + 1], CASE WHEN id % 4 = 0 THEN now() END
                   FROM bid_notices WHERE id > 64 AND id % 6 = 0
                 """,
                 """
