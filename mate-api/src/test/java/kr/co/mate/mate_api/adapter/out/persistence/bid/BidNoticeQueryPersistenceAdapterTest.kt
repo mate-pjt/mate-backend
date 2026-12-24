@@ -512,6 +512,9 @@ class BidNoticeQueryPersistenceAdapterTest {
         insert(4L, "ROAD-3", closesAt = "2026-06-21T09:00:00+09:00")
         insert(5L, "ROAD-4", published = false)
         insert(6L, "BRIDGE")
+        // 마감 전이라도 결과가 발표된 공고는 검색해도 나오지 않는다.
+        insert(7L, "ROAD-5", round = "000", status = BidNoticeStatus.NORMAL)
+        insertResult(7L, 701L, "1", status = BidNoticeResultStatus.OPENED, actualOpenAt = closeAt("2026-06-21T11:00:00+09:00"))
 
         fun find(
             view: BidNoticeListView,
