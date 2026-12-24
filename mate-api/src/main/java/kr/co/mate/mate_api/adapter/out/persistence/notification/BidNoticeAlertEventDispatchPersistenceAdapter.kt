@@ -209,8 +209,6 @@ class BidNoticeAlertEventDispatchPersistenceAdapter(
         val event: BidNoticeAlertEventsRecord,
         val accountId: Long,
     )
-
-    private companion object {
-        val ROUND_CHANGE_EVENT_TYPES = setOf("CORRECTED", "CANCELLED")
-    }
 }
+
+private val ROUND_CHANGE_EVENT_TYPES = setOf("CORRECTED", "CANCELLED")
