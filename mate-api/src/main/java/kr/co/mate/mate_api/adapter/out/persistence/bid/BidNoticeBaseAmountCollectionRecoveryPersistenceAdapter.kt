@@ -161,6 +161,14 @@ class BidNoticeBaseAmountCollectionRecoveryPersistenceAdapter(
         bidNoticeId: Long,
         targetType: BidNoticeBaseAmountCollectionTargetType,
     ): BidNoticeBaseAmountTechnicalStateResumeLockResult? {
+        val state =
+            dsl
+                .selectFrom(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES)
+                .where(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.BID_NOTICE_ID.eq(bidNoticeId))
+                .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TARGET_TYPE.eq(targetType.name))
+                .forUpdate()
+                .fetchOne()
+        // 잠금을 기다리는 동안 날짜가 정정될 수 있어 잠근 뒤에 읽는다.
         val notice =
             dsl
                 .select(BID_NOTICES.BID_END_DATE, BID_NOTICES.OPEN_DATE)
@@ -169,13 +177,6 @@ class BidNoticeBaseAmountCollectionRecoveryPersistenceAdapter(
                 .and(BID_NOTICES.DELETED_AT.isNull)
                 .fetchOne()
                 ?: return null
-        val state =
-            dsl
-                .selectFrom(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES)
-                .where(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.BID_NOTICE_ID.eq(bidNoticeId))
-                .and(BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TARGET_TYPE.eq(targetType.name))
-                .forUpdate()
-                .fetchOne()
         return BidNoticeBaseAmountTechnicalStateResumeLockResult(
             bidNoticeId = bidNoticeId,
             targetType = targetType,

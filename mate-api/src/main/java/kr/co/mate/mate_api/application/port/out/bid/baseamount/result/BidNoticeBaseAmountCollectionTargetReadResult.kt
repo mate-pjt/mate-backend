@@ -18,7 +18,7 @@ data class BidNoticeBaseAmountCollectionTargetReadResult(
  * 공고 업무 유형이 포함된 기초금액 또는 A 자동 재확인 후보다.
  *
  * @property recheckBaseDate 재확인 기간을 세는 기준일. 마감일이고, 마감일이 없으면 개찰일이다.
- * @property firstCheck 기초금액을 아직 한 번도 확인하지 않아 사용자에게 공개되지 않은 공고인지 여부
+ * @property firstCheck 기초금액을 아직 한 번도 시도하지 않아 사용자에게 공개되지 않은 공고인지 여부
  */
 data class BidNoticeBaseAmountCollectionTargetReadModel(
     val bidNoticeId: Long,

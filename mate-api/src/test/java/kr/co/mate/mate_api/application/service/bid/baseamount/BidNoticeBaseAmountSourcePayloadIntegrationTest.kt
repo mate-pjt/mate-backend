@@ -1183,7 +1183,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     }
 
     @Test
-    @DisplayName("기초금액 첫 확인과 A 재조회가 동시에 도래하면 첫 확인을 앞에 두고 서로 다른 대상 유형으로 모두 반환한다")
+    @DisplayName("기초금액과 A 재조회가 동시에 도래하면 서로 다른 대상 유형으로 모두 반환한다")
     fun findTargets_dueBaseAmountAndAValue_returnsBothTargetTypes() {
         val bidNoticeId = insertBidNotice()
         insertInitialStates(bidNoticeId)
@@ -1203,7 +1203,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
             )
 
         assertThat(result.items.map { it.targetType.name })
-            .containsExactly("BASE_AMOUNT", "A_VALUE")
+            .containsExactly("A_VALUE", "BASE_AMOUNT")
     }
 
     @Test
@@ -1359,10 +1359,10 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
     @Test
     @DisplayName("처음 확인하는 공고를 최근 것부터 고르고, 남은 자리에 재확인할 공고를 오래 기다린 것부터 고른다")
     fun findTargets_firstChecksNewestFirst_thenRechecksOldestFirst() {
-        val oldRecheck = insertDueNotice("000", nextCheckAt = SAVED_AT.minusDays(3), lastCheckedAt = SAVED_AT.minusDays(4))
-        val newRecheck = insertDueNotice("001", nextCheckAt = SAVED_AT.minusDays(1), lastCheckedAt = SAVED_AT.minusDays(4))
-        val oldFirstCheck = insertDueNotice("002", nextCheckAt = SAVED_AT.minusDays(2))
-        val newFirstCheck = insertDueNotice("003", nextCheckAt = SAVED_AT.minusMinutes(5))
+        val oldRecheck = insertDueNotice("000", nextCheckAt = SAVED_AT.minusDays(3), firstOutcome = "NO_ROWS")
+        val oldFirstCheck = insertDueNotice("001", nextCheckAt = SAVED_AT.minusDays(2), firstOutcome = null)
+        val newFirstCheck = insertDueNotice("002", nextCheckAt = SAVED_AT.minusMinutes(5), firstOutcome = null)
+        val retryAfterFailedFirstAttempt = insertDueNotice("003", nextCheckAt = SAVED_AT, firstOutcome = "FAILED")
 
         fun select(limit: Int) =
             collectionTargetPort
@@ -1370,7 +1370,7 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
                 .items
                 .map { it.bidNoticeId }
 
-        assertThat(select(limit = 100)).containsExactly(newFirstCheck, oldFirstCheck, oldRecheck, newRecheck)
+        assertThat(select(limit = 100)).containsExactly(newFirstCheck, oldFirstCheck, oldRecheck, retryAfterFailedFirstAttempt)
         assertThat(select(limit = 1)).containsExactly(newFirstCheck)
     }
 
@@ -1410,18 +1410,35 @@ class BidNoticeBaseAmountSourcePayloadIntegrationTest {
         ).containsExactly(plain, retryPassed, processedJob)
     }
 
-    private fun insertDueNotice(
-        bidNtceOrd: String,
-        nextCheckAt: OffsetDateTime = SAVED_AT,
-        lastCheckedAt: OffsetDateTime? = null,
-    ): Long {
+    private fun insertDueNotice(bidNtceOrd: String): Long {
         val bidNoticeId = insertBidNotice(bidNtceOrd = bidNtceOrd)
         insertInitialStates(bidNoticeId)
+        return bidNoticeId
+    }
+
+    /** 확인할 때가 된 공고를 만들고 공개 기록에 첫 기초금액 시도 결과를 남긴다. 아직 시도하지 않았으면 비운다. */
+    private fun insertDueNotice(
+        bidNtceOrd: String,
+        nextCheckAt: OffsetDateTime,
+        firstOutcome: String?,
+    ): Long {
+        val bidNoticeId = insertDueNotice(bidNtceOrd)
         jdbcTemplate.update(
-            "UPDATE bid_notice_base_amount_collection_states SET next_check_at = ?, last_checked_at = ? WHERE bid_notice_id = ?",
+            "UPDATE bid_notice_base_amount_collection_states SET next_check_at = ? WHERE bid_notice_id = ?",
             nextCheckAt,
-            lastCheckedAt,
             bidNoticeId,
+        )
+        jdbcTemplate.update(
+            """
+            INSERT INTO bid_notice_user_publication_requirements (
+                bid_notice_id, requirement_type, first_attempted_at, first_outcome, evidence_kind, evidence_collection_run_id
+            ) VALUES (?, 'BASE_AMOUNT', ?, ?, ?, ?)
+            """.trimIndent(),
+            bidNoticeId,
+            firstOutcome?.let { SAVED_AT.minusDays(4) },
+            firstOutcome,
+            firstOutcome?.let { "BASE_AMOUNT_TARGET" },
+            firstOutcome?.let { insertCollectionRun() },
         )
         return bidNoticeId
     }

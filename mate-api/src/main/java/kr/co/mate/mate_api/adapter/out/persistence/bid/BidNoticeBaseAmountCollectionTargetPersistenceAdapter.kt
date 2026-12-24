@@ -4,6 +4,7 @@ import kr.co.mate.mate_api.application.port.out.bid.baseamount.BidNoticeBaseAmou
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.query.BidNoticeBaseAmountCollectionTargetReadQuery
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountCollectionTargetReadModel
 import kr.co.mate.mate_api.application.port.out.bid.baseamount.result.BidNoticeBaseAmountCollectionTargetReadResult
+import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationRequirementType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeAValueAcquisitionStatus
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountCollectionTargetType
 import kr.co.mate.mate_api.domain.bid.entity.enums.BidNoticeBaseAmountPublicationStatus
@@ -15,6 +16,7 @@ import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOU
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES
 import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_BASE_AMOUNT_SOURCE_PAYLOADS
+import kr.co.mate.mate_api.generated.jooq.tables.references.BID_NOTICE_USER_PUBLICATION_REQUIREMENTS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_COLLECTION_RUN_OPERATIONS
 import kr.co.mate.mate_api.generated.jooq.tables.references.NARA_SOURCE_PAYLOAD_PROCESSING_JOBS
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
@@ -227,7 +229,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
         val targetType = BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT
         val technicalRetryAt = BID_NOTICE_BASE_AMOUNT_COLLECTION_TARGET_STATES.TECHNICAL_RETRY_AT
         val readyAt = effectiveReadyAtField(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT, technicalRetryAt)
-        val firstCheck = BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.LAST_CHECKED_AT.isNull
+        val firstCheck = DSL.field(firstAttemptPending())
         return dsl
             .select(
                 BID_NOTICES.ID,
@@ -237,8 +239,8 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
                 BID_NOTICES.BID_END_DATE,
                 BID_NOTICES.OPEN_DATE,
                 BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT,
-                BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.LAST_CHECKED_AT,
                 technicalRetryAt,
+                firstCheck.`as`(FIRST_CHECK),
             ).from(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES)
             .join(BID_NOTICES)
             .on(BID_NOTICES.ID.eq(BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.BID_NOTICE_ID))
@@ -255,8 +257,8 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .and(notInNonTerminalSingleJob(targetType))
             .and(activeNoticeWithRecheckBaseDate())
             .orderBy(
-                DSL.field(firstCheck).desc(),
-                DSL.`when`(firstCheck, readyAt).desc(),
+                firstCheck.desc(),
+                DSL.`when`(firstAttemptPending(), readyAt).desc(),
                 readyAt,
                 BID_NOTICES.ID,
             ).limit(query.limit)
@@ -266,7 +268,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
                         BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.NEXT_CHECK_AT,
                         technicalRetryAt,
                         targetType,
-                    ).copy(firstCheck = record[BID_NOTICE_BASE_AMOUNT_COLLECTION_STATES.LAST_CHECKED_AT] == null)
+                    ).copy(firstCheck = record.get(FIRST_CHECK, Boolean::class.java))
             }
     }
 
@@ -412,6 +414,24 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
             .toLocalDate()
             .minusDays(RECHECK_GRACE_DAYS)
 
+    /**
+     * 기초금액을 한 번도 시도하지 않아 아직 공개되지 않은 공고 조건이다.
+     *
+     * 호출에 실패한 첫 시도도 공개 기록에는 시도로 남아 공고가 공개된다. 마지막 확인 시각은 실패하면 비어 있어 기준으로 쓸 수 없다.
+     */
+    private fun firstAttemptPending(): Condition =
+        DSL.exists(
+            DSL
+                .selectOne()
+                .from(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS)
+                .where(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.BID_NOTICE_ID.eq(BID_NOTICES.ID))
+                .and(
+                    BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.REQUIREMENT_TYPE.eq(
+                        BidNoticeUserPublicationRequirementType.BASE_AMOUNT.name,
+                    ),
+                ).and(BID_NOTICE_USER_PUBLICATION_REQUIREMENTS.FIRST_ATTEMPTED_AT.isNull),
+        )
+
     private fun activeNoticeWithRecheckBaseDate(): Condition =
         BID_NOTICES.DELETED_AT
             .isNull
@@ -550,6 +570,7 @@ class BidNoticeBaseAmountCollectionTargetPersistenceAdapter(
     private companion object {
         private val SEOUL_ZONE = ZoneId.of("Asia/Seoul")
         private const val RECHECK_GRACE_DAYS = 30L
+        private const val FIRST_CHECK = "first_check"
         private const val EXHAUSTED_REASON = "DEADLINE_GRACE_PERIOD_EXPIRED"
         private val NON_TERMINAL_JOB_STATUSES = listOf("RECEIVED", "PROCESSING", "RETRY_WAIT")
 

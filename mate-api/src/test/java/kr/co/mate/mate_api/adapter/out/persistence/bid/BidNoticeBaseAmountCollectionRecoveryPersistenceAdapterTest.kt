@@ -206,6 +206,26 @@ class BidNoticeBaseAmountCollectionRecoveryPersistenceAdapterTest {
         assertThat(after["last_failure_request_key"]).isEqualTo(before["last_failure_request_key"])
     }
 
+    @DisplayName("재개 기준일은 마감일이고, 마감일이 없으면 개찰일이며, 둘 다 없으면 비어 있다")
+    @Test
+    fun findResumeTargetForUpdate_recheckBaseDate_fallsBackToOpenDate() {
+        val openAt = OffsetDateTime.parse("2026-09-02T11:00:00+09:00")
+        val bidNoticeId = insertBidNotice()
+
+        fun baseDate() =
+            TransactionTemplate(transactionManager)
+                .execute { port.findResumeTargetForUpdate(bidNoticeId, BidNoticeBaseAmountCollectionTargetType.BASE_AMOUNT) }
+                ?.recheckBaseDate
+                ?.toInstant()
+
+        jdbcTemplate.update("UPDATE bid_notices SET open_date = ? WHERE id = ?", openAt, bidNoticeId)
+        assertThat(baseDate()).isEqualTo(OffsetDateTime.parse("2026-08-30T10:00:00+09:00").toInstant())
+        jdbcTemplate.update("UPDATE bid_notices SET bid_end_date = NULL WHERE id = ?", bidNoticeId)
+        assertThat(baseDate()).isEqualTo(openAt.toInstant())
+        jdbcTemplate.update("UPDATE bid_notices SET open_date = NULL WHERE id = ?", bidNoticeId)
+        assertThat(baseDate()).isNull()
+    }
+
     @DisplayName("같은 공고의 BASE_AMOUNT와 A_VALUE 실패 상태는 실제 DB에서도 서로 독립적이다")
     @Test
     fun recordFailure_differentTargetTypes_createIndependentRows() {
