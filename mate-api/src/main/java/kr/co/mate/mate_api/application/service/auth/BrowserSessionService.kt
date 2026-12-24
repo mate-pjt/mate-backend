@@ -32,7 +32,7 @@ class BrowserSessionService(
             loginSessionPort.findById(submitted.sessionId)
                 ?: throw MateException(AuthenticationErrorCode.SESSION_INVALID)
         val replacement = secrets.nextRefreshToken(currentToken)
-        return when (val outcome = transactions.refresh(PreparedRefresh(preview.accountId, submitted, replacement))) {
+        return when (val outcome = transactions.refresh(PreparedRefresh(preview.accountId, currentToken, submitted, replacement))) {
             is BrowserRefreshOutcome.Succeeded -> outcome.result
             BrowserRefreshOutcome.SessionReplaced -> throw MateException(AuthenticationErrorCode.SESSION_REPLACED)
             BrowserRefreshOutcome.SessionInvalid -> throw MateException(AuthenticationErrorCode.SESSION_INVALID)
@@ -47,9 +47,11 @@ class BrowserSessionService(
 
     /** cookie가 없거나 형식·session ID가 잘못된 요청은 DB를 변경하지 않는 멱등 성공으로 끝낸다. */
     override fun logout(command: LogoutCommand) {
-        val submitted = command.refreshToken?.let(secrets::parseRefreshToken) ?: return
+        val currentToken = command.refreshToken ?: return
+        val submitted = secrets.parseRefreshToken(currentToken) ?: return
         val preview = loginSessionPort.findById(submitted.sessionId) ?: return
-        if (transactions.logout(PreparedLogout(preview.accountId, submitted))) {
+        val replacement = secrets.nextRefreshToken(currentToken)
+        if (transactions.logout(PreparedLogout(preview.accountId, submitted, replacement))) {
             auditPort.record(AuthenticationAuditEvent.LogoutCompleted(preview.accountId, submitted.sessionId))
         }
     }
@@ -58,6 +60,7 @@ class BrowserSessionService(
 /** Refresh 회전 transaction에 필요한 Account ID와 제출·교체 credential을 비노출 상태로 전달한다. */
 class PreparedRefresh(
     val accountId: Long,
+    val currentToken: String,
     val submitted: ParsedRefreshToken,
     val replacement: GeneratedRefreshToken,
 ) {
@@ -65,11 +68,12 @@ class PreparedRefresh(
     override fun toString(): String = "PreparedRefresh(accountId=$accountId, sessionId=${submitted.sessionId}, credentials=[REDACTED])"
 }
 
-/** Logout transaction에 필요한 Account ID와 제출 credential digest를 비노출 상태로 전달한다. */
+/** Logout transaction에 필요한 Account ID와 제출 credential, 방금 교체됐는지 확인할 다음 credential을 비노출 상태로 전달한다. */
 class PreparedLogout(
     val accountId: Long,
     val submitted: ParsedRefreshToken,
+    val replacement: GeneratedRefreshToken,
 ) {
-    /** 제출 digest가 문자열 출력에 포함되지 않게 한다. */
+    /** 제출·다음 credential이 문자열 출력에 포함되지 않게 한다. */
     override fun toString(): String = "PreparedLogout(accountId=$accountId, sessionId=${submitted.sessionId}, credential=[REDACTED])"
 }

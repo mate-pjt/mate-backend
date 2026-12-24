@@ -9,6 +9,7 @@ import kr.co.mate.mate_api.application.port.out.auth.AccessTokenIssuerPort
 import kr.co.mate.mate_api.application.port.out.auth.AccountLoginSessionPort
 import kr.co.mate.mate_api.application.port.out.auth.AuthenticationSecretPort
 import kr.co.mate.mate_api.application.port.out.auth.command.AccessTokenIssueCommand
+import kr.co.mate.mate_api.application.port.out.auth.result.GeneratedRefreshToken
 import kr.co.mate.mate_api.application.port.out.companymembership.CompanyMembershipQueryPort
 import kr.co.mate.mate_api.domain.account.enums.AccountStatus
 import kr.co.mate.mate_api.domain.auth.entity.AccountLoginSession
@@ -63,14 +64,23 @@ class BrowserSessionTransactionService(
             return BrowserRefreshOutcome.SessionInvalid
         }
         check(prepared.replacement.sessionId == stored.id) { "교체 refresh token의 session ID가 잠근 session과 다릅니다." }
-        if (secrets.matchesRefreshTokenDigest(prepared.submitted.digest, stored.refreshTokenDigest)) {
-            session.rotateRefreshToken(prepared.replacement.digest, transactionNow)
-            persist(session, stored.id, transactionNow)
-        } else if (!isOverlappingRefresh(prepared, stored.refreshTokenDigest, stored.lastRefreshedAt, transactionNow)) {
-            session.revoke(AccountLoginSessionRevokeReason.REFRESH_TOKEN_MISMATCH, transactionNow)
-            persist(session, stored.id, transactionNow)
-            return BrowserRefreshOutcome.RefreshTokenMismatch
-        }
+        val refreshToken =
+            if (secrets.matchesRefreshTokenDigest(prepared.submitted.digest, stored.refreshTokenDigest)) {
+                if (isWithinOverlapWindow(stored.lastRefreshedAt, transactionNow)) {
+                    // 연달아 교체하면 먼저 출발한 요청의 token이 두 단계 전 값이 되어 세션이 끊기므로 지금 token을 유지한다.
+                    prepared.currentToken
+                } else {
+                    session.rotateRefreshToken(prepared.replacement.digest, transactionNow)
+                    persist(session, stored.id, transactionNow)
+                    prepared.replacement.value
+                }
+            } else if (isJustReplaced(prepared.replacement, stored.refreshTokenDigest, stored.lastRefreshedAt, transactionNow)) {
+                prepared.replacement.value
+            } else {
+                session.revoke(AccountLoginSessionRevokeReason.REFRESH_TOKEN_MISMATCH, transactionNow)
+                persist(session, stored.id, transactionNow)
+                return BrowserRefreshOutcome.RefreshTokenMismatch
+            }
 
         val issued = accessTokenIssuerPort.issue(AccessTokenIssueCommand(account.id, stored.id, transactionNow))
         val membership = companyMembershipPort.findActiveByAccountId(account.id)
@@ -86,14 +96,14 @@ class BrowserSessionTransactionService(
                 nickname = account.name,
                 loginSessionId = stored.id,
                 accessToken = AuthenticationAccessToken(issued.value, issued.expiresAt),
-                refreshToken = BrowserRefreshToken(prepared.replacement.sessionId, prepared.replacement.value),
+                refreshToken = BrowserRefreshToken(stored.id, refreshToken),
                 refreshExpiresAt = stored.refreshExpiresAt,
                 companyMembership = membership?.let { AuthenticationCompanyMembership(it.companyId, roleResolver.resolve(it.permissions)) },
             ),
         )
     }
 
-    /** 제출 digest가 현재 session credential과 일치할 때만 USER_LOGOUT으로 폐기한다. */
+    /** 제출 token이 현재 token이거나 방금 교체된 직전 token일 때만 USER_LOGOUT으로 폐기한다. */
     @Transactional
     fun logout(prepared: PreparedLogout): Boolean {
         accountPort.findByIdForUpdate(prepared.accountId) ?: return false
@@ -102,8 +112,13 @@ class BrowserSessionTransactionService(
         if (stored.accountId != prepared.accountId ||
             stored.clientType != AuthClientType.WEB ||
             stored.revokedAt != null ||
-            stored.refreshTokenDigest == null ||
-            !secrets.matchesRefreshTokenDigest(prepared.submitted.digest, stored.refreshTokenDigest)
+            stored.refreshTokenDigest == null
+        ) {
+            return false
+        }
+        // 갱신과 겹친 로그아웃을 무시하면 직전 token으로 다시 갱신할 수 있으므로 갱신과 같은 기준으로 받아들인다.
+        if (!secrets.matchesRefreshTokenDigest(prepared.submitted.digest, stored.refreshTokenDigest) &&
+            !isJustReplaced(prepared.replacement, stored.refreshTokenDigest, stored.lastRefreshedAt, transactionNow)
         ) {
             return false
         }
@@ -114,17 +129,21 @@ class BrowserSessionTransactionService(
     }
 
     /**
-     * 방금 교체된 직전 token이 겹쳐 온 것인지 확인한다.
+     * 제출 token이 방금 교체된 직전 token인지 확인한다. 횟수는 세지 않으므로 정해진 시간 안에는 여러 번 와도 받아들인다.
      * 다음 token은 직전 token에서 계산되므로, 제출 token의 다음 token이 저장된 token과 같으면 바로 앞 token이다.
      */
-    private fun isOverlappingRefresh(
-        prepared: PreparedRefresh,
+    private fun isJustReplaced(
+        next: GeneratedRefreshToken,
         storedDigest: String,
         lastRefreshedAt: OffsetDateTime,
         transactionNow: OffsetDateTime,
-    ): Boolean =
-        secrets.matchesRefreshTokenDigest(prepared.replacement.digest, storedDigest) &&
-            !transactionNow.isAfter(lastRefreshedAt.plus(OVERLAPPING_REFRESH_WINDOW))
+    ): Boolean = secrets.matchesRefreshTokenDigest(next.digest, storedDigest) && isWithinOverlapWindow(lastRefreshedAt, transactionNow)
+
+    /** 로그인하거나 token을 교체한 지 얼마 되지 않아 겹친 요청이 더 올 수 있는 때인지 확인한다. */
+    private fun isWithinOverlapWindow(
+        lastRefreshedAt: OffsetDateTime,
+        transactionNow: OffsetDateTime,
+    ): Boolean = !transactionNow.isAfter(lastRefreshedAt.plus(OVERLAPPING_REFRESH_WINDOW))
 
     /** 검증된 session 전이 결과가 정확히 한 DB 행에 반영됐는지 확인한다. */
     private fun persist(
@@ -136,12 +155,10 @@ class BrowserSessionTransactionService(
             throw MateException(GlobalErrorCode.INTERNAL_SERVER_ERROR)
         }
     }
-
-    private companion object {
-        /** 새로고침을 연달아 하거나 탭 여러 개가 함께 갱신할 때 직전 token을 한 번 더 받아 주는 시간이다. */
-        val OVERLAPPING_REFRESH_WINDOW: Duration = Duration.ofSeconds(30)
-    }
 }
+
+/** 새로고침을 연달아 하거나 탭 여러 개가 함께 갱신할 때 직전 token도 받아 주는 시간이다. 이 시간에는 token을 다시 교체하지 않는다. */
+private val OVERLAPPING_REFRESH_WINDOW: Duration = Duration.ofSeconds(30)
 
 /** Refresh transaction의 성공과 cookie 삭제가 필요한 인증 실패를 commit 이후 구분한다. */
 sealed interface BrowserRefreshOutcome {

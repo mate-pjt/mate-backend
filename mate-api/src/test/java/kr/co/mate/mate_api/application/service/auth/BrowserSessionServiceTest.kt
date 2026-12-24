@@ -34,6 +34,7 @@ class BrowserSessionServiceTest {
     @BeforeEach
     fun setUp() {
         `when`(secrets.parseRefreshToken(RAW_TOKEN)).thenReturn(SUBMITTED)
+        `when`(secrets.nextRefreshToken(RAW_TOKEN)).thenReturn(REPLACEMENT)
     }
 
     @Test
@@ -48,7 +49,6 @@ class BrowserSessionServiceTest {
     @Test
     fun `refresh prepares replacement outside transaction and maps transaction outcomes`() {
         `when`(sessions.findById(SESSION_ID)).thenReturn(session())
-        `when`(secrets.nextRefreshToken(RAW_TOKEN)).thenReturn(REPLACEMENT)
         `when`(transactions.refresh(anyPreparedRefresh())).thenReturn(BrowserRefreshOutcome.SessionReplaced)
 
         assertError(AuthenticationErrorCode.SESSION_REPLACED) { service.refresh(RefreshCommand(RAW_TOKEN)) }
@@ -73,7 +73,6 @@ class BrowserSessionServiceTest {
     @Test
     fun `committed refresh mismatch records safe event and returns public session invalid`() {
         `when`(sessions.findById(SESSION_ID)).thenReturn(session())
-        `when`(secrets.nextRefreshToken(RAW_TOKEN)).thenReturn(REPLACEMENT)
         `when`(transactions.refresh(anyPreparedRefresh())).thenReturn(BrowserRefreshOutcome.RefreshTokenMismatch)
 
         assertError(AuthenticationErrorCode.SESSION_INVALID) { service.refresh(RefreshCommand(RAW_TOKEN)) }
@@ -128,12 +127,12 @@ class BrowserSessionServiceTest {
 
     private fun anyPreparedRefresh(): PreparedRefresh {
         org.mockito.ArgumentMatchers.any<PreparedRefresh>()
-        return PreparedRefresh(ACCOUNT_ID, SUBMITTED, REPLACEMENT)
+        return PreparedRefresh(ACCOUNT_ID, RAW_TOKEN, SUBMITTED, REPLACEMENT)
     }
 
     private fun anyPreparedLogout(): PreparedLogout {
         org.mockito.ArgumentMatchers.any<PreparedLogout>()
-        return PreparedLogout(ACCOUNT_ID, SUBMITTED)
+        return PreparedLogout(ACCOUNT_ID, SUBMITTED, REPLACEMENT)
     }
 
     private companion object {
