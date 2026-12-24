@@ -55,6 +55,18 @@ class CompanyDocumentProcessingServiceTest {
     }
 
     @Test
+    fun `판독값이 빠진 과거 성공 기록도 진행 중인 서류로 찾아 교체하거나 삭제할 수 있게 한다`() {
+        persistence.inProgressDocumentId = DOCUMENT_ID
+        persistence.snapshot = snapshot(CompanyDocumentVersionStatus.OCR_SUCCEEDED)
+
+        val result = requireNotNull(service.getInProgress(ACCOUNT_ID))
+
+        assertThat(result.documentId).isEqualTo(DOCUMENT_ID)
+        assertThat(result.versionId).isEqualTo(VERSION_ID)
+        assertThat(result.extractedFields).isNull()
+    }
+
+    @Test
     fun `발급일 재업로드 실패는 사용자용 코드를 유지하고 같은 object 재시도를 열지 않는다`() {
         persistence.snapshot =
             snapshot(

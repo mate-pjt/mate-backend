@@ -1,6 +1,7 @@
 package kr.co.mate.mate_api.application.service.companydocument
 
 import kr.co.mate.mate_api.TestcontainersConfiguration
+import kr.co.mate.mate_api.adapter.out.persistence.companydocument.CompanyDocumentProcessingPersistenceAdapter
 import kr.co.mate.mate_api.application.port.input.companydocument.CompanyDocumentUploadTicket
 import kr.co.mate.mate_api.application.port.out.auth.AccessTokenIssuerPort
 import kr.co.mate.mate_api.application.port.out.auth.AccountLoginSessionPort
@@ -12,9 +13,16 @@ import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentS
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStoragePort
 import kr.co.mate.mate_api.application.port.out.companydocument.CompanyDocumentStorageVersionId
 import kr.co.mate.mate_api.domain.auth.enums.AuthClientType
+import kr.co.mate.mate_api.support.companymembership.MembershipChangeContractFixture
 import org.assertj.core.api.Assertions.assertThat
+import org.jooq.DSLContext
+import org.jooq.ExecuteContext
+import org.jooq.impl.DSL
+import org.jooq.impl.DefaultExecuteListener
+import org.jooq.impl.DefaultExecuteListenerProvider
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.beans.factory.annotation.Autowired
@@ -42,6 +50,7 @@ import tools.jackson.databind.json.JsonMapper
 import java.time.Clock
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 /** 등록을 끝내지 못한 계정이 다른 기기에서 자기 서류를 찾아 교체하거나 삭제하고 다시 시작하는 흐름을 실제 HTTP·DB로 확인한다. */
 @SpringBootTest
@@ -50,6 +59,8 @@ import java.util.UUID
 @Import(TestcontainersConfiguration::class)
 class CompanyDocumentResumeHttpIntegrationTest {
     @Autowired private lateinit var jdbc: JdbcTemplate
+
+    @Autowired private lateinit var dsl: DSLContext
 
     @Autowired private lateinit var mvc: MockMvc
 
@@ -115,6 +126,47 @@ class CompanyDocumentResumeHttpIntegrationTest {
         assertThat(inProgress(owner)["documentId"].asString())
             .isEqualTo(restarted["documentId"].asString())
             .isNotEqualTo(found["documentId"].asString())
+    }
+
+    @Test
+    @DisplayName("회사에 연결된 서류는 구성원이 상태를 볼 수 있어도 진행 중인 서류로 돌려주지 않는다")
+    fun attachedDocument_isNotInProgress() {
+        val owner = bearer("owner")
+        val documentId = data(send(startRequest(), owner).andExpect(status().isCreated))["documentId"].asString()
+        val fixture = MembershipChangeContractFixture(jdbc)
+        val member = fixture.member(fixture.company())
+        jdbc.update(
+            "UPDATE company_documents SET company_id=?, owner_account_id=? WHERE id=?",
+            member.company,
+            member.account,
+            UUID.fromString(documentId),
+        )
+        val memberBearer = session(member.account)
+
+        send(get("/api/v1/company-documents/{id}", documentId), memberBearer).andExpect(status().isOk)
+        assertNothingInProgress(memberBearer)
+    }
+
+    @Test
+    @DisplayName("서류를 찾고 상태를 읽는 사이 회사 등록이 끝나도 섞이지 않게 한 번의 조회로 끝낸다")
+    fun getInProgress_readsDocumentInSingleStatement() {
+        val owner = bearer("owner")
+        val started = data(send(startRequest(), owner).andExpect(status().isCreated))
+        val accountId = requireNotNull(jdbc.queryForObject("SELECT id FROM accounts WHERE name='owner'", Long::class.java))
+        val statements = AtomicInteger()
+        val listener =
+            object : DefaultExecuteListener() {
+                override fun executeStart(ctx: ExecuteContext) {
+                    statements.incrementAndGet()
+                }
+            }
+        val countingDsl = DSL.using(dsl.configuration().derive(DefaultExecuteListenerProvider(listener)))
+        val service = CompanyDocumentProcessingService(CompanyDocumentProcessingPersistenceAdapter(countingDsl), clock)
+
+        val found = service.getInProgress(accountId)
+
+        assertThat(found?.documentId.toString()).isEqualTo(started["documentId"].asString())
+        assertThat(statements.get()).isEqualTo(1)
     }
 
     /** 실제 등록 API로 서류를 만든 뒤 지정한 처리 단계에서 멈춘 상태로 바꾼다. */
@@ -202,6 +254,10 @@ class CompanyDocumentResumeHttpIntegrationTest {
                     name,
                 ),
             )
+        return session(accountId)
+    }
+
+    private fun session(accountId: Long): String {
         val now = OffsetDateTime.now(clock)
         val sessionId = UUID.randomUUID()
         sessions.insert(
