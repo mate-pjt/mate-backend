@@ -96,14 +96,25 @@ class BidOpeningSourcePersistenceAdapter(
             else -> null
         }
 
-    private fun findReservePrices(bidResultId: Long): List<BigDecimal> =
+    private fun findReservePrices(bidResultId: Long): List<BidOpeningSourceReadModel.ReservePrice> =
         dsl
-            .select(BID_NOTICE_RESULT_RESERVE_PRICES.CANDIDATE_PRICE)
-            .from(BID_NOTICE_RESULT_RESERVE_PRICES)
+            .select(
+                BID_NOTICE_RESULT_RESERVE_PRICES.SEQUENCE_NO,
+                BID_NOTICE_RESULT_RESERVE_PRICES.CANDIDATE_PRICE,
+                BID_NOTICE_RESULT_RESERVE_PRICES.SELECTED,
+                BID_NOTICE_RESULT_RESERVE_PRICES.DRAW_COUNT,
+            ).from(BID_NOTICE_RESULT_RESERVE_PRICES)
             .where(BID_NOTICE_RESULT_RESERVE_PRICES.BID_RESULT_ID.eq(bidResultId))
             .and(BID_NOTICE_RESULT_RESERVE_PRICES.DELETED_AT.isNull)
             .orderBy(BID_NOTICE_RESULT_RESERVE_PRICES.SEQUENCE_NO)
-            .fetch { row -> requireNotNull(row[BID_NOTICE_RESULT_RESERVE_PRICES.CANDIDATE_PRICE]) }
+            .fetch { row ->
+                BidOpeningSourceReadModel.ReservePrice(
+                    number = requireNotNull(row[BID_NOTICE_RESULT_RESERVE_PRICES.SEQUENCE_NO]),
+                    price = requireNotNull(row[BID_NOTICE_RESULT_RESERVE_PRICES.CANDIDATE_PRICE]),
+                    isDrawn = row[BID_NOTICE_RESULT_RESERVE_PRICES.SELECTED] == true,
+                    drawCount = row[BID_NOTICE_RESULT_RESERVE_PRICES.DRAW_COUNT],
+                )
+            }
 
     /** 한 개찰에는 1만 곳 넘게 참여하기도 하므로 계산에 쓰는 칸만 읽는다. */
     private fun findParticipants(bidResultId: Long): List<BidOpeningSourceReadModel.Participant> =

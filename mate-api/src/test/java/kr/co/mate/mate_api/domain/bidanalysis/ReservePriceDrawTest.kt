@@ -26,7 +26,21 @@ class ReservePriceDrawTest {
     }
 
     @Test
-    fun `예비가격이 15개가 아니면 추첨을 만들지 않는다`() {
+    fun `실제 예정가격보다 낮은 조합과 같은 조합을 센다`() {
+        val draw = ReservePriceDraw(List(14) { BigDecimal("100") } + BigDecimal("104"))
+
+        assertThat(
+            draw.positionOf(BigDecimal("101")),
+        ).isEqualTo(PlannedPricePosition(lowerCombinationCount = 1001, sameCombinationCount = 364))
+        // 공개된 예비가격이 반올림돼 0.01원 어긋나도 같은 가격으로 본다.
+        assertThat(
+            draw.positionOf(BigDecimal("100.01")),
+        ).isEqualTo(PlannedPricePosition(lowerCombinationCount = 0, sameCombinationCount = 1001))
+    }
+
+    @Test
+    fun `예비가격 수나 뽑은 수가 맞지 않으면 계산하지 않는다`() {
         assertThrows<IllegalArgumentException> { ReservePriceDraw(List(14) { BigDecimal.TEN }) }
+        assertThrows<IllegalArgumentException> { ReservePriceDraw.plannedPriceOf(List(3) { BigDecimal.TEN }) }
     }
 }

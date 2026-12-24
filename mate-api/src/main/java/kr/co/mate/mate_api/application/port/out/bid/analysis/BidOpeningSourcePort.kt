@@ -28,10 +28,20 @@ data class BidOpeningSourceReadModel(
     val baseConstructionCost: BigDecimal?,
     /** 개찰 뒤 공개된, 예정가격에 든 순공사원가. 공사가 아니면 null이다. */
     val plannedConstructionCost: BigDecimal?,
-    /** 예비가격 번호 순서대로 놓은 가격 */
-    val reservePrices: List<BigDecimal>,
+    /** 번호 순서대로 놓은 예비가격 */
+    val reservePrices: List<ReservePrice>,
     val participants: List<Participant>,
 ) {
+    data class ReservePrice(
+        /** 1부터 15까지의 번호 */
+        val number: Int,
+        val price: BigDecimal,
+        /** 예정가격을 정한 네 개에 들었는지 */
+        val isDrawn: Boolean,
+        /** 참여업체들이 이 번호를 고른 횟수. 공개되지 않으면 null이다. */
+        val drawCount: Int?,
+    )
+
     data class Participant(
         /** 나라장터 개찰 순위. 탈락했거나 순위가 없는 업체는 null이다. */
         val openingRank: Int?,

@@ -3,11 +3,9 @@ package kr.co.mate.mate_api.application.service.bid.analysis
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidAmountPosition
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningAnalysisStatus
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidOpeningQuery
-import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourcePort
+import kr.co.mate.mate_api.application.port.input.bid.analysis.BidReservePriceResult
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel.Participant
-import kr.co.mate.mate_api.application.port.out.bid.publication.BidNoticeUserPublicationReadPort
-import kr.co.mate.mate_api.application.service.bid.publication.BidNoticeUserPublicationGuard
 import kr.co.mate.mate_api.domain.bidanalysis.BidMinimumAmountBasis
 import kr.co.mate.mate_api.global.exception.GlobalErrorCode
 import kr.co.mate.mate_api.global.exception.MateException
@@ -58,6 +56,21 @@ class BidOpeningAnalysisQueryServiceTest {
     }
 
     @Test
+    fun `예비가격 15개와 실제 예정가격이 놓인 자리를 함께 돌려준다`() {
+        val draw = requireNotNull(service(SOURCE).getSummary(QUERY).draw)
+
+        assertThat(draw.reservePrices.map { it.number }).isEqualTo((1..15).toList())
+        assertThat(
+            draw.reservePrices.last(),
+        ).isEqualTo(BidReservePriceResult(15, BigDecimal("104000000"), BigDecimal("104.0000"), true, 14))
+        // (1억 × 14 + 1억 400만) ÷ 15
+        assertThat(draw.averageRate).isEqualByComparingTo("100.2667")
+        assertThat(draw.lowerCombinationCount).isEqualTo(1001)
+        assertThat(draw.sameCombinationCount).isEqualTo(364)
+        assertThat(listOf(draw.lowestRate, draw.highestRate)).containsExactly(BigDecimal("100.0000"), BigDecimal("101.0000"))
+    }
+
+    @Test
     fun `가격이 아닌 이유로 빠진 업체는 경쟁자로 세지 않는다`() {
         val disqualified = Participant(null, "라", null, BigDecimal("90900000"), "적격점수미달")
         val withoutAmount = Participant(null, "마", null, null, "서류미제출")
@@ -87,7 +100,7 @@ class BidOpeningAnalysisQueryServiceTest {
         val source =
             SOURCE.copy(
                 plannedPrice = BigDecimal("101500000"),
-                reservePrices = List(15) { BigDecimal(100_000_000 + it * 1_000_000) },
+                reservePrices = BidOpeningSample.reservePrices(List(15) { BigDecimal(100_000_000 + it * 1_000_000) }),
                 participants =
                     List(31) { Participant(it + 1, "가", null, BigDecimal("91350000"), "정상") } +
                         List(30) { Participant(it + 32, "나", null, BigDecimal("91575000"), "정상") },
@@ -129,6 +142,7 @@ class BidOpeningAnalysisQueryServiceTest {
 
         assertThat(result.status).isEqualTo(expected)
         assertThat(result.competition).isNull()
+        assertThat(result.draw).isNull()
     }
 
     @ParameterizedTest(name = "{0}")
@@ -179,32 +193,11 @@ class BidOpeningAnalysisQueryServiceTest {
     private fun service(
         source: BidOpeningSourceReadModel?,
         isPublished: Boolean = true,
-    ) = BidOpeningAnalysisQueryService(
-        sourcePort = BidOpeningSourcePort { _, _ -> source },
-        publicationGuard = BidNoticeUserPublicationGuard(BidNoticeUserPublicationReadPort { isPublished }),
-    )
+    ) = BidOpeningAnalysisQueryService(BidOpeningSample.reader(source, isPublished))
 
     companion object {
-        private val QUERY = BidOpeningQuery(bidNoticeId = 7, bidResultId = 8)
-
-        /** 예정가격 후보는 1억 원(1,001가지)과 1억 100만 원(364가지)이고 실제로는 뒤의 가격이 뽑혔다. */
-        private val SOURCE =
-            BidOpeningSourceReadModel(
-                lowerLimitRate = BigDecimal("90"),
-                baseAmount = BigDecimal("100000000"),
-                plannedPrice = BigDecimal("101000000"),
-                aValue = BigDecimal.ZERO,
-                baseConstructionCost = null,
-                plannedConstructionCost = null,
-                reservePrices = List(14) { BigDecimal("100000000") } + BigDecimal("104000000"),
-                participants =
-                    listOf(
-                        Participant(null, "너무 낮음", null, BigDecimal("80000000"), "낙찰하한선 미달"),
-                        Participant(null, "가", null, BigDecimal("90000000"), "낙찰하한선 미달"),
-                        Participant(1, "나", "대표", BigDecimal("90900000"), "정상"),
-                        Participant(2, "다", "대표", BigDecimal("95000000"), "정상"),
-                    ),
-            )
+        private val QUERY = BidOpeningSample.QUERY
+        private val SOURCE = BidOpeningSample.SOURCE
 
         @JvmStatic
         fun unavailableSources(): List<Arguments> =
