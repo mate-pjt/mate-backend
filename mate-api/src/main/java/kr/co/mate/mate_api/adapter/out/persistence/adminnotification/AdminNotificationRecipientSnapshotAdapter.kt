@@ -22,8 +22,9 @@ class AdminNotificationRecipientSnapshotAdapter(
                 AdminNotificationTargetType.ALL_ACTIVE_ACCOUNTS -> "SELECT NULL::bigint AS id, '전체 활성 사용자'::text AS summary"
                 AdminNotificationTargetType.COMPANY_ACTIVE_MEMBERS ->
                     "SELECT id, company_name AS summary FROM companies WHERE id = ? AND deleted_at IS NULL"
+                // 탈퇴와 겹치면 끝날 때까지 기다렸다가 다시 읽는다. 잠그지 않으면 탈퇴한 사용자의 이름이 발송 이력에 남는다.
                 AdminNotificationTargetType.ACCOUNT ->
-                    "SELECT id, coalesce(name, email) AS summary FROM accounts WHERE id = ? AND status = 'ACTIVE' AND deleted_at IS NULL"
+                    "SELECT id, coalesce(name, email) AS summary FROM accounts WHERE id = ? AND status = 'ACTIVE' AND deleted_at IS NULL FOR SHARE"
             }
         val eligibility =
             when (command.target.type) {
