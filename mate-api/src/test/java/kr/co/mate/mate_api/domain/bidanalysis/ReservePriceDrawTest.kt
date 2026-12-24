@@ -26,27 +26,57 @@ class ReservePriceDrawTest {
     }
 
     @Test
-    fun `공개된 예정가격과 똑같은 후보가 있으면 0_01원 옆의 후보는 실제로 뽑힌 후보가 아니다`() {
-        val draw = ReservePriceDraw(List(14) { BigDecimal("100.00") } + BigDecimal("100.01"))
+    fun `공개된 예정가격과 같은 후보만 실제로 뽑힌 후보다`() {
+        val prices = List(14) { BigDecimal("100.00") } + BigDecimal("100.01")
 
-        assertThat(draw.actualCandidateOf(BigDecimal("100"), drawnPrices = emptyList())).isEqualTo(draw.candidates.first())
-        assertThat(draw.actualCandidateOf(BigDecimal("100.01"), drawnPrices = emptyList())).isEqualTo(draw.candidates.last())
+        fun actualCandidateAt(plannedPrice: String) =
+            ReservePriceDraw(prices, AnnouncedDraw(BigDecimal(plannedPrice), drawnPrices = emptyList())).actualCandidate
+
+        assertThat(actualCandidateAt("100")).isEqualTo(PlannedPriceCandidate(BigDecimal("100.00"), 1001))
+        assertThat(actualCandidateAt("100.01")).isEqualTo(PlannedPriceCandidate(BigDecimal("100.01"), 364))
+        assertThat(actualCandidateAt("100.02")).isNull()
+        assertThat(ReservePriceDraw(prices).actualCandidate).isNull()
     }
 
     @Test
-    fun `똑같은 후보가 없으면 뽑힌 네 예비가격의 평균에서 0_01원까지 어긋난 것을 받아들인다`() {
+    fun `뽑힌 네 예비가격의 평균이 0_01원 어긋나면 공개된 예정가격을 쓴다`() {
         val prices = List(14) { BigDecimal("100") } + BigDecimal("104")
         val drawn = prices.takeLast(4)
-        val draw = ReservePriceDraw(prices)
 
-        assertThat(draw.actualCandidateOf(BigDecimal("101.01"), drawn)).isEqualTo(PlannedPriceCandidate(BigDecimal("101.00"), 364))
-        assertThat(draw.actualCandidateOf(BigDecimal("101.02"), drawn)).isNull()
-        assertThat(draw.actualCandidateOf(BigDecimal("101.01"), drawn.take(2))).isNull()
+        val draw = ReservePriceDraw(prices, AnnouncedDraw(BigDecimal("101.01"), drawn))
+
+        val actual = PlannedPriceCandidate(BigDecimal("101.01"), 364)
+        assertThat(draw.candidates).containsExactly(PlannedPriceCandidate(BigDecimal("100.00"), 1001), actual)
+        assertThat(draw.actualCandidate).isEqualTo(actual)
+        assertThat(draw.plannedPriceOf(drawn)).isEqualTo(BigDecimal("101.01"))
+    }
+
+    @Test
+    fun `더 크게 어긋나거나 뽑힌 네 개를 모르면 후보를 그대로 둔다`() {
+        val prices = List(14) { BigDecimal("100") } + BigDecimal("104")
+        val drawn = prices.takeLast(4)
+
+        listOf(AnnouncedDraw(BigDecimal("101.02"), drawn), AnnouncedDraw(BigDecimal("101.01"), drawn.take(2))).forEach { announced ->
+            val draw = ReservePriceDraw(prices, announced)
+
+            assertThat(draw.candidates.map { it.price }).containsExactly(BigDecimal("100.00"), BigDecimal("101.00"))
+            assertThat(draw.actualCandidate).isNull()
+        }
+    }
+
+    @Test
+    fun `바꾼 가격이 다른 후보와 같아지면 한 후보로 묶는다`() {
+        val prices = List(14) { BigDecimal("100.00") } + BigDecimal("100.01")
+
+        val draw = ReservePriceDraw(prices, AnnouncedDraw(BigDecimal("100.01"), drawnPrices = prices.take(4)))
+
+        assertThat(draw.candidates).containsExactly(PlannedPriceCandidate(BigDecimal("100.01"), 1365))
+        assertThat(draw.actualCandidate).isEqualTo(draw.candidates.single())
     }
 
     @Test
     fun `예비가격 수나 뽑은 수가 맞지 않으면 계산하지 않는다`() {
         assertThrows<IllegalArgumentException> { ReservePriceDraw(List(14) { BigDecimal.TEN }) }
-        assertThrows<IllegalArgumentException> { ReservePriceDraw.plannedPriceOf(List(3) { BigDecimal.TEN }) }
+        assertThrows<IllegalArgumentException> { ReservePriceDraw(List(15) { BigDecimal.TEN }).plannedPriceOf(List(3) { BigDecimal.TEN }) }
     }
 }

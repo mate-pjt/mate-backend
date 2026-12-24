@@ -115,6 +115,33 @@ class BidOpeningDetailQueryServiceTest {
     }
 
     @Test
+    fun `뽑힌 네 예비가격의 평균이 공개된 예정가격과 0_01원 달라도 1순위는 요약과 같다`() {
+        // 평균은 1억 100만 원이라 탈락선이 9,090만 원이지만, 공개된 예정가격으로는 0.01원 높아 나 업체가 탈락한다.
+        val source =
+            SOURCE.copy(
+                plannedPrice = BigDecimal("101000000.01"),
+                participants =
+                    listOf(
+                        Participant(null, "나", null, BigDecimal("90900000"), "낙찰하한선 미달"),
+                        Participant(1, "다", null, BigDecimal("95000000"), "정상"),
+                    ),
+            )
+
+        val fromNumbers = service(source).getDrawOutcome(BidDrawOutcomeQuery(QUERY, listOf(12, 13, 14, 15)))
+        val rows = ladder("101", source).items
+        val fromLadder = rows.filterIsInstance<BidOpeningLadderRowResult.PlannedPrice>().single().plannedPrice
+
+        val summary = BidOpeningAnalysisQueryService(BidOpeningSample.reader(source)).getSummary(QUERY)
+        assertThat(requireNotNull(summary.competition).firstPlace?.companyName).isEqualTo("다")
+        assertThat(listOf(fromNumbers, fromLadder)).allSatisfy {
+            assertThat(it.isActual).isTrue()
+            assertThat(it.price).isEqualByComparingTo("101000000.01")
+            assertThat(it.minimumAmount).isEqualByComparingTo("90900000.01")
+            assertThat(it.firstPlaceCompanyName).isEqualTo("다")
+        }
+    }
+
+    @Test
     fun `탈락선과 예정가격 사이에 업체가 없는 번호는 1순위가 비어 있다`() {
         // 1억 50만 원은 예정가격이 1억 100만 원일 때만 예정가격 이하다.
         val source = SOURCE.copy(participants = listOf(Participant(1, "나", null, BigDecimal("100500000"), "정상")))

@@ -12,6 +12,7 @@ import kr.co.mate.mate_api.application.port.input.bid.analysis.BidReservePriceDr
 import kr.co.mate.mate_api.application.port.input.bid.analysis.BidReservePriceResult
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel.Participant
 import kr.co.mate.mate_api.application.port.out.bid.analysis.BidOpeningSourceReadModel.ReservePrice
+import kr.co.mate.mate_api.domain.bidanalysis.AnnouncedDraw
 import kr.co.mate.mate_api.domain.bidanalysis.BidAmountOutcome
 import kr.co.mate.mate_api.domain.bidanalysis.BidOpeningCalculation
 import kr.co.mate.mate_api.domain.bidanalysis.BidOpeningRule
@@ -34,10 +35,13 @@ internal class BidOpeningAnalysis(
     private val plannedPrice: BigDecimal,
     private val competitors: List<Participant>,
 ) {
-    private val draw = ReservePriceDraw(reservePrices.map { it.price })
+    private val draw =
+        ReservePriceDraw(
+            reservePrices.map { it.price },
+            AnnouncedDraw(plannedPrice, drawnPrices = reservePrices.filter { it.isDrawn }.map { it.price }),
+        )
     private val calculation = BidOpeningCalculation(rule, draw, competitors.mapNotNull { it.bidAmount })
     private val minimumAmount = calculation.minimumAmountOf(plannedPrice)
-    private val actualCandidate = draw.actualCandidateOf(plannedPrice, reservePrices.filter { it.isDrawn }.map { it.price })
 
     /** 개찰 순위 순서로 세운 업체. 순위가 없는 업체는 탈락선에 가까운 순서로 뒤에 온다. */
     private val companiesByRank: List<BidOpeningCompanyResult> = rankCompanies()
@@ -98,9 +102,8 @@ internal class BidOpeningAnalysis(
     }
 
     /** @return 예비가격 15개와, 나올 수 있던 가격들 사이에서 실제 예정가격이 놓인 자리 */
-    fun reservePriceDraw(): BidReservePriceDrawResult {
-        val actualPrice = actualCandidate?.price ?: plannedPrice
-        return BidReservePriceDrawResult(
+    fun reservePriceDraw(): BidReservePriceDrawResult =
+        BidReservePriceDrawResult(
             reservePrices =
                 reservePrices.map {
                     BidReservePriceResult(
@@ -112,12 +115,11 @@ internal class BidOpeningAnalysis(
                     )
                 },
             averageRate = calculation.averageRateOf(reservePrices.map { it.price }),
-            lowerCombinationCount = draw.candidates.filter { it.price < actualPrice }.sumOf { it.combinationCount },
-            sameCombinationCount = actualCandidate?.combinationCount ?: 0,
+            lowerCombinationCount = draw.candidates.filter { it.price < plannedPrice }.sumOf { it.combinationCount },
+            sameCombinationCount = draw.actualCandidate?.combinationCount ?: 0,
             lowestRate = calculation.priceRateOf(draw.candidates.first().price),
             highestRate = calculation.priceRateOf(draw.candidates.last().price),
         )
-    }
 
     /**
      * 가격으로 겨룬 업체를 모두 정렬한다.
@@ -193,7 +195,7 @@ internal class BidOpeningAnalysis(
      * @return 그 네 개의 예정가격과 1순위
      */
     fun drawOutcome(numbers: Set<Int>): BidPlannedPriceResult {
-        val price = ReservePriceDraw.plannedPriceOf(reservePrices.filter { it.number in numbers }.map { it.price })
+        val price = draw.plannedPriceOf(reservePrices.filter { it.number in numbers }.map { it.price })
         return resultOf(calculation.outcomes.first { it.candidate.price == price })
     }
 
@@ -203,7 +205,7 @@ internal class BidOpeningAnalysis(
             price = outcome.candidate.price,
             rate = calculation.priceRateOf(outcome.candidate.price),
             combinationCount = outcome.candidate.combinationCount,
-            isActual = outcome.candidate == actualCandidate,
+            isActual = outcome.candidate == draw.actualCandidate,
             minimumAmount = outcome.minimumAmount,
             firstPlaceAmount = outcome.firstPlaceAmount,
             firstPlaceCompanyCount = firstPlaceCompanies.size,
