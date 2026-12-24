@@ -75,6 +75,7 @@ class CompanyMembershipApplicationContextService(
                     CompanyMembershipApplicationAvailability.PENDING_REQUEST_EXISTS
                 invitations
                     .findPendingByCompanyAndEmail(query.companyId, verifiedEmail.value)
+                    ?.takeIf { it.isReceivableBy(query.accountId) }
                     ?.expiresAt
                     ?.isAfter(OffsetDateTime.now(clock)) == true ->
                     CompanyMembershipApplicationAvailability.PENDING_INVITATION_EXISTS
@@ -128,12 +129,16 @@ class CompanyMembershipRequestCommandService(
         // 인증 회사 생성과 공유하는 회사 잠금 이후 조회해 숨겨진 원본 회사 ID로의 직접 신청을 막는다.
         if (companies.findActiveById(command.companyId) == null) throw MateException(CompanyErrorCode.COMPANY_NOT_FOUND)
         val now = OffsetDateTime.now(clock)
-        invitations.findPendingByCompanyAndEmail(command.companyId, verifiedEmail.value)?.let { invitation ->
-            if (invitation.expiresAt > now) {
-                throw MateException(CompanyMembershipInvitationErrorCode.PENDING_INVITATION_EXISTS)
+        // 이메일이 같아도 다른 계정에 지정된 초대는 이 계정이 받을 수 없으므로 신청을 막지 않는다.
+        invitations
+            .findPendingByCompanyAndEmail(command.companyId, verifiedEmail.value)
+            ?.takeIf { it.isReceivableBy(command.accountId) }
+            ?.let { invitation ->
+                if (invitation.expiresAt > now) {
+                    throw MateException(CompanyMembershipInvitationErrorCode.PENDING_INVITATION_EXISTS)
+                }
+                invitations.expireIfDue(invitation.id, invitation.version, now)
             }
-            invitations.expireIfDue(invitation.id, invitation.version, now)
-        }
         draft.requestedPositionId?.let { requireJoinablePosition(command.companyId, it) }
 
         val inserted =
